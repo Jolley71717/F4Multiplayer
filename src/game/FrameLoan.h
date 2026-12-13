@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/GearClass.h"
 
 #include <algorithm>
 #include <array>
@@ -608,18 +609,28 @@ namespace FrameLoan
 		return std::fabs(full(a_a) - full(a_b)) < 0.001f;
 	}
 
-	// A stack is one of our player's own cores (read as such) when its base is a fusion core (a_core: the engine's battery
-	// keyword) and it has no name: every lent core is named as its owner's.
-	constexpr bool IsOwnCore(bool a_core, bool a_named)
+	// A stack is one of our player's own cores (read as such) when its base is an AMMO, MISC or ALCH (the types the engine
+	// reads the battery keyword of, +987DF0) with the battery keyword (a_battery), and it has no name: every lent core is
+	// named as its owner's.
+	constexpr bool IsOwnCore(GearClass::FormType a_type, bool a_battery, bool a_named)
 	{
-		return a_core && !a_named;
+		return GearClass::BatteryType(a_type) && a_battery && !a_named;
 	}
 
 	// Whether a stack of the frame (its base, whether it is named, its charge) is the one a_want writes down. a_want is
 	// one of our player's own cores as read (CoreStacksOf), so a stack of its base is a core too.
 	inline bool IsStackOf(const CoreStack& a_want, std::uint32_t a_base, bool a_named, float a_charge)
 	{
-		return IsOwnCore(a_want.base != 0, a_named) && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
+		return a_want.base != 0 && !a_named && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
+	}
+
+	// Whether the borrower makes an item of a friend's kit: one fusion core, the one the owner tags as such and only if
+	// our game's engine counts it as one too (a_coreHere: the battery keyword here; two games with different versions of
+	// a mod can disagree, and then the frame is lent with no core), and power armor pieces (a_pieceHere: a piece here,
+	// not a frame item) that are not tagged as the core. Anything else a kit names is not made.
+	constexpr bool TakesKitItem(bool a_taggedCore, bool a_coreHere, bool a_pieceHere, bool a_coreMade)
+	{
+		return a_taggedCore ? a_coreHere && !a_coreMade : a_pieceHere && !a_coreHere;
 	}
 
 	// How many of one base at one charge a_stacks hold.

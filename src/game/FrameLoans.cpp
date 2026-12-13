@@ -367,7 +367,10 @@ namespace FrameLoans
 				return false;
 			}
 			const bool core = GearFacts::IsFusionCore(a_object);
-			GearFacts::Shadow(a_object, GearClass::Question::kFusionCore, a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID()));
+			const bool byId = a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID());
+			if (core || byId) {
+				GearFacts::Shadow(a_object, GearClass::Question::kFusionCore, byId);  // only where one says core: nothing else can differ
+			}
 			return core;
 		}
 
@@ -634,7 +637,7 @@ namespace FrameLoans
 		}
 
 		// Every stack of fusion cores a_ref holds that is not named (the owner's lent core always is): its base, how many,
-		// and its charge. Every AMMO, MISC and ALCH is asked, as the engine asks them (IsCore).
+		// and its charge. Every AMMO, MISC and ALCH is asked, as the engine asks them (IsCore, FrameLoan::IsOwnCore).
 		std::vector<FrameLoan::CoreStack> CoreStacksOf(RE::TESObjectREFR* a_ref)
 		{
 			std::vector<FrameLoan::CoreStack> out;
@@ -644,13 +647,14 @@ namespace FrameLoans
 			}
 			RE::BSAutoReadLock l{ list->rwLock };
 			for (auto& item : list->data) {
-				if (!item.object || !GearFacts::BatteryType(item.object)) {
+				const auto type = GearFacts::TypeOf(item.object);
+				if (!GearClass::BatteryType(type)) {
 					continue;
 				}
-				const bool core = IsCore(item.object);
-				for (auto stack = item.stackData.get(); core && stack; stack = stack->nextStack.get()) {
+				const bool battery = IsCore(item.object);
+				for (auto stack = item.stackData.get(); battery && stack; stack = stack->nextStack.get()) {
 					const auto extra = stack->extra.get();
-					if (!FrameLoan::IsOwnCore(core, !NameOf(extra).empty()) || stack->count <= 0) {
+					if (!FrameLoan::IsOwnCore(type, battery, !NameOf(extra).empty()) || stack->count <= 0) {
 						continue;
 					}
 					out.push_back({ .base = item.object->GetFormID(),
@@ -663,15 +667,46 @@ namespace FrameLoans
 
 		// Our player's cores, read once a frame while a copy of a friend's frame stands within NEAR_COPY of them and they are out
 		// of power armor (an activate is at arm's length): the baselines an activate takes (OnPlayerActivated). Only their own
-		// fusion cores (CoreStacksOf), and only then: a frame with no copy near reads nothing.
+		// fusion cores (CoreStacksOf), and only then: a frame with no copy near reads nothing. Their inventory is walked again
+		// only as a copy comes near, as anything goes into or out of them (coresChanged: the engine's container-changed event,
+		// which its own "put a fusion core in" raises too), or at least every REREAD_EVERY frames; the frames between push
+		// the last read again.
 		constexpr float         NEAR_COPY = 1000.0f;  // a running player covers ~200 units in NEAR_LOOK frames at 30 fps
 		constexpr std::uint64_t NEAR_LOOK = 5;
+		constexpr std::uint64_t REREAD_EVERY = 30;
+
+		std::atomic<bool> coresChanged{ true };
+
+		class PlayerItemsSink :
+			public RE::BSTEventSink<RE::TESContainerChangedEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
+			{
+				if (a_event.oldContainerFormID == Protocol::PLAYER_REF_ID || a_event.newContainerFormID == Protocol::PLAYER_REF_ID) {
+					coresChanged.store(true);
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		PlayerItemsSink playerItemsSink;
 
 		void ReadCores()
 		{
+			static bool sinkOn = false;
+			if (!sinkOn) {
+				if (const auto source = RE::TESContainerChangedEvent::GetEventSource()) {
+					source->RegisterSink(&playerItemsSink);
+					sinkOn = true;
+				}
+			}
 			const auto frame = frames.fetch_add(1) + 1;
 			const auto player = Player();
+			static bool                              wasNear = false;
+			static std::uint64_t                     readAt = 0;
+			static std::vector<FrameLoan::CoreStack> lastRead;
 			if (!player || Equipment::InPowerArmor(player)) {
+				wasNear = false;
 				return;
 			}
 			// Whether a copy is near, looked at every NEAR_LOOK frames (Spawns::FrameCopies goes over every copy placed); the
@@ -684,9 +719,16 @@ namespace FrameLoans
 				});
 			}
 			if (!near) {
+				wasNear = false;
 				return;
 			}
-			auto stacks = CoreStacksOf(player);
+			const bool changed = coresChanged.exchange(false);
+			if (!wasNear || !sinkOn || changed || frame - readAt >= REREAD_EVERY) {
+				lastRead = CoreStacksOf(player);
+				readAt = frame;
+			}
+			wasNear = true;
+			auto stacks = lastRead;
 			std::scoped_lock l{ activateLock };
 			FrameLoan::PushSnapshot(coreSnaps, std::move(stacks), frame);
 		}
@@ -2072,13 +2114,19 @@ namespace FrameLoans
 				continue;  // the return says nothing of it: the owner's stays as it is
 			}
 			// Only what a frame is lent with (FrameLoan::PickKit): power armor pieces, and one fusion core, each slot once.
-			// Anything else a kit names is not made. The core is the owner's word (its tag): our game never classes it again,
-			// as two games with different versions of a mod could disagree. Only its form type is checked, one a battery can
-			// be (AMMO, MISC, ALCH: +987DF0).
-			const bool core = GearFacts::BatteryType(object);
-			const bool kind = item.core ? core && !coreMade : !core && Equipment::IsPowerArmorPiece(object) && !Equipment::IsFrameItem(object);
-			if (!kind || std::ranges::any_of(borrowed.tags, [&](const FrameLoan::Tag& a_tag) { return a_tag.slot == item.slot; })) {
-				REX::WARN("FrameLoans: player {}'s kit names {:08X} in slot {}, which a frame is not lent with; not made", a_lending.ownerId, item.base, item.slot);
+			// Anything else a kit names is not made (FrameLoan::TakesKitItem). The core the owner tags is made only if our
+			// game's engine counts it as one too (the battery keyword, +987DF0): two games with different versions of a mod
+			// can disagree, and then the frame is lent with no core and the owner's stays theirs (the return says nothing
+			// of it).
+			const bool coreHere = GearFacts::IsFusionCore(object);
+			const bool pieceHere = Equipment::IsPowerArmorPiece(object) && !Equipment::IsFrameItem(object);
+			if (!FrameLoan::TakesKitItem(item.core, coreHere, pieceHere, coreMade) ||
+				std::ranges::any_of(borrowed.tags, [&](const FrameLoan::Tag& a_tag) { return a_tag.slot == item.slot; })) {
+				if (item.core && !coreHere) {
+					REX::WARN("FrameLoans: player {}'s kit names {:08X} as its fusion core, which our game does not count as one; lent with no core", a_lending.ownerId, item.base);
+				} else {
+					REX::WARN("FrameLoans: player {}'s kit names {:08X} in slot {}, which a frame is not lent with; not made", a_lending.ownerId, item.base, item.slot);
+				}
 				continue;
 			}
 			coreMade = coreMade || item.core;

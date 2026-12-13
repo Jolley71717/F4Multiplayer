@@ -975,9 +975,10 @@ TEST("frame loan: a core is the borrower's own only as a fusion core and with no
 {
 	using FrameLoan::IsOwnCore;
 	using FrameLoan::IsStackOf;
-	CHECK(IsOwnCore(true, false));   // a fusion core (the battery keyword), unnamed: either of the game's, or a mod's
-	CHECK(!IsOwnCore(true, true));   // the owner's lent core is named
-	CHECK(!IsOwnCore(false, false));  // other ammunition, or any other item
+	using Type = GearClass::FormType;
+	CHECK(IsOwnCore(Type::kAmmo, true, false));   // AmmoFusionCore, AmmoFusionCoreNoSteal: the battery keyword, unnamed
+	CHECK(!IsOwnCore(Type::kAmmo, true, true));   // the owner's lent core is named
+	CHECK(!IsOwnCore(Type::kAmmo, false, false));  // other ammunition (10mm rounds, AmmoFusionCoreMeltdown)
 	const CoreStack want{ ORDINARY, 1, 0.5f };
 	CHECK(IsStackOf(want, ORDINARY, false, 0.5f));
 	CHECK(!IsStackOf(want, ORDINARY, true, 0.5f));  // named: the owner's
@@ -1075,24 +1076,82 @@ TEST("frame loan: a core in the copy that no activate put there is never given t
 	// One went from them and a core of another base stands in the copy: none given back for it.
 	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, { { NO_STEAL, 1, 1.0f } }).empty());
 	// The owner's lent core is named, so it is never read as theirs, and the stack match refuses it.
-	CHECK(!FrameLoan::IsOwnCore(true, true));
+	CHECK(!FrameLoan::IsOwnCore(GearClass::FormType::kAmmo, true, true));
 	CHECK(!FrameLoan::IsStackOf({ NO_STEAL, 1, 1.0f }, NO_STEAL, true, 1.0f));
 }
 
-TEST("frame loan: a mod's fusion core (a MISC with the battery keyword) moved into the copy goes back to our player, as the game's own do")
+namespace
 {
-	// The lost-core class the game's own two were fixed for, with a core no id test knew: its base is just another base
-	// to CoresMoved and CoresToGiveBack once the battery keyword has called it a core (CoreStacksOf).
-	constexpr std::uint32_t MOD_CORE = 0x0A000801;
-	const auto              moved = FrameLoan::CoresMoved({ { MOD_CORE, 2, 1.0f } }, { { MOD_CORE, 1, 1.0f } }, { { MOD_CORE, 1, 1.0f } });
+	// One stack of an inventory, as CoreStacksOf reads it: its base's type, whether the engine's battery test says core
+	// (+987DF0), whether it is named, and how many.
+	struct HeldStack
+	{
+		GearClass::FormType type;
+		std::uint32_t       base;
+		bool                battery;
+		bool                named;
+		std::int32_t        count;
+	};
+
+	// What CoreStacksOf keeps of an inventory: the stacks FrameLoan::IsOwnCore takes.
+	Cores OwnCores(const std::vector<HeldStack>& a_held)
+	{
+		Cores out;
+		for (const auto& stack : a_held) {
+			if (FrameLoan::IsOwnCore(stack.type, stack.battery, stack.named) && stack.count > 0) {
+				out.push_back({ stack.base, stack.count, 1.0f });
+			}
+		}
+		return out;
+	}
+}
+
+TEST("frame loan: a borrower's own cores are every unnamed AMMO, MISC or ALCH the engine counts as a battery, a mod's too, and nothing else")
+{
+	using Type = GearClass::FormType;
+	constexpr std::uint32_t MOD_MISC_CORE = 0x0A000801;
+	constexpr std::uint32_t MOD_ALCH_CORE = 0x0A000802;
+	constexpr std::uint32_t MELTDOWN = 0x00178D66;  // AmmoFusionCoreMeltdown: ammunition with no battery keyword
+	const std::vector<HeldStack> held{
+		{ Type::kAmmo, ORDINARY, true, false, 2 },          // the game's core
+		{ Type::kMisc, MOD_MISC_CORE, true, false, 1 },     // a mod's core, a MISC: the id test never saw it
+		{ Type::kAid, MOD_ALCH_CORE, true, false, 3 },      // a mod's core, an ALCH
+		{ Type::kAmmo, MELTDOWN, false, false, 5 },         // AMMO without the keyword
+		{ Type::kAmmo, 0x0001F66B, false, false, 50 },      // 10mm rounds
+		{ Type::kAmmo, NO_STEAL, true, true, 1 },           // a named core: the owner's, lent
+		{ Type::kMisc, MOD_MISC_CORE, true, true, 1 },      // a mod's core, named: the owner's too
+		{ Type::kArmor, 0x0A000803, true, false, 1 },       // the keyword on armor means nothing to the engine
+		{ Type::kWeapon, 0x0A000804, true, false, 1 },      // nor on a weapon
+	};
+	const auto own = OwnCores(held);
+	CHECK(own.size() == 3);
+	CHECK(FrameLoan::CoresOf(own, ORDINARY, 1.0f) == 2);
+	CHECK(FrameLoan::CoresOf(own, MOD_MISC_CORE, 1.0f) == 1);
+	CHECK(FrameLoan::CoresOf(own, MOD_ALCH_CORE, 1.0f) == 3);
+	CHECK(FrameLoan::CoresOf(own, MELTDOWN, 1.0f) == 0);
+	CHECK(FrameLoan::CoresOf(own, NO_STEAL, 1.0f) == 0);
+	// So the game's insert moving the mod's MISC core into the copy is read, and it goes back: the core the lend would
+	// otherwise destroy.
+	auto after = held;
+	after[1].count = 0;
+	const auto moved = FrameLoan::CoresMoved(own, OwnCores(after), { { MOD_MISC_CORE, 1, 1.0f } });
 	REQUIRE(moved.size() == 1);
-	CHECK(moved[0].base == MOD_CORE);
-	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { MOD_CORE, 1, 1.0f } }).give) == 1);
-	CHECK(FrameLoan::IsStackOf({ MOD_CORE, 1, 1.0f }, MOD_CORE, false, 1.0f));
-	CHECK(!FrameLoan::IsStackOf({ MOD_CORE, 1, 1.0f }, MOD_CORE, true, 1.0f));  // the owner's, named
-	// A kit lends it as its core, the first of two.
-	std::vector<FrameLoan::KitStack> stacks{ { .piece = true, .fits = true }, { .core = true, .fits = true }, { .core = true, .fits = true } };
-	CHECK(FrameLoan::PickKit(stacks).size() == 2);
+	CHECK(moved[0].base == MOD_MISC_CORE);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { MOD_MISC_CORE, 1, 1.0f } }).give) == 1);
+}
+
+TEST("frame loan: the borrower makes the kit's tagged core only if its own game counts it as one, and pieces only untagged")
+{
+	using FrameLoan::TakesKitItem;
+	// (tagged core, a core here, a piece here, a core made already)
+	CHECK(TakesKitItem(true, true, false, false));    // the core, a core here too: made
+	CHECK(!TakesKitItem(true, false, false, false));  // tagged, but no core here (another version of the mod): lent with no core
+	CHECK(!TakesKitItem(true, true, false, true));    // a second core: never
+	CHECK(!TakesKitItem(true, false, true, false));   // a piece tagged as the core: no
+	CHECK(TakesKitItem(false, false, true, false));   // a piece
+	CHECK(TakesKitItem(false, false, true, true));    // a piece after the core
+	CHECK(!TakesKitItem(false, true, false, false));  // a core not tagged as one: not made as a piece
+	CHECK(!TakesKitItem(false, false, false, false));  // neither: anything else a kit names
 }
 
 TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")
