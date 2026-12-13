@@ -2915,7 +2915,7 @@ namespace WorkshopSync
 		// that graph after the 3D, on its own.
 		bool NamesGraph(const RE::NiAVObject& a_model)
 		{
-			static const RE::BSFixedString bged{ "BGED" };
+			static const RE::BSFixedString& bged = *new RE::BSFixedString{ "BGED" };
 			return a_model.HasExtraData(bged);
 		}
 
@@ -3018,8 +3018,8 @@ namespace WorkshopSync
 
 		Took ShowPoweredHow(RE::TESObjectREFR& a_copy, bool a_on, bool a_forSave = false)
 		{
-			static const RE::BSFixedString        powered{ "Powered" };
-			static const RE::BSFixedString        unpowered{ "Unpowered" };
+			static const RE::BSFixedString&       powered = *new RE::BSFixedString{ "Powered" };
+			static const RE::BSFixedString&       unpowered = *new RE::BSFixedString{ "Unpowered" };
 			using switch_t = void (*)(RE::TESObjectREFR&, bool);
 			static REL::Relocation<switch_t>      switchLight{ SWITCH_LIGHT };
 			WorkshopPower::ShowParts parts;

@@ -1527,7 +1527,7 @@ namespace DevCommands
 			// we send, against the way they really went since the last sample; the camera, the weapon and the sneak, which may
 			// change what that Direction means.
 			if (trace.probe) {
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto& p = player->data.location;
 				float       dirGraph = -1.0f;
 				static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplFloat(directionVar, dirGraph);
@@ -5323,7 +5323,7 @@ namespace DevCommands
 					facts.rightLeg = owner.GetActorValue(*values->rightMobilityCondition);
 				}
 			}
-			static const RE::BSFixedString inSneak{ "iIsInSneak" };
+			static const RE::BSFixedString& inSneak = *new RE::BSFixedString{ "iIsInSneak" };
 			int                            graphSneak = -1;
 			static_cast<RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplInt(inSneak, graphSneak);
 			return std::format("sneak: blocked={} sneaking={} stance={} forceSneak={} iIsInSneak={} handler={} layersOff={} forced={:X} life={} knock={} melee={} legs={:.0f}/{:.0f} camera={}",

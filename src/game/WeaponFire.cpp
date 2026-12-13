@@ -219,7 +219,7 @@ namespace WeaponFire
 
 		bool ReleaseAnimationDriven(RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString animationDriven{ "bAnimationDriven" };
+			static const RE::BSFixedString& animationDriven = *new RE::BSFixedString{ "bAnimationDriven" };
 			if (Puppets::InFurniture(a_actor) || Equipment::InPowerArmor(a_actor)) {
 				return false;
 			}
@@ -690,7 +690,7 @@ namespace WeaponFire
 
 	void PlayShot(RE::Actor* a_actor, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
 	{
-		static const RE::BSFixedString attackStart{ "attackStart" };
+		static const RE::BSFixedString& attackStart = *new RE::BSFixedString{ "attackStart" };
 		++replayed;
 		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
 			return;
@@ -805,7 +805,7 @@ namespace WeaponFire
 
 	void PlayAction(RE::Actor* a_actor, std::uint8_t a_action)
 	{
-		static const RE::BSFixedString reloadStart{ "reloadStart" };
+		static const RE::BSFixedString& reloadStart = *new RE::BSFixedString{ "reloadStart" };
 		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
 			return;
 		}
