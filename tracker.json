@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T22:41:57+00:00",
+ "updated": "2026-12-13T23:01:27+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1047,6 +1047,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 665
+  },
+  {
+   "id": "4l7pb",
+   "title": "Settlements: copies of a few pieces leave furniture markers in the friend's save every session",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4mhu",
@@ -2309,6 +2317,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.5",
    "pr": 853
+  },
+  {
+   "id": "arqrt",
+   "title": "Settlements: turret and spotlight copies log script errors when damaged or killed (no workbench)",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "atg2",
@@ -3745,6 +3761,15 @@
    "stage": 1,
    "note": "Parked until after 1.0 (maintainer, 2026-11-29)",
    "pr": 696
+  },
+  {
+   "id": "hn9jd",
+   "title": "Settlements: a friend could assign a settler to pieces the game keeps off-limits; Wasteland Workshop attacks weren't mirrored",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 3,
+   "note": "",
+   "pr": 988
   },
   {
    "id": "hndy",
