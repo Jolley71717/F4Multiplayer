@@ -1369,7 +1369,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)
-	Puppets::InstallMoveStep();  // a live puppet can be moved by the engine's own movement step (dev puppetdrive move; EngineDrive.h)
+	Puppets::InstallMoveStep();  // installed for everyone, bEngineMovement on or off: off, the hook only reads an atomic and does nothing, so the menu's switch applies at once. A live puppet can be moved by the engine's own movement step (dev puppetdrive move; EngineDrive.h)
 	if (Config::Get().engineMovement) {
 		Puppets::SetEngineDriven(true);  // [beta] bEngineMovement, the menu's New movement for other players (refused, logged, if not hooked)
 	}

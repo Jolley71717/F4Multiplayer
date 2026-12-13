@@ -1384,11 +1384,15 @@ namespace UiPages
 				WeaponFire::SetShotTrails(settings.friendShotTrails);
 			} else if (key == "bEngineMovement") {
 				// [beta] At once, as the dev command puppetdrive move switches it (any thread; each live puppet changes mode
-				// on its next update). Refused, and logged, when the movement step could not be hooked: the row still shows
-				// what the ini holds.
-				Puppets::SetEngineDriven(settings.engineMovement);
+				// on its next update). Refused, and logged, when the movement step could not be hooked: then the setting and
+				// the ini go back to off, so the row shows what is real.
+				if (!Puppets::SetEngineDriven(settings.engineMovement)) {
+					settings.engineMovement = false;
+					Config::Write(a_row.key, "false");
+				}
 			}
-			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded.
+			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded, and
+			// it judges once per game start (a run already made in this one is not made again).
 		}
 
 		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)
