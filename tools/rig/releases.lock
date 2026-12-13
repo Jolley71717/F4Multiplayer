@@ -4,4 +4,6 @@
 #   pdb  the release's F4Multiplayer-<version>-<commit>.pdb, which package.ps1 keeps beside the zip and never uploads
 # A release becomes the rig's restore point only by a line here, reviewed like any change (tools/rig/rigops.sh, runplan.sh).
 # tools/promote.ps1 writes each release's line; runplan.sh puts back the newest one ("restore latest").
+#   An rc gets a line for its gate (<version>-rcN): rigops.sh may install it, but "restore latest" skips rc lines.
 0.29.10 zip=5839905705517dd730d4483317ad773320f33701962d8882987986b490e73edf dll=0997a905a258d1066d019b10ecaee5688cb5846755c0d0bf5c04c040be221b29 pdb=5c38d73414e66ccd1f44870cdaa94d255fc9a8a5fcd7f582ba2a41ba9fe3ea24
+0.29.11-rc1 zip=909a877382231fca90bb3cb65e28600b06d87615229be368da94612779472b2a dll=10d051131a4c5d319e859a88977e30d9799e32c97efa545f6e0e72d7689a383a pdb=de6a4996d69dbdfa639e507083ea57d2fceb7e6f77b5d7163e0a5c1a01840484
