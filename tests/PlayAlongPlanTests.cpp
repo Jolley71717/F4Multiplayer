@@ -957,10 +957,44 @@ TEST("play-along follow: only stuck and door travels can gain nothing; keeping u
 		bot.SetAlong(true, true);
 		bot.Step(START, Together());
 		CHECK(bot.TravelWhenStuck(START + 10s, "stuck").action == Action::kTravelToHost);
-		bot.TravelRefused();
+		bot.TravelRefused("not here");
 		CHECK(bot.Travels() == 0);
-		const auto next = bot.TravelWhenStuck(START + 11s, "stuck");
-		CHECK(next.action == Action::kTravelToHost);
-		CHECK(next.log.find("1 of 3 in 5 min") != std::string::npos);
+		// Counted for nothing, and no more tried in this follow (the frame-by-frame test below).
+		CHECK(bot.TravelWhenStuck(START + 11s, "stuck").action == Action::kNone);
 	}
+}
+
+TEST("play-along follow: a travel refused (Survival, a place no teleport reaches): walking only for the follow, frame by frame")
+{
+	using Action = FriendBotPlan::Action;
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	auto far = Together();
+	far.hostHere = false;
+	CHECK(bot.Step(START, Together()).action == Action::kFollowHost);
+	bot.Step(START + 1s, far);
+	const auto at = START + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE;
+	CHECK(bot.Step(at, far).action == Action::kTravelToHost);
+	bot.TravelRefused("Survival difficulty");
+	CHECK(bot.Travels() == 0);
+	// Every frame for a minute after: no travel, and at most one line (the pause, once).
+	int lines = 0;
+	int releases = 0;
+	for (auto t = at + 16ms; t < at + 60s; t += 16ms) {
+		const auto d = bot.Step(t, far);
+		CHECK(d.action != Action::kTravelToHost);
+		lines += d.log.empty() ? 0 : 1;
+		releases += d.action == Action::kRelease ? 1 : 0;
+		CHECK(bot.TravelWhenStuck(t, "stuck", -500.0f).action != Action::kTravelToHost);
+	}
+	CHECK(lines <= 1);
+	CHECK(releases <= 1);
+	CHECK(bot.Travels() == 0);
+	CHECK(bot.Pause().find("walking only: the mod's travel was refused: Survival difficulty") != std::string::npos);
+	// Back with the leader: followed; travel still off for this follow; a new follow command gives it back.
+	CHECK(bot.Step(at + 61s, Together()).action == Action::kFollowHost);
+	bot.SetAlong(true, true);
+	bot.Step(at + 62s, Together());
+	bot.Step(at + 63s, far);
+	CHECK(bot.Step(at + 63s + FriendBotPlan::OUT_OF_RANGE_GRACE, far).action == Action::kTravelToHost);
 }

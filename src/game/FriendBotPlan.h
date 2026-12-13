@@ -656,6 +656,7 @@ namespace FriendBotPlan
 			floorTravels = 0;
 			keptUpSince.reset();
 			undo.reset();
+			refusedWhy.clear();
 			notHereSince.reset();
 			// Where the leader was seen is this follow's to learn: a stale spot from an earlier one would send a door
 			// search to the wrong side (Search).
@@ -943,7 +944,7 @@ namespace FriendBotPlan
 		// made in the last TRAVEL_WINDOW.
 		[[nodiscard]] bool CanTravel(Clock::time_point a_now) const
 		{
-			return along && allowTravel && !travelGivenUp && RecentTravels(a_now) < TRAVEL_TRIES;
+			return along && allowTravel && !travelGivenUp && refusedWhy.empty() && RecentTravels(a_now) < TRAVEL_TRIES;
 		}
 
 		// The travels in a row that gained nothing, counting the last one if a new one (stuck or door) is asked for within
@@ -959,6 +960,9 @@ namespace FriendBotPlan
 		{
 			if (!along || CanTravel(a_now)) {
 				return {};
+			}
+			if (allowTravel && !refusedWhy.empty()) {
+				return std::format(" (walking only: the mod's travel was refused: {})", refusedWhy);
 			}
 			if (allowTravel && travelGivenUp) {
 				return std::format(" (walking only: {} travels in a row gained nothing)", TRAVELS_WITHOUT_GAIN);
@@ -1114,6 +1118,7 @@ namespace FriendBotPlan
 			std::optional<Clock::time_point> countedAt;
 		};
 		std::optional<Undo>              undo;                  // what the last travel counted, for TravelRefused
+		std::string                      refusedWhy;            // Party refused a travel this follow (TravelRefused): walking only
 		std::optional<Clock::time_point> travelAt;
 		std::optional<Clock::time_point> notHereSince;        // the leader's stand-in gone from our loaded area in the same place
 		std::optional<Clock::time_point> searchSince;         // the first ask for a door, this search (no door by NO_DOOR_GRACE: none)
@@ -1148,7 +1153,7 @@ namespace FriendBotPlan
 		// made while FLOOR_TRAVELS allow, whatever the cap.
 		Decision TravelWhenStuck(Clock::time_point a_now, std::string a_why, float a_heightApart = 0.0f)
 		{
-			if (along && allowTravel && std::abs(a_heightApart) > FLOOR_APART && floorTravels < FLOOR_TRAVELS) {
+			if (along && allowTravel && refusedWhy.empty() && std::abs(a_heightApart) > FLOOR_APART && floorTravels < FLOOR_TRAVELS) {
 				return Travel(a_now, std::format("{} (the leader {:.0f} {})", a_why, std::abs(a_heightApart), a_heightApart > 0.0f ? "above" : "below"), TravelKind::kFloor);
 			}
 			if (!CanTravel(a_now)) {
@@ -1157,8 +1162,10 @@ namespace FriendBotPlan
 			return Travel(a_now, std::move(a_why), TravelKind::kStuck);
 		}
 
-		// The travel the last Decision asked for was refused (Party::TeleportTo said why): it is taken off every count.
-		void TravelRefused()
+		// The travel the last Decision asked for was refused (Party::TeleportTo; a_reason is Party's why): it is taken off
+		// every count, and this follow walks only from now on (travelAt kept): Party refuses the same way every time (Survival,
+		// a place no teleport reaches), and a try each frame was a let-go, a log line and a HUD notice each frame.
+		void TravelRefused(std::string a_reason)
 		{
 			if (!undo) {
 				return;
@@ -1173,8 +1180,9 @@ namespace FriendBotPlan
 				countedAt = undo->countedAt;
 			}
 			--travels;
-			travelAt.reset();
 			undo.reset();
+			refusedWhy = a_reason.empty() ? std::string{ "refused" } : std::move(a_reason);
+			pauseWhy = std::format("the mod's travel to player {} was refused ({}): walking only for this follow", player, refusedWhy);
 		}
 	};
 }

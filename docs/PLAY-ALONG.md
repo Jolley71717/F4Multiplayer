@@ -72,7 +72,8 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
     seen, a door to them more than 1500 units off means a travel rather than the walk. At most 3 travels in any 5
     minutes, 20 s apart, however often the leader is reached between; past that the bot pauses as without it until the
     oldest is 5 minutes old. Two stuck or door travels in a row, each needed again within 2 minutes, gained nothing: no
-    more travels in that follow (30 s kept up beside the leader clears that count, and a travel refused is not counted).
+    more travels in that follow (30 s kept up beside the leader clears that count). A travel the mod refuses (Survival, a place no teleport reaches)
+    is not counted, and the bot walks only for the rest of that follow, the reason in its pause line.
     A stuck with the leader more than 150 units above or below (another floor) travels without counting toward either
     limit, at most 10 times in a follow. After a travel lands, a bot left off the navmesh (on a wreck or a
     rock where the leader stood) is put on its nearest point within 256 units, as the engine's own
