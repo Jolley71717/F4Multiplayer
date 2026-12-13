@@ -1254,6 +1254,11 @@ namespace MainThread
 
 namespace
 {
+	RuntimeSupport::Version ToSupport(const REL::Version& a_version)
+	{
+		return { a_version.major(), a_version.minor(), a_version.patch(), a_version.build() };
+	}
+
 	void OnFrame();  // the F4SE permanent task, above
 }
 

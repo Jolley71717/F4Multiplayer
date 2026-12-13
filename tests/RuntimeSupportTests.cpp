@@ -32,24 +32,6 @@ TEST("RuntimeSupport: each game version is its runtime, and no other")
 	CHECK(Name(Kind::kAE) == "Anniversary");
 }
 
-TEST("RuntimeSupport: the old F4SE's query says yes on old-gen only")
-{
-	CHECK(QueryAccepts({ 1, 10, 163, 0 }, false));
-	CHECK(!QueryAccepts({ 1, 10, 163, 0 }, true));   // the Creation Kit
-	CHECK(!QueryAccepts({ 1, 10, 984, 0 }, false));  // next-gen: not declared yet
-	CHECK(!QueryAccepts({ 1, 11, 240, 0 }, false));  // the version data's business
-	CHECK(!QueryAccepts({ 1, 10, 162, 0 }, false));
-}
-
-TEST("RuntimeSupport: the save folder's name is asked of F4SE 0.7.1 and later only")
-{
-	CHECK(!HasSaveFolderName({ 0, 6, 23, 0 }));
-	CHECK(!HasSaveFolderName({ 0, 7, 0, 0 }));
-	CHECK(HasSaveFolderName({ 0, 7, 1, 0 }));
-	CHECK(HasSaveFolderName({ 0, 7, 9, 0 }));
-	CHECK(DEFAULT_SAVE_FOLDER == "Fallout4");
-}
-
 TEST("RuntimeSupport: permanent tasks come with F4SE 0.7, whatever the task interface's version says")
 {
 	// 0.6.23's task interface says version 2 too, without AddTaskPermanent: only F4SE's own version tells them apart.

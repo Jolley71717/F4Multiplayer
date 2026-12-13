@@ -69,23 +69,6 @@ namespace RuntimeSupport
 		}
 	}
 
-	// F4SE 0.6.x (old-gen) loads a plugin through F4SEPlugin_Query and never reads F4SEPlugin_Version; 0.7.x reads only
-	// the version data. The query says yes on old-gen 1.10.163 only, never in the editor: the other runtimes are taken
-	// or refused by the version data.
-	constexpr bool QueryAccepts(const Version& a_game, bool a_editor)
-	{
-		return !a_editor && a_game == OLD_GEN;
-	}
-
-	// The save folder's name (My Games\<name>) comes from F4SE from 0.7.1 on; older ones have no such call, and their
-	// game always uses "Fallout4".
-	constexpr bool HasSaveFolderName(const Version& a_f4se)
-	{
-		return a_f4se >= Version{ 0, 7, 1, 0 };
-	}
-
-	inline constexpr std::string_view DEFAULT_SAVE_FOLDER = "Fallout4";
-
 	// F4SE's task interface has AddTaskPermanent from F4SE 0.7.0 on. Its interface version does not say so: 0.6.23's is
 	// 2 as well (F4SETaskInterface::kInterfaceVersion, with AddTask and AddUITask only), so calling AddTaskPermanent there
 	// would jump through whatever follows its interface. Asked of F4SE's own version instead.
