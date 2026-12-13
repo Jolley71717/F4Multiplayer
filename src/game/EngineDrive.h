@@ -3,6 +3,7 @@
 #include "game/MotionDrive.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -200,7 +201,7 @@ namespace EngineDrive
 		kAir,      // ... its friend in the air
 		kGraph,    // ... its graph drives it
 		kStill,    // ... the engine's step holds it still (knocked down, getting up, reanimating, sitting)
-		kAgain,    // the engine's step with a zero step and no turn: it already took ours this frame
+		kAgain,    // the engine's step with its movement call skipped: it already took ours this frame
 	};
 
 	[[nodiscard]] inline Who Decide(const Facts& a_facts)
@@ -238,19 +239,35 @@ namespace EngineDrive
 	// not landed), or a take-off it has not called yet. JumpTell calls a jump only once its friend has risen 32 u (about
 	// 0.1 s in); till then the controller keeps the body on the ground, and the placed path then lifted it 32 u in one
 	// frame. So its friend's state in the air (kInAir) with their path more than TAKE_OFF above the body is a take-off too,
-	// held while the state stays in the air (placed, the body is on the path and the gap gone). A flicker of the state on
-	// flat ground has no gap, and a step off a ledge has the path below the body: both stay the engine's (its gravity
-	// drops the body; JumpTell calls the fall at 32 u).
+	// held while the state stays in the air (placed, the body is on the path and the gap gone), for TAKE_OFF_HOLD at most:
+	// a real jump is JumpTell's by then, while running up stairs the path is often that far above the body as the state
+	// flickers, and each such hold would place it and hand it back. Spent, it is not taken again before the state has left
+	// the air. A flicker of the state on flat ground has no gap, and a step off a ledge has the path below the body: both
+	// stay the engine's (its gravity drops the body; JumpTell calls the fall at 32 u).
 	inline constexpr float TAKE_OFF = 4.0f;
+	inline constexpr float TAKE_OFF_HOLD = 0.2f;  // s
 
 	struct TakeOff  // per puppet
 	{
-		bool up = false;
+		bool                     up = false;
+		bool                     spent = false;
+		MotionDrive::Clock::time_point since{};
 	};
 
-	[[nodiscard]] inline bool Airborne(TakeOff& a_takeOff, bool a_told, bool a_inAir, float a_pathAbove)
+	[[nodiscard]] inline bool Airborne(TakeOff& a_takeOff, bool a_told, bool a_inAir, float a_pathAbove, MotionDrive::Clock::time_point a_now)
 	{
-		a_takeOff.up = a_inAir && (a_takeOff.up || a_pathAbove > TAKE_OFF);
+		if (!a_inAir) {
+			a_takeOff = {};
+			return a_told;
+		}
+		if (!a_takeOff.up && !a_takeOff.spent && a_pathAbove > TAKE_OFF) {
+			a_takeOff.up = true;
+			a_takeOff.since = a_now;
+		}
+		if (a_takeOff.up && std::chrono::duration<float>(a_now - a_takeOff.since).count() > TAKE_OFF_HOLD) {
+			a_takeOff.up = false;
+			a_takeOff.spent = true;
+		}
 		return a_told || a_takeOff.up;
 	}
 

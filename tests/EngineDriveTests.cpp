@@ -424,22 +424,44 @@ TEST("EngineDrive: a swim state still wanted is given up, in the air for the air
 
 TEST("EngineDrive: a take-off is in the air before JumpTell calls it, a flicker on the flat and a ledge are not")
 {
+	using namespace std::chrono_literals;
+	const auto           t0 = MotionDrive::Clock::time_point{} + 1h;
+	const auto           at = [&](float a_s) { return t0 + std::chrono::duration_cast<MotionDrive::Clock::duration>(std::chrono::duration<float>(a_s)); };
 	EngineDrive::TakeOff takeOff;
 	// On the flat, the state flickering into the air with no gap to the path: the engine's.
-	CHECK(!EngineDrive::Airborne(takeOff, false, true, 0.5f));
-	CHECK(!EngineDrive::Airborne(takeOff, false, false, 0.0f));
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, 0.5f, at(0.0f)));
+	CHECK(!EngineDrive::Airborne(takeOff, false, false, 0.0f, at(0.02f)));
 	// Off a ledge: the path below the body, the engine's gravity drops it.
-	CHECK(!EngineDrive::Airborne(takeOff, false, true, -20.0f));
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, -20.0f, at(0.04f)));
 	// A jump: in the air with the path rising over the body, before JumpTell's 32 u.
-	CHECK(EngineDrive::Airborne(takeOff, false, true, EngineDrive::TAKE_OFF + 1.0f));
-	// Placed on the path next frame, the gap is gone: held while the state stays in the air.
-	CHECK(EngineDrive::Airborne(takeOff, false, true, 0.0f));
-	CHECK(EngineDrive::Airborne(takeOff, true, true, 0.0f));
+	CHECK(EngineDrive::Airborne(takeOff, false, true, EngineDrive::TAKE_OFF + 1.0f, at(0.06f)));
+	// Placed on the path next frame, the gap is gone: held while the state stays in the air ...
+	CHECK(EngineDrive::Airborne(takeOff, false, true, 0.0f, at(0.08f)));
+	// ... and JumpTell takes it over within the hold.
+	CHECK(EngineDrive::Airborne(takeOff, true, true, 0.0f, at(0.15f)));
+	CHECK(EngineDrive::Airborne(takeOff, true, true, 0.0f, at(0.6f)));
 	// Landed by the state: let go.
-	CHECK(!EngineDrive::Airborne(takeOff, false, false, 0.0f));
-	CHECK(!EngineDrive::Airborne(takeOff, false, true, 0.0f));
+	CHECK(!EngineDrive::Airborne(takeOff, false, false, 0.0f, at(0.62f)));
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, 0.0f, at(0.64f)));
 	// JumpTell's verdict alone is enough.
-	CHECK(EngineDrive::Airborne(takeOff, true, false, 0.0f));
+	CHECK(EngineDrive::Airborne(takeOff, true, false, 0.0f, at(0.66f)));
+}
+
+TEST("EngineDrive: a take-off JumpTell does not confirm is held 200 ms at most, and taken again only after the state lands")
+{
+	using namespace std::chrono_literals;
+	const auto           t0 = MotionDrive::Clock::time_point{} + 1h;
+	const auto           at = [&](float a_s) { return t0 + std::chrono::duration_cast<MotionDrive::Clock::duration>(std::chrono::duration<float>(a_s)); };
+	EngineDrive::TakeOff takeOff;
+	// Running up stairs, the state in the air and the path above the body: held ...
+	CHECK(EngineDrive::Airborne(takeOff, false, true, 10.0f, at(0.0f)));
+	CHECK(EngineDrive::Airborne(takeOff, false, true, 10.0f, at(0.19f)));
+	// ... no longer once 200 ms are up, and not again while the state stays in the air.
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, 10.0f, at(0.21f)));
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, 10.0f, at(0.5f)));
+	// The state on the ground again: a new take-off can be taken.
+	CHECK(!EngineDrive::Airborne(takeOff, false, false, 10.0f, at(0.52f)));
+	CHECK(EngineDrive::Airborne(takeOff, false, true, 10.0f, at(0.54f)));
 }
 
 TEST("EngineDrive: the calls from the loop over the high actors are counted")

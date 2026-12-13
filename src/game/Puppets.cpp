@@ -207,7 +207,7 @@ namespace Puppets
 		{
 			MotionDrive::Vec delta;
 			float            heading = 0.0f;
-			bool             turn = true;  // false: no turn (a zero step, the frame's second call)
+			bool             move = true;  // false: no movement call at all (the frame's second call)
 		};
 
 		struct Puppet
@@ -1316,7 +1316,8 @@ namespace Puppets
 		// (EngineDrive::Stilled: knocked, getting up, reanimating, sitting), its friend is in the air (EngineDrive::Airborne: the
 		// controller drops a step's height there), its graph drives it, a body too far off, or anything else: the engine's own
 		// step, and our update places it as before. A second time in one engine frame (the other caller), the engine's step with
-		// a zero step and no turn: its controller's walk would move it again with nothing of ours to put it back. Every other
+		// its movement call skipped: its controller's walk would move it again with nothing of ours to put it back, and a zero
+		// step would zero its velocity. Every other
 		// actor goes straight to the engine's.
 		void MoveStepHook(RE::Actor* a_this, float a_delta)
 		{
@@ -1386,7 +1387,7 @@ namespace Puppets
 					// ground by their states, not by the state, which flickers in and out of the air on flat ground; or a take-off
 					// JumpTell has not called yet: the state in the air with their path above the body (EngineDrive::Airborne).
 					facts.airborne = EngineDrive::Airborne(entry->takeOff, (entry->appliedFlags & Protocol::kInAir) != 0, (entry->target.flags & Protocol::kInAir) != 0,
-						here ? here->z - found.z : 0.0f);
+						here ? here->z - found.z : 0.0f, now);
 					facts.animationDriven = graphDrives;
 					who = EngineDrive::Decide(facts);
 					engineStats.Placed(who);
@@ -1399,9 +1400,10 @@ namespace Puppets
 						fed = entry->fed;
 					}
 					if (who == EngineDrive::Who::kAgain) {
-						// It took our step this frame already: the engine's step again moves it by nothing, with no turn (its
-						// movement controller's walk would move it a second time, and no update of ours puts it back).
-						entry->engineAsk = EngineAsk{ {}, 0.0f, false };
+						// It took our step this frame already: the engine's step makes no movement call this time (its movement
+						// controller's walk would move it a second time, with no update of ours to put it back; a zero step would set the
+						// controller's velocity to nothing and stall it): the body keeps the velocity of the frame's real step.
+						entry->engineAsk = EngineAsk{ {}, 0.0f, false };  // move false: the call is skipped
 						entry->engineTook = false;
 						entry->engineDrives = true;
 					}
@@ -1491,14 +1493,23 @@ namespace Puppets
 				fed = entry->fed;
 				const auto local = EngineDrive::ToLocal(ask->delta, ask->heading);
 				// The step asked; what the body really moved by is the update's to measure (it reads the body the call left).
-				entry->engineTally.Add({ local.x, local.y, local.z }, {});
+				if (ask->move) {
+					entry->engineTally.Add({ local.x, local.y, local.z }, {});
+				}
+			}
+			if (!ask->move) {
+				// The frame's second call, skipped: its legs given back over the movement controller's the step wrote.
+				if (fed) {
+					GiveLegs(a_this, *fed);
+				}
+				return true;
 			}
 			if (fed) {
 				GiveLegs(a_this, *fed);
 			}
 			const auto          local = EngineDrive::ToLocal(ask->delta, ask->heading);
 			const RE::NiPoint3A delta{ local.x, local.y, local.z };
-			const RE::NiPoint3  turn{ 0.0f, 0.0f, ask->turn ? EngineDrive::TurnBy(a_this->data.angle.z, ask->heading) : 0.0f };
+			const RE::NiPoint3  turn{ 0.0f, 0.0f, EngineDrive::TurnBy(a_this->data.angle.z, ask->heading) };
 			originalApplyMovement(a_this, a_timeDelta, delta, turn);
 			if (fed) {
 				GiveLegs(a_this, *fed);

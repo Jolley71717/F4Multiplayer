@@ -357,7 +357,8 @@
   - its friend is off the ground by JumpTell's verdict below (a jump or fall told its graph by their height, and not
     landed; not their state's `kInAir`, which flips every 30-300 ms on flat ground), or taking off before JumpTell calls
     the jump at a 32 u rise: their state in the air with their path over 4 u above the body, held while the state stays
-    in the air (EngineDrive::Airborne; a flicker on flat ground has no such gap, a step off a ledge has the path below):
+    in the air for 200 ms at most, JumpTell confirming a real jump by then (running up stairs, the path is often that
+    far above the body as the state flickers), and taken again only once the state has landed (EngineDrive::Airborne; a flicker on flat ground has no such gap, a step off a ledge has the path below):
     the controller would drop the step's height, so a jump's arc is placed as today (with `engine air`), `placedAir`;
   - its graph drives it (Actor+0x43C bit 8, +C67430: the step asks the movement call nothing then), `placedGraph`, its
     legs given again after the engine's step;
@@ -365,8 +366,8 @@
   +C66160 has a third caller, a loop over the process lists' highActorHandles (+DA9EE0, run when ProcessLists+0x215 is
   set; its call at +DA9FEF) with no Actor::Update after it. Each step is stamped with its engine frame (the frame timer's
   last time), and our update takes only its own frame's. A second step in one frame (`again`) is the engine's step with
-  a zero step and no turn: let through, its movement controller's walk would move the body a second time, with nothing of
-  ours to put it back. The calls from that loop are counted (`fromLoop`, by the return address of +C66160's caller).
+  its movement call skipped: let through, its movement controller's walk would move the body a second time, with nothing
+  of ours to put it back, and a zero step would set the controller's velocity to nothing and stall the body. The calls from that loop are counted (`fromLoop`, by the return address of +C66160's caller).
   A placed frame after one the engine moved glides on from where the engine left the body (EngineDrive::HandBack), not
   from where its step was aimed. With `move on` the steps go by the time the update runs (`clock frame` is ignored), so
   an engine frame and a placed one after it are on one clock.
