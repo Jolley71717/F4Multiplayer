@@ -1071,7 +1071,13 @@ so first, and its next state says it is back:
   Every change of hands restarts the NPC's AI in the game that takes it (from where that game's copy stood, a delay
   behind) and makes a copy of the game that had it, which jumps to the new runner's: `hands=` counts the changes and
   those within 10 s of the last (`NpcHands.h`, game-free and tested; a hit takes an NPC over, 5 s apart at most, and
-  two players shooting one traded it every 5 s until the runner's own hits kept it), with the quick ones logged. `ownedBlocked=` is NPCs we run found with
+  two players shooting one traded it every 5 s until the runner's own hits kept it), with the quick ones logged. A hand-off
+  (a release and the claim after it) counts from the game that ran it, timed from when that game got it: timed from the
+  release, every hand-off was a quick change from "player 0". None of our hand-offs (nearer player, friend beside it, our game
+  stopped) lets go of one in a scene here, one a player talks to, or one that changed hands within its hold (15 s, doubled for
+  each change within 60 s of the last, 2 min at most); our scene's takeover of a friend's NPC waits for the same hold and for a
+  friend's talk with it to end, and so does our companion claim for the talk (`NpcHands::Stay`, `kept=` in `net status`).
+  `ownedBlocked=` is NPCs we run found with
   their movement blocked (a script's doing, or a copy's flag left on one; logged once each), `fightStandIns=` how many
   of ours fight a friend's stand-in, which can't be hurt or pushed aside. `mirror <ref>` ends with the engine's AI
   facts for any NPC (`ai:` process level, current package and its type, combat target, movement blocked, sit state),
@@ -5240,8 +5246,26 @@ a Say Once, a stage's side effects) could happen in both games. Now whoever star
   and then hears the other's. A game whose own conversation is claimed too (`Decide` with `claimed`) keeps it only when its player
   id is the lower one, which both games compute the same way: one conversation stays, the other is ended as above, at the latest
   a status round trip later.
-- The server relays the status as it does any (`handleStatus`) and keeps nothing more: the claim lives and ends with the status.
+- The server relays the status as it does any (`handleStatus`), and keeps the latest of each player's: while the status of the
+  player whose game runs an NPC names it (heard within 8 s), nobody takes that NPC over, by a hit, a talk or a companion claim
+  (`handleClaims`; the log says "takeover of <id> refused: player N, whose game runs it, is talking to it"). Moved mid-conversation,
+  its AI started over in the taker's game and the talker's speaker became a copy with no AI. The claim lives and ends with the status.
   Not covered: a quest scene one game plays that holds the other game's player without a dialogue menu (ForeignScene's case).
+
+### A conversation with no way out is ended (src/game/StalledDialogue.h, Dialogue.cpp)
+
+The dialogue menu takes the player's answer, and Tab, only while `MenuTopicManager::allowInput` is set: the manager's update
+(+BAF9C0, ID 2227151) sets it once the player's scene has a player-dialogue action ready in its current phase (+639680, ID
+2206872). With it off the buttons only skip a line (+1043720, ID 2248680), and only the scene going on or the speaker's own
+dialogue update (Actor::UpdateInDialogue, +C7BF40, ID 2229971) ends the conversation. A scene whose speaker another game runs (a
+copy here, no AI) never goes on: a joiner sat in Codsworth's conversation for six minutes, Tab and Esc dead, after he changed
+hands around them. So in a session (never in the game's opening) a conversation with input off is watched for progress (a line, the
+speaker or scene changing, the scene's phase moving on): none for 45 s, or 15 s when its speaker or scene is another game's, and it
+is ended the game's way, `MenuTopicManager::SpeakerShutMenu` (+BB0720, ID 2227155, as the engine's own ends call it: the speaker
+let go, the player walked out of a player-dialogue scene, the reset, the menu closed). A loading screen or a menu that stops the
+game (a barter the conversation opened) is no part of the wait. The same scene opening it again within 20 s is ended again after
+5 s, with the scene stopped (its quest's stages held back 10 s, as a foreign scene's); three ends at most, then an error line.
+`dialogue` shows `stalled=` ends/the game's way/scenes stopped and `stillFor=`.
 
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
