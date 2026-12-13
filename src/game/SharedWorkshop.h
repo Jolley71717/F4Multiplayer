@@ -58,6 +58,16 @@ namespace SharedWorkshop
 		return a_ruleOn && a_inSession && a_host;
 	}
 
+	// Whether the console's ScrapAll is refused: in a session, on any game but the host's. Its execute (+5FA9A0, ID 2205648)
+	// scraps (Workshop::ScrapReference, +393F30) or stores (Workshop::DestroyItem, +393220) every scrappable reference in the
+	// loaded cells around the nearest workbench (+37D070, ID 2194876), with none of the scrap or store hooks hearing it: on a
+	// friend's game every copy of the host's pieces there would go, here only. The host's game, or a game out of a session,
+	// runs it as the game does (the host's scraps are its own, reported by their destroyed events). Whatever the rule.
+	[[nodiscard]] constexpr bool RefusesScrapAll(bool a_inSession, bool a_host)
+	{
+		return a_inSession && !a_host;
+	}
+
 	// ---- A friend's E at the host's workbench --------------------------------------------------------------
 
 	// What a friend's game knows as its player activates a reference (TESObjectREFR::ActivateRef, as it sends the scripts' event).

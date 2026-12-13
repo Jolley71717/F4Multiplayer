@@ -4115,6 +4115,8 @@ namespace WorkshopSync
 		std::atomic<std::uint32_t> scrapsRefused{ 0 };  // and XButton (Scrap) on a copy (the host's setting off, or its scrap asked already)
 		std::atomic<std::uint32_t> scrapsAsked{ 0 };    // the scrap confirmation's Yes on a copy: asked of the host, nothing scrapped here
 		std::atomic<std::uint32_t> storesAsked{ 0 };    // the store box's Yes on a copy: asked of the host, nothing stored here
+		std::atomic<std::uint32_t> scrapAllRefused{ 0 };  // the console's ScrapAll refused (InstallScrapAll: a friend's game in a session)
+		std::atomic<std::uint32_t> scrapAllRun{ 0 };      // ...and run as the game does (the host's game, or out of a session)
 		// A move (SharedMove). Picking a copy up is on (the rig proved the engine's grab on a copy, sharedws-move); wsmode grab off is the
 		// dev switch that refuses the grab key on a copy as it was before the move.
 		std::atomic<bool>          grabsCopies{ true };
@@ -10638,9 +10640,9 @@ namespace WorkshopSync
 
 	std::string DescribeShared()
 	{
-		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} wiresOffUncounted={} wiresCountedAtRemoval={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
+		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapAllRefused={} scrapAllRun={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} wiresOffUncounted={} wiresCountedAtRemoval={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
 			HostRules::Get().sharedWorkshop, EditAllowed(), sharedDev ? (*sharedDev ? "on" : "off") : "host", hostId.load(), hostGone, HandsOver(), Serves(), picksInstalled, pickRuns.load(), pickCopyHits.load(), pickCopyRefused.load(), filterAdmitted.load(), filterOtherBench.load(), standInsPassed.load(), picksAdmitted.load(), wirePickRuns.load(), wireTargets.load(), wireFilterCopyYes.load(), wireFilterCopyNo.load(), grabsRefused.load(),
-			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
+			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapAllRefused.load(), scrapAllRun.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
 			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted, wiresOffUncounted, wiresCountedAtRemoval,
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
 		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
@@ -10823,6 +10825,56 @@ namespace WorkshopSync
 		originalNearbyBlocked = reinterpret_cast<BlockedFn>(trampoline.write_call<5>(keySite, &NearbyBlockedHook));
 		REX::INFO("WorkshopSync: the workshop key's search hooked ({:X}+{:X}): it opens workshop mode at the host's settlement too", FIND_NEARBY_WORKSHOP.address(),
 			FIND_NEARBY_BLOCKED_CALL);
+	}
+
+	namespace
+	{
+		// The console's ScrapAll: its command table entry (+2F03FA0) names its execute, +5FA9A0 (ID 2205648), which runs
+		// +37D070 (ID 2194876): the nearest workbench made current, and every scrappable reference in the loaded cells scrapped
+		// (Workshop::ScrapReference, +393F30) or stored (Workshop::DestroyItem, +393220), none of it through workshop mode's
+		// keys, so none of our scrap or store hooks hears it. On a friend's game in a session it would scrap or store every copy
+		// of the host's pieces there, in that game alone (SharedWorkshop::RefusesScrapAll): refused there, said in the console
+		// and the log. The command's execute pointer is swapped for ours, as the table holds it.
+		constexpr REL::ID SCRAP_ALL_EXECUTE{ 2205648 };
+
+		RE::SCRIPT_FUNCTION::ExecuteFunction_t* originalScrapAll = nullptr;
+
+		bool ScrapAllHook(const RE::SCRIPT_PARAMETER* a_parameters, const char* a_compiledParams, RE::TESObjectREFR* a_refObject, RE::TESObjectREFR* a_container,
+			RE::Script* a_script, RE::ScriptLocals* a_scriptLocals, float& a_returnValue, std::uint32_t& a_offset)
+		{
+			// Console commands run on the main thread, where hosting is set (SharedFrame).
+			if (SharedWorkshop::RefusesScrapAll(HostRules::InSession(), hosting)) {
+				scrapAllRefused.fetch_add(1);
+				REX::INFO("WorkshopSync: the console's ScrapAll refused: in a session on a friend's game it would scrap or store the copies of the host's pieces here alone");
+				if (const auto console = RE::ConsoleLog::GetSingleton()) {
+					console->AddString("ScrapAll is off in a multiplayer session on a friend's game: it would scrap the host's pieces in this game only.\n");
+				}
+				return true;
+			}
+			scrapAllRun.fetch_add(1);
+			return originalScrapAll(a_parameters, a_compiledParams, a_refObject, a_container, a_script, a_scriptLocals, a_returnValue, a_offset);
+		}
+	}
+
+	void InstallScrapAll()
+	{
+		if (originalScrapAll) {
+			return;
+		}
+		const auto command = RE::SCRIPT_FUNCTION::LocateConsoleCommand("ScrapAll");
+		if (!command) {
+			REX::WARN("WorkshopSync: the console's ScrapAll not found; not watched, so in a session on a friend's game it would scrap the host's pieces there");
+			return;
+		}
+		const auto current = reinterpret_cast<std::uintptr_t>(command->executeFunction);
+		if (current != SCRAP_ALL_EXECUTE.address()) {
+			REX::WARN("WorkshopSync: the console's ScrapAll runs {:X}, not 1.11.240's {:X} (another plugin's patch?); not watched, so in a session on a friend's game it would scrap the host's pieces there",
+				current, SCRAP_ALL_EXECUTE.address());
+			return;
+		}
+		originalScrapAll = command->executeFunction;
+		REL::WriteSafeData(reinterpret_cast<std::uintptr_t>(&command->executeFunction), reinterpret_cast<std::uintptr_t>(&ScrapAllHook));
+		REX::INFO("WorkshopSync: the console's ScrapAll watched ({:X}): refused in a session on a friend's game", current);
 	}
 
 	std::string DescribeBenchUse()

@@ -67,6 +67,14 @@ TEST("shared workshop: a friend's game hands over under the host's rule in a ses
 	CHECK(!Serves(true, false, true));
 }
 
+TEST("shared workshop: the console's ScrapAll is refused on a friend's game in a session, whatever the rule, and runs as the game does otherwise")
+{
+	CHECK(RefusesScrapAll(true, false));    // a friend's game: the host's pieces' copies would go here alone
+	CHECK(!RefusesScrapAll(true, true));    // the host's game: its scraps are its own, reported as any
+	CHECK(!RefusesScrapAll(false, false));  // out of a session: the game's own command
+	CHECK(!RefusesScrapAll(false, true));
+}
+
 TEST("shared workshop: requests are numbered on from where they start, answered once by number, expire unanswered, and know their pending pieces")
 {
 	Requests   requests{ 0 };  // (a known start: a game's own starts anywhere, Requests::FirstNumber)
