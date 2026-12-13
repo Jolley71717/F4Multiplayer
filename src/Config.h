@@ -288,6 +288,11 @@ namespace Config
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = 7790;
 
+		// The engine trace's probes put in at the first frame and recorded from then (sEngineTrace: a comma list of
+		// trace/Probes.h's names, or all; docs/ENGINE-TRACE.md). A rig and developer key, not in the shipped ini, and
+		// honoured only with bDevChannel: otherwise nothing is patched until the dev channel's `enginetrace on`.
+		std::string engineTrace;
+
 		// Two sets of settings are the same when every one of them is (the tests: a key at its default reads as a missing key).
 		bool operator==(const Settings&) const = default;
 	};

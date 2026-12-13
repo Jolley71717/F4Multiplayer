@@ -1,6 +1,7 @@
 #include "game/Drop3D.h"
 
 #include "MainThread.h"
+#include "trace/Mark.h"
 
 #include <array>
 #include <format>
@@ -22,6 +23,10 @@ namespace Drop3D
 		std::uint32_t rebuildsNotRun = 0;   // stand-ins disabled with the very tree they had when asked to rebuild it
 		std::uint32_t rebuiltSameRoot = 0;  // ... with all of it new but the root at the old address
 		constexpr std::uint32_t LOG_MOST = 300;
+
+		// The engine trace names a held root by the low 32 bits of its address: hold and release pair on it, and the hold
+		// carries the reference's form ID as its extra.
+		std::uint32_t RootTag(const RE::NiAVObject* a_root) { return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(a_root)); }
 
 		// Roots held through the engine's next task drain (Hold), with the frame of ours each was held in.
 		std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, std::uint64_t>> held;
@@ -82,17 +87,25 @@ namespace Drop3D
 		// Held already (Note after Hold, or two teardowns in one frame): its hold starts again from this frame.
 		if (const auto it = std::ranges::find_if(held, [&](const auto& a_held) { return a_held.first.get() == root; }); it != held.end()) {
 			it->second = frames;
+			Trace::Mark(Trace::MarkId::kDrop3DHold, RootTag(root), a_ref->GetFormID());
 			return;
 		}
 		held.emplace_back(RE::NiPointer<RE::NiAVObject>(root), frames);
 		++heldEver;
 		heldMost = (std::max)(heldMost, static_cast<std::uint32_t>(held.size()));
+		Trace::Mark(Trace::MarkId::kDrop3DHold, RootTag(root), a_ref->GetFormID());
 	}
 
 	void Frame()
 	{
 		++frames;
-		std::erase_if(held, [](const auto& a_held) { return a_held.second + HOLD_FRAMES <= frames; });
+		std::erase_if(held, [](const auto& a_held) {
+			if (a_held.second + HOLD_FRAMES > frames) {
+				return false;
+			}
+			Trace::Mark(Trace::MarkId::kDrop3DRelease, RootTag(a_held.first.get()));
+			return true;
+		});
 	}
 
 	void Note(Drop3DJournal::What a_what, RE::TESObjectREFR* a_ref, std::uint32_t a_player, std::optional<std::chrono::steady_clock::duration> a_sinceRebuild)

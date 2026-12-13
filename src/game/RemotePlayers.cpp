@@ -1,5 +1,6 @@
 ﻿#include "game/RemotePlayers.h"
 #include "game/ArmorFrames.h"
+#include "trace/Mark.h"
 #include "game/ClickWatch.h"
 #include "game/DeferredDelete.h"
 #include "game/Drop3D.h"
@@ -280,6 +281,7 @@ namespace RemotePlayers
 			Release(a_grave, a_ref);
 			FriendBot::BeforeRefGoes(a_ref);  // first: the disable frees its AI process, which the player's package may still name
 			EffectTasks::Retire(a_ref);  // the disable frees its effects with its AI process: a refresh queued for one is skipped (EffectTask.h)
+			Trace::Mark(Trace::MarkId::kDisable, a_ref->GetFormID());  // the engine trace's ring, when it records
 			a_ref->Disable();
 			a_grave.disabledAt = a_now;
 		}
