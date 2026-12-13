@@ -36,6 +36,12 @@ namespace WorkshopSync
 	// of the vanilla refusal, without their game claiming anything. At plugin load (it takes a trampoline call stub); no-op
 	// after. The site's bytes are checked first: not patched unless they are as 1.11.240 has them (vanilla's refusal then).
 	void InstallBenchUse();
+
+	// Watches the console's ScrapAll (its execute in the console commands' table swapped for ours): in a session on a friend's
+	// game it is refused (it would scrap or store the copies of the host's pieces there, past every scrap and store hook;
+	// SharedWorkshop::RefusesScrapAll), said in the console and the log. At plugin load; no-op after. Not watched unless the
+	// command runs 1.11.240's execute (another plugin's patch is left as it is).
+	void InstallScrapAll();
 	// Dev (wsmode): the workbench activation's counts.
 	[[nodiscard]] std::string DescribeBenchUse();
 

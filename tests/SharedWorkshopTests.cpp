@@ -67,6 +67,14 @@ TEST("shared workshop: a friend's game hands over under the host's rule in a ses
 	CHECK(!Serves(true, false, true));
 }
 
+TEST("shared workshop: the console's ScrapAll is refused on a friend's game in a session, whatever the rule, and runs as the game does otherwise")
+{
+	CHECK(RefusesScrapAll(true, false));    // a friend's game: the host's pieces' copies would go here alone
+	CHECK(!RefusesScrapAll(true, true));    // the host's game: its scraps are its own, reported as any
+	CHECK(!RefusesScrapAll(false, false));  // out of a session: the game's own command
+	CHECK(!RefusesScrapAll(false, true));
+}
+
 TEST("shared workshop: requests are numbered on from where they start, answered once by number, expire unanswered, and know their pending pieces")
 {
 	Requests   requests{ 0 };  // (a known start: a game's own starts anywhere, Requests::FirstNumber)
@@ -853,6 +861,62 @@ TEST("shared workshop: the host strings a friend's wire with the connection last
 	CHECK(!DecidesEndPower(WireStep::kRadiatorWireless));
 	constexpr std::array<WireStep, 3> RADIATORS_FIRST{ WireStep::kSpline, WireStep::kRadiatorWireless, WireStep::kConnect };
 	CHECK(!KeepsEndPower(RADIATORS_FIRST));
+}
+
+TEST("shared workshop: a host's wire for a friend that goes before it was counted takes nothing out of the budget, whoever removes it")
+{
+	// Counted already: taken out, by us or the engine.
+	CHECK(Uncount(false, false) == WireUncount::kRemove);
+	CHECK(Uncount(false, true) == WireUncount::kRemove);
+	// Never counted: our removal skips Budget::RemoveObject; the engine's (DestroyItem) can't be skipped, so it is counted
+	// first at its destroyed event and the removal nets to nothing.
+	CHECK(Uncount(true, false) == WireUncount::kSkip);
+	CHECK(Uncount(true, true) == WireUncount::kCountFirst);
+
+	// The budget, in step: the wire strung (waiting to be counted), then gone before CountWiresLater, each way. It drifted
+	// down by one wire each time when every removal took it out.
+	for (const bool engine : { false, true }) {
+		std::int64_t budget = 10;  // the settlement's other pieces
+		switch (Uncount(true, engine)) {
+		case WireUncount::kRemove:
+			--budget;
+			break;
+		case WireUncount::kSkip:
+			break;
+		case WireUncount::kCountFirst:
+			++budget;  // counted at the destroyed event
+			--budget;  // the engine's removal right after it
+			break;
+		}
+		CHECK(budget == 10);
+	}
+
+	// The destroyed event counts a waiting wire only for the engine's removal: our own RemoveWire raises the event for the
+	// wire it removes, and leaves it waiting for its Unbuild to skip. Counted at the event, its add would go to one set of
+	// totals (the current workbench's) and Unbuild's removal come from another (the wire's bench).
+	CHECK(CountsAtDestroyed(true, false));
+	CHECK(!CountsAtDestroyed(true, true));
+	CHECK(!CountsAtDestroyed(false, false));
+	CHECK(!CountsAtDestroyed(false, true));
+
+	// Our RemoveWire, in step: the event first, then Unbuild. Each set of totals ends where it began.
+	std::int64_t current = 10;  // the totals an add at the event would land in
+	std::int64_t bench = 10;    // the totals Unbuild's BudgetScope removes from
+	bool         waiting = true;
+	if (CountsAtDestroyed(waiting, true)) {
+		++current;
+		waiting = false;
+	}
+	switch (Uncount(waiting, false)) {
+	case WireUncount::kRemove:
+		--bench;
+		break;
+	case WireUncount::kSkip:
+	case WireUncount::kCountFirst:
+		break;
+	}
+	CHECK(current == 10);
+	CHECK(bench == 10);
 }
 
 TEST("shared workshop: the host's wire for a friend gathers a pylon's receivers in range after the connection, as the engine's own wiring does, so a light under the pylon is lit in both games")
