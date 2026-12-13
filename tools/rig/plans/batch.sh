@@ -85,8 +85,56 @@
 #              stops by itself within 40 s; 1 not
 #   nukawalk   both players walk in to the job's CenterMarker (real movement; put 5000 u out first by console, said, when
 #              farther than 7000 u). Exit 0 when stage 11 is done in both games within 150 s; 1 not
+# Batch C (plans/batch-c.plan). Every console placement and set-up is said in the output, as above.
+#   etrace on <probe,...> [players|all] [<ring probe,...>|none]   both games' engine trace (dev enginetrace): recording off,
+#              the ring cleared, only the ring probes kept in the ring (default: the probes; none: counts only), the actor
+#              filter set (default all), and recording on for the probes. Exit 0; 1 when a game answered with an error
+#   etrace off <tag>               both games' recording off and dumped (the per-probe EngineTrace lines into the log); each
+#              game's F4Multiplayer_enginetrace.csv copied to etrace-<tag>-host.csv and -vm.csv in the run folder. Exit 0
+#   wholelog <host|vm> has|none <regex>   that game's whole plugin log from its start (lines before the plan's run mark too:
+#              load-time lines): exit 0 when a line matches (has) or none does (none), 1 not, 2 when the log could not be read
+#   wholelog <host|vm> only <regex> <allowed>   exit 0 when every line matching regex also matches allowed, 1 not
+#   lvlroll    leveled items rolled in the host's game: three raiders placed by the host's console (placeatme EncRaider02 3,
+#              said; their gear comes from leveled lists), then disabled and deleted by console. The item-roll counters of
+#              both games (itemPickLevels, itemUseAllLevels) are printed before and after. Exit 0 once placed; 2 none placed
+#   weaponswap on|bare             the host's `weapontail on|bare`; the VM's player given a 10mm pistol and a laser pistol
+#              with ammo (console additem, said), the 10mm equipped and drawn (dev equipstack, draw on); then for the laser
+#              and back to the 10mm: equipped with the weapon out (no holster), the host's stand-in's hands read (dev equipped),
+#              and five real clicks fired facing away. Exit 0 when the stand-in held each new weapon within 10 s and its graph
+#              took an attack with it (WeaponFire replayed= played part rose); 1 not; 2 no scene. weapontail on again after
+#   jitter off|on                  the host's `puppetdrive move off|on`, then repro/standin-jitter.sh vm (the VM moves, the
+#              host watches; real keys and walks) into <run folder>/jitter-<mode>; the report's stand-in lines and the host's
+#              puppetdrive counters after are kept (jitter-<mode>-report.txt, -counts.txt). Exit 0: REPRO NO (every flat leg
+#              drawn within the bars); 1: REPRO YES; 2: VOID
+#   jittercheck mode|along|stalls  on the two jitter runs: mode, the off run's stand-in was moved by the engine on no frame
+#              and the on run's on some (jitter.awk's drive line, mode 3); along, every on-run leg's engine-moved line has
+#              the body's step on the ask a frame before along 0.8-1.2 and across within 0.2; stalls, when the on run's
+#              fromLoop > 0 every flat leg's D stalls are at most the off run's plus 1 point. Exit 0, 1 not, 3 nothing to read
+#   stairs off|on                  the host's `puppetdrive move off|on`; the VM walks up the stairs at STAIRS_AT ("x1 y1 x2
+#              y2", from x1 y1 to x2 y2 and back: real movement), both games traced (`trace start 240 probe`). Exit 0 when the
+#              host's stand-in meets jitter.awk's V bars and, with move on, placedAir rose by at most a twentieth of moved; 1
+#              not; 3 when the walk rose under 40 u (no stairs there); 2 no scene
+#   swim off|on                    the host's `puppetdrive move off|on`; the VM walks into the river at SWIM_AT ("wx wy sx
+#              sy": the water, then the bank), swims, walks back out and jumps (real W and Space). Exit 0 when the host's
+#              stand-in's character controller state is 0 (on the ground) 4 s after (dev ccflags); 1 not; 3 the VM's player
+#              never swam (no water reached); 2 no scene
+#   heirmove   a friend's stash in the host's crate, the crate moved over a cell edge: the host's crate built 450 u south of
+#              the edge y=90112 (setpos of both players and wsreport place, said); the VM walks to its copy and puts stimpaks
+#              and RadAway in (console additem, dev storage put); the host moves its crate 300 u past the edge (dev wsmove:
+#              the host's own move, no grab, said). Exit 0 when the VM's new copy holds the stash, the VM's pockets and the
+#              host's crate are as before; 1 not; 2 no scene. The host scraps its crate after (what it held to the VM: taken
+#              back out by console)
+#   freshwire  a friend's scrap of a wire's end right as the host strings the wire: the host builds a generator and a
+#              construction light at Sanctuary (setpos and wsreport place, said); with the host's `wsmode hold` the VM asks a
+#              wire between their copies (dev wswire) and the light's scrap (dev wsscrap); `wsmode serve` makes both. Exit 0
+#              when the host's wiresOffUncounted or wiresCountedAtRemoval rose and Sanctuary's triangle and draw budget is
+#              back to what it was before the light; 1 the budget drifted; 3 the wire was made outside the 500 ms window or
+#              not at all (nothing tested); 2 no scene. The host scraps what is left
+#   scrapall   the VM's console ScrapAll in the session: the host builds a generator (setpos and wsreport place, said), the VM
+#              has its copy, the VM's dev console runs ScrapAll. Exit 0 when the VM's scrapAllRefused rose and the host's
+#              generator and the VM's copy both still stand; 1 not; 2 no scene. The host scraps its generator after
 # An unknown command prints this header and touches no game (lib.sh, sourced below, turns the games' autosaves off)
-case "$1" in menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
 cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=batch-$1
 . ./lib.sh
@@ -527,5 +575,286 @@ nukawalk)
 	for t in $(seq 1 20); do done11 host "$Q" && done11 vm "$QV" && break; sleep 3; done
 	echo "stage 11: host $(done11 host "$Q" && echo done || echo 'not done'), vm $(done11 vm "$QV" && echo done || echo 'not done')"
 	done11 host "$Q" && done11 vm "$QV" ;;
+etrace)
+	case "$2" in
+	on)
+		list=$3; filt=${4:-all}; ring=${5:-$3}
+		[ -n "$list" ] || { echo "etrace on <probe,...> [players|all] [<ring probe,...>|none]"; exit 2; }
+		bad=0
+		for w in host vm; do
+			dc $w "enginetrace off" >/dev/null; dc $w "enginetrace clear" >/dev/null; dc $w "enginetrace ring none" >/dev/null
+			r1=$(dc $w "enginetrace only $filt"); r2=""; [ "$ring" = none ] || r2=$(dc $w "enginetrace ring $ring"); r3=$(dc $w "enginetrace on $list")
+			echo "$w: enginetrace on $list (filter $filt): ${r3:0:260}"
+			case "$r1 $r2 $r3" in *error*) echo "$w: an error: only '${r1:0:120}' ring '${r2:0:120}' on '${r3:0:120}'"; bad=1 ;; esac
+		done
+		exit $bad ;;
+	off)
+		tag=${3:-step}
+		for w in host vm; do dc $w "enginetrace off" >/dev/null; echo "$w: $(dc $w 'enginetrace dump' | cut -c1-200)"; done
+		sleep 1
+		cp -f "$HOST_F4SE/F4Multiplayer_enginetrace.csv" "$OUTD/etrace-$tag-host.csv" 2>/dev/null || echo "host: no F4Multiplayer_enginetrace.csv"
+		scp -q -i "$VM_KEY" "$VM_SSH:$VM_F4SE/F4Multiplayer_enginetrace.csv" "$OUTD/etrace-$tag-vm.csv" || echo "vm: no F4Multiplayer_enginetrace.csv"
+		echo "kept: $OUTD/etrace-$tag-host.csv, $OUTD/etrace-$tag-vm.csv"
+		exit 0 ;;
+	*) echo "etrace on <probe,...> [players|all] [<ring probe,...>|none] | etrace off <tag>"; exit 2 ;;
+	esac ;;
+wholelog)
+	who=$2; how=$3; re=$4; allow=$5
+	case "$who/$how" in host/has|host/none|host/only|vm/has|vm/none|vm/only) ;; *) echo "wholelog <host|vm> has|none|only <regex> [allowed]"; exit 2 ;; esac
+	[ -n "$re" ] || { echo "wholelog wants a regex"; exit 2; }
+	L=$(rlog "$who" | tr -d '\r')
+	[ -n "$L" ] || { echo "$who: the plugin log could not be read"; exit 2; }
+	hits=$(grep -E -- "$re" <<<"$L"); n=0; [ -n "$hits" ] && n=$(wc -l <<<"$hits")
+	echo "$who: $n lines /$re/ in the whole plugin log ($(wc -l <<<"$L") lines, from the game's start)"
+	[ -n "$hits" ] && head -3 <<<"$hits" | cut -c1-260
+	case "$how" in
+	has) [ "$n" -gt 0 ] ;;
+	none) [ "$n" = 0 ] ;;
+	only)
+		[ -n "$allow" ] || { echo "wholelog only wants the allowed regex"; exit 2; }
+		bad=$(grep -vE -- "$allow" <<<"$hits" | grep .)
+		[ -z "$bad" ] && exit 0
+		echo "$(wc -l <<<"$bad") of them not /$allow/:"; head -5 <<<"$bad" | cut -c1-260; exit 1 ;;
+	esac ;;
+lvlroll)
+	rolls() { local s; s=$(dc "$1" 'net status'); echo "itemRolls=$(field "$s" itemRolls) itemPickLevels=$(field "$s" itemPickLevels) itemUseAllLevels=$(field "$s" itemUseAllLevels) itemDraws=$(field "$s" itemDraws)"; }
+	echo "before: host $(rolls host) | vm $(rolls vm)"
+	S=$(standin host)
+	b0=$(dc host actors | grep -oE 'FF[0-9A-F]{6}' | sort -u)
+	echo "console set-up: the host places three raiders (player.placeatme $RAIDER02 3: their gear rolled from leveled lists)"
+	dc host "console player.placeatme $RAIDER02 3" >/dev/null; sleep 6
+	new=$(comm -13 <(echo "$b0") <(dc host actors | grep -oE 'FF[0-9A-F]{6}' | sort -u) | grep -v "^${S:-none}$")
+	echo "placed: $(echo $new)"
+	sleep 4; echo "after: host $(rolls host) | vm $(rolls vm)"
+	for r in $new; do dc host "console $r.disable" >/dev/null; dc host "console $r.markfordelete" >/dev/null; done
+	echo "console clean-up: the raiders disabled and marked for deletion"
+	[ -n "$new" ] || exit 2
+	exit 0 ;;
+weaponswap)
+	mode=$2; case "$mode" in on|bare) ;; *) echo "weaponswap on|bare"; exit 2 ;; esac
+	LASER=0009983B; CELLS=000C1897
+	t=$(dc host "weapontail $mode"); echo "the host's weapontail $mode: $t"
+	case "$t" in weapontail=*) ;; *) echo "no weapontail on the host's build"; exit 2 ;; esac
+	S=$(standin host); [ -n "$S" ] || { echo "no stand-in of the VM's player in the host's game"; dc host "weapontail on" >/dev/null; exit 2; }
+	holds() { dc host "equipped $S" | grep -q " $1 '"; }
+	played() { dc host 'net status' | grep -oE '(^| )replayed=[0-9]+/' | grep -oE '[0-9]+' | head -1; }
+	echo "console set-up: the VM's player is given a 10mm pistol, a laser pistol and their ammo (player.additem)"
+	for it in "$GUN 1" "$AMMO 200" "$LASER 1" "$CELLS 200"; do dc vm "console player.additem $it" >/dev/null; done; sleep 2
+	dc vm "draw off" >/dev/null; sleep 1.5; dc vm "equipstack $GUN 1" >/dev/null; sleep 2; dc vm "draw on" >/dev/null; sleep 3
+	holds $GUN || { echo "set-up: the stand-in $S does not hold the 10mm drawn: $(dc host "equipped $S" | cut -c1-200)"; dc vm "draw off" >/dev/null; dc host "weapontail on" >/dev/null; exit 2; }
+	ok=0
+	for w in $LASER $GUN; do
+		p0=$(played); t0=$(dc host weapontail)
+		echo "the VM equips $w with its weapon out (equipstack: no holster first)"; dc vm "equipstack $w 1" >/dev/null
+		i=0; while ! holds $w && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+		if holds $w; then echo "the host's stand-in $S holds $w after $((i / 2)) s"
+		else echo "the host's stand-in $S does not hold $w after 10 s: $(dc host "equipped $S" | cut -c1-200)"; ok=1; fi
+		dc vm focus >/dev/null; for k in 1 2 3 4 5; do dc vm "click 40" >/dev/null; sleep 0.5; done; sleep 2
+		p1=$(played); t1=$(dc host weapontail)
+		echo "five real clicks: the stand-in's graph took $(( ${p1:-0} - ${p0:-0} )) attacks (played ${p0:-?} -> ${p1:-?}); weapontail $t0 -> $t1"
+		[ "${p1:-0}" -gt "${p0:-0}" ] || { echo "the stand-in fired nothing with $w"; ok=1; }
+	done
+	dc vm "draw off" >/dev/null; dc host "weapontail on" >/dev/null
+	exit $ok ;;
+jitter)
+	mode=$2; case "$mode" in on|off) ;; *) echo "jitter off|on"; exit 2 ;; esac
+	r=$(dc host "puppetdrive move $mode"); case "$r" in error*|"") echo "puppetdrive move $mode: $r"; exit 2 ;; esac
+	echo "the host's puppetdrive move $mode: $(sed 's/.* move=/move=/' <<<"$r" | cut -c1-200)"
+	out=$OUTD/jitter-$mode; mkdir -p "$out"
+	echo "repro/standin-jitter.sh vm (the VM's player runs the course, the host watches) into $out"
+	REPRO_OUT=$out bash "$RIG/repro/standin-jitter.sh" vm > "$out/stdout.txt" 2>&1
+	cp -f "$out/report.txt" "$OUTD/jitter-$mode-report.txt" 2>/dev/null
+	dc host puppetdrive | sed 's/.* move=/move=/' > "$OUTD/jitter-$mode-counts.txt"
+	v=$(grep -oE 'REPRO: [A-Z]+ - .*' "$out/run.log" 2>/dev/null | tail -1); echo "$v"
+	grep -E '^== |^stand-in as |^  (D drawn path|V drawn vertical against|drive:|engine-moved:)' "$out/report.txt" 2>/dev/null | cut -c1-300
+	echo "the host's puppetdrive after: $(cut -c1-300 "$OUTD/jitter-$mode-counts.txt")"
+	case "$v" in "REPRO: NO"*) exit 0 ;; "REPRO: YES"*) exit 1 ;; *) exit 2 ;; esac ;;
+jittercheck)
+	# standin_lines <report> <regex>: the stand-in's own lines (jitter.awk's block labelled "stand-in as ..."), "<leg>|<line>"
+	standin_lines() { awk -v re="$2" '/^== / { leg = $0; sub(/^.* watches: /, "", leg); sub(/ .*$/, "", leg); cur = 0; next } /^stand-in as / { cur = 1; next } /^[^ ]/ { cur = 0 } cur && $0 ~ re { print leg "|" $0 }' "$1"; }
+	OFFR=$OUTD/jitter-off-report.txt; ONR=$OUTD/jitter-on-report.txt
+	[ -s "$OFFR" ] && [ -s "$ONR" ] || { echo "no jitter-off and jitter-on reports in $OUTD (run jitter off and jitter on first)"; exit 3; }
+	case "$2" in
+	mode)
+		offm=$(standin_lines "$OFFR" '^  drive:' | grep -oE 'moved by the engine [0-9]+' | grep -oE '[0-9]+$' | awk '{ s += $1 } END { print s + 0 }')
+		onm=$(standin_lines "$ONR" '^  drive:' | grep -oE 'moved by the engine [0-9]+' | grep -oE '[0-9]+$' | awk '{ s += $1 } END { print s + 0 }')
+		offe=$(standin_lines "$OFFR" '^  engine-moved:' | wc -l); one=$(standin_lines "$ONR" '^  engine-moved:' | wc -l)
+		echo "frames moved by the engine: move off $offm (engine-moved lines $offe), move on $onm (engine-moved lines $one)"
+		[ "$offm" = 0 ] && [ "$offe" = 0 ] && [ "$onm" -gt 0 ] && [ "$one" -gt 0 ] ;;
+	along)
+		lines=$(standin_lines "$ONR" '^  engine-moved:')
+		[ -n "$lines" ] || { echo "the on run has no engine-moved line (no frame moved by the engine)"; exit 3; }
+		bad=0
+		while IFS= read -r l; do
+			read -r a c <<<"$(grep -oE 'a frame before: along -?[0-9.]+ across -?[0-9.]+' <<<"$l" | grep -oE -- '-?[0-9.]+' | tr '\n' ' ')"
+			echo "${l%%|*}: the body's step on the ask a frame before: along $a across $c"
+			awk -v a="$a" -v c="$c" 'BEGIN { if (c < 0) c = -c; exit !(a != "" && a >= 0.8 && a <= 1.2 && c <= 0.2) }' || bad=1
+		done <<<"$lines"
+		exit $bad ;;
+	stalls)
+		fl=$(field "$(cat "$OUTD/jitter-on-counts.txt")" fromLoop)
+		echo "the on run's fromLoop=$fl (moves from the high actors' loop, no Actor::Update after)"
+		is_int "$fl" || { echo "no fromLoop= in the on run's puppetdrive counts"; exit 3; }
+		[ "$fl" = 0 ] && { echo "no move came from the loop: nothing to compare"; exit 0; }
+		bad=0
+		while IFS='|' read -r leg l; do
+			on=$(grep -oE 'stalls [0-9.]+%' <<<"$l" | grep -oE '[0-9.]+')
+			off=$(standin_lines "$OFFR" '^  D drawn path .what' | grep "^$leg|" | head -1 | grep -oE 'stalls [0-9.]+%' | grep -oE '[0-9.]+')
+			echo "$leg: D stalls move on ${on:-?}%, move off ${off:-?}%"
+			awk -v a="$on" -v b="$off" 'BEGIN { exit !(a != "" && b != "" && a <= b + 1) }' || bad=1
+		done <<<"$(standin_lines "$ONR" '^  D drawn path .what')"
+		exit $bad ;;
+	*) echo "jittercheck mode|along|stalls"; exit 2 ;;
+	esac ;;
+stairs)
+	mode=$2; case "$mode" in on|off) ;; *) echo "stairs off|on"; exit 2 ;; esac
+	read -r x1 y1 x2 y2 <<<"${STAIRS_AT:--80230 89870 -80230 90260}"
+	r=$(dc host "puppetdrive move $mode"); case "$r" in error*|"") echo "puppetdrive move $mode: $r"; exit 2 ;; esac
+	ID=$(pid_of vm); [ -n "$ID" ] || { echo "the VM's player number not read"; exit 2; }
+	cnt() { dc host puppetdrive | sed 's/.* move=/move=/'; }
+	echo "the VM walks to the foot of the stairs ($x1, $y1) (real movement)"
+	rwalk vm "$x1" "$y1" 60 0.8 || echo "the walk there ended: $WALKED"
+	z1=$(field "$(dc vm pos)" z); c0=$(cnt)
+	dc host "trace start 240 probe" >/dev/null; dc vm "trace start 240 probe" >/dev/null
+	rwalk vm "$x2" "$y2" 60 0.8 || echo "the walk up ended: $WALKED"
+	z2=$(field "$(dc vm pos)" z)
+	rwalk vm "$x1" "$y1" 60 0.8 || echo "the walk down ended: $WALKED"
+	trace_pair stairs-$mode; c1=$(cnt)
+	rise=$(awk -v a="$z1" -v b="$z2" 'BEGIN { if (a == "" || b == "") print ""; else printf "%d", b - a }')
+	echo "up the stairs: z $z1 -> $z2 (${rise:-?} u)"
+	ji=$(awk -f "$RIG/jitter.awk" -v who="ep$ID" -v label="stand-in as the host draws it (stairs, move $mode)" "$OUTD/stairs-$mode-host.csv" "$OUTD/stairs-$mode-vm.csv" 2>&1)
+	echo "$ji" | grep -E '^  (V|drive|engine-moved)' | cut -c1-300
+	m0=$(field "$c0" moved); m1=$(field "$c1" moved); a0=$(field "$c0" placedAir); a1=$(field "$c1" placedAir)
+	is_int "$m0" && is_int "$m1" && is_int "$a0" && is_int "$a1" || { echo "no moved= and placedAir= in the host's puppetdrive (a build without the engine move?): $(cut -c1-200 <<<"$c1")"; exit 2; }
+	dm=$((m1 - m0)); da=$((a1 - a0))
+	echo "the host's puppetdrive on the stairs: moved +$dm, placedAir +$da (after: $(grep -oE 'moved=[0-9]+ .*placedStill=[0-9]+' <<<"$c1" | head -1))"
+	is_int "$rise" && [ "${rise#-}" -ge 40 ] || { echo "the walk rose ${rise:-?} u: no stairs at STAIRS_AT ($x1 $y1 -> $x2 $y2)"; exit 3; }
+	bad=0
+	grep -qF '  V drawn vertical against' <<<"$ji" || { echo "no V line (too few frames moving up or down)"; bad=1; }
+	grep -F '  V drawn vertical against' <<<"$ji" | grep -q ' FAIL (bars' && { echo "the drawn height misses the V bars"; bad=1; }
+	if [ "$mode" = on ]; then
+		[ "$dm" -gt 0 ] || { echo "the engine moved the stand-in on no frame"; bad=1; }
+		[ $(( da * 20 )) -le "$dm" ] || { echo "placedAir +$da is more than a twentieth of moved +$dm"; bad=1; }
+	fi
+	exit $bad ;;
+swim)
+	mode=$2; case "$mode" in on|off) ;; *) echo "swim off|on"; exit 2 ;; esac
+	read -r wx wy sx sy <<<"${SWIM_AT:--78200 87100 -78500 88400}"
+	r=$(dc host "puppetdrive move $mode"); case "$r" in error*|"") echo "puppetdrive move $mode: $r"; exit 2 ;; esac
+	S=$(standin host); [ -n "$S" ] || { echo "no stand-in of the VM's player in the host's game"; exit 2; }
+	swims() { local m; m=$(field "$(dc vm pos)" moveMode); [ -n "$m" ] && (( (16#$m & 0x400) != 0 )); }
+	state() { field "$(dc host "ccflags $S")" state; }
+	echo "the VM walks into the river at ($wx, $wy) (real movement)"
+	bash "$RIG/walkto.sh" vm "$wx" "$wy" 1.0 80 90 2>&1 | tail -1; dc vm "pad unplug" >/dev/null
+	i=0; while ! swims && [ $i -lt 8 ]; do sleep 1; i=$((i + 1)); done
+	if ! swims; then
+		echo "the VM's player is not swimming at $(pos_of vm) (moveMode $(field "$(dc vm pos)" moveMode)): no water at SWIM_AT"
+		bash "$RIG/walkto.sh" vm "$sx" "$sy" 1.0 80 90 >/dev/null 2>&1; dc vm "pad unplug" >/dev/null; exit 3
+	fi
+	sleep 6; echo "swimming: the host's stand-in $S controller state=$(state); $(dc host puppetdrive | grep -oE 'swimStarts=[0-9/]+ swimStops=[0-9/]+' | head -1)"
+	echo "the VM swims back to the bank at ($sx, $sy) and jumps (real movement and Space)"
+	bash "$RIG/walkto.sh" vm "$sx" "$sy" 1.0 80 90 2>&1 | tail -1; dc vm "pad unplug" >/dev/null
+	dc vm focus >/dev/null; dc vm "key $VK_SPACE 80" >/dev/null; sleep 1.5; dc vm "key $VK_SPACE 80" >/dev/null; sleep 4
+	st=$(state)
+	echo "out of the water: the VM swims=$(swims && echo yes || echo no); the stand-in's controller state=$st (0 on the ground, 2 in the air, 5 swimming); $(dc host puppetdrive | grep -oE 'swimStarts=[0-9/]+ swimStops=[0-9/]+' | head -1)"
+	[ "$st" = 0 ] ;;
+heirmove)
+	ITEMS="00023736:5 00023742:4"; EDGE_Y=90112
+	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
+	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
+	echo "set-up: both players 450 u south of the cell edge y=$EDGE_Y, facing north (console setpos)"
+	place host $HX $((EDGE_Y - 450)) $HZ 0; place vm $((HX + 250)) $((EDGE_Y - 500)) $HZ 0; sleep 4
+	out=$(dc host "wsreport place $CRATE $BENCH"); H=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	[ -n "$H" ] || { echo "the host's crate was not placed: $out"; exit 2; }
+	sleep 2; dc host "wsfinish $H $BENCH" >/dev/null; sleep 3
+	wait_for 60 eval '[ -n "$(ws_copy_of vm "$H")" ]' || { echo "the VM made no copy of the host's crate $H in 60 s"; dc host "wsscrap $H" >/dev/null; exit 2; }
+	V=$(ws_copy_of vm "$H"); ri=$(dc host "refinfo $H")
+	hx=$(field "$ri" x); hy=$(field "$ri" y); hz=$(field "$ri" z); rz=$(field "$ri" rz)
+	echo "the host's crate $H at ($hx, $hy, $hz) cell $(field "$ri" cell); the VM's copy $V cell $(field "$(dc vm "refinfo $V")" cell)"
+	rwalk vm "${hx%.*}" "${hy%.*}" 120 0.8 || true; echo "the VM walks to it: $WALKED"
+	echo "console set-up: the VM's player given the stash (player.additem); put in with the menu's transfer (dev storage put)"
+	for it in $ITEMS; do dc vm "console player.additem ${it%%:*} ${it##*:}" >/dev/null; done; sleep 2
+	for it in $ITEMS; do echo "  put ${it%%:*}: $(dc vm "storage put $V ${it%%:*} ${it##*:}" | cut -c1-120)"; sleep 1; done
+	sleep 8
+	cnt() { local id=${1%%:*}; echo "$id pockets=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$') vmbox=$(dc vm "count $2 $id" | grep -oE '[0-9]+$') hostbox=$(dc host "count $H $id" | grep -oE '[0-9]+$')"; }
+	before=""; for it in $ITEMS; do before+="$(cnt "$it" "$V")"$'\n'; done; echo "before the move:"; echo -n "$before"
+	ny=$((EDGE_Y + 300))
+	echo "the host moves its crate over the edge to (${hx%.*}, $ny) (dev wsmove: the host's own move, no grab)"
+	echo "  $(dc host "wsmove $H ${hx%.*} $ny $hz ${rz:-0}" | cut -c1-200)"
+	V2=""; for t in $(seq 1 30); do V2=$(ws_copy_of vm "$H"); [ -n "$V2" ] && [ "$V2" != "$V" ] && break; sleep 1; done
+	ri=$(dc host "refinfo $H"); echo "the host's crate now at ($(field "$ri" x), $(field "$ri" y)) cell $(field "$ri" cell); the VM's copy now ${V2:-none} ($(dc vm "refinfo ${V2:-0}" | grep -oE 'cell=[0-9A-F]+|deleted=[a-z]+' | tr '\n' ' ')); the old copy $V: $(dc vm "refinfo $V" | grep -oE 'deleted=[a-z]+|disabled=[a-z]+' | tr '\n' ' ')"
+	sleep 6
+	bad=0
+	if [ -z "$V2" ] || [ "$V2" = "$V" ]; then echo "the VM's copy was not made again past the edge (still $V): the heir path not reached"; bad=2; fi
+	after=""; for it in $ITEMS; do after+="$(cnt "$it" "${V2:-$V}")"$'\n'; done; echo "after the move:"; echo -n "$after"
+	if [ "$bad" = 0 ]; then
+		while read -r id p vb hb; do
+			read -r _ p2 vb2 hb2 <<<"$(grep "^$id " <<<"$after")"
+			[ "$p" = "$p2" ] || { echo "$id: the VM's pockets changed (${p#*=} -> ${p2#*=})"; bad=1; }
+			[ "$vb" = "$vb2" ] || { echo "$id: the VM's copy holds ${vb2#*=}, the old one held ${vb#*=}"; bad=1; }
+			[ "$hb" = "$hb2" ] || { echo "$id: the host's crate holds ${hb2#*=}, before ${hb#*=}"; bad=1; }
+		done <<<"$(grep . <<<"$before")"
+	fi
+	echo "clean-up: the host scraps its crate; what it held comes to the VM's pockets and is taken out by console (removeitem)"
+	dc host "wsscrap $H" >/dev/null; sleep 6
+	for it in $ITEMS; do c=$(dc vm "count 00000014 ${it%%:*}" | grep -oE '[0-9]+$'); [ "${c:-0}" -gt 0 ] && dc vm "console player.removeitem ${it%%:*} $c" >/dev/null; done
+	exit $bad ;;
+freshwire)
+	GEN=00030386; WLIGHT=000D38D4
+	bud() { dc host "wsres av $BENCH" | grep -oE "(^|; )$1\[[^]]*\]=[^;]*" | head -1 | sed 's/^[^=]*=//' | grep -oE '[0-9]+' | head -1; }
+	wires() { local s a b; s=$(dc host wsmode); a=$(field "$s" wiresOffUncounted); b=$(field "$s" wiresCountedAtRemoval); echo "$(field "$s" wiresMade) $(( ${a:-0} + ${b:-0} ))"; }
+	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
+	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
+	dc vm "wsmode host" >/dev/null
+	echo "set-up: the host to the start spot, the VM 250 u behind it (console setpos); the host builds a generator ahead (wsreport place, wsfinish)"
+	place host $HX $HY $HZ 45; place vm $((HX - 200)) $((HY - 150)) $HZ 45; sleep 4
+	out=$(dc host "wsreport place $GEN $BENCH"); G=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	[ -n "$G" ] || { echo "the generator was not placed: $out"; exit 2; }
+	sleep 2; dc host "wsfinish $G $BENCH" >/dev/null; sleep 4
+	t0=$(bud triangles); d0=$(bud draws)
+	echo "set-up: the host turns (console setangle z 135) and builds a construction light (wsreport place, wsfinish)"
+	dc host "console player.setangle z 135" >/dev/null; sleep 1
+	out=$(dc host "wsreport place $WLIGHT $BENCH"); L=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	[ -n "$L" ] || { echo "the light was not placed: $out"; dc host "wsscrap $G" >/dev/null; exit 2; }
+	sleep 2; dc host "wsfinish $L $BENCH" >/dev/null; sleep 3
+	wait_for 30 eval '[ -n "$(ws_copy_of vm "$G")" ] && [ -n "$(ws_copy_of vm "$L")" ]' || { echo "the VM has no copies of $G and $L"; dc host "wsscrap $L" >/dev/null; dc host "wsscrap $G" >/dev/null; exit 2; }
+	VG=$(ws_copy_of vm "$G"); VL=$(ws_copy_of vm "$L")
+	echo "the host's generator $G and light $L; the VM's copies $VG and $VL; budget before the light: triangles=$t0 draws=$d0, with it: triangles=$(bud triangles) draws=$(bud draws)"
+	read -r m0 n0 <<<"$(wires)"
+	echo "the host holds its friends' requests (wsmode hold); the VM asks the wire and the light's scrap"
+	dc host "wsmode hold" >/dev/null
+	echo "  wire: $(dc vm "wswire $VG $VL" | cut -c1-160)"; sleep 2
+	echo "  scrap: $(dc vm "wsscrap $VL" | cut -c1-160)"; sleep 2
+	echo "the host serves both (wsmode serve)"; dc host "wsmode serve" >/dev/null; sleep 15
+	read -r m1 n1 <<<"$(wires)"; t1=$(bud triangles); d1=$(bud draws)
+	echo "wiresMade $m0 -> $m1; wiresOffUncounted+wiresCountedAtRemoval $n0 -> $n1; budget triangles $t0 -> $t1, draws $d0 -> $d1"
+	echo "the light $L in the host's game: $(dc host "refinfo $L" | grep -oE 'deleted=[a-z]+|disabled=[a-z]+' | tr '\n' ' ')"
+	echo "clean-up: the host scraps what is left (wsscrap)"
+	[ "$(field "$(dc host "refinfo $L")" deleted)" = false ] && dc host "wsscrap $L" >/dev/null
+	dc host "wsscrap $G" >/dev/null; sleep 3
+	[ "$t1" = "$t0" ] && [ "$d1" = "$d0" ] || { echo "the budget drifted"; exit 1; }
+	[ "${m1:-0}" -gt "${m0:-0}" ] && [ "${n1:-0}" -gt "${n0:-0}" ] && exit 0
+	echo "the wire was not taken off before it was counted (made: $((${m1:-0} - ${m0:-0}))): the window was missed, nothing tested"; exit 3 ;;
+scrapall)
+	GEN=00030386
+	alive() { local ri; ri=$(dc "$1" "refinfo $2"); [ "$(field "$ri" deleted)" = false ] && [ "$(field "$ri" disabled)" = false ]; }
+	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
+	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
+	echo "set-up: the host to the start spot, the VM 250 u behind it (console setpos); the host builds a generator ahead (wsreport place, wsfinish)"
+	place host $HX $HY $HZ 45; place vm $((HX - 200)) $((HY - 150)) $HZ 45; sleep 4
+	out=$(dc host "wsreport place $GEN $BENCH"); G=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	[ -n "$G" ] || { echo "the generator was not placed: $out"; exit 2; }
+	sleep 2; dc host "wsfinish $G $BENCH" >/dev/null; sleep 3
+	wait_for 30 eval '[ -n "$(ws_copy_of vm "$G")" ]' || { echo "the VM has no copy of $G"; dc host "wsscrap $G" >/dev/null; exit 2; }
+	VG=$(ws_copy_of vm "$G"); r0=$(field "$(dc vm wsmode)" scrapAllRefused)
+	echo "the host's generator $G, the VM's copy $VG; the VM's scrapAllRefused=$r0; the VM's console runs ScrapAll"
+	echo "  console: $(dc vm 'console ScrapAll' | cut -c1-160)"; sleep 6
+	r1=$(field "$(dc vm wsmode)" scrapAllRefused)
+	bad=0
+	[ "${r1:-0}" -gt "${r0:-0}" ] || { echo "the VM's scrapAllRefused did not rise ($r0 -> $r1)"; bad=1; }
+	alive host "$G" && echo "the host's generator stands" || { echo "the host's generator $G is gone: $(dc host "refinfo $G" | cut -c1-160)"; bad=1; }
+	alive vm "$VG" && echo "the VM's copy stands" || { echo "the VM's copy $VG is gone: $(dc vm "refinfo $VG" | cut -c1-160)"; bad=1; }
+	echo "clean-up: the host scraps its generator (wsscrap)"; dc host "wsscrap $G" >/dev/null; sleep 3
+	exit $bad ;;
 *) exit 2 ;;
 esac

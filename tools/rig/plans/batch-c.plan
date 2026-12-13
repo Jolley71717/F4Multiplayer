@@ -1,0 +1,465 @@
+# batch-c.plan: rig batch C on the batch-c build (next-1.0 with PRs 917, 946, 942, 943, 944, 945, 948, 933 merged in): bash
+# tools/rig/runplan.sh tools/rig/plans/batch-c.plan --pr <the batch-c PR>. Eight fixes:
+#   917  a stand-in's 3D is never dropped while the engine still uses it (forced cull and fade, from batch A3's steps)
+#   946  gear is told by its class (fusion cores, power armor pieces): vanilla frame loans unchanged, shadow lines only for
+#        the two FX armors
+#   942  leveled items roll with the session's level at the two GetLevel calls inside the leveled-list code
+#   943  a stand-in's weapon changed with its weapon out is held and fires (Actor::Update's tail for puppets)
+#   944  the shared workshop: a friend's repair refunds nothing when served, a fresh wire's budget, ScrapAll refused on a
+#        friend's game
+#   945  stand-ins moved by the engine's own movement step (puppetdrive move on against off): flat legs, stairs, swimming
+#   948  the engine trace: every step records and dumps; the order checks below read it
+#   933  a friend's stash in the host's container goes into the new copy when the copy is made again (a move over a cell edge)
+# Every step turns the engine trace on at its start (plans/batch.sh etrace on) and dumps it at its end (etrace off: the
+# EngineTrace lines into the log, the CSVs into the run folder). Order checks are `enginetrace between|order` replies:
+# verdict=pass passes; fail, unproven (rows dropped or lost) and empty (nothing to judge) all FAIL, the reply says which.
+# Movement is real (walks, the pad, real keys and clicks). Console placement and console set-up only to reach a scene: the
+# start spot (batch.sh home), pieces built by the host (wsreport place + wsfinish), items given (additem), raiders placed, the
+# host's dev wsmove of its own crate; every one is said in the helper's output (run-*.txt). The plan never saves on the host;
+# the 944 repair step (smoke.sh) saves throwaway saves on the VM only and restarts the VM's game, so it and ScrapAll come last.
+# Order: 917 (from the start spot), 933, 946, 942, 943, 945, 944.
+title  Rig batch C: stand-in 3D held, gear classes, leveled loot level, weapon tail, workshop review, engine-moved stand-ins, engine trace, stash into the new copy
+pr     935
+cell   SanctuaryExt
+restore 0.29.10
+timeline both 'Drop3D|rebuild waits|GearClass|ItemRollHook|Puppets: .*(weapon|swimming)|WorkshopSync: (our wire|the console.s ScrapAll|copy .* goes)|EngineTrace: (dump|recording|.* refused)'
+
+# ==== 917: batch A3's steps, the engine trace around each ==========================================================================
+# The trace's between check: no frame work of ours (f4mp_frame), no disable and no rebuild of ours (f4mp_disable,
+# f4mp_reset3d_queued) inside the engine's job-list step +BD7240 (JobList_MainStep: the drain of +4C18D0, the queued tasks,
+# then the wait on the job lists). The whole step is the span: a little wider than "the drain's start to its wait".
+step 917-forced-cull
+run plans/batch.sh outpa
+expect exit 0 -- no suit left on from the step before
+run plans/batch.sh home
+need host standindraw 'player [0-9]+ fresh 0/10' rejoin
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,Actor_Reset3D,Actor_Reset3DRun players
+expect exit 0 -- the trace is on in both games
+run repro/standin-unseen-net.sh 'host vm'
+expect both order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'placed again, fresh stand-ins this hour' 'is shown again, after' 'placed again plain' 'left as it is' -- rebuild, placed, shown, plain, left, in order
+expect both within 5 'asked the engine to build its 3D again \((FF[0-9A-F]{6})' 'stand-in \1''s rebuilt 3D came in' -- each rebuild came in within 5 s
+expect both rising 'fresh stand-ins this hour ([0-9]+)/' -- n/10 never goes down
+expect both none 'ANOTHER THREAD' -- no 3D dropped off the main thread
+expect both counter offMain == 0
+expect both counter rebuildsNotRun == 0
+dc host standindraw
+expect reply 'fresh [1-9][0-9]*/10' -- after off the budget is kept, not refilled
+run plans/batch.sh etrace off 917-cull
+dc host enginetrace between JobList_MainStep f4mp_frame
+expect reply 'verdict=pass' -- host: no frame work of ours inside the engine's job-list step
+dc vm enginetrace between JobList_MainStep f4mp_frame
+expect reply 'verdict=pass' -- vm: the same
+dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
+expect reply 'verdict=pass' -- no disable and no rebuild of ours inside it
+set R3D_CULL host 'enginetrace between JobList_MainStep Actor_Reset3D,Actor_Reset3DRun' 'inside=([0-9]+)'
+expect host has 'EngineTrace: Actor_Reset3DRun (on|idle|off) calls=[1-9]' -- the reset probe saw the rebuilds
+report both 'disabled after waiting [0-9]+ s for the engine'
+report both 'changed again after standing'
+report host 'rebuild waits: the engine would drop one asked now'
+
+step 917-forced-fade
+need host standindraw 'player [0-9]+ fresh 0/10' rejoin
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,Actor_Reset3D,Actor_Reset3DRun players
+expect exit 0
+walkrel vm host 226 90
+dc host standindraw fade
+waitfor host 'left as it is' 180
+waitfor host 'a fresh stand-in again, retry 2 since it was left' 150
+expect host has 'not shown: its 3D is faded out.*away=([0-9]{1,2}|[0-7][0-9]{2})[^0-9]' -- faded out within 800 units
+expect host order 'asked the engine to build its 3D again' 'placed again, fresh stand-ins this hour' 'placed again plain' 'left as it is' 'retry 1 since it was left' 'retry 2 since it was left'
+expect host spacing 'a fresh stand-in again, retry [0-9]+ since it was left' 59 61 -- retries 60 s apart
+expect host quiet 'a fresh stand-in again, retry [0-9]+ since it was left' 'asked the engine to build its 3D again' -- no rebuild between retries
+expect host within 5 'asked the engine to build its 3D again \((FF[0-9A-F]{6})' 'stand-in \1''s rebuilt 3D came in' -- each rebuild came in within 5 s
+expect host rising 'fresh stand-ins this hour ([0-9]+)/'
+expect host none 'fresh stand-ins this hour (1[1-9]|[2-9][0-9])/' -- never more than 10
+expect host none 'ANOTHER THREAD'
+run plans/batch.sh etrace off 917-fade
+dc host enginetrace between JobList_MainStep f4mp_frame
+expect reply 'verdict=pass' -- no frame work of ours inside the engine's job-list step
+dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
+expect reply 'verdict=pass' -- no disable and no rebuild of ours inside it
+set R3D_FADE host 'enginetrace between JobList_MainStep Actor_Reset3D,Actor_Reset3DRun' 'inside=([0-9]+)'
+report host 'disabled after waiting [0-9]+ s for the engine'
+report host 'changed again after standing'
+
+step 917-recovery-away
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame players none
+expect exit 0
+walkrel vm host 1124 90
+wait 5
+expect host has 'is shown again, after' -- shown again while away
+walkrel vm host 250 90
+wait 15
+run plans/batch.sh etrace off 917-away
+window host after 'is shown again, after'
+expect host before 'asked the engine to build its 3D again' 'placed again' -- back near, a rebuild first, not straight to a fresh stand-in
+
+step 917-moved-on
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame players none
+expect exit 0
+waitfor host 'left as it is' 120
+walkrel vm host 380 0
+walkrel vm host 380 270
+wait 10
+run plans/batch.sh etrace off 917-movedon
+expect host count 'moved on [0-9]+ units' == 1 -- moved on logged once
+expect host has 'moved on (60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,}) units' -- past 600 units
+window host after 'moved on [0-9]+ units'
+expect host before 'asked the engine to build its 3D again' 'placed again' -- the new spell starts with a rebuild
+report host 'asked the engine to build its 3D again \(FF[0-9A-F]{6}'
+
+step 917-pacing
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued players
+expect exit 0
+repeat 6
+walkrel vm host 380 0
+wait 28
+walkrel vm host 380 134
+wait 28
+endrepeat
+run plans/batch.sh etrace off 917-pacing
+dc host enginetrace between JobList_MainStep f4mp_frame,f4mp_disable,f4mp_reset3d_queued
+expect reply 'verdict=pass' -- nothing of ours inside the engine's job-list step while pacing
+expect host count 'a fresh stand-in is due, but [0-9]+ were placed' == 1 -- one cap line
+expect host rising 'fresh stand-ins this hour ([0-9]+)/'
+expect host none 'fresh stand-ins this hour (1[1-9]|[2-9][0-9])/' -- never more than 10
+window host after 'a fresh stand-in is due, but [0-9]+ were placed'
+expect host none 'placed again|a fresh stand-in again, retry' -- nothing placed after the cap
+
+# the pacing step spent the hour's 10 fresh stand-ins: standindraw reset fills the budget again before the need
+step 917-apart
+dc host standindraw reset
+expect reply 'fresh 0/10' -- the budget full again
+need host standindraw 'player [0-9]+ fresh 0/10' rejoin
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame players none
+expect exit 0
+walkrel vm host 250 90
+waitfor host 'left as it is' 150
+walkrel vm host 3200 0 150
+wait 5
+expect host has 'moved well apart from us' -- apart logged
+walkrel vm host 250 90
+run plans/batch.sh etrace off 917-apart
+
+step 917-cell-change
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,Actor_Reset3D,Actor_Reset3DRun players
+expect exit 0
+waitfor host 'placed again|a fresh stand-in again, retry' 180
+coc host qasmoke
+coc host SanctuaryExt
+wait 25
+run plans/batch.sh etrace off 917-cell
+dc host enginetrace between JobList_MainStep f4mp_frame
+expect reply 'verdict=pass' -- no frame work of ours inside the engine's job-list step across the cell change
+dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
+expect reply 'verdict=pass' -- no disable and no rebuild of ours inside it
+set R3D_CELL host 'enginetrace between JobList_MainStep Actor_Reset3D,Actor_Reset3DRun' 'inside=([0-9]+)'
+expect host none 'disabling it now.*a rebuild we asked for still on its way' -- never disabled while a rebuild of ours loads
+expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every stand-in replaced here ended
+report host 'went with its cell|lost its handle|marked for deletion by its id'
+
+step 917-end
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame players none
+expect exit 0
+dc host standindraw off
+wait 30
+run plans/batch.sh etrace off 917-end
+expect host counter graveyard/1 == 0 -- graveyard empty
+expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every replaced stand-in has an ending (else: a leftover)
+expect both counter offMain == 0
+expect both counter rebuildsNotRun == 0
+set HELD_EVER host 'net status' 'heldEver=([0-9]+)'
+set HELD_MOST host 'net status' 'heldMost=([0-9]+)'
+report both 'disabled after waiting [0-9]+ s for the engine'
+report both 'changed again after standing'
+
+# ==== 933: the friend's stash goes into the copy kept (929's and 932's steps again, then a move over a cell edge) ================
+step 933-crate-load
+run plans/batch.sh outpa
+expect exit 0
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh etrace on f4mp_frame,f4mp_disable all none
+expect exit 0
+run repro/stash-host-container.sh --strict --base 002381BA host
+expect exit 0 -- the stash stayed in the plain crate after the friend's load, nothing doubled
+run plans/batch.sh etrace off 933-load
+expect vm count 'copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(discarded' <= 1 -- only the end scrap discards it
+expect vm none 'base 002381BA, cell [0-9A-F]+\) goes .*what it held went to the player: [1-9][0-9]* stacks.*\(the copy kept, FF[0-9A-F]{6}, is gone\)' -- no stash lost for an heir gone
+report vm 'what it held went into the copy kept of its piece'
+report vm 'adopted'
+
+step 933-menu-on-scrapped
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh etrace on f4mp_frame,f4mp_disable all none
+expect exit 0
+run plans/batch.sh menuscrap
+expect exit 0 -- the friend's container menu closed with the scrap
+run plans/batch.sh etrace off 933-menu
+expect vm has 'the container menu was open on [0-9A-F]{8}, which is .*: the menu is closed' -- the menu watch's line
+
+step 933-heir-move
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh etrace on f4mp_frame,f4mp_disable all none
+expect exit 0
+run plans/batch.sh heirmove
+expect exit 0 -- the VM's new copy past the edge holds the stash; pockets and the host's crate as before
+run plans/batch.sh etrace off 933-heir
+expect vm has 'WorkshopSync: copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went into the copy kept of its piece, FF[0-9A-F]{6}: [1-9][0-9]* stacks, [1-9][0-9]* items' -- the old copy emptied into the new one
+expect vm count 'base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: [1-9]' <= 1 -- into the pockets only at the end scrap
+report vm 'base 002381BA'
+
+# ==== 946: gear classes. Vanilla frame loans as before (919's steps, one loan each), then the classifier's own checks ============
+step 946-frame
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh outpa
+run plans/batch.sh etrace on f4mp_frame,Actor_Reset3D,Actor_Reset3DRun players none
+expect exit 0
+run plans/frameloan.sh newframe 00249849
+expect exit 0
+expect host has 'sharing our frame FF[0-9A-F]{6}' -- the host shares its frame
+run plans/frameloan.sh hostcore
+expect exit 0 -- the frame holds its no-steal core
+run plans/batch.sh etrace off 946-frame
+
+step 946-loan-ordinary
+run plans/batch.sh etrace on f4mp_frame,Actor_Reset3D,Actor_Reset3DRun players none
+expect exit 0
+run plans/frameloan.sh setcores ordinary2
+run plans/frameloan.sh cores before
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh cores in
+run plans/frameloan.sh samecores before in
+expect exit 0 -- the ask, the lend and the entry moved none of the borrower's cores
+wait 10
+run plans/frameloan.sh out
+expect exit 0 -- out with a real hold of E
+wait 6
+run plans/frameloan.sh cores after
+run plans/frameloan.sh samecores before after
+expect exit 0 -- the exit moved none of them
+run plans/batch.sh etrace off 946-ordinary
+expect vm count 'player [0-9]+ lent us frame FF[0-9A-F]{6}; 6 of its 6 items are in our copy' == 1 -- the lend 6 of 6
+expect vm count 'our player.s own cores the game put into frame FF[0-9A-F]{6} as they activated it: .*given back to them' >= 1 -- the core of the ask given back
+expect vm none 'still holds .* as it is emptied for a lend' -- no core of unknown origin in the copy
+run plans/frameloan.sh hostcore
+expect exit 0 -- the lender frame has its no-steal core back
+
+step 946-loan-nosteal
+run plans/batch.sh etrace on f4mp_frame,Actor_Reset3D,Actor_Reset3DRun players none
+expect exit 0
+run plans/frameloan.sh setcores nosteal2
+run plans/frameloan.sh cores before
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh cores in
+run plans/frameloan.sh samecores before in
+expect exit 0
+wait 10
+run plans/frameloan.sh out
+expect exit 0
+wait 6
+run plans/frameloan.sh cores after
+run plans/frameloan.sh samecores before after
+expect exit 0
+run plans/batch.sh etrace off 946-nosteal
+expect vm count '6 of its 6 items are in our copy' == 1 -- the lend 6 of 6
+expect vm none 'still holds .* as it is emptied for a lend'
+run plans/frameloan.sh hostcore
+expect exit 0
+run plans/frameloan.sh setcores none
+
+# The classifier: a fusion core is one, the dump writes every row and both games live on (the crash check)
+step 946-gearclass
+run plans/batch.sh outpa
+run plans/batch.sh etrace on f4mp_frame all none
+expect exit 0
+dc host gearclass 00075FE4
+expect reply '= fusionCore ' -- the host's game: a fusion core is the fusion core class
+dc vm gearclass 00075FE4
+expect reply '= fusionCore '
+dc host gearclass dump
+expect reply '^[1-9][0-9]* rows -> ' -- the host's dump written
+dc vm gearclass dump
+expect reply '^[1-9][0-9]* rows -> '
+wait 5
+need host 'net status' 'status=hosting' -- the host's game lives on after the dump
+need vm 'net status' 'status=joined' -- the VM's game too
+run plans/batch.sh etrace off 946-gearclass
+
+# A mod's fusion core (the class against a mod's form): waits for the test .esp and the maintainer's OK
+# step 946-mod-core
+# dc host gearclass <the test .esp's core>
+# expect reply '= fusionCore '
+
+# ==== 942: the leveled-list code's two GetLevel calls read the session's level ===================================================
+# The trace's call probes on the same two sites are refused on this build: 942 hooks them at load, and a call probe
+# checks the site still holds 1.11.240's call (it does not; the refusal line says whose). The counters prove the hooks.
+step 942-levels
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_GetLevel_31939B,Actor_GetLevel_317960 all none
+expect exit 0
+run plans/batch.sh lvlroll
+expect exit 0 -- raiders placed: their gear rolled from leveled lists
+run plans/batch.sh etrace off 942-levels
+expect host counter itemPickLevels > 0 -- the pick-one helper's GetLevel read the session's level
+expect host counter itemUseAllLevels > 0 -- the use-all branch's GetLevel read it
+report both 'EngineTrace: Actor_GetLevel_[0-9A-F]+ (refused|on|idle|off) calls=[0-9]+'
+report both 'ItemRollHook: .* rolled with the session.s dice'
+run plans/batch.sh wholelog host has 'ItemRollHook: leveled items are rolled with the session.s dice \(43 calls hooked\)'
+expect exit 0 -- the host hooked all 43 calls at load
+run plans/batch.sh wholelog vm has 'ItemRollHook: leveled items are rolled with the session.s dice \(43 calls hooked\)'
+expect exit 0 -- the VM too
+
+# ==== 943: the weapon changed with the weapon out, then an attack, with the tail on and with it bare ===========================
+step 943-weapon-tail
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_WeaponSubgraph_CB37A0,Actor_Subgraph_CB3560 players none
+expect exit 0
+run plans/batch.sh weaponswap on
+expect exit 0 -- the stand-in held each new weapon and fired it (weapontail on)
+expect host counter weaponTail/1 > 0 -- the tail finished weapon subgraph switches
+run plans/batch.sh etrace off 943-on
+expect host has 'EngineTrace: Actor_WeaponSubgraph_CB37A0 (on|idle|off) calls=[1-9]' -- the weapon subgraph steps ran for the stand-in
+report host 'Puppets: FF[0-9A-F]{6}.s weapon subgraph loaded'
+report host 'subgraph switch still open after Actor::Update.s tail'
+
+step 943-weapon-bare
+run plans/batch.sh etrace on Actor_WeaponSubgraph_CB37A0,Actor_Subgraph_CB3560 players none
+expect exit 0
+run plans/batch.sh weaponswap bare
+expect exit 0 -- with no holster-and-redraw and no re-ask, the stand-in still held each new weapon and fired it
+dc host weapontail
+expect reply 'weapontail=on weaponSwitches=[0-9]+ .*bareSkips=[0-9]+' -- back on; bareSkips read
+set BARE_SKIPS host 'weapontail' 'bareSkips=([0-9]+)'
+expect host count 'weapon asked again \([0-9]+ tries, weapon state [-0-9]+\): skipped, as .weapontail bare. is on' <= 1 -- the first skip logged, later ones counted
+run plans/batch.sh etrace off 943-bare
+report host 'skipped, as .weapontail bare. is on'
+
+# ==== 945: stand-ins moved by the engine: the jitter course, move off then on; stairs; swimming ===================================
+# The VM's player moves, the host watches its stand-in (the host's puppetdrive). STAIRS_AT and SWIM_AT in batch.sh are
+# guesses near the start spot (no plan had them): exit 3 says the spot held no stairs or no water.
+step 945-jitter-off
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_MoveStep,Actor_ApplyMovementDelta,Actor_Update players none
+expect exit 0
+run plans/batch.sh jitter off
+expect exit 0 -- move off: every flat leg drawn within the bars (as before the engine move)
+run plans/batch.sh etrace off 945-jitter-off
+set FROMLOOP_OFF host 'puppetdrive' 'fromLoop=([0-9]+)'
+
+step 945-jitter-on
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_MoveStep,Actor_ApplyMovementDelta,Actor_Update players none
+expect exit 0
+run plans/batch.sh jitter on
+expect exit 0 -- move on: every flat leg drawn within the bars (D, and V on the jump leg)
+run plans/batch.sh etrace off 945-jitter-on
+dc host puppetdrive
+expect reply 'move=on moved=[1-9][0-9]* ' -- the engine moved the stand-in
+set SNAPS host 'puppetdrive' 'snaps=([0-9]+/[0-9]+/[0-9]+)'
+set MAXERR host 'puppetdrive' 'maxErr=([0-9.]+/[0-9.]+)'
+set PLACED_AIR host 'puppetdrive' 'placedAir=([0-9]+)'
+set FROMLOOP host 'puppetdrive' 'fromLoop=([0-9]+)'
+run plans/batch.sh jittercheck mode
+expect exit 0 -- frames moved by the engine (mode 3) only with move on, and told apart in jitter.awk's lines
+run plans/batch.sh jittercheck along
+expect exit 0 -- the body's real step on the ask a frame before: along 0.8-1.2, across within 0.2 (signed)
+run plans/batch.sh jittercheck stalls
+expect exit 0 -- when moves came from the high actors' loop, no leg's drawn stalls grew over move off's
+expect host has 'EngineTrace: Actor_MoveStep (on|idle|off) calls=[1-9]' -- the movement step ran for the players
+
+step 945-stairs-off
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_MoveStep,Actor_ApplyMovementDelta players none
+expect exit 0
+run plans/batch.sh stairs off
+expect exit 0 -- move off: up and down the stairs within the V bars
+run plans/batch.sh etrace off 945-stairs-off
+
+step 945-stairs-on
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_MoveStep,Actor_ApplyMovementDelta players none
+expect exit 0
+run plans/batch.sh stairs on
+expect exit 0 -- move on: within the V bars, placedAir at most a twentieth of moved on the stairs
+run plans/batch.sh etrace off 945-stairs-on
+
+step 945-swim-off
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_Swim players
+expect exit 0
+run plans/batch.sh swim off
+expect exit 0 -- move off: the stand-in's controller state is 0 after its friend jumps out of the water
+run plans/batch.sh etrace off 945-swim-off
+
+step 945-swim-on
+run plans/batch.sh home
+run plans/batch.sh etrace on Actor_Swim players
+expect exit 0
+run plans/batch.sh swim on
+expect exit 0 -- move on: the controller state is 0 after the jump out too
+run plans/batch.sh etrace off 945-swim-on
+dc host puppetdrive
+expect reply 'swimStarts=[1-9][0-9]*/[0-9]+ swimStops=[1-9][0-9]*/[0-9]+' -- the engine's swim started and stopped
+expect host has 'EngineTrace: Actor_Swim (on|idle|off) calls=[1-9]' -- SetSwimming ran for the stand-in
+expect host has 'Puppets: FF[0-9A-F]{6} starts swimming as its friend swims' -- the start logged
+expect host has 'Puppets: FF[0-9A-F]{6} stops swimming as its friend no longer does' -- the stop logged
+dc host puppetdrive move off
+expect reply 'move=off' -- back to the default after the test
+
+# ==== 944: the workshop review ======================================================================================================
+step 944-fresh-wire
+run plans/batch.sh home
+run plans/batch.sh etrace on Budget_AddObject,Budget_RemoveObject all
+expect exit 0
+run plans/batch.sh freshwire
+expect exit 0 -- the wire scrapped with its end before it was counted: the budget back where it was
+run plans/batch.sh etrace off 944-wire
+dc host enginetrace order Budget_AddObject Budget_RemoveObject same
+expect reply 'verdict=pass' -- every piece's budget removal follows its add (the fresh wire counted first)
+expect host has 'WorkshopSync: our wire [0-9A-F]{8} for a friend (goes before it was counted in the budget: counted now|taken off before it was counted in the budget: nothing taken out of it)' -- the fresh wire's path logged
+
+# The whole logs, before the repair step restarts the VM's game: shadow lines only for the two FX armors; the load lines
+step 946-944-whole-logs
+run plans/batch.sh wholelog host only 'GearClass: [a-z ]+ differs: ' 'the class (000897FC|[0-9A-F]{2}02BBE9) '
+expect exit 0 -- the host's only disagreements: PowerArmorCoreGlow and DLC04PowerArmorShockFX
+run plans/batch.sh wholelog vm only 'GearClass: [a-z ]+ differs: ' 'the class (000897FC|[0-9A-F]{2}02BBE9) '
+expect exit 0 -- the VM's too
+run plans/batch.sh wholelog host none 'GearClass: 200 disagreements logged this session'
+expect exit 0 -- never capped
+run plans/batch.sh wholelog vm has 'WorkshopSync: the console.s ScrapAll watched \([^)]*\): refused in a session on a friend.s game'
+expect exit 0 -- the VM watches ScrapAll from its load
+
+# smoke.sh's opt-in repair step: the host's damage and the VM's real Repair key; throwaway saves on the VM, then its game restarted
+step 944-repair
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh etrace on Budget_AddObject,Budget_RemoveObject all none
+expect exit 0
+run smoke.sh --only sharedws-repair
+expect exit 0 -- smoke.sh's repair checks all passed
+dc host wsdamage
+expect reply 'repairsServed=[1-9][0-9]* repairsUnpaid=[0-9]+ repairsRefunded=0($| )' -- a normal repair served, nothing refunded
+expect host none 'the engine left it wrecked: refunded' -- no refund line
+run plans/batch.sh etrace off 944-repair
+
+step 944-scrapall
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh home
+run plans/batch.sh etrace on Budget_AddObject,Budget_RemoveObject all none
+expect exit 0
+run plans/batch.sh scrapall
+expect exit 0 -- refused on the VM; the host's piece and the VM's copy stand
+expect vm has 'WorkshopSync: the console.s ScrapAll refused: in a session on a friend.s game it would scrap or store the copies of the host.s pieces here alone'
+dc host wsmode
+expect reply 'scrapAllRefused=0 scrapAllRun=[0-9]+' -- nothing refused on the host's own game
+run plans/batch.sh etrace off 944-scrapall
+
+# ==== the whole run =================================================================================================================
+final
+expect both none 'ANOTHER THREAD'
+set UNSEEN_HELD host 'net status' 'unseenHeld=([0-9]+)'
+expect host count 'rebuild waits: the engine would drop one asked now' == $UNSEEN_HELD -- every held rebuild logged, and only those
+expect both none 'EngineTrace: (Actor_(Reset3D|Reset3DRun|Swim|MoveStep|ApplyMovementDelta|Update|WeaponSubgraph_CB37A0|Subgraph_CB3560)|JobList_MainStep|Budget_AddObject|Budget_RemoveObject) refused: ' -- every probe but the two GetLevel calls went in
+report both 'EngineTrace: [A-Za-z0-9_]+ refused: '
+report host 'Drop3D: .* on ANOTHER THREAD'
