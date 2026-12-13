@@ -89,6 +89,17 @@ namespace Puppets
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
+	// The actor's movement step hooked at its one call (+C66160 -> +C66910), after its bytes are checked; at load, before
+	// any actor job runs. Without it puppetdrive move stays off.
+	void InstallMoveStep();
+	// Whether a live puppet is moved by the engine's own movement step with our step (EngineDrive.h) instead of put on its
+	// path every frame, its swim started and stopped by the engine's own call. Off by default. False: not hooked, refused.
+	// Dev: puppetdrive move on|off. Any thread.
+	bool SetEngineDriven(bool a_on);
+	[[nodiscard]] bool GetEngineDriven();
+	// Its counts for the status line and puppetdrive: frames moved by the engine, corrected, snaps (stall/far/up), placed for
+	// the air and for the graph, the worst error, swim starts and stops. Empty while off and nothing was moved, unless a_always.
+	[[nodiscard]] std::string DescribeEngineDriven(bool a_always);
 	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kEvents by default). Dev: puppetlegs.
 	// Any thread.
 	void SetLegs(GraphChannels::Legs a_legs);

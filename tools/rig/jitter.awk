@@ -13,8 +13,9 @@
 #                     more than 45 degrees off the way the body really went (dirReal): the sideways run. S1: frames whose
 #                     Direction read back before ours was written differs from what we played the frame before by more
 #                     than 45 degrees: something else wrote it.
-#   drive             of its moving frames, how many were placed, glided, or put on its path while gliding (mode), and,
-#                     gliding, how far off its path it was before the step (err): mean, p95, max
+#   drive             of its moving frames, how many were placed, glided, put on its path while gliding, or moved by the
+#                     engine with our step (puppetdrive move on, EngineDrive.h) (mode), and,
+#                     gliding or engine-moved, how far off its path it was before the step (err): mean, p95, max
 #   also              frames the graph said bAnimationDriven, frames with no controller, the engine frame time
 #   D  drawn path     what is on screen: the place its 3D was drawn at (drawn, read as each engine frame's first update
 #                     began, so where the frame before left it), frame to frame, on the time it was drawn (wallMs of the
@@ -167,7 +168,7 @@ who == "sme" {
 			if ($47 == 1) { Hs++; held = 1 }
 			if ($24 >= 0 && lfeed != "" && lfeed >= 0 && turn($24, lfeed) > OFF) { Hoff++; if (held) Hheldoff++ }
 		}
-		if ($31 == 1) { ed[++ne] = $32; esum += $32 }
+		if ($31 == 1 || $31 == 3) { ed[++ne] = $32; esum += $32 }
 		if ($9 == 1) {
 			f = sqrt(($13 - $10) ^ 2 + ($14 - $11) ^ 2 + ($15 - $12) ^ 2); fd[++nf] = f; fsum += f; if (f > 0.5) fover++
 			if ($16 == 1) { d = sqrt(($17 - $10) ^ 2 + ($18 - $11) ^ 2 + ($19 - $12) ^ 2); dd[++nd] = d; dsum += d; if (d > 0.5) dover++ }
@@ -199,8 +200,8 @@ END {
 		bobs, (mt > 0 ? bobs * 1000 / mt : 0), statechanges, airchanges, noctrl
 	printf "  M5 direction: played more than 45 deg off the way it went %d/%d (%.1f%%) | S1 Direction rewritten between our updates %d/%d | bAnimationDriven %d/%d\n", \
 		sideways, dn, dn ? sideways * 100 / dn : 0, rewritten, rn, driven, m
-	printf "  drive: placed %d, glided %d, put on its path while gliding %d | gliding, off its path: mean %.2f p95 %.2f max %.2f u\n", \
-		modes[0], modes[1], modes[2], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
+	printf "  drive: placed %d, glided %d, put on its path while gliding %d, moved by the engine %d | gliding or engine-moved, off its path: mean %.2f p95 %.2f max %.2f u\n", \
+		modes[0], modes[1], modes[2], modes[3], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
 	if (Hn) printf "  H holds of the channels as the update began (game/GraphChannels.h): process freeze %d/%d, bFreezeDirectionUpdate %d, bFreezeSpeedUpdate %d | Direction read back off the one fed %d/%d, %d of them held\n", \
 		Hc, Hn, Hd, Hs, Hoff, Hn, Hheldoff
 	for (Pm in Pmodes) {

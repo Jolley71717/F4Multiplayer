@@ -278,10 +278,12 @@
   the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
   body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
   a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
-  Either way, what is drawn is not only where we put it: between our update and the frame's drawing the engine's
-  movement controller walked the body on, always forward along its heading, about 1.15 times the sender's speed times
+  Either way, what is drawn is not only where we put it: between two of our updates the engine's movement controller
+  walked the body on, always forward along its heading, about 1.15 times the sender's speed times
   the time since our update, and on about a quarter of the frames not at all (the rig's probe, 2026-11-29: found less
-  put, +9 u a frame on average at a run, whichever way the friend went). The body was drawn going back against its way on
+  put, +9 u a frame on average at a run, whichever way the friend went). (In each actor's job, +DB9C00, the engine's
+  movement step comes first and our update last, so the walk found at an update is that frame's movement step and the
+  physics after the update before; see "Engine-driven movement" below.) The body was drawn going back against its way on
   18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
   298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
   across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
@@ -313,6 +315,53 @@
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  **Engine-driven movement** (`src/game/EngineDrive.h`, game-free, tested; dev `puppetdrive move on|off`, off by default
+  until the rig compares it with the glide above). Everything up to here moves a puppet against the engine: our update
+  puts it, and the engine's own step fights it. The engine moves every NPC this way (1.11.240): each actor's job
+  (+DB9C00, ID 2234149, queued by +DB2BA0) runs the movement step +C66160 -> +C66910 (ID 2229759) first: the movement
+  controller (Actor+0x318, slot 7) gives a speed, a movement direction and a turn; +D35520 and +D355C0 write the speed and
+  direction into the process (MiddleHighProcessData +0x428 and +0xC0) for the graph's channels; and
+  Actor::ApplyMovementDelta (vtable 0xAD, +CAB070) turns the actor by the turn and hands the delta, in the actor's own
+  frame (+y ahead, +x right: its unattached-cell branch moves the reference by M^T delta, M the heading's matrix from
+  +346FA0), to Actor_Move (+C76FE0), which gives the character controller the velocity delta / dt (+1896010: kept up
+  and down only in its swim state 5 and while flying; in any other state the controller's gravity and ground have the
+  height) and ends by handing the controller's place to the actor's move-finish sink (+CAC7D0). Then the animation update
+  (vtable 0x9F, +C67750), +C71F80, +DB2430 -> Actor::Update (vtable 0xCF, +C648A0: our UpdateHook), +CE1C40. So our
+  update's Actor::SetPosition is the frame's last write, not its first; and SetPosition(pos, true) (vtable 0xCA,
+  +C60B50) is the teleport path: it warps the controller, zeroes its linear velocity and the body's angular velocity,
+  clears the controller's flag bit 7 and its fall start (+0x328). Done every frame, the controller never builds a
+  fall, its ground state flickers, and anything reading its velocity sees a puppet standing.
+  With `move on`, a live puppet our update glides (a target, not held for furniture, not lying down, not its AI's turn,
+  not a dead mirror, gliding in the space it is in) takes the engine's movement step instead, hooked at its one call
+  (+C66160+0x120, the call's bytes checked at load; a trampoline call, not the vtable, so nothing else changes for any
+  other actor): its step is its path's velocity (the glide's, eased the same way) times the time since its last step,
+  plus (1 - e^(-dt/0.2 s)) of how far the engine's body is off its path, at most 240 u/s, never back against a run; that
+  world step turned into the actor's frame for its path's heading (EngineDrive::ToLocal), handed with the turn to that
+  heading to the engine's ApplyMovementDelta (the original: nothing of it held); the legs' speed and direction written with
+  the engine's own setters before it (Actor_Move reads the desired speed) and after it (its motion feedback writes over
+  them). The movement controller (slot 7) is not run for it: its AI's walk is not ours. Actor_Move and the character
+  controller carry the body, with collision, step-up, our ground and gravity and a real velocity, and our update puts it
+  nowhere (UpdateNoAI still places its 3D where the engine left it). The body's error against its path is measured on
+  every step (it is where the last physics left it, with no step of ours still to come, since the step is taken in the
+  movement step before the physics it feeds); further off than 128 u across the ground or 160 u up or down (a wall in our
+  game the friend's lacks, a fall through), or after a 250 ms stall, our update puts it on its path (the teleport path,
+  only then), as on its first frame, after a cell change and past the glide's 256 u. While its friend is in the air (their
+  state's `kInAir`, and 150 ms after) the controller would drop the step's height, so a jump's arc is placed as today
+  (with `engine air`); while its graph drives it (Actor+0x43C bit 8, +C67430: the movement step asks the movement call
+  nothing then, so the old re-feed after it never ran and its legs could play the engine's) it is placed too and its legs
+  are given again after the engine's step. Its swim is the engine's as well: Actor::Update, which a puppet does not run
+  (UpdateNoAI), is where the engine finds the water (+4CAE50, ID 2200268, the cell's water height against the actor's) and
+  calls +CA5F90 (ID 2230399: sets or clears ActorState's move mode bit 0x400 and performs the swim start or stop action,
+  returning at once when the bit already matches) and gives the controller the swim state (its wanted state, +0x304, 5,
+  not in power armor; 0 as it stops, unless in the air). Our update copied the friend's move mode wholesale, bit 0x400
+  with it, so the call never found a change and the graph never swam (kSwimming was sent and read nowhere). With
+  `move on` the copy leaves the swim bit to +CA5F90, called as the friend's swimming (their kSwimming flag, or a mirrored
+  NPC's move mode bit) differs from the actor's, with the controller's wanted state as Actor::Update gives it; swimming,
+  the step goes up and down too. The status line's `move= moved= corrected= snaps=stall/far/up placedAir= placedGraph=
+  maxErr= swims=starts/stops` say what it did; the probe's mode column is 3 for a frame the engine moved (x y z then its
+  path's place). Not looked into yet: where the physics step and its move-finish write fall against the actor jobs
+  (Actor_Move's own end hands the controller's place to the sink at once), and whether the main thread's physics calls
+  for moved objects (the RunDeferredHavokPhysicsCommands phase) can overlap that step.
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every

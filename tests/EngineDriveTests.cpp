@@ -1,0 +1,275 @@
+#include "Test.h"
+
+#include "game/EngineDrive.h"
+
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+// A live puppet moved by the engine's own movement step with our step (src/game/EngineDrive.h, puppetdrive move on): the
+// step in the actor's own frame, the catch-up and snap rule, who moves it, and the swim as the engine starts and stops it.
+namespace
+{
+	using EngineDrive::Vec;
+
+	constexpr float PI = std::numbers::pi_v<float>;
+	constexpr float FRAME = 1.0f / 60.0f;
+
+	bool Near(float a_a, float a_b, float a_within = 1e-4f)
+	{
+		return std::abs(a_a - a_b) <= a_within;
+	}
+
+	bool Near(const Vec& a_a, const Vec& a_b, float a_within = 1e-4f)
+	{
+		return Near(a_a.x, a_b.x, a_within) && Near(a_a.y, a_b.y, a_within) && Near(a_a.z, a_b.z, a_within);
+	}
+
+	// The engine's own move of an actor in an unattached cell (Actor::ApplyMovementDelta +CAB070): position + M^T delta, M the
+	// heading's matrix as +346FA0 builds it: rows (cos h, -sin h, 0), (sin h, cos h, 0), (0, 0, 1).
+	Vec EngineWorld(const Vec& a_local, float a_heading)
+	{
+		const float m[3][3] = {
+			{ std::cos(a_heading), -std::sin(a_heading), 0.0f },
+			{ std::sin(a_heading), std::cos(a_heading), 0.0f },
+			{ 0.0f, 0.0f, 1.0f },
+		};
+		return {
+			a_local.x * m[0][0] + a_local.y * m[1][0] + a_local.z * m[2][0],
+			a_local.x * m[0][1] + a_local.y * m[1][1] + a_local.z * m[2][1],
+			a_local.x * m[0][2] + a_local.y * m[1][2] + a_local.z * m[2][2],
+		};
+	}
+
+	// An engine that carries the body by what it is asked, times a_take (1: all of it; under 1: something holds it back, a
+	// slope or a crowd), for a_seconds of a friend running along x at a_speed from 0; the body starts a_start off. The worst
+	// error after the first second, and the snaps.
+	struct Ran
+	{
+		float worstAfter = 0.0f;
+		float last = 0.0f;
+		int   snaps = 0;
+		int   backSteps = 0;
+	};
+
+	Ran Run(float a_speed, Vec a_start, float a_take, float a_seconds = 3.0f)
+	{
+		Ran  out;
+		Vec  body = a_start;
+		Vec  eased{};
+		bool first = true;
+		for (float t = FRAME; t <= a_seconds; t += FRAME) {
+			const Vec target{ a_speed * t, 0.0f, 0.0f };
+			const Vec velocity{ a_speed, 0.0f, 0.0f };
+			eased = first ? velocity : EngineDrive::Ease(eased, velocity, FRAME, 0.1f);
+			first = false;
+			const auto step = EngineDrive::Plan(body, target, eased, FRAME, false);
+			if (step.snap != EngineDrive::Snap::kNone) {
+				++out.snaps;
+				body = target;
+				continue;
+			}
+			out.backSteps += step.delta.x < -0.01f;
+			body = body + step.delta * a_take;
+			if (t > 1.0f) {
+				out.worstAfter = (std::max)(out.worstAfter, step.error);
+			}
+			out.last = step.error;
+		}
+		return out;
+	}
+}
+
+TEST("EngineDrive: a step in the actor's own frame is +y ahead and +x to its right")
+{
+	// Facing north (heading 0): its frame is the world's.
+	CHECK(Near(EngineDrive::ToLocal({ 3.0f, 4.0f, 5.0f }, 0.0f), { 3.0f, 4.0f, 5.0f }));
+	// Facing east (a quarter turn): east is ahead, south is to its right, up stays up.
+	CHECK(Near(EngineDrive::ToLocal({ 1.0f, 0.0f, 0.0f }, PI / 2.0f), { 0.0f, 1.0f, 0.0f }));
+	CHECK(Near(EngineDrive::ToLocal({ 0.0f, -1.0f, 2.0f }, PI / 2.0f), { 1.0f, 0.0f, 2.0f }));
+	// Facing south: north is behind.
+	CHECK(Near(EngineDrive::ToLocal({ 0.0f, 10.0f, 0.0f }, PI), { 0.0f, -10.0f, 0.0f }, 1e-3f));
+}
+
+TEST("EngineDrive: the engine moves the local step back onto the world step it came from, at any heading")
+{
+	const Vec world{ 6.5f, -2.25f, 0.75f };
+	for (float heading = -7.0f; heading <= 7.0f; heading += 0.37f) {
+		const auto local = EngineDrive::ToLocal(world, heading);
+		CHECK(Near(EngineWorld(local, heading), world, 1e-4f));
+		CHECK(Near(EngineDrive::ToWorld(local, heading), world, 1e-4f));
+	}
+}
+
+TEST("EngineDrive: the turn to the path's heading goes the short way round")
+{
+	CHECK(Near(EngineDrive::TurnBy(0.0f, 0.5f), 0.5f));
+	CHECK(Near(EngineDrive::TurnBy(0.5f, 0.0f), -0.5f));
+	CHECK(Near(EngineDrive::TurnBy(3.0f, -3.0f), 2.0f * PI - 6.0f, 1e-4f));  // across pi: a small turn on, not most of one back
+	CHECK(Near(EngineDrive::TurnBy(-3.0f, 3.0f), 6.0f - 2.0f * PI, 1e-4f));
+	CHECK(Near(EngineDrive::TurnBy(0.25f, 0.25f + 4.0f * PI), 0.0f, 1e-4f));
+	CHECK(std::abs(EngineDrive::TurnBy(0.0f, PI)) <= PI + 1e-5f);
+	CHECK(EngineDrive::TurnBy(std::numeric_limits<float>::quiet_NaN(), 1.0f) == 0.0f);
+}
+
+TEST("EngineDrive: on its path, the step is the path's velocity for the frame and nothing more")
+{
+	const auto step = EngineDrive::Plan({ 100.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, { 400.0f, 0.0f, 0.0f }, FRAME, false);
+	CHECK(step.snap == EngineDrive::Snap::kNone);
+	CHECK(!step.corrected);
+	CHECK(Near(step.delta, { 400.0f * FRAME, 0.0f, 0.0f }));
+	CHECK(Near(step.velocity, { 400.0f, 0.0f, 0.0f }, 1e-2f));
+}
+
+TEST("EngineDrive: off its path, a bounded part of the error is caught up each frame")
+{
+	EngineDrive::Tuning tuning;
+	// 60 u behind a walking friend: more than the cap allows in one frame.
+	const auto step = EngineDrive::Plan({ 40.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, { 150.0f, 0.0f, 0.0f }, FRAME, false, tuning);
+	CHECK(step.snap == EngineDrive::Snap::kNone);
+	CHECK(step.corrected);
+	CHECK(Near(step.error, 60.0f));
+	const float correction = step.delta.x - 150.0f * FRAME;
+	CHECK(correction > 0.0f);
+	CHECK(correction <= tuning.catchUpMax * FRAME + 1e-4f);
+	// A small error is taken out by (1 - e^(-dt/catchUp)) of it.
+	const auto small = EngineDrive::Plan({ 98.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, {}, FRAME, false, tuning);
+	CHECK(Near(small.delta.x, 2.0f * (1.0f - std::exp(-FRAME / tuning.catchUp)), 1e-4f));
+	CHECK(!small.corrected);  // under Tuning::noticed
+}
+
+TEST("EngineDrive: a body the engine carries as asked closes on its path and stays on it")
+{
+	const auto ran = Run(400.0f, { -60.0f, 30.0f, 0.0f }, 1.0f);
+	CHECK(ran.snaps == 0);
+	CHECK(ran.worstAfter < 2.0f);
+	CHECK(ran.last < 0.5f);
+	CHECK(ran.backSteps == 0);
+}
+
+TEST("EngineDrive: a body the engine holds back a little keeps up by its correction, with no snap")
+{
+	// 85% of every step taken (a slope, a crowd): the correction makes it up and the error stays small and bounded.
+	const auto ran = Run(400.0f, {}, 0.85f);
+	CHECK(ran.snaps == 0);
+	CHECK(ran.worstAfter < 40.0f);
+	CHECK(ran.backSteps == 0);
+}
+
+TEST("EngineDrive: a body stuck where the friend's game has none is put on its path past the snap distance")
+{
+	// Nothing taken (a wall here, a door closed in one game only): the error grows until it is put there.
+	const auto ran = Run(300.0f, {}, 0.0f, 2.0f);
+	CHECK(ran.snaps >= 1);
+}
+
+TEST("EngineDrive: put on its path after a stall, far off across the ground, far off up or down, or at a NaN")
+{
+	EngineDrive::Tuning tuning;
+	const Vec           here{ 0.0f, 0.0f, 0.0f };
+	CHECK(EngineDrive::Plan(here, here, {}, tuning.maxFrame + 0.01f, false, tuning).snap == EngineDrive::Snap::kStall);
+	CHECK(EngineDrive::Plan(here, { tuning.snapXY + 1.0f, 0.0f, 0.0f }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kFar);
+	CHECK(EngineDrive::Plan(here, { tuning.snapXY - 1.0f, 0.0f, 0.0f }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kNone);
+	CHECK(EngineDrive::Plan(here, { 0.0f, 0.0f, -(tuning.snapZ + 1.0f) }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kFarUp);
+	CHECK(EngineDrive::Plan(here, { 0.0f, 0.0f, tuning.snapZ - 1.0f }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kNone);
+	CHECK(EngineDrive::Plan(here, { std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kFar);
+	CHECK(std::string_view{ EngineDrive::Name(EngineDrive::Snap::kFarUp) } == "farUp");
+}
+
+TEST("EngineDrive: on the ground the step is across it only; swimming it goes up and down too")
+{
+	// The path 20 u up (stairs, or the friend's floor): on the ground the controller keeps the body on our ground.
+	const auto ground = EngineDrive::Plan({}, { 0.0f, 0.0f, 20.0f }, { 100.0f, 0.0f, 50.0f }, FRAME, false);
+	CHECK(ground.delta.z == 0.0f);
+	CHECK(ground.velocity.z == 0.0f);
+	CHECK(Near(ground.delta.x, 100.0f * FRAME));
+	CHECK(!ground.corrected);  // its error is across the ground: none
+	// Swimming (the controller's swim state keeps a step's height): the dive is the friend's.
+	const auto swim = EngineDrive::Plan({}, { 0.0f, 0.0f, -20.0f }, { 0.0f, 0.0f, -50.0f }, FRAME, true);
+	CHECK(swim.delta.z < -50.0f * FRAME);
+	CHECK(swim.corrected);
+}
+
+TEST("EngineDrive: running, a body ahead of its path slows rather than stepping back")
+{
+	const auto step = EngineDrive::Plan({ 120.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, { 400.0f, 0.0f, 0.0f }, FRAME, false);
+	CHECK(step.delta.x >= 0.0f);
+	CHECK(step.delta.x < 400.0f * FRAME);
+	// Standing, it may step back onto its path.
+	const auto still = EngineDrive::Plan({ 110.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, {}, FRAME, false);
+	CHECK(still.delta.x < 0.0f);
+}
+
+TEST("EngineDrive: a second step in one frame moves nothing")
+{
+	const auto step = EngineDrive::Plan({ 90.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, { 400.0f, 0.0f, 0.0f }, 0.0f, false);
+	CHECK(step.snap == EngineDrive::Snap::kNone);
+	CHECK(Near(step.delta, {}));
+	CHECK(Near(step.velocity, {}));
+}
+
+TEST("EngineDrive: the path's velocity is eased with half the window as its time constant")
+{
+	const Vec path{ 400.0f, 0.0f, 0.0f };
+	CHECK(Near(EngineDrive::Ease({}, path, 0.0f, 0.1f), {}));
+	const auto once = EngineDrive::Ease({}, path, 0.05f, 0.1f);
+	CHECK(Near(once.x, 400.0f * (1.0f - std::exp(-1.0f)), 1e-3f));
+	Vec eased{};
+	for (int i = 0; i < 60; ++i) {
+		eased = EngineDrive::Ease(eased, path, FRAME, 0.1f);
+	}
+	CHECK(Near(eased.x, 400.0f, 0.5f));
+}
+
+TEST("EngineDrive: the engine moves only a live gliding puppet on the ground whose graph does not drive it")
+{
+	EngineDrive::Facts facts{ .live = true, .gliding = true, .started = true };
+	CHECK(EngineDrive::Decide(facts) == EngineDrive::Who::kEngine);
+	auto f = facts;
+	f.live = false;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kOurs);
+	f = facts;
+	f.gliding = false;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kOurs);
+	f = facts;
+	f.started = false;  // its first frame, a new space: our update puts it there first
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kOurs);
+	f = facts;
+	f.airborne = true;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kAir);
+	f.animationDriven = true;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kAir);
+	f = facts;
+	f.animationDriven = true;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kGraph);
+}
+
+TEST("EngineDrive: the friend's move mode is copied but the swim bit, which the engine's own call sets")
+{
+	CHECK(EngineDrive::MoveModeOf(0x0402, 0x0000) == 0x0002);
+	CHECK(EngineDrive::MoveModeOf(0x0002, 0x0400) == 0x0402);
+	CHECK(EngineDrive::MoveModeOf(0x0141, 0x0403) == 0x0541);
+	CHECK(EngineDrive::Swims(true, 0));
+	CHECK(EngineDrive::Swims(false, 0x0400));
+	CHECK(!EngineDrive::Swims(false, 0x0001));
+	CHECK(EngineDrive::SwimAskFor(true, false) == EngineDrive::SwimAsk::kStart);
+	CHECK(EngineDrive::SwimAskFor(false, true) == EngineDrive::SwimAsk::kStop);
+	CHECK(EngineDrive::SwimAskFor(true, true) == EngineDrive::SwimAsk::kNothing);
+	CHECK(EngineDrive::SwimAskFor(false, false) == EngineDrive::SwimAsk::kNothing);
+}
+
+TEST("EngineDrive: the controller's wanted state follows the swim as Actor::Update gives it")
+{
+	using EngineDrive::SwimAsk;
+	// Starting: the swim state, but not in power armor.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, EngineDrive::STATE_IN_AIR, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, EngineDrive::STATE_ON_GROUND, true) == -1);
+	// Stopping: on the ground, unless in the air.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, EngineDrive::STATE_IN_AIR, false) == -1);
+	// Swimming on, found on the ground: back to the swim state; swimming in it already, or not swimming: left alone.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, EngineDrive::STATE_SWIM, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, false, EngineDrive::STATE_ON_GROUND, false) == -1);
+}

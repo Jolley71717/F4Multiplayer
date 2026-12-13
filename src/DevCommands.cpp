@@ -1306,7 +1306,8 @@ namespace DevCommands
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
-		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
+		//          2 put on its path while gliding, 3 moved by the engine with our step (puppetdrive move on; x y z then where its path
+		//          was, the body being the engine's); err: gliding, how far off its path it was before the step; engAsked,
 		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
 		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
 		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
@@ -3002,14 +3003,16 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [move on|off]: how every puppet's update moves it to its path
 		// (Puppets::Drive: put on it every frame, as shipped up to 0.29, or glided along it, the default, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
 		// own walk of a puppet we place is let through (as shipped up to 0.29), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
 		// the default, StandInMove.h). Gliding, each step is taken on the time
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
-		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
-		// five, and the engine's movement calls on puppets held and let through so far.
+		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). move on moves a live gliding puppet with
+		// the engine's own movement step instead of putting it on its path every frame, its swim started and stopped by the
+		// engine's own call (EngineDrive.h; off, the default, is today's way). With no argument, all six, the engine's movement
+		// calls on puppets held and let through so far, and the move mode's counts.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -3028,8 +3031,12 @@ namespace DevCommands
 					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
 				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
 					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
+				} else if (args[i] == "move" && i + 1 < args.size() && (args[i + 1] == "on" || args[i + 1] == "off")) {
+					if (!Puppets::SetEngineDriven(args[++i] == "on")) {
+						return "error: the movement step is not hooked (see the log); puppetdrive move stays off";
+					}
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [move on|off]";
 				}
 			}
 			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
