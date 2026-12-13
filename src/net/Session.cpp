@@ -1287,7 +1287,7 @@ namespace Session
 			// With the weapon out or an object held, our yaw exactly: MovedObjects sends a held object in our yaw's frame and the
 			// friend's game draws it in the stand-in's heading, and aims its arms and unaimed shots along it (FacesLook).
 			{
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 				float      direction = 0.0f;
 				const bool read = graph->GetGraphVariableImplFloat(directionVar, direction);

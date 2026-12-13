@@ -91,8 +91,8 @@ namespace Puppets
 		// bFreezeDirectionUpdate: GraphChannels.h) set false every update. A graph without them takes neither write.
 		void Thaw(RE::IAnimationGraphManagerHolder* a_graph)
 		{
-			static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
-			static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
+			static const RE::BSFixedString& freezeSpeedVar = *new RE::BSFixedString{ "bFreezeSpeedUpdate" };
+			static const RE::BSFixedString& freezeDirectionVar = *new RE::BSFixedString{ "bFreezeDirectionUpdate" };
 			a_graph->SetGraphVariableBool(freezeSpeedVar, false);
 			a_graph->SetGraphVariableBool(freezeDirectionVar, false);
 		}
@@ -503,9 +503,9 @@ namespace Puppets
 		// update of the actor.
 		void ReleaseIdle(RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString idleStop{ "IdleStop" };
-			static const RE::BSFixedString turnStop{ "turnStop" };
-			static const RE::BSFixedString doNotInterrupt{ "bDoNotInterrupt" };
+			static const RE::BSFixedString& idleStop = *new RE::BSFixedString{ "IdleStop" };
+			static const RE::BSFixedString& turnStop = *new RE::BSFixedString{ "turnStop" };
+			static const RE::BSFixedString& doNotInterrupt = *new RE::BSFixedString{ "bDoNotInterrupt" };
 
 			const bool    inArmor = a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kPowerArmor);
 			bool          due = false;
@@ -670,25 +670,25 @@ namespace Puppets
 		// leave or reach the ground.
 		void DriveAnimation(RE::Actor* a_actor, const Puppet& a_puppet)
 		{
-			static const RE::BSFixedString speedVar{ "Speed" };
-			static const RE::BSFixedString directionVar{ "Direction" };
-			static const RE::BSFixedString pitchVar{ "Pitch" };
-			static const RE::BSFixedString idleLocomotionVar{ "iSyncIdleLocomotion" };
-			static const RE::BSFixedString jumpStart{ "jumpStart" };
-			static const RE::BSFixedString jumpFall{ "jumpFall" };
-			static const RE::BSFixedString jumpLand{ "jumpLand" };
-			static const RE::BSFixedString sneakStart{ "sneakStart" };
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& speedVar = *new RE::BSFixedString{ "Speed" };
+			static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
+			static const RE::BSFixedString& pitchVar = *new RE::BSFixedString{ "Pitch" };
+			static const RE::BSFixedString& idleLocomotionVar = *new RE::BSFixedString{ "iSyncIdleLocomotion" };
+			static const RE::BSFixedString& jumpStart = *new RE::BSFixedString{ "jumpStart" };
+			static const RE::BSFixedString& jumpFall = *new RE::BSFixedString{ "jumpFall" };
+			static const RE::BSFixedString& jumpLand = *new RE::BSFixedString{ "jumpLand" };
+			static const RE::BSFixedString& sneakStart = *new RE::BSFixedString{ "sneakStart" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 
-			static const RE::BSFixedString walkMultVar{ MirrorGait::WALK_RATE };
-			static const RE::BSFixedString runMultVar{ MirrorGait::RUN_RATE };
-			static const RE::BSFixedString weaponWalkMultVar{ MirrorGait::WEAPON_WALK_RATE };
-			static const RE::BSFixedString weaponRunMultVar{ MirrorGait::WEAPON_RUN_RATE };
-			static const RE::BSFixedString gaitSyncVar{ MirrorGait::GAIT_VARIABLE };
-			static const RE::BSFixedString weaponGaitVar{ MirrorGait::WEAPON_GAIT_VARIABLE };
-			static const RE::BSFixedString sneakGaitVar{ MirrorGait::SNEAK_GAIT_VARIABLE };
-			static const RE::BSFixedString inSneakVar{ "iIsInSneak" };
-			static const RE::BSFixedString rangeVar{ CreatureGait::RANGE_VARIABLE };
+			static const RE::BSFixedString& walkMultVar = *new RE::BSFixedString{ MirrorGait::WALK_RATE };
+			static const RE::BSFixedString& runMultVar = *new RE::BSFixedString{ MirrorGait::RUN_RATE };
+			static const RE::BSFixedString& weaponWalkMultVar = *new RE::BSFixedString{ MirrorGait::WEAPON_WALK_RATE };
+			static const RE::BSFixedString& weaponRunMultVar = *new RE::BSFixedString{ MirrorGait::WEAPON_RUN_RATE };
+			static const RE::BSFixedString& gaitSyncVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
+			static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
+			static const RE::BSFixedString& sneakGaitVar = *new RE::BSFixedString{ MirrorGait::SNEAK_GAIT_VARIABLE };
+			static const RE::BSFixedString& inSneakVar = *new RE::BSFixedString{ "iIsInSneak" };
+			static const RE::BSFixedString& rangeVar = *new RE::BSFixedString{ CreatureGait::RANGE_VARIABLE };
 
 			const auto  graph = static_cast<RE::IAnimationGraphManagerHolder*>(a_actor);
 			const auto& motion = a_puppet.target;
@@ -726,7 +726,7 @@ namespace Puppets
 			const bool tellsWay = humanoid && GraphChannels::TellsForwardBack(legsMode.load(std::memory_order_relaxed));
 			const bool backward = tellsWay && GraphChannels::BackwardFor(a_puppet.wayBackward, motion.speed > MoveSync::START, motion.speed > GraphChannels::ACTION_FAST, motion.direction);
 			if (tellsWay) {
-				static const RE::BSFixedString syncDirectionVar{ GraphChannels::SYNC_DIRECTION_VARIABLE };
+				static const RE::BSFixedString& syncDirectionVar = *new RE::BSFixedString{ GraphChannels::SYNC_DIRECTION_VARIABLE };
 				graph->SetGraphVariableInt(syncDirectionVar, backward ? 1 : 0);
 			}
 			// A dog's (CreatureGait.h): the gait and rate its owner's graph plays, its state set first for the same reason.
@@ -798,8 +798,8 @@ namespace Puppets
 			auto       wayRetell = a_puppet.wayRetell;
 			const bool wayTellable = (motion.flags & Protocol::kInAir) == 0 && !sneaking;
 			if (tellsWay && moving && wayTellable && GraphChannels::TellWay(backward, a_puppet.wayBackward, now >= wayRetell)) {
-				static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
-				static const RE::BSFixedString moveBackwardEvent{ GraphChannels::MOVE_BACKWARD_EVENT };
+				static const RE::BSFixedString& moveForwardEvent = *new RE::BSFixedString{ GraphChannels::MOVE_FORWARD_EVENT };
+				static const RE::BSFixedString& moveBackwardEvent = *new RE::BSFixedString{ GraphChannels::MOVE_BACKWARD_EVENT };
 				const bool taken = graph->NotifyAnimationGraphImpl(backward ? moveBackwardEvent : moveForwardEvent);
 				wayTold.fetch_add(1, std::memory_order_relaxed);
 				wayTaken.fetch_add(taken ? 1 : 0, std::memory_order_relaxed);
@@ -1083,9 +1083,9 @@ namespace Puppets
 		// it is ready for us (Equipment::ReadyForGraph), as DriveAnimation writes it.
 		ProbeRow ProbeBegin(RE::Actor* a_actor, const Puppet& a_puppet, std::chrono::steady_clock::time_point a_now, bool a_graphReady)
 		{
-			static const RE::BSFixedString speedVar{ "Speed" };
-			static const RE::BSFixedString directionVar{ "Direction" };
-			static const RE::BSFixedString animationDrivenVar{ "bAnimationDriven" };
+			static const RE::BSFixedString& speedVar = *new RE::BSFixedString{ "Speed" };
+			static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
+			static const RE::BSFixedString& animationDrivenVar = *new RE::BSFixedString{ "bAnimationDriven" };
 			ProbeRow row;
 			row.at = a_now;
 			row.frameAt = FrameClock::Now();
@@ -1118,10 +1118,10 @@ namespace Puppets
 				row.eventsFrozen = high->freezeGraphLocomotionEvents ? 1 : 0;
 			}
 			if (a_graphReady) {
-				static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
-				static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
-				static const RE::BSFixedString graphDrivenVar{ "bGraphDriven" };
-				static const RE::BSFixedString forwardStateVar{ "iSyncForwardState" };
+				static const RE::BSFixedString& freezeDirectionVar = *new RE::BSFixedString{ "bFreezeDirectionUpdate" };
+				static const RE::BSFixedString& freezeSpeedVar = *new RE::BSFixedString{ "bFreezeSpeedUpdate" };
+				static const RE::BSFixedString& graphDrivenVar = *new RE::BSFixedString{ "bGraphDriven" };
+				static const RE::BSFixedString& forwardStateVar = *new RE::BSFixedString{ "iSyncForwardState" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
 				float      value = 0.0f;
 				if (graph->GetGraphVariableImplFloat(directionVar, value)) {
@@ -1716,8 +1716,8 @@ namespace Puppets
 			}
 			const auto result = originalPostChannels(a_this);
 			if (GraphChannels::WritesAfterChannels(legs)) {
-				static const RE::BSFixedString speedVar{ "Speed" };
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& speedVar = *new RE::BSFixedString{ "Speed" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(actor);
 				graph->SetGraphVariableFloat(directionVar, direction);
 				// The speed it is fed, but crouched with its weapon away the Speed its owner's own graph plays at that pace: fed the
@@ -2124,8 +2124,8 @@ namespace Puppets
 		// Its own AI's moves start their machines the way iSyncDirection says, and nothing of the game's sets it for an NPC:
 		// one let go while it backed away (puppetlegs events) would start every walk and run after it backwards.
 		{
-			static const RE::BSFixedString syncDirectionVar{ GraphChannels::SYNC_DIRECTION_VARIABLE };
-			static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
+			static const RE::BSFixedString& syncDirectionVar = *new RE::BSFixedString{ GraphChannels::SYNC_DIRECTION_VARIABLE };
+			static const RE::BSFixedString& moveForwardEvent = *new RE::BSFixedString{ GraphChannels::MOVE_FORWARD_EVENT };
 			const auto                     graph = static_cast<RE::IAnimationGraphManagerHolder*>(a_actor);
 			graph->SetGraphVariableInt(syncDirectionVar, 0);
 			if (wasBackward) {
@@ -2513,7 +2513,7 @@ namespace Puppets
 			const char*       name;
 			RE::BSFixedString fixed;
 		};
-		static const auto names = [] {
+		static const auto& names = *new auto([] {
 			std::vector<const char*> list{
 				Gait::Event(Gait::Kind::kWalk), Gait::Event(Gait::Kind::kRun),
 				Gait::WeaponEvent(Gait::Kind::kWalk), Gait::WeaponEvent(Gait::Kind::kRun),
@@ -2544,8 +2544,8 @@ namespace Puppets
 				}
 			}
 			return table;
-		}();
-		static const RE::BSFixedString none;
+		}());
+		static const RE::BSFixedString& none = *new RE::BSFixedString{};
 
 		// By address first: the names given are the same constants the table was built from. By text for one that is
 		// not (the same literal in another translation unit).
@@ -2568,10 +2568,10 @@ namespace Puppets
 
 	GaitGraph GaitGraphOf(const RE::Actor* a_actor)
 	{
-		static const RE::BSFixedString personVar{ MirrorGait::PERSON_MARKER };
-		static const RE::BSFixedString dogVar{ CreatureGait::MARKER_VARIABLE };
-		static const RE::BSFixedString creatureVars[] = { RE::BSFixedString{ MirrorGait::CREATURE_VARIABLES[0] }, RE::BSFixedString{ MirrorGait::CREATURE_VARIABLES[1] } };
-		static_assert(std::extent_v<decltype(MirrorGait::CREATURE_VARIABLES)> == std::extent_v<decltype(creatureVars)>);
+		static const RE::BSFixedString& personVar = *new RE::BSFixedString{ MirrorGait::PERSON_MARKER };
+		static const RE::BSFixedString& dogVar = *new RE::BSFixedString{ CreatureGait::MARKER_VARIABLE };
+		static const auto& creatureVars = *new std::array<RE::BSFixedString, 2>{ RE::BSFixedString{ MirrorGait::CREATURE_VARIABLES[0] }, RE::BSFixedString{ MirrorGait::CREATURE_VARIABLES[1] } };
+		static_assert(std::extent_v<decltype(MirrorGait::CREATURE_VARIABLES)> == std::tuple_size_v<std::remove_cvref_t<decltype(creatureVars)>>);
 
 		const auto   graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
 		float        f = 0.0f;

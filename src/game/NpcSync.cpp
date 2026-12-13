@@ -1025,7 +1025,7 @@ namespace NpcSync
 		// Whether the NPC's graph stands (MirrorGait::Reported).
 		bool GraphStands(const RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString idleVar{ MirrorGait::IDLE_VARIABLE };
+			static const RE::BSFixedString& idleVar = *new RE::BSFixedString{ MirrorGait::IDLE_VARIABLE };
 			std::int32_t                   locomotion = 0;
 			return static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor)->GetGraphVariableImplInt(idleVar, locomotion) && locomotion == 0;
 		}
@@ -1040,8 +1040,8 @@ namespace NpcSync
 			switch (a_kind.family) {
 			case MirrorGait::Family::kPerson:
 				{
-					static const RE::BSFixedString gaitVar{ MirrorGait::GAIT_VARIABLE };
-					static const RE::BSFixedString weaponGaitVar{ MirrorGait::WEAPON_GAIT_VARIABLE };
+					static const RE::BSFixedString& gaitVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
+					static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
 					const bool drawn = a_actor->GetWeaponMagicDrawn();
 					const auto gait = graph->GetGraphVariableImplInt(drawn ? weaponGaitVar : gaitVar, state) ? MirrorGait::PersonGait(drawn, state) : std::nullopt;
 					if (!gait) {
@@ -1055,7 +1055,7 @@ namespace NpcSync
 				}
 			case MirrorGait::Family::kDog:
 				{
-					static const RE::BSFixedString rangeVar{ CreatureGait::RANGE_VARIABLE };
+					static const RE::BSFixedString& rangeVar = *new RE::BSFixedString{ CreatureGait::RANGE_VARIABLE };
 					const auto                     gait = graph->GetGraphVariableImplInt(rangeVar, state) ? CreatureGait::Find(state) : nullptr;
 					if (!gait || !graph->GetGraphVariableImplFloat(Puppets::VariableName(gait->rateVariable), rate)) {
 						return;
@@ -1146,7 +1146,7 @@ namespace NpcSync
 				state.moveMode = static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*actor).moveMode);
 				// The way its own graph has it go, rather than guessed from its path by the copies.
 				{
-					static const RE::BSFixedString directionVar{ "Direction" };
+					static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 					float                          direction = 0.0f;
 					if (static_cast<const RE::IAnimationGraphManagerHolder*>(actor)->GetGraphVariableImplFloat(directionVar, direction)) {
 						state.direction = Protocol::PackDirection(direction);

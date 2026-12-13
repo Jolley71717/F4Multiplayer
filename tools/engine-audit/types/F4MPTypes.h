@@ -27,4 +27,15 @@
 namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
+
+	// The std::function that StartMenuBase's EnterCreationClub hands Bethesda.net's server-status request
+	// (std::_Func_impl_no_alloc<lambda_b4c5b0b43adc9175cc4e5b0308e10dbd, void, BNetResult, unsigned __int64,
+	// BSExternalServerStatusInfo const&>, vtable +253FF98, ID 4824486). The plugin's CreationsReply.cpp keeps the same layout.
+	struct EnterCreationClubCallback_F4MP
+	{
+		std::uintptr_t vtable;  // 00 set where it is built: StartMenuBase's Call (+B01440, ID 2224526), case 0x2C
+		StartMenuBase* menu;    // 08 the menu (`this` there); copied by its _Copy (+B04930, ID 4483066), read by its _Do_call (+B04960, ID 11752899)
+	};
+	static_assert(offsetof(EnterCreationClubCallback_F4MP, menu) == 0x08);
+	static_assert(sizeof(EnterCreationClubCallback_F4MP) == 0x10);
 }

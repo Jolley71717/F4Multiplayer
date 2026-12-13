@@ -2052,14 +2052,14 @@ namespace Equipment
 		if (!root) {
 			return false;
 		}
-		static const RE::BSFixedString bone{ POWER_ARMOR_BONE };
+		static const RE::BSFixedString& bone = *new RE::BSFixedString{ POWER_ARMOR_BONE };
 		return root->GetObjectByName(bone) != nullptr;
 	}
 
 	bool LegRotation(RE::Actor* a_actor, float (&a_out)[9])
 	{
 		const auto root = a_actor ? a_actor->Get3D() : nullptr;
-		static const RE::BSFixedString bone{ LEG_BONE };
+		static const RE::BSFixedString& bone = *new RE::BSFixedString{ LEG_BONE };
 		const auto leg = root ? root->GetObjectByName(bone) : nullptr;
 		if (!leg) {
 			return false;
@@ -2076,8 +2076,8 @@ namespace Equipment
 	bool FeetApart(RE::Actor* a_actor, float& a_out)
 	{
 		const auto root = a_actor ? a_actor->Get3D() : nullptr;
-		static const RE::BSFixedString leftName{ "LLeg_Foot" };
-		static const RE::BSFixedString rightName{ "RLeg_Foot" };
+		static const RE::BSFixedString& leftName = *new RE::BSFixedString{ "LLeg_Foot" };
+		static const RE::BSFixedString& rightName = *new RE::BSFixedString{ "RLeg_Foot" };
 		const auto left = root ? root->GetObjectByName(leftName) : nullptr;
 		const auto right = root ? root->GetObjectByName(rightName) : nullptr;
 		if (!left || !right) {
