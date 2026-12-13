@@ -7695,7 +7695,7 @@ _hp_ours() {
 		echo ok; for f in "$HOST_F4SE"/F4Multiplayer-crash-*.txt; do [ -e "$f" ] && echo "$(basename "$f") $(stat -c %Y "$f")"; done | LC_ALL=C sort; return
 	fi
 	for t in 1 2 3; do
-		out=$(ssh -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$VM_SSH" '"ok"; Get-ChildItem "$env:USERPROFILE\Documents\My Games\Fallout4\F4SE" -Filter "F4Multiplayer-crash-*.txt" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + " " + [DateTimeOffset]::new($_.LastWriteTimeUtc).ToUnixTimeSeconds() }' 2>/dev/null | tr -d '\r')
+		out=$(ssh -n -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$VM_SSH" '"ok"; Get-ChildItem "$env:USERPROFILE\Documents\My Games\Fallout4\F4SE" -Filter "F4Multiplayer-crash-*.txt" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + " " + [DateTimeOffset]::new($_.LastWriteTimeUtc).ToUnixTimeSeconds() }' 2>/dev/null | tr -d '\r')
 		case "$out" in ok*) echo ok; printf '%s\n' "$out" | grep '^F4Multiplayer-crash-' | LC_ALL=C sort; return;; esac
 		sleep 3
 	done

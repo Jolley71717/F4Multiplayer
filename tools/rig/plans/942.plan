@@ -1,0 +1,75 @@
+# 942.plan: the rig recipe of the pull request "Shared loot: the list code's own read of the player's level is the session's
+# too". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 942
+# The bug: inside the leveled-list code the game read its own player's level (the pick-one helper's cap, +31939B, and the
+# use-all branch, +317960), so two players of different levels rolling the same chest with the same dice got different items
+# whenever the session's level was above one player's own. The fix reads the session's level there while a session roll runs.
+# Set-up, said in run-*.txt: the VM's player is put at level 60 by console (player.setlevel; put back at the end) so the two
+# players' levels differ and the session's level (sNpcLevel average, the default) lies between them. Holders are rolled again
+# in both games by console resetinventory (repro/loot-rolls.sh: it stands in for a respawn, the engine's own reset), and
+# raiders are placed by the host's console (batch.sh lvlroll). Nothing here moves a player; no save anywhere.
+# Before/after: runplan runs PR builds only. On 0.29.10 the same compare (with the rig holding 0.29.10, both games joined at
+# Sanctuary and the VM at level 60: bash tools/rig/repro/loot-rolls.sh) gives REPRO: YES whenever a list has an entry between
+# the host's level and the session's: that is the bug. Here lootcmp must give REPRO: NO. itemPickLevels and itemUseAllLevels
+# don't exist on 0.29.10 (no hook at those two calls).
+# Not covered: the use-all branch needs a use-all list in what is rolled; raiders' gear usually has one, but itemUseAllLevels
+# is only reported (0 there means no use-all list was rolled, not a fault). The epic loot reshape (+31A210) has no counter of
+# its own: it is covered only as far as the compare is.
+
+title  Shared loot: the list code reads the session level where it read the level of its own player
+pr     942
+cell   SanctuaryExt
+restore latest
+timeline both 'ItemRollHook'
+
+# ---- the hooks went in at load (both games), and the session has a level --------------------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin
+dc host 'net status'
+expect reply 'itemRolls=hooked' -- the host's item-roll hooks are in (all 43 calls, or none)
+expect reply 'npcLevelRule=(average|highest|host)' -- the session has a level (not own)
+dc vm 'net status'
+expect reply 'itemRolls=hooked' -- the VM's too
+expect reply 'itemPickLevels=[0-9]+ itemUseAllLevels=[0-9]+' -- the two new counters exist
+set LEVEL_BEFORE host 'net status' 'npcLevel=([0-9]+)'
+run plans/batch.sh home
+expect exit 0
+
+# ---- two players of different levels: the session's level lies between them ----------------------------------------------------
+step levels
+run plans/b02911.sh vmlevel set 60
+expect exit 0 -- the VM's player is level 60 in the host's net status
+wait 10
+set LEVEL_AFTER host 'net status' 'npcLevel=([0-9]+)'
+expect differ LEVEL_BEFORE LEVEL_AFTER -- the session's level moved with the VM's (it is no longer the host's own level, unless the host is level 60)
+
+# ---- the same holders rolled again in both games: the same items -----------------------------------------------------------
+step chests-and-bodies
+run plans/b02911.sh lootcmp
+expect exit 0 -- every chest and body near the host rolled the same items in both games (REPRO: NO); exit 1 is the bug
+expect host counter itemPickLevels > 0 -- the pick-one helper's GetLevel read the session's level
+report both 'ItemRollHook: '
+
+# ---- raiders from leveled lists: their gear rolls through the same code --------------------------------------------------------
+step raiders
+run plans/batch.sh lvlroll
+expect exit 0 -- raiders placed by the host's console, their gear from leveled lists
+expect host counter itemPickLevels > 0
+set PICKS_HOST host 'net status' 'itemPickLevels=([0-9]+)'
+set USEALL_HOST host 'net status' 'itemUseAllLevels=([0-9]+)'
+set PICKS_VM vm 'net status' 'itemPickLevels=([0-9]+)'
+set USEALL_VM vm 'net status' 'itemUseAllLevels=([0-9]+)'
+
+# ---- the VM's level back ---------------------------------------------------------------------------------------------------
+step level-back
+run plans/b02911.sh vmlevel back
+expect exit 0
+
+final
+run plans/batch.sh wholelog host has 'ItemRollHook: leveled items are rolled with the session.s dice \(43 calls hooked\)'
+expect exit 0 -- the host hooked all 43 calls at load (41 before this PR)
+run plans/batch.sh wholelog vm has 'ItemRollHook: leveled items are rolled with the session.s dice \(43 calls hooked\)'
+expect exit 0 -- the VM too
+run plans/batch.sh wholelog vm none 'ItemRollHook: .* is not 1\.11\.240.s'
+expect exit 0 -- no hook site refused
+report both 'ItemRollHook: .* rolled with the session.s dice'

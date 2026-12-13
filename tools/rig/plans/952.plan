@@ -1,0 +1,129 @@
+# 952.plan: the rig recipe of the pull request "Console commands: none queued while the engine runs its console queue" (its
+# body's "Rig repro"): mid-encounter, the joiner's console `save x` and `load x`, five times each. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 952
+# The encounter: three raiders the host's console places by both players (player.placeatme, set-up, said in run-*.txt), god
+# mode on in both games, so the VM has the host's stand-in and copies of the host's raiders (mirrors) up while it saves and
+# loads. Both players are put at the start spot by console setpos (set-up). No other movement is needed: the path is the
+# console's save and load.
+# Saves: only on the VM, one throwaway rig save (f4mp952) written five times; runplan's backup puts the VM's saves back.
+# The host never saves.
+# What the counters prove: consoleGuard=on (the hook on Main::OnIdle's call is in), consoleHeld (commands asked for inside the
+# console queue's walk, held to its end instead of growing the array under the running Script), consoleDropped (commands from
+# before a console load that ended in the walk, dropped instead of landing in the save just loaded), consoleLoops=0 (no handler
+# answers its own command every frame).
+# Before/after: runplan runs PR builds only, so 0.29.10 cannot run under this plan. On 0.29.10 the same rounds either crash
+# the VM's game in the load (Fallout4.exe OutputInfoStream::Seek on freed memory, the player's report) or run silently: the
+# crash is a use-after-free that does not fault every time, so a repro there is not reliable in one session. consoleHeld rising
+# across the first save is the before-evidence on this build: every command held there is one 0.29.10 queued inside the walk,
+# into a full array (the held-walk lines name them; only the first 5 holding walks of the run are logged, and the join's own
+# console set-up can use some of them, so the lines are reported, not required).
+# Not covered: a console `save` or `load` on the host (a plan never saves on the host), a menu load (it runs outside the
+# walk: the PR keeps that path as it was), and the off-main-thread hand-over (consolePosted: reported only).
+
+title  Console commands: none queued while the engine runs its console queue (the joiner saves and loads mid-encounter, five times)
+pr     952
+cell   SanctuaryExt
+restore latest
+timeline vm 'ConsoleQueue|Session: save loaded|SaveGuard'
+
+# ---- the hook is in on both games, the encounter is up ----------------------------------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin
+dc host 'net status'
+expect reply 'consoleGuard=on' -- the host's walk is marked
+dc vm 'net status'
+expect reply 'consoleGuard=on' -- the VM's walk is marked
+set HELD_START vm 'net status' 'consoleHeld=([0-9]+)'
+report vm 'ConsoleQueue: [0-9]+ command\(s\) asked for in the console queue.s walk'
+run plans/b02911.sh raiders on 3
+expect exit 0 -- raiders placed by the host; the VM shows copies of them
+
+# ---- the first console save, mid-encounter: our save-time commands are held to the walk's end -----------------------------
+step first-save
+set HELD0 vm 'net status' 'consoleHeld=([0-9]+)'
+dc vm 'console save f4mp952'
+wait 12
+need vm status 'ingame=true' -- the VM's game is alive after the save
+set HELD1 vm 'net status' 'consoleHeld=([0-9]+)'
+expect differ HELD0 HELD1 -- the save's walk held commands of ours (consoleHeld rose)
+expect vm counter consoleHeld > 0
+expect vm none 'ConsoleQueue: handing the held commands to the console failed'
+report vm 'held, go to it now: .*\.evp'
+report vm 'held, go to it now: '
+
+# ---- five rounds of save x / load x. One step each, so a lost round doesn't take the rest with it -------------------------
+step round-1
+need vm 'net status' 'status=joined' rejoin
+dc vm 'console save f4mp952'
+wait 10
+run plans/b02911.sh vmload f4mp952
+expect exit 0 -- the VM's game is back in play after the console load (0.29.10: crashed here)
+expect vm has 'Session: save loaded; asking for the session.s changes' -- the session carries on through the load
+dc vm 'net status'
+expect reply 'status=joined' -- still joined after the load
+
+step round-2
+need vm 'net status' 'status=joined' rejoin
+dc vm 'console save f4mp952'
+wait 10
+run plans/b02911.sh vmload f4mp952
+expect exit 0 -- back in play after the console load
+expect vm has 'Session: save loaded; asking for the session.s changes'
+dc vm 'net status'
+expect reply 'status=joined'
+
+step round-3
+need vm 'net status' 'status=joined' rejoin
+dc vm 'console save f4mp952'
+wait 10
+run plans/b02911.sh vmload f4mp952
+expect exit 0 -- back in play after the console load
+expect vm has 'Session: save loaded; asking for the session.s changes'
+dc vm 'net status'
+expect reply 'status=joined'
+
+step round-4
+need vm 'net status' 'status=joined' rejoin
+dc vm 'console save f4mp952'
+wait 10
+run plans/b02911.sh vmload f4mp952
+expect exit 0 -- back in play after the console load
+expect vm has 'Session: save loaded; asking for the session.s changes'
+dc vm 'net status'
+expect reply 'status=joined'
+
+step round-5
+need vm 'net status' 'status=joined' rejoin
+dc vm 'console save f4mp952'
+wait 10
+run plans/b02911.sh vmload f4mp952
+expect exit 0 -- back in play after the console load
+expect vm has 'Session: save loaded; asking for the session.s changes'
+dc vm 'net status'
+expect reply 'status=joined'
+
+# ---- after the rounds: the encounter goes on, the raiders cleaned up ---------------------------------------------------------
+step after
+wait 20
+need host 'net status' 'status=hosting'
+need vm 'net status' 'status=joined' rejoin
+run plans/b02911.sh raiders off
+expect exit 0
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------
+final
+expect vm counter consoleHeld > 0 -- held in the walks
+expect vm counter consoleHeldWalks > 0 -- walks that handed held commands back
+expect vm counter consoleDropped > 0 -- a console load mid-session dropped what was held for the world before it
+expect vm has 'ConsoleQueue: a load ended in the console queue.s walk: [1-9][0-9]* command\(s\) held for the world before it dropped' -- the drop logged
+expect vm counter consoleLoops == 0 -- no streak of 10 walks in a row holding commands
+expect host counter consoleLoops == 0
+expect both none 'ConsoleQueue: 10 walks in a row held commands of ours' -- no loop warning
+expect vm count 'ConsoleQueue: [0-9]+ command\(s\) asked for in the console queue.s walk' <= 5 -- the first 5 holding walks logged, the rest counted
+expect both none 'ConsoleQueue: handing the held commands to the console failed'
+expect both none 'ConsoleQueue: (no room for the hook|Main::OnIdle doesn.t call the console queue.s walk)' -- the hook went in
+set HELD vm 'net status' 'consoleHeld=([0-9]+)'
+set DROPPED vm 'net status' 'consoleDropped=([0-9]+)'
+set POSTED vm 'net status' 'consolePosted=([0-9]+)'
+report both 'ConsoleQueue: .* asked for off the main thread'
+report vm 'ConsoleQueue: a load ended in the console queue.s walk'

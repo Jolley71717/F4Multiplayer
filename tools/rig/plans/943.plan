@@ -1,0 +1,95 @@
+# 943.plan: the rig recipe of the pull request "Stand-ins finish a weapon switch as Actor::Update does; power armor frames
+# moved with SetLocationOnReference". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 943
+# 1. The weapon tail. The VM's player changes weapons with the weapon out (dev equipstack: the equip a hotkey makes, no
+#    holster first) and fires five real clicks with each; the host watches the VM's stand-in (dev equipped, WeaponFire's
+#    replayed count). Three runs on the host's `weapontail`: off (0.29.10's path: the tail not run, the holster-and-redraw
+#    and DrawMatch's asking again do the work), on (the PR's default) and bare (the tail alone: no holster-and-redraw, no
+#    asking again). Set-up by console, said in run-*.txt: the 10mm and laser pistols and their ammo (player.additem), both
+#    players at the start spot (setpos).
+# 2. The frame move. The host lends a world T-60 frame (console placeatme, said; plans/frameloan.sh); the VM borrows it with
+#    real E presses, walks 150 u in it (real movement) and gets out with a real hold of E: the host's game moves its own frame
+#    to where the VM left it (MoveOwnFrame's nudge, now SetLocationOnReference and SetAngleOnReference).
+# Before/after: runplan runs PR builds only. `weapontail off` is this build's 0.29.10 path, run first in the same session: its
+# result and its time to hold each weapon are the "before". The tail's own defect on 0.29.10 (a stand-in empty-handed with the
+# drawn flag set, refusing attacks) was masked there by the holster-and-redraw, so `off` is expected to pass too: `bare` passing
+# is what shows the tail alone does the work. For the frame there is no visible before: 0.29.10 wrote the position directly and
+# the frame stood in the same place; what changed (the move marked for the save, the start position kept, a persistent frame
+# moved in the location grid) shows only in a save of the host's game, and a plan never saves on the host.
+# Not covered: ApplyFrameState's nudge of a frame another game runs (an NPC's frame moving near us), and the default
+# subgraph's tail (counted as defaultSwitches, reported only).
+
+title  Stand-ins finish a weapon switch as Actor::Update does; power armor frames moved with SetLocationOnReference
+pr     943
+cell   SanctuaryExt
+restore latest
+timeline host 'Puppets: .*(weapon|subgraph|tail)|NpcSync: our frame'
+
+# ---- 1a. 0.29.10's path in this build: the tail off -------------------------------------------------------------------------
+step weapon-off
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh outpa
+run plans/batch.sh home
+expect exit 0
+dc host weapontail
+expect reply '^weapontail=on ' -- on by default
+run plans/batch.sh weaponswap off
+# no expect on purpose: the before. The run-*.txt says how long the stand-in took to hold each weapon and whether it fired
+expect host has 'Puppets: the tail of Actor::Update \(subgraph switches finished\) not run \(as before\)' -- off logged
+dc host weapontail
+expect reply '^weapontail=on ' -- weaponswap put it back on
+set OFF_WEAPON host 'weapontail' 'weaponSwitches=([0-9]+)'
+
+# ---- 1b. the tail on (the default) ----------------------------------------------------------------------------------------
+step weapon-on
+run plans/batch.sh home
+expect exit 0
+set ON_BEFORE host 'weapontail' 'weaponSwitches=([0-9]+)'
+run plans/batch.sh weaponswap on
+expect exit 0 -- the stand-in held each new weapon within 10 s and its graph took an attack with it
+set ON_AFTER host 'weapontail' 'weaponSwitches=([0-9]+)'
+expect differ ON_BEFORE ON_AFTER -- the tail finished weapon subgraph switches during the swaps
+expect host counter weaponTail/1 > 0 -- net status: switches the tail finished
+expect host has 'Puppets: FF[0-9A-F]{6}.s weapon subgraph loaded \(weapon state [-0-9]+, retry=[a-z0-9]+\); its switch finished as Actor::Update would' -- a finished switch logged
+report host 'subgraph switch still open after Actor::Update.s tail'
+report host 'default animation subgraph loaded; its switch finished'
+
+# ---- 1c. the tail alone: no holster-and-redraw, no asking again --------------------------------------------------------------
+step weapon-bare
+run plans/batch.sh home
+expect exit 0
+run plans/batch.sh weaponswap bare
+expect exit 0 -- with no holster-and-redraw and no asking again, the stand-in still held each new weapon and fired it
+expect host has 'Puppets: the tail of Actor::Update \(subgraph switches finished\) run for puppets, with no holster-and-redraw after an equip' -- bare logged
+expect host count 'weapon asked again \([0-9]+ tries, weapon state [-0-9]+\): skipped, as .weapontail bare. is on' <= 1 -- the first skip logged, the rest counted
+dc host weapontail
+expect reply '^weapontail=on .*bareSkips=[0-9]+' -- back on; bareSkips read
+set BARE_SKIPS host 'weapontail' 'bareSkips=([0-9]+)'
+set LEFT_OPEN host 'weapontail' 'leftOpen=([0-9]+)'
+report host 'skipped, as .weapontail bare. is on'
+
+# ---- 2. the host's frame, given back, moved where the VM left it --------------------------------------------------------------
+step frame-give-back
+run plans/batch.sh home
+expect exit 0
+run plans/frameloan.sh newframe 00249849
+expect exit 0 -- the host's frame placed and shared; the VM has its copy
+expect host has 'sharing our frame FF[0-9A-F]{6}'
+run plans/frameloan.sh borrow
+expect exit 0 -- the VM in the suit (real E)
+walkrel vm vm 150 90 60 soft
+wait 3
+run plans/b02911.sh framegive mark
+run plans/frameloan.sh out
+expect exit 0 -- out with a real hold of E
+wait 10
+expect host has 'NpcSync: our frame FF[0-9A-F]{6}, given back, is moved to \([-0-9]+,[-0-9]+,[-0-9]+\) in [0-9A-F]+, [0-9]+ units from where it stood' -- the host's own frame moved in place
+run plans/b02911.sh framegive check
+expect exit 0 -- the host's frame stands within 60 u of where the VM got out
+report host 'NpcSync: .*frame'
+run plans/frameloan.sh endloan
+
+final
+dc host weapontail
+expect reply '^weapontail=on '
+report host 'Puppets: the tail of Actor::Update'

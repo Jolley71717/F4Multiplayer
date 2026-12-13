@@ -1,0 +1,72 @@
+# 944.plan: the rig recipe of the pull request "Workshop: four engine-review fixes (wire budget drift, half unlink, failed repair
+# refund, ScrapAll on a friend's game)". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 944
+# Every step at Sanctuary, the host's (console SetOwnedByPlayer when it isn't, said). Pieces are built by the host's console
+# (wsreport place + wsfinish, said); the friend's requests are the dev channel's (wswire, wsscrap: the request a friend's
+# workshop mode sends); both players put at the start spot by console setpos (set-up). The repair step is smoke.sh's opt-in
+# sharedws-repair (the real Repair key on the VM; the host's injected gunfire or the dev wreck); it saves throwaway saves on the
+# VM only and restarts the VM's game, so it runs last. The host never saves.
+# 1. Budget drift: the host holds its friends' requests (wsmode hold); the VM asks a wire between its copies of a generator
+#    and a light and the light's scrap at once; served together (wsmode serve), the wire goes with its end before it was
+#    counted. The settlement's triangles and draws must come back to what they were before the light.
+# 2. Half unlink: run by 1's scrap (Unbuild of a friend's piece and of the wire) and by every wsscrap here; what it changes
+#    (the bench location's special refs) has no dev read, so it is covered only by those paths running with no error line.
+# 3. Failed repair refund: only a repair the engine didn't make is refunded; that state can't be made on purpose. The step
+#    checks the normal path: a served repair is paid and nothing is refunded.
+# 4. ScrapAll: the VM's console runs ScrapAll in the session: refused there, the host's generator and the VM's copy stand.
+# Before/after: runplan runs PR builds only. On 0.29.10 the same helpers (with the rig holding 0.29.10, both games joined at
+# Sanctuary) show the bugs: `bash tools/rig/plans/batch.sh freshwire` exits 1 (the budget drifted down by the wire) and
+# `bash tools/rig/plans/batch.sh scrapall` exits 1 (the VM's copy of the host's generator scrapped in the VM's game alone).
+# freshwire's exit 3 means the 500 ms window was missed (nothing tested): a WARN, not a pass.
+
+title  Workshop: wire budget drift, half unlink, failed repair refund, ScrapAll on the game of a friend
+pr     944
+cell   SanctuaryExt
+restore latest
+timeline host 'WorkshopSync: (our wire|wire [0-9A-F]{8}|the console.s ScrapAll|a friend scrapped)|repaired for player'
+
+# ---- 1 (and 2). a fresh wire scrapped with its end before it was counted -----------------------------------------------------
+step fresh-wire
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh home
+expect exit 0
+run plans/batch.sh freshwire
+expect exit 0 skip 3 -- the wire went with its end before it was counted: the budget back where it was (exit 3: the window missed, skipped)
+expect host has 'WorkshopSync: our wire [0-9A-F]{8} for a friend (goes before it was counted in the budget: counted now|taken off before it was counted in the budget: nothing taken out of it)' -- the uncounted wire's path logged
+dc host wsmode
+expect reply 'wiresOffUncounted=[0-9]+ wiresCountedAtRemoval=[0-9]+' -- the new counters
+set OFF_UNCOUNTED host 'wsmode' 'wiresOffUncounted=([0-9]+)'
+set COUNTED_AT_REMOVAL host 'wsmode' 'wiresCountedAtRemoval=([0-9]+)'
+report host 'WorkshopSync: our wire [0-9A-F]{8} for a friend counted in workbench'
+report host 'WorkshopSync: wire [0-9A-F]{8} strung from'
+
+# ---- 4. the console's ScrapAll on the friend's game -------------------------------------------------------------------------
+step scrapall
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh wholelog vm has 'WorkshopSync: the console.s ScrapAll watched \([0-9A-F]+\): refused in a session on a friend.s game'
+expect exit 0 -- the VM's game watches ScrapAll from its load
+run plans/batch.sh wholelog host has 'WorkshopSync: the console.s ScrapAll watched \([0-9A-F]+\)'
+expect exit 0 -- the host's too (it runs it as normal)
+run plans/batch.sh home
+expect exit 0
+run plans/batch.sh scrapall
+expect exit 0 -- refused on the VM; the host's generator and the VM's copy both stand
+expect vm has 'WorkshopSync: the console.s ScrapAll refused: in a session on a friend.s game it would scrap or store the copies of the host.s pieces here alone' -- the refusal logged
+dc vm wsmode
+expect reply 'scrapAllRefused=[1-9][0-9]* scrapAllRun=0' -- counted as refused, never run on the VM
+dc host wsmode
+expect reply 'scrapAllRefused=0 scrapAllRun=[0-9]+' -- nothing refused on the host's own game
+expect host none 'WorkshopSync: the console.s ScrapAll refused'
+
+# ---- 3. a served repair: paid, nothing refunded (smoke.sh's opt-in step; restarts the VM's game, so last) ---------------------
+step repair
+need vm 'net status' 'status=joined' rejoin
+run smoke.sh --only sharedws-repair
+expect exit 0 -- smoke.sh's repair checks all passed
+dc host wsdamage
+expect reply 'repairsServed=[1-9][0-9]* repairsUnpaid=[0-9]+ repairsRefunded=0($| )' -- a normal repair served, nothing refunded
+expect host none 'the engine left it wrecked: refunded' -- no refund line
+report host 'repaired for player [0-9]+.s request'
+
+final
+report host 'WorkshopSync: our wire .* for a friend'

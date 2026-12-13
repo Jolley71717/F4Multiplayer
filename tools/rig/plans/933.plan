@@ -1,0 +1,58 @@
+# 933.plan: the rig recipe of the pull request "A friend's stash in a copy that is made again goes into the new copy, never their
+# pockets" (the two rig steps of its body). Run on the Intel PC:
+#     bash tools/rig/runplan.sh 933
+# 1. The moved crate: the host builds a crate 450 u south of the cell edge y=90112 by Sanctuary; the VM walks to its copy
+#    (real movement), is given Stimpaks and RadAway (console additem) and puts them in (dev storage put, the menu's own
+#    transfer); the host moves its crate 300 u over the edge (dev wsmove: the host's own move, no grab). The VM's game makes
+#    its copy again past the edge: the stash must be in the new copy, the VM's pockets and the host's crate as before.
+#    (plans/batch.sh heirmove: every console placement and set-up said in its run-*.txt.)
+# 2. The two crates at one spot after a load: the VM stashes in its copy of the host's crate, goes 3 cells away (a real walk,
+#    console setpos the rest of the way if the river stops it, said), saves there and loads that save in the session (the VM's
+#    console: a throwaway rig save), walks back (real movement): the copy kept must be the one holding the stash, nothing
+#    doubled, nothing in the pockets (repro/stash-host-container.sh --strict, on the crate's base).
+# Both players are put at their start spots by console setpos (set-up). The host never saves; the VM's throwaway save is put
+# back by runplan's backup.
+# Before/after: runplan runs PR builds only. On 0.29.10 (the rig holding it, both games joined at Sanctuary)
+# `bash tools/rig/plans/batch.sh heirmove` exits 1: the stash lands in the VM's pockets as the old copy goes ("what it held went
+# to the player"), and the new copy past the edge is empty. Step 2's path is #929's on 0.29.10 (merged since): it is here as
+# the check that the heir handling didn't break it.
+# Not covered: the copy that stays at its spot but a cell apart without a move (no scripted way to put a host's piece on an
+# edge the cells load apart on), and a stash whose heir is gone by the time a waiting delete runs (the pockets fallback: only
+# reported).
+
+title  A stash in a copy made again goes into the new copy, never into the pockets of the friend
+pr     933
+cell   SanctuaryExt
+restore latest
+timeline vm 'WorkshopSync: (copy [0-9A-F]{8}|our copy|adopted|leftover)'
+
+# ---- 1. the host moves the crate over a cell edge: the stash goes into the copy made again ---------------------------------------
+step heir-move
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh outpa
+run plans/batch.sh home
+expect exit 0
+set HANDED0 vm 'net status' 'handedOn=([0-9]+)'
+run plans/batch.sh heirmove
+expect exit 0 -- the VM's new copy past the edge holds the stash; the VM's pockets and the host's crate as before (exit 1 is the bug)
+expect vm has 'WorkshopSync: copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went into the copy kept of its piece, FF[0-9A-F]{6}: [1-9][0-9]* stacks, [1-9][0-9]* items' -- the old copy emptied into the new one
+expect vm count 'base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: [1-9]' <= 1 -- into the pockets only at the end scrap (the helper's clean-up)
+set HANDED1 vm 'net status' 'handedOn=([0-9]+)'
+expect differ HANDED0 HANDED1 -- handedOn counted the hand-over
+expect vm none 'the copy kept, FF[0-9A-F]{6}, is gone' -- no heir lost on the way
+report vm 'base 002381BA'
+
+# ---- 2. after the VM's load, two crates at one spot: the one holding the stash is kept ----------------------------------------
+step crate-load
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh home
+expect exit 0
+run repro/stash-host-container.sh --strict --base 002381BA host
+expect exit 0 -- the stash stayed in the crate through the VM's load and walk back: nothing to the pockets, nothing doubled
+expect vm none 'base 002381BA, cell [0-9A-F]+\) goes .*what it held went to the player: [1-9][0-9]* stacks.*\(the copy kept, FF[0-9A-F]{6}, is gone\)' -- no stash sent to the pockets for an heir gone
+expect vm count 'copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went to the player' <= 1 -- only the end scrap (the script's clean-up) sends anything to the pockets
+report vm 'what it held went into the copy kept of its piece'
+report vm 'adopted|leftover'
+
+final
+report vm 'WorkshopSync: copy [0-9A-F]{8} .* goes'

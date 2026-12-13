@@ -128,7 +128,7 @@ check_expect() {
 	local n=${#TOK[@]} w=${TOK[1]} m=${TOK[2]} i
 	case "$w" in
 	reply) [ $n = 3 ] && re_ok "${TOK[2]}" || echo "expect reply wants <regex>"; return ;;
-	exit) [ $n = 3 ] && [[ ${TOK[2]} =~ ^[0-9]+$ ]] || echo "expect exit wants a number"; return ;;
+	exit) { [ $n = 3 ] || { [ $n = 5 ] && [ "${TOK[3]}" = skip ]; }; } && [[ ${TOK[2]} =~ ^[0-9]+$ ]] && [[ ${TOK[4]:-0} =~ ^[0-9]+$ ]] || echo "expect exit wants a number, and after skip another"; return ;;
 	same | differ) [ $n = 4 ] && [[ ${TOK[2]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[3]} =~ ^[A-Z][A-Z0-9_]*$ ]] || echo "expect $w wants two NAMEs (no \$)"; return ;;
 	esac
 	_who_ok "$w" || { echo "expect wants host, vm, both, reply, exit, same or differ (got '$w')"; return; }
@@ -325,6 +325,8 @@ dc vm 'walkto $REF'
 enduntil
 expect same REF COUNT
 expect differ REF COUNT -- they aren't the same
+run plans/batch.sh home
+expect exit 0 skip 3 -- no stairs here
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
 	tt "label with an apostrophe" "${PL_LABEL[1]}" "the friend's crate"
@@ -337,7 +339,11 @@ PLAN
 	nobad "until inside until" "$(printf "until vm a b 2\nuntil vm a b 2\nenduntil\nenduntil")" 'until inside an until'
 	nobad "expect same with \$" 'expect same $A $B' 'has no value here'
 	nobad "walkto to a name" 'walkto vm crate' 'walkto wants'
+	nobad "expect exit skip with no code" 'expect exit 0 skip' 'expect exit wants'
+	nobad "expect exit skip not a number" 'expect exit 0 skip x' 'expect exit wants'
 	for f in "$RIG_DIR"/plans/*.plan; do [ -e "$f" ] || continue; if plan_load "$f" >"$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $(basename "$f") does not read:"; cat "$d/plan.err"; fi; done
+	# the rig plans' awk checks on their fixtures (plans/batch.sh etrace selftest: held3d.awk; it touches no game)
+	bash "$RIG_DIR/plans/batch.sh" etrace selftest > "$d/held.txt" 2>&1 && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: batch.sh etrace selftest:"; cat "$d/held.txt"; }
 	rm -rf "$d"
 	echo "runplan selftest: $ok ok, $bad bad"; [ $bad = 0 ]
 }
@@ -536,7 +542,7 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		else setup_fault "$who: $(_label "need ${TOK[2]}" "$lab")" "'${TOK[2]}' said '${got:0:160}', not /${TOK[3]}/"; stop_step "a need was not met"; fi ;;
 	run)
 		f="$A_OUT/run-$STEP-$(date +%H%M%S).txt"; echo "  run ${TOK[*]:1}"
-		bash "$RIG_DIR/${TOK[1]}" "${TOK[@]:2}" > "$f" 2>&1; LAST_RC=$?; tail -2 "$f" | sed 's/^/    /' ;;
+		bash "$RIG_DIR/${TOK[1]}" "${TOK[@]:2}" > "$f" 2>&1; LAST_RC=$?; LAST_RUN_OUT=$f; tail -2 "$f" | sed 's/^/    /' ;;
 	walk | walkrel)
 		local soft=0; _soft && soft=1
 		if [ "$d" = walkrel ]; then
@@ -585,7 +591,11 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 	expect)
 		case "$who" in
 		reply) if [[ $LAST_REPLY =~ ${TOK[2]} ]]; then pass "$(_label "reply /${TOK[2]}/" "$lab")" "${LAST_REPLY:0:120}"; else fail "$(_label "reply /${TOK[2]}/" "$lab")" "got '${LAST_REPLY:0:160}'"; fi; return ;;
-		exit) if [ "$LAST_RC" = "${TOK[2]}" ]; then pass "$(_label "exit ${TOK[2]}" "$lab")" "exit $LAST_RC"; else fail_mod "$(_label "exit ${TOK[2]}" "$lab")" "exit ${LAST_RC:-none}"; fi; return ;;
+		exit) if [ "$LAST_RC" = "${TOK[2]}" ]; then pass "$(_label "exit ${TOK[2]}" "$lab")" "exit $LAST_RC"
+			elif [ "${TOK[3]}" = skip ] && [ "$LAST_RC" = "${TOK[4]}" ]; then   # the script found nothing to test here: neither a pass nor a fail
+				local why; why=$(grep -E '^skipped: ' "$LAST_RUN_OUT" 2>/dev/null | tail -1); why=${why:-skipped: exit $LAST_RC}
+				warn "$(_label "exit ${TOK[2]}" "$lab")" "$why"; stop_step "$why"
+			else fail_mod "$(_label "exit ${TOK[2]}" "$lab")" "exit ${LAST_RC:-none}"; fi; return ;;
 		same | differ)
 			local a=${VARS[${TOK[2]}]-} b=${VARS[${TOK[3]}]-} l; l=$(_label "${TOK[2]} $who ${TOK[3]}" "$lab")
 			if [ -z "${VARS[${TOK[2]}]+x}" ] || [ -z "${VARS[${TOK[3]}]+x}" ]; then setup_fault "$l" "${TOK[2]} or ${TOK[3]} has no value (its set or log did not run)"

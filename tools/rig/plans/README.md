@@ -91,7 +91,7 @@ At the step's end, each game's new lines are also checked for `[E]` lines, asser
 | `expect <who> each <a> <b>` | every id in `a`'s first group has a later line matching `b`, with `\1` as that id |
 | `expect <who> counter <name>[/1\|/2] <op> <n>` | the `name=` value in `net status` now (`/1` is the part before a `/`) |
 | `expect reply <re>` | the last `dc` reply matches |
-| `expect exit <n>` | the last `run` ended with that code |
+| `expect exit <n> [skip <m>]` | the last `run` ended with that code. With `skip`, exit m is neither a pass nor a fail: a WARN naming the script's last `skipped: ...` line, and the rest of the step is not run (the scene held nothing to test: no stairs, no water) |
 
 Every log check fails on an empty window. A check that read nothing never passes. A failed log check is the mod's (FAIL) and
 keeps the log lines that show why. The summary prints them for the first three failures; the rest are in `ctx/` in the run
