@@ -65,6 +65,9 @@ namespace Party
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TeleportedTo(std::uint32_t a_id);
 	// A teleport to this friend is on its way (their cell loading): our player isn't beside them until it lands.
 	[[nodiscard]] bool TeleportingTo(std::uint32_t a_id);
+	// A teleport of ours is on its way or not yet landed (its cell loading, or the fall after it watched): false once it has
+	// landed ("landed after the teleport" in the log), or when none was made.
+	[[nodiscard]] bool TeleportLanding();
 	void SendPing();
 
 	// The pings shown on the compass: who pinged (their marker color) and where the target is now, in our player's cell

@@ -169,6 +169,24 @@ TEST("play-along: the bots close in from near: the follow distance and the speed
 	CHECK(PlayAlongPlan::ChooseSpeed(190.0f, Speed::kJog, keep) == Speed::kWalk);
 }
 
+TEST("play-along: behind a leader in power armor, distance alone gives the run")
+{
+	// The live rig: radius 350 (the leader in X-01), the leader 821 away, the package at a walk. The bands are distances
+	// from the leader, the same whatever the gap: past runFrom it runs, leader running or not.
+	const PlayAlongPlan::KeepSettings keep;
+	const float gap = PlayAlongPlan::GapFor(keep, true, false);
+	CHECK(gap == 350.0f);
+	for (const auto now : { Speed::kWalk, Speed::kJog, Speed::kRun }) {
+		CHECK(PlayAlongPlan::ChooseSpeed(821.0f, now, keep, false, gap) == Speed::kRun);
+		CHECK(PlayAlongPlan::ChooseSpeed(gap + 450.0f, now, keep, false, gap) == Speed::kRun);
+		CHECK(PlayAlongPlan::ChooseSpeed(821.0f, now, keep, true, gap) == Speed::kRun);
+	}
+	CHECK(PlayAlongPlan::ChooseSpeed(460.0f, Speed::kWalk, keep, false, gap) == Speed::kRun);
+	CHECK(PlayAlongPlan::ChooseSpeed(400.0f, Speed::kWalk, keep, false, gap) == Speed::kJog);
+	// A leader in power armor sends the same gait bits: PlayerControls' per-frame gait (+DDC640) has no power armor case.
+	CHECK(PlayAlongPlan::LeaderRuns(false, false, PlayAlongPlan::LEADER_SPRINTING_BIT, 120.0f));
+}
+
 TEST("play-along: a running leader is run after from past the follow distance")
 {
 	const PlayAlongPlan::KeepSettings keep;
@@ -285,6 +303,30 @@ TEST("play-along: stuck: the moves advance across each move's hold, give up, the
 	CHECK(again.Step(START + 4s + PlayAlongPlan::Unstick::MOVE_SETTLE, here, false, open) == Move::kNone);
 	CHECK(again.Step(START + 10s, here, true, open) == Move::kNone);
 	CHECK(again.Step(START + 14s, here, true, open) == Move::kSidestepLeft);  // the first move again, not the second
+}
+
+TEST("play-along: stuck: nothing is judged while a travel lands, nor for a while after; the window starts after that")
+{
+	using Move = PlayAlongPlan::Unstick::Move;
+	PlayAlongPlan::Unstick stuck;
+	const auto open = [] { return false; };
+	const PlayAlongPlan::Point here{ 0.0f, 0.0f, 0.0f };
+	// Two moves in, then a travel: the count starts over.
+	CHECK(stuck.Step(START, here, true, open) == Move::kNone);
+	CHECK(stuck.Step(START + 4s, here, true, open) == Move::kSidestepLeft);
+	CHECK(stuck.Step(START + 8s, here, true, open) == Move::kSidestepRight);
+	stuck.Travelling();
+	// The live rig: the teleport at :19.5, landed at :22.5, the first stuck at :24.7. Landed now: AFTER_TRAVEL of nothing.
+	const auto landed = START + 12s;
+	stuck.Landed(landed);
+	for (auto t = landed; t < landed + PlayAlongPlan::Unstick::AFTER_TRAVEL; t += 500ms) {
+		CHECK(stuck.Step(t, here, true, open) == Move::kNone);
+	}
+	// Then a full window from there, and the first move of a new count.
+	const auto settled = landed + PlayAlongPlan::Unstick::AFTER_TRAVEL;
+	CHECK(stuck.Step(settled, here, true, open) == Move::kNone);
+	CHECK(stuck.Step(settled + 3s, here, true, open) == Move::kNone);
+	CHECK(stuck.Step(settled + 4s, here, true, open) == Move::kSidestepLeft);
 }
 
 TEST("play-along: stuck: a bot walking, or one at its stop distance, is never stuck")
@@ -555,7 +597,7 @@ TEST("play-along follow: with travel asked for, a fast travel the bot can't walk
 	const auto travel = bot.Step(START + 1s + FriendBotPlan::NO_DOOR_GRACE, gone);
 	CHECK(travel.action == FriendBotPlan::Action::kTravelToHost);
 	CHECK(travel.log.find("the mod's travel to player 2") != std::string::npos);
-	CHECK(travel.log.find("try 1 of 3") != std::string::npos);
+	CHECK(travel.log.find("1 of 3 in 5 min") != std::string::npos);
 	CHECK(bot.Travels() == 1);
 	// Waiting for it to land: no second travel at once.
 	CHECK(bot.Step(START + 5s, gone).action != FriendBotPlan::Action::kTravelToHost);
@@ -564,20 +606,20 @@ TEST("play-along follow: with travel asked for, a fast travel the bot can't walk
 		t += FriendBotPlan::TRAVEL_RETRY;
 		CHECK(bot.Step(t, gone).action == FriendBotPlan::Action::kTravelToHost);
 	}
-	// The cap reached: no more travels for this follow; it pauses walking only, still on.
+	// The cap reached: no more travels in this window; it pauses walking only, still on.
 	for (int i = 0; i < 10; ++i) {
 		t += FriendBotPlan::TRAVEL_RETRY;
 		CHECK(bot.Step(t, gone).action != FriendBotPlan::Action::kTravelToHost);
 	}
 	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES);
 	CHECK(bot.On());
-	CHECK(bot.Pause().find("walking only: the 3 travels this follow allows are used") != std::string::npos);
+	CHECK(bot.Pause().find("walking only: the 3 travels allowed in 5 min are used") != std::string::npos);
 	// A new follow command gives it its travels again.
 	bot.SetAlong(true, true);
 	CHECK(bot.Travels() == 0);
 }
 
-TEST("play-along follow: the travel cap is for the whole follow, however often the leader is reached between")
+TEST("play-along follow: the travel cap is 3 in any 5 min, however often the leader is reached between")
 {
 	auto bot = Along(2);
 	bot.SetAlong(true, true);
@@ -598,10 +640,59 @@ TEST("play-along follow: the travel cap is for the whole follow, however often t
 	const auto capped = bot.Step(t + 1min, far);
 	CHECK(capped.action != FriendBotPlan::Action::kTravelToHost);
 	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES);
-	CHECK(bot.Pause() == "the host's stand-in is not here (walking only: the 3 travels this follow allows are used)");
+	CHECK(bot.Pause() == "the host's stand-in is not here (walking only: the 3 travels allowed in 5 min are used)");
 	CHECK(bot.On());
 	// Following again once a walk reaches them.
 	CHECK(bot.Step(t + 2min, Together()).action == FriendBotPlan::Action::kFollowHost);
+	// Once the first travel is 5 min old, one may be made again, in the same follow.
+	const auto first = START + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE;
+	bot.Step(first + FriendBotPlan::TRAVEL_WINDOW, far);
+	const auto again = bot.Step(first + FriendBotPlan::TRAVEL_WINDOW + FriendBotPlan::OUT_OF_RANGE_GRACE, far);
+	CHECK(again.action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES + 1);
+}
+
+TEST("play-along follow: with travel, a door it can't reach means the mod's travel at once, and a far door is not walked to")
+{
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	bot.Step(START, Together());
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	gone.us = { -2000.0f, 0.0f, 0.0f };
+	// Seen here: the door they took, walked to however far.
+	gone.door = FriendBotPlan::Door{ 0x00DD0011, { 600.0f, 0.0f, 0.0f }, OUTSIDE };
+	CHECK(bot.Step(START + 1s, gone).action == FriendBotPlan::Action::kTravelToDoor);
+	gone.door.reset();
+	// No nearer for DOOR_NO_PROGRESS: the mod's travel, not the next door.
+	const auto quit = bot.Step(START + 1s + FriendBotPlan::DOOR_NO_PROGRESS, gone);
+	CHECK(quit.action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(quit.log.starts_with("door 00DD0011 could not be reached (30 s without getting nearer): the mod's travel to player 2"));
+
+	// Never seen here (a fresh follow begun elsewhere): a door of ours to them over DOOR_NEAR_ENOUGH away means the travel.
+	auto fresh = Along(2);
+	fresh.SetAlong(true, true);
+	auto elsewhere = gone;
+	elsewhere.us = { 0.0f, 0.0f, 0.0f };
+	CHECK(fresh.Step(START, elsewhere).action == FriendBotPlan::Action::kPickDoor);
+	elsewhere.door = FriendBotPlan::Door{ 0x00DD0012, { 4841.0f, 0.0f, 0.0f }, OUTSIDE };
+	const auto far = fresh.Step(START + 1s, elsewhere);
+	CHECK(far.action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(far.log.find("(00DD0012) is 4841 away") != std::string::npos);
+	// A near one is walked to.
+	auto nearby = Along(2);
+	nearby.SetAlong(true, true);
+	elsewhere.door.reset();
+	CHECK(nearby.Step(START, elsewhere).action == FriendBotPlan::Action::kPickDoor);
+	elsewhere.door = FriendBotPlan::Door{ 0x00DD0013, { 900.0f, 0.0f, 0.0f }, OUTSIDE };
+	CHECK(nearby.Step(START + 1s, elsewhere).action == FriendBotPlan::Action::kTravelToDoor);
+	// Walking only, the far door is walked to as before.
+	auto walking = Along(2);
+	elsewhere.door.reset();
+	CHECK(walking.Step(START, elsewhere).action == FriendBotPlan::Action::kPickDoor);
+	elsewhere.door = FriendBotPlan::Door{ 0x00DD0012, { 4841.0f, 0.0f, 0.0f }, OUTSIDE };
+	CHECK(walking.Step(START + 1s, elsewhere).action == FriendBotPlan::Action::kTravelToDoor);
 }
 
 TEST("play-along follow: with travel asked for, the leader out of range in the same place: the mod's travel after a grace")

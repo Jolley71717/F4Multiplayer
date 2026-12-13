@@ -128,6 +128,68 @@ namespace FriendBot
 			setSpeed(process, a_player, bits, false);
 		}
 
+		// After the mod's travel lands the bot where the leader stood (Party: their position, +10 up), which is often off the
+		// navmesh: on a wreck, a rock, a rail, or inside the leader's own stand-in. A path request from there finds no start
+		// on the navmesh, the package gets no path, and the bot stands still: the live rig's "stuck" 2 s after a landing,
+		// four times in a row. So the bot is moved to the nearest navmesh point, as the engine's own
+		// ObjectReference.MoveToNearestNavmeshLocation does it (its functor +11501D0, ID 2253333):
+		//  - +794610 (ID 2212578, the navmesh info map at data ID 4796010, the BSPathingLocation, the reference): the
+		//    reference's position as a BSPathingLocation (+1DF0210 fills it: point, the navmesh info held at +0x20, no
+		//    triangle yet);
+		//  - +1DF33B0 (ID 2300685): a FindTriangleForLocationTraversableFilter, traversable triangles only (flags 1), 0 above,
+		//    64 below (the float at data ID 4585357 the native passes: movss xmm3 at its call, read from the exe as 64.0);
+		//  - +1DF1210 (ID 2300658, location, filter): finds the triangle and moves the location's point onto it; false: no
+		//    navmesh here, and the native says "No Navmesh found, object not moved";
+		//  - +1DF0410 (ID 2300638): the location's destructor (lets go of the navmesh info it holds).
+		// The native then moves the reference to the point (+1181020, ID 2254251); here SetPosition, as Party's travel does.
+		constexpr REL::ID NAVMESH_INFO_MAP{ 4796010 };
+		constexpr REL::ID PATHING_LOCATION_OF{ 2212578 };
+		constexpr REL::ID TRAVERSABLE_FILTER{ 2300685 };
+		constexpr REL::ID FIND_TRIANGLE{ 2300658 };
+		constexpr REL::ID PATHING_LOCATION_DTOR{ 2300638 };
+		constexpr float   NAVMESH_FILTER_BELOW = 64.0f;
+		constexpr float   SNAP_FLAT = 24.0f;  // farther than this off the navmesh (flat), or SNAP_UP above it: moved
+		constexpr float   SNAP_UP = 48.0f;
+
+		// FindTriangleForLocationTraversableFilter (RTTI name; vtable +289B590), as +1DF33B0 (ID 2300685) builds it and its
+		// test +1DF33E0 (ID 2300686) reads it. Mirrored in tools/engine-audit/types/F4MPTypes.h.
+		struct TraversableFilter
+		{
+			void*        vftable;      // 00
+			float        maxAbove;     // 08 movss [rcx+8], xmm2 (FLT_MAX with flags bit 8)
+			float        maxBelow;     // 0C movss [rcx+0xC], xmm3
+			std::uint8_t flags;        // 10 mov [rcx+0x10], dl; read against the triangle's flags by +1DF33E0
+			std::byte    pad11[7];     // 11
+		};
+		static_assert(sizeof(TraversableFilter) == 0x18);
+		static_assert(offsetof(TraversableFilter, maxAbove) == 0x08);
+		static_assert(offsetof(TraversableFilter, maxBelow) == 0x0C);
+		static_assert(offsetof(TraversableFilter, flags) == 0x10);
+
+		std::optional<RE::NiPoint3> NearestNavmeshPoint(RE::TESObjectREFR* a_ref)
+		{
+			static REL::Relocation<void**> map{ NAVMESH_INFO_MAP };
+			if (!a_ref || !*map.get()) {
+				return std::nullopt;
+			}
+			static REL::Relocation<void* (*)(void*, void*, RE::TESObjectREFR*)> locationOf{ PATHING_LOCATION_OF };
+			static REL::Relocation<void* (*)(void*, std::uint8_t, float, float)> makeFilter{ TRAVERSABLE_FILTER };
+			static REL::Relocation<bool (*)(void*, void*)>                       findTriangle{ FIND_TRIANGLE };
+			static REL::Relocation<void (*)(void*)>                              destroy{ PATHING_LOCATION_DTOR };
+			alignas(16) std::array<std::byte, sizeof(RE::BSPathingLocation) + 8> location{};  // as the native's 0x38 on its stack
+			TraversableFilter filter{};
+			locationOf(*map.get(), location.data(), a_ref);
+			makeFilter(&filter, 1, 0.0f, NAVMESH_FILTER_BELOW);
+			const bool found = findTriangle(location.data(), &filter);
+			RE::NiPoint3 point;
+			std::memcpy(&point, location.data(), sizeof(point));  // BSPathingLocation::location, +0x00
+			destroy(location.data());
+			if (!found || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+				return std::nullopt;
+			}
+			return point;
+		}
+
 		RE::TESPackage* MakePackage(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, float a_radius = 0.0f, std::int8_t a_speed = -1)
 		{
 			static REL::Relocation<RE::TESPackage* (*)(std::int32_t)>                 create{ CREATE_PACKAGE };
@@ -202,6 +264,10 @@ namespace FriendBot
 		PlayAlongPlan::Unstick              unstick;
 		PlayAlongPlan::Burst                burst;
 		Clock::time_point                   padBusyUntil{};          // a stuck move holds the pad: Release leaves it alone until then
+		bool                                travelLanding = false;   // the mod's travel to the leader made: waiting for Party to say it landed
+		float                               lastBehind = 0.0f;       // the status line: the distance the speed was chosen by, the gap, the leader running
+		float                               lastGap = 0.0f;
+		bool                                lastLeaderRuns = false;
 		Clock::time_point                   nextDraw{};
 		std::uint32_t                       draws = 0;
 		constexpr auto                      DRAW_EVERY = std::chrono::milliseconds(1500);
@@ -677,6 +743,43 @@ namespace FriendBot
 			return hits(BLOCK_LOW) && !hits(BLOCK_HIGH);
 		}
 
+		// The mod's own way to the leader, as the teleport key's hold does it (Party::TeleportTo: its checks, then a
+		// SetPosition, coc or cow to them). No stuck window runs until it has landed (Landed).
+		void TravelToLeader()
+		{
+			pendingDoor.reset();  // a door found before is no answer once we are elsewhere
+			unstick.Travelling();
+			Party::TeleportTo(bot.Player());
+			travelLanding = Party::TeleportLanding();  // false: refused (Party logs why), nothing to land
+		}
+
+		// The travel landed: the stuck window starts from here, after Unstick::AFTER_TRAVEL, and a player left off the navmesh
+		// (on a wreck or a rock where the leader stood) is put on its nearest point (NearestNavmeshPoint).
+		void Landed(RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			travelLanding = false;
+			unstick.Landed(a_now);
+			if (!a_player) {
+				return;
+			}
+			const auto& at = a_player->data.location;
+			const auto  point = NearestNavmeshPoint(a_player);
+			if (!point) {
+				Log(std::format("landed after the travel at ({:.0f}, {:.0f}, {:.0f}): no navmesh found here, left where it stands", at.x, at.y, at.z));
+				return;
+			}
+			const float flat = std::hypot(point->x - at.x, point->y - at.y);
+			const float up = at.z - point->z;
+			if (flat <= SNAP_FLAT && std::abs(up) <= SNAP_UP) {
+				Log(std::format("landed after the travel on the navmesh ({:.0f} flat, {:.0f} up from its nearest point)", flat, up));
+				return;
+			}
+			const RE::NiPoint3 to{ point->x, point->y, point->z + 10.0f };
+			a_player->SetPosition(to, true);
+			Log(std::format("landed after the travel off the navmesh ({:.0f} flat, {:.0f} up from its nearest point): moved to ({:.0f}, {:.0f}, {:.0f})", flat, up,
+				to.x, to.y, to.z));
+		}
+
 		// Play-along's stuck moves (PlayAlongPlan::Unstick): off the package for a moment, and the pad's own jump or a step
 		// to the side, the buttons the game's control map gives them (a player's own input), then the package again.
 		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now)
@@ -691,7 +794,7 @@ namespace FriendBot
 				const auto travel = bot.TravelWhenStuck(a_now, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES));
 				if (travel.action == FriendBotPlan::Action::kTravelToHost) {
 					Log(travel.log);
-					Party::TeleportTo(bot.Player());
+					TravelToLeader();
 					return;
 				}
 				if (travel.action != FriendBotPlan::Action::kNone) {
@@ -732,7 +835,7 @@ namespace FriendBot
 				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven.load(), madePackage, packagesMade,
 				door ? std::format("{:08X}", door->ref) : std::string{ "none" }, doorsUsed, target ? std::format("{:08X}", *target) : std::string{ "none" }, aimFrames,
 				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine) +
-			       (bot.Along() ? std::format(" along=on assist={} speed={} stuck={} giveUps={} travel={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed),
+			       (bot.Along() ? std::format(" along=on assist={} speed={} behind={:.0f} gap={:.0f} leaderRuns={} stuck={} giveUps={} travel={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed), lastBehind, lastGap, lastLeaderRuns,
 									  unstick.Times(), unstick.GiveUps(), bot.TravelAllowed() ? "on" : "off", bot.Travels(), draws) :
 			                      std::string{});
 		}
@@ -788,6 +891,7 @@ namespace FriendBot
 		target.reset();
 		speed = PlayAlongPlan::Speed::kWalk;
 		unstick.Reset();
+		travelLanding = false;
 		Log(bot.TurnOn(a_player));
 		bot.SetAlong(true, a_allowTravel);
 		const auto mode = bot.SetMode(a_followProcedure ? FriendBotPlan::Mode::kFollow : FriendBotPlan::Mode::kTravel);
@@ -923,6 +1027,7 @@ namespace FriendBot
 			leaderState = bot.Player() != 0 ? RemotePlayers::LastStateOf(bot.Player()) : std::nullopt;
 			leaderAirborne = airborne.Step(now, leaderState && (leaderState->flags & Protocol::kInAir) != 0);
 			gap = PlayAlongPlan::GapFor(keep, hostActor && Equipment::InPowerArmor(hostActor), leaderAirborne);
+			lastGap = gap;
 			if (facts.hostHere) {
 				const PlayAlongPlan::Point us{ facts.us.x, facts.us.y, facts.us.z };
 				const PlayAlongPlan::Point leader{ facts.hostAt.x, facts.hostAt.y, facts.hostAt.z };
@@ -930,6 +1035,8 @@ namespace FriendBot
 				const bool leaderRuns = leaderState && PlayAlongPlan::LeaderRuns((leaderState->flags & Protocol::kRunning) != 0,
 															(leaderState->flags & Protocol::kSneaking) != 0, leaderState->moveMode, leaderState->speed);
 				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep, leaderRuns, gap);
+				lastBehind = behind;
+				lastLeaderRuns = leaderRuns;
 			}
 			facts.radius = gap;
 			facts.speed = static_cast<std::int8_t>(speed);
@@ -1008,7 +1115,7 @@ namespace FriendBot
 			// The mod's own way to a friend, as the teleport key's hold does it (Party::TeleportTo: its checks, then a coc or
 			// cow to them; the landing is a load, which the bot waits through). A player's own travel, not the bot's.
 			Release("the mod's travel to the leader");
-			Party::TeleportTo(bot.Player());
+			TravelToLeader();
 			break;
 		case Action::kFight:
 			if (aiDriven) {
@@ -1028,8 +1135,12 @@ namespace FriendBot
 
 		// Play-along: driven after the leader, farther than the gap and some, and our own body gaining no flat ground over
 		// Unstick's window: a stuck move. Its hold lets the package go (driving false) without losing the count.
+		// A travel on its way: no window until it lands (Party's "landed after the teleport"), then Landed.
+		if (travelLanding && !facts.loading && !Party::TeleportLanding()) {
+			Landed(player, now);
+		}
 		if (bot.Along()) {
-			const bool driving = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && player;
+			const bool driving = !travelLanding && aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && player;
 			const bool shouldMove = PlayAlongPlan::ShouldMove(driving, behind, gap);
 			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove, [&] { return BlockedAheadLow(player); }), now);
 		}

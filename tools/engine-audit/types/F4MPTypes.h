@@ -88,4 +88,25 @@ namespace RE
 	static_assert(offsetof(MovementParameters, fromMovementData1A4) == 0x20);
 	static_assert(offsetof(MovementParameters, fromMovementData1A8) == 0x24);
 	static_assert(offsetof(MovementParameters, fromMovementData1D0) == 0x28);
+
+	// FindTriangleForLocationTraversableFilter: which navmesh triangles a location may be put on, and how far above or below
+	// it. CommonLibF4 lacks it. Built by +1DF33B0 (ID 2300685: this, flags in dl, above in xmm2, below in xmm3), tested by
+	// its vtable slot 1 +1DF33E0 (ID 2300686). ObjectReference.MoveToNearestNavmeshLocation's functor (+11501D0, ID 2253333)
+	// makes one with flags 1, above 0, below 64. Mapped for play-along's landing after a travel (src/game/FriendBot.cpp,
+	// NearestNavmeshPoint), which mirrors it.
+	class FindTriangleForLocationTraversableFilter
+	{
+	public:
+		void*        vftable;   // 00 RE::VTABLE (+289B590): slot 0 +1DFF5F0, slot 1 +1DF33E0 (ID 2300686)
+		float        maxAbove;  // 08 written from xmm2 by +1DF33B0; FLT_MAX when flags has 8; read by +1DF33E0 as the most a point
+		                        //    may be above the triangle (with the triangle's own height, +0x0C of its 0x18 record)
+		float        maxBelow;  // 0C written from xmm3 by +1DF33B0; read by +1DF33E0 as the most a point may be below it
+		std::uint8_t flags;     // 10 written from dl by +1DF33B0; tested by +1DF33E0 against the triangle's flags (+0x14)
+		std::byte    pad11[7];  // 11
+	};
+	static_assert(sizeof(FindTriangleForLocationTraversableFilter) == 0x18);
+	static_assert(offsetof(FindTriangleForLocationTraversableFilter, vftable) == 0x00);
+	static_assert(offsetof(FindTriangleForLocationTraversableFilter, maxAbove) == 0x08);
+	static_assert(offsetof(FindTriangleForLocationTraversableFilter, maxBelow) == 0x0C);
+	static_assert(offsetof(FindTriangleForLocationTraversableFilter, flags) == 0x10);
 }

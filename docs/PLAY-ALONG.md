@@ -67,8 +67,13 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
     spot (no door here leads straight to them) is an honest pause: the bot says so and waits.
   - **The mod's travel, only when asked: `follow N travel`.** This is a teleport, not movement: the mod's own travel
     to a friend, the teleport key's hold (Party::TeleportTo, its checks and all), used in the cases above (out of range
-    after 8 s, no door after 2 s, including where the leader was never seen) and when the stuck moves fail. At most 3 for
-    each `follow` command, 20 s apart, however often the leader is reached between; then the bot pauses as without it.
+    after 8 s, no door after 2 s, including where the leader was never seen) and when the stuck moves fail. With it, a
+    door the bot can't reach (30 s no nearer) means a travel at once, not the next door; and where the leader was never
+    seen, a door to them more than 1500 units off means a travel rather than the walk. At most 3 travels in any 5
+    minutes, 20 s apart, however often the leader is reached between; past that the bot pauses as without it until the
+    oldest is 5 minutes old. After a travel lands, a bot left off the navmesh (on a wreck or a rock where the leader
+    stood) is put on its nearest point, as the engine's own MoveToNearestNavmeshLocation does, and it is not judged
+    stuck for 20 s from the landing.
     Leave it off for any run whose movement is being measured (the rig's rules count only real movement), and say in the
     report that it was on.
   - **Power armor, vertibirds.** In power armor: followed on foot from further off. In the air for more than 2.5 s (a

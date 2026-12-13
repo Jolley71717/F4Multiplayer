@@ -299,11 +299,18 @@ namespace PlayAlongPlan
 		static constexpr float STUCK_MOVE = 48.0f;
 		static constexpr auto  MOVE_SETTLE = std::chrono::seconds(3);  // past the glue's 0.9 s hold and the package's return
 		static constexpr int   MOVES = 4;
+		// After a travel lands (Landed): this long with no judging, the path the package asks for given time to start from
+		// the new spot. The live rig: a first stuck 2 s after the landing, the window having begun before it.
+		static constexpr auto AFTER_TRAVEL = std::chrono::seconds(20);
 
 		// a_blockedAhead: bool(), called only when a move is due.
 		template <class BlockedAhead>
 		Move Step(Clock::time_point a_now, const Point& a_us, bool a_shouldMove, BlockedAhead&& a_blockedAhead)
 		{
+			if (settleUntil && a_now < *settleUntil) {
+				since.reset();  // the window starts once the travel has settled
+				return Move::kNone;
+			}
 			if (!a_shouldMove) {
 				since.reset();
 				if (moves > 0 && lastMove && a_now - *lastMove < MOVE_SETTLE) {
@@ -353,7 +360,24 @@ namespace PlayAlongPlan
 		{
 			since.reset();
 			lastMove.reset();
+			settleUntil.reset();
 			moves = 0;
+		}
+
+		// A travel to the leader (or a load) is on its way: no window runs, and the count starts over.
+		void Travelling()
+		{
+			since.reset();
+			lastMove.reset();
+			moves = 0;
+		}
+
+		// The travel landed (a_now): the count starts over, and nothing is judged for AFTER_TRAVEL; the first window starts
+		// then, never before the landing.
+		void Landed(Clock::time_point a_now)
+		{
+			Travelling();
+			settleUntil = a_now + AFTER_TRAVEL;
 		}
 
 		[[nodiscard]] int Times() const { return stuckTimes; }
@@ -361,7 +385,8 @@ namespace PlayAlongPlan
 
 	private:
 		std::optional<Clock::time_point> since;
-		std::optional<Clock::time_point> lastMove;  // the last stuck move (or give-up): MOVE_SETTLE
+		std::optional<Clock::time_point> lastMove;     // the last stuck move (or give-up): MOVE_SETTLE
+		std::optional<Clock::time_point> settleUntil;  // Landed: nothing judged before this
 		Point                            anchor;
 		int                              moves = 0;
 		int                              stuckTimes = 0;

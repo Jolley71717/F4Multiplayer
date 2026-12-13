@@ -1614,6 +1614,11 @@ namespace Party
 		return pendingTeleport && pendingTeleport->playerId == a_id;
 	}
 
+	bool TeleportLanding()
+	{
+		return pendingTeleport.has_value() || landing.Active();
+	}
+
 	void SendPing()
 	{
 		const auto player = Player();
