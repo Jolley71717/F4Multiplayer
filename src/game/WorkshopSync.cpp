@@ -10920,6 +10920,32 @@ namespace WorkshopSync
 			return beds && a_piece.GetBaseActorValue(*beds) > 0.0f;
 		}
 
+		// What the workshop's object script says of a piece (WorkshopObjectScript, or a script extending it, as a turret's
+		// workshopObjectActorScript): bound at all, registered with a workbench (workshopID, -1 until the script's
+		// AssignObjectToWorkshop), and open to the player's command (bAllowPlayerAssignment, which the data turns off on a
+		// few pieces). Read on the main thread, as the game's own command reads them.
+		struct PieceScript
+		{
+			bool scripted = false;
+			bool registered = false;
+			bool playerAssignable = false;
+		};
+
+		PieceScript ReadPieceScript(RE::TESObjectREFR& a_piece)
+		{
+			PieceScript said;
+			const auto object = Papyrus::BoundObject(&a_piece, "WorkshopObjectScript", false, false);
+			if (!object) {
+				return said;
+			}
+			said.scripted = true;
+			const auto id = object->GetProperty(RE::BSFixedString{ "workshopID" });
+			said.registered = id && id->is<std::int32_t>() && RE::BSScript::get<std::int32_t>(*id) > -1;
+			const auto allowed = object->GetProperty(RE::BSFixedString{ "bAllowPlayerAssignment" });
+			said.playerAssignable = allowed && allowed->is<bool>() && RE::BSScript::get<bool>(*allowed);
+			return said;
+		}
+
 		// A friend's supply line or move for one of our settlers (kSupplyLine, kTransfer). What our game finds of it decides
 		// (SettlerTransfers::Refusal); then our game sends the engine's own event for it, as our caravan menu's pick would, and
 		// the settler's workshop script does the rest in our save. The main thread.
@@ -11039,6 +11065,14 @@ namespace WorkshopSync
 			// workbench, and no actor (a settler is linked to the bench like a piece).
 			facts.pieceOfBench = facts.pieceKnown && bench && piece != bench && BenchOf(*piece) == bench && !IsCopy(piece) && !IsWorkbenchAnchor(piece) && !piece->As<RE::Actor>();
 			facts.assignable = facts.pieceOfBench && TakesSettler(*piece);
+			if (facts.assignable) {
+				// What the game's own command reads of the piece's script before it assigns (WorkshopObjectScript.
+				// ActivatedByWorkshopActor, WorkshopParentScript.AssignActorToObject).
+				const auto script = ReadPieceScript(*piece);
+				facts.scripted = script.scripted;
+				facts.registered = script.registered;
+				facts.playerAssignable = script.playerAssignable;
+			}
 			Protocol::WorkshopItem spot;
 			spot.workshop = a_request.workshop;
 			if (const auto at = facts.pieceKnown ? piece : bench) {
@@ -11054,6 +11088,13 @@ namespace WorkshopSync
 			}
 			Trace::Mark(Trace::MarkId::kWsServe, piece->GetFormID(), a_request.op);  // the job queued for the console's walk
 			ConsoleQueue::Run(SettlerRequests::AssignCommand(actor->GetFormID(), piece->GetFormID()));
+			// The rest of the game's own command (WorkshopObjectScript.ActivatedByWorkshopActor): the settler's "just assigned"
+			// state (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its timer, the package looked at
+			// again, which the script's assignment does only for a work object, not a bed). Its own call, so it may run before the
+			// console's assignment (which waits for the workshop's edit lock): nothing in it reads the assignment, and the AI looks at
+			// the settler's packages again on its own (at once for a work object, whose assignment asks for it). Not the command's message or the settler's line: those
+			// are our player's, and the friend has the answer's notice.
+			Papyrus::CallMethod(actor, "WorkshopNPCScript", "StartAssignmentTimer", false, true);
 			NpcSync::OnLocalInteraction(a_request.settler);
 			AnswerSettler(a_request, Protocol::WorkshopAnswer::Why::kApplied);
 		}

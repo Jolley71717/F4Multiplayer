@@ -2421,7 +2421,8 @@ WorkshopSynthAttackScript, which extends WorkshopAttackScript with the same stag
 settlement's infiltrator settlers, an alias filled by conditions, into their Synths collection and their 20 turns them
 hostile, so a mirror, defused before its 20, leaves them settlers and never removes them: they weren't made by its
 aliases), Far Harbor's trappers, Automatron's four robot and rust-devil attacks and
-Nuka-World's six on the raider outposts (the Minutemen's and the Brotherhood's), all WorkshopAttackScript and REScript
+Nuka-World's six on the raider outposts (the Minutemen's and the Brotherhood's), Wasteland Workshop's eleven (the same event
+under a branch of its own, rolled where a settlement's cages lure their kind), all WorkshopAttackScript and REScript
 with the same aliases and stages (read off their files, none overriding the script's start and done stages;
 AttackBook::ATTACKS names each by its file and ID there). Stage 10 starts a 24 game-hour timer; its end begins the attack
 (stage 20: the created Attackers are enabled, and with the settlement unloaded and the player's, the "under attack"
@@ -7611,9 +7612,15 @@ player's current companion, or not what the host's own workshop mode offers Comm
 roster's test: a turret, a brahmin or anything else linked to the workbench is never handed to the script) (`no_such_settler`);
 the piece is unknown, not linked to that workbench, the workbench itself, an
 actor or a friend's copy (`no_such_piece`); the piece is neither a bed nor something a settler works at (`not_assignable`: the
-bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own two tests). With nothing wrong the host's game
-runs the workshop's script through the console (`cqf WorkshopParent "WorkshopParentScript.AssignActorToObjectPUBLIC" <settler>
-<piece>`), marks the settler as one its player dealt with (so its game runs it), and answers applied with the piece. The script
+bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own two tests), or the piece's own script would
+turn it down (also `not_assignable`): no WorkshopObjectScript bound (the script's assignment takes no other piece), its
+`workshopID` still -1 (AssignActorToObject leaves such a piece alone and says nothing), or its `bAllowPlayerAssignment` off, as
+the game's own command checks (WorkshopObjectScript.ActivatedByWorkshopActor; the data turns it off on a few pieces: Mama
+Murphy's chair, the stores' counters, the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
+Workshop's). With nothing wrong the host's game runs the workshop's script through the console (`cqf WorkshopParent
+"WorkshopParentScript.AssignActorToObjectPUBLIC" <settler> <piece>`), starts the settler's "just assigned" state as the game's
+own command does (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its 120-second timer, the package
+looked at again), marks the settler as one its player dealt with (so its game runs it), and answers applied with the piece. The script
 reports nothing back: a refusal inside the script (a settler it won't move, a job it can't hold) reads as applied, and the friend
 sees the settler not go. `wsmode hold` (the dev hold on answers) is not honoured for settlers. Each request served runs a
 workshop script, so the host's game serves a friend's settler requests at most four at once and two a second after
