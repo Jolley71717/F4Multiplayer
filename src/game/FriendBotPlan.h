@@ -196,8 +196,9 @@ namespace FriendBotPlan
 
 	// The door the host took: of those that lead where the host is now, the nearest to where they were last seen here;
 	// failing that, the nearest load door within DOOR_FALLBACK_RADIUS of that spot. None when nothing fits (fast travel,
-	// a script's move): the bot then waits for the host to come back or for a command.
-	inline std::optional<std::size_t> PickDoor(const std::vector<Door>& a_doors, const Place& a_hostNow, const Point& a_lastSeen)
+	// a script's move): the bot then waits for the host to come back or for a command. a_exactOnly (the leader never seen
+	// here, a_lastSeen our own spot): only a door that leads where they are, no fallback.
+	inline std::optional<std::size_t> PickDoor(const std::vector<Door>& a_doors, const Place& a_hostNow, const Point& a_lastSeen, bool a_exactOnly = false)
 	{
 		std::optional<std::size_t> best;
 		float                      bestDistance = 0.0f;
@@ -211,7 +212,7 @@ namespace FriendBotPlan
 				bestDistance = d;
 			}
 		}
-		if (best) {
+		if (best || a_exactOnly) {
 			return best;
 		}
 		for (std::size_t i = 0; i < a_doors.size(); ++i) {
@@ -704,25 +705,40 @@ namespace FriendBotPlan
 				}
 				if (!door) {
 					if (!a_facts.door) {
-						if (!(seenHere == a_facts.ourPlace)) {
-							if (CanTravel()) {
-								return Travel(a_now, "the leader is elsewhere and was never seen here");
-							}
-							pauseWhy = "the host is elsewhere and was never seen here" + WalkOnly();
-							return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
+						// Never seen here (we came here without them: a walkto errand, a follow begun elsewhere): no door
+						// they took to look for, so a load door of ours that leads where they are, the nearest to us
+						// (DoorSearch). Seen here: the door near where they were last seen.
+						const bool neverSeen = !(seenHere == a_facts.ourPlace);
+						if (neverSeen != searchFromUs) {
+							searchFromUs = neverSeen;
+							askedAt.reset();
+							searchSince.reset();
 						}
-						if (CanTravel() && askedAt && a_now - *askedAt >= NO_DOOR_GRACE) {
-							return Travel(a_now, "no load door near where the leader was last seen leads where they went (a fast travel?)");
+						const bool none = searchSince && a_now - *searchSince >= NO_DOOR_GRACE;
+						if (CanTravel() && none) {
+							return Travel(a_now, neverSeen ? "the leader is elsewhere, was never seen here, and no load door here leads where they are" :
+							                                 "no load door near where the leader was last seen leads where they went (a fast travel?)");
 						}
-						pauseWhy = "looking for the load door the host took" + WalkOnly();
+						if (neverSeen) {
+							pauseWhy = (none ? "the host is elsewhere, was never seen here, and no load door here leads where they are" :
+							                   "looking for a load door here that leads where the host is") +
+							           WalkOnly();
+						} else {
+							pauseWhy = "looking for the load door the host took" + WalkOnly();
+						}
 						auto decision = Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 						if (!askedAt || a_now - *askedAt >= DOOR_RETRY) {
 							askedAt = a_now;
+							if (!searchSince) {
+								searchSince = a_now;
+							}
+							searchAt = a_facts.us;
 							decision.action = Action::kPickDoor;
 						}
 						return decision;
 					}
 					door = a_facts.door;
+					searchSince.reset();
 					arrivedFrom = a_facts.ourPlace;
 					tries = 0;
 					usedAt.reset();
@@ -769,6 +785,7 @@ namespace FriendBotPlan
 			door.reset();
 			arrivedFrom.reset();
 			askedAt.reset();
+			searchSince.reset();
 			if (!a_facts.hostKnown || !a_facts.hostHere) {
 				if (CanTravel() && a_facts.hostKnown) {
 					if (!notHereSince) {
@@ -877,6 +894,7 @@ namespace FriendBotPlan
 			arrivedFrom.reset();
 			issued.reset();
 			askedAt.reset();
+			searchSince.reset();
 			holdUntil.reset();
 			pauseWhy.clear();
 			pauseLogged.clear();
@@ -912,10 +930,22 @@ namespace FriendBotPlan
 		int                              travels = 0;          // the mod's travels to the leader since this follow began (SetAlong)
 		std::optional<Clock::time_point> travelAt;
 		std::optional<Clock::time_point> notHereSince;        // the leader's stand-in gone from our loaded area in the same place
+		std::optional<Clock::time_point> searchSince;         // the first ask for a door, this search (no door by NO_DOOR_GRACE: none)
+		bool                             searchFromUs = false;  // the search is for a door of ours to where they are (never seen here)
+		Point                            searchAt;            // where we stood at the last ask
 
 	public:
 		// Where the host's stand-in was last seen in our place: the spot PickDoor measures from.
 		[[nodiscard]] const Point& LastSeen() const { return lastSeen; }
+
+		// What Action::kPickDoor looks for: the door the leader took, near where they were last seen; or, never seen here,
+		// a load door here that leads exactly where they are, the nearest to us (no fallback to a door near a spot).
+		struct DoorSearch
+		{
+			Point from;
+			bool  exactOnly = false;
+		};
+		[[nodiscard]] DoorSearch Search() const { return searchFromUs ? DoorSearch{ searchAt, true } : DoorSearch{ lastSeen, false }; }
 
 		// Play-along's stuck moves gave up (PlayAlongPlan::Unstick): the mod's travel to the leader when this follow may
 		// still use it (Action::kTravelToHost, or a pause while the last travel lands); nothing (kNone) otherwise.

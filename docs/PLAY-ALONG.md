@@ -57,9 +57,11 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
   - **Doors.** When the leader's state names another cell, the bot walks to where it last saw them, picks the load door
     there that leads where they went and activates it, as E does.
   - **Fast travel, out of range.** Where the leader can't be walked to (no door leads where they went, the door does not
-    take the bot through, the leader's stand-in is out of the loaded area, or the bot was never where the leader is), the
-    bot pauses, lets go of its player and logs why (`paused: ... (walking only: ...)`). It follows again by itself once
-    a walk reaches the leader: their stand-in near again, or a door to where they are found.
+    take the bot through, or the leader's stand-in is out of the loaded area), the bot pauses, lets go of its player and
+    logs why (`paused: ... (walking only: ...)`). It follows again by itself once a walk reaches the leader: their
+    stand-in near again, or a door to where they are found. Where the leader was never seen (the bot came here without
+    them, say on a `walkto` errand), it looks for a load door here that leads exactly where they are, the nearest to it,
+    and walks through; it pauses only when there is none.
   - **The mod's travel, only when asked: `follow N travel`.** This is a teleport, not movement: the mod's own travel
     to a friend, the teleport key's hold (Party::TeleportTo, its checks and all), used in the cases above (out of range
     after 8 s, no door after 2 s, including where the leader was never seen) and when the stuck moves fail. At most 3 for

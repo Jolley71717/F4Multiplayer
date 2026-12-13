@@ -476,12 +476,19 @@ TEST("play-along follow: without travel asked for, a leader no walk reaches paus
 	}
 	CHECK(bot.Travels() == 0);
 	CHECK(bot.On());
-	// Never seen where we are: paused, saying why, once.
+	// Never seen where we are (back from a walkto errand): a load door here that leads where they are; none: paused, saying
+	// why, once, and no travel.
 	auto never = Along(2);
-	const auto paused = never.Step(START, gone);
+	const auto look = never.Step(START, gone);
+	CHECK(look.action == FriendBotPlan::Action::kPickDoor);
+	CHECK(look.log == "paused: looking for a load door here that leads where the host is (walking only: follow N travel allows the mod's travel)");
+	CHECK(never.Search().exactOnly);
+	const auto paused = never.Step(START + FriendBotPlan::NO_DOOR_GRACE, gone);
 	CHECK(paused.action == FriendBotPlan::Action::kRelease);
-	CHECK(paused.log == "paused: the host is elsewhere and was never seen here (walking only: follow N travel allows the mod's travel)");
-	CHECK(never.Step(START + 1s, gone).log.empty());
+	CHECK(paused.log ==
+		  "paused: the host is elsewhere, was never seen here, and no load door here leads where they are (walking only: follow N travel allows the mod's travel)");
+	CHECK(never.Step(START + FriendBotPlan::NO_DOOR_GRACE + 1s, gone).log.empty());
+	CHECK(never.Travels() == 0);
 	// Out of range in the same place: paused however long, and following again once their stand-in is near.
 	auto far = Together();
 	far.hostHere = false;

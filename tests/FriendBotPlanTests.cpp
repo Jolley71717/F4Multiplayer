@@ -355,16 +355,61 @@ TEST("friend bot: a door that does not take it through is tried three times, the
 	CHECK(bot.Now() == State::kPaused);
 }
 
-TEST("friend bot: the host somewhere it never saw them: it waits for them instead of looking for a door")
+TEST("friend bot: the host somewhere it never saw them: a load door here that leads where they are, else a pause")
 {
 	auto bot = Following();
 	auto f = Together();
 	f.hostPlace = OUTSIDE;
 	f.hostHere = false;
+	f.us = { 40.0f, 30.0f, 0.0f };
+	// No door they took to look for: the glue is asked for one of ours that leads where they are, from where we stand.
 	const auto d = bot.Step(START, f);
-	CHECK(d.action == Action::kRelease);
-	CHECK(d.log == "paused: the host is elsewhere and was never seen here");
+	CHECK(d.action == Action::kPickDoor);
+	CHECK(d.log == "paused: looking for a load door here that leads where the host is");
+	CHECK(bot.Search().exactOnly);
+	CHECK(bot.Search().from.x == 40.0f);
+	CHECK(bot.Search().from.y == 30.0f);
 	CHECK(bot.Step(START + 1s, f).action == Action::kNone);
+	// None found by the grace: a pause that says so, once, asked again every few seconds.
+	const auto none = bot.Step(START + FriendBotPlan::NO_DOOR_GRACE, f);
+	CHECK(none.action == Action::kRelease);
+	CHECK(none.log == "paused: the host is elsewhere, was never seen here, and no load door here leads where they are");
+	CHECK(bot.Step(START + FriendBotPlan::NO_DOOR_GRACE + 1s, f).log.empty());
+	const auto again = bot.Step(START + FriendBotPlan::DOOR_RETRY, f);
+	CHECK(again.action == Action::kPickDoor);
+	CHECK(again.log.empty());
+	// One found: walked to, as a door the host took.
+	f.door = FriendBotPlan::Door{ 0xDD0007, { 300.0f, 0.0f, 0.0f }, OUTSIDE };
+	const auto go = bot.Step(START + FriendBotPlan::DOOR_RETRY + 1s, f);
+	CHECK(go.action == Action::kTravelToDoor);
+	CHECK(bot.Now() == State::kDoor);
+	CHECK(bot.DoorTaken()->ref == 0xDD0007u);
+}
+
+TEST("friend bot: seen here, the door search is near where the host was last seen, with its fallback")
+{
+	auto bot = Following();
+	auto here = Together();
+	here.hostAt = { 900.0f, 100.0f, 0.0f };
+	bot.Step(START, here);
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	CHECK(bot.Step(START + 1s, gone).action == Action::kPickDoor);
+	CHECK(!bot.Search().exactOnly);
+	CHECK(bot.Search().from.x == 900.0f);
+}
+
+TEST("friend bot: a door search from our own spot takes only a door that leads where the host is")
+{
+	const FriendBotPlan::Place elsewhere{ 0x00AA0001, 0 };
+	const std::vector<FriendBotPlan::Door> doors{ { 0x11, { 10.0f, 0.0f, 0.0f }, elsewhere }, { 0x12, { 900.0f, 0.0f, 0.0f }, OUTSIDE },
+		{ 0x13, { 400.0f, 0.0f, 0.0f }, OUTSIDE } };
+	CHECK(doors[*FriendBotPlan::PickDoor(doors, OUTSIDE, { 0.0f, 0.0f, 0.0f }, true)].ref == 0x13);
+	// None leads there: none, though one stands right beside us (no fallback).
+	const FriendBotPlan::Place nowhere{ 0x00BB0001, 0 };
+	CHECK(!FriendBotPlan::PickDoor(doors, nowhere, { 0.0f, 0.0f, 0.0f }, true).has_value());
+	CHECK(FriendBotPlan::PickDoor(doors, nowhere, { 0.0f, 0.0f, 0.0f }).has_value());
 }
 
 TEST("friend bot: no door found: asked again every few seconds, with one line")

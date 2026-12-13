@@ -454,27 +454,37 @@ namespace FriendBot
 			return std::format("{}, key {:#04x}", it != watchedKeys.end() ? it->userEvent : std::string{ "?" }, *pressed);
 		}
 
-		// The load doors near where the host was last seen, and the one they took.
-		std::optional<FriendBotPlan::Door> FindDoor(const FriendBotPlan::Place& a_hostNow, const FriendBotPlan::Point& a_lastSeen)
+		// The load door to take: the one the host took, from the load doors near where they were last seen; or, the host never
+		// seen here (FriendBotPlan::Bot::Search), a load door of ours that leads where they are, the nearest to us. That
+		// search covers our cell (an interior: its doors only) or the loaded area of our worldspace.
+		constexpr float DOOR_SEARCH_NEAR = 4000.0f;
+		constexpr float DOOR_SEARCH_HERE = 30000.0f;
+
+		std::optional<FriendBotPlan::Door> FindDoor(const FriendBotPlan::Place& a_hostNow, const FriendBotPlan::Bot::DoorSearch& a_search)
 		{
 			const auto tes = RE::TES::GetSingleton();
-			if (!tes) {
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!tes || !player) {
 				return std::nullopt;
 			}
+			const auto ourCell = player->GetParentCell();
+			const bool interior = ourCell && ourCell->IsInterior();
 			std::vector<FriendBotPlan::Door> doors;
-			tes->ForEachReferenceInRange(RE::NiPoint3{ a_lastSeen.x, a_lastSeen.y, a_lastSeen.z }, 4000.0f, [&](RE::TESObjectREFR* a_ref) {
+			const auto& from = a_search.from;
+			tes->ForEachReferenceInRange(RE::NiPoint3{ from.x, from.y, from.z }, a_search.exactOnly ? DOOR_SEARCH_HERE : DOOR_SEARCH_NEAR, [&](RE::TESObjectREFR* a_ref) {
 				const auto teleport = a_ref && a_ref->extraList ? a_ref->extraList->GetByType<RE::ExtraTeleport>() : nullptr;
 				const auto data = teleport ? teleport->teleportData : nullptr;
-				if (data && !a_ref->IsDisabled()) {
+				if (data && !a_ref->IsDisabled() && (!a_search.exactOnly || !interior || CellOf(*a_ref) == ourCell)) {
 					const auto linked = data->linkedDoor.get();
 					doors.push_back({ a_ref->GetFormID(), PointOf(a_ref->data.location), linked ? PlaceOf(CellOf(*linked)) : FriendBotPlan::Place{} });
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			const auto pick = FriendBotPlan::PickDoor(doors, a_hostNow, a_lastSeen);
-			Log(pick ? std::format("{} load doors near where the host was last seen; picked {:08X}", doors.size(), doors[*pick].ref) :
-			           std::format("{} load doors near where the host was last seen; none leads where they went (cell {:08X} world {:08X})", doors.size(),
-						   a_hostNow.cell, a_hostNow.worldspace));
+			const auto pick = FriendBotPlan::PickDoor(doors, a_hostNow, from, a_search.exactOnly);
+			const std::string_view where = a_search.exactOnly ? "here (the host never seen here)" : "near where the host was last seen";
+			Log(pick ? std::format("{} load doors {}; picked {:08X}", doors.size(), where, doors[*pick].ref) :
+			           std::format("{} load doors {}; none leads where they went (cell {:08X} world {:08X})", doors.size(), where, a_hostNow.cell,
+						   a_hostNow.worldspace));
 			return pick ? std::optional{ doors[*pick] } : std::nullopt;
 		}
 
@@ -608,16 +618,6 @@ namespace FriendBot
 			return pick ? std::optional{ candidates[*pick].ref } : std::nullopt;
 		}
 
-		// Play-along's stuck moves (PlayAlongPlan::Unstick): off the package for a moment, and the pad's own jump or a step
-		// to the side, the buttons the game's control map gives them (a player's own input), then the package again.
-		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now)
-		{
-			using Move = PlayAlongPlan::Unstick::Move;
-			if (a_move == Move::kNone) {
-				return;
-			}
-			if (a_move == Move::kGiveUp) {
-				Release("stuck");
 		// Whether a jump could free us: the way ahead (the player's facing) blocked low and clear higher up, by the engine's
 		// own pick through the cell's physics world (TESObjectCELL::Pick, as Party's ping and DevCommands' grounding use it).
 		// Each ray starts BLOCK_FROM ahead of the feet, out of our own body. Open ground, or a wall too high to jump: no.
@@ -645,6 +645,16 @@ namespace FriendBot
 			return hits(BLOCK_LOW) && !hits(BLOCK_HIGH);
 		}
 
+		// Play-along's stuck moves (PlayAlongPlan::Unstick): off the package for a moment, and the pad's own jump or a step
+		// to the side, the buttons the game's control map gives them (a player's own input), then the package again.
+		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now)
+		{
+			using Move = PlayAlongPlan::Unstick::Move;
+			if (a_move == Move::kNone) {
+				return;
+			}
+			if (a_move == Move::kGiveUp) {
+				Release("stuck");
 				// With follow N travel, the mod's travel to the leader (as the plan's other travels); otherwise a pause.
 				const auto travel = bot.TravelWhenStuck(a_now, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES));
 				if (travel.action == FriendBotPlan::Action::kTravelToHost) {
@@ -938,7 +948,7 @@ namespace FriendBot
 			break;
 		case Action::kPickDoor:
 			Release("the host went through a door");
-			pendingDoor = FindDoor(facts.hostPlace, bot.LastSeen());
+			pendingDoor = FindDoor(facts.hostPlace, bot.Search());
 			break;
 		case Action::kFollowHost:
 			if (hostActor) {
