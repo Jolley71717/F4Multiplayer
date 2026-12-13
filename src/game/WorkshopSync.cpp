@@ -84,6 +84,7 @@ namespace WorkshopSync
 			Clock::time_point           placedAt;
 			std::uint32_t               id = 0;
 			std::uint32_t               base = 0;
+			std::uint32_t               heir = 0;  // the copy kept of the same piece: what our player kept in this one goes into it (DiscardInto)
 			mutable Clock::time_point   missedAt{};  // Live's last look under its ID that found nothing (its cell unloaded)
 		};
 
@@ -328,6 +329,7 @@ namespace WorkshopSync
 		std::unordered_set<std::uint32_t> badAnchorsWarned;
 		constexpr std::size_t             MAX_BAD_ANCHORS_WARNED = 64;
 		std::uint32_t itemsRescued = 0;   // copies of containers that held what we kept in them, emptied into our inventory first
+		std::uint32_t itemsHandedOn = 0;  // ...of those, emptied into the copy kept of the same piece instead (DiscardInto)
 		std::unordered_set<std::uint32_t> stockedBases;  // container bases refused for what they hold (logged once each)
 		std::uint32_t                     unplaceable = 0;  // reports of a base we don't have, or that workshop mode doesn't build
 		std::uint32_t                     scriptsAtCreate = 0;       // pieces Create made with their scripts started there (a copy whose base runs some)
@@ -1497,7 +1499,15 @@ namespace WorkshopSync
 		// Deletes a copy. What we kept in a copy of a friend's container comes to us first: it would have
 		// gone with the copy (their scrap, a move to another cell, or the session ending). Only a
 		// container's (WorkshopApply::Rescues): a turret or a robot holds its own gear. a_why says, in the log, what removed it.
-		void Delete(RE::TESObjectREFR* a_ref, const char* a_why)
+		// a_heir: the copy kept of the same piece (made again, or kept beside a leftover): what we kept goes into it instead,
+		// where our player left it, if it still stands as one of our copies; else to the pockets as before.
+		RE::TESObjectREFR* HeirOf(std::uint32_t a_heir, const RE::TESObjectREFR* a_going)
+		{
+			const auto heir = a_heir != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(a_heir) : nullptr;
+			return heir && heir != a_going && !heir->IsDeleted() && !heir->IsDisabled() && IsCopy(heir) && KindOf(heir) == WorkshopApply::Kind::kContainer ? heir : nullptr;
+		}
+
+		void Delete(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir = 0)
 		{
 			// A copy of a container someone built shows the session's loot of the piece (BuiltHolders): that is in the piece,
 			// in its builder's game, and comes out first. Only what our player kept in it beyond that comes to them.
@@ -1510,11 +1520,21 @@ namespace WorkshopSync
 				const auto [stacks, items] = HeldCount(a_ref);
 				const auto base = a_ref->GetObjectReference();
 				const auto cell = a_ref->GetParentCell();
-				REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items",
-					a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items);
-				ConsoleQueue::Run(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()));
-				Hud::Notify(Text::Get("workshop.rescued"));
-				++itemsRescued;
+				// A move between two of our copies is no move of the player's: WorldSync reports none (only moves to or from our
+				// player, or at a workbench), so the session's loot isn't had twice; what is the book's came out above.
+				if (const auto heir = HeirOf(a_heir, a_ref)) {
+					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went into the copy kept of its piece, {:08X}: {} stacks, {} items",
+						a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, heir->GetFormID(), stacks, items);
+					InventoryStacks::MoveAll(a_ref, heir);  // there and then: the copy is deleted below
+					++itemsHandedOn;
+				} else {
+					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items{}",
+						a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items,
+						a_heir != 0 ? std::format(" (the copy kept, {:08X}, is gone)", a_heir) : std::string{});
+					InventoryStacks::MoveAll(a_ref, RE::PlayerCharacter::GetSingleton());  // there and then: the copy is deleted below
+					Hud::Notify(Text::Get("workshop.rescued"));
+					++itemsRescued;
+				}
 			}
 			// Taken off our power grid first if it is on one; one the game keeps on it is never deleted.
 			PowerEngine engine;
@@ -1544,7 +1564,7 @@ namespace WorkshopSync
 				a_copy.placedAt = Clock::now();  // made again with its cell just now: its 3D may still be loading (DeferredDelete)
 			}
 			if (DeferredDelete::Safe(ref->Get3D() != nullptr, Clock::now() - a_copy.placedAt)) {
-				Delete(ref.get(), a_why);
+				Delete(ref.get(), a_why, a_copy.heir);
 			} else {
 				Bury(a_copy);
 			}
@@ -1578,7 +1598,7 @@ namespace WorkshopSync
 				if (!DeferredDelete::Safe(ref->Get3D() != nullptr, a_now - a_copy.placedAt)) {
 					return false;
 				}
-				Delete(ref.get(), "buried earlier, its cell back");
+				Delete(ref.get(), "buried earlier, its cell back", a_copy.heir);
 				return true;
 			});
 		}
@@ -2216,6 +2236,16 @@ namespace WorkshopSync
 				ForgetCopy(a_copy);
 				auto copy = a_copy;
 				Remove(copy, "discarded: scrapped, moved, made again or the session ended");
+			}
+
+			// The same, but what our player kept in it goes into a_heir, the copy kept of the same piece (WorkshopApply::Place):
+			// now, or when the graveyard deletes it (Copy::heir, looked up again then).
+			void DiscardInto(const Copy& a_copy, const Copy& a_heir)
+			{
+				ForgetCopy(a_copy);
+				auto copy = a_copy;
+				copy.heir = a_heir.id;
+				Remove(copy, "made again, or a leftover beside the copy kept");
 			}
 
 			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) != nullptr; }
@@ -12683,8 +12713,8 @@ namespace WorkshopSync
 			droppedNow = dropped;
 			unsent = outgoing.Size();
 		}
-		return std::format("workshop: reported={} unsent={} dropped={} copies={} placed={} moved={} recreated={} baseMismatch={} scrapped={} rescued={} worldScrapped={} adopted={} oursThere={} leftovers={} twinned={} untwinned={} twins={} refused={} emptied={} pending={} inbox={} applyMsMax={:.1f}", reported, unsent, droppedNow, copies.size(),
-			       counts.placed, counts.moved, counts.recreated, counts.baseMismatch, counts.scrapped, itemsRescued, worldScrapped, counts.adopted, counts.oursThere, counts.leftovers, counts.twinned,
+		return std::format("workshop: reported={} unsent={} dropped={} copies={} placed={} moved={} recreated={} baseMismatch={} scrapped={} rescued={} handedOn={} worldScrapped={} adopted={} oursThere={} leftovers={} twinned={} untwinned={} twins={} refused={} emptied={} pending={} inbox={} applyMsMax={:.1f}", reported, unsent, droppedNow, copies.size(),
+			       counts.placed, counts.moved, counts.recreated, counts.baseMismatch, counts.scrapped, itemsRescued, itemsHandedOn, worldScrapped, counts.adopted, counts.oursThere, counts.leftovers, counts.twinned,
 			       counts.untwinned, twins.size(), counts.refused, counts.emptied, inbox.Pending().Size(), inbox.Queued(), static_cast<double>(applyUsMax) / 1000.0) +
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
