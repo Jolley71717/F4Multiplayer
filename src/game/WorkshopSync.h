@@ -110,6 +110,9 @@ namespace WorkshopSync
 	// Dev: a wire between two of our copies of one friend's pieces asked of the host, as workshop mode's wiring is under the rule
 	// (wswire takes this path first); what was asked, or none when the rule doesn't apply or the ends aren't such copies.
 	[[nodiscard]] std::optional<std::string> RequestWireForDev(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to);
+	// Dev (wswire, after ConnectSpline): the wire given its shape between its ends by the workshop's own shaping (+38DB50), as
+	// the host's wire for a friend is (SharedWorkshop::WireStep::kShape). Whether the workshop's wire check passed it.
+	bool ShapeWireForDev(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to);
 	// Dev (wswire, after its connection): the radiator half of the engine's wiring on a new wire's ends, as the host's wire for
 	// a friend runs it (SharedWorkshop::WireStep::kRadiatorWireless): an end that radiates and takes no power gathers the
 	// receivers in its range. What was done.
