@@ -866,12 +866,16 @@ TEST("quest classifier: on the installed game's every shared quest stage, each v
 	REQUIRE(fixture->verdicts.size() > 1000);
 	Classifier          classifier{ fixture->world };  // one, judging in questscan's order: the walk's caches make some chains depend on it
 	std::vector<Judged> judged;
-	std::size_t         differ = 0, unknown = 0, steps = 0;
+	std::size_t         differ = 0, unknown = 0, steps = 0, work = 0;
 	int                 depth = 0;
 	for (const auto& r : fixture->verdicts) {
 		const auto v = classifier.Judge(r.quest, r.stage);
 		unknown += v.unknown;
+		if (v.unknown && unknown <= 5) {
+			Test::Print("  unknown: %s: %s\n", Where(r.quest, r.stage).c_str(), v.why.c_str());
+		}
 		steps = std::max(steps, v.steps);
+		work = std::max(work, v.work);
 		depth = std::max(depth, v.depth);
 		const auto rows = Rows(v);
 		if (v.moves != r.moves || v.wait != r.wait || v.hostileChain != r.hostileChain || rows != r.hostile) {
@@ -882,7 +886,7 @@ TEST("quest classifier: on the installed game's every shared quest stage, each v
 		}
 		judged.push_back(FromVerdict(r.quest, r.stage, v));
 	}
-	Test::Print("  %zu stages judged, %zu differ from questscan, %zu stopped short; at most %zu steps and %d deep for a stage\n", judged.size(), differ, unknown, steps, depth);
+	Test::Print("  %zu stages judged, %zu differ from questscan, %zu unknown; at most %zu steps, %zu instructions read and %d deep for a stage\n", judged.size(), differ, unknown, steps, work, depth);
 	CHECK(differ == 0);
 	CHECK(unknown == 0);
 	Report("every shared quest's stage", Compare(judged));
@@ -905,6 +909,7 @@ TEST("pex reader: the installed game's scripts the walk reads are read as quests
 	const auto fixture = Load(local->facts);
 	REQUIRE(fixture);
 	std::size_t scripts = 0, functions = 0;
+	double      mostHeld = 0;  // the most AddScript holds for a byte of a script's file
 	const auto  text = [](const QuestFacts::Instr& a_i) {
 		auto line = std::to_string(a_i.op);
 		for (const auto& a : a_i.args) {
@@ -923,6 +928,12 @@ TEST("pex reader: the installed game's scripts the walk reads are read as quests
 			Test::Fail(__FILE__, __LINE__, std::format("{}: {}", entry.path().filename().string(), error));
 			continue;
 		}
+		QuestFacts::World alone;
+		std::size_t       held = 0;
+		if (!QuestFacts::AddScript(alone, *script, error, &held)) {
+			Test::Fail(__FILE__, __LINE__, std::format("{}: {}", entry.path().filename().string(), error));
+		}
+		mostHeld = std::max(mostHeld, static_cast<double>(held) / static_cast<double>(script->fileSize));
 		for (const auto& obj : script->objects) {
 			const auto* recorded = fixture->world.ScriptOf(obj.name);
 			if (!recorded) {
@@ -949,7 +960,7 @@ TEST("pex reader: the installed game's scripts the walk reads are read as quests
 			}
 		}
 	}
-	Test::Print("  %zu scripts, %zu functions read as questscan read them\n", scripts, functions);
+	Test::Print("  %zu scripts, %zu functions read as questscan read them; held, at most %.1f times its file\n", scripts, functions, mostHeld);
 	CHECK(scripts > 100);
 }
 
@@ -983,9 +994,11 @@ namespace
 			std::vector<std::string>                         code;
 		};
 
-		std::string     object;
-		std::string     parent;
-		std::vector<Fn> functions;
+		std::string                                      object;
+		std::string                                      parent;
+		std::vector<Fn>                                  functions;
+		std::vector<std::pair<std::string, std::string>> vars;        // its variables: name, type
+		int                                              copies = 1;  // the object written this many times, each with it all
 
 		std::vector<std::byte> Bytes() const
 		{
@@ -1018,55 +1031,64 @@ namespace
 					body.Ident(id(std::string{ a }));
 				}
 			};
-			body.Put<std::uint16_t>(1);  // objects
-			body.Put<std::uint16_t>(id(object));
-			body.Put<std::uint32_t>(0);
-			body.Put<std::uint16_t>(id(parent));
-			body.Put<std::uint16_t>(id(""));
-			body.Put<std::uint8_t>(0);
-			body.Put<std::uint32_t>(0);
-			body.Put<std::uint16_t>(id(""));
-			body.Put<std::uint16_t>(0);  // structs
-			body.Put<std::uint16_t>(0);  // variables
-			body.Put<std::uint16_t>(0);  // properties
-			body.Put<std::uint16_t>(1);  // states: the empty one
-			body.Put<std::uint16_t>(id(""));
-			body.Put<std::uint16_t>(static_cast<std::uint16_t>(functions.size()));
-			for (const auto& f : functions) {
-				body.Put<std::uint16_t>(id(f.name));
-				body.Put<std::uint16_t>(id("None"));
-				body.Put<std::uint16_t>(id(""));
+			body.Put<std::uint16_t>(static_cast<std::uint16_t>(copies));  // objects
+			for (int copy = 0; copy < copies; ++copy) {
+				body.Put<std::uint16_t>(id(object));
 				body.Put<std::uint32_t>(0);
+				body.Put<std::uint16_t>(id(parent));
+				body.Put<std::uint16_t>(id(""));
 				body.Put<std::uint8_t>(0);
-				body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.params.size()));
-				for (const auto& [n, t] : f.params) {
+				body.Put<std::uint32_t>(0);
+				body.Put<std::uint16_t>(id(""));
+				body.Put<std::uint16_t>(0);  // structs
+				body.Put<std::uint16_t>(static_cast<std::uint16_t>(vars.size()));  // variables
+				for (const auto& [n, t] : vars) {
 					body.Put<std::uint16_t>(id(n));
 					body.Put<std::uint16_t>(id(t));
+					body.Put<std::uint32_t>(0);
+					body.None();
+					body.Put<std::uint8_t>(0);
 				}
-				body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.locals.size()));
-				for (const auto& [n, t] : f.locals) {
-					body.Put<std::uint16_t>(id(n));
-					body.Put<std::uint16_t>(id(t));
-				}
-				body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.code.size()));
-				for (const auto& line : f.code) {
-					std::vector<std::string_view> words;
-					for (std::size_t at = 0; at < line.size();) {
-						const auto end = std::min(line.find(' ', at), line.size());
-						words.emplace_back(std::string_view{ line }.substr(at, end - at));
-						at = end + 1;
+				body.Put<std::uint16_t>(0);  // properties
+				body.Put<std::uint16_t>(1);  // states: the empty one
+				body.Put<std::uint16_t>(id(""));
+				body.Put<std::uint16_t>(static_cast<std::uint16_t>(functions.size()));
+				for (const auto& f : functions) {
+					body.Put<std::uint16_t>(id(f.name));
+					body.Put<std::uint16_t>(id("None"));
+					body.Put<std::uint16_t>(id(""));
+					body.Put<std::uint32_t>(0);
+					body.Put<std::uint8_t>(0);
+					body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.params.size()));
+					for (const auto& [n, t] : f.params) {
+						body.Put<std::uint16_t>(id(n));
+						body.Put<std::uint16_t>(id(t));
 					}
-					const auto op = static_cast<std::uint8_t>(std::stoi(std::string{ words[0] }));
-					body.Put<std::uint8_t>(op);
-					const std::size_t fixed = Pex::ARGS[op];
-					for (std::size_t k = 1; k < words.size(); ++k) {
-						if (k == fixed + 1 && (op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic)) {
-							body.Int(static_cast<std::int32_t>(words.size() - 1 - fixed));
+					body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.locals.size()));
+					for (const auto& [n, t] : f.locals) {
+						body.Put<std::uint16_t>(id(n));
+						body.Put<std::uint16_t>(id(t));
+					}
+					body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.code.size()));
+					for (const auto& line : f.code) {
+						std::vector<std::string_view> words;
+						for (std::size_t at = 0; at < line.size();) {
+							const auto end = std::min(line.find(' ', at), line.size());
+							words.emplace_back(std::string_view{ line }.substr(at, end - at));
+							at = end + 1;
 						}
-						arg(words[k]);
-					}
-					if (words.size() == fixed + 1 && (op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic)) {
-						body.Int(0);
+						const auto op = static_cast<std::uint8_t>(std::stoi(std::string{ words[0] }));
+						body.Put<std::uint8_t>(op);
+						const std::size_t fixed = Pex::ARGS[op];
+						for (std::size_t k = 1; k < words.size(); ++k) {
+							if (k == fixed + 1 && (op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic)) {
+								body.Int(static_cast<std::int32_t>(words.size() - 1 - fixed));
+							}
+							arg(words[k]);
+						}
+						if (words.size() == fixed + 1 && (op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic)) {
+							body.Int(0);
+						}
 					}
 				}
 			}
@@ -1090,9 +1112,11 @@ namespace
 		}
 	};
 
-	// a quest of a mod (05000800, its faction 05000A00 as ModRaiderFaction) whose stage 10 runs a_fragment of a_asm's
-	// script, judged with a_log told where the walk stopped short
-	Verdict JudgeMade(const std::vector<Asm>& a_scripts, std::string_view a_fragment, std::vector<std::string>* a_log = nullptr)
+	// a quest of a mod (05000800, its faction 05000A00 as ModRaiderFaction) whose stages run the fragments a_fragments
+	// names (a stage, a function of the first script), judged in that order by one classifier, a_log told why a verdict is
+	// unknown; a_unread: scripts named as could not be read; a_scenesRead false: a world that holds no scenes (the game's)
+	std::vector<Verdict> JudgeMadeAll(const std::vector<Asm>& a_scripts, const std::vector<std::pair<int, std::string>>& a_fragments,
+		std::vector<std::string>* a_log = nullptr, const std::vector<std::string>& a_unread = {}, bool a_scenesRead = true)
 	{
 		std::vector<std::vector<std::byte>> files;
 		std::vector<Pex::Script>            scripts;
@@ -1106,21 +1130,35 @@ namespace
 			}
 			scripts.push_back(std::move(*script));
 		}
-		const auto  facts = std::format("facts 1\nquest 05000800 ModQuest 2 0000 -\nprop 05000800 ModRaiderFaction 05000A00\nfaction 05000A00 ModRaiderFaction\n"
-										"fragment 05000800 10 {} - {}\n",
-			 a_scripts.front().object, a_fragment);
+		auto facts = std::string{ "facts 1\nquest 05000800 ModQuest 2 0000 -\nprop 05000800 ModRaiderFaction 05000A00\nfaction 05000A00 ModRaiderFaction\n" };
+		for (const auto& [stage, function] : a_fragments) {
+			facts += std::format("fragment 05000800 {} {} - {}\n", stage, a_scripts.front().object, function);
+		}
 		std::string error;
-		const auto  fixture = QuestFacts::Parse(facts, error, scripts);
+		auto        fixture = QuestFacts::Parse(facts, error, scripts);
 		if (!fixture) {
 			Test::Fail(__FILE__, __LINE__, error);
 			throw Test::Abort{};
 		}
-		Classifier classifier{ fixture->world, [&](std::string_view a_line) {
-								  if (a_log) {
-									  a_log->emplace_back(a_line);
-								  }
-							  } };
-		return classifier.Judge(MOD_QUEST, 10);
+		fixture->world.unread.insert(a_unread.begin(), a_unread.end());
+		fixture->world.scenesRead = a_scenesRead;
+		Classifier           classifier{ fixture->world, [&](std::string_view a_line) {
+                                  if (a_log) {
+                                      a_log->emplace_back(a_line);
+                                  }
+                              } };
+		std::vector<Verdict> verdicts;
+		for (const auto& [stage, function] : a_fragments) {
+			verdicts.push_back(classifier.Judge(MOD_QUEST, stage));
+		}
+		return verdicts;
+	}
+
+	// JudgeMadeAll of one stage, 10, running a_fragment
+	Verdict JudgeMade(const std::vector<Asm>& a_scripts, std::string_view a_fragment, std::vector<std::string>* a_log = nullptr,
+		const std::vector<std::string>& a_unread = {})
+	{
+		return JudgeMadeAll(a_scripts, { { 10, std::string{ a_fragment } } }, a_log, a_unread).front();
 	}
 }
 
@@ -1218,7 +1256,7 @@ TEST("pex reader: a script that names one long string from every argument holds 
 	CHECK(!QuestFacts::Parse("facts 1\n", error, scripts) && error.contains("would take more than"));
 }
 
-TEST("quest classifier: a call chain past the depth limit, or a stage past the step budget, gives an unknown verdict and says so")
+TEST("quest classifier: a call chain past the depth limit gives an unknown verdict and says so")
 {
 	const auto chain = [](int a_length) {
 		Asm a{ "Chain", "Quest" };
@@ -1275,14 +1313,242 @@ TEST("quest classifier: which instructions every run passes is found in one pass
 	CHECK(seconds < 10);  // a search for each instruction took minutes
 }
 
-TEST("quest classifier: a script that extends itself, or two that extend each other, end the look for a variable's type")
+TEST("quest classifier: a script that extends itself, two that extend each other, or parents past kParents leave a type unknown, and the verdict")
 {
 	// Frob's script is looked for by ::x_var's type, up the scripts each extends
 	const std::vector<std::string> code = { "23 Frob ::x_var ::nonevar", "25 game Hello ::nonevar" };
-	const auto self = JudgeMade({ Asm{ "Loop", "Loop", { { "F", {}, { { "::nonevar", "None" } }, code } } } }, "F");
-	CHECK(!self.moves && !self.unknown);
+	std::vector<std::string>       log;
+	const auto                     self = JudgeMade({ Asm{ "Loop", "Loop", { { "F", {}, { { "::nonevar", "None" } }, code } } } }, "F", &log);
+	CHECK(!self.moves && self.unknown && self.why.contains("go round"));
+	REQUIRE(log.size() == 1);
+	CHECK(log[0].contains("05000800 stage 10") && log[0].contains("the verdict is unknown"));
 	const auto pair = JudgeMade({ Asm{ "A", "B", { { "F", {}, { { "::nonevar", "None" } }, code } } }, Asm{ "B", "A" } }, "F");
-	CHECK(!pair.moves && !pair.unknown);
+	CHECK(!pair.moves && pair.unknown);
+	// twenty scripts in a line, P0 extends P1 ... P19 extends Quest: a variable of P19's, or a function of it, is past the look
+	std::vector<Asm> line;
+	for (int k = 0; k < 20; ++k) {
+		line.push_back(Asm{ std::format("P{}", k), k < 19 ? std::format("P{}", k + 1) : "Quest" });
+	}
+	line[19].vars = { { "::x_var", "ModMoverScript" } };
+	line[19].functions = { { "Frob", {}, { { "::nonevar", "None" } }, { "25 game DisablePlayerControls ::nonevar" } } };
+	line[0].functions = { { "F", {}, { { "::nonevar", "None" } }, code } };
+	const auto byType = JudgeMade(line, "F");
+	CHECK(!byType.moves && byType.unknown && byType.why.contains("more than 16 deep"));
+	line[0].functions = { { "F", {}, { { "::nonevar", "None" } }, { "23 Frob self ::nonevar" } } };
+	const auto byCall = JudgeMade(line, "F");
+	CHECK(!byCall.moves && byCall.unknown && byCall.why.contains("more than 16 deep"));
+	// fifteen in a line are followed to the end
+	std::vector<Asm> short15(line.end() - 15, line.end());
+	short15[0].functions = { { "F", {}, { { "::nonevar", "None" } }, { "23 Frob self ::nonevar" } } };
+	const auto followed = JudgeMade(short15, "F");
+	CHECK(followed.moves && !followed.unknown);
+}
+
+TEST("quest classifier: a call into a script that could not be read, a scene copied past 4 variables, or a scene the facts don't hold make the verdict unknown")
+{
+	const std::vector<std::pair<std::string, std::string>> locals = { { "::nonevar", "None" } };
+	const Asm calls{ "C", "Quest", { { "F", {}, locals, { "25 Missing DoIt ::nonevar" } } } };
+	CHECK(!JudgeMade({ calls }, "F").unknown);  // a script the facts don't have, as the game's own natives: a call that does nothing here
+	std::vector<std::string> log;
+	const auto               unread = JudgeMade({ calls }, "F", &log, { "Missing" });
+	CHECK(unread.unknown && unread.why == "a call into Missing, which could not be read");
+	CHECK(log.size() == 1);
+	const Asm extends{ "E", "Missing", { { "F", {}, locals, { "23 Frob self ::nonevar" } } } };
+	CHECK(JudgeMade({ extends }, "F", nullptr, { "Missing" }).unknown);
+	// a scene in ::temp5, copied from ::temp4 ... ::temp0
+	std::vector<std::pair<std::string, std::string>> sceneLocals = locals;
+	std::vector<std::string>                         sceneCode;
+	for (int k = 0; k <= 5; ++k) {
+		sceneLocals.emplace_back(std::format("::temp{}", k), "Scene");
+		if (k > 0) {
+			sceneCode.push_back(std::format("13 ::temp{} ::temp{}", k, k - 1));
+		}
+	}
+	sceneCode.push_back("23 Start ::temp5 ::nonevar");
+	const auto hops = JudgeMade({ Asm{ "S", "Quest", { { "F", {}, sceneLocals, sceneCode } } } }, "F");
+	CHECK(hops.unknown && hops.why.contains("copied more than 4 times"));
+	const auto direct = JudgeMade({ Asm{ "S", "Quest", { { "F", {}, sceneLocals, { "23 Start ::temp0 ::nonevar" } } } } }, "F");
+	CHECK(!direct.unknown);  // a scene the facts name none of: nothing it runs is known, and nothing is missed
+	const auto none = JudgeMadeAll({ Asm{ "S", "Quest", { { "F", {}, sceneLocals, { "23 Start ::temp0 ::nonevar" } } } } }, { { 10, "F" } }, nullptr, {}, false).front();
+	CHECK(none.unknown && none.why.contains("hold no scenes"));
+}
+
+TEST("quest classifier: a stage past the step budget, its calls each cut by a cycle so none is remembered, gives an unknown verdict")
+{
+	// Root calls F0..F449, each of them G0..G449, each of them Root again: 202,951 calls, 3 deep
+	constexpr int                                          wide = 450;
+	const std::vector<std::pair<std::string, std::string>> locals = { { "::nonevar", "None" } };
+	Asm                                                    a{ "Wide", "Quest" };
+	Asm::Fn                                                root{ "Root", {}, locals };
+	Asm::Fn                                                each{ "", {}, locals };
+	for (int k = 0; k < wide; ++k) {
+		root.code.push_back(std::format("23 F{} self ::nonevar", k));
+		each.code.push_back(std::format("23 G{} self ::nonevar", k));
+	}
+	a.functions.push_back(root);
+	for (int k = 0; k < wide; ++k) {
+		each.name = std::format("F{}", k);
+		a.functions.push_back(each);
+		a.functions.push_back({ std::format("G{}", k), {}, locals, { "23 Root self ::nonevar" } });
+	}
+	std::vector<std::string> log;
+	const auto               start = std::chrono::steady_clock::now();
+	const auto               v = JudgeMade({ a }, "Root", &log);
+	Test::Print("  stopped in %.2f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+	CHECK(v.unknown && v.why.contains(std::format("more than {} functions", QuestClassifier::kSteps)));
+	CHECK(v.depth < QuestClassifier::kDepth && v.work <= QuestClassifier::kWork);
+	CHECK(log.size() == 1);
+}
+
+TEST("quest classifier: a big function entered again and again through a cycle is charged its code each time, and stops the walk")
+{
+	// Root calls A0..A99, each of them Big (60,001 instructions), which calls Root: Big is cut by the cycle each time, so
+	// none of it is remembered, and each entry reads it all again (6 million instructions)
+	const std::vector<std::pair<std::string, std::string>> locals = { { "::nonevar", "None" } };
+	Asm                                                    a{ "Again", "Quest" };
+	Asm::Fn                                                root{ "Root", {}, locals };
+	for (int k = 0; k < 100; ++k) {
+		root.code.push_back(std::format("23 A{} self ::nonevar", k));
+		a.functions.push_back({ std::format("A{}", k), {}, locals, { "23 Big self ::nonevar" } });
+	}
+	a.functions.push_back(root);
+	Asm::Fn big{ "Big", {}, locals };
+	for (int k = 0; k < 60000; ++k) {
+		big.code.push_back("25 game Hello ::nonevar");
+	}
+	big.code.push_back("23 Root self ::nonevar");
+	a.functions.push_back(big);
+	const auto start = std::chrono::steady_clock::now();
+	const auto v = JudgeMade({ a }, "Root");
+	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	Test::Print("  stopped in %.2f s, %zu steps\n", seconds, v.steps);
+	CHECK(v.unknown && v.why.contains("instructions read"));
+	CHECK(v.steps < 200 && seconds < 20);
+}
+
+TEST("quest classifier: a call cut by a cycle is walked again from elsewhere: X calls Y then Z (which moves), Y calls X; a stage calling Y finds it")
+{
+	const std::vector<std::pair<std::string, std::string>> locals = { { "::nonevar", "None" } };
+	const Asm a{ "Cyc", "Quest",
+		{ { "Frag10", {}, locals, { "23 X self ::nonevar" } }, { "Frag20", {}, locals, { "23 Y self ::nonevar" } },
+			{ "X", {}, locals, { "23 Y self ::nonevar", "23 Z self ::nonevar" } }, { "Y", {}, locals, { "23 X self ::nonevar" } },
+			{ "Z", {}, locals, { "25 game DisablePlayerControls ::nonevar" } } } };
+	for (const auto& order : { std::vector<std::pair<int, std::string>>{ { 10, "Frag10" }, { 20, "Frag20" } },
+			 std::vector<std::pair<int, std::string>>{ { 20, "Frag20" }, { 10, "Frag10" } } }) {
+		const auto v = JudgeMadeAll({ a }, order);
+		for (const auto& one : v) {
+			CHECK(one.moves && one.moves->ends_with("Cyc.Z: DisablePlayerControls") && !one.unknown);
+		}
+	}
+}
+
+TEST("quest classifier: which instructions every run passes, found in one pass, is what a search for each finds, on 3,000 random functions")
+{
+	std::uint32_t seed = 20261212;
+	const auto    random = [&](int a_below) {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<int>((seed >> 8) % static_cast<std::uint32_t>(a_below));
+	};
+	int checked = 0;
+	for (int round = 0; round < 3000; ++round) {
+		QuestFacts::Function f{ "R", "", "F" };
+		f.types["::temp0"] = "Bool";
+		const int n = 1 + random(14);
+		for (int k = 0; k < n; ++k) {
+			const auto offset = std::to_string(random(2 * n + 3) - n - 1);
+			switch (random(6)) {
+			case 0:
+				f.code.push_back({ Pex::kJmp, { offset } });
+				break;
+			case 1:
+				f.code.push_back({ Pex::kJmpT, { "::temp0", offset } });
+				break;
+			case 2:
+				f.code.push_back({ Pex::kJmpF, { "::temp0", offset } });
+				break;
+			case 3:
+				f.code.push_back({ Pex::kReturn, { "None" } });
+				break;
+			default:
+				f.code.push_back({ Pex::kCallStatic, { "game", "Hello", "::nonevar" } });
+				break;
+			}
+		}
+		const auto flow = QuestClassifier::Inspect::Flow(f);
+		// questscan's search: does a run reach an end without passing a_skip (-1: any run)?
+		const auto ends = [&](int a_pc) {
+			return flow[a_pc]->empty() || std::ranges::any_of(*flow[a_pc], [&](int t) { return t < 0 || t >= n; });
+		};
+		const auto endsWithout = [&](int a_skip) {
+			if (a_skip == 0) {
+				return false;
+			}
+			std::vector<bool> seen(static_cast<std::size_t>(n));
+			std::vector<int>  todo{ 0 };
+			seen[0] = true;
+			while (!todo.empty()) {
+				const int pc = todo.back();
+				todo.pop_back();
+				if (ends(pc)) {
+					return true;
+				}
+				for (const int t : *flow[pc]) {
+					if (t >= 0 && t < n && t != a_skip && !seen[static_cast<std::size_t>(t)]) {
+						seen[static_cast<std::size_t>(t)] = true;
+						todo.push_back(t);
+					}
+				}
+			}
+			return false;
+		};
+		const bool       anyEnds = endsWithout(-1);
+		std::vector<int> slow;
+		for (int k = 0; k < n; ++k) {
+			if (flow[static_cast<std::size_t>(k)] && (!anyEnds || !endsWithout(k))) {
+				slow.push_back(k);
+			}
+		}
+		if (QuestClassifier::Inspect::Sure(f) != slow) {
+			std::string text;
+			for (const auto& i : f.code) {
+				text += std::format(" [{} {}]", i.op, i.args.back());
+			}
+			Test::Fail(__FILE__, __LINE__, std::format("round {}:{}", round, text));
+			break;
+		}
+		++checked;
+	}
+	CHECK(checked == 3000);
+}
+
+TEST("quest classifier: a script with two objects of one name, or whose names held would be thousands of times its file, is refused")
+{
+	std::string error;
+	const auto  refused = [&](const Asm& a_asm) {
+        const auto bytes = a_asm.Bytes();
+        auto       script = Pex::Read(bytes, &error);
+        if (!script) {
+            Test::Fail(__FILE__, __LINE__, error);
+            throw Test::Abort{};
+        }
+        std::vector<Pex::Script> scripts;
+        scripts.push_back(std::move(*script));
+        return !QuestFacts::Parse("facts 1\n", error, scripts);
+	};
+	CHECK(!refused(Asm{ "Fine", "Quest", { { "F", {}, { { "::nonevar", "None" } }, { "25 game Hello ::nonevar", "26 None" } } }, { { "::x_var", "Int" } } }));
+	Asm two{ "A", "Quest", { { "F", {}, {}, { "26 None" } } } };
+	two.copies = 2;
+	CHECK(refused(two) && error == "two objects named A");
+	// one string of 60,000 characters named 20,000 times: as parameters' names, and as variables'
+	const std::string longName(60000, 'p');
+	Asm               params{ "P", "Quest", { { "F", {}, {}, { "26 None" } } } };
+	Asm               vars{ "V", "Quest", { { "F", {}, {}, { "26 None" } } } };
+	for (int k = 0; k < 20000; ++k) {
+		params.functions[0].params.emplace_back(longName, "Int");
+		vars.vars.emplace_back(longName, "Int");
+	}
+	CHECK(refused(params) && error.contains("would take more than"));
+	CHECK(refused(vars) && error.contains("would take more than"));
 }
 
 TEST("quest classifier: a wait of a negative time, -Infinity or NaN is 0, and a long one 255")
@@ -1303,9 +1569,20 @@ TEST("quest classifier: a jump by any offset a file can hold lands in the functi
 	const auto moves = [](std::vector<std::string> a_code) {
 		return JudgeMade({ Asm{ "J", "Quest", { { "F", {}, { { "::temp0", "Bool" }, { "::nonevar", "None" } }, std::move(a_code) } } } }, "F").moves;
 	};
-	CHECK(!moves({ "20 2147483647", "25 game DisablePlayerControls ::nonevar" }));
-	CHECK(!moves({ "20 -2147483648", "25 game DisablePlayerControls ::nonevar" }));
-	CHECK(moves({ "22 ::temp0 2147483647", "25 game DisablePlayerControls ::nonevar" }) == "J.F: DisablePlayerControls");
-	CHECK(moves({ "21 ::temp0 -2147483648", "25 game DisablePlayerControls ::nonevar" }) == "J.F: DisablePlayerControls");
-	CHECK(moves({ "25 game Hello ::nonevar", "20 -1" }) == std::nullopt);  // a loop: no run ends, still judged
+	const std::string hello = "25 game Hello ::nonevar";
+	const std::string take = "25 game DisablePlayerControls ::nonevar";
+	CHECK(!moves({ hello, "20 2147483647", take }));  // 1 + 2^31 - 1: past the end, not round to a negative
+	CHECK(!moves({ hello, "20 -2147483648", take }));
+	CHECK(moves({ hello, "22 ::temp0 2147483647", take }) == "J.F: DisablePlayerControls");
+	CHECK(moves({ hello, hello, "21 ::temp0 -2147483648", take }) == "J.F: DisablePlayerControls");
+	CHECK(moves({ hello, "20 -1" }) == std::nullopt);  // a loop: no run ends, still judged
+	// where each goes, read off the flow itself
+	QuestFacts::Function f{ "J", "", "F" };
+	f.code = { { Pex::kCallStatic, { "game", "Hello", "::nonevar" } }, { Pex::kJmpT, { "::temp0", "2147483647" } }, { Pex::kJmpF, { "::temp0", "-2147483648" } },
+		{ Pex::kJmp, { "2147483647" } } };
+	const auto flow = QuestClassifier::Inspect::Flow(f);
+	REQUIRE(flow.size() == 4 && flow[1] && flow[2] && flow[3]);
+	CHECK((*flow[1] == std::vector<int>{ -1, 2 }));
+	CHECK((*flow[2] == std::vector<int>{ -1, 3 }));
+	CHECK((*flow[3] == std::vector<int>{ -1 }));
 }

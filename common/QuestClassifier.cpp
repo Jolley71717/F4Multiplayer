@@ -468,66 +468,13 @@ namespace QuestClassifier
 			return seconds;
 		}
 
-		// StageHostileAll's call: the call as HostileCalls names it, the function that makes it, the quest whose fragment
-		// or script that is; sure: every run of the stage makes it; sureIn: the functions every run of which makes it
-		struct Call
+		// MoveScan.Sure: the instructions every run of a function passes before it returns, of those it can run (next, its
+		// Flow). questscan searches again for each instruction (does a run end without passing it?); here in one pass, linear
+		// in the code: the instructions every path from the first to an end passes are those on one such path that no detour
+		// skips.
+		Must SureOf(const Function& f, const Next& next)
 		{
-			std::string                                  effect;
-			std::string                                  where;
-			const Quest*                                 quest = nullptr;
-			bool                                         sure = false;
-			std::set<std::string, QuestFacts::CaseLess> sureIn;
-		};
-	}
-
-	struct Classifier::Impl
-	{
-		const World& world;
-		Log          log;
-		ByName<Must> sures;  // MoveScan.Sure's, by function and arguments
-
-		// this Judge's walk so far: what it entered, how deep it is and went, and why it stopped short (none: it didn't)
-		Form                       judging = 0;
-		int                        judgingStage = 0;
-		std::size_t                steps = 0;
-		int                        depth = 0;
-		int                        deepest = 0;
-		std::optional<std::string> stopped;
-
-		Impl(const World& a_world, Log a_log) :
-			world(a_world),
-			log(std::move(a_log))
-		{}
-
-		// one more function, stage or scene entered, if the budget allows (Limits); then Leave
-		bool Allow()
-		{
-			if (stopped) {
-				return false;
-			}
-			if (++steps > kSteps || depth >= kDepth) {
-				stopped = steps > kSteps ? std::format("more than {} functions, stages and scenes", kSteps) : std::format("calls more than {} deep", kDepth);
-				if (log) {
-					log(std::format("quest classifier: {:08X} stage {}: the walk stopped at {}; the verdict is unknown", judging, judgingStage, *stopped));
-				}
-				return false;
-			}
-			deepest = std::max(deepest, ++depth);
-			return true;
-		}
-		void Leave() { --depth; }
-
-		// MoveScan.Sure: the instructions every run of a call passes before it returns, of those it can run. questscan
-		// searches again for each instruction (does a run end without passing it?); here in one pass, linear in the code:
-		// the instructions every path from the first to an end passes are those on one such path that no detour skips.
-		const Must& Sure(const Function& f, const Args& a_args)
-		{
-			const auto key = FunctionKey(f, a_args);
-			if (const auto it = sures.find(key); it != sures.end()) {
-				return it->second;
-			}
 			Must       sure;
-			const auto next = Flow(f, a_args);
 			const int  n = static_cast<int>(f.code.size());
 			const int  end = n;  // every end: a return, a jump out, falling off the last instruction
 			// what each instruction it can run goes on to, an end as end
@@ -564,7 +511,7 @@ namespace QuestClassifier
 						sure.insert(&f.code[k]);
 					}
 				}
-				return sures.emplace(key, std::move(sure)).first->second;
+				return sure;
 			}
 			std::vector<int> path;
 			for (int v = end; v != -1; v = from[v]) {
@@ -599,7 +546,106 @@ namespace QuestClassifier
 				}
 				go(path[k]);
 			}
-			return sures.emplace(key, std::move(sure)).first->second;
+			return sure;
+		}
+
+		// StageHostileAll's call: the call as HostileCalls names it, the function that makes it, the quest whose fragment
+		// or script that is; sure: every run of the stage makes it; sureIn: the functions every run of which makes it
+		struct Call
+		{
+			std::string                                  effect;
+			std::string                                  where;
+			const Quest*                                 quest = nullptr;
+			bool                                         sure = false;
+			std::set<std::string, QuestFacts::CaseLess> sureIn;
+		};
+	}
+
+	struct Classifier::Impl
+	{
+		const World& world;
+		Log          log;
+		ByName<Must> sures;  // MoveScan.Sure's, by function and arguments
+
+		// this Judge's walk so far: what it entered and read, how deep it is and went, why it stopped short (none: it didn't),
+		// and why what it found may not be all (a cut that is no cycle: none, it is)
+		Form                       judging = 0;
+		int                        judgingStage = 0;
+		std::size_t                steps = 0;
+		std::size_t                work = 0;
+		int                        depth = 0;
+		int                        deepest = 0;
+		std::optional<std::string> stopped;
+		std::optional<std::string> unsure;
+		// every cut so far, of any walk: a cycle cut, a step refused, an unsure one. A none found with none below it is
+		// the same on any path, so it is kept (Walk::Final)
+		int                        cuts = 0;
+
+		Impl(const World& a_world, Log a_log) :
+			world(a_world),
+			log(std::move(a_log))
+		{}
+
+		void Say(std::string_view a_why) const
+		{
+			if (log) {
+				log(std::format("quest classifier: {:08X} stage {}: {}; the verdict is unknown", judging, judgingStage, a_why));
+			}
+		}
+
+		// a_cost more instructions read (a function's code, a scene's search), if the budget allows (Limits)
+		bool Charge(std::size_t a_cost)
+		{
+			if (stopped) {
+				return false;
+			}
+			work += a_cost;
+			if (work > kWork) {
+				stopped = std::format("more than {} instructions read", kWork);
+				Say("the walk stopped at " + *stopped);
+				return false;
+			}
+			return true;
+		}
+
+		// one more function, stage or scene entered, its code a_cost instructions, if the budget allows (Limits); then Leave
+		bool Allow(std::size_t a_cost)
+		{
+			if (stopped) {
+				return false;
+			}
+			if (++steps > kSteps || depth >= kDepth) {
+				stopped = steps > kSteps ? std::format("more than {} functions, stages and scenes", kSteps) : std::format("calls more than {} deep", kDepth);
+				Say("the walk stopped at " + *stopped);
+				return false;
+			}
+			if (!Charge(a_cost + 1)) {
+				return false;
+			}
+			deepest = std::max(deepest, ++depth);
+			return true;
+		}
+		void Leave() { --depth; }
+
+		// a call the walk can't follow, or a name it can't resolve, other than by a cycle: what it finds may not be all, so
+		// the verdict is unknown (the walk goes on, for the chain it finds)
+		void Unsure(std::string_view a_why)
+		{
+			++cuts;
+			if (!unsure && !stopped) {
+				unsure = std::string{ a_why };
+				Say(a_why);
+			}
+		}
+
+		// SureOf a call, kept by its function and arguments
+		const Must& Sure(const Function& f, const Args& a_args)
+		{
+			const auto key = FunctionKey(f, a_args);
+			if (const auto it = sures.find(key); it != sures.end()) {
+				return it->second;
+			}
+			return sures.emplace(key, SureOf(f, Flow(f, a_args))).first->second;
 		}
 
 		const Quest* QuestOf(std::string_view a_var) const
@@ -623,8 +669,10 @@ namespace QuestClassifier
 			return it == world.scriptQuests.end() ? nullptr : world.QuestOf(it->second);
 		}
 
-		// MoveScan.TypeOf: a function's parameter's, local's, or its script's variable's or property's type
-		std::optional<std::string> TypeOf(const Function& f, std::string_view a_var) const
+		// MoveScan.TypeOf: a function's parameter's, local's, or its script's variable's or property's type. Its scripts'
+		// parents going round (a script that extends itself, or A and B each other) or more than kParents deep, or one that
+		// could not be read, leave it unsure.
+		std::optional<std::string> TypeOf(const Function& f, std::string_view a_var)
 		{
 			if (Is(a_var, "self")) {
 				return f.script;
@@ -632,25 +680,40 @@ namespace QuestClassifier
 			if (const auto it = f.types.find(a_var); it != f.types.end()) {
 				return it->second;
 			}
-			std::set<std::string_view, QuestFacts::CaseLess> walked;  // a script that extends itself, or A and B each other
-			for (const auto* s = world.ScriptOf(f.script); s && walked.size() < 16 && walked.insert(s->name).second;
-				 s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
+			std::set<std::string_view, QuestFacts::CaseLess> walked;
+			for (const auto* s = world.ScriptOf(f.script); s; s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
+				if (walked.size() >= kParents || !walked.insert(s->name).second) {
+					Unsure(std::format("{}'s parents go round or more than {} deep", f.script, kParents));
+					return std::nullopt;
+				}
 				if (const auto it = s->types.find(a_var); it != s->types.end()) {
 					return it->second;
 				}
 				if (const auto it = s->types.find(Bare(a_var)); it != s->types.end()) {
 					return it->second;
 				}
+				if (!s->parent.empty() && !world.ScriptOf(s->parent) && world.unread.contains(s->parent)) {
+					Unsure(std::format("{}, which {} extends, could not be read", s->parent, s->name));
+					return std::nullopt;
+				}
 			}
 			return std::nullopt;
 		}
 
-		// MoveScan.Find: the function a call of a_name on a script of a_type runs, and the type that has it
-		const Function* Find(std::string a_type, std::string_view a_name, std::string& a_owner) const
+		// MoveScan.Find: the function a call of a_name on a script of a_type runs, and the type that has it. A script that
+		// could not be read on the way, or parents going round or more than kParents deep, leave it unsure.
+		const Function* Find(std::string a_type, std::string_view a_name, std::string& a_owner)
 		{
-			for (int up = 0; !a_type.empty() && up < 16; ++up) {
+			for (std::size_t up = 0; !a_type.empty(); ++up) {
 				const auto* s = world.ScriptOf(a_type);
 				if (!s) {
+					if (world.unread.contains(a_type)) {
+						Unsure(std::format("a call into {}, which could not be read", a_type));
+					}
+					return nullptr;
+				}
+				if (up >= kParents) {
+					Unsure(std::format("{}'s parents go round or more than {} deep", a_type, kParents));
 					return nullptr;
 				}
 				if (const auto it = s->first.find(a_name); it != s->first.end()) {
@@ -662,12 +725,20 @@ namespace QuestClassifier
 			return nullptr;
 		}
 
-		// MoveScan.SceneOf: the scene a Start() or ForceStart() at a_code[a_at] starts, or none
-		const Scene* SceneOf(const Function& f, const Code& a_code, std::size_t a_at, const Quest* a_quest) const
+		// MoveScan.SceneOf: the scene a Start() or ForceStart() at a_code[a_at] starts, or none. A scene variable copied more
+		// than 4 times leaves it unsure; its search back through the code is charged to the budget.
+		const Scene* SceneOf(const Function& f, const Code& a_code, std::size_t a_at, const Quest* a_quest)
 		{
 			auto        v = a_code[a_at]->args[1];
 			const auto* quest = a_quest;
-			for (int hop = 0; hop < 4 && StartsWith(v, "::temp"); ++hop) {
+			for (int hop = 0; StartsWith(v, "::temp"); ++hop) {
+				if (hop == 4) {
+					Unsure(std::format("{}.{}: a scene it starts is copied more than 4 times", f.script, f.name));
+					return nullptr;
+				}
+				if (!Charge(a_at)) {
+					return nullptr;
+				}
 				std::optional<std::string> from;
 				for (std::size_t k = a_at; k-- > 0 && !from;) {
 					const auto& i = *a_code[k];
@@ -718,13 +789,12 @@ namespace QuestClassifier
 			bool                                                       sure = true;
 			ByName<std::optional<std::string>>                         funcs;   // what each call found, and found nothing (with no cycle cut)
 			std::map<std::string, std::optional<std::string>>          stages;
-			int                                                        cuts = 0;  // cycles cut, and steps refused: what makes a none depend on the path
 
 			// A function, stage or scene entered, if the Judge's budget allows (Limits)
-			bool Enter()
+			bool Enter(std::size_t a_cost = 0)
 			{
-				if (!c.Allow()) {
-					++cuts;
+				if (!c.Allow(a_cost)) {
+					++c.cuts;
 					return false;
 				}
 				return true;
@@ -732,7 +802,7 @@ namespace QuestClassifier
 
 			// a none to remember: one walk with no cycle cut and no step refused finds nothing on any path. The walk that
 			// watches what it visits (visitIn) remembers none, as questscan: it must visit a call again where it is surer.
-			bool Final(int a_cutsBefore) const { return !visitIn && cuts == a_cutsBefore; }
+			bool Final(int a_cutsBefore) const { return !visitIn && c.cuts == a_cutsBefore; }
 
 			bool Fresh(const std::string& a_key)
 			{
@@ -752,14 +822,14 @@ namespace QuestClassifier
 					return std::nullopt;
 				}
 				if (!a_seen.insert(key).second) {
-					++cuts;
+					++c.cuts;
 					return std::nullopt;
 				}
-				if (!Enter()) {
+				if (!Enter(f.code.size())) {
 					a_seen.erase(key);
 					return std::nullopt;
 				}
-				const int   cutsBefore = cuts;
+				const int   cutsBefore = c.cuts;
 				const auto  code = Reachable(f, a_args);
 				const bool  was = sure;
 				const Must* must = visitIn ? &c.Sure(f, a_args) : nullptr;
@@ -777,6 +847,10 @@ namespace QuestClassifier
 						continue;
 					}
 					if (scenes && i.op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "Start") || Is(a[0], "ForceStart")) && Is(c.TypeOf(f, a[1]).value_or(""), "Scene")) {
+						if (!c.world.scenesRead) {
+							c.Unsure(std::format("{}.{} starts a scene, and the facts hold no scenes", f.script, f.name));
+							continue;
+						}
 						const auto* scene = c.SceneOf(f, code, n, a_quest);
 						if (!scene) {
 							continue;
@@ -865,7 +939,7 @@ namespace QuestClassifier
 			{
 				const auto key = std::format("scene {:08X}", a_scene.form);
 				if (!a_seen.insert(key).second) {
-					++cuts;
+					++c.cuts;
 					return std::nullopt;
 				}
 				if (!Enter()) {
@@ -906,14 +980,14 @@ namespace QuestClassifier
 					return std::nullopt;
 				}
 				if (!a_seen.insert(key).second) {
-					++cuts;
+					++c.cuts;
 					return std::nullopt;
 				}
 				if (!Enter()) {
 					a_seen.erase(key);
 					return std::nullopt;
 				}
-				const int                  cutsBefore = cuts;
+				const int                  cutsBefore = c.cuts;
 				std::optional<std::string> why;
 				if (const auto it = a_quest.fragments.find(a_stage); it != a_quest.fragments.end()) {
 					const bool was = sure;
@@ -1188,9 +1262,11 @@ namespace QuestClassifier
 		c.judging = a_quest;
 		c.judgingStage = a_stage;
 		c.steps = 0;
+		c.work = 0;
 		c.depth = 0;
 		c.deepest = 0;
 		c.stopped.reset();
+		c.unsure.reset();
 		verdict.leftOut = a_stage == 0 && std::ranges::find(quest->startup, 0) == quest->startup.end();
 		verdict.moves = _impl->moves.Stage(*quest, a_stage);
 		double seconds = 0;
@@ -1201,8 +1277,10 @@ namespace QuestClassifier
 		}
 		verdict.wait = Tenths(seconds);
 		verdict.hostile = _impl->Hostile(*quest, a_stage, verdict.hostileChain);
-		verdict.unknown = c.stopped.has_value();
+		verdict.unknown = c.stopped || c.unsure;
+		verdict.why = c.stopped ? "the walk stopped at " + *c.stopped : c.unsure.value_or("");
 		verdict.steps = c.steps;
+		verdict.work = c.work;
 		verdict.depth = c.deepest;
 		return verdict;
 	}
@@ -1236,4 +1314,19 @@ namespace QuestClassifier
 	}
 
 	std::string RowText(const HostileRow& a_row) { return std::format("{:08X} {} {}", a_row.faction, CallName(a_row.call), HowName(a_row.how)); }
+
+	namespace Inspect
+	{
+		std::vector<std::optional<std::vector<int>>> Flow(const QuestFacts::Function& a_function) { return QuestClassifier::Flow(a_function, {}); }
+
+		std::vector<int> Sure(const QuestFacts::Function& a_function)
+		{
+			std::vector<int> list;
+			for (const auto* at : SureOf(a_function, QuestClassifier::Flow(a_function, {}))) {
+				list.push_back(static_cast<int>(at - a_function.code.data()));
+			}
+			std::ranges::sort(list);
+			return list;
+		}
+	}
 }

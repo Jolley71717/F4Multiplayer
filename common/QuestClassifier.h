@@ -64,17 +64,25 @@ namespace QuestClassifier
 		std::optional<std::string> hostileChain;  // how it first turns a faction on the player, or none
 		std::vector<HostileRow>    hostile;       // the factions it turns (none when the chain's could not be named)
 		bool                       leftOut = false;  // a stage 0 that is no start-up stage: the scan's tables give it no row (never run as the quest starts)
-		// the walk stopped short (Limits): a verdict that may miss what the stage does, to be taken as unsafe, never as "no effect"
+		// the walk stopped short (the limits below), or met something it can't follow other than a cycle (a script that could
+		// not be read, parents that go round, a scene it can't name or the facts don't hold): a verdict that may miss what the
+		// stage does, to be taken as unsafe, never as "no effect"
 		bool                       unknown = false;
+		std::string                why;        // the first reason it is unknown
 		std::size_t                steps = 0;  // functions, stages and scenes entered for it
+		std::size_t                work = 0;   // instructions read for it (each function's code each time it is entered)
 		int                        depth = 0;  // the deepest it went
 	};
 
 	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a
-	// step), or more than kSteps functions, stages and scenes entered, stops the walk and makes the verdict unknown. The
-	// base game's deepest stage goes 29 deep and takes at most 1,459 steps (the local parity test prints them).
+	// step), more than kSteps functions, stages and scenes entered, or more than kWork instructions read (a function's code
+	// each time it is entered, so a big function entered again and again through cycles counts each time) stops the walk
+	// and makes the verdict unknown. The base game's deepest stage goes 29 deep, takes at most 1,459 steps and reads at
+	// most 20,293 instructions (the local parity test prints them). A script's parents are followed kParents deep.
 	inline constexpr int         kDepth = 64;
 	inline constexpr std::size_t kSteps = 200000;
+	inline constexpr std::size_t kWork = 4000000;
+	inline constexpr std::size_t kParents = 16;
 
 	// Where the classifier says a walk was cut short (a script mod too deep or too big to judge).
 	using Log = std::function<void(std::string_view)>;
@@ -100,4 +108,15 @@ namespace QuestClassifier
 
 	// A row as the fixture writes it: "<faction form> <call> <how>".
 	std::string RowText(const HostileRow& a_row);
+
+	// The walk's parts, for the tests to check against simpler searches.
+	namespace Inspect
+	{
+		// Where each instruction of a function called with no literal arguments goes on to (-1 out of it, an empty list a
+		// return), none for one no run reaches (MoveScan.Flow).
+		std::vector<std::optional<std::vector<int>>> Flow(const QuestFacts::Function& a_function);
+
+		// The instructions, by index, that every run of it passes (MoveScan.Sure), ascending.
+		std::vector<int> Sure(const QuestFacts::Function& a_function);
+	}
 }

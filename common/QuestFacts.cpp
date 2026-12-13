@@ -154,55 +154,104 @@ namespace QuestFacts
 			}
 			return out;
 		}
+	}
 
-		// a_script's objects into a_world as script lines, and its functions as function lines, would put them; false
-		// (a_error says why) for one whose text, held, would be far more than its file: views are cheap, copies not
-		bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error)
-		{
-			const std::size_t limit = 16 * a_script.fileSize + 65536;
-			std::size_t       size = 0;
-			for (const auto& f : a_script.functions) {
-				for (const auto& i : f.code) {
-					for (const auto a : i.args) {
-						size += a.size() + 1;
-					}
-				}
-				for (const auto& [name, type] : f.types) {
-					size += name.size() + type.size() + 2;
-				}
-				if (size > limit) {
-					a_error = std::format("{}: its code, held, would take more than {} bytes", f.object, limit);
-					return false;
+	// Every byte AddScript copies is counted (a held string as its object and its text, a map's entry as its node too), so
+	// that a file made to name one long string many times, or to list many objects of one name, is refused before anything
+	// of it is copied.
+	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held)
+	{
+		const std::size_t limit = kHeldPerByte * a_script.fileSize + 65536;
+		const auto        held = [](std::string_view a_text) { return sizeof(std::string) + a_text.size(); };
+		constexpr std::size_t node = 64;  // a map's or a deque's own bytes for an entry, about
+		std::size_t       size = 0;
+		const auto        tooBig = [&](std::string_view a_what) {
+			a_error = std::format("{}: held, it would take more than {} bytes", a_what, limit);
+			return false;
+		};
+		// each object once, by its name (case ignored, as Papyrus does): a second of one name is refused, a file the
+		// compiler never writes and one that would copy every function of that name again for each
+		ByName<std::size_t> index;
+		for (std::size_t k = 0; k < a_script.objects.size(); ++k) {
+			const auto& o = a_script.objects[k];
+			if (!index.emplace(std::string{ o.name }, k).second) {
+				a_error = std::format("two objects named {}", o.name);
+				return false;
+			}
+			size += sizeof(Script) + node + 2 * held(o.name) + held(o.parent);
+			for (const auto& [name, type] : o.types) {
+				size += held(name) + held(type) + node;
+			}
+			if (size > limit) {
+				return tooBig(o.name);
+			}
+		}
+		// the functions, grouped by their object in one pass (one of no object is left out)
+		std::vector<std::vector<const Pex::Function*>> of(a_script.objects.size());
+		for (const auto& f : a_script.functions) {
+			const auto it = index.find(f.object);
+			if (it == index.end()) {
+				continue;
+			}
+			size += sizeof(Function) + 2 * node + held(f.object) + held(f.state) + 2 * held(f.name);
+			for (const auto p : f.params) {
+				size += held(p);
+			}
+			for (const auto& [name, type] : f.types) {
+				size += held(name) + held(type) + node;
+			}
+			for (const auto& i : f.code) {
+				size += sizeof(Instr);
+				for (const auto a : i.args) {
+					size += held(a);
 				}
 			}
-			for (const auto& o : a_script.objects) {
-				auto& s = a_world.scripts[std::string{ o.name }];
-				s.name = o.name;
-				s.parent = o.parent;
-				for (const auto& [name, type] : o.types) {
-					s.types.try_emplace(std::string{ name }, type);
-				}
-				for (const auto& f : a_script.functions) {
-					if (!Same(f.object, o.name)) {
-						continue;
-					}
-					auto& g = a_world.functions.emplace_back(Function{ s.name, std::string{ f.state }, std::string{ f.name } });
-					for (const auto p : f.params) {
-						g.params.emplace_back(p);
-					}
-					for (const auto& [name, type] : f.types) {
-						g.types.try_emplace(std::string{ name }, type);
-					}
-					for (const auto& i : f.code) {
-						Instr held{ i.op };
-						held.args.assign(i.args.begin(), i.args.end());
-						g.code.push_back(std::move(held));
-					}
-					s.functions.push_back(&g);
-					s.first.emplace(g.name, &g);  // the first of a name stays
-				}
+			if (size > limit) {
+				return tooBig(f.object);
 			}
-			return true;
+			of[it->second].push_back(&f);
+		}
+		if (a_held) {
+			*a_held = size;
+		}
+		for (std::size_t k = 0; k < a_script.objects.size(); ++k) {
+			const auto& o = a_script.objects[k];
+			auto&       s = a_world.scripts[std::string{ o.name }];
+			s.name = o.name;
+			s.parent = o.parent;
+			for (const auto& [name, type] : o.types) {
+				s.types.try_emplace(std::string{ name }, type);
+			}
+			for (const auto* f : of[k]) {
+				auto& g = a_world.functions.emplace_back(Function{ s.name, std::string{ f->state }, std::string{ f->name } });
+				for (const auto p : f->params) {
+					g.params.emplace_back(p);
+				}
+				for (const auto& [name, type] : f->types) {
+					g.types.try_emplace(std::string{ name }, type);
+				}
+				g.code.reserve(f->code.size());
+				for (const auto& i : f->code) {
+					Instr copy{ i.op };
+					copy.args.assign(i.args.begin(), i.args.end());
+					g.code.push_back(std::move(copy));
+				}
+				s.functions.push_back(&g);
+				s.first.emplace(g.name, &g);  // the first of a name stays
+			}
+		}
+		return true;
+	}
+
+	void World::Index()
+	{
+		questsByEditorId.clear();
+		scenesByEditorId.clear();
+		for (const auto& [form, quest] : quests) {
+			questsByEditorId.emplace(quest.editorId, form);  // the first stays
+		}
+		for (const auto& [form, scene] : scenes) {
+			scenesByEditorId.insert_or_assign(scene.editorId, form);  // the last, as questscan's lookup keeps
 		}
 	}
 
@@ -384,12 +433,7 @@ namespace QuestFacts
 			}
 			quest->second.fragments[p.stage].push_back(*f);
 		}
-		for (const auto& [form, quest] : world.quests) {
-			world.questsByEditorId.emplace(quest.editorId, form);  // the first stays
-		}
-		for (const auto& [form, scene] : world.scenes) {
-			world.scenesByEditorId.insert_or_assign(scene.editorId, form);  // the last, as questscan's lookup keeps
-		}
+		world.Index();
 		return fixture;
 	}
 }
