@@ -1306,8 +1306,10 @@ namespace DevCommands
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
-		//          2 put on its path while gliding, 3 moved by the engine with our step (puppetdrive move on; x y z then where its path
-		//          was, the body being the engine's); err: gliding, how far off its path it was before the step; engAsked,
+		//          2 put on its path while gliding, 3 moved by the engine with our step (puppetdrive move on; x y z and rz then the
+		//          body's as the engine left it, dirReal the way it went since the update before, engApplied and engAppliedZ how
+		//          far it really went in its own frame); err: gliding or moved by the engine, how far off its path it was before the
+		//          step (across the ground alone, moved by the engine); engAsked,
 		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
 		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
 		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
@@ -3011,8 +3013,9 @@ namespace DevCommands
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
 		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). move on moves a live gliding puppet with
 		// the engine's own movement step instead of putting it on its path every frame, its swim started and stopped by the
-		// engine's own call (EngineDrive.h; off, the default, is today's way). With no argument, all six, the engine's movement
-		// calls on puppets held and let through so far, and the move mode's counts.
+		// engine's own call (EngineDrive.h; off, the default, is today's way); with it on, steps are on the time the update runs
+		// whatever the clock, and each move on or off counts afresh. With no argument, all six, the engine's movement calls on
+		// puppets held and let through so far, and the move mode's counts, for all puppets and for each.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);

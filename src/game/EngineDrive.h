@@ -17,9 +17,10 @@
 // end (bhkCharacterMoveFinishEvent, Actor's sink +CAC7D0) writes where it got to. Our update's Actor::SetPosition (vtable
 // 0xCA, +C60B50) is the teleport path instead: it warps the controller and zeroes its velocity, every frame.
 //
-// So for a puppet in this mode the movement step is ours: its step this frame is the path's velocity times the time since
+// So for a puppet in this mode the engine's movement step runs as it is (the controller, its writes to the process, its
+// checks), and only what it hands the movement call is ours: its step this frame is the path's velocity times the time since
 // its last step, plus a bounded part of how far the engine's body is off the path (Plan), turned into the actor's own frame
-// (ToLocal), and handed to the engine's ApplyMovementDelta with the turn to its path's heading. Placed (SetPosition) only
+// (ToLocal), with the turn to its path's heading. Placed (SetPosition) only
 // past SNAP: further off than the body can be caught up with (a wall in our game the friend's lacks, a fall through), or
 // after a stall. Kept free of the game so it can be tested.
 namespace EngineDrive
@@ -177,17 +178,19 @@ namespace EngineDrive
 
 	// Whether a puppet's step this frame is the engine's (true) or our update puts it on its path as before (false): only
 	// a live puppet our update drives (a target, not held for furniture, not lying down, not its own AI's turn, not a dead
-	// mirror, not to be placed by its sender), already gliding in the space it is in, and with its friend on the ground
-	// or in water: in the air the character controller drops a step's height (+1896010 keeps it only swimming or flying),
-	// so a jump's arc is placed as today. Not while its graph drives it (Actor+0x43C bit 8, +C67430: the movement step
-	// asks the movement call nothing then).
+	// mirror, not to be placed by its sender), already gliding in the space it is in, that the engine's step would move
+	// (Stilled), and with its friend on the ground or in water: in the air the character controller drops a step's height
+	// (+1896010 keeps it only swimming or flying), so a jump's arc is placed as today. Not while its graph drives it
+	// (Actor+0x43C bit 8, +C67430: the movement step asks the movement call nothing then).
 	struct Facts
 	{
 		bool live = false;          // a target, not held, not down, not the AI's turn, not dead
 		bool gliding = false;       // the glide drive, not a placed state
 		bool started = false;       // its glide started (MotionDrive::State::started) in the space it is in now
-		bool airborne = false;      // its friend in the air by their states, or just landed (StandInMove::Air)
+		bool stilled = false;       // the engine's step moves it by none of the movement controller's step (Stilled)
+		bool airborne = false;      // a jump or fall told its graph and not landed (JumpTell.h: by its friend's height)
 		bool animationDriven = false;
+		bool again = false;         // it was already moved by the engine's step this frame (a second caller of +C66160)
 	};
 
 	enum class Who : std::uint8_t
@@ -196,12 +199,20 @@ namespace EngineDrive
 		kOurs,     // our update places it (not one to drive, or not yet)
 		kAir,      // ... its friend in the air
 		kGraph,    // ... its graph drives it
+		kStill,    // ... the engine's step holds it still (knocked down, getting up, reanimating, sitting)
+		kAgain,    // the engine's own step: it already took ours this frame
 	};
 
 	[[nodiscard]] inline Who Decide(const Facts& a_facts)
 	{
 		if (!a_facts.live || !a_facts.gliding || !a_facts.started) {
 			return Who::kOurs;
+		}
+		if (a_facts.again) {
+			return Who::kAgain;
+		}
+		if (a_facts.stilled) {
+			return Who::kStill;
 		}
 		if (a_facts.airborne) {
 			return Who::kAir;
@@ -212,15 +223,36 @@ namespace EngineDrive
 		return Who::kEngine;
 	}
 
+	// Whether the engine's movement step (+C66910) holds the actor still this frame rather than moving it by its movement
+	// controller's step: its own branch with a process asks the controller nothing and moves it by none (+D0F6C0 with a zero
+	// move, the movement call with a zero delta) while +C74250 (ID 2229912: ragdolled, knocked or getting up) says so, while
+	// reanimating (ActorState +0x0C bit 0, Actor+0x134), or knocked down (knockState 6, Actor+0x130 & 0x1E00000 == 0xC00000);
+	// and it skips the step while sitting (ActorState::DoGetSitSleepState 3, vtable +0x120 of Actor+0x128). Taken wider here,
+	// so the original step runs: any knock state, any sit or sleep state, any life state but alive.
+	[[nodiscard]] constexpr bool Stilled(bool a_knockedOrUp, bool a_reanimating, std::uint32_t a_knockState, std::uint32_t a_lifeState, std::int32_t a_sitSleepState)
+	{
+		return a_knockedOrUp || a_reanimating || a_knockState != 0 || a_lifeState != 0 || a_sitSleepState != 0;
+	}
+
+	// A placed frame after one the engine moved (a jump, its graph driving it, a snap): the glide goes on from where the
+	// engine left the body (a_found), not from where its step was aimed. A body a slope, a crowd or a wall held back would
+	// else jump the difference, into the wall if there is one.
+	inline void HandBack(MotionDrive::State& a_drive, const Vec& a_found)
+	{
+		a_drive.position = a_found;
+	}
+
 	// Swimming as the engine has it: ActorState's move mode bit 0x400 (+CEB320's test in +CA5F90, ID 2230399, and Actor::Update
-	// +C648A0). Our update copies the friend's move mode; for a puppet the engine moves, the swim bit is left to +CA5F90, which
-	// sets it and performs the swim start or stop action only when it changes, so it is masked out of the copy.
+	// +C648A0). Our update copies the friend's move mode; for a puppet the engine moves, the swim bit is the one the engine's
+	// own call set (+CA5F90 sets it and performs the swim start or stop action only when it changes): kept per puppet as
+	// "the engine started its swim", so a switch of the mode either way finds the bit as the engine last left it.
 	inline constexpr std::uint16_t SWIM_BIT = 0x400;
 
-	// The move mode a puppet the engine moves is given: its friend's, but its own swim bit (+CA5F90 sets it).
-	[[nodiscard]] constexpr std::uint16_t MoveModeOf(std::uint16_t a_friends, std::uint16_t a_own)
+	// The move mode a puppet the engine moves is given: its friend's, with the swim bit as the engine's own call left it
+	// (a_engineSwim). A friend already swimming as the mode is switched on comes in with the bit clear, so it is asked a start.
+	[[nodiscard]] constexpr std::uint16_t MoveModeOf(std::uint16_t a_friends, bool a_engineSwim)
 	{
-		return static_cast<std::uint16_t>((a_friends & ~SWIM_BIT) | (a_own & SWIM_BIT));
+		return static_cast<std::uint16_t>((a_friends & ~SWIM_BIT) | (a_engineSwim ? SWIM_BIT : 0));
 	}
 
 	// Whether the friend swims by what was sent: a player's kSwimming flag, or the swim bit of the move mode (a mirrored NPC's
@@ -238,27 +270,138 @@ namespace EngineDrive
 		kStop,
 	};
 
-	[[nodiscard]] constexpr SwimAsk SwimAskFor(bool a_friendSwims, bool a_swimming)
+	// a_friendSwims: what was sent (false as the mode is switched off: the engine's swim is given back with a stop);
+	// a_engineSwim: whether the engine started its swim and has not stopped it.
+	[[nodiscard]] constexpr SwimAsk SwimAskFor(bool a_friendSwims, bool a_engineSwim)
 	{
-		return a_friendSwims == a_swimming ? SwimAsk::kNothing : a_friendSwims ? SwimAsk::kStart : SwimAsk::kStop;
+		return a_friendSwims == a_engineSwim ? SwimAsk::kNothing : a_friendSwims ? SwimAsk::kStart : SwimAsk::kStop;
 	}
 
 	// The character controller's wanted state as Actor::Update (+C648A0) sets it about the swim: 5 (the swim state) as the
-	// swim starts, or while swimming and found on the ground, unless in power armor; 0 (on the ground) as it stops, unless in
-	// the air (2); else left as it is (-1).
+	// swim starts, or while swimming and found on the ground, unless in power armor; 0 (on the ground) as it stops, unless
+	// in the air (2); else left as it is (-1). And, whether or not a stop ran: not swimming, in the swim state (so not in the
+	// air), back to the ground. +CA5F90 clears the bit before the stop action and leaves it cleared if the action is
+	// refused (a_performed false), so no stop is asked again; Actor::Update takes a non-swimmer out of the swim state on a
+	// later frame (+C656F2: in the air first, then 0), but no puppet runs it, and left in it the body floats on land with
+	// no gravity.
 	inline constexpr std::int32_t STATE_ON_GROUND = 0;
 	inline constexpr std::int32_t STATE_IN_AIR = 2;
 	inline constexpr std::int32_t STATE_SWIM = 5;
 
-	[[nodiscard]] constexpr std::int32_t WantStateFor(SwimAsk a_ask, bool a_swimming, std::int32_t a_current, bool a_inPowerArmor)
+	[[nodiscard]] constexpr std::int32_t WantStateFor(SwimAsk a_ask, bool a_performed, bool a_friendSwims, std::int32_t a_current, bool a_inPowerArmor)
 	{
-		switch (a_ask) {
-		case SwimAsk::kStart:
-			return a_inPowerArmor ? -1 : STATE_SWIM;
-		case SwimAsk::kStop:
-			return a_current != STATE_IN_AIR ? STATE_ON_GROUND : -1;
-		default:
-			return a_swimming && !a_inPowerArmor && a_current == STATE_ON_GROUND ? STATE_SWIM : -1;
+		if (a_ask == SwimAsk::kStart) {
+			return a_inPowerArmor ? -1 : STATE_SWIM;  // as the engine does, whatever +CA5F90 returned
 		}
+		if (a_ask == SwimAsk::kStop && a_performed) {
+			return a_current != STATE_IN_AIR ? STATE_ON_GROUND : -1;
+		}
+		if (!a_friendSwims && a_current == STATE_SWIM) {
+			return STATE_ON_GROUND;
+		}
+		if (a_ask == SwimAsk::kNothing && a_friendSwims && !a_inPowerArmor && a_current == STATE_ON_GROUND) {
+			return STATE_SWIM;
+		}
+		return -1;
 	}
+
+	// What the mode did (puppetdrive status), for all puppets and for each, from the last puppetdrive move on or off. Each
+	// counts what it says: moved, a frame the engine's movement call took our step over a frame's time (a second step in one
+	// frame, dt 0, is still: it moves nothing); notTaken, our step set and the engine's step asking no movement call; the
+	// placed frames by why; snaps by cause; the worst error of the frames moved (across the ground and up or down) and of
+	// the snaps apart; and swim starts and stops, performed or refused by the engine's action.
+	struct Counts
+	{
+		std::uint64_t moved = 0;
+		std::uint64_t still = 0;
+		std::uint64_t notTaken = 0;
+		std::uint64_t again = 0;
+		std::uint64_t corrected = 0;
+		std::uint64_t snapStall = 0;
+		std::uint64_t snapFar = 0;
+		std::uint64_t snapFarUp = 0;
+		std::uint64_t placedAir = 0;
+		std::uint64_t placedGraph = 0;
+		std::uint64_t placedStill = 0;
+		float         maxError = 0.0f;
+		float         maxErrorZ = 0.0f;
+		float         maxSnapError = 0.0f;
+		float         maxSnapErrorZ = 0.0f;
+		std::uint32_t swimStarts = 0;
+		std::uint32_t swimStartsRefused = 0;
+		std::uint32_t swimStops = 0;
+		std::uint32_t swimStopsRefused = 0;
+
+		void Placed(Who a_who)
+		{
+			switch (a_who) {
+			case Who::kAir:
+				++placedAir;
+				break;
+			case Who::kGraph:
+				++placedGraph;
+				break;
+			case Who::kStill:
+				++placedStill;
+				break;
+			case Who::kAgain:
+				++again;
+				break;
+			default:
+				break;
+			}
+		}
+
+		void Snapped(const Step& a_step)
+		{
+			switch (a_step.snap) {
+			case Snap::kNone:
+				return;
+			case Snap::kStall:
+				++snapStall;
+				break;
+			case Snap::kFarUp:
+				++snapFarUp;
+				break;
+			default:
+				++snapFar;
+				break;
+			}
+			if (std::isfinite(a_step.error)) {
+				maxSnapError = (std::max)(maxSnapError, a_step.error);
+			}
+			if (std::isfinite(a_step.errorZ)) {
+				maxSnapErrorZ = (std::max)(maxSnapErrorZ, a_step.errorZ);
+			}
+		}
+
+		// The engine's movement call took a_step, a_dt after the step before (or did not: a_taken false).
+		void Took(const Step& a_step, float a_dt, bool a_taken)
+		{
+			if (!a_taken) {
+				++notTaken;
+				return;
+			}
+			if (!(a_dt > 0.0f)) {
+				++still;
+				return;
+			}
+			++moved;
+			corrected += a_step.corrected;
+			maxError = (std::max)(maxError, a_step.error);
+			maxErrorZ = (std::max)(maxErrorZ, a_step.errorZ);
+		}
+
+		void Swam(bool a_start, bool a_performed)
+		{
+			if (a_start) {
+				a_performed ? ++swimStarts : ++swimStartsRefused;
+			} else {
+				a_performed ? ++swimStops : ++swimStopsRefused;
+			}
+		}
+
+		[[nodiscard]] std::uint64_t Snaps() const { return snapStall + snapFar + snapFarUp; }
+		[[nodiscard]] bool          Any() const { return moved + still + notTaken + again + Snaps() + placedAir + placedGraph + placedStill + swimStarts + swimStartsRefused + swimStops + swimStopsRefused != 0; }
+	};
 }

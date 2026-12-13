@@ -14,8 +14,10 @@
 #                     Direction read back before ours was written differs from what we played the frame before by more
 #                     than 45 degrees: something else wrote it.
 #   drive             of its moving frames, how many were placed, glided, put on its path while gliding, or moved by the
-#                     engine with our step (puppetdrive move on, EngineDrive.h) (mode), and,
-#                     gliding or engine-moved, how far off its path it was before the step (err): mean, p95, max
+#                     engine with our step (puppetdrive move on, EngineDrive.h) (mode), and, gliding, how far off its path it
+#                     was before the step (err): mean, p95, max; moved by the engine, the same across the ground apart, and
+#                     the step the body really took (from where the update before left it: mode-3 rows after another) against
+#                     the one asked of the engine's movement call (engApplied over engAsked: 1 when the frame conversion is right)
 #   also              frames the graph said bAnimationDriven, frames with no controller, the engine frame time
 #   D  drawn path     what is on screen: the place its 3D was drawn at (drawn, read as each engine frame's first update
 #                     began, so where the frame before left it), frame to frame, on the time it was drawn (wallMs of the
@@ -168,7 +170,10 @@ who == "sme" {
 			if ($47 == 1) { Hs++; held = 1 }
 			if ($24 >= 0 && lfeed != "" && lfeed >= 0 && turn($24, lfeed) > OFF) { Hoff++; if (held) Hheldoff++ }
 		}
-		if ($31 == 1 || $31 == 3) { ed[++ne] = $32; esum += $32 }
+		if ($31 == 1) { ed[++ne] = $32; esum += $32 }
+		# moved by the engine (mode 3): its error across the ground apart, and the step the body really took (engApplied, the
+		# found columns) against the one asked (engAsked)
+		if ($31 == 3) { ee[++nee] = $32; eesum += $32; if (NF >= 37 && lmode == 3) { easked += $34; eapplied += $35 } }
 		if ($9 == 1) {
 			f = sqrt(($13 - $10) ^ 2 + ($14 - $11) ^ 2 + ($15 - $12) ^ 2); fd[++nf] = f; fsum += f; if (f > 0.5) fover++
 			if ($16 == 1) { d = sqrt(($17 - $10) ^ 2 + ($18 - $11) ^ 2 + ($19 - $12) ^ 2); dd[++nd] = d; dsum += d; if (d > 0.5) dover++ }
@@ -180,7 +185,7 @@ who == "sme" {
 		dz = z - lz
 		if (dz != 0) { s = dz > 0 ? 1 : -1; if (ls != 0 && s != ls) bobs++; ls = s }
 	}
-	lx = x; ly = y; lz = z; lstate = $20; lair = air; lplayed = $28; lfeed = NF >= 42 ? $42 : ""
+	lx = x; ly = y; lz = z; lstate = $20; lair = air; lplayed = $28; lfeed = NF >= 42 ? $42 : ""; lmode = $31
 }
 END {
 	if (who == "sme") {
@@ -191,7 +196,7 @@ END {
 		exit
 	}
 	if (m < 10) { printf "%s: too few moving frames (%d of %d rows)\n", label, m, n; exit }
-	asort(fd); asort(dd); asort(ed)
+	asort(fd); asort(dd); asort(ed); asort(ee)
 	printf "%s: %d moving frames of %d (frame %.1f ms)\n", label, m, n, ftn ? ftsum / ftn : 0
 	printf "  M3 found-put: mean %.2f p95 %.2f p99 %.2f max %.2f u, %d over 0.5 u (%.1f%%) | drawn-put: mean %.2f p95 %.2f p99 %.2f max %.2f u, %d over 0.5 u\n", \
 		nf ? fsum / nf : 0, pct(fd, nf, 0.95), pct(fd, nf, 0.99), nf ? fd[nf] : 0, fover, nf ? fover * 100 / nf : 0, \
@@ -200,8 +205,10 @@ END {
 		bobs, (mt > 0 ? bobs * 1000 / mt : 0), statechanges, airchanges, noctrl
 	printf "  M5 direction: played more than 45 deg off the way it went %d/%d (%.1f%%) | S1 Direction rewritten between our updates %d/%d | bAnimationDriven %d/%d\n", \
 		sideways, dn, dn ? sideways * 100 / dn : 0, rewritten, rn, driven, m
-	printf "  drive: placed %d, glided %d, put on its path while gliding %d, moved by the engine %d | gliding or engine-moved, off its path: mean %.2f p95 %.2f max %.2f u\n", \
+	printf "  drive: placed %d, glided %d, put on its path while gliding %d, moved by the engine %d | gliding, off its path: mean %.2f p95 %.2f max %.2f u\n", \
 		modes[0], modes[1], modes[2], modes[3], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
+	if (nee) printf "  engine-moved: off its path across the ground: mean %.2f p95 %.2f max %.2f u | the body's real step against the one asked %.2f (%.0f of %.0f u)\n", \
+		eesum / nee, pct(ee, nee, 0.95), ee[nee], (easked > 0 ? eapplied / easked : 0), eapplied, easked
 	if (Hn) printf "  H holds of the channels as the update began (game/GraphChannels.h): process freeze %d/%d, bFreezeDirectionUpdate %d, bFreezeSpeedUpdate %d | Direction read back off the one fed %d/%d, %d of them held\n", \
 		Hc, Hn, Hd, Hs, Hoff, Hn, Hheldoff
 	for (Pm in Pmodes) {

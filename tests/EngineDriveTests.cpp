@@ -2,7 +2,9 @@
 
 #include "game/EngineDrive.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 
@@ -244,11 +246,109 @@ TEST("EngineDrive: the engine moves only a live gliding puppet on the ground who
 	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kGraph);
 }
 
-TEST("EngineDrive: the friend's move mode is copied but the swim bit, which the engine's own call sets")
+TEST("EngineDrive: the engine's own step runs for a body it holds still, and for a second caller in one frame")
 {
-	CHECK(EngineDrive::MoveModeOf(0x0402, 0x0000) == 0x0002);
-	CHECK(EngineDrive::MoveModeOf(0x0002, 0x0400) == 0x0402);
-	CHECK(EngineDrive::MoveModeOf(0x0141, 0x0403) == 0x0541);
+	EngineDrive::Facts facts{ .live = true, .gliding = true, .started = true };
+	auto               f = facts;
+	f.stilled = true;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kStill);
+	f.airborne = true;  // knocked down in the air: still the engine's step that holds it
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kStill);
+	f = facts;
+	f.again = true;  // the loop over the high actors after its job: it already took ours this frame
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kAgain);
+	f.live = false;
+	CHECK(EngineDrive::Decide(f) == EngineDrive::Who::kOurs);
+	// What +C66910 holds still: +C74250, reanimating, a knock state, and sitting; taken wider: any life state but alive.
+	CHECK(!EngineDrive::Stilled(false, false, 0, 0, 0));
+	CHECK(EngineDrive::Stilled(true, false, 0, 0, 0));
+	CHECK(EngineDrive::Stilled(false, true, 0, 0, 0));
+	CHECK(EngineDrive::Stilled(false, false, 6, 0, 0));
+	CHECK(EngineDrive::Stilled(false, false, 0, 4, 0));
+	CHECK(EngineDrive::Stilled(false, false, 0, 0, 3));
+}
+
+TEST("EngineDrive: a placed frame after one the engine moved glides on from where the body is, not where it was aimed")
+{
+	using namespace std::chrono_literals;
+	const auto       start = MotionDrive::Clock::time_point{} + 1h;
+	const auto       at = [&](float a_s) { return start + std::chrono::duration_cast<MotionDrive::Clock::duration>(std::chrono::duration<float>(a_s)); };
+	MotionPath::Path path;
+	for (int i = 0; i < 12; ++i) {
+		const float t = 0.1f * static_cast<float>(i);
+		path.Add({ at(t), 400.0f * t, 0.0f, 0.0f, 0.0f });
+	}
+	// The engine's last frame: its step was aimed 7 u ahead, a wall held the body back 60 u behind its path.
+	const float      last = 0.5f;
+	const Vec        found{ 400.0f * last - 60.0f, 0.0f, 0.0f };
+	MotionDrive::State drive{ true, found + Vec{ 67.0f, 0.0f, 0.0f }, { 400.0f, 0.0f, 0.0f }, at(last) };
+	EngineDrive::HandBack(drive, found);
+	CHECK(Near(drive.position, found));
+	MotionDrive::Tuning tuning;
+	tuning.heightFromPath = true;
+	const auto step = MotionDrive::Advance(drive, path, at(last + FRAME), tuning, found);
+	CHECK(!step.placed);
+	// From the body: a frame's run and part of the 60 u it is behind, not the 67 u jump to where the step was aimed.
+	const float moved = step.position.x - found.x;
+	CHECK(moved > 400.0f * FRAME - 0.1f);
+	CHECK(moved < 400.0f * FRAME + 30.0f);
+	CHECK(Near(step.error, 60.0f + 400.0f * FRAME, 0.5f));  // measured from the body
+}
+
+TEST("EngineDrive: the counts count what they say")
+{
+	EngineDrive::Counts counts;
+	EngineDrive::Step   step;
+	step.error = 12.0f;
+	step.errorZ = 3.0f;
+	step.corrected = true;
+	counts.Took(step, FRAME, true);
+	CHECK(counts.moved == 1);
+	CHECK(counts.corrected == 1);
+	CHECK(Near(counts.maxError, 12.0f));
+	CHECK(Near(counts.maxErrorZ, 3.0f));
+	// A second step in one frame (dt 0) moves nothing: still, not moved.
+	step.error = 40.0f;
+	counts.Took(step, 0.0f, true);
+	CHECK(counts.moved == 1);
+	CHECK(counts.still == 1);
+	CHECK(Near(counts.maxError, 12.0f));
+	// The engine's step made no movement call: not moved either.
+	counts.Took(step, FRAME, false);
+	CHECK(counts.moved == 1);
+	CHECK(counts.notTaken == 1);
+	// A snap's error is kept apart from the frames moved.
+	EngineDrive::Step far;
+	far.snap = EngineDrive::Snap::kFar;
+	far.error = 300.0f;
+	counts.Snapped(far);
+	EngineDrive::Step none;
+	counts.Snapped(none);
+	CHECK(counts.snapFar == 1);
+	CHECK(counts.Snaps() == 1);
+	CHECK(Near(counts.maxSnapError, 300.0f));
+	CHECK(Near(counts.maxError, 12.0f));
+	counts.Placed(EngineDrive::Who::kAir);
+	counts.Placed(EngineDrive::Who::kStill);
+	counts.Placed(EngineDrive::Who::kAgain);
+	counts.Placed(EngineDrive::Who::kEngine);
+	CHECK(counts.placedAir == 1);
+	CHECK(counts.placedStill == 1);
+	CHECK(counts.again == 1);
+	counts.Swam(true, true);
+	counts.Swam(false, false);
+	CHECK(counts.swimStarts == 1);
+	CHECK(counts.swimStops == 0);
+	CHECK(counts.swimStopsRefused == 1);
+	CHECK(counts.Any());
+	CHECK(!EngineDrive::Counts{}.Any());
+}
+
+TEST("EngineDrive: the friend's move mode is copied with the swim bit the engine's own call left")
+{
+	CHECK(EngineDrive::MoveModeOf(0x0402, false) == 0x0002);
+	CHECK(EngineDrive::MoveModeOf(0x0002, true) == 0x0402);
+	CHECK(EngineDrive::MoveModeOf(0x0141, true) == 0x0541);
 	CHECK(EngineDrive::Swims(true, 0));
 	CHECK(EngineDrive::Swims(false, 0x0400));
 	CHECK(!EngineDrive::Swims(false, 0x0001));
@@ -258,18 +358,47 @@ TEST("EngineDrive: the friend's move mode is copied but the swim bit, which the 
 	CHECK(EngineDrive::SwimAskFor(false, false) == EngineDrive::SwimAsk::kNothing);
 }
 
+TEST("EngineDrive: switching the mode either way leaves no swim behind")
+{
+	// On while the friend already swims: the mode off copied their swim bit, but the engine started no swim, so the bit
+	// comes in clear and a start is asked (+CA5F90 then finds a change and performs the action).
+	const std::uint16_t swimming = 0x0401;
+	CHECK((EngineDrive::MoveModeOf(swimming, false) & EngineDrive::SWIM_BIT) == 0);
+	CHECK(EngineDrive::SwimAskFor(EngineDrive::Swims(false, swimming), false) == EngineDrive::SwimAsk::kStart);
+	// Off with the engine's swim started: a stop is asked as if the friend no longer swam, and the controller leaves the
+	// swim state.
+	CHECK(EngineDrive::SwimAskFor(false, true) == EngineDrive::SwimAsk::kStop);
+	CHECK(EngineDrive::WantStateFor(EngineDrive::SwimAsk::kStop, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+}
+
 TEST("EngineDrive: the controller's wanted state follows the swim as Actor::Update gives it")
 {
 	using EngineDrive::SwimAsk;
 	// Starting: the swim state, but not in power armor.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, EngineDrive::STATE_IN_AIR, false) == EngineDrive::STATE_SWIM);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, EngineDrive::STATE_ON_GROUND, true) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_IN_AIR, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_ON_GROUND, true) == -1);
 	// Stopping: on the ground, unless in the air.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, EngineDrive::STATE_IN_AIR, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, EngineDrive::STATE_IN_AIR, false) == -1);
 	// Swimming on, found on the ground: back to the swim state; swimming in it already, or not swimming: left alone.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, EngineDrive::STATE_SWIM, false) == -1);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, false, EngineDrive::STATE_ON_GROUND, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_SWIM, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_ON_GROUND, false) == -1);
+}
+
+TEST("EngineDrive: a non-swimmer left in the swim state is put back on the ground, a stop refused or none asked")
+{
+	using EngineDrive::SwimAsk;
+	// No stop asked (the bit already clear), in the swim state: the ground.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, true) == EngineDrive::STATE_ON_GROUND);
+	// A stop the engine refused (+CA5F90 cleared the bit all the same): the ground too, every update after.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	// Refused, and not in the swim state (on the ground, in the air): left alone.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_ON_GROUND, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_IN_AIR, false) == -1);
+	// A swimmer in the swim state is left in it.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_SWIM, false) == -1);
 }
