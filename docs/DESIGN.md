@@ -355,14 +355,18 @@
     skips the step while sitting (sit/sleep state 3); taken wider (any knock, sit or sleep state, any life state but
     alive), `placedStill`;
   - its friend is off the ground by JumpTell's verdict below (a jump or fall told its graph by their height, and not
-    landed; not their state's `kInAir`, which flips every 30-300 ms on flat ground): the controller would drop the step's
-    height, so a jump's arc is placed as today (with `engine air`), `placedAir`;
+    landed; not their state's `kInAir`, which flips every 30-300 ms on flat ground), or taking off before JumpTell calls
+    the jump at a 32 u rise: their state in the air with their path over 4 u above the body, held while the state stays
+    in the air (EngineDrive::Airborne; a flicker on flat ground has no such gap, a step off a ledge has the path below):
+    the controller would drop the step's height, so a jump's arc is placed as today (with `engine air`), `placedAir`;
   - its graph drives it (Actor+0x43C bit 8, +C67430: the step asks the movement call nothing then), `placedGraph`, its
     legs given again after the engine's step;
-  - it already took our step this engine frame (`again`): +C66160 has a third caller, a loop over the process lists'
-    highActorHandles (+DA9EE0, run when ProcessLists+0x215 is set) with no Actor::Update after it; each step is stamped
-    with its engine frame (the frame timer's last time) and our update takes only its own frame's;
   - the step made no movement call after all (`notTaken`).
+  +C66160 has a third caller, a loop over the process lists' highActorHandles (+DA9EE0, run when ProcessLists+0x215 is
+  set; its call at +DA9FEF) with no Actor::Update after it. Each step is stamped with its engine frame (the frame timer's
+  last time), and our update takes only its own frame's. A second step in one frame (`again`) is the engine's step with
+  a zero step and no turn: let through, its movement controller's walk would move the body a second time, with nothing of
+  ours to put it back. The calls from that loop are counted (`fromLoop`, by the return address of +C66160's caller).
   A placed frame after one the engine moved glides on from where the engine left the body (EngineDrive::HandBack), not
   from where its step was aimed. With `move on` the steps go by the time the update runs (`clock frame` is ignored), so
   an engine frame and a placed one after it are on one clock.
@@ -379,15 +383,19 @@
   the engine's own call last left it (each puppet's `engineSwim`, whatever the mode copied since), and +CA5F90 is called
   as the friend's swimming (their kSwimming flag, or a mirrored NPC's move mode bit) differs from it: a friend already
   swimming as the mode goes on is asked a start, and with the mode off the next update stops a swim the engine started.
+  A rebuilt graph swims no swim started on the old one, so `engineSwim` is cleared with it and a start is asked again.
   +CA5F90 clears the bit before the stop action and leaves it cleared if the action is refused, and Actor::Update would
   take a non-swimmer out of the swim state on a later frame (+C656F2); no puppet runs it, so every update with the mode on
-  puts a non-swimmer in the swim state back on the ground, the stop refused or none asked. Swimming, the step goes up and
-  down too. The status line (`puppetdrive`, counted afresh by each `move on` or `move off`, for all puppets and for each)
-  says what it did: frames moved, still (dt 0), not taken, again, corrected, snaps by cause, placed by why, the worst
-  error of the frames moved (across the ground and up or down) and of the snaps apart, and swim starts and stops
-  performed and refused. The probe's mode column is 3 for a frame the engine moved; its place and heading are then the
-  body's, its dirReal the way the body went since the update before, and engApplied the body's real step in its own
-  frame against engAsked, the step given to the movement call. Not looked into yet: where the physics step and its
+  puts a non-swimmer in the swim state back on the ground, the stop refused or none asked; one still wanting the swim
+  state (+0x304 5) is given the ground, or in the air the air state (as Actor::Update gives 2 leaving the water), so a
+  stop in the air, the mode's own going off included, leaves no 5 for the controller to take as it lands. Swimming, the
+  step goes up and down too. The status line (`puppetdrive`, counted afresh by each `move on` or `move off`, for all
+  puppets and for each) says what it did: frames moved, still (dt 0), not taken, again, calls from the loop, corrected,
+  snaps by cause, placed by why, the worst error of the frames moved (across the ground and up or down) and of the snaps
+  apart, and swim starts and stops performed and refused. The probe's mode column is 3 for a frame the engine moved; its
+  place and heading are then the body's, its dirReal the way the body went since the update before, engApplied the
+  length of the body's real step and realX realY that step in its own frame, against engAskX engAskY, the steps given
+  to the movement call (jitter.awk gives its signed share along them and across them). Not looked into yet: where the physics step and its
   move-finish write fall against the actor jobs (Actor_Move's own end hands the controller's place to the sink at once),
   and whether the main thread's physics calls for moved objects (the RunDeferredHavokPhysicsCommands phase) can overlap
   that step.

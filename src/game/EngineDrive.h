@@ -188,7 +188,7 @@ namespace EngineDrive
 		bool gliding = false;       // the glide drive, not a placed state
 		bool started = false;       // its glide started (MotionDrive::State::started) in the space it is in now
 		bool stilled = false;       // the engine's step moves it by none of the movement controller's step (Stilled)
-		bool airborne = false;      // a jump or fall told its graph and not landed (JumpTell.h: by its friend's height)
+		bool airborne = false;      // in the air (Airborne: JumpTell's verdict, or a take-off)
 		bool animationDriven = false;
 		bool again = false;         // it was already moved by the engine's step this frame (a second caller of +C66160)
 	};
@@ -200,7 +200,7 @@ namespace EngineDrive
 		kAir,      // ... its friend in the air
 		kGraph,    // ... its graph drives it
 		kStill,    // ... the engine's step holds it still (knocked down, getting up, reanimating, sitting)
-		kAgain,    // the engine's own step: it already took ours this frame
+		kAgain,    // the engine's step with a zero step and no turn: it already took ours this frame
 	};
 
 	[[nodiscard]] inline Who Decide(const Facts& a_facts)
@@ -232,6 +232,26 @@ namespace EngineDrive
 	[[nodiscard]] constexpr bool Stilled(bool a_knockedOrUp, bool a_reanimating, std::uint32_t a_knockState, std::uint32_t a_lifeState, std::int32_t a_sitSleepState)
 	{
 		return a_knockedOrUp || a_reanimating || a_knockState != 0 || a_lifeState != 0 || a_sitSleepState != 0;
+	}
+
+	// Off the ground for the engine-driven mode: JumpTell's verdict (a jump or fall told its graph by its friend's height,
+	// not landed), or a take-off it has not called yet. JumpTell calls a jump only once its friend has risen 32 u (about
+	// 0.1 s in); till then the controller keeps the body on the ground, and the placed path then lifted it 32 u in one
+	// frame. So its friend's state in the air (kInAir) with their path more than TAKE_OFF above the body is a take-off too,
+	// held while the state stays in the air (placed, the body is on the path and the gap gone). A flicker of the state on
+	// flat ground has no gap, and a step off a ledge has the path below the body: both stay the engine's (its gravity
+	// drops the body; JumpTell calls the fall at 32 u).
+	inline constexpr float TAKE_OFF = 4.0f;
+
+	struct TakeOff  // per puppet
+	{
+		bool up = false;
+	};
+
+	[[nodiscard]] inline bool Airborne(TakeOff& a_takeOff, bool a_told, bool a_inAir, float a_pathAbove)
+	{
+		a_takeOff.up = a_inAir && (a_takeOff.up || a_pathAbove > TAKE_OFF);
+		return a_told || a_takeOff.up;
 	}
 
 	// A placed frame after one the engine moved (a jump, its graph driving it, a snap): the glide goes on from where the
@@ -280,7 +300,9 @@ namespace EngineDrive
 	// The character controller's wanted state as Actor::Update (+C648A0) sets it about the swim: 5 (the swim state) as the
 	// swim starts, or while swimming and found on the ground, unless in power armor; 0 (on the ground) as it stops, unless
 	// in the air (2); else left as it is (-1). And, whether or not a stop ran: not swimming, in the swim state (so not in the
-	// air), back to the ground. +CA5F90 clears the bit before the stop action and leaves it cleared if the action is
+	// air), back to the ground; still wanting the swim state (a_wanted 5), the ground, or in the air the air state (as
+	// Actor::Update leaving the water gives 2 first), so a stop in the air leaves no 5 for the
+	// controller to take as it lands. +CA5F90 clears the bit before the stop action and leaves it cleared if the action is
 	// refused (a_performed false), so no stop is asked again; Actor::Update takes a non-swimmer out of the swim state on a
 	// later frame (+C656F2: in the air first, then 0), but no puppet runs it, and left in it the body floats on land with
 	// no gravity.
@@ -288,18 +310,25 @@ namespace EngineDrive
 	inline constexpr std::int32_t STATE_IN_AIR = 2;
 	inline constexpr std::int32_t STATE_SWIM = 5;
 
-	[[nodiscard]] constexpr std::int32_t WantStateFor(SwimAsk a_ask, bool a_performed, bool a_friendSwims, std::int32_t a_current, bool a_inPowerArmor)
+	[[nodiscard]] constexpr std::int32_t WantStateFor(SwimAsk a_ask, bool a_performed, bool a_friendSwims, std::int32_t a_current, std::int32_t a_wanted, bool a_inPowerArmor)
 	{
 		if (a_ask == SwimAsk::kStart) {
 			return a_inPowerArmor ? -1 : STATE_SWIM;  // as the engine does, whatever +CA5F90 returned
 		}
-		if (a_ask == SwimAsk::kStop && a_performed) {
-			return a_current != STATE_IN_AIR ? STATE_ON_GROUND : -1;
+		const bool stopping = a_ask == SwimAsk::kStop && a_performed;
+		if (stopping || !a_friendSwims) {
+			if (a_current == STATE_SWIM) {
+				return STATE_ON_GROUND;
+			}
+			if (a_wanted == STATE_SWIM) {
+				return a_current == STATE_ON_GROUND ? STATE_ON_GROUND : STATE_IN_AIR;
+			}
+			if (stopping) {
+				return a_current != STATE_IN_AIR ? STATE_ON_GROUND : -1;
+			}
+			return -1;
 		}
-		if (!a_friendSwims && a_current == STATE_SWIM) {
-			return STATE_ON_GROUND;
-		}
-		if (a_ask == SwimAsk::kNothing && a_friendSwims && !a_inPowerArmor && a_current == STATE_ON_GROUND) {
+		if (a_ask == SwimAsk::kNothing && !a_inPowerArmor && a_current == STATE_ON_GROUND) {
 			return STATE_SWIM;
 		}
 		return -1;
@@ -316,6 +345,7 @@ namespace EngineDrive
 		std::uint64_t still = 0;
 		std::uint64_t notTaken = 0;
 		std::uint64_t again = 0;
+		std::uint64_t fromLoop = 0;  // calls of the movement step from the loop over the high actors (+DA9EE0)
 		std::uint64_t corrected = 0;
 		std::uint64_t snapStall = 0;
 		std::uint64_t snapFar = 0;
@@ -402,6 +432,6 @@ namespace EngineDrive
 		}
 
 		[[nodiscard]] std::uint64_t Snaps() const { return snapStall + snapFar + snapFarUp; }
-		[[nodiscard]] bool          Any() const { return moved + still + notTaken + again + Snaps() + placedAir + placedGraph + placedStill + swimStarts + swimStartsRefused + swimStops + swimStopsRefused != 0; }
+		[[nodiscard]] bool          Any() const { return moved + still + notTaken + again + fromLoop + Snaps() + placedAir + placedGraph + placedStill + swimStarts + swimStartsRefused + swimStops + swimStopsRefused != 0; }
 	};
 }

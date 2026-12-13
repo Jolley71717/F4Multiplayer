@@ -37,6 +37,11 @@
 #include <optional>
 #include <vector>
 
+// kernel32: which caller ran the movement step (MoveStepHook).
+extern "C" {
+__declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long a_skip, unsigned long a_count, void** a_frames, unsigned long* a_hash);
+}
+
 namespace Puppets
 {
 	namespace
@@ -202,6 +207,7 @@ namespace Puppets
 		{
 			MotionDrive::Vec delta;
 			float            heading = 0.0f;
+			bool             turn = true;  // false: no turn (a zero step, the frame's second call)
 		};
 
 		struct Puppet
@@ -304,6 +310,7 @@ namespace Puppets
 			// EngineDrive::HandBack), and where the body was as it ended (the probe's real step of the next).
 			bool                                  engineLast = false;
 			RE::NiPoint3                          bodyLast;
+			EngineDrive::TakeOff                  takeOff;  // its friend taking off before JumpTell calls it (EngineDrive::Airborne)
 			EngineDrive::Counts                   engineCounts;  // what the mode did with it (puppetdrive status)
 		};
 
@@ -1087,6 +1094,7 @@ namespace Puppets
 			a_puppet.setOffCheck = {};
 			a_puppet.idleRelease = {};
 			a_puppet.forceSetUp = false;
+			a_puppet.engineSwim = false;
 			std::uint32_t setUps = 0;
 			{
 				std::scoped_lock l{ lock };
@@ -1096,6 +1104,8 @@ namespace Puppets
 					entry->nextResync = {};
 					entry->setOffCheck = {};
 					entry->idleRelease = {};
+					// A new graph swims no swim the engine started on the old one: asked again (Swim).
+					entry->engineSwim = false;
 					entry->forceSetUp = false;
 					setUps = ++entry->setUps;
 				}
@@ -1261,6 +1271,8 @@ namespace Puppets
 		constexpr REL::ID     MOVE_STEP{ 2229759 };         // +C66910: the movement controller's step, then Actor::ApplyMovementDelta
 		constexpr REL::ID     ANIMATION_DRIVEN{ 2229765 };  // +C67430: Actor+0x43C bit 8 as the movement step reads it (its graph moves it)
 		constexpr REL::ID     KNOCKED_OR_UP{ 2229912 };     // +C74250: the movement step's test that holds a ragdolled, knocked or rising actor still
+		constexpr REL::ID     LOOP_MOVE_STEP{ 2234008 };    // +DA9EE0: the loop over the high actors that calls +C66160 with no Actor::Update after
+		constexpr std::size_t LOOP_MOVE_STEP_RETURN = 0x114;  // ... its call's return: the call at +DA9FEF (E8 to +C66160), 5 bytes
 		constexpr REL::ID     SET_DESIRED_SPEED{ 2232365 }; // +D35520: (AIProcess*, float) writes MiddleHighProcessData+0x428 (desiredSpeed)
 		constexpr REL::ID     SET_MOVE_ANGLE{ 2232369 };    // +D355C0: (AIProcess*, float) writes MiddleHighProcessData+0xC0 (rotation.z)
 		constexpr REL::ID     SET_SWIMMING{ 2230399 };      // +CA5F90: (Actor*, bool) the swim bit, and the swim start or stop action as it changes
@@ -1301,9 +1313,10 @@ namespace Puppets
 		// plus a bounded part of how far the body is off its path, in its own frame, with the turn to its path's heading. Its
 		// legs are given before and after the call. Actor_Move and the character controller carry the body (collision,
 		// step-up, ground, gravity, a real velocity) and our update puts it nowhere. Not while the engine's step holds it still
-		// (EngineDrive::Stilled: knocked, getting up, reanimating, sitting), its friend is in the air (JumpTell's verdict: the
-		// controller drops a step's height there), its graph drives it, a second time in one engine frame (the loop after its
-		// job), a body too far off, or anything else: the engine's own step, and our update places it as before. Every other
+		// (EngineDrive::Stilled: knocked, getting up, reanimating, sitting), its friend is in the air (EngineDrive::Airborne: the
+		// controller drops a step's height there), its graph drives it, a body too far off, or anything else: the engine's own
+		// step, and our update places it as before. A second time in one engine frame (the other caller), the engine's step with
+		// a zero step and no turn: its controller's walk would move it again with nothing of ours to put it back. Every other
 		// actor goes straight to the engine's.
 		void MoveStepHook(RE::Actor* a_this, float a_delta)
 		{
@@ -1323,6 +1336,15 @@ namespace Puppets
 			}
 			const auto          now = std::chrono::steady_clock::now();
 			const std::uint64_t frame = EngineFrameNow();
+			// Called from the loop over the high actors (+DA9EE0) rather than the actor's job: its call's return address among the
+			// next frames up (this hook is reached by a jump from the trampoline: +C66160's, then its caller's).
+			void*                callers[3]{};
+			const auto           seen = RtlCaptureStackBackTrace(1, 3, callers, nullptr);
+			const std::uintptr_t loopReturn = LOOP_MOVE_STEP.address() + LOOP_MOVE_STEP_RETURN;
+			bool                 fromLoop = false;
+			for (unsigned short i = 0; i < seen; ++i) {
+				fromLoop = fromLoop || reinterpret_cast<std::uintptr_t>(callers[i]) == loopReturn;
+			}
 			// What is read of the actor outside the lock (the engine's calls take none of ours): its space (as UpdateHook's glide
 			// has it), its graph's hold, whether the engine's step holds it still, death, swim bit, place.
 			const auto          parent = a_this->GetParentCell();
@@ -1355,22 +1377,35 @@ namespace Puppets
 					facts.started = entry->drive.started && cell == entry->driveCell;
 					facts.again = entry->engineStepped && entry->engineFrame.frame == frame;
 					facts.stilled = stilled;
+					auto path = entry->target.path;
+					if (path.Empty()) {
+						path.Add({ now, entry->target.position.x, entry->target.position.y, entry->target.position.z, entry->target.heading });
+					}
+					const auto here = path.At(now);
 					// A jump or fall its graph was told and has not landed (JumpTell.h): by its friend's height since they left the
-					// ground by their states, not by the state, which flickers in and out of the air on flat ground.
-					facts.airborne = (entry->appliedFlags & Protocol::kInAir) != 0;
+					// ground by their states, not by the state, which flickers in and out of the air on flat ground; or a take-off
+					// JumpTell has not called yet: the state in the air with their path above the body (EngineDrive::Airborne).
+					facts.airborne = EngineDrive::Airborne(entry->takeOff, (entry->appliedFlags & Protocol::kInAir) != 0, (entry->target.flags & Protocol::kInAir) != 0,
+						here ? here->z - found.z : 0.0f);
 					facts.animationDriven = graphDrives;
 					who = EngineDrive::Decide(facts);
 					engineStats.Placed(who);
 					entry->engineCounts.Placed(who);
+					if (fromLoop) {
+						++engineStats.fromLoop;
+						++entry->engineCounts.fromLoop;
+					}
 					if (who == EngineDrive::Who::kGraph) {
 						fed = entry->fed;
 					}
+					if (who == EngineDrive::Who::kAgain) {
+						// It took our step this frame already: the engine's step again moves it by nothing, with no turn (its
+						// movement controller's walk would move it a second time, and no update of ours puts it back).
+						entry->engineAsk = EngineAsk{ {}, 0.0f, false };
+						entry->engineTook = false;
+						entry->engineDrives = true;
+					}
 					if (who == EngineDrive::Who::kEngine) {
-						auto path = entry->target.path;
-						if (path.Empty()) {
-							path.Add({ now, entry->target.position.x, entry->target.position.y, entry->target.position.z, entry->target.heading });
-						}
-						const auto here = path.At(now);
 						if (!here) {
 							who = EngineDrive::Who::kOurs;
 						} else {
@@ -1400,6 +1435,15 @@ namespace Puppets
 					step.error, step.errorZ, EngineDrive::Name(step.snap), snaps);
 			}
 			originalMoveStep(a_this, a_delta);
+			if (who == EngineDrive::Who::kAgain) {
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(a_this)) {
+					entry->engineAsk.reset();
+					entry->engineTook = false;
+					entry->engineDrives = false;
+				}
+				return;
+			}
 			if (who != EngineDrive::Who::kEngine) {
 				// Its graph driving it, the engine's step asked the movement call nothing, so nothing put its legs back after it.
 				if (fed) {
@@ -1454,7 +1498,7 @@ namespace Puppets
 			}
 			const auto          local = EngineDrive::ToLocal(ask->delta, ask->heading);
 			const RE::NiPoint3A delta{ local.x, local.y, local.z };
-			const RE::NiPoint3  turn{ 0.0f, 0.0f, EngineDrive::TurnBy(a_this->data.angle.z, ask->heading) };
+			const RE::NiPoint3  turn{ 0.0f, 0.0f, ask->turn ? EngineDrive::TurnBy(a_this->data.angle.z, ask->heading) : 0.0f };
 			originalApplyMovement(a_this, a_timeDelta, delta, turn);
 			if (fed) {
 				GiveLegs(a_this, *fed);
@@ -1510,7 +1554,8 @@ namespace Puppets
 				return;
 			}
 			const auto current = static_cast<std::int32_t>(controller->context.m_currentState);
-			const auto want = EngineDrive::WantStateFor(ask, performed, friendSwims, current, Equipment::InPowerArmor(a_actor));
+			const auto wanted = static_cast<std::int32_t>(controller->wantState.underlying());
+			const auto want = EngineDrive::WantStateFor(ask, performed, friendSwims, current, wanted, Equipment::InPowerArmor(a_actor));
 			if (want >= 0) {
 				controller->wantState = static_cast<RE::hknpCharacterState::hknpCharacterStateType>(want);
 			}
@@ -1728,6 +1773,8 @@ namespace Puppets
 							const auto real = EngineDrive::ToLocal({ body.x - from->x, body.y - from->y, body.z - from->z }, puppet->engineFrame.heading);
 							probe->engine.applied = real.LengthXY();
 							probe->engine.appliedZ = real.z;
+							probe->realX = real.x;
+							probe->realY = real.y;
 						}
 						ProbeEnd(*probe, body, facing, mode, step.error, played, from);
 					} else {
@@ -2786,6 +2833,7 @@ namespace Puppets
 			entry->nextResync = {};
 			entry->setOffCheck = {};
 			entry->idleRelease = {};
+			entry->engineSwim = false;  // a swim the engine started on the old graph is asked again (Swim)
 			Restart(*entry);
 		}
 	}
@@ -3247,9 +3295,9 @@ namespace Puppets
 	{
 		std::string DescribeCounts(const EngineDrive::Counts& a_counts)
 		{
-			return std::format("moved={} still={} notTaken={} again={} corrected={} snaps={}/{}/{} placedAir={} placedGraph={} placedStill={} maxErr={:.1f}/{:.1f} "
+			return std::format("moved={} still={} notTaken={} again={} fromLoop={} corrected={} snaps={}/{}/{} placedAir={} placedGraph={} placedStill={} maxErr={:.1f}/{:.1f} "
 							   "snapErr={:.1f}/{:.1f} swimStarts={}/{} swimStops={}/{}",
-				a_counts.moved, a_counts.still, a_counts.notTaken, a_counts.again, a_counts.corrected, a_counts.snapStall, a_counts.snapFar, a_counts.snapFarUp,
+				a_counts.moved, a_counts.still, a_counts.notTaken, a_counts.again, a_counts.fromLoop, a_counts.corrected, a_counts.snapStall, a_counts.snapFar, a_counts.snapFarUp,
 				a_counts.placedAir, a_counts.placedGraph, a_counts.placedStill, a_counts.maxError, a_counts.maxErrorZ, a_counts.maxSnapError, a_counts.maxSnapErrorZ,
 				a_counts.swimStarts, a_counts.swimStartsRefused, a_counts.swimStops, a_counts.swimStopsRefused);
 		}

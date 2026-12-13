@@ -368,37 +368,84 @@ TEST("EngineDrive: switching the mode either way leaves no swim behind")
 	// Off with the engine's swim started: a stop is asked as if the friend no longer swam, and the controller leaves the
 	// swim state.
 	CHECK(EngineDrive::SwimAskFor(false, true) == EngineDrive::SwimAsk::kStop);
-	CHECK(EngineDrive::WantStateFor(EngineDrive::SwimAsk::kStop, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(EngineDrive::SwimAsk::kStop, true, false, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
 }
 
 TEST("EngineDrive: the controller's wanted state follows the swim as Actor::Update gives it")
 {
 	using EngineDrive::SwimAsk;
 	// Starting: the swim state, but not in power armor.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_IN_AIR, false) == EngineDrive::STATE_SWIM);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_ON_GROUND, true) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_ON_GROUND, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_IN_AIR, EngineDrive::STATE_IN_AIR, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStart, true, true, EngineDrive::STATE_ON_GROUND, EngineDrive::STATE_ON_GROUND, true) == -1);
 	// Stopping: on the ground, unless in the air.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, EngineDrive::STATE_IN_AIR, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, EngineDrive::STATE_IN_AIR, EngineDrive::STATE_IN_AIR, false) == -1);
 	// Swimming on, found on the ground: back to the swim state; swimming in it already, or not swimming: left alone.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_SWIM, false) == -1);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_ON_GROUND, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_ON_GROUND, EngineDrive::STATE_ON_GROUND, false) == EngineDrive::STATE_SWIM);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_ON_GROUND, EngineDrive::STATE_ON_GROUND, false) == -1);
 }
 
 TEST("EngineDrive: a non-swimmer left in the swim state is put back on the ground, a stop refused or none asked")
 {
 	using EngineDrive::SwimAsk;
 	// No stop asked (the bit already clear), in the swim state: the ground.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, true) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, true) == EngineDrive::STATE_ON_GROUND);
 	// A stop the engine refused (+CA5F90 cleared the bit all the same): the ground too, every update after.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == EngineDrive::STATE_ON_GROUND);
 	// Refused, and not in the swim state (on the ground, in the air): left alone.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_ON_GROUND, false) == -1);
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_IN_AIR, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_ON_GROUND, EngineDrive::STATE_ON_GROUND, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, EngineDrive::STATE_IN_AIR, EngineDrive::STATE_IN_AIR, false) == -1);
 	// A swimmer in the swim state is left in it.
-	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_SWIM, false) == -1);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, EngineDrive::STATE_SWIM, EngineDrive::STATE_SWIM, false) == -1);
+}
+
+TEST("EngineDrive: a swim state still wanted is given up, in the air for the air state, the mode's own stop included")
+{
+	using EngineDrive::SwimAsk;
+	constexpr auto SWIM = EngineDrive::STATE_SWIM;
+	constexpr auto AIR = EngineDrive::STATE_IN_AIR;
+	constexpr auto GROUND = EngineDrive::STATE_ON_GROUND;
+	// The stop given as the mode goes off while the controller is in the air with 5 still wanted: the air state, so it
+	// lands on the ground and not back into the swim state.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, AIR, SWIM, false) == AIR);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, false, false, AIR, SWIM, false) == AIR);
+	// ... jumping (1) the same; on the ground, the ground.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, 1, SWIM, false) == AIR);
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, false, GROUND, SWIM, false) == GROUND);
+	// Nothing of the swim wanted, in the air: left alone.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kStop, true, false, AIR, AIR, false) == -1);
+	// A swimmer still wanting it: left alone.
+	CHECK(EngineDrive::WantStateFor(SwimAsk::kNothing, true, true, AIR, SWIM, false) == -1);
+}
+
+TEST("EngineDrive: a take-off is in the air before JumpTell calls it, a flicker on the flat and a ledge are not")
+{
+	EngineDrive::TakeOff takeOff;
+	// On the flat, the state flickering into the air with no gap to the path: the engine's.
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, 0.5f));
+	CHECK(!EngineDrive::Airborne(takeOff, false, false, 0.0f));
+	// Off a ledge: the path below the body, the engine's gravity drops it.
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, -20.0f));
+	// A jump: in the air with the path rising over the body, before JumpTell's 32 u.
+	CHECK(EngineDrive::Airborne(takeOff, false, true, EngineDrive::TAKE_OFF + 1.0f));
+	// Placed on the path next frame, the gap is gone: held while the state stays in the air.
+	CHECK(EngineDrive::Airborne(takeOff, false, true, 0.0f));
+	CHECK(EngineDrive::Airborne(takeOff, true, true, 0.0f));
+	// Landed by the state: let go.
+	CHECK(!EngineDrive::Airborne(takeOff, false, false, 0.0f));
+	CHECK(!EngineDrive::Airborne(takeOff, false, true, 0.0f));
+	// JumpTell's verdict alone is enough.
+	CHECK(EngineDrive::Airborne(takeOff, true, false, 0.0f));
+}
+
+TEST("EngineDrive: the calls from the loop over the high actors are counted")
+{
+	EngineDrive::Counts counts;
+	CHECK(!counts.Any());
+	++counts.fromLoop;
+	CHECK(counts.Any());
 }

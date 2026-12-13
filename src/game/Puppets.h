@@ -238,6 +238,10 @@ namespace Puppets
 		float         channelSpeed = -1.0f;
 		std::uint32_t actionsQueued = 0;
 		float         engineWay = -1.0f;
+		// Moved by the engine (mode 3), the body's real step since the update before in its own frame (+x right, +y ahead),
+		// units: against engine.askedX/askedY, what was asked of the movement call. 0 on any other row.
+		float         realX = 0.0f;
+		float         realY = 0.0f;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();
