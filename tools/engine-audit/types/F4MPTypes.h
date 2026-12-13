@@ -27,4 +27,50 @@
 namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
+
+	// A region's area: one of its point lists (TESRegion::pointLists). CommonLibF4 declares the class without a layout;
+	// it has no vtable, so no RTTI name. Allocated with this size, bounds unset, by +3F6B30 (ID 2196420). The game's
+	// area test (+3F6E70, ID 2196424) needs more than two points, checks the bounds, then the polygon.
+	class TESRegionPointList
+	{
+	public:
+		BSSimpleList<TESRegionPoint*> points;      // 00 the polygon's corners, in order (+3F6E70)
+		std::byte                     pad10[0x8];  // 10
+		bool                          ownsPoints;  // 18 copies its points when set (+3F6B30)
+		std::byte                     pad19[0x3];  // 19
+		float                         minX;        // 1C FLT_MAX until worked out (+3F6610, ID 2196415)
+		float                         minY;        // 20 FLT_MAX until worked out (+3F66B0, ID 2196417)
+		float                         maxX;        // 24 -FLT_MAX until worked out (+3F6660, ID 2196416)
+		float                         maxY;        // 28 -FLT_MAX until worked out (+3F6700, ID 2196418)
+		std::byte                     pad2C[0x4];  // 2C
+		std::uint32_t                 count;       // 30 points; an area needs 3 (+3F6E70)
+		std::byte                     pad34[0x4];  // 34
+	};
+	static_assert(offsetof(TESRegionPointList, points) == 0x00);
+	static_assert(offsetof(TESRegionPointList, ownsPoints) == 0x18);
+	static_assert(offsetof(TESRegionPointList, minX) == 0x1C);
+	static_assert(offsetof(TESRegionPointList, minY) == 0x20);
+	static_assert(offsetof(TESRegionPointList, maxX) == 0x24);
+	static_assert(offsetof(TESRegionPointList, maxY) == 0x28);
+	static_assert(offsetof(TESRegionPointList, count) == 0x30);
+	static_assert(sizeof(TESRegionPointList) == 0x38);
+
+	// The player's region state, made with the player (+DA67D0, ID 2233961; the game's pointer to it +30EB310,
+	// ID 4796421). It listens for the player's cell changes (+DA6930, ID 2233963) and hot loads (+DA6AD0, ID 2233964);
+	// each picks the regions over the player's position (+DA6DD0, ID 2233969) under its lock. The weather region is the
+	// one the sky runs outside (Sky::UpdateWeather +6BC5E0, ID 2208848; +6C1F10, ID 2208876); Sky::ForceWeather
+	// (+6BFCE0, ID 2208861) and Sky::SetWeather when not forced (+6BFB60, ID 2208859) clear it. The plugin reads it
+	// (src/game/WorldClock.cpp, its own copy of this layout).
+	class PlayerRegionState
+	{
+	public:
+		std::byte       pad00[0x48];    // 00 its two event sinks' vtables, then the pick's sound and border lists
+		TESRegion*      weatherRegion;  // 48 (+DA6DD0, +6BC5E0, +6BFCE0; saved and loaded by +DA6C80, +DA6CF0)
+		std::byte       pad50[0x18];    // 50
+		BSReadWriteLock lock;           // 68 (+DA6930 writes, +DA6B60 reads)
+		std::byte       pad70[0x8];     // 70 the player's cell event source it listens to
+	};
+	static_assert(offsetof(PlayerRegionState, weatherRegion) == 0x48);
+	static_assert(offsetof(PlayerRegionState, lock) == 0x68);
+	static_assert(sizeof(PlayerRegionState) == 0x78);  // freed with this size (+DA7530, ID 2233976)
 }

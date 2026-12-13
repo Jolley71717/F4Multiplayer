@@ -281,17 +281,30 @@ TEST("weather follow: the session's end forgets our weather for the caller to le
 	CHECK(f.Decide(Place::kWith, Settled(OVERCAST), Ours(Settled(CLEAR)), T0 + 1h) == (Action{ Step::kSnap, OVERCAST }));
 }
 
-TEST("weather region: an override region first, then the highest priority, then the lowest id")
+TEST("weather region: an override region first, then a strictly higher priority; a tie keeps the first listed")
 {
 	using WeatherFollow::RegionCandidate;
 	using WeatherFollow::WeatherRegion;
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{}) == 0);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0, 90, true } }) == 0);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false } }) == 0x100);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false }, { 0x200, 60, false } }) == 0x200);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 90, false }, { 0x200, 10, true } }) == 0x200);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x300, 50, false }, { 0x100, 50, false } }) == 0x100);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false }, { 0x300, 50, false } }) == 0x100);
+	using List = std::vector<RegionCandidate>;
+	CHECK(WeatherRegion(List{}) == 0);
+	CHECK(WeatherRegion(List{ { 0, 90, true } }) == 0);
+	CHECK(WeatherRegion(List{ { 0x100, 50, false } }) == 0x100);
+	// Priority: the higher, wherever it is listed.
+	CHECK(WeatherRegion(List{ { 0x100, 50, false }, { 0x200, 60, false } }) == 0x200);
+	CHECK(WeatherRegion(List{ { 0x200, 60, false }, { 0x100, 50, false } }) == 0x200);
+	// An override region over any that isn't, whatever their priorities, either way round.
+	CHECK(WeatherRegion(List{ { 0x100, 90, false }, { 0x200, 10, true } }) == 0x200);
+	CHECK(WeatherRegion(List{ { 0x200, 10, true }, { 0x100, 90, false } }) == 0x200);
+	// Between override regions, the priority again.
+	CHECK(WeatherRegion(List{ { 0x100, 10, true }, { 0x200, 20, true }, { 0x300, 90, false } }) == 0x200);
+	// A tie keeps the one listed first, not the lowest form id.
+	CHECK(WeatherRegion(List{ { 0x300, 50, false }, { 0x100, 50, false } }) == 0x300);
+	CHECK(WeatherRegion(List{ { 0x100, 50, false }, { 0x300, 50, false } }) == 0x100);
+	CHECK(WeatherRegion(List{ { 0x300, 50, true }, { 0x100, 50, true }, { 0x200, 40, true } }) == 0x300);
+	// A later tie doesn't displace a better one taken in between.
+	CHECK(WeatherRegion(List{ { 0x100, 50, false }, { 0x200, 70, false }, { 0x300, 70, false }, { 0x400, 50, false } }) == 0x200);
+	// Priority 0 still counts (the first region with weather data is taken before any comparison).
+	CHECK(WeatherRegion(List{ { 0x500, 0, false } }) == 0x500);
 }
 
 TEST("weather range: same region in, another out; a move holds EDGE_HOLD first")

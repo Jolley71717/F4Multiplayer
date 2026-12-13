@@ -132,31 +132,81 @@ namespace WorldClock
 			return std::format("{:08X}<-{:08X}@{:.2f}", a_shown.weather, a_shown.outgoing, a_shown.transition);
 		}
 
-		// The weather region of an exterior cell (WeatherFollow::WeatherRegion), from the regions over it (its region list)
-		// that have weather data; 0 when none can be read.
-		std::uint32_t WeatherRegionOf(RE::TESObjectCELL* a_cell)
+		// Weather regions as the game picks them (WeatherFollow.h, "Weather regions").
+		//
+		// A node of the game's singly linked lists (BSSimpleList: the cell's region list, a region's point lists and its
+		// data list): the item, the next node. The game walks each until a node or its item is null.
+		template <class T>
+		struct ListNode
 		{
-			if (!a_cell || a_cell->IsInterior()) {
-				return 0;
-			}
-			const auto list = a_cell->GetRegionList(false);
+			T               item;
+			const ListNode* next;
+		};
+
+		// The player's region state (RTTI PlayerRegionState, made with the player: +DA67D0, ID 2233961). Its weather region
+		// is set by the pick (+DA6DD0, ID 2233969) when the player enters a cell, read by the sky (Sky::UpdateWeather,
+		// +6BC5E0, ID 2208848; +6C1F10, ID 2208876) and cleared by Sky::ForceWeather (+6BFCE0, ID 2208861) and by
+		// Sky::SetWeather when not forced (+6BFB60, ID 2208859). Mirrored in tools/engine-audit/types/F4MPTypes.h.
+		struct PlayerRegionState
+		{
+			std::byte      pad00[0x48];
+			RE::TESRegion* weatherRegion;  // 48
+			std::byte      pad50[0x28];
+		};
+		static_assert(offsetof(PlayerRegionState, weatherRegion) == 0x48);
+		static_assert(sizeof(PlayerRegionState) == 0x78);  // freed with this size: +DA7530, ID 2233976
+
+		// The game's weather region for the player as its sky has it, 0 when it holds none (none over the cell, or cleared
+		// by a weather forced since the player entered it, as our following does).
+		std::uint32_t EngineRegion()
+		{
+			// The game's pointer to the player's region state (+30EB310): 0 until the player is made.
+			static REL::Relocation<PlayerRegionState**> state{ REL::ID{ 4796421 } };
+			const auto regions = *state;
+			const auto region = regions ? regions->weatherRegion : nullptr;
+			return region ? region->GetFormID() : 0;
+		}
+
+		// The game's own test of whether a region's area (one of its point lists) holds a point (x, y): +3F6E70,
+		// ID 2196424. It only reads the list.
+		bool AreaHolds(const RE::TESRegionPointList* a_area, const RE::NiPoint2& a_at)
+		{
+			using func_t = bool(const RE::TESRegionPointList*, const RE::NiPoint2*);
+			static REL::Relocation<func_t> func{ REL::ID{ 2196424 } };
+			return func(a_area, &a_at);
+		}
+
+		// The weather region the game's pick (+DA6DD0, ID 2233969) finds for a position in an exterior cell: of the cell's
+		// region list, in order, the regions that aren't deleted, are of the cell's worldspace (or of none) and have an area
+		// that holds the position and weather data; ranked by WeatherFollow::WeatherRegion. 0: none.
+		std::uint32_t PickedRegion(RE::TESObjectCELL* a_cell, const RE::NiPoint3& a_position)
+		{
+			const auto list = a_cell->GetRegionList(false);  // the game makes an empty one where there is none: none either way
 			if (!list) {
 				return 0;
 			}
-			// A region's data list is a chain of nodes (the data, the next node), walked as Sky::UpdateWeather walks it.
-			struct DataNode
-			{
-				RE::TESRegionData* data;
-				const DataNode*    next;
-			};
+			constexpr std::uint32_t DELETED = 0x20;  // TESForm::formFlags, as the pick tests it
+			const RE::NiPoint2      at{ a_position.x, a_position.y };
 			std::vector<WeatherFollow::RegionCandidate> candidates;
-			for (const auto region : *list) {
-				if (!region) {
+			const auto& regions = static_cast<const RE::BSSimpleList<RE::TESRegion*>&>(*list);
+			for (auto node = reinterpret_cast<const ListNode<RE::TESRegion*>*>(&regions); node && node->item; node = node->next) {
+				const auto region = node->item;
+				if ((region->GetFormFlags() & DELETED) != 0 || (region->worldSpace && region->worldSpace != a_cell->worldSpace) ||
+					!region->pointLists) {
 					continue;
 				}
-				for (auto node = reinterpret_cast<const DataNode*>(region->dataList); node && candidates.size() < 64; node = node->next) {
-					if (node->data && node->data->GetID() == RE::REGION_DATA_ID::kWeatherID) {
-						candidates.push_back({ region->GetFormID(), node->data->priority, node->data->override });
+				bool holds = false;
+				for (auto area = reinterpret_cast<const ListNode<RE::TESRegionPointList*>*>(region->pointLists); area && area->item && !holds;
+					 area = area->next) {
+					holds = AreaHolds(area->item, at);
+				}
+				if (!holds) {
+					continue;
+				}
+				// The region's first data of the weather kind (+3ED6D0, ID 2196228: by TESRegionData::GetID).
+				for (auto data = reinterpret_cast<const ListNode<RE::TESRegionData*>*>(region->dataList); data; data = data->next) {
+					if (data->item && data->item->GetID() == RE::REGION_DATA_ID::kWeatherID) {
+						candidates.push_back({ region->GetFormID(), data->item->priority, data->item->override });
 						break;
 					}
 				}
@@ -164,10 +214,17 @@ namespace WorldClock
 			return WeatherFollow::WeatherRegion(candidates);
 		}
 
+		// Our weather region (0: inside, or none): the one the game's sky has for us, or, where the game holds none now (our
+		// following forces weathers, which clears it until the next cell), the one its pick finds where we stand.
 		std::uint32_t OwnRegion()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			return player ? WeatherRegionOf(player->GetParentCell()) : 0;
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (!cell || cell->IsInterior()) {
+				return 0;
+			}
+			const auto engine = EngineRegion();
+			return engine != 0 ? engine : PickedRegion(cell, player->data.location);
 		}
 
 		float DistanceToHost()

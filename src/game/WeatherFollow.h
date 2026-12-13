@@ -76,11 +76,18 @@ namespace WeatherFollow
 	inline constexpr Clock::duration PENDING = std::chrono::seconds{ 20 };
 
 	// Weather regions. A worldspace's weather comes from regions (REGN records with weather data: the Commonwealth's, the
-	// Glowing Sea's, the coast's fog), each over its own cells, so the host's weather is followed only by a player in the
+	// Glowing Sea's, the coast's fog), each over its own area, so the host's weather is followed only by a player in the
 	// same one: a player at Sanctuary never gets the Glowing Sea's storm (and its radiation), nor one at the Glowing Sea the
-	// host's clear sky. A cell's weather region is the one of the regions over it that has weather data, picked the way
-	// the data says: an override region over any other, then the highest priority (then the lowest form ID, so every
-	// game picks the same one).
+	// host's clear sky.
+	//
+	// The game picks the player's weather region when the player enters a cell (PlayerRegionState, on BGSActorCellEvent:
+	// +DA6930, ID 2233963; the pick itself +DA6DD0, ID 2233969) and its sky runs that region's weathers
+	// (Sky::UpdateWeather, +6BC5E0, ID 2208848). Of the regions in the cell's region list, in the list's order, it counts
+	// only one that isn't deleted, is of the cell's worldspace (or of none), has an area (point lists) and whose area holds
+	// the player's position (+3F6E70, ID 2196424), and has weather data. The first such region is taken; a later one
+	// replaces it only when it is better: an override region over one that isn't, and between two that are alike in that,
+	// a strictly higher priority. A tie keeps the one listed first. WorldClock gathers the counted regions as the game
+	// does (with the game's own area test); this is the ranking.
 	struct RegionCandidate
 	{
 		std::uint32_t id = 0;
@@ -88,6 +95,7 @@ namespace WeatherFollow
 		bool          override = false;
 	};
 
+	// a_candidates: the counted regions with weather data, in the region list's order.
 	template <class List>
 	[[nodiscard]] std::uint32_t WeatherRegion(const List& a_candidates)
 	{
@@ -95,10 +103,7 @@ namespace WeatherFollow
 			if (a_a.override != a_b.override) {
 				return a_a.override;
 			}
-			if (a_a.priority != a_b.priority) {
-				return a_a.priority > a_b.priority;
-			}
-			return a_a.id < a_b.id;
+			return a_a.priority > a_b.priority;
 		};
 		const RegionCandidate* best = nullptr;
 		for (const RegionCandidate& candidate : a_candidates) {
