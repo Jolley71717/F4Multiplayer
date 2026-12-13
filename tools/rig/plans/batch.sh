@@ -151,7 +151,7 @@
 #   livehold [s] holds the session up to s seconds (default 2700) or until $STAGE/live.stop exists, printing both bots'
 #              follow status every 5 min; then follow off and puppetdrive move off on both. Exit 0
 # An unknown command prints this header and touches no game (lib.sh, sourced below, turns the games' autosaves off)
-case "$1" in livefollow|livehold|menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in liveload|livefollow|livehold|menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
 # etrace selftest: held3d.awk on fixtures, before lib.sh (it touches no game). Exit 0 when each fixture gets its verdict.
 if [ "$1 $2" = "etrace selftest" ]; then
 	HA="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/held3d.awk"; T=$(mktemp -d); bad=0
