@@ -15,7 +15,9 @@
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
 #include "game/RadiantSync.h"
+#include "game/CreationsReply.h"
 #include "game/ExitMusic.h"
+#include "game/ExitTexture.h"
 #include "game/Face.h"
 #include "game/FastLoad.h"
 #include "game/FrameLoan.h"
@@ -57,6 +59,7 @@
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
 #include "game/CombatReactions.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "game/EventTap.h"
 #include "game/ExitInventory.h"
@@ -586,9 +589,11 @@ namespace
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
 			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
+			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
 			// Quitting ended the server thread without its last save (up to 15 s of kills and loot lost each time).
 			ExitMusic::AtShutdown([] {
 				shutdownStage = true;  // first: a frame message the engine dispatches from here on runs nothing
+				ExitTexture::AtShutdown();  // before the session's: the Pip-Boy light's texture let go while the texture database is surely there
 				try {
 					Session::Shutdown();
 				} catch (const std::exception& e) {
@@ -723,6 +728,7 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
+			ConsoleQueue::OnLoadEnded();  // first: what a console load's walk still holds for the world before is dropped (ConsoleHold.h)
 			RunAfterLoad([loaded = a_msg->type == F4SE::MessagingInterface::kPostLoadGame, hold = SaveLoadHold::Global().Newest()] {
 				// An exception must not keep the hold from ending.
 				try {
@@ -1257,14 +1263,14 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1032 of 2048 bytes used: sixty-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1074 of 2048 bytes used: sixty-seven 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
-	// TextureWait::Install's one call, Face::Install's six share one,
-	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-one calls share eight (the
-	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list and the two
-	// levels), WorkshopSync::InstallCrafting's and InstallLights' one each,
+	// TextureWait::Install's one call, ConsoleQueue::Install's one, Face::Install's six share one,
+	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
+	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
+	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's and InstallLights' one each,
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
@@ -1311,6 +1317,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
+	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
@@ -1337,8 +1344,10 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WorkshopSync::InstallPicks();     // the host's pieces at its settlement can be wired by a friend, never grabbed, stored or scrapped (SharedWorkshop.h)
 	WorkshopSync::InstallSettlers();  // a friend's job for one of the host's settlers is asked of the host's game (SettlerRequests.h)
 	WorkshopSync::InstallBenchUse();  // a friend's E at the host's workbench opens workshop mode there, their game claiming nothing
+	WorkshopSync::InstallScrapAll();  // the console's ScrapAll is refused on a friend's game in a session (it scraps the host's pieces there alone)
 	VirtualPad::Install();  // the dev channel's virtual gamepad: the game's XInput imports (dev channel only)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)
+	CreationsReply::Install();   // Bethesda.net's answer for the Creations menu reaches only a menu that still exists (a vanilla crash)
 
 	if (const auto serialization = F4SE::GetSerializationInterface()) {
 		serialization->SetUniqueID(SERIALIZATION_ID);

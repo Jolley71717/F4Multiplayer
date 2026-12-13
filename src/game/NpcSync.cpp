@@ -1,6 +1,7 @@
 #include "game/NpcSync.h"
 
 #include "game/ActorMods.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
@@ -1025,7 +1026,7 @@ namespace NpcSync
 		// Whether the NPC's graph stands (MirrorGait::Reported).
 		bool GraphStands(const RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString idleVar{ MirrorGait::IDLE_VARIABLE };
+			static const RE::BSFixedString& idleVar = *new RE::BSFixedString{ MirrorGait::IDLE_VARIABLE };
 			std::int32_t                   locomotion = 0;
 			return static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor)->GetGraphVariableImplInt(idleVar, locomotion) && locomotion == 0;
 		}
@@ -1040,8 +1041,8 @@ namespace NpcSync
 			switch (a_kind.family) {
 			case MirrorGait::Family::kPerson:
 				{
-					static const RE::BSFixedString gaitVar{ MirrorGait::GAIT_VARIABLE };
-					static const RE::BSFixedString weaponGaitVar{ MirrorGait::WEAPON_GAIT_VARIABLE };
+					static const RE::BSFixedString& gaitVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
+					static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
 					const bool drawn = a_actor->GetWeaponMagicDrawn();
 					const auto gait = graph->GetGraphVariableImplInt(drawn ? weaponGaitVar : gaitVar, state) ? MirrorGait::PersonGait(drawn, state) : std::nullopt;
 					if (!gait) {
@@ -1055,7 +1056,7 @@ namespace NpcSync
 				}
 			case MirrorGait::Family::kDog:
 				{
-					static const RE::BSFixedString rangeVar{ CreatureGait::RANGE_VARIABLE };
+					static const RE::BSFixedString& rangeVar = *new RE::BSFixedString{ CreatureGait::RANGE_VARIABLE };
 					const auto                     gait = graph->GetGraphVariableImplInt(rangeVar, state) ? CreatureGait::Find(state) : nullptr;
 					if (!gait || !graph->GetGraphVariableImplFloat(Puppets::VariableName(gait->rateVariable), rate)) {
 						return;
@@ -1146,7 +1147,7 @@ namespace NpcSync
 				state.moveMode = static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*actor).moveMode);
 				// The way its own graph has it go, rather than guessed from its path by the copies.
 				{
-					static const RE::BSFixedString directionVar{ "Direction" };
+					static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 					float                          direction = 0.0f;
 					if (static_cast<const RE::IAnimationGraphManagerHolder*>(actor)->GetGraphVariableImplFloat(directionVar, direction)) {
 						state.direction = Protocol::PackDirection(direction);
@@ -2213,14 +2214,14 @@ namespace NpcSync
 		// that spot is in (AnchorFor), or onto our player (0), then put on the spot.
 		void BringFrame(std::uint32_t a_id, const RemoteEdits::Spot& a_at, float a_heading, std::uint32_t a_anchor)
 		{
-			RE::Console::ExecuteCommand((a_anchor ? std::format("{:08X}.moveto {:08X}", a_id, a_anchor) :std::format("{:08X}.moveto player", a_id)).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos x {:.0f}", a_id, a_at.x).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos y {:.0f}", a_id, a_at.y).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos z {:.0f}", a_id, a_at.z).c_str());
+			ConsoleQueue::Run(a_anchor ? std::format("{:08X}.moveto {:08X}", a_id, a_anchor) : std::format("{:08X}.moveto player", a_id));
+			ConsoleQueue::Run(std::format("{:08X}.setpos x {:.0f}", a_id, a_at.x));
+			ConsoleQueue::Run(std::format("{:08X}.setpos y {:.0f}", a_id, a_at.y));
+			ConsoleQueue::Run(std::format("{:08X}.setpos z {:.0f}", a_id, a_at.z));
 			// moveto turns it as what it is moved onto is (our player's look up or down too): stood up again, as the owner's is.
-			RE::Console::ExecuteCommand(std::format("{:08X}.setangle x 0", a_id).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setangle y 0", a_id).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setangle z {:.1f}", a_id, a_heading * 180.0f / std::numbers::pi_v<float>).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.setangle x 0", a_id));
+			ConsoleQueue::Run(std::format("{:08X}.setangle y 0", a_id));
+			ConsoleQueue::Run(std::format("{:08X}.setangle z {:.1f}", a_id, a_heading * 180.0f / std::numbers::pi_v<float>));
 			meter.Count(7);
 		}
 
@@ -2256,6 +2257,20 @@ namespace NpcSync
 			return "-";
 		}
 
+		// Moves a power armor frame in place as the engine moves a reference, not by writing its data.location and data.angle.
+		// TESObjectREFR::SetLocationOnReference (+513DB0, ID 2201138) first keeps the reference's starting position (+4FFBF0,
+		// which keeps it for power armor furniture among others), then sets the position, marks the reference moved for the save
+		// (its vfunc +0x68 with 2: AddChange(kMove)) and moves a persistent reference in its worldspace's location grid (+576360
+		// out, +576150 back in). SetAngleOnReference (+513AC0, ID 2201134) does the same for the angle: +4FFBF0, the angle,
+		// AddChange(kMove). Then its 3D and physics with it, as MovedObjects::Place and WorkshopSync's moves do. Written
+		// directly, nothing marked the move for the save, kept the starting position, or moved a persistent frame in the grid.
+		void PlaceFrame(RE::TESObjectREFR* a_frame, const RE::NiPoint3& a_position, float a_heading)
+		{
+			a_frame->SetLocationOnReference(a_position);
+			a_frame->SetAngleOnReference({ 0.0f, 0.0f, a_heading });
+			a_frame->Update3DPosition(true);
+		}
+
 		// A frame another game runs stands somewhere in their world: ours is moved there, in place when it is loaded
 		// near, else through the console as an NPC's copy is brought in (BringIn), a few tries at most (RetryBudget).
 		void ApplyFrameState(RE::TESObjectREFR* a_frame, const Protocol::ActorState& a_state, std::uint32_t a_owner, Clock::time_point a_now)
@@ -2284,9 +2299,7 @@ namespace NpcSync
 					if (!ours.upright) {
 						REX::INFO("NpcSync: frame {:08X} leans here (angle x {:.2f} y {:.2f}); stood up, as player {}'s game has it", id, a_frame->data.angle.x, a_frame->data.angle.y, a_owner);
 					}
-					a_frame->data.location = { theirs.x, theirs.y, theirs.z };
-					a_frame->data.angle = { 0.0f, 0.0f, a_state.heading };
-					a_frame->Update3DPosition(true);
+					PlaceFrame(a_frame, { theirs.x, theirs.y, theirs.z }, a_state.heading);
 					++framesNudged;
 					frameChoices[id] = static_cast<int>(move);
 				}
@@ -2370,10 +2383,10 @@ namespace NpcSync
 					actor->Get3D() ? "loaded elsewhere" : "in an unloaded cell", ours.first, ours.second);
 			}
 			OurActs::Note(a_state.refId, OurActs::By::kNpcSync, OurActs::Act::kMoved, OwnerOf(a_state.refId));
-			RE::Console::ExecuteCommand(std::format("{:08X}.moveto player", a_state.refId).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos x {:.0f}", a_state.refId, at.x).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos y {:.0f}", a_state.refId, at.y).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos z {:.0f}", a_state.refId, at.z).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.moveto player", a_state.refId));
+			ConsoleQueue::Run(std::format("{:08X}.setpos x {:.0f}", a_state.refId, at.x));
+			ConsoleQueue::Run(std::format("{:08X}.setpos y {:.0f}", a_state.refId, at.y));
+			ConsoleQueue::Run(std::format("{:08X}.setpos z {:.0f}", a_state.refId, at.z));
 			meter.Count(4);
 		}
 
@@ -3405,9 +3418,7 @@ namespace NpcSync
 		// unloaded, and shared no more, with it). Brought otherwise, into the cell of the spot (BringFrame).
 		const bool nudge = ours.loaded && RemoteEdits::Within(distance, FrameShare::NUDGE_LIMIT) && FrameShare::KeepsCell(ours, a_at);
 		if (nudge) {
-			a_frame->data.location = { a_at.x, a_at.y, a_at.z };
-			a_frame->data.angle = { 0.0f, 0.0f, a_heading };
-			a_frame->Update3DPosition(true);
+			PlaceFrame(a_frame, { a_at.x, a_at.y, a_at.z }, a_heading);
 			++framesNudged;
 			REX::INFO("NpcSync: our frame {:08X}, given back, is moved to ({:.0f},{:.0f},{:.0f}) in {:08X}, {:.0f} units from where it stood; it is kept in cell {:08X}", id, a_at.x, a_at.y, a_at.z,
 				a_at.cell ? a_at.cell : a_at.worldspace, distance, CellIdOf(a_frame));

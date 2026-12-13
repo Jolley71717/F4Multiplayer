@@ -99,7 +99,7 @@ namespace MuzzleFlash
 		// The gun's muzzle in the actor's 3D (its loaded 3D only: a stand-in with none shows nothing).
 		RE::NiNode* MuzzleOf(RE::NiAVObject* a_root)
 		{
-			static const RE::BSFixedString name{ MuzzleFlashBook::MUZZLE_NODE };
+			static const RE::BSFixedString& name = *new RE::BSFixedString{ MuzzleFlashBook::MUZZLE_NODE };
 			const auto found = a_root ? a_root->GetObjectByName(name) : nullptr;
 			return found ? found->IsNode() : nullptr;
 		}
