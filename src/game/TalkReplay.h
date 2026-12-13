@@ -37,11 +37,20 @@ namespace TalkReplay
 		return (std::sin(a_heading) * dx + std::cos(a_heading) * dy) / length;
 	}
 
+	// Whether our E on a copy is a talk, the one activation played again: not while sneaking (a pickpocket, which a second
+	// press would repeat, a crime perhaps), not on our own companion (its command mode), nor on one dead (its loot) or hostile
+	// to us (no talk). Anything else on a living NPC is the game's talk.
+	constexpr bool Arms(bool a_sneaking, bool a_ourCompanion, bool a_dead, bool a_hostile)
+	{
+		return !a_sneaking && !a_ourCompanion && !a_dead && !a_hostile;
+	}
+
 	struct Facts
 	{
 		Clock::duration                sincePress{};  // since our player's E on it
 		std::optional<Clock::duration> sinceGrant;    // since the server gave it to us (none yet: still the other game's)
-		bool                           menuOpen = false;  // a menu is up (the dialogue menu: the first E worked after all)
+		bool                           menuOpen = false;  // a menu is up, or one opened since the press (the dialogue menu: the first E worked; a
+		                                                  // pickpocket's container, a barter), however short
 		bool                           talking = false;   // a conversation is open (NpcSync::TalkingTo, the engine's dialogue)
 		bool                           npcDead = false;
 		bool                           npcInCombat = false;

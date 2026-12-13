@@ -2802,6 +2802,23 @@ namespace NpcSync
 		std::optional<PendingTalk> pendingTalk;
 		std::uint32_t              talkReplays = 0, talkReplaysDropped = 0;  // Es played again / pending ones let go (too late, or the moment gone)
 
+		// Whether a menu is up, or one opened at or after a_since, however short: the press's own menu (a pickpocket's
+		// container, a barter, the dialogue itself) means the E did something, never to be played again. The fader (a fade, a
+		// loading screen) is no menu of the player's.
+		bool MenuOpenedSince(Clock::time_point a_since)
+		{
+			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(OpenMenus::Menu::kCount); ++i) {
+				const auto menu = static_cast<OpenMenus::Menu>(i);
+				if (menu == OpenMenus::Menu::kFader) {
+					continue;
+				}
+				if (const auto times = OpenMenus::TimesOf(menu); times.open || times.openedAt >= a_since) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		// Every frame while one is pending: judged (TalkReplay::Judge), and played again as our player's own E (ActivateRef by
 		// our player, as Puppets' PressPastStandIn does for a door), never inside an ActivateRef.
 		void ReplayTalk(Clock::time_point a_now)
@@ -2817,8 +2834,7 @@ namespace NpcSync
 			TalkReplay::Facts facts{
 				.sincePress = a_now - pending.pressedAt,
 				.sinceGrant = ours && pending.grantedAt ? std::optional{ a_now - *pending.grantedAt } : std::nullopt,
-				.menuOpen = GameStop::Now() || OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kConsole, OpenMenus::Menu::kVats,
-				                                                     OpenMenus::Menu::kWorkshop, OpenMenus::Menu::kPipboy, OpenMenus::Menu::kLooks }),
+				.menuOpen = GameStop::Now() || MenuOpenedSince(pending.pressedAt),  // a pickpocket's container, a barter, the dialogue itself
 				.talking = talkingTo != 0 || (topics && topics->menuOpen),
 				.npcDead = !actor || actor->IsDead(false),
 				.npcInCombat = actor && actor->IsInCombat(),
@@ -3144,7 +3160,9 @@ namespace NpcSync
 		// Our E on a copy of an NPC another game runs: no conversation starts on it here (TalkReplay.h), so it is played
 		// again once the takeover our E claimed is granted (ReplayTalk). Its replay, on one ours by then, arms nothing.
 		const auto owner = OwnerOf(a_refId);
-		if (owner != 0 && owner != localId && LoadedActor(a_refId) && !Story::InOpening()) {
+		const auto actor = owner != 0 && owner != localId && !Story::InOpening() ? LoadedActor(a_refId) : nullptr;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (actor && player && TalkReplay::Arms(player->IsSneaking(), IsOurCompanion(actor), actor->IsDead(false), actor->GetHostileToActor(player))) {
 			pendingTalk = PendingTalk{ .npc = a_refId, .pressedAt = lastActivatedAt };
 		}
 	}

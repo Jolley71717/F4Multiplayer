@@ -73,3 +73,12 @@ TEST("talk replay: facing is the engine's heading, forward (sin, cos)")
 	// On top of it: facing.
 	CHECK(TalkReplay::Facing(5, 5, 2.0f, 5, 5) == 1.0f);
 }
+
+TEST("talk replay: only a talk arms it: no pickpocket, companion command, loot or hostile")
+{
+	CHECK(TalkReplay::Arms(false, false, false, false));
+	CHECK(!TalkReplay::Arms(true, false, false, false));  // sneaking: a pickpocket, a crime perhaps if played again
+	CHECK(!TalkReplay::Arms(false, true, false, false));  // our companion: its command mode
+	CHECK(!TalkReplay::Arms(false, false, true, false));  // dead: its loot
+	CHECK(!TalkReplay::Arms(false, false, false, true));  // hostile: no talk
+}
