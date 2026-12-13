@@ -86,6 +86,47 @@ namespace FriendBot
 		//    (+CEA9B0, id 2231448) for the movement. -1 leaves it as made.
 		constexpr REL::ID LOCATION_SET_RADIUS{ 2211917 };  // PackageLocation::SetRadius(radius) +764B50
 
+		// ---- the speed: applied to the player by the bot, as Travel applies it to anyone else ----
+		//
+		// The package's maxSpeed never reaches the player by itself (1.11.240):
+		//  - The Travel procedure's update (+7478E0, id 2211366) sets its actor's speed just before each path request through
+		//    +7494F0 (id 2211370), which returns at once for the player singleton. For anyone else it turns the running
+		//    package's preferred speed (ActorPackage+0x2B, when its modifiedPackageFlag has 0x2000) into moveMode bits
+		//    (+CEB110, id 2231460: walk 0 -> 0x40, jog 1 -> 0x1000, run 2 -> 0x80, fast walk 3 -> 0x2000; the rest of the
+		//    bits kept) and calls +D017A0 (id 2231849) with them. The package update +D18B90 (id 2232104) skips the player
+		//    the same way.
+		//  - +D017A0 (AIProcess*, Actor*, moveMode, usePackageSpeed) writes the moveMode (+CEB280, id 2231463) and puts the
+		//    speed level it gives (+C71180, id 2229870: 0x80 -> 2.0, 0x1000 -> 1.5, 0x2000 -> 1.25, else 1.0, between the
+		//    movement type's walk and run) into the actor's current path request's MovementParameters (+0x1C), which is
+		//    what the path follower goes by.
+		//  - Without it the player's path request takes its speed level only when it is made (+C9C030 -> +DC3500, id
+		//    2234327, from +C71180), from the moveMode PlayerControls writes every frame (+DDC640, id 2234818: 0xA0 or 0x60
+		//    plus the direction while moving, the gait bit run when PlayerControlsData::running or a gamepad, and no gait
+		//    bit at all while standing). Read so, a request made as the bot sets off, standing, holds level 1.0, a walk, while
+		//    the actor's DoUpdatePathingRequest (+CB22D0, id 2230524) moves its goal along with the leader without a new
+		//    level. Live: the bots went at 95 to 101 u/s whatever the package said, with the run toggle on (0xA6) or off
+		//    (0x66): a later moveMode does not reach the path follower.
+		//  - PlayerControls keeps running while the player is AI-driven this way: its handlers stop for 0xDFE bit 0 or
+		//    0xDFD bit 7 (+DDBE50, id 2234814, by +D70440 and +D703A0), and SetAIControlledPackage (+D6F180) sets 0xDFE
+		//    bit 1. So the run toggle still flips PlayerControlsData::running (+DE09B0, id 2234891), to no effect on the pace.
+		// So the bot makes the call Travel makes for an NPC, each frame it drives a follow: the moveMode +CEB110 gives for
+		// the chosen speed, to +D017A0. Nothing of the person's own is changed: the moveMode is PlayerControls' again next
+		// frame, and the MovementParameters belong to the path request, which goes with the package.
+		constexpr REL::ID SPEED_TO_MOVE_MODE{ 2231460 };  // ActorState: moveMode bits for a package speed +CEB110
+		constexpr REL::ID SET_MOVEMENT_SPEED{ 2231849 };  // AIProcess: moveMode and the path request's speed +D017A0
+
+		void ApplySpeed(RE::PlayerCharacter* a_player, PlayAlongPlan::Speed a_speed)
+		{
+			const auto process = a_player ? a_player->currentProcess : nullptr;
+			if (!process || !process->high) {
+				return;  // (+D017A0 returns at once without the high process data too, AIProcess+0x10)
+			}
+			static REL::Relocation<std::uint16_t (*)(RE::ActorState*, std::int8_t)>               moveMode{ SPEED_TO_MOVE_MODE };
+			static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, std::int32_t, bool)> setSpeed{ SET_MOVEMENT_SPEED };
+			const auto bits = moveMode(static_cast<RE::ActorState*>(a_player), static_cast<std::int8_t>(a_speed));
+			setSpeed(process, a_player, bits, false);
+		}
+
 		RE::TESPackage* MakePackage(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, float a_radius = 0.0f, std::int8_t a_speed = -1)
 		{
 			static REL::Relocation<RE::TESPackage* (*)(std::int32_t)>                 create{ CREATE_PACKAGE };
@@ -807,7 +848,9 @@ namespace FriendBot
 				const PlayAlongPlan::Point us{ facts.us.x, facts.us.y, facts.us.z };
 				const PlayAlongPlan::Point leader{ facts.hostAt.x, facts.hostAt.y, facts.hostAt.z };
 				behind = leaderAirborne ? PlayAlongPlan::Flat(us, leader) : PlayAlongPlan::Distance(us, leader);
-				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep);
+				const bool leaderRuns = leaderState && PlayAlongPlan::LeaderRuns((leaderState->flags & Protocol::kRunning) != 0,
+															(leaderState->flags & Protocol::kSneaking) != 0, leaderState->moveMode, leaderState->speed);
+				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep, leaderRuns, gap);
 			}
 			facts.radius = gap;
 			facts.speed = static_cast<std::int8_t>(speed);
@@ -896,6 +939,12 @@ namespace FriendBot
 				Aim(player);
 			}
 			break;
+		}
+
+		// Play-along: the chosen speed on the player's path, as the Travel procedure puts it on an NPC's and never on the
+		// player's (ApplySpeed), each frame the bot drives the follow package.
+		if (bot.Along() && aiDriven && madePackage != 0 && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && player) {
+			ApplySpeed(player, speed);
 		}
 
 		// Play-along: driven after the leader, farther than the gap and some, and not getting anywhere: a stuck move.

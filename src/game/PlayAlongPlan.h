@@ -163,7 +163,8 @@ namespace PlayAlongPlan
 	// run time, as the friend bot's, runs), and one read from a plugin older than form version 0x15 gets 2 too (its load,
 	// +759AE0). The running package copies it into its data (+CEA9B0, id 2231448) for the movement to read. Walk 0, jog 1,
 	// run 2; the engine's packages have no sprint (the Follow procedure's own speed-up, fFollowRunMaxSpeedupMultiplier, is
-	// the nearest it comes).
+	// the nearest it comes). For the player the Travel procedure never applies it (FriendBot.cpp, "the speed"): the bot
+	// applies it itself, with the engine's own call.
 	enum class Speed : std::int8_t
 	{
 		kWalk = 0,
@@ -186,13 +187,30 @@ namespace PlayAlongPlan
 
 	struct KeepSettings
 	{
-		float gap = 300.0f;            // the follow distance: the package's location radius, where the engine stops the player
-		float powerArmorGap = 450.0f;  // the leader in a power armor frame: room for its bulk
+		float gap = 200.0f;            // the follow distance: the package's location radius, where the engine stops the player
+		float powerArmorGap = 350.0f;  // the leader in a power armor frame: room for its bulk
 		float airborneGap = 1200.0f;   // the leader in the air (a vertibird): stay near on the ground below, measured flat
-		float jogFrom = 600.0f;        // this far behind or more: jog
-		float runFrom = 1100.0f;       // this far behind or more: run
-		float slowAfter = 150.0f;      // a speed is kept until this much nearer than where it began (no flicker at an edge)
+		float jogFrom = 300.0f;        // this far behind or more: jog
+		float runFrom = 450.0f;        // this far behind or more: run
+		float slowAfter = 100.0f;      // a speed is kept until this much nearer than where it began (no flicker at an edge)
 	};
+
+	// The leader runs (and does not sneak), from their latest state: the kRunning flag, the sprinting bit of their moveMode,
+	// or its running bit at a run's pace. The running bit alone is not enough: it is the run toggle (and any game with a
+	// gamepad sets it, PlayerControls' per-frame gait +DDC640, id 2234818), set at a walk's pace too (Gait.h, WalkPace).
+	// Senders today leave kRunning unset (net/Session.cpp sends the moveMode, the speed and kSneaking instead); it counts
+	// if one sets it.
+	inline constexpr std::uint16_t LEADER_RUNNING_BIT = 0x80;    // ActorState::moveMode's run (Gait::MOVE_RUNNING)
+	inline constexpr std::uint16_t LEADER_SPRINTING_BIT = 0x100;  // and sprint (Gait::MOVE_SPRINTING)
+	inline constexpr float         LEADER_RUN_PACE = 175.0f;      // a run's pace and over (Gait::RUN_PACE)
+
+	inline bool LeaderRuns(bool a_runningFlag, bool a_sneaking, std::uint16_t a_moveMode, float a_speed)
+	{
+		if (a_sneaking) {
+			return false;
+		}
+		return a_runningFlag || (a_moveMode & LEADER_SPRINTING_BIT) != 0 || ((a_moveMode & LEADER_RUNNING_BIT) != 0 && a_speed >= LEADER_RUN_PACE);
+	}
 
 	inline float GapFor(const KeepSettings& a_settings, bool a_powerArmor, bool a_airborne)
 	{
@@ -203,12 +221,15 @@ namespace PlayAlongPlan
 	}
 
 	// The package's speed for this distance behind the leader: faster at once, slower only a_settings.slowAfter inside the
-	// band's edge.
-	inline Speed ChooseSpeed(float a_distance, Speed a_now, const KeepSettings& a_settings)
+	// band's edge. A running leader (LeaderRuns) is run after from anywhere past the follow distance (a_gap, GapFor's).
+	inline Speed ChooseSpeed(float a_distance, Speed a_now, const KeepSettings& a_settings, bool a_leaderRuns = false, float a_gap = 0.0f)
 	{
 		const auto band = [&](float a_d) { return a_d >= a_settings.runFrom ? Speed::kRun : a_d >= a_settings.jogFrom ? Speed::kJog : Speed::kWalk; };
 		if (!std::isfinite(a_distance)) {
 			return a_now;
+		}
+		if (a_leaderRuns && a_distance > a_gap) {
+			return Speed::kRun;
 		}
 		const auto up = band(a_distance);
 		if (static_cast<int>(up) > static_cast<int>(a_now)) {

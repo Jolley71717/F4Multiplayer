@@ -48,9 +48,12 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
     obstacles). `follow N follow` uses the engine's Follow procedure instead, which crashed a friend's game once a
     stand-in went (FriendBotPlan.h); it is there to look into that, not to play on. Without `travel`, never a teleport:
     what moves the player is the game's movement.
-  - **Distance and speed.** The package's location radius is the follow distance (300 units; 450 behind a leader in power
-    armor), so the engine itself stops the player that far off. The package's preferred speed is chosen by how far behind
-    the bot is: walk near, jog from 600, run from 1100. The engine's packages have no sprint.
+  - **Distance and speed.** The package's location radius is the follow distance (200 units; 350 behind a leader in power
+    armor), so the engine itself stops the player that far off. The speed is chosen by how far behind the bot is: walk
+    near, jog from 300, run from 450, and run whenever the leader runs (not sneaking) and the bot is past the follow
+    distance. The engine never applies a package's speed to the player (its Travel procedure skips the player), so the bot
+    puts the speed on the player's path itself each frame, with the engine's own call; the person's run toggle is left
+    alone. The engine's packages have no sprint.
   - **Doors.** When the leader's state names another cell, the bot walks to where it last saw them, picks the load door
     there that leads where they went and activates it, as E does.
   - **Fast travel, out of range.** Where the leader can't be walked to (no door leads where they went, the door does not

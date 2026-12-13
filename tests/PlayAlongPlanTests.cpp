@@ -134,7 +134,8 @@ TEST("play-along: the follow distance grows for a frame and for the air")
 TEST("play-along: the package's speed goes up at once and down only well inside a band")
 {
 	const PlayAlongPlan::KeepSettings keep;
-	CHECK(PlayAlongPlan::ChooseSpeed(300.0f, Speed::kWalk, keep) == Speed::kWalk);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.gap + 50.0f, Speed::kWalk, keep) == Speed::kWalk);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.jogFrom - 1.0f, Speed::kWalk, keep) == Speed::kWalk);
 	CHECK(PlayAlongPlan::ChooseSpeed(keep.jogFrom, Speed::kWalk, keep) == Speed::kJog);
 	CHECK(PlayAlongPlan::ChooseSpeed(keep.runFrom + 1.0f, Speed::kWalk, keep) == Speed::kRun);
 	// Running, a little nearer than the run band: still running; well inside it: jogging; near: walking.
@@ -147,6 +148,65 @@ TEST("play-along: the package's speed goes up at once and down only well inside 
 	static_assert(static_cast<int>(Speed::kWalk) == 0);
 	static_assert(static_cast<int>(Speed::kJog) == 1);
 	static_assert(static_cast<int>(Speed::kRun) == 2);
+}
+
+TEST("play-along: the bots close in from near: the follow distance and the speed bands")
+{
+	const PlayAlongPlan::KeepSettings keep;
+	CHECK(keep.gap == 200.0f);
+	CHECK(keep.powerArmorGap == 350.0f);
+	CHECK(keep.jogFrom == 300.0f);
+	CHECK(keep.runFrom == 450.0f);
+	CHECK(keep.slowAfter == 100.0f);
+	// The bands begin past the follow distance, the run past the jog, and slowing down never reaches below the gap.
+	CHECK(keep.gap < keep.jogFrom);
+	CHECK(keep.jogFrom < keep.runFrom);
+	CHECK(keep.jogFrom - keep.slowAfter >= keep.gap);
+	CHECK(PlayAlongPlan::ChooseSpeed(460.0f, Speed::kWalk, keep) == Speed::kRun);
+	CHECK(PlayAlongPlan::ChooseSpeed(320.0f, Speed::kWalk, keep) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(360.0f, Speed::kRun, keep) == Speed::kRun);  // within slowAfter of the run band
+	CHECK(PlayAlongPlan::ChooseSpeed(340.0f, Speed::kRun, keep) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(190.0f, Speed::kJog, keep) == Speed::kWalk);
+}
+
+TEST("play-along: a running leader is run after from past the follow distance")
+{
+	const PlayAlongPlan::KeepSettings keep;
+	const float gap = PlayAlongPlan::GapFor(keep, false, false);
+	// Past the gap, even inside the walk band: run.
+	CHECK(PlayAlongPlan::ChooseSpeed(gap + 1.0f, Speed::kWalk, keep, true, gap) == Speed::kRun);
+	CHECK(PlayAlongPlan::ChooseSpeed(gap + 1.0f, Speed::kJog, keep, true, gap) == Speed::kRun);
+	// At or inside the gap: the bands as ever (the engine stops the player there anyway).
+	CHECK(PlayAlongPlan::ChooseSpeed(gap, Speed::kWalk, keep, true, gap) == Speed::kWalk);
+	CHECK(PlayAlongPlan::ChooseSpeed(gap - 50.0f, Speed::kRun, keep, true, gap) == Speed::kWalk);
+	// The leader stops running: down by the bands, slowAfter inside their edges.
+	CHECK(PlayAlongPlan::ChooseSpeed(gap + 50.0f, Speed::kRun, keep, false, gap) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(gap - 10.0f, Speed::kRun, keep, false, gap) == Speed::kWalk);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.runFrom - 50.0f, Speed::kRun, keep, false, gap) == Speed::kRun);
+	// Behind a frame the gap is wider.
+	const float frameGap = PlayAlongPlan::GapFor(keep, true, false);
+	CHECK(PlayAlongPlan::ChooseSpeed(frameGap - 10.0f, Speed::kWalk, keep, true, frameGap) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(frameGap + 10.0f, Speed::kWalk, keep, true, frameGap) == Speed::kRun);
+	// Unknown distance: as it was.
+	CHECK(PlayAlongPlan::ChooseSpeed(std::numeric_limits<float>::quiet_NaN(), Speed::kWalk, keep, true, gap) == Speed::kWalk);
+}
+
+TEST("play-along: whether the leader runs, from their state")
+{
+	using PlayAlongPlan::LeaderRuns;
+	// The kRunning flag, if a sender sets it.
+	CHECK(LeaderRuns(true, false, 0, 0.0f));
+	// The sprinting bit (live 0x1A6).
+	CHECK(LeaderRuns(false, false, 0x1A6, 120.0f));
+	// The running bit at a run's pace (live 0xA6 at 350 u/s), but not at a walk's (the run toggle, or a gamepad, at a walk).
+	CHECK(LeaderRuns(false, false, 0xA6, 350.0f));
+	CHECK(!LeaderRuns(false, false, 0xA6, 100.0f));
+	// Walking (0x66) or standing.
+	CHECK(!LeaderRuns(false, false, 0x66, 350.0f));
+	CHECK(!LeaderRuns(false, false, 0, 0.0f));
+	// Sneaking never counts, whatever the rest says.
+	CHECK(!LeaderRuns(true, true, 0x1A6, 350.0f));
+	CHECK(!LeaderRuns(false, true, 0xA6, 350.0f));
 }
 
 TEST("play-along: the leader is airborne only after their in-air flag holds")
