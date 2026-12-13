@@ -317,6 +317,9 @@ menumove)
 		rwalk vm "$V" 110 || true
 		for it in $ITEMS; do dc vm "console player.additem ${it%%:*} ${it##*:}" >/dev/null; done; sleep 2
 		for it in $ITEMS; do W0[${it%%:*}]=$(whole "${it%%:*}" "$V"); done
+		# The pockets after the additem, before the put: a weapon given by console can come with some of its ammunition, so the
+		# want counts from here (the copy still empty), not from before the additem (P0, what the clean-up goes back to).
+		declare -A PA=(); for it in $ITEMS; do PA[${it%%:*}]=$(n_of vm $PLAYER "${it%%:*}"); done
 		for it in $ITEMS; do echo "  put ${it%%:*} x${it##*:}: $(dc vm "storage put $V ${it%%:*} ${it##*:}" | cut -c1-100)"; sleep 0.5; done; sleep 6
 		echo "  the VM's copy $V before the scrap:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm "$V" "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done); the host's crate:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host "$H" "${it%%:*}")"; done); the host's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host $BENCH "${it%%:*}")"; done)"
 		# The host's crate's share (the stacks shared with it) is the host's piece's, never the VM's: the scrap must bring the
@@ -341,13 +344,13 @@ menumove)
 		[ -n "$other" ] && { echo "  FAIL: during the try the VM activated something other than its copy: $other"; rsince vm "menumove-$try" | grep -E 'Equipment: .*container menu|our player activated' | head -12 | sed 's/^/    /'; bad=1; }
 		line=""
 		for it in $ITEMS; do id=${it%%:*}; sh=${SH[$id]:-0}; own=$(( ${it##*:} - sh )); [ $own -lt 0 ] && own=0
-			want=$(( ${P0[$id]} + own )); have=$(n_of vm $PLAYER "$id"); w1=$(whole "$id" ""); ww=$(( ${W0[$id]} - sh ))
+			want=$(( ${PA[$id]} - ${it##*:} + own )); have=$(n_of vm $PLAYER "$id"); w1=$(whole "$id" ""); ww=$(( ${W0[$id]} - sh ))
 			line+=" $id:$have/$want(share $sh; whole ${W0[$id]}->$w1, want $ww)"
 			[ "$have" = "$want" ] && [ "$w1" = "$ww" ] || bad=1
 			[ "$have" -gt "$want" ] && [ "$sh" -gt 0 ] && line+="[the share reached the pockets]"
 			[ "$have" -gt "${P0[$id]}" ] && dc vm "console player.removeitem $id $((have - ${P0[$id]}))" >/dev/null; done
 		echo "  after the scrap, the host's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host $BENCH "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done)"
-		echo "  try $try ($hit; the menu-closed line seen $closed time(s)): the VM's pockets now/want (want: before + put - the host's crate's share), and pockets + the VM's workbench + the copy before/after:$line; transfersRefusedOnGone $g0 -> $g1"
+		echo "  try $try ($hit; the menu-closed line seen $closed time(s)): the VM's pockets now/want (want: after the additem - put + the VM's own, i.e. put less the host crate's share), and pockets + the VM's workbench + the copy before/after:$line; transfersRefusedOnGone $g0 -> $g1"
 		[ $bad = 1 ] && { echo "something was lost or doubled, or another container was reached"; break; }
 		[ $hits -gt 0 ] && break
 	done
