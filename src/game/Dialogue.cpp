@@ -382,8 +382,10 @@ namespace Dialogue
 		bool       engineWay = false;
 		if (topics->menuOpen && live) {
 			SpeakerShutMenu(topics, nullptr, PlayerScene(), true);  // no speaker: the manager's own, as the Goodbye passes it
-			engineWay = true;
-			++endedEngineWay;
+			// It ended the conversation only if the menu closed: it does nothing when the scene is not the player's or the speaker
+			// does not resolve, and then the speaker's side is taken off the old way below.
+			engineWay = !topics->menuOpen;
+			endedEngineWay += engineWay ? 1 : 0;
 		}
 		if (live) {
 			if (!engineWay) {
