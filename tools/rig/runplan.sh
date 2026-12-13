@@ -374,7 +374,7 @@ cd "$RIG_DIR/../.." || die "no repository around $RIG_DIR"   # gh reads the repo
 plan_load "$PLAN" || die "the plan does not read (above)"
 RESTORE=${RESTORE:-$PLAN_RESTORE}; OWNER=${OWNER:-runplan-$PLAN_NAME}
 # "latest": the newest release releases.lock names (tools/promote.ps1 writes each release's line)
-[ "$RESTORE" = latest ] && RESTORE=$(tr -d '\r' < "$RIG_DIR/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | sort -V | tail -1)
+[ "$RESTORE" = latest ] && RESTORE=$(tr -d '\r' < "$RIG_DIR/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | grep -v -- '-rc' | sort -V | tail -1)   # an rc's line (its gate) is never the restore point
 [ -n "$RESTORE" ] || die "tools/rig/releases.lock names no release to put back"
 [ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
 [ -n "$PLAN_PR" ] || die "no build: the plan names no pr"
