@@ -12,7 +12,7 @@
 // - A copy is a puppet: its combat update never runs here (PuppetCombat.h), so it is out of combat in our game. Handed its
 //   own AI at the takeover, it takes seconds to find the fight by itself, at the full out-of-combat rate meanwhile.
 // So at the takeover of a copy in a fight, its fight is started at once as Papyrus's Actor.StartCombat does (+10FBD30 ->
-// the task queue's start-combat +C46B90, ID 2229207: queued, any thread) against the foe picked here, and until the engine
+// the task queue's start-combat +C46B90, ID 2229207: queued, any thread) against the foe picked here (only one our player fought: PickFoe), and until the engine
 // has it in combat its health regen is paused every frame (+D0D2B0, ID 2232004: the process's pause for an actor value,
 // raised only, capped at fHealthRegenDelayMax), for HOLD_MAX at most. Kept free of the game so it can be tested.
 namespace TakeoverFight
@@ -46,18 +46,20 @@ namespace TakeoverFight
 		kOldRunner,  // its old runner's stand-in here (the player whose game ran it: what it fought there, most likely)
 	};
 
-	// Who its fight is started against. Its old runner's game does not say what it fought, so: our player when we fought it
-	// and it is hostile to us (the hit that took it over); else its old runner's player, if it is hostile to them; else our
-	// player, if it is hostile to us; else nobody.
+	// Who its fight is started against: only one our player fought (the hit that took it over) has a fight started. Its old
+	// runner's game does not say whether it was in combat there (ActorState has no such flag), and a weapon out alone is no
+	// fight (an alert NPC, a talk-first standoff): forced into combat with us it would end a sneak or a talk the player never
+	// started. Those only have their regen held, and their AI finds its fight itself, if any. Fought by us: our player if it
+	// is hostile to us; else its old runner's player, if it is hostile to them; else nobody.
 	constexpr Foe PickFoe(bool a_foughtByUs, bool a_hostileToUs, bool a_hostileToOldRunner)
 	{
-		if (a_foughtByUs && a_hostileToUs) {
+		if (!a_foughtByUs) {
+			return Foe::kNone;
+		}
+		if (a_hostileToUs) {
 			return Foe::kOurPlayer;
 		}
-		if (a_hostileToOldRunner) {
-			return Foe::kOldRunner;
-		}
-		return a_hostileToUs ? Foe::kOurPlayer : Foe::kNone;
+		return a_hostileToOldRunner ? Foe::kOldRunner : Foe::kNone;
 	}
 
 	enum class Hold
