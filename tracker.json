@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T02:18:04+00:00",
+ "updated": "2026-12-13T03:41:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -276,8 +276,8 @@
    "title": "A container's menu stays open on a copy deleted by the friend's scrap, and an item stored there is lost",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "PR 932: the menu closes when its container goes"
+   "stage": 2,
+   "note": "Half fixed: the menu now closes when the container goes (merged). The guard that keeps an item from being lost is in a new fix."
   },
   {
    "id": "13e5",
