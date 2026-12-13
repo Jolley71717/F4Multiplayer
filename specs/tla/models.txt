@@ -1,9 +1,10 @@
 # The TLC models CI runs (.github/workflows/tla.yml), and what each must give. One per line:
 #   <config.cfg> <Spec> <timeout in minutes> pass
-#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant>
+#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant or the model's one PROPERTY>
 # pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
-# as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
-# code or the spec changed, and README.md's findings and results table need updating with it.
+# as that invariant's violation (or, for a model whose only PROPERTY is that temporal formula, its violation).
+# A model that gives anything else fails the run: a finding that stops violating means the code or the spec changed,
+# and README.md's findings and results table need updating with it.
 ItemPickup.cfg                    ItemPickup   10  violates NoDupeAtRest
 ItemPickup_Calm.cfg               ItemPickup   10  pass
 ItemPickup_TakeOverwriteDupe.cfg  ItemPickup   10  violates NoDupeAtRest
@@ -258,3 +259,9 @@ CopyStash_ResentClaim.cfg         CopyStash    1   violates StashStays
 CopyStash_FixClaim.cfg            CopyStash    1   pass
 CopyStash_FixRefind.cfg           CopyStash    1   pass
 CopyStash_Fixed.cfg               CopyStash    1   pass
+# A stand-in the engine's movement step moves, frame by frame, its graph's locomotion (README.md: EngineDrive)
+EngineDrive_Calm.cfg              EngineDrive  1   pass
+EngineDrive_Hitch.cfg             EngineDrive  1   violates NoSnapInReach
+EngineDrive_HitchBurst.cfg        EngineDrive  1   violates NoSnapBurst
+EngineDrive_HitchLoop.cfg         EngineDrive  1   violates LocoHeld
+EngineDrive_FixHitch.cfg          EngineDrive  1   pass

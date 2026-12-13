@@ -28,6 +28,12 @@ while read -r cfg spec minutes expect inv rest <&3; do
 	seconds=$(( $(date +%s) - start ))
 	out="traces/$name.out"
 	violated="$(sed -nE 's/^Error: Invariant ([A-Za-z0-9_]+) is violated.*/\1/p' "$out" | head -n 1)"
+	# a temporal property's violation names no property: it is the model's one PROPERTY (tools/check-files.sh checks it has one)
+	if [ -z "$violated" ] && grep -q '^Error: Temporal properties were violated' "$out"; then
+		violated="$(tr -d '\r' < "$cfg" | awk '/^PROPERT(Y|IES)([[:space:]]|$)/ { on = 1; for (i = 2; i <= NF; i++) print $i; next }
+			/^[^[:space:]]/ { on = 0 } on { print $1 }')"
+		[ "$(printf '%s\n' "$violated" | grep -c .)" = 1 ] || violated="a temporal property"
+	fi
 	if [ -n "$violated" ]; then
 		got="violates $violated"
 	elif grep -q 'No error has been found' "$out"; then

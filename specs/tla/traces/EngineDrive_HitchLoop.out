@@ -1,0 +1,214 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 92 and seed 1763810592308731246 with 4 workers on 16 cores with 7081MB heap and 64MB offheap memory [pid: 444] (Windows 11 10.0 amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\F4Multiplayer\.claude\worktrees\agent-a7e8b9257a6bff865\specs\tla\EngineDrive.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module EngineDrive
+Starting... (2026-12-13 00:54:52)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 00:54:53.
+Progress(9) at 2026-12-13 00:54:53: 76,137 states generated, 2,751 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 2751 total distinct states at (2026-12-13 00:54:53)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ long = FALSE
+/\ speedLow = TRUE
+/\ stopLeft = 0
+/\ graph = "idle"
+/\ offXY = 0
+/\ acted = "none"
+/\ resyncIn = 0
+/\ offZ = 0
+/\ told = FALSE
+/\ calm = 6
+/\ gap = 5
+/\ snap = "none"
+/\ since = 5
+
+State 2: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = TRUE
+/\ graph = "loco"
+/\ offXY = 1
+/\ resyncIn = 3
+/\ offZ = 1
+/\ told = TRUE
+/\ calm = 0
+/\ snap = "stall"
+/\ since = 0
+
+State 3: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = FALSE
+/\ speedLow = FALSE
+/\ offXY = 9
+/\ acted = "startRefused"
+/\ resyncIn = 2
+/\ calm = 1
+/\ snap = "jump"
+/\ since = 1
+
+State 4: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 1
+/\ acted = "none"
+/\ resyncIn = 1
+/\ calm = 2
+/\ snap = "none"
+/\ since = 2
+
+State 5: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ resyncIn = 3
+/\ calm = 3
+/\ since = 3
+
+State 6: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 0
+/\ resyncIn = 2
+/\ calm = 4
+/\ since = 4
+
+State 7: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ resyncIn = 1
+/\ offZ = 2
+/\ calm = 5
+/\ since = 5
+
+State 8: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ resyncIn = 3
+/\ offZ = 1
+/\ calm = 6
+
+State 9: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = TRUE
+/\ offXY = 1
+/\ resyncIn = 1
+/\ offZ = 0
+/\ calm = 0
+/\ snap = "stall"
+/\ since = 0
+
+State 10: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = FALSE
+/\ resyncIn = 3
+/\ calm = 1
+/\ snap = "none"
+/\ since = 1
+
+State 11: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 2
+/\ resyncIn = 2
+/\ calm = 2
+/\ since = 2
+
+State 12: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 3
+/\ resyncIn = 1
+/\ calm = 3
+/\ since = 3
+
+State 13: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 2
+/\ resyncIn = 3
+/\ offZ = 1
+/\ calm = 4
+/\ since = 4
+
+State 14: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 3
+/\ resyncIn = 2
+/\ calm = 5
+/\ since = 5
+
+State 15: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 4
+/\ resyncIn = 1
+/\ offZ = 0
+/\ calm = 6
+
+State 16: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = TRUE
+/\ speedLow = TRUE
+/\ stopLeft = 2
+/\ graph = "stopping"
+/\ acted = "stop"
+/\ resyncIn = 3
+/\ offZ = 1
+/\ calm = 0
+/\ snap = "stall"
+/\ since = 0
+
+State 17: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = FALSE
+/\ speedLow = FALSE
+/\ stopLeft = 1
+/\ offXY = 1
+/\ acted = "startRefused"
+/\ resyncIn = 2
+/\ calm = 1
+/\ snap = "none"
+/\ since = 1
+
+State 18: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ stopLeft = 0
+/\ graph = "idle"
+/\ acted = "none"
+/\ resyncIn = 1
+/\ calm = 2
+/\ since = 2
+
+State 19: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ graph = "loco"
+/\ offXY = 2
+/\ acted = "resent"
+/\ resyncIn = 3
+/\ offZ = 2
+/\ calm = 3
+/\ since = 3
+
+State 20: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ acted = "none"
+/\ resyncIn = 2
+/\ calm = 4
+/\ since = 4
+
+State 21: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 3
+/\ resyncIn = 1
+/\ offZ = 1
+/\ calm = 5
+/\ since = 5
+
+State 22: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ resyncIn = 3
+/\ offZ = 0
+/\ calm = 6
+
+State 23: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ offXY = 4
+/\ resyncIn = 2
+
+State 24: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = TRUE
+/\ offXY = 2
+/\ resyncIn = 3
+/\ offZ = 1
+/\ calm = 0
+/\ snap = "stall"
+/\ since = 0
+
+State 25: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+/\ long = FALSE
+/\ offXY = 0
+/\ resyncIn = 2
+/\ offZ = 0
+/\ calm = 1
+/\ snap = "none"
+/\ since = 1
+
+Back to state 4: <Frame line 189, col 5 to line 233, col 87 of module EngineDrive>
+
+Finished checking temporal properties in 00s at 2026-12-13 00:54:53
+76137 states generated, 2751 distinct states found, 0 states left on queue.
+Finished in 00s at (2026-12-13 00:54:53)
