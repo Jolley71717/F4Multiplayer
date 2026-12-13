@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T23:01:27+00:00",
+ "updated": "2026-12-13T23:36:26+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1053,8 +1053,9 @@
    "title": "Settlements: copies of a few pieces leave furniture markers in the friend's save every session",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "Fix in PR 989: a copy's markers are removed with it",
+   "pr": 989
   },
   {
    "id": "4mhu",
