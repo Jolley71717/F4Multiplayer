@@ -690,6 +690,19 @@ namespace FriendBot
 		target.reset();
 	}
 
+	std::string FollowOff()
+	{
+		const bool following = Following();
+		StopFollow("follow off");
+		const std::string_view done = following ? "follow off" : "follow was not on";
+		if (bot.On()) {
+			// The friend bot of old (friendbot on), not play-along's follow: follow off leaves it as it is.
+			return std::format("{}; the friend bot (friendbot on) still drives this player after player {}: friendbot off stops it; {}", done, bot.Player(),
+				Status());
+		}
+		return std::format("{}; the friend bot drives nothing; {}", done, Status());
+	}
+
 	bool Following()
 	{
 		return bot.On() && bot.Along();

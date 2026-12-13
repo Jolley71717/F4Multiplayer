@@ -225,8 +225,13 @@ namespace PlayAlong
 		case PlayAlongPlan::FollowCommand::Kind::kStatus:
 			return FriendBot::FollowStatus();
 		case PlayAlongPlan::FollowCommand::Kind::kOff:
-			FriendBot::StopFollow("follow off");
-			return "follow off; " + FriendBot::FollowStatus();
+			{
+				auto reply = FriendBot::FollowOff();
+				if (patrol) {
+					reply += std::format("; patrol {} still drives the pad: patrol off stops it", patrol->Of().name);
+				}
+				return reply;
+			}
 		case PlayAlongPlan::FollowCommand::Kind::kOn:
 			StopPatrol("follow");
 			return FriendBot::Follow(command.player, command.followProcedure, command.allowTravel);

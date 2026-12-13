@@ -23,6 +23,9 @@ namespace FriendBot
 	std::string Follow(std::uint32_t a_player, bool a_followProcedure, bool a_allowTravel);
 	// Play-along's follow off (a no-op unless it is on): the player let go of at once.
 	void StopFollow(std::string_view a_why);
+	// The dev command `follow off`: StopFollow, answered with what still drives the player (the friend bot of old, turned
+	// on with `friendbot on`, is not play-along's follow and keeps driving). Main thread.
+	std::string FollowOff();
 	[[nodiscard]] bool Following();
 	// `assist on|off`: with play-along's follow, fight what the leader fights (PlayAlongPlan::PickAssistTarget), the weapon
 	// drawn and the trigger in bursts.

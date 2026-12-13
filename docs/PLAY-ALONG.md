@@ -37,7 +37,8 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
 
 ## The commands (dev channel)
 
-- `follow <player N | N> [travel] [follow]`: follow that player, walking only unless `travel` is given (below). `follow off` stops;
+- `follow <player N | N> [travel] [follow]`: follow that player, walking only unless `travel` is given (below). `follow off`
+  stops it and says what still drives the player (the friend bot of `friendbot on`, a patrol), if anything;
   `follow` alone gives the state (the friend bot's status line with `along=on assist= speed= stuck= travel=on|off
   travels=`).
   - **How it moves.** The engine's own AI movement, as it moves a companion or an NPC: the player is AI-driven
