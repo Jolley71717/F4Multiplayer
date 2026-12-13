@@ -159,9 +159,9 @@ namespace QuestFacts
 	// Every byte AddScript copies is counted (a held string as its object and its text, a map's entry as its node too), so
 	// that a file made to name one long string many times, or to list many objects of one name, is refused before anything
 	// of it is copied.
-	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held)
+	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held, std::size_t a_most)
 	{
-		const std::size_t limit = kHeldPerByte * a_script.fileSize + 65536;
+		const std::size_t limit = std::min(kHeldPerByte * a_script.fileSize + 65536, a_most);
 		const auto        held = [](std::string_view a_text) { return sizeof(std::string) + a_text.size(); };
 		constexpr std::size_t node = 64;  // a map's or a deque's own bytes for an entry, about
 		std::size_t       size = 0;

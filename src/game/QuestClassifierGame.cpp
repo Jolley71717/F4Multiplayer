@@ -15,11 +15,13 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <format>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -38,10 +40,13 @@ namespace QuestClassifierGame
 		// The four masters, in StageRules::File's order: their quests keep their hand rows, and are judged only to compare.
 		constexpr std::array<std::string_view, 4> MASTERS{ "Fallout4.esm", "DLCCoast.esm", "DLCRobot.esm", "DLCNukaWorld.esm" };
 
-		constexpr std::size_t MAX_SCRIPTS = 8000;           // read for one load order; past it, a script is as one that could not be read
-		constexpr std::uint64_t MAX_SCRIPT_BYTES = 8 << 20;  // a .pex bigger than this is not read (the base game's biggest is under 300 KB)
-		constexpr std::size_t MAX_STAGE_LINES = 5000;      // logged; the rest are kept for the dev command
-		constexpr auto        TIME_BUDGET = std::chrono::minutes(2);
+		constexpr std::size_t   MAX_SCRIPTS = 8000;           // read for one load order; past it, a script is as one that could not be read
+		constexpr std::uint64_t MAX_SCRIPT_BYTES = 8 << 20;   // a .pex bigger than this is not read (the base game's biggest is under 300 KB)
+		constexpr std::size_t   MAX_HELD = 256 << 20;         // the facts of all the scripts read, as AddScript counts them
+		constexpr std::size_t   MAX_STAGE_LINES = 5000;       // logged; the rest are counted
+		constexpr std::size_t   MAX_WARNINGS = 20;            // scripts named in the log that were there but could not be read
+		constexpr auto          TIME_BUDGET = std::chrono::minutes(2);  // reading and judging, in all
+		constexpr auto          STOP_WAIT = std::chrono::seconds(10);   // at quit, for the worker to leave its script or stage
 
 		struct QuestInfo
 		{
@@ -63,21 +68,29 @@ namespace QuestClassifierGame
 			std::map<Form, QuestInfo>             quests;
 			std::map<std::uint32_t, std::uint8_t> masterOf;  // a master's load index -> StageRules::File
 			std::size_t                           bound = 0;  // quests with a script bound
-			bool                                  masters = false;
+			bool                                  dev = false;  // the developer channel: the masters judged, the lines kept
 		};
 
 		std::atomic<bool> stopping{ false };
 		std::atomic<bool> begun{ false };
 
 		std::mutex                               resultsLock;
-		std::map<Form, std::vector<std::string>> blocks;  // each judged quest's lines
-		std::string                              progress = "not started (it starts at data load)";
+		std::map<Form, std::vector<std::string>> blocks;  // each judged quest's lines, with the developer channel on
+		std::string                              progress = "not started (it starts at the first game loaded)";
+
+		// the worker, and whether it has finished (Stop waits for it)
+		std::mutex              workerLock;
+		std::condition_variable workerDone;
+		std::thread*            worker = nullptr;  // never destroyed while joinable: Stop joins or detaches it, and one never stopped is left
+		bool                    finished = false;
 
 		void SetProgress(std::string a_text)
 		{
 			std::scoped_lock lock{ resultsLock };
 			progress = std::move(a_text);
 		}
+
+		bool On() { return Config::Get().questClassifierShadow; }
 
 		// questscan's Bare: a variable's name without its :: and _var (::MQ203_var is MQ203)
 		std::string Bare(std::string_view a_var)
@@ -140,19 +153,32 @@ namespace QuestClassifierGame
 			}
 		}
 
-		// The scripts bound to a quest, and its scripts' object properties' forms into a_quest (the first with forms of
-		// each name stays, as questscan keeps the first of a VMAD's).
-		std::vector<std::string> BoundTo(RE::TESQuest* a_quest, QuestFacts::Quest& a_facts)
+		RE::BSTSmartPointer<RE::BSScript::IVirtualMachine> VM()
 		{
-			std::vector<std::string> names;
-			const auto               game = RE::GameVM::GetSingleton();
-			const auto               vm = game ? game->GetVM() : nullptr;
-			if (!vm) {
-				return names;
-			}
-			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto game = RE::GameVM::GetSingleton();
+			return game ? game->GetVM() : nullptr;
+		}
+
+		// The VM's handle of a quest, or none (no VM, or the empty handle).
+		std::optional<std::uint64_t> HandleOf(RE::BSScript::IVirtualMachine& a_vm, RE::TESQuest* a_quest)
+		{
+			const auto& handles = a_vm.GetObjectHandlePolicy();
 			const auto  handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESQuest>(), a_quest);
 			if (handle == handles.EmptyHandle()) {
+				return std::nullopt;
+			}
+			return handle;
+		}
+
+		// On the main thread: the scripts bound to a quest, and its scripts' object properties' forms into a_facts (the first
+		// with forms of each name stays, as questscan keeps the first of a VMAD's). ForEachBoundObject (+211A4A0) calls back
+		// under the VM's lock of the bound scripts; each property's variable is copied by the VM's GetVariableValue
+		// (+211BDC0), as the game reads one, and read from the copy (which holds what it points to).
+		std::vector<std::string> BoundTo(RE::BSScript::IVirtualMachine& a_vm, RE::TESQuest* a_quest, QuestFacts::Quest& a_facts)
+		{
+			std::vector<std::string> names;
+			const auto               handle = HandleOf(a_vm, a_quest);
+			if (!handle) {
 				return names;
 			}
 			const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object* a_object) {
@@ -162,17 +188,19 @@ namespace QuestClassifierGame
 					return Papyrus::BOUND_NEXT;
 				}
 				names.emplace_back(name);
+				const RE::BSTSmartPointer<RE::BSScript::Object> self{ a_object };
 				for (const RE::BSScript::ObjectTypeInfo* cls = type; cls; cls = cls->GetParent()) {
 					const auto* properties = cls->GetPropertyIter();
 					for (std::uint32_t p = 0; properties && p < cls->GetNumProperties(); ++p) {
-						const char* property = properties[p].name.c_str();
-						if (!property || !*property || a_facts.properties.contains(property)) {
+						const char*         property = properties[p].name.c_str();
+						const std::uint32_t index = properties[p].info.autoVarIndex;
+						if (!property || !*property || index == static_cast<std::uint32_t>(-1) || a_facts.properties.contains(property)) {
 							continue;
 						}
-						const auto* var = a_object->GetProperty(properties[p].name);
-						std::vector<Form> forms;
-						if (var) {
-							FormsOf(*var, forms);
+						RE::BSScript::Variable var;
+						std::vector<Form>      forms;
+						if (Papyrus::detail::GetVariableValue(&a_vm, self, index, var)) {  // by its slot: CommonLibF4 overloads it
+							FormsOf(var, forms);
 						}
 						if (!forms.empty()) {
 							a_facts.properties.emplace(property, std::move(forms));
@@ -181,8 +209,37 @@ namespace QuestClassifierGame
 				}
 				return Papyrus::BOUND_NEXT;
 			} };
-			vm->ForEachBoundObject(handle, visit);
+			a_vm.ForEachBoundObject(*handle, visit);
 			return names;
+		}
+
+		// On the main thread: how many quests have a script bound, of how many.
+		std::pair<std::size_t, std::size_t> BoundCount()
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto vm = VM();
+			if (!handler || !vm) {
+				return {};
+			}
+			std::size_t bound = 0, quests = 0;
+			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
+				if (!quest) {
+					continue;
+				}
+				++quests;
+				const auto handle = HandleOf(*vm, quest);
+				if (!handle) {
+					continue;
+				}
+				bool any = false;
+				const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object*) {
+					any = true;
+					return RE::BSContainer::ForEachResult::kStop;
+				} };
+				vm->ForEachBoundObject(*handle, visit);
+				bound += any;
+			}
+			return { bound, quests };
 		}
 
 		// On the main thread: every quest's facts, the factions, and which quests are to be judged.
@@ -190,7 +247,8 @@ namespace QuestClassifierGame
 		{
 			auto       g = std::make_unique<Gathered>();
 			const auto handler = RE::TESDataHandler::GetSingleton();
-			if (!handler) {
+			const auto vm = VM();
+			if (!handler || !vm) {
 				return g;
 			}
 			for (std::size_t k = 0; k < MASTERS.size(); ++k) {
@@ -198,7 +256,7 @@ namespace QuestClassifierGame
 					g->masterOf[file->compileIndex] = static_cast<std::uint8_t>(k);
 				}
 			}
-			g->masters = Config::Get().devChannel;
+			g->dev = Config::Get().devChannel;
 			g->world.scenesRead = false;
 			std::map<std::string, std::set<Form>, QuestFacts::CaseLess> attached;  // script -> the quests it is bound to
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
@@ -234,13 +292,15 @@ namespace QuestClassifierGame
 				}
 				std::ranges::sort(info.stages);
 				info.stages.erase(std::ranges::unique(info.stages).begin(), info.stages.end());
-				info.scripts = BoundTo(quest, facts);
+				info.scripts = BoundTo(*vm, quest, facts);
+				facts.scripts = info.scripts;
 				g->bound += !info.scripts.empty();
 				for (const auto& s : info.scripts) {
 					attached[s].insert(form);
 				}
 				g->quests.emplace(form, std::move(info));
 			}
+			g->world.scriptsBound = g->bound > 0;
 			for (const auto& [script, quests] : attached) {
 				if (quests.size() == 1) {
 					g->world.scriptQuests.emplace(script, *quests.begin());  // the one quest a script is attached to
@@ -254,9 +314,11 @@ namespace QuestClassifierGame
 			return g;
 		}
 
-		// A script's .pex as the game's script loader opens it (+10DCEB0): "Scripts/<name>.pex", ':' made '\'.
-		std::optional<std::vector<std::byte>> ReadScript(std::string_view a_name)
+		// A script's .pex as the game's script loader opens it (+10DCEB0): "Scripts/<name>.pex", ':' made '\'. None with
+		// a_why empty: no such file; with a_why: there, but not read.
+		std::optional<std::vector<std::byte>> ReadScript(std::string_view a_name, std::string& a_why)
 		{
+			a_why.clear();
 			std::string path = "Scripts/";
 			for (const char c : a_name) {
 				path.push_back(c == ':' ? '\\' : c);
@@ -271,10 +333,12 @@ namespace QuestClassifierGame
 			}
 			const std::uint64_t size = stream->totalSize;
 			std::optional<std::vector<std::byte>> bytes;
-			if (size > 0 && size <= MAX_SCRIPT_BYTES) {
+			if (size == 0 || size > MAX_SCRIPT_BYTES) {
+				a_why = size ? std::format("{} bytes, over the most read ({})", size, MAX_SCRIPT_BYTES) : "empty";
+			} else {
 				bytes.emplace(static_cast<std::size_t>(size));
 				std::uint64_t have = 0;
-				while (have < size) {
+				while (have < size && !stopping.load(std::memory_order_relaxed)) {
 					std::uint64_t read = 0;
 					if (stream->DoRead(bytes->data() + have, size - have, read) != RE::BSResource::ErrorCode::kNone || read == 0) {
 						break;
@@ -282,6 +346,7 @@ namespace QuestClassifierGame
 					have += read;
 				}
 				if (have != size) {
+					a_why = std::format("read {} of its {} bytes", have, size);
 					bytes.reset();
 				}
 			}
@@ -324,27 +389,47 @@ namespace QuestClassifierGame
 				}
 			}
 
-			void Run()
+			// Reads until nothing is left, the game quits or a_deadline passes; a script not read for a limit (the count,
+			// the bytes held, the time) is as one that could not be read.
+			void Run(Clock::time_point a_deadline)
 			{
 				while (!todo.empty() && !stopping.load(std::memory_order_relaxed)) {
+					if (Clock::now() > a_deadline) {
+						late = true;
+						for (auto& name : todo) {
+							g.world.unread.insert(std::move(name));
+						}
+						skipped += todo.size();
+						todo.clear();
+						break;
+					}
 					const auto name = std::move(todo.front());
 					todo.pop_front();
-					if (read + failed >= MAX_SCRIPTS) {
+					if (read + missing + failed >= MAX_SCRIPTS || held >= MAX_HELD) {
 						g.world.unread.insert(name);
 						++skipped;
 						continue;
 					}
-					const auto  bytes = ReadScript(name);
-					std::string error;
-					auto        script = bytes ? Pex::Read(*bytes, &error) : std::nullopt;
-					if (!script || !QuestFacts::AddScript(g.world, *script, error)) {
-						g.world.unread.insert(name);
-						if (bytes && ++failed <= 20) {
-							REX::WARN("QuestClassifier: {}.pex: {}", name, error);
-						}
-						failed += !bytes;
+					std::string why;
+					const auto  bytes = ReadScript(name, why);
+					if (!bytes && why.empty()) {
+						g.world.unread.insert(name);  // a script the game names with no file: the game's natives, mostly
+						++missing;
 						continue;
 					}
+					std::optional<Pex::Script> script;
+					std::size_t                added = 0;
+					if (bytes) {
+						script = Pex::Read(*bytes, &why);
+					}
+					if (!script || !QuestFacts::AddScript(g.world, *script, why, &added, MAX_HELD - held)) {
+						g.world.unread.insert(name);
+						if (++failed <= MAX_WARNINGS) {
+							REX::WARN("QuestClassifier: {}.pex: {}", name, why);
+						}
+						continue;
+					}
+					held += added;
 					++read;
 					for (const auto& o : script->objects) {
 						Script(o.parent);
@@ -409,12 +494,16 @@ namespace QuestClassifierGame
 				}
 			}
 
-			Gathered&                                           g;
-			std::set<Form>                                      quests;  // whose scripts were asked for
-			std::set<std::string, QuestFacts::CaseLess>         tried;
-			std::deque<std::string>                             todo;
-			std::size_t                                         read = 0, failed = 0, skipped = 0;  // scripts read, not read (no file, or refused), past MAX_SCRIPTS
-			QuestFacts::ByName<Form>                            byEditorId;
+			Gathered&                                   g;
+			std::set<Form>                              quests;  // whose scripts were asked for
+			std::set<std::string, QuestFacts::CaseLess> tried;
+			std::deque<std::string>                     todo;
+			// scripts read; with no file; there but refused (too big, not a .pex, or past the bytes held); not tried for a
+			// limit (MAX_SCRIPTS, MAX_HELD, the time)
+			std::size_t              read = 0, missing = 0, failed = 0, skipped = 0;
+			std::size_t              held = 0;  // bytes of facts, as AddScript counts them
+			bool                     late = false;  // stopped at the time budget
+			QuestFacts::ByName<Form> byEditorId;
 
 		private:
 			static bool IsPlain(std::string_view a_type)
@@ -473,11 +562,12 @@ namespace QuestClassifierGame
 		{
 			auto&      g = *a_g;
 			const auto start = Clock::now();
+			const auto deadline = start + TIME_BUDGET;
 			Reader     reader{ g };
 			for (const auto& [form, quest] : g.world.quests) {
 				reader.byEditorId.emplace(quest.editorId, form);
 			}
-			std::vector<Form> mods, masters;
+			std::vector<Form>     mods, masters;
 			std::set<std::string> plugins;
 			for (const auto& [form, info] : g.quests) {
 				if (!info.shared || info.stages.empty()) {
@@ -486,7 +576,7 @@ namespace QuestClassifierGame
 				if (info.master < 0) {
 					mods.push_back(form);
 					plugins.insert(info.plugin);
-				} else if (g.masters) {
+				} else if (g.dev) {
 					masters.push_back(form);
 				}
 			}
@@ -496,41 +586,44 @@ namespace QuestClassifierGame
 			for (const auto form : masters) {
 				reader.Quest(form);
 			}
-			reader.Run();
+			reader.Run(deadline);
 			reader.Fragments();
 			g.world.Index();
 			const auto readIn = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
-			REX::INFO("QuestClassifier: shadow mode, nothing applied: {} shared quests of {} other plugins to judge{}; {} of {} quests have scripts bound; {} scripts read, {} could not be read{}, in {} ms",
-				mods.size(), plugins.size(), g.masters ? std::format(", and {} of the masters' to compare", masters.size()) : std::string{}, g.bound, g.quests.size(),
-				reader.read, reader.failed, reader.skipped ? std::format(" and {} past the most read", reader.skipped) : std::string{}, readIn);
+			REX::INFO("QuestClassifier: shadow mode, nothing applied: {} shared quests of {} other plugins to judge{}; {} scripts read ({} MB of facts), {} named with no file, {} not read{}{}, in {} ms",
+				mods.size(), plugins.size(), g.dev ? std::format(", and {} of the masters' to compare", masters.size()) : std::string{}, reader.read, reader.held >> 20,
+				reader.missing, reader.failed, reader.failed > MAX_WARNINGS ? std::format(" (the first {} named above)", MAX_WARNINGS) : std::string{},
+				reader.skipped ? std::format(", {} past a limit{}", reader.skipped, reader.late ? " (the time)" : "") : std::string{}, readIn);
 
 			std::size_t lines = 0, judged = 0, unknown = 0, found = 0;
-			bool        late = false;
+			bool        late = reader.late;
 			const auto  judge = [&](QuestClassifier::Classifier& a_classifier, Form a_form, bool a_log, QuestClassifierReport::Against* a_against) {
 				if (late) {
 					return;
 				}
-				const auto& info = g.quests.at(a_form);
-				const auto& facts = g.world.quests.at(a_form);
-				// a script of its own that could not be read may hold any stage's fragment: every verdict on it is unknown
-				const auto unread = std::ranges::find_if(info.scripts, [&](const std::string& a_name) { return g.world.unread.contains(a_name); });
+				const auto&              info = g.quests.at(a_form);
+				const auto&              facts = g.world.quests.at(a_form);
 				std::vector<std::string> block;
-				block.push_back(std::format("QuestClassifier: {} '{}' (type {}, {} stages, {} with a fragment)", QuestName(info), info.name, info.type, info.stages.size(),
-					facts.fragments.size()));
+				const auto               put = [&](std::string a_line) {
+					if (a_log && lines++ < MAX_STAGE_LINES) {
+						REX::INFO("{}", a_line);
+					}
+					if (g.dev) {
+						block.push_back(std::move(a_line));
+					}
+				};
+				put(std::format("QuestClassifier: {} '{}' (type {}, {} stages, {} with a fragment, {} scripts bound)", QuestName(info), info.name, info.type, info.stages.size(),
+					facts.fragments.size(), info.scripts.size()));
 				for (const auto stage : info.stages) {
-					if (stopping.load(std::memory_order_relaxed) || Clock::now() - start > TIME_BUDGET) {
+					if (stopping.load(std::memory_order_relaxed) || Clock::now() > deadline) {
 						late = true;
 						break;
 					}
-					auto v = a_classifier.Judge(a_form, stage);
-					if (unread != info.scripts.end() && !v.unknown) {
-						v.unknown = true;
-						v.why = std::format("its script {} could not be read", *unread);
-					}
+					const auto v = a_classifier.Judge(a_form, stage);  // unknown when a script of the quest could not be read
 					++judged;
 					unknown += v.unknown;
 					found += v.moves || v.hostileChain || v.wait;
-					block.push_back(std::format("QuestClassifier: {} stage {}: {}", QuestName(info), stage, QuestClassifierReport::Words(v)));
+					put(std::format("QuestClassifier: {} stage {}: {}", QuestName(info), stage, QuestClassifierReport::Words(v)));
 					if (a_against) {
 						QuestClassifierReport::Judged j{ MasterKey(g, a_form), stage, v.moves, v.wait };
 						j.unknown = v.unknown;
@@ -540,13 +633,10 @@ namespace QuestClassifierGame
 						QuestClassifierReport::Add(*a_against, j);
 					}
 				}
-				for (const auto& line : block) {
-					if (a_log && lines++ < MAX_STAGE_LINES) {
-						REX::INFO("{}", line);
-					}
+				if (g.dev) {
+					std::scoped_lock lock{ resultsLock };
+					blocks[a_form] = std::move(block);
 				}
-				std::scoped_lock lock{ resultsLock };
-				blocks[a_form] = std::move(block);
 			};
 			{
 				QuestClassifier::Classifier classifier{ g.world };
@@ -555,7 +645,7 @@ namespace QuestClassifierGame
 				}
 			}
 			if (lines > MAX_STAGE_LINES) {
-				REX::INFO("QuestClassifier: {} more lines not logged (the dev command questverdicts shows any quest's)", lines - MAX_STAGE_LINES);
+				REX::INFO("QuestClassifier: {} more lines not logged{}", lines - MAX_STAGE_LINES, g.dev ? " (the dev command questverdicts shows any quest's)" : "");
 			}
 			const auto modsJudged = judged, modsFound = found, modsUnknown = unknown;
 			if (!masters.empty()) {
@@ -571,15 +661,9 @@ namespace QuestClassifierGame
 				modsJudged, modsFound, modsUnknown, late ? (stopping ? "; stopped as the game quit" : "; stopped at the time budget, the rest not judged") : "", seconds);
 			SetProgress(std::format("done: {} stages judged in {:.1f} s{}", judged, seconds, late ? " (stopped early)" : ""));
 		}
-	}
 
-	namespace
-	{
-		std::atomic<bool> deferred{ false };
-
-		// On the main thread: the facts now, judged on a worker. With no quest's script bound yet (the VM binds them as the
-		// forms are made; should it be later in some game), once more at the first game loaded.
-		void Begin(bool a_atLoad)
+		// On the main thread, at the first game loaded: the facts now, judged on a worker.
+		void Begin()
 		{
 			std::unique_ptr<Gathered> g;
 			try {
@@ -589,41 +673,66 @@ namespace QuestClassifierGame
 				SetProgress("failed reading the quests");
 				return;
 			}
-			if (g->bound == 0 && !a_atLoad) {
-				REX::INFO("QuestClassifier: of {} quests, none has a script bound yet at data load; judged at the first game loaded", g->quests.size());
-				SetProgress("waiting for the first game loaded (no quest's scripts bound at data load)");
-				deferred = true;
+			REX::INFO("QuestClassifier: at the first game loaded, {} of {} quests have scripts bound{}", g->bound, g->quests.size(),
+				g->bound ? "" : " (none: every verdict is unknown)");
+			SetProgress("judging");
+			std::scoped_lock lock{ workerLock };
+			if (stopping) {
 				return;
 			}
-			SetProgress("judging");
-			std::thread([g = std::move(g)]() mutable {
+			worker = new std::thread([g = std::move(g)]() mutable {
 				try {
 					Work(std::move(g));
 				} catch (const std::exception& e) {
 					REX::ERROR("QuestClassifier: {}", e.what());
 					SetProgress(std::format("failed: {}", e.what()));
 				}
-			}).detach();
+				{
+					std::scoped_lock done{ workerLock };
+					finished = true;
+				}
+				workerDone.notify_all();
+			});
 		}
 	}
 
 	void OnDataReady()
 	{
-		if (begun.exchange(true)) {
+		if (!On()) {
+			SetProgress("off (bQuestClassifierShadow = false in the ini)");
 			return;
 		}
-		SetProgress("waiting for the main thread");
-		MainThread::Post([] { Begin(false); });
+		SetProgress("waiting for the first game loaded");
+		MainThread::Post([] {
+			const auto [bound, quests] = BoundCount();
+			REX::INFO("QuestClassifier: shadow mode on; at data load {} of {} quests have scripts bound; judged at the first game loaded, once the engine has bound them",
+				bound, quests);
+		});
 	}
 
 	void OnGameLoaded()
 	{
-		if (deferred.exchange(false)) {
-			Begin(true);
+		if (!On() || begun.exchange(true)) {
+			return;
 		}
+		SetProgress("waiting for the main thread");
+		MainThread::Post([] { Begin(); });
 	}
 
-	void Stop() { stopping = true; }
+	void Stop()
+	{
+		stopping = true;
+		std::unique_lock lock{ workerLock };
+		if (!worker || !worker->joinable()) {
+			return;
+		}
+		if (workerDone.wait_for(lock, STOP_WAIT, [] { return finished; })) {
+			worker->join();  // past its last use of the lock: it has only to return
+		} else {
+			REX::WARN("QuestClassifier: the worker did not stop in {} s; left to the game's exit", STOP_WAIT.count());
+			worker->detach();
+		}
+	}
 
 	std::string Describe(std::uint32_t a_quest)
 	{
@@ -635,7 +744,7 @@ namespace QuestClassifierGame
 			}
 			return text;
 		}
-		return std::format("{:08X}: no verdicts (judged: shared quests of plugins other than the four masters, and the masters' with the developer channel on); the classifier is {}",
+		return std::format("{:08X}: no verdicts (judged with bQuestClassifierShadow on: shared quests of plugins other than the four masters, and the masters' with the developer channel on); the classifier is {}",
 			a_quest, progress);
 	}
 }

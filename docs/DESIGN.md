@@ -4916,12 +4916,17 @@ chain that shows it), how long its fragment waits, and which factions it turns o
 deep, too long, a big function entered over and over) or one that meets what it can't follow (a script that could not
 be read, parents that go round, a scene) is unknown, never "no effect".
 
-For now it only logs, at data load: the game's quests, the scripts bound to each and their properties from the VM,
-and each script's .pex read through the game's own resource loader on a worker thread (the order of loose files and
-archives is the game's), then one `QuestClassifier:` line for each stage of each shared quest of the plugins other
-than the four masters. Nothing is set, skipped or held by what it says. With the developer channel on it also judges
-the masters' shared quests and sums up in one line how the verdicts stand against the hand rows. `questverdicts
-<questHex>` (dev channel) shows a quest's lines. A hand row will always win, and a derived verdict will never apply to
+For now it only logs, and only with `bQuestClassifierShadow = true` in the ini (off by default), once, at the first
+game loaded: the engine binds quests' scripts from a queue it empties as a new or loaded game completes, so at data
+load few or none are bound, and facts read before any was make every verdict unknown. On the main thread it reads the
+game's quests, and from the VM the scripts bound to each and their properties (copied as the VM copies a variable,
+under its lock of the bound scripts); on a worker thread, each script's .pex through the game's own resource loader (the
+order of loose files and archives is the game's); then it logs one `QuestClassifier:` line for each stage of each
+shared quest of the plugins other than the four masters, 5,000 at most. Nothing is set, skipped or held by what it says.
+A stage that reaches a quest one of whose bound scripts could not be read is unknown (its fragments may be there).
+It stops at 8,000 scripts, 256 MB of facts or 2 minutes, reading included, and at quit, where it is waited for. With
+the developer channel on it also judges the masters' shared quests, sums up in one line how the verdicts stand against
+the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. A hand row will always win, and a derived verdict will never apply to
 a master's quest; the next steps switch derived verdicts on one kind at a time for modded quests.
 
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)

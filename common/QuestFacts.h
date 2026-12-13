@@ -88,6 +88,9 @@ namespace QuestFacts
 		std::vector<int>                             startup;
 		ByName<std::vector<Form>>                    properties;
 		std::map<int, std::vector<const Function*>> fragments;  // by stage
+		// the scripts bound to it, by name: the game's facts only (a fixture's fragments come with their quest); one of them in
+		// World::unread makes a verdict that reaches the quest unknown, as its fragments may be in it
+		std::vector<std::string> scripts;
 	};
 
 	struct Scene
@@ -122,6 +125,9 @@ namespace QuestFacts
 		// whether the scenes are here with their fragments and the stages their phases set (the fixtures); false for the game's
 		// facts, which have none yet: a scene a stage starts then makes its verdict unknown
 		bool scenesRead = true;
+		// whether the quests' scripts are known (the fixtures read them from the plugins); false for the game's facts gathered
+		// before the engine bound any: every stage a verdict reaches is then unknown
+		bool scriptsBound = true;
 
 		const Quest*  QuestOf(Form a_form) const;
 		const Quest*  QuestByEditorId(std::string_view a_editorId) const;
@@ -158,8 +164,10 @@ namespace QuestFacts
 
 	// a_script's objects into a_world as script lines would put them, each with its functions as function lines (each
 	// object of the file as a script); false, and nothing added (a_error says why), for a file with two objects of one name
-	// or whose objects and functions, held, would take more than kHeldPerByte times its size. a_held: the bytes it counted.
-	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held = nullptr);
+	// or whose objects and functions, held, would take more than kHeldPerByte times its size (or a_most bytes, if fewer). a_held:
+	// the bytes it counted.
+	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held = nullptr,
+		std::size_t a_most = static_cast<std::size_t>(-1));
 
 	// The fixture in a_text, or nothing (a_error says which line is wrong). a_scripts: scripts read from .pex files, put in
 	// the world by AddScript before the lines are read; a_text names their functions in its fragment lines.

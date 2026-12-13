@@ -1301,6 +1301,40 @@ TEST("quest classifier: a call into a script that could not be read, a scene cop
 	CHECK(none.unknown && none.why.contains("hold no scenes"));
 }
 
+TEST("quest classifier: a stage that reaches a quest whose bound script could not be read, or facts read before any script was bound, give an unknown verdict")
+{
+	std::string error;
+	auto        fixture = QuestFacts::Parse(MOD, error);
+	REQUIRE(fixture);
+	constexpr Form OTHER = 0x05000900;
+	const auto     judge = [&](int a_stage) { return Classifier{ fixture->world }.Judge(MOD_QUEST, a_stage); };
+	// stage 60 sets ModOther's 10, which fades the game out: found, and found again with ModOther's other script unread,
+	// as an effect found stands; stage 30 of ModQuest reaches no other quest
+	fixture->world.quests.at(OTHER).scripts = { "ModOtherScript" };
+	CHECK(judge(60).moves && !judge(60).unknown);
+	fixture->world.unread.insert("ModOtherScript");
+	const auto found = judge(60);
+	CHECK(found.moves);
+	CHECK(!judge(30).unknown);
+	// ModQuest's own script unread: a stage with no fragment found may have one in it
+	fixture->world.quests.at(MOD_QUEST).scripts = { "ModQuestScript", "ModQuestHelper" };
+	fixture->world.unread = { "ModQuestHelper" };
+	const auto own = judge(30);
+	CHECK(own.unknown && own.why == "ModQuest's script ModQuestHelper could not be read");
+	const auto unfragmented = judge(5);
+	CHECK(unfragmented.unknown && !unfragmented.moves);
+	// ModOther, reached from stage 60, with its fragment in the script that could not be read
+	fixture->world.unread = { "ModOtherScript" };
+	fixture->world.quests.at(OTHER).fragments.clear();
+	const auto reached = judge(60);
+	CHECK(!reached.moves && reached.unknown && reached.why == "ModOther's script ModOtherScript could not be read");
+	// facts gathered before the engine bound any script: no stage is sure
+	fixture->world.unread.clear();
+	fixture->world.scriptsBound = false;
+	const auto early = judge(30);
+	CHECK(early.unknown && early.why == "ModQuest's scripts were not bound yet when the facts were read");
+}
+
 TEST("quest classifier: a stage past the step budget, its calls each cut by a cycle so none is remembered, gives an unknown verdict")
 {
 	// Root calls F0..F449, each of them G0..G449, each of them Root again: 202,951 calls, 3 deep
@@ -1477,6 +1511,16 @@ TEST("quest classifier: a script with two objects of one name, or whose names he
 	}
 	CHECK(refused(params) && error.contains("would take more than"));
 	CHECK(refused(vars) && error.contains("would take more than"));
+	// a cap of the caller's (the game's on all the scripts it reads) below what the file alone may take
+	const auto       fineBytes = Asm{ "Fine", "Quest", { { "F", {}, { { "::nonevar", "None" } }, { "25 game Hello ::nonevar", "26 None" } } } }.Bytes();
+	const auto       fine = Pex::Read(fineBytes, &error);
+	REQUIRE(fine);
+	QuestFacts::World world;
+	std::size_t       held = 0;
+	CHECK(QuestFacts::AddScript(world, *fine, error, &held) && held > 0);
+	QuestFacts::World capped;
+	CHECK(!QuestFacts::AddScript(capped, *fine, error, nullptr, held - 1) && error.contains("would take more than") && !capped.ScriptOf("Fine"));
+	CHECK(QuestFacts::AddScript(capped, *fine, error, nullptr, held));
 }
 
 TEST("quest classifier: a wait of a negative time, -Infinity or NaN is 0, and a long one 255")

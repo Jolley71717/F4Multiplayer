@@ -259,7 +259,7 @@ namespace UiSettingsRows
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 17> INI_ONLY{
+	inline constexpr std::array<std::string_view, 18> INI_ONLY{
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
@@ -267,7 +267,7 @@ namespace UiSettingsRows
 		// a safety cap, and switches for testing on the rig (off, or on only to rule a hook out)
 		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls",
 		// reports and the log, set when a developer asks for them
-		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel",
+		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel", "bQuestClassifierShadow",
 		// the developer channel (tools/devctl.ps1)
 		"bDevChannel", "iDevChannelPort",
 	};

@@ -432,6 +432,12 @@ namespace QuestClassifier
 			return std::isnan(t) || t < 0 ? 0 : static_cast<std::uint8_t>(std::min(255.0, t));
 		}
 
+		// A quest by its editor ID, or its form ID when it has none
+		std::string Named(const Quest& a_quest)
+		{
+			return a_quest.editorId.empty() ? std::format("{:08X}", a_quest.form) : a_quest.editorId;
+		}
+
 		// RuleScan.Waits: seconds a function's code waits (Utility.Wait with a literal, 2 for each MoveTo of the player)
 		double Waits(const Function& f)
 		{
@@ -987,7 +993,18 @@ namespace QuestClassifier
 					a_seen.erase(key);
 					return std::nullopt;
 				}
-				const int                  cutsBefore = c.cuts;
+				const int cutsBefore = c.cuts;
+				// fragments the facts lack: none found here is then no proof of none
+				if (!c.world.scriptsBound) {
+					c.Unsure(std::format("{}'s scripts were not bound yet when the facts were read", Named(a_quest)));
+				} else {
+					for (const auto& s : a_quest.scripts) {
+						if (c.world.unread.contains(s)) {
+							c.Unsure(std::format("{}'s script {} could not be read", Named(a_quest), s));
+							break;
+						}
+					}
+				}
 				std::optional<std::string> why;
 				if (const auto it = a_quest.fragments.find(a_stage); it != a_quest.fragments.end()) {
 					const bool was = sure;
