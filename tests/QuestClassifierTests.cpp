@@ -1385,7 +1385,8 @@ TEST("quest classifier: a big function entered again and again through a cycle i
 	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	Test::Print("  stopped in %.2f s, %zu steps\n", seconds, v.steps);
 	CHECK(v.unknown && v.why.contains("instructions read"));
-	CHECK(v.steps < 200 && seconds < 20);
+	// The walk is bounded by instructions read (kWork), not by time: a coverage build runs it several times slower.
+	CHECK(v.steps < 200 && v.work > QuestClassifier::kWork && v.work <= QuestClassifier::kWork + 61000);  // stopped by the function that crossed it
 }
 
 TEST("quest classifier: a call cut by a cycle is walked again from elsewhere: X calls Y then Z (which moves), Y calls X; a stage calling Y finds it")
