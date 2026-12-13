@@ -1,0 +1,19 @@
+# batch-a4.plan: 937's one save path the rig can make on demand (the engine dump: the immediate autosave's only caller is
+# the player's position request, a travel or a door): dead, then a travel before the reload. The gate is to refuse the
+# travel's autosave; if the game takes no move while dead, no save of the dead is what is checked.
+title  Rig batch A4: no travel autosave of a dead player
+pr     935
+cell   SanctuaryExt
+restore 0.29.10
+timeline vm 'Save:|Downed'
+
+step 937-dead-travel
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh deadtravel
+expect exit 0
+report vm 'Save: .* refused: the player is dead'
+report vm 'Save: .*(begins|written)'
+expect vm none 'Save: .*(begins|written)' -- no save of the dead player
+
+final
+expect both none 'ANOTHER THREAD'

@@ -13,6 +13,10 @@
 #              console (setessential 7 0, said), then console player.kill; 1 s later the console's save (SaveGame, the
 #              path a pause-menu save takes) and a real F5. Exit 0; the plan's expects read the save gate's lines. Run it
 #              last: the death loads the VM's newest save
+#   deadtravel the travel autosave of a dead player: the game's travel autosave turned on in memory (console setini
+#              bSaveOnTravel, both sections), the VM's player made mortal and killed as in deadsave, and 1 s later a coc
+#              (console placement, said) before the death's reload: the travel's own autosave goes straight to SaveGame, the
+#              one save path the frame's take-back doesn't cover. Exit 0; the plan's expects read the gate's lines. Last, too
 #   home       both players back to the start spot by the workbench (console setpos, said): the scene a step's own walks
 #              set out from, whatever the step before left them at (a walk back that stuck by the bridge)
 #   outpa      the VM's player out of power armor if in it (a real hold of E), so a step that stopped early leaves no suit on
@@ -69,6 +73,15 @@ deadsave)
 	echo "dead: $(dc vm status | grep -oE '(dead|ingame)=[^ ]*' | tr '\n' ' '); the console's save (the game's SaveGame, as a pause-menu save): $(dc vm 'console save f4mpdeadgate' | cut -c1-120)"
 	rkey vm "$VK_F5" 80; echo "a real F5 while dead: $KEY_SAID"
 	sleep 8; echo "the VM's player now: $(dc vm status | grep -oE '(dead|ingame)=[^ ]*' | tr '\n' ' ')"
+	exit 0 ;;
+deadtravel)
+	dc vm focus >/dev/null
+	echo "set-up: the travel autosave on in the VM's memory (console setini bSaveOnTravel:SaveGame 1, bSaveOnTravel:MAIN 1)"
+	dc vm 'console setini "bSaveOnTravel:SaveGame" 1' >/dev/null; dc vm 'console setini "bSaveOnTravel:MAIN" 1' >/dev/null; sleep 1
+	echo "set-up: the VM's player made mortal (dev god off; console setessential 7 0) and killed (console player.kill)"
+	dc vm "god off" >/dev/null; dc vm "console setessential 7 0" >/dev/null; sleep 1; dc vm "console player.kill" >/dev/null; sleep 1
+	echo "dead; a travel before the reload (console coc SanctuaryExt): $(dc vm 'console coc SanctuaryExt' | cut -c1-100)"
+	sleep 12; echo "the VM's player now: $(dc vm status | grep -oE '(ingame|location)=[^ ]*' | tr '\n' ' ')"
 	exit 0 ;;
 home)
 	echo "set-up: both players back to the start spot (console setpos): host ($HX, $HY), the VM beside it"
