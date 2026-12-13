@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T15:08:22+00:00",
+ "updated": "2026-12-13T16:46:39+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5235,6 +5235,14 @@
    "stage": 7,
    "note": "Shipped in 0.22.1 (2026-11-25)",
    "pr": 580
+  },
+  {
+   "id": "o88mh",
+   "title": "Gate: a rerun step's metrics are compared from the first run, not the rerun",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "o8ci4",
