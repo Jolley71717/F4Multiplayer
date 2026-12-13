@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T14:03:19+00:00",
+ "updated": "2026-12-13T15:04:45+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2881,6 +2881,14 @@
    "pr": 540
   },
   {
+   "id": "deh5x",
+   "title": "A stocked container placed by a script or mod keeps its base's loot, which goes to the friend's pockets when scrapped",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "dfk2s",
    "title": "Frame watch still warns during a host loading screen (coc during the soak's reconnect step)",
    "kind": "bug",
@@ -2955,6 +2963,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 450
+  },
+  {
+   "id": "dz3zs",
+   "title": "A refused built-container change can re-create a stale stock entry for a piece already forgotten",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "e0xc",
@@ -5551,6 +5567,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Found on the rig while testing quest pairing"
+  },
+  {
+   "id": "qh4z3",
+   "title": "When a container copy goes, the stash moved by the console command can land after the copy is deleted, losing items (0.29.11)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "qhtfo",
