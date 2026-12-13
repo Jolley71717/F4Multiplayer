@@ -1,0 +1,17 @@
+# live-957.plan: a live session on batch C's build (#957) for the maintainer to watch: they join the host from their
+# own PC as a third player, and the host's and the VM's players follow them as bots (play-along, #954) with the engine's
+# own move on (#945). Walking only (follow N, never follow N travel): no teleport. Stopped early by touching
+# $STAGE/live.stop.
+title  live session: the maintainer joins; both bots follow them with the engine move on
+pr     957
+cell   SanctuaryExt
+restore 0.29.10
+
+step live
+waitfor host 'Session: player ([013-9]|[0-9]{2,}) joined' 900
+run plans/batch.sh livefollow
+expect exit 0 -- both bots follow the third player
+run plans/batch.sh livehold 2700
+expect exit 0
+expect host none 'Party: teleported' -- never a teleport
+expect vm none 'Party: teleported'

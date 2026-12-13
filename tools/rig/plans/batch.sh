@@ -145,8 +145,13 @@
 #   scrapall   the VM's console ScrapAll in the session: the host builds a generator (setpos and wsreport place, said), the VM
 #              has its copy, the VM's dev console runs ScrapAll. Exit 0 when the VM's scrapAllRefused rose and the host's
 #              generator and the VM's copy both still stand; 1 not; 2 no scene. The host scraps its generator after
+# Live session (plans/live-957.plan): the maintainer joins from their own PC as a third player.
+#   livefollow the newest player who joined the host other than the VM (2): both games turn the engine's move on
+#              (puppetdrive move on) and follow them (follow N: walking only, never the mod's travel). Exit 0; 2 nobody
+#   livehold [s] holds the session up to s seconds (default 2700) or until $STAGE/live.stop exists, printing both bots'
+#              follow status every 5 min; then follow off and puppetdrive move off on both. Exit 0
 # An unknown command prints this header and touches no game (lib.sh, sourced below, turns the games' autosaves off)
-case "$1" in menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in livefollow|livehold|menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
 # etrace selftest: held3d.awk on fixtures, before lib.sh (it touches no game). Exit 0 when each fixture gets its verdict.
 if [ "$1 $2" = "etrace selftest" ]; then
 	HA="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/held3d.awk"; T=$(mktemp -d); bad=0
@@ -220,6 +225,25 @@ zline() {
 }
 
 case "$1" in
+livefollow)
+	N=$(hostsince 1 | grep -oE 'Session: player [0-9]+ joined' | grep -oE '[0-9]+' | grep -vx 2 | tail -1)
+	[ -n "$N" ] || { echo "no third player joined the host"; exit 2; }
+	echo "player $N joined: both bots follow them, walking only (no travel), with the engine's move on"
+	for w in host vm; do
+		echo "$w: puppetdrive move on: $(dc $w 'puppetdrive move on' | cut -c1-160)"
+		echo "$w: follow $N: $(dc $w "follow $N" | cut -c1-220)"
+	done
+	exit 0 ;;
+livehold)
+	stop="${STAGE:?}/live.stop"; rm -f "$stop"; end=$((SECONDS + ${2:-2700})); last=$SECONDS
+	while [ $SECONDS -lt $end ] && [ ! -f "$stop" ]; do
+		sleep 15
+		if [ $((SECONDS - last)) -ge 300 ]; then last=$SECONDS; for w in host vm; do echo "$(date +%H:%M:%S) $w: $(dc $w follow | cut -c1-220)"; done; fi
+	done
+	[ -f "$stop" ] && echo "stopped by $stop" || echo "held the full time"
+	rm -f "$stop"
+	for w in host vm; do echo "$w: $(dc $w 'follow off' | cut -c1-120); $(dc $w 'puppetdrive move off' | cut -c1-120)"; done
+	exit 0 ;;
 menuscrap)
 	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
 	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
