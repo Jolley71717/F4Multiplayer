@@ -2,6 +2,7 @@
 
 #include "PexReader.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -15,8 +16,8 @@
 // What a quest is made of, as the quest classifier (QuestClassifier.h) reads it: the quests (type, flags, start-up
 // stages, the forms their scripts' properties hold), their stage fragments, the scripts (what each extends, its
 // variables' types) and their functions' code, the scenes a script starts, the scripts attached to one quest only, and
-// the factions by editor ID. Game-free: in the game it will be filled from the loaded forms and the scripts' .pex (a later
-// step); the tests fill it from text in the format below.
+// the factions by editor ID. Game-free: in the game it is filled from the loaded forms and the scripts' .pex
+// (src/game/QuestClassifierGame.cpp); the tests fill it from text in the format below.
 //
 // Three kinds of text use it. The full facts, which tools/questscan.ps1 -Facts records from the game's own files with its
 // verdicts on them: they hold the game's script code as the walk reads it, so they stay on the machine that has the game
@@ -87,6 +88,9 @@ namespace QuestFacts
 		std::vector<int>                             startup;
 		ByName<std::vector<Form>>                    properties;
 		std::map<int, std::vector<const Function*>> fragments;  // by stage
+		// the scripts bound to it, by name: the game's facts only (a fixture's fragments come with their quest); one of them in
+		// World::unread makes a verdict that reaches the quest unknown, as its fragments may be in it
+		std::vector<std::string> scripts;
 	};
 
 	struct Scene
@@ -112,15 +116,27 @@ namespace QuestFacts
 		ByName<Form>          scriptQuests;
 		std::map<Form, Scene> scenes;
 		ByName<Form>          factions;
-		ByName<Form>          questsByEditorId;  // the first quest of each editor ID (Parse fills it)
+		ByName<Form>          questsByEditorId;  // the first quest of each editor ID (Index fills it)
 		ByName<Form>          scenesByEditorId;
 		std::set<Form>        factionForms;
+		// scripts the game named that could not be read (no file, or not a .pex): a call into one is not followed, so a verdict
+		// that meets one is unknown
+		std::set<std::string, CaseLess> unread;
+		// whether the scenes are here with their fragments and the stages their phases set (the fixtures); false for the game's
+		// facts, which have none yet: a scene a stage starts then makes its verdict unknown
+		bool scenesRead = true;
+		// whether the quests' scripts are known (the fixtures read them from the plugins); false for the game's facts gathered
+		// before the engine bound any: every stage a verdict reaches is then unknown
+		bool scriptsBound = true;
 
 		const Quest*  QuestOf(Form a_form) const;
 		const Quest*  QuestByEditorId(std::string_view a_editorId) const;
 		const Script* ScriptOf(std::string_view a_name) const;
 		const Scene*  SceneOf(Form a_form) const;
 		const Scene*  SceneByEditorId(std::string_view a_editorId) const;
+
+		// questsByEditorId and scenesByEditorId from the quests and scenes (Parse calls it; the game's facts too)
+		void Index();
 	};
 
 	// What questscan said of a stage (the fixture's verdict lines).
@@ -141,10 +157,20 @@ namespace QuestFacts
 		std::vector<Recorded> verdicts;  // in the order questscan judged them
 	};
 
+	// The most bytes AddScript holds for each byte of a script's file (plus 64 KB): an argument of three bytes in the file is
+	// a string held (its object and its text), so the base game's scripts hold at most 12 times their files (the local parity
+	// test prints it); one made to name a long string over and over would hold thousands of times it.
+	inline constexpr std::size_t kHeldPerByte = 48;
+
+	// a_script's objects into a_world as script lines would put them, each with its functions as function lines (each
+	// object of the file as a script); false, and nothing added (a_error says why), for a file with two objects of one name
+	// or whose objects and functions, held, would take more than kHeldPerByte times its size (or a_most bytes, if fewer). a_held:
+	// the bytes it counted.
+	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held = nullptr,
+		std::size_t a_most = static_cast<std::size_t>(-1));
+
 	// The fixture in a_text, or nothing (a_error says which line is wrong). a_scripts: scripts read from .pex files, put in
-	// the world as a script line and its function lines would be (before the fragments are found), each object of each as
-	// a script; a_text names their functions in its fragment lines. One whose functions' text, held, would come to more
-	// than 16 times its file (plus 64 KB) is refused, as made to take the memory a few bytes of file can name.
+	// the world by AddScript before the lines are read; a_text names their functions in its fragment lines.
 	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error, std::span<const Pex::Script> a_scripts = {});
 
 	// An instruction as the fixture keeps it (questscan's FactScan.Instr): every argument of the ops the walk reads (not,

@@ -284,6 +284,10 @@ namespace Config
 		// Load.
 		std::string logLevel = "info";
 
+		// The quest classifier in shadow mode (QuestClassifierGame.h, bQuestClassifierShadow): at the first game loaded it judges
+		// the other plugins' shared quests and logs each stage's verdict, applying none. Off unless a developer asks for it.
+		bool questClassifierShadow = false;
+
 		// Developer control channel (see DevChannel.h). Off unless explicitly enabled.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = 7790;
