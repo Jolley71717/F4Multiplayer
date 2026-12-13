@@ -21,6 +21,7 @@
 #include "game/FrameLoan.h"
 #include "game/FrameLoans.h"
 #include "game/FrameWatch.h"
+#include "game/GearFacts.h"
 #include "game/GhostLedger.h"
 #include "game/GpuWatch.h"
 #include "game/Hotkeys.h"
@@ -595,6 +596,7 @@ namespace
 	{
 		switch (a_msg->type) {
 		case F4SE::MessagingInterface::kGameDataReady:
+			GearFacts::OnDataReady();  // the default objects gear is classed by, once the data is in
 			FastLoad::Install();  // checks bFastLoading itself, per loading screen
 			OpenMenus::Install();  // which menus are open, for everything that asks: the UI itself is never asked
 			if (Config::Get().devChannel) {
@@ -757,6 +759,7 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
+			GearFacts::OnLoad();  // gear classes are read again after a load
 			RunAfterLoad([loaded = a_msg->type == F4SE::MessagingInterface::kPostLoadGame, hold = SaveLoadHold::Global().Newest()] {
 				// An exception must not keep the hold from ending.
 				try {

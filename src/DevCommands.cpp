@@ -53,6 +53,7 @@
 #include "game/Hud.h"
 #include "game/InjectInput.h"
 #include "game/InertShots.h"
+#include "game/GearFacts.h"
 #include "game/LooksMenu.h"
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
@@ -5936,6 +5937,7 @@ namespace DevCommands
 			Entry{ "trails", TrailsCommand },
 			Entry{ "launchlog", LaunchLogCommand },
 			Entry{ "findgear", FindGear },
+			Entry{ "gearclass", GearFacts::Command },
 			Entry{ "refinfo", RefInfo },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
