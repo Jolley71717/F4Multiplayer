@@ -13,6 +13,8 @@
 # Not scripted: the unpowered cases (a frame without its core), mid-exit (the loan ending 0.9 s into a hold of E), a lender
 # who quits far away, and the stuck notice (it needs a forced run that never gets the player out).
 
+# Its long walk goes north first and comes back soft (straight east the host sticks by the bridge); each step after
+# starts with the VM out of any suit and both players back at the start spot.
 title  Borrowed frames: the loan holds as the lender walks away; a stuck send-out gets the player out
 pr     922
 cell   SanctuaryExt
@@ -25,18 +27,23 @@ run plans/frameloan.sh newframe 00249849
 expect exit 0
 run plans/frameloan.sh borrow
 expect exit 0 -- in the suit
-walk host -67544 89022 1 300 240
+walk host -79200 89850 1 200 60
+walk host -69800 89400 1 400 240
 wait 20
 expect host has 'our frame FF[0-9A-F]{6}, lent to player [0-9]+, is held in memory while it is lent' -- held while lent
 expect both none 'ended without a return' -- the loan holds
 run plans/frameloan.sh inpa
 expect exit 0 -- still in the suit
-walk host -79300 88700 1 300 240
+walk host -79200 89850 1 300 240 soft
+walk host -79300 88700 1 300 60 soft
 run plans/frameloan.sh out
 expect exit 0 -- out with a real hold of E
 waitfor vm 'given back \(our player got out\)' 20
 
 step worn
+run plans/batch.sh outpa
+expect exit 0 -- no suit left on from the step before
+run plans/batch.sh home
 run plans/frameloan.sh newframe 00249849
 expect exit 0
 run plans/frameloan.sh borrow
@@ -50,6 +57,9 @@ run plans/frameloan.sh moves
 expect exit 0 -- the player moves after
 
 step seat
+run plans/batch.sh outpa
+expect exit 0 -- no suit left on from the step before
+run plans/batch.sh home
 run plans/frameloan.sh newframe 00249849
 expect exit 0
 run plans/frameloan.sh bird
@@ -71,6 +81,11 @@ expect exit 1 -- out of the suit
 run plans/frameloan.sh moves
 expect exit 0 -- the player moves after (the last run froze here)
 report vm 'exit is run to its end at once'
+
+run plans/batch.sh free
+expect exit 0 -- the VM's controls are back after the seated exit
+dc vm 'net status'
+expect reply 'loans: .* mended=[1-9]' -- the exit's mend counted
 
 final
 expect both none 'ANOTHER THREAD'

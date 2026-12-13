@@ -13,6 +13,8 @@
 #              console (setessential 7 0, said), then console player.kill; 1 s later the console's save (SaveGame, the
 #              path a pause-menu save takes) and a real F5. Exit 0; the plan's expects read the save gate's lines. Run it
 #              last: the death loads the VM's newest save
+#   home       both players back to the start spot by the workbench (console setpos, said): the scene a step's own walks
+#              set out from, whatever the step before left them at (a walk back that stuck by the bridge)
 #   outpa      the VM's player out of power armor if in it (a real hold of E), so a step that stopped early leaves no suit on
 cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=batch-$1
@@ -68,6 +70,10 @@ deadsave)
 	rkey vm "$VK_F5" 80; echo "a real F5 while dead: $KEY_SAID"
 	sleep 8; echo "the VM's player now: $(dc vm status | grep -oE '(dead|ingame)=[^ ]*' | tr '\n' ' ')"
 	exit 0 ;;
+home)
+	echo "set-up: both players back to the start spot (console setpos): host ($HX, $HY), the VM beside it"
+	place host $HX $HY $HZ 45; place vm $((HX + 150)) $((HY + 100)) $HZ 45; sleep 6
+	echo "host at $(pos_of host), VM at $(pos_of vm)"; exit 0 ;;
 outpa)
 	if [ "$(dc vm pa | grep -oE 'engineSaysPA=[a-z]+')" = engineSaysPA=true ]; then
 		echo "the VM's player is in power armor: out with a real hold of E"; bash "$RIG/plans/frameloan.sh" out; exit $?
