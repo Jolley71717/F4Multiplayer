@@ -1,5 +1,7 @@
 #include "game/Dialogue.h"
+#include "game/StalledDialogue.h"
 #include "game/StrandedDialogue.h"
+#include "game/GameStop.h"
 #include "game/Hud.h"
 #include "game/MenuInput.h"
 #include "game/OpenMenus.h"
@@ -10,6 +12,7 @@
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/QuestSync.h"
+#include "game/Story.h"
 
 namespace Dialogue
 {
@@ -27,11 +30,22 @@ namespace Dialogue
 
 		// The reset every conversation ends with (SpeakerShutMenu's last step; starting one runs it too):
 		// it lets go of the conversation's input layer, which is what takes the player's weapons, Pip-Boy
-		// and workshop, and clears menuOpen. It needs no speaker and leaves scenes alone.
-		// MenuTopicManager::SpeakerShutMenu (2227155) is not used: before the reset it walks the player
-		// out of the dialogue scene they are in (BGSScene::SetPlayerWalkAway and StartWalkAway on the
-		// player's current scene, whichever scene it is passed), which can end a quest's scene.
+		// and workshop, and clears menuOpen. It needs no speaker and leaves scenes alone, and allowInput too.
+		// For a conversation left without its speaker (Frame, StrandedDialogue) it is all that is needed.
 		constexpr REL::ID RESET_MENU{ 2227138 };
+
+		// The game's own end of a conversation, MenuTopicManager::SpeakerShutMenu (+BB0720, ID 2227155): (the manager, an
+		// actor to let go of or none for the manager's speaker, the player's current scene or none, whether to close the
+		// menu). The engine ends a conversation with it when the player is moved (the PositionPlayerEvent sink, +BAEE80, ID
+		// 2227137: the player's scene, closing), when the speaker's process leaves high or its scene's player walked away
+		// (Actor::UpdateInDialogue, +C7BF40, ID 2229971), and in the manager's own update once the player's scene is no
+		// player-dialogue scene (+BAF9C0, ID 2227151). With menuOpen set and a speaker it: lets the speaker go
+		// (SetDialogueWithPlayer false, vtable 0x52; ForceDetect of the player; its package looked at again); walks the
+		// player out of their current scene if it is a player-dialogue scene not flagged NoPlayerExitDialogue
+		// (BGSScene::flags bits 5 and 6: SetPlayerWalkAway +638A20 ID 2206861, then the jump to its walk-away phase or
+		// its end, +638B80 ID 2206862); then the reset (+BAEED0) and, closing, DialogueMenuUtils::CloseMenu (+1083C50,
+		// ID 2249659). Without menuOpen, without a speaker, or passed a scene that is not the player's, it does nothing.
+		constexpr REL::ID SPEAKER_SHUT_MENU{ 2227155 };
 
 		// Being in dialogue without the dialogue menu this long is logged, with what holds the player.
 		constexpr auto HELD_REPORT = std::chrono::seconds(10);
@@ -48,6 +62,19 @@ namespace Dialogue
 			static REL::Relocation<func_t> func{ RESET_MENU };
 			func(a_manager);
 		}
+
+		void SpeakerShutMenu(RE::MenuTopicManager* a_manager, RE::Actor* a_speaker, RE::BGSScene* a_playerScene, bool a_closeMenu)
+		{
+			using func_t = void (*)(RE::MenuTopicManager*, RE::Actor*, RE::BGSScene*, bool);
+			static REL::Relocation<func_t> func{ SPEAKER_SHUT_MENU };
+			func(a_manager, a_speaker, a_playerScene, a_closeMenu);
+		}
+
+		// A conversation holding our player with input off and nothing moving (StalledDialogue.h).
+		StalledDialogue::Watch stall;
+		std::uint32_t          stallEndedEngineWay = 0;  // of stall.Total(), the ones SpeakerShutMenu closed
+		std::uint32_t          stallScenesStopped = 0;
+		bool                   stallGaveUpReported = false;
 
 		RE::BGSScene* PlayerScene()
 		{
@@ -189,6 +216,102 @@ namespace Dialogue
 				a_speaker && a_speaker->IsDisabled(), a_speaker && a_speaker->IsDeleted(), actor && Puppets::IsPuppet(actor), a_ours, scene ? scene->GetFormID() : 0,
 				scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0);
 		}
+
+		// Who runs a_ref's NPC, for the log: 0 nobody (or not one the session shares).
+		std::uint32_t RunnerOf(const RE::TESObjectREFR* a_ref)
+		{
+			const auto session = a_ref ? NpcSync::SessionId(a_ref->GetFormID()) : 0;
+			return session ? NpcSync::Owner(session) : 0;
+		}
+
+		// Ends the stalled conversation the engine's way (SpeakerShutMenu: the speaker let go, the player walked out of a
+		// player-dialogue scene, the reset, the menu closed). If that left the conversation open (no speaker resolves, or
+		// menuOpen was already clear), the speaker's side and the reset alone, and the menu hidden after them: a hide while
+		// the conversation still held the speaker crashed the game (MenuMessages). a_stopScene: the scene opened it again
+		// right after the last end (one the player may not walk out of), so it is stopped too; a stage its end sets is not
+		// reported as progress (ForeignScene::Guard).
+		void EndStalled(RE::MenuTopicManager* a_topics, bool a_stopScene, bool a_foreign, Clock::duration a_stalled, Clock::time_point a_now)
+		{
+			const auto speaker = a_topics->speaker.get();
+			const auto scene = PlayerScene();
+			const auto speakerId = speaker ? speaker->GetFormID() : 0;
+			const auto runner = RunnerOf(speaker.get());
+			const auto phase = scene ? scene->currentActivePhase : 0;
+			const bool live = speaker && !speaker->IsDeleted();
+			bool       engineWay = false;
+			if (a_topics->menuOpen && live) {
+				SpeakerShutMenu(a_topics, nullptr, scene, true);  // no actor: the manager's speaker, as the engine's own ends pass it
+				engineWay = !a_topics->menuOpen;
+			}
+			if (!engineWay) {
+				if (live) {
+					speaker->SetDialoguewithPlayer(false, false, nullptr);
+				}
+				ResetMenu(a_topics);
+				if (const auto queue = RE::UIMessageQueue::GetSingleton(); queue && OpenMenus::Open(OpenMenus::Menu::kDialogue)) {
+					queue->AddMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
+				}
+			}
+			bool stopped = false;
+			if (a_stopScene && scene && PlayerScene() == scene) {
+				if (scene->parentQuest) {
+					guard.Stopped(scene->parentQuest->GetFormID(), a_now);
+				}
+				Papyrus::CallMethod(scene, "Scene", "Stop", true);
+				stopped = true;
+				++stallScenesStopped;
+			}
+			stallEndedEngineWay += engineWay ? 1 : 0;
+			REX::WARN("Dialogue: ended a conversation that held our player {:.0f} s with no way to answer or leave (allowInput off, no line, nothing moving): speaker {:08X} (runner {}{}), scene {:08X} phase {} of quest {:08X}; {}{} (end {} of this scene, {} in all)",
+				std::chrono::duration<float>(a_stalled).count(), speakerId, runner, a_foreign ? ", another game's" : "", scene ? scene->GetFormID() : 0, phase,
+				scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0, engineWay ? "ended the game's way" : "the game's end did not take: reset", stopped ? ", and its scene stopped" : "",
+				stall.Ends(), stall.Total());
+		}
+
+		// The stall guard (StalledDialogue.h), every frame. True when it ended the conversation this frame.
+		bool WatchStall(RE::MenuTopicManager* a_topics, Clock::time_point a_now)
+		{
+			const bool menu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+			const bool open = menu || InDialogue();
+			if (!open) {
+				stall.Update({}, a_now);
+				return false;
+			}
+			const auto speaker = a_topics->speaker.get();
+			const auto actor = speaker ? speaker->As<RE::Actor>() : nullptr;
+			const auto scene = PlayerScene();
+			const auto me = NpcSync::LocalPlayer();
+			const auto runner = RunnerOf(speaker.get());
+			const bool othersGame = (actor && Puppets::IsPuppet(actor)) || (runner != 0 && runner != me) || ForeignScene::IsForeign(SceneNow(a_now));
+			// Out of a session, or in the game's opening, the game's conversations are its own: nothing is ended.
+			const bool paused = me == 0 || Story::InOpening() || Hud::LoadingScreenUp() || !Hud::IsSettled() || GameStop::Now();
+			const auto step = stall.Update({
+											   .open = true,
+											   .allowInput = a_topics->allowInput,
+											   .talking = speaker && speaker->IsTalking(),
+											   .speaker = speaker ? speaker->GetFormID() : 0,
+											   .scene = scene ? scene->GetFormID() : 0,
+											   .phase = scene ? scene->currentActivePhase : 0,
+											   .foreign = othersGame,
+											   .paused = paused,
+										   },
+				a_now);
+			if (stall.GaveUp()) {
+				if (!stallGaveUpReported) {
+					stallGaveUpReported = true;
+					REX::ERROR("Dialogue: our player is still held in a conversation with no way to answer after {} ends (speaker {:08X}, runner {}, scene {:08X}): nothing more is tried; `dialogue reset` ends it by hand",
+						StalledDialogue::MAX_ENDS, speaker ? speaker->GetFormID() : 0, runner, scene ? scene->GetFormID() : 0);
+				}
+				return false;
+			}
+			stallGaveUpReported = false;
+			if (step == StalledDialogue::Step::kWait) {
+				return false;
+			}
+			const bool again = step == StalledDialogue::Step::kEndAndStop;
+			EndStalled(a_topics, again, othersGame, again ? StalledDialogue::RETRY : othersGame ? StalledDialogue::FOREIGN : StalledDialogue::STALL, a_now);
+			return true;
+		}
 	}
 
 	RE::MenuTopicManager* TopicManager()
@@ -257,8 +380,12 @@ namespace Dialogue
 	void Frame()
 	{
 		StopForeignScene();
-		// Out of dialogue, as the player nearly always is, nothing more is looked at.
 		const auto topics = TopicManager();
+		// A conversation that holds our player with no way to answer or leave, and nothing moving, is ended (StalledDialogue.h).
+		if (topics && WatchStall(topics, Clock::now())) {
+			return;
+		}
+		// Out of dialogue, as the player nearly always is, nothing more is looked at.
 		if (!topics || !InDialogue()) {
 			Forget();
 			return;
@@ -360,6 +487,9 @@ namespace Dialogue
 	std::string Describe()
 	{
 		const auto topics = TopicManager();
-		return std::format("dialogue: open={} ended={} foreignScenes={}", topics && topics->menuOpen, ended, foreignStopped);
+		// stalled: conversations ended for holding our player with input off and nothing moving (StalledDialogue.h)/of them ended
+		// the game's way/their scenes stopped too, and how long the open one has stood still (s).
+		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{}/{} stillFor={:.0f}", topics && topics->menuOpen, ended, foreignStopped, stall.Total(),
+			stallEndedEngineWay, stallScenesStopped, std::chrono::duration<float>(stall.Stalled(Clock::now())).count());
 	}
 }
