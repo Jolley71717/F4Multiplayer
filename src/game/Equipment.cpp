@@ -2822,6 +2822,17 @@ namespace Equipment
 			}
 			a_menu->UpdateList(true);
 			a_menu->UpdateList(false);
+			// UpdateList (+103EC30, ID 2248611) rebuilds only the lists' data; the list on screen is drawn from it only when the
+			// movie is told to. The engine does both, every time: the menu's show (ProcessMessage +103CB60, at +103CCD7), its
+			// own transfers (+103FAA0, at +103FD6A) and a category switch (ContainerMenuBase::Call +A54560, at +A549A9) all
+			// follow UpdateList with the movie's InvalidateLists, and the show and the transfer then with
+			// UpdateEncumbranceAndCaps (vtable slot 0x1E) for both sides, caps difference 0. Without it a gift put in after
+			// the show was in the data but not on screen until a category switch.
+			if (a_menu->menuObj.IsObject()) {
+				a_menu->menuObj.Invoke("InvalidateLists");
+			}
+			a_menu->UpdateEncumbranceAndCaps(false, 0);
+			a_menu->UpdateEncumbranceAndCaps(true, 0);
 			++containerRedraws;
 			++a_drawn;
 			const bool waited = redrawWaiting.exchange(false);
