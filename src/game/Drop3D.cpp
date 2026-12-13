@@ -4,6 +4,7 @@
 
 #include <array>
 #include <format>
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -76,6 +77,11 @@ namespace Drop3D
 	{
 		const auto root = a_ref && MainThread::IsMain() ? a_ref->Get3D() : nullptr;
 		if (!root) {
+			return;
+		}
+		// Held already (Note after Hold, or two teardowns in one frame): its hold starts again from this frame.
+		if (const auto it = std::ranges::find_if(held, [&](const auto& a_held) { return a_held.first.get() == root; }); it != held.end()) {
+			it->second = frames;
 			return;
 		}
 		held.emplace_back(RE::NiPointer<RE::NiAVObject>(root), frames);

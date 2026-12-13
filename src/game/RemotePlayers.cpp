@@ -4352,7 +4352,9 @@ namespace RemotePlayers
 			// copy. In power armor its 3D is the frame's (ArmorFrames), not looked at.
 			if (remote.faceOwnHead && !remote.draw.plain) {
 				FaceWatch::Facts facts;
-				facts.has3D = actor->Get3D() != nullptr;
+				// A 3D still loading (or no process) is not yet "loaded with no head": a rebuild asked then is dropped by the
+				// engine (RebuildHeld), so the watch waits as for a load.
+				facts.has3D = actor->Get3D() != nullptr && !RebuildHeld(actor);
 				facts.hasFace = facts.has3D && Face::HasHead(actor);
 				facts.busy = Equipment::InPowerArmor(actor) || remote.inPowerArmor;
 				facts.oursGone = oursGone;
