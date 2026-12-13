@@ -931,3 +931,53 @@ TEST("state buffer: a state that came and was not taken is counted and timed, an
 	CHECK(buffer.refused == 0);
 	CHECK(buffer.arrived == now);
 }
+
+TEST("state buffer: a friend who travels within one space is drawn where they were, then where they landed, never between")
+{
+	// The bot's travel: it stands, its game loads for a second (no states), and it stands 3400 units off in the same worldspace.
+	StateBuffer::Buffer   buffer;
+	Protocol::PlayerState state;
+	state.worldspace = 0x3C;
+	auto now = start;
+	std::uint32_t sequence = 0;
+	const auto    send = [&](float a_x) {
+		state.sequence = ++sequence;
+		state.x = a_x;
+		state.sentMs = Protocol::SentMs(now);
+		buffer.Push(state, now);
+	};
+	for (int i = 0; i < 30; ++i) {
+		send(0.0f);
+		buffer.Frame(now);
+		now += 33ms;
+	}
+	const auto silent = now + 1s;
+	for (; now < silent; now += 16ms) {
+		buffer.Frame(now);
+	}
+	int  drawnThere = 0;
+	bool between = false;
+	for (int i = 0; i < 60; ++i) {
+		if (i % 2 == 0) {
+			send(3400.0f);
+		}
+		buffer.Frame(now);
+		if (const auto sampled = buffer.Sample(now)) {
+			const float x = sampled->state.x;
+			between = between || (x > 1.0f && x < 3399.0f);
+			drawnThere += x > 3399.0f;
+			// Nor does the path the engine's updates go by run through the ground between the two.
+			for (std::uint8_t p = 0; p < sampled->path.count; ++p) {
+				const float px = sampled->path.points[p].x;
+				between = between || (px > 1.0f && px < 3399.0f);
+			}
+			for (const auto later : { 5ms, 20ms, 50ms, 100ms }) {
+				const float px = sampled->path.At(now + later)->x;
+				between = between || (px > 1.0f && px < 3399.0f);
+			}
+		}
+		now += 16ms;
+	}
+	CHECK(!between);
+	CHECK(drawnThere > 30);  // and it does get there, within the delay
+}

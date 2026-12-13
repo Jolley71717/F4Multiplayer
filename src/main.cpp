@@ -12,6 +12,7 @@
 #include "game/EnableParents.h"
 #include "game/LooksMenu.h"
 #include "RewardBook.h"
+#include "game/QuestClassifierGame.h"
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
 #include "game/RadiantSync.h"
@@ -38,6 +39,7 @@
 #include "game/MenuWatch.h"
 #include "game/OpenMenus.h"
 #include "game/RealTime.h"
+#include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/ItemRollHook.h"
 #include "game/RollHook.h"
@@ -610,6 +612,7 @@ namespace
 			// Quitting ended the server thread without its last save (up to 15 s of kills and loot lost each time).
 			ExitMusic::AtShutdown([] {
 				shutdownStage = true;  // first: a frame message the engine dispatches from here on runs nothing
+				QuestClassifierGame::Stop();  // its worker reads scripts no more: waited for, before the game's loaders go
 				ExitTexture::AtShutdown();  // before the session's: the Pip-Boy light's texture let go while the texture database is surely there
 				try {
 					Session::Shutdown();
@@ -621,6 +624,7 @@ namespace
 			CallGuardSetup::LookForHooks("game data ready");  // and which of them hooks a function the call guard guards
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
+			QuestClassifierGame::OnDataReady();  // shadow mode (bQuestClassifierShadow): only counts the quests with scripts bound yet
 			Session::Initialize();
 			gameDataReady = true;
 			REX::INFO("Game data ready");
@@ -775,6 +779,7 @@ namespace
 						Session::OnGameLoaded(!loaded);
 						WorldClock::AfterLoad();  // after the session's: a lock of ours the save held goes, unless the session wants it
 						Hud::OnGameLoaded();
+						QuestClassifierGame::OnGameLoaded();
 						HavokGuard::OnGameLoaded();
 						SyncAnimMark::OnGameStart();  // a save made with the player stuck in no synced animation loads stuck
 						MemoryLounger::OnGameStart();  // ... or one left without controls by a memory's lounger (LoungerRescue.h)
@@ -1298,7 +1303,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1144 of 2048 bytes used: seventy-two 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1158 of 2048 bytes used: seventy-three 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
@@ -1309,7 +1314,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
-	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one,
+	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one,
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
@@ -1371,6 +1376,10 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)
+	Puppets::InstallMoveStep();  // installed for everyone, bEngineMovement on or off: off, the hook only reads an atomic and does nothing, so the menu's switch applies at once. A live puppet can be moved by the engine's own movement step (dev puppetdrive move; EngineDrive.h)
+	if (Config::Get().engineMovement) {
+		Puppets::SetEngineDriven(true);  // [beta] bEngineMovement, the menu's New movement for other players (refused, logged, if not hooked)
+	}
 	Equipment::InstallFrameUse();  // what turns our player away from a power armor frame is mended first (FrameUse.h)
 	Equipment::SetFrameGate(&RemotePlayers::KeepOutOfFrame);  // a copy of a friend's frame is theirs (FriendFrame.h)
 	Equipment::InstallFrameGate();  // and its Transfer

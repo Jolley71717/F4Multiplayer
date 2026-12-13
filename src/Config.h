@@ -284,6 +284,17 @@ namespace Config
 		// Load.
 		std::string logLevel = "info";
 
+		// [beta] New movement for other players (bEngineMovement, the menu's Friends you see page): a friend's stand-in and
+		// the NPCs mirrored from their game are moved by the engine's own movement step with our step, not put on their path
+		// every frame (game/EngineDrive.h; Puppets::SetEngineDriven, what the dev command puppetdrive move on|off sets). Only
+		// how this game draws others: nothing is sent, so friends need not match. Applied at once; off by default.
+		bool engineMovement = false;
+
+		// The quest classifier in shadow mode (QuestClassifierGame.h, bQuestClassifierShadow): at the first game loaded it judges
+		// the other plugins' shared quests and logs each stage's verdict, applying none. Off by default; the menu's [beta] Quest
+		// classifier row (the Game page) turns it on, from the next game loaded (it runs once a start of the game).
+		bool questClassifierShadow = false;
+
 		// Developer control channel (see DevChannel.h). Off unless explicitly enabled.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = 7790;
