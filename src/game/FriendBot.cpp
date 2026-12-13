@@ -486,17 +486,23 @@ namespace FriendBot
 			}
 			const auto ourCell = player->GetParentCell();
 			const bool interior = ourCell && ourCell->IsInterior();
-			std::vector<FriendBotPlan::Door> doors;
-			const auto& from = a_search.from;
+			std::vector<FriendBotPlan::Door>              doors;
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> doorRefs;  // doors[i]'s reference, held past the walk
+			const auto&                                   from = a_search.from;
 			tes->ForEachReferenceInRange(RE::NiPoint3{ from.x, from.y, from.z }, a_search.exactOnly ? DOOR_SEARCH_HERE : DOOR_SEARCH_NEAR, [&](RE::TESObjectREFR* a_ref) {
 				const auto teleport = a_ref && a_ref->extraList ? a_ref->extraList->GetByType<RE::ExtraTeleport>() : nullptr;
 				const auto data = teleport ? teleport->teleportData : nullptr;
 				if (data && !a_ref->IsDisabled() && (!a_search.exactOnly || !interior || CellOf(*a_ref) == ourCell)) {
 					const auto linked = data->linkedDoor.get();
-					doors.push_back({ a_ref->GetFormID(), PointOf(a_ref->data.location), linked ? PlaceOf(CellOf(*linked)) : FriendBotPlan::Place{}, LockedToUs(a_ref, player) });
+					doors.push_back({ a_ref->GetFormID(), PointOf(a_ref->data.location), linked ? PlaceOf(CellOf(*linked)) : FriendBotPlan::Place{} });
+					doorRefs.emplace_back(a_ref);
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
+			// The locks and our inventory are read after the walk, not inside the engine's callback.
+			for (std::size_t i = 0; i < doors.size(); ++i) {
+				doors[i].locked = LockedToUs(doorRefs[i].get(), player);
+			}
 			const auto pick = FriendBotPlan::PickDoor(doors, a_hostNow, from, a_search.exactOnly, a_search.skip);
 			const std::string_view where = a_search.exactOnly ? "here (the host never seen here)" : "near where the host was last seen";
 			const auto locked = std::ranges::count_if(doors, [](const FriendBotPlan::Door& a_door) { return a_door.locked; });

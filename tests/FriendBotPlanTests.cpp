@@ -557,6 +557,33 @@ TEST("friend bot: a door it gets no nearer to is given up on, and another looked
 	CHECK(bot.Search().skip.empty());
 }
 
+TEST("friend bot: a long fight on the way to a door is no failure to reach it: the clock starts over after")
+{
+	auto bot = Following();
+	bot.Step(START, Together());
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	gone.us = { -2000.0f, 0.0f, 0.0f };
+	gone.door = FriendBotPlan::Door{ 0x00DD000A, { 600.0f, 0.0f, 0.0f }, OUTSIDE };
+	CHECK(bot.Step(START + 1s, gone).action == Action::kTravelToDoor);
+	gone.door.reset();
+	// A 40 s fight between door frames, standing its ground.
+	auto fight = gone;
+	fight.target = 0x000ABCDE;
+	for (auto t = START + 2s; t <= START + 42s; t += 1s) {
+		CHECK(bot.Step(t, fight).action == Action::kFight);
+	}
+	// Back on the way: the package made again, not the door given up on.
+	const auto back = START + 42s + FriendBotPlan::FIGHT_GRACE;
+	CHECK(bot.Step(back, gone).action == Action::kTravelToDoor);
+	CHECK(bot.DoorTaken().has_value());
+	CHECK(bot.Step(back + FriendBotPlan::DOOR_NO_PROGRESS - 1s, gone).action != Action::kRelease);
+	CHECK(bot.DoorTaken().has_value());
+	// Still no nearer a whole DOOR_NO_PROGRESS after it came back: given up on then.
+	CHECK(bot.Step(back + FriendBotPlan::DOOR_NO_PROGRESS, gone).log.starts_with("paused: door 00DD000A could not be reached"));
+}
+
 TEST("friend bot: a door that did not take it through is not picked again here")
 {
 	auto bot = Following();

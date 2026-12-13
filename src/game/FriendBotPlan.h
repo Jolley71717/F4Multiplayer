@@ -770,8 +770,16 @@ namespace FriendBotPlan
 														  door->to == a_facts.hostPlace ? "where the host is" : "near where the host was last seen", door->to.cell,
 														  door->to.worldspace, Distance(door->at, a_facts.us)) };
 				}
-				state = State::kDoor;
 				const float toDoor = Distance(door->at, a_facts.us);
+				if (state != State::kDoor) {
+					// Back on the way to the door after something else (a fight, a menu, the Pip-Boy, a conversation, a
+					// hold): the package is made again, and the clocks start over from here. Time spent off it is no
+					// failure to reach the door, nor a stop near it.
+					doorBest = toDoor;
+					doorProgressAt = a_now;
+					stillSince.reset();
+				}
+				state = State::kDoor;
 				if (!stillSince || Distance(a_facts.us, stillAt) > DOOR_STALL_MOVE) {
 					stillAt = a_facts.us;
 					stillSince = a_now;
