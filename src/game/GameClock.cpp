@@ -1,5 +1,7 @@
 #include "game/GameClock.h"
 
+#include "game/FrameClock.h"
+
 #include <format>
 #include <mutex>
 
@@ -11,24 +13,20 @@ namespace GameClock
 		std::mutex    lock;
 		Timeline      timeline;
 		std::uint64_t steps = 0;
-
-		const RE::BSTimer* Timer()
-		{
-			static const RE::BSTimer* timer = RE::BSTimer::GetSingleton();
-			return timer;
-		}
 	}
 
 	void Frame()
 	{
-		const auto timer = Timer();
-		if (!timer) {
+		// The timer as FrameClock reads it: its mark is the field at +18 (FrameClock.cpp). A read by name is not the same
+		// field in every CommonLibF4: the Dear-Modding one puts its lastTime at +20 on 1.11.240.
+		const auto timer = FrameClock::Read();
+		if (!timer.read) {
 			return;
 		}
 		const auto wall = Clock::now();
 		std::scoped_lock l{ lock };
 		const auto before = timeline.mark;
-		timeline.Step(wall, timer->lastTime, timer->delta, timer->realTimeDelta);
+		timeline.Step(wall, timer.lastTime, timer.delta, timer.realDelta);
 		if (timeline.mark != before) {
 			++steps;
 		}
