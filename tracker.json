@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T05:52:13+00:00",
+ "updated": "2026-12-13T05:56:00+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2601,6 +2601,14 @@
    "stage": 3,
    "note": "Fix reviewed; rig test next",
    "pr": 915
+  },
+  {
+   "id": "cjn5v",
+   "title": "Joiner soft-lock: stuck in a dialogue with Codsworth (no input) after his ownership flips back and forth",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ckmkn",
