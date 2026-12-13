@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T05:56:00+00:00",
+ "updated": "2026-12-13T06:07:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -475,8 +475,9 @@
    "title": "Play-along: a bot that lost sight of its leader finds the door to the leader's cell by itself",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 962
   },
   {
    "id": "1yxy",
@@ -3313,6 +3314,14 @@
    "note": "Shipped in 0.16.1."
   },
   {
+   "id": "fycne",
+   "title": "A host's settlement attack (WorkshopFeralGhoulAttack01) couldn't be mirrored on the joiner after 3 tries",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "fys2",
    "title": "Quest scan: quests held in a struct, read from an array, reached through an alias or a form list are invisible to the console-only stage-0 proof",
    "kind": "bug",
@@ -4330,8 +4339,9 @@
    "title": "Play-along: stuck is judged by distance gained on the leader, so an outpaced bot hops in place and never travels",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 962
   },
   {
    "id": "km9t",
