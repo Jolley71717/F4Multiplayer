@@ -58,6 +58,8 @@
 #include "game/Storage.h"
 #include "game/CombatReactions.h"
 #include "game/EffectTasks.h"
+#include "game/EngineTrace.h"
+#include "trace/Mark.h"
 #include "game/EventTap.h"
 #include "game/ExitInventory.h"
 #include "game/VatsTargets.h"
@@ -863,6 +865,7 @@ namespace
 				PERF_SCOPE("QuestWatch");
 				QuestWatch::Frame();  // the actors of a few quests, logged as they go missing or come back (GitHub #865)
 			}
+			EngineTrace::Frame();  // the engine trace's line while it records, and its players filter's list (dev and rig only)
 			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
 			PERF_SCOPE("Menu");
 			UiPages::Frame();  // after Session: a button's action sees this frame's connection state
@@ -949,7 +952,16 @@ namespace
 		bool             Quitting() { return ::Quitting(); }
 		NestedPump::Seen Where() { return WhereDispatched(); }
 		void             Posted() { SaveLoadHold::Global().RunPosted(); }
-		void             Frame() { lastOutcome = RunFrame(true); }
+		void             Frame()
+		{
+			// The engine trace orders the engine's calls against our frame work (trace/Mark.h); one byte read when it isn't on.
+			Trace::Mark(Trace::MarkId::kFrame, 0, 0);
+			struct End
+			{
+				~End() { Trace::Mark(Trace::MarkId::kFrame, 0, 1); }
+			} end;
+			lastOutcome = RunFrame(true);
+		}
 		void             Deferred()
 		{
 			std::scoped_lock l{ frameThreadsLock };
@@ -1276,6 +1288,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
+	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
 	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 2048 });
 	Log::InstallScrubber();
 	mainThread = std::this_thread::get_id();
@@ -1318,6 +1331,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
+	EngineTrace::Install();      // dev and rig only: the engine trace's probes sEngineTrace names, put in now; none otherwise (docs/ENGINE-TRACE.md)
 	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
 	SyncAnimProbe::Install();    // dev channel only: paired animations (kill moves) are logged as they start (SyncAnimProbe.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
