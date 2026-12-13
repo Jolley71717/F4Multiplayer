@@ -65,7 +65,7 @@ namespace RE
 	class MovementParameters
 	{
 	public:
-		void*         vftable;            // 00 MovementParameters' vtable (24683A8)
+		void*         vftable;            // 00 RE::VTABLE::MovementParameters (+24683A8): slot 0 +22C480 (ID 2188654), slot 1 +22CEF0 (ID 2188677)
 		std::uint32_t refCount;           // 08 counted up and down locked by every holder (+DC3500, +D017A0)
 		std::byte     pad0C[4];           // 0C
 		float         unit10;             // 10 the three of +10..+18 are read together by +22CF20 (ID 2188679) and held to 0..1

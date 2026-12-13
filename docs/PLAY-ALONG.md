@@ -55,13 +55,16 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
     puts the speed on the player's path itself each frame, with the engine's own call; the person's run toggle is left
     alone. The engine's packages have no sprint.
   - **Doors.** When the leader's state names another cell, the bot walks to where it last saw them, picks the load door
-    there that leads where they went and activates it, as E does.
+    there that leads where they went and activates it, as E does. A door locked to the bot (no key to it in its
+    pockets) is never picked. A door it gets no nearer to in 30 s (no path there), or one that does not take it
+    through after 3 tries, is given up on and not picked again in that place: the bot looks for another.
   - **Fast travel, out of range.** Where the leader can't be walked to (no door leads where they went, the door does not
     take the bot through, or the leader's stand-in is out of the loaded area), the bot pauses, lets go of its player and
     logs why (`paused: ... (walking only: ...)`). It follows again by itself once a walk reaches the leader: their
     stand-in near again, or a door to where they are found. Where the leader was never seen (the bot came here without
     them, say on a `walkto` errand), it looks for a load door here that leads exactly where they are, the nearest to it,
-    and walks through; it pauses only when there is none.
+    and walks through; it pauses only when there is none. Without `travel`, a leader two or more places away from such a
+    spot (no door here leads straight to them) is an honest pause: the bot says so and waits.
   - **The mod's travel, only when asked: `follow N travel`.** This is a teleport, not movement: the mod's own travel
     to a friend, the teleport key's hold (Party::TeleportTo, its checks and all), used in the cases above (out of range
     after 8 s, no door after 2 s, including where the leader was never seen) and when the stuck moves fail. At most 3 for
@@ -71,11 +74,12 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
   - **Power armor, vertibirds.** In power armor: followed on foot from further off. In the air for more than 2.5 s (a
     vertibird): the bot stays near on the ground below, 1200 units measured flat, and does not count itself stuck.
   - **Stuck.** Only more than 150 units past the follow distance, and judged by the bot's own body: under 48
-    units of ground gained in 4 s and its own speed under 40 u/s all that while (a bot walking while the leader
-    outpaces it is not stuck, nor one at its stop distance). Then four moves with the virtual pad (the buttons the game's
-    control map gives them): a sidestep left, right, left, right on open ground; a jump in place of the first and third
-    only where the way ahead is blocked low and clear above. Then, with `follow N travel`, the mod's travel to the leader;
-    without, a 10 s pause, and again.
+    units of flat ground gained over a 4 s window (a bot walking while the leader outpaces it is not stuck, nor one at
+    its stop distance, and a jump's rise is no ground). Then four moves with the virtual pad (the buttons the game's
+    control map gives them), each a 4 s window apart: a sidestep left, right, left, right on open ground; a jump in place
+    of the first and third only where the way ahead is blocked low and clear above (rays that see the world's geometry,
+    never a body, so not the bot's own in power armor or with a weapon out). Then, with `follow N travel`, the mod's
+    travel to the leader; without, a 10 s pause, and again.
 - `assist on|off`: with `follow`, fight on the leader's side. The target is what the leader aims at (their weapon out,
   within 8 degrees of their aim), else what attacks the leader, else what attacks the bot; the bot starts no fight of its
   own. It draws its weapon (the engine's own draw, as the ready-weapon key's hold does it), aims with the virtual pad's

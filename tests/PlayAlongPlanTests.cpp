@@ -228,26 +228,63 @@ TEST("play-along: stuck: moves by our own body only, a jump only at an obstacle,
 	const auto open = [&] { ++asks; return false; };
 	const auto blocked = [&] { ++asks; return true; };
 	// Standing still while it should move: stuck after STUCK_AFTER; on open ground, a sidestep, never a jump.
-	CHECK(stuck.Step(START, here, 0.0f, true, open) == Move::kNone);
-	CHECK(stuck.Step(START + 3s, here, 0.0f, true, open) == Move::kNone);
+	CHECK(stuck.Step(START, here, true, open) == Move::kNone);
+	CHECK(stuck.Step(START + 3s, here, true, open) == Move::kNone);
 	CHECK(asks == 0);  // the way ahead is looked at only when a move is due
-	CHECK(stuck.Step(START + 4s, here, 0.0f, true, open) == Move::kSidestepLeft);
+	CHECK(stuck.Step(START + 4s, here, true, open) == Move::kSidestepLeft);
 	CHECK(asks == 1);
-	CHECK(stuck.Step(START + 8s, { 10.0f, 0.0f, 40.0f }, 0.0f, true, open) == Move::kSidestepRight);  // a rise is no ground gained
-	CHECK(stuck.Step(START + 12s, here, 0.0f, true, open) == Move::kSidestepLeft);
-	CHECK(stuck.Step(START + 16s, here, 0.0f, true, open) == Move::kSidestepRight);
-	CHECK(stuck.Step(START + 20s, here, 0.0f, true, open) == Move::kGiveUp);
+	CHECK(stuck.Step(START + 8s, { 10.0f, 0.0f, 40.0f }, true, open) == Move::kSidestepRight);  // a rise is no ground gained
+	CHECK(stuck.Step(START + 12s, here, true, open) == Move::kSidestepLeft);
+	CHECK(stuck.Step(START + 16s, here, true, open) == Move::kSidestepRight);
+	CHECK(stuck.Step(START + 20s, here, true, open) == Move::kGiveUp);
 	CHECK(stuck.GiveUps() == 1);
 	CHECK(stuck.Times() == 4);
 	// At an obstacle (blocked low, clear above): jump, left, jump, right.
-	CHECK(stuck.Step(START + 24s, here, 0.0f, true, blocked) == Move::kJump);
-	CHECK(stuck.Step(START + 28s, here, 0.0f, true, blocked) == Move::kSidestepLeft);
-	CHECK(stuck.Step(START + 32s, here, 0.0f, true, blocked) == Move::kJump);
-	CHECK(stuck.Step(START + 36s, here, 0.0f, true, blocked) == Move::kSidestepRight);
-	CHECK(stuck.Step(START + 40s, here, 0.0f, true, blocked) == Move::kGiveUp);
-	// Ground gained: nothing, and the moves start over.
-	CHECK(stuck.Step(START + 41s, { 200.0f, 0.0f, 0.0f }, 0.0f, true, open) == Move::kNone);
-	CHECK(stuck.Step(START + 45s, { 200.0f, 0.0f, 0.0f }, 0.0f, true, open) == Move::kSidestepLeft);
+	CHECK(stuck.Step(START + 24s, here, true, blocked) == Move::kJump);
+	CHECK(stuck.Step(START + 28s, here, true, blocked) == Move::kSidestepLeft);
+	CHECK(stuck.Step(START + 32s, here, true, blocked) == Move::kJump);
+	CHECK(stuck.Step(START + 36s, here, true, blocked) == Move::kSidestepRight);
+	CHECK(stuck.Step(START + 40s, here, true, blocked) == Move::kGiveUp);
+	// Ground gained over a window: nothing, and the moves start over.
+	CHECK(stuck.Step(START + 41s, { 200.0f, 0.0f, 0.0f }, true, open) == Move::kNone);
+	CHECK(stuck.Step(START + 44s, { 200.0f, 0.0f, 0.0f }, true, open) == Move::kNone);  // the window's end: 200 gained
+	CHECK(stuck.Step(START + 48s, { 200.0f, 0.0f, 0.0f }, true, open) == Move::kSidestepLeft);
+}
+
+TEST("play-along: stuck: the moves advance across each move's hold, give up, then travel")
+{
+	using Move = PlayAlongPlan::Unstick::Move;
+	PlayAlongPlan::Unstick stuck;
+	const auto open = [] { return false; };
+	const PlayAlongPlan::Point here{ 0.0f, 0.0f, 0.0f };
+	// As the glue runs it: each move lets the package go for 0.9 s (not driving: shouldMove false), then drives again.
+	std::vector<Move>                                   moves;
+	auto                                                t = START;
+	std::optional<std::remove_cvref_t<decltype(START)>> holdUntil;
+	for (; t < START + 60s && moves.size() < 5; t += 100ms) {
+		const bool held = holdUntil && t < *holdUntil;
+		const auto move = stuck.Step(t, here, !held, open);
+		if (move != Move::kNone) {
+			moves.push_back(move);
+			holdUntil = t + 900ms;
+		}
+	}
+	CHECK((moves == std::vector<Move>{ Move::kSidestepLeft, Move::kSidestepRight, Move::kSidestepLeft, Move::kSidestepRight, Move::kGiveUp }));
+	CHECK(stuck.GiveUps() == 1);
+	CHECK(t < START + 30s);  // four windows and four holds
+	// The give-up is the travel trigger: with travel on, the mod's travel to the leader.
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	bot.Step(START, Together());
+	CHECK(bot.TravelWhenStuck(t, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES)).action == FriendBotPlan::Action::kTravelToHost);
+	// Not driven for longer than a move's settle (the gap reached, follow off): the count starts over.
+	PlayAlongPlan::Unstick again;
+	CHECK(again.Step(START, here, true, open) == Move::kNone);
+	CHECK(again.Step(START + 4s, here, true, open) == Move::kSidestepLeft);
+	CHECK(again.Step(START + 5s, here, false, open) == Move::kNone);
+	CHECK(again.Step(START + 4s + PlayAlongPlan::Unstick::MOVE_SETTLE, here, false, open) == Move::kNone);
+	CHECK(again.Step(START + 10s, here, true, open) == Move::kNone);
+	CHECK(again.Step(START + 14s, here, true, open) == Move::kSidestepLeft);  // the first move again, not the second
 }
 
 TEST("play-along: stuck: a bot walking, or one at its stop distance, is never stuck")
@@ -256,14 +293,21 @@ TEST("play-along: stuck: a bot walking, or one at its stop distance, is never st
 	PlayAlongPlan::Unstick stuck;
 	const auto open = [] { return false; };
 	const PlayAlongPlan::Point here{ 0.0f, 0.0f, 0.0f };
-	// Its own speed a walk's, however little ground it seems to gain (outpaced, or turning in a tight spot): no move.
-	for (auto t = START; t < START + 30s; t += 1s) {
-		CHECK(stuck.Step(t, here, 95.0f, true, open) == Move::kNone);
+	// Walking at a walk's slowest, however it bobs up and down: ground gained each window, no move.
+	for (int i = 0; i < 300; ++i) {
+		const auto t = START + i * 100ms;
+		CHECK(stuck.Step(t, { 9.0f * static_cast<float>(i), 0.0f, (i % 2) ? 30.0f : 0.0f }, true, open) == Move::kNone);
 	}
 	CHECK(stuck.Times() == 0);
+	// Standing still with a frame's spike in the window (a physics pop, a jump's lurch): judged by the window, still stuck.
+	PlayAlongPlan::Unstick spiky;
+	CHECK(spiky.Step(START, here, true, open) == Move::kNone);
+	CHECK(spiky.Step(START + 2s, { 300.0f, 0.0f, 0.0f }, true, open) == Move::kNone);
+	CHECK(spiky.Step(START + 2100ms, here, true, open) == Move::kNone);
+	CHECK(spiky.Step(START + 4s, here, true, open) == Move::kSidestepLeft);
 	// Not meant to move: never stuck.
-	CHECK(stuck.Step(START + 40s, here, 0.0f, false, open) == Move::kNone);
-	CHECK(stuck.Step(START + 60s, here, 0.0f, false, open) == Move::kNone);
+	CHECK(stuck.Step(START + 40s, here, false, open) == Move::kNone);
+	CHECK(stuck.Step(START + 60s, here, false, open) == Move::kNone);
 	// Meant to move only past the follow distance and the margin: at the gap (the package's radius stops the player
 	// there; live, both bots hopped at 299 and 304 behind a 300 gap) it never is.
 	const PlayAlongPlan::KeepSettings keep;

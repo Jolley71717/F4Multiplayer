@@ -500,6 +500,91 @@ TEST("friend bot: stopped far from the door, it keeps travelling instead")
 	CHECK(bot.Step(START + 1s + FriendBotPlan::FOLLOW_RENEW, gone).action == Action::kTravelToDoor);
 }
 
+TEST("friend bot: a locked door, or one given up on here, is never picked")
+{
+	std::vector<FriendBotPlan::Door> doors{ { 0x11, { 100.0f, 0.0f, 0.0f }, OUTSIDE, true }, { 0x12, { 700.0f, 0.0f, 0.0f }, OUTSIDE },
+		{ 0x13, { 800.0f, 0.0f, 0.0f }, CELLAR } };
+	CHECK(doors[*FriendBotPlan::PickDoor(doors, OUTSIDE, { 0.0f, 0.0f, 0.0f })].ref == 0x12);
+	CHECK(doors[*FriendBotPlan::PickDoor(doors, OUTSIDE, { 0.0f, 0.0f, 0.0f }, true)].ref == 0x12);
+	// 0x12 given up on: the exact search has none; the fallback takes the next door near the spot, never the locked one.
+	const std::vector<std::uint32_t> skip{ 0x12 };
+	CHECK(!FriendBotPlan::PickDoor(doors, OUTSIDE, { 0.0f, 0.0f, 0.0f }, true, skip).has_value());
+	CHECK(doors[*FriendBotPlan::PickDoor(doors, OUTSIDE, { 0.0f, 0.0f, 0.0f }, false, skip)].ref == 0x13);
+	// The key in our pockets: not locked to us.
+	doors[0].locked = false;
+	CHECK(doors[*FriendBotPlan::PickDoor(doors, OUTSIDE, { 0.0f, 0.0f, 0.0f }, true, skip)].ref == 0x11);
+}
+
+TEST("friend bot: a door it gets no nearer to is given up on, and another looked for")
+{
+	auto bot = Following();
+	bot.Step(START, Together());
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	gone.us = { -2000.0f, 0.0f, 0.0f };
+	const FriendBotPlan::Door far{ 0x00DD0005, { 600.0f, 0.0f, 0.0f }, OUTSIDE };
+	gone.door = far;
+	CHECK(bot.Step(START + 1s, gone).action == Action::kTravelToDoor);
+	gone.door.reset();
+	// Coming nearer starts the clock over.
+	gone.us.x = -1900.0f;
+	CHECK(bot.Step(START + 20s, gone).action != Action::kRelease);
+	CHECK(bot.Step(START + 20s + FriendBotPlan::DOOR_NO_PROGRESS - 1s, gone).action != Action::kRelease);
+	CHECK(bot.Now() == State::kDoor);
+	// No nearer for DOOR_NO_PROGRESS (no path there): given up on, never re-issued forever.
+	const auto t = START + 20s + FriendBotPlan::DOOR_NO_PROGRESS;
+	const auto quit = bot.Step(t, gone);
+	CHECK(quit.action == Action::kRelease);
+	CHECK(quit.log == "paused: door 00DD0005 could not be reached (30 s without getting nearer): looking for another");
+	CHECK(!bot.DoorTaken().has_value());
+	// The next frame asks for another door, the one given up on left out; offered again (a stale answer), it is not taken.
+	const auto ask = bot.Step(t + 1s, gone);
+	CHECK(ask.action == Action::kPickDoor);
+	CHECK(ask.log == "paused: looking for the load door the host took (1 given up on here)");
+	CHECK(bot.Search().skip == std::vector<std::uint32_t>{ 0x00DD0005 });
+	gone.door = far;
+	CHECK(bot.Step(t + 2s, gone).action != Action::kTravelToDoor);
+	// Another door: taken.
+	gone.door = FriendBotPlan::Door{ 0x00DD0006, { -2100.0f, 0.0f, 0.0f }, OUTSIDE };
+	CHECK(bot.Step(t + 3s, gone).action == Action::kTravelToDoor);
+	CHECK(bot.DoorTaken()->ref == 0x00DD0006u);
+	// In another place, the doors given up on are another place's.
+	auto cellar = gone;
+	cellar.ourPlace = CELLAR;
+	cellar.door.reset();
+	bot.Step(t + 4s, cellar);
+	CHECK(bot.Search().skip.empty());
+}
+
+TEST("friend bot: a door that did not take it through is not picked again here")
+{
+	auto bot = Following();
+	bot.Step(START, Together());
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	gone.us = { 590.0f, 0.0f, 0.0f };
+	const FriendBotPlan::Door stuckDoor{ 0x00DD0008, { 600.0f, 0.0f, 0.0f }, OUTSIDE };
+	gone.door = stuckDoor;
+	CHECK(bot.Step(START + 1s, gone).action == Action::kTravelToDoor);
+	gone.door.reset();
+	auto t = START + 2s;
+	for (int i = 1; i <= FriendBotPlan::DOOR_TRIES; ++i) {
+		CHECK(bot.Step(t, gone).action == Action::kUseDoor);
+		t += FriendBotPlan::DOOR_RETRY;
+	}
+	CHECK(bot.Step(t, gone).log == "paused: door 00DD0008 did not take us through after 3 tries");
+	CHECK(bot.Step(t + 1s, gone).action == Action::kPickDoor);
+	CHECK(bot.Search().skip == std::vector<std::uint32_t>{ 0x00DD0008 });
+	gone.door = stuckDoor;
+	CHECK(bot.Step(t + 2s, gone).action != Action::kTravelToDoor);
+	CHECK(!bot.DoorTaken().has_value());
+	// A locked door offered: not taken either.
+	gone.door = FriendBotPlan::Door{ 0x00DD0009, { 650.0f, 0.0f, 0.0f }, OUTSIDE, true };
+	CHECK(bot.Step(t + 3s, gone).action != Action::kTravelToDoor);
+}
+
 TEST("friend bot: a let-go the engine asked for (a save, the Pip-Boy key) pauses it, then it drives again by itself")
 {
 	auto bot = Following();

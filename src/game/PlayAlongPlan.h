@@ -274,13 +274,15 @@ namespace PlayAlongPlan
 	}
 
 	// While the bot should be moving (ShouldMove), it is stuck when, by its own body, it has gone nowhere: less than
-	// STUCK_MOVE of flat ground in STUCK_AFTER, and its own speed (the engine's DoGetCurrentSpeed, the character
-	// controller's velocity) under STILL_SPEED all that while. How far behind the leader it is says nothing here: a bot
-	// that walks while a leader outpaces it is not stuck. Each time it is stuck: a jump, but only when the way ahead is
-	// blocked low and clear higher up (a_blockedAhead, asked then: something to jump onto or over), otherwise a sidestep;
-	// four moves (left, right, left, right on open ground; jump, left, jump, right at an obstacle), then it gives up
-	// (Move::kGiveUp: the glue travels to the leader when it may, otherwise pauses a while) and starts over. Any progress
-	// starts the count over.
+	// STUCK_MOVE of flat ground in STUCK_AFTER (an average horizontal speed under 12 u/s), judged once at the end of each
+	// window, so a frame's spike or a jump's rise neither counts as ground nor starts the window over. How far behind the
+	// leader it is says nothing here: a bot that walks while a leader outpaces it is not stuck. Each time it is stuck: a
+	// jump, but only when the way ahead is blocked low and clear higher up (a_blockedAhead, asked then: something to jump
+	// onto or over), otherwise a sidestep; four moves (left, right, left, right on open ground; jump, left, jump, right at
+	// an obstacle), then it gives up (Move::kGiveUp: the glue travels to the leader when it may, otherwise pauses a while)
+	// and starts over. A window with ground gained starts the count over, and so does not being meant to move, except
+	// within MOVE_SETTLE of a move: the move's own hold (the glue lets the package go while it plays) and the package's
+	// return are part of the move, not a reason to forget it.
 	class Unstick
 	{
 	public:
@@ -295,27 +297,37 @@ namespace PlayAlongPlan
 
 		static constexpr auto  STUCK_AFTER = std::chrono::seconds(4);
 		static constexpr float STUCK_MOVE = 48.0f;
-		static constexpr float STILL_SPEED = 40.0f;  // under a walk's slowest (90 u/s, Gait.h): not walking
+		static constexpr auto  MOVE_SETTLE = std::chrono::seconds(3);  // past the glue's 0.9 s hold and the package's return
 		static constexpr int   MOVES = 4;
 
 		// a_blockedAhead: bool(), called only when a move is due.
 		template <class BlockedAhead>
-		Move Step(Clock::time_point a_now, const Point& a_us, float a_speed, bool a_shouldMove, BlockedAhead&& a_blockedAhead)
+		Move Step(Clock::time_point a_now, const Point& a_us, bool a_shouldMove, BlockedAhead&& a_blockedAhead)
 		{
-			const bool moving = std::isfinite(a_speed) && a_speed >= STILL_SPEED;
-			if (!a_shouldMove || !since || moving || Flat(a_us, anchor) > STUCK_MOVE) {  // flat: a jump's rise is no ground gained
-				anchor = a_us;
-				since = a_now;
-				if (!a_shouldMove || moves > 0) {
-					moves = 0;  // moving again, or not meant to: the count starts over
+			if (!a_shouldMove) {
+				since.reset();
+				if (moves > 0 && lastMove && a_now - *lastMove < MOVE_SETTLE) {
+					return Move::kNone;  // a move playing out: the count stays
 				}
+				moves = 0;  // not meant to move (at the gap, follow off, the leader elsewhere): the count starts over
+				return Move::kNone;
+			}
+			if (!since) {
+				since = a_now;
+				anchor = a_us;
 				return Move::kNone;
 			}
 			if (a_now - *since < STUCK_AFTER) {
 				return Move::kNone;
 			}
+			const bool gained = Flat(a_us, anchor) > STUCK_MOVE;  // flat: a jump's rise is no ground gained
 			since = a_now;
 			anchor = a_us;
+			if (gained) {
+				moves = 0;
+				return Move::kNone;
+			}
+			lastMove = a_now;
 			if (moves >= MOVES) {
 				moves = 0;
 				++giveUps;
@@ -340,6 +352,7 @@ namespace PlayAlongPlan
 		void Reset()
 		{
 			since.reset();
+			lastMove.reset();
 			moves = 0;
 		}
 
@@ -348,6 +361,7 @@ namespace PlayAlongPlan
 
 	private:
 		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> lastMove;  // the last stuck move (or give-up): MOVE_SETTLE
 		Point                            anchor;
 		int                              moves = 0;
 		int                              stuckTimes = 0;
