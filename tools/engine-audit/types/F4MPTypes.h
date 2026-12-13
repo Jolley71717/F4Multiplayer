@@ -27,4 +27,20 @@
 namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
+
+	// Actor's vtable (+25683B0, 307 slots in vtables.tsv), the slots of its fade. Overlays that vtable, for reading only:
+	// CommonLibF4's Actor has them as virtuals (UpdateAlpha 0FB, SetAlpha 0FC), but a caller that takes the actor as a
+	// plain pointer (the fade's end, +D0B410, ID 2231944) reads the slot as an offset. The plugin's RemotePlayers.cpp
+	// calls slot 0xFB (KeepShown, StandInFade.h).
+	struct ActorVtbl_F4MP
+	{
+		std::byte pad000[0x7D8];
+		void*     updateAlpha;  // 7D8 slot 251: Actor::UpdateAlpha (+CDDEA0, ID 2231254); called through it by +D0B410 (ID 2231944)
+		void*     setAlpha;     // 7E0 slot 252: Actor::SetAlpha (+CDE010, ID 2231255); called through it by UpdateAlpha (+CDDEA0)
+		std::byte pad7E8[0x1B0];
+	};
+	static_assert(offsetof(ActorVtbl_F4MP, updateAlpha) == 0x7D8);
+	static_assert(offsetof(ActorVtbl_F4MP, setAlpha) == 0x7E0);
+	// The size: Actor's vtable has 307 slots (vtables.tsv, +25683B0).
+	static_assert(sizeof(ActorVtbl_F4MP) == 307 * 8);
 }
