@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T01:49:31+00:00",
+ "updated": "2026-12-13T02:03:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2498,8 +2498,8 @@
    "title": "A power armor loan ends, and the borrower is sent out, when the lender walks away from where the frame was parked",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Rig found a freeze after the forced exit; being fixed",
+   "stage": 5,
+   "note": "Fixed: rig-tested and merged into the 1.0 branch; ships with 1.0",
    "pr": 922
   },
   {
@@ -6461,8 +6461,8 @@
    "title": "Stuck in power armor: a borrower's copy of the frame is disabled under them when the loan ends, and they can't get out",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Rig found a freeze after the forced exit; being fixed",
+   "stage": 5,
+   "note": "Fixed: rig-tested and merged into the 1.0 branch; ships with 1.0",
    "pr": 922
   },
   {
