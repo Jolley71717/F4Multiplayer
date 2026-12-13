@@ -1,0 +1,89 @@
+#pragma once
+
+#include "QuestFacts.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// What a quest stage's script does that a session must know before it sets a friend's stage here, read from the quest's
+// own data (QuestFacts) the way tools/questscan.cs reads it: the C++ twin of questscan's walk, for the quests of plugins
+// that have no hand-made rows in src/game/StageRules.h (the four masters keep theirs; a hand row always wins, and a
+// derived verdict never applies to a master's quest). Step 1 of the quest classifier (the design's work plan): game-free,
+// checked against questscan's verdicts and today's hand rows (tests/QuestClassifierTests.cpp); nothing in the game reads
+// it yet.
+//
+// A stage is walked as questscan's MoveScan.Walk does: its fragment's code (the instructions a call can reach, a branch
+// on a parameter decided by the literal it is called with), the script functions it calls (its quest's own script
+// through kmyQuest or self, its parent's, any script a property or local is typed with, with the literals it passes), the
+// stages of its own quest and of any other it sets or starts (by the property's name; a started quest's start-up stages
+// too) and, for the player's moves, the scenes it starts (their fragments and the stages their phases set); each as deep
+// as it goes until a cycle. The first way found is kept as a chain ("MQ203 10 -> mq203script.StartQuest ->
+// MQ203Script.StartQuest: FadeOutGame"), worded as questscan words it. The walk keeps what it found as it goes, so a
+// chain can depend on the order stages are asked about; ask in questscan's order for its exact chains.
+namespace QuestClassifier
+{
+	using QuestFacts::Form;
+
+	// How a stage turns a faction on the player (StageRules::HostileCall's values).
+	enum class HostileCall : std::uint8_t
+	{
+		kSetEnemy,        // Faction.SetEnemy with the player's faction, neither side made neutral
+		kSetPlayerEnemy,  // Faction.SetPlayerEnemy()
+		kAddToFaction,    // someone put into a PlayerEnemy faction
+	};
+
+	// How a hostile row's faction was found: the first way's, by the property in the VMAD of the quest whose script makes
+	// the call, by its editor ID, or as the one faction the calling fragment passes to the function that makes it; or a
+	// further faction the stage turns, as surely as the first ("with-first": every run of a function that makes the
+	// first's call makes it too) or on every run of the stage ("as-well").
+	enum class HostileHow : std::uint8_t
+	{
+		kProperty,
+		kEditorId,
+		kArgument,
+		kWithFirst,
+		kAsWell,
+	};
+
+	struct HostileRow
+	{
+		Form        faction = 0;
+		HostileCall call = HostileCall::kSetEnemy;
+		HostileHow  how = HostileHow::kProperty;
+	};
+
+	struct Verdict
+	{
+		std::optional<std::string> moves;         // how it moves the player (a MoveTo on them, a fade out, their controls taken, a door), or none
+		std::uint8_t               wait = 0;      // tenths of a second its fragment waits (Utility.Wait, 2 s for each MoveTo of the player), at most 255
+		std::optional<std::string> hostileChain;  // how it first turns a faction on the player, or none
+		std::vector<HostileRow>    hostile;       // the factions it turns (none when the chain's could not be named)
+		bool                       leftOut = false;  // a stage 0 that is no start-up stage: the scan's tables give it no row (never run as the quest starts)
+	};
+
+	class Classifier
+	{
+	public:
+		explicit Classifier(const QuestFacts::World& a_world);
+		~Classifier();
+		Classifier(const Classifier&) = delete;
+		Classifier& operator=(const Classifier&) = delete;
+
+		// a_quest's stage a_stage; a quest not in the facts gets an empty verdict
+		Verdict Judge(Form a_quest, int a_stage);
+
+	private:
+		struct Impl;
+		std::unique_ptr<Impl> _impl;
+	};
+
+	std::string_view CallName(HostileCall a_call);  // as StageRules.h names it: kSetEnemy ...
+	std::string_view HowName(HostileHow a_how);     // as the fixture writes it: property, edid, argument, with-first, as-well
+
+	// A row as the fixture writes it: "<faction form> <call> <how>".
+	std::string RowText(const HostileRow& a_row);
+}
