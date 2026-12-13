@@ -180,7 +180,7 @@ TEST("console hold: work asked for after a command outside the walk is due as th
 	afters.Add(1, false, 0);
 	afters.Add(2, false, 0);
 	const auto due = afters.Take(0);
-	CHECK(due == std::vector<int>{ 1, 2 });  // oldest first
+	CHECK((due == std::vector<int>{ 1, 2 }));  // oldest first
 	CHECK(afters.Waiting() == 0);
 	CHECK(afters.Take(0).empty());
 }
@@ -195,13 +195,13 @@ TEST("console hold: work asked for inside the walk waits one walk more, as the c
 	CHECK(afters.Waiting() == 0);
 }
 
-TEST("console hold: work asked for outside the walk and inside it come due a walk apart, each after its own command")
+TEST("console hold: work asked for inside a walk and in the next frame's work both come due as the next walk ends, oldest first")
 {
 	ConsoleHold::Afters<int> afters;
 	afters.Add(1, true, 0);   // inside this walk
-	afters.Add(2, false, 0);  // the next frame's work, before the next walk
-	CHECK(afters.Take(0).empty());
-	CHECK(afters.Take(0) == std::vector<int>{ 1, 2 });
+	CHECK(afters.Take(0).empty());  // the walk it was asked in ends
+	afters.Add(2, false, 0);        // the next frame's work, before the next walk
+	CHECK((afters.Take(0) == std::vector<int>{ 1, 2 }));
 }
 
 TEST("console hold: work asked for before a load that ended since is dropped, as its held commands are")
