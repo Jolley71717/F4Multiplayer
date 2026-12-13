@@ -1,5 +1,6 @@
 #include "game/Traps.h"
 
+#include "game/BaseScripts.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
 #include "game/SaveGuard.h"
@@ -123,11 +124,14 @@ namespace Traps
 			if (!base->Is(RE::ENUM_FORM_ID::kACTI)) {
 				return Kind::kNone;
 			}
-			// Each trap script looked up by name (FindBoundObject finds one that extends it too), not by walking the bound
-			// scripts (ForEachBoundObject): the walk showed only one script of a grenade bouquet a settlement can build,
-			// which has workshopobjectscript beside its trap script, and which one changed from one run to the next.
+			// Each trap script looked up by name, first in the base's data (BaseScripts: what the game binds to every reference
+			// of it, a type that extends the script included), then bound to the reference (FindBoundObject finds one that
+			// extends it too: a script on the reference itself, or a type the VM hadn't loaded when the data was read). Not by
+			// walking the bound scripts (ForEachBoundObject): the walk showed only one script of a grenade bouquet a settlement
+			// can build, which has workshopobjectscript beside its trap script, and which one changed from one run to the next.
+			// Fallout4.esm has no keyword that marks a trap (only TrapGunKeyword* on the gun traps): the scripts are the mark.
 			for (const auto& script : TrapRules::SCRIPTS) {
-				if (ScriptObject(a_ref, script.name)) {
+				if (BaseScripts::Has(base, script.name) || ScriptObject(a_ref, script.name)) {
 					return script.kind;
 				}
 			}
