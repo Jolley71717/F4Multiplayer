@@ -14,8 +14,8 @@
 // own data (QuestFacts) the way tools/questscan.cs reads it: the C++ twin of questscan's walk, for the quests of plugins
 // that have no hand-made rows in src/game/StageRules.h (the four masters keep theirs; a hand row always wins, and a
 // derived verdict never applies to a master's quest). Step 1 of the quest classifier (the design's work plan): game-free,
-// checked against questscan's verdicts and today's hand rows (tests/QuestClassifierTests.cpp); nothing in the game reads
-// it yet.
+// checked against questscan's verdicts and today's hand rows (tests/QuestClassifierTests.cpp); the game runs it in shadow
+// mode, logging its verdicts and applying none (src/game/QuestClassifierGame.h).
 //
 // A stage is walked as questscan's MoveScan.Walk does: its fragment's code (the instructions a call can reach, a branch
 // on a parameter decided by the literal it is called with), the script functions it calls (its quest's own script

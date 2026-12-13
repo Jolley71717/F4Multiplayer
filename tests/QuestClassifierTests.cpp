@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "SourceTree.h"
+#include "game/QuestClassifierReport.h"
 #include "game/StageRules.h"
 
 #include "PexReader.h"
@@ -90,15 +91,11 @@ namespace
 
 	std::string Where(Form a_quest, int a_stage) { return std::format("{:02X} {:06X} stage {}", a_quest >> 24, a_quest & 0xFFFFFF, a_stage); }
 
-	// A stage's verdict as the hand rows are compared with it, whichever side judged it.
-	struct Judged
-	{
-		Form                            quest = 0;
-		int                             stage = 0;
-		std::optional<std::string>      moves;
-		int                             wait = 0;
-		std::set<std::tuple<Form, int>> hostile;  // faction, StageRules::HostileCall
-	};
+	// A stage's verdict as the hand rows are compared with it, whichever side judged it (the game's shadow mode compares
+	// the same way: game/QuestClassifierReport.h).
+	using QuestClassifierReport::Against;
+	using QuestClassifierReport::Compare;
+	using QuestClassifierReport::Judged;
 
 	int CallNumber(std::string_view a_name)
 	{
@@ -124,82 +121,14 @@ namespace
 	Judged FromVerdict(Form a_quest, int a_stage, const Verdict& a_v)
 	{
 		Judged j{ a_quest, a_stage, a_v.moves, a_v.wait };
+		j.unknown = a_v.unknown;
 		for (const auto& row : a_v.hostile) {
 			j.hostile.emplace(row.faction, static_cast<int>(row.call));
 		}
 		return j;
 	}
 
-	// How verdicts stand against today's hand rows (StageRules.h RULES and HOSTILE).
-	struct Against
-	{
-		std::size_t              stages = 0;
-		std::size_t              movesBoth = 0, movesDerivedOnly = 0, movesHandOnly = 0;
-		std::size_t              waitsSame = 0, waitsDiffer = 0;  // of the stages with a RULES row or a derived wait
-		std::size_t              hostileBoth = 0, hostileDerivedOnly = 0, hostileHandOnly = 0;
-		std::vector<std::string> differences;
-	};
-
-	Against Compare(const std::vector<Judged>& a_judged)
-	{
-		Against against;
-		for (const auto& j : a_judged) {
-			const auto file = static_cast<std::uint8_t>(j.quest >> 24);
-			const auto quest = j.quest & 0xFFFFFF;
-			if (file > 3) {
-				continue;  // not a master's: no hand rows
-			}
-			++against.stages;
-			const auto  where = Where(j.quest, j.stage);
-			const auto* rule = StageRules::Find(static_cast<StageRules::File>(file), quest, static_cast<std::uint16_t>(j.stage));
-			const bool  handMoves = rule && (rule->flags & StageRules::kMoves);
-			if (handMoves && j.moves) {
-				++against.movesBoth;
-			} else if (j.moves) {
-				++against.movesDerivedOnly;
-				against.differences.push_back(std::format("{}: moves derived only ({})", where, *j.moves));
-			} else if (handMoves) {
-				++against.movesHandOnly;
-				against.differences.push_back(std::format("{}: moves by hand only", where));
-			}
-			const int handWait = rule ? rule->wait : 0;
-			if (rule || j.wait) {
-				if (handWait == j.wait) {
-					++against.waitsSame;
-				} else {
-					++against.waitsDiffer;
-					against.differences.push_back(std::format("{}: wait {} by hand, {} derived", where, handWait, j.wait));
-				}
-			}
-			std::set<std::tuple<Form, int>> hand;
-			for (const auto& h : StageRules::HOSTILE) {
-				if (h.file == file && h.quest == quest && h.stage == j.stage) {
-					hand.emplace(static_cast<Form>(h.factionFile) << 24 | h.faction, static_cast<int>(h.call));
-				}
-			}
-			for (const auto& row : j.hostile) {
-				if (hand.contains(row)) {
-					++against.hostileBoth;
-				} else {
-					++against.hostileDerivedOnly;
-					against.differences.push_back(std::format("{}: hostile {:08X} derived only", where, std::get<0>(row)));
-				}
-			}
-			for (const auto& row : hand) {
-				if (!j.hostile.contains(row)) {
-					++against.hostileHandOnly;
-					against.differences.push_back(std::format("{}: hostile {:08X} by hand only", where, std::get<0>(row)));
-				}
-			}
-		}
-		return against;
-	}
-
-	void Report(const char* a_what, const Against& a)
-	{
-		Test::Print("  %s: %zu stages; kMoves %zu both, %zu derived only, %zu hand only; waits %zu same, %zu differ; HOSTILE rows %zu both, %zu derived only, %zu hand only\n",
-			a_what, a.stages, a.movesBoth, a.movesDerivedOnly, a.movesHandOnly, a.waitsSame, a.waitsDiffer, a.hostileBoth, a.hostileDerivedOnly, a.hostileHandOnly);
-	}
+	void Report(const char* a_what, const Against& a) { Test::Print("  %s: %s\n", a_what, QuestClassifierReport::Summary(a).c_str()); }
 
 	Verdict JudgeOne(std::string_view a_facts, Form a_quest, int a_stage)
 	{
@@ -829,7 +758,6 @@ TEST("pex reader: floats are written as .NET Framework's float.ToString() writes
 	CHECK(Pex::FloatText(12345678.0f) == "1.234568E+07");
 	CHECK(Pex::FloatText(-0.0f) == "0");
 }
-
 
 TEST("quest classifier: a mod's stage that starts a scene moves the player when a stage the scene sets does")
 {
@@ -1585,4 +1513,34 @@ TEST("quest classifier: a jump by any offset a file can hold lands in the functi
 	CHECK((*flow[1] == std::vector<int>{ -1, 2 }));
 	CHECK((*flow[2] == std::vector<int>{ -1, 3 }));
 	CHECK((*flow[3] == std::vector<int>{ -1 }));
+}
+
+TEST("quest classifier: shadow mode words a stage's verdict with its chains, says why one is unknown, and sums up the masters in a line")
+{
+	using QuestClassifier::HostileCall;
+	using QuestClassifier::HostileHow;
+	using QuestClassifierReport::Words;
+	Verdict v;
+	CHECK(Words(v) == "no effect found");
+	v.moves = "ModUtil.Hide -> ModUtil.Hide: DisablePlayerControls";
+	v.wait = 25;
+	v.hostileChain = "ModQuestScript.Turn: SetEnemy ModRaiderFaction PlayerFaction";
+	v.hostile = { { 0x05000A00, HostileCall::kSetEnemy, HostileHow::kProperty } };
+	CHECK(Words(v) ==
+		  "moves (ModUtil.Hide -> ModUtil.Hide: DisablePlayerControls); wait 2.5 s; hostile (ModQuestScript.Turn: SetEnemy ModRaiderFaction PlayerFaction): 05000A00 kSetEnemy property");
+	v.hostile.clear();
+	CHECK(Words(v).ends_with("PlayerFaction): no faction named"));
+	v = {};
+	v.unknown = true;
+	v.why = "a call into Missing, which could not be read";
+	v.wait = 5;
+	CHECK(Words(v) == "unknown (a call into Missing, which could not be read); wait 0.5 s");
+	Against a;
+	a.stages = 3;
+	a.unknown = 1;
+	a.movesBoth = 1;
+	a.differences = { "00 01ED86 stage 10: moves by hand only", "00 01ED86 stage 20: wait 20 by hand, 0 derived", "third" };
+	CHECK(QuestClassifierReport::Summary(a, 2) ==
+		  "3 stages, 1 unknown; kMoves 1 both, 0 derived only, 0 hand only; waits 0 same, 0 differ; HOSTILE rows 0 both, 0 derived only, 0 hand only; differences: "
+		  "00 01ED86 stage 10: moves by hand only | 00 01ED86 stage 20: wait 20 by hand, 0 derived | and 1 more");
 }

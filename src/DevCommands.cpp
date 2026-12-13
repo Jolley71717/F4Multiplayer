@@ -78,6 +78,7 @@
 #include "game/DeathDrops.h"
 #include "game/Traps.h"
 #include "game/VatsTargets.h"
+#include "game/QuestClassifierGame.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
 #include "game/QuestStart.h"
@@ -2775,6 +2776,14 @@ namespace DevCommands
 				root->GetAppCulled(), root->fadeAmount, root->GetFlags(), root->world.scale, children, drawn, culled, actor->GetFaceNodeSkinned() != nullptr, root->world.translate.x,
 				root->world.translate.y, root->world.translate.z, root->world.translate.GetDistance(actor->data.location));
 			return out;
+		}
+
+		// questverdicts <questHex>: the quest classifier's verdicts on a quest's stages, as its shadow mode logged them at data load
+		// (QuestClassifierGame.h), or why it has none.
+		std::string QuestVerdicts(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex>";
 		}
 
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked
@@ -5918,6 +5927,7 @@ namespace DevCommands
 			Entry{ "aliases", Aliases },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
+			Entry{ "questverdicts", QuestVerdicts },
 			Entry{ "global", Global },
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },

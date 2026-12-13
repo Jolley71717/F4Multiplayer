@@ -12,6 +12,7 @@
 #include "game/EnableParents.h"
 #include "game/LooksMenu.h"
 #include "RewardBook.h"
+#include "game/QuestClassifierGame.h"
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
 #include "game/RadiantSync.h"
@@ -606,6 +607,7 @@ namespace
 			// Quitting ended the server thread without its last save (up to 15 s of kills and loot lost each time).
 			ExitMusic::AtShutdown([] {
 				shutdownStage = true;  // first: a frame message the engine dispatches from here on runs nothing
+				QuestClassifierGame::Stop();  // its worker reads scripts no more
 				try {
 					Session::Shutdown();
 				} catch (const std::exception& e) {
@@ -616,6 +618,7 @@ namespace
 			CallGuardSetup::LookForHooks("game data ready");  // and which of them hooks a function the call guard guards
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
+			QuestClassifierGame::OnDataReady();  // shadow mode: judges the other plugins' shared quests on a worker, logs only
 			Session::Initialize();
 			gameDataReady = true;
 			REX::INFO("Game data ready");
@@ -769,6 +772,7 @@ namespace
 						Session::OnGameLoaded(!loaded);
 						WorldClock::AfterLoad();  // after the session's: a lock of ours the save held goes, unless the session wants it
 						Hud::OnGameLoaded();
+						QuestClassifierGame::OnGameLoaded();
 						HavokGuard::OnGameLoaded();
 						SyncAnimMark::OnGameStart();  // a save made with the player stuck in no synced animation loads stuck
 						MemoryLounger::OnGameStart();  // ... or one left without controls by a memory's lounger (LoungerRescue.h)
