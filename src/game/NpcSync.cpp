@@ -661,45 +661,23 @@ namespace NpcSync
 			}
 		}
 
-		// NPCs left where they run, by why (NpcHands::Stay): ours a hand-off would have let go, and friends' our scene or
-		// companion claim would have taken over. A player talks to it / ours in a scene here / it changed hands lately.
-		std::uint32_t keptTalk = 0;
-		std::uint32_t keptScene = 0;
-		std::uint32_t keptSettling = 0;
+		// Our companion's claims held back while a friend talks to it (Scan), a stretch of scans counted once, and when last.
+		std::uint32_t                                        companionWaits = 0;
+		std::unordered_map<std::uint32_t, Clock::time_point> companionWaitedAt;
 
-		// Whether a_id stays with the game that runs it for now (NpcHands::Judge). a_ours: our game runs it, so its scene
-		// here is the one it plays (a copy's scene here says nothing of its runner's). A player talking to it: our player
-		// (our conversation's speaker), or a friend whose status names it (TalkOwner).
-		NpcHands::Stay StayOf(RE::Actor* a_actor, std::uint32_t a_id, bool a_ours, Clock::time_point a_now)
+		// Our companion a_owner's game runs is not claimed while a friend talks to it (Scan): counted, and logged now and then.
+		void NoteCompanionWait(std::uint32_t a_id, std::uint32_t a_owner, std::uint32_t a_talker, Clock::time_point a_now)
 		{
-			const bool talk = (a_ours && a_id == talkingTo) || peerTalks.Holder(a_id, localId, a_now).has_value();
-			const bool scene = a_ours && a_actor && a_actor->GetCurrentScene() != nullptr;
-			return NpcHands::Judge({ .talk = talk, .scene = scene, .settling = hands.Settling(a_id, a_now) });
-		}
-
-		// The NPCs kept lately, why and when last (a stretch of scans keeping one for the same reason counts once).
-		std::unordered_map<std::uint32_t, std::pair<NpcHands::Stay, Clock::time_point>> keptLately;
-
-		// An NPC left where it runs (StayOf): counted once a stretch, and logged now and then. a_what: what would have moved it.
-		void NoteKept(std::uint32_t a_id, NpcHands::Stay a_stay, std::string_view a_what, std::uint32_t a_player)
-		{
-			using NpcHands::Stay;
-			const auto now = Clock::now();
-			if (keptLately.size() >= 512) {
-				keptLately.clear();
+			if (companionWaitedAt.size() >= 512) {
+				companionWaitedAt.clear();
 			}
-			auto& [lastStay, lastAt] = keptLately[a_id];
-			const bool again = lastAt != Clock::time_point{} && lastStay == a_stay && now - lastAt < 2s;
-			lastStay = a_stay;
-			lastAt = now;
-			if (again) {
+			const auto last = std::exchange(companionWaitedAt[a_id], a_now);
+			if (last != Clock::time_point{} && a_now - last < 2s) {
 				return;
 			}
-			auto&      count = a_stay == Stay::kTalk ? keptTalk : a_stay == Stay::kScene ? keptScene : keptSettling;
-			const auto why = a_stay == Stay::kTalk ? "a player talks to it" : a_stay == Stay::kScene ? "it is in a scene here" : "it changed hands lately";
-			if (MoveSync::Loggable(++count)) {
-				REX::INFO("NpcSync: {:08X} stays where it runs, not {} (player {}): {} ({} such so far; hold {:.0f} s after a change of hands)", a_id, a_what, a_player,
-					why, count, std::chrono::duration<float>(hands.HoldOf(a_id)).count());
+			if (MoveSync::Loggable(++companionWaits)) {
+				REX::INFO("NpcSync: our companion {:08X} is not claimed from player {} while player {} talks to it ({} such waits so far)", a_id, a_owner, a_talker,
+					companionWaits);
 			}
 		}
 
@@ -1061,23 +1039,12 @@ namespace NpcSync
 					}
 					if (owner == localId) {
 						NoteOwnedAi(actor, id, fightingStandIns);
-						const auto nearer = ShouldHandOff(actor, id, a_now);
-						const auto beside = nearer ? 0 : ShouldHandToFriend(actor, id, friendsNear, a_now);
-						const bool paused = !nearer && !beside && !offers &&
-						                    PauseHandOff::Decide(stoppedFor, PauseFactsOf(actor, id, a_now), friends) == PauseHandOff::Why::kRelease;
-						// None of the three lets go of one in a conversation or a scene, or one that just changed hands (NpcHands::Stay).
-						if (nearer || beside || paused) {
-							if (const auto stay = StayOf(actor, id, true, a_now); stay != NpcHands::Stay::kFree) {
-								NoteKept(id, stay, nearer ? "handed to a nearer player" : beside ? "handed to a player beside it" : "handed off while our game is stopped", nearer ? nearer : beside);
-								continue;
-							}
-						}
-						if (nearer) {
+						if (const auto nearer = ShouldHandOff(actor, id, a_now)) {
 							friendly.Forget(id);
 							handOff.push_back({ id, nearer });
-						} else if (beside) {
+						} else if (const auto beside = ShouldHandToFriend(actor, id, friendsNear, a_now)) {
 							friendlyOff.push_back({ id, beside });
-						} else if (paused) {
+						} else if (!offers && PauseHandOff::Decide(stoppedFor, PauseFactsOf(actor, id, a_now), friends) == PauseHandOff::Why::kRelease) {
 							pausedOff.push_back(id);
 						}
 						continue;
@@ -1098,11 +1065,14 @@ namespace NpcSync
 					// the host's game the claim undoes one an older build saved by mistake (Dogmeat, taken for dead as he went down).
 					const bool essential = WorldSync::IsEssential(actor);
 					const bool companion = IsOurCompanion(actor);
-					// Our companion another game runs is not taken from it while a friend talks to it: the conversation is theirs
-					// (the server refuses that takeover too, Server.cpp's handleClaims). Our claim goes once it is over.
-					if (companion && owner != 0 && StayOf(actor, id, false, a_now) == NpcHands::Stay::kTalk) {
-						NoteKept(id, NpcHands::Stay::kTalk, "claimed as our companion", owner);
-						continue;
+					// Our companion another game runs is not taken from it while a friend talks to it (their status names it,
+					// TalkOwner): the conversation is theirs, and the server refuses that takeover too (Server.cpp's handleClaims).
+					// Our claim goes once it is over.
+					if (companion && owner != 0) {
+						if (const auto talker = peerTalks.Holder(id, localId, a_now)) {
+							NoteCompanionWait(id, owner, *talker, a_now);
+							continue;
+						}
 					}
 					if (const auto reason = claimBook.Offer(id, owner, localId, companion, WorldSync::MayClaim(id, essential), a_now)) {
 						claims.push_back({ id, *reason, essential });
@@ -3518,21 +3488,11 @@ namespace NpcSync
 			}
 			std::vector<Protocol::ActorClaim> claims;
 			for (const auto id : keep) {
-				const auto owner = OwnerOf(id);
-				if (owner == localId) {
+				if (OwnerOf(id) == localId) {
 					claims.push_back({ id, Protocol::ClaimReason::kInteract });
-					continue;
+				} else {
+					OnLocalInteraction(id);
 				}
-				// An NPC of our scene a friend's game runs (not our conversation's speaker, which the first to talk owns, nor a
-				// settler we command) is not taken over while a friend talks to it or it just changed hands (NpcHands::Stay):
-				// two games' scenes holding one NPC traded it back and forth, its AI starting over each time.
-				if (owner != 0 && id != talkingTo && std::ranges::contains(holding, id) && !std::ranges::contains(round.takeOver, id)) {
-					if (const auto stay = StayOf(nullptr, id, false, now); stay != NpcHands::Stay::kFree) {
-						NoteKept(id, stay, "taken over for our scene", owner);
-						continue;
-					}
-				}
-				OnLocalInteraction(id);
 			}
 			SendList(claims, [](const std::vector<Protocol::ActorClaim>& a) { return Protocol::Encode(a); }, true);
 		}
@@ -3747,7 +3707,7 @@ namespace NpcSync
 		claimBook.Clear();
 		hold.Clear();
 		hands.Clear();
-		keptLately.clear();
+		companionWaitedAt.clear();
 		ownedBlocked.clear();
 		fightingStandIns = 0;
 		handOffBook.Clear();
@@ -4024,8 +3984,7 @@ namespace NpcSync
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
 				   loansRedressed) +
-		       // kept: NPCs left where they run instead of a hand-off or takeover (NpcHands::Stay): a player talks to it/ours in a
-		       // scene/changed hands lately, each stretch once.
-		       std::format(" kept={}/{}/{}", keptTalk, keptScene, keptSettling);
+		       // companionWaits: our companion's claims held back while a friend talks to it, each stretch once.
+		       std::format(" companionWaits={}", companionWaits);
 	}
 }

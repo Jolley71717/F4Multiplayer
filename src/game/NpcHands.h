@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -24,15 +23,6 @@ namespace NpcHands
 
 	constexpr auto        QUICK = std::chrono::seconds(10);  // twice the server's cooldown between takeovers
 	constexpr std::size_t MAX_TRACKED = 4096;                // NPCs remembered: as many as one game may run
-
-	// The hold after a change of hands: a game that just got an NPC keeps it MIN_HOLD before our game lets it go or asks
-	// for it (NpcSync's hand-offs and takeovers), twice as long for each further change within CALM of the last, up to
-	// MAX_HOLD. The hand-offs each have their own hysteresis (distances, DWELL, SETTLED, HandOffClaim::RETRY), but only
-	// against our own last hand-off of it: three games passed one NPC on in turn (a nearer player, a friend beside it, a
-	// paused game's hand-off) with nothing to say it had just changed hands.
-	constexpr auto MIN_HOLD = std::chrono::seconds(15);
-	constexpr auto MAX_HOLD = std::chrono::seconds(120);
-	constexpr auto CALM = std::chrono::seconds(60);
 
 	enum class Change
 	{
@@ -82,32 +72,9 @@ namespace NpcHands
 			turn.change = quick ? Change::kQuick : Change::kChanged;
 			++changes;
 			quickOnes += quick;
-			entry.streak = entry.streak > 0 && turn.since < CALM ? entry.streak + 1 : 1;
 			entry.runner = a_owner;
 			entry.at = a_now;
 			return turn;
-		}
-
-		// How long a_id is held where it runs after its last change of hands (MIN_HOLD, doubled for each change within CALM
-		// of the one before, MAX_HOLD at most); zero for one that never changed hands, or is not known.
-		[[nodiscard]] Clock::duration HoldOf(std::uint32_t a_id) const
-		{
-			const auto it = hands.find(a_id);
-			if (it == hands.end() || it->second.streak == 0) {
-				return {};
-			}
-			Clock::duration hold = MIN_HOLD;
-			for (std::uint32_t i = 1; i < it->second.streak && hold < MAX_HOLD; ++i) {
-				hold *= 2;
-			}
-			return (std::min)(hold, Clock::duration{ MAX_HOLD });
-		}
-
-		// Whether a_id changed hands within its hold: it stays where it runs for now.
-		[[nodiscard]] bool Settling(std::uint32_t a_id, Clock::time_point a_now) const
-		{
-			const auto it = hands.find(a_id);
-			return it != hands.end() && it->second.streak > 0 && a_now - it->second.at < HoldOf(a_id);
 		}
 
 		// Drops releases long past: nothing of those is a change any more.
@@ -134,42 +101,10 @@ namespace NpcHands
 			std::uint32_t     runner = 0;   // who ran it last, kept through a release
 			Clock::time_point at{};         // when that runner got it
 			Clock::time_point freedAt{};    // when it was let go, while nobody runs it
-			std::uint32_t     streak = 0;   // changes of hands in a row, each within CALM of the one before
 		};
 
 		std::unordered_map<std::uint32_t, Hands> hands;
 		std::uint32_t                            changes = 0;
 		std::uint32_t                            quickOnes = 0;
 	};
-
-	// Why NpcSync leaves an NPC with the game that runs it, as it decides on a hand-off of one of ours or a takeover of a
-	// friend's: one in a conversation or a scene, in any game we know of, stays where its conversation or scene runs (moved,
-	// its AI starts over in the other game, out of the scene, and the conversation's speaker is a copy there with no AI: a
-	// joiner was left in a conversation with no way to answer or leave for six minutes), and so does one that just changed
-	// hands (Book::Settling). kFree: it may move.
-	enum class Stay
-	{
-		kFree,
-		kTalk,      // a player talks to it: ours (our conversation's speaker) or a friend's (their status names it: TalkOwner)
-		kScene,     // in a scene where it runs (our game's word, for one we run) or holding our player in ours
-		kSettling,  // it changed hands within its hold
-	};
-
-	struct Busy
-	{
-		bool talk = false;      // our player or a friend talks to it
-		bool scene = false;     // in a scene (see Stay::kScene)
-		bool settling = false;  // Book::Settling
-	};
-
-	[[nodiscard]] constexpr Stay Judge(const Busy& a_busy)
-	{
-		if (a_busy.talk) {
-			return Stay::kTalk;
-		}
-		if (a_busy.scene) {
-			return Stay::kScene;
-		}
-		return a_busy.settling ? Stay::kSettling : Stay::kFree;
-	}
 }
