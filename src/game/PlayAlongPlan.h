@@ -163,7 +163,8 @@ namespace PlayAlongPlan
 	// run time, as the friend bot's, runs), and one read from a plugin older than form version 0x15 gets 2 too (its load,
 	// +759AE0). The running package copies it into its data (+CEA9B0, id 2231448) for the movement to read. Walk 0, jog 1,
 	// run 2; the engine's packages have no sprint (the Follow procedure's own speed-up, fFollowRunMaxSpeedupMultiplier, is
-	// the nearest it comes).
+	// the nearest it comes). For the player the Travel procedure never applies it (FriendBot.cpp, "the speed"): the bot
+	// applies it itself, with the engine's own call.
 	enum class Speed : std::int8_t
 	{
 		kWalk = 0,
@@ -186,13 +187,30 @@ namespace PlayAlongPlan
 
 	struct KeepSettings
 	{
-		float gap = 300.0f;            // the follow distance: the package's location radius, where the engine stops the player
-		float powerArmorGap = 450.0f;  // the leader in a power armor frame: room for its bulk
+		float gap = 200.0f;            // the follow distance: the package's location radius, where the engine stops the player
+		float powerArmorGap = 350.0f;  // the leader in a power armor frame: room for its bulk
 		float airborneGap = 1200.0f;   // the leader in the air (a vertibird): stay near on the ground below, measured flat
-		float jogFrom = 600.0f;        // this far behind or more: jog
-		float runFrom = 1100.0f;       // this far behind or more: run
-		float slowAfter = 150.0f;      // a speed is kept until this much nearer than where it began (no flicker at an edge)
+		float jogFrom = 300.0f;        // this far behind or more: jog
+		float runFrom = 450.0f;        // this far behind or more: run
+		float slowAfter = 100.0f;      // a speed is kept until this much nearer than where it began (no flicker at an edge)
 	};
+
+	// The leader runs (and does not sneak), from their latest state: the kRunning flag, the sprinting bit of their moveMode,
+	// or its running bit at a run's pace. The running bit alone is not enough: it is the run toggle (and any game with a
+	// gamepad sets it, PlayerControls' per-frame gait +DDC640, id 2234818), set at a walk's pace too (Gait.h, WalkPace).
+	// Senders today leave kRunning unset (net/Session.cpp sends the moveMode, the speed and kSneaking instead); it counts
+	// if one sets it.
+	inline constexpr std::uint16_t LEADER_RUNNING_BIT = 0x80;    // ActorState::moveMode's run (Gait::MOVE_RUNNING)
+	inline constexpr std::uint16_t LEADER_SPRINTING_BIT = 0x100;  // and sprint (Gait::MOVE_SPRINTING)
+	inline constexpr float         LEADER_RUN_PACE = 175.0f;      // a run's pace and over (Gait::RUN_PACE)
+
+	inline bool LeaderRuns(bool a_runningFlag, bool a_sneaking, std::uint16_t a_moveMode, float a_speed)
+	{
+		if (a_sneaking) {
+			return false;
+		}
+		return a_runningFlag || (a_moveMode & LEADER_SPRINTING_BIT) != 0 || ((a_moveMode & LEADER_RUNNING_BIT) != 0 && a_speed >= LEADER_RUN_PACE);
+	}
 
 	inline float GapFor(const KeepSettings& a_settings, bool a_powerArmor, bool a_airborne)
 	{
@@ -203,12 +221,15 @@ namespace PlayAlongPlan
 	}
 
 	// The package's speed for this distance behind the leader: faster at once, slower only a_settings.slowAfter inside the
-	// band's edge.
-	inline Speed ChooseSpeed(float a_distance, Speed a_now, const KeepSettings& a_settings)
+	// band's edge. A running leader (LeaderRuns) is run after from anywhere past the follow distance (a_gap, GapFor's).
+	inline Speed ChooseSpeed(float a_distance, Speed a_now, const KeepSettings& a_settings, bool a_leaderRuns = false, float a_gap = 0.0f)
 	{
 		const auto band = [&](float a_d) { return a_d >= a_settings.runFrom ? Speed::kRun : a_d >= a_settings.jogFrom ? Speed::kJog : Speed::kWalk; };
 		if (!std::isfinite(a_distance)) {
 			return a_now;
+		}
+		if (a_leaderRuns && a_distance > a_gap) {
+			return Speed::kRun;
 		}
 		const auto up = band(a_distance);
 		if (static_cast<int>(up) > static_cast<int>(a_now)) {
@@ -242,10 +263,26 @@ namespace PlayAlongPlan
 
 	// ---- stuck: jump, then sidestep ----
 
-	// While the bot should be moving (farther from the leader than the gap and some, the engine driving it), it is stuck
-	// when it has not moved STUCK_MOVE in STUCK_AFTER. Each time it is: a jump, a sidestep to the left, a jump, a sidestep
-	// to the right; then it gives up for a while (the glue pauses the follow and logs it) and starts over. Any progress
-	// starts the count over.
+	// Whether the bot should be moving: the engine drives it after the leader and it is past the follow distance by
+	// STUCK_MARGIN. Within the gap the package's own radius stops the player (the engine's Travel is done there), so no
+	// ground is gained and none is owed: a bot standing at its stop distance is never stuck.
+	inline constexpr float STUCK_MARGIN = 150.0f;
+
+	inline bool ShouldMove(bool a_driving, float a_behind, float a_gap)
+	{
+		return a_driving && std::isfinite(a_behind) && a_behind > a_gap + STUCK_MARGIN;
+	}
+
+	// While the bot should be moving (ShouldMove), it is stuck when, by its own body, it has gone nowhere: less than
+	// STUCK_MOVE of flat ground in STUCK_AFTER (an average horizontal speed under 12 u/s), judged once at the end of each
+	// window, so a frame's spike or a jump's rise neither counts as ground nor starts the window over. How far behind the
+	// leader it is says nothing here: a bot that walks while a leader outpaces it is not stuck. Each time it is stuck: a
+	// jump, but only when the way ahead is blocked low and clear higher up (a_blockedAhead, asked then: something to jump
+	// onto or over), otherwise a sidestep; four moves (left, right, left, right on open ground; jump, left, jump, right at
+	// an obstacle), then it gives up (Move::kGiveUp: the glue travels to the leader when it may, otherwise pauses a while)
+	// and starts over. A window with ground gained starts the count over, and so does not being meant to move, except
+	// within MOVE_SETTLE of a move: the move's own hold (the glue lets the package go while it plays) and the package's
+	// return are part of the move, not a reason to forget it.
 	class Unstick
 	{
 	public:
@@ -260,43 +297,62 @@ namespace PlayAlongPlan
 
 		static constexpr auto  STUCK_AFTER = std::chrono::seconds(4);
 		static constexpr float STUCK_MOVE = 48.0f;
-		static constexpr int   MOVES = 4;  // jump, left, jump, right
+		static constexpr auto  MOVE_SETTLE = std::chrono::seconds(3);  // past the glue's 0.9 s hold and the package's return
+		static constexpr int   MOVES = 4;
 
-		Move Step(Clock::time_point a_now, const Point& a_us, bool a_shouldMove)
+		// a_blockedAhead: bool(), called only when a move is due.
+		template <class BlockedAhead>
+		Move Step(Clock::time_point a_now, const Point& a_us, bool a_shouldMove, BlockedAhead&& a_blockedAhead)
 		{
-			if (!a_shouldMove || !since || Flat(a_us, anchor) > STUCK_MOVE) {  // flat: a jump's rise is no ground gained
-				anchor = a_us;
-				since = a_now;
-				if (!a_shouldMove || moves > 0) {
-					moves = 0;  // moving again, or not meant to: the count starts over
+			if (!a_shouldMove) {
+				since.reset();
+				if (moves > 0 && lastMove && a_now - *lastMove < MOVE_SETTLE) {
+					return Move::kNone;  // a move playing out: the count stays
 				}
+				moves = 0;  // not meant to move (at the gap, follow off, the leader elsewhere): the count starts over
+				return Move::kNone;
+			}
+			if (!since) {
+				since = a_now;
+				anchor = a_us;
 				return Move::kNone;
 			}
 			if (a_now - *since < STUCK_AFTER) {
 				return Move::kNone;
 			}
+			const bool gained = Flat(a_us, anchor) > STUCK_MOVE;  // flat: a jump's rise is no ground gained
 			since = a_now;
 			anchor = a_us;
+			if (gained) {
+				moves = 0;
+				return Move::kNone;
+			}
+			lastMove = a_now;
 			if (moves >= MOVES) {
 				moves = 0;
 				++giveUps;
 				return Move::kGiveUp;
 			}
 			++stuckTimes;
-			switch (moves++) {
-			case 0:
-			case 2:
-				return Move::kJump;
-			case 1:
-				return Move::kSidestepLeft;
-			default:
+			const int move = moves++;
+			if (move == 3) {
 				return Move::kSidestepRight;
+			}
+			const bool blocked = static_cast<bool>(a_blockedAhead());
+			switch (move) {
+			case 0:
+				return blocked ? Move::kJump : Move::kSidestepLeft;
+			case 1:
+				return blocked ? Move::kSidestepLeft : Move::kSidestepRight;
+			default:
+				return blocked ? Move::kJump : Move::kSidestepLeft;
 			}
 		}
 
 		void Reset()
 		{
 			since.reset();
+			lastMove.reset();
 			moves = 0;
 		}
 
@@ -305,6 +361,7 @@ namespace PlayAlongPlan
 
 	private:
 		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> lastMove;  // the last stuck move (or give-up): MOVE_SETTLE
 		Point                            anchor;
 		int                              moves = 0;
 		int                              stuckTimes = 0;

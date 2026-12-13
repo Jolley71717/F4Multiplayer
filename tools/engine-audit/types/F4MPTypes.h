@@ -56,4 +56,36 @@ namespace RE
 	static_assert(offsetof(PackageLocation, radius) == 0x0C);
 	static_assert(offsetof(PackageLocation, refHandle) == 0x18);
 	static_assert(offsetof(PackageLocation, object) == 0x18);
+
+	// MovementParameters: a path request's movement settings (BSPathingRequest::defaultParameters, +100), the speed the path
+	// follower goes by among them. CommonLibF4 only declares its base, IMovementParameters. Mapped for play-along's follow
+	// (src/game/FriendBot.cpp, ApplySpeed), whose speed reaches the player only through +D017A0 (ID 2231849), which writes
+	// speedLevel into the current request's parameters (or makes new ones of 0x30 and sets every field below).
+	// Size: +DC3500 (ID 2234327), +723BB0 (ID 2210770) and +D017A0 allocate 0x30 for one and set its vtable (24683A8).
+	class MovementParameters
+	{
+	public:
+		void*         vftable;            // 00 RE::VTABLE::MovementParameters (+24683A8): slot 0 +22C480 (ID 2188654), slot 1 +22CEF0 (ID 2188677)
+		std::uint32_t refCount;           // 08 counted up and down locked by every holder (+DC3500, +D017A0)
+		std::byte     pad0C[4];           // 0C
+		float         unit10;             // 10 the three of +10..+18 are read together by +22CF20 (ID 2188679) and held to 0..1
+		float         unit14;             // 14    by the load +22DAA0 (ID 2188698); set from game settings by the makers above
+		float         unit18;             // 18
+		float         speedLevel;         // 1C read by +22CEF0 (ID 2188677, vtable slot 1); set from +C71180 (ID 2229870): 2.0 for
+		                                  //    the moveMode's run bit 0x80, 1.5 jog 0x1000, 1.25 fast walk 0x2000, else 1.0
+		float         fromMovementData1A4;  // 20 read by +22CB90 (ID 2188671); +C71410 (ID 2229871): 1 over the actor's movement data +1A4
+		float         fromMovementData1A8;  // 24 read by +22CBC0 (ID 2188674); +C71440 (ID 2229872): 1 over +1A8
+		float         fromMovementData1D0;  // 28 read by +22CBB0 (ID 2188673); +C71470 (ID 2229873): 1 over +1D0
+		std::byte     pad2C[4];           // 2C
+	};
+	static_assert(sizeof(MovementParameters) == 0x30);
+	static_assert(offsetof(MovementParameters, vftable) == 0x00);
+	static_assert(offsetof(MovementParameters, refCount) == 0x08);
+	static_assert(offsetof(MovementParameters, unit10) == 0x10);
+	static_assert(offsetof(MovementParameters, unit14) == 0x14);
+	static_assert(offsetof(MovementParameters, unit18) == 0x18);
+	static_assert(offsetof(MovementParameters, speedLevel) == 0x1C);
+	static_assert(offsetof(MovementParameters, fromMovementData1A4) == 0x20);
+	static_assert(offsetof(MovementParameters, fromMovementData1A8) == 0x24);
+	static_assert(offsetof(MovementParameters, fromMovementData1D0) == 0x28);
 }

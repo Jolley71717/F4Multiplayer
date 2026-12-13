@@ -86,6 +86,48 @@ namespace FriendBot
 		//    (+CEA9B0, id 2231448) for the movement. -1 leaves it as made.
 		constexpr REL::ID LOCATION_SET_RADIUS{ 2211917 };  // PackageLocation::SetRadius(radius) +764B50
 
+		// ---- the speed: applied to the player by the bot, as Travel applies it to anyone else ----
+		//
+		// The package's maxSpeed never reaches the player by itself (1.11.240):
+		//  - The Travel procedure's update (+7478E0, id 2211366) sets its actor's speed just before each path request through
+		//    +7494F0 (id 2211370), which returns at once for the player singleton. For anyone else it turns the running
+		//    package's preferred speed (ActorPackage+0x2B, when its modifiedPackageFlag has 0x2000) into moveMode bits
+		//    (+CEB110, id 2231460: walk 0 -> 0x40, jog 1 -> 0x1000, run 2 -> 0x80, fast walk 3 -> 0x2000; the rest of the
+		//    bits kept) and calls +D017A0 (id 2231849) with them. The package update +D18B90 (id 2232104) skips the player
+		//    the same way.
+		//  - +D017A0 (AIProcess*, Actor*, moveMode, usePackageSpeed) writes the moveMode (+CEB280, id 2231463) and puts the
+		//    speed level it gives (+C71180, id 2229870: 0x80 -> 2.0, 0x1000 -> 1.5, 0x2000 -> 1.25, else 1.0, between the
+		//    movement type's walk and run) into the actor's current path request's MovementParameters (+0x1C), which is
+		//    what the path follower goes by. The 1.5 and 1.25 levels also hang on a movement-type flag (+1D8 bit 17) not
+		//    traced here: the run (2.0) is the one this was written for; jog's pace is unproven until a rig pace check.
+		//  - Without it the player's path request takes its speed level only when it is made (+C9C030 -> +DC3500, id
+		//    2234327, from +C71180), from the moveMode PlayerControls writes every frame (+DDC640, id 2234818: 0xA0 or 0x60
+		//    plus the direction while moving, the gait bit run when PlayerControlsData::running or a gamepad, and no gait
+		//    bit at all while standing). Read so, a request made as the bot sets off, standing, holds level 1.0, a walk, while
+		//    the actor's DoUpdatePathingRequest (+CB22D0, id 2230524) moves its goal along with the leader without a new
+		//    level. Live: the bots went at 95 to 101 u/s whatever the package said, with the run toggle on (0xA6) or off
+		//    (0x66): a later moveMode does not reach the path follower.
+		//  - PlayerControls keeps running while the player is AI-driven this way: its handlers stop for 0xDFE bit 0 or
+		//    0xDFD bit 7 (+DDBE50, id 2234814, by +D70440 and +D703A0), and SetAIControlledPackage (+D6F180) sets 0xDFE
+		//    bit 1. So the run toggle still flips PlayerControlsData::running (+DE09B0, id 2234891), to no effect on the pace.
+		// So the bot makes the call Travel makes for an NPC, each frame it drives a follow: the moveMode +CEB110 gives for
+		// the chosen speed, to +D017A0. Nothing of the person's own is changed: the moveMode is PlayerControls' again next
+		// frame, and the MovementParameters belong to the path request, which goes with the package.
+		constexpr REL::ID SPEED_TO_MOVE_MODE{ 2231460 };  // ActorState: moveMode bits for a package speed +CEB110
+		constexpr REL::ID SET_MOVEMENT_SPEED{ 2231849 };  // AIProcess: moveMode and the path request's speed +D017A0
+
+		void ApplySpeed(RE::PlayerCharacter* a_player, PlayAlongPlan::Speed a_speed)
+		{
+			const auto process = a_player ? a_player->currentProcess : nullptr;
+			if (!process || !process->high) {
+				return;  // (+D017A0 returns at once without the high process data too, AIProcess+0x10)
+			}
+			static REL::Relocation<std::uint16_t (*)(RE::ActorState*, std::int8_t)>               moveMode{ SPEED_TO_MOVE_MODE };
+			static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, std::int32_t, bool)> setSpeed{ SET_MOVEMENT_SPEED };
+			const auto bits = moveMode(static_cast<RE::ActorState*>(a_player), static_cast<std::int8_t>(a_speed));
+			setSpeed(process, a_player, bits, false);
+		}
+
 		RE::TESPackage* MakePackage(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, float a_radius = 0.0f, std::int8_t a_speed = -1)
 		{
 			static REL::Relocation<RE::TESPackage* (*)(std::int32_t)>                 create{ CREATE_PACKAGE };
@@ -163,7 +205,6 @@ namespace FriendBot
 		Clock::time_point                   nextDraw{};
 		std::uint32_t                       draws = 0;
 		constexpr auto                      DRAW_EVERY = std::chrono::milliseconds(1500);
-		constexpr float                     STUCK_MARGIN = 150.0f;  // past the gap by this much, the bot should be moving
 		constexpr auto                      STUCK_HOLD = std::chrono::milliseconds(900);   // a stuck move's time off the package
 		constexpr auto                      GIVE_UP_HOLD = std::chrono::seconds(10);
 
@@ -414,27 +455,60 @@ namespace FriendBot
 			return std::format("{}, key {:#04x}", it != watchedKeys.end() ? it->userEvent : std::string{ "?" }, *pressed);
 		}
 
-		// The load doors near where the host was last seen, and the one they took.
-		std::optional<FriendBotPlan::Door> FindDoor(const FriendBotPlan::Place& a_hostNow, const FriendBotPlan::Point& a_lastSeen)
+		// The load door to take: the one the host took, from the load doors near where they were last seen; or, the host never
+		// seen here (FriendBotPlan::Bot::Search), a load door of ours that leads where they are, the nearest to us. That
+		// search covers our cell (an interior: its doors only) or the loaded area of our worldspace.
+		constexpr float DOOR_SEARCH_NEAR = 4000.0f;
+		constexpr float DOOR_SEARCH_HERE = 30000.0f;
+
+		// A door locked to us: its lock (TESObjectREFR::GetLock, +5634A0, ID 2202648, the ExtraLock the door's own activate
+		// text, TESObjectDOOR::GetActivateText, reads) locked, and no key to it in our inventory. Activating such a door
+		// opens the lockpick menu or says it needs a key: no way through for the bot (FriendBotPlan::Door::locked).
+		bool LockedToUs(RE::TESObjectREFR* a_door, RE::PlayerCharacter* a_player)
+		{
+			const auto lock = a_door->GetLock();
+			if (!lock || !(lock->flags & std::to_underlying(RE::REFR_LOCK::Flags::kLocked))) {
+				return false;
+			}
+			std::uint32_t count = 0;
+			if (lock->key) {
+				a_player->GetItemCount(count, lock->key, false);
+			}
+			return count == 0;
+		}
+
+		std::optional<FriendBotPlan::Door> FindDoor(const FriendBotPlan::Place& a_hostNow, const FriendBotPlan::Bot::DoorSearch& a_search)
 		{
 			const auto tes = RE::TES::GetSingleton();
-			if (!tes) {
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!tes || !player) {
 				return std::nullopt;
 			}
-			std::vector<FriendBotPlan::Door> doors;
-			tes->ForEachReferenceInRange(RE::NiPoint3{ a_lastSeen.x, a_lastSeen.y, a_lastSeen.z }, 4000.0f, [&](RE::TESObjectREFR* a_ref) {
+			const auto ourCell = player->GetParentCell();
+			const bool interior = ourCell && ourCell->IsInterior();
+			std::vector<FriendBotPlan::Door>              doors;
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> doorRefs;  // doors[i]'s reference, held past the walk
+			const auto&                                   from = a_search.from;
+			tes->ForEachReferenceInRange(RE::NiPoint3{ from.x, from.y, from.z }, a_search.exactOnly ? DOOR_SEARCH_HERE : DOOR_SEARCH_NEAR, [&](RE::TESObjectREFR* a_ref) {
 				const auto teleport = a_ref && a_ref->extraList ? a_ref->extraList->GetByType<RE::ExtraTeleport>() : nullptr;
 				const auto data = teleport ? teleport->teleportData : nullptr;
-				if (data && !a_ref->IsDisabled()) {
+				if (data && !a_ref->IsDisabled() && (!a_search.exactOnly || !interior || CellOf(*a_ref) == ourCell)) {
 					const auto linked = data->linkedDoor.get();
 					doors.push_back({ a_ref->GetFormID(), PointOf(a_ref->data.location), linked ? PlaceOf(CellOf(*linked)) : FriendBotPlan::Place{} });
+					doorRefs.emplace_back(a_ref);
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			const auto pick = FriendBotPlan::PickDoor(doors, a_hostNow, a_lastSeen);
-			Log(pick ? std::format("{} load doors near where the host was last seen; picked {:08X}", doors.size(), doors[*pick].ref) :
-			           std::format("{} load doors near where the host was last seen; none leads where they went (cell {:08X} world {:08X})", doors.size(),
-						   a_hostNow.cell, a_hostNow.worldspace));
+			// The locks and our inventory are read after the walk, not inside the engine's callback.
+			for (std::size_t i = 0; i < doors.size(); ++i) {
+				doors[i].locked = LockedToUs(doorRefs[i].get(), player);
+			}
+			const auto pick = FriendBotPlan::PickDoor(doors, a_hostNow, from, a_search.exactOnly, a_search.skip);
+			const std::string_view where = a_search.exactOnly ? "here (the host never seen here)" : "near where the host was last seen";
+			const auto locked = std::ranges::count_if(doors, [](const FriendBotPlan::Door& a_door) { return a_door.locked; });
+			const auto counts = std::format("{} load doors {} ({} locked to us, {} given up on)", doors.size(), where, locked, a_search.skip.size());
+			Log(pick ? std::format("{}; picked {:08X}", counts, doors[*pick].ref) :
+			           std::format("{}; none we can take leads where they went (cell {:08X} world {:08X})", counts, a_hostNow.cell, a_hostNow.worldspace));
 			return pick ? std::optional{ doors[*pick] } : std::nullopt;
 		}
 
@@ -568,6 +642,41 @@ namespace FriendBot
 			return pick ? std::optional{ candidates[*pick].ref } : std::nullopt;
 		}
 
+		// Whether a jump could free us: the way ahead (the player's facing) blocked low and clear higher up, by the engine's
+		// own pick through the cell's physics world (TESObjectCELL::Pick, as Party's ping and DevCommands' grounding use it).
+		// Open ground, or a wall too high to jump: no. The rays see the world's geometry only, never a body: the pick's
+		// customCollideLayers (+0xC8) is a mask of collision layers that the cell's pick (+4CAB60, ID 2200263, through the
+		// world's +1876060, ID 2277718) hands the cast as an hknpBSCustomCollisionFilter when it is not 0 (the constructor,
+		// +CBBB40, ID 2230668, leaves it 0: everything). The mask is the
+		// engine's own for a world-only cast (+E22950, ID 2236610, sets 0x22606): static, anim static, trees, props,
+		// terrain, ground. So our own capsule, our ragdoll and a drawn weapon (char controller, biped, weapon layers) are
+		// never hit, in power armor or not, and the rays can start at the feet.
+		constexpr float         BLOCK_FROM = 10.0f;
+		constexpr float         BLOCK_REACH = 110.0f;
+		constexpr float         BLOCK_LOW = 35.0f;    // a knee's height: a rock, a step, a rail
+		constexpr float         BLOCK_HIGH = 110.0f;  // above what a jump clears: open there, a jump gets over
+		constexpr std::uint64_t WORLD_ONLY_LAYERS = 0x22606;
+
+		bool BlockedAheadLow(RE::PlayerCharacter* a_player)
+		{
+			const auto cell = a_player ? a_player->GetParentCell() : nullptr;
+			if (!cell) {
+				return false;
+			}
+			const auto& feet = a_player->data.location;
+			const float dx = std::sin(a_player->data.angle.z);
+			const float dy = std::cos(a_player->data.angle.z);
+			const auto  hits = [&](float a_height) {
+				RE::bhkPickData pick;
+				pick.customCollideLayers = WORLD_ONLY_LAYERS;
+				pick.SetStartEnd({ feet.x + dx * BLOCK_FROM, feet.y + dy * BLOCK_FROM, feet.z + a_height },
+					{ feet.x + dx * BLOCK_REACH, feet.y + dy * BLOCK_REACH, feet.z + a_height });
+				static_cast<void>(cell->Pick(pick));
+				return pick.HasHit();
+			};
+			return hits(BLOCK_LOW) && !hits(BLOCK_HIGH);
+		}
+
 		// Play-along's stuck moves (PlayAlongPlan::Unstick): off the package for a moment, and the pad's own jump or a step
 		// to the side, the buttons the game's control map gives them (a player's own input), then the package again.
 		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now)
@@ -578,7 +687,18 @@ namespace FriendBot
 			}
 			if (a_move == Move::kGiveUp) {
 				Release("stuck");
-				bot.LetGoFor(a_now, GIVE_UP_HOLD, "stuck: a jump and a sidestep each way did not free us; trying again shortly");
+				// With follow N travel, the mod's travel to the leader (as the plan's other travels); otherwise a pause.
+				const auto travel = bot.TravelWhenStuck(a_now, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES));
+				if (travel.action == FriendBotPlan::Action::kTravelToHost) {
+					Log(travel.log);
+					Party::TeleportTo(bot.Player());
+					return;
+				}
+				if (travel.action != FriendBotPlan::Action::kNone) {
+					Log(travel.log);  // the last travel still landing: the plan's pause
+					return;
+				}
+				bot.LetGoFor(a_now, GIVE_UP_HOLD, "stuck: the moves did not free us; trying again shortly");
 				Log(std::format("stuck {} times in a row: paused for {} s", PlayAlongPlan::Unstick::MOVES, std::chrono::duration_cast<std::chrono::seconds>(GIVE_UP_HOLD).count()));
 				return;
 			}
@@ -807,7 +927,9 @@ namespace FriendBot
 				const PlayAlongPlan::Point us{ facts.us.x, facts.us.y, facts.us.z };
 				const PlayAlongPlan::Point leader{ facts.hostAt.x, facts.hostAt.y, facts.hostAt.z };
 				behind = leaderAirborne ? PlayAlongPlan::Flat(us, leader) : PlayAlongPlan::Distance(us, leader);
-				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep);
+				const bool leaderRuns = leaderState && PlayAlongPlan::LeaderRuns((leaderState->flags & Protocol::kRunning) != 0,
+															(leaderState->flags & Protocol::kSneaking) != 0, leaderState->moveMode, leaderState->speed);
+				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep, leaderRuns, gap);
 			}
 			facts.radius = gap;
 			facts.speed = static_cast<std::int8_t>(speed);
@@ -858,7 +980,7 @@ namespace FriendBot
 			break;
 		case Action::kPickDoor:
 			Release("the host went through a door");
-			pendingDoor = FindDoor(facts.hostPlace, bot.LastSeen());
+			pendingDoor = FindDoor(facts.hostPlace, bot.Search());
 			break;
 		case Action::kFollowHost:
 			if (hostActor) {
@@ -898,10 +1020,18 @@ namespace FriendBot
 			break;
 		}
 
-		// Play-along: driven after the leader, farther than the gap and some, and not getting anywhere: a stuck move.
+		// Play-along: the chosen speed on the player's path, as the Travel procedure puts it on an NPC's and never on the
+		// player's (ApplySpeed), each frame the bot drives the follow package.
+		if (bot.Along() && aiDriven && madePackage != 0 && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && player) {
+			ApplySpeed(player, speed);
+		}
+
+		// Play-along: driven after the leader, farther than the gap and some, and our own body gaining no flat ground over
+		// Unstick's window: a stuck move. Its hold lets the package go (driving false) without losing the count.
 		if (bot.Along()) {
-			const bool shouldMove = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && behind > gap + STUCK_MARGIN;
-			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove), now);
+			const bool driving = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && player;
+			const bool shouldMove = PlayAlongPlan::ShouldMove(driving, behind, gap);
+			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove, [&] { return BlockedAheadLow(player); }), now);
 		}
 
 		if (bot.On() && now >= nextStatus) {
