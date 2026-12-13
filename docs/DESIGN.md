@@ -572,6 +572,16 @@
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
   `unseen=said/rebuilt/placed again/plain/left/seen again`; dev `standin <actor>` shows how any actor is drawn, and
   `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
+  Before that watch looks, every stand-in is kept out of the engine's actor fade (`src/game/StandInFade.h`, tested;
+  `KeepShown`). An actor is drawn at its 3D root's fade, written only by `Actor::SetAlpha` (+CDE010) from the high process's
+  fade alpha, which only `AIProcess::UpdateFade` (+D0AF70) moves, from the per-frame update and only while the process is high.
+  A high actor's 3D coming in starts a fade in from 0 (+C85560 calling +D0ADD0), so a fresh stand-in starts at fade 0; in a
+  live session (3 players) the host's stand-in, after the party teleport brought them to us, stayed at 0 for 13 minutes,
+  through a rebuild and ten fresh stand-ins, each starting the same fade. Now a stand-in in any of the engine's fades (in, out,
+  teleport in or out, or normal below 1) has it ended the engine's own way (+D0B410: alpha 1, state normal, UpdateAlpha); one
+  whose process is not high, within 800 units with its 3D faded, has the 3D's fade set to 1. The fades out to disable or delete
+  are left alone. Each is a rate-limited line with the fade's state, alpha, last applied alpha, invisibility, script alpha and
+  process level, and a faded-out line from the watch carries the same; `net status` `fades=ended/set`.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
