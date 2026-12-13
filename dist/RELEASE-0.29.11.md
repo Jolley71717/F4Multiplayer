@@ -4,9 +4,9 @@ Players on 0.29.x can play together.
 
 ## Crash fixes
 
-- The game no longer crashes when you leave the main menu's Creations check before it answers, or when you quit to the desktop.
+- Fixed two likely causes of a crash: leaving the main menu's Creations check before it answers, and quitting to the desktop.
 - Saving or loading from the console while in a session no longer crashes the game.
-- A friend who faded out, for example after the party teleport, no longer stays invisible for minutes, and their character is no longer rebuilt while faded. That rebuild could crash the game.
+- A friend who faded out, for example after the party teleport, no longer stays invisible for minutes, and their character is no longer rebuilt while faded, a likely cause of a crash.
 
 ## Fixes
 
