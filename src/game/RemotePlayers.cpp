@@ -16,6 +16,7 @@
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
+#include "game/InventoryStacks.h"
 #include "game/LogPace.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
@@ -1190,7 +1191,7 @@ namespace RemotePlayers
 			// a suit nobody in the session ever had, and the copy the stand-in gets into would have had those pieces moved
 			// onto it. The friend's own pieces cannot go into a copy; it stands empty.
 			if (Equipment::MayChange(frame.get(), OwnGear::Change::kEmptyFrame)) {
-				ConsoleQueue::Run(std::format("{:08X}.removeallitems", frame->GetFormID()));
+				InventoryStacks::MoveAll(frame.get());  // now: the engine's RemoveAllItems, its list made from the base and cleared
 			}
 			++framesPlaced;
 			SaveGuard::Track(frame.get());

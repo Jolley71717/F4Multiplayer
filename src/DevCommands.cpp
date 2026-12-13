@@ -3496,6 +3496,9 @@ namespace DevCommands
 			using add_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&, RE::TESObjectREFR&, RE::TESObjectREFR*);
 			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
+			// Its shape, as the workshop's own wiring gives it (+38DB50): ConnectSpline only links the ends, and a wire whose 3D
+			// loaded before the links had none ever (no geometry, bound radius 0).
+			const bool checked = WorkshopSync::ShapeWireForDev(*wire, *from, *to);
 			addConnection(data, *from, *to, wire.get());
 			// The radiator half of the engine's own wiring (a pylon's receivers in range gathered), as the host's wire for a
 			// friend runs it: so the rig's host-side wire powers what the player's own would.
@@ -3504,7 +3507,7 @@ namespace DevCommands
 			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
 				tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
 			}
-			return std::format("wire {:08X} (radiators: {})", wire->GetFormID(), radiators);
+			return std::format("wire {:08X} (shaped{}; radiators: {})", wire->GetFormID(), checked ? "" : ", the workshop's wire check says no", radiators);
 		}
 
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
