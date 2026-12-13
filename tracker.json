@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T22:35:15+00:00",
+ "updated": "2026-12-13T22:41:57+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -824,6 +824,14 @@
    "note": ""
   },
   {
+   "id": "3r4eg",
+   "title": "Engine trace: the TaskQueue_Drain probe is always refused (another plugin already detours +C45150 with a 6-byte jmp)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "3sqbe",
    "title": "Encounters: a run past its window when its game's link fails, and a friend's roll at the same spot while it is out, both stay",
    "kind": "bug",
@@ -930,6 +938,14 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped in 0.21.1"
+  },
+  {
+   "id": "45w2g",
+   "title": "Engine trace: JobList_MainStep runs on one job thread, not main, so 'between' spans on it are always empty",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4660",
