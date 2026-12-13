@@ -1,0 +1,256 @@
+# batch-b.plan: rig batch B on PR 935's build (bash tools/rig/runplan.sh tools/rig/plans/batch-b.plan --pr 935). Five fixes:
+#   871  a friend's stand-in carries their Sneak perks, a crippled leg and a Stealth Boy's veil
+#   908  a takeover keeps what the old runner's game dealt since its last health report (a grenade's blast)
+#   911  the controller's fall no longer takes a stand-in down under the height we put it at (jumps, a platform's rim)
+#   913  a friend riding a vertibird rides in it all flight (Shadow of Steel's bird)
+#   915  Nuka-World cache jobs are shared with their run's enemy faction and stop with it
+# Order: Sanctuary first (871, 911 jumps), then Corvega (908), Poseidon Energy (871's mine), Vault 111 (911's rim), and the
+# two save loads last (913: rig-bos201-30, 915: rig-nukaraider; both must be in each machine's Saves folder). The helpers are
+# plans/batch.sh's cases; every console placement and set-up is said in their output. The plan never saves.
+# "Before" is the same build with the fix switched off where it has a switch (puppetdrive height engine; perks taken off).
+title  Rig batch B: sneak traits on stand-ins, the old runner word on a takeover, stand-in heights, vertibird seats, Nuka-World cache jobs
+pr     935
+cell   SanctuaryExt
+restore 0.29.10
+timeline both 'perk\(s\), [0-9]+ taken back|Traps: [0-9A-F]{8} \(mine\)|until our hit took it over|not yet reported|rides|SnapIntoInteraction|sits in our copy|RadiantSync: .*(DLC04|EnemyCrimeFaction|enemy faction|shutdown stage)'
+
+# ---- 871: Sneak perks. Sanctuary, from the start spot. The host's ranks first (the VM's stand-in of the host), then the VM's ----
+step 871-perks-host
+run plans/batch.sh outpa
+expect exit 0 -- no suit left on
+run plans/batch.sh home
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh perks host off
+run plans/batch.sh perks host on
+expect exit 0 -- the VM's stand-in of the host carries the host's Sneak 1-3 (traits=perks:3)
+expect vm has 'RemotePlayers: player [0-9]+ stand-in FF[0-9A-F]{6} given [1-3] perk\(s\), 0 taken back' -- the perks given, logged
+dc vm 'net status'
+expect reply 'traits=perks:3,limbs:00,hidden:false' -- only the three ranks, no limb, not hidden
+run plans/batch.sh perks host off
+expect exit 0 -- taken back when the host loses them
+expect vm has 'given 0 perk\(s\), [1-3] taken back' -- taken back, logged
+
+step 871-perks-vm
+run plans/batch.sh home
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh perks vm off
+run plans/batch.sh perks vm on
+expect exit 0 -- the host's stand-in of the VM carries the VM's Sneak 1-3
+expect host has 'RemotePlayers: player [0-9]+ stand-in FF[0-9A-F]{6} given [1-3] perk\(s\), 0 taken back'
+dc host 'net status'
+expect reply 'traits=perks:3,'
+run plans/batch.sh perks vm off
+expect exit 0
+expect host has 'given 0 perk\(s\), [1-3] taken back'
+
+# ---- 871: a crippled leg (the host's left leg, by console damageav) ---------------------------------------------------------------
+step 871-limb
+run plans/batch.sh home
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh limb host cripple
+expect exit 0 -- the VM's stand-in of the host has its left leg crippled too (dev av LeftMobilityCondition <= 0)
+expect vm has 'stand-in FF[0-9A-F]{6} given [0-9]+ perk\(s\), [0-9]+ taken back, limbs crippled 10 healed 00' -- left leg (10), logged
+dc vm 'net status'
+expect reply 'traits=perks:[0-9]+,limbs:10,'
+run plans/batch.sh limb host heal
+expect exit 0 -- healed with the host's leg
+expect vm has 'limbs crippled 00 healed 10'
+
+# ---- 871: sneaking past a raider with and without Sneak 1-4 (one trial each: noisy, the numbers are read, not asserted) --------
+step 871-detect
+run plans/batch.sh home
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh detect none
+expect exit 0 -- the scene ran: a raider placed 900 u off the crouched VM, its time to find the stand-in kept
+run plans/batch.sh detect sneak
+expect exit 0
+run plans/batch.sh detectcmp
+dc host 'net status'
+expect reply 'traits=perks:4,' -- the stand-in carried Sneak 1-4 in the second trial
+run plans/batch.sh perks vm off
+
+# ---- 871: a Stealth Boy and crouching: hidden from NPCs' eyes, then seen again ---------------------------------------------------
+step 871-veil
+run plans/batch.sh home
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh veil
+expect exit 0 -- hidden:true on the host's stand-in while the VM crouches under a Stealth Boy, not once they stand
+expect host has 'stand-in FF[0-9A-F]{6} given [0-9]+ perk\(s\), [0-9]+ taken back, limbs crippled [0-9A-F]{2} healed [0-9A-F]{2}, hidden from NPCs'' eyes'
+expect host has ', seen again' -- shown again when they stood up
+expect host before 'hidden from NPCs'' eyes' ', seen again'
+
+# ---- 911: the hook and the default -------------------------------------------------------------------------------------------------
+step 911-hooked
+need vm 'net status' 'status=joined' rejoin
+dc host puppetdrive
+expect reply 'height=ours heightKept=[0-9]+ heightLet=[0-9]+($| [^(])' -- the move-finish sink hooked, height ours by default
+dc vm puppetdrive
+expect reply 'height=ours heightKept=[0-9]+ heightLet=[0-9]+($| [^(])'
+
+# ---- 911: jumps, the VM's player moving, the host watching: the controller's height (before) against ours ------------------------
+step 911-jumps-vm
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh jumps vm engine jv-engine
+expect exit 0 -- traced, with the Z line (the controller's step ends)
+run plans/batch.sh jumps vm ours jv-ours
+expect exit 0
+run plans/batch.sh heightcmp jv-engine jv-ours
+expect exit 0 -- with height ours the step end's write dropped the stand-in on at most a fifth of the rows it did with the controller's
+dc host puppetdrive
+expect reply 'height=ours heightKept=[1-9]' -- ours kept its height on some step ends
+
+# ---- 911: the same with the host's player jumping, the VM watching -----------------------------------------------------------------
+step 911-jumps-host
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh jumps host engine jh-engine
+expect exit 0
+run plans/batch.sh jumps host ours jh-ours
+expect exit 0
+run plans/batch.sh heightcmp jh-engine jh-ours
+expect exit 0 -- the VM's stand-in of the host, the same bar
+dc vm puppetdrive
+expect reply 'height=ours heightKept=[1-9]'
+
+# ---- 908: the takeover. The VM's game enters Corvega first, so it runs the raiders; the host's hit takes one over -------------------
+step 908-takeover
+coc vm CorvegaAssemblyPlant01
+coc host CorvegaAssemblyPlant01
+wait 10
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh takeover 8
+expect exit 0 -- in every try both games agree on the raider's health after it, and the old runner's word came in at least one
+expect host has 'server: health of [0-9A-F]{8} from player [0-9]+, who ran it until it was taken over, sent to player [0-9]+ alone' -- the server passes the old runner's word to the new runner only
+expect host has 'WorldSync: player [0-9]+''s game, which ran [0-9A-F]{8} until our hit took it over, has it at [0-9]+%' -- the new runner took it
+expect host counter oldRunnerWords/1 >= 1 -- takeovers with the old runner's word
+report vm 'stands at [0-9]+% here, not yet reported, as player [0-9]+''s hit took it over: reported now'
+report both 'with no takeover of ours waiting'
+report host 'not passed on: player [0-9]+ runs it'
+
+# ---- 871: a frag mine at Poseidon Energy. With Sneak 3 the VM's player walks over it: it stays armed in both games -----------------
+step 871-mine
+coc host PoseidonEnergy01
+coc vm PoseidonEnergy01
+wait 8
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh perks vm on
+expect exit 0 -- the host's stand-in of the VM carries Sneak 1-3 (rank 3: no mines)
+run plans/batch.sh mine pick
+expect exit 0 -- a lone mine armed in both games; both players walked to their spots
+run plans/batch.sh mine walk
+expect exit 0 -- walked over by the friend with Sneak 3: still armed in both games
+expect both none 'Traps: [0-9A-F]{8} \(mine\) (went off here|counting down here)' -- no mine set off in either game
+expect host none 'a friend''s stand-in set it off' -- the stand-in carries the rank: it sets nothing off
+
+# ---- 871: the control. Without the perks the same walk sets the mine off (the scene can show the bug) -----------------------------
+step 871-mine-control
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh perks vm off
+expect exit 0
+run plans/batch.sh mine pick
+expect exit 0
+run plans/batch.sh mine walk
+expect exit 1 -- gone in both games
+report host 'Traps: [0-9A-F]{8} \(mine\) (went off here|counting down here|set off as it went off)'
+report vm 'Traps: [0-9A-F]{8} \(mine\) (went off here|counting down here)'
+
+# ---- 911: Vault 111's platform: the VM's player walks off its rim and back, the host watches (engine, then ours) -------------------
+step 911-rim
+coc host Vault111Ext
+coc vm Vault111Ext
+wait 8
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh rim engine rim-engine
+expect exit 0 -- traced, with the Z line
+run plans/batch.sh rim ours rim-ours
+expect exit 0
+run plans/batch.sh heightcmp rim-engine rim-ours
+
+# ---- 913: Shadow of Steel's bird. Both load rig-bos201-30 (BoS201 at 30) and board their own quest bird -----------------------------
+step 913-load
+run plans/batch.sh loadsave rig-bos201-30
+expect exit 0 -- both games in the save, the VM joined again
+
+step 913-board
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh bosboard
+expect exit 0 -- both players seated in their own game's quest bird
+waitfor host 'Party: we ride [0-9A-F]{8} \(race [0-9A-F]{8}, sit state [0-9]+, spawn [0-9A-F]{8}, quest 0002BF21 alias 7' 20
+waitfor vm 'Party: we ride [0-9A-F]{8} \(race [0-9A-F]{8}, sit state [0-9]+, spawn [0-9A-F]{8}, quest 0002BF21 alias 7' 20
+waitfor host 'RemotePlayers: player [0-9]+ rides [0-9A-F]{8} quest 0002BF21 alias 7 .*; stand-in FF[0-9A-F]{6} rides in our copy of it, legs still' 30
+waitfor vm 'RemotePlayers: player [0-9]+ rides [0-9A-F]{8} quest 0002BF21 alias 7 .*; stand-in FF[0-9A-F]{6} rides in our copy of it, legs still' 30
+report both 'given seat .* sent into it by SnapIntoInteraction'
+report both 'the engine answered its SnapIntoInteraction'
+report both 'sits in our copy [0-9A-F]{8} at marker'
+report both 'rides standing: '
+report both 'rides [0-9A-F]{8} quest 0002BF21 alias 7 .*rides at their spot'
+report both 'stage 45 waits for this player'
+
+step 913-flight
+run plans/batch.sh ridewatch 300
+expect exit 0 -- in both games the friend's stand-in stayed within 400 u of the bird all the flight, and the bird flew
+expect both none 'RemotePlayers: player [0-9]+ rides [0-9A-F]{8} \(quest 0002BF21 alias 7\) no more' -- never let go of in flight
+expect both none 'stand-in FF[0-9A-F]{6} stood up out of' -- never stood up out of its seat in flight
+dc host 'stages 0002BF21'
+expect reply 'done\([0-9]+\)=([0-9]+,)*90(,| |$)' -- docked at the Prydwen
+dc vm 'stages 0002BF21'
+expect reply 'done\([0-9]+\)=([0-9]+,)*90(,| |$)'
+report both 'is [0-9]+ units off its seat in'
+
+step 913-off
+run plans/batch.sh unboard
+expect exit 0 -- both off with a real E
+waitfor host 'rides [0-9A-F]{8} \(quest 0002BF21 alias 7\) no more; their stand-in walks again' 30
+waitfor vm 'rides [0-9A-F]{8} \(quest 0002BF21 alias 7\) no more; their stand-in walks again' 30
+
+# ---- 915: Nuka-World. Both load rig-nukaraider; the host's Steal a Cache job, its enemy faction forced, shared with the VM ----------
+step 915-load
+run plans/batch.sh loadsave rig-nukaraider
+expect exit 0
+
+step 915-railroad
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh nukajob 000994F6
+expect exit 0 -- the VM's game runs the host's job
+expect vm has 'RadiantSync: sharing player [0-9]+''s run [0-9]+ of [0-9A-F]{8} ' -- shared, not each player's own
+expect vm none 'RadiantSync: player [0-9]+''s run [0-9]+ of [0-9A-F]{8} .* isn''t shared here'
+expect vm has 'EnemyCrimeFaction set to 000BDAAA for player [0-9]+''s run' -- the run's enemy (the Railroad's crime faction) written, not this game's roll
+expect vm counter factionsMisread == 0
+run plans/batch.sh nukastop
+expect exit 0 -- the VM's copy stops with the host's
+expect vm has 'player [0-9]+''s [0-9]+ of run [0-9]+ \(its shutdown stage: their quest stopped\) is done here: stopped here too'
+
+step 915-gunners
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh nukajob 00058303
+expect exit 0
+expect vm has 'player [0-9]+''s run [0-9]+ has no enemy faction \(their job''s variable is empty\): None is written here' -- an empty enemy stays empty here
+run plans/batch.sh nukastop
+expect exit 0
+
+step 915-brotherhood
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh nukajob 0005DE41
+expect exit 0
+expect vm has 'enemy faction [0-9A-F]{8} isn''t taken here \(a faction never written by a friend''s run\): None is written' -- a refused faction is never written
+run plans/batch.sh nukastop
+expect exit 0
+
+# ---- 915: a Railroad job again, both players walk in: its stage 11 in both, with the shared enemy faction ---------------------------
+step 915-walkin
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh nukajob 000994F6
+expect exit 0
+run plans/batch.sh nukawalk
+expect exit 0 -- stage 11 done in both games
+expect vm none 'this game''s stage [0-9]+ ran with enemy faction' -- never a stage run with another faction than the run's
+expect vm none 'is set after [0-9]+ s without [0-9A-F]{8} holding here steadily'
+expect vm counter factionStagesLate == 0
+report vm 'stage\(s\) of player [0-9]+''s run [0-9]+ held for its enemy faction'
+run plans/batch.sh nukastop
+expect exit 0
+
+final
+expect both has 'Puppets: hooked the actor''s move-finish sink' -- 911's hook in both games
+expect both none 'move-finish sink is not as 1.11.240 has it'
+expect both none 'ANOTHER THREAD'
+report both 'RemotePlayers: player [0-9]+ stand-in FF[0-9A-F]{6} given'
