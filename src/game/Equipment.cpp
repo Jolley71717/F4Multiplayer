@@ -1936,10 +1936,10 @@ namespace Equipment
 			}
 		} else {
 			// Never looked into: there is nothing to take out stack by stack, and the switch-in fills it from its base's
-			// container (a loot frame's pieces) as the actor gets in. The copy was emptied with the console as it was placed
-			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the console's emptying as before.
-			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the console", a_frame->GetFormID(), a_actor->GetFormID());
-			RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_frame->GetFormID()).c_str());
+			// container (a loot frame's pieces) as the actor gets in. The copy was emptied as it was placed
+			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the engine's RemoveAllItems here.
+			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the engine's RemoveAllItems", a_frame->GetFormID(), a_actor->GetFormID());
+			InventoryStacks::MoveAll(a_frame);  // now, before the switch-in: its list made from the base and cleared
 		}
 		// The actor's own: the engine's switch-in sounds the steal alarm when the frame, or else its cell, has an owner the
 		// actor is not. It gives a frame to the NPC getting out of it in the same way.

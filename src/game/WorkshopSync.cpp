@@ -1491,7 +1491,7 @@ namespace WorkshopSync
 				const auto cell = a_ref->GetParentCell();
 				REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items",
 					a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items);
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()).c_str());
+				InventoryStacks::MoveAll(a_ref, RE::PlayerCharacter::GetSingleton());  // now, not a moment after: the copy goes right after
 				Hud::Notify(Text::Get("workshop.rescued"));
 				++itemsRescued;
 			}
@@ -1911,8 +1911,8 @@ namespace WorkshopSync
 			}
 			const auto emptied = InventoryStacks::RemoveAllBut(&a_ref, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); });
 			if (!a_ref.inventoryList) {
-				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the console instead", a_ref.GetFormID());
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_ref.GetFormID()).c_str());
+				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the engine's RemoveAllItems instead (its base's list made, then cleared)", a_ref.GetFormID());
+				InventoryStacks::MoveAll(&a_ref);
 			}
 			return emptied;
 		}
@@ -2098,7 +2098,7 @@ namespace WorkshopSync
 				return false;
 			}
 			if (HoldsItems(ref)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems {:08X}", ref->GetFormID(), workshop->GetFormID()).c_str());
+				InventoryStacks::MoveAll(ref, workshop);  // as ScrapReference gives the workbench a piece's contents, now
 				REX::INFO("WorkshopSync: a friend scrapped {:08X}; what it held here went to workbench {:08X}", ref->GetFormID(), workshop->GetFormID());
 			}
 			if (takeOut) {
