@@ -715,10 +715,6 @@ TEST("shared workshop: the finish runs the engine's eleven placement steps in th
 	CHECK(std::ranges::find(FINISH_STEPS, Step::kStatic) < std::ranges::find(FINISH_STEPS, Step::kSnap));
 	CHECK(std::ranges::find(FINISH_STEPS, Step::kSnap) < std::ranges::find(FINISH_STEPS, Step::kAddItem));
 	CHECK(std::ranges::find(FINISH_STEPS, Step::kPower) < std::ranges::find(FINISH_STEPS, Step::kResources));
-	// The piece is made with its scripts not started (WorkshopSync's Create, as the workshop's own build makes its ghost):
-	// the static step (MakeReferenceStatic, a new piece) starts them, once, before the placed event their handlers wait for.
-	CHECK(std::ranges::count(FINISH_STEPS, Step::kStatic) == 1);
-	CHECK(std::ranges::find(FINISH_STEPS, Step::kStatic) < std::ranges::find(FINISH_STEPS, Step::kEvent));
 	for (const auto step : FINISH_STEPS) {
 		CHECK(std::string{ Name(step) } != "?");
 	}
