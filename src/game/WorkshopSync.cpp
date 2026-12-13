@@ -323,6 +323,7 @@ namespace WorkshopSync
 		std::uint32_t itemsRescued = 0;   // copies of containers that held what we kept in them, emptied into our inventory first
 		std::unordered_set<std::uint32_t> stockedBases;  // container bases refused for what they hold (logged once each)
 		std::uint32_t                     unplaceable = 0;  // reports of a base we don't have, or that workshop mode doesn't build
+		std::uint32_t                     madeWithoutScripts = 0;  // pieces made with their scripts not started (Create: started at placement, if ever)
 		std::unordered_set<std::uint32_t> unplaceableBases;  // logged once each
 		std::int64_t  applyUsMax = 0;     // the longest frame's placing, in microseconds
 
@@ -1958,11 +1959,22 @@ namespace WorkshopSync
 			data.interior = cell->IsInterior() ? cell : nullptr;
 			data.world = cell->IsInterior() ? nullptr : cell->worldSpace;
 			data.clearStillLoadingFlag = true;
+			// Made with its scripts not started, as the workshop makes a piece: its placement's NEW_REFR_DATA (+392540, ID
+			// 2195118) has initializeScripts (+0x6C) at 0, and CreateReferenceAtLocation (+2E5110) sends the script init
+			// (+5050C0, TESInitScriptEvent) only when it is set (+2E59B9). The workshop starts them once, at placement:
+			// MakeReferenceStatic (+38C3B0) calls +5050C0 for a new piece (+38C51B). So a copy of a friend's piece never runs
+			// its own scripts here (OnInit, OnLoad, the power and activate events: it is the builder's game's piece, not ours),
+			// and the host's piece made for a friend gets its one start from the finish's static step (FinishPiece,
+			// SharedWorkshop::Step::kStatic), not two. What the engine still starts on its own: a leveled actor's (the leveled
+			// actor resolver +309B10, at +30A1D1) and a container whose base has leveled entries (INIT_INVENTORY +504D80, at
+			// +504FF0: the stocked bases a copy is emptied of).
+			data.initializeScripts = false;
 			const auto handle = EngineRefs::CreateReferenceAtLocation(data);
 			const auto ref = handle.get();
 			if (!ref) {
 				return std::nullopt;
 			}
+			++madeWithoutScripts;
 			if (const auto scale = RemoteEdits::ScaleToApply(a_item, 1.0f)) {
 				ref->SetScale(*scale);
 			}
@@ -11746,7 +11758,7 @@ namespace WorkshopSync
 			       counts.untwinned, twins.size(), counts.refused, counts.emptied, inbox.Pending().Size(), inbox.Queued(), static_cast<double>(applyUsMax) / 1000.0) +
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
-		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, graveyard.size()) +
+		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} madeWithoutScripts={} copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, madeWithoutScripts, graveyard.size()) +
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) + [] {
 			       std::scoped_lock a{ auditLock };
