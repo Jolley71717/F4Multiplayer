@@ -586,6 +586,13 @@ namespace Puppets
 			}
 		}
 
+		// Dev `weapontail bare`: Actor::Update's tail (FinishSubgraphSwitches) and none of what would mend a stand-in left
+		// empty-handed after an equip: no holster-and-redraw (RedrawWeapon) and no ask again from DrawMatch (a re-ask, a
+		// slow holster or a stalled state set back; only the first ask for each state its friend's weapon changes to), so the
+		// rig can see whether the tail alone keeps a weapon changed while drawn in hand and firing.
+		std::atomic<bool>          redrawOff{ false };
+		std::atomic<std::uint32_t> bareSkips{ 0 };  // DrawMatch asks skipped for it
+
 		std::atomic<std::uint32_t> drawAsks{ 0 };     // draws and holsters asked of puppets (dev status line)
 		std::atomic<std::uint32_t> drawGiveUps{ 0 };  // states a puppet never took in DrawMatch::MAX_TRIES asks
 		std::atomic<std::uint32_t> drawRestarts{ 0 };  // draws and holsters that stalled half-way, set back and asked again
@@ -630,6 +637,15 @@ namespace Puppets
 					if (MoveSync::Loggable(drawGiveUps.load(std::memory_order_relaxed))) {
 						REX::INFO("Puppets: {:08X} did not take {} in {} asks; let be until its friend's weapon or its gear changes", a_actor->GetFormID(), wantDrawn ? "a draw" : "a holster",
 							DrawMatch::MAX_TRIES);
+					}
+				}
+				// Bare (redrawOff): an ask again would mend what the tail alone left; skipped.
+				if (what != DrawMatch::Do::kNothing && redrawOff.load(std::memory_order_relaxed) &&
+					(what == DrawMatch::Do::kRestart || entry->draw.gaveUp || entry->draw.tries > 1)) {
+					what = DrawMatch::Do::kNothing;
+					if (bareSkips.fetch_add(1, std::memory_order_relaxed) == 0) {
+						REX::INFO("Puppets: {:08X}'s weapon asked again ({} tries, weapon state {}): skipped, as `weapontail bare` is on; later skips only counted",
+							a_actor->GetFormID(), entry->draw.tries, std::to_underlying(state));
 					}
 				}
 				if (what != DrawMatch::Do::kNothing) {
@@ -1088,10 +1104,8 @@ namespace Puppets
 		constexpr std::ptrdiff_t   DEFAULT_REQUEST_COUNT = 0x308;
 
 		// The dev channel's `weapontail [on|off|bare]`: on by default; off as before (no tail), for a test against it; bare:
-		// the tail and none of the holster-and-redraw after an equip (RedrawWeapon), so the rig can see whether the tail
-		// alone keeps a weapon changed while drawn in hand and firing.
+		// the tail with redrawOff (above MatchWeaponDrawn).
 		std::atomic<bool> weaponTail{ true };
-		std::atomic<bool> redrawOff{ false };
 		// The switches each step finished (open before the call, taken by the step, nothing of it open after), and the
 		// calls that ran a step on an open switch and left it open (for the dev status line and weapontail).
 		std::atomic<std::uint32_t> defaultTailRuns{ 0 };
@@ -2112,8 +2126,8 @@ namespace Puppets
 			return "error: usage: weapontail [on|off|bare]";
 		}
 		const char* mode = !weaponTail.load() ? "off" : redrawOff.load() ? "bare" : "on";
-		return std::format("weapontail={} defaultSwitches={} weaponSwitches={} leftOpen={}", mode, defaultTailRuns.load(std::memory_order_relaxed),
-			weaponTailRuns.load(std::memory_order_relaxed), tailLeftOpen.load(std::memory_order_relaxed));
+		return std::format("weapontail={} defaultSwitches={} weaponSwitches={} leftOpen={} bareSkips={}", mode, defaultTailRuns.load(std::memory_order_relaxed),
+			weaponTailRuns.load(std::memory_order_relaxed), tailLeftOpen.load(std::memory_order_relaxed), bareSkips.load(std::memory_order_relaxed));
 	}
 
 	void Register(RE::Actor* a_actor, Kind a_kind)
@@ -2260,7 +2274,7 @@ namespace Puppets
 
 	// May become unnecessary now that the hooked update finishes the weapon's subgraph switch itself (FinishSubgraphSwitches,
 	// dev `weapontail`), as does DrawMatch's asking again: both kept until a rig run shows a stand-in draws its new weapon
-	// without them. Dev `weapontail bare` skips it, for that run.
+	// without them. Dev `weapontail bare` skips it and DrawMatch's asking again (MatchWeaponDrawn), for that run.
 	void RedrawWeapon(RE::Actor* a_actor)
 	{
 		if (redrawOff.load(std::memory_order_relaxed)) {
