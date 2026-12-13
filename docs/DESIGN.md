@@ -353,10 +353,15 @@
   body the engine has not moved for us yet (its character controller new since its last step: its 3D came in or was
   built again) is put on its path in the hook, before the engine's step runs, reference and controller both
   (SetPosition(pos, true)), the controller's cached step cleared as the engine clears it after a warp of its own
-  (+1894D10, ID 2278188), and the step makes no movement call that frame; our update puts it there again and its glide
-  starts at rest (across a jump the path's velocity is the jump itself). The engine's step moves the controller, not
-  the reference: Actor_Move (+C76FE0) steps the controller from its own position and its move-finish event writes where
-  it got to into the reference, so a reference put far without its controller is taken back. Snaps are counted by
+  (+1894D10, ID 2278188), and the step makes no movement call that frame (a second call of the step in that frame is
+  `again`); our update puts it there again, and after a jump or a new space its glide starts at rest (a fresh body
+  starts from its path's velocity). The engine's step moves the controller, not the reference: the controller's step
+  (+1896010, called by Actor_Move +C76FE0) moves it from its own position and Actor_Move's move-finish event writes where
+  it got to into the reference, so a reference put far without its controller is taken back. A jump within one space
+  (two states more than 256 u apart, MotionPath::JUMP) is never blended across, as a new space is not: the drawn state
+  stays at the state before it until the time of the state past it, and the path ends at it (MotionPath::Ahead), so
+  neither the target nor the velocity the glide eases toward runs through the ground at thousands of units a second
+  over the gap between the two stamps. Snaps are counted by
   cause, `snaps=stall/far/farUp jumps=jump/space/fresh`, one line logged per snap (the first five, then every 50th).
   A puppet with no 3D or controller yet (a fresh stand-in) is not given to the engine's step at all (`placedNoBody`):
   Actor_Move returns at once with no loaded 3D. Nor does any update of the engine's run for it then, so RemotePlayers

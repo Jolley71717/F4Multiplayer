@@ -4187,7 +4187,9 @@ namespace RemotePlayers
 			// put it on its path, with the mode on or off. Its reference goes with them here instead: the engine makes its
 			// character controller where the reference stands as its 3D comes in (Actor's +C5F600, ID 2229704, from
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
-			if (!actor->Get3D()) {
+			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
+			// place it themselves).
+			if (!actor->Get3D() && !actor->IsDeleted() && !remote.seat && !remote.seatHeld && !switching) {
 				actor->SetPosition(spot, true);
 			}
 

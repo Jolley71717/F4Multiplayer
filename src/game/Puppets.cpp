@@ -299,6 +299,9 @@ namespace Puppets
 			// The character controller the engine's step last moved for us: another one (its 3D came in or was built again) is
 			// put on its path first (EngineDrive::Arrival, kFresh). Only compared, never followed.
 			const RE::bhkCharacterController*     engineBody = nullptr;
+			// The engine frame it was last snapped in (MoveStepHook): a second call of the movement step in that frame is
+			// kAgain, as after a step it took, not a plan of its own from the drive's velocity and time before the snap.
+			std::uint64_t                         engineSnapFrame = ~std::uint64_t{ 0 };
 			EngineFrame                           engineFrame;
 			// Our step for the movement call while the engine's step runs (engineAsk), and whether the call took it.
 			std::optional<EngineAsk>              engineAsk;
@@ -1386,7 +1389,7 @@ namespace Puppets
 					facts.live = entry->hasTarget && !entry->held && !entry->down && now >= entry->aiUntil && !(entry->kind == Kind::kNpc && dead);
 					facts.gliding = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !entry->target.place;
 					facts.started = entry->drive.started;  // a new space since is a snap (EngineDrive::Arrival)
-					facts.again = entry->engineStepped && entry->engineFrame.frame == frame;
+					facts.again = (entry->engineStepped && entry->engineFrame.frame == frame) || entry->engineSnapFrame == frame;
 					facts.stilled = stilled;
 					facts.body = controller && a_this->Get3D();
 					auto path = entry->target.path;
@@ -1442,6 +1445,7 @@ namespace Puppets
 								// Put on its path now, before the engine's step (below, outside the lock), and again by UpdateHook after
 								// it; the step makes no movement call this frame (as kAgain), so nothing moves it from the old spot.
 								entry->engineSnap = true;
+								entry->engineSnapFrame = frame;
 								entry->engineJump = EngineDrive::Jumped(step.snap);
 								entry->engineAsk = EngineAsk{ {}, 0.0f, false };
 								entry->engineTook = false;
@@ -1462,8 +1466,8 @@ namespace Puppets
 			}
 			if (snapped) {
 				// As our update puts it with the mode off: the reference and its character controller both, the controller's
-				// velocity zeroed (Actor::SetPosition(pos, true), +C60B50, ID 2229706: +1894C50 warps the controller, slot 0x34;
-				// Actor_Move itself calls it inside the engine's step, +C76FE0). Then the controller's cache of its last step is
+				// velocity zeroed (Actor::SetPosition(pos, true), +C60B50, ID 2229706: +1894C50 warps the controller, slot 0x34,
+				// as the controller's own step warps it inside the engine's step, +1896010, ID 2278207). Then its cache of its last step is
 				// cleared as the engine clears it after it sets a controller's transform itself (+1894D10, ID 2278188, called by
 				// +1896010 and for every controller by +C00AB0): its collector refs released and ClearPreviousStepCachedDataImpl
 				// (slot 0x36), so its next step starts from where it is put.

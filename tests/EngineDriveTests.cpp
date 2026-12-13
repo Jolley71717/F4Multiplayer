@@ -321,11 +321,11 @@ TEST("EngineDrive: a jump is put on its path before the engine's step: past the 
 	CHECK(std::string_view{ EngineDrive::Name(EngineDrive::Snap::kFresh) } == "fresh");
 }
 
-TEST("EngineDrive: only a jump starts the drive again at rest; Plan's snaps keep the path's velocity")
+TEST("EngineDrive: only a jump or a new space starts the drive again at rest; a fresh body and Plan's snaps keep the path's velocity")
 {
 	CHECK(EngineDrive::Jumped(EngineDrive::Snap::kJump));
 	CHECK(EngineDrive::Jumped(EngineDrive::Snap::kSpace));
-	CHECK(EngineDrive::Jumped(EngineDrive::Snap::kFresh));
+	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFresh));  // each new stand-in stopped and started again
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kNone));
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kStall));
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFar));

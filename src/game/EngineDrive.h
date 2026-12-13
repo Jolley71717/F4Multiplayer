@@ -121,12 +121,13 @@ namespace EngineDrive
 	}
 
 	// A jump, checked before Plan and before the engine's movement step runs (MoveStepHook). The engine's step moves the body
-	// its character controller has, not the reference: Actor_Move (+C76FE0, ID 2229934) steps the controller from the
-	// controller's own position (+1896010) and its move-finish event writes where the controller got to into the reference
-	// (+CAC7D0 -> +E1C7F0). So a body that jumped is put on its path, reference and character controller both, as our
-	// update puts it with the mode off (Actor::SetPosition(pos, true), +C60B50, ID 2229706: the controller warped by
-	// +1894C50 and its velocity zeroed), with the controller's cached step cleared as the engine clears it after a warp
-	// of its own (+1894D10, ID 2278188), and no movement call that frame; the drive starts again at rest (Jumped).
+	// its character controller has, not the reference: the controller's step (+1896010, ID 2278207, called by Actor_Move
+	// +C76FE0) moves the controller from the controller's own position, and Actor_Move's move-finish event then writes where
+	// it got to into the reference (+CAC7D0 -> +E1C7F0). So a body that jumped is put on its path, reference and character
+	// controller both, as our update puts it with the mode off (Actor::SetPosition(pos, true), +C60B50, ID 2229706: the
+	// controller warped by +1894C50 and its velocity zeroed), with the controller's cached step cleared as the engine clears
+	// it after a warp of its own (+1894D10, ID 2278188), and no movement call that frame; after a jump or a new space the
+	// drive starts again at rest (Jumped).
 	// Jumped: in another space (a_sameSpace false); a body the engine has not moved for us yet (a_sameBody false: the
 	// character controller is new since its last step, its 3D came in or was built again, and +C5F600, ID 2229704, made it
 	// wherever the reference stood then, +CBFDB0); or further off its path than Tuning::jump either way (a travel, a
@@ -149,12 +150,13 @@ namespace EngineDrive
 		return Snap::kNone;
 	}
 
-	// A snap of Arrival's: the drive starts again at rest where it is put. Its path's velocity there is no walk: across a
-	// jump it is the jump spread over the gap between two states (thousands of units a second), and kept as the drive's
-	// eased velocity it would carry the body on past its friend.
+	// A jump or a new space: the drive starts again at rest where it is put, not with the velocity it had on the other side
+	// (a run toward a door, the moment before a teleport), which would carry the body on past its friend. A fresh body
+	// (kFresh) is no jump: it is put where its friend is going and starts from their path's velocity, or each new stand-in
+	// stopped and started again.
 	[[nodiscard]] constexpr bool Jumped(Snap a_snap)
 	{
-		return a_snap == Snap::kJump || a_snap == Snap::kSpace || a_snap == Snap::kFresh;
+		return a_snap == Snap::kJump || a_snap == Snap::kSpace;
 	}
 
 	struct Step
@@ -239,7 +241,7 @@ namespace EngineDrive
 		bool stilled = false;       // the engine's step moves it by none of the movement controller's step (Stilled)
 		bool airborne = false;      // in the air (Airborne: JumpTell's verdict, or a take-off)
 		bool animationDriven = false;
-		bool again = false;         // it was already moved by the engine's step this frame (a second caller of +C66160)
+		bool again = false;         // it was already moved by the engine's step, or snapped, this frame (a second caller of +C66160)
 		// It has its 3D and a character controller. A fresh stand-in has neither for a second or so: Actor_Move (+C76FE0)
 		// returns at once with no loaded 3D, so the engine's step would move nothing while our update put it nowhere.
 		bool body = true;
