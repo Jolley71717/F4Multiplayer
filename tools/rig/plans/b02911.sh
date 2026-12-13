@@ -272,7 +272,11 @@ copyscripts)
 			IFS=: read -r kind a b c <<<"$what"; base=$(find_base vm "$a" ${b:+"$b"} ${c:+"$c"}) || { echo "no $kind by name on the VM: not tested"; continue; }
 			out=$(dc vm "wsreport place $base $BENCH quiet"); ref=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
 			[ -n "$ref" ] || { echo "the VM's $kind was not placed: ${out:0:160}"; continue; }
-			put vmbuilt "$(get vmbuilt) $ref"; n=$((n + 1)); echo "  the VM asks its $kind: base $base, its piece $ref (a friend's request: dev wsreport place)"; sleep 4
+			# The made reference is handed to the host by its placed event, which wsfinish (the engine's own placement steps)
+			# sends, as workshop mode's placement would (steps.sh _sws_build_vm): "quiet" alone asks the host nothing.
+			sleep 1.5; fin=$(dc vm "wsfinish $ref $BENCH")
+			case "$fin" in finished*) ;; *) echo "the VM's finish did not run on its $kind $ref: ${fin:0:160}"; dc vm "remove $ref" >/dev/null; continue;; esac
+			put vmbuilt "$(get vmbuilt) $ref"; n=$((n + 1)); echo "  the VM asks its $kind: base $base, its piece $ref (a friend's request: dev wsreport place quiet + wsfinish, the engine's placement steps)"; sleep 4
 		done
 		[ $n = 0 ] && exit 2
 		sleep 10; f1=$(scr_n host atFinish); a1=$(scr_n host atCreate)
