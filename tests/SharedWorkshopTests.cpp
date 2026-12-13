@@ -415,16 +415,16 @@ TEST("shared workshop: a wire ends only on a piece with the workshopPowerConnect
 
 TEST("shared workshop: the grids join two pieces when an edge links them, either way round; a shared grid alone does not")
 {
-	constexpr std::uint32_t GEN = 0xFF000010, LIGHT = 0xFF000020, PYLON = 0xFF000030, WIRE = 0xFF000040, OTHER = 0xFF000050;
+	constexpr std::uint32_t GEN = 0xFF000010, LIGHT = 0xFF000020, PYLON = 0xFF000030, WIRE_REF = 0xFF000040, OTHER_REF = 0xFF000050;
 	std::vector<WorkshopPower::Grid> grids(2);
 	grids[0].nodes = { GEN, LIGHT, PYLON };
-	grids[0].edges = { { GEN, LIGHT, WIRE }, { LIGHT, PYLON, 0 } };
-	grids[1].nodes = { OTHER };
+	grids[0].edges = { { GEN, LIGHT, WIRE_REF }, { LIGHT, PYLON, 0 } };
+	grids[1].nodes = { OTHER_REF };
 	CHECK(Joined(grids, GEN, LIGHT));
 	CHECK(Joined(grids, LIGHT, GEN));    // the other way round: the same wire
 	CHECK(Joined(grids, PYLON, LIGHT));  // a snap (no wire) joins them too
 	CHECK(!Joined(grids, GEN, PYLON));   // one grid, but no edge between them: a wire may go there
-	CHECK(!Joined(grids, GEN, OTHER));
+	CHECK(!Joined(grids, GEN, OTHER_REF));
 	CHECK(!Joined({}, GEN, LIGHT));
 }
 

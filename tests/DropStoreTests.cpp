@@ -553,7 +553,7 @@ TEST("session file: a session with gifts takes layout 40; one without stays 36 o
 	snapshot.drops = { drop };
 	const auto loose = SessionFile::Encode(snapshot);
 	CHECK(LayoutOf(loose) == SessionFile::OBJECT_PLACES);
-	for (const std::uint16_t layout : { SessionFile::ALL_THREE, SessionFile::TRAPS_AND_DESTRUCTIONS, SessionFile::OBJECT_PLACES, SessionFile::STORAGE }) {
+	for (const std::uint16_t layout : std::initializer_list<std::uint16_t>{ SessionFile::ALL_THREE, SessionFile::TRAPS_AND_DESTRUCTIONS, SessionFile::OBJECT_PLACES, SessionFile::STORAGE }) {
 		auto bytes = loose;
 		std::memcpy(bytes.data() + 4, &layout, sizeof(layout));
 		const auto read = SessionFile::Decode(bytes);

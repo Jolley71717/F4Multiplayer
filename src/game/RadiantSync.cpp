@@ -167,7 +167,7 @@ namespace RadiantSync
 		{
 			std::optional<std::size_t> index;
 			for (std::size_t i = 0; i < a_quest->aliases.size(); ++i) {
-				if (const auto alias = a_quest->aliases[i]; alias && alias->aliasID == a_alias) {
+				if (const auto alias = a_quest->aliases[static_cast<std::uint32_t>(i)]; alias && alias->aliasID == a_alias) {
 					index = i;
 					break;
 				}
@@ -181,15 +181,15 @@ namespace RadiantSync
 					}
 				}
 			}
-			std::string held;
+			std::string listed;
 			for (const auto& handle : handles) {
 				const auto ref = handle.get();
-				held += std::format("{}{:08X}{}", held.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
+				listed += std::format("{}{:08X}{}", listed.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
 			}
 			const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(a_copy);
 			const auto cell = copy ? copy->GetParentCell() : nullptr;
 			return std::format("alias at {} holds {} handle(s) [{}]; quest flags {:04X}, promotion {}; copy {}", index ? std::to_string(*index) : std::string{ "none" }, handles.size(),
-				held, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
+				listed, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
 				copy ? std::format("{}{}{} in {:08X}", copy->IsDeleted() ? "deleted " : "", copy->IsDisabled() ? "disabled " : "", copy->Get3D() ? "3D" : "no 3D", cell ? cell->GetFormID() : 0u) :
 					   std::string{ "gone" });
 		}
@@ -829,10 +829,10 @@ namespace RadiantSync
 					a_run.origin, a_run.serial, id, QuestName(a_quest), RadiantRules::INTRO_SCRIPT, RadiantRules::INTRO_STAGES[0], RadiantRules::INTRO_STAGES[1],
 					RadiantRules::INTRO_STAGES[2]);
 			}
-			const bool taken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
+			const bool introTaken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
 			                   RadiantRules::IntroTaken(*vars->marks, TakenHere(id, a_stages));
 			const auto ours = RadiantRules::Intro(RE::BSScript::get<bool>(*vars->preston), RE::BSScript::get<bool>(*vars->radio));
-			const auto set = RadiantRules::IntroToSet(a_intro, ours, taken);
+			const auto set = RadiantRules::IntroToSet(a_intro, ours, introTaken);
 			if (set == 0) {
 				return;
 			}
@@ -846,7 +846,7 @@ namespace RadiantSync
 			if (introsSet++ < LOGGED) {
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' was given by {} in their game: {} set in this game's {} too (it held {} here{})", a_run.origin,
 					a_run.serial, id, QuestName(a_quest), RadiantRules::IntroText(a_intro), RadiantRules::IntroText(set), RadiantRules::INTRO_SCRIPT, RadiantRules::IntroText(ours),
-					taken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
+					introTaken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
 			}
 		}
 
@@ -2477,9 +2477,9 @@ namespace RadiantSync
 		void ResendChangedFills()
 		{
 			for (const auto& [id, run] : book.Ours(self)) {
-				const auto sent = sentFills.find(id);
+				const auto sentBefore = sentFills.find(id);
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-				if (sent == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sent->second) {
+				if (sentBefore == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sentBefore->second) {
 					continue;
 				}
 				SendAgain(id, run);
