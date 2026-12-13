@@ -103,6 +103,7 @@ namespace RemotePlayers
 			bool                 faceFallback = false;  // their own head was given up here this session: the settler's face with their body shape
 			FaceWatch::StandIn   faceWatch;             // the stand-in's head, while it has their own
 			StandInDraw::Track   draw;                  // near us and shown or not, and what was tried (StandInDraw.h)
+			StandInFade::Applied fadeApplied;           // its stand-in had UpdateAlpha applied in this spell (StandInFade.h, KeepShown)
 			bool                 spawnFailed = false;   // placing a stand-in for them failed since one last stood
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
@@ -402,7 +403,7 @@ namespace RemotePlayers
 		// to 1 for a stand-in whose process is not high.
 		std::uint32_t   fadesEnded = 0;
 		std::uint32_t   fadesRooted = 0;
-		std::uint32_t   fadesApplied = 0;  // ... and normal fades at 1 whose 3D stayed faded, applied (Actor::UpdateAlpha)
+		std::uint32_t   fadesApplied = 0;  // ... and normal fades at 1 whose 3D stayed faded, applied (Actor::UpdateAlpha), once a spell
 		LogPace::Pace   fadeApplyPace;
 		// Actor::UpdateAlpha (+CDDEA0, ID 2231254): its vtable slot.
 		constexpr std::size_t UPDATE_ALPHA_INDEX = 0xFB;
@@ -3602,11 +3603,13 @@ namespace RemotePlayers
 		{
 			const auto actor = GetActor(a_remote);
 			if (!actor) {
+				a_remote.fadeApplied = {};
 				return;
 			}
 			const auto facts = FadeFacts(actor, a_player);
 			const auto act = StandInFade::Decide(facts);
-			if (act == StandInFade::Act::kNone) {
+			// kNone, or a kApply already applied in this spell (once a spell, not each frame).
+			if (!StandInFade::Carry(a_remote.fadeApplied, act)) {
 				return;
 			}
 			const auto before = DescribeFade(actor);
@@ -4319,6 +4322,7 @@ namespace RemotePlayers
 				.moveMode = state->moveMode,
 				.flags = state->flags,
 				.path = path,
+				.jumps = sampled->jumps,
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
 			});

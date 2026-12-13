@@ -31,7 +31,8 @@
 // thread walking a freed 3D). A stand-in is drawn where its friend is: no fade of the engine's is ours to show on it. So every
 // frame a stand-in's fade is ended the engine's own way (Act::kEnd), and one whose process is not high, near us with its 3D
 // faded, has its 3D's fade set to 1 (Act::kRoot), which is all SetAlpha would do; one high, normal at 1 with its 3D still
-// faded near us, has UpdateAlpha applied (Act::kApply) unless an invisibility or a script's alpha makes it see-through. The
+// faded near us, has UpdateAlpha applied (Act::kApply, once a spell: Applied) unless an invisibility or a script's alpha makes
+// it see-through. The
 // fades out to disable or delete are the engine's way of taking an actor away and are left alone, as is a teleport out with a
 // door waiting on it (its door's teleport comes as it ends) and a stand-in with no 3D, disabled or marked for deletion.
 namespace StandInFade
@@ -104,6 +105,29 @@ namespace StandInFade
 			}
 		}
 		return a_facts.away <= NEAR && !(a_facts.root >= 1.0f) ? Act::kRoot : Act::kNone;
+	}
+
+	// One stand-in's Act::kApply, kept from frame to frame. UpdateAlpha writes the same value each time, so one whose 3D it
+	// left faded would be applied every frame: it is applied once a spell. The spell ends at the first frame that wants no
+	// apply: its 3D reached 1, it left NEAR, its fade moved (a state other than normal, or below 1), it went see-through, or it
+	// lost its 3D (a rebuilt or fresh 3D is applied afresh).
+	struct Applied
+	{
+		bool on = false;  // applied in this spell
+	};
+
+	// Whether a_act is carried out this frame (only kApply is held to once a spell); counts a spell, not a frame.
+	constexpr bool Carry(Applied& a_applied, Act a_act)
+	{
+		if (a_act != Act::kApply) {
+			a_applied.on = false;
+			return a_act != Act::kNone;
+		}
+		if (a_applied.on) {
+			return false;
+		}
+		a_applied.on = true;
+		return true;
 	}
 
 	constexpr const char* Name(std::uint32_t a_state)

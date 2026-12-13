@@ -97,6 +97,17 @@ namespace MotionPath
 		return !(squared <= JUMP * JUMP);  // a NaN is a jump too
 	}
 
+	// Whether a friend's game jumped from one of their states to the next (a_from, then a_to: anything with cell, worldspace
+	// and x, y, z, a Protocol::PlayerState or ActorState): into another space (a door, a fast travel, a load) or further than
+	// JUMP within one (a travel, a teleport, a setpos, a load). Each state kept carries the count of these up to it, and what is
+	// drawn the count of the state it is drawn from (Puppets::Motion::jumps), so a body far off its path is taken for a jump
+	// only when its friend's game made one, never for a long frame of ours (EngineDrive::Arrival).
+	template <class State>
+	[[nodiscard]] bool Leaps(const State& a_from, const State& a_to)
+	{
+		return a_from.cell != a_to.cell || a_from.worldspace != a_to.worldspace || Jumps(a_from.x, a_from.y, a_from.z, a_to.x, a_to.y, a_to.z);
+	}
+
 	// The path from a_from (where it is drawn at a_from.at, our work's moment) on through a_snapshots from a_first: each
 	// snapshot is drawn a_delay after its stamp (a_stamp, its member). One no later than a_from is left out, and one in
 	// another space than a_cell and a_worldspace ends it (a door or a fast travel is not blended across), as does one

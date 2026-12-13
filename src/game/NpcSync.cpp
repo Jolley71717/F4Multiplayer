@@ -107,12 +107,16 @@ namespace NpcSync
 		{
 			Clock::time_point  received;
 			Protocol::ActorState state;
+			std::uint32_t      jumps = 0;  // its owner's jumps up to this state (MotionPath::Leaps; Mirror::jumps)
 		};
 
 		// An NPC run by another player that we copy.
 		struct Mirror
 		{
 			std::deque<Snapshot> snapshots;
+			// Its owner's jumps so far, by their states (MotionPath::Leaps between each state and the one before it), never counted
+			// back: a change in the count the drawn state carries says its owner's game jumped (Puppets::Motion::jumps).
+			std::uint32_t        jumps = 0;
 			MirrorClock::Stamps  stamps;                // when each state is drawn: the owner's clock, or the arrivals evened out
 			RE::Actor*           registered = nullptr;  // as registered with Puppets
 			std::uint32_t        registeredId = 0;      // its form ID then (a copy of a friend's spawn has its own, not the spawn's)
@@ -1767,12 +1771,26 @@ namespace NpcSync
 			// The pitch its owner's copy aims at: blended between the two states it is drawn between, as its place and
 			// heading are, so its gun sweeps up a target rather than stepping (AimPoint::BlendAim).
 			auto ownerAim = Protocol::UnpackAimPitch(state.aimPitch);
+			std::uint32_t jumps = snaps.back().jumps;  // its owner's jumps up to the state it is drawn from (Puppets::Motion::jumps)
 			for (std::size_t i = 1; i < snaps.size(); ++i) {
 				const auto& a = snaps[i - 1];
 				const auto& b = snaps[i];
 				if (b.received < renderTime) {
 					continue;
 				}
+				// Not across a jump in one space (a travel, a teleport, a moveto: MotionPath::JUMP), as a friend's stand-in is not
+				// (StateBuffer's Raw): drawn where it was until the time of the state past it, then there, its path standing (Ahead
+				// ends it at the jump). Blended, it went through the ground at thousands of units a second over the gap between the
+				// two states, and with puppetdrive move on its count of jumps and its place would not change together.
+				if (a.state.cell == b.state.cell && a.state.worldspace == b.state.worldspace && MotionPath::Jumps(a.state.x, a.state.y, a.state.z, b.state.x, b.state.y, b.state.z)) {
+					state = a.state;
+					motionAngle = a.state.heading;
+					ownerAim = Protocol::UnpackAimPitch(a.state.aimPitch);
+					jumps = a.jumps;
+					next = i - 1;
+					break;
+				}
+				jumps = b.jumps;
 				const float span = std::chrono::duration<float>(b.received - a.received).count();
 				const float t = span > 0.0f ? std::clamp(std::chrono::duration<float>(renderTime - a.received).count() / span, 0.0f, 1.0f) : 1.0f;
 				state = b.state;
@@ -1817,6 +1835,7 @@ namespace NpcSync
 				.gaitRate = state.gaitRate,
 				.ownerAim = ownerAim,
 				.path = path,
+				.jumps = jumps,
 				.lookAhead = gap > 0.0f ? MotionDrive::LookAheadFor(gap) : 0.0f,
 			};
 		}
@@ -2835,7 +2854,10 @@ namespace NpcSync
 					snapshot.received -= back;
 				}
 			}
-			snaps.push_back({ stamp, state });
+			if (!snaps.empty() && MotionPath::Leaps(snaps.back().state, state)) {
+				++mirror.jumps;
+			}
+			snaps.push_back({ stamp, state, mirror.jumps });
 			while (snaps.size() > MAX_SNAPSHOTS) {
 				snaps.pop_front();
 			}

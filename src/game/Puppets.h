@@ -29,6 +29,9 @@ namespace Puppets
 		// Where it goes from the moment this motion was sampled (MotionPath.h): the engine's update puts it where the path is
 		// at the moment that update runs. Empty: at position and heading.
 		MotionPath::Path path;
+		// How many times its owner's game jumped (a travel, a teleport, a load, another space) by the states it was sent, up to
+		// the one it is drawn from (MotionPath::Leaps): a change says its owner jumped (EngineDrive::Arrival's kJump).
+		std::uint32_t jumps = 0;
 		// The rate its owner's game runs it at, game seconds a real second, for the step its animation is played by here
 		// (game/StandInTime.h): a friend's own player's (RealTime::PlayerRate) for their stand-in, their world's
 		// (RealTime::WorldRate) for an NPC their game runs. 0: not said, the rate friends' games run at (RealTime::FriendsRate).

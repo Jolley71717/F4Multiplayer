@@ -82,6 +82,45 @@ TEST("StandInFade: a high stand-in, normal at alpha 1 with its 3D faded near us,
 	CHECK(Decide(Shown()) == Act::kNone);  // its 3D shown: nothing to apply
 }
 
+TEST("StandInFade: UpdateAlpha is applied once a spell, not each frame, and afresh once a frame needs none")
+{
+	auto faded = Shown();
+	faded.root = 0.0f;
+	Applied applied;
+	CHECK(Carry(applied, Decide(faded)));  // applied
+	for (int frame = 0; frame < 600; ++frame) {
+		CHECK(!Carry(applied, Decide(faded)));  // its 3D stayed faded: not applied again
+	}
+	// Its 3D reached 1: the spell ends; faded again later, applied once more.
+	CHECK(!Carry(applied, Decide(Shown())));
+	CHECK(Carry(applied, Decide(faded)));
+	CHECK(!Carry(applied, Decide(faded)));
+	// It went beyond NEAR and came back.
+	auto far = faded;
+	far.away = NEAR + 1.0f;
+	CHECK(!Carry(applied, Decide(far)));
+	CHECK(Carry(applied, Decide(faded)));
+	// Its fade moved (a fade in, ended the engine's way, which is carried each time), then normal at 1 again.
+	CHECK(Carry(applied, Decide(In(State::kIn, 0.0f))));
+	CHECK(Carry(applied, Decide(In(State::kIn, 0.0f))));
+	CHECK(Carry(applied, Decide(faded)));
+	CHECK(!Carry(applied, Decide(faded)));
+	// It went see-through (a Stealth Boy) and back; or lost its 3D (a rebuilt or fresh 3D).
+	auto hidden = faded;
+	hidden.invisibility = 1.0f;
+	CHECK(!Carry(applied, Decide(hidden)));
+	CHECK(Carry(applied, Decide(faded)));
+	auto no3D = faded;
+	no3D.has3D = false;
+	CHECK(!Carry(applied, Decide(no3D)));
+	CHECK(Carry(applied, Decide(faded)));
+	// A stand-in whose process is not high is set each time it needs it (its 3D's fade, written by us).
+	auto low = faded;
+	low.high = false;
+	CHECK(Carry(applied, Decide(low)));
+	CHECK(Carry(applied, Decide(low)));
+}
+
 TEST("StandInFade: a teleport out with a door waiting on it is the engine's, and left alone")
 {
 	auto facts = In(State::kTeleportOut, 0.3f);

@@ -957,6 +957,7 @@ TEST("state buffer: a friend who travels within one space is drawn where they we
 	}
 	int  drawnThere = 0;
 	bool between = false;
+	bool countOff = false;  // the jump count (Sampled::jumps) changes with the place, not before or after it
 	for (int i = 0; i < 60; ++i) {
 		if (i % 2 == 0) {
 			send(3400.0f);
@@ -966,6 +967,7 @@ TEST("state buffer: a friend who travels within one space is drawn where they we
 			const float x = sampled->state.x;
 			between = between || (x > 1.0f && x < 3399.0f);
 			drawnThere += x > 3399.0f;
+			countOff = countOff || sampled->jumps != (x > 3399.0f ? 1u : 0u);
 			// Nor does the path the engine's updates go by run through the ground between the two.
 			for (std::uint8_t p = 0; p < sampled->path.count; ++p) {
 				const float px = sampled->path.points[p].x;
@@ -980,4 +982,6 @@ TEST("state buffer: a friend who travels within one space is drawn where they we
 	}
 	CHECK(!between);
 	CHECK(drawnThere > 30);  // and it does get there, within the delay
+	CHECK(!countOff);
+	CHECK(buffer.jumps == 1);
 }

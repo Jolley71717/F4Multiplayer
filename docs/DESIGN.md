@@ -349,17 +349,24 @@
   where the last physics left it, with no step of ours still to come); further off than 128 u across the ground or 160 u
   up or down (a wall in our game the friend's lacks, a fall through), both from its path and from where its path's
   velocity over the time since its last step (up to 1 s) accounts for (after a hitch a running body that was on its path
-  is a hitch's run behind it), our update puts it on its path (the teleport path, only then), as on its first frame,
+  is a hitch's run behind it, and for the frames after it what the stall's clamped step left, less a step's catch-up each
+  frame, `EngineDrive::Owed`), our update puts it on its path (the teleport path, only then), as on its first frame,
   after a cell change and past the glide's 256 u. A stall (one frame longer than 250 ms: a hitch) is never a snap: its
   step's time is clamped to 250 ms and the rest is caught up with (`stalled`). Live sessions snapped every
   engine-driven puppet on each hitch, at 0 u off, hundreds of times an hour, each warping the controller to rest, and
   the legs went out of step. A snap also sets the drive's time, so a call with no update after it (the loop over the
-  high actors, +DA9EE0, which runs while game time is skipped) cannot find the same gap again. A far or fresh snap puts one puppet on its path at most once a second
-  (`EngineDrive::SNAP_GAP`; in between it is caught up with, `waited`); a jump or a new space whenever it comes (a
-  party teleport within one worldspace must not wait, or the body runs thousands of units to catch up). Before that, a
-  jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a body the
-  engine has not moved for us yet (its character controller new since its last step: its 3D came in or was built again)
-  further off than 128 u or 160 u, is put on its path in the hook, before the engine's step runs, reference and controller both
+  high actors, +DA9EE0, which runs while game time is skipped) cannot find the same gap again. A snap puts one puppet on its path at most once a second
+  (`EngineDrive::SNAP_GAP`; in between it is caught up with, `waited`), but a new space whenever it comes, and a jump of
+  its friend's whenever it comes after a snap of another cause (a party teleport within one worldspace must not wait, or
+  the body runs thousands of units to catch up; a jump within a second of a jump waits, so a placement that does not take
+  is not made every frame). Before that, a jump (EngineDrive::Arrival): further off than 256 u either way with its
+  friend's game having jumped since the hook last looked (their states did: two states in another space or further than
+  256 u apart, `MotionPath::Leaps`; each state kept carries the count of these up to it, `Motion::jumps` the count of the
+  state it is drawn from, and a mirrored NPC, like a stand-in, is drawn where it was until the state past a jump and then
+  there), in another space, or a body the engine has not moved for us yet (its character controller new since its last
+  step: its 3D came in or was built again) further off than 128 u or 160 u beyond its path's run over the gap. A body
+  far off with no jump of its friend's is not one: a long frame of ours (0.72 s at 400 u/s leaves a body that was on its
+  path 272 u behind) is judged as any far body. Either is put on its path in the hook, before the engine's step runs, reference and controller both
   (SetPosition(pos, true)), the controller's cached step cleared as the engine clears it after a warp of its own
   (+1894D10, ID 2278188), and the step makes no movement call that frame (a second call of the step in that frame is
   `again`); our update puts it there again, and after a jump or a new space its glide starts at rest (a fresh body
@@ -602,7 +609,8 @@
   through a rebuild and ten fresh stand-ins, each starting the same fade. Now a stand-in in any of the engine's fades (in, out,
   teleport in, teleport out with no door waiting on it, or normal below 1) has it ended the engine's own way (+D0B410:
   alpha 1, state normal, UpdateAlpha). One normal at 1 with its 3D still faded within 800 units, with no invisibility and
-  script alpha 1, gets `Actor::UpdateAlpha` (vtable 0xFB) itself. One whose process is not high, within 800 units with its
+  script alpha 1, gets `Actor::UpdateAlpha` (vtable 0xFB) itself, once a spell: again only after a frame that needs none
+  (its 3D reached 1, it went beyond 800 units, its fade moved, it went see-through or lost its 3D). One whose process is not high, within 800 units with its
   3D faded, has the 3D's fade set to 1. A teleport out with a door waiting (HighProcessData+0x228, which UpdateFade moves
   the actor through as the fade ends) and the fades out to disable or delete are left alone. Each is a rate-limited line
   with the fade's state, alpha, last applied alpha, invisibility, script alpha and process level; `net status`

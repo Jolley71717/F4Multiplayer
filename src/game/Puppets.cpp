@@ -313,8 +313,16 @@ namespace Puppets
 			// The engine frame it was last snapped in (MoveStepHook): a second call of the movement step in that frame is
 			// kAgain, as after a step it took, not a plan of its own from the drive's velocity and time before the snap.
 			std::uint64_t                         engineSnapFrame = ~std::uint64_t{ 0 };
-			// When it was last put on its path by a far or fresh snap: another waits EngineDrive::SNAP_GAP (MaySnap).
+			// When it was last put on its path by a snap of any cause, and the cause: the next waits EngineDrive::SNAP_GAP but for
+			// a new space, or a jump after a snap of another cause (MaySnap).
 			std::optional<std::chrono::steady_clock::time_point> engineSnapAt;
+			EngineDrive::Snap                     engineSnapCause = EngineDrive::Snap::kNone;
+			// Its friend's jumps (Motion::jumps) as the movement step last saw them: a change since says their game jumped, the
+			// one reason a body far off its path is taken for a jump (EngineDrive::Arrival). None until the step first looks.
+			std::optional<std::uint32_t>          engineJumps;
+			// What its stalls' clamped steps left it behind its path, less what was caught up since (EngineDrive::Owed): the far
+			// checks of the steps after a long frame discount it. Kept from a step the engine took; none after any other frame.
+			MotionDrive::Vec                      engineOwed;
 			EngineFrame                           engineFrame;
 			// Our step for the movement call while the engine's step runs (engineAsk), and whether the call took it.
 			std::optional<EngineAsk>              engineAsk;
@@ -1535,6 +1543,11 @@ namespace Puppets
 				std::scoped_lock l{ lock };
 				const auto entry = Find(a_this);
 				if (entry) {
+					// Whether its friend's game jumped since the step last looked (their states did: a travel, a teleport, a load,
+					// another space; Motion::jumps), whoever moves it this frame: a jump our update placed it through (its friend
+					// in the air, its graph driving it) is none for a later frame, and a long frame of ours is never one.
+					const bool friendJumped = entry->engineJumps && *entry->engineJumps != entry->target.jumps;
+					entry->engineJumps = entry->target.jumps;
 					EngineDrive::Facts facts;
 					facts.live = entry->hasTarget && !entry->held && !entry->down && now >= entry->aiUntil && !(entry->kind == Kind::kNpc && dead);
 					facts.gliding = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !entry->target.place;
@@ -1580,25 +1593,17 @@ namespace Puppets
 							eased = EngineDrive::Ease(entry->drive.velocity, MotionDrive::PathVelocity(path, now, window), dt, window);
 							target = MotionDrive::Of(*here);
 							heading = here->heading;
-							// A jump first (a travel, a teleport, a door, a fresh or rebuilt body far off), then the step's own snaps. A
-							// far or fresh one waits SNAP_GAP after the last (EngineDrive::MaySnap): the body is caught up with meanwhile.
+							// A jump first (its friend's travel or teleport, a door, a fresh or rebuilt body far off), then the step's own
+							// snaps. Each waits SNAP_GAP after the last but a new space, or a jump after another cause (EngineDrive::MaySnap):
+							// the body is caught up with meanwhile.
 							const float since = entry->engineSnapAt ? std::chrono::duration<float>(now - *entry->engineSnapAt).count() : std::numeric_limits<float>::infinity();
-							const auto  arrival = EngineDrive::Arrival(found, target, cell == entry->driveCell, controller == entry->engineBody);
+							const auto  choice = EngineDrive::Choose(found, target, eased, dt, swimming, entry->engineOwed, cell == entry->driveCell, controller == entry->engineBody,
+								 friendJumped, since, entry->engineSnapCause);
 							entry->engineBody = controller;
-							const bool waited = EngineDrive::Waits(arrival) && !EngineDrive::MaySnap(arrival, since);
-							if (arrival != EngineDrive::Snap::kNone && !waited) {
-								const auto off = target - found;
-								step.snap = arrival;
-								step.error = off.LengthXY();
-								step.errorZ = std::abs(off.z);
-							} else {
-								const bool maySnap = !(since < EngineDrive::SNAP_GAP);
-								step = EngineDrive::Plan(found, target, eased, dt, swimming, EngineDrive::DEFAULT, maySnap);
-								const bool far = step.error > EngineDrive::DEFAULT.snapXY || step.errorZ > EngineDrive::DEFAULT.snapZ;
-								if (waited || (!maySnap && far)) {
-									++engineStats.snapsWaited;
-									++entry->engineCounts.snapsWaited;
-								}
+							step = choice.step;
+							if (choice.waited) {
+								++engineStats.snapsWaited;
+								++entry->engineCounts.snapsWaited;
 							}
 							if (step.snap != EngineDrive::Snap::kNone) {
 								// Put on its path now, before the engine's step (below, outside the lock), and again by UpdateHook after
@@ -1606,9 +1611,8 @@ namespace Puppets
 								entry->engineSnap = true;
 								entry->engineSnapFrame = frame;
 								entry->engineJump = EngineDrive::Jumped(step.snap);
-								if (EngineDrive::Waits(step.snap)) {
-									entry->engineSnapAt = now;
-								}
+								entry->engineSnapAt = now;
+								entry->engineSnapCause = step.snap;
 								// Its drive's time is the snap's: else a snap in a call with no update after it (the loop over the
 								// high actors, +DA9EE0, ID 2234008, which +D58330 runs while game time is skipped) left the next
 								// call the same long gap, and before the stall stopped being a snap, each such call snapped again.
@@ -1627,6 +1631,11 @@ namespace Puppets
 								entry->engineDrives = true;  // before the call: its move-finish sink runs inside it
 							}
 						}
+					}
+					// Placed, snapped, or its step not ours this frame: nothing is owed after it (a second call in one frame keeps
+					// what the frame's step left; a step the engine takes sets it below).
+					if (who != EngineDrive::Who::kEngine && who != EngineDrive::Who::kAgain) {
+						entry->engineOwed = {};
 					}
 				}
 			}
@@ -1689,8 +1698,10 @@ namespace Puppets
 			engineStats.Took(step, dt, took);
 			entry->engineCounts.Took(step, dt, took);
 			if (!took) {
+				entry->engineOwed = {};
 				return;  // the engine's step made no movement call: our update places it
 			}
+			entry->engineOwed = step.owed;
 			// The drive's velocity and time are this step's; its place is where the body is as the update finds it (HandBack).
 			entry->drive.velocity = eased;
 			entry->drive.at = now;

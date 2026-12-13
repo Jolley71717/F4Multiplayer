@@ -69,6 +69,7 @@ namespace StateBuffer
 	{
 		Clock::time_point     stamp;  // when it was sampled, on our clock (see Prediction::SenderClock)
 		Protocol::PlayerState state;
+		std::uint32_t         jumps = 0;  // the friend's jumps up to this state (MotionPath::Leaps; Buffer::jumps)
 	};
 
 	struct Sampled
@@ -88,6 +89,9 @@ namespace StateBuffer
 		// Where it is from now on, for the engine's update of the stand-in, which may come before or after our next frame's
 		// work (MotionPath.h): here now, then each newer state a delay after its stamp.
 		MotionPath::Path      path;
+		// The friend's jumps up to the state it is drawn from (Snapshot::jumps): one more from the moment it is drawn past
+		// one, the same moment its place jumps (Raw: drawn where it was until the time of the state past the jump).
+		std::uint32_t         jumps = 0;
 	};
 
 	inline float LerpAngle(float a_from, float a_to, float a_t)
@@ -138,6 +142,9 @@ namespace StateBuffer
 		Clock::time_point        handedTo{};  // the newest state's stamp when the last frame sampled: where the path it handed over ends
 		Clock::time_point        framed{};    // when Frame last ran
 		Correction               correction;  // a jump being eased out (Correct)
+		// The friend's jumps so far, by their states (MotionPath::Leaps between each state taken and the one before it): never
+		// counted back, so a count a state carries is told apart from every earlier one.
+		std::uint32_t            jumps = 0;
 
 		// Takes a state that came at a_now; false (and nothing kept) when it is no newer than the newest held.
 		bool Push(const Protocol::PlayerState& a_state, Clock::time_point a_now)
@@ -160,7 +167,10 @@ namespace StateBuffer
 					handedTo -= sender.steppedBack;
 				}
 			}
-			snapshots.push_back({ stamp, a_state });
+			if (!snapshots.empty() && MotionPath::Leaps(snapshots.back().state, a_state)) {
+				++jumps;
+			}
+			snapshots.push_back({ stamp, a_state, jumps });
 			arrived = a_now;
 			refused = 0;
 			while (snapshots.size() > MAX_SNAPSHOTS) {
@@ -344,10 +354,12 @@ namespace StateBuffer
 
 			const auto behind = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(delay));
 			const auto renderTime = a_now - behind;
-			// What it is drawn as now (aimed at a_pitch), and the path on from there through the states from a_next.
-			const auto sampled = [&](const Protocol::PlayerState& a_state, float a_motionAngle, std::size_t a_next, float a_pitch) {
+			// What it is drawn as now (aimed at a_pitch, drawn from a state with a_jumps), and the path on from there through the states
+			// from a_next.
+			const auto sampled = [&](const Protocol::PlayerState& a_state, float a_motionAngle, std::size_t a_next, float a_pitch, std::uint32_t a_jumps) {
 				Sampled out{ a_state, a_motionAngle };
 				out.pitch = a_pitch;
+				out.jumps = a_jumps;
 				const auto ahead = MotionPath::Ahead({ a_now, a_state.x, a_state.y, a_state.z, a_state.heading }, a_state.cell, a_state.worldspace, snaps, a_next, behind, &Snapshot::stamp);
 				// From the state before too, when there is one in this space: the engine places the stand-in at the time of
 				// its frame (FrameClock.h), which can be a little before this moment, and there it is on the way from that
@@ -362,7 +374,7 @@ namespace StateBuffer
 				return out;
 			};
 			if (renderTime <= snaps.front().stamp) {
-				return sampled(snaps.front().state, snaps.front().state.heading, 0, static_cast<float>(snaps.front().state.pitch));
+				return sampled(snaps.front().state, snaps.front().state.heading, 0, static_cast<float>(snaps.front().state.pitch), snaps.front().jumps);
 			}
 			// Frame waits at the newest state, or a moment past it, rather than running on: there, it is held. (The delay is
 			// kept in float seconds, so the drawn time comes back a few nanoseconds either side of it.)
@@ -377,13 +389,13 @@ namespace StateBuffer
 
 				// Don't blend across a cell or worldspace change (doors, fast travel).
 				if (a.state.cell != b.state.cell || a.state.worldspace != b.state.worldspace) {
-					return sampled(b.state, b.state.heading, i, static_cast<float>(b.state.pitch));
+					return sampled(b.state, b.state.heading, i, static_cast<float>(b.state.pitch), b.jumps);
 				}
 				// Nor across a jump in one space (a travel, a teleport: MotionPath::JUMP): drawn where it was until the time of
 				// the state past it, then there (its path, from here, ends at the jump: MotionPath::Ahead). Blended, it was
 				// drawn through the ground at thousands of units a second over the gap between the two stamps.
 				if (MotionPath::Jumps(a.state.x, a.state.y, a.state.z, b.state.x, b.state.y, b.state.z)) {
-					return sampled(a.state, a.state.heading, i, static_cast<float>(a.state.pitch));
+					return sampled(a.state, a.state.heading, i, static_cast<float>(a.state.pitch), a.jumps);
 				}
 
 				const float span = std::chrono::duration<float>(b.stamp - a.stamp).count();
@@ -398,7 +410,7 @@ namespace StateBuffer
 				const float dx = b.state.x - a.state.x;
 				const float dy = b.state.y - a.state.y;
 				const float motionAngle = dx * dx + dy * dy > 1.0f ? std::atan2(dx, dy) : out.heading;
-				return sampled(out, motionAngle, i, AimPoint::BlendPitch(static_cast<float>(a.state.pitch), static_cast<float>(b.state.pitch), t));
+				return sampled(out, motionAngle, i, AimPoint::BlendPitch(static_cast<float>(a.state.pitch), static_cast<float>(b.state.pitch), t), b.jumps);
 			}
 
 			// Past the newest snapshot: on the way it went for up to EXTRAPOLATE, then held there; and the animation stops if
@@ -417,7 +429,7 @@ namespace StateBuffer
 				held.speed = 0.0f;
 			}
 			const float motionAngle = v && ((*v)[0] != 0.0f || (*v)[1] != 0.0f) ? std::atan2((*v)[0], (*v)[1]) : held.heading;
-			auto        out = sampled(held, motionAngle, snaps.size(), static_cast<float>(held.pitch));
+			auto        out = sampled(held, motionAngle, snaps.size(), static_cast<float>(held.pitch), newest.jumps);
 			// Frame waits at EXTRAPOLATE past it once that is over: there it is held, though the float delay brings the drawn time
 			// back a few nanoseconds short of it (as at the newest state, above), which way depending on the clock's value.
 			out.ahead = v && past + std::chrono::microseconds(1) < EXTRAPOLATE;
