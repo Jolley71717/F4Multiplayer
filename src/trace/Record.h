@@ -21,16 +21,19 @@
 //
 // Record runs inside the engine's functions, on whichever thread called them (the main thread, the job threads,
 // Havok's), many thousands of times a second: it takes no lock and allocates nothing. Its counters are relaxed atomics;
-// the ring is a fixed array each call takes the next slot of with one fetch_add and fills seqlock-style (the slot's
-// sequence cleared, the fields written, the sequence set), so a reader on the main thread skips a slot a writer is
-// still in. The ring keeps the newest rows: an older one is written over once it has gone round (`dropped` says how
-// many). Everything else (the filter's player list, the dump, the order check) runs on the main thread.
+// the ring is a fixed array each call takes the next slot of with one fetch_add and fills seqlock-style: the writer
+// claims the slot (its sequence marked as being written, by compare-exchange, only from an older row), writes the
+// fields, and sets the sequence. A writer that finds the slot claimed by another, or holding a newer row (it was
+// preempted while the ring went round), drops its row and counts it (`lost`), so no row is ever two calls' halves; a
+// reader skips (and counts) a slot whose sequence isn't its row's before and after. The ring keeps the newest rows: an
+// older one is written over once it has gone round (`dropped` says how many). An order check over a ring that dropped
+// or lost rows says `unproven`, never `pass`. Everything else (the filter's player list, the dump, the order check) runs on the main thread.
 namespace Trace
 {
 	inline constexpr std::uint32_t NO_FRAME = 0xFFFFFFFF;
 	inline constexpr std::size_t   THREAD_SLOTS = 8;   // distinct threads named per probe; more is said as "+"
 	inline constexpr std::size_t   PLAYER_SLOTS = 16;  // the `players` filter's form IDs
-	inline constexpr std::size_t   RING_SIZE = std::size_t{ 1 } << 16;  // rows, a power of two (2 MB)
+	inline constexpr std::size_t   RING_SIZE = std::size_t{ 1 } << 18;  // rows, a power of two (8 MB, made at the first `on`): over a minute of the default ordered probes
 
 	// A probe's figures as read at one moment.
 	struct Stats
@@ -131,68 +134,106 @@ namespace Trace
 		{}
 
 		[[nodiscard]] std::size_t Capacity() const { return mask + 1; }
-		[[nodiscard]] std::uint64_t Written() const { return head.load(std::memory_order_relaxed); }
+		[[nodiscard]] std::uint64_t Written() const { return Number(head.load(std::memory_order_relaxed)); }
 
 		void Push(std::uint16_t a_probe, std::uint32_t a_frame, std::uint32_t a_thread, bool a_main, std::uint32_t a_tag, std::uint32_t a_extra)
 		{
-			const auto n = head.fetch_add(1, std::memory_order_relaxed);
+			// The row's number and the clear's generation come together: a writer that took its number before a `clear`
+			// can't write into the cleared ring as if it were new.
+			const auto taken = head.fetch_add(1, std::memory_order_relaxed);
+			const auto gen = taken & GENERATION;
+			const auto n = Number(taken);
+			const auto mine = gen | (n + 1);
 			auto&      s = slots[n & mask];
-			s.seq.store(0, std::memory_order_relaxed);
-			std::atomic_thread_fence(std::memory_order_release);
+			auto       seq = s.seq.load(std::memory_order_relaxed);
+			for (;;) {
+				const bool busy = (seq & WRITING) != 0;  // another writer is in the slot
+				const bool newer = (seq & GENERATION) == gen ? Number(seq) >= n + 1 : (seq & GENERATION) > gen;
+				if (busy || newer) {
+					if ((head.load(std::memory_order_relaxed) & GENERATION) == gen) {  // a row from before a clear is no loss
+						lost.fetch_add(1, std::memory_order_relaxed);
+					}
+					return;
+				}
+				if (s.seq.compare_exchange_weak(seq, mine | WRITING, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+					break;
+				}
+			}
+			std::atomic_thread_fence(std::memory_order_release);  // the claim is seen before any field
 			s.frame.store(a_frame, std::memory_order_relaxed);
 			s.thread.store(a_thread, std::memory_order_relaxed);
 			s.tag.store(a_tag, std::memory_order_relaxed);
 			s.extra.store(a_extra, std::memory_order_relaxed);
 			s.probe.store(static_cast<std::uint32_t>(a_probe) | (a_main ? 0x10000u : 0u), std::memory_order_relaxed);
-			s.seq.store(n + 1, std::memory_order_release);
+			s.seq.store(mine, std::memory_order_release);
 		}
 
-		// The rows still held, oldest first; a slot being written, or written over since, is left out.
-		[[nodiscard]] std::vector<Row> Read() const
+		// The rows still held, oldest first. A slot being written, written over since, or whose writer gave it up is left
+		// out and counted in a_skipped.
+		[[nodiscard]] std::vector<Row> Read(std::uint64_t* a_skipped = nullptr) const
 		{
-			const auto       end = head.load(std::memory_order_acquire);
+			const auto       top = head.load(std::memory_order_acquire);
+			const auto       gen = top & GENERATION;
+			const auto       end = Number(top);
 			const auto       begin = end > Capacity() ? end - Capacity() : 0;
 			std::vector<Row> out;
+			std::uint64_t    skipped = 0;
 			out.reserve(static_cast<std::size_t>(end - begin));
 			for (auto n = begin; n < end; ++n) {
 				const auto& s = slots[n & mask];
-				const auto  seq = s.seq.load(std::memory_order_acquire);
-				if (seq != n + 1) {
+				const auto  want = gen | (n + 1);
+				if (s.seq.load(std::memory_order_acquire) != want) {
+					++skipped;
 					continue;
 				}
 				Row row{ .seq = n, .frame = s.frame.load(std::memory_order_relaxed), .thread = s.thread.load(std::memory_order_relaxed),
 					.tag = s.tag.load(std::memory_order_relaxed), .extra = s.extra.load(std::memory_order_relaxed) };
 				const auto probe = s.probe.load(std::memory_order_relaxed);
 				std::atomic_thread_fence(std::memory_order_acquire);
-				if (s.seq.load(std::memory_order_relaxed) != seq) {
+				if (s.seq.load(std::memory_order_relaxed) != want) {
+					++skipped;
 					continue;
 				}
 				row.probe = static_cast<std::uint16_t>(probe & 0xFFFF);
 				row.main = (probe & 0x10000) != 0;
 				out.push_back(row);
 			}
+			if (a_skipped) {
+				*a_skipped = skipped;
+			}
 			return out;
 		}
+
+		// Rows a writer gave up (the slot claimed by another writer, or already holding a newer row: it was preempted while
+		// the ring went round).
+		[[nodiscard]] std::uint64_t Lost() const { return lost.load(std::memory_order_relaxed); }
 
 		// Rows written over before anyone read them.
 		[[nodiscard]] std::uint64_t Dropped() const
 		{
-			const auto n = head.load(std::memory_order_relaxed);
+			const auto n = Written();
 			return n > Capacity() ? n - Capacity() : 0;
 		}
 
+		// Empty again: a new generation, so rows still being written from before are left out.
 		void Clear()
 		{
-			for (std::size_t i = 0; i <= mask; ++i) {
-				slots[i].seq.store(0, std::memory_order_relaxed);
-			}
-			head.store(0, std::memory_order_release);
+			const auto next = ((head.load(std::memory_order_relaxed) & GENERATION) + (std::uint64_t{ 1 } << NUMBER_BITS)) & GENERATION;
+			head.store(next, std::memory_order_release);
+			lost.store(0, std::memory_order_relaxed);
 		}
 
 	private:
+		static constexpr unsigned      NUMBER_BITS = 48;
+		static constexpr std::uint64_t NUMBER = (std::uint64_t{ 1 } << NUMBER_BITS) - 1;
+		static constexpr std::uint64_t WRITING = std::uint64_t{ 1 } << 63;
+		static constexpr std::uint64_t GENERATION = ~NUMBER & ~WRITING;  // bits 48-62: the clears so far
+
+		static constexpr std::uint64_t Number(std::uint64_t a_value) { return a_value & NUMBER; }
+
 		struct Slot
 		{
-			std::atomic<std::uint64_t> seq{ 0 };  // its row's number + 1, or 0 while it is written
+			std::atomic<std::uint64_t> seq{ 0 };  // its generation | its row's number + 1, with WRITING while a writer has it
 			std::atomic<std::uint32_t> frame{ 0 };
 			std::atomic<std::uint32_t> thread{ 0 };
 			std::atomic<std::uint32_t> tag{ 0 };
@@ -202,7 +243,24 @@ namespace Trace
 
 		std::unique_ptr<Slot[]>    slots;
 		std::size_t                mask;
-		std::atomic<std::uint64_t> head{ 0 };
+		std::atomic<std::uint64_t> head{ 0 };  // the generation | the next row's number
+		std::atomic<std::uint64_t> lost{ 0 };
+	};
+
+	// What a ring read is missing: rows written over (dropped), and rows a writer gave up or a reader found mid-write
+	// (lost). Either one leaves an order check `unproven`.
+	struct Evidence
+	{
+		std::uint64_t dropped = 0;
+		std::uint64_t lost = 0;
+
+		[[nodiscard]] bool Whole() const { return dropped == 0 && lost == 0; }
+	};
+
+	struct Snapshot
+	{
+		std::vector<Row> rows;
+		Evidence         evidence;
 	};
 
 	class Recorder
@@ -243,7 +301,8 @@ namespace Trace
 				return;
 			}
 			auto& c = counters[a_probe];
-			if (Probes::PROBES[a_probe].actor && !filter.Passes(a_tag)) {
+			// The plugin's own marks are never filtered: a copy or a stand-in disabled may be on no players list (any longer).
+			if (Probes::PROBES[a_probe].actor && Probes::PROBES[a_probe].kind != Probes::Kind::kMark && !filter.Passes(a_tag)) {
 				c.filtered.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
@@ -272,6 +331,18 @@ namespace Trace
 			}
 			s.moreThreads = c.moreThreads.load(std::memory_order_relaxed);
 			return s;
+		}
+
+		// The ring's rows, and what it is missing: what an order check stands on.
+		[[nodiscard]] Snapshot Take() const
+		{
+			Snapshot out;
+			if (const auto r = ring.load(std::memory_order_acquire)) {
+				std::uint64_t skipped = 0;
+				out.rows = r->Read(&skipped);
+				out.evidence = { .dropped = r->Dropped(), .lost = r->Lost() + skipped };
+			}
+			return out;
 		}
 
 		[[nodiscard]] std::vector<Row> Rows() const
@@ -370,6 +441,22 @@ namespace Trace
 		return out;
 	}
 
+	// --- the verdict ---
+
+	// What an order check proves: `pass` only with evidence (a group or a span to judge) and a whole ring (nothing
+	// dropped, nothing lost); `unproven` when rows are missing (a pass could be rows written over, a break a row lost);
+	// `empty` when there was nothing to judge; `fail` when the rows show the order broken. A plan asserts `verdict=pass`.
+	inline std::string_view Verdict(const Evidence& a_evidence, bool a_broken, bool a_judged)
+	{
+		if (!a_evidence.Whole()) {
+			return "unproven";
+		}
+		if (a_broken) {
+			return "fail";
+		}
+		return a_judged ? "pass" : "empty";
+	}
+
 	// --- "A ran before B" ---
 
 	// Over the ring's rows: each frame (with a_sameTag, each frame and tag: one actor's) where both probes ran, whether
@@ -422,49 +509,59 @@ namespace Trace
 		return out;
 	}
 
-	inline std::string Describe(const Ordering& a_order, std::string_view a_a, std::string_view a_b, bool a_sameTag)
+	inline std::string Describe(const Ordering& a_order, std::string_view a_a, std::string_view a_b, bool a_sameTag, const Evidence& a_evidence)
 	{
-		return std::format("order {}<{}{} groups={} held={} broke={} onlyA={} onlyB={} firstBroke={}", a_a, a_b, a_sameTag ? " same" : "", a_order.groups, a_order.held, a_order.broke,
-			a_order.onlyA, a_order.onlyB, a_order.firstBroke ? std::to_string(*a_order.firstBroke) : std::string{ "none" });
+		return std::format("order {}<{}{} groups={} held={} broke={} onlyA={} onlyB={} firstBroke={} dropped={} lost={} verdict={}", a_a, a_b, a_sameTag ? " same" : "",
+			a_order.groups, a_order.held, a_order.broke, a_order.onlyA, a_order.onlyB, a_order.firstBroke ? std::to_string(*a_order.firstBroke) : std::string{ "none" },
+			a_evidence.dropped, a_evidence.lost, Verdict(a_evidence, a_order.broke > 0, a_order.groups > 0));
 	}
 
-	// --- "none of C between A and B" ---
+	// --- "none of C inside S" ---
 
-	// Over the ring's rows: in each frame where a ran and b ran after it, the rows of the a_inside probes that came after
-	// a's first row and before b's last one (the span the engine's step takes: +4C18D0 to the last +16884A0 wait).
+	// Over the ring's rows: the spans of a span probe on the main thread, from each row with extra 0 (entered, begins) to
+	// its matching row with extra 1 (returned, ends), nested ones counted once; and the rows of the a_inside probes in
+	// them. A wrap probe (JobList_MainStep) and f4mp_frame write such pairs. Inside rows on the main thread ran within the
+	// span: nested in it (a pump the engine ran, our frame message in it). Rows on other threads in a span's time are
+	// `concurrent`, not inside. Frames don't come into it: the span is the anchor, and `split` says how many spans saw
+	// BSGraphics::State's frame count tick between their two rows (where the engine's frame turns, as the rig confirms).
 	struct Between
 	{
-		std::uint32_t                frames = 0;  // frames with the span
-		std::uint32_t                inside = 0;  // rows inside a span
-		std::optional<std::uint32_t> firstInside;  // the first frame with one
-		std::optional<std::uint16_t> firstProbe;   // ... and its probe
+		std::uint32_t                spans = 0;       // whole spans (entered and returned) on the main thread
+		std::uint32_t                inside = 0;      // a_inside rows on the main thread inside a span
+		std::uint32_t                concurrent = 0;  // a_inside rows of other threads in a span's time
+		std::uint32_t                split = 0;       // spans whose two rows have different frame numbers
+		std::uint32_t                open = 0;        // ends with no begin (cut off by the ring), and a begin not ended yet
+		std::uint32_t                offMain = 0;     // the span probe's rows on other threads (not spans: the anchor is the main thread's)
+		std::optional<std::uint32_t> firstInside;     // the first frame with an inside row
+		std::optional<std::uint16_t> firstProbe;      // ... and its probe
 	};
 
-	inline Between Inside(std::span<const Row> a_rows, std::uint16_t a_a, std::uint16_t a_b, std::span<const std::size_t> a_inside)
+	inline Between Inside(std::span<const Row> a_rows, std::uint16_t a_span, std::span<const std::size_t> a_inside)
 	{
-		struct Span
-		{
-			std::optional<std::uint64_t> begin, end;
-		};
-		std::map<std::uint32_t, Span> spans;
+		Between       out;
+		std::uint32_t depth = 0;
+		std::uint32_t beganIn = 0;  // the frame the outermost open span began in
 		for (const auto& row : a_rows) {
-			auto& s = spans[row.frame];
-			if (row.probe == a_a && !s.begin) {
-				s.begin = row.seq;
-			} else if (row.probe == a_b && s.begin && row.seq > *s.begin) {
-				s.end = row.seq;
-			}
-		}
-		Between out;
-		for (const auto& [frame, s] : spans) {
-			out.frames += s.begin && s.end ? 1 : 0;
-		}
-		for (const auto& row : a_rows) {
-			if (std::ranges::find(a_inside, static_cast<std::size_t>(row.probe)) == a_inside.end()) {
+			if (row.probe == a_span) {
+				if (!row.main) {
+					++out.offMain;
+				} else if (row.extra == 0) {
+					if (depth++ == 0) {
+						beganIn = row.frame;
+					}
+				} else if (depth == 0) {
+					++out.open;  // its begin was before the ring's oldest row
+				} else if (--depth == 0) {
+					++out.spans;
+					out.split += row.frame != beganIn ? 1 : 0;
+				}
 				continue;
 			}
-			const auto it = spans.find(row.frame);
-			if (it == spans.end() || !it->second.begin || !it->second.end || row.seq <= *it->second.begin || row.seq >= *it->second.end) {
+			if (depth == 0 || std::ranges::find(a_inside, static_cast<std::size_t>(row.probe)) == a_inside.end()) {
+				continue;
+			}
+			if (!row.main) {
+				++out.concurrent;
 				continue;
 			}
 			++out.inside;
@@ -473,14 +570,17 @@ namespace Trace
 				out.firstProbe = row.probe;
 			}
 		}
+		out.open += depth > 0 ? 1 : 0;
 		return out;
 	}
 
-	inline std::string Describe(const Between& a_between, std::string_view a_a, std::string_view a_b)
+	inline std::string Describe(const Between& a_between, std::string_view a_span, const Evidence& a_evidence)
 	{
 		const auto probe = a_between.firstProbe && *a_between.firstProbe < Probes::COUNT ? Probes::PROBES[*a_between.firstProbe].name : std::string_view{ "none" };
-		return std::format("between {}..{} frames={} inside={} firstInside={} firstProbe={}", a_a, a_b, a_between.frames, a_between.inside,
-			a_between.firstInside ? std::to_string(*a_between.firstInside) : std::string{ "none" }, probe);
+		return std::format("between {} spans={} inside={} concurrent={} split={} open={} offMain={} firstInside={} firstProbe={} dropped={} lost={} verdict={}", a_span,
+			a_between.spans, a_between.inside, a_between.concurrent, a_between.split, a_between.open, a_between.offMain,
+			a_between.firstInside ? std::to_string(*a_between.firstInside) : std::string{ "none" }, probe, a_evidence.dropped, a_evidence.lost,
+			Verdict(a_evidence, a_between.inside > 0, a_between.spans > 0));
 	}
 
 	// --- the command's words ---

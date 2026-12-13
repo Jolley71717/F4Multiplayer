@@ -10,7 +10,7 @@
 // The machine code of an engine-trace probe (docs/ENGINE-TRACE.md), built here as bytes so it can be tested; Trace.cpp
 // writes it into memory of its own near the game's code and points the probed place at it.
 //
-// A stub never wraps the engine's function: it records, puts every register back, and jumps on. The function then runs
+// A stub (but a wrap's, below Build) never wraps the engine's function: it records, puts every register back, and jumps on. The function then runs
 // with the arguments, the stack and the return address its caller gave it (the stub is gone from the stack by then), and
 // its return goes straight back to that caller with its own value. So one stub serves every signature, float and stack
 // arguments included, and nothing of ours is on the stack while the engine's code runs.
@@ -29,7 +29,7 @@
 // and 0x88 more puts it on the boundary for the call, as the ABI wants.
 namespace Trace::Stub
 {
-	inline constexpr std::size_t SIZE = 192;  // each stub's room in the trace's memory
+	inline constexpr std::size_t SIZE = 256;  // each stub's room in the trace's memory (a wrap's is about 220 bytes)
 	inline constexpr std::size_t JUMP_SIZE = 5;  // the E9/E8 rel32 written at the probed place
 	inline constexpr std::size_t MAX_MOVED = 16;
 
@@ -37,6 +37,8 @@ namespace Trace::Stub
 	{
 		std::array<std::uint8_t, SIZE> bytes{};
 		std::size_t                    size = 0;
+		// Where the unwind data's two stretches are (SAVE_UNWIND, WRAP_UNWIND); wrapBegin == wrapEnd: not a wrap.
+		std::uint16_t saveBegin = 0, saveEnd = 0, wrapBegin = 0, wrapEnd = 0;
 
 		[[nodiscard]] std::span<const std::uint8_t> View() const { return { bytes.data(), size }; }
 	};
@@ -133,12 +135,25 @@ namespace Trace::Stub
 		std::size_t    ripDisp = 0;  // where in the moved bytes its disp32 is; 0: none
 	};
 
+	// The probe number a wrap's stub passes as it returns (Record's a_probe | EXIT): Record writes the row with extra 1.
+	inline constexpr std::uint32_t EXIT = 0x80000000;
+
 	// The stub for probe a_probe: a_on is the recording byte's address, a_record the recorder's (void(uint32, uint64,
 	// uint64, uint64)), a_moved the function's first whole instructions (none for a call or a slot), a_next where it goes
-	// on. Nothing when it doesn't fit its room, a_moved is too long, or a rip-relative read can't reach its target from
-	// the stub.
+	// on. With a_wrap the stub calls a_next instead of jumping there, and records again as it returns (see Wrap below).
+	// Nothing when it doesn't fit its room, a_moved is too long, or a rip-relative read can't reach its target from the stub.
+	//
+	// A wrap, after the moved instructions:
+	//   sub rsp, 0x48; call qword [next]                 a frame of its own: 0x20 shadow, xmm0 at 0x20, rax at 0x30
+	//   mov [rsp+0x30], rax; mov rax, &on; cmp byte [rax], 0; je out
+	//   movups [rsp+0x20], xmm0; Record(probe | EXIT, 0, 0, 0); movups xmm0, [rsp+0x20]
+	// out:
+	//   mov rax, [rsp+0x30]; add rsp, 0x48; ret          the function's value (rax or xmm0) back to its caller
+	//   dq next
+	// Only for a function that takes no stack arguments, and moved instructions that neither move rsp nor address memory
+	// by it (the rest of the function runs in the stub's frame, not the one they saw) (Probes::Wrap).
 	constexpr std::optional<Code> Build(std::uint32_t a_probe, std::uintptr_t a_on, std::uintptr_t a_record, std::span<const std::uint8_t> a_moved, std::uintptr_t a_next,
-		const Place& a_place = {})
+		const Place& a_place = {}, bool a_wrap = false)
 	{
 		if (a_moved.size() > MAX_MOVED || (a_place.ripDisp != 0 && a_place.ripDisp + 4 > a_moved.size())) {
 			return std::nullopt;
@@ -154,6 +169,7 @@ namespace Trace::Stub
 		const auto skipRel = w.Size();
 		w.U32(0);
 		const auto afterJe = w.Size();
+		w.code.saveBegin = static_cast<std::uint16_t>(afterJe);
 
 		w.Put({ 0x9C });                                     // pushfq
 		w.Put({ 0x50, 0x51, 0x52 });                         // push rax, rcx, rdx
@@ -173,6 +189,7 @@ namespace Trace::Stub
 		for (std::uint8_t x = 0; x < 6; ++x) {         // movups xmmx, [rsp+0x20+16x]
 			w.Put({ 0x0F, 0x10, static_cast<std::uint8_t>(0x44 | (x << 3)), 0x24, static_cast<std::uint8_t>(0x20 + 0x10 * x) });
 		}
+		w.code.saveEnd = static_cast<std::uint16_t>(w.Size());  // rsp still where the save left it: the unwind data's range ends here
 		w.Put({ 0x48, 0x81, 0xC4, 0x88, 0x00, 0x00, 0x00 });  // add rsp, 0x88
 		w.Put({ 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58 });  // pop r11, r10, r9, r8
 		w.Put({ 0x5A, 0x59, 0x58 });                         // pop rdx, rcx, rax
@@ -195,11 +212,61 @@ namespace Trace::Stub
 			}
 			w.Patch32(movedAt + a_place.ripDisp, static_cast<std::uint32_t>(static_cast<std::int32_t>(moved)));
 		}
-		w.Put({ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 });  // jmp qword ptr [rip+0]
-		w.U64(a_next);
+		if (!a_wrap) {
+			w.Put({ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 });  // jmp qword ptr [rip+0]
+			w.U64(a_next);
+		} else {
+			w.code.wrapBegin = static_cast<std::uint16_t>(w.Size());
+			w.Put({ 0x48, 0x83, 0xEC, 0x48 });  // sub rsp, 0x48
+			w.Put({ 0xFF, 0x15 });              // call qword ptr [rip+disp32]: next, kept after the ret (no register touched)
+			const auto nextRel = w.Size();
+			w.U32(0);
+			const auto afterCall = w.Size();
+			w.Put({ 0x48, 0x89, 0x44, 0x24, 0x30 });  // mov [rsp+0x30], rax
+			w.Put({ 0x48, 0xB8 });                    // mov rax, imm64
+			w.U64(a_on);
+			w.Put({ 0x80, 0x38, 0x00 });  // cmp byte ptr [rax], 0
+			w.Put({ 0x0F, 0x84 });        // je rel32 out
+			const auto outRel = w.Size();
+			w.U32(0);
+			const auto afterOut = w.Size();
+			w.Put({ 0x0F, 0x11, 0x44, 0x24, 0x20 });  // movups [rsp+0x20], xmm0
+			w.Put({ 0xB9 });                          // mov ecx, imm32
+			w.U32(a_probe | EXIT);
+			w.Put({ 0x31, 0xD2 });        // xor edx, edx
+			w.Put({ 0x45, 0x31, 0xC0 });  // xor r8d, r8d
+			w.Put({ 0x45, 0x31, 0xC9 });  // xor r9d, r9d
+			w.Put({ 0x48, 0xB8 });        // mov rax, imm64
+			w.U64(a_record);
+			w.Put({ 0xFF, 0xD0 });                    // call rax
+			w.Put({ 0x0F, 0x10, 0x44, 0x24, 0x20 });  // movups xmm0, [rsp+0x20]
+			w.Patch32(outRel, static_cast<std::uint32_t>(w.Size() - afterOut));
+			w.Put({ 0x48, 0x8B, 0x44, 0x24, 0x30 });  // mov rax, [rsp+0x30]
+			w.Put({ 0x48, 0x83, 0xC4, 0x48 });        // add rsp, 0x48
+			w.Put({ 0xC3 });                          // ret
+			w.code.wrapEnd = static_cast<std::uint16_t>(w.Size());
+			w.Patch32(nextRel, static_cast<std::uint32_t>(w.Size() - afterCall));
+			w.U64(a_next);
+		}
 		if (w.Size() > SIZE) {
 			return std::nullopt;
 		}
 		return w.code;
 	}
+
+	// The x64 unwind data for a stub's two framed stretches (Code's saveBegin..saveEnd, and a wrap's wrapBegin..wrapEnd),
+	// so a stack walk taken inside Record (a crash report, a profiler, the exception dispatch) steps over the stub to the
+	// engine's caller. Outside them (the off check's push and pop, the restore, the moved instructions) a stub is taken for
+	// a leaf: right, but for the few instructions where it has pushed. Each code is UWOP_ALLOC_SMALL (op 2) or, for
+	// 0x88, UWOP_ALLOC_LARGE (op 1) with the size / 8 in the next slot; the volatile registers saved need no restoring.
+	//   UNWIND_INFO: version 1, no flags; prolog size; count of codes; no frame register; codes, latest first.
+	inline constexpr std::array<std::uint8_t, 24> SAVE_UNWIND{
+		0x01, 19, 10, 0x00,  // the prolog: pushfq (1), seven pushes (2, 3, 4, 6, 8, 10, 12), sub rsp, 0x88 (19)
+		19, 0x01, 0x11, 0x00,  // 19: alloc 0x88 (17 * 8)
+		12, 0x02, 10, 0x02, 8, 0x02, 6, 0x02, 4, 0x02, 3, 0x02, 2, 0x02, 1, 0x02,  // each push: alloc 8
+	};
+	inline constexpr std::array<std::uint8_t, 8> WRAP_UNWIND{
+		0x01, 4, 1, 0x00,  // the prolog: sub rsp, 0x48 (4 bytes)
+		4, 0x82, 0x00, 0x00,  // 4: alloc 0x48 ((8 + 1) * 8); a slot of padding
+	};
 }

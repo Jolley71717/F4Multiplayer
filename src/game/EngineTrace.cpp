@@ -74,21 +74,36 @@ namespace EngineTrace
 			}
 		};
 
-		PluginHost host;
-		int        playersIn = 0;
+		PluginHost  host;
+		int         playersIn = 0;
+		std::string pending;  // sEngineTrace's probes, put in at the first frame
 	}
 
 	void Install()
 	{
 		Trace::Init(host, static_cast<std::uint32_t>(GetCurrentThreadId()));  // F4SE loads the plugin on the game's main thread
 		const auto& list = Config::Get().engineTrace;
-		if (!list.empty()) {
-			REX::INFO("EngineTrace: sEngineTrace = {}: {}", list, Trace::Command("on " + list));
+		if (list.empty()) {
+			return;
 		}
+		// Game code is patched only for a developer or the rig, as the dev channel's other probes are: a player's ini with
+		// the key copied from the docs, or a rig ini not put back, patches nothing.
+		if (!Config::Get().devChannel) {
+			REX::WARN("EngineTrace: sEngineTrace = {} is ignored: it needs bDevChannel=1", list);
+			return;
+		}
+		// Not now: at the first frame, once every plugin has hooked what it hooks at load. A probe's place another plugin
+		// has patched by then is refused (its bytes checked first); one patched later copies our jump, not the game's.
+		REX::WARN("EngineTrace: sEngineTrace = {}: these probes are put in at the first frame and record from then", list);
+		pending = list;
 	}
 
 	void Frame()
 	{
+		if (!pending.empty()) {
+			REX::INFO("EngineTrace: sEngineTrace: {}", Trace::Command("on " + pending));
+			pending.clear();
+		}
 		if (Trace::WantsPlayers() && playersIn-- <= 0) {
 			playersIn = PLAYERS_EVERY;
 			std::vector<std::uint32_t> ids{ 0x14 };  // our own player

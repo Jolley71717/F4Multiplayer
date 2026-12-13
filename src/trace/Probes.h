@@ -26,6 +26,7 @@ namespace Trace::Probes
 		kCall,   // one call instruction (E8 rel32) sent through a stub: that caller only
 		kSlot,   // one vtable slot pointed at a stub: calls through that class's vtable only
 		kMark,   // nothing patched: a point in the plugin's own code (Trace::Mark, Mark.h)
+		kWrap,   // like an entry, but the stub calls the rest and records again as it returns (extra 0: entered, 1: returned)
 	};
 
 	// Which argument register a probe's tag or extra is read from, and how.
@@ -56,11 +57,11 @@ namespace Trace::Probes
 	{
 		std::string_view name;
 		Kind             kind;
-		std::uint32_t    id;      // Address Library ID: the function (entry), the function holding the call (call), the vtable (slot)
-		std::uint32_t    rva;     // where 1.11.240 has it: the function, the call instruction, the vtable
-		std::uint32_t    at;      // call: the call's offset in its function; slot: the slot's index
+		std::uint32_t    id;      // Address Library ID: the function (entry), the function holding the call or the thunk (call, wrap), the vtable (slot)
+		std::uint32_t    rva;     // where 1.11.240 has it: the function, the call instruction or thunk, the vtable
+		std::uint32_t    at;      // call, wrap: the place's offset from the ID's function; slot: the slot's index
 		std::uint32_t    target;  // call, slot: the function called there, by RVA
-		std::array<std::uint8_t, MAX_MOVED> moved{};  // entry: the whole instructions moved to the stub, as the game has them
+		std::array<std::uint8_t, MAX_MOVED> moved{};  // entry, wrap: the whole instructions moved to the stub, as the game has them
 		std::uint8_t     movedSize = 0;
 		std::uint8_t     ripDisp = 0;  // entry: where in the moved bytes a rip-relative disp32 is (0: none), set again for the stub's place
 		MarkId           mark{};       // mark: the number senders use (Mark.h)
@@ -99,6 +100,16 @@ namespace Trace::Probes
 			.movedSize = static_cast<std::uint8_t>(a_moved.size()), .ripDisp = a_ripDisp, .tag = a_tag, .extra = a_extra, .actor = a_actor, .ordered = a_ordered, .what = a_what };
 	}
 
+	// A wrapped function: entered (extra 0) and returned from (extra 1), on the thread that ran it. Only for code that takes
+	// no stack arguments and whose moved instructions neither move rsp nor address memory by it: the stub calls on with a frame
+	// of its own (Stub::Build's a_wrap). a_function + a_offset is the place patched (a thunk with no ID of its own).
+	constexpr Probe Wrap(std::string_view a_name, std::uint32_t a_function, std::uint32_t a_offset, std::uint32_t a_rva, std::initializer_list<std::uint8_t> a_moved, bool a_ordered,
+		std::string_view a_what)
+	{
+		return Probe{ .name = a_name, .kind = Kind::kWrap, .id = a_function, .rva = a_rva, .at = a_offset, .target = 0, .moved = Bytes(a_moved),
+			.movedSize = static_cast<std::uint8_t>(a_moved.size()), .ordered = a_ordered, .what = a_what };
+	}
+
 	constexpr Probe Call(std::string_view a_name, std::uint32_t a_function, std::uint32_t a_offset, std::uint32_t a_rva, std::uint32_t a_target, Arg a_tag, bool a_actor,
 		std::string_view a_what)
 	{
@@ -128,10 +139,14 @@ namespace Trace::Probes
 	//   empties it; called first by +BD7240 and by +BD4F15, +BD525E. mov [rsp+18h],rbx.
 	// - TaskQueue_Drain +C45150 (2229181): (queue, float, uint): runs the task queue's messages under its spin lock; called
 	//   from +C3488B, +C356BA, +C3660E, +C452AE. mov rax,rsp; mov [rax+8],rbx (7 bytes, two instructions).
-	// - JobList_MainStep +BD7240 (2227626): (): +4C18D0, then the frame's job lists, each waited on by +16884A0. sub rsp,28h;
-	//   mov ecx,1 (9 bytes; the first call is at +9).
-	// - JobList_Wait +16884A0 (2268879): (job list slot*): spins, then waits on the list's event; 39 callers. Counted, not
-	//   ordered (too many). mov rcx,[rcx]; test rcx,rcx (6 bytes; the jne at +6 is where the stub goes back to).
+	// - JobList_MainStep: +BD7240 (2227626), entered and returned from: +4C18D0(0), +DB30D0, +4DF9B0, +C35690, then four
+	//   job lists each waited on by +16884A0, then a tail jump to +C34DD0. Its one way in is the 10-byte thunk +BD6D40
+	//   (mov rdx,rcx; xor ecx,ecx; jmp +BD7240), reached only through DynamicJobList's handler table (+2F31048, set in
+	//   +BD44A0); nothing else calls or jumps to +BD7240, and nothing lands inside the thunk. So the thunk is wrapped: its
+	//   first two instructions (5 bytes) moved, and the stub calls +BD6D45 (the jmp) with a frame of its own. +BD7240 takes
+	//   no stack arguments (sub rsp,28h, then globals only). The thunk has no ID: BD6CE0's (2227616) + 0x60.
+	// - JobList_Wait +16884A0 (2268879): (job list slot*): spins, then waits on the list's event; 39 callers, many a frame.
+	//   Counted, not ordered (its rows would fill the ring in seconds). mov rcx,[rcx]; test rcx,rcx (6 bytes; the jne at +6 is where the stub goes back to).
 	// - Actor_Update: Actor's vtable (+25683B0, ID 1455516) slot 0xCF, +C648A0 (2229751): NPCs' and stand-ins' update
 	//   (PlayerCharacter's vtable has its own, +D58F50). Puppets hooks the same slot when the first stand-in is made: either
 	//   order chains.
@@ -161,14 +176,14 @@ namespace Trace::Probes
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
-	//   between +4C18D0 and +16884A0 in one frame (`enginetrace between`).
+	//   inside JobList_MainStep on the main thread (`enginetrace between`).
 	inline constexpr std::array PROBES{
 		Entry("Actor_Reset3D", 2229913, 0xC742F0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset asked for (runs it or queues it)"),
 		Entry("Actor_Reset3DRun", 2230341, 0xCA2550, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset run (at once or from the task queue)"),
 		Entry("AIProcess_Update3dModel", 2231882, 0xD02600, { 0x48, 0x89, 0x6C, 0x24, 0x18 }, RDX_FORM, R8_INT, true, true, "an actor's 3D model updated by its AI process"),
 		Entry("ReleaseList_4C18D0", 2200153, 0x4C18D0, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, NONE, RCX_INT, false, true, "a global list of references released and emptied"),
 		Entry("TaskQueue_Drain", 2229181, 0xC45150, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x08 }, RCX_PTR, NONE, false, true, "the task queue's messages run"),
-		Entry("JobList_MainStep", 2227626, 0xBD7240, { 0x48, 0x83, 0xEC, 0x28, 0xB9, 0x01, 0x00, 0x00, 0x00 }, NONE, NONE, false, true, "the frame's job lists run and waited on"),
+		Wrap("JobList_MainStep", 2227616, 0x60, 0xBD6D40, { 0x48, 0x8B, 0xD1, 0x33, 0xC9 }, true, "+BD7240, the frame's job lists run and waited on (extra 0: entered, 1: returned)"),
 		Entry("JobList_Wait", 2268879, 0x16884A0, { 0x48, 0x8B, 0x09, 0x48, 0x85, 0xC9 }, RCX_PTR, NONE, false, false, "a job list waited on"),
 		Slot("Actor_Update", 1455516, 0x25683B0, 0xCF, 0xC648A0, RCX_FORM, true, false, "an NPC's or a stand-in's update (Actor's vtable)"),
 		Entry("Actor_MoveStep", 2229759, 0xC66910, { 0x48, 0x8B, 0xC4, 0x55, 0x57 }, RCX_FORM, NONE, true, false, "an actor's movement step"),
@@ -232,6 +247,8 @@ namespace Trace::Probes
 			return "slot";
 		case Kind::kMark:
 			return "mark";
+		case Kind::kWrap:
+			return "wrap";
 		}
 		return "?";
 	}

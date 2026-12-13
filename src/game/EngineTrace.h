@@ -8,7 +8,8 @@
 // filter's list. Nothing of the trace itself is here, so the trace can leave as a plugin of its own and this file go.
 namespace EngineTrace
 {
-	// At plugin load, on the main thread: the trace gets its host, and sEngineTrace's probes are put in and recorded.
+	// At plugin load, on the main thread: the trace gets its host. sEngineTrace (honoured only with bDevChannel) puts its
+	// probes in at the first frame.
 	void Install();
 
 	// Each frame, on the main thread.

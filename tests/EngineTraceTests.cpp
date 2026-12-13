@@ -50,6 +50,14 @@ TEST("EngineTrace: every probe has a name of its own, and what it patches is des
 			CHECK(p.ripDisp == 0 || p.ripDisp + 4 <= p.movedSize);
 			CHECK(p.id != 0 && p.rva != 0 && p.at == 0 && p.target == 0);
 			break;
+		case Kind::kWrap:
+			// A thunk's whole instructions, no rip-relative read; no tag (its rows are entered and returned).
+			CHECK(p.movedSize >= Trace::Stub::JUMP_SIZE);
+			CHECK(p.movedSize <= Trace::Probes::MAX_MOVED);
+			CHECK(p.ripDisp == 0);
+			CHECK(p.id != 0 && p.rva != 0 && p.at != 0 && p.target == 0);
+			CHECK(p.tag.from == Trace::Probes::From::kNone && !p.actor);
+			break;
 		case Kind::kCall:
 			CHECK(p.id != 0 && p.at != 0 && p.target != 0 && p.movedSize == 0);
 			break;
@@ -91,7 +99,7 @@ TEST("EngineTrace: every probe's ID is spelled out in Trace.cpp as a REL::ID wit
 			continue;
 		}
 		const auto line = source.substr(at, source.find('\n', at) - at);
-		const auto rva = std::format("+{:X}", p.kind == Kind::kCall ? p.rva - p.at : p.rva);
+		const auto rva = std::format("+{:X}", p.kind == Kind::kCall || p.kind == Kind::kWrap ? p.rva - p.at : p.rva);
 		if (line.find(rva) == std::string::npos) {
 			Test::Fail(__FILE__, __LINE__, std::string{ p.name } + ": its REL::ID line does not name " + rva);
 		}
@@ -125,6 +133,43 @@ TEST("EngineTrace: a stub records, then goes on to where it was built to, with t
 	std::array<std::uint8_t, 17> tooMany{};
 	CHECK(!Trace::Stub::Build(0, on, record, tooMany, next));
 	CHECK(!Trace::Stub::Build(0, on, record, moved, next, { .stub = 0x1000, .movedFrom = 0x2000, .ripDisp = 3 }));
+}
+
+TEST("EngineTrace: the unwind data describes the stub's save as built, push by push, and a wrap's frame")
+{
+	constexpr std::array<std::uint8_t, 5> moved{ 0x48, 0x8B, 0xD1, 0x33, 0xC9 };
+	const auto                            code = Trace::Stub::Build(7, 0x1000, 0x2000, moved, 0x3000);
+	REQUIRE(code);
+	const auto bytes = code->View();
+	// The save, from saveBegin: pushfq, push rax, rcx, rdx, r8..r11, sub rsp,0x88; the unwind codes end where each does.
+	constexpr std::array<std::uint8_t, 19> save{ 0x9C, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00 };
+	CHECK(code->saveBegin == 21);
+	CHECK(std::ranges::equal(bytes.subspan(code->saveBegin, save.size()), save));
+	const auto& u = Trace::Stub::SAVE_UNWIND;
+	CHECK(u[0] == 1 && u[1] == save.size() && u[2] == 10 && u[3] == 0);
+	constexpr std::array<std::uint8_t, 8> ends{ 12, 10, 8, 6, 4, 3, 2, 1 };  // each push's end, latest first
+	CHECK(u[4] == 19 && u[5] == 0x01 && u[6] == 0x88 / 8 && u[7] == 0);
+	for (std::size_t i = 0; i < ends.size(); ++i) {
+		CHECK(u[8 + 2 * i] == ends[i]);
+		CHECK(u[9 + 2 * i] == 0x02);
+	}
+	// The range ends before rsp moves back: at `add rsp, 0x88`.
+	CHECK(std::ranges::equal(bytes.subspan(code->saveEnd, 7), std::array<std::uint8_t, 7>{ 0x48, 0x81, 0xC4, 0x88, 0x00, 0x00, 0x00 }));
+	CHECK(code->wrapBegin == code->wrapEnd);
+
+	const auto wrap = Trace::Stub::Build(7, 0x1000, 0x2000, moved, 0x3000, {}, true);
+	REQUIRE(wrap);
+	REQUIRE(wrap->size <= Trace::Stub::SIZE);
+	const auto w = wrap->View();
+	CHECK(wrap->wrapEnd > wrap->wrapBegin);
+	CHECK(std::ranges::equal(w.subspan(wrap->wrapBegin, 4), std::array<std::uint8_t, 4>{ 0x48, 0x83, 0xEC, 0x48 }));
+	CHECK(Trace::Stub::WRAP_UNWIND[1] == 4 && Trace::Stub::WRAP_UNWIND[4] == 4 && Trace::Stub::WRAP_UNWIND[5] == (2 | (((0x48 - 8) / 8) << 4)));
+	CHECK(std::ranges::equal(w.subspan(wrap->wrapEnd - 5, 5), std::array<std::uint8_t, 5>{ 0x48, 0x83, 0xC4, 0x48, 0xC3 }));  // add rsp, 0x48; ret
+	std::uint64_t next = 0;
+	std::memcpy(&next, w.data() + wrap->wrapEnd, 8);
+	CHECK(next == 0x3000);
+	// The exit call passes the probe with EXIT.
+	CHECK(std::ranges::search(w, std::array<std::uint8_t, 5>{ 0xB9, 7, 0, 0, 0x80 }).size() == 5);
 }
 
 TEST("EngineTrace: a rip-relative read moved to a stub still reads the same place, or the stub is refused out of its reach")
@@ -162,11 +207,48 @@ namespace
 {
 	struct Seen
 	{
-		std::uint32_t probe = 0xFFFFFFFF;
-		std::uint64_t rcx = 0, rdx = 0, r8 = 0;
-		int           calls = 0;
+		std::uint32_t              probe = 0xFFFFFFFF;
+		std::uint64_t              rcx = 0, rdx = 0, r8 = 0;
+		int                        calls = 0;
+		std::vector<std::uint32_t> probes;
+		std::uintptr_t             stubFrom = 0, stubTo = 0;  // where the stub is, for the stack walk
+		bool                       walked = false;            // the walk went from the stub on to this test's code
 	};
 	Seen seen;
+
+	// A stack walk from here as the exception dispatch, a debugger or a crash dump's walker takes one (RtlVirtualUnwind,
+	// frame by frame, with RtlLookupFunctionEntry, which reads the tables RtlAddFunctionTable added): with the stub's
+	// unwind data, the frame after the stub's is its caller's, in this executable. Without it the stub is taken for a
+	// leaf and the walk reads a saved register as the return address.
+	void Walk()
+	{
+		CONTEXT context{};
+		RtlCaptureContext(&context);
+		HMODULE self = nullptr;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&Walk), &self);
+		for (int frame = 0; frame < 16; ++frame) {
+			const bool inStub = context.Rip >= seen.stubFrom && context.Rip < seen.stubTo;
+			DWORD64    base = 0;
+			const auto function = RtlLookupFunctionEntry(context.Rip, &base, nullptr);
+			if (!function) {
+				if (inStub) {
+					return;  // no unwind data: not walked
+				}
+				context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);  // a leaf
+				context.Rsp += 8;
+				continue;
+			}
+			void*   handler = nullptr;
+			DWORD64 establisher = 0;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &handler, &establisher, nullptr);
+			if (inStub) {
+				HMODULE next = nullptr;
+				GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(context.Rip), &next);
+				seen.walked = next != nullptr && next == self;
+				return;
+			}
+		}
+	}
 
 	// What a stub calls. It uses floats and the volatile registers on purpose: the stub must put back what it touches.
 	void TestRecord(std::uint32_t a_probe, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8)
@@ -179,12 +261,40 @@ namespace
 		seen.rdx = a_rdx;
 		seen.r8 = a_r8;
 		++seen.calls;
+		seen.probes.push_back(a_probe);
+		if (seen.stubFrom != 0) {
+			Walk();
+		}
 	}
 
 	struct Executable
 	{
 		std::uint8_t* at = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-		~Executable() { VirtualFree(at, 0, MEM_RELEASE); }
+		std::array<RUNTIME_FUNCTION, 2> table{};
+		bool                            registered = false;
+
+		~Executable()
+		{
+			if (registered) {
+				RtlDeleteFunctionTable(table.data());
+			}
+			VirtualFree(at, 0, MEM_RELEASE);
+		}
+
+		// The stub at a_offset given its unwind data, as Trace.cpp does (the data at 0xF00 and 0xF20 of this memory).
+		void Unwind(std::size_t a_offset, const Trace::Stub::Code& a_code)
+		{
+			Put(0xF00, Trace::Stub::SAVE_UNWIND);
+			Put(0xF20, Trace::Stub::WRAP_UNWIND);
+			const auto rva = static_cast<DWORD>(a_offset);
+			table[0] = { .BeginAddress = rva + a_code.saveBegin, .EndAddress = rva + a_code.saveEnd, .UnwindData = 0xF00 };
+			DWORD count = 1;
+			if (a_code.wrapEnd > a_code.wrapBegin) {
+				table[1] = { .BeginAddress = rva + a_code.wrapBegin, .EndAddress = rva + a_code.wrapEnd, .UnwindData = 0xF20 };
+				count = 2;
+			}
+			registered = RtlAddFunctionTable(table.data(), count, Address(0)) != FALSE;
+		}
 
 		void Put(std::size_t a_offset, std::span<const std::uint8_t> a_bytes) { std::memcpy(at + a_offset, a_bytes.data(), a_bytes.size()); }
 		std::uintptr_t Address(std::size_t a_offset) const { return reinterpret_cast<std::uintptr_t>(at + a_offset); }
@@ -210,6 +320,8 @@ TEST("EngineTrace: an entry probe's stub, run: the function gets its five argume
 		{ .stub = stubAt, .movedFrom = mem.Address(0) });
 	REQUIRE(code);
 	mem.Put(0x1000, code->View());
+	mem.Unwind(0x1000, *code);
+	REQUIRE(mem.registered);
 	const auto jump = Trace::Stub::Jump(mem.Address(0), stubAt);
 	REQUIRE(jump);
 	mem.Put(0, *jump);
@@ -218,17 +330,80 @@ TEST("EngineTrace: an entry probe's stub, run: the function gets its five argume
 	using Sum5 = std::int64_t (*)(std::int64_t, std::int64_t, std::int64_t, std::int64_t, std::int64_t);
 	const auto fn = reinterpret_cast<Sum5>(mem.at);
 	seen = {};
+	seen.stubFrom = stubAt;
+	seen.stubTo = stubAt + Trace::Stub::SIZE;
 	CHECK(fn(1, 20, 300, 4000, 50000) == 54321);
 	CHECK(seen.calls == 1);
 	CHECK(seen.probe == 42);
 	CHECK(seen.rcx == 1);
 	CHECK(seen.rdx == 20);
 	CHECK(seen.r8 == 300);
+	CHECK(seen.walked);  // a stack walk inside the recorder steps over the stub to this test
 
 	// Off: the same answer, and nothing recorded.
 	on = 0;
 	CHECK(fn(-5, 5, 7, 8, 9) == 24);
 	CHECK(seen.calls == 1);
+	seen = {};
+}
+
+TEST("EngineTrace: a wrap probe's stub, run: the function gets its arguments and returns its value, entered and returned are recorded")
+{
+	Executable mem;
+	REQUIRE(mem.at);
+	// four(a, b, c, d) = a + b + c + d, its first two instructions moved (no rsp in them, as a wrap needs).
+	constexpr std::array<std::uint8_t, 13> four{ 0x48, 0x89, 0xC8,  // mov rax, rcx
+		0x48, 0x01, 0xD0,                                            // add rax, rdx
+		0x4C, 0x01, 0xC0,                                            // add rax, r8
+		0x4C, 0x01, 0xC8,                                            // add rax, r9
+		0xC3 };
+	mem.Put(0, four);
+	// mad(a, b, c) = (a + b) * c in xmm registers, its first two instructions moved: a float result through the exit.
+	constexpr std::array<std::uint8_t, 15> mad{ 0x0F, 0x28, 0xD8,  // movaps xmm3, xmm0
+		0xF3, 0x0F, 0x58, 0xD9,                                      // addss xmm3, xmm1
+		0xF3, 0x0F, 0x59, 0xDA,                                      // mulss xmm3, xmm2
+		0x0F, 0x28, 0xC3,                                            // movaps xmm0, xmm3
+		0xC3 };
+	mem.Put(0x100, mad);
+	std::atomic<std::uint8_t> on{ 1 };
+	const auto                stubAt = mem.Address(0x1000);
+	const auto code = Trace::Stub::Build(5, reinterpret_cast<std::uintptr_t>(&on), reinterpret_cast<std::uintptr_t>(&TestRecord), std::span{ four }.first(6), mem.Address(6),
+		{ .stub = stubAt, .movedFrom = mem.Address(0) }, true);
+	REQUIRE(code);
+	mem.Put(0x1000, code->View());
+	mem.Unwind(0x1000, *code);
+	REQUIRE(mem.registered);
+	mem.Put(0, *Trace::Stub::Jump(mem.Address(0), stubAt));
+	const auto madStub = mem.Address(0x1200);
+	const auto madCode = Trace::Stub::Build(6, reinterpret_cast<std::uintptr_t>(&on), reinterpret_cast<std::uintptr_t>(&TestRecord), std::span{ mad }.first(7),
+		mem.Address(0x107), { .stub = madStub, .movedFrom = mem.Address(0x100) }, true);
+	REQUIRE(madCode);
+	mem.Put(0x1200, madCode->View());
+	mem.Put(0x100, *Trace::Stub::Jump(mem.Address(0x100), madStub));
+	FlushInstructionCache(GetCurrentProcess(), mem.at, 0x2000);
+
+	using Four = std::int64_t (*)(std::int64_t, std::int64_t, std::int64_t, std::int64_t);
+	seen = {};
+	seen.stubFrom = stubAt;
+	seen.stubTo = stubAt + Trace::Stub::SIZE;
+	CHECK(reinterpret_cast<Four>(mem.at)(1, 20, 300, 4000) == 4321);
+	REQUIRE(seen.probes.size() == 2);
+	CHECK(seen.probes[0] == 5);
+	CHECK(seen.probes[1] == (5 | Trace::Stub::EXIT));
+	CHECK(seen.rcx == 0);  // the exit passes no arguments
+	CHECK(seen.walked);    // walked from the exit's call, through the wrap's frame, to this test
+
+	seen = {};
+	using Mad = float (*)(float, float, float);
+	CHECK(reinterpret_cast<Mad>(mem.at + 0x100)(1.5f, 2.5f, 3.0f) == 12.0f);
+	CHECK(seen.probes.size() == 2);
+
+	// Off: the same answers, nothing recorded on the way in or out.
+	on = 0;
+	seen = {};
+	CHECK(reinterpret_cast<Four>(mem.at)(-5, 5, 7, 8) == 15);
+	CHECK(reinterpret_cast<Mad>(mem.at + 0x100)(1.0f, 1.0f, 2.0f) == 4.0f);
+	CHECK(seen.calls == 0);
 }
 
 TEST("EngineTrace: a call or slot probe's stub, run: float arguments and a float result come through")
@@ -245,9 +420,13 @@ TEST("EngineTrace: a call or slot probe's stub, run: float arguments and a float
 	FlushInstructionCache(GetCurrentProcess(), mem.at, 0x2000);
 	using Madd = float (*)(float, float, float);
 	seen = {};
+	seen.stubFrom = mem.Address(0x1000);  // no unwind data given for this one: the walk can't step over it
+	seen.stubTo = mem.Address(0x1000 + Trace::Stub::SIZE);
 	CHECK(reinterpret_cast<Madd>(mem.at + 0x1000)(1.5f, 2.5f, 3.0f) == 12.0f);
 	CHECK(seen.calls == 1);
 	CHECK(seen.probe == 3);
+	CHECK(!seen.walked);
+	seen = {};
 }
 
 TEST("EngineTrace: a moved rip-relative read, run from the stub, reads what the function would have")
@@ -318,14 +497,18 @@ TEST("EngineTrace: the recorder counts a selected probe's calls by thread kind, 
 	CHECK(r.Rows().size() == 1);
 }
 
-TEST("EngineTrace: the filter keeps one actor's calls, or the players', and leaves probes that name no actor alone")
+TEST("EngineTrace: the filter keeps one actor's calls, or the players', and leaves probes that name no actor and our own marks alone")
 {
 	Trace::Recorder r;
 	r.on = 1;
 	const auto reset = Index("Actor_Reset3D");
 	const auto stage = Index("TESQuest_SetStage");
+	const auto disable = Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kDisable));
+	const auto queued = Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kReset3DQueued));
 	r.Select(reset, true);
 	r.Select(stage, true);
+	r.Select(disable, true);
+	r.Select(queued, true);
 	r.filter.Only(0xFF000801);
 	r.Record(reset, 1, 1, true, 0xFF000801, 0);
 	r.Record(reset, 1, 1, true, 0x00012345, 0);
@@ -343,6 +526,12 @@ TEST("EngineTrace: the filter keeps one actor's calls, or the players', and leav
 	CHECK(!r.filter.Passes(0xFF000801));
 	CHECK(!r.filter.Passes(0));
 	CHECK(r.filter.Describe() == "players");
+	// Our marks for an encounter copy, or a stand-in already off the list, are kept: they are what `between` looks for.
+	r.Record(disable, 2, 1, true, 0xFF000801, 0);
+	r.Record(queued, 2, 1, true, 0xFF000A00, 0);
+	CHECK(r.Read(disable).calls == 1);
+	CHECK(r.Read(disable).filtered == 0);
+	CHECK(r.Read(queued).calls == 1);
 	r.filter.All();
 	CHECK(r.filter.Passes(0xFF000801));
 	CHECK(r.filter.Describe() == "all");
@@ -354,9 +543,13 @@ TEST("EngineTrace: the ring keeps the newest rows in order and says how many it 
 	for (std::uint32_t i = 0; i < 20; ++i) {
 		ring.Push(static_cast<std::uint16_t>(i % 3), i, 7, i % 2 == 0, i * 10, i);
 	}
-	const auto rows = ring.Read();
+	std::uint64_t skipped = 99;
+	const auto    rows = ring.Read(&skipped);
 	REQUIRE(rows.size() == 8);
+	CHECK(skipped == 0);
 	CHECK(ring.Dropped() == 12);
+	CHECK(ring.Lost() == 0);
+	CHECK(ring.Written() == 20);
 	for (std::size_t k = 0; k < rows.size(); ++k) {
 		CHECK(rows[k].seq == 12 + k);
 		CHECK(rows[k].frame == 12 + k);
@@ -364,9 +557,19 @@ TEST("EngineTrace: the ring keeps the newest rows in order and says how many it 
 		CHECK(rows[k].main == ((12 + k) % 2 == 0));
 		CHECK(rows[k].probe == (12 + k) % 3);
 	}
+	// Cleared: empty, nothing dropped, and the next rows numbered from 0 again.
+	ring.Clear();
+	CHECK(ring.Read().empty());
+	CHECK(ring.Dropped() == 0);
+	ring.Push(1, 50, 7, true, 1, 2);
+	const auto again = ring.Read(&skipped);
+	REQUIRE(again.size() == 1);
+	CHECK(again[0].seq == 0);
+	CHECK(again[0].frame == 50);
+	CHECK(skipped == 0);
 }
 
-TEST("EngineTrace: threads recording at once lose no count and leave only whole rows")
+TEST("EngineTrace: threads recording at once lose no count and leave only whole rows, or say they lost some")
 {
 	Trace::Recorder r;
 	r.MakeRing(1 << 12);
@@ -389,15 +592,31 @@ TEST("EngineTrace: threads recording at once lose no count and leave only whole 
 	CHECK(s.calls == THREADS * CALLS);
 	CHECK(s.main == CALLS);
 	CHECK(s.threads == THREADS);
-	const auto rows = r.Rows();
-	CHECK(rows.size() == 1 << 12);
-	for (const auto& row : rows) {
-		CHECK(row.thread == row.tag);  // a row's fields are one call's
+	const auto taken = r.Take();
+	CHECK(taken.evidence.dropped == THREADS * CALLS - (1 << 12));
+	// Every row the ring holds is one call's: a writer that found its slot taken gave its row up and counted it.
+	CHECK(taken.rows.size() + taken.evidence.lost >= (1 << 12));
+	for (const auto& row : taken.rows) {
+		CHECK(row.thread == row.tag);
 		CHECK(row.frame == row.extra);
 	}
+	CHECK(!taken.evidence.Whole());
 }
 
-TEST("EngineTrace: order says in how many frames a's first call came before b's, by frame or by frame and actor")
+TEST("EngineTrace: after a clear the ring holds only the rows written since, numbered from 0")
+{
+	Trace::Ring ring(4);
+	ring.Push(1, 1, 1, true, 1, 1);
+	ring.Push(1, 2, 1, true, 2, 2);
+	ring.Clear();
+	ring.Push(2, 10, 1, true, 10, 10);
+	const auto rows = ring.Read();
+	REQUIRE(rows.size() == 1);
+	CHECK(rows[0].probe == 2);
+	CHECK(ring.Lost() == 0);
+}
+
+TEST("EngineTrace: order says in how many frames a's first call came before b's, and passes only with rows to judge and none missing")
 {
 	const auto a = Index("Actor_Reset3D");
 	const auto b = Index("AIProcess_Update3dModel");
@@ -425,36 +644,54 @@ TEST("EngineTrace: order says in how many frames a's first call came before b's,
 	CHECK(byActor.groups == 1);  // only frame 1 has both for one actor
 	CHECK(byActor.held == 1);
 	CHECK(byActor.broke == 0);
-	CHECK(Trace::Describe(byFrame, "A", "B", false) == "order A<B groups=3 held=2 broke=1 onlyA=1 onlyB=1 firstBroke=2");
-	CHECK(Trace::Describe(byActor, "A", "B", true) == "order A<B same groups=1 held=1 broke=0 onlyA=3 onlyB=3 firstBroke=none");
+	const Trace::Evidence whole{};
+	CHECK(Trace::Describe(byFrame, "A", "B", false, whole) == "order A<B groups=3 held=2 broke=1 onlyA=1 onlyB=1 firstBroke=2 dropped=0 lost=0 verdict=fail");
+	CHECK(Trace::Describe(byActor, "A", "B", true, whole) == "order A<B same groups=1 held=1 broke=0 onlyA=3 onlyB=3 firstBroke=none dropped=0 lost=0 verdict=pass");
+	// No rows to judge is not a pass, and neither is a ring that dropped or lost rows.
+	CHECK(Trace::Describe(Trace::Order({}, a, b, false), "A", "B", false, whole).ends_with("groups=0 held=0 broke=0 onlyA=0 onlyB=0 firstBroke=none dropped=0 lost=0 verdict=empty"));
+	CHECK(Trace::Describe(byActor, "A", "B", true, { .dropped = 5 }).ends_with("dropped=5 lost=0 verdict=unproven"));
+	CHECK(Trace::Describe(byFrame, "A", "B", false, { .lost = 1 }).ends_with("dropped=0 lost=1 verdict=unproven"));
 }
 
-TEST("EngineTrace: between counts our marks inside the engine's step (+4C18D0 to its last job list wait) of the same frame")
+TEST("EngineTrace: between counts our marks on the main thread inside each JobList_MainStep, entered to returned")
 {
-	const auto release = Index("ReleaseList_4C18D0");
-	const auto wait = Index("JobList_Wait");
+	const auto step = Index("JobList_MainStep");
 	const auto disable = static_cast<std::uint16_t>(Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kDisable)));
-	const auto frame = static_cast<std::uint16_t>(Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kFrame)));
+	const auto queued = static_cast<std::uint16_t>(Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kReset3DQueued)));
 	std::vector<Trace::Row> rows;
 	std::uint64_t           seq = 0;
-	const auto              add = [&](std::uint16_t a_probe, std::uint32_t a_frame) { rows.push_back({ .seq = seq++, .frame = a_frame, .probe = a_probe }); };
-	add(frame, 1);
-	add(disable, 1);  // before the step: fine
-	add(release, 1);
-	add(wait, 1);
-	add(wait, 1);
-	add(frame, 2);
-	add(release, 2);
-	add(wait, 2);
-	add(disable, 2);  // inside frame 2's step
-	add(wait, 2);
-	add(disable, 3);  // a frame with no step
-	const std::array<std::size_t, 2> ours{ disable, frame };
-	const auto                       inside = Trace::Inside(rows, release, wait, ours);
-	CHECK(inside.frames == 2);
-	CHECK(inside.inside == 1);
-	CHECK(inside.firstInside == std::optional<std::uint32_t>{ 2 });
-	CHECK(Trace::Describe(inside, "ReleaseList_4C18D0", "JobList_Wait") == "between ReleaseList_4C18D0..JobList_Wait frames=2 inside=1 firstInside=2 firstProbe=f4mp_disable");
+	const auto              add = [&](std::uint16_t a_probe, std::uint32_t a_frame, bool a_main, std::uint32_t a_extra) {
+        rows.push_back({ .seq = seq++, .frame = a_frame, .extra = a_extra, .probe = a_probe, .main = a_main });
+	};
+	add(step, 0, true, 1);      // a return whose entry the ring no longer has: open, not a span
+	add(disable, 0, true, 0);   // outside any span
+	add(step, 1, true, 0);      // span 1
+	add(queued, 1, false, 0);   // another thread's, in span 1's time: concurrent, not inside
+	add(step, 1, false, 0);     // the step on another thread: not the anchor
+	add(step, 1, true, 1);
+	add(disable, 1, true, 0);   // between spans: fine
+	add(step, 2, true, 0);      // span 2, split by the frame count
+	add(disable, 2, true, 0);   // inside span 2, on the main thread
+	add(step, 3, true, 1);
+	add(step, 3, true, 0);      // entered, not returned yet: open
+	const std::array<std::size_t, 2> ours{ disable, queued };
+	const auto                       between = Trace::Inside(rows, step, ours);
+	CHECK(between.spans == 2);
+	CHECK(between.inside == 1);
+	CHECK(between.concurrent == 1);
+	CHECK(between.split == 1);
+	CHECK(between.open == 2);
+	CHECK(between.offMain == 1);
+	CHECK(between.firstInside == std::optional<std::uint32_t>{ 2 });
+	CHECK(Trace::Describe(between, "JobList_MainStep", {}) ==
+		  "between JobList_MainStep spans=2 inside=1 concurrent=1 split=1 open=2 offMain=1 firstInside=2 firstProbe=f4mp_disable dropped=0 lost=0 verdict=fail");
+
+	// Without the inside row: a pass, but only with spans and a whole ring.
+	std::erase_if(rows, [&](const Trace::Row& a_row) { return a_row.frame == 2 && a_row.probe == disable; });
+	const auto clean = Trace::Inside(rows, step, ours);
+	CHECK(Trace::Describe(clean, "JobList_MainStep", {}).ends_with("verdict=pass"));
+	CHECK(Trace::Describe(clean, "JobList_MainStep", { .dropped = 1 }).ends_with("dropped=1 lost=0 verdict=unproven"));
+	CHECK(Trace::Describe(Trace::Inside({}, step, ours), "JobList_MainStep", {}).ends_with("spans=0 inside=0 concurrent=0 split=0 open=0 offMain=0 firstInside=none firstProbe=none dropped=0 lost=0 verdict=empty"));
 }
 
 TEST("EngineTrace: the dump's lines and rows read as a rig plan's regexes expect")

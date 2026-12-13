@@ -9,7 +9,7 @@
 #include "trace/Stub.h"
 
 #include <Windows.h>
-#include <TlHelp32.h>
+#include <winternl.h>
 
 #include <array>
 #include <atomic>
@@ -39,7 +39,7 @@ namespace Trace
 			REL::ID{ 2231882 },  // +D02600 AIProcess::Update3dModel
 			REL::ID{ 2200153 },  // +4C18D0 ReleaseList_4C18D0
 			REL::ID{ 2229181 },  // +C45150 TaskQueue_Drain
-			REL::ID{ 2227626 },  // +BD7240 JobList_MainStep
+			REL::ID{ 2227616 },  // +BD6CE0, 0x60 past it the thunk +BD6D40, +BD7240's one way in: JobList_MainStep (wrapped)
 			REL::ID{ 2268879 },  // +16884A0 JobList_Wait
 			REL::ID{ 1455516 },  // +25683B0 Actor's vtable (slot 0xCF: Actor::Update)
 			REL::ID{ 2229759 },  // +C66910 Actor_MoveStep
@@ -78,7 +78,12 @@ namespace Trace
 		}
 		static_assert(AddressesMatch(), "EngineTrace: ADDRESSES and Probes::PROBES name different IDs");
 
-		constexpr std::size_t MEMORY = 64 * 1024;  // the stubs' memory: room for over 300, one allocation granule
+		constexpr std::size_t MEMORY = 64 * 1024;  // the stubs' memory: one allocation granule, room for 255 stubs
+		// Its first bytes: the unwind data every stub's RUNTIME_FUNCTIONs point at (Stub::SAVE_UNWIND, Stub::WRAP_UNWIND).
+		constexpr std::size_t SAVE_UNWIND_AT = 0;
+		constexpr std::size_t WRAP_UNWIND_AT = 32;
+		constexpr std::size_t HEADER = 64;
+		static_assert(Stub::SAVE_UNWIND.size() <= WRAP_UNWIND_AT && WRAP_UNWIND_AT + Stub::WRAP_UNWIND.size() <= HEADER);
 		constexpr auto        STATUS_EVERY = std::chrono::seconds(10);
 		constexpr int         PATCH_TRIES = 50;   // a thread caught inside a prologue moves on within a millisecond or two
 		constexpr auto        CSV_NAME = "F4Multiplayer_enginetrace.csv";
@@ -93,8 +98,11 @@ namespace Trace
 			bool           in = false;  // patched (a mark: always)
 			std::string    refused;     // why it can't be, once asked
 			std::uintptr_t stub = 0;    // its stub, once written
+			bool           unwound = false;  // its stub's RUNTIME_FUNCTIONs given to the system (RtlAddFunctionTable)
 		};
 		std::array<State, COUNT> states{};  // main thread
+		// Each stub's ranges with unwind data: its save, and a wrap's frame (RtlAddFunctionTable keeps a pointer: they stay).
+		std::array<RUNTIME_FUNCTION, 2 * COUNT> functions{};
 
 		std::uintptr_t memory = 0;
 		std::size_t    memoryUsed = 0;
@@ -107,7 +115,7 @@ namespace Trace
 			return at ? *at : 0;
 		}
 
-		// A TESForm*'s form ID, 0 for null. Under __try: the stub's frame has no unwind data, so a fault here must stop here.
+		// A TESForm*'s form ID, 0 for null. Under __try: a stale pointer in an argument register faults here and stops here.
 		std::uint32_t FormIdAt(std::uint64_t a_form)
 		{
 			if (a_form < 0x10000) {
@@ -139,16 +147,20 @@ namespace Trace
 			return a_arg.as == Probes::As::kForm ? FormIdAt(value) : static_cast<std::uint32_t>(value);
 		}
 
-		// What every stub calls (Stub.h), on whatever thread the engine ran the probed code. No lock, no allocation.
+		// What every stub calls (Stub.h), on whatever thread the engine ran the probed code. No lock, no allocation. A wrap's
+		// stub calls it again as the function returns, with Stub::EXIT in a_probe: that row's extra is 1 (0 as it entered).
 		void Record(std::uint32_t a_probe, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8)
 		{
-			if (a_probe >= COUNT || !recorder.Selected(a_probe)) {
+			const bool returned = (a_probe & Stub::EXIT) != 0;
+			const auto i = a_probe & ~Stub::EXIT;
+			if (i >= COUNT || !recorder.Selected(i)) {
 				return;
 			}
-			const auto& probe = PROBES[a_probe];
+			const auto& probe = PROBES[i];
 			const auto  thread = static_cast<std::uint32_t>(GetCurrentThreadId());
-			recorder.Record(a_probe, Frame32(), thread, thread == mainThread.load(std::memory_order_relaxed), Pick(probe.tag, a_rcx, a_rdx, a_r8),
-				Pick(probe.extra, a_rcx, a_rdx, a_r8));
+			const auto  tag = returned ? 0 : Pick(probe.tag, a_rcx, a_rdx, a_r8);
+			const auto  extra = probe.kind == Kind::kWrap ? (returned ? 1u : 0u) : Pick(probe.extra, a_rcx, a_rdx, a_r8);
+			recorder.Record(i, Frame32(), thread, thread == mainThread.load(std::memory_order_relaxed), tag, extra);
 		}
 
 		std::uintptr_t ImageBase()
@@ -182,16 +194,69 @@ namespace Trace
 		enum class Applied
 		{
 			kDone,
-			kBusy,    // a thread stood inside a moved prologue: try again
-			kFailed,  // a page could not be made writable
+			kBusy,    // a thread stood inside a moved prologue, or one could not be stopped: try again
+			kFailed,  // a page could not be made writable, or the game's threads could not be listed
 		};
+
+		struct Outcome
+		{
+			Applied     applied = Applied::kFailed;
+			std::size_t busyPatch = SIZE_MAX;  // kBusy: the patch a thread stood in (SIZE_MAX: a thread not stopped, or a new one)
+		};
+
+		// The game's threads, listed by the kernel into memory of our own (NtQuerySystemInformation): no allocation, no
+		// lock, so it may run while threads are stopped. a_ids must have its capacity already. False if it doesn't fit.
+		using QuerySystem = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+		constexpr ULONG SYSTEM_PROCESS_INFORMATION_CLASS = 5;
+		static_assert(sizeof(SYSTEM_PROCESS_INFORMATION) == 0x100 && sizeof(SYSTEM_THREAD_INFORMATION) == 0x50);
+
+		bool ListThreads(QuerySystem a_query, std::span<std::byte> a_buffer, std::vector<DWORD>& a_ids)
+		{
+			a_ids.clear();
+			ULONG needed = 0;
+			if (!a_query || a_query(SYSTEM_PROCESS_INFORMATION_CLASS, a_buffer.data(), static_cast<ULONG>(a_buffer.size()), &needed) < 0) {
+				return false;
+			}
+			const auto process = GetCurrentProcessId();
+			std::size_t offset = 0;
+			for (;;) {
+				const auto p = reinterpret_cast<const SYSTEM_PROCESS_INFORMATION*>(a_buffer.data() + offset);
+				if (static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(p->UniqueProcessId)) == process) {
+					const auto threads = reinterpret_cast<const SYSTEM_THREAD_INFORMATION*>(p + 1);
+					for (ULONG t = 0; t < p->NumberOfThreads; ++t) {
+						if (a_ids.size() == a_ids.capacity()) {
+							return false;
+						}
+						a_ids.push_back(static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(threads[t].ClientId.UniqueThread)));
+					}
+					return true;
+				}
+				if (p->NextEntryOffset == 0) {
+					return false;
+				}
+				offset += p->NextEntryOffset;
+			}
+		}
 
 		// Every patch at once, with every other thread of the game stopped: a thread may be running the very code. One
 		// stopped after the first of two moved instructions would come back to the middle of our jump, so a thread inside
-		// a guard leaves everything as it was (kBusy). Between SuspendThread and ResumeThread there are only system calls
-		// and copies into memory made before: a stopped thread may hold the heap's lock or the log's.
-		Applied Apply(std::span<const Patch> a_patches)
+		// a guard leaves everything as it was (kBusy, naming the patch). So does a thread that can't be stopped, and one
+		// started after the list was made (the threads are listed again once all are stopped). Between SuspendThread and
+		// ResumeThread there are only system calls and copies into memory made before: a stopped thread may hold the
+		// heap's lock or the log's.
+		Outcome Apply(std::span<const Patch> a_patches)
 		{
+			static const auto query = reinterpret_cast<QuerySystem>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"));
+			static std::vector<std::byte> buffer(std::size_t{ 4 } << 20);  // every process's threads: a few hundred KB
+			std::vector<DWORD>  ids, again;
+			std::vector<HANDLE> stopped;
+			ids.reserve(4096);
+			again.reserve(4096);
+			stopped.reserve(4096);
+			if (!ListThreads(query, buffer, ids)) {
+				return { Applied::kFailed };
+			}
+
 			std::vector<DWORD> protections(a_patches.size(), 0);
 			for (std::size_t i = 0; i < a_patches.size(); ++i) {
 				if (!VirtualProtect(reinterpret_cast<void*>(a_patches[i].at), a_patches[i].size, PAGE_EXECUTE_READWRITE, &protections[i])) {
@@ -199,57 +264,58 @@ namespace Trace
 						DWORD was = 0;
 						VirtualProtect(reinterpret_cast<void*>(a_patches[j].at), a_patches[j].size, protections[j], &was);
 					}
-					return Applied::kFailed;
+					return { Applied::kFailed };
 				}
 			}
-
-			std::vector<DWORD> ids;
-			ids.reserve(1024);
-			if (const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); snapshot != INVALID_HANDLE_VALUE) {
-				const auto    process = GetCurrentProcessId();
-				THREADENTRY32 entry{};
-				entry.dwSize = sizeof(entry);
-				for (auto more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
-					if (entry.th32OwnerProcessID == process) {
-						ids.push_back(entry.th32ThreadID);
-					}
-				}
-				CloseHandle(snapshot);
-			}
-			std::vector<HANDLE> stopped;
-			stopped.reserve(ids.size());
 
 			const auto self = GetCurrentThreadId();
-			bool       busy = false;
+			Outcome    out{ Applied::kDone };
+			std::vector<DWORD> held;  // the ids stopped, in step with `stopped`
+			held.reserve(4096);
 			for (const auto id : ids) {
 				if (id == self) {
 					continue;
 				}
 				const auto thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, id);
 				if (!thread) {
-					continue;  // ended since the snapshot
+					continue;  // ended since the list: the second list says if it is still there
 				}
 				if (SuspendThread(thread) == static_cast<DWORD>(-1)) {
 					CloseHandle(thread);
-					continue;
+					continue;  // likewise
 				}
 				stopped.push_back(thread);
+				held.push_back(id);
 				CONTEXT context{};
 				context.ContextFlags = CONTEXT_CONTROL;
 				if (!GetThreadContext(thread, &context)) {  // also waits until the thread has stopped
-					busy = true;
+					out = { Applied::kBusy };
 					break;
 				}
-				for (const auto& patch : a_patches) {
+				for (std::size_t p = 0; p < a_patches.size(); ++p) {
+					const auto& patch = a_patches[p];
 					if (patch.guard != 0 && context.Rip > patch.at && context.Rip < patch.at + patch.guard) {
-						busy = true;
+						out = { Applied::kBusy, p };
 					}
 				}
-				if (busy) {
+				if (out.applied != Applied::kDone) {
 					break;
 				}
 			}
-			if (!busy) {
+			if (out.applied == Applied::kDone) {
+				// A thread made since the first list, or one that couldn't be opened or stopped and is still there, runs on.
+				if (!ListThreads(query, buffer, again)) {
+					out = { Applied::kBusy };
+				} else {
+					for (const auto id : again) {
+						if (id != self && std::ranges::find(held, id) == held.end()) {
+							out = { Applied::kBusy };
+							break;
+						}
+					}
+				}
+			}
+			if (out.applied == Applied::kDone) {
 				for (const auto& patch : a_patches) {
 					std::memcpy(reinterpret_cast<void*>(patch.at), patch.bytes.data(), patch.size);
 					FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(patch.at), patch.size);
@@ -263,7 +329,7 @@ namespace Trace
 				DWORD was = 0;
 				VirtualProtect(reinterpret_cast<void*>(a_patches[j].at), a_patches[j].size, protections[j], &was);
 			}
-			return busy ? Applied::kBusy : Applied::kDone;
+			return out;
 		}
 
 		std::string Hex(std::span<const std::uint8_t> a_bytes)
@@ -275,13 +341,35 @@ namespace Trace
 			return out;
 		}
 
+		// The stub's stretches with frames, given to the system so stack walks step over it (Stub::SAVE_UNWIND).
+		void Unwind(std::size_t a_i, std::uintptr_t a_stub, const Stub::Code& a_code)
+		{
+			auto& state = states[a_i];
+			if (state.unwound) {
+				return;
+			}
+			const auto rva = static_cast<DWORD>(a_stub - memory);
+			auto*      entries = &functions[2 * a_i];
+			entries[0] = { .BeginAddress = rva + a_code.saveBegin, .EndAddress = rva + a_code.saveEnd, .UnwindData = static_cast<DWORD>(SAVE_UNWIND_AT) };
+			DWORD count = 1;
+			if (a_code.wrapEnd > a_code.wrapBegin) {
+				entries[1] = { .BeginAddress = rva + a_code.wrapBegin, .EndAddress = rva + a_code.wrapEnd, .UnwindData = static_cast<DWORD>(WRAP_UNWIND_AT) };
+				count = 2;
+			}
+			state.unwound = RtlAddFunctionTable(entries, count, memory) != FALSE;
+			if (!state.unwound) {
+				host->Warn(std::format("EngineTrace: {}'s stub has no unwind data (RtlAddFunctionTable failed): stack walks stop at it", PROBES[a_i].name));
+			}
+		}
+
 		// Probe a_i's stub written and its patch made ready; or why not (1.11.240's bytes not there, no room, out of reach).
 		std::string Prepare(std::size_t a_i, Patch& a_patch)
 		{
 			const auto& probe = PROBES[a_i];
 			const auto  image = ImageBase();
 			const REL::ID id{ probe.id };
-			if (static_cast<std::uint32_t>(id.offset()) != (probe.kind == Kind::kCall ? probe.rva - probe.at : probe.rva)) {
+			const bool    offset = probe.kind == Kind::kCall || probe.kind == Kind::kWrap;  // the place is at + past the ID's function
+			if (static_cast<std::uint32_t>(id.offset()) != (offset ? probe.rva - probe.at : probe.rva)) {
 				return std::format("the Address Library puts ID {} at +{:X}, not where 1.11.240 has it", probe.id, id.offset());
 			}
 			const auto base = id.address();
@@ -290,15 +378,17 @@ namespace Trace
 			Stub::Place place;
 			switch (probe.kind) {
 			case Kind::kEntry:
+			case Kind::kWrap:
 				{
+					const auto at = probe.kind == Kind::kWrap ? base + probe.at : base;
 					moved = { probe.moved.data(), probe.movedSize };
-					if (std::memcmp(reinterpret_cast<const void*>(base), moved.data(), moved.size()) != 0) {
-						return std::format("it begins {}, not as 1.11.240 has it (another plugin's hook?)", Hex({ reinterpret_cast<const std::uint8_t*>(base), moved.size() }));
+					if (std::memcmp(reinterpret_cast<const void*>(at), moved.data(), moved.size()) != 0) {
+						return std::format("it begins {}, not as 1.11.240 has it (another plugin's hook?)", Hex({ reinterpret_cast<const std::uint8_t*>(at), moved.size() }));
 					}
-					next = base + moved.size();
-					place.movedFrom = base;
+					next = at + moved.size();
+					place.movedFrom = at;
 					place.ripDisp = probe.ripDisp;
-					a_patch.at = base;
+					a_patch.at = at;
 					a_patch.guard = moved.size();
 					break;
 				}
@@ -340,12 +430,13 @@ namespace Trace
 			}
 			place.stub = state.stub;
 			const auto code = Stub::Build(static_cast<std::uint32_t>(a_i), reinterpret_cast<std::uintptr_t>(&recorder.on), reinterpret_cast<std::uintptr_t>(&Record),
-				moved, next, place);
+				moved, next, place, probe.kind == Kind::kWrap);
 			if (!code) {
 				return "its stub can't be built here (a moved read out of reach)";
 			}
 			std::memcpy(reinterpret_cast<void*>(state.stub), code->bytes.data(), code->size);
 			FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(state.stub), code->size);
+			Unwind(a_i, state.stub, *code);
 
 			a_patch.probe = a_i;
 			if (probe.kind == Kind::kSlot) {
@@ -353,7 +444,7 @@ namespace Trace
 				a_patch.size = sizeof(state.stub);
 				return {};
 			}
-			const auto branch = probe.kind == Kind::kEntry ? Stub::Jump(a_patch.at, state.stub) : Stub::CallTo(a_patch.at, state.stub);
+			const auto branch = probe.kind == Kind::kCall ? Stub::CallTo(a_patch.at, state.stub) : Stub::Jump(a_patch.at, state.stub);
 			if (!branch) {
 				return "the stub is out of a jump's reach";
 			}
@@ -362,7 +453,14 @@ namespace Trace
 			return {};
 		}
 
-		// The probes not in yet, put in: each checked, then all patched at once. What was done, for the reply.
+		void Refuse(std::size_t a_i, std::string a_why)
+		{
+			states[a_i].refused = std::move(a_why);
+			host->Warn(std::format("EngineTrace: {} refused: {}", PROBES[a_i].name, states[a_i].refused));
+		}
+
+		// The probes not in yet, put in: each checked, then all patched at once. A probe a thread keeps standing in through
+		// PATCH_TRIES tries is refused by itself and the rest tried again. What was done, for the reply.
 		std::string Put(std::span<const std::size_t> a_probes)
 		{
 			if (frameCount.load() == nullptr) {
@@ -376,6 +474,9 @@ namespace Trace
 					host->Warn("EngineTrace: no memory near the game's code for the probes' stubs; nothing put in");
 					return "no memory for stubs";
 				}
+				std::memcpy(reinterpret_cast<void*>(memory + SAVE_UNWIND_AT), Stub::SAVE_UNWIND.data(), Stub::SAVE_UNWIND.size());
+				std::memcpy(reinterpret_cast<void*>(memory + WRAP_UNWIND_AT), Stub::WRAP_UNWIND.data(), Stub::WRAP_UNWIND.size());
+				memoryUsed = HEADER;
 			}
 			recorder.MakeRing();
 
@@ -392,36 +493,44 @@ namespace Trace
 				}
 				Patch patch;
 				if (auto why = Prepare(i, patch); !why.empty()) {
-					state.refused = std::move(why);
+					Refuse(i, std::move(why));
 					++refused;
-					host->Warn(std::format("EngineTrace: {} refused: {}", PROBES[i].name, state.refused));
 					continue;
 				}
 				patches.push_back(patch);
 			}
-			if (patches.empty()) {
-				return std::format("patched=0 refused={}", refused);
-			}
-			auto applied = Applied::kBusy;
-			int  tries = 0;
-			while (tries++ < PATCH_TRIES && (applied = Apply(patches)) == Applied::kBusy) {
-				Sleep(1);
+			int     tries = 0;
+			Outcome outcome{ Applied::kDone };
+			while (!patches.empty()) {
+				int round = 0;
+				while (round++ < PATCH_TRIES && (outcome = Apply(patches)).applied == Applied::kBusy) {
+					Sleep(1);
+				}
+				tries += round;
+				if (outcome.applied != Applied::kBusy || outcome.busyPatch >= patches.size()) {
+					break;
+				}
+				Refuse(patches[outcome.busyPatch].probe, std::format("a thread stayed inside its first instructions through {} tries", PATCH_TRIES));
+				++refused;
+				patches.erase(patches.begin() + static_cast<std::ptrdiff_t>(outcome.busyPatch));
 			}
 			for (const auto& patch : patches) {
 				auto&       state = states[patch.probe];
 				const auto& probe = PROBES[patch.probe];
-				if (applied == Applied::kDone) {
+				if (outcome.applied == Applied::kDone) {
 					state.in = true;
 					state.refused.clear();
 					host->Info(std::format("EngineTrace: {} put in ({} at +{:X}{})", probe.name, Probes::KindName(probe.kind), probe.rva,
-						probe.kind == Kind::kEntry ? std::format(", {} bytes moved", probe.movedSize) : probe.kind == Kind::kSlot ? std::format(", slot 0x{:X}", probe.at) : std::string{}));
+						probe.kind == Kind::kEntry || probe.kind == Kind::kWrap ? std::format(", {} bytes moved", probe.movedSize) :
+						probe.kind == Kind::kSlot                              ? std::format(", slot 0x{:X}", probe.at) :
+                                                                                 std::string{}));
 				} else {
-					state.refused = applied == Applied::kBusy ? std::format("a thread stayed inside its first instructions through {} tries", PATCH_TRIES) : "its page could not be made writable";
+					Refuse(patch.probe, outcome.applied == Applied::kBusy ? std::format("a thread of the game could not be stopped, or kept starting, through {} tries", PATCH_TRIES) :
+					                                                        "its page could not be made writable, or the game's threads could not be listed");
 					++refused;
-					host->Warn(std::format("EngineTrace: {} refused: {}", probe.name, state.refused));
 				}
 			}
-			return std::format("patched={} refused={} tries={}", applied == Applied::kDone ? patches.size() : 0, refused, tries);
+			return std::format("patched={} refused={} tries={}", outcome.applied == Applied::kDone ? patches.size() : 0, refused, tries);
 		}
 
 		std::string StateOf(std::size_t a_i)
@@ -445,8 +554,8 @@ namespace Trace
 				refused += !states[i].in && !states[i].refused.empty();
 			}
 			const auto ring = recorder.GetRing();
-			return std::format("enginetrace={} selected={} in={} refused={} of={} filter={} ring={}/{} dropped={} frame={}", recorder.on.load() ? "on" : "off", selected, in, refused, COUNT,
-				recorder.filter.Describe(), ring ? ring->Written() - ring->Dropped() : 0, ring ? ring->Capacity() : 0, ring ? ring->Dropped() : 0, Frame32());
+			return std::format("enginetrace={} selected={} in={} refused={} of={} filter={} ring={}/{} dropped={} lost={} frame={}", recorder.on.load() ? "on" : "off", selected, in, refused,
+				COUNT, recorder.filter.Describe(), ring ? ring->Written() - ring->Dropped() : 0, ring ? ring->Capacity() : 0, ring ? ring->Dropped() : 0, ring ? ring->Lost() : 0, Frame32());
 		}
 
 		std::string Dump()
@@ -524,7 +633,7 @@ namespace Trace
 
 		constexpr std::string_view USAGE =
 			"error: usage: enginetrace [status] | on [probe,...|all] | off | dump | clear | list | only <formid>|players|all | ring <probe,...|all|default|none> | "
-			"order <a> <b> [same] | between <a> <b> <probe,...>";
+			"order <a> <b> [same] | between <span> <probe,...>";
 	}
 
 	void Init(Host& a_host, std::uint32_t a_mainThread)
@@ -650,20 +759,23 @@ namespace Trace
 			if (!error.empty()) {
 				return error;
 			}
-			const auto rows = recorder.Rows();
+			const auto taken = recorder.Take();
 			const bool same = words.size() == 4;
-			return Trace::Describe(Order(rows, a, b, same), words[1], words[2], same);
+			return Trace::Describe(Order(taken.rows, a, b, same), words[1], words[2], same, taken.evidence);
 		}
-		if (verb == "between" && words.size() == 4) {
+		if (verb == "between" && words.size() == 3) {
 			std::string error;
-			const auto  a = Index(words[1], error);
-			const auto  b = Index(words[2], error);
-			const auto  inside = ProbeList(words[3], error);
+			const auto  span = Index(words[1], error);
+			const auto  inside = ProbeList(words[2], error);
 			if (!error.empty() || !inside) {
 				return error;
 			}
-			const auto rows = recorder.Rows();
-			return Trace::Describe(Inside(rows, a, b, *inside), words[1], words[2]);
+			const auto& probe = PROBES[span];
+			if (probe.kind != Kind::kWrap && !(probe.kind == Kind::kMark && probe.mark == MarkId::kFrame)) {
+				return std::format("error: {} has no begin and end rows (a wrap probe, or f4mp_frame)", probe.name);
+			}
+			const auto taken = recorder.Take();
+			return Trace::Describe(Inside(taken.rows, span, *inside), words[1], taken.evidence);
 		}
 		return std::string{ USAGE };
 	}

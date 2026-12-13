@@ -99,7 +99,8 @@ folder. A dev command that got no answer is the rig's (RIG), as everywhere in `a
 
 To prove which engine functions ran, how often and in what order, a plan turns the engine trace on, runs its scene, dumps
 it and checks its lines (`dc host enginetrace dump`, then `expect host has 'EngineTrace: <probe> on calls=[1-9]'`), or
-asks the order outright (`dc host enginetrace order <a> <b> same`, then `expect reply 'broke=0'`). The probes, the
+asks the order outright (`dc host enginetrace order <a> <b> same`, then `expect reply 'verdict=pass'`, which needs rows to judge and
+none dropped or lost: `clear` right before the scene, `off` before asking). The probes, the
 command and a whole example step are in [docs/ENGINE-TRACE.md](../../../docs/ENGINE-TRACE.md#in-a-rig-plan).
 
 Known traps:
