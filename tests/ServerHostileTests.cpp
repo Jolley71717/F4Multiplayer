@@ -108,6 +108,9 @@ namespace
 		case MT::kPlayerDamaged:
 			add(DecodePlayerHit(a_packet));
 			break;
+		case MT::kDevMark:
+			add(DecodeDevMark(a_packet));
+			break;
 		case MT::kKillMove:
 			add(DecodeKillMove(a_packet));
 			break;

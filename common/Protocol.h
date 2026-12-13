@@ -418,6 +418,7 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
+		kReportDevMark = 240,          // dev channel only (ids from 240 up are kept for dev messages, clear of the game's own): the sender's game wrote a play-along mark to its log (DevMark); optional, a game or server without it drops it unread
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 
 		// server -> client
@@ -504,6 +505,7 @@ namespace Protocol
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
+		kDevMark = 241,           // dev channel only (from 240 up, as above): another player's game wrote a play-along mark (DevMark, with the server's id): a dev game writes the same mark to its log
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -2479,6 +2481,24 @@ namespace Protocol
 		std::uint32_t victim = 0;
 		std::uint32_t idle = 0;
 	};
+
+	// A play-along mark (dev channel only, src/game/PlayAlong.h, docs/PLAY-ALONG.md): a game wrote "MARK <number> by player
+	// <playerId>" to its log, with a note, and asks every other game in the session to write the same mark to its own, so
+	// the three logs of a play-along session line up at the moment. Only a game with bDevChannel on writes it; any other
+	// drops it. Optional and protocol-compatible: no game or server sends it unasked, and a game or server from before it
+	// drops the unknown message unread (the server's and the game's message switches end in a default that does nothing),
+	// so it needs no new version. playerId is ignored client -> server (the server puts the sender's in).
+	struct DevMark
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t number = 0;  // the sender's own count of its marks, from 1
+		std::string   note;        // at most MAX_DEV_MARK_NOTE bytes of UTF-8
+
+		bool operator==(const DevMark&) const = default;
+	};
+	inline constexpr std::size_t MAX_DEV_MARK_NOTE = 120;
+	// The server passes a player's marks on no more often than this (a hotkey held down, a script gone wrong).
+	inline constexpr auto DEV_MARK_SERVER_GAP = std::chrono::milliseconds{ 250 };
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
 	// not one a game made at runtime (0xFF......), whose id names whatever that game made at that number.
@@ -6779,6 +6799,29 @@ namespace Protocol
 		// plugin file's record (a game's runtime forms name something else in every other game).
 		if (!r.Ok() || !r.AtEnd() || (msg.attacker != 0 && !IsActorRef(msg.attacker)) || !IsActorRef(msg.victim) || msg.victim == msg.attacker ||
 			!IsDataFileForm(msg.idle)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DevMark& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.number);
+		w.Str(a_msg.note, MAX_DEV_MARK_NOTE);
+		return w.Data();
+	}
+
+	inline std::optional<DevMark> DecodeDevMark(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		DevMark msg;
+		msg.playerId = r.U32();
+		msg.number = r.U32();
+		msg.note = r.Str(MAX_DEV_MARK_NOTE);
+		if (!r.Ok() || !r.AtEnd() || msg.number == 0) {
 			return std::nullopt;
 		}
 		return msg;
