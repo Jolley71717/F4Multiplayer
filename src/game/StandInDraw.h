@@ -209,6 +209,17 @@ namespace StandInDraw
 		if (a_now - a_track.unseenSince < WaitFor(WhyNot(a_facts))) {
 			return Then::kNothing;
 		}
+		// Faded out (the engine's actor fade, which RemotePlayers' KeepShown ends): said once and nothing more. A rebuild queues a
+		// 3D reset and a fresh stand-in's 3D starts the same fade in from 0 (+C85560, StandInFade.h), so neither mends it, and a
+		// faded stand-in rebuilt or placed again preceded a job thread walking its freed 3D.
+		if (a_facts.placed && WhyNot(a_facts) == Why::kFaded) {
+			if (a_track.said) {
+				return Then::kNothing;
+			}
+			a_track.said = true;
+			a_track.acted = true;
+			return Then::kSay;
+		}
 		if (!a_facts.placed) {
 			// Nothing to rebuild or replace. Placing failed: the next is tried plain. Else it is said, once.
 			if (a_facts.spawnFailed && !a_track.plain) {

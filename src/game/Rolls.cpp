@@ -1,4 +1,5 @@
 #include "game/Rolls.h"
+#include "game/ConsoleQueue.h"
 #include "game/LeveledEntries.h"
 #include "game/SaveGuard.h"
 
@@ -378,7 +379,7 @@ namespace Rolls
 	{
 		for (const auto& [id, factions] : savedVendor) {
 			for (const auto faction : factions) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removefromfaction {:08X}", id, faction).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", id, faction));
 			}
 			if (const auto form = RE::TESForm::GetFormByID(id)) {
 				ForgetVendorCache(form->As<RE::Actor>());
@@ -392,7 +393,7 @@ namespace Rolls
 	{
 		for (const auto& [id, factions] : vendorGiven) {
 			for (const auto faction : factions) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removefromfaction {:08X}", id, faction).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", id, faction));
 			}
 			if (const auto form = RE::TESForm::GetFormByID(id)) {
 				ForgetVendorCache(form->As<RE::Actor>());
@@ -513,7 +514,7 @@ namespace Rolls
 			REX::INFO("Rolls: {:08X} is level {} now (player {}'s: {}), {}", a_actor->GetFormID(), LevelOf(a_actor), a_theirs.playerId, a_theirs.level, ToughnessOf(a_actor));
 		}
 		for (const auto& entry : a_plan.add) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.addtofaction {:08X} {}", a_actor->GetFormID(), entry.faction, static_cast<int>(entry.rank)).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} {}", a_actor->GetFormID(), entry.faction, static_cast<int>(entry.rank)));
 			if (a_plan.vendor) {
 				vendorGiven[a_actor->GetFormID()].insert(entry.faction);
 				REX::INFO("Rolls: {:08X} is put in vendor faction {:08X} (rank {}): player {}'s game has it in a store", a_actor->GetFormID(), entry.faction, static_cast<int>(entry.rank), a_theirs.playerId);
@@ -521,7 +522,7 @@ namespace Rolls
 			++commands;
 		}
 		for (const auto faction : a_plan.remove) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.removefromfaction {:08X}", a_actor->GetFormID(), faction).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", a_actor->GetFormID(), faction));
 			if (a_plan.vendor) {
 				vendorGiven[a_actor->GetFormID()].erase(faction);
 				REX::INFO("Rolls: {:08X} is taken out of vendor faction {:08X}: player {}'s game has it out of a store", a_actor->GetFormID(), faction, a_theirs.playerId);

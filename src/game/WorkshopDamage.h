@@ -678,4 +678,23 @@ namespace WorkshopDamage
 		}
 		return payment;
 	}
+
+	// A payment given back whole (a repair the engine didn't make): each change undone, the spare parts put back loose taken
+	// again first, then what was taken put back. The junk broken for it comes back whole, so the parts it lost come back with
+	// it (lost: 0). Done right after the payment, the workbench holds what it held before.
+	[[nodiscard]] inline Payment Refund(const Payment& a_payment)
+	{
+		Payment refund;
+		for (const auto& [item, count] : a_payment.changes) {
+			if (count > 0) {
+				refund.changes.emplace_back(item, -count);
+			}
+		}
+		for (const auto& [item, count] : a_payment.changes) {
+			if (count < 0) {
+				refund.changes.emplace_back(item, -count);
+			}
+		}
+		return refund;
+	}
 }

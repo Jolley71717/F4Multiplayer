@@ -232,6 +232,28 @@ verdict=PASS
    repository secret `NEXUSMODS_API_KEY`, the maintainer's personal API key from
    https://www.nexusmods.com/settings/api-keys. Nexus still scans the upload before it can be downloaded.
 
+## Closing shipped issues
+
+A GitHub issue closes when its fix has shipped in a final release (`vX.Y.Z`, never an rc), not when the fix
+merges. `tools/close-shipped-issues.ps1 -Tag vX.Y.Z` does it (a dry run; `-Apply` comments and closes):
+
+- A fix PR is a merged PR whose title or body says "Fix for", "Fixes", "Fixed", "Closes" or "Resolves" and then
+  `#N`. A bare mention is not a fix.
+- An open issue is closed when a fix PR's merge commit is an ancestor of the tag and no fix PR for it is still
+  open. A PR merged into another branch counts once main, and so the tag, holds it. An issue whose fix shipped in an
+  earlier final tag but is still open is closed too, naming the first final tag that holds it.
+- The comment names the version ("Fixed in X.Y.Z (GitHub and Nexus). Please update, and reopen this or file a new
+  report if it still happens.") and the issue closes as completed. The text is `$CommentTemplate` at the top of the
+  script. The run ends with a summary of what it closed and what it skipped, and why.
+
+`tools/promote.ps1` runs it with `-Apply` at its end, but only once the GitHub release exists; it prints the commands
+that publish the release, so run `tools\close-shipped-issues.ps1 -Tag vX.Y.Z -Apply` after them if promote warned that
+the release was not published yet. `-NoIssueClose` skips the step; a failure in it only warns.
+
+So PRs should link their issue with "Fix for #N". GitHub does not auto-close on that wording, so the issue stays open
+until the release ships. "Fixes #N" (and "Closes", "Resolves") closes the issue at the merge into main, which is too
+early.
+
 ## The 1.0 branch
 
 Until 1.0 ships, two lines of work run side by side.
