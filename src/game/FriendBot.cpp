@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/Downed.h"
+#include "game/EngineRefs.h"
 #include "game/Equipment.h"
 #include "game/FriendBotPlan.h"
 #include "game/GameStop.h"
@@ -23,6 +24,7 @@
 #include <cstring>
 #include <intrin.h>
 #include <thread>
+#include <utility>
 
 namespace FriendBot
 {
@@ -128,6 +130,125 @@ namespace FriendBot
 			setSpeed(process, a_player, bits, false);
 		}
 
+		// After the mod's travel lands the bot where the leader stood (Party: their position, +10 up), which is often off the
+		// navmesh: on a wreck, a rock, a rail, or inside the leader's own stand-in. A path request from there finds no start
+		// on the navmesh, the package gets no path, and the bot stands still: the live rig's "stuck" 2 s after a landing,
+		// four times in a row. So the bot is moved to the nearest navmesh point, as the engine's own
+		// ObjectReference.MoveToNearestNavmeshLocation does it (its functor +11501D0, ID 2253333):
+		//  - +794610 (ID 2212578, the navmesh info map at data ID 4796010, the BSPathingLocation, the reference): the
+		//    reference's position as a BSPathingLocation (+1DF0210 fills it: point, the navmesh info held at +0x20, no
+		//    triangle yet);
+		//  - +1DF33B0 (ID 2300685): a FindTriangleForLocationTraversableFilter, traversable triangles only (flags 1), 0 above,
+		//    64 below (the float at data ID 4585357 the native passes: movss xmm3 at its call, read from the exe as 64.0);
+		//  - +1DF1210 (ID 2300658, location, filter): finds the triangle and moves the location's point onto it; false: no
+		//    navmesh here, and the native says "No Navmesh found, object not moved";
+		//  - +1DF0410 (ID 2300638): the location's destructor (lets go of the navmesh info it holds).
+		// The native then moves the reference to the point (+1181020, ID 2254251); here SetPosition, as Party's travel does.
+		constexpr REL::ID NAVMESH_INFO_MAP{ 4796010 };
+		constexpr REL::ID PATHING_LOCATION_OF{ 2212578 };
+		constexpr REL::ID TRAVERSABLE_FILTER{ 2300685 };
+		constexpr REL::ID FIND_TRIANGLE{ 2300658 };
+		constexpr REL::ID PATHING_LOCATION_DTOR{ 2300638 };
+		constexpr float   NAVMESH_FILTER_BELOW = 64.0f;
+		constexpr float   SNAP_FLAT = 24.0f;  // farther than this off the navmesh (flat), or SNAP_UP above it: moved
+		constexpr float   SNAP_UP = 48.0f;
+		constexpr float   SNAP_MAX = 256.0f;  // a landing's nearest point farther (flat) than this: not moved there (Landed)
+
+		// FindTriangleForLocationTraversableFilter (RTTI name; vtable +289B590), as +1DF33B0 (ID 2300685) builds it and its
+		// test +1DF33E0 (ID 2300686) reads it. Mirrored in tools/engine-audit/types/F4MPTypes.h.
+		struct TraversableFilter
+		{
+			void*        vftable;      // 00
+			float        maxAbove;     // 08 movss [rcx+8], xmm2 (FLT_MAX with flags bit 8)
+			float        maxBelow;     // 0C movss [rcx+0xC], xmm3
+			std::uint8_t flags;        // 10 mov [rcx+0x10], dl; read against the triangle's flags by +1DF33E0
+			std::byte    pad11[7];     // 11
+		};
+		static_assert(sizeof(TraversableFilter) == 0x18);
+		static_assert(offsetof(TraversableFilter, maxAbove) == 0x08);
+		static_assert(offsetof(TraversableFilter, maxBelow) == 0x0C);
+		static_assert(offsetof(TraversableFilter, flags) == 0x10);
+
+		std::optional<RE::NiPoint3> NearestNavmeshPoint(RE::TESObjectREFR* a_ref)
+		{
+			static REL::Relocation<void**> map{ NAVMESH_INFO_MAP };
+			if (!a_ref || !*map.get()) {
+				return std::nullopt;
+			}
+			static REL::Relocation<void* (*)(void*, void*, RE::TESObjectREFR*)> locationOf{ PATHING_LOCATION_OF };
+			static REL::Relocation<void* (*)(void*, std::uint8_t, float, float)> makeFilter{ TRAVERSABLE_FILTER };
+			static REL::Relocation<bool (*)(void*, void*)>                       findTriangle{ FIND_TRIANGLE };
+			static REL::Relocation<void (*)(void*)>                              destroy{ PATHING_LOCATION_DTOR };
+			alignas(16) std::array<std::byte, sizeof(RE::BSPathingLocation) + 8> location{};  // as the native's 0x38 on its stack
+			TraversableFilter filter{};
+			locationOf(*map.get(), location.data(), a_ref);
+			makeFilter(&filter, 1, 0.0f, NAVMESH_FILTER_BELOW);
+			const bool found = findTriangle(location.data(), &filter);
+			RE::NiPoint3 point;
+			std::memcpy(&point, location.data(), sizeof(point));  // BSPathingLocation::location, +0x00
+			destroy(location.data());
+			if (!found || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+				return std::nullopt;
+			}
+			return point;
+		}
+
+		// Where a reference stands against the navmesh, for the status line: "on", "off(F/U)" (F flat and U up from the
+		// nearest point), or "none" (no navmesh found within the filter's 64 below it).
+		std::string NavmeshTag(RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref) {
+				return "-";
+			}
+			const auto point = NearestNavmeshPoint(a_ref);
+			if (!point) {
+				return "none";
+			}
+			const auto& at = a_ref->data.location;
+			const float flat = std::hypot(point->x - at.x, point->y - at.y);
+			const float up = at.z - point->z;
+			return flat <= SNAP_FLAT && std::abs(up) <= SNAP_UP ? std::string{ "on" } : std::format("off({:.0f}/{:.0f})", flat, up);
+		}
+
+		// The engine's path state for an actor (PlayAlongPlan::PathState), by the Actor-level readers of its movement path
+		// arbiter. Each goes through the actor's ActorMover (+C9AF00, ID 2230241: Actor::actorMover, +0x308, or its mount's),
+		// the movement controller of the actor that holds (+C9AB20, ID 2230234: +0x318), and queries the arbiter's interface,
+		// reading its state under the arbiter's lock (PlayAlongPlan::PathState says which):
+		//  - +C9C7D0 (ID 2230273, via +DC29F0, slot +0x60): state 2, a path followed;
+		//  - +C9C830 (ID 2230276, via +DC2870, slot +0x58): state 1 or 2;
+		//  - +C9C890 (ID 2230279, CommonLib's Actor::IsPathValid, via +DC2470, slot +0x48): state 0 with the request there,
+		//    which the Travel procedure's update (+7478E0, ID 2211366) treats as a failure (drops its request and asks again);
+		//  - +C9C7F0 (ID 2230274, Actor::IsPathingComplete, via +DC24F0, slot +0x50): state 3 (and true with no arbiter).
+		// CommonLib's Actor::IsPathing binds +DC2870 (ID 2234312), which takes the ActorMover, not the actor: the
+		// actor's own is +C9C830, used here.
+		constexpr REL::ID PATH_FOLLOWING{ 2230273 };
+		constexpr REL::ID PATH_PATHING{ 2230276 };
+		constexpr REL::ID PATH_IDLE_WITH_REQUEST{ 2230279 };
+		constexpr REL::ID PATH_COMPLETE{ 2230274 };
+
+		PlayAlongPlan::PathState PathStateOf(RE::Actor* a_actor)
+		{
+			using State = PlayAlongPlan::PathState;
+			static REL::Relocation<bool (*)(RE::Actor*)> following{ PATH_FOLLOWING };
+			static REL::Relocation<bool (*)(RE::Actor*)> pathing{ PATH_PATHING };
+			static REL::Relocation<bool (*)(RE::Actor*)> idleWithRequest{ PATH_IDLE_WITH_REQUEST };
+			static REL::Relocation<bool (*)(RE::Actor*)> complete{ PATH_COMPLETE };
+			// Each reader reads through the ActorMover (+C9AF00 gives Actor::actorMover, +0x308, or the mount's) without a check.
+			if (!a_actor || !a_actor->currentProcess || !a_actor->actorMover) {
+				return State::kNone;
+			}
+			if (following(a_actor)) {
+				return State::kFollowing;
+			}
+			if (pathing(a_actor)) {
+				return State::kSearching;
+			}
+			if (idleWithRequest(a_actor)) {
+				return State::kFailed;
+			}
+			return complete(a_actor) ? State::kDone : State::kNone;
+		}
+
 		RE::TESPackage* MakePackage(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, float a_radius = 0.0f, std::int8_t a_speed = -1)
 		{
 			static REL::Relocation<RE::TESPackage* (*)(std::int32_t)>                 create{ CREATE_PACKAGE };
@@ -202,6 +323,20 @@ namespace FriendBot
 		PlayAlongPlan::Unstick              unstick;
 		PlayAlongPlan::Burst                burst;
 		Clock::time_point                   padBusyUntil{};          // a stuck move holds the pad: Release leaves it alone until then
+		bool                                travelLanding = false;   // the mod's travel to the leader made: waiting for Party to say it landed
+		float                               lastBehind = 0.0f;       // the status line: the distance the speed was chosen by, the gap, the leader running
+		float                               lastGap = 0.0f;
+		bool                                lastLeaderRuns = false;
+		// The path to the leader failing (PlayAlongPlan::PathWatch): the package aimed at the navmesh point under them instead,
+		// a marker of ours placed there (PlacePoint), let go of as the session's other copies are (RemotePlayers::Discard).
+		PlayAlongPlan::PathWatch            pathWatch;
+		PlayAlongPlan::PathState            lastPath = PlayAlongPlan::PathState::kNone;
+		RE::ObjectRefHandle                 pointMarker;
+		Clock::time_point                   pointPlacedAt{};
+		std::optional<Clock::time_point>    aimingSince;             // the package aims at the point, since
+		RE::NiPoint3                        aimPoint;
+		std::uint32_t                       pointAims = 0;
+		std::uint32_t                       pointMisses = 0;         // the path failed and no point under the leader would do
 		Clock::time_point                   nextDraw{};
 		std::uint32_t                       draws = 0;
 		constexpr auto                      DRAW_EVERY = std::chrono::milliseconds(1500);
@@ -295,6 +430,8 @@ namespace FriendBot
 			madePackage = 0;
 		}
 
+		void DropPoint();
+
 		void Release(std::string_view a_why)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -304,11 +441,55 @@ namespace FriendBot
 				REX::INFO("FriendBot: let go of the player ({})", a_why);
 			}
 			aiDriven = false;
+			DropPoint();  // a package aimed at it is gone with the rest; the next failed path places one anew
 			drivenTarget = 0;
 			drivenNear = 0;
 			if (Clock::now() >= padBusyUntil) {
 				VirtualPad::LetGoAim();  // (a stuck move pressing the pad is left to finish)
 			}
+		}
+
+		// ---- the point under the leader (PlayAlongPlan::PathWatch's fallback) ----
+
+		constexpr std::uint32_t XMARKER = 0x0000003B;  // Fallout4.esm's XMarker (STAT): the editor's marker, never drawn in the game
+		constexpr float         POINT_RADIUS = 64.0f;  // the Travel package's radius at the point
+
+		// The marker of ours at the point is let go of (RemotePlayers::Discard: disabled once safe, then deleted, never saved).
+		void DropPoint()
+		{
+			aimingSince.reset();
+			// Taken from the member first: Discard disables it, which tells BeforeRefGoes, which may Release, which comes back
+			// here; by then there is nothing left to let go of twice.
+			const auto marker = std::exchange(pointMarker, RE::ObjectRefHandle{});
+			if (marker.get()) {
+				RemotePlayers::Discard(marker, pointPlacedAt);
+			}
+		}
+
+		// A marker of ours at a_at in the player's cell (or worldspace), placed anew for each aim (the last one let go of), as
+		// the session places its other copies (Drops' PlaceCopy): kept out of saves by SaveGuard (Track).
+		RE::TESObjectREFR* PlacePoint(RE::TESObjectCELL* a_cell, const RE::NiPoint3& a_at)
+		{
+			DropPoint();
+			const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(XMARKER);
+			if (!object || !a_cell) {
+				return nullptr;
+			}
+			RE::NEW_REFR_DATA data;
+			data.location = a_at;
+			data.object = object;
+			data.interior = a_cell->IsInterior() ? a_cell : nullptr;
+			data.world = a_cell->IsInterior() ? nullptr : a_cell->worldSpace;
+			data.clearStillLoadingFlag = true;
+			const auto handle = EngineRefs::CreateReferenceAtLocation(data);
+			const auto ref = handle.get();
+			if (!ref) {
+				return nullptr;
+			}
+			SaveGuard::Track(ref.get());
+			pointMarker = handle;
+			pointPlacedAt = Clock::now();
+			return ref.get();
 		}
 
 		bool Drive(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, std::string_view a_what, float a_radius = 0.0f, std::int8_t a_speed = -1)
@@ -677,9 +858,107 @@ namespace FriendBot
 			return hits(BLOCK_LOW) && !hits(BLOCK_HIGH);
 		}
 
+		// The mod's own way to the leader, as the teleport key's hold does it (Party::TeleportTo: its checks, then a
+		// SetPosition, coc or cow to them). No stuck window runs until it has landed (Landed).
+		void TravelToLeader()
+		{
+			pendingDoor.reset();  // a door found before is no answer once we are elsewhere
+			unstick.Travelling();
+			Party::TeleportTo(bot.Player());
+			travelLanding = Party::TeleportLanding();  // false: refused (Party logs why), nothing to land
+			if (!travelLanding) {
+				bot.TravelRefused(Party::LastTeleportRefusal(), Party::LastTeleportRefusalLasts());  // counted against nothing
+			}
+		}
+
+		// The travel landed: the stuck window starts from here, after Unstick::AFTER_TRAVEL, and a player left off the navmesh
+		// (on a wreck or a rock where the leader stood) is put on its nearest point (NearestNavmeshPoint), only within
+		// SNAP_MAX flat (a point farther may be past a wall or down on a shore), and only while the bot still has the player
+		// (not after the person playing took over).
+		void Landed(RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			travelLanding = false;
+			unstick.Landed(a_now);
+			if (!a_player) {
+				return;
+			}
+			const auto& at = a_player->data.location;
+			if (bot.Wanted() != FriendBotPlan::State::kFollow) {
+				Log(std::format("landed after the travel at ({:.0f}, {:.0f}, {:.0f}): the player is not the bot's now ({}), left where it stands", at.x, at.y, at.z,
+					Name(bot.Wanted())));
+				return;
+			}
+			const auto point = NearestNavmeshPoint(a_player);
+			if (!point) {
+				Log(std::format("landed after the travel at ({:.0f}, {:.0f}, {:.0f}): no navmesh found here, left where it stands", at.x, at.y, at.z));
+				return;
+			}
+			const float flat = std::hypot(point->x - at.x, point->y - at.y);
+			const float up = at.z - point->z;
+			if (flat <= SNAP_FLAT && std::abs(up) <= SNAP_UP) {
+				Log(std::format("landed after the travel on the navmesh ({:.0f} flat, {:.0f} up from its nearest point)", flat, up));
+				return;
+			}
+			if (flat > SNAP_MAX) {
+				Log(std::format("landed after the travel off the navmesh, its nearest point {:.0f} flat and {:.0f} down: farther than {:.0f}, left where it stands", flat, up,
+					SNAP_MAX));
+				return;
+			}
+			const RE::NiPoint3 to{ point->x, point->y, point->z + 10.0f };
+			a_player->SetPosition(to, true);
+			Log(std::format("landed after the travel off the navmesh ({:.0f} flat, {:.0f} up from its nearest point): moved to ({:.0f}, {:.0f}, {:.0f})", flat, up,
+				to.x, to.y, to.z));
+		}
+
+		// The package to the leader, as the plan's kFollowHost gives it.
+		void FollowLeader(RE::Actor* a_leader, const FriendBotPlan::Facts& a_facts)
+		{
+			if (a_leader) {
+				Drive(bot.Package() == FriendBotPlan::Mode::kFollow ? PROCEDURE_FOLLOW : PROCEDURE_TRAVEL, a_leader, a_leader, Name(bot.Package()), a_facts.radius, a_facts.speed);
+			}
+		}
+
+		// The path to the leader fails (a_why, PathWatch): the package aimed at the navmesh's nearest point under them, where
+		// one is near enough to stand for them (PlayAlongPlan::PointStandsFor). Otherwise the follow goes on as it was, and
+		// the stuck moves and travels deal with it.
+		void AimUnderLeader(RE::PlayerCharacter* a_player, RE::Actor* a_leader, const std::string& a_why, Clock::time_point a_now, const FriendBotPlan::Facts& a_facts)
+		{
+			const auto  point = NearestNavmeshPoint(a_leader);
+			const auto& at = a_leader->data.location;
+			if (!point) {
+				++pointMisses;
+				Log(std::format("{}: no navmesh found under the leader at ({:.0f}, {:.0f}, {:.0f}); following them as before", a_why, at.x, at.y, at.z));
+				return;
+			}
+			const float flat = std::hypot(point->x - at.x, point->y - at.y);
+			const float below = at.z - point->z;
+			if (!PlayAlongPlan::PointStandsFor(flat, below)) {
+				++pointMisses;
+				Log(std::format("{}: the navmesh point under the leader is {:.0f} flat and {:.0f} below them, too far to stand for them; following them as before", a_why, flat,
+					below));
+				return;
+			}
+			const auto marker = PlacePoint(a_player->GetParentCell(), *point);
+			if (!marker) {
+				++pointMisses;
+				Log(std::format("{}: could not place a marker at the navmesh point under the leader; following them as before", a_why));
+				return;
+			}
+			if (!Drive(PROCEDURE_TRAVEL, marker, nullptr, "point under the leader", POINT_RADIUS, a_facts.speed)) {
+				DropPoint();
+				return;
+			}
+			aimingSince = a_now;
+			aimPoint = *point;
+			++pointAims;
+			Log(std::format("{}: aiming at the navmesh point under the leader ({:.0f}, {:.0f}, {:.0f}; {:.0f} flat and {:.0f} below them)", a_why, point->x, point->y,
+				point->z, flat, below));
+		}
+
 		// Play-along's stuck moves (PlayAlongPlan::Unstick): off the package for a moment, and the pad's own jump or a step
 		// to the side, the buttons the game's control map gives them (a player's own input), then the package again.
-		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now)
+		// a_heightApart: the leader's height less ours (FriendBotPlan::FLOOR_APART: a travel to another floor is not capped).
+		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now, float a_heightApart)
 		{
 			using Move = PlayAlongPlan::Unstick::Move;
 			if (a_move == Move::kNone) {
@@ -688,10 +967,10 @@ namespace FriendBot
 			if (a_move == Move::kGiveUp) {
 				Release("stuck");
 				// With follow N travel, the mod's travel to the leader (as the plan's other travels); otherwise a pause.
-				const auto travel = bot.TravelWhenStuck(a_now, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES));
+				const auto travel = bot.TravelWhenStuck(a_now, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES), a_heightApart);
 				if (travel.action == FriendBotPlan::Action::kTravelToHost) {
 					Log(travel.log);
-					Party::TeleportTo(bot.Player());
+					TravelToLeader();
 					return;
 				}
 				if (travel.action != FriendBotPlan::Action::kNone) {
@@ -732,8 +1011,11 @@ namespace FriendBot
 				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven.load(), madePackage, packagesMade,
 				door ? std::format("{:08X}", door->ref) : std::string{ "none" }, doorsUsed, target ? std::format("{:08X}", *target) : std::string{ "none" }, aimFrames,
 				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine) +
-			       (bot.Along() ? std::format(" along=on assist={} speed={} stuck={} giveUps={} travel={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed),
-									  unstick.Times(), unstick.GiveUps(), bot.TravelAllowed() ? "on" : "off", bot.Travels(), draws) :
+			       (bot.Along() ? std::format(" along=on assist={} speed={} behind={:.0f} gap={:.0f} leaderRuns={} stuck={} giveUps={} travel={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed), lastBehind, lastGap, lastLeaderRuns,
+									  unstick.Times(), unstick.GiveUps(), bot.TravelAllowed() ? "on" : "off", bot.Travels(), draws) +
+									  std::format(" us=({:.0f},{:.0f},{:.0f}) nav={} leaderNav={} path={} pointAims={} pointMisses={} aimingAtPoint={}", player ? player->data.location.x : 0.0f,
+										  player ? player->data.location.y : 0.0f, player ? player->data.location.z : 0.0f, NavmeshTag(player),
+										  host && host->actor ? NavmeshTag(LiveActor(host->actor)) : std::string{ "-" }, PlayAlongPlan::Name(lastPath), pointAims, pointMisses, aimingSince.has_value()) :
 			                      std::string{});
 		}
 	}
@@ -788,6 +1070,8 @@ namespace FriendBot
 		target.reset();
 		speed = PlayAlongPlan::Speed::kWalk;
 		unstick.Reset();
+		travelLanding = false;
+		pathWatch.Reset();  // (Release let go of any point under the leader)
 		Log(bot.TurnOn(a_player));
 		bot.SetAlong(true, a_allowTravel);
 		const auto mode = bot.SetMode(a_followProcedure ? FriendBotPlan::Mode::kFollow : FriendBotPlan::Mode::kTravel);
@@ -871,6 +1155,7 @@ namespace FriendBot
 		bot.Renew();
 		pendingDoor.reset();
 		target.reset();
+		DropPoint();  // our marker goes as the session's copies do: RemotePlayers::DespawnAll, after this, deletes what still waits
 	}
 
 	void BeforeRefGoes(const RE::TESObjectREFR* a_ref)
@@ -923,6 +1208,7 @@ namespace FriendBot
 			leaderState = bot.Player() != 0 ? RemotePlayers::LastStateOf(bot.Player()) : std::nullopt;
 			leaderAirborne = airborne.Step(now, leaderState && (leaderState->flags & Protocol::kInAir) != 0);
 			gap = PlayAlongPlan::GapFor(keep, hostActor && Equipment::InPowerArmor(hostActor), leaderAirborne);
+			lastGap = gap;
 			if (facts.hostHere) {
 				const PlayAlongPlan::Point us{ facts.us.x, facts.us.y, facts.us.z };
 				const PlayAlongPlan::Point leader{ facts.hostAt.x, facts.hostAt.y, facts.hostAt.z };
@@ -930,6 +1216,8 @@ namespace FriendBot
 				const bool leaderRuns = leaderState && PlayAlongPlan::LeaderRuns((leaderState->flags & Protocol::kRunning) != 0,
 															(leaderState->flags & Protocol::kSneaking) != 0, leaderState->moveMode, leaderState->speed);
 				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep, leaderRuns, gap);
+				lastBehind = behind;
+				lastLeaderRuns = leaderRuns;
 			}
 			facts.radius = gap;
 			facts.speed = static_cast<std::int8_t>(speed);
@@ -983,9 +1271,16 @@ namespace FriendBot
 			pendingDoor = FindDoor(facts.hostPlace, bot.Search());
 			break;
 		case Action::kFollowHost:
-			if (hostActor) {
-				Drive(bot.Package() == FriendBotPlan::Mode::kFollow ? PROCEDURE_FOLLOW : PROCEDURE_TRAVEL, hostActor, hostActor, Name(bot.Package()), facts.radius, facts.speed);
+			// While the package aims at the point under the leader, the routine renewal (FriendBotPlan::TRAVEL_RENEW) leaves
+			// it be (its speed reaches the path every frame, ApplySpeed); only a fresh follow (begun, a new leader) ends it.
+			if (PlayAlongPlan::RenewalKeepsAim(aimingSince.has_value(), decision.fresh, aiDriven)) {
+				break;
 			}
+			if (decision.fresh) {
+				pathWatch.Reset();
+			}
+			FollowLeader(hostActor, facts);  // the package to the leader first, then the point let go of (DropPoint)
+			DropPoint();
 			break;
 		case Action::kTravelToDoor:
 			pendingDoor.reset();
@@ -1008,7 +1303,7 @@ namespace FriendBot
 			// The mod's own way to a friend, as the teleport key's hold does it (Party::TeleportTo: its checks, then a coc or
 			// cow to them; the landing is a load, which the bot waits through). A player's own travel, not the bot's.
 			Release("the mod's travel to the leader");
-			Party::TeleportTo(bot.Player());
+			TravelToLeader();
 			break;
 		case Action::kFight:
 			if (aiDriven) {
@@ -1028,10 +1323,34 @@ namespace FriendBot
 
 		// Play-along: driven after the leader, farther than the gap and some, and our own body gaining no flat ground over
 		// Unstick's window: a stuck move. Its hold lets the package go (driving false) without losing the count.
+		// A travel on its way: no window until it lands (Party's "landed after the teleport"), then Landed.
+		if (travelLanding && !facts.loading && !Party::TeleportLanding()) {
+			Landed(player, now);
+		}
 		if (bot.Along()) {
-			const bool driving = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && player;
+			const bool driving = !travelLanding && aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && player;
 			const bool shouldMove = PlayAlongPlan::ShouldMove(driving, behind, gap);
-			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove, [&] { return BlockedAheadLow(player); }), now);
+			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove, [&] { return BlockedAheadLow(player); }), now, facts.hostAt.z - facts.us.z);
+			// The engine's path to the leader failing (its own state, PathStateOf, judged by PathWatch): the package aimed at
+			// the navmesh point under them (AimUnderLeader) until that is reached, the leader leaves it, or POINT_FOR is up.
+			const bool pathDriven = driving && madePackage != 0 && hostActor;
+			lastPath = pathDriven ? PathStateOf(player) : PlayAlongPlan::PathState::kNone;
+			if (!pathDriven) {
+				pathWatch.Reset();
+			} else if (aimingSince) {
+				const auto& us = player->data.location;
+				const auto& leader = hostActor->data.location;
+				const float toPoint = std::hypot(us.x - aimPoint.x, us.y - aimPoint.y, us.z - aimPoint.z);
+				const float leaderFrom = std::hypot(leader.x - aimPoint.x, leader.y - aimPoint.y, leader.z - aimPoint.z);
+				if (const auto ends = PlayAlongPlan::PointAimEnds(now - *aimingSince, toPoint, leaderFrom); !ends.empty()) {
+					Log(std::format("following the leader again: {}", ends));
+					pathWatch.Reset();
+					FollowLeader(hostActor, facts);
+					DropPoint();
+				}
+			} else if (const auto why = pathWatch.Step(now, lastPath, shouldMove)) {
+				AimUnderLeader(player, hostActor, *why, now, facts);
+			}
 		}
 
 		if (bot.On() && now >= nextStatus) {

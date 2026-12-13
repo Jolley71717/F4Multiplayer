@@ -531,6 +531,9 @@ namespace FriendBotPlan
 	{
 		Action      action = Action::kNone;
 		std::string log;  // a line for the plugin log when the state changes, or "" for none
+		// kFollowHost only: the follow begins (from another state) or has a new leader, not the package renewed (TRAVEL_RENEW,
+		// FOLLOW_RENEW, a new radius or speed). A renewal leaves an aim at the point under the leader alone (FriendBot.cpp).
+		bool        fresh = false;
 	};
 
 	// How long a fight goes on with no target seen, before the bot follows again.
@@ -561,11 +564,38 @@ namespace FriendBotPlan
 	inline constexpr auto  LET_GO_HOLD = std::chrono::seconds(2);
 	// Play-along: the leader's stand-in gone from our loaded area in the same place (they ran far, fast traveled within the
 	// worldspace) this long, or the door they took not found, before the mod's own travel to them; a travel given this
-	// long to land before the next; and this many before the bot gives up and stops following.
+	// long to land before the next; and this many in TRAVEL_WINDOW, after which it walks only until the oldest is out of the window.
 	inline constexpr auto  OUT_OF_RANGE_GRACE = std::chrono::seconds(8);
 	inline constexpr auto  NO_DOOR_GRACE = std::chrono::seconds(2);
 	inline constexpr auto  TRAVEL_RETRY = std::chrono::seconds(20);
-	inline constexpr int   TRAVEL_TRIES = 3;
+	inline constexpr int   TRAVEL_TRIES = 3;  // in any TRAVEL_WINDOW: a long follow keeps its travels, a bad spot can't burn them all
+	inline constexpr auto  TRAVEL_WINDOW = std::chrono::minutes(5);
+	// A travel asked for again within TRAVEL_GAIN of the last gained nothing (the bot landed and was lost again at once);
+	// TRAVELS_WITHOUT_GAIN of those in a row and the follow travels no more (the live rig: stuck again within 25 s of each
+	// landing). 3 in 5 min alone still allowed 36 an hour for a bot lost for good.
+	inline constexpr auto  TRAVEL_GAIN = std::chrono::minutes(2);
+	inline constexpr int   TRAVELS_WITHOUT_GAIN = 2;
+	// A stuck give-up with the leader more than FLOOR_APART above or below: on another floor, which the package found no
+	// way to (the live rig: the host's bot stuck between floors of an interior, its travels landing on three floors). A travel
+	// there is right, so it uses up neither TRAVEL_TRIES nor TRAVELS_WITHOUT_GAIN; FLOOR_TRAVELS of them at most in a follow.
+	inline constexpr float FLOOR_APART = 150.0f;
+	inline constexpr int   FLOOR_TRAVELS = 10;
+	// Back beside the leader (within the follow radius and KEPT_UP_MARGIN) for KEPT_UP after a travel: that travel gained
+	// something, and the count of ones that gained nothing starts over.
+	inline constexpr float KEPT_UP_MARGIN = 150.0f;
+	inline constexpr auto  KEPT_UP = std::chrono::seconds(30);
+
+	// Why a travel is made (Bot::Travel): only kStuck and kDoor can be ones that gained nothing; kFloor is not counted at all.
+	enum class TravelKind : std::uint8_t
+	{
+		kLost,   // the leader out of range or elsewhere (a fast travel of theirs)
+		kStuck,  // the stuck moves failed
+		kDoor,   // a door that could not be reached or would not take us through
+		kFloor,  // the stuck moves failed with the leader on another floor (FLOOR_APART)
+	};
+	// With travel allowed, a door of ours to where the leader is (never seen here) farther than this is not walked to: the
+	// mod's travel instead. A straight line is the least a path can be, so a door this far away is at least this far to walk.
+	inline constexpr float DOOR_NEAR_ENOUGH = 1500.0f;
 
 	class Bot
 	{
@@ -611,15 +641,28 @@ namespace FriendBotPlan
 		// Play-along's follow (PlayAlongPlan.h): the leader leaving the session turns the bot off. Where the leader went
 		// can't be walked to (a fast travel, no door found, out of range), it pauses and says why, and follows again once a
 		// walk reaches them. Only with a_allowTravel (follow N travel) does it use the mod's own travel to them instead
-		// (Action::kTravelToHost): TRAVEL_TRIES times at most for this follow, however often the leader is reached between;
-		// after that it pauses as without. Off: the friend bot as it always was.
+		// (Action::kTravelToHost): TRAVEL_TRIES times at most in any TRAVEL_WINDOW, however often the leader is reached between;
+		// past that it pauses as without until the window frees one. Off: the friend bot as it always was.
 		void SetAlong(bool a_on, bool a_allowTravel = false)
 		{
 			along = a_on;
 			allowTravel = a_on && a_allowTravel;
 			travels = 0;
+			travelTimes.clear();
 			travelAt.reset();
+			wasted = 0;
+			travelGivenUp = false;
+			countedAt.reset();
+			floorTravels = 0;
+			keptUpSince.reset();
+			undo.reset();
+			refusedWhy.clear();
+			retryWhy.clear();
 			notHereSince.reset();
+			// Where the leader was seen is this follow's to learn: a stale spot from an earlier one would send a door
+			// search to the wrong side (Search).
+			seenHere = {};
+			lastSeen = {};
 		}
 		[[nodiscard]] bool Along() const { return along; }
 		[[nodiscard]] bool TravelAllowed() const { return allowTravel; }
@@ -733,7 +776,7 @@ namespace FriendBotPlan
 							searchSince.reset();
 						}
 						const bool none = searchSince && a_now - *searchSince >= NO_DOOR_GRACE;
-						if (CanTravel() && none) {
+						if (CanTravel(a_now) && none) {
 							return Travel(a_now, neverSeen ? "the leader is elsewhere, was never seen here, and no load door here leads where they are" :
 							                                 "no load door near where the leader was last seen leads where they went (a fast travel?)");
 						}
@@ -741,9 +784,9 @@ namespace FriendBotPlan
 						if (neverSeen) {
 							pauseWhy = (none ? "the host is elsewhere, was never seen here, and no load door here leads where they are" :
 							                   "looking for a load door here that leads where the host is") +
-							           given + WalkOnly();
+							           given + WalkOnly(a_now);
 						} else {
-							pauseWhy = "looking for the load door the host took" + given + WalkOnly();
+							pauseWhy = "looking for the load door the host took" + given + WalkOnly(a_now);
 						}
 						auto decision = Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 						if (!askedAt || a_now - *askedAt >= DOOR_RETRY) {
@@ -755,6 +798,13 @@ namespace FriendBotPlan
 							decision.action = Action::kPickDoor;
 						}
 						return decision;
+					}
+					if (searchFromUs && CanTravel(a_now) && Distance(a_facts.door->at, a_facts.us) > DOOR_NEAR_ENOUGH) {
+						// Never seen here (a fresh follow, a walkto errand), and the door that leads to them a long walk
+						// off: the mod's travel first.
+						return Travel(a_now, std::format("the leader is elsewhere, was never seen here, and the load door here that leads where they are "
+														 "({:08X}) is {:.0f} away",
+												 a_facts.door->ref, Distance(a_facts.door->at, a_facts.us)));
 					}
 					door = a_facts.door;
 					searchSince.reset();
@@ -791,12 +841,19 @@ namespace FriendBotPlan
 						doorProgressAt = a_now;
 					}
 					if (a_now - doorProgressAt >= DOOR_NO_PROGRESS) {
-						// Not reached: given up on, and another door looked for (none: the mod's travel, or a pause).
+						// Not reached: given up on. With travel, the mod's travel at once (the next door is as likely out
+						// of reach as this one: the live rig gave up on two in a row outside Corvega); else another door
+						// looked for, or a pause.
 						const auto ref = door->ref;
 						GiveUpDoor();
+						if (CanTravel(a_now)) {
+							return Travel(a_now, std::format("door {:08X} could not be reached ({} s without getting nearer)", ref,
+													 std::chrono::duration_cast<std::chrono::seconds>(DOOR_NO_PROGRESS).count()),
+								TravelKind::kDoor);
+						}
 						pauseWhy = std::format("door {:08X} could not be reached ({} s without getting nearer): looking for another", ref,
 									   std::chrono::duration_cast<std::chrono::seconds>(DOOR_NO_PROGRESS).count()) +
-						           WalkOnly();
+						           WalkOnly(a_now);
 						return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 					}
 					if (!issued || a_now - *issued >= FOLLOW_RENEW) {
@@ -809,10 +866,10 @@ namespace FriendBotPlan
 					if (tries >= DOOR_TRIES) {
 						const auto ref = door->ref;
 						GiveUpDoor();
-						if (CanTravel()) {
-							return Travel(a_now, std::format("door {:08X} did not take us through after {} tries", ref, DOOR_TRIES));
+						if (CanTravel(a_now)) {
+							return Travel(a_now, std::format("door {:08X} did not take us through after {} tries", ref, DOOR_TRIES), TravelKind::kDoor);
 						}
-						pauseWhy = std::format("door {:08X} did not take us through after {} tries", ref, DOOR_TRIES) + WalkOnly();
+						pauseWhy = std::format("door {:08X} did not take us through after {} tries", ref, DOOR_TRIES) + WalkOnly(a_now);
 						return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 					}
 					++tries;
@@ -830,7 +887,7 @@ namespace FriendBotPlan
 			searchSince.reset();
 			failedDoors.clear();
 			if (!a_facts.hostKnown || !a_facts.hostHere) {
-				if (CanTravel() && a_facts.hostKnown) {
+				if (CanTravel(a_now) && a_facts.hostKnown) {
 					if (!notHereSince) {
 						notHereSince = a_now;
 					}
@@ -838,13 +895,26 @@ namespace FriendBotPlan
 						return Travel(a_now, "the leader is out of range (their stand-in is not in our loaded area)");
 					}
 				}
-				pauseWhy = a_facts.hostKnown ? "the host's stand-in is not here" + WalkOnly() : std::string{ "no host in the session" };
+				pauseWhy = a_facts.hostKnown ? "the host's stand-in is not here" + WalkOnly(a_now) : std::string{ "no host in the session" };
 				return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 			}
 			notHereSince.reset();
-			// With the leader again. The travels made stay counted: TRAVEL_TRIES is for the whole follow.
+			// With the leader again. The travels made stay counted: TRAVEL_TRIES is for any TRAVEL_WINDOW.
 			travelAt.reset();
+			// Kept up with the leader for KEPT_UP since a counted travel: it gained something (Wasted starts over).
+			if (countedAt && Distance(a_facts.hostAt, a_facts.us) <= a_facts.radius + KEPT_UP_MARGIN) {
+				if (!keptUpSince) {
+					keptUpSince = a_now;
+				} else if (a_now - *keptUpSince >= KEPT_UP) {
+					wasted = 0;
+					countedAt.reset();
+					keptUpSince.reset();
+				}
+			} else {
+				keptUpSince.reset();
+			}
 			const bool entering = state != State::kFollow;
+			const bool newLeader = issued && a_facts.hostActor != issuedFor;
 			bool       renew = entering || !issued || a_facts.hostActor != issuedFor || a_facts.radius != issuedRadius || a_facts.speed != issuedSpeed;
 			if (!renew) {
 				const auto age = a_now - *issued;
@@ -860,42 +930,96 @@ namespace FriendBotPlan
 			issuedRadius = a_facts.radius;
 			issuedSpeed = a_facts.speed;
 			return { Action::kFollowHost,
-				entering ? std::format("follow {:08X} on a {} package, {:.0f} away", a_facts.hostActor, Name(mode), Distance(a_facts.hostAt, a_facts.us)) : std::string{} };
+				entering ? std::format("follow {:08X} on a {} package, {:.0f} away", a_facts.hostActor, Name(mode), Distance(a_facts.hostAt, a_facts.us)) : std::string{},
+				entering || newLeader };
 		}
 
 	private:
+		// The mod's travels made in the TRAVEL_WINDOW before a_now.
+		[[nodiscard]] int RecentTravels(Clock::time_point a_now) const
+		{
+			return static_cast<int>(std::ranges::count_if(travelTimes, [&](Clock::time_point a_at) { return a_now - a_at < TRAVEL_WINDOW; }));
+		}
+
 		// Play-along may still use the mod's travel to the leader: asked for (follow N travel), and fewer than TRAVEL_TRIES
-		// made since the follow began.
-		[[nodiscard]] bool CanTravel() const { return along && allowTravel && travels < TRAVEL_TRIES; }
+		// made in the last TRAVEL_WINDOW.
+		[[nodiscard]] bool CanTravel(Clock::time_point a_now) const
+		{
+			return along && allowTravel && !travelGivenUp && refusedWhy.empty() && RecentTravels(a_now) < TRAVEL_TRIES;
+		}
+
+		// The travels in a row that gained nothing, counting the last one if a new one (stuck or door) is asked for within
+		// TRAVEL_GAIN of it.
+		[[nodiscard]] int Wasted(Clock::time_point a_now) const
+		{
+			return countedAt && a_now - *countedAt < TRAVEL_GAIN ? wasted + 1 : 0;
+		}
 
 		// Why play-along pauses where a travel would reach the leader: nothing while it may still travel, or for the friend
 		// bot of old.
-		[[nodiscard]] std::string WalkOnly() const
+		[[nodiscard]] std::string WalkOnly(Clock::time_point a_now) const
 		{
-			if (!along || CanTravel()) {
+			if (!along || CanTravel(a_now)) {
 				return {};
 			}
-			return allowTravel ? std::format(" (walking only: the {} travels this follow allows are used)", TRAVEL_TRIES) :
+			if (allowTravel && !refusedWhy.empty()) {
+				return std::format(" (walking only: the mod's travel was refused: {})", refusedWhy);
+			}
+			if (allowTravel && travelGivenUp) {
+				return std::format(" (walking only: {} travels in a row gained nothing)", TRAVELS_WITHOUT_GAIN);
+			}
+			return allowTravel ? std::format(" (walking only: the {} travels allowed in {} min are used)", TRAVEL_TRIES,
+									 std::chrono::duration_cast<std::chrono::minutes>(TRAVEL_WINDOW).count()) :
 			                     std::string{ " (walking only: follow N travel allows the mod's travel)" };
 		}
 
 		// Play-along, with CanTravel: the leader can't be walked to (a_why): the mod's own travel to them, once every
 		// TRAVEL_RETRY (it lands with a load, which pauses the bot). After the last one the bot only walks (CanTravel).
-		Decision Travel(Clock::time_point a_now, std::string a_why)
+		// a_kind: only a stuck or a door travel can be one that gained nothing (a leader gone off by fast travel twice in a
+		// minute is followed each time); one to another floor (TravelWhenStuck) is right whatever came before, so it is
+		// counted neither against TRAVEL_TRIES nor as one that gained nothing, FLOOR_TRAVELS of them at most in a follow.
+		Decision Travel(Clock::time_point a_now, std::string a_why, TravelKind a_kind = TravelKind::kLost)
 		{
 			door.reset();
 			arrivedFrom.reset();
 			if (travelAt && a_now - *travelAt < TRAVEL_RETRY) {
-				pauseWhy = std::format("waiting for the travel to player {} to land", player);
+				pauseWhy = retryWhy.empty() ? std::format("waiting for the travel to player {} to land", player) : retryWhy;
+				return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
+			}
+			const bool judged = a_kind == TravelKind::kStuck || a_kind == TravelKind::kDoor;
+			const int  wastedNow = judged ? Wasted(a_now) : wasted;
+			if (judged && wastedNow >= TRAVELS_WITHOUT_GAIN) {
+				// A third stuck or door travel asked for within TRAVEL_GAIN of the last, twice over: travelling does not help
+				// here (the bot lands and is lost again at once). No more for this follow.
+				travelGivenUp = true;
+				pauseWhy = std::format("{}: no travel, as the last {} gained nothing (each needed again within {} min)", a_why, TRAVELS_WITHOUT_GAIN,
+							   std::chrono::duration_cast<std::chrono::minutes>(TRAVEL_GAIN).count()) +
+				           WalkOnly(a_now);
 				return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 			}
 			++travels;
 			travelAt = a_now;
+			retryWhy.clear();
+			keptUpSince.reset();
+			undo = Undo{ a_kind, wasted, countedAt };
+			std::string counted;
+			if (a_kind == TravelKind::kFloor) {
+				++floorTravels;
+				counted = std::format("the leader on another floor: not counted; {} of {} such in this follow", floorTravels, FLOOR_TRAVELS);
+			} else {
+				if (judged) {
+					wasted = wastedNow;
+					countedAt = a_now;
+				}
+				std::erase_if(travelTimes, [&](Clock::time_point a_at) { return a_now - a_at >= TRAVEL_WINDOW; });
+				travelTimes.push_back(a_now);
+				counted = std::format("{} of {} in {} min", travelTimes.size(), TRAVEL_TRIES, std::chrono::duration_cast<std::chrono::minutes>(TRAVEL_WINDOW).count());
+			}
 			state = State::kPaused;
 			pauseWhy = std::format("travelling to player {}", player);
 			pauseLogged = pauseWhy;
 			issued.reset();
-			return { Action::kTravelToHost, std::format("{}: the mod's travel to player {} (as the teleport key's hold; try {} of {})", a_why, player, travels, TRAVEL_TRIES) };
+			return { Action::kTravelToHost, std::format("{}: the mod's travel to player {} (as the teleport key's hold; {})", a_why, player, counted) };
 		}
 
 		static std::string PauseReason(const Facts& a_facts)
@@ -983,6 +1107,21 @@ namespace FriendBotPlan
 		bool                             along = false;        // SetAlong
 		bool                             allowTravel = false;  // SetAlong's a_allowTravel (follow N travel)
 		int                              travels = 0;          // the mod's travels to the leader since this follow began (SetAlong)
+		std::vector<Clock::time_point>   travelTimes;          // those in the last TRAVEL_WINDOW (CanTravel)
+		int                              wasted = 0;           // travels in a row before the last that gained nothing (Wasted)
+		bool                             travelGivenUp = false;  // TRAVELS_WITHOUT_GAIN reached: no more travels this follow
+		std::optional<Clock::time_point> countedAt;            // the last travel counted (not one to another floor): Wasted
+		int                              floorTravels = 0;     // travels to the leader on another floor this follow (FLOOR_TRAVELS)
+		std::optional<Clock::time_point> keptUpSince;          // beside the leader since, after the last travel (KEPT_UP)
+		struct Undo
+		{
+			TravelKind                       kind = TravelKind::kLost;
+			int                              wasted = 0;
+			std::optional<Clock::time_point> countedAt;
+		};
+		std::optional<Undo>              undo;                  // what the last travel counted, for TravelRefused
+		std::string                      refusedWhy;            // Party refused a travel for good (Survival; TravelRefused): walking only this follow
+		std::string                      retryWhy;              // Party refused a travel for a moment (TravelRefused): the pause line until the next try
 		std::optional<Clock::time_point> travelAt;
 		std::optional<Clock::time_point> notHereSince;        // the leader's stand-in gone from our loaded area in the same place
 		std::optional<Clock::time_point> searchSince;         // the first ask for a door, this search (no door by NO_DOOR_GRACE: none)
@@ -1012,13 +1151,49 @@ namespace FriendBotPlan
 		}
 
 		// Play-along's stuck moves gave up (PlayAlongPlan::Unstick): the mod's travel to the leader when this follow may
-		// still use it (Action::kTravelToHost, or a pause while the last travel lands); nothing (kNone) otherwise.
-		Decision TravelWhenStuck(Clock::time_point a_now, std::string a_why)
+		// still use it (Action::kTravelToHost, or a pause while the last travel lands); nothing (kNone) otherwise. a_heightApart:
+		// the leader's height less ours; past FLOOR_APART either way the travel is one to another floor (TravelKind::kFloor),
+		// made while FLOOR_TRAVELS allow, whatever the cap.
+		Decision TravelWhenStuck(Clock::time_point a_now, std::string a_why, float a_heightApart = 0.0f)
 		{
-			if (!CanTravel()) {
+			if (along && allowTravel && refusedWhy.empty() && std::abs(a_heightApart) > FLOOR_APART && floorTravels < FLOOR_TRAVELS) {
+				return Travel(a_now, std::format("{} (the leader {:.0f} {})", a_why, std::abs(a_heightApart), a_heightApart > 0.0f ? "above" : "below"), TravelKind::kFloor);
+			}
+			if (!CanTravel(a_now)) {
 				return {};
 			}
-			return Travel(a_now, std::move(a_why));
+			return Travel(a_now, std::move(a_why), TravelKind::kStuck);
+		}
+
+		// The travel the last Decision asked for was refused (Party::TeleportTo; a_reason is Party's why, in English): it is
+		// taken off every count. A lasting refusal (a_lasting: Survival) means this follow walks only from now on: Party
+		// refuses the same way every time, and a try each frame was a let-go, a log line and a HUD notice each frame. Any
+		// other (a menu, a scene, the leader in a memory) passes: travelAt is kept, so Travel's TRAVEL_RETRY spaces the next try.
+		void TravelRefused(std::string a_reason, bool a_lasting)
+		{
+			if (!undo) {
+				return;
+			}
+			if (undo->kind == TravelKind::kFloor) {
+				--floorTravels;
+			} else {
+				if (!travelTimes.empty()) {
+					travelTimes.pop_back();
+				}
+				wasted = undo->wasted;
+				countedAt = undo->countedAt;
+			}
+			--travels;
+			undo.reset();
+			const std::string reason = a_reason.empty() ? std::string{ "refused" } : std::move(a_reason);
+			if (a_lasting) {
+				refusedWhy = reason;
+				pauseWhy = std::format("the mod's travel to player {} was refused ({}): walking only for this follow", player, reason);
+				return;
+			}
+			retryWhy = std::format("the mod's travel to player {} was refused ({}): trying again in {} s", player, reason,
+				std::chrono::duration_cast<std::chrono::seconds>(TRAVEL_RETRY).count());
+			pauseWhy = retryWhy;
 		}
 	};
 }
