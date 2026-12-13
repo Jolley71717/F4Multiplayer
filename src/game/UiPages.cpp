@@ -16,6 +16,7 @@
 #include "game/WeaponFire.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
+#include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "LocalAddress.h"
 #include "net/Session.h"
@@ -1381,7 +1382,13 @@ namespace UiPages
 				WeaponFire::SetHandThrowables(settings.grenadeInHand);
 			} else if (key == "bFriendShotTrails") {
 				WeaponFire::SetShotTrails(settings.friendShotTrails);
+			} else if (key == "bEngineMovement") {
+				// [beta] At once, as the dev command puppetdrive move switches it (any thread; each live puppet changes mode
+				// on its next update). Refused, and logged, when the movement step could not be hooked: the row still shows
+				// what the ini holds.
+				Puppets::SetEngineDriven(settings.engineMovement);
 			}
+			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded.
 		}
 
 		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)

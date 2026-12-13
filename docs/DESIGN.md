@@ -316,7 +316,10 @@
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
   **Engine-driven movement** (`src/game/EngineDrive.h`, game-free, tested; dev `puppetdrive move on|off`, off by default
-  until the rig compares it with the glide above). Everything up to here moves a puppet against the engine: our update
+  until the rig compares it with the glide above; players can turn it on as *[beta] New movement for other players*,
+  `bEngineMovement`, on the menu's Friends you see page, which switches it at once as the dev command does and is read at
+  start-up after the movement step is hooked. It is this game's own: nothing of it is sent, so friends need not match).
+  Everything up to here moves a puppet against the engine: our update
   puts it, and the engine's own step fights it. The engine moves every NPC this way (1.11.240): each actor's job
   (+DB9C00, ID 2234149, queued by +DB2BA0) runs the movement step +C66160 -> +C66910 (ID 2229759) first: the movement
   controller (Actor+0x318, slot 7) gives a speed, a movement direction and a turn; +D35520 and +D355C0 write the speed and
@@ -5022,8 +5025,10 @@ chain that shows it), how long its fragment waits, and which factions it turns o
 deep, too long, a big function entered over and over) or one that meets what it can't follow (a script that could not
 be read, parents that go round, a scene) is unknown, never "no effect".
 
-For now it only logs, and only with `bQuestClassifierShadow = true` in the ini (off by default), once, at the first
-game loaded: the engine binds quests' scripts from a queue it empties as a new or loaded game completes, so at data
+For now it only logs, and only with `bQuestClassifierShadow = true` in the ini (off by default; the menu's Game page
+sets it as *[beta] Quest classifier*, "logs its verdicts; changes nothing yet", and it takes effect at the next game
+loaded, since `OnGameLoaded` reads the switch at each load until it has run once a start of the game), once, at the first
+game loaded with it on: the engine binds quests' scripts from a queue it empties as a new or loaded game completes, so at data
 load few or none are bound, and facts read before any was make every verdict unknown. On the main thread it reads the
 game's quests, and from the VM the scripts bound to each and their properties (copied as the VM copies a variable,
 under its lock of the bound scripts); on a worker thread, each script's .pex through the game's own resource loader (the

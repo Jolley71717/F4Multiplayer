@@ -699,7 +699,7 @@ namespace QuestClassifierGame
 	void OnDataReady()
 	{
 		if (!On()) {
-			SetProgress("off (bQuestClassifierShadow = false in the ini)");
+			SetProgress("off (bQuestClassifierShadow = false: the menu's [beta] Quest classifier, or the ini; turned on, it judges at the next game loaded)");
 			return;
 		}
 		SetProgress("waiting for the first game loaded");

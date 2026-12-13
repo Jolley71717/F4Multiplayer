@@ -4,7 +4,8 @@
 #include <string>
 
 // The quest classifier (common/QuestClassifier.h) on the player's own load order, in shadow mode, when the ini asks for it
-// (bQuestClassifierShadow, off by default): at the first game loaded it judges every shared quest of the plugins other
+// (bQuestClassifierShadow, off by default; the menu's [beta] Quest classifier row sets it, and it is read at each game
+// loaded until it has run once): at the first game loaded with it on it judges every shared quest of the plugins other
 // than the four masters, stage by stage, and logs each verdict with the chain that shows it (one "QuestClassifier:" line a
 // stage, QuestClassifierReport.h words them, at most 5,000 of them). Nothing is applied: no stage is set, skipped, warned
 // of or held by what it says. With the developer channel on (the test rig) it also judges the masters' shared quests and

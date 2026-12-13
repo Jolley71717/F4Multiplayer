@@ -336,6 +336,8 @@ namespace Config
 				a_settings.crashReport = detail::ParseBool(value);
 			} else if (key == "bCallGuard") {
 				a_settings.callGuard = detail::ParseBool(value);
+			} else if (key == "bEngineMovement") {
+				a_settings.engineMovement = detail::ParseBool(value);
 			} else if (key == "bQuestClassifierShadow") {
 				a_settings.questClassifierShadow = detail::ParseBool(value);
 			} else if (key == "sLogLevel") {
