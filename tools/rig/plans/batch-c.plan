@@ -28,12 +28,18 @@ timeline both 'Drop3D|rebuild waits|GearClass|ItemRollHook|Puppets: .*(weapon|sw
 # The trace's between check: no frame work of ours (f4mp_frame), no disable and no rebuild of ours (f4mp_disable,
 # f4mp_reset3d_queued) inside the engine's job-list step +BD7240 (JobList_MainStep: the drain of +4C18D0, the queued tasks,
 # then the wait on the job lists). The whole step is the span: a little wider than "the drain's start to its wait".
+# The held 3D roots (etrace heldcheck, tools/rig/held3d.awk over the dumped CSV): the build marks f4mp_drop3d_hold (tag = the
+# held root's low 32 bits, extra = the reference's form ID; again on a restart) and f4mp_drop3d_release (the same root, 2 of
+# our frames later). Every hold is let go, and no Actor_Reset3D, Actor_Reset3DRun or AIProcess_Update3dModel row of a held
+# root's reference falls inside a JobList_MainStep span while it is held. The trace has no Set3D probe: those three are the
+# rows that rebuild or replace an actor's 3D (a *Set3D* probe, if the build has one, is read too). The filter is all: a
+# hold's tag is a root, not an actor. f4mp_reset3d_queued's extra (1 Face built at once from our frame, 0 queued) is counted.
 step 917-forced-cull
 run plans/batch.sh outpa
 expect exit 0 -- no suit left on from the step before
 run plans/batch.sh home
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
-run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,Actor_Reset3D,Actor_Reset3DRun players
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,f4mp_drop3d_hold,f4mp_drop3d_release,Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel all
 expect exit 0 -- the trace is on in both games
 run repro/standin-unseen-net.sh 'host vm'
 expect both order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'placed again, fresh stand-ins this hour' 'is shown again, after' 'placed again plain' 'left as it is' -- rebuild, placed, shown, plain, left, in order
@@ -51,7 +57,8 @@ dc vm enginetrace between JobList_MainStep f4mp_frame
 expect reply 'verdict=pass' -- vm: the same
 dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
 expect reply 'verdict=pass' -- no disable and no rebuild of ours inside it
-set R3D_CULL host 'enginetrace between JobList_MainStep Actor_Reset3D,Actor_Reset3DRun' 'inside=([0-9]+)'
+run plans/batch.sh etrace heldcheck 917-cull host
+expect exit 0 -- every held root let go, and no reset of a held stand-in inside the job-list step while held (held3d.awk; UNPROVEN or EMPTY fail too)
 expect host has 'EngineTrace: Actor_Reset3DRun (on|idle|off) calls=[1-9]' -- the reset probe saw the rebuilds
 report both 'disabled after waiting [0-9]+ s for the engine'
 report both 'changed again after standing'
@@ -59,7 +66,7 @@ report host 'rebuild waits: the engine would drop one asked now'
 
 step 917-forced-fade
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
-run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,Actor_Reset3D,Actor_Reset3DRun players
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,f4mp_drop3d_hold,f4mp_drop3d_release,Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel all
 expect exit 0
 walkrel vm host 226 90
 dc host standindraw fade
@@ -78,7 +85,8 @@ dc host enginetrace between JobList_MainStep f4mp_frame
 expect reply 'verdict=pass' -- no frame work of ours inside the engine's job-list step
 dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
 expect reply 'verdict=pass' -- no disable and no rebuild of ours inside it
-set R3D_FADE host 'enginetrace between JobList_MainStep Actor_Reset3D,Actor_Reset3DRun' 'inside=([0-9]+)'
+run plans/batch.sh etrace heldcheck 917-fade host
+expect exit 0 -- the same through the fade's rebuilds
 report host 'disabled after waiting [0-9]+ s for the engine'
 report host 'changed again after standing'
 
@@ -142,7 +150,7 @@ walkrel vm host 250 90
 run plans/batch.sh etrace off 917-apart
 
 step 917-cell-change
-run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,Actor_Reset3D,Actor_Reset3DRun players
+run plans/batch.sh etrace on JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued,f4mp_drop3d_hold,f4mp_drop3d_release,Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel all
 expect exit 0
 waitfor host 'placed again|a fresh stand-in again, retry' 180
 coc host qasmoke
@@ -153,7 +161,8 @@ dc host enginetrace between JobList_MainStep f4mp_frame
 expect reply 'verdict=pass' -- no frame work of ours inside the engine's job-list step across the cell change
 dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
 expect reply 'verdict=pass' -- no disable and no rebuild of ours inside it
-set R3D_CELL host 'enginetrace between JobList_MainStep Actor_Reset3D,Actor_Reset3DRun' 'inside=([0-9]+)'
+run plans/batch.sh etrace heldcheck 917-cell host
+expect exit 0 -- the same across the cell change
 expect host none 'disabling it now.*a rebuild we asked for still on its way' -- never disabled while a rebuild of ours loads
 expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every stand-in replaced here ended
 report host 'went with its cell|lost its handle|marked for deletion by its id'
@@ -374,7 +383,7 @@ run plans/batch.sh home
 run plans/batch.sh etrace on Actor_MoveStep,Actor_ApplyMovementDelta players none
 expect exit 0
 run plans/batch.sh stairs off
-expect exit 0 -- move off: up and down the stairs within the V bars
+expect exit 0 skip 3 -- move off: up and down the stairs within the V bars (exit 3: no stairs at STAIRS_AT, skipped)
 run plans/batch.sh etrace off 945-stairs-off
 
 step 945-stairs-on
@@ -382,7 +391,7 @@ run plans/batch.sh home
 run plans/batch.sh etrace on Actor_MoveStep,Actor_ApplyMovementDelta players none
 expect exit 0
 run plans/batch.sh stairs on
-expect exit 0 -- move on: within the V bars, placedAir at most a twentieth of moved on the stairs
+expect exit 0 skip 3 -- move on: within the V bars, placedAir at most a twentieth of moved on the stairs (exit 3: skipped)
 run plans/batch.sh etrace off 945-stairs-on
 
 step 945-swim-off
@@ -390,7 +399,7 @@ run plans/batch.sh home
 run plans/batch.sh etrace on Actor_Swim players
 expect exit 0
 run plans/batch.sh swim off
-expect exit 0 -- move off: the stand-in's controller state is 0 after its friend jumps out of the water
+expect exit 0 skip 3 -- move off: the stand-in's controller state is 0 after its friend jumps out of the water (exit 3: no water at SWIM_AT, skipped)
 run plans/batch.sh etrace off 945-swim-off
 
 step 945-swim-on
@@ -398,18 +407,18 @@ run plans/batch.sh home
 run plans/batch.sh etrace on Actor_Swim players
 expect exit 0
 run plans/batch.sh swim on
-expect exit 0 -- move on: the controller state is 0 after the jump out too
+expect exit 0 skip 3 -- move on: the controller state is 0 after the jump out too (exit 3: skipped)
 run plans/batch.sh etrace off 945-swim-on
 dc host puppetdrive
 expect reply 'swimStarts=[1-9][0-9]*/[0-9]+ swimStops=[1-9][0-9]*/[0-9]+' -- the engine's swim started and stopped
 expect host has 'EngineTrace: Actor_Swim (on|idle|off) calls=[1-9]' -- SetSwimming ran for the stand-in
 expect host has 'Puppets: FF[0-9A-F]{6} starts swimming as its friend swims' -- the start logged
 expect host has 'Puppets: FF[0-9A-F]{6} stops swimming as its friend no longer does' -- the stop logged
-dc host puppetdrive move off
-expect reply 'move=off' -- back to the default after the test
 
 # ==== 944: the workshop review ======================================================================================================
 step 944-fresh-wire
+dc host puppetdrive move off
+expect reply 'move=off' -- the stand-in move back to its default after 945 (a skipped leg stops its step before it could)
 run plans/batch.sh home
 run plans/batch.sh etrace on Budget_AddObject,Budget_RemoveObject all
 expect exit 0
@@ -422,12 +431,10 @@ expect host has 'WorkshopSync: our wire [0-9A-F]{8} for a friend (goes before it
 
 # The whole logs, before the repair step restarts the VM's game: shadow lines only for the two FX armors; the load lines
 step 946-944-whole-logs
-run plans/batch.sh wholelog host only 'GearClass: [a-z ]+ differs: ' 'the class (000897FC|[0-9A-F]{2}02BBE9) '
-expect exit 0 -- the host's only disagreements: PowerArmorCoreGlow and DLC04PowerArmorShockFX
-run plans/batch.sh wholelog vm only 'GearClass: [a-z ]+ differs: ' 'the class (000897FC|[0-9A-F]{2}02BBE9) '
+run plans/batch.sh gearshadow host
+expect exit 0 -- the host's only disagreements: FXVault111ExitIdleLookUpInElevatorArmor and FX1stPersonGroggyWakeArmor (found by editor ID), never capped
+run plans/batch.sh gearshadow vm
 expect exit 0 -- the VM's too
-run plans/batch.sh wholelog host none 'GearClass: 200 disagreements logged this session'
-expect exit 0 -- never capped
 run plans/batch.sh wholelog vm has 'WorkshopSync: the console.s ScrapAll watched \([^)]*\): refused in a session on a friend.s game'
 expect exit 0 -- the VM watches ScrapAll from its load
 

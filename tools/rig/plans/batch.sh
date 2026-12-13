@@ -89,11 +89,23 @@
 #   etrace on <probe,...> [players|all] [<ring probe,...>|none]   both games' engine trace (dev enginetrace): recording off,
 #              the ring cleared, only the ring probes kept in the ring (default: the probes; none: counts only), the actor
 #              filter set (default all), and recording on for the probes. Exit 0; 1 when a game answered with an error
-#   etrace off <tag>               both games' recording off and dumped (the per-probe EngineTrace lines into the log); each
-#              game's F4Multiplayer_enginetrace.csv copied to etrace-<tag>-host.csv and -vm.csv in the run folder. Exit 0
+#   etrace off <tag>               both games' recording off, their status kept (etrace-<tag>-<who>.status: dropped= lost=)
+#              and dumped (the per-probe EngineTrace lines into the log); each game's F4Multiplayer_enginetrace.csv copied to
+#              etrace-<tag>-host.csv and -vm.csv in the run folder. Exit 0
+#   etrace heldcheck <tag> [host|vm|both]   917's held 3D roots in that trace (tools/rig/held3d.awk): every
+#              f4mp_drop3d_hold let go by an f4mp_drop3d_release of the same root (tag), and no Actor_Reset3D, Actor_Reset3DRun,
+#              AIProcess_Update3dModel (or *Set3D*) row of a held root's reference (the hold's extra) inside a JobList_MainStep
+#              span while it is held. Exit 0 PASS; 1 FAIL; 3 EMPTY (no hold or no job-list step); 4 UNPROVEN (the ring dropped
+#              or lost rows); 2 no trace kept. The trace needs those probes in its ring and the filter all
+#   etrace selftest                held3d.awk on fixtures (pass, a drop inside the drain, unpaired, empty): touches no game
 #   wholelog <host|vm> has|none <regex>   that game's whole plugin log from its start (lines before the plan's run mark too:
 #              load-time lines): exit 0 when a line matches (has) or none does (none), 1 not, 2 when the log could not be read
 #   wholelog <host|vm> only <regex> <allowed>   exit 0 when every line matching regex also matches allowed, 1 not
+#   gearshadow <host|vm>           every "GearClass: ... differs" line of that game's whole plugin log names one of the two FX
+#              armors the class differs on by design (FXVault111ExitIdleLookUpInElevatorArmor, FX1stPersonGroggyWakeArmor),
+#              their form IDs found by editor ID at run time: the game's dev forms 29, else their ARMO records in the host's
+#              Fallout4.esm (read only; load index 00 in both games). Exit 0; 1 another form's line or the 200-line cap; 2 no
+#              form or no log
 #   lvlroll    leveled items rolled in the host's game: three raiders placed by the host's console (placeatme EncRaider02 3,
 #              said; their gear comes from leveled lists), then disabled and deleted by console. The item-roll counters of
 #              both games (itemPickLevels, itemUseAllLevels) are printed before and after. Exit 0 once placed; 2 none placed
@@ -113,11 +125,11 @@
 #   stairs off|on                  the host's `puppetdrive move off|on`; the VM walks up the stairs at STAIRS_AT ("x1 y1 x2
 #              y2", from x1 y1 to x2 y2 and back: real movement), both games traced (`trace start 240 probe`). Exit 0 when the
 #              host's stand-in meets jitter.awk's V bars and, with move on, placedAir rose by at most a twentieth of moved; 1
-#              not; 3 when the walk rose under 40 u (no stairs there); 2 no scene
+#              not; 3 skipped: the untraced walk up first rose under 40 u (no stairs there, a "skipped:" line); 2 no scene
 #   swim off|on                    the host's `puppetdrive move off|on`; the VM walks into the river at SWIM_AT ("wx wy sx
 #              sy": the water, then the bank), swims, walks back out and jumps (real W and Space). Exit 0 when the host's
 #              stand-in's character controller state is 0 (on the ground) 4 s after (dev ccflags); 1 not; 3 the VM's player
-#              never swam (no water reached); 2 no scene
+#              never swam (skipped: no water there, a "skipped:" line); 2 no scene
 #   heirmove   a friend's stash in the host's crate, the crate moved over a cell edge: the host's crate built 450 u south of
 #              the edge y=90112 (setpos of both players and wsreport place, said); the VM walks to its copy and puts stimpaks
 #              and RadAway in (console additem, dev storage put); the host moves its crate 300 u past the edge (dev wsmove:
@@ -134,7 +146,33 @@
 #              has its copy, the VM's dev console runs ScrapAll. Exit 0 when the VM's scrapAllRefused rose and the host's
 #              generator and the VM's copy both still stand; 1 not; 2 no scene. The host scraps its generator after
 # An unknown command prints this header and touches no game (lib.sh, sourced below, turns the games' autosaves off)
-case "$1" in menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+# etrace selftest: held3d.awk on fixtures, before lib.sh (it touches no game). Exit 0 when each fixture gets its verdict.
+if [ "$1 $2" = "etrace selftest" ]; then
+	HA="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/held3d.awk"; T=$(mktemp -d); bad=0
+	H="seq,frame,probe,thread,main,tag,extra"
+	# a hold and its release; a held stand-in's Reset3DRun after the drain, another actor's inside it; a restart; Face at once
+	printf '%s\n' "$H" "1,10,JobList_MainStep,1,1,00000000,0" "2,10,Actor_Reset3DRun,1,1,0001A2B3,0" "3,10,JobList_MainStep,1,1,00000000,1" \
+		"4,10,f4mp_drop3d_hold,1,1,8A2C1F40,4278194943" "5,10,f4mp_reset3d_queued,1,1,FF0012FF,1" "6,11,JobList_MainStep,1,1,00000000,0" \
+		"7,11,Actor_Reset3DRun,1,1,0001A2B3,0" "8,11,JobList_MainStep,1,1,00000000,1" "9,11,f4mp_drop3d_hold,1,1,8A2C1F40,4278194943" \
+		"10,11,Actor_Reset3DRun,1,1,FF0012FF,0" "11,13,f4mp_drop3d_release,1,1,8A2C1F40,0" "12,14,JobList_MainStep,1,1,00000000,0" \
+		"13,14,Actor_Reset3D,1,1,FF0012FF,0" "14,14,JobList_MainStep,1,1,00000000,1" > "$T/pass.csv"
+	# the held stand-in's (FF0012FF = 4278194943) reset inside the drain while held
+	printf '%s\n' "$H" "1,10,f4mp_drop3d_hold,1,1,8A2C1F40,4278194943" "2,11,JobList_MainStep,1,1,00000000,0" "3,11,Actor_Reset3DRun,7,0,FF0012FF,0" \
+		"4,11,JobList_MainStep,1,1,00000000,1" "5,12,f4mp_drop3d_release,1,1,8A2C1F40,0" > "$T/inside.csv"
+	# a hold never let go, and a release of another root with no hold, both far from the trace's ends
+	printf '%s\n' "$H" "1,10,JobList_MainStep,1,1,00000000,0" "2,10,JobList_MainStep,1,1,00000000,1" "3,20,f4mp_drop3d_hold,1,1,8A2C1F40,4278194943" \
+		"4,30,f4mp_drop3d_release,1,1,11111111,0" "5,40,JobList_MainStep,1,1,00000000,0" "6,40,JobList_MainStep,1,1,00000000,1" > "$T/unpaired.csv"
+	# drain spans but no hold at all
+	printf '%s\n' "$H" "1,10,JobList_MainStep,1,1,00000000,0" "2,10,JobList_MainStep,1,1,00000000,1" > "$T/empty.csv"
+	for c in pass:0 inside:1 unpaired:1 empty:3; do
+		awk -f "$HA" "$T/${c%%:*}.csv" > "$T/out.txt"; rc=$?
+		if [ "$rc" = "${c##*:}" ]; then echo "ok   ${c%%:*}: $(tail -1 "$T/out.txt")"; else echo "BAD  ${c%%:*}: exit $rc, want ${c##*:}"; sed 's/^/     /' "$T/out.txt"; bad=1; fi
+	done
+	grep -q 'heldDropsInDrain=0 .*faceAtOnce=1 queued=0' < <(awk -f "$HA" "$T/pass.csv" | tail -1) || { echo "BAD  pass: the counts"; bad=1; }
+	grep -q 'restarts=1 ' < <(awk -f "$HA" "$T/pass.csv" | tail -1) || { echo "BAD  pass: the restart not counted"; bad=1; }
+	rm -rf "$T"; echo "etrace selftest: $([ $bad = 0 ] && echo ok || echo BAD)"; exit $bad
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=batch-$1
 . ./lib.sh
@@ -590,13 +628,30 @@ etrace)
 		exit $bad ;;
 	off)
 		tag=${3:-step}
-		for w in host vm; do dc $w "enginetrace off" >/dev/null; echo "$w: $(dc $w 'enginetrace dump' | cut -c1-200)"; done
+		for w in host vm; do dc $w "enginetrace off" >/dev/null; dc $w "enginetrace status" > "$OUTD/etrace-$tag-$w.status"; echo "$w: $(cut -c1-160 "$OUTD/etrace-$tag-$w.status") | $(dc $w "enginetrace dump" | cut -c1-160)"; done
 		sleep 1
 		cp -f "$HOST_F4SE/F4Multiplayer_enginetrace.csv" "$OUTD/etrace-$tag-host.csv" 2>/dev/null || echo "host: no F4Multiplayer_enginetrace.csv"
 		scp -q -i "$VM_KEY" "$VM_SSH:$VM_F4SE/F4Multiplayer_enginetrace.csv" "$OUTD/etrace-$tag-vm.csv" || echo "vm: no F4Multiplayer_enginetrace.csv"
 		echo "kept: $OUTD/etrace-$tag-host.csv, $OUTD/etrace-$tag-vm.csv"
 		exit 0 ;;
-	*) echo "etrace on <probe,...> [players|all] [<ring probe,...>|none] | etrace off <tag>"; exit 2 ;;
+	heldcheck)
+		tag=$3; ws=${4:-host}; [ "$ws" = both ] && ws="host vm"
+		[ -n "$tag" ] || { echo "etrace heldcheck <tag> [host|vm|both]"; exit 2; }
+		rc=0
+		for w in $ws; do
+			csv=$OUTD/etrace-$tag-$w.csv; st=$OUTD/etrace-$tag-$w.status
+			[ -s "$csv" ] || { echo "$w: no $csv (etrace off $tag first)"; rc=2; continue; }
+			dr=$(field "$(cat "$st" 2>/dev/null)" dropped); lo=$(field "$(cat "$st" 2>/dev/null)" lost)
+			{ head -1 "$csv"; tail -n +2 "$csv" | sort -t, -k1,1n; } | tr -d '\r' > "$csv.sorted"
+			out=$(awk -f "$RIG/held3d.awk" "$csv.sorted"); r=$?
+			echo "$out" | sed "s/^/$w: /"
+			if [ "${dr:-0}" != 0 ] || [ "${lo:-0}" != 0 ]; then echo "$w: UNPROVEN: the ring dropped ${dr:-?} and lost ${lo:-?} rows (a hold, a release or a drop may be missing)"; r=4
+			elif [ -z "$dr" ]; then echo "$w: UNPROVEN: no trace status kept ($st): dropped rows unknown"; r=4; fi
+			[ $r = 3 ] && echo "$w: EMPTY: no hold or no job-list step in the trace: nothing judged"
+			[ $r -gt $rc ] && rc=$r
+		done
+		exit $rc ;;
+	*) echo "etrace on <probe,...> [players|all] [<ring probe,...>|none] | etrace off <tag> | etrace heldcheck <tag> [host|vm|both] | etrace selftest"; exit 2 ;;
 	esac ;;
 wholelog)
 	who=$2; how=$3; re=$4; allow=$5
@@ -712,23 +767,31 @@ stairs)
 	r=$(dc host "puppetdrive move $mode"); case "$r" in error*|"") echo "puppetdrive move $mode: $r"; exit 2 ;; esac
 	ID=$(pid_of vm); [ -n "$ID" ] || { echo "the VM's player number not read"; exit 2; }
 	cnt() { dc host puppetdrive | sed 's/.* move=/move=/'; }
-	echo "the VM walks to the foot of the stairs ($x1, $y1) (real movement)"
+	# the spot first, untraced: the ground's height at the foot and at the top, read from the VM's pos as it stands there
+	echo "the VM walks to the foot of the stairs ($x1, $y1) and up to ($x2, $y2), untraced: the spot read first (real movement)"
 	rwalk vm "$x1" "$y1" 60 0.8 || echo "the walk there ended: $WALKED"
-	z1=$(field "$(dc vm pos)" z); c0=$(cnt)
+	z1=$(field "$(dc vm pos)" z); p1=$(pos_of vm)
+	rwalk vm "$x2" "$y2" 60 0.8 || echo "the walk up ended: $WALKED"
+	z2=$(field "$(dc vm pos)" z); p2=$(pos_of vm)
+	rise=$(awk -v a="$z1" -v b="$z2" 'BEGIN { if (a == "" || b == "") print ""; else printf "%d", b - a }')
+	echo "the spot: foot ($p1) z $z1, top ($p2) z $z2: ${rise:-?} u"
+	if ! is_int "$rise" || [ "${rise#-}" -lt 40 ]; then
+		rwalk vm "$x1" "$y1" 60 0.8 >/dev/null
+		echo "skipped: no stairs here: the walk from ($x1, $y1) to ($x2, $y2) rose ${rise:-?} u, under 40 (STAIRS_AT names another spot)"; exit 3
+	fi
+	rwalk vm "$x1" "$y1" 60 0.8 || echo "the walk back down ended: $WALKED"
+	c0=$(cnt)
+	echo "traced: up and down again (trace start 240 probe in both games)"
 	dc host "trace start 240 probe" >/dev/null; dc vm "trace start 240 probe" >/dev/null
 	rwalk vm "$x2" "$y2" 60 0.8 || echo "the walk up ended: $WALKED"
-	z2=$(field "$(dc vm pos)" z)
 	rwalk vm "$x1" "$y1" 60 0.8 || echo "the walk down ended: $WALKED"
 	trace_pair stairs-$mode; c1=$(cnt)
-	rise=$(awk -v a="$z1" -v b="$z2" 'BEGIN { if (a == "" || b == "") print ""; else printf "%d", b - a }')
-	echo "up the stairs: z $z1 -> $z2 (${rise:-?} u)"
 	ji=$(awk -f "$RIG/jitter.awk" -v who="ep$ID" -v label="stand-in as the host draws it (stairs, move $mode)" "$OUTD/stairs-$mode-host.csv" "$OUTD/stairs-$mode-vm.csv" 2>&1)
 	echo "$ji" | grep -E '^  (V|drive|engine-moved)' | cut -c1-300
 	m0=$(field "$c0" moved); m1=$(field "$c1" moved); a0=$(field "$c0" placedAir); a1=$(field "$c1" placedAir)
 	is_int "$m0" && is_int "$m1" && is_int "$a0" && is_int "$a1" || { echo "no moved= and placedAir= in the host's puppetdrive (a build without the engine move?): $(cut -c1-200 <<<"$c1")"; exit 2; }
 	dm=$((m1 - m0)); da=$((a1 - a0))
 	echo "the host's puppetdrive on the stairs: moved +$dm, placedAir +$da (after: $(grep -oE 'moved=[0-9]+ .*placedStill=[0-9]+' <<<"$c1" | head -1))"
-	is_int "$rise" && [ "${rise#-}" -ge 40 ] || { echo "the walk rose ${rise:-?} u: no stairs at STAIRS_AT ($x1 $y1 -> $x2 $y2)"; exit 3; }
 	bad=0
 	grep -qF '  V drawn vertical against' <<<"$ji" || { echo "no V line (too few frames moving up or down)"; bad=1; }
 	grep -F '  V drawn vertical against' <<<"$ji" | grep -q ' FAIL (bars' && { echo "the drawn height misses the V bars"; bad=1; }
@@ -745,15 +808,16 @@ swim)
 	swims() { local m; m=$(field "$(dc vm pos)" moveMode); [ -n "$m" ] && (( (16#$m & 0x400) != 0 )); }
 	state() { field "$(dc host "ccflags $S")" state; }
 	echo "the VM walks into the river at ($wx, $wy) (real movement)"
-	bash "$RIG/walkto.sh" vm "$wx" "$wy" 1.0 80 90 2>&1 | tail -1; dc vm "pad unplug" >/dev/null
+	timeout 150 bash "$RIG/walkto.sh" vm "$wx" "$wy" 1.0 80 90 2>&1 | tail -1; dc vm "pad unplug" >/dev/null
 	i=0; while ! swims && [ $i -lt 8 ]; do sleep 1; i=$((i + 1)); done
 	if ! swims; then
-		echo "the VM's player is not swimming at $(pos_of vm) (moveMode $(field "$(dc vm pos)" moveMode)): no water at SWIM_AT"
-		bash "$RIG/walkto.sh" vm "$sx" "$sy" 1.0 80 90 >/dev/null 2>&1; dc vm "pad unplug" >/dev/null; exit 3
+		p=$(dc vm pos)
+		timeout 150 bash "$RIG/walkto.sh" vm "$sx" "$sy" 1.0 80 90 >/dev/null 2>&1; dc vm "pad unplug" >/dev/null
+		echo "skipped: no water here: the VM's player at ($(field "$p" x), $(field "$p" y), z $(field "$p" z)) is not swimming (moveMode $(field "$p" moveMode), no swim bit 0400; SWIM_AT names another spot)"; exit 3
 	fi
 	sleep 6; echo "swimming: the host's stand-in $S controller state=$(state); $(dc host puppetdrive | grep -oE 'swimStarts=[0-9/]+ swimStops=[0-9/]+' | head -1)"
 	echo "the VM swims back to the bank at ($sx, $sy) and jumps (real movement and Space)"
-	bash "$RIG/walkto.sh" vm "$sx" "$sy" 1.0 80 90 2>&1 | tail -1; dc vm "pad unplug" >/dev/null
+	timeout 150 bash "$RIG/walkto.sh" vm "$sx" "$sy" 1.0 80 90 2>&1 | tail -1; dc vm "pad unplug" >/dev/null
 	dc vm focus >/dev/null; dc vm "key $VK_SPACE 80" >/dev/null; sleep 1.5; dc vm "key $VK_SPACE 80" >/dev/null; sleep 4
 	st=$(state)
 	echo "out of the water: the VM swims=$(swims && echo yes || echo no); the stand-in's controller state=$st (0 on the ground, 2 in the air, 5 swimming); $(dc host puppetdrive | grep -oE 'swimStarts=[0-9/]+ swimStops=[0-9/]+' | head -1)"
@@ -856,5 +920,36 @@ scrapall)
 	alive vm "$VG" && echo "the VM's copy stands" || { echo "the VM's copy $VG is gone: $(dc vm "refinfo $VG" | cut -c1-160)"; bad=1; }
 	echo "clean-up: the host scraps its generator (wsscrap)"; dc host "wsscrap $G" >/dev/null; sleep 3
 	exit $bad ;;
+gearshadow)
+	who=$2; case "$who" in host|vm) ;; *) echo "gearshadow <host|vm>"; exit 2 ;; esac
+	FX="FXVault111ExitIdleLookUpInElevatorArmor FX1stPersonGroggyWakeArmor"   # the two FX armors the class differs on by design
+	# esm_id <editorId>: the ARMO record's form ID in the host's Fallout4.esm (read only): its EDID subrecord's offset, the record
+	# header 24 bytes before it (type at +0, form ID at +12, little-endian). Fallout4.esm is load index 00 in every game
+	esm_id() {
+		local f="$HOST_GAME/Data/Fallout4.esm" p
+		p=$(LC_ALL=C grep -obUaP "EDID.\\x00$1\\x00" "$f" 2>/dev/null | head -1 | cut -d: -f1); is_int "$p" || return 1
+		[ "$(dd if="$f" bs=1 skip=$((p - 24)) count=4 2>/dev/null)" = ARMO ] || return 1
+		od -An -tx4 -j $((p - 12)) -N4 "$f" | tr -d ' \n' | tr a-f A-F
+	}
+	ids=""
+	for e in $FX; do
+		id=$(get "FX_$e")
+		if [ -z "$id" ]; then
+			id=$(dc "$who" "forms 29 $e" | grep -oE "[0-9A-F]{8}:$e:" | head -1 | cut -c1-8); how="$who's dev forms 29"
+			[ -n "$id" ] || { id=$(esm_id "$e"); how="Fallout4.esm on the host's disk (the game keeps no editor ID for it)"; }
+			[ -n "$id" ] || { echo "$e: no form found (dev forms 29, Fallout4.esm)"; exit 2; }
+			put "FX_$e" "$id"
+		else how="kept from an earlier read"; fi
+		echo "$e = $id ($how)"; ids="$ids|$id"
+	done
+	L=$(rlog "$who" | tr -d '\r'); [ -n "$L" ] || { echo "$who: the plugin log could not be read"; exit 2; }
+	hits=$(grep -E 'GearClass: [a-z ]+ differs: ' <<<"$L"); n=0; [ -n "$hits" ] && n=$(wc -l <<<"$hits")
+	bad=$(grep -vE "the class (${ids#|}) " <<<"$hits" | grep .)
+	echo "$who: $n GearClass disagreement lines in the whole plugin log; $( [ -n "$bad" ] && wc -l <<<"$bad" || echo 0) of other forms"
+	[ -n "$hits" ] && head -4 <<<"$hits" | cut -c1-240
+	rc=0
+	[ -n "$bad" ] && { echo "not the FX armors:"; head -5 <<<"$bad" | cut -c1-240; rc=1; }
+	grep -q 'GearClass: 200 disagreements logged this session' <<<"$L" && { echo "the 200-line cap was reached"; rc=1; }
+	exit $rc ;;
 *) exit 2 ;;
 esac
