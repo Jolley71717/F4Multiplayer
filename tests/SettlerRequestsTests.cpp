@@ -54,6 +54,9 @@ namespace
 		facts.pieceKnown = true;
 		facts.pieceOfBench = true;
 		facts.assignable = true;
+		facts.scripted = true;
+		facts.registered = true;
+		facts.playerAssignable = true;
 		return facts;
 	}
 
@@ -426,6 +429,27 @@ TEST("settler requests: the host's game refuses in order: the settlement, its be
 	facts = Fine();
 	facts.assignable = false;  // a chair, a wall
 	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+}
+
+TEST("settler requests: the host's game assigns only what the game's own command would: a scripted, registered piece open to the player")
+{
+	auto facts = Fine();
+	facts.scripted = false;  // no workshop object script: the script's assignment would take nothing
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+	facts = Fine();
+	facts.registered = false;  // the script's workshopID still -1: AssignActorToObject would do nothing, silently
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+	facts = Fine();
+	facts.playerAssignable = false;  // the data's NoAssignment pieces: the game's own command shows its refusal message
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+	// A piece that isn't the bench's own is still "no such piece", whatever its script says.
+	facts.pieceOfBench = false;
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNoSuchPiece);
+	// The settler's reasons come first.
+	facts = Fine();
+	facts.playerAssignable = false;
+	facts.companion = true;
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNoSuchSettler);
 }
 
 TEST("settler requests: the console line names the workshop's own script, the settler and the piece")
