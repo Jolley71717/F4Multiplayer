@@ -3840,6 +3840,37 @@ namespace WorldSync
 		return std::ranges::any_of(aliases->aliasArray, [](const RE::BGSRefAliasInstanceData& a_entry) { return a_entry.alias && a_entry.alias->flags.all(RE::BGSBaseAlias::FLAGS::kEssential); });
 	}
 
+	namespace
+	{
+		// ExtraEssentialProtected's override byte (KillNamingNoKiller), and Actor::CalculateEssentialProtected.
+		constexpr std::size_t PROTECTED_OVERRIDE = 0x19;
+
+		void CalculateProtection(RE::Actor* a_actor)
+		{
+			static REL::Relocation<void (*)(RE::Actor*)> calculate{ REL::ID(2229621) };  // Actor::CalculateEssentialProtected +C5B2B0
+			calculate(a_actor);
+		}
+
+		// Protections lifted for a kill and not yet put back (it waits for the kill to land): the override each had before.
+		// Main thread only. Forgotten at a load or a session's end (Reset): a put-back still waiting carries its own.
+		std::unordered_map<std::uint32_t, std::uint8_t> protectionLifts;
+
+		// The override put back as it was before the lift, once the console's kill has run.
+		void PutBackProtection(std::uint32_t a_id, std::uint8_t a_before)
+		{
+			protectionLifts.erase(a_id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
+			const auto extra = actor ? actor->extraList.get() : nullptr;
+			if (!extra) {
+				return;
+			}
+			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
+				reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = a_before;
+			}
+			CalculateProtection(actor);
+		}
+	}
+
 	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift)
 	{
 		// The engine's own override of a reference's protection (ExtraEssentialProtected, extra data 0x17, as a script's
@@ -3848,31 +3879,35 @@ namespace WorldSync
 		// else its base's flag, else its aliases') before it asks whether the killer may kill it (CanKillMe +C5B410), so
 		// clearing Actor::boolFlags kProtected alone is undone there; the override is what that keeps.
 		static REL::Relocation<void (*)(RE::ExtraDataList*, bool)> overrideProtected{ REL::ID(2190654) };  // ExtraDataList::OverrideProtected +292AA0
-		static REL::Relocation<void (*)(RE::Actor*)>               calculate{ REL::ID(2229621) };          // Actor::CalculateEssentialProtected +C5B2B0
-		constexpr std::size_t                                      PROTECTED_OVERRIDE = 0x19;
 		if (KillBlasts::Refused(a_actor)) {
 			return false;  // the command would crash the game on this one and the hook that mends it is not in (KillBlast.h): it stands here
 		}
 		const auto                                                 extra = a_actor->extraList.get();
 		const bool lift = a_mayLift && extra && CopyKill::LiftsProtection(a_actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), IsEssential(a_actor));
-		std::uint8_t before = 0;  // none
+		const auto id = a_actor->GetFormID();
 		if (lift) {
-			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
-				before = reinterpret_cast<const std::uint8_t*>(data)[PROTECTED_OVERRIDE];
+			// The override as it was before any lift of ours: a kill tried again while one still waits to be put back reads
+			// the lifted one, which is not to be put back.
+			const auto [waiting, first] = protectionLifts.try_emplace(id, std::uint8_t{ 0 });  // none
+			if (first) {
+				if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
+					waiting->second = reinterpret_cast<const std::uint8_t*>(data)[PROTECTED_OVERRIDE];
+				}
 			}
 			overrideProtected(extra, false);
 		}
-		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
-		ConsoleQueue::Run(std::format("{:08X}.kill", a_actor->GetFormID()));
+		OurActs::Note(id, OurActs::By::kWorldSync, OurActs::Act::kKilled);
+		ConsoleQueue::Run(std::format("{:08X}.kill", id));
 		NpcSync::CountCommands(1);
 		if (lift) {
-			// Put back as it was at once (the kill is made in the console's call): a reference's override is kept in the
-			// save, and one brought back to life later (a death undone, a quest's resurrect) is protected as before. A kill
-			// the engine defers past this call finds it protected again and is refused; Spawns tries again (CopyKill::Book).
-			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
-				reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = before;
-			}
-			calculate(a_actor);
+			// Put back as it was once the kill has landed: a reference's override is kept in the save, and one brought back to
+			// life later (a death undone, a quest's resurrect) is protected as before. Not at once: the console's kill is
+			// queued and runs in Main::OnIdle's walk of the console queue (+C34794, ConsoleQueue), after this frame's work: put
+			// back here, the kill found the copy protected again and was refused, every try (CopyKill::Book). The kill is done
+			// in the command's call (the console's Kill +5C03D0, ID 2204420, through Actor's kill +C61800, ID 2229715), so the
+			// override is put back as that walk ends. The command stays the console's: its death path, with the blast KillBlasts
+			// mends, is the one the rest of the mod is built on.
+			ConsoleQueue::AfterLanding([id, before = protectionLifts[id]] { PutBackProtection(id, before); });
 		}
 		return lift;
 	}
@@ -4333,6 +4368,7 @@ namespace WorldSync
 	void Reset()
 	{
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
+		protectionLifts.clear();  // a put-back still waiting carries its own (KillNamingNoKiller)
 		dead.Reset(Clock::now());
 		raises.Clear();
 		standUps.Clear();

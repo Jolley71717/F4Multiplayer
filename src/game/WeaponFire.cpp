@@ -25,6 +25,7 @@
 
 #include "game/ShotLoops.h"
 
+#include "MainThread.h"
 #include "Protocol.h"
 
 namespace WeaponFire
@@ -1868,8 +1869,8 @@ namespace WeaponFire
 			return *reinterpret_cast<const bool*>(reinterpret_cast<std::uintptr_t>(extra) + sizeof(RE::BSExtraData)) ? "on" : "off";
 		}
 
-		// Sets the ghost flag in the actor's extra data itself, which a save writes (the console's setghost takes a frame,
-		// and keeps its own count of the ghost: see AfterSave). Whether there was one to change.
+		// Sets the ghost flag in the actor's extra data itself, which a save writes (the engine's SetGhost keeps its own count
+		// of the ghost besides: see AfterSave). Whether there was one to change.
 		bool SetGhostData(RE::Actor* a_actor, bool a_on)
 		{
 			const auto extra = a_actor->extraList ? a_actor->extraList->GetByType(RE::EXTRA_DATA_TYPE::kGhost) : nullptr;
@@ -1899,9 +1900,9 @@ namespace WeaponFire
 			return a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
 		}
 
-		// What a copy's ghost reads a frame, and five, after we set it or took it off: whether the console's command
-		// takes at once or a frame later, and whether a ghost taken off stays off. For the log and the ghostsStuck count;
-		// a ghost still on is the ledger's to send setghost 0 again (TendLedger).
+		// What a copy's ghost reads a frame, and five, after we set it or took it off: whether it took (at once, made on the
+		// main thread; a frame later, through the console), and whether a ghost taken off stays off. For the log and the
+		// ghostsStuck count; a ghost still on is the ledger's to send setghost 0 again (TendLedger).
 		struct GhostReadback
 		{
 			std::uint32_t id = 0;  // the actor's form id
@@ -1913,10 +1914,10 @@ namespace WeaponFire
 		std::vector<GhostReadback> ghostReadbacks;
 		std::uint32_t              readbacksLogged = 0;
 
-		// The console's command on the actor (a loaded one: the caller found it). A ghost set goes into the ledger first,
-		// and is not set at all when the ledger has no room for it (a ghost nothing writes down would be the stuck ghost
-		// of old: the copy takes the blast instead, as one nobody runs does); one taken off is booked as sent, for the
-		// ledger to read back and send again if it stays. Whether the command went.
+		// The engine's SetGhost on the actor (a loaded one: the caller found it), through the console off the main thread. A
+		// ghost set goes into the ledger first, and is not set at all when the ledger has no room for it (a ghost nothing
+		// writes down would be the stuck ghost of old: the copy takes the blast instead, as one nobody runs does); one taken
+		// off is booked as sent, for the ledger to read back and send again if it stays. Whether it was set or sent.
 		bool SendGhost(RE::Actor* a_actor, bool a_on)
 		{
 			const auto formId = a_actor->GetFormID();
@@ -1930,7 +1931,16 @@ namespace WeaponFire
 					ledger.Sent(formId, frames);
 				}
 			}
-			ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
+			if (MainThread::IsMain()) {
+				// The engine's Actor::SetGhost (+C5D360, ID 2229669), here and now: all the console's SetGhost (+5CEDF0, ID
+				// 2204733) does with an actor, in its call. The command, queued, ran in the walk of the console queue after this
+				// frame's work and the frame's game update (ConsoleQueue), and the friend's explosion placed right after
+				// ShieldNear is in that update.
+				static REL::Relocation<void (*)(RE::Actor*, bool)> setGhost{ REL::ID(2229669) };
+				setGhost(a_actor, a_on);
+			} else {
+				ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
+			}
 			NpcSync::CountCommands(1);
 			if (readbacksLogged < 120) {
 				++readbacksLogged;
@@ -2317,7 +2327,7 @@ namespace WeaponFire
 
 	void HideGhostsFromSave()
 	{
-		// The console's setghost 0 lands a frame after it is sent, and the save is written in this frame: the ghost went
+		// A setghost 0 through the console (SendGhost off the main thread) lands after the save is written: the ghost went
 		// into the save, and whoever loaded it (a player who died loads their last save) found those enemies ghosts for
 		// good, their shots passing through; as ghosts already, they were never ours to clear again. So the flag the save
 		// writes is turned off for every ghost of ours still written down and loaded (EndAllShields and

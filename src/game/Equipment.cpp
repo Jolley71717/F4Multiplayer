@@ -1937,10 +1937,13 @@ namespace Equipment
 			}
 		} else {
 			// Never looked into: there is nothing to take out stack by stack, and the switch-in fills it from its base's
-			// container (a loot frame's pieces) as the actor gets in. The copy was emptied with the console as it was placed
-			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the console's emptying as before.
-			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the console", a_frame->GetFormID(), a_actor->GetFormID());
-			ConsoleQueue::Run(std::format("{:08X}.removeallitems", a_frame->GetFormID()));
+			// container (a loot frame's pieces) as the actor gets in. Emptied here and now with the engine's RemoveAllItems
+			// (+505E40, ID 2200985: InventoryStacks::MoveAll), which fills the list from the base's container first and then
+			// takes it all out, as the console's removeallitems (+5BE490, ID 2204390) does in its call. That command, queued,
+			// ran in the walk of the console queue after this frame's work (ConsoleQueue): the switch-in below had moved the
+			// base's pieces onto the actor by then.
+			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied now", a_frame->GetFormID(), a_actor->GetFormID());
+			InventoryStacks::MoveAll(a_frame);
 		}
 		// The actor's own: the engine's switch-in sounds the steal alarm when the frame, or else its cell, has an owner the
 		// actor is not. It gives a frame to the NPC getting out of it in the same way.
@@ -2235,7 +2238,10 @@ namespace Equipment
 				continue;
 			}
 			if (!Has(a_actor, item)) {
-				ConsoleQueue::Run(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), item));
+				// Given here and now (Give's AddInventoryItem, +502C70, ID 2200949), as the console's additem (+5BD760, ID
+				// 2204385) gives it in its call: the command, queued, ran in the walk of the console queue after this frame's
+				// work (ConsoleQueue), and the equip just below asked for a throwable the actor didn't have yet.
+				Give(a_actor, item, nullptr, 0, true);
 			}
 			if (const auto held = EngineHolds(a_actor, item)) {
 				LoadThrowable3D(a_actor, weapon, *held);

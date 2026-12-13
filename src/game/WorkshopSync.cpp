@@ -1935,8 +1935,11 @@ namespace WorkshopSync
 			}
 			const auto emptied = InventoryStacks::RemoveAllBut(&a_ref, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); });
 			if (!a_ref.inventoryList) {
-				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the console instead", a_ref.GetFormID());
-				ConsoleQueue::Run(std::format("{:08X}.removeallitems", a_ref.GetFormID()));
+				// The engine's RemoveAllItems (+505E40, ID 2200985: InventoryStacks::MoveAll) fills a list from the base's
+				// container itself before it takes it all out, here and now, as the console's removeallitems (+5BE490, ID
+				// 2204390) does in its call; that command, queued, landed after what went in right after (above).
+				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the engine's RemoveAllItems instead", a_ref.GetFormID());
+				InventoryStacks::MoveAll(&a_ref);
 			}
 			return emptied;
 		}
@@ -2145,7 +2148,11 @@ namespace WorkshopSync
 				return false;
 			}
 			if (HoldsItems(ref)) {
-				ConsoleQueue::Run(std::format("{:08X}.removeallitems {:08X}", ref->GetFormID(), workshop->GetFormID()));
+				// Into the workbench here and now, with the engine's RemoveAllItems (+505E40, ID 2200985: InventoryStacks::MoveAll),
+				// as the game's own scrap moves a piece's contents (Workshop::ScrapReference +393F30, ID 2195125, at +3941B8). The
+				// console's removeallitems, queued, ran in the walk of the console queue after this frame's work (ConsoleQueue):
+				// after the disable or the take-out just below, on a reference already on its way out.
+				InventoryStacks::MoveAll(ref, workshop);
 				REX::INFO("WorkshopSync: a friend scrapped {:08X}; what it held here went to workbench {:08X}", ref->GetFormID(), workshop->GetFormID());
 			}
 			if (takeOut) {
