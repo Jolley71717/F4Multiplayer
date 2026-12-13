@@ -404,12 +404,12 @@ tracewalk)
 	# ended within 60 u of their marks; 2 not
 	echo "set-up: both players to the start spot (console setpos)"; place host $HX $HY $HZ 45; place vm $((HX + 150)) $((HY + 100)) $HZ 45; sleep 4
 	rc=0
-	timeout 120 bash "$RIG/walkto.sh" vm $((HX + 150)) $((HY + 700)) 0.8 60 50 > "$OUTD/tracewalk-vm.txt" 2>&1 &
+	timeout 120 bash "$RIG/walkto.sh" vm $((HX + 150)) $((HY + 700)) 0.8 60 50 > "$OUTD/tracewalk-vm.txt" 2>&1 & vw=$!
 	echo "host out: $(timeout 120 bash "$RIG/walkto.sh" host $((HX + 400)) $HY 0.8 60 50 2>&1 | tail -1)" || rc=2
-	wait; echo "VM out: $(tail -1 "$OUTD/tracewalk-vm.txt")"
-	timeout 120 bash "$RIG/walkto.sh" vm $((HX + 150)) $((HY + 100)) 0.8 60 50 > "$OUTD/tracewalk-vm.txt" 2>&1 &
+	wait "$vw"; echo "VM out: $(tail -1 "$OUTD/tracewalk-vm.txt")"
+	timeout 120 bash "$RIG/walkto.sh" vm $((HX + 150)) $((HY + 100)) 0.8 60 50 > "$OUTD/tracewalk-vm.txt" 2>&1 & vw=$!
 	echo "host back: $(timeout 120 bash "$RIG/walkto.sh" host $HX $HY 0.8 60 50 2>&1 | tail -1)" || rc=2
-	wait; echo "VM back: $(tail -1 "$OUTD/tracewalk-vm.txt")"
+	wait "$vw"; echo "VM back: $(tail -1 "$OUTD/tracewalk-vm.txt")"
 	echo "host at $(pos_of host), VM at $(pos_of vm)"; exit $rc ;;
 *) exit 2 ;;
 esac
