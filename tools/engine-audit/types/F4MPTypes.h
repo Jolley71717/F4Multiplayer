@@ -15,7 +15,8 @@
 //   and is not applied.
 // - Facts only: no decompiled code, no comments copied from the game.
 // - Don't redefine a class CommonLibF4 has. If its layout is wrong or thin there, fix it in our fork, or add the fields
-//   in a struct of ours named <Class>_F4MP and say which class it overlays.
+//   in a struct of ours named <Class>_F4MP and say which class it overlays. An overlay is a type for reading only:
+//   it never goes on a function's `this` by itself, where the class keeps CommonLibF4's type.
 //
 // The plugin doesn't include this file. If the plugin itself needs a layout, it keeps its own (with the same
 // asserts), and this file mirrors it.

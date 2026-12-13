@@ -146,7 +146,6 @@ A typed read is a hint, not proof. A matching size proves the layout, not the na
 names as well as `padXXX`, so a hook still names and cites its own offsets. Functions reached through a second base
 class (a non-zero `this` adjustment) stay untyped.
 
-
 ### Adding a structure (a habit, not a project)
 
 CommonLibF4 maps about a tenth of the game's classes, so many structures the plugin works with (the task queue, the
@@ -155,6 +154,7 @@ engine fix maps one, the same pull request adds what it learned to `types/F4MPTy
 name, only fields read in the game's code with their +RVA, size and offset asserts, no decompiled code). Then
 `types.ps1` (both halves) and the dump again on a fresh copy, so the next look at that code reads names. Entries
 without a size assert aren't applied.
+
 ## What it can't check
 
 Whether a function does what its comment says. The facts file puts each comment beside the function's calls, text and
