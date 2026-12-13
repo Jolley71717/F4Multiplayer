@@ -231,8 +231,13 @@ liveload)
 	save=${2:?liveload <save>}; K="$STAGE/kept/$save"
 	[ -f "$HOST_SAVES/$save.fos" ] || { echo "no $save.fos in the host's Saves"; exit 2; }
 	for f in "$K"/F4Multiplayer.dev.*.session*; do [ -f "$f" ] && cp -f "$f" "$HOST_F4SE/" && echo "session file back: $(basename "$f")"; done
-	echo "host: console load $save"; dc host "console load $save" >/dev/null; sleep 12
-	wait_ingame host 120 || { echo "the host is not in the game 4 min after the load"; exit 2; }
+	c0=$(field "$(dc host status)" cell); echo "host: console load $save"; dc host focus >/dev/null; dc host "console load $save" >/dev/null; sleep 6; t0=$SECONDS
+	while [ $((SECONDS - t0)) -lt 180 ]; do   # the game asks first (unsaved progress): a real Enter, as loadsave does
+		if menu_open host MessageBoxMenu; then echo "host: a message box on the load, answered with a real Enter"; rkey host $VK_ENTER 200; sleep 2; continue; fi
+		s=$(dc host status); grep -q 'ingame=true' <<<"$s" && ! menu_open host LoadingMenu && { [ "$(field "$s" cell)" != "$c0" ] || [ $((SECONDS - t0)) -ge 30 ]; } && break
+		sleep 3
+	done
+	wait_ingame host 60 || { echo "the host is not in the game after the load"; exit 2; }
 	sleep 8; dc host "god on" >/dev/null
 	echo "host: $(dc host pos | cut -c1-140)"
 	if ! dc vm 'net status' | grep -q 'status=joined'; then echo "the VM was dropped by the load: it joins again"; (. "$RIG/rigops.sh"; ops_vm_join) || { echo "the VM did not join again"; exit 2; }; fi
