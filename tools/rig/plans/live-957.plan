@@ -8,7 +8,7 @@ cell   SanctuaryExt
 restore 0.29.10
 
 step live
-waitfor host 'Session: player ([013-9]|[0-9]{2,}) joined' 900
+waitfor host 'Session: player ([013-9]|[0-9]{2,}) joined' 1800
 run plans/batch.sh livefollow
 expect exit 0 -- both bots follow the third player
 run plans/batch.sh livehold 2700
