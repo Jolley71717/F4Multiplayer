@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T02:03:23+00:00",
+ "updated": "2026-12-13T02:17:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1122,6 +1122,14 @@
    "note": "Partly done: F10 shows each friend's distance and direction, but not on the marker itself.",
    "partial": "0.9.0",
    "desc": "Players asked for a friend's distance on their compass marker. Text drawn by the mod does not show up on the compass, which is why markers are plain shapes. Since 0.9.0, pressing F10 (iKeyWhere) prints each friend's distance and direction on screen, and pings name what they point at with its distance. We are still looking for a way to put the number on the marker."
+  },
+  {
+   "id": "58txk",
+   "title": "Config test fails on the 1.0 branch: bContainerGifts = true appended does not read as the missing key",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "592p",
