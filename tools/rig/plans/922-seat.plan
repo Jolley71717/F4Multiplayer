@@ -1,0 +1,42 @@
+# 922-seat.plan: 922.plan's seat step alone (its other steps passed at 0c4bbe6fc1; the seat's board pressed E from
+# 600 units away), with board walking to the bird first.
+title  922 seat only: borrowed frames: the loan holds as the lender walks away; a stuck send-out gets the player out
+pr     922
+cell   SanctuaryExt
+restore 0.29.10
+timeline both 'FrameLoans'
+
+step seat
+run plans/batch.sh outpa
+expect exit 0 -- no suit left on from the step before
+run plans/batch.sh home
+run plans/frameloan.sh newframe 00249849
+expect exit 0
+run plans/frameloan.sh bird
+expect exit 0
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh board
+expect exit 0 -- seated in the vertibird in the suit
+run plans/frameloan.sh endloan
+waitfor vm 'the engine.s exit waits while' 40
+wait 30
+expect vm none 'exit is run to its end at once' -- no forced run while seated
+expect vm none 'they are told so' -- no stuck notice while seated
+run plans/frameloan.sh unboard
+waitfor vm 'given back \(our player got out\)|exit is run to its end at once' 40
+wait 10
+run plans/frameloan.sh inpa
+expect exit 1 -- out of the suit
+run plans/frameloan.sh moves
+expect exit 0 -- the player moves after (the last run froze here)
+report vm 'exit is run to its end at once'
+
+run plans/batch.sh free
+expect exit 0 -- the VM's controls are back after the seated exit
+dc vm 'net status'
+expect reply 'loans: .* mended=[1-9]' -- the exit's mend counted
+
+final
+expect both none 'ANOTHER THREAD'
+report vm 'still in FF[0-9A-F]{6}'
