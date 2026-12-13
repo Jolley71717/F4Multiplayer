@@ -12,6 +12,7 @@
 #include "game/GraphChannels.h"
 #include "game/IdleRelease.h"
 #include "game/JumpTell.h"
+#include "game/LegsSpeed.h"
 #include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/PackageRelease.h"
@@ -270,6 +271,16 @@ namespace Puppets
 			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
 			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
 			std::optional<Channels>               fed;
+			// puppetdrive move on: the speed its body is drawn going, smoothed (LegsSpeed), which its locomotion starts and stops
+			// by (syncSpeed, this update's only) instead of its friend's reported speed.
+			LegsSpeed::State                      legsSpeed;
+			std::optional<float>                  syncSpeed;
+			// Legs still under a moving body (LegsSpeed::Look): its footsteps' slot (FootHook), the watch, and where and when
+			// its body was at the last look.
+			int                                   footSlot = -1;
+			LegsSpeed::Watch                      glideWatch;
+			std::optional<RE::NiPoint3>           watchAt;
+			std::chrono::steady_clock::time_point watchTime{};
 			// Crouched with its weapon away as DriveAnimation last found it: its graph's Speed is then the one its owner's own graph
 			// plays at that pace (Gait::GraphSpeed), written after the channels (PostChannelsHook).
 			bool                                  sneakWeaponAway = false;
@@ -734,6 +745,93 @@ namespace Puppets
 		// Player stand-ins whose graph was found moving while they should stand, or the other way round, and
 		// put back (see DriveAnimation): for the dev status line.
 		std::atomic<std::uint64_t> standInResyncs{ 0 };
+		std::atomic<std::uint64_t> glidesSeen{ 0 };  // LegsSpeed::Look's episodes: a person's copy moving with its legs still
+
+		// Footsteps (LegsSpeed::Watch): a puppet's graph's FootLeft and FootRight events, counted as Actor's
+		// BSTEventSink<BSAnimationGraphEvent> takes them (its ProcessEvent, slot 1, as GraphProbe hooks it; the event a
+		// locomotion clip sends as each foot lands). Every Actor's sink goes through FootHook once it is patched, so a
+		// footstep is matched against these slots without a lock (a puppet's sink's address, set by Register and cleared by
+		// Unregister) and anything else goes straight on.
+		constexpr std::size_t FOOT_SLOTS = 64;
+		std::array<std::atomic<std::uintptr_t>, FOOT_SLOTS> footSinks{};
+		std::array<std::atomic<std::uint32_t>, FOOT_SLOTS>  footCounts{};
+		using FootSinkFn = RE::BSEventNotifyControl (*)(RE::BSTEventSink<RE::BSAnimationGraphEvent>*, const RE::BSAnimationGraphEvent&,
+			RE::BSTEventSource<RE::BSAnimationGraphEvent>*);
+		constexpr std::size_t       FOOT_SINK_INDEX = 1;  // BSTEventSink<BSAnimationGraphEvent>::ProcessEvent
+		std::atomic<std::uintptr_t> footVtable{ 0 };
+		std::atomic<std::uintptr_t> footOriginal{ 0 };
+
+		std::uintptr_t SinkAddressOf(const RE::Actor* a_actor)
+		{
+			// Only arithmetic on the pointer (a base's offset): an actor already freed is never read.
+			return reinterpret_cast<std::uintptr_t>(static_cast<const RE::BSTEventSink<RE::BSAnimationGraphEvent>*>(a_actor));
+		}
+
+		RE::BSEventNotifyControl FootHook(RE::BSTEventSink<RE::BSAnimationGraphEvent>* a_this, const RE::BSAnimationGraphEvent& a_event,
+			RE::BSTEventSource<RE::BSAnimationGraphEvent>* a_source)
+		{
+			static const RE::BSFixedString footLeft{ "FootLeft" };
+			static const RE::BSFixedString footRight{ "FootRight" };
+			const char* tag = a_event.tag.c_str();
+			if (tag && (tag == footLeft.c_str() || tag == footRight.c_str())) {  // pooled strings: one pointer each
+				const auto sink = reinterpret_cast<std::uintptr_t>(a_this);
+				for (std::size_t i = 0; i < FOOT_SLOTS; ++i) {
+					if (footSinks[i].load(std::memory_order_relaxed) == sink) {
+						footCounts[i].fetch_add(1, std::memory_order_relaxed);
+						break;
+					}
+				}
+			}
+			return reinterpret_cast<FootSinkFn>(footOriginal.load(std::memory_order_acquire))(a_this, a_event, a_source);
+		}
+
+		// Actor's sink's slot through FootHook, once (the first puppet's class; a puppet of another class goes unwatched). If
+		// GraphProbe patched it first, ours calls its hook, which calls the game's; if after, its hook calls ours.
+		void InstallFootHook(RE::Actor* a_actor)
+		{
+			const auto sink = static_cast<RE::BSTEventSink<RE::BSAnimationGraphEvent>*>(a_actor);
+			const auto vtable = *reinterpret_cast<const std::uintptr_t*>(sink);
+			if (footVtable.load(std::memory_order_acquire) != 0) {
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * FOOT_SINK_INDEX;
+			const auto original = *reinterpret_cast<const std::uintptr_t*>(slot);
+			if (original == reinterpret_cast<std::uintptr_t>(&FootHook)) {
+				return;
+			}
+			footOriginal.store(original, std::memory_order_release);
+			footVtable.store(vtable, std::memory_order_release);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&FootHook));
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: counting footsteps through the graph event sink of vtable +{:X} (was +{:X})", vtable - base, original - base);
+		}
+
+		// A slot for a_actor's footsteps (-1: none free), its count from 0.
+		int ClaimFootSlot(const RE::Actor* a_actor)
+		{
+			const auto sink = SinkAddressOf(a_actor);
+			for (std::size_t i = 0; i < FOOT_SLOTS; ++i) {
+				if (footSinks[i].load(std::memory_order_relaxed) == sink) {
+					return static_cast<int>(i);
+				}
+			}
+			for (std::size_t i = 0; i < FOOT_SLOTS; ++i) {
+				std::uintptr_t free = 0;
+				if (footSinks[i].compare_exchange_strong(free, sink, std::memory_order_acq_rel)) {
+					footCounts[i].store(0, std::memory_order_relaxed);
+					return static_cast<int>(i);
+				}
+			}
+			return -1;
+		}
+
+		void FreeFootSlot(int a_slot, const RE::Actor* a_actor)
+		{
+			if (a_slot >= 0 && static_cast<std::size_t>(a_slot) < FOOT_SLOTS) {
+				auto expected = SinkAddressOf(a_actor);
+				footSinks[static_cast<std::size_t>(a_slot)].compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+			}
+		}
 
 		// With AI off nothing feeds the animation graph, so we do: Speed/Direction every frame,
 		// moveStart/moveStop when the remote player starts or stops, and jump events when they
@@ -820,8 +918,9 @@ namespace Puppets
 			// Sneaking, a humanoid's set-off is "moveStartAnimated" or "moveStart", whichever its graph has (MoveSync::NamesOf).
 			// A draw or a holster while it moves sends nothing: the graph enters the other locomotion as iSyncIdleLocomotion
 			// says, moving (MoveSync::Drive).
+			// With puppetdrive move on, by the speed its body is drawn going (LegsSpeed.h), not its friend's reported speed.
 			const auto step = MoveSync::Drive(
-				a_puppet.moving, a_puppet.nextResync, motion.speed, now,
+				a_puppet.moving, a_puppet.nextResync, a_puppet.syncSpeed.value_or(motion.speed), now,
 				[&](MoveSync::Event a_event) {
 					const auto names = MoveSync::NamesOf(a_event, sneaking && humanoid);
 					bool       taken = graph->NotifyAnimationGraphImpl(VariableName(names.first));
@@ -973,6 +1072,55 @@ namespace Puppets
 						REX::INFO("Puppets: {:08X}'s graph was out of step with its owner's copy (moving={}); sent {} again ({} so far)", a_actor->GetFormID(), moving, step.resent, resyncs);
 					}
 				}
+			}
+		}
+
+		// Legs still under a moving body (LegsSpeed::Look), for the rig's log: a person's copy, on the ground and not swimming,
+		// going faster than LegsSpeed::FAST across the ground by where its body really is from update to update, with no
+		// footstep from its graph (FootHook) for LegsSpeed::FOR. Any drive mode.
+		void WatchLegs(RE::Actor* a_actor, const Puppet& a_puppet, std::chrono::steady_clock::time_point a_now)
+		{
+			if (a_puppet.graph.family != MirrorGait::Family::kPerson || a_puppet.footSlot < 0 || static_cast<std::size_t>(a_puppet.footSlot) >= FOOT_SLOTS ||
+				footVtable.load(std::memory_order_relaxed) == 0) {
+				return;
+			}
+			const auto& here = a_actor->data.location;
+			// In the air or swimming its legs play no steps: not watched then (the watch starts over).
+			const bool  grounded = ((a_puppet.target.flags | a_puppet.appliedFlags) & Protocol::kInAir) == 0 && !a_puppet.held &&
+								  (static_cast<const RE::ActorState&>(*a_actor).moveMode & EngineDrive::SWIM_BIT) == 0;
+			float       speed = 0.0f;
+			float       dt = 0.0f;
+			if (a_puppet.watchAt && a_puppet.watchTime != std::chrono::steady_clock::time_point{}) {
+				dt = std::chrono::duration<float>(a_now - a_puppet.watchTime).count();
+				if (dt > 0.0f) {
+					const float dx = here.x - a_puppet.watchAt->x;
+					const float dy = here.y - a_puppet.watchAt->y;
+					speed = std::sqrt(dx * dx + dy * dy) / dt;
+				}
+			}
+			const auto feet = footCounts[static_cast<std::size_t>(a_puppet.footSlot)].load(std::memory_order_relaxed);
+			auto       seen = LegsSpeed::Seen::kNone;
+			float      fastFor = 0.0f;
+			{
+				std::scoped_lock l{ lock };
+				const auto       entry = Find(a_actor);
+				if (!entry) {
+					return;
+				}
+				seen = LegsSpeed::Look(entry->glideWatch, grounded ? speed : 0.0f, dt, feet, a_now);
+				fastFor = entry->glideWatch.fastFor;
+				entry->watchAt = here;
+				entry->watchTime = a_now;
+			}
+			if (seen == LegsSpeed::Seen::kNone) {
+				return;
+			}
+			const auto count = glidesSeen.fetch_add(1, std::memory_order_relaxed) + 1;
+			if (seen == LegsSpeed::Seen::kGlideLogged) {
+				REX::WARN("Puppets: {:08X} moved at {:.0f} u/s for {:.1f} s with no footstep from its graph (its locomotion {}, its friend's speed {:.0f}, "
+						  "puppetdrive move {}; {} so far)",
+					a_actor->GetFormID(), speed, fastFor, a_puppet.moving ? "started" : "stopped", a_puppet.target.speed,
+					engineDriven.load(std::memory_order_relaxed) ? "on" : "off", count);
 			}
 		}
 
@@ -1461,6 +1609,10 @@ namespace Puppets
 								if (EngineDrive::Waits(step.snap)) {
 									entry->engineSnapAt = now;
 								}
+								// Its drive's time is the snap's: else a snap in a call with no update after it (the loop over the
+								// high actors, +DA9EE0, ID 2234008, which +D58330 runs while game time is skipped) left the next
+								// call the same long gap, and before the stall stopped being a snap, each such call snapped again.
+								entry->drive.at = now;
 								entry->engineAsk = EngineAsk{ {}, 0.0f, false };
 								entry->engineTook = false;
 								entry->engineDrives = true;
@@ -1747,6 +1899,7 @@ namespace Puppets
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
 			std::optional<Channels> feeding;  // its legs' speed and Direction given to its process (Feed): also to its channels (puppetlegs)
+			std::optional<float>    drawnSpeed;  // puppetdrive move on: the speed it is drawn going (LegsSpeed::Fed)
 			if (puppet->hasTarget) {
 				// Dev: read before anything is written (ProbeRow).
 				std::optional<ProbeRow> probe;
@@ -1831,6 +1984,10 @@ namespace Puppets
 					puppet->target.position = { step.position.x, step.position.y, step.position.z };
 					puppet->target.heading = step.heading;
 					drawn = step.stepped ? step.velocity : puppet->drive.velocity;
+					// puppetdrive move on: its locomotion starts and stops by the speed its body is drawn going (LegsSpeed.h).
+					if (engineOn) {
+						puppet->syncSpeed = LegsSpeed::Smooth(puppet->legsSpeed, drawn.LengthXY(), step.stepped ? dt : 0.0f);
+					}
 					// A person's legs play the way it is drawn going, not the way its owner's legs played: the two part where
 					// the owner's graph's Direction is not the way they went (a strafe it blends late, the sideways run on a
 					// forward run), and the legs could only show the drawn way. A creature's graph turns it to go where it goes.
@@ -1906,6 +2063,7 @@ namespace Puppets
 							entry->driveCell = puppet->driveCell;
 							entry->placements += step.placed;
 							entry->driveError = step.error;
+							entry->legsSpeed = puppet->legsSpeed;
 						} else if (entry->drive.started) {
 							Restart(*entry);  // placed (or switching frames): glided on afresh from where it is
 						}
@@ -1940,7 +2098,16 @@ namespace Puppets
 					const float  way = puppet->target.heading + GraphChannels::AngleOf(puppet->target.direction);
 					RE::NiPoint3 velocity{ std::sin(way) * speed, std::cos(way) * speed, 0.0f };
 					float        desired = speed;
-					if (glide && speed > 0.0f) {
+					if (glide && puppet->syncSpeed) {
+						// puppetdrive move on: 0 standing, at least MoveSync::STOP moving, so the engine's Speed channel (+DF3710)
+						// queues a move start or stop only with ours (LegsSpeed::Fed). Set again below if DriveAnimation's
+						// MoveSync starts or stops it this update.
+						drawnSpeed = drawn.LengthXY();
+						desired = LegsSpeed::Fed(puppet->moving, *drawnSpeed);
+						if (puppet->moving) {
+							velocity = { drawn.x, drawn.y, 0.0f };
+						}
+					} else if (glide && speed > 0.0f) {
 						velocity = { drawn.x, drawn.y, 0.0f };
 						desired = drawn.LengthXY();
 					}
@@ -1976,6 +2143,26 @@ namespace Puppets
 			SetUpRebuiltGraph(a_this, *puppet);
 			if (puppet->hasTarget && !puppet->down) {
 				DriveAnimation(a_this, *puppet);
+				// puppetdrive move on: started or stopped just now by MoveSync, its process's speed follows at once (LegsSpeed::Fed),
+				// before the animation update the engine's Speed channel reads it in.
+				if (feeding && drawnSpeed) {
+					bool moving = puppet->moving;
+					{
+						std::scoped_lock l{ lock };
+						if (const auto entry = Find(a_this)) {
+							moving = entry->moving;
+						}
+					}
+					if (moving != puppet->moving) {
+						feeding->speed = LegsSpeed::Fed(moving, *drawnSpeed);
+						Feed(a_this, *feeding);
+						std::scoped_lock l{ lock };
+						if (const auto entry = Find(a_this)) {
+							entry->fed = feeding;
+						}
+					}
+				}
+				WatchLegs(a_this, *puppet, now);
 				// How the legs reach its graph beyond its process (GraphChannels::Legs): kept in its channels, or (a4c3feb28) its
 				// graph's freeze variables off.
 				if (feeding) {
@@ -2538,6 +2725,7 @@ namespace Puppets
 			return;
 		}
 		InstallHook(a_actor);
+		InstallFootHook(a_actor);
 		if (a_kind == Kind::kPlayer) {
 			InstallActivationHooks(a_actor);
 		}
@@ -2550,12 +2738,13 @@ namespace Puppets
 		a_actor->InitiateDoNothingPackage();
 
 		std::scoped_lock l{ lock };
-		puppets.insert_or_assign(a_actor, Puppet{
+		auto [it, added] = puppets.insert_or_assign(a_actor, Puppet{
 			.kind = a_kind,
 			.formId = a_actor->GetFormID(),
 			.originalFlags = originalFlags,
 			.nextIdleRefresh = std::chrono::steady_clock::now() + IDLE_REFRESH,
 		});
+		it->second.footSlot = ClaimFootSlot(a_actor);
 		puppetCount = puppets.size();
 	}
 
@@ -2565,6 +2754,7 @@ namespace Puppets
 		// entry goes only if it is still that actor's, not a newer actor's at the same address.
 		std::scoped_lock l{ lock };
 		if (const auto it = puppets.find(a_actor); it != puppets.end() && it->second.formId == a_formId) {
+			FreeFootSlot(it->second.footSlot, a_actor);
 			puppets.erase(it);
 		}
 		puppetCount = puppets.size();
@@ -3434,6 +3624,10 @@ namespace Puppets
 		std::string out;
 		if (resyncs != 0) {
 			out = std::format("graphResyncs={}", resyncs);
+		}
+		// Legs still under a moving body (WatchLegs): the episodes seen.
+		if (const auto glides = glidesSeen.load(std::memory_order_relaxed); glides != 0) {
+			out += std::format("{}legsStill={}", out.empty() ? "" : " ", glides);
 		}
 		if (setUp != 0) {
 			out += std::format("{}graphsSetUp={}", out.empty() ? "" : " ", setUp);

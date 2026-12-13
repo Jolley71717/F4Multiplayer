@@ -347,11 +347,16 @@
   body, with collision, step-up, our ground and gravity and a real velocity, and our update puts it nowhere (UpdateNoAI
   still places its 3D where the engine left it). The body's error against its path is measured on every step (it is
   where the last physics left it, with no step of ours still to come); further off than 128 u across the ground or 160 u
-  up or down (a wall in our game the friend's lacks, a fall through), our update puts it on its path (the
-  teleport path, only then), at most once a second (`EngineDrive::SNAP_GAP`; in between it is caught up with, `waited`),
-  as on its first frame, after a cell change and past the glide's 256 u. A stall (no step for 250 ms) is never a
-  snap: it steps on by one frame's velocity and catches up with the rest (`stalled`). A live session snapped on stalls
-  at 0 u off 950 times in 40 minutes, each warping the controller to rest, and the legs went out of step. Before that, a
+  up or down (a wall in our game the friend's lacks, a fall through), both from its path and from where its path's
+  velocity over the time since its last step (up to 1 s) accounts for (after a hitch a running body that was on its path
+  is a hitch's run behind it), our update puts it on its path (the teleport path, only then), as on its first frame,
+  after a cell change and past the glide's 256 u. A stall (one frame longer than 250 ms: a hitch) is never a snap: its
+  step's time is clamped to 250 ms and the rest is caught up with (`stalled`). Live sessions snapped every
+  engine-driven puppet on each hitch, at 0 u off, hundreds of times an hour, each warping the controller to rest, and
+  the legs went out of step. A snap also sets the drive's time, so a call with no update after it (the loop over the
+  high actors, +DA9EE0, which runs while game time is skipped) cannot find the same gap again. No cause but a new space
+  puts one puppet on its path more than once a second (`EngineDrive::SNAP_GAP`; in between it is caught up with,
+  `waited`). Before that, a
   jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a body the
   engine has not moved for us yet (its character controller new since its last step: its 3D came in or was built again)
   further off than 128 u or 160 u, is put on its path in the hook, before the engine's step runs, reference and controller both
@@ -361,7 +366,18 @@
   starts from its path's velocity and keeps its legs' way). After a snap or a skipped second call its legs' speed and
   direction are given back over the movement controller's, whether or not the step made the call that gives them: the
   graph's Speed channel reads them in the animation update next in the job and queues a move stop below 5 u/s, and the
-  snap's SetPosition (+C60B50) tells the graph nothing itself. The engine's step moves the controller, not the reference: the controller's step
+  snap's SetPosition (+C60B50) tells the graph nothing itself. Two things start and stop the legs: our MoveSync (25 and 10 u/s, told
+  again every 500 ms) and the engine's own Speed channel poll (+DF3710, ID 2235182), which queues the move start or stop
+  action (0x5E, 0x5F) as the process's desired speed crosses 5 u/s. With the mode on, a moving puppet's desired speed was
+  its drawn speed this frame, near 0 whenever the body was ahead of its path or put on it, so the channel stopped legs
+  ours said moved (the log's `out of step ... (moving=true)`), and MoveSync went by the friend's speed while the body
+  caught up at up to 240 u/s on its own. So with the mode on both go by one speed (`LegsSpeed.h`): MoveSync by the
+  drawn speed smoothed over 80 ms, and the speed fed is 0 standing and at least 10 u/s moving, set again in the same
+  update when MoveSync starts or stops it. A watch for legs still under a moving body, any mode: a person's copy on the
+  ground going over 60 u/s across the ground (where its body really is, update to update) for over a second with no
+  footstep from its graph for a second (its FootLeft and FootRight animation events, counted through Actor's graph
+  event sink, slot 1, as GraphProbe hooks it: the engine's own word that the legs move) logs a warning (at most one
+  line per actor each 10 s) and counts it, `net status legsStill=N`. The engine's step moves the controller, not the reference: the controller's step
   (+1896010, called by Actor_Move +C76FE0) moves it from its own position and Actor_Move's move-finish event writes where
   it got to into the reference, so a reference put far without its controller is taken back. A jump within one space
   (two states more than 256 u apart, MotionPath::JUMP) is never blended across, as a new space is not: the drawn state

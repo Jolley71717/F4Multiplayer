@@ -22,11 +22,12 @@
 // checks), and only what it hands the movement call is ours: its step this frame is the path's velocity times the time since
 // its last step, plus a bounded part of how far the engine's body is off the path (Plan), turned into the actor's own frame
 // (ToLocal), with the turn to its path's heading. Placed (SetPosition) only
-// past SNAP: further off than the body can be caught up with (a wall in our game the friend's lacks, a fall through), at
-// most once each SNAP_GAP; and a jump (Arrival: a travel, a teleport, a new space, a fresh body that far off) before the
-// engine's step runs, its character controller with it. A stall (no step of ours for maxFrame) is no reason to place it:
-// it steps on by one frame's time (stallStep), and what it fell behind is caught up with. In a live session a stall put
-// puppets on their path at 0 u off 950 times in 40 minutes, each warping the controller and zeroing its velocity.
+// past SNAP: further off than the body can be caught up with (a wall in our game the friend's lacks, a fall through); and
+// a jump (Arrival: a travel, a teleport, a new space, a fresh body that far off) before the engine's step runs, its
+// character controller with it; any but a new space at most once each SNAP_GAP. A stall (no step of ours for maxFrame:
+// one long frame, a hitch) is no reason to place it: its step is maxFrame's (the time clamped), and what it fell behind
+// is caught up with. Live sessions logged a hitch putting every engine-driven puppet on its path at 0 u off, hundreds of
+// times an hour, each warping the controller to rest; the graph's legs went out of step with it.
 // Kept free of the game so it can be tested.
 namespace EngineDrive
 {
@@ -84,18 +85,17 @@ namespace EngineDrive
 		float catchUpMax = 240.0f;  // u/s: the most that adds to its speed (a little over a walk)
 		float snapXY = 128.0f;      // u: further off across the ground than this, it is put on its path
 		float snapZ = 160.0f;       // u: ... or up or down (a fall through, a floor of the friend's we lack)
-		float maxFrame = 0.25f;     // s: a longer gap since its last step is a stall: stepped by stallStep, never placed
+		float maxFrame = 0.25f;     // s: a longer gap since its last step is a stall: its step is maxFrame's, never placed
+		float hitchLead = 1.0f;     // s: the most of a gap the path's velocity is taken to account for in the far checks
 		float moving = 50.0f;       // u/s: faster than this a step never goes back against the velocity
 		float noticed = 4.0f;       // u: off its path by at least this, the step counts as a correction
 		float jump = 256.0f;        // u: further off than this either way, it jumped (Arrival; MotionDrive::Tuning::snap)
-		float stallStep = 1.0f / 30.0f;  // s: a stall's step is one frame of its velocity; what it fell behind is caught up with
 	};
 
 	inline constexpr Tuning DEFAULT{};
 
-	// A puppet is put on its path past snapXY or snapZ (Plan's kFar, kFarUp) or as a fresh body that far off (Arrival's
-	// kFresh) at most once in this long: in between it is caught up with (Plan, catchUpMax). A jump or a new space (kJump,
-	// kSpace) is put there whenever it comes.
+	// A puppet is put on its path (Plan's kFar, kFarUp; Arrival's kFresh, kJump) at most once in this long: in between
+	// it is caught up with (Plan, catchUpMax). Only a new space (kSpace) is put there whenever it comes.
 	inline constexpr float SNAP_GAP = 1.0f;  // s
 
 	enum class Snap : std::uint8_t
@@ -160,11 +160,12 @@ namespace EngineDrive
 		return Snap::kNone;
 	}
 
-	// Whether a snap of this cause waits for SNAP_GAP since the puppet's last (a_since seconds; infinite for none yet): a
-	// far one or a fresh body's, not a jump or a new space.
+	// Whether a snap of this cause waits for SNAP_GAP since the puppet's last (a_since seconds; infinite for none yet): any
+	// but a new space (kSpace, which comes once per crossing: its space is taken as the drive's by the update after). So no
+	// cause can put one puppet on its path, warping its controller to rest, more than once a second.
 	[[nodiscard]] constexpr bool Waits(Snap a_snap)
 	{
-		return a_snap == Snap::kFar || a_snap == Snap::kFarUp || a_snap == Snap::kFresh;
+		return a_snap == Snap::kFar || a_snap == Snap::kFarUp || a_snap == Snap::kFresh || a_snap == Snap::kJump;
 	}
 	[[nodiscard]] constexpr bool MaySnap(Snap a_snap, float a_since)
 	{
@@ -188,7 +189,7 @@ namespace EngineDrive
 		float errorZ = 0.0f;       // ... and up or down
 		Snap  snap = Snap::kNone;  // not kNone: put it on its path instead
 		bool  corrected = false;   // it was off by at least Tuning::noticed
-		bool  stalled = false;     // no step for maxFrame: stepped by stallStep (never placed for it)
+		bool  stalled = false;     // no step for maxFrame: stepped by maxFrame's time (never placed for it)
 	};
 
 	// One frame of a puppet the engine moves: a_found where the engine's body is (where the last physics step left it,
@@ -198,8 +199,10 @@ namespace EngineDrive
 	// the step goes up and down too; else only across the ground, the character controller keeping it on our ground and
 	// letting it fall (it drops a step's height in any other state). The step is the velocity's plus (1 - e^(-dt/catchUp))
 	// of what it is off its path, no more than catchUpMax a second; running, it slows rather than stepping back. After a
-	// stall (a_dt past maxFrame) the step is stallStep's, not the stall's: the path's place already holds what it went on by.
+	// stall (a_dt past maxFrame) the step is maxFrame's, not the stall's: the path's place already holds what it went on by.
 	// a_maySnap false (a snap within SNAP_GAP, MaySnap): far off, it is caught up with all the same; only a NaN is placed.
+	// Far off is off both the path and where the path's velocity over the gap (up to hitchLead) accounts for: after a hitch
+	// a running body that was on its path is a hitch's run behind it, not stuck.
 	[[nodiscard]] inline Step Plan(const Vec& a_found, const Vec& a_target, const Vec& a_velocity, float a_dt, bool a_vertical, const Tuning& a_tuning = DEFAULT,
 		bool a_maySnap = true)
 	{
@@ -211,15 +214,22 @@ namespace EngineDrive
 			out.snap = Snap::kFar;
 			return out;
 		}
+		Vec lead = a_velocity * (a_dt > 0.0f ? (std::min)(a_dt, a_tuning.hitchLead) : 0.0f);
+		if (!a_vertical) {
+			lead.z = 0.0f;
+		}
+		const Vec   beyond = off - lead;
+		const float farXY = (std::min)(out.error, beyond.LengthXY());
+		const float farZ = (std::min)(out.errorZ, std::abs(beyond.z));
 		if (a_dt > a_tuning.maxFrame) {
 			out.stalled = true;
-			a_dt = a_tuning.stallStep;
+			a_dt = a_tuning.maxFrame;
 		}
-		if (a_maySnap && out.error > a_tuning.snapXY) {
+		if (a_maySnap && farXY > a_tuning.snapXY) {
 			out.snap = Snap::kFar;
 			return out;
 		}
-		if (a_maySnap && out.errorZ > a_tuning.snapZ) {
+		if (a_maySnap && farZ > a_tuning.snapZ) {
 			out.snap = Snap::kFarUp;
 			return out;
 		}
@@ -447,8 +457,8 @@ namespace EngineDrive
 		std::uint64_t fromLoop = 0;  // calls of the movement step from the loop over the high actors (+DA9EE0)
 		std::uint64_t corrected = 0;
 		std::uint64_t snapStall = 0;  // (no longer counted: a stall is not placed; see stalled)
-		std::uint64_t stalled = 0;    // steps after a stall, stepped by Tuning::stallStep
-		std::uint64_t snapsWaited = 0;  // far or fresh snaps not made within SNAP_GAP of the last (caught up with instead)
+		std::uint64_t stalled = 0;    // steps after a stall, their time clamped to Tuning::maxFrame
+		std::uint64_t snapsWaited = 0;  // frames far off within SNAP_GAP of its last snap (caught up with instead)
 		std::uint64_t snapFar = 0;
 		std::uint64_t snapFarUp = 0;
 		std::uint64_t snapJump = 0;   // Arrival's: further off than Tuning::jump
