@@ -630,6 +630,7 @@ namespace Puppets
 					return;
 				}
 				const auto giveUps = entry->draw.giveUps;
+				const auto counted = entry->draw;  // its tries and asks before this one, put back if bare skips it (below)
 				stalledFor = now - entry->draw.seenSince;
 				what = DrawMatch::Next(entry->draw, wantDrawn, state, entry->redraw, entry->nextDrawAttempt, now);
 				if (entry->draw.giveUps != giveUps) {
@@ -639,10 +640,15 @@ namespace Puppets
 							DrawMatch::MAX_TRIES);
 					}
 				}
-				// Bare (redrawOff): an ask again would mend what the tail alone left; skipped.
+				// Bare (redrawOff): an ask again would mend what the tail alone left; skipped. The skipped ask is not counted as
+				// a try, an ask or a restart, so no give-up later names asks that never reached the stand-in: in bare it is
+				// asked (and skipped) every RETRY instead of given up on.
 				if (what != DrawMatch::Do::kNothing && redrawOff.load(std::memory_order_relaxed) &&
 					(what == DrawMatch::Do::kRestart || entry->draw.gaveUp || entry->draw.tries > 1)) {
 					what = DrawMatch::Do::kNothing;
+					entry->draw.tries = counted.tries;
+					entry->draw.asks = counted.asks;
+					entry->draw.restarts = counted.restarts;
 					if (bareSkips.fetch_add(1, std::memory_order_relaxed) == 0) {
 						REX::INFO("Puppets: {:08X}'s weapon asked again ({} tries, weapon state {}): skipped, as `weapontail bare` is on; later skips only counted",
 							a_actor->GetFormID(), entry->draw.tries, std::to_underlying(state));
