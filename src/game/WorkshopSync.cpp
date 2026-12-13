@@ -3,6 +3,7 @@
 #include "game/EffectTasks.h"
 
 #include "game/ActorTemplates.h"
+#include "game/BaseScripts.h"
 #include "game/BuiltWalk.h"
 #include "game/BuriedPieces.h"
 #include "game/ClickWatch.h"
@@ -326,6 +327,10 @@ namespace WorkshopSync
 		std::uint32_t itemsRescued = 0;   // copies of containers that held what we kept in them, emptied into our inventory first
 		std::unordered_set<std::uint32_t> stockedBases;  // container bases refused for what they hold (logged once each)
 		std::uint32_t                     unplaceable = 0;  // reports of a base we don't have, or that workshop mode doesn't build
+		std::uint32_t                     scriptsAtCreate = 0;       // pieces Create made with their scripts started there (a copy whose base runs some)
+		std::uint32_t                     scriptsAtFinish = 0;       // the host's pieces for a friend, made with their scripts left to the finish
+		std::uint32_t                     copiesWithoutScripts = 0;  // copies made with none started: only the bookkeeping script (CopyStartsScripts)
+		std::unordered_set<std::uint32_t> inertBases;                // those copies' bases (logged once each)
 		std::unordered_set<std::uint32_t> unplaceableBases;  // logged once each
 		std::int64_t  applyUsMax = 0;     // the longest frame's placing, in microseconds
 
@@ -1944,7 +1949,32 @@ namespace WorkshopSync
 			return WorkshopApply::Placeable::kYes;
 		}
 
-		std::optional<Copy> Create(const Protocol::WorkshopItem& a_item)
+		// When a piece Create makes starts its scripts (OnInit, OnLoad, its power, activate and damage events).
+		enum class Scripts
+		{
+			kByData,    // a copy of another game's piece: not started if its base carries only the bookkeeping script (CopyScripts)
+			kAtFinish,  // the host's piece built for a friend: started once by the finish (FinishPiece), as the workshop starts one
+		};
+
+		// Whether a copy of a_base starts its scripts (BaseScriptRules::OnlyBookkeeping, read from the base's data). A copy is
+		// another game's piece: the bookkeeping script on it would count it in our game's settlement too (its resources, a
+		// settler's bed or job, its damage), where the game that built it already counts it. Any other script is the piece's
+		// own working, and starts as before: a trap fires, a weapon rack takes a weapon (RackDisplays finds the rack), a door
+		// or a gate opens, a mod's object works.
+		bool CopyStartsScripts(const RE::TESBoundObject& a_base)
+		{
+			const auto names = BaseScripts::Of(&a_base);
+			if (!names || !BaseScriptRules::OnlyBookkeeping(*names)) {
+				return true;
+			}
+			if (inertBases.insert(a_base.GetFormID()).second) {
+				REX::INFO("WorkshopSync: {:08X} carries only the settlement's bookkeeping script ({}): its copies start no scripts", a_base.GetFormID(),
+					BaseScriptRules::BOOKKEEPING);
+			}
+			return false;
+		}
+
+		std::optional<Copy> Create(const Protocol::WorkshopItem& a_item, Scripts a_scripts = Scripts::kByData)
 		{
 			const auto cell = CellFor(a_item);
 			const auto base = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_item.base);
@@ -1958,11 +1988,20 @@ namespace WorkshopSync
 			data.interior = cell->IsInterior() ? cell : nullptr;
 			data.world = cell->IsInterior() ? nullptr : cell->worldSpace;
 			data.clearStillLoadingFlag = true;
+			// CreateReferenceAtLocation (+2E5110) sends the script init (+5050C0, TESInitScriptEvent, which binds the scripts:
+			// +10EB930) only when initializeScripts (+0x6C) is set (+2E59B9). The workshop's own build makes its piece with it
+			// at 0 (+392540, ID 2195118) and starts the scripts once, at placement: MakeReferenceStatic (+38C3B0) calls +5050C0
+			// for a new piece (+38C51B). The host's piece for a friend does the same (its finish's static step, under
+			// NewItemScope), so it gets one start, not two. A copy starts them here, unless its base carries only the
+			// bookkeeping script (CopyStartsScripts). What the engine starts on its own whatever this says: a leveled actor's
+			// (+309B10, at +30A1D1).
+			data.initializeScripts = a_scripts == Scripts::kByData && CopyStartsScripts(*base);
 			const auto handle = EngineRefs::CreateReferenceAtLocation(data);
 			const auto ref = handle.get();
 			if (!ref) {
 				return std::nullopt;
 			}
+			++(data.initializeScripts ? scriptsAtCreate : (a_scripts == Scripts::kAtFinish ? scriptsAtFinish : copiesWithoutScripts));
 			if (const auto scale = RemoteEdits::ScaleToApply(a_item, 1.0f)) {
 				ref->SetScale(*scale);
 			}
@@ -8722,7 +8761,7 @@ namespace WorkshopSync
 		std::copy(a_request.position.begin(), a_request.position.end(), item.position);
 		std::copy(a_request.rotation.begin(), a_request.rotation.end(), item.rotation);
 		item.scale = a_request.scale;
-		const auto made = Create(item);
+		const auto made = Create(item, Scripts::kAtFinish);  // its scripts started by its finish (MakeRequests), once
 		if (!made || !made->ref.get()) {
 			Answer(a_request, Protocol::WorkshopAnswer::Why::kFailed, 0);
 			return;
@@ -11844,7 +11883,7 @@ namespace WorkshopSync
 			       counts.untwinned, twins.size(), counts.refused, counts.emptied, inbox.Pending().Size(), inbox.Queued(), static_cast<double>(applyUsMax) / 1000.0) +
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
-		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, graveyard.size()) +
+		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) + [] {
 			       std::scoped_lock a{ auditLock };
