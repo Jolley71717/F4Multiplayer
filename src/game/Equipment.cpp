@@ -4,6 +4,7 @@
 #include "MainThread.h"
 #include "Protocol.h"
 #include "game/ClickWatch.h"
+#include "game/GearFacts.h"
 #include "game/GearPlan.h"
 #include "game/GearReport.h"
 #include "game/Hud.h"
@@ -141,7 +142,9 @@ namespace Equipment
 				return false;
 			}
 			const auto type = weapon->weaponData.type.get();
-			return type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine;
+			const bool throwable = type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine;
+			GearFacts::Shadow(weapon, GearClass::Question::kThrowable, throwable);  // shadow mode: the gear class beside it
+			return throwable;
 		}
 
 		// A weapon held in the hand: a gun or a melee weapon, not a grenade or mine (GearReport::HandsAsHeld).
@@ -1778,7 +1781,13 @@ namespace Equipment
 	bool IsPowerArmorPiece(const RE::TESForm* a_item)
 	{
 		const auto armor = a_item && a_item->GetFormType() == RE::ENUM_FORM_ID::kARMO ? a_item->As<RE::TESObjectARMO>() : nullptr;
-		return armor && armor->HasKeywordString("ArmorTypePower") && !IsFrameItem(armor);
+		if (!armor) {
+			return false;
+		}
+		const bool piece = armor->HasKeywordString("ArmorTypePower") && !IsFrameItem(armor);
+		// Shadow mode: the gear class (PowerArmorArmorKeyword_DO, playable, not in the FX slot) logged once where it differs.
+		GearFacts::Shadow(armor, GearClass::Question::kPowerArmorPiece, piece);
+		return piece;
 	}
 
 	std::uint32_t FramePick(RE::Actor* a_actor)

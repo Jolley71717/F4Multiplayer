@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/GearClass.h"
 
 #include <algorithm>
 #include <array>
@@ -566,11 +567,17 @@ namespace FrameLoan
 	// let go of.
 	constexpr std::size_t MAX_HELD = 32;
 
-	// The fusion cores a frame runs on, both Fallout4.esm ammunition: AmmoFusionCore (the console's `player.additem 75FE4`)
-	// and AmmoFusionCoreNoSteal (001BBFCA), the one the game puts into a frame found in the world. The engine strips editor
-	// ids at runtime, so they are known by their ids. Never any other ammunition: a frame holds whatever its owner stored
-	// in it, and a stack of rounds is not a core. Each is kept as its own base all the way (lent, taken back, given back),
-	// never turned into the other.
+	// A fusion core is what the engine counts as one: an AMMO, MISC or ALCH with its battery keyword
+	// (PowerArmor::IsPowerArmorBattery, +987DF0; GearClass::Kind::kFusionCore, read by GearFacts::IsFusionCore), so a
+	// mod's core is lent and kept as the game's own are. Never any other item: a frame holds whatever its owner stored in
+	// it, and a stack of rounds is not a core. Each is kept as its own base all the way (lent, taken back, given back),
+	// never turned into another.
+	//
+	// The two of Fallout4.esm, both ammunition: AmmoFusionCore (the console's `player.additem 75FE4`) and
+	// AmmoFusionCoreNoSteal (001BBFCA), the one the game puts into a frame found in the world. In the base game, its DLC
+	// and the Creation Club plugins of 1.11.240 they are the only forms with the battery keyword (measured), so the keyword
+	// test decides as this id test did. The id test is kept for the shadow log (a core by keyword, not by id) and the
+	// tests.
 	constexpr std::uint32_t FUSION_CORE = 0x00075FE4;
 	constexpr std::uint32_t FUSION_CORE_NO_STEAL = 0x001BBFCA;
 
@@ -602,17 +609,28 @@ namespace FrameLoan
 		return std::fabs(full(a_a) - full(a_b)) < 0.001f;
 	}
 
-	// A stack is one of our player's own cores (read as such) when its base is a fusion core and it has no name: every
-	// lent core is named as its owner's.
-	constexpr bool IsOwnCore(std::uint32_t a_base, bool a_named)
+	// A stack is one of our player's own cores (read as such) when its base is an AMMO, MISC or ALCH (the types the engine
+	// reads the battery keyword of, +987DF0) with the battery keyword (a_battery), and it has no name: every lent core is
+	// named as its owner's.
+	constexpr bool IsOwnCore(GearClass::FormType a_type, bool a_battery, bool a_named)
 	{
-		return IsCoreId(a_base) && !a_named;
+		return GearClass::BatteryType(a_type) && a_battery && !a_named;
 	}
 
-	// Whether a stack of the frame (its base, whether it is named, its charge) is the one a_want writes down.
+	// Whether a stack of the frame (its base, whether it is named, its charge) is the one a_want writes down. a_want is
+	// one of our player's own cores as read (CoreStacksOf), so a stack of its base is a core too.
 	inline bool IsStackOf(const CoreStack& a_want, std::uint32_t a_base, bool a_named, float a_charge)
 	{
-		return IsOwnCore(a_base, a_named) && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
+		return a_want.base != 0 && !a_named && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
+	}
+
+	// Whether the borrower makes an item of a friend's kit: one fusion core, the one the owner tags as such and only if
+	// our game's engine counts it as one too (a_coreHere: the battery keyword here; two games with different versions of
+	// a mod can disagree, and then the frame is lent with no core), and power armor pieces (a_pieceHere: a piece here,
+	// not a frame item) that are not tagged as the core. Anything else a kit names is not made.
+	constexpr bool TakesKitItem(bool a_taggedCore, bool a_coreHere, bool a_pieceHere, bool a_coreMade)
+	{
+		return a_taggedCore ? a_coreHere && !a_coreMade : a_pieceHere && !a_coreHere;
 	}
 
 	// How many of one base at one charge a_stacks hold.
@@ -769,7 +787,7 @@ namespace FrameLoan
 	struct KitStack
 	{
 		bool piece = false;  // a power armor piece (Equipment::IsPowerArmorPiece)
-		bool core = false;   // ammunition: the fusion core a frame runs on
+		bool core = false;   // a fusion core a frame runs on (the engine's battery keyword)
 		bool fits = false;   // its base and mods are ones every game names (shareable), and it has few enough mods for the wire
 	};
 
