@@ -2746,6 +2746,42 @@ namespace Equipment
 			}
 		}
 
+		// The container menu, open on a container that is deleted or disabled under it (a friend scraps the piece our copy
+		// stands for, a copy made again, a body cleaned up): the game leaves the menu open on the gone reference, and what
+		// our player puts in it then is gone with it (a friend's 10mm stored into a scrapped copy, the rig, 2026-12-09). So
+		// the menu is watched every frame it is open, whoever removes its container and however, and closed the frame its
+		// container goes. Each show and hide of the menu is numbered (menuShows): the watch of an earlier one stops.
+		std::atomic<std::uint32_t> menuShows{ 0 };
+		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
+
+		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
+		{
+			if (menuShows.load() != a_show) {
+				return;  // the menu was hidden, or shown again for another container: a newer watch has it
+			}
+			// Until the menu is counted open (OpenMenus may lag its show by a frame or two), and for good once it is shut.
+			if (!OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+				if (a_frames < 60) {
+					MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames + 1); });
+				}
+				return;
+			}
+			const auto ref = a_target.get();
+			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
+				return;
+			}
+			if (!Hud::IsSettled()) {
+				MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames); });
+				return;
+			}
+			menuShows.fetch_add(1);  // closed once: this watch ends here
+			HideContainerMenu();
+			++menusClosedOnGone;
+			REX::INFO("Equipment: the container menu was open on {:08X}, which is {}: the menu is closed, so nothing is put into it and lost",
+				ref ? ref->GetFormID() : 0, !ref ? "gone" : ref->IsDeleted() ? "deleted" : "disabled");
+		}
+
 		// The container menu draws its two lists from the inventories when it opens and again after a transfer it makes
 		// itself (or as the player switches between them); an item put in or taken out from outside the menu (a gift's copy,
 		// a take granted or held back) is only drawn at the next of those. So the menu's own code draws both lists again
@@ -2849,6 +2885,9 @@ namespace Equipment
 				}
 				RedrawNow(static_cast<RE::ContainerMenu*>(a_menu), "message", redrawsOnMessage);
 			}
+			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide) {
+				menuShows.fetch_add(1);  // its container's watch (WatchMenuTarget) ends with it
+			}
 			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
 				// A redraw asked of a menu isn't owed to the next: a menu just shown draws its own lists, a hidden one is gone.
 				if (containerRedraw.exchange(false)) {
@@ -2868,6 +2907,10 @@ namespace Equipment
 					++transfersClosedAtShow;
 				}
 				MainThread::Post([target, closed] { CheckTransfer(target, closed); });
+				if (!closed) {
+					const auto show = menuShows.fetch_add(1) + 1;
+					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
+				}
 				if (!closed) {
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
@@ -2972,7 +3015,7 @@ namespace Equipment
 
 	std::string DescribeFrameMends()
 	{
-		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={}", seatsFreed.load(), framesStoodUp.load(),
-			refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load());
+		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={} menusClosedOnGone={}", seatsFreed.load(),
+			framesStoodUp.load(), refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load(), menusClosedOnGone.load());
 	}
 }
