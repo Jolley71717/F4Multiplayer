@@ -1279,6 +1279,7 @@ namespace SharedWorkshop
 	{
 		kLink,              // Workshop::SetIsWorkshopItem(wire, true, bench): the bench link, a special ref of its location
 		kSpline,            // SplineUtils::ConnectSpline(from, to, wire): the wire's ends
+		kShape,             // the workshop's wire shaping (+38DB50): placed between its ends, its spline set from them
 		kConnect,           // Workshop::ExtraData::AddConnection(from, to, wire): the grids merged and their power evaluated
 		kRadiatorWireless,  // PowerUtils::UpdateMovingWirelessItem on each end that radiates and takes no power (GathersReceivers)
 		kCount,             // its budget counted once its spline is drawn (WorkshopSync's CountWiresLater: no 3D yet)
@@ -1289,7 +1290,7 @@ namespace SharedWorkshop
 		kEndWireless,       // PowerUtils::UpdateMovingWirelessItem on a receiver end: here it unpowers the light (never in WIRE_STEPS)
 	};
 
-	inline constexpr std::array<WireStep, 9> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless,
+	inline constexpr std::array<WireStep, 10> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kShape, WireStep::kConnect, WireStep::kRadiatorWireless,
 		WireStep::kCount, WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
 
 	[[nodiscard]] constexpr const char* Name(WireStep a_step)
@@ -1299,6 +1300,8 @@ namespace SharedWorkshop
 			return "link";
 		case WireStep::kSpline:
 			return "spline";
+		case WireStep::kShape:
+			return "shape";
 		case WireStep::kConnect:
 			return "connect";
 		case WireStep::kRadiatorWireless:
@@ -1409,6 +1412,30 @@ namespace SharedWorkshop
 		return gathered;
 	}
 
+	// Whether an order gives the wire its shape as the engine's own wiring does: once, after its ends are known (the spline)
+	// and before its 3D is rebuilt and it is made static (MakeReferenceStatic moves it into the cell where the shaping put
+	// it). ConnectSpline (+38DFE0) only links the ends; with no spline extra the wire's half-extent is zero and
+	// RebuildBendableSpline (+512700) builds nothing: a wire strung outside workshop mode whose 3D loaded before its links
+	// got no shape ever (the engine's Load3D fallback, +50B284, shapes only one whose links already resolve).
+	[[nodiscard]] constexpr bool ShapesBetweenEnds(std::span<const WireStep> a_steps)
+	{
+		bool spline = false;
+		bool shaped = false;
+		for (const auto step : a_steps) {
+			if (step == WireStep::kSpline) {
+				spline = true;
+			} else if (step == WireStep::kShape) {
+				if (!spline || shaped) {
+					return false;
+				}
+				shaped = true;
+			} else if ((step == WireStep::kRebuild || step == WireStep::kStatic) && !shaped) {
+				return false;
+			}
+		}
+		return shaped;
+	}
+
 	// Strings the wire: WIRE_STEPS in order, with the workbench set as workshop mode's current one for all of them and put
 	// back after (the Engine as for Finish, its Do taking a WireStep). How many steps ran.
 	template <class Engine>
@@ -1416,6 +1443,7 @@ namespace SharedWorkshop
 	{
 		static_assert(KeepsEndPower(WIRE_STEPS));
 		static_assert(GathersAfterConnect(WIRE_STEPS));
+		static_assert(ShapesBetweenEnds(WIRE_STEPS));
 		std::size_t done = 0;
 		[[maybe_unused]] const auto scope = a_engine.Bench();
 		for (const auto step : WIRE_STEPS) {

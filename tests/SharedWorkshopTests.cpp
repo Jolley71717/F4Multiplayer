@@ -900,6 +900,28 @@ TEST("shared workshop: the host strings a friend's wire with the connection last
 	CHECK(!KeepsEndPower(RADIATORS_FIRST));
 }
 
+TEST("shared workshop: the host's wire for a friend is shaped between its ends by the workshop's own shaping, after its ends are linked and before its 3D is rebuilt or it is made static")
+{
+	CHECK(ShapesBetweenEnds(WIRE_STEPS));
+	CHECK(std::ranges::count(WIRE_STEPS, WireStep::kShape) == 1);
+	CHECK(std::string{ Name(WireStep::kShape) } == "shape");
+	CHECK(!DecidesEndPower(WireStep::kShape));
+	// The order before the shaping (ConnectSpline alone): no shape, so a wire whose 3D loaded first stayed shapeless.
+	constexpr std::array<WireStep, 9> UNSHAPED{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless, WireStep::kCount,
+		WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
+	CHECK(!ShapesBetweenEnds(UNSHAPED));
+	CHECK(KeepsEndPower(UNSHAPED));  // the shaping decides nothing of the ends' power: the power rule is the same either way
+	// Shaped before the ends are known, twice, or after the rebuild or the static step: not the engine's.
+	constexpr std::array<WireStep, 3> BEFORE_SPLINE{ WireStep::kShape, WireStep::kSpline, WireStep::kRebuild };
+	constexpr std::array<WireStep, 3> TWICE{ WireStep::kSpline, WireStep::kShape, WireStep::kShape };
+	constexpr std::array<WireStep, 3> AFTER_REBUILD{ WireStep::kSpline, WireStep::kRebuild, WireStep::kShape };
+	constexpr std::array<WireStep, 3> AFTER_STATIC{ WireStep::kSpline, WireStep::kStatic, WireStep::kShape };
+	CHECK(!ShapesBetweenEnds(BEFORE_SPLINE));
+	CHECK(!ShapesBetweenEnds(TWICE));
+	CHECK(!ShapesBetweenEnds(AFTER_REBUILD));
+	CHECK(!ShapesBetweenEnds(AFTER_STATIC));
+}
+
 TEST("shared workshop: a host's wire for a friend that goes before it was counted takes nothing out of the budget, whoever removes it")
 {
 	// Counted already: taken out, by us or the engine.
