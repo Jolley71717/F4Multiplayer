@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T07:25:38+00:00",
+ "updated": "2026-12-13T07:45:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -619,8 +619,9 @@
    "title": "Crash in the main menu's load path (+B049BD) after the missing-content box, two loads 1.4 s apart",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin"
+   "stage": 2,
+   "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin",
+   "pr": 970
   },
   {
    "id": "2mq2",
@@ -1665,8 +1666,9 @@
    "title": "Crash on quitting the game: a BSFixedString released by an exit handler after the string pool is gone",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 970
   },
   {
    "id": "7sup",
@@ -2632,8 +2634,9 @@
    "title": "Joiner soft-lock: stuck in a dialogue with Codsworth (no input) after his ownership flips back and forth",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 969
   },
   {
    "id": "ckmkn",
@@ -4265,6 +4268,14 @@
    "note": ""
   },
   {
+   "id": "k03du",
+   "title": "A raider run by another game ignores the player standing next to it (and offers Talk in their game)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "k3vb",
    "title": "Pre-rc review fixes: power armor loans and frames",
    "kind": "bug",
@@ -4757,8 +4768,9 @@
    "title": "Quest classifier shadow: derives no move or hostile stages (0 of 201 and 0 of 232 the hand tables know)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": ""
+   "stage": 3,
+   "note": "",
+   "pr": 968
   },
   {
    "id": "m9vat",
