@@ -24,6 +24,7 @@
 #include <cstring>
 #include <intrin.h>
 #include <thread>
+#include <utility>
 
 namespace FriendBot
 {
@@ -210,14 +211,15 @@ namespace FriendBot
 		}
 
 		// The engine's path state for an actor (PlayAlongPlan::PathState), by the Actor-level readers of its movement path
-		// arbiter. Each goes through the actor's movement controller (+C9AF00, ID 2230241: Actor+0x308, or its mount's) and
-		// queries the arbiter's interface, reading its state under the arbiter's lock (PlayAlongPlan::PathState says which):
+		// arbiter. Each goes through the actor's ActorMover (+C9AF00, ID 2230241: Actor::actorMover, +0x308, or its mount's),
+		// the movement controller of the actor that holds (+C9AB20, ID 2230234: +0x318), and queries the arbiter's interface,
+		// reading its state under the arbiter's lock (PlayAlongPlan::PathState says which):
 		//  - +C9C7D0 (ID 2230273, via +DC29F0, slot +0x60): state 2, a path followed;
 		//  - +C9C830 (ID 2230276, via +DC2870, slot +0x58): state 1 or 2;
 		//  - +C9C890 (ID 2230279, CommonLib's Actor::IsPathValid, via +DC2470, slot +0x48): state 0 with the request there,
 		//    which the Travel procedure's update (+7478E0, ID 2211366) treats as a failure (drops its request and asks again);
 		//  - +C9C7F0 (ID 2230274, Actor::IsPathingComplete, via +DC24F0, slot +0x50): state 3 (and true with no arbiter).
-		// CommonLib's Actor::IsPathing binds +DC2870 (ID 2234312), which takes the movement controller, not the actor: the
+		// CommonLib's Actor::IsPathing binds +DC2870 (ID 2234312), which takes the ActorMover, not the actor: the
 		// actor's own is +C9C830, used here.
 		constexpr REL::ID PATH_FOLLOWING{ 2230273 };
 		constexpr REL::ID PATH_PATHING{ 2230276 };
@@ -231,7 +233,8 @@ namespace FriendBot
 			static REL::Relocation<bool (*)(RE::Actor*)> pathing{ PATH_PATHING };
 			static REL::Relocation<bool (*)(RE::Actor*)> idleWithRequest{ PATH_IDLE_WITH_REQUEST };
 			static REL::Relocation<bool (*)(RE::Actor*)> complete{ PATH_COMPLETE };
-			if (!a_actor || !a_actor->currentProcess) {
+			// Each reader reads through the ActorMover (+C9AF00 gives Actor::actorMover, +0x308, or the mount's) without a check.
+			if (!a_actor || !a_actor->currentProcess || !a_actor->actorMover) {
 				return State::kNone;
 			}
 			if (following(a_actor)) {
@@ -455,10 +458,12 @@ namespace FriendBot
 		void DropPoint()
 		{
 			aimingSince.reset();
-			if (pointMarker.get()) {
-				RemotePlayers::Discard(pointMarker, pointPlacedAt);
+			// Taken from the member first: Discard disables it, which tells BeforeRefGoes, which may Release, which comes back
+			// here; by then there is nothing left to let go of twice.
+			const auto marker = std::exchange(pointMarker, RE::ObjectRefHandle{});
+			if (marker.get()) {
+				RemotePlayers::Discard(marker, pointPlacedAt);
 			}
-			pointMarker = {};
 		}
 
 		// A marker of ours at a_at in the player's cell (or worldspace), placed anew for each aim (the last one let go of), as
@@ -861,6 +866,9 @@ namespace FriendBot
 			unstick.Travelling();
 			Party::TeleportTo(bot.Player());
 			travelLanding = Party::TeleportLanding();  // false: refused (Party logs why), nothing to land
+			if (!travelLanding) {
+				bot.TravelRefused();  // counted against nothing
+			}
 		}
 
 		// The travel landed: the stuck window starts from here, after Unstick::AFTER_TRAVEL, and a player left off the navmesh
@@ -1263,9 +1271,16 @@ namespace FriendBot
 			pendingDoor = FindDoor(facts.hostPlace, bot.Search());
 			break;
 		case Action::kFollowHost:
+			// While the package aims at the point under the leader, the routine renewal (FriendBotPlan::TRAVEL_RENEW) leaves
+			// it be (its speed reaches the path every frame, ApplySpeed); only a fresh follow (begun, a new leader) ends it.
+			if (PlayAlongPlan::RenewalKeepsAim(aimingSince.has_value(), decision.fresh, aiDriven)) {
+				break;
+			}
+			if (decision.fresh) {
+				pathWatch.Reset();
+			}
+			FollowLeader(hostActor, facts);  // the package to the leader first, then the point let go of (DropPoint)
 			DropPoint();
-			pathWatch.Reset();
-			FollowLeader(hostActor, facts);
 			break;
 		case Action::kTravelToDoor:
 			pendingDoor.reset();
@@ -1329,9 +1344,9 @@ namespace FriendBot
 				const float leaderFrom = std::hypot(leader.x - aimPoint.x, leader.y - aimPoint.y, leader.z - aimPoint.z);
 				if (const auto ends = PlayAlongPlan::PointAimEnds(now - *aimingSince, toPoint, leaderFrom); !ends.empty()) {
 					Log(std::format("following the leader again: {}", ends));
-					DropPoint();
 					pathWatch.Reset();
 					FollowLeader(hostActor, facts);
+					DropPoint();
 				}
 			} else if (const auto why = pathWatch.Step(now, lastPath, shouldMove)) {
 				AimUnderLeader(player, hostActor, *why, now, facts);

@@ -71,9 +71,10 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
     door the bot can't reach (30 s no nearer) means a travel at once, not the next door; and where the leader was never
     seen, a door to them more than 1500 units off means a travel rather than the walk. At most 3 travels in any 5
     minutes, 20 s apart, however often the leader is reached between; past that the bot pauses as without it until the
-    oldest is 5 minutes old. Two travels in a row each needed again within 2 minutes gained nothing: no more travels in
-    that follow. A stuck with the leader more than 150 units above or below (another floor) travels without counting
-    toward either limit, at most 10 times in a follow. After a travel lands, a bot left off the navmesh (on a wreck or a
+    oldest is 5 minutes old. Two stuck or door travels in a row, each needed again within 2 minutes, gained nothing: no
+    more travels in that follow (30 s kept up beside the leader clears that count, and a travel refused is not counted).
+    A stuck with the leader more than 150 units above or below (another floor) travels without counting toward either
+    limit, at most 10 times in a follow. After a travel lands, a bot left off the navmesh (on a wreck or a
     rock where the leader stood) is put on its nearest point within 256 units, as the engine's own
     MoveToNearestNavmeshLocation does (never after the person playing took over), and it is not judged stuck for 6 s
     from the landing.
@@ -82,8 +83,9 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
   - **A path the engine can't find.** The bot reads the engine's own path state for its package. When the search to
     the leader fails (twice in 4 s, or held), or a partial path ends with the leader still beyond the gap, it aims at
     the navmesh's nearest point under the leader instead (a marker of the session's, never saved), if that point is
-    within 256 units of them, until it gets there, the leader moves off, or 15 s pass. The status line shows our
-    position, whether we and the leader stand on the navmesh, the path state and these aims.
+    within 256 units of them, until it gets there, the leader moves off, or 15 s pass (the package's routine renewal
+    leaves it be). The status line shows our position, whether we and the leader stand on the navmesh, the path state
+    and these aims.
   - **Power armor, vertibirds.** In power armor: followed on foot from further off. In the air for more than 2.5 s (a
     vertibird): the bot stays near on the ground below, 1200 units measured flat, and does not count itself stuck.
   - **Stuck.** Only more than 150 units past the follow distance, and judged by the bot's own body: under 48

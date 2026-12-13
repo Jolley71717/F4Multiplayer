@@ -583,7 +583,7 @@ TEST("play-along follow: without travel asked for, a leader no walk reaches paus
 	CHECK(bot.Step(START + 10min + 1s, Together()).action == FriendBotPlan::Action::kFollowHost);
 }
 
-TEST("play-along follow: with travel asked for, a fast travel the bot can't walk: the mod's travel, then walking only once travels gain nothing")
+TEST("play-along follow: with travel asked for, a fast travel the bot can't walk: the mod's travel, then walking only")
 {
 	auto bot = Along(2);
 	bot.SetAlong(true, true);
@@ -603,19 +603,17 @@ TEST("play-along follow: with travel asked for, a fast travel the bot can't walk
 	CHECK(bot.Step(START + 5s, gone).action != FriendBotPlan::Action::kTravelToHost);
 	auto t = START + 1s + FriendBotPlan::NO_DOOR_GRACE + FriendBotPlan::TRAVEL_RETRY;
 	CHECK(bot.Step(t, gone).action == FriendBotPlan::Action::kTravelToHost);
-	// A third asked for within TRAVEL_GAIN of the second, which came within TRAVEL_GAIN of the first: the last two gained
-	// nothing, so no more travels for this follow; it pauses walking only, still on.
+	// A third: 3 of 3. The leader gone elsewhere is no travel that gained nothing (only stuck and door ones are judged so).
 	t += FriendBotPlan::TRAVEL_RETRY;
-	const auto refused = bot.Step(t, gone);
-	CHECK(refused.action == FriendBotPlan::Action::kRelease);
-	CHECK(refused.log.find("no travel, as the last 2 gained nothing (each needed again within 2 min)") != std::string::npos);
-	for (int i = 0; i < 20; ++i) {
-		t += FriendBotPlan::TRAVEL_RETRY;
+	CHECK(bot.Step(t, gone).log.find("3 of 3 in 5 min") != std::string::npos);
+	// The cap reached: no more travels in this window; it pauses walking only, still on.
+	for (int i = 0; i < 10; ++i) {
+		t += 10s;
 		CHECK(bot.Step(t, gone).action != FriendBotPlan::Action::kTravelToHost);
 	}
-	CHECK(bot.Travels() == 2);
+	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES);
 	CHECK(bot.On());
-	CHECK(bot.Pause().find("walking only: 2 travels in a row gained nothing") != std::string::npos);
+	CHECK(bot.Pause().find("walking only: the 3 travels allowed in 5 min are used") != std::string::npos);
 	// A new follow command gives it its travels again.
 	bot.SetAlong(true, true);
 	CHECK(bot.Travels() == 0);
@@ -874,4 +872,95 @@ TEST("play-along follow: a stuck with the leader on another floor travels uncoun
 	}
 	u += 35s;
 	CHECK(floors.TravelWhenStuck(u, "stuck", 300.0f).log.find("1 of 3 in 5 min") != std::string::npos);
+}
+
+TEST("play-along follow: the routine renewal is no fresh follow, and leaves an aim at the point under the leader")
+{
+	using Action = FriendBotPlan::Action;
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	bot.SetMode(FriendBotPlan::Mode::kTravel);
+	const auto first = bot.Step(START, Together());
+	CHECK(first.action == Action::kFollowHost);
+	CHECK(first.fresh);
+	// Every TRAVEL_RENEW the Travel package is made again: not fresh.
+	const auto renewed = bot.Step(START + FriendBotPlan::TRAVEL_RENEW, Together());
+	CHECK(renewed.action == Action::kFollowHost);
+	CHECK(!renewed.fresh);
+	const auto again = bot.Step(START + 2 * FriendBotPlan::TRAVEL_RENEW, Together());
+	CHECK(again.action == Action::kFollowHost);
+	CHECK(!again.fresh);
+	// A new leader's stand-in: fresh.
+	auto other = Together();
+	other.hostActor = 0xFF005678;
+	const auto newLeader = bot.Step(START + 2 * FriendBotPlan::TRAVEL_RENEW + 100ms, other);
+	CHECK(newLeader.action == Action::kFollowHost);
+	CHECK(newLeader.fresh);
+	// An aim at the point outlasts renewals, not a fresh follow, and never with the player let go of.
+	CHECK(PlayAlongPlan::RenewalKeepsAim(true, renewed.fresh, true));
+	CHECK(!PlayAlongPlan::RenewalKeepsAim(true, first.fresh, true));
+	CHECK(!PlayAlongPlan::RenewalKeepsAim(true, renewed.fresh, false));
+	CHECK(!PlayAlongPlan::RenewalKeepsAim(false, renewed.fresh, true));
+}
+
+TEST("play-along follow: only stuck and door travels can gain nothing; keeping up, or a refused travel, clears them")
+{
+	using Action = FriendBotPlan::Action;
+	// A leader's quick fast travels: each followed, none counted as gaining nothing, so a stuck after them still travels.
+	{
+		auto bot = Along(2);
+		bot.SetAlong(true, true);
+		auto far = Together();
+		far.hostHere = false;
+		CHECK(bot.Step(START, Together()).action == Action::kFollowHost);
+		auto t = START;
+		for (int i = 0; i < 2; ++i) {
+			bot.Step(t + 1s, far);
+			CHECK(bot.Step(t + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE, far).action == Action::kTravelToHost);
+			bot.Step(t + 25s, Together());
+			t += 30s;
+		}
+		bot.Step(t, Together());
+		CHECK(bot.TravelWhenStuck(t + 1s, "stuck").action == Action::kTravelToHost);
+	}
+	auto beside = Together();
+	beside.us = { 400.0f, 0.0f, 0.0f };  // 100 from the leader, within the radius and KEPT_UP_MARGIN
+	// Two stuck travels within TRAVEL_GAIN, then KEPT_UP beside the leader: the third may travel.
+	{
+		auto bot = Along(2);
+		bot.SetAlong(true, true);
+		bot.Step(START, beside);
+		CHECK(bot.TravelWhenStuck(START + 10s, "stuck").action == Action::kTravelToHost);
+		bot.Step(START + 15s, beside);
+		CHECK(bot.TravelWhenStuck(START + 40s, "stuck").action == Action::kTravelToHost);
+		bot.Step(START + 45s, beside);
+		bot.Step(START + 45s + FriendBotPlan::KEPT_UP, beside);
+		CHECK(bot.TravelWhenStuck(START + 80s, "stuck").action == Action::kTravelToHost);
+	}
+	// The same without keeping up (500 away, past the radius and margin): the third is refused, travel off for the follow.
+	{
+		auto bot = Along(2);
+		bot.SetAlong(true, true);
+		bot.Step(START, Together());
+		CHECK(bot.TravelWhenStuck(START + 10s, "stuck").action == Action::kTravelToHost);
+		bot.Step(START + 15s, Together());
+		CHECK(bot.TravelWhenStuck(START + 40s, "stuck").action == Action::kTravelToHost);
+		bot.Step(START + 45s, Together());
+		bot.Step(START + 45s + FriendBotPlan::KEPT_UP, Together());
+		const auto refused = bot.TravelWhenStuck(START + 80s, "stuck");
+		CHECK(refused.action == Action::kRelease);
+		CHECK(refused.log.find("gained nothing") != std::string::npos);
+	}
+	// A travel Party refused counts for nothing.
+	{
+		auto bot = Along(2);
+		bot.SetAlong(true, true);
+		bot.Step(START, Together());
+		CHECK(bot.TravelWhenStuck(START + 10s, "stuck").action == Action::kTravelToHost);
+		bot.TravelRefused();
+		CHECK(bot.Travels() == 0);
+		const auto next = bot.TravelWhenStuck(START + 11s, "stuck");
+		CHECK(next.action == Action::kTravelToHost);
+		CHECK(next.log.find("1 of 3 in 5 min") != std::string::npos);
+	}
 }

@@ -534,6 +534,14 @@ namespace PlayAlongPlan
 		return a_flat <= POINT_FLAT && a_below >= -POINT_FLAT / 4.0f && a_below <= POINT_DOWN;
 	}
 
+	// The plan's kFollowHost while the package aims at the point under the leader (FriendBotPlan::Decision::fresh): the
+	// routine renewal (every TRAVEL_RENEW) leaves the aim alone, or no aim would outlast 3 s; a fresh one (the follow begun,
+	// a new leader), or one with the player not driven, makes the package to the leader again.
+	inline bool RenewalKeepsAim(bool a_aiming, bool a_fresh, bool a_driven)
+	{
+		return a_aiming && a_driven && !a_fresh;
+	}
+
 	// Why an aim at the point ends (empty: it goes on).
 	inline std::string PointAimEnds(std::chrono::steady_clock::duration a_for, float a_toPoint, float a_leaderFromPoint)
 	{
