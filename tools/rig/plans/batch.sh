@@ -973,13 +973,18 @@ realgrab)
 	sums() { local it id p c; for it in $ITEMS; do id=${it%%:*}; p=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$'); c=$(dc vm "count $1 $id" | grep -oE '[0-9]+$'); echo "$id ${p:-0} ${c:-0} $(( ${p:-0} + ${c:-0} ))"; done; }
 	S0=$(sums "$V"); echo "before (item pockets copy sum):"; sed 's/^/  /' <<<"$S0"
 	grab_to() {   # grab_to <y>: the host picks its crate up in workshop mode with a real E, walks it to y, drops it with a real E
+		GY0=$(field "$(dc host "refinfo $H")" y)
 		dc host "workshop enter $BENCH" >/dev/null; sleep 4
 		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; }
 		dc host "turnto $H 300 aim" >/dev/null; sleep 1
 		dc host "workshop select $H" >/dev/null; sleep 0.5
 		dc host focus >/dev/null; rkey host "$VK_E" 100; sleep 1.5
 		rwalk host $HX "$1" 60 0.5 || true; echo "  the host walks to y=$1 holding it: $WALKED"
-		sleep 1; dc host focus >/dev/null; rkey host "$VK_E" 100; sleep 2
+		local k y; for k in 1 2 3; do
+			sleep 1; dc host focus >/dev/null; rkey host "$VK_E" 150; sleep 2.5
+			y=$(field "$(dc host "refinfo $H")" y); echo "  the drop's real E #$k: the crate's reference at y=$y"
+			[ "${y%.*}" -gt $(( ${GY0%.*} + 200 )) ] 2>/dev/null || [ "${y%.*}" -lt $(( ${GY0%.*} - 200 )) ] 2>/dev/null && break
+		done
 		dc host "workshop exit" >/dev/null; sleep 3
 		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; dc host "workshop exit" >/dev/null; sleep 3; }
 		ri=$(dc host "refinfo $H"); GY=$(field "$ri" y); echo "  the host's crate now at ($(field "$ri" x), $GY) cell $(field "$ri" cell)"

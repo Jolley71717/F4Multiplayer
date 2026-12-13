@@ -215,19 +215,21 @@ rescue)
 	exit $bad ;;
 copyscripts)
 	# find_base <who> <name...>: the first buildable whose name holds one of the names (wsres find), its form ID
+	find_bases() { local who=$1 n; shift; for n in "$@"; do dc "$who" "wsres find $n" | grep -oE '(^|; )[0-9A-F]{8} ' | grep -oE '[0-9A-F]{8}' | head -6; done | awk '!s[$0]++'; }
 	find_base() { local who=$1 n id; shift; for n in "$@"; do id=$(dc "$who" "wsres find $n" | grep -oE '(^|; )[0-9A-F]{8} ' | head -1 | grep -oE '[0-9A-F]{8}'); [ -n "$id" ] && { echo "$id"; return 0; }; done; return 1; }
 	scr() { dc "$1" 'net status' | grep -oE "scripts\(atCreate=[0-9]+ atFinish=[0-9]+ copiesWithout=[0-9]+\)" | head -1; }
 	scr_n() { grep -oE "$2=[0-9]+" <<<"$(scr "$1")" | cut -d= -f2; }
-	av_of() { dc "$1" "wsres av $BENCH" | grep -oE "(^| )$2: all=[0-9.]+" | head -1 | grep -oE '[0-9.]+$'; }
+	av_of() { local o; o=$(dc "$1" "wsres av $BENCH"); grep -oE "$2: all=[0-9.]+" <<<"$o" | head -1 | grep -oE '[0-9.]+$' || echo "?(${o:0:120})"; }
 	built() { put built "$(get built) $1"; }
 	case "$2" in
 	build)
 		own_sanctuary; start_spot
 		bad=0; n=0; c0=$(scr_n vm copiesWithout); rmark vm copyscripts-build
 		for what in "bed:Sleeping Bag:Mattress:Bed" "crop:Mutfruit" "crop:Mutfruit" "generator:Generator - Small:Small Generator:Generator" "store:Misc:Store:Trading"; do
-			IFS=: read -r kind a b c <<<"$what"; base=$(find_base host "$a" ${b:+"$b"} ${c:+"$c"}) || { echo "no buildable $kind found by name ($a $b $c)"; bad=1; continue; }
+			IFS=: read -r kind a b c <<<"$what"; ref=""
 			dc host "console player.setangle z $(( (n * 50 + 20) % 360 ))" >/dev/null; sleep 0.5
-			ref=$(build_host "$base") || { echo "the host's $kind $base was not placed"; bad=1; continue; }
+			for base in $(find_bases host "$a" ${b:+"$b"} ${c:+"$c"}); do ref=$(build_host "$base" 2>/dev/null) && break; ref=""; done
+			[ -n "$ref" ] || { echo "the host's $kind: nothing by name ($a $b $c) could be placed"; bad=1; continue; }
 			built "$ref"; n=$((n + 1)); echo "  the host's $kind: base $base, ref $ref (set-up: console setangle, wsreport place, wsfinish)"
 		done
 		sleep 10
@@ -300,7 +302,8 @@ menumove)
 		rwalk vm "$V" 110 || true
 		for it in $ITEMS; do dc vm "console player.additem ${it%%:*} ${it##*:}" >/dev/null; done; sleep 2
 		for it in $ITEMS; do W0[${it%%:*}]=$(whole "${it%%:*}" "$V"); done
-		for it in $ITEMS; do dc vm "storage put $V ${it%%:*} ${it##*:}" >/dev/null; sleep 0.5; done; sleep 6
+		for it in $ITEMS; do echo "  put ${it%%:*} x${it##*:}: $(dc vm "storage put $V ${it%%:*} ${it##*:}" | cut -c1-100)"; sleep 0.5; done; sleep 6
+		echo "  the VM's copy $V before the scrap:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm "$V" "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done)"
 		ropen vm "$V" || { echo "no container menu on $V: $OPEN_WHY"; dc host "wsscrap $H" >/dev/null; exit 2; }
 		g0=$(field "$(dc vm gifts)" transfersRefusedOnGone); sleep 2
 		rmark vm "menumove-$try"
