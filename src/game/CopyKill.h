@@ -107,6 +107,20 @@ namespace CopyKill
 		return a_framesSince >= LIFT_FRAMES && a_since >= LIFT_HOLD;
 	}
 
+	// The value our lift leaves in ExtraEssentialProtected's override byte (+0x19): ExtraDataList::OverrideProtected
+	// (+292AA0, ID 2190654) writes (protected ^ 1) + 1, so 2 (not protected) for our lift and 1 for a script's
+	// Actor.SetProtected(true) (+10FB4D0, ID 2251650, which calls it the same way, then CalculateEssentialProtected).
+	inline constexpr std::uint8_t LIFTED_OVERRIDE = 2;
+
+	// Whether the override is put back as it was before our lift: only while it still holds our lifted value. A script that
+	// set it again during the wait (SetProtected(true): 1) keeps what it set. A SetProtected(false) then writes the same 2 as
+	// ours and can't be told apart: it is put back too, as one made before our lift would have been. SetEssential sets the
+	// base's flag, which the put-back does not touch.
+	constexpr bool PutsBackLift(std::uint8_t a_override)
+	{
+		return a_override == LIFTED_OVERRIDE;
+	}
+
 	// The count the deferral is set to before the engine's end runs: 1, so the end only clears it and kills nobody (above 1
 	// it kills naming our player, whose kill it was not: each kill tried meanwhile raised it). Our console kill follows.
 	inline constexpr std::uint32_t DEFERRED_COUNT_BEFORE_END = 1;

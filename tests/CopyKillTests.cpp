@@ -326,3 +326,11 @@ TEST("copy kill: a lifted protection is put back only once the console's walk ha
 	CHECK(CopyKill::RestoresLift(CopyKill::LIFT_FRAMES, CopyKill::LIFT_HOLD));
 	CHECK(CopyKill::RestoresLift(10, 2s));
 }
+
+TEST("copy kill: a lift is put back only while the override still holds our lifted value")
+{
+	static_assert(CopyKill::LIFTED_OVERRIDE == 2);  // OverrideProtected(false): (0 ^ 1) + 1
+	CHECK(CopyKill::PutsBackLift(2));
+	CHECK(!CopyKill::PutsBackLift(1));  // a quest's SetProtected(true) since: it stands
+	CHECK(!CopyKill::PutsBackLift(0));
+}

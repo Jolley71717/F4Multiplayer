@@ -5,6 +5,7 @@
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
 #include "game/CopyDown.h"
+#include "game/DownRules.h"
 #include "game/CopyWatch.h"
 #include "game/CreatureGait.h"
 #include "game/EffectHold.h"
@@ -2729,13 +2730,28 @@ namespace NpcSync
 			++regenHeld;
 			const auto standInId = a_oldRunner != 0 ? RemotePlayers::ActorIdOf(a_oldRunner) : 0;
 			const auto standIn = standInId != 0 ? SaveGuard::LookUp<RE::Actor>(standInId) : nullptr;
-			const bool standInNear = standIn && !standIn->IsDisabled() && standIn->GetParentCell() && actor->data.location.GetDistance(standIn->data.location) <= TakeoverFight::OLD_RUNNER_NEAR;
+			// Near: up (a friend down waits for help, no foe to start a fight on), its 3D loaded, in the same interior cell or the
+			// same worldspace (a raw distance across an interior and the exterior means nothing), and within OLD_RUNNER_NEAR.
+			const auto sameSpace = [](RE::TESObjectCELL* a_a, RE::TESObjectCELL* a_b) {
+				if (!a_a || !a_b) {
+					return false;
+				}
+				if (a_a->IsInterior() || a_b->IsInterior()) {
+					return a_a == a_b;
+				}
+				return a_a->worldSpace != nullptr && a_a->worldSpace == a_b->worldSpace;
+			};
+			const bool standInNear = standIn && !standIn->IsDisabled() && standIn->Get3D() &&
+			                         !DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*standIn).lifeState)) &&
+			                         sameSpace(actor->GetParentCell(), standIn->GetParentCell()) &&
+			                         actor->data.location.GetDistance(standIn->data.location) <= TakeoverFight::OLD_RUNNER_NEAR;
 			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn), standInNear);
 			RE::Actor* target = foe == TakeoverFight::Foe::kOurPlayer ? player : foe == TakeoverFight::Foe::kOldRunner ? standIn : nullptr;
 			bool started = false;
 			using InDialoguePackage = bool (*)(RE::Actor*);
 			static REL::Relocation<InDialoguePackage> inDialoguePackage{ REL::ID(2230165) };  // +C959B0: its current package is a dialogue one (type 0x1C)
-			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat() &&
+			// Not one a scene holds (a boss's intro, a scripted standoff): its scene plays out, and its AI fights when that says so.
+			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat() && !actor->GetCurrentScene() &&
 				(target == player || !inDialoguePackage(actor))) {
 				using StartCombat = void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
 				static REL::Relocation<StartCombat> startCombat{ REL::ID(2229207) };  // the task queue's start-combat +C46B90
@@ -2748,7 +2764,7 @@ namespace NpcSync
 			REX::INFO("NpcSync: {:08X} came to us mid-fight from player {} (weapon out there {}, our hit {}): {}; its health regen held until its AI joins the fight", a_id, a_oldRunner,
 				a_fight.weaponDrawn, a_fight.foughtByUs,
 				started ? std::format("its fight started against {} {:08X}", foe == TakeoverFight::Foe::kOurPlayer ? "our player" : "player's stand-in", target->GetFormID()) :
-						  std::string("no fight started (only against our player if we fought it, or its old runner near)"));
+						  std::string("no fight started (only against our player if we fought it, or its old runner up and near, and none in a scene)"));
 		}
 
 		// Every frame: each copy taken over mid-fight has its health regen paused again (+D0D2B0, ID 2232004: raised only, capped
