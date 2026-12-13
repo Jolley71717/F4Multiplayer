@@ -1,0 +1,70 @@
+# 948.plan: the rig check of the pull request "Engine trace: count and order calls to a compiled-in list of engine functions"
+# (2026-12-13). Run on the Intel PC:
+#     bash tools/rig/runplan.sh 948
+# 1. Off: with no enginetrace asked, both games run a walk with nothing put in (status in=0, no "put in" line).
+# 2. On, every probe, in both games (enginetrace on all): none refused; a walk (real movement, both players, tracewalk) with
+#    the recorder on; then off and dump: the frame step and the players' 3D update were counted, an order and a between
+#    answer with a whole ring (dropped=0 lost=0).
+# 3. Off then on again and off: the probes stay in, the counts clear, the second recording counts again; still in the
+#    session, no crash.
+# The standing gate (baseline.sh) runs separately on the same build with the trace off. Set-up: console setpos to the
+# start spot, said in run-*.txt.
+
+title  Engine trace: off it puts nothing in; on, every probe goes in, counts and orders; off and on again are clean
+pr     948
+cell   SanctuaryExt
+restore latest
+timeline both 'EngineTrace: '
+
+# ---- 1. off: nothing put in -----------------------------------------------------------------------------------------------------
+step off
+need vm 'net status' 'status=joined' rejoin
+dc host enginetrace
+expect reply 'enginetrace=off .*in=0 '
+dc vm enginetrace
+expect reply 'enginetrace=off .*in=0 '
+run plans/b02911.sh tracewalk
+expect exit 0 -- both walks reached their marks
+expect host none 'EngineTrace: .* put in'
+expect vm none 'EngineTrace: .* put in'
+
+# ---- 2. on, every probe: counted and ordered ---------------------------------------------------------------------------------------
+step on
+dc host enginetrace on all
+dc vm enginetrace on all
+dc host enginetrace
+expect reply 'enginetrace=on .*refused=0 '
+dc vm enginetrace
+expect reply 'enginetrace=on .*refused=0 '
+dc host enginetrace clear
+dc vm enginetrace clear
+run plans/b02911.sh tracewalk
+expect exit 0 -- both walks reached their marks with every probe in
+dc host enginetrace off
+dc vm enginetrace off
+dc host enginetrace dump
+dc vm enginetrace dump
+expect host none 'EngineTrace: .* refused'
+expect vm none 'EngineTrace: .* refused'
+expect host has 'EngineTrace: JobList_MainStep [a-z]+ calls=[1-9]'
+expect vm has 'EngineTrace: JobList_MainStep [a-z]+ calls=[1-9]'
+expect host has 'EngineTrace: AIProcess_Update3dModel [a-z]+ calls=[0-9]'
+report both 'EngineTrace: [A-Za-z0-9_]+ [a-z]+ calls='
+dc host enginetrace between JobList_MainStep f4mp_frame
+expect reply 'spans=[1-9][0-9]* .*offMain=0 .*verdict=(pass|empty|unproven)'
+dc host enginetrace order JobList_MainStep f4mp_frame
+expect reply 'groups=[0-9]+ .*verdict='
+dc host enginetrace
+expect reply 'enginetrace=off '
+
+# ---- 3. off then on again: clean ------------------------------------------------------------------------------------------------
+step again
+dc host enginetrace clear
+dc host enginetrace on JobList_MainStep,f4mp_frame
+wait 15
+dc host enginetrace off
+dc host enginetrace
+expect reply 'enginetrace=off .*refused=0 '
+dc host enginetrace dump
+expect host has 'EngineTrace: JobList_MainStep [a-z]+ calls=[1-9]'
+need vm 'net status' 'status=joined'

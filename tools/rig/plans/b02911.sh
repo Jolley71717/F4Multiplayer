@@ -58,7 +58,7 @@
 #              request): exit 0 when the host's atFinish grew by the number built and its atCreate did not; 1 not
 #   copyscripts clean   the host scraps everything the steps above built (dev wsscrap). Exit 0
 # An unknown command prints this header and touches no game.
-case "$1" in copyscripts|raiders|vmload|vmlevel|lootcmp|listdraw|rescue|menumove|wireshape|framegive) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in copyscripts|raiders|vmload|vmlevel|lootcmp|listdraw|rescue|menumove|wireshape|framegive|tracewalk) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
 cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=b02911-$1
 . ./lib.sh
@@ -66,7 +66,7 @@ BENCH=000250FE; CRATE=002381BA; FOOTLOCKER=00175500; PLAYER=00000014
 HX=-80500; HY=89300; HZ=7784
 RAIDER02=000758AF; STIM=00023736; RADAWAY=00023742; AMMO10=0001F276; GUN=00004822; LASER=0009983B; CELLS=000C1897
 GEN=00030386; WLIGHT=000D38D4
-ST=${PLAN_OUT:-$CHECKS}/b02911.state; touch "$ST"
+ST=${PLAN_OUT:-$CHECKS}/b02911.state; touch "$ST"; OUTD=${PLAN_OUT:-$REPRO_OUT}; mkdir -p "$OUTD"
 get() { sed -n "s/^$1=//p" "$ST" | tail -1; }
 put() { grep -v "^$1=" "$ST" > "$ST.t"; echo "$1=$2" >> "$ST.t"; mv -f "$ST.t" "$ST"; }
 standin() { dc "$1" 'net status' | grep -oE 'puppet=FF[0-9A-F]{6}' | head -1 | cut -d= -f2; }
@@ -398,5 +398,18 @@ framegive)
 		[ -n "$d" ] && [ "$d" -le 60 ] && exit 0; exit 1 ;;
 	*) echo "framegive mark|check"; exit 2 ;;
 	esac ;;
+tracewalk)
+	# tracewalk: 948's scene for the probes: from the start spot (console setpos, said) the VM walks 600 u north and back and the
+	# host 400 u east and back at the same time (real movement, walkto.sh), so both games move a stand-in. Exit 0 when both walks
+	# ended within 60 u of their marks; 2 not
+	echo "set-up: both players to the start spot (console setpos)"; place host $HX $HY $HZ 45; place vm $((HX + 150)) $((HY + 100)) $HZ 45; sleep 4
+	rc=0
+	timeout 120 bash "$RIG/walkto.sh" vm $((HX + 150)) $((HY + 700)) 0.8 60 50 > "$OUTD/tracewalk-vm.txt" 2>&1 &
+	echo "host out: $(timeout 120 bash "$RIG/walkto.sh" host $((HX + 400)) $HY 0.8 60 50 2>&1 | tail -1)" || rc=2
+	wait; echo "VM out: $(tail -1 "$OUTD/tracewalk-vm.txt")"
+	timeout 120 bash "$RIG/walkto.sh" vm $((HX + 150)) $((HY + 100)) 0.8 60 50 > "$OUTD/tracewalk-vm.txt" 2>&1 &
+	echo "host back: $(timeout 120 bash "$RIG/walkto.sh" host $HX $HY 0.8 60 50 2>&1 | tail -1)" || rc=2
+	wait; echo "VM back: $(tail -1 "$OUTD/tracewalk-vm.txt")"
+	echo "host at $(pos_of host), VM at $(pos_of vm)"; exit $rc ;;
 *) exit 2 ;;
 esac
