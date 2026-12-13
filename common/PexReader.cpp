@@ -16,12 +16,12 @@ namespace Pex
 			using std::runtime_error::runtime_error;
 		};
 
-		// questscan's GearScan.R: little-endian reads, strings by the file's string table
+		// questscan's GearScan.R: little-endian reads, strings by the file's string table (views into the Script's)
 		struct Reader
 		{
 			std::span<const std::byte> bytes;
+			Script&                    script;
 			std::size_t                at = 0;
-			std::vector<std::string>   strings;
 
 			void Need(std::size_t a_count) const
 			{
@@ -67,16 +67,20 @@ namespace Pex
 				return text;
 			}
 
-			const std::string& Str()
+			std::uint16_t Index()
 			{
 				const auto index = U16();
-				if (index >= strings.size()) {
-					throw Short{ std::format("string {} of {}", index, strings.size()) };
+				if (index >= script.strings.size()) {
+					throw Short{ std::format("string {} of {}", index, script.strings.size()) };
 				}
-				return strings[index];
+				return index;
 			}
 
-			std::string Var()
+			std::string_view Str() { return script.strings[Index()]; }
+
+			std::string_view Number(std::string a_text) { return script.numbers.emplace_back(std::move(a_text)); }
+
+			std::string_view Var()
 			{
 				const auto type = U8();
 				switch (type) {
@@ -85,11 +89,17 @@ namespace Pex
 				case 1:
 					return Str();
 				case 2:
-					return "\"" + Str() + "\"";
+					{
+						auto& quoted = script.quoted[Index()];
+						if (!quoted) {
+							quoted = "\"" + script.strings[static_cast<std::size_t>(&quoted - script.quoted.data())] + "\"";
+						}
+						return *quoted;
+					}
 				case 3:
-					return std::to_string(static_cast<std::int32_t>(U32()));
+					return Number(std::to_string(static_cast<std::int32_t>(U32())));
 				case 4:
-					return FloatText(std::bit_cast<float>(U32()));
+					return Number(FloatText(std::bit_cast<float>(U32())));
 				case 5:
 					return U8() != 0 ? "True" : "False";
 				default:
@@ -98,26 +108,26 @@ namespace Pex
 			}
 		};
 
-		Function ReadFunction(Reader& a_r, std::string_view a_object, std::string_view a_state, std::string a_name)
+		// a_keep: a function the script keeps (a property's getter and setter are read past)
+		void ReadFunction(Reader& a_r, std::string_view a_object, std::string_view a_state, std::string_view a_name, bool a_keep)
 		{
-			Function f{ std::string{ a_object }, std::string{ a_state }, std::move(a_name) };
+			Function f{ a_object, a_state, a_name };
 			a_r.U16();  // return type
 			a_r.U16();  // doc string
 			a_r.U32();  // user flags
 			a_r.U8();   // flags
 			const auto params = a_r.U16();
 			for (std::uint16_t k = 0; k < params; ++k) {
-				auto name = a_r.Str();
+				const auto name = a_r.Str();
 				f.types.emplace_back(name, a_r.Str());
-				f.params.push_back(std::move(name));
+				f.params.push_back(name);
 			}
 			const auto locals = a_r.U16();
 			for (std::uint16_t k = 0; k < locals; ++k) {
-				auto name = a_r.Str();
-				f.types.emplace_back(std::move(name), a_r.Str());
+				const auto name = a_r.Str();
+				f.types.emplace_back(name, a_r.Str());
 			}
 			const auto count = a_r.U16();
-			f.code.reserve(count);
 			for (std::uint16_t k = 0; k < count; ++k) {
 				Instr i{ a_r.U8() };
 				if (i.op >= ARGS.size()) {
@@ -134,12 +144,14 @@ namespace Pex
 						throw Short{ std::format("call argument count {}", passed) };
 					}
 					for (int a = 0; a < n; ++a) {
-						i.args.push_back(a_r.Var());
+						i.args.push_back(a_r.Var());  // each takes a byte of the file at least: a count past its end stops there
 					}
 				}
 				f.code.push_back(std::move(i));
 			}
-			return f;
+			if (a_keep) {
+				a_r.script.functions.push_back(std::move(f));
+			}
 		}
 	}
 
@@ -161,7 +173,9 @@ namespace Pex
 	std::optional<Script> Read(std::span<const std::byte> a_bytes, std::string* a_error)
 	{
 		try {
-			Reader r{ a_bytes };
+			Script script;
+			script.fileSize = a_bytes.size();
+			Reader r{ a_bytes, script };
 			if (r.U32() != 0xFA57C0DE) {
 				throw Short{ "not a .pex (no FA57C0DE)" };
 			}
@@ -173,10 +187,11 @@ namespace Pex
 			r.W();    // user
 			r.W();    // machine
 			const auto strings = r.U16();
-			r.strings.reserve(strings);
+			script.strings.reserve(strings);
 			for (std::uint16_t k = 0; k < strings; ++k) {
-				r.strings.push_back(r.W());
+				script.strings.push_back(r.W());
 			}
+			script.quoted.resize(script.strings.size());  // once: the views into it stay where they are
 			if (r.U8() != 0) {  // debug info
 				r.U64();
 				const auto functions = r.U16();
@@ -207,7 +222,6 @@ namespace Pex
 				r.U16();
 				r.U8();
 			}
-			Script     script;
 			const auto objects = r.U16();
 			for (std::uint16_t o = 0; o < objects; ++o) {
 				Object obj;
@@ -233,15 +247,15 @@ namespace Pex
 				}
 				const auto variables = r.U16();
 				for (std::uint16_t v = 0; v < variables; ++v) {
-					auto name = r.Str();
-					obj.types.emplace_back(std::move(name), r.Str());
+					const auto name = r.Str();
+					obj.types.emplace_back(name, r.Str());
 					r.U32();
 					r.Var();  // its default
 					r.U8();
 				}
 				const auto properties = r.U16();
 				for (std::uint16_t p = 0; p < properties; ++p) {
-					auto name = r.Str();
+					const auto name = r.Str();
 					obj.types.emplace_back(name, r.Str());
 					r.U16();
 					r.U32();
@@ -250,10 +264,10 @@ namespace Pex
 						r.U16();  // its auto variable
 					} else {
 						if (flags & 1) {
-							ReadFunction(r, obj.name, "", name + ".get");
+							ReadFunction(r, obj.name, "", name, false);  // its getter
 						}
 						if (flags & 2) {
-							ReadFunction(r, obj.name, "", name + ".set");
+							ReadFunction(r, obj.name, "", name, false);  // its setter
 						}
 					}
 				}
@@ -262,13 +276,13 @@ namespace Pex
 					const auto state = r.Str();
 					const auto functions = r.U16();
 					for (std::uint16_t k = 0; k < functions; ++k) {
-						auto name = r.Str();
-						script.functions.push_back(ReadFunction(r, obj.name, state, std::move(name)));
+						const auto name = r.Str();
+						ReadFunction(r, obj.name, state, name, true);
 					}
 				}
 				script.objects.push_back(std::move(obj));
 			}
-			return script;
+			return std::optional<Script>{ std::move(script) };
 		} catch (const Short& e) {
 			if (a_error) {
 				*a_error = e.what();

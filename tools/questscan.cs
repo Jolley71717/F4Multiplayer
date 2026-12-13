@@ -329,7 +329,7 @@ public static class GearScan
                 case 1: return S[U16()];
                 case 2: return "\"" + S[U16()] + "\"";
                 case 3: return ((int)U32()).ToString();
-                case 4: { var f = BitConverter.ToSingle(B, P); P += 4; return f.ToString(); }
+                case 4: { var f = BitConverter.ToSingle(B, P); P += 4; return f.ToString(System.Globalization.CultureInfo.InvariantCulture); }
                 case 5: return U8() != 0 ? "True" : "False";
                 default: throw new Exception("var type " + t);
             }
@@ -820,7 +820,8 @@ public static class MoveScan
         string t;
         if (f.Types.TryGetValue(a_var, out t)) return t;
         Script s;
-        for (var o = f.Obj; !string.IsNullOrEmpty(o) && scripts.TryGetValue(o, out s); o = s.Obj.Parent)
+        var walked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);  // a script that extends itself, or A and B each other
+        for (var o = f.Obj; !string.IsNullOrEmpty(o) && walked.Count < 16 && walked.Add(o) && scripts.TryGetValue(o, out s); o = s.Obj.Parent)
         {
             FactScan.Script(s.Obj);
             if (s.Obj.Types.TryGetValue(a_var, out t)) return FactScan.Type(s.Obj, a_var, t);
@@ -926,7 +927,7 @@ public static class MoveScan
         return a_type != null && questScripts.TryGetValue(a_type, out t) ? FactScan.ScriptQuest(a_type, t) : null;
     }
 
-    static bool Literal(string a) { int n; float x; return a == "True" || a == "False" || a == "None" || a.StartsWith("\"") || int.TryParse(a, out n) || float.TryParse(a, out x); }
+    static bool Literal(string a) { int n; float x; return a == "True" || a == "False" || a == "None" || a.StartsWith("\"") || int.TryParse(a, out n) || float.TryParse(a, System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out x); }
 
     // The instructions a call can run, in order: with the literal arguments it is called with (null: not known), a branch
     // on a parameter compared to a constant goes one way (MQ302Script.ControlToggle(1) gives the controls back; its 0
@@ -974,6 +975,9 @@ public static class MoveScan
         return sure;
     }
 
+    // Where a jump at a_pc by a_off goes: -1 when that is outside the function (an end), with no overflow on a file's offset
+    static int Target(int a_pc, int a_off, int a_count) { long to = (long)a_pc + a_off; return to < 0 || to >= a_count ? -1 : (int)to; }
+
     // Where each instruction a call can run goes on to (none: a Return), by its index; null for one it can't run.
     static List<int>[] Flow(GearScan.Func f, string[] a_args)
     {
@@ -1001,13 +1005,13 @@ public static class MoveScan
             var i = f.Code[pc];
             int off;
             if (i.Op == 26) continue;
-            if (i.Op == 20 && int.TryParse(i.Args[0], out off)) { to.Add(pc + off); todo.Push(pc + off); continue; }
+            if (i.Op == 20 && int.TryParse(i.Args[0], out off)) { int to1 = Target(pc, off, f.Code.Count); to.Add(to1); todo.Push(to1); continue; }
             if ((i.Op == 21 || i.Op == 22) && int.TryParse(i.Args[1], out off))
             {
                 var c = value(i.Args[0]);
                 bool jumps = i.Op == 21 ? c == "True" : c == "False", falls = i.Op == 21 ? c == "False" : c == "True";
                 if (c == null || (c != "True" && c != "False")) { jumps = true; falls = true; }
-                if (jumps) { to.Add(pc + off); todo.Push(pc + off); }
+                if (jumps) { int to1 = Target(pc, off, f.Code.Count); to.Add(to1); todo.Push(to1); }
                 if (falls) { to.Add(pc + 1); todo.Push(pc + 1); }
                 continue;
             }
@@ -3307,6 +3311,9 @@ public static class RuleScan
         return (shared == "shared (safe)" || shared == "shared (silent)") && SafeScan.IsQuickStart(a_quest, a_file);
     }
 
+    // A stage's wait in tenths of a second, as the tables keep it: 0 to 255, NaN 0 (a script may wait a negative time)
+    public static int Tenths(double a_seconds) { var t = Math.Round(10 * a_seconds); return double.IsNaN(t) || t < 0 ? 0 : (int)Math.Min(255, t); }
+
     public static double Waits(GearScan.Func f)
     {
         double seconds = 0;
@@ -3315,7 +3322,7 @@ public static class RuleScan
         {
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); continue; }
             double x;
-            if (i.Op == 25 && Is(i.Args[0], "utility") && Is(i.Args[1], "Wait") && i.Args.Count > 3 && double.TryParse(i.Args[3], out x)) seconds += x;
+            if (i.Op == 25 && Is(i.Args[0], "utility") && Is(i.Args[1], "Wait") && i.Args.Count > 3 && double.TryParse(i.Args[3], System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out x)) seconds += x;
             if (i.Op == 13 || i.Op == 14) { if (players.Contains(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]); }
             if (i.Op == 23 && (Is(i.Args[0], "MoveTo") || Is(i.Args[0], "MoveToNode")) && (players.Contains(i.Args[1]) || i.Args[1].IndexOf("PlayerRef", StringComparison.OrdinalIgnoreCase) >= 0)) seconds += 2;
             // a call's result written over a variable that held the player
@@ -3355,7 +3362,7 @@ public static class RuleScan
                     var moves = MoveScan.StageMoves(file, quest, stage);
                     // a stage that makes the player a faction's enemy is no row here: HostileScan's (StageRules.h HOSTILE)
                     var takes = stages[stage].SelectMany(f => QuestScan.Takes(f)).Where(t => t.Item2.Length > 0 && !t.Item2.StartsWith("temp", StringComparison.OrdinalIgnoreCase)).ToList();
-                    var wait = (int)Math.Min(255, Math.Round(10 * stages[stage].Sum(f => Waits(f))));
+                    var wait = RuleScan.Tenths(stages[stage].Sum(f => Waits(f)));
                     bool debug = IsDebug(quest.Edid, stage);
                     // a stage that is each player's own (OWN): a row though it neither moves, takes nor waits; one that takes
                     // something is a payment's row all the same
@@ -5743,7 +5750,7 @@ public static class CompanionScan
             {
                 var moves = MoveScan.StageMoves(file, quest, stage);
                 var takes = stages[stage].SelectMany(f => QuestScan.Takes(f)).Where(t => t.Item2.Length > 0 && !t.Item2.StartsWith("temp", StringComparison.OrdinalIgnoreCase)).ToList();
-                var wait = (int)Math.Min(255, Math.Round(10 * stages[stage].Sum(f => RuleScan.Waits(f))));
+                var wait = RuleScan.Tenths(stages[stage].Sum(f => RuleScan.Waits(f)));
                 var flags = new List<string>();
                 if (moves != null) flags.Add("kMoves");
                 if (takes.Count > 0) flags.Add("kPays");  // a payment is skipped whole: kEach adds nothing to it
@@ -6760,7 +6767,7 @@ public static class FactScan
             var own = MoveScan.Fragments(file, quest.Id);
             if (own.TryGetValue(stage, out list)) Fragments(file, quest, stage, list); else list = new List<GearScan.Func>();
             var moves = MoveScan.StageMoves(file, quest, stage);
-            var wait = (int)Math.Min(255, Math.Round(10 * list.Sum(f => RuleScan.Waits(f))));
+            var wait = RuleScan.Tenths(list.Sum(f => RuleScan.Waits(f)));
             string chain;
             var rows = HostileRows(file, quest, stage, factions, out chain);
             verdicts.AppendLine(string.Format("verdict {0} {1:X6} {2}", file, quest.Id & 0xFFFFFF, stage));

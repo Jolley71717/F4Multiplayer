@@ -16,7 +16,7 @@ namespace QuestClassifier
 {
 	namespace
 	{
-		using Pex::Instr;
+		using QuestFacts::Instr;
 		using QuestFacts::ByName;
 		using QuestFacts::Function;
 		using QuestFacts::Quest;
@@ -178,6 +178,14 @@ namespace QuestClassifier
 
 		using Next = std::vector<std::optional<std::vector<int>>>;
 
+		// Where a jump at a_pc by a_off goes: -1 when that is outside the function (an end, as falling off its last instruction
+		// is), added in 64 bits so that no offset in a file can overflow it
+		int Target(int a_pc, int a_off, int a_count)
+		{
+			const auto to = static_cast<std::int64_t>(a_pc) + a_off;
+			return to < 0 || to >= a_count ? -1 : static_cast<int>(to);
+		}
+
 		// MoveScan.Flow: where each instruction a call can run goes on to (none: a return), by its index; none for one it
 		// can't run. A branch on a value known from the literal arguments goes one way.
 		Next Flow(const Function& f, const Args& a_args)
@@ -248,8 +256,8 @@ namespace QuestClassifier
 				}
 				if (i.op == Pex::kJmp && !i.args.empty()) {
 					if (const auto off = Int(i.args[0])) {
-						to.push_back(pc + *off);
-						todo.push_back(pc + *off);
+						to.push_back(Target(pc, *off, n));
+						todo.push_back(to.back());
 						continue;
 					}
 				}
@@ -263,8 +271,8 @@ namespace QuestClassifier
 							falls = true;
 						}
 						if (jumps) {
-							to.push_back(pc + *off);
-							todo.push_back(pc + *off);
+							to.push_back(Target(pc, *off, n));
+							todo.push_back(to.back());
 						}
 						if (falls) {
 							to.push_back(pc + 1);
@@ -416,6 +424,14 @@ namespace QuestClassifier
 			return std::nullopt;
 		}
 
+		// A stage's wait in tenths of a second, as the tables keep it (questscan's RuleScan.Tenths): rounded half to even as
+		// .NET's Math.Round, 0 to 255, NaN 0 (a script may wait a negative time, or -Infinity)
+		std::uint8_t Tenths(double a_seconds)
+		{
+			const auto t = std::nearbyint(10 * a_seconds);
+			return std::isnan(t) || t < 0 ? 0 : static_cast<std::uint8_t>(std::min(255.0, t));
+		}
+
 		// RuleScan.Waits: seconds a function's code waits (Utility.Wait with a literal, 2 for each MoveTo of the player)
 		double Waits(const Function& f)
 		{
@@ -467,13 +483,43 @@ namespace QuestClassifier
 	struct Classifier::Impl
 	{
 		const World& world;
+		Log          log;
 		ByName<Must> sures;  // MoveScan.Sure's, by function and arguments
 
-		explicit Impl(const World& a_world) :
-			world(a_world)
+		// this Judge's walk so far: what it entered, how deep it is and went, and why it stopped short (none: it didn't)
+		Form                       judging = 0;
+		int                        judgingStage = 0;
+		std::size_t                steps = 0;
+		int                        depth = 0;
+		int                        deepest = 0;
+		std::optional<std::string> stopped;
+
+		Impl(const World& a_world, Log a_log) :
+			world(a_world),
+			log(std::move(a_log))
 		{}
 
-		// MoveScan.Sure: the instructions every run of a call passes before it returns, of those it can run
+		// one more function, stage or scene entered, if the budget allows (Limits); then Leave
+		bool Allow()
+		{
+			if (stopped) {
+				return false;
+			}
+			if (++steps > kSteps || depth >= kDepth) {
+				stopped = steps > kSteps ? std::format("more than {} functions, stages and scenes", kSteps) : std::format("calls more than {} deep", kDepth);
+				if (log) {
+					log(std::format("quest classifier: {:08X} stage {}: the walk stopped at {}; the verdict is unknown", judging, judgingStage, *stopped));
+				}
+				return false;
+			}
+			deepest = std::max(deepest, ++depth);
+			return true;
+		}
+		void Leave() { --depth; }
+
+		// MoveScan.Sure: the instructions every run of a call passes before it returns, of those it can run. questscan
+		// searches again for each instruction (does a run end without passing it?); here in one pass, linear in the code:
+		// the instructions every path from the first to an end passes are those on one such path that no detour skips.
 		const Must& Sure(const Function& f, const Args& a_args)
 		{
 			const auto key = FunctionKey(f, a_args);
@@ -483,32 +529,75 @@ namespace QuestClassifier
 			Must       sure;
 			const auto next = Flow(f, a_args);
 			const int  n = static_cast<int>(f.code.size());
-			for (int k = 0; k < n; ++k) {
-				if (!next[k]) {
-					continue;
+			const int  end = n;  // every end: a return, a jump out, falling off the last instruction
+			// what each instruction it can run goes on to, an end as end
+			const auto targets = [&](int a_pc, auto&& a_each) {
+				if (next[a_pc]->empty()) {
+					a_each(end);
 				}
-				std::vector<bool> seen(f.code.size());
-				std::vector<int>  todo{ 0 };
-				bool              ends = false;
-				while (!todo.empty() && !ends) {
-					const int pc = todo.back();
-					todo.pop_back();
-					if (pc == k) {
-						continue;
-					}
-					if (pc < 0 || pc >= n || !next[pc] || next[pc]->empty()) {
-						ends = true;
-						break;
-					}
-					if (seen[pc]) {
-						continue;
-					}
-					seen[pc] = true;
-					todo.insert(todo.end(), next[pc]->begin(), next[pc]->end());
+				for (const int t : *next[a_pc]) {
+					a_each(t < 0 || t >= n ? end : t);
 				}
-				if (!ends) {
-					sure.insert(&f.code[k]);
+			};
+			// one path from the first instruction to an end
+			std::vector<int> from(static_cast<std::size_t>(n) + 1, -2);  // -2 not reached, -1 the first's
+			std::vector<int> todo;
+			if (n > 0 && next[0]) {
+				from[0] = -1;
+				todo.push_back(0);
+			}
+			while (!todo.empty() && from[end] == -2) {
+				const int pc = todo.back();
+				todo.pop_back();
+				targets(pc, [&](int t) {
+					if (from[t] == -2) {
+						from[t] = pc;
+						if (t != end) {
+							todo.push_back(t);
+						}
+					}
+				});
+			}
+			if (from[end] == -2) {  // no run ends: every instruction it can run is passed by all of them (none)
+				for (int k = 0; k < n; ++k) {
+					if (next[k]) {
+						sure.insert(&f.code[k]);
+					}
 				}
+				return sures.emplace(key, std::move(sure)).first->second;
+			}
+			std::vector<int> path;
+			for (int v = end; v != -1; v = from[v]) {
+				path.push_back(v);
+			}
+			std::ranges::reverse(path);
+			std::vector<int> at(static_cast<std::size_t>(n) + 1, -1);  // each instruction's place on the path
+			for (std::size_t k = 0; k < path.size(); ++k) {
+				at[path[k]] = static_cast<int>(k);
+			}
+			// along the path, how far on it what came before reaches, through instructions off it (each searched once)
+			std::vector<bool> searched(static_cast<std::size_t>(n) + 1);
+			int               reach = 0;
+			const auto        go = [&](int a_from) {
+				std::vector<int> stack{ a_from };
+				while (!stack.empty()) {
+					const int pc = stack.back();
+					stack.pop_back();
+					targets(pc, [&](int t) {
+						if (at[t] >= 0) {
+							reach = std::max(reach, at[t]);
+						} else if (!searched[t]) {
+							searched[t] = true;
+							stack.push_back(t);
+						}
+					});
+				}
+			};
+			for (std::size_t k = 0; k + 1 < path.size(); ++k) {
+				if (reach <= static_cast<int>(k)) {
+					sure.insert(&f.code[path[k]]);  // nothing before it reaches past it
+				}
+				go(path[k]);
 			}
 			return sures.emplace(key, std::move(sure)).first->second;
 		}
@@ -543,7 +632,9 @@ namespace QuestClassifier
 			if (const auto it = f.types.find(a_var); it != f.types.end()) {
 				return it->second;
 			}
-			for (const auto* s = world.ScriptOf(f.script); s; s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
+			std::set<std::string_view, QuestFacts::CaseLess> walked;  // a script that extends itself, or A and B each other
+			for (const auto* s = world.ScriptOf(f.script); s && walked.size() < 16 && walked.insert(s->name).second;
+				 s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
 				if (const auto it = s->types.find(a_var); it != s->types.end()) {
 					return it->second;
 				}
@@ -557,7 +648,7 @@ namespace QuestClassifier
 		// MoveScan.Find: the function a call of a_name on a script of a_type runs, and the type that has it
 		const Function* Find(std::string a_type, std::string_view a_name, std::string& a_owner) const
 		{
-			for (int depth = 0; !a_type.empty() && depth < 16; ++depth) {
+			for (int up = 0; !a_type.empty() && up < 16; ++up) {
 				const auto* s = world.ScriptOf(a_type);
 				if (!s) {
 					return nullptr;
@@ -576,7 +667,7 @@ namespace QuestClassifier
 		{
 			auto        v = a_code[a_at]->args[1];
 			const auto* quest = a_quest;
-			for (int depth = 0; depth < 4 && StartsWith(v, "::temp"); ++depth) {
+			for (int hop = 0; hop < 4 && StartsWith(v, "::temp"); ++hop) {
 				std::optional<std::string> from;
 				for (std::size_t k = a_at; k-- > 0 && !from;) {
 					const auto& i = *a_code[k];
@@ -625,8 +716,23 @@ namespace QuestClassifier
 			Visit                                                      visitIn;
 			std::set<std::string, QuestFacts::CaseLess>               walked;
 			bool                                                       sure = true;
-			ByName<std::string>                                        funcs;
-			std::map<std::string, std::string>                         stages;
+			ByName<std::optional<std::string>>                         funcs;   // what each call found, and found nothing (with no cycle cut)
+			std::map<std::string, std::optional<std::string>>          stages;
+			int                                                        cuts = 0;  // cycles cut, and steps refused: what makes a none depend on the path
+
+			// A function, stage or scene entered, if the Judge's budget allows (Limits)
+			bool Enter()
+			{
+				if (!c.Allow()) {
+					++cuts;
+					return false;
+				}
+				return true;
+			}
+
+			// a none to remember: one walk with no cycle cut and no step refused finds nothing on any path. The walk that
+			// watches what it visits (visitIn) remembers none, as questscan: it must visit a call again where it is surer.
+			bool Final(int a_cutsBefore) const { return !visitIn && cuts == a_cutsBefore; }
 
 			bool Fresh(const std::string& a_key)
 			{
@@ -646,8 +752,14 @@ namespace QuestClassifier
 					return std::nullopt;
 				}
 				if (!a_seen.insert(key).second) {
+					++cuts;
 					return std::nullopt;
 				}
+				if (!Enter()) {
+					a_seen.erase(key);
+					return std::nullopt;
+				}
+				const int   cutsBefore = cuts;
 				const auto  code = Reachable(f, a_args);
 				const bool  was = sure;
 				const Must* must = visitIn ? &c.Sure(f, a_args) : nullptr;
@@ -741,9 +853,10 @@ namespace QuestClassifier
 					}
 				}
 				a_seen.erase(key);
-				// only finds are kept: a none found while a caller up the chain was still open may have missed a cycle through it
-				if (why) {
-					funcs[key] = *why;
+				c.Leave();
+				// finds are kept, as questscan keeps them; and a none no cycle or limit cut short (questscan walks it again)
+				if (why || Final(cutsBefore)) {
+					funcs[key] = why;
 				}
 				return why;
 			}
@@ -752,6 +865,11 @@ namespace QuestClassifier
 			{
 				const auto key = std::format("scene {:08X}", a_scene.form);
 				if (!a_seen.insert(key).second) {
+					++cuts;
+					return std::nullopt;
+				}
+				if (!Enter()) {
+					a_seen.erase(key);
 					return std::nullopt;
 				}
 				(void)a_from;  // questscan walks the stages of the caller's own quest or of any it follows: every quest here
@@ -774,6 +892,7 @@ namespace QuestClassifier
 					}
 				}
 				a_seen.erase(key);
+				c.Leave();
 				return why;
 			}
 
@@ -787,8 +906,14 @@ namespace QuestClassifier
 					return std::nullopt;
 				}
 				if (!a_seen.insert(key).second) {
+					++cuts;
 					return std::nullopt;
 				}
+				if (!Enter()) {
+					a_seen.erase(key);
+					return std::nullopt;
+				}
+				const int                  cutsBefore = cuts;
 				std::optional<std::string> why;
 				if (const auto it = a_quest.fragments.find(a_stage); it != a_quest.fragments.end()) {
 					const bool was = sure;
@@ -802,8 +927,9 @@ namespace QuestClassifier
 					sure = was;
 				}
 				a_seen.erase(key);
-				if (why) {
-					stages[key] = *why;
+				c.Leave();
+				if (why || Final(cutsBefore)) {
+					stages[key] = why;
 				}
 				return why;
 			}
@@ -1045,8 +1171,8 @@ namespace QuestClassifier
 		}
 	};
 
-	Classifier::Classifier(const QuestFacts::World& a_world) :
-		_impl(std::make_unique<Impl>(a_world))
+	Classifier::Classifier(const QuestFacts::World& a_world, Log a_log) :
+		_impl(std::make_unique<Impl>(a_world, std::move(a_log)))
 	{}
 
 	Classifier::~Classifier() = default;
@@ -1058,6 +1184,13 @@ namespace QuestClassifier
 		if (!quest) {
 			return verdict;
 		}
+		auto& c = *_impl;
+		c.judging = a_quest;
+		c.judgingStage = a_stage;
+		c.steps = 0;
+		c.depth = 0;
+		c.deepest = 0;
+		c.stopped.reset();
 		verdict.leftOut = a_stage == 0 && std::ranges::find(quest->startup, 0) == quest->startup.end();
 		verdict.moves = _impl->moves.Stage(*quest, a_stage);
 		double seconds = 0;
@@ -1066,8 +1199,11 @@ namespace QuestClassifier
 				seconds += Waits(*f);
 			}
 		}
-		verdict.wait = static_cast<std::uint8_t>(std::min(255.0, std::nearbyint(10 * seconds)));  // .NET's Math.Round: half to even
+		verdict.wait = Tenths(seconds);
 		verdict.hostile = _impl->Hostile(*quest, a_stage, verdict.hostileChain);
+		verdict.unknown = c.stopped.has_value();
+		verdict.steps = c.steps;
+		verdict.depth = c.deepest;
 		return verdict;
 	}
 

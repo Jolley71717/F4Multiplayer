@@ -134,23 +134,90 @@ namespace QuestFacts
 		return std::format("\"#{:08x}\"", h);
 	}
 
-	Pex::Instr Reduce(const Pex::Instr& a_instr)
+	namespace
 	{
-		using namespace Pex;
-		static constexpr std::uint8_t kept[] = { kNot, kAssign, kCast, kCmpEq, kJmp, kJmpT, kJmpF, kCallMethod, kCallParent, kCallStatic, kReturn, kPropGet };
-		Instr      out{ a_instr.op };
-		const bool all = std::ranges::find(kept, a_instr.op) != std::end(kept);
-		for (std::size_t k = 0; k < a_instr.args.size() && (all || k < 1); ++k) {
-			const auto& a = a_instr.args[k];
-			out.args.push_back(a.starts_with('"') ? HashString(a) : a);
+		bool KeptWhole(std::uint8_t a_op)
+		{
+			using namespace Pex;
+			static constexpr std::uint8_t kept[] = { kNot, kAssign, kCast, kCmpEq, kJmp, kJmpT, kJmpF, kCallMethod, kCallParent, kCallStatic, kReturn, kPropGet };
+			return std::ranges::find(kept, a_op) != std::end(kept);
 		}
-		return out;
+
+		template <class I>
+		Instr ReduceAny(const I& a_instr)
+		{
+			Instr      out{ a_instr.op };
+			const bool all = KeptWhole(a_instr.op);
+			for (std::size_t k = 0; k < a_instr.args.size() && (all || k < 1); ++k) {
+				const std::string_view a = a_instr.args[k];
+				out.args.push_back(a.starts_with('"') ? HashString(a) : std::string{ a });
+			}
+			return out;
+		}
+
+		// a_script's objects into a_world as script lines, and its functions as function lines, would put them; false
+		// (a_error says why) for one whose text, held, would be far more than its file: views are cheap, copies not
+		bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error)
+		{
+			const std::size_t limit = 16 * a_script.fileSize + 65536;
+			std::size_t       size = 0;
+			for (const auto& f : a_script.functions) {
+				for (const auto& i : f.code) {
+					for (const auto a : i.args) {
+						size += a.size() + 1;
+					}
+				}
+				for (const auto& [name, type] : f.types) {
+					size += name.size() + type.size() + 2;
+				}
+				if (size > limit) {
+					a_error = std::format("{}: its code, held, would take more than {} bytes", f.object, limit);
+					return false;
+				}
+			}
+			for (const auto& o : a_script.objects) {
+				auto& s = a_world.scripts[std::string{ o.name }];
+				s.name = o.name;
+				s.parent = o.parent;
+				for (const auto& [name, type] : o.types) {
+					s.types.try_emplace(std::string{ name }, type);
+				}
+				for (const auto& f : a_script.functions) {
+					if (!Same(f.object, o.name)) {
+						continue;
+					}
+					auto& g = a_world.functions.emplace_back(Function{ s.name, std::string{ f.state }, std::string{ f.name } });
+					for (const auto p : f.params) {
+						g.params.emplace_back(p);
+					}
+					for (const auto& [name, type] : f.types) {
+						g.types.try_emplace(std::string{ name }, type);
+					}
+					for (const auto& i : f.code) {
+						Instr held{ i.op };
+						held.args.assign(i.args.begin(), i.args.end());
+						g.code.push_back(std::move(held));
+					}
+					s.functions.push_back(&g);
+					s.first.emplace(g.name, &g);  // the first of a name stays
+				}
+			}
+			return true;
+		}
 	}
 
-	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error)
+	Instr Reduce(const Pex::Instr& a_instr) { return ReduceAny(a_instr); }
+	Instr Reduce(const Instr& a_instr) { return ReduceAny(a_instr); }
+
+	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error, std::span<const Pex::Script> a_scripts)
 	{
 		Fixture       fixture;
 		auto&         world = fixture.world;
+		for (const auto& s : a_scripts) {
+			if (!AddScript(world, s, a_error)) {
+				return std::nullopt;
+			}
+		}
 		Script*       script = nullptr;
 		Function*     function = nullptr;
 		Recorded*     verdict = nullptr;
@@ -278,7 +345,7 @@ namespace QuestFacts
 				if (!op || *op < 0 || *op >= static_cast<int>(Pex::OPS.size())) {
 					return fail("a bad opcode");
 				}
-				Pex::Instr i{ static_cast<std::uint8_t>(*op) };
+				Instr i{ static_cast<std::uint8_t>(*op) };
 				for (std::size_t k = 2; k < w.size(); ++k) {
 					i.args.emplace_back(w[k]);
 				}
@@ -321,7 +388,7 @@ namespace QuestFacts
 			world.questsByEditorId.emplace(quest.editorId, form);  // the first stays
 		}
 		for (const auto& [form, scene] : world.scenes) {
-			world.scenesByEditorId.emplace(scene.editorId, form);
+			world.scenesByEditorId.insert_or_assign(scene.editorId, form);  // the last, as questscan's lookup keeps
 		}
 		return fixture;
 	}

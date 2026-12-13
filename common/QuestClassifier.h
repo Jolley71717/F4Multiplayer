@@ -3,6 +3,7 @@
 #include "QuestFacts.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -63,12 +64,25 @@ namespace QuestClassifier
 		std::optional<std::string> hostileChain;  // how it first turns a faction on the player, or none
 		std::vector<HostileRow>    hostile;       // the factions it turns (none when the chain's could not be named)
 		bool                       leftOut = false;  // a stage 0 that is no start-up stage: the scan's tables give it no row (never run as the quest starts)
+		// the walk stopped short (Limits): a verdict that may miss what the stage does, to be taken as unsafe, never as "no effect"
+		bool                       unknown = false;
+		std::size_t                steps = 0;  // functions, stages and scenes entered for it
+		int                        depth = 0;  // the deepest it went
 	};
+
+	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a
+	// step), or more than kSteps functions, stages and scenes entered, stops the walk and makes the verdict unknown. The
+	// base game's deepest stage goes 29 deep and takes at most 1,459 steps (the local parity test prints them).
+	inline constexpr int         kDepth = 64;
+	inline constexpr std::size_t kSteps = 200000;
+
+	// Where the classifier says a walk was cut short (a script mod too deep or too big to judge).
+	using Log = std::function<void(std::string_view)>;
 
 	class Classifier
 	{
 	public:
-		explicit Classifier(const QuestFacts::World& a_world);
+		explicit Classifier(const QuestFacts::World& a_world, Log a_log = {});
 		~Classifier();
 		Classifier(const Classifier&) = delete;
 		Classifier& operator=(const Classifier&) = delete;

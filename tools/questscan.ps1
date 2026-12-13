@@ -123,7 +123,7 @@ if ($Facts) {
 	}
 	$Out = [IO.Path]::GetFullPath($Out)
 	foreach ($path in @($Out, $(if ($PexOut) { [IO.Path]::GetFullPath($PexOut) + '\' }))) {
-		if (-not $Verdicts -and $path -and $path.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase) -and -not $path.StartsWith($repo + 'build', [StringComparison]::OrdinalIgnoreCase)) {
+		if (-not $Verdicts -and $path -and $path.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase) -and -not $path.StartsWith($repo + 'build\', [StringComparison]::OrdinalIgnoreCase)) {
 			throw "-Facts writes the game's script code: $path is in the repository (write it outside it, or under build)"
 		}
 	}

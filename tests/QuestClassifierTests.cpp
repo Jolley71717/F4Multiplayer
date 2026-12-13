@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -211,11 +214,12 @@ namespace
 	}
 
 	// A mod's quest as the walk sees it, made up for these tests in the facts format: ModQuest (05000800) with its own
-	// script and fragments, ModOther (05000900) whose stage 10 fades the screen out, a scene of ModQuest's, and two
+	// script and fragments, ModOther (05000900) whose start-up stage 10 fades the screen out, a script of free functions
+	// (ModUtil) and one extending ModQuest's (ModChildScript), a scene of ModQuest's, and two
 	// factions of the mod's.
 	constexpr std::string_view MOD = R"(facts 1
 quest 05000800 ModQuest 2 0000 10
-quest 05000900 ModOther 2 0000 -
+quest 05000900 ModOther 2 0000 10
 prop 05000800 ModRaiderFaction 05000A00
 prop 05000800 ModScene 05000B00
 faction 05000A00 ModRaiderFaction
@@ -243,6 +247,14 @@ function - Riot
 local ::nonevar None
 i 23 SetEnemy ::ModRaiderFaction_var ::nonevar ::PlayerFaction_var False False
 i 23 SetEnemy ::ModGunnerFaction_var ::nonevar ::PlayerFaction_var False False
+script ModChildScript ModQuestScript
+function - Calm
+local ::nonevar None
+i 24 ToggleControls ::nonevar 0
+script ModUtil -
+function - Hide
+local ::nonevar None
+i 25 game DisablePlayerControls ::nonevar
 script Fragments:Quests:QF_ModQuest_05000800 Quest
 type ::Marker_var objectreference
 type ::ModOther_var quest
@@ -312,6 +324,19 @@ i 23 IsReady kmyQuest ::temp0
 i 22 ::temp0 2
 i 23 Riot kmyQuest ::nonevar
 i 26 None
+function - Fragment_Stage_0140_Item_00
+local ::nonevar None
+i 23 SetEnemy ::ModGunnerFaction_var ::nonevar ::PlayerFaction_var False False
+function - Fragment_Stage_0150_Item_00
+local ::nonevar None
+i 23 Start ::ModOther_var ::nonevar
+function - Fragment_Stage_0160_Item_00
+local ::nonevar None
+i 25 ModUtil Hide ::nonevar
+function - Fragment_Stage_0170_Item_00
+local kmyChild ModChildScript
+local ::nonevar None
+i 23 Calm kmyChild ::nonevar
 script Fragments:Quests:QF_ModOther_05000900 Quest
 function - Fragment_Stage_0010_Item_00
 local ::nonevar None
@@ -331,13 +356,18 @@ fragment 05000800 110 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_011
 fragment 05000800 115 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0115_Item_00
 fragment 05000800 120 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0120_Item_00
 fragment 05000800 130 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0130_Item_00
+fragment 05000800 140 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0140_Item_00
+fragment 05000800 150 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0150_Item_00
+fragment 05000800 160 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0160_Item_00
+fragment 05000800 170 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0170_Item_00
 fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010_Item_00
 )";
 	constexpr Form MOD_QUEST = 0x05000800;
 
 	// The full facts of every shared quest's stage, recorded by questscan (-Facts -Quests all) from the installed game into
 	// the build folder, with the .pex it read; again when tools/questscan.cs is newer than them or F4MP_QUESTFACTS_RERECORD
-	// is set. None (a_why says why) without Windows or the game: its Data folder is F4MP_FO4_DATA's, or Steam's default.
+	// is set. None (a_why says why) without Windows or the game with its four masters: its Data folder is F4MP_FO4_DATA's, else
+	// questscan.ps1's default, else Steam's.
 	struct LocalFacts
 	{
 		std::filesystem::path facts;
@@ -359,16 +389,37 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 		}
 		tried = true;
 		const auto root = SourceTree::Root();
-		const std::filesystem::path data = Env("F4MP_FO4_DATA").value_or(R"(C:\Program Files (x86)\Steam\steamapps\common\Fallout 4\Data)");
-		std::error_code             ec;
+		std::error_code ec;
 		if (!root) {
 			a_why = why = "the repository was not found";
 			return std::nullopt;
 		}
-		if (!std::filesystem::exists(data / "Fallout4.esm", ec)) {
-			a_why = why = std::format("no Fallout 4 at {} (set F4MP_FO4_DATA to its Data folder)", data.string());
+		// questscan reads the four masters and their scripts' archives (GearScan.MASTERS): every one must be there
+		static constexpr std::string_view MASTERS[] = { "Fallout4.esm", "Fallout4 - Misc.ba2", "DLCCoast.esm", "DLCCoast - Main.ba2", "DLCRobot.esm",
+			"DLCRobot - Main.ba2", "DLCNukaWorld.esm", "DLCNukaWorld - Main.ba2" };
+		const auto missing = [&](const std::filesystem::path& a_data) -> std::optional<std::string_view> {
+			for (const auto file : MASTERS) {
+				if (!std::filesystem::exists(a_data / file, ec)) {
+					return file;
+				}
+			}
+			return std::nullopt;
+		};
+		// F4MP_FO4_DATA's, else questscan.ps1's default, else Steam's
+		std::vector<std::filesystem::path> places;
+		if (const auto set = Env("F4MP_FO4_DATA")) {
+			places.emplace_back(*set);
+		} else {
+			places.emplace_back(R"(F:\SteamLibrary\steamapps\common\Fallout 4\Data)");
+			places.emplace_back(R"(C:\Program Files (x86)\Steam\steamapps\common\Fallout 4\Data)");
+		}
+		const auto found = std::ranges::find_if(places, [&](const std::filesystem::path& a_data) { return !missing(a_data); });
+		if (found == places.end()) {
+			a_why = why = std::format("no Fallout 4 with all four masters and their archives at {} ({} missing; set F4MP_FO4_DATA to its Data folder)",
+				places.front().string(), *missing(places.front()));
 			return std::nullopt;
 		}
+		const auto data = *found;
 		const auto dir = *root / "build" / "questfacts";
 		const auto cs = *root / "tools" / "questscan.cs";
 		LocalFacts out{ dir / "QuestFacts.txt", dir / "pex" };
@@ -468,7 +519,7 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 	std::vector<std::byte> MadeUpPex()
 	{
 		const std::vector<std::string_view> strings = { "MyScript", "Quest", "::Count_var", "Int", "Count", "", "DoIt", "aiArg", "::temp0", "actor", "game", "GetPlayer", "MoveTo",
-			"Hello", "::nonevar", "None", "Busy" };
+			"Hello", "::nonevar", "None", "Busy", "Group1", "MyStruct", "aiValue", "AutoProp", "::AutoProp_var" };
 		PexWriter w;
 		w.Put<std::uint32_t>(0xFA57C0DE);
 		w.Put<std::uint8_t>(3);
@@ -492,8 +543,19 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 		w.Put<std::uint16_t>(2);
 		w.Put<std::uint16_t>(10);
 		w.Put<std::uint16_t>(11);
-		w.Put<std::uint16_t>(0);  // property groups
-		w.Put<std::uint16_t>(0);  // struct orders
+		w.Put<std::uint16_t>(1);  // property groups: Group1 of MyScript, with Count and AutoProp
+		w.Put<std::uint16_t>(0);
+		w.Put<std::uint16_t>(17);
+		w.Put<std::uint16_t>(5);
+		w.Put<std::uint32_t>(0);
+		w.Put<std::uint16_t>(2);
+		w.Put<std::uint16_t>(4);
+		w.Put<std::uint16_t>(20);
+		w.Put<std::uint16_t>(1);  // struct orders: MyStruct's member
+		w.Put<std::uint16_t>(0);
+		w.Put<std::uint16_t>(18);
+		w.Put<std::uint16_t>(1);
+		w.Put<std::uint16_t>(19);
 		w.Put<std::uint16_t>(1);  // user flags
 		w.Put<std::uint16_t>(4);
 		w.Put<std::uint8_t>(1);
@@ -505,14 +567,28 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 		w.Put<std::uint8_t>(0);
 		w.Put<std::uint32_t>(0);
 		w.Put<std::uint16_t>(5);
-		w.Put<std::uint16_t>(0);  // structs
+		w.Put<std::uint16_t>(1);  // structs: MyStruct, its aiValue a float of 1.5 by default
+		w.Put<std::uint16_t>(18);
+		w.Put<std::uint16_t>(1);
+		w.Put<std::uint16_t>(19);
+		w.Put<std::uint16_t>(3);
+		w.Put<std::uint32_t>(0);
+		w.Float(1.5f);
+		w.Put<std::uint8_t>(0);
+		w.Put<std::uint16_t>(5);
 		w.Put<std::uint16_t>(1);  // variables
 		w.Put<std::uint16_t>(2);
 		w.Put<std::uint16_t>(3);
 		w.Put<std::uint32_t>(0);
 		w.Int(7);
 		w.Put<std::uint8_t>(0);
-		w.Put<std::uint16_t>(1);  // properties
+		w.Put<std::uint16_t>(2);  // properties: AutoProp (auto, its variable ::AutoProp_var), then Count
+		w.Put<std::uint16_t>(20);
+		w.Put<std::uint16_t>(3);
+		w.Put<std::uint16_t>(5);
+		w.Put<std::uint32_t>(0);
+		w.Put<std::uint8_t>(7);  // auto, so its getter and setter flags say nothing
+		w.Put<std::uint16_t>(21);
 		w.Put<std::uint16_t>(4);
 		w.Put<std::uint16_t>(3);
 		w.Put<std::uint16_t>(5);
@@ -713,17 +789,22 @@ TEST("pex reader: a made-up script reads into its object, its functions in each 
 	REQUIRE(script);
 	REQUIRE(script->objects.size() == 1);
 	CHECK(script->objects[0].name == "MyScript" && script->objects[0].parent == "Quest");
-	CHECK(script->objects[0].types == (std::vector<std::pair<std::string, std::string>>{ { "::Count_var", "Int" }, { "Count", "Int" } }));
+	using Views = std::vector<std::string_view>;
+	using Pairs = std::vector<std::pair<std::string_view, std::string_view>>;
+	// its struct, property group and struct order read past; the auto property's type kept, its getter and setter flags not read
+	CHECK(script->objects[0].types == (Pairs{ { "::Count_var", "Int" }, { "AutoProp", "Int" }, { "Count", "Int" } }));
 	REQUIRE(script->functions.size() == 2);  // the property's getter and setter are read past
 	const auto& f = script->functions[0];
 	CHECK(f.object == "MyScript" && f.state.empty() && f.name == "DoIt");
-	CHECK(f.params == std::vector<std::string>{ "aiArg" });
+	CHECK(f.params == Views{ "aiArg" });
 	CHECK(f.types.size() == 3);
 	REQUIRE(f.code.size() == 4);
-	CHECK(f.code[0].op == Pex::kCallStatic && f.code[0].args == (std::vector<std::string>{ "game", "GetPlayer", "::temp0" }));
-	CHECK(f.code[1].op == Pex::kCallMethod && f.code[1].args == (std::vector<std::string>{ "MoveTo", "::temp0", "::nonevar", "0.5", "\"Hello\"" }));
-	CHECK(f.code[2].args == (std::vector<std::string>{ "::temp0", "-3", "True" }));
-	CHECK(f.code[3].op == Pex::kReturn && f.code[3].args == std::vector<std::string>{ "None" });
+	CHECK(f.code[0].op == Pex::kCallStatic && f.code[0].args == (Views{ "game", "GetPlayer", "::temp0" }));
+	CHECK(f.code[1].op == Pex::kCallMethod && f.code[1].args == (Views{ "MoveTo", "::temp0", "::nonevar", "0.5", "\"Hello\"" }));
+	CHECK(f.code[2].args == (Views{ "::temp0", "-3", "True" }));
+	CHECK(f.code[3].op == Pex::kReturn && f.code[3].args == Views{ "None" });
+	// views into the one string table, not copies
+	CHECK(f.code[0].args[2].data() == f.code[1].args[1].data() && f.code[0].args[2].data() == script->strings[8].data());
 	CHECK(script->functions[1].state == "Busy" && script->functions[1].code.size() == 1 && script->functions[1].code[0].args.empty());
 	// as the fixture keeps it: a string only as its hash, case ignored
 	const auto reduced = QuestFacts::Reduce(f.code[1]);
@@ -785,9 +866,13 @@ TEST("quest classifier: on the installed game's every shared quest stage, each v
 	REQUIRE(fixture->verdicts.size() > 1000);
 	Classifier          classifier{ fixture->world };  // one, judging in questscan's order: the walk's caches make some chains depend on it
 	std::vector<Judged> judged;
-	std::size_t         differ = 0;
+	std::size_t         differ = 0, unknown = 0, steps = 0;
+	int                 depth = 0;
 	for (const auto& r : fixture->verdicts) {
 		const auto v = classifier.Judge(r.quest, r.stage);
+		unknown += v.unknown;
+		steps = std::max(steps, v.steps);
+		depth = std::max(depth, v.depth);
 		const auto rows = Rows(v);
 		if (v.moves != r.moves || v.wait != r.wait || v.hostileChain != r.hostileChain || rows != r.hostile) {
 			if (++differ <= 20) {
@@ -797,8 +882,9 @@ TEST("quest classifier: on the installed game's every shared quest stage, each v
 		}
 		judged.push_back(FromVerdict(r.quest, r.stage, v));
 	}
-	Test::Print("  %zu stages judged, %zu differ from questscan\n", judged.size(), differ);
+	Test::Print("  %zu stages judged, %zu differ from questscan, %zu stopped short; at most %zu steps and %d deep for a stage\n", judged.size(), differ, unknown, steps, depth);
 	CHECK(differ == 0);
+	CHECK(unknown == 0);
 	Report("every shared quest's stage", Compare(judged));
 	// MS01's 0 moves the player to its start marker, as its hand row says; the scan's rule leaves a stage 0 that is no
 	// start-up stage out of the tables (a quickstart's way), and the verdict says so: that row was added by hand.
@@ -819,7 +905,7 @@ TEST("pex reader: the installed game's scripts the walk reads are read as quests
 	const auto fixture = Load(local->facts);
 	REQUIRE(fixture);
 	std::size_t scripts = 0, functions = 0;
-	const auto  text = [](const Pex::Instr& a_i) {
+	const auto  text = [](const QuestFacts::Instr& a_i) {
 		auto line = std::to_string(a_i.op);
 		for (const auto& a : a_i.args) {
 			line += " " + a;
@@ -853,7 +939,7 @@ TEST("pex reader: the installed game's scripts the walk reads are read as quests
 					continue;
 				}
 				++functions;
-				bool same = read->params == f->params && read->code.size() == f->code.size();
+				bool same = std::ranges::equal(read->params, f->params) && read->code.size() == f->code.size();
 				for (std::size_t k = 0; same && k < f->code.size(); ++k) {
 					same = text(QuestFacts::Reduce(read->code[k])) == text(f->code[k]);
 				}
@@ -865,4 +951,361 @@ TEST("pex reader: the installed game's scripts the walk reads are read as quests
 	}
 	Test::Print("  %zu scripts, %zu functions read as questscan read them\n", scripts, functions);
 	CHECK(scripts > 100);
+}
+
+TEST("quest classifier: a mod's stage that turns a faction its quest has no property for finds it by its editor ID")
+{
+	const auto v = JudgeOne(MOD, MOD_QUEST, 140);
+	REQUIRE(v.hostile.size() == 1);
+	CHECK(QuestClassifier::RowText(v.hostile[0]) == "05000A01 kSetEnemy edid");
+}
+
+TEST("quest classifier: a mod's stage moves the player through another quest it starts, a free function, and a parent's function")
+{
+	CHECK(JudgeOne(MOD, MOD_QUEST, 150).moves == "ModOther 10 -> Fragments:Quests:QF_ModOther_05000900.Fragment_Stage_0010_Item_00: FadeOutGame");
+	CHECK(JudgeOne(MOD, MOD_QUEST, 160).moves == "ModUtil.Hide -> ModUtil.Hide: DisablePlayerControls");
+	CHECK(JudgeOne(MOD, MOD_QUEST, 170).moves ==
+		  "ModChildScript.Calm -> ModQuestScript.ToggleControls -> ModQuestScript.ToggleControls: DisablePlayerControls");
+}
+
+namespace
+{
+	// A .pex made up from instructions written as the facts write them ("23 MoveTo ::temp0 ::nonevar ::Marker_var"): an
+	// argument in double quotes is a string, True or False a bool, None none, a whole number an int, one with a point (or
+	// Infinity, NaN) a float, anything else an identifier; a call's count of passed arguments is put in. One object.
+	struct Asm
+	{
+		struct Fn
+		{
+			std::string                                      name;
+			std::vector<std::pair<std::string, std::string>> params;
+			std::vector<std::pair<std::string, std::string>> locals;
+			std::vector<std::string>                         code;
+		};
+
+		std::string     object;
+		std::string     parent;
+		std::vector<Fn> functions;
+
+		std::vector<std::byte> Bytes() const
+		{
+			std::vector<std::string>      strings;
+			std::map<std::string, std::uint16_t> index;
+			const auto                    id = [&](const std::string& a_text) {
+                const auto [it, added] = index.try_emplace(a_text, static_cast<std::uint16_t>(strings.size()));
+                if (added) {
+                    strings.push_back(a_text);
+                }
+                return it->second;
+			};
+			PexWriter body;
+			const auto arg = [&](std::string_view a) {
+				float      x = 0;
+				int        n = 0;
+				const auto whole = std::from_chars(a.data(), a.data() + a.size(), n);
+				if (a.starts_with('"')) {
+					body.Text(id(std::string{ a.substr(1, a.size() - 2) }));
+				} else if (a == "True" || a == "False") {
+					body.Bool(a == "True");
+				} else if (a == "None") {
+					body.None();
+				} else if (whole.ec == std::errc{} && whole.ptr == a.data() + a.size()) {
+					body.Int(n);
+				} else if (a == "Infinity" || a == "-Infinity" || a == "NaN" ||
+						   (a.find('.') != std::string_view::npos && std::from_chars(a.data(), a.data() + a.size(), x).ec == std::errc{})) {
+					body.Float(a == "Infinity" ? HUGE_VALF : a == "-Infinity" ? -HUGE_VALF : a == "NaN" ? std::nanf("") : x);
+				} else {
+					body.Ident(id(std::string{ a }));
+				}
+			};
+			body.Put<std::uint16_t>(1);  // objects
+			body.Put<std::uint16_t>(id(object));
+			body.Put<std::uint32_t>(0);
+			body.Put<std::uint16_t>(id(parent));
+			body.Put<std::uint16_t>(id(""));
+			body.Put<std::uint8_t>(0);
+			body.Put<std::uint32_t>(0);
+			body.Put<std::uint16_t>(id(""));
+			body.Put<std::uint16_t>(0);  // structs
+			body.Put<std::uint16_t>(0);  // variables
+			body.Put<std::uint16_t>(0);  // properties
+			body.Put<std::uint16_t>(1);  // states: the empty one
+			body.Put<std::uint16_t>(id(""));
+			body.Put<std::uint16_t>(static_cast<std::uint16_t>(functions.size()));
+			for (const auto& f : functions) {
+				body.Put<std::uint16_t>(id(f.name));
+				body.Put<std::uint16_t>(id("None"));
+				body.Put<std::uint16_t>(id(""));
+				body.Put<std::uint32_t>(0);
+				body.Put<std::uint8_t>(0);
+				body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.params.size()));
+				for (const auto& [n, t] : f.params) {
+					body.Put<std::uint16_t>(id(n));
+					body.Put<std::uint16_t>(id(t));
+				}
+				body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.locals.size()));
+				for (const auto& [n, t] : f.locals) {
+					body.Put<std::uint16_t>(id(n));
+					body.Put<std::uint16_t>(id(t));
+				}
+				body.Put<std::uint16_t>(static_cast<std::uint16_t>(f.code.size()));
+				for (const auto& line : f.code) {
+					std::vector<std::string_view> words;
+					for (std::size_t at = 0; at < line.size();) {
+						const auto end = std::min(line.find(' ', at), line.size());
+						words.emplace_back(std::string_view{ line }.substr(at, end - at));
+						at = end + 1;
+					}
+					const auto op = static_cast<std::uint8_t>(std::stoi(std::string{ words[0] }));
+					body.Put<std::uint8_t>(op);
+					const std::size_t fixed = Pex::ARGS[op];
+					for (std::size_t k = 1; k < words.size(); ++k) {
+						if (k == fixed + 1 && (op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic)) {
+							body.Int(static_cast<std::int32_t>(words.size() - 1 - fixed));
+						}
+						arg(words[k]);
+					}
+					if (words.size() == fixed + 1 && (op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic)) {
+						body.Int(0);
+					}
+				}
+			}
+			PexWriter w;
+			w.Put<std::uint32_t>(0xFA57C0DE);
+			w.Put<std::uint8_t>(3);
+			w.Put<std::uint8_t>(9);
+			w.Put<std::uint16_t>(2);
+			w.Put<std::uint64_t>(0);
+			w.W("made.psc");
+			w.W("");
+			w.W("");
+			w.Put<std::uint16_t>(static_cast<std::uint16_t>(strings.size()));
+			for (const auto& s : strings) {
+				w.W(s);
+			}
+			w.Put<std::uint8_t>(0);   // no debug info
+			w.Put<std::uint16_t>(0);  // user flags
+			w.bytes.insert(w.bytes.end(), body.bytes.begin(), body.bytes.end());
+			return w.bytes;
+		}
+	};
+
+	// a quest of a mod (05000800, its faction 05000A00 as ModRaiderFaction) whose stage 10 runs a_fragment of a_asm's
+	// script, judged with a_log told where the walk stopped short
+	Verdict JudgeMade(const std::vector<Asm>& a_scripts, std::string_view a_fragment, std::vector<std::string>* a_log = nullptr)
+	{
+		std::vector<std::vector<std::byte>> files;
+		std::vector<Pex::Script>            scripts;
+		for (const auto& a : a_scripts) {
+			files.push_back(a.Bytes());
+			std::string error;
+			auto        script = Pex::Read(files.back(), &error);
+			if (!script) {
+				Test::Fail(__FILE__, __LINE__, std::format("{}: {}", a.object, error));
+				throw Test::Abort{};
+			}
+			scripts.push_back(std::move(*script));
+		}
+		const auto  facts = std::format("facts 1\nquest 05000800 ModQuest 2 0000 -\nprop 05000800 ModRaiderFaction 05000A00\nfaction 05000A00 ModRaiderFaction\n"
+										"fragment 05000800 10 {} - {}\n",
+			 a_scripts.front().object, a_fragment);
+		std::string error;
+		const auto  fixture = QuestFacts::Parse(facts, error, scripts);
+		if (!fixture) {
+			Test::Fail(__FILE__, __LINE__, error);
+			throw Test::Abort{};
+		}
+		Classifier classifier{ fixture->world, [&](std::string_view a_line) {
+								  if (a_log) {
+									  a_log->emplace_back(a_line);
+								  }
+							  } };
+		return classifier.Judge(MOD_QUEST, 10);
+	}
+}
+
+TEST("pex reader: a made-up script cut short anywhere, or with any byte changed, is read or refused, never crashes")
+{
+	const auto  bytes = MadeUpPex();
+	std::string error;
+	for (std::size_t n = 0; n < bytes.size(); ++n) {
+		if (Pex::Read(std::span{ bytes }.first(n), &error)) {
+			Test::Fail(__FILE__, __LINE__, std::format("read when cut to {} bytes of {}", n, bytes.size()));
+		}
+	}
+	std::size_t read = 0;
+	for (std::size_t at = 0; at < bytes.size(); ++at) {
+		for (const auto change : { std::byte{ 0xFF }, std::byte{ 0x01 }, std::byte{ 0x80 } }) {
+			auto changed = bytes;
+			changed[at] ^= change;
+			if (const auto script = Pex::Read(changed, &error)) {
+				++read;
+				std::size_t args = 0;
+				for (const auto& f : script->functions) {
+					for (const auto& i : f.code) {
+						for (const auto a : i.args) {
+							args += a.size();  // every view in bounds (the address sanitizer's build checks it)
+						}
+					}
+				}
+				CHECK(args < 1000000);
+			}
+		}
+	}
+	Test::Print("  %zu of %zu changed scripts still read\n", read, 3 * bytes.size());
+}
+
+TEST("pex reader: a script that names one long string from every argument holds it once, and a world won't copy it a thousand times")
+{
+	// 60,000 characters, named by 20,000 arguments of 3 bytes: 1.2 GB were each copied
+	PexWriter w;
+	w.Put<std::uint32_t>(0xFA57C0DE);
+	w.Put<std::uint8_t>(3);
+	w.Put<std::uint8_t>(9);
+	w.Put<std::uint16_t>(2);
+	w.Put<std::uint64_t>(0);
+	w.W("");
+	w.W("");
+	w.W("");
+	w.Put<std::uint16_t>(4);
+	w.W("Big");
+	w.W("");
+	w.W(std::string(60000, 'x'));
+	w.W("F");
+	w.Put<std::uint8_t>(0);
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint16_t>(1);  // objects
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint32_t>(0);
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint8_t>(0);
+	w.Put<std::uint32_t>(0);
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint16_t>(1);  // states
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint16_t>(3);  // F
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint16_t>(1);
+	w.Put<std::uint32_t>(0);
+	w.Put<std::uint8_t>(0);
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint16_t>(0);
+	w.Put<std::uint16_t>(1);  // one callstatic, passing the string 20,000 times
+	w.Put<std::uint8_t>(Pex::kCallStatic);
+	w.Ident(2);
+	w.Ident(2);
+	w.Ident(2);
+	constexpr int passed = 20000;
+	w.Int(passed);
+	for (int k = 0; k < passed; ++k) {
+		w.Ident(2);
+	}
+	std::string error;
+	auto        script = Pex::Read(w.bytes, &error);
+	REQUIRE(script);
+	REQUIRE(script->functions.size() == 1 && script->functions[0].code.size() == 1);
+	const auto& args = script->functions[0].code[0].args;
+	CHECK(args.size() == 3 + passed);
+	CHECK(std::ranges::all_of(args, [&](std::string_view a) { return a.data() == script->strings[2].data() && a.size() == 60000; }));
+	std::vector<Pex::Script> scripts;
+	scripts.push_back(std::move(*script));
+	CHECK(scripts[0].functions[0].code[0].args[0].data() == scripts[0].strings[2].data());  // a move keeps the views good
+	CHECK(!QuestFacts::Parse("facts 1\n", error, scripts) && error.contains("would take more than"));
+}
+
+TEST("quest classifier: a call chain past the depth limit, or a stage past the step budget, gives an unknown verdict and says so")
+{
+	const auto chain = [](int a_length) {
+		Asm a{ "Chain", "Quest" };
+		for (int k = 0; k < a_length; ++k) {
+			a.functions.push_back({ std::format("F{}", k), {}, { { "::nonevar", "None" } }, { std::format("23 F{} self ::nonevar", k + 1) } });
+		}
+		a.functions.push_back({ std::format("F{}", a_length), {}, { { "::nonevar", "None" } }, { "25 game DisablePlayerControls ::nonevar" } });
+		return a;
+	};
+	std::vector<std::string> log;
+	const auto               shallow = JudgeMade({ chain(40) }, "F0", &log);
+	CHECK(!shallow.unknown && shallow.moves && shallow.moves->ends_with("Chain.F40: DisablePlayerControls"));
+	CHECK(shallow.depth == 42 && log.empty());
+	const auto deep = JudgeMade({ chain(200) }, "F0", &log);
+	CHECK(deep.unknown && !deep.moves && deep.depth == QuestClassifier::kDepth);
+	REQUIRE(log.size() == 1);
+	CHECK(log[0].contains("calls more than 64 deep") && log[0].contains("05000800 stage 10"));
+}
+
+TEST("quest classifier: a function found to do nothing is remembered: 2^30 ways through a lattice of calls take a few steps")
+{
+	Asm a{ "Lattice", "Quest" };
+	constexpr int layers = 30;
+	for (int k = 0; k < layers; ++k) {
+		for (const char* side : { "A", "B" }) {
+			a.functions.push_back({ std::format("{}{}", side, k), {}, { { "::nonevar", "None" } },
+				{ std::format("23 A{} self ::nonevar", k + 1), std::format("23 B{} self ::nonevar", k + 1) } });
+		}
+	}
+	a.functions.push_back({ std::format("A{}", layers), {}, {}, { "26 None" } });
+	a.functions.push_back({ std::format("B{}", layers), {}, {}, { "26 None" } });
+	std::vector<std::string> log;
+	const auto               v = JudgeMade({ a }, "A0", &log);
+	CHECK(!v.unknown && !v.moves && !v.hostileChain && log.empty());
+	CHECK(v.steps < 1000);
+	Test::Print("  %zu steps\n", v.steps);
+}
+
+TEST("quest classifier: which instructions every run passes is found in one pass: a function of 60,000 judged at once")
+{
+	Asm::Fn big{ "Big", {}, { { "::temp0", "Bool" }, { "::nonevar", "None" } } };
+	for (int k = 0; k < 30000; ++k) {
+		big.code.push_back("22 ::temp0 2");
+		big.code.push_back("25 game Hello ::nonevar");
+	}
+	big.code.push_back("23 SetEnemy ::ModRaiderFaction_var ::nonevar ::PlayerFaction_var False False");
+	Asm        a{ "Huge", "Quest", { big } };
+	const auto start = std::chrono::steady_clock::now();
+	const auto v = JudgeMade({ a }, "Big");
+	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	Test::Print("  judged in %.2f s\n", seconds);
+	REQUIRE(v.hostile.size() == 1);
+	CHECK(QuestClassifier::RowText(v.hostile[0]) == "05000A00 kSetEnemy property");
+	CHECK(seconds < 10);  // a search for each instruction took minutes
+}
+
+TEST("quest classifier: a script that extends itself, or two that extend each other, end the look for a variable's type")
+{
+	// Frob's script is looked for by ::x_var's type, up the scripts each extends
+	const std::vector<std::string> code = { "23 Frob ::x_var ::nonevar", "25 game Hello ::nonevar" };
+	const auto self = JudgeMade({ Asm{ "Loop", "Loop", { { "F", {}, { { "::nonevar", "None" } }, code } } } }, "F");
+	CHECK(!self.moves && !self.unknown);
+	const auto pair = JudgeMade({ Asm{ "A", "B", { { "F", {}, { { "::nonevar", "None" } }, code } } }, Asm{ "B", "A" } }, "F");
+	CHECK(!pair.moves && !pair.unknown);
+}
+
+TEST("quest classifier: a wait of a negative time, -Infinity or NaN is 0, and a long one 255")
+{
+	const auto wait = [](std::string_view a_seconds) {
+		return JudgeMade({ Asm{ "W", "Quest", { { "F", {}, { { "::nonevar", "None" } }, { std::format("25 utility Wait ::nonevar {}", a_seconds) } } } } }, "F").wait;
+	};
+	CHECK(wait("-1.0") == 0);
+	CHECK(wait("-Infinity") == 0);
+	CHECK(wait("NaN") == 0);
+	CHECK(wait("Infinity") == 255);
+	CHECK(wait("30.0") == 255);
+	CHECK(wait("1.5") == 15);
+}
+
+TEST("quest classifier: a jump by any offset a file can hold lands in the function or ends it")
+{
+	const auto moves = [](std::vector<std::string> a_code) {
+		return JudgeMade({ Asm{ "J", "Quest", { { "F", {}, { { "::temp0", "Bool" }, { "::nonevar", "None" } }, std::move(a_code) } } } }, "F").moves;
+	};
+	CHECK(!moves({ "20 2147483647", "25 game DisablePlayerControls ::nonevar" }));
+	CHECK(!moves({ "20 -2147483648", "25 game DisablePlayerControls ::nonevar" }));
+	CHECK(moves({ "22 ::temp0 2147483647", "25 game DisablePlayerControls ::nonevar" }) == "J.F: DisablePlayerControls");
+	CHECK(moves({ "21 ::temp0 -2147483648", "25 game DisablePlayerControls ::nonevar" }) == "J.F: DisablePlayerControls");
+	CHECK(moves({ "25 game Hello ::nonevar", "20 -1" }) == std::nullopt);  // a loop: no run ends, still judged
 }

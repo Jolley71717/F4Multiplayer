@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,6 +15,10 @@
 // tools/questscan.cs's GearScan.Pex, which the quest classifier (QuestClassifier.h) walks as questscan's walk does. The
 // format is public (the game's own compiler writes it); nothing of the game is needed to read it. Game-free, so it is
 // tested on its own (tests/QuestClassifierTests.cpp).
+//
+// What it reads is views into one string table the Script owns, never copies: a string the file names a thousand times
+// (an argument of three bytes can name one of 65,535) is held once, so a script takes memory in step with its file's size
+// (a few times it, at most), however it was made. A Script can be moved but not copied, as its views point into itself.
 namespace Pex
 {
 	// One instruction: its opcode (OPS) and its arguments, each written as questscan writes it: an identifier as it is,
@@ -22,8 +27,8 @@ namespace Pex
 	// arguments, then the ones it passes (their count is not kept).
 	struct Instr
 	{
-		std::uint8_t             op = 0;
-		std::vector<std::string> args;
+		std::uint8_t                  op = 0;
+		std::vector<std::string_view> args;
 	};
 
 	// A function of a script object, in one of its states ("" the empty state): its parameters in order and every
@@ -31,26 +36,39 @@ namespace Pex
 	// property's getter and setter are read past but not kept, as questscan does.
 	struct Function
 	{
-		std::string                                      object;
-		std::string                                      state;
-		std::string                                      name;
-		std::vector<std::string>                         params;
-		std::vector<std::pair<std::string, std::string>> types;
-		std::vector<Instr>                               code;
+		std::string_view                                           object;
+		std::string_view                                           state;
+		std::string_view                                           name;
+		std::vector<std::string_view>                              params;
+		std::vector<std::pair<std::string_view, std::string_view>> types;
+		std::vector<Instr>                                         code;
 	};
 
 	// A script object: the script it extends ("" none) and its variables' and properties' types by name.
 	struct Object
 	{
-		std::string                                      name;
-		std::string                                      parent;
-		std::vector<std::pair<std::string, std::string>> types;
+		std::string_view                                           name;
+		std::string_view                                           parent;
+		std::vector<std::pair<std::string_view, std::string_view>> types;
 	};
 
 	struct Script
 	{
+		Script() = default;
+		Script(Script&&) = default;
+		Script& operator=(Script&&) = default;
+		Script(const Script&) = delete;
+		Script& operator=(const Script&) = delete;
+
 		std::vector<Object>   objects;
 		std::vector<Function> functions;  // every object's, in every state, in the file's order
+		std::size_t           fileSize = 0;
+
+		// what the views point into: the file's string table, each string quoted once it is used as a string value, and
+		// the numbers' text (a deque, so what was written stays where it is)
+		std::vector<std::string>                strings;
+		std::vector<std::optional<std::string>> quoted;
+		std::deque<std::string>                 numbers;
 	};
 
 	inline constexpr std::array<std::string_view, 47> OPS = { "nop", "iadd", "fadd", "isub", "fsub", "imul", "fmul", "idiv", "fdiv", "imod", "not", "ineg", "fneg", "assign", "cast",

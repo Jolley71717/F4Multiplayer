@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +52,13 @@ namespace QuestFacts
 	template <class T>
 	using ByName = std::map<std::string, T, CaseLess>;
 
+	// An instruction as the walk reads it: Pex::Instr with its arguments held, not viewed.
+	struct Instr
+	{
+		std::uint8_t             op = 0;
+		std::vector<std::string> args;
+	};
+
 	struct Function
 	{
 		std::string              script;
@@ -58,7 +66,7 @@ namespace QuestFacts
 		std::string              name;
 		std::vector<std::string> params;
 		ByName<std::string>      types;  // its parameters' and locals'
-		std::vector<Pex::Instr>  code;
+		std::vector<Instr>       code;
 	};
 
 	struct Script
@@ -92,6 +100,12 @@ namespace QuestFacts
 
 	struct World
 	{
+		World() = default;
+		World(World&&) = default;
+		World& operator=(World&&) = default;
+		World(const World&) = delete;  // its scripts and quests point into its functions
+		World& operator=(const World&) = delete;
+
 		std::deque<Function>  functions;  // owns them
 		std::map<Form, Quest> quests;
 		ByName<Script>        scripts;
@@ -127,12 +141,16 @@ namespace QuestFacts
 		std::vector<Recorded> verdicts;  // in the order questscan judged them
 	};
 
-	// The fixture in a_text, or nothing (a_error says which line is wrong).
-	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error);
+	// The fixture in a_text, or nothing (a_error says which line is wrong). a_scripts: scripts read from .pex files, put in
+	// the world as a script line and its function lines would be (before the fragments are found), each object of each as
+	// a script; a_text names their functions in its fragment lines. One whose functions' text, held, would come to more
+	// than 16 times its file (plus 64 KB) is refused, as made to take the memory a few bytes of file can name.
+	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error, std::span<const Pex::Script> a_scripts = {});
 
 	// An instruction as the fixture keeps it (questscan's FactScan.Instr): every argument of the ops the walk reads (not,
 	// assign, cast, cmp_eq, the jumps, the calls, return, propget), only the first of any other; a string as "#<hash>".
-	Pex::Instr Reduce(const Pex::Instr& a_instr);
+	Instr Reduce(const Pex::Instr& a_instr);
+	Instr Reduce(const Instr& a_instr);
 
 	// A string literal's hash as the fixture writes it: FNV-1a of its lower-cased ASCII, "\"#xxxxxxxx\"".
 	std::string HashString(std::string_view a_quoted);
