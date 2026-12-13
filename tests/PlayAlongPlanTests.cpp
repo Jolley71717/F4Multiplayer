@@ -957,10 +957,12 @@ TEST("play-along follow: only stuck and door travels can gain nothing; keeping u
 		bot.SetAlong(true, true);
 		bot.Step(START, Together());
 		CHECK(bot.TravelWhenStuck(START + 10s, "stuck").action == Action::kTravelToHost);
-		bot.TravelRefused("not here");
+		bot.TravelRefused("not here", false);
 		CHECK(bot.Travels() == 0);
-		// Counted for nothing, and no more tried in this follow (the frame-by-frame test below).
-		CHECK(bot.TravelWhenStuck(START + 11s, "stuck").action == Action::kNone);
+		// Counted for nothing, and not tried again before TRAVEL_RETRY (the frame-by-frame test below).
+		CHECK(bot.TravelWhenStuck(START + 11s, "stuck").action != Action::kTravelToHost);
+		CHECK(bot.TravelWhenStuck(START + 31s, "stuck").action == Action::kTravelToHost);
+		CHECK(bot.Travels() == 1);
 	}
 }
 
@@ -975,7 +977,7 @@ TEST("play-along follow: a travel refused (Survival, a place no teleport reaches
 	bot.Step(START + 1s, far);
 	const auto at = START + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE;
 	CHECK(bot.Step(at, far).action == Action::kTravelToHost);
-	bot.TravelRefused("Survival difficulty");
+	bot.TravelRefused("Survival difficulty", true);
 	CHECK(bot.Travels() == 0);
 	// Every frame for a minute after: no travel, and at most one line (the pause, once).
 	int lines = 0;
@@ -997,4 +999,36 @@ TEST("play-along follow: a travel refused (Survival, a place no teleport reaches
 	bot.Step(at + 62s, Together());
 	bot.Step(at + 63s, far);
 	CHECK(bot.Step(at + 63s + FriendBotPlan::OUT_OF_RANGE_GRACE, far).action == Action::kTravelToHost);
+}
+
+TEST("play-along follow: a travel refused for a moment (the leader in a memory) is tried again 20 s later, frame by frame")
+{
+	using Action = FriendBotPlan::Action;
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	auto far = Together();
+	far.hostHere = false;
+	CHECK(bot.Step(START, Together()).action == Action::kFollowHost);
+	bot.Step(START + 1s, far);
+	const auto at = START + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE;
+	CHECK(bot.Step(at, far).action == Action::kTravelToHost);
+	bot.TravelRefused("they are in a memory", false);
+	CHECK(bot.Travels() == 0);
+	// Every frame for the 20 s after: no travel, at most one line and one let-go, and the pause says it will try again.
+	int lines = 0;
+	int releases = 0;
+	for (auto t = at + 16ms; t < at + 19900ms; t += 16ms) {
+		const auto d = bot.Step(t, far);
+		CHECK(d.action != Action::kTravelToHost);
+		lines += d.log.empty() ? 0 : 1;
+		releases += d.action == Action::kRelease ? 1 : 0;
+		CHECK(bot.Pause().find("trying again") != std::string::npos);
+	}
+	CHECK(lines <= 1);
+	CHECK(releases <= 1);
+	CHECK(bot.Travels() == 0);
+	// After TRAVEL_RETRY the travel is asked for again, counted once.
+	CHECK(bot.Step(at + FriendBotPlan::TRAVEL_RETRY, far).action == Action::kTravelToHost);
+	CHECK(bot.Travels() == 1);
+	CHECK(bot.Pause().find("refused") == std::string::npos);
 }

@@ -867,7 +867,7 @@ namespace FriendBot
 			Party::TeleportTo(bot.Player());
 			travelLanding = Party::TeleportLanding();  // false: refused (Party logs why), nothing to land
 			if (!travelLanding) {
-				bot.TravelRefused(Party::TeleportProblem());  // counted against nothing; walking only for this follow
+				bot.TravelRefused(Party::LastTeleportRefusal(), Party::LastTeleportRefusalLasts());  // counted against nothing
 			}
 		}
 

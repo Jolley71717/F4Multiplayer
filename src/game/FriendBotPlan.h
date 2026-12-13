@@ -657,6 +657,7 @@ namespace FriendBotPlan
 			keptUpSince.reset();
 			undo.reset();
 			refusedWhy.clear();
+			retryWhy.clear();
 			notHereSince.reset();
 			// Where the leader was seen is this follow's to learn: a stale spot from an earlier one would send a door
 			// search to the wrong side (Search).
@@ -982,7 +983,7 @@ namespace FriendBotPlan
 			door.reset();
 			arrivedFrom.reset();
 			if (travelAt && a_now - *travelAt < TRAVEL_RETRY) {
-				pauseWhy = std::format("waiting for the travel to player {} to land", player);
+				pauseWhy = retryWhy.empty() ? std::format("waiting for the travel to player {} to land", player) : retryWhy;
 				return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
 			}
 			const bool judged = a_kind == TravelKind::kStuck || a_kind == TravelKind::kDoor;
@@ -998,6 +999,7 @@ namespace FriendBotPlan
 			}
 			++travels;
 			travelAt = a_now;
+			retryWhy.clear();
 			keptUpSince.reset();
 			undo = Undo{ a_kind, wasted, countedAt };
 			std::string counted;
@@ -1118,7 +1120,8 @@ namespace FriendBotPlan
 			std::optional<Clock::time_point> countedAt;
 		};
 		std::optional<Undo>              undo;                  // what the last travel counted, for TravelRefused
-		std::string                      refusedWhy;            // Party refused a travel this follow (TravelRefused): walking only
+		std::string                      refusedWhy;            // Party refused a travel for good (Survival; TravelRefused): walking only this follow
+		std::string                      retryWhy;              // Party refused a travel for a moment (TravelRefused): the pause line until the next try
 		std::optional<Clock::time_point> travelAt;
 		std::optional<Clock::time_point> notHereSince;        // the leader's stand-in gone from our loaded area in the same place
 		std::optional<Clock::time_point> searchSince;         // the first ask for a door, this search (no door by NO_DOOR_GRACE: none)
@@ -1162,10 +1165,11 @@ namespace FriendBotPlan
 			return Travel(a_now, std::move(a_why), TravelKind::kStuck);
 		}
 
-		// The travel the last Decision asked for was refused (Party::TeleportTo; a_reason is Party's why): it is taken off
-		// every count, and this follow walks only from now on (travelAt kept): Party refuses the same way every time (Survival,
-		// a place no teleport reaches), and a try each frame was a let-go, a log line and a HUD notice each frame.
-		void TravelRefused(std::string a_reason)
+		// The travel the last Decision asked for was refused (Party::TeleportTo; a_reason is Party's why, in English): it is
+		// taken off every count. A lasting refusal (a_lasting: Survival) means this follow walks only from now on: Party
+		// refuses the same way every time, and a try each frame was a let-go, a log line and a HUD notice each frame. Any
+		// other (a menu, a scene, the leader in a memory) passes: travelAt is kept, so Travel's TRAVEL_RETRY spaces the next try.
+		void TravelRefused(std::string a_reason, bool a_lasting)
 		{
 			if (!undo) {
 				return;
@@ -1181,8 +1185,15 @@ namespace FriendBotPlan
 			}
 			--travels;
 			undo.reset();
-			refusedWhy = a_reason.empty() ? std::string{ "refused" } : std::move(a_reason);
-			pauseWhy = std::format("the mod's travel to player {} was refused ({}): walking only for this follow", player, refusedWhy);
+			const std::string reason = a_reason.empty() ? std::string{ "refused" } : std::move(a_reason);
+			if (a_lasting) {
+				refusedWhy = reason;
+				pauseWhy = std::format("the mod's travel to player {} was refused ({}): walking only for this follow", player, reason);
+				return;
+			}
+			retryWhy = std::format("the mod's travel to player {} was refused ({}): trying again in {} s", player, reason,
+				std::chrono::duration_cast<std::chrono::seconds>(TRAVEL_RETRY).count());
+			pauseWhy = retryWhy;
 		}
 	};
 }

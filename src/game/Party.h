@@ -55,6 +55,10 @@ namespace Party
 	// One player's line of PlayerLines, "" if they're gone.
 	[[nodiscard]] std::string PlayerLine(std::uint32_t a_id);
 	void TeleportToTarget();
+	// Why the last TeleportToTarget started no teleport, in English for the log; "" if it started one.
+	[[nodiscard]] std::string LastTeleportRefusal();
+	// Whether that refusal will come again whenever it is tried (Survival), not one of a moment (a menu, a scene, a memory).
+	[[nodiscard]] bool LastTeleportRefusalLasts();
 
 	// A friend's quest stage would move our player along with them (QuestSync's follow offer): the teleport key now goes
 	// to that friend. Returns the line saying what keeps the teleport from going right now ("" = nothing does).

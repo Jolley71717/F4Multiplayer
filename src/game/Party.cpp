@@ -1085,6 +1085,12 @@ namespace Party
 			fallLogged = false;
 		}
 
+		// Why the last TeleportToTarget did not start a teleport, in English (the log's and the play-along bot's): "" if it
+		// did. Lasts: the refusal will be the same next time (Survival), not one of a moment (a menu, a scene, the leader
+		// in a memory).
+		std::string lastRefusal;
+		bool        lastRefusalLasts = false;
+
 		// Why the player can't teleport right now (the key of the text saying so; "" = they can). Teleporting out of a
 		// conversation, a scene or furniture (a workbench, a vertibird seat) can leave a quest
 		// stuck, and Survival has no fast travel.
@@ -1477,12 +1483,25 @@ namespace Party
 		return player ? Describe(*player) : std::string{};
 	}
 
+	std::string LastTeleportRefusal()
+	{
+		return lastRefusal;
+	}
+
+	bool LastTeleportRefusalLasts()
+	{
+		return lastRefusalLasts;
+	}
+
 	void TeleportToTarget()
 	{
+		lastRefusal.clear();
+		lastRefusalLasts = false;
 		auto target = teleportTarget ? FindPlayer(teleportTarget) : std::nullopt;
 		if (!target) {
 			const auto players = RemotePlayers::List();
 			if (players.size() != 1) {
+				lastRefusal = players.empty() ? "nobody to teleport to" : "more than one player to choose from";
 				Hud::Notify(players.empty() ? Text::Get("party.no_teleport_target") :
 				                              Text::Format("party.teleport_choose", { { "key", KeyName(Config::Get().keyTeleport) } }));
 				return;
@@ -1491,26 +1510,32 @@ namespace Party
 		}
 		const auto player = Player();
 		if (!player || player->IsDead(false)) {
+			lastRefusal = "our player is dead";
 			return;
 		}
 		if (const auto reason = TeleportBlocked(player); !reason.empty()) {
+			lastRefusal = Text::GetEnglish(reason);
+			lastRefusalLasts = reason == "party.cant_teleport_survival";
 			REX::INFO("Party: can't teleport to player {}: {}", target->id, Text::GetEnglish(reason));
 			Hud::Notify(Text::Get(reason));
 			return;
 		}
 		// In a DLC or mod our game does not have: their last state is where they were, not where they are.
 		if (target->unreachable) {
+			lastRefusal = "they are in a place our game does not have";
 			REX::INFO("Party: can't teleport to player {}: they are in a place our game does not have", target->id);
 			Hud::Notify(Text::Format("party.cant_teleport_unreachable", { { "player", target->name } }));
 			return;
 		}
 		if (!target->state) {
+			lastRefusal = "no position from them yet";
 			REX::INFO("Party: can't teleport to player {}: no position from them yet", target->id);
 			Hud::Notify(Text::Format("party.cant_find", { { "player", target->name } }));
 			return;
 		}
 		// Their opening is a place (and a time) that doesn't exist in our game.
 		if (const auto it = known.find(target->id); it != known.end() && it->second.hasStatus && it->second.status.opening) {
+			lastRefusal = "they are still in the opening";
 			REX::INFO("Party: can't teleport to player {}: they are still in the opening", target->id);
 			Hud::Notify(Text::Format("party.still_in_vault", { { "player", target->name } }));
 			return;
@@ -1518,6 +1543,7 @@ namespace Party
 		// A memory is its player's alone (StageRules::SOLO): one taken into another player's would be in it without its way in,
 		// in that player's own memory.
 		if (IsMemorySpace(target->state->cell, target->state->worldspace)) {
+			lastRefusal = "they are in a memory";
 			REX::INFO("Party: can't teleport to player {}: they are in a memory", target->id);
 			Hud::Notify(Text::Format("party.in_memory", { { "player", target->name } }));
 			return;
@@ -1550,6 +1576,7 @@ namespace Party
 		if (const auto cell = state.cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(state.cell) : nullptr) {
 			const std::string editorId = cell->GetFormEditorID();
 			if (editorId.empty()) {
+				lastRefusal = "their cell has no editor ID";
 				REX::INFO("Party: can't teleport to player {}: cell {:08X} has no editor ID", target->id, state.cell);
 				Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", target->name } }));
 				return;
@@ -1560,6 +1587,7 @@ namespace Party
 		} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(state.worldspace)) {
 			const std::string editorId = world->GetFormEditorID();
 			if (editorId.empty()) {
+				lastRefusal = "their worldspace has no editor ID";
 				REX::INFO("Party: can't teleport to player {}: worldspace {:08X} has no editor ID", target->id, state.worldspace);
 				Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", target->name } }));
 				return;
@@ -1571,6 +1599,7 @@ namespace Party
 			RemotePlayers::DespawnAll();
 			RE::Console::ExecuteCommand(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)).c_str());
 		} else {
+			lastRefusal = "their cell or worldspace is not in our game";
 			REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", target->id, state.cell, state.worldspace);
 			Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", target->name } }));
 			return;
