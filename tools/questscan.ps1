@@ -92,8 +92,14 @@
 # the HUD put in memory mode), by their fragment, a script they call, a stage they set or a scene they start (ImodScan in
 # tools/questscan.cs says how): what src/game/StageRules.h's SOLO rows were checked against (Kellogg's memory's
 # PausedImod, MQ203 100 and 120, stays on in a friend's game that never runs the memory's way out).
+# With -Facts -Quests 'Edid:stage,stage;Edid' (or all): writes tests/data/QuestFacts.txt (or -Out), the facts the
+# plugin's classifier (common/QuestClassifier.h) is tested on, for those stages (every stage of a quest named alone; with
+# all, of every quest shared by its type, a finale or a dialogue quest), and this scan's verdicts on them (-Moves' walk,
+# -Rules' wait, -Hostile's rows with no hand input), what tests/QuestClassifierTests.cpp checks the C++ walk against
+# (FactScan in tools/questscan.cs says what is recorded). -PexOut <folder> copies the recorded scripts' .pex there too.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
 	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$WorkshopObjectives, [switch]$Imods,
+	[switch]$Facts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.cs')) -ReferencedAssemblies System.Core -Language CSharp
@@ -107,6 +113,13 @@ if ($DisabledParents) {
 $filter = Join-Path $PSScriptRoot '..\src\game\QuestFilter.h'
 $radiants = Join-Path $PSScriptRoot '..\src\game\RadiantRules.h'
 $stageRules = Join-Path $PSScriptRoot '..\src\game\StageRules.h'
+if ($Facts) {
+	if (-not $PSBoundParameters.ContainsKey('Out')) { $Out = Join-Path $PSScriptRoot '..\tests\data\QuestFacts.txt' }
+	$text = [FactScan]::Run($Data, [string[]]$Quests, $PexOut)
+	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $text)  # ASCII, CRLF
+	"# wrote $([IO.Path]::GetFullPath($Out)) ($($text.Length) bytes)"
+	return
+}
 if ($WorkshopObjectives) { [WorkshopObjectiveScan]::Run($Data); return }
 if ($Imods) { [ImodScan]::Run($Data); return }
 if ($Function) { [MoveScan]::Dump($Data, $Function); return }

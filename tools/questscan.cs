@@ -659,6 +659,12 @@ public static class MoveScan
     // Every function of every script read (each script's own, in every state).
     public static IEnumerable<GearScan.Func> AllFunctions() { return scripts.Values.SelectMany(s => s.All); }
 
+    // A script's own functions, in every state, in the order its .pex lists them (empty: a script not read).
+    public static List<GearScan.Func> ScriptFunctions(string a_name) { Script s; return scripts.TryGetValue(a_name, out s) ? s.All : new List<GearScan.Func>(); }
+
+    // A script's object (its parent, its variables' types), or null: a script not read.
+    public static GearScan.Obj ScriptObject(string a_name) { Script s; return scripts.TryGetValue(a_name, out s) ? s.Obj : null; }
+
     // How a function's own code moves the player (MoveTo on the player, a fade out, the controls taken, a door they are
     // made to use), not through what it calls; null: it doesn't.
     public static string MovesItself(GearScan.Func f) { return Direct(f.Code); }
@@ -792,6 +798,7 @@ public static class MoveScan
         {
             Script s;
             if (!scripts.TryGetValue(a_type, out s)) return null;
+            FactScan.Script(s.Obj);
             GearScan.Func f;
             if (s.Funcs.TryGetValue(a_func, out f)) { a_owner = a_type; return f; }
             a_type = s.Obj.Parent;
@@ -814,7 +821,11 @@ public static class MoveScan
         if (f.Types.TryGetValue(a_var, out t)) return t;
         Script s;
         for (var o = f.Obj; !string.IsNullOrEmpty(o) && scripts.TryGetValue(o, out s); o = s.Obj.Parent)
-            if (s.Obj.Types.TryGetValue(a_var, out t) || s.Obj.Types.TryGetValue(Bare(a_var), out t)) return t;
+        {
+            FactScan.Script(s.Obj);
+            if (s.Obj.Types.TryGetValue(a_var, out t)) return FactScan.Type(s.Obj, a_var, t);
+            if (s.Obj.Types.TryGetValue(Bare(a_var), out t)) return FactScan.Type(s.Obj, Bare(a_var), t);
+        }
         return null;
     }
 
@@ -822,8 +833,8 @@ public static class MoveScan
     {
         var n = Bare(a_var);
         Tuple<GearScan.Quest, int> t;
-        if (byEdid.TryGetValue(n, out t)) return t;
-        if (n.Length > 1 && (n[0] == 'p' || n[0] == 'P') && byEdid.TryGetValue(n.Substring(1), out t)) return t;
+        if (byEdid.TryGetValue(n, out t)) return FactScan.Quest(t);
+        if (n.Length > 1 && (n[0] == 'p' || n[0] == 'P') && byEdid.TryGetValue(n.Substring(1), out t)) return FactScan.Quest(t);
         return null;
     }
 
@@ -837,7 +848,9 @@ public static class MoveScan
         if (!a_owner.Item1.Props.TryGetValue(n, out ids) || ids.Count != 1) return null;
         int file = (int)(ids[0] >> 24);
         GearScan.Quest q;
-        return file < perFile.Count && perFile[file].TryGetValue(ids[0] & 0xFFFFFF, out q) ? Tuple.Create(q, file) : null;
+        if (!(file < perFile.Count && perFile[file].TryGetValue(ids[0] & 0xFFFFFF, out q))) return null;
+        FactScan.Prop(a_owner.Item1, n, ids);
+        return FactScan.Quest(Tuple.Create(q, file));
     }
 
     static string dataPath;  // Load's, for the records a walk with Scenes reads when it first meets a scene
@@ -876,19 +889,20 @@ public static class MoveScan
         List<uint> ids;
         if (quest != null && quest.Item1.Props.TryGetValue(n, out ids) && ids.Count == 1)
         {
+            FactScan.Prop(quest.Item1, n, ids);
             var held = ParentScan.Scene(ParentScan.KeyOf((int)(ids[0] >> 24), ids[0]));
-            if (held != null) return held;
+            if (held != null) return FactScan.Scene(held);
         }
         var named = ParentScan.SceneByEdid(n);
         if (named == null && n.Length > 1 && (n[0] == 'p' || n[0] == 'P')) named = ParentScan.SceneByEdid(n.Substring(1));
-        return named;
+        return FactScan.Scene(named);
     }
 
     // The quest with this editor ID (and its file), or null.
     public static Tuple<GearScan.Quest, int> QuestByEdid(string a_edid)
     {
         Tuple<GearScan.Quest, int> t;
-        return byEdid.TryGetValue(a_edid, out t) ? t : null;
+        return byEdid.TryGetValue(a_edid, out t) ? FactScan.Quest(t) : null;
     }
 
     // The quest a script is attached to (its own VMAD), by script name: a script on exactly one quest only. One attached to
@@ -909,7 +923,7 @@ public static class MoveScan
     static Tuple<GearScan.Quest, int> QuestOfScript(string a_type)
     {
         Tuple<GearScan.Quest, int> t;
-        return a_type != null && questScripts.TryGetValue(a_type, out t) ? t : null;
+        return a_type != null && questScripts.TryGetValue(a_type, out t) ? FactScan.ScriptQuest(a_type, t) : null;
     }
 
     static bool Literal(string a) { int n; float x; return a == "True" || a == "False" || a == "None" || a.StartsWith("\"") || int.TryParse(a, out n) || float.TryParse(a, out x); }
@@ -1091,6 +1105,7 @@ public static class MoveScan
             if (funcs.TryGetValue(key, out cached)) return cached;
             if (Once && !Fresh("f " + key)) return null;
             if (!a_seen.Add(key)) return null;
+            FactScan.Function(f);
             var code = Reachable(f, a_args);
             if (Visit != null) Visit(f, code);
             bool was = sure;
@@ -1140,7 +1155,7 @@ public static class MoveScan
                 }
                 string type, name;
                 if (i.Op == 25) { type = i.Args[0]; name = i.Args[1]; }
-                else if (i.Op == 24) { Script sc; type = scripts.TryGetValue(f.Obj, out sc) ? sc.Obj.Parent : null; name = i.Args[0]; }
+                else if (i.Op == 24) { Script sc; type = scripts.TryGetValue(f.Obj, out sc) ? FactScan.Script(sc.Obj).Parent : null; name = i.Args[0]; }
                 else { type = TypeOf(f, i.Args[1]); name = i.Args[0]; }
                 if (type == null || !Enter(name)) continue;
                 string owner;
@@ -1173,10 +1188,10 @@ public static class MoveScan
             if (!a_seen.Add(key)) return null;
             Tuple<GearScan.Quest, int> quest = null;
             int file; uint id; GearScan.Quest q;
-            if (a_scene.Quest != 0 && ParentScan.MasterOf(a_scene.Quest, out file, out id) && file < perFile.Count && perFile[file].TryGetValue(id, out q)) quest = Tuple.Create(q, file);
+            if (a_scene.Quest != 0 && ParentScan.MasterOf(a_scene.Quest, out file, out id) && file < perFile.Count && perFile[file].TryGetValue(id, out q)) quest = FactScan.Quest(Tuple.Create(q, file));
             string why = null;
             Script script;
-            if (a_scene.Script.Length > 0 && scripts.TryGetValue(a_scene.Script, out script))
+            if (a_scene.Script.Length > 0 && scripts.TryGetValue(a_scene.Script, out script) && FactScan.Script(script.Obj) != null)
                 foreach (var g in script.All)
                 {
                     why = Function(g, null, quest, a_seen);
@@ -1209,6 +1224,7 @@ public static class MoveScan
             string why = null;
             if (fragments.TryGetValue(Tuple.Create(a_file, a_quest.Id & 0xFFFFFF), out all) && all.TryGetValue(a_stage, out list))
             {
+                FactScan.Fragments(a_file, a_quest, a_stage, list);
                 bool was = sure;
                 sure = was && list.Count == 1;
                 foreach (var f in list) { why = Function(f, null, Tuple.Create(a_quest, a_file), a_seen); if (why != null) break; }
@@ -6418,6 +6434,351 @@ public static class WorkshopObjectiveScan
         }
         sb.AppendLine("# KEPT (src/game/WorkshopObjectives.h): file, quest, objective, start stage, done stage, base value, rollback");
         foreach (var k in kept) sb.AppendLine(k);
+        return sb.ToString();
+    }
+}
+
+// -Facts: what a quest's stages are made of, written as a test fixture for the plugin's own classifier
+// (common/QuestClassifier.h, tests/QuestClassifierTests.cpp), and what this scan says of them, for the parity test that
+// keeps the two in step. For each stage asked about (-Quests Edid or Edid:stage,stage; "all": every stage of every quest
+// shared by its type, a finale or a dialogue quest), it runs -Moves' walk, -Rules' wait and -Hostile's walk with no hand
+// input (no BY_HAND, no CONDITIONAL: what a mod's quest gets), and records everything those walks read on the way: the
+// quests (form, editor ID, type, flags, start-up stages) and the properties looked up, the stage fragments, the
+// scripts' parents and the variable types looked up, each function walked (its parameters' and locals' types and its
+// code, cut down to what the walk reads: the calls with their arguments, the copies between variables, the property
+// reads, the compares and branches; every other instruction keeps only the variable it writes, and a string is kept
+// only as a hash), the scenes started, the scripts on one quest only, and the factions named. No script source and no
+// file of the game's goes into it; the facts are recorded so the tests never read a Data folder (whose add-ons differ
+// between machines). With -PexOut <folder>: the .pex of each script recorded is copied there too (never into the
+// repository), for the plugin's .pex reader to be checked against this one's (F4MP_QUESTFACTS_PEX, the same test file).
+public static class FactScan
+{
+    public static bool On;
+
+    static readonly Dictionary<uint, Tuple<GearScan.Quest, int>> quests = new Dictionary<uint, Tuple<GearScan.Quest, int>>();
+    static readonly SortedDictionary<string, List<uint>> props = new SortedDictionary<string, List<uint>>(StringComparer.Ordinal);  // "<quest key> <name>"
+    static readonly SortedDictionary<string, List<GearScan.Func>> fragments = new SortedDictionary<string, List<GearScan.Func>>(StringComparer.Ordinal);  // "<quest key> <stage>"
+    static readonly Dictionary<string, GearScan.Obj> scripts = new Dictionary<string, GearScan.Obj>(StringComparer.OrdinalIgnoreCase);
+    static readonly SortedDictionary<string, string> types = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);  // "<script> <var>"
+    static readonly HashSet<GearScan.Func> functions = new HashSet<GearScan.Func>();
+    static readonly SortedDictionary<string, uint> scriptQuests = new SortedDictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<uint, ParentScan.SceneInfo> scenes = new Dictionary<uint, ParentScan.SceneInfo>();
+    static readonly SortedDictionary<uint, string> factionsNamed = new SortedDictionary<uint, string>();
+
+    // a quest's key: its file (GearScan.MASTERS) in the top byte, as the properties' forms are
+    static uint Key(GearScan.Quest q, int a_file) { return (uint)a_file << 24 | (q.Id & 0xFFFFFF); }
+
+    public static Tuple<GearScan.Quest, int> Quest(Tuple<GearScan.Quest, int> t)
+    {
+        if (On && t != null) quests[Key(t.Item1, t.Item2)] = t;
+        return t;
+    }
+
+    public static void Prop(GearScan.Quest q, string a_name, List<uint> a_ids)
+    {
+        if (On) props[string.Format("{0:X8} {1}", q.Id, a_name)] = a_ids;
+    }
+
+    public static void Fragments(int a_file, GearScan.Quest q, int a_stage, List<GearScan.Func> a_list)
+    {
+        if (!On) return;
+        quests[Key(q, a_file)] = Tuple.Create(q, a_file);
+        fragments[string.Format("{0:X8} {1:D5}", Key(q, a_file), a_stage)] = a_list;
+        foreach (var f in a_list) Function(f);
+    }
+
+    public static GearScan.Obj Script(GearScan.Obj o)
+    {
+        if (On && o != null) scripts[o.Name] = o;
+        return o;
+    }
+
+    public static string Type(GearScan.Obj o, string a_var, string a_type)
+    {
+        if (On) types[o.Name + " " + a_var] = a_type;
+        return a_type;
+    }
+
+    public static void Function(GearScan.Func f)
+    {
+        if (!On) return;
+        functions.Add(f);
+        Script(MoveScan.ScriptObject(f.Obj));  // its script's parent, for a call on self
+    }
+
+    public static Tuple<GearScan.Quest, int> ScriptQuest(string a_script, Tuple<GearScan.Quest, int> t)
+    {
+        if (On && t != null) { scriptQuests[a_script] = Key(t.Item1, t.Item2); Quest(t); }
+        return t;
+    }
+
+    public static ParentScan.SceneInfo Scene(ParentScan.SceneInfo s)
+    {
+        if (On && s != null) scenes[s.Key] = s;
+        return s;
+    }
+
+    // ---- what the walks say, with no hand input ----
+
+    // A faction named by its editor ID (HostileScan's factions), recorded as it is looked up.
+    class Factions
+    {
+        readonly Dictionary<string, uint> byEdid = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<uint, string> byId = new Dictionary<uint, string>();
+        public Factions(string a_data)
+        {
+            for (int f = 0; f < GearScan.MASTERS.Length; f++)
+                foreach (var kv in GearScan.Factions(Path.Combine(a_data, GearScan.MASTERS[f].Esm), f))
+                    if (!byEdid.ContainsKey(kv.Key)) { byEdid[kv.Key] = kv.Value; if (!byId.ContainsKey(kv.Value)) byId[kv.Value] = kv.Key; }
+        }
+        public bool TryGet(string a_name, out uint a_id)
+        {
+            if (!byEdid.TryGetValue(a_name, out a_id)) return false;
+            if (On) factionsNamed[a_id] = a_name;
+            return true;
+        }
+        public bool Is(uint a_id)
+        {
+            string name;
+            if (!byId.TryGetValue(a_id, out name)) return false;
+            if (On) factionsNamed[a_id] = name;
+            return true;
+        }
+    }
+
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+
+    // HostileScan.Prop, recorded
+    static List<uint> PropOf(GearScan.Quest q, string a_name)
+    {
+        List<uint> ids;
+        string name = a_name;
+        if (!q.Props.TryGetValue(name, out ids) && !(a_name.Length > 1 && (a_name[0] == 'p' || a_name[0] == 'P') && q.Props.TryGetValue(name = a_name.Substring(1), out ids)) && !q.Props.TryGetValue(name = "p" + a_name, out ids)) return null;
+        Prop(q, name, ids);
+        return ids;
+    }
+
+    static string Bare(string a_var) { var n = a_var.Replace("::", ""); return n.EndsWith("_var", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n; }
+
+    static bool Faction(Factions a_factions, string a_name, out uint a_id)
+    {
+        return a_factions.TryGet(a_name, out a_id) || (a_name.Length > 1 && (a_name[0] == 'p' || a_name[0] == 'P') && a_factions.TryGet(a_name.Substring(1), out a_id));
+    }
+
+    // HostileScan.CallArguments, recorded
+    static List<uint> CallArguments(string[] a_hops, int a_file, GearScan.Quest a_quest, int a_stage, Factions a_factions)
+    {
+        var result = new List<uint>();
+        GearScan.Quest caller = a_quest; int callerFile = a_file, callerStage = a_stage; string fn = null;
+        for (int k = 0; k < a_hops.Length - 1; k++)
+        {
+            var parts = a_hops[k].Split(' ');
+            int s;
+            if (parts.Length == 1 && int.TryParse(parts[0], out s)) { callerStage = s; continue; }
+            var q = parts.Length == 2 ? MoveScan.QuestByEdid(parts[0]) : null;
+            if (q != null && int.TryParse(parts[1], out s)) { caller = q.Item1; callerFile = q.Item2; callerStage = s; continue; }
+            if (a_hops[k].IndexOf('.') >= 0) { fn = a_hops[k].Substring(a_hops[k].LastIndexOf('.') + 1); break; }
+        }
+        if (fn == null) return result;
+        List<GearScan.Func> funcs;
+        if (!MoveScan.Fragments(callerFile, caller.Id).TryGetValue(callerStage, out funcs)) return result;
+        Fragments(callerFile, caller, callerStage, funcs);
+        foreach (var f in funcs)
+            foreach (var i in f.Code)
+            {
+                int first;
+                if (i.Op == 23 && Is(i.Args[0], fn)) first = 3; else if (i.Op == 24 && Is(i.Args[0], fn)) first = 2; else if (i.Op == 25 && Is(i.Args[1], fn)) first = 3; else continue;
+                foreach (var a in i.Args.Skip(first))
+                {
+                    var n = Bare(a);
+                    var ids = PropOf(caller, n);
+                    uint id;
+                    if (ids != null && ids.Count > 0) id = ids[0];
+                    else if (!Faction(a_factions, n, out id)) continue;
+                    if (!a_factions.Is(id)) continue;
+                    if (!result.Contains(id)) result.Add(id);
+                }
+            }
+        return result;
+    }
+
+    static string CallOf(string a_effect)
+    {
+        return a_effect.StartsWith("SetPlayerEnemy", StringComparison.OrdinalIgnoreCase) ? "kSetPlayerEnemy" : a_effect.StartsWith("AddToFaction", StringComparison.OrdinalIgnoreCase) ? "kAddToFaction" : "kSetEnemy";
+    }
+
+    // HostileScan's rows for one stage with no hand input: the first way's faction (the property in the VMAD of the quest
+    // whose script makes the call, else its editor ID, else the one faction the calling fragment passes), then every other
+    // faction the stage turns for sure or with the first; "<faction form> <call> <how>" each, how one of property, edid,
+    // argument (the first row), with-first, as-well (the further ones).
+    static List<string> HostileRows(int a_file, GearScan.Quest a_quest, int a_stage, Factions a_factions, out string a_chain)
+    {
+        var rows = new List<string>();
+        var chain = a_chain = SafeScan.StageHostile(a_file, a_quest, a_stage);
+        if (chain == null) return rows;
+        var hops = chain.Split(new[] { " -> " }, StringSplitOptions.None);
+        var effect = hops[hops.Length - 1];
+        effect = effect.Substring(effect.LastIndexOf(": ", StringComparison.Ordinal) + 2);
+        var name = SafeScan.HostileFaction(chain);
+        GearScan.Quest owner = a_quest;
+        for (int k = hops.Length - 2; k >= 0; k--)
+        {
+            var parts = hops[k].Split(' ');
+            var q = parts.Length == 2 ? MoveScan.QuestByEdid(parts[0]) : null;
+            if (q != null) { owner = q.Item1; break; }
+        }
+        var ids = name == null ? null : (PropOf(owner, name) ?? PropOf(a_quest, name));
+        var found = new List<uint>();
+        string how = "property";
+        uint faction;
+        if (ids != null && ids.Count > 0) found.Add(ids[0]);
+        else if (name != null && Faction(a_factions, name, out faction)) { found.Add(faction); how = "edid"; }
+        else
+        {
+            var passed = CallArguments(hops, a_file, a_quest, a_stage, a_factions);
+            if (passed.Count == 1) { found.Add(passed[0]); how = "argument"; }
+        }
+        foreach (var id in found) rows.Add(string.Format("{0:X8} {1} {2}", id, CallOf(effect), how));
+        var all = SafeScan.StageHostileAll(a_file, a_quest, a_stage);
+        var emitted = new HashSet<uint>(found);
+        var firstCall = found.Count > 0 ? all.FirstOrDefault(c => Is(c.Effect, effect)) : null;
+        foreach (var c in all.OrderBy(c => c.Sure ? 0 : 1))
+        {
+            if (Is(c.Effect, effect) || c.Effect.StartsWith("AddToFaction", StringComparison.OrdinalIgnoreCase)) continue;
+            var other = SafeScan.HostileFaction("x: " + c.Effect);
+            if (other != null && other.StartsWith("temp", StringComparison.OrdinalIgnoreCase) && other.Skip(4).All(char.IsDigit)) continue;
+            if (other == null) continue;
+            var oids = (c.Quest != null ? PropOf(c.Quest.Item1, other) : null) ?? PropOf(owner, other) ?? PropOf(a_quest, other);
+            uint oid;
+            if (oids != null && oids.Count > 0) oid = oids[0];
+            else if (!Faction(a_factions, other, out oid)) continue;
+            if (!a_factions.Is(oid)) continue;
+            if (emitted.Contains(oid)) continue;
+            bool withFirst = !c.Sure && firstCall != null && firstCall.SureIn.Overlaps(c.SureIn);
+            if (!c.Sure && !withFirst) continue;
+            emitted.Add(oid);
+            rows.Add(string.Format("{0:X8} {1} {2}", oid, CallOf(c.Effect), withFirst ? "with-first" : "as-well"));
+        }
+        return rows;
+    }
+
+    // ---- the fixture ----
+
+    // A string literal as the fixture keeps it: its FNV-1a hash, lower-cased (the walk only ever compares two of them).
+    static string Arg(string a)
+    {
+        if (!a.StartsWith("\"")) return a;
+        uint h = 2166136261;
+        foreach (char ch in a.Substring(1, a.Length - 2).ToLowerInvariant()) { h ^= (byte)ch; h *= 16777619; }
+        return "\"#" + h.ToString("x8") + "\"";
+    }
+
+    // The ops whose every argument the walk reads (not, assign, cast, cmp_eq, jmp, jmpt, jmpf, the three calls, return,
+    // propget); of any other only the variable it writes (its first argument) is kept. As common/QuestFacts.h Reduce.
+    static readonly HashSet<int> KEPT = new HashSet<int> { 10, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26, 28 };
+
+    public static string Instr(GearScan.Instr i)
+    {
+        var args = KEPT.Contains(i.Op) ? i.Args : i.Args.Take(1).ToList();
+        return "i " + i.Op + (args.Count > 0 ? " " + string.Join(" ", args.Select(Arg).ToArray()) : "");
+    }
+
+    static string Dash(string a) { return string.IsNullOrEmpty(a) ? "-" : a; }
+
+    public static string Run(string a_data, string[] a_quests, string a_pexOut)
+    {
+        MoveScan.Load(a_data);
+        ParentScan.LoadRecords(a_data);
+        var factions = new Factions(a_data);
+        // what to judge, in order
+        var targets = new List<Tuple<int, GearScan.Quest, int>>();
+        if (a_quests.Length == 1 && Is(a_quests[0], "all"))
+        {
+            for (int file = 0; file < MoveScan.perFile.Count; file++)
+                foreach (var q in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
+                {
+                    if (QuestScan.Shared(q, file) == "not shared") continue;
+                    foreach (var st in MoveScan.Fragments(file, q.Id).Keys.OrderBy(k => k)) targets.Add(Tuple.Create(file, q, st));
+                }
+        }
+        else
+            foreach (var spec in a_quests.SelectMany(s => s.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)))
+            {
+                var parts = spec.Split(':');
+                var t = MoveScan.QuestByEdid(parts[0].Trim());
+                if (t == null) throw new ArgumentException("no quest " + parts[0]);
+                var stages = parts.Length > 1 ? parts[1].Split(',').Select(x => int.Parse(x.Trim())).ToList() : MoveScan.Fragments(t.Item2, t.Item1.Id).Keys.OrderBy(k => k).ToList();
+                foreach (var st in stages) targets.Add(Tuple.Create(t.Item2, t.Item1, st));
+            }
+        On = true;
+        var verdicts = new StringBuilder();
+        foreach (var t in targets)
+        {
+            int file = t.Item1; var quest = t.Item2; int stage = t.Item3;
+            Quest(Tuple.Create(quest, file));
+            List<GearScan.Func> list;
+            var own = MoveScan.Fragments(file, quest.Id);
+            if (own.TryGetValue(stage, out list)) Fragments(file, quest, stage, list); else list = new List<GearScan.Func>();
+            var moves = MoveScan.StageMoves(file, quest, stage);
+            var wait = (int)Math.Min(255, Math.Round(10 * list.Sum(f => RuleScan.Waits(f))));
+            string chain;
+            var rows = HostileRows(file, quest, stage, factions, out chain);
+            verdicts.AppendLine(string.Format("verdict {0} {1:X6} {2}", file, quest.Id & 0xFFFFFF, stage));
+            if (moves != null) verdicts.AppendLine("moves " + moves);
+            verdicts.AppendLine("wait " + wait);
+            if (chain != null) verdicts.AppendLine("hostile-chain " + chain);
+            foreach (var r in rows) verdicts.AppendLine("hostile " + r);
+            verdicts.AppendLine("end");
+        }
+        On = false;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# F4Multiplayer quest facts, written by tools/questscan.ps1 -Facts (FactScan in tools/questscan.cs): what the");
+        sb.AppendLine("# walks read of Fallout 4's own files for the stages judged below, as derived facts (forms, stages, flags, types,");
+        sb.AppendLine("# the calls each function walked makes and the variables they pass; strings hashed), and the scan's verdicts on");
+        sb.AppendLine("# them. Read by tests/QuestClassifierTests.cpp. Format: common/QuestFacts.h. Do not edit by hand: record it again.");
+        sb.AppendLine("facts 1");
+        foreach (var kv in quests.OrderBy(k => k.Key))
+        {
+            var q = kv.Value.Item1;
+            sb.AppendLine(string.Format("quest {0:X8} {1} {2} {3:X4} {4}", kv.Key, q.Edid, q.Type, q.Flags, q.Startup.Count > 0 ? string.Join(",", q.Startup.Select(s => s.ToString()).ToArray()) : "-"));
+        }
+        foreach (var kv in props) sb.AppendLine("prop " + kv.Key + " " + (kv.Value.Count > 0 ? string.Join(",", kv.Value.Select(v => v.ToString("X8")).ToArray()) : "-"));
+        foreach (var kv in scriptQuests) sb.AppendLine(string.Format("script-quest {0} {1:X8}", kv.Key, kv.Value));
+        foreach (var kv in factionsNamed) sb.AppendLine(string.Format("faction {0:X8} {1}", kv.Key, kv.Value));
+        foreach (var s in scenes.Values.OrderBy(s => s.Key))
+        {
+            int mf; uint mid;
+            uint form = ParentScan.MasterOf(s.Key, out mf, out mid) ? (uint)mf << 24 | mid : 0xFF000000 | (s.Key & 0xFFFFFF);
+            string quest = "-";
+            if (s.Quest != 0 && ParentScan.MasterOf(s.Quest, out mf, out mid)) quest = ((uint)mf << 24 | mid).ToString("X8");
+            sb.AppendLine(string.Format("scene {0:X8} {1} {2} {3} {4}", form, s.Edid, quest, Dash(s.Script), s.Stages.Count > 0 ? string.Join(",", s.Stages.Select(x => x.ToString()).ToArray()) : "-"));
+        }
+        foreach (var o in scripts.Values.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.AppendLine("script " + o.Name + " " + Dash(o.Parent));
+            foreach (var kv in types.Where(k => k.Key.StartsWith(o.Name + " ", StringComparison.OrdinalIgnoreCase)))
+                sb.AppendLine("type " + kv.Key.Substring(o.Name.Length + 1) + " " + kv.Value);
+            var all = MoveScan.ScriptFunctions(o.Name);
+            foreach (var f in all.Where(functions.Contains))
+            {
+                sb.AppendLine("function " + Dash(f.State) + " " + f.Name);
+                foreach (var p in f.Params) sb.AppendLine("param " + p + " " + f.Types[p]);
+                foreach (var kv in f.Types.Where(k => !f.Params.Contains(k.Key))) sb.AppendLine("local " + kv.Key + " " + kv.Value);
+                foreach (var i in f.Code) sb.AppendLine(Instr(i));
+            }
+        }
+        foreach (var kv in fragments)
+            foreach (var f in kv.Value) sb.AppendLine("fragment " + kv.Key.Split(' ')[0] + " " + int.Parse(kv.Key.Split(' ')[1]) + " " + f.Obj + " " + Dash(f.State) + " " + f.Name);
+        sb.Append(verdicts.ToString());
+        if (!string.IsNullOrEmpty(a_pexOut))
+        {
+            Directory.CreateDirectory(a_pexOut);
+            var want = new HashSet<string>(scripts.Keys.Select(n => "scripts\\" + n.Replace(':', '\\') + ".pex"), StringComparer.OrdinalIgnoreCase);
+            foreach (var m in GearScan.MASTERS)
+                foreach (var kv in GearScan.Ba2(Path.Combine(a_data, m.Ba2), want.Contains))
+                    File.WriteAllBytes(Path.Combine(a_pexOut, Path.GetFileName(kv.Key)), kv.Value);
+        }
         return sb.ToString();
     }
 }
