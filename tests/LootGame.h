@@ -717,7 +717,35 @@ namespace LootTest
 		bool QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) override { return questStacks.contains({ a_holder, a_item }); }
 
 		// The console's removeitem takes what is there; additem adds.
+		// queueApply: as the game's console does, a change lands a moment later (Land), not there and then.
 		void Apply(const Protocol::ContainerChange& a_change) override
+		{
+			if (queueApply) {
+				queued.push_back(a_change);
+				return;
+			}
+			ApplyNow(a_change);
+		}
+
+		// The engine's own RemoveItem: there and then, queued console or not.
+		void TakeOutNow(const Protocol::ContainerChange& a_change) override { ApplyNow(a_change); }
+
+		// What the console queued lands; a holder gone by then (RemoveCopy) takes none of it.
+		void Land()
+		{
+			auto changes = std::move(queued);
+			queued.clear();
+			for (const auto& change : changes) {
+				if (holders.contains(change.container)) {
+					ApplyNow(change);
+				}
+			}
+		}
+
+		bool                                     queueApply = false;
+		std::vector<Protocol::ContainerChange> queued;
+
+		void ApplyNow(const Protocol::ContainerChange& a_change)
 		{
 			auto& have = holders[a_change.container][a_change.item];
 			have = a_change.count < 0 ? have - (std::min<std::int64_t>)(have, -static_cast<std::int64_t>(a_change.count)) : have + a_change.count;

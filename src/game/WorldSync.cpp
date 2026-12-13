@@ -2019,6 +2019,29 @@ namespace WorldSync
 				}
 			}
 
+			// The session's share out of a copy that goes, with the engine's own RemoveItem (TESObjectREFR vtable 0x6D, +500BA0,
+			// ID 2200919: it works on the reference's inventory list before it returns), not the console's queued removeitem: the
+			// copy's delete and the move of what is left (InventoryStacks::MoveAll) come right after, and the share went with
+			// that move before the console landed (the rig: a crate carried over a cell edge, its shared stimpaks doubled in the
+			// copy made again; scrapped, they came to the pockets too).
+			void TakeOutNow(const Protocol::ContainerChange& a_change) override
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_change.container);
+				const auto object = ItemCopies::InventoryObject(a_change.item);
+				if (!ref || !object || a_change.count >= 0 || !Equipment::MayChange(ref, OwnGear::Change::kContainer)) {
+					return;
+				}
+				const auto have = static_cast<std::int64_t>(ref->GetInventoryObjectCount(object));
+				const auto n = static_cast<std::int32_t>((std::min)(have, -static_cast<std::int64_t>(a_change.count)));
+				if (n <= 0) {
+					return;
+				}
+				RE::TESObjectREFR::RemoveItemData data{ object, n };
+				++applyingRemote;  // never our own change (ContainerWatcher)
+				ref->RemoveItem(data);
+				--applyingRemote;
+			}
+
 			// Shared storage: who keeps a container, and our view of a friend's (Storage).
 			StorageView::Keeper Keeper(std::uint32_t a_holder) override { return Storage::KeeperOf(a_holder); }
 
