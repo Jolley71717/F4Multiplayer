@@ -1503,13 +1503,13 @@ namespace WorkshopSync
 				if (const auto heir = HeirOf(a_heir, a_ref)) {
 					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went into the copy kept of its piece, {:08X}: {} stacks, {} items",
 						a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, heir->GetFormID(), stacks, items);
-					ConsoleQueue::Run(std::format("{:08X}.removeallitems {:08X}", a_ref->GetFormID(), heir->GetFormID()));
+					InventoryStacks::MoveAll(a_ref, heir);  // there and then: the copy is deleted below
 					++itemsHandedOn;
 				} else {
 					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items{}",
 						a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items,
 						a_heir != 0 ? std::format(" (the copy kept, {:08X}, is gone)", a_heir) : std::string{});
-					ConsoleQueue::Run(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()));
+					InventoryStacks::MoveAll(a_ref, RE::PlayerCharacter::GetSingleton());  // there and then: the copy is deleted below
 					Hud::Notify(Text::Get("workshop.rescued"));
 					++itemsRescued;
 				}

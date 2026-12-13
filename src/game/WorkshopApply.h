@@ -316,17 +316,18 @@ namespace WorkshopApply
 		// A copy of this very piece that goes because it is made again below (moved to another cell, or a cell apart at its
 		// spot): it goes once the new one stands, and what our player kept in it goes into the new one (DiscardInto), never
 		// into their pockets. If none is made after all (the piece can't be placed here, a piece of ours is there), it goes
-		// as any copy does.
-		std::optional<typename World::Copy> remade;
-		const auto                          settle = [&](const typename World::Copy* a_heir) {
-            if (remade) {
+		// as any copy does. Each such copy is handed the one copy that stands, never another that goes too: one handed to a
+		// copy going waited in the graveyard past that one's delete, and what it held went to the pockets after all.
+		std::vector<typename World::Copy> remade;
+		const auto                        settle = [&](const typename World::Copy* a_heir) {
+            for (const auto& old : remade) {
                 if (a_heir) {
-                    a_world.DiscardInto(*remade, *a_heir);
+                    a_world.DiscardInto(old, *a_heir);
                 } else {
-                    a_world.Discard(*remade);
+                    a_world.Discard(old);
                 }
-                remade.reset();
             }
+            remade.clear();
 		};
 		if (const auto it = a_copies.find(a_key); it != a_copies.end()) {
 			auto now = a_world.StandingOf(it->second);
@@ -347,7 +348,7 @@ namespace WorkshopApply
 				++(now->base == a_item.base ? a_counts.recreated : a_counts.baseMismatch);
 			}
 			if (now && now->base == a_item.base) {
-				remade = it->second;  // the same piece, made again below
+				remade.push_back(it->second);  // the same piece, made again below
 			} else {
 				a_world.Discard(it->second);  // gone, or another thing under its ID now: what our player kept in it comes to them
 			}
@@ -402,11 +403,7 @@ namespace WorkshopApply
 				return true;
 			}
 			// At the spot, but a cell apart (on its edge): made again, below, and what our player kept in it goes into the new one.
-			if (!remade) {
-				remade = *existing;
-			} else {
-				a_world.DiscardInto(*existing, *remade);  // (two of it: both end up in the new one, through the first)
-			}
+			remade.push_back(*existing);
 			++a_counts.recreated;
 		}
 		if (const auto made = a_world.Create(a_item)) {

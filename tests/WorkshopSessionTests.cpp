@@ -202,10 +202,13 @@ namespace
 		}
 
 		// WorkshopSync's DiscardInto: what the player kept in it goes into the copy kept of the same piece, while that stands
-		// (HeirOf); else to them, as Discard.
+		// (HeirOf); else to them, as Discard. A heir that is no copy kept (one going too) is counted: WorkshopSync's delete of
+		// a_copy may wait in the graveyard past that one's, and what a_copy held then goes to the pockets after all.
 		std::uint32_t handedOn = 0;
+		std::uint32_t heirsGoing = 0;
 		void          DiscardInto(Copy a_copy, Copy a_heir)
 		{
+			heirsGoing += std::ranges::none_of(copies, [&](const auto& a_kept) { return a_kept.second == a_heir; }) ? 1 : 0;
 			const auto it = world.find(a_copy);
 			const auto heir = world.find(a_heir);
 			if (it == world.end() || heir == world.end() || a_heir == a_copy) {
@@ -1315,21 +1318,28 @@ TEST("workshop session: what you keep in a friend's container comes to you when 
 	CHECK(bob.inventory == 0);
 
 	// She drags the crate into the next cell too: its copy there is a new one, and Bob's stash goes into it, where he left
-	// it, never into his pockets.
+	// it, never into his pockets. At its new spot an older copy of it stands a cell apart (an earlier session's, on the
+	// cell's edge, with 3 more of his things in it): made again too, and handed the one copy made, not the old copy that
+	// goes as well (whose delete may come first, the older one's waiting in the graveyard).
 	crate.position[0] = 4400.0f;
+	bob.world[90] = { CRATE, WorkshopMove::Of(crate), { 0, 0 }, 3, true };
+	bob.world[90].at.position[0] += 2.0f;  // within the spot (ADOPT_RADIUS), not just where the report is: a cell apart, it is made again
 	f.fake->Deliver(1, Report(crate));
 	bob.Receive(Received(f, 2));
 	bob.RunUntilIdle();
 	CHECK(bob.inventory == 0);
-	CHECK(bob.world.at(bob.copies.at({ alice, crate.refId })).held == 5);
-	CHECK(bob.handedOn == 5);
+	CHECK(bob.world.at(bob.copies.at({ alice, crate.refId })).held == 8);
+	CHECK(bob.handedOn == 8);
+	CHECK(bob.heirsGoing == 0);
+	CHECK(bob.counts.recreated == 3);
+	CHECK(!bob.world.contains(90));
 
 	// He keeps a little more in it, then leaves the session: every copy goes, and only the crate's
 	// contents come with him.
 	bob.world[bob.copies.at({ alice, crate.refId })].held += 2;
 	bob.Leave();
 	CHECK(bob.world.empty());
-	CHECK(bob.inventory == 7);
+	CHECK(bob.inventory == 10);
 }
 
 TEST("workshop session: what you keep in a friend's container stays in it when its report comes again as you come back to its cell")
