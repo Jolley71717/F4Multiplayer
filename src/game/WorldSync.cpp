@@ -439,8 +439,18 @@ namespace WorldSync
 		std::uint32_t killsRetried = 0;
 		std::uint32_t protectionsLifted = 0;  // protected NPCs whose protection was lifted for a reported death's kill
 		std::uint32_t protectionsKept = 0;    // protected NPCs left standing: the reported death was nobody's kill we know of
-		std::uint32_t deferredKillsEnded = 0;  // deferred kills a quest script held our copy under, ended for its owner's death (CopyKill::EndsDeferredKill)
 		std::unordered_set<std::uint32_t> protectedKept;  // those, logged once each
+		std::uint32_t deferredKillsEnded = 0;  // deferred kills a quest script held our copy under, ended for its owner's death (CopyKill::EndsDeferredKill)
+		// Protections lifted for a queued console kill, put back once the walk has run it (CopyKill::RestoresLift, RestoreLifts): by
+		// the actor, its override as it was (ExtraEssentialProtected +0x19), and since when.
+		struct Lift
+		{
+			std::uint8_t      before = 0;  // none
+			Clock::time_point at{};
+			std::uint32_t     frames = 0;
+		};
+		std::unordered_map<std::uint32_t, Lift> lifts;
+		std::uint32_t                           liftsRestored = 0;
 		// A reported death's kill made here is watched until our copy lies dead (CopyKill::Book): a kill the engine took as a
 		// blow that only knocks down (a ghost of ours, a protected NPC whose override the kill came too late for) left the
 		// copy to get up alive while the session had it dead, and nothing tried again (the session reminds a game of a death
@@ -4005,35 +4015,65 @@ namespace WorldSync
 		// else its base's flag, else its aliases') before it asks whether the killer may kill it (CanKillMe +C5B410), so
 		// clearing Actor::boolFlags kProtected alone is undone there; the override is what that keeps.
 		static REL::Relocation<void (*)(RE::ExtraDataList*, bool)> overrideProtected{ REL::ID(2190654) };  // ExtraDataList::OverrideProtected +292AA0
-		static REL::Relocation<void (*)(RE::Actor*)>               calculate{ REL::ID(2229621) };          // Actor::CalculateEssentialProtected +C5B2B0
 		constexpr std::size_t                                      PROTECTED_OVERRIDE = 0x19;
 		if (KillBlasts::Refused(a_actor)) {
 			return false;  // the command would crash the game on this one and the hook that mends it is not in (KillBlast.h): it stands here
 		}
 		const auto                                                 extra = a_actor->extraList.get();
 		const bool lift = a_mayLift && extra && CopyKill::LiftsProtection(a_actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), IsEssential(a_actor));
-		std::uint8_t before = 0;  // none
+		const auto id = a_actor->GetFormID();
 		if (lift) {
-			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
-				before = reinterpret_cast<const std::uint8_t*>(data)[PROTECTED_OVERRIDE];
+			// The override as it was before our first lift: one lifted already (a kill tried again before it was put back)
+			// keeps the value it had then, and its wait starts over (RestoreLifts).
+			auto [it, fresh] = lifts.try_emplace(id);
+			if (fresh) {
+				if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
+					it->second.before = reinterpret_cast<const std::uint8_t*>(data)[PROTECTED_OVERRIDE];
+				}
 			}
+			it->second.at = Clock::now();
+			it->second.frames = 0;
 			overrideProtected(extra, false);
 		}
+		// Both in force when the queued kill runs (CopyKill::RestoresLift): the deferral's end stays until a script sets it
+		// again, and the lift until RestoreLifts puts it back after the console's walk.
 		EndDeferredKill(a_actor, a_ownersDeath);
-		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
-		RE::Console::ExecuteCommand(std::format("{:08X}.kill", a_actor->GetFormID()).c_str());
+		OurActs::Note(id, OurActs::By::kWorldSync, OurActs::Act::kKilled);
+		RE::Console::ExecuteCommand(std::format("{:08X}.kill", id).c_str());
 		NpcSync::CountCommands(1);
-		if (lift) {
-			// Put back as it was at once (the kill is made in the console's call): a reference's override is kept in the
-			// save, and one brought back to life later (a death undone, a quest's resurrect) is protected as before. The kill's
-			// one deferral is a quest script's deferred kill (+CD5A30, CopyKill::EndsDeferredKill), which ignores protection and
-			// is ended above for a death its owner's game made; one still held stands, and the kill is tried again (CopyKill::Book).
-			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
-				reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = before;
-			}
-			calculate(a_actor);
-		}
 		return lift;
+	}
+
+	namespace
+	{
+		// Every frame (Frame): the protections lifted for a kill are put back as they were once the console's walk has run that
+		// kill (CopyKill::RestoresLift): a reference's override is kept in the save, and one brought back to life later (a death
+		// undone, a quest's resurrect) is protected as before. One gone meanwhile is forgotten.
+		void RestoreLifts(Clock::time_point a_now)
+		{
+			if (lifts.empty()) {
+				return;
+			}
+			static REL::Relocation<void (*)(RE::Actor*)> calculate{ REL::ID(2229621) };  // Actor::CalculateEssentialProtected +C5B2B0
+			constexpr std::size_t                        PROTECTED_OVERRIDE = 0x19;   // ExtraEssentialProtected's byte (KillNamingNoKiller)
+			for (auto it = lifts.begin(); it != lifts.end();) {
+				++it->second.frames;
+				if (!CopyKill::RestoresLift(it->second.frames, a_now - it->second.at)) {
+					++it;
+					continue;
+				}
+				const auto actor = SaveGuard::LookUp<RE::Actor>(it->first);
+				const auto extra = actor && !actor->IsDeleted() ? actor->extraList.get() : nullptr;
+				if (extra) {
+					if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
+						reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = it->second.before;
+					}
+					calculate(actor);
+					++liftsRestored;
+				}
+				it = lifts.erase(it);
+			}
+		}
 	}
 
 	bool ToldDead(std::uint32_t a_refId)
@@ -4233,6 +4273,7 @@ namespace WorldSync
 		// so what we share has it.
 		RetryHeldDamage(Clock::now());
 		// Reported deaths' kills that left our copy standing: killed again (LandKill).
+		RestoreLifts(Clock::now());  // protections lifted for kills the console's walk has run since (CopyKill::RestoresLift)
 		LandKills(Clock::now());
 		// The NPCs we run: what they lost (or got back) since, by anything but our hits.
 		if (const auto info = HealthInfo()) {
@@ -4537,6 +4578,7 @@ namespace WorldSync
 	{
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
 		dead.Reset(Clock::now());
+		lifts.clear();  // a load brings each override back from its save; a session end within a lift's 250 ms leaves that one lifted on a corpse
 		raises.Clear();
 		standUps.Clear();
 		raisesHeldLogged.clear();
@@ -4664,8 +4706,8 @@ namespace WorldSync
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
 			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, farPickupLog.Count(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
-		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} deferredKillsEnded={} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
-			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, deferredKillsEnded, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
+		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} liftsRestored={} deferredKillsEnded={} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
+			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, liftsRestored, deferredKillsEnded, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +

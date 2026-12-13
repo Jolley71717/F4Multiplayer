@@ -17,7 +17,7 @@
 // protected one stood on, though the report was taken as applied: a Railroad job's courser (RRR07's CourserTarget, a
 // protected alias) the host killed stood alive in the other game, where its alias holds our copy (rig, 2026-11-12). Naming
 // our player as the killer would make it our player's kill (experience, a crime); the reference's protection is overridden
-// for the kill instead and put back right after it (WorldSync::KillNamingNoKiller: clearing the flag alone was undone by
+// for the kill instead and put back once the console has run it (RestoresLift; WorldSync::KillNamingNoKiller: clearing the flag alone was undone by
 // that working out; read from the 1.11.240 disassembly, not yet seen in a game). A kill that leaves it standing is tried again.
 //
 // And a kill made when it can't land (a loading screen, the copy not loaded yet) was lost for good: the report marks the
@@ -92,6 +92,19 @@ namespace CopyKill
 	constexpr bool EndsDeferredKill(std::uint32_t a_deferredKill, bool a_ownersDeath)
 	{
 		return a_deferredKill != 0 && a_ownersDeath;
+	}
+
+	// The lifted protection is put back only once the console's kill has run. Console_ExecuteCommand (+1036250, ID 2248537)
+	// only queues the command; Main::OnIdle's walk (Console_RunQueuedCommands +1036880, ID 2248538, called at +C34794) runs
+	// it once a frame. Put back right after the queueing, as it was, the override was gone before the kill ran, and a
+	// protected copy was only knocked down. Held instead for LIFT_FRAMES of our frames and LIFT_HOLD both, so at least one
+	// walk ran in between whichever side of the walk our frame runs on (one more frame for a command held through a walk).
+	inline constexpr std::uint32_t LIFT_FRAMES = 3;
+	inline constexpr auto          LIFT_HOLD = std::chrono::milliseconds(250);
+
+	constexpr bool RestoresLift(std::uint32_t a_framesSince, Clock::duration a_since)
+	{
+		return a_framesSince >= LIFT_FRAMES && a_since >= LIFT_HOLD;
 	}
 
 	// The count the deferral is set to before the engine's end runs: 1, so the end only clears it and kills nobody (above 1

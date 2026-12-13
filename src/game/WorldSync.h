@@ -102,7 +102,7 @@ namespace WorldSync
 	[[nodiscard]] bool HealthWithoutEnd(RE::Actor* a_actor);
 	// Kills it with the console's `kill` (the engine's death path: animation, ragdoll, the quests' and scripts' death
 	// events), which names no killer: no experience, crime or kill of our player's. A protected one (only the player may
-	// kill it) has its protection overridden on the reference for this one kill and put back as it was at once (CopyKill.h);
+	// kill it) has its protection overridden on the reference for this one kill and put back as it was once the console's walk has run it (CopyKill::RestoresLift);
 	// an essential one is left as the engine has it (only knocked down). a_mayLift false: never lifted (a protected one is
 	// only knocked down). a_ownersDeath: the owning game made this death already (a copy of an NPC another game runs, or
 	// nobody does), so a deferred kill a quest script of ours holds it under is ended first, the engine's way
