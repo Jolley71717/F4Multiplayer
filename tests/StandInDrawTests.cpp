@@ -126,7 +126,28 @@ TEST("StandInDraw: a fresh stand-in whose 3D is still loading is left to load (t
 	faded.fade = 0.0f;
 	CHECK(Frame(late, faded, t0 + LOAD_WAIT) == Then::kNothing);
 	CHECK(Frame(late, faded, t0 + LOAD_WAIT + DRAW_WAIT - 1ms) == Then::kNothing);
-	CHECK(Frame(late, faded, t0 + LOAD_WAIT + DRAW_WAIT) == Then::kRebuild);  // still faded out DRAW_WAIT after its 3D came
+	CHECK(Frame(late, faded, t0 + LOAD_WAIT + DRAW_WAIT) == Then::kSay);  // still faded out DRAW_WAIT after its 3D came: said
+}
+
+TEST("StandInDraw: a faded stand-in is said once and never rebuilt or placed again")
+{
+	// The engine's fade (KeepShown ends it): a rebuild queues a 3D reset, and a fresh 3D starts the same fade in from 0.
+	Track track;
+	Placed(track);
+	auto faded = Seen();
+	faded.fade = 0.0f;
+	CHECK(Frame(track, faded, t0) == Then::kNothing);
+	CHECK(Frame(track, faded, t0 + DRAW_WAIT) == Then::kSay);
+	for (auto t = t0 + DRAW_WAIT + 1s; t < t0 + 10min; t += 5s) {
+		CHECK(Frame(track, faded, t) == Then::kNothing);
+	}
+	CHECK(!track.rebuilt);
+	CHECK(track.replaces == 0);
+	CHECK(Frame(track, Seen(), t0 + 10min) == Then::kSeenAgain);
+	// Faded again later: said again, once.
+	CHECK(Frame(track, faded, t0 + 11min) == Then::kNothing);
+	CHECK(Frame(track, faded, t0 + 11min + DRAW_WAIT) == Then::kSay);
+	CHECK(Frame(track, faded, t0 + 12min) == Then::kNothing);
 }
 
 TEST("StandInDraw: a stand-in whose cell comes drawn late, or seen again after our own load, gets a whole load's wait")
@@ -202,7 +223,7 @@ TEST("StandInDraw: a culled 3D is rebuilt after DRAW_WAIT; the new 3D loads in i
 	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s) == Then::kSeenAgain);
 }
 
-TEST("StandInDraw: every way of not being seen goes down the same steps")
+TEST("StandInDraw: every way of not being seen but a fade goes down the same steps")
 {
 	std::vector<Facts> ways;
 	ways.push_back(No3D());
@@ -210,8 +231,6 @@ TEST("StandInDraw: every way of not being seen goes down the same steps")
 	ways.back().cellDrawn = false;
 	ways.push_back(Seen());
 	ways.back().culled = true;
-	ways.push_back(Seen());
-	ways.back().fade = 0.0f;
 	ways.push_back(Seen());
 	ways.back().scale = 0.0f;
 	ways.push_back(Seen());
