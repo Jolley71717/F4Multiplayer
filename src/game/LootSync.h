@@ -77,9 +77,10 @@ namespace LootSync
 		virtual bool                   QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) = 0;
 		// Puts another player's change into the world (removeitem takes what is there).
 		virtual void                   Apply(const Protocol::ContainerChange& a_change) = 0;
-		// Takes the session's share out of a copy that goes (CopyGoing, a_change.count < 0), there and then: right after, the
-		// copy is deleted and what is left in it moved into our player's pockets or the copy kept of its piece
-		// (InventoryStacks::MoveAll), before a queued console removeitem would land. Apply, by default.
+		// Takes the session's share out of one of our copies (a_change.count < 0), there and then: one that goes (CopyGoing), or
+		// one brought to show less (Show: the piece emptied by its scrap). Right after, the copy may be deleted and what is left
+		// in it moved into our player's pockets or the copy kept of its piece (InventoryStacks::MoveAll), before a queued
+		// console removeitem would land. Apply, by default.
 		virtual void                   TakeOutNow(const Protocol::ContainerChange& a_change) { Apply(a_change); }
 
 		// Shared storage (StorageView.h): who keeps the holder's true copy. Nobody, by default (no rule).
@@ -1174,7 +1175,14 @@ namespace LootSync
 			bool moved = false;
 			for (const auto& [item, delta] : book.Show(a_key, a_local, SharedIn(a_world, a_local))) {
 				const auto count = static_cast<std::int32_t>(std::clamp<std::int64_t>(delta, -Protocol::MAX_ITEM_COUNT, Protocol::MAX_ITEM_COUNT));
-				a_world.Apply({ a_local, item, count });
+				// What the copy gives up comes out there and then (TakeOutNow): the book takes it as gone from the copy at once,
+				// and the copy may go right after (the host's scrap: its piece emptied, then our copy deleted, what is left in it
+				// to our pockets). Out by the console, it was still in the copy then, and came to us as ours.
+				if (count < 0) {
+					a_world.TakeOutNow({ a_local, item, count });
+				} else {
+					a_world.Apply({ a_local, item, count });
+				}
 				++counts.builtShown;
 				moved = true;
 			}
