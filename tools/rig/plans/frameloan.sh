@@ -81,8 +81,12 @@ board)
 	# to it first (the bird may have been placed where the VM stood before it walked to the frame)
 	r=$(dc vm "refinfo $B"); bx=$(fld "$r" x | cut -d. -f1); by=$(fld "$r" y | cut -d. -f1)
 	[ -n "$bx" ] && echo "VM walks to the bird $B: $(walk vm "$bx" "$by" 1 300 40)"
-	for i in 1 2 3 4; do dc vm "turnto $B 300 aim" >/dev/null; sleep 0.8; dc vm focus >/dev/null; dc vm "key 0x45 80" >/dev/null; sleep 3
-		s=$(dc vm paframes | grep -oE 'sitState=[0-9]+ occupied=[0-9A-F]+'); echo "real E $i on $B: $s"; grep -q 'sitState=3' <<<"$s" && exit 0; done; exit 1 ;;
+	for i in 1 2 3 4; do dc vm "turnto $B 300 aim" >/dev/null; sleep 0.8; dc vm focus >/dev/null; dc vm "key 0x45 80" >/dev/null
+		# getting in (sitState 1-2) takes the boarding animation: no second E until it is seated or has given up (a press
+		# while getting in cancels it)
+		for t in $(seq 1 15); do sleep 1; s=$(dc vm paframes | grep -oE 'sitState=[0-9]+ occupied=[0-9A-F]+')
+			grep -qE 'sitState=[12] ' <<<"$s" || break; done
+		echo "real E $i on $B: $s after ${t} s"; grep -q 'sitState=3' <<<"$s" && exit 0; done; exit 1 ;;
 unboard)
 	dc vm focus >/dev/null; dc vm "key 0x45 80" >/dev/null; sleep 4; s=$(dc vm paframes | grep -oE 'sitState=[0-9]+'); echo "real E off the seat: $s"; [ "$s" = sitState=0 ] ;;
 inpa) inpa ;;
