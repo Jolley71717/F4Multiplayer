@@ -1,6 +1,7 @@
 #include "game/NpcSync.h"
 
 #include "game/ActorMods.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
@@ -2213,14 +2214,14 @@ namespace NpcSync
 		// that spot is in (AnchorFor), or onto our player (0), then put on the spot.
 		void BringFrame(std::uint32_t a_id, const RemoteEdits::Spot& a_at, float a_heading, std::uint32_t a_anchor)
 		{
-			RE::Console::ExecuteCommand((a_anchor ? std::format("{:08X}.moveto {:08X}", a_id, a_anchor) :std::format("{:08X}.moveto player", a_id)).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos x {:.0f}", a_id, a_at.x).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos y {:.0f}", a_id, a_at.y).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos z {:.0f}", a_id, a_at.z).c_str());
+			ConsoleQueue::Run(a_anchor ? std::format("{:08X}.moveto {:08X}", a_id, a_anchor) : std::format("{:08X}.moveto player", a_id));
+			ConsoleQueue::Run(std::format("{:08X}.setpos x {:.0f}", a_id, a_at.x));
+			ConsoleQueue::Run(std::format("{:08X}.setpos y {:.0f}", a_id, a_at.y));
+			ConsoleQueue::Run(std::format("{:08X}.setpos z {:.0f}", a_id, a_at.z));
 			// moveto turns it as what it is moved onto is (our player's look up or down too): stood up again, as the owner's is.
-			RE::Console::ExecuteCommand(std::format("{:08X}.setangle x 0", a_id).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setangle y 0", a_id).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setangle z {:.1f}", a_id, a_heading * 180.0f / std::numbers::pi_v<float>).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.setangle x 0", a_id));
+			ConsoleQueue::Run(std::format("{:08X}.setangle y 0", a_id));
+			ConsoleQueue::Run(std::format("{:08X}.setangle z {:.1f}", a_id, a_heading * 180.0f / std::numbers::pi_v<float>));
 			meter.Count(7);
 		}
 
@@ -2370,10 +2371,10 @@ namespace NpcSync
 					actor->Get3D() ? "loaded elsewhere" : "in an unloaded cell", ours.first, ours.second);
 			}
 			OurActs::Note(a_state.refId, OurActs::By::kNpcSync, OurActs::Act::kMoved, OwnerOf(a_state.refId));
-			RE::Console::ExecuteCommand(std::format("{:08X}.moveto player", a_state.refId).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos x {:.0f}", a_state.refId, at.x).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos y {:.0f}", a_state.refId, at.y).c_str());
-			RE::Console::ExecuteCommand(std::format("{:08X}.setpos z {:.0f}", a_state.refId, at.z).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.moveto player", a_state.refId));
+			ConsoleQueue::Run(std::format("{:08X}.setpos x {:.0f}", a_state.refId, at.x));
+			ConsoleQueue::Run(std::format("{:08X}.setpos y {:.0f}", a_state.refId, at.y));
+			ConsoleQueue::Run(std::format("{:08X}.setpos z {:.0f}", a_state.refId, at.z));
 			meter.Count(4);
 		}
 

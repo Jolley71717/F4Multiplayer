@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/ConsoleQueue.h"
 #include "game/DownRules.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
@@ -793,7 +794,7 @@ namespace Downed
 					REX::INFO("Downed: bled out; the game loads the newest save (the \"Save: loading\" line names it)");
 				}
 				AutoSave::OnDying();  // no autosave the game still holds is made of the dead player
-				RE::Console::ExecuteCommand("player.kill");
+				ConsoleQueue::Run("player.kill");
 			}
 		}
 
