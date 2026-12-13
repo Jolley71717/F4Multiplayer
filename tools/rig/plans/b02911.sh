@@ -328,8 +328,11 @@ menumove)
 		rmark vm "menumove-$try"
 		echo "  the VM's menu is open on $V ($OPENED_BY); the host scraps its crate while the VM presses a real E every ~0.15 s, only while that menu is open"
 		dc vm focus >/dev/null
-		( for k in $(seq 1 20); do menu_open vm ContainerMenu || break; dc vm "key 0x45 40" >/dev/null; sleep 0.05; done ) & spam=$!
-		sleep 0.6; dc host "wsscrap $H" >/dev/null; wait $spam; sleep 8
+		# The E presses start once the host's scrap has returned (the host's crate gone, the VM's copy not yet): only the window
+		# between the scrap and the VM's copy going is pressed into. An E before the scrap takes a row out of a standing
+		# copy, the player's own fair move, and it muddled the count (the 10mm taken that way was read as the share).
+		dc host "wsscrap $H" >/dev/null
+		for k in $(seq 1 20); do menu_open vm ContainerMenu || break; dc vm "key 0x45 40" >/dev/null; sleep 0.05; done; sleep 8
 		menu_open vm ContainerMenu && { echo "  the VM's container menu still open 8 s after the scrap: closed with a real Tab"; rkey vm "$VK_TAB"; sleep 2; }
 		g1=$(field "$(dc vm gifts)" transfersRefusedOnGone)
 		[ "${g1:-0}" -gt "${g0:-0}" ] && { hits=$((hits + 1)); hit="hit: $((g1 - g0)) move(s) refused"; } || hit="missed: no move fell between the scrap and the menu's close"

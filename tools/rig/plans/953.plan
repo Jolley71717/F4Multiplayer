@@ -48,13 +48,14 @@ expect exit 0 -- the VM's open menu lists the RadAway the host put in, with no c
 report vm 'gfx: [^ ]+ .*text=.RadAway'
 report vm 'Equipment: .*redraw'
 
-# ---- 4. a stocked container's copy starts empty; the stash comes back whole when the host scraps it ----------------------------
+# ---- 4. a stocked container's copy starts empty; the VM's own stash comes back when the host scraps it, the share never --------
 step rescue
 run plans/batch.sh home
 expect exit 0
 run plans/b02911.sh rescue
 expect exit 0 -- the copy started empty; the VM's pockets got back its own, none of the host's share
-expect vm has 'WorkshopSync: copy [0-9A-F]{8} \(base 00175500, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: 2 stacks, 9 items' -- the rescue moved the whole stash
+expect vm none 'WorkshopSync: copy [0-9A-F]{8} \(base 00175500, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: 2 stacks, 9 items' -- the host's share (all of the stash: the Footlocker holds it too) did not go to the pockets
+report vm 'WorkshopSync: copy [0-9A-F]{8} \(base 00175500'
 expect vm none 'still has no inventory list after a read' -- no copy without a list (else the fallback emptying ran: reported below)
 report vm 'emptied with the engine.s RemoveAllItems'
 
