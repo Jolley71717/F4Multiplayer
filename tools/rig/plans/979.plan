@@ -1,0 +1,51 @@
+# 979.plan: "A friend no longer stays invisible after a fade, and a faded friend is never rebuilt" (#973's fade and draw part,
+# ported to main for 0.29.11). Run on the Intel PC:
+#     bash tools/rig/runplan.sh 979
+# The live session this comes from: a friend's stand-in, arrived by the party teleport, stood at fade 0 for 13 minutes while
+# the old ladder rebuilt and placed it again (a freed-3D crash on a job thread followed such a ladder).
+# Set-up placement, said: the VM is put in Corvega's interior with the console's coc; the host then arrives by the party
+# teleport (`party go`, the same path as the teleport key). Everything after is real movement.
+# On 0.29.10 (the "before", by hand, not through runplan): the same coc and `party go`, then `net status` on both: a faded
+# stand-in shows up as unseen= rebuilds and re-placements climbing; with this PR they stay 0 and fades= counts the fades ended.
+
+title  Stand-in fade ended as the engine ends it, no rebuild of a faded stand-in
+pr     979
+cell   SanctuaryExt
+restore latest
+timeline both 'RemotePlayers|Drop3D|StandIn|Party: '
+
+# ---- 1. the party teleport into an interior: both fresh stand-ins fade in and are ended at once --------------------------------
+step f7-interior
+coc vm CorvegaAssemblyPlant01
+wait 10
+dc host party go
+waitfor host 'Party: (arrived beside|teleported to) player' 120
+wait 30
+walkrel vm host 300 90 soft
+wait 10
+walkrel vm host 300 270 soft
+wait 10
+expect both counter fades/1 >= 1 -- each side's fresh stand-in had its fade ended the engine's way
+expect both none 'ANOTHER THREAD'
+report both 'ended it the engine.s way'
+report both 'applied it \(Actor::UpdateAlpha'
+report both 'faded out, the engine.s fade'
+
+# ---- 2. fifteen minutes together inside: never rebuilt or placed again, no crash -------------------------------------------------
+step hold-15min
+repeat 16
+walkrel vm host 250 0 soft
+wait 25
+walkrel vm host 250 180 soft
+wait 25
+endrepeat
+expect both none 'asked the engine to build its 3D again' -- a faded stand-in is never rebuilt
+expect both none 'placed again, fresh stand-ins this hour' -- nor placed again
+expect both none 'placed again plain'
+expect both none 'ANOTHER THREAD'
+expect both counter unseen/2 == 0 -- no rebuilds counted
+expect both count 'faded out, the engine.s fade' <= 2 -- said once a spell, not each frame
+report both 'not shown: its 3D is faded out'
+report both 'applied it \(Actor::UpdateAlpha'
+dc host net status
+report both 'fades=[0-9]+/[0-9]+/[0-9]+'
