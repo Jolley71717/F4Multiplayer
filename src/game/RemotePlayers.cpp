@@ -4181,6 +4181,18 @@ namespace RemotePlayers
 			// Our player let through it while held by it or with it put inside our body (StandInPass).
 			Pass(remote, actor, player, spot, now);
 
+			// No 3D yet (a fresh stand-in, for about a second): no update of the engine's runs for it, so nothing of Puppets'
+			// moves it, and it stood where it was placed, where its friend's path was a moment before their travel or teleport
+			// reached the state it is drawn from. Its 3D came in there, 400 to 3400 units from them, a frame before our update
+			// put it on its path, with the mode on or off. Its reference goes with them here instead: the engine makes its
+			// character controller where the reference stands as its 3D comes in (Actor's +C5F600, ID 2229704, from
+			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
+			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
+			// place it themselves).
+			if (!actor->Get3D() && !actor->IsDeleted() && !remote.seat && !remote.seatHeld && !switching) {
+				actor->SetPosition(spot, true);
+			}
+
 			// Pushed off our own spot (StandInSpace): its path, which the engine's update goes by, is moved as far.
 			auto path = sampled->path;
 			for (std::uint8_t i = 0; i < path.count; ++i) {
