@@ -2,6 +2,7 @@
 
 #include "game/AimPoint.h"
 #include "game/ClickWatch.h"
+#include "game/ConsoleQueue.h"
 #include "game/CreatureGait.h"
 #include "game/DrawMatch.h"
 #include "game/Equipment.h"
@@ -2275,7 +2276,7 @@ namespace Puppets
 		if (!a_actor->IsDead(false)) {
 			DropDoNothingPackage(a_actor);
 		}
-		RE::Console::ExecuteCommand(std::format("{:08X}.evp", a_actor->GetFormID()).c_str());
+		ConsoleQueue::Run(std::format("{:08X}.evp", a_actor->GetFormID()));
 	}
 
 	// May become unnecessary now that the hooked update finishes the weapon's subgraph switch itself (FinishSubgraphSwitches,
@@ -2562,7 +2563,7 @@ namespace Puppets
 			const auto base = a_furniture->GetObjectReference();
 			const auto furniture = base && base->GetFormType() == RE::ENUM_FORM_ID::kFURN ? static_cast<const RE::TESFurniture*>(base) : nullptr;
 			if (furniture && furniture->wbData.type == RE::WorkbenchData::Type::kNone) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.activate {:08X}", a_furniture->GetFormID(), a_actor->GetFormID()).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.activate {:08X}", a_furniture->GetFormID(), a_actor->GetFormID()));
 				asked = true;
 			}
 		}

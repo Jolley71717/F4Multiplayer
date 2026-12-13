@@ -546,6 +546,17 @@
   (src/game/EffectTask.h) hooks the queue's call (2229323 at +0x92C) and skips an effect whose actor we disabled since
   (`EffectTasks::Retire` notes an actor's effects before each disable of ours) or whose controller is no longer on
   `ActiveEffectReferenceEffectController`'s vtable (`effectGuard=`, `effectsRetired=`, `effectRefreshesSkipped=` in `net status`).
+- A console command (`Console_ExecuteCommand`, 2248537, +1036250) only appends to a queue, which `Main::OnIdle` (2228917)
+  walks once a frame at +C34794 (`Console_RunQueuedCommands`, 2248538, +1036880), running each entry in place with the end
+  read once. A console `save` or `load` runs inside that walk, and with it everything we do on a save or load, so a command
+  we queued then either regrew the full queue under the running script (the crash in `OutputInfoStream::Seek`) or landed
+  past the walk's end and was destroyed unrun. Every command of ours goes through `ConsoleQueue::Run`
+  (src/game/ConsoleHold.h): inside the walk (marked by a hook on the +C34794 call) it is held and queued once the walk
+  returns; off the main thread it is handed to it. A console `load` runs on a thread of its own while the walk pumps window
+  messages (+BF98D0, +C33950), so our pre-load work runs inside the walk: what was held before a load that ended in the walk
+  is dropped, not run in the save just loaded. `consoleGuard=`, `consoleHeld=`, `consoleHeldWalks=`, `consoleHeldMost=`,
+  `consoleDropped=`, `consoleLoops=` (walks holding commands ten times in a row, warned of) and `consolePosted=` in
+  `net status`.
 - The console's `kill` (2204420, +5C03D0) kills the actor and then, when its torso part is Explodable with an absolute
   chance (BPND flags 0x08 and 0x40), reads that part's limb actor value and blasts the torso with a hit. It never checks that
   the part names a value: with none it reads through null, vanilla too. Nuka-World's flying ant swarm

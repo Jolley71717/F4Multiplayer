@@ -10,6 +10,7 @@
 
 #include <random>
 
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
@@ -1131,7 +1132,7 @@ namespace DevCommands
 			}
 			const std::string command{ a_args };
 			REX::INFO("DevCommands: console {}", command);
-			RE::Console::ExecuteCommand(command.c_str());
+			ConsoleQueue::Run(command);
 			return "ok";
 		}
 
@@ -1909,7 +1910,7 @@ namespace DevCommands
 				return "error: usage: dropitem <baseHex> [count]";
 			}
 			Drops::DevDropNext();
-			RE::Console::ExecuteCommand(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)).c_str());
+			ConsoleQueue::Run(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)));
 			return "ok";
 		}
 
@@ -4908,7 +4909,7 @@ namespace DevCommands
 			if (!topic) {
 				return "error: usage: say <refHex> <topicHex>";
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()));
 			return "dispatched";
 		}
 
@@ -4970,7 +4971,7 @@ namespace DevCommands
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (player && player->IsGodMode() != want) {
-				RE::Console::ExecuteCommand("tgm");
+				ConsoleQueue::Run("tgm");
 			}
 			return std::format("god={}", player && player->IsGodMode());
 		}
@@ -5868,7 +5869,7 @@ namespace DevCommands
 				}
 				poisonId = 0;
 				ref->SetDelete(true);
-				RE::Console::ExecuteCommand(std::format("save {}", args[2]).c_str());
+				ConsoleQueue::Run(std::format("save {}", args[2]));
 				return "ok";
 			}
 			return "error: saveguard [strays | rtti <offset> | exclude <ref> | poison <ref> <name>]";
@@ -6092,8 +6093,8 @@ namespace DevCommands
 		while (yaw < 0.0f) yaw += 360.0f;
 		while (yaw >= 360.0f) yaw -= 360.0f;
 		const float pitch = turn.startPitch + (turn.endPitch - turn.startPitch) * eased;
-		RE::Console::ExecuteCommand(std::format("player.setangle z {:.2f}", yaw).c_str());
-		RE::Console::ExecuteCommand(std::format("player.setangle x {:.2f}", pitch).c_str());
+		ConsoleQueue::Run(std::format("player.setangle z {:.2f}", yaw));
+		ConsoleQueue::Run(std::format("player.setangle x {:.2f}", pitch));
 		if (t >= 1.0f) {
 			turn.active = false;
 		}

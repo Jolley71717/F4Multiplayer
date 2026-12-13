@@ -1,6 +1,7 @@
 #include "game/WeaponFire.h"
 
 #include "game/BlastShield.h"
+#include "game/ConsoleQueue.h"
 #include "game/GameClock.h"
 #include "game/ClickWatch.h"
 #include "game/CopyWatch.h"
@@ -815,7 +816,7 @@ namespace WeaponFire
 		// Emotes: an idle, played the way the console does (the stand-in takes it while standing still).
 		if (const auto idle = EmoteIdle(a_action)) {
 			ClickWatch::Note(ClickRates::Source::kEmote);
-			RE::Console::ExecuteCommand(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle));
 			++actionsPlayed;
 			return;
 		}
@@ -1929,7 +1930,7 @@ namespace WeaponFire
 					ledger.Sent(formId, frames);
 				}
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
 			NpcSync::CountCommands(1);
 			if (readbacksLogged < 120) {
 				++readbacksLogged;

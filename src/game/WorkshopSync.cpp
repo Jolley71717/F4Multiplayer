@@ -1,4 +1,5 @@
 #include "game/WorkshopSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 
 #include "game/ActorTemplates.h"
@@ -1489,7 +1490,7 @@ namespace WorkshopSync
 				const auto cell = a_ref->GetParentCell();
 				REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items",
 					a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items);
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()));
 				Hud::Notify(Text::Get("workshop.rescued"));
 				++itemsRescued;
 			}
@@ -1910,7 +1911,7 @@ namespace WorkshopSync
 			const auto emptied = InventoryStacks::RemoveAllBut(&a_ref, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); });
 			if (!a_ref.inventoryList) {
 				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the console instead", a_ref.GetFormID());
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_ref.GetFormID()).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removeallitems", a_ref.GetFormID()));
 			}
 			return emptied;
 		}
@@ -1972,7 +1973,7 @@ namespace WorkshopSync
 			// workbench's scripts; a copy has none of that and would fire on us. It goes in the player's
 			// faction (rank 0: rank 1 marks a stand-in, SaveStrays::StandInFaction).
 			if (ref->As<RE::Actor>()) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.addtofaction {:08X} 0", ref->GetFormID(), SaveStrays::STAND_IN_FACTION).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} 0", ref->GetFormID(), SaveStrays::STAND_IN_FACTION));
 			}
 			return MakeCopy(handle, Clock::now());
 		}
@@ -2085,7 +2086,7 @@ namespace WorkshopSync
 				return false;
 			}
 			if (HoldsItems(ref)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems {:08X}", ref->GetFormID(), workshop->GetFormID()).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removeallitems {:08X}", ref->GetFormID(), workshop->GetFormID()));
 				REX::INFO("WorkshopSync: a friend scrapped {:08X}; what it held here went to workbench {:08X}", ref->GetFormID(), workshop->GetFormID());
 			}
 			if (takeOut) {
@@ -10120,7 +10121,7 @@ namespace WorkshopSync
 				AnswerSettler(a_request, *why);
 				return;
 			}
-			RE::Console::ExecuteCommand(SettlerRequests::AssignCommand(actor->GetFormID(), piece->GetFormID()).c_str());
+			ConsoleQueue::Run(SettlerRequests::AssignCommand(actor->GetFormID(), piece->GetFormID()));
 			NpcSync::OnLocalInteraction(a_request.settler);
 			AnswerSettler(a_request, Protocol::WorkshopAnswer::Why::kApplied);
 		}

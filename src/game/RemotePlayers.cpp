@@ -1,6 +1,7 @@
 ﻿#include "game/RemotePlayers.h"
 #include "game/ArmorFrames.h"
 #include "game/ClickWatch.h"
+#include "game/ConsoleQueue.h"
 #include "game/DeferredDelete.h"
 #include "game/DownRules.h"
 #include "game/Downed.h"
@@ -1175,7 +1176,7 @@ namespace RemotePlayers
 			// a suit nobody in the session ever had, and the copy the stand-in gets into would have had those pieces moved
 			// onto it. The friend's own pieces cannot go into a copy; it stands empty.
 			if (Equipment::MayChange(frame.get(), OwnGear::Change::kEmptyFrame)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", frame->GetFormID()).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removeallitems", frame->GetFormID()));
 			}
 			++framesPlaced;
 			SaveGuard::Track(frame.get());
@@ -2213,7 +2214,7 @@ namespace RemotePlayers
 				return;
 			}
 			a_actor->StopCombat();
-			RE::Console::ExecuteCommand(std::format("{:08X}.stopcombatalarm", a_actor->GetFormID()).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.stopcombatalarm", a_actor->GetFormID()));
 			++calmed;
 			if (MoveSync::Loggable(a_track.stops)) {
 				REX::INFO("RemotePlayers: player {} stand-in {:08X} was in combat with {}; ended it ({} on this stand-in)", a_playerId, a_actor->GetFormID(),
@@ -2249,7 +2250,7 @@ namespace RemotePlayers
 			}
 			const bool inCombat = a_us->IsInCombat();
 			if (StandInCalm::OursDue(ours, inCombat, inCombat && RealFoe(a_us), a_now)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.stopcombatalarm", a_us->GetFormID()).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.stopcombatalarm", a_us->GetFormID()));
 				REX::INFO("RemotePlayers: we were still in combat after a stand-in's fight with us was ended, with nobody else fighting us; ended ours ({} so far)", ours.clears);
 			}
 		}
@@ -2326,7 +2327,7 @@ namespace RemotePlayers
 			// Enemies treat the stand-in like the player (it's what NPCs in this world can attack), hitting it isn't a
 			// crime, and it neither turns on us when we hit it nor starts or joins a fight (StandInCalm).
 			for (const auto& command : StandInCalm::SetupCommands(actor->GetFormID())) {
-				RE::Console::ExecuteCommand(command.c_str());
+				ConsoleQueue::Run(command);
 			}
 			if (const auto values = RE::ActorValue::GetSingleton()) {
 				const auto owner = static_cast<RE::ActorValueOwner*>(actor);
@@ -4167,11 +4168,11 @@ namespace RemotePlayers
 			case StandInPipboy::Do::kRaise:
 				{
 					const auto npc = actor->GetNPC();
-					RE::Console::ExecuteCommand(std::format("{:08X}.playidle {}", actor->GetFormID(), StandInPipboy::RaiseFor(npc && npc->IsFemale())).c_str());
+					ConsoleQueue::Run(std::format("{:08X}.playidle {}", actor->GetFormID(), StandInPipboy::RaiseFor(npc && npc->IsFemale())));
 				}
 				break;
 			case StandInPipboy::Do::kLower:
-				RE::Console::ExecuteCommand(std::format("{:08X}.playidle {}", actor->GetFormID(), StandInPipboy::LOWER).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.playidle {}", actor->GetFormID(), StandInPipboy::LOWER));
 				break;
 			case StandInPipboy::Do::kNothing:
 				break;
