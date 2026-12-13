@@ -24,8 +24,10 @@
 // (GameScript's script loader +10DCEB0 opens "Scripts/<name>.pex", a namespace's ':' made '\', with
 // BSResource::GetOrCreateStream +16A88D0, which looks the name up under the resource tree's read lock, +169E400 /
 // +169E240, so a worker thread reads as the game's own loading threads do: loose files over archives, the load order's
-// archives). A stage's fragments are found by the Creation Kit's naming rule (Fragment_Stage_NNNN_Item_MM in a script
-// bound to the quest), as questscan's fallback finds them. Not read yet: scenes (their fragments and the stages their
+// archives). A stage's fragments come from the game's own table of them, the one its fragment events run from (the VM's
+// FragmentSystem, GameVM +368: the script and function of each stage and item), and the fragment script's properties from
+// the same system's entry for the quest: that script is run unbound, never one of the scripts bound to the quest
+// (QuestClassifierGame.cpp says where the game does it). Not read yet: scenes (their fragments and the stages their
 // phases set: a stage that starts one is logged as unknown), alias scripts' properties and factions by editor ID (the game
 // keeps few editor IDs: a hostile row only they would name is left out).
 //

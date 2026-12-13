@@ -255,6 +255,50 @@ namespace QuestFacts
 		}
 	}
 
+	void AddFragments(World& a_world, Form a_quest, std::span<const StageFragment> a_table)
+	{
+		const auto quest = a_world.quests.find(a_quest);
+		if (quest == a_world.quests.end()) {
+			return;
+		}
+		// each script the rows name, in the order first named, with the stages each of its functions runs for
+		std::vector<std::string>      order;
+		ByName<ByName<std::set<int>>> bound;
+		for (const auto& row : a_table) {
+			if (!bound.contains(row.script)) {
+				order.push_back(row.script);
+			}
+			bound[row.script][row.function].insert(row.stage);
+		}
+		std::set<std::pair<int, const Function*>> added;  // what the quest has already, and what is added here
+		for (const auto& [stage, list] : quest->second.fragments) {
+			for (const auto* f : list) {
+				added.emplace(stage, f);
+			}
+		}
+		for (const auto& name : order) {
+			const auto* script = a_world.ScriptOf(name);
+			if (!script) {
+				continue;
+			}
+			const auto& functions = bound.at(name);
+			for (const auto* f : script->functions) {
+				if (!f->state.empty()) {
+					continue;
+				}
+				const auto stages = functions.find(f->name);
+				if (stages == functions.end()) {
+					continue;
+				}
+				for (const int stage : stages->second) {
+					if (added.emplace(stage, f).second) {
+						quest->second.fragments[stage].push_back(f);
+					}
+				}
+			}
+		}
+	}
+
 	Instr Reduce(const Pex::Instr& a_instr) { return ReduceAny(a_instr); }
 	Instr Reduce(const Instr& a_instr) { return ReduceAny(a_instr); }
 

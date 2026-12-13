@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -60,6 +59,9 @@ namespace QuestClassifierGame
 			bool                     shared = false;  // QuestFilter::Watched
 			std::vector<std::string> scripts;         // bound to it
 			std::vector<int>         stages;          // ascending
+			// its stage fragments as the game runs them (StageFragments), and the scripts they are in
+			std::vector<QuestFacts::StageFragment> fragments;
+			std::vector<std::string>               fragmentScripts;
 		};
 
 		struct Gathered
@@ -68,6 +70,8 @@ namespace QuestClassifierGame
 			std::map<Form, QuestInfo>             quests;
 			std::map<std::uint32_t, std::uint8_t> masterOf;  // a master's load index -> StageRules::File
 			std::size_t                           bound = 0;  // quests with a script bound
+			std::size_t                           withFragments = 0;       // quests with stage fragments in the game's table
+			std::size_t                           fragmentProperties = 0;  // of them, whose fragment script's properties were read
 			bool                                  dev = false;  // the developer channel: the masters judged, the lines kept
 		};
 
@@ -213,6 +217,136 @@ namespace QuestClassifierGame
 			return names;
 		}
 
+		// How the game runs a quest's stage fragment: its event handler (GameScript::FragmentEventHandler +10AF860, ID
+		// 2250272) looks the quest's (stage, item) up in the VM's FragmentSystem (GameVM +368: questFragments, under
+		// kQuestFragmentSpinLock, +10931F0 ID 2249900) for the script and function names, then +10ED9E0 (ID 2251346) takes
+		// the quest's entry in FragmentSystem::boundScripts (+1095D00 ID 2249926, under kBindInfoSpinLock): if it is that
+		// script, the call goes through IVirtualMachine::DispatchUnboundMethodCall (vfunc 0x2F) on a fresh object made from
+		// it, else DispatchMethodCall (0x2E) on a script bound to the quest. The fragment script is that unbound one, not
+		// among the scripts ForEachBoundObject shows (the first shadow runs found no fragment in any bound script), so a
+		// stage's fragments are found in that table, and its script's properties in that entry. Both are filled as the
+		// quest's VMAD is read (ObjectBindPolicy::ReadExtraInfo +10B9E10, ID 2250494 -> +10BB120, ID 2250501, which adds
+		// each row by +1092E70, ID 2249899, and the fragment script by +1095BA0, ID 2249925).
+
+		// FragmentSystem::boundScripts' value (BSScript::BoundScript, which CommonLibF4 only declares): the script, then
+		// its properties held inline, each its name and its value packed as the VMAD gave it. +20F7470 (ID 2314644) walks
+		// them (count = +10 >> 3, 0x20 each from +18); ConvertProperties (+10BA4F0, ID 2250498) turns each into a
+		// Variable (+10BD240, +10BDC90: an object's value is a VM handle, +20F5C70; an array's count and elements,
+		// +20F5D30, 8 bytes an object).
+		struct BoundScriptView
+		{
+			std::uint32_t     refCount;   // 00
+			std::uint32_t     pad04;      // 04
+			RE::BSFixedString script;     // 08: compared with the fragment's script name by +10ED9E0
+			std::uint32_t     countBits;  // 10: the properties' count << 3, and 3 bits of flags
+			std::uint32_t     pad14;      // 14
+		};
+		static_assert(offsetof(BoundScriptView, script) == 0x08);
+		static_assert(offsetof(BoundScriptView, countBits) == 0x10);
+		static_assert(sizeof(BoundScriptView) == 0x18);  // the properties follow
+
+		struct BoundPropertyView
+		{
+			RE::BSFixedString    name;      // 00
+			std::uint32_t        typeBits;  // 08: the type in the low 16 bits (1 an object, 0x0B an array of them); 0x3 in the high 16 is one ConvertProperties skips (+10BD240)
+			std::uint32_t        pad0C;     // 0C
+			std::uint64_t        value;     // 10: an object's VM handle; an array's count in its low 32 bits
+			const std::uint64_t* elements;  // 18: an array's elements
+		};
+		static_assert(offsetof(BoundPropertyView, typeBits) == 0x08);
+		static_assert(offsetof(BoundPropertyView, value) == 0x10);
+		static_assert(offsetof(BoundPropertyView, elements) == 0x18);
+		static_assert(sizeof(BoundPropertyView) == 0x20);
+
+		constexpr std::uint32_t MOST_PROPERTIES = 4096;  // of one fragment script: past it, the rest are not read
+		constexpr std::uint32_t MOST_ELEMENTS = 4096;    // of one array property
+
+		// On the main thread: every quest's stage fragments as the game runs them, by quest, under the table's own lock.
+		std::map<Form, std::vector<QuestFacts::StageFragment>> StageFragments()
+		{
+			std::map<Form, std::vector<QuestFacts::StageFragment>> table;
+			const auto game = RE::GameVM::GetSingleton();
+			if (!game) {
+				return table;
+			}
+			auto&          system = game->fragmentSystem;
+			RE::BSAutoLock lock{ system.kQuestFragmentSpinLock };
+			for (const auto& quest : system.questFragments) {
+				const auto* stages = quest.second.get();
+				if (!stages) {
+					continue;
+				}
+				for (const auto& stage : stages->stageFragments) {
+					const auto* items = stage.second.get();
+					if (!items) {
+						continue;
+					}
+					for (const auto& item : items->itemFragments) {
+						const auto* fragment = item.second.get();
+						const char* script = fragment ? fragment->objectName.c_str() : nullptr;
+						const char* function = fragment ? fragment->functionName.c_str() : nullptr;
+						if (!script || !*script || !function || !*function) {
+							continue;
+						}
+						table[quest.first].push_back({ static_cast<int>(stage.first), static_cast<int>(item.first), script, function });
+					}
+				}
+			}
+			for (auto& [form, rows] : table) {
+				std::ranges::sort(rows, {}, [](const QuestFacts::StageFragment& r) { return std::pair{ r.stage, r.item }; });
+			}
+			return table;
+		}
+
+		// On the main thread: the forms the properties of a_quest's unbound fragment script hold (its entry in
+		// FragmentSystem::boundScripts, if that is a_script) into a_facts, after its own scripts' (questscan keeps the first
+		// of a name in the VMAD's order: the quest's own scripts, then its fragment script). True if it was there.
+		bool FragmentProperties(Form a_quest, std::string_view a_script, QuestFacts::Quest& a_facts)
+		{
+			const auto game = RE::GameVM::GetSingleton();
+			if (!game) {
+				return false;
+			}
+			auto&          system = game->fragmentSystem;
+			RE::BSAutoLock lock{ system.kBindInfoSpinLock };
+			const auto     it = system.boundScripts.find(a_quest);
+			if (it == system.boundScripts.end() || !it->second) {
+				return false;
+			}
+			const auto* bound = reinterpret_cast<const BoundScriptView*>(it->second.get());
+			const char* name = bound->script.c_str();
+			if (!name || !QuestFacts::Same(name, a_script)) {
+				return false;
+			}
+			const auto* properties = reinterpret_cast<const BoundPropertyView*>(reinterpret_cast<const std::byte*>(bound) + sizeof(BoundScriptView));
+			const auto  count = std::min(bound->countBits >> 3, MOST_PROPERTIES);
+			for (std::uint32_t p = 0; p < count; ++p) {
+				const auto& property = properties[p];
+				const char* key = property.name.c_str();
+				if (!key || !*key || (property.typeBits >> 16) == 0x3 || a_facts.properties.contains(key)) {
+					continue;
+				}
+				std::vector<Form> forms;
+				const auto        type = property.typeBits & 0xFFFF;
+				if (type == 1) {
+					if (const auto form = FormOfHandle(property.value)) {
+						forms.push_back(*form);
+					}
+				} else if (type == 0x0B && property.elements) {
+					const auto elements = std::min(static_cast<std::uint32_t>(property.value), MOST_ELEMENTS);
+					for (std::uint32_t k = 0; k < elements; ++k) {
+						if (const auto form = FormOfHandle(property.elements[k])) {
+							forms.push_back(*form);
+						}
+					}
+				}
+				if (!forms.empty()) {
+					a_facts.properties.emplace(key, std::move(forms));
+				}
+			}
+			return true;
+		}
+
 		// On the main thread: how many quests have a script bound, of how many.
 		std::pair<std::size_t, std::size_t> BoundCount()
 		{
@@ -258,6 +392,7 @@ namespace QuestClassifierGame
 			}
 			g->dev = Config::Get().devChannel;
 			g->world.scenesRead = false;
+			auto fragments = StageFragments();
 			std::map<std::string, std::set<Form>, QuestFacts::CaseLess> attached;  // script -> the quests it is bound to
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
 				if (!quest) {
@@ -296,7 +431,26 @@ namespace QuestClassifierGame
 				facts.scripts = info.scripts;
 				g->bound += !info.scripts.empty();
 				for (const auto& s : info.scripts) {
-					attached[s].insert(form);
+					attached[s].insert(form);  // its own scripts only, as questscan's NoteScripts: a fragment script names no quest
+				}
+				if (const auto it = fragments.find(form); it != fragments.end()) {
+					info.fragments = std::move(it->second);
+					++g->withFragments;
+					for (const auto& row : info.fragments) {
+						if (std::ranges::none_of(info.fragmentScripts, [&](const std::string& s) { return QuestFacts::Same(s, row.script); })) {
+							info.fragmentScripts.push_back(row.script);
+						}
+					}
+					bool read = false;
+					for (const auto& s : info.fragmentScripts) {
+						read = FragmentProperties(form, s, facts) || read;
+						// a fragment script that could not be read makes a verdict that reaches the quest unknown, as one of
+						// its own does
+						if (std::ranges::none_of(facts.scripts, [&](const std::string& b) { return QuestFacts::Same(b, s); })) {
+							facts.scripts.push_back(s);
+						}
+					}
+					g->fragmentProperties += read;
 				}
 				g->quests.emplace(form, std::move(info));
 			}
@@ -372,6 +526,9 @@ namespace QuestClassifierGame
 				}
 				if (const auto it = g.quests.find(a_quest); it != g.quests.end()) {
 					for (const auto& s : it->second.scripts) {
+						Script(s);
+					}
+					for (const auto& s : it->second.fragmentScripts) {
 						Script(s);
 					}
 				}
@@ -463,33 +620,13 @@ namespace QuestClassifierGame
 				}
 			}
 
-			// each quest read's fragments, by the Creation Kit's naming rule: Fragment_Stage_NNNN_Item_MM of a script bound
-			// to it, in the empty state, by item within a stage
+			// each quest read's fragments, from the game's own table of them (StageFragments): what the game runs for a
+			// stage, whatever the function is named
 			void Fragments()
 			{
 				for (const auto form : quests) {
-					const auto info = g.quests.find(form);
-					auto       facts = g.world.quests.find(form);
-					if (info == g.quests.end() || facts == g.world.quests.end()) {
-						continue;
-					}
-					std::map<std::pair<int, int>, const QuestFacts::Function*> found;
-					for (const auto& s : info->second.scripts) {
-						const auto* script = g.world.ScriptOf(s);
-						if (!script) {
-							continue;
-						}
-						for (const auto* f : script->functions) {
-							if (!f->state.empty()) {
-								continue;
-							}
-							if (const auto at = StageOf(f->name)) {
-								found.try_emplace(*at, f);
-							}
-						}
-					}
-					for (const auto& [at, f] : found) {
-						facts->second.fragments[at.first].push_back(f);
+					if (const auto info = g.quests.find(form); info != g.quests.end()) {
+						QuestFacts::AddFragments(g.world, form, info->second.fragments);
 					}
 				}
 			}
@@ -514,31 +651,6 @@ namespace QuestClassifierGame
 					}
 				}
 				return false;
-			}
-
-			// (stage, item) of Fragment_Stage_NNNN_Item_MM
-			static std::optional<std::pair<int, int>> StageOf(std::string_view a_name)
-			{
-				constexpr std::string_view head = "Fragment_Stage_", middle = "_Item_";
-				if (a_name.size() <= head.size() || !QuestFacts::Same(a_name.substr(0, head.size()), head)) {
-					return std::nullopt;
-				}
-				a_name.remove_prefix(head.size());
-				int        stage = 0, item = 0;
-				const auto s = std::from_chars(a_name.data(), a_name.data() + a_name.size(), stage);
-				if (s.ec != std::errc{}) {
-					return std::nullopt;
-				}
-				std::string_view rest{ s.ptr, static_cast<std::size_t>(a_name.data() + a_name.size() - s.ptr) };
-				if (rest.size() <= middle.size() || !QuestFacts::Same(rest.substr(0, middle.size()), middle)) {
-					return std::nullopt;
-				}
-				rest.remove_prefix(middle.size());
-				const auto i = std::from_chars(rest.data(), rest.data() + rest.size(), item);
-				if (i.ec != std::errc{} || i.ptr != rest.data() + rest.size()) {
-					return std::nullopt;
-				}
-				return std::pair{ stage, item };
 			}
 		};
 
@@ -673,8 +785,8 @@ namespace QuestClassifierGame
 				SetProgress("failed reading the quests");
 				return;
 			}
-			REX::INFO("QuestClassifier: at the first game loaded, {} of {} quests have scripts bound{}", g->bound, g->quests.size(),
-				g->bound ? "" : " (none: every verdict is unknown)");
+			REX::INFO("QuestClassifier: at the first game loaded, {} of {} quests have scripts bound{}; {} have stage fragments in the game's table, {} with their fragment script's properties",
+				g->bound, g->quests.size(), g->bound ? "" : " (none: every verdict is unknown)", g->withFragments, g->fragmentProperties);
 			SetProgress("judging");
 			std::scoped_lock lock{ workerLock };
 			if (stopping) {
