@@ -184,7 +184,7 @@ bl_run() {
 	[ -f "$plan" ] || [ ! -f "$BL_RIG/plans/$plan.plan" ] || plan="$BL_RIG/plans/$plan.plan"
 	[ -f "$plan" ] || bl_gate_fail "no such plan: $plan"
 	plan="$(cd "$(dirname "$plan")" && pwd)/$(basename "$plan")"
-	[ -n "$base" ] || base=$(tr -d '\r' < "$BL_RIG/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | sort -V | tail -1)
+	[ -n "$base" ] || base=$(tr -d '\r' < "$BL_RIG/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | grep -v -- '-rc' | sort -V | tail -1)   # a release, never an rc's gate line
 	[ -n "$base" ] || bl_gate_fail "tools/rig/releases.lock names no release to compare with"
 	. "$BL_RIG/env.sh"
 	bash "$BL_RIG/runplan.sh" --check "$plan" > /dev/null || bl_gate_fail "the plan does not read: bash tools/rig/runplan.sh --check $plan"
