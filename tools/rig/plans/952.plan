@@ -105,7 +105,7 @@ expect reply 'status=joined'
 # ---- after the rounds: the encounter goes on, the raiders cleaned up ---------------------------------------------------------
 step after
 wait 20
-need host 'net status' 'status=hosting'
+need host 'net status' 'hosting=true'
 need vm 'net status' 'status=joined' rejoin
 run plans/b02911.sh raiders off
 expect exit 0
