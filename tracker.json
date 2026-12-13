@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T06:07:28+00:00",
+ "updated": "2026-12-13T07:12:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -619,7 +619,7 @@
    "title": "Crash in the main menu's load path (+B049BD) after the missing-content box, two loads 1.4 s apart",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 1,
    "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin"
   },
   {
@@ -1260,6 +1260,14 @@
    "note": ""
   },
   {
+   "id": "5q4bm",
+   "title": "The start-up 'bug report written' notice is up too briefly to read",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "5qwmy",
    "title": "A player's game won't hold a 60 fps cap with iPresentInterval=1 (vsync off?); fast loading's vsync switch a suspect",
    "kind": "bug",
@@ -1651,6 +1659,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it"
+  },
+  {
+   "id": "7qjon",
+   "title": "Crash on quitting the game: a BSFixedString released by an exit handler after the string pool is gone",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "7sup",
@@ -2608,7 +2624,7 @@
    "title": "Joiner soft-lock: stuck in a dialogue with Codsworth (no input) after his ownership flips back and forth",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
@@ -3740,6 +3756,14 @@
    "note": ""
   },
   {
+   "id": "hx647",
+   "title": "Host's stand-in stays faded out (invisible) for 13 min after a party teleport; the fallback shows a stranger (plain settler)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": ""
+  },
+  {
    "id": "hyzt",
    "title": "Crash on launch with only the requirements installed (Nexus, Vortex)",
    "kind": "bug",
@@ -4725,7 +4749,7 @@
    "title": "Quest classifier shadow: derives no move or hostile stages (0 of 201 and 0 of 232 the hand tables know)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
@@ -6811,8 +6835,9 @@
    "title": "Stand-in movement (puppetdrive move on): a far jump (travel, teleport) is never snapped; the stand-in stays behind",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 965
   },
   {
    "id": "ww4h",
