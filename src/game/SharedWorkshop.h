@@ -1275,6 +1275,14 @@ namespace SharedWorkshop
 		return a_engine ? WireUncount::kCountFirst : WireUncount::kSkip;
 	}
 
+	// Whether a wire's destroyed event counts it in the budget (kCountFirst). Not while our own removal of that very wire runs
+	// (a_ours: WorkshopSync's RemoveWire raises the event itself, then takes the wire out with Unbuild): the wire stays waiting
+	// for Unbuild's kSkip, so nothing is added to one set of totals and taken from another.
+	[[nodiscard]] constexpr bool CountsAtDestroyed(bool a_waiting, bool a_ours)
+	{
+		return !a_ours && Uncount(a_waiting, true) == WireUncount::kCountFirst;
+	}
+
 	// Whether a wire's end gets the engine's wireless update after the connection (kRadiatorWireless): one that radiates power
 	// (a pylon, a conduit) and takes none itself, so the call's receiver half, which unpowers a wired receiver outside
 	// workshop mode, never runs on it. A generator (no radiation), a light or a beacon (receivers) is left as the connection

@@ -4231,6 +4231,9 @@ namespace WorkshopSync
 		std::set<std::uint32_t>  unopenedTold;  // workbenches the host was told to open once (a notice each)
 		std::set<std::uint32_t>  awayTold;      // players whose request came from away from its settlement (said once each, AskerAway)
 
+		// The wire our RemoveWire is removing, while it runs (its own destroyed event leaves it to Unbuild). The main thread.
+		const RE::TESObjectREFR* removingOurs = nullptr;
+
 		// Whether the wire still waits to be counted in the budget (CountWiresLater): if so, the wait dropped. The main thread.
 		bool TakeUncounted(const RE::TESObjectREFR& a_wire)
 		{
@@ -4243,16 +4246,19 @@ namespace WorkshopSync
 		// (+393220, ID 2195122: the engine's scrap and store of a piece take its wires with it through +393660, ID 2195123)
 		// notifies the event and then runs Workshop::Budget::RemoveObject (+3905A0, ID 2195108) on the wire, which takes off what
 		// its drawn 3D holds though Budget::AddObject (+3903E0, ID 2195107) never added it. So it is added now, in the very totals
-		// that removal uses (no scope of ours: the engine's own, or the scrap's or store's for a friend), and the two net to
-		// nothing (SharedWorkshop::Uncount, kCountFirst). Our own RemoveWire notifies the event too: the wire is then counted here
-		// and taken out by its Unbuild, the same net nothing. The main thread.
+		// that removal uses, and the two net to nothing (SharedWorkshop::Uncount, kCountFirst). No BudgetScope: AddObject and
+		// RemoveObject both change the four budget globals and write them to the current workbench (+3903E0, +3905A0), so the add
+		// must land in the totals the engine's removal right after takes from (its own, or the scrap's or store's scope for a
+		// friend); a scope of ours would add to the bench's stored totals, then the engine's removal would write its own over
+		// them. Our own RemoveWire raises the event too, for the wire it is removing (removingOurs): that wire is left waiting
+		// for its Unbuild's kSkip (SharedWorkshop::CountsAtDestroyed). The main thread.
 		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref)
 		{
-			if (wiresToCount.empty()) {
+			if (wiresToCount.empty() || &a_ref == removingOurs) {
 				return;
 			}
 			const bool waiting = TakeUncounted(a_ref);
-			if (SharedWorkshop::Uncount(waiting, true) != SharedWorkshop::WireUncount::kCountFirst) {
+			if (!SharedWorkshop::CountsAtDestroyed(waiting, false)) {
 				return;
 			}
 			using ref_t = void (*)(RE::TESObjectREFR&);
@@ -7132,6 +7138,12 @@ namespace WorkshopSync
 			const RE::NiPointer<RE::TESObjectREFR> held{ &a_wire };
 			std::string                            log;
 			{
+				// Its destroyed event (below) leaves a wire not counted yet to its Unbuild (kSkip): never added, never taken out.
+				struct Removing
+				{
+					const RE::TESObjectREFR* before;
+					~Removing() { removingOurs = before; }
+				} const removing{ std::exchange(removingOurs, &a_wire) };
 				BenchScope bench{ a_bench };
 				log += SharedWorkshop::Name(SharedWorkshop::ScrapStep::kBench);
 				BudgetScope totals{ a_bench };
