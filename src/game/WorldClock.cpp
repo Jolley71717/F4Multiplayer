@@ -250,6 +250,9 @@ namespace WorldClock
 				return WeatherFollow::Place::kApart;
 			}
 			const auto ours = Worldspace(RE::PlayerCharacter::GetSingleton());
+			if (ours == 0) {
+				regionMemory.Forget();  // inside: the pick kept was outside's (OwnRegion isn't asked here)
+			}
 			if (ours == 0 || host->worldspace == 0) {
 				return WeatherFollow::Place::kPaused;
 			}
