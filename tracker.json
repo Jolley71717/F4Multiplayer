@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T04:12:53+00:00",
+ "updated": "2026-12-13T05:04:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -595,6 +595,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "2lfw8",
+   "title": "Crash in the main menu's load path (+B049BD) after the missing-content box, two loads 1.4 s apart",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin"
   },
   {
    "id": "2mq2",
