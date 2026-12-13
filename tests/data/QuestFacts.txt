@@ -1,0 +1,1492 @@
+# F4Multiplayer quest facts, written by tools/questscan.ps1 -Facts (FactScan in tools/questscan.cs): what the
+# walks read of Fallout 4's own files for the stages judged below, as derived facts (forms, stages, flags, types,
+# the calls each function walked makes and the variables they pass; strings hashed), and the scan's verdicts on
+# them. Read by tests/QuestClassifierTests.cpp. Format: common/QuestFacts.h. Do not edit by hand: record it again.
+facts 1
+quest 0002074B CZ 6 0111 -
+quest 000229E9 MQ202 1 0100 -
+quest 000229EA MQ203 1 0500 -
+quest 000229F6 MS01 7 0011 -
+quest 000D3997 MQ101KelloggSequence 1 0000 -
+quest 0010C64A MQ302Min 1 0100 -
+quest 01001B44 DLC03MQ06 1 0500 -
+quest 0101AC2B DLC03MQ06_WindFarmHandling 0 0500 -
+quest 03035790 DLC04MS01SierraAttacks 0 0100 -
+prop 0002074B CZ_CombatantFaction 00247303
+prop 0002074B CZ_Faction 00117D52
+prop 0002074B CZ_Scene_CaitRuns 001ACFF0
+prop 0002074B CZ_Scene_RaidersAttack 000C73DD
+prop 0002074B CZ_Scene_TommyIntro 00107D85
+prop 0002074B CZ_TommyRunsIntoCage 000C73E7
+prop 000229E9 MQ202_010_MemoryLounger 0016897A
+prop 000229F6 MS01BulletFaction 00106CA3
+prop 000229F6 MS01BulletSurround 00106C9D
+prop 0010C64A MQ302Min_Preston_ChargePlanted 0011386A
+prop 03035790 PlayerEnemyFaction 00106C2F
+script-quest mq101kelloggsequencescript 000D3997
+script-quest mq203script 000229EA
+faction 00247303 CZ_CombatantFaction
+scene 000C73DD CZ_Scene_RaidersAttack 0002074B - 246,248
+scene 000C73E7 CZ_Scene_TommyRunsIntoCage 0002074B - -
+scene 00106C9D MS01BulletSurround 000229F6 Fragments:Scenes:SF_MS01BulletSurround_00106C9D -
+scene 00107D85 CZ_Scene_TommyIntro 0002074B - 204,235,205,250
+scene 0011386A MQ302Min_Preston_ChargePlanted 0010C64A Fragments:Scenes:SF_MQ302Min_Preston_ChargePl_0011386A -
+scene 0016897A MQ202_010_MemoryLounger 000229E9 - 300
+scene 001ACFF0 CZ_Scene_CaitRuns 0002074B - -
+script Actor ObjectReference
+function - SetGhost
+param abIsGhost Bool
+function - EvaluatePackage
+param abResetAI Bool
+function - SetOutfit
+param akOutfit outfit
+param abSleepOutfit Bool
+function - MoveToPackageLocation
+function - PlayIdleWithTarget
+param akIdle idle
+param akTarget ObjectReference
+function - StartCombat
+param akTarget Actor
+param abPreferredTarget Bool
+function - EquipItem
+param akItem form
+param abPreventRemoval Bool
+param abSilent Bool
+function - AddSpell
+param akSpell spell
+param abVerbose Bool
+function - IsInFaction
+param akFaction faction
+function - Resurrect
+function - RemoveSpell
+param akSpell spell
+function - SetAvoidPlayer
+param abAvoid Bool
+function - ResetHealthAndLimbs
+function - SetFactionRank
+param akFaction faction
+param aiRank Int
+function - AddPerk
+param akPerk perk
+param abNotify Bool
+function - GetCurrentPackage
+function - ChangeAnimArchetype
+param apKeyword keyword
+function - PlayIdle
+param akIdle idle
+function - GetActorBase
+local ::temp19 form
+local ::temp20 actorbase
+i 23 GetBaseObject self ::temp19
+i 14 ::temp20 ::temp19
+i 26 ::temp20
+function - RemovePerk
+param akPerk perk
+function - ChangeAnimFaceArchetype
+param apKeyword keyword
+function - AddToFaction
+param akFaction faction
+local ::temp75 Bool
+local ::temp76 Bool
+local ::nonevar None
+i 23 IsInFaction self ::temp75 akFaction
+i 10 ::temp76 ::temp75
+i 22 ::temp76 3
+i 23 SetFactionRank self ::nonevar akFaction 0
+i 20 1
+function - IsDead
+function - IsAIEnabled
+function - SnapIntoInteraction
+param akTarget ObjectReference
+script ActorBase Form
+function - GetDeadCount
+function - GetSex
+script Alias ScriptObject
+function - GetOwningQuest
+script CZScript Quest
+type ::Attackers_var refcollectionalias
+type ::StageController_var referencealias
+function - SetRaiderAggression
+param iAggressionNum Int
+local ::temp26 Int
+local ::temp27 Bool
+local PlayerRef actor
+local iCount Int
+local iRandCombat Int
+local fRandTimer Float
+local CurrentRaider objectreference
+local ::temp29 actor
+local ::temp30 Float
+local ::nonevar None
+i 25 game GetPlayer PlayerRef
+i 13 iCount 0
+i 13 iRandCombat 0
+i 13 fRandTimer 0
+i 13 CurrentRaider None
+i 23 GetCount ::Attackers_var ::temp26
+i 16 ::temp27
+i 22 ::temp27 10
+i 23 GetAt ::Attackers_var CurrentRaider iCount
+i 14 ::temp29 CurrentRaider
+i 14 ::temp30 iAggressionNum
+i 23 SetValue ::temp29 ::nonevar ::Aggression_var ::temp30
+i 25 utility RandomFloat fRandTimer 0.1 0.25
+i 14 ::temp29 CurrentRaider
+i 23 StartCombat ::temp29 ::nonevar PlayerRef False
+i 1 iCount
+i 20 -11
+function - PlayTriumphantIdle
+param AliasToTryToPlay referencealias
+local ::temp17 Bool
+local ::temp18 Bool
+local ::temp19 Bool
+local tries Int
+local success Bool
+local ::temp20 actor
+local ::temp21 Bool
+local ::nonevar None
+i 13 tries 0
+i 13 success False
+i 16 ::temp17
+i 14 ::temp19 ::temp17
+i 22 ::temp19 3
+i 15 ::temp18 success False
+i 14 ::temp19 ::temp18
+i 22 ::temp19 9
+i 23 GetActorReference AliasToTryToPlay ::temp20
+i 23 PlayIdle ::temp20 success ::IdleFightWinner_var
+i 1 tries
+i 15 ::temp21 success False
+i 22 ::temp21 3
+i 25 utility wait ::nonevar 0.2
+i 20 1
+i 20 -13
+function - SpotlightPlayer
+param turnOnLight Bool
+local ::temp11 objectreference
+local ::temp12 czstagecontrollerscript
+local ::temp13 actor
+local ::temp14 objectreference
+local ::nonevar None
+i 23 GetReference ::StageController_var ::temp11
+i 14 ::temp12 ::temp11
+i 25 game GetPlayer ::temp13
+i 14 ::temp14 ::temp13
+i 23 SpotlightOther ::temp12 ::nonevar ::temp14 turnOnLight
+script CZSpotlightScript ObjectReference
+type ::StageController_var czstagecontrollerscript
+function - StopDirectAt
+local ::nonevar None
+i 13 directAtActor False
+i 23 SetDirectAtTarget self ::nonevar None
+i 23 ShutOffSpotlight self ::nonevar
+function - ShutOffSpotlight
+local ::temp17 Bool
+local ::nonevar None
+i 13 turnedOn False
+i 23 PlayAnimation self ::temp17 "#a8d814d7"
+i 13 busy False
+i 23 SetAnimationVariableFloat self ::nonevar "#1d3d15a0" 0
+i 23 CallSequenceComplete self ::nonevar
+function - CallSequenceComplete
+local ::nonevar None
+i 23 CountSequenceDone ::StageController_var ::nonevar
+function - TurnOnSpotlight
+local ::nonevar None
+local ::temp16 Bool
+i 13 turnedOn True
+i 23 SetAnimationVariableFloat self ::nonevar "#1d3d15a0" ::LightOnIntensity_var
+i 23 PlayAnimation self ::temp16 "#ce61adb3"
+function - StartDirectAt
+param akActionRef ObjectReference
+local ::nonevar None
+local ::temp23 Bool
+i 23 PlayAnimation self ::temp23 "#30532faf"
+i 13 ::RefToWatch_var akActionRef
+i 23 SetDirectAtTarget self ::nonevar ::RefToWatch_var
+i 13 directAtActor True
+script CZStageControllerScript ObjectReference
+type ::Spotlight4_var czspotlightscript
+function - CountSequenceDone
+local ::temp135 Bool
+local ::temp136 Bool
+local ::temp137 Bool
+local ::nonevar None
+i 22 waitingForSequenceDone 11
+i 1 CurrentSequencesComplete
+i 19 ::temp135
+i 14 ::temp137 ::temp135
+i 22 ::temp137 3
+i 19 ::temp136
+i 14 ::temp137 ::temp136
+i 22 ::temp137 3
+i 23 StartTimer self ::nonevar 0.2 SequenceActionCompleteID
+i 20 1
+i 20 1
+function - SpotlightOther
+param refToLight ObjectReference
+param ShouldSpotlight Bool
+local ::nonevar None
+i 22 ShouldSpotlight 4
+i 23 TurnOnSpotlight ::Spotlight4_var ::nonevar
+i 23 StartDirectAt ::Spotlight4_var ::nonevar refToLight
+i 20 3
+i 23 ShutOffSpotlight ::Spotlight4_var ::nonevar
+i 23 StopDirectAt ::Spotlight4_var ::nonevar
+script DefaultCrowdEventManager Quest
+type ::FindOrigin_var referencealias
+type ::RefCollection_var refcollectionalias
+function - CreateCrowdInLoadedArea
+local ::nonevar None
+local ::temp44 objectreference
+local ::temp46 Bool
+local ::temp47 Bool
+local ::temp48 Bool
+local ::temp49 Bool
+local ::temp57 form
+local OriginLocation location
+local SecondsToBailout Int
+local waitingFor Int
+local ::temp50 Float
+local ::temp51 Int
+local foundRefs objectreference[]
+local r Int
+i 23 GetReference ::FindOrigin_var ::temp44
+i 23 GetCurrentLocation ::temp44 OriginLocation
+i 13 SecondsToBailout 5
+i 13 waitingFor 0
+i 23 IsLoaded OriginLocation ::temp46
+i 15 ::temp47 ::temp46 False
+i 14 ::temp49 ::temp47
+i 22 ::temp49 3
+i 16 ::temp48
+i 14 ::temp49 ::temp48
+i 22 ::temp49 4
+i 25 utility wait ::nonevar 1
+i 1 waitingFor
+i 20 -9
+i 23 GetReference ::FindOrigin_var ::temp44
+i 14 ::temp57 ::CrowdEventMember_var
+i 14 ::temp50 ::FindRadius_var
+i 23 FindAllReferencesWithKeyword ::temp44 foundRefs ::temp57 ::temp50
+i 23 RemoveAll ::RefCollection_var ::nonevar
+i 13 r 0
+i 31 ::temp51
+i 16 ::temp46
+i 22 ::temp46 5
+i 32 ::temp44
+i 23 AddRef ::RefCollection_var ::nonevar ::temp44
+i 1 r
+i 20 -6
+script DLC03:Fragments:Quests:QF_DLC03MQ06_WindFarmHandlin_0101AC2B Quest
+type ::Alias_digTrigger_var referencealias
+type ::DLC03MQ06a_var Quest
+type ::DLC03MQ06_CodeCaseEnableMarker_var objectreference
+type ::DLC03MQ06_NukeHandling_var Quest
+type ::DLC03MQ06_var Quest
+type ::QSTMS07BPlayerGraveExhume2D_var sound
+function - Fragment_Stage_0005_Item_00
+local ::nonevar None
+local ::temp10 actor
+local ::temp11 objectreference
+local ::temp12 Int
+local ::temp13 Bool
+local ::temp14 Bool
+local ::temp15 Bool
+local ::temp16 Bool
+local ::temp17 Bool
+local ::temp18 Bool
+local ::temp19 Bool
+local myLayer inputenablelayer
+local ::temp20 Bool
+i 25 inputenablelayer Create myLayer
+i 23 DisablePlayerControls myLayer ::nonevar True True False False False True True False True True False
+i 25 game FadeOutGame ::nonevar True True 0 2 True
+i 25 utility Wait ::nonevar 0.5
+i 25 game GetPlayer ::temp10
+i 14 ::temp11 ::temp10
+i 23 Play ::QSTMS07BPlayerGraveExhume2D_var ::temp12 ::temp11
+i 25 utility Wait ::nonevar 2.5
+i 23 GetRef ::Alias_digTrigger_var ::temp11
+i 23 Disable ::temp11 ::nonevar False
+i 23 Disable ::DLC03MQ06_CodeCaseEnableMarker_var ::nonevar False
+i 25 game GetPlayer ::temp10
+i 23 MoveTo ::temp10 ::nonevar ::PlayerDigMarker_var 0 0 0 True
+i 25 game FadeOutGame ::nonevar False True 0 3 False
+i 25 utility Wait ::nonevar 3
+i 23 Delete myLayer ::nonevar
+i 23 IsRunning ::DLC03MQ06_var ::temp13
+i 14 ::temp16 ::temp13
+i 22 ::temp16 4
+i 23 GetStageDone ::DLC03MQ06_NukeHandling_var ::temp14 100
+i 10 ::temp15 ::temp14
+i 14 ::temp16 ::temp15
+i 14 ::temp19 ::temp16
+i 22 ::temp19 4
+i 23 GetStageDone ::DLC03MQ06a_var ::temp17 300
+i 10 ::temp18 ::temp17
+i 14 ::temp19 ::temp18
+i 22 ::temp19 3
+i 23 SetStage ::DLC03MQ06_var ::temp20 400
+i 20 1
+script DLC04:Fragments:Quests:QF_DLC04MS01SierraAttacks_01035790 Quest
+type ::Alias_Sierra_var referencealias
+function - Fragment_Stage_0010_Item_00
+local ::temp0 actor
+local ::nonevar None
+local ::temp2 actor
+i 23 GetActorRef ::Alias_Sierra_var ::temp0
+i 23 SetValue ::temp0 ::nonevar ::Confidence_var 4
+i 23 GetActorRef ::Alias_Sierra_var ::temp0
+i 23 AddToFaction ::temp0 ::nonevar ::PlayerEnemyFaction_var
+i 23 GetActorRef ::Alias_Sierra_var ::temp0
+i 25 game GetPlayer ::temp2
+i 23 StartCombat ::temp0 ::nonevar ::temp2 False
+script Faction Form
+function - SetEnemy
+param akOther Faction
+param abSelfIsNeutralToOther Bool
+param abOtherIsNeutralToSelf Bool
+script Form ScriptObject
+script Fragments:Quests:QF_CZ_0002074B Quest
+type ::Alias_CageDoor_var referencealias
+type ::Alias_CaitCageTrigger_var referencealias
+type ::Alias_CaitNoPickpocket_var referencealias
+type ::Alias_CaitsCombatant_var referencealias
+type ::Alias_Cait_var referencealias
+type ::Alias_TommyNoPickpocket_var referencealias
+type ::Alias_Tommy_var referencealias
+type ::CrowdSoundMarker01_var objectreference
+type ::CrowdSoundMarker_var objectreference
+type ::CZ_CombatantFaction_var faction
+type ::CZ_Faction_var faction
+type ::CZ_FightConstrainerParent_var objectreference
+type ::CZ_Scene_CaitRuns_var scene
+type ::CZ_Scene_RaidersAttack_var scene
+type ::CZ_Scene_TommyIntro_var scene
+type ::CZ_TommyRunsIntoCage_var scene
+function - Fragment_Stage_0205_Item_00
+local ::temp37 actor
+local ::nonevar None
+i 23 GetActorReference ::Alias_Tommy_var ::temp37
+i 23 EvaluatePackage ::temp37 ::nonevar False
+function - Fragment_Stage_0200_Item_00
+local ::temp18 actor
+local ::temp19 cell
+local ::temp20 Bool
+local ::temp26 actorvalue
+local ::temp27 Float
+local ::temp29 Bool
+local ::temp30 Bool
+local __temp Quest
+local kmyQuest czscript
+local ::temp21 Bool
+local ::temp22 Bool
+local ::nonevar None
+local ::temp23 Bool
+local CaitRef actor
+local waitingFor Int
+i 14 __temp self
+i 14 kmyQuest __temp
+i 25 game GetPlayer ::temp18
+i 23 GetParentCell ::temp18 ::temp19
+i 15 ::temp20 ::temp19 ::CombatZone01_var
+i 22 ::temp20 12
+i 23 GetStageDone self ::temp21 250
+i 10 ::temp22 ::temp21
+i 22 ::temp22 3
+i 23 Start ::CZ_Scene_TommyIntro_var ::nonevar
+i 20 1
+i 23 GetStageDone self ::temp21 150
+i 10 ::temp22 ::temp21
+i 22 ::temp22 3
+i 23 SetStage self ::temp23 150
+i 20 1
+i 20 6
+i 23 GetStageDone self ::temp23 250
+i 10 ::temp21 ::temp23
+i 22 ::temp21 3
+i 23 SetStage self ::temp22 250
+i 20 1
+i 23 GetActorReference ::Alias_Cait_var ::temp18
+i 23 RemoveSpell ::temp18 ::temp20 ::CZ_LimitlessHealth_var
+i 23 GetActorReference ::Alias_Cait_var CaitRef
+i 23 ResetHealthAndLimbs CaitRef ::nonevar
+i 13 waitingFor 0
+i 25 game GetHealthAV ::temp26
+i 23 GetValue CaitRef ::temp27 ::temp26
+i 16 ::temp20
+i 14 ::temp30 ::temp20
+i 22 ::temp30 3
+i 16 ::temp29
+i 14 ::temp30 ::temp29
+i 22 ::temp30 4
+i 1 waitingFor
+i 25 utility wait ::nonevar 1
+i 20 -10
+i 23 GetStageDone self ::temp20 250
+i 10 ::temp29 ::temp20
+i 22 ::temp29 3
+i 23 PlayTriumphantIdle kmyQuest ::nonevar ::Alias_Cait_var
+i 20 3
+i 23 GetActorRef ::Alias_Cait_var ::temp18
+i 23 EvaluatePackage ::temp18 ::nonevar False
+function - Fragment_Stage_0265_Item_00
+local ::temp58 Bool
+local ::temp59 Bool
+local ::nonevar None
+i 23 GetStageDone self ::temp58 390
+i 10 ::temp59 ::temp58
+i 22 ::temp59 4
+i 25 utility wait ::nonevar 0.25
+i 23 Start ::CZ_Scene_CaitRuns_var ::nonevar
+i 20 1
+function - Fragment_Stage_0250_Item_00
+local ::temp52 actor
+local ::temp53 Bool
+local ::temp54 Bool
+local ::nonevar None
+local ::temp56 objectreference
+local __temp Quest
+local kmyQuest czscript
+local Cait actor
+local ::temp55 Bool
+local ::temp57 Bool
+i 14 __temp self
+i 14 kmyQuest __temp
+i 23 GetActorRef ::Alias_Cait_var Cait
+i 23 GetStageDone self ::temp53 150
+i 10 ::temp54 ::temp53
+i 22 ::temp54 3
+i 23 SetStage self ::temp55 150
+i 20 1
+i 23 Stop ::CZ_Scene_TommyIntro_var ::nonevar
+i 23 Disable ::CZ_FightConstrainerParent_var ::nonevar False
+i 23 GetRef ::Alias_CaitCageTrigger_var ::temp56
+i 23 Enable ::temp56 ::nonevar False
+i 23 GetRef ::Alias_CageDoor_var ::temp56
+i 23 Unlock ::temp56 ::nonevar False
+i 23 Start ::CZ_TommyRunsIntoCage_var ::nonevar
+i 23 GetActorRef ::Alias_Tommy_var ::temp52
+i 23 EvaluatePackage ::temp52 ::nonevar False
+i 23 GetStageDone self ::temp55 200
+i 22 ::temp55 4
+i 23 EvaluatePackage Cait ::nonevar False
+i 23 PlayIdle Cait ::temp53 ::StopIdle_var
+i 20 1
+i 23 RemoveSpell Cait ::temp54 ::CZ_LimitlessHealth_var
+i 23 GetActorReference ::Alias_CaitsCombatant_var ::temp52
+i 23 RemovePerk ::temp52 ::nonevar ::CZ_ReduceDamage_var
+i 23 RemovePerk Cait ::nonevar ::CZ_ReduceDamage_var
+i 23 SpotlightPlayer kmyQuest ::nonevar False
+i 23 GetStageDone self ::temp53 243
+i 10 ::temp54 ::temp53
+i 22 ::temp54 3
+i 23 Start ::CZ_Scene_RaidersAttack_var ::nonevar
+i 20 2
+i 23 SetStage self ::temp57 248
+i 23 SetEnemy ::CZ_Faction_var ::nonevar ::PlayerFaction_var False False
+i 23 SetEnemy ::CZ_CombatantFaction_var ::nonevar ::PlayerFaction_var False False
+i 23 Disable ::CrowdSoundMarker_var ::nonevar False
+i 23 Disable ::CrowdSoundMarker01_var ::nonevar False
+i 23 GetStageDone self ::temp57 247
+i 22 ::temp57 3
+i 25 utility wait ::nonevar 2
+i 20 1
+i 23 SetRaiderAggression kmyQuest ::nonevar 2
+function - Fragment_Stage_0100_Item_00
+local ::temp1 actor
+local ::temp2 actor
+local ::temp4 Bool
+local ::nonevar None
+local ::temp5 objectreference
+local ::temp6 actorvalue
+local ::temp8 Quest
+local ::temp9 defaultcrowdeventmanager
+local Cait actor
+local CaitsCombatant actor
+local Tommy actor
+i 23 GetActorReference ::Alias_Cait_var Cait
+i 23 GetActorReference ::Alias_CaitsCombatant_var CaitsCombatant
+i 23 GetActorReference ::Alias_Tommy_var Tommy
+i 23 addSpell Cait ::temp4 ::CZ_LimitlessHealth_var True
+i 23 addPerk Cait ::nonevar ::CZ_ReduceDamage_var False
+i 23 addSpell CaitsCombatant ::temp4 ::CZ_LimitlessHealth_var True
+i 23 addPerk CaitsCombatant ::nonevar ::CZ_ReduceDamage_var False
+i 23 IgnoreFriendlyHits Cait ::nonevar True
+i 23 IgnoreFriendlyHits Tommy ::nonevar True
+i 23 AddToFaction Tommy ::nonevar ::CZ_TommyCaitPlayerAllyFaction_var
+i 23 AddToFaction Cait ::nonevar ::CZ_TommyCaitPlayerAllyFaction_var
+i 23 addPerk Cait ::nonevar ::ImmuneToPoison_var False
+i 23 addPerk Tommy ::nonevar ::ImmuneToPoison_var False
+i 23 AddKeyword Cait ::nonevar ::ImmuneToHoldupKeyword_var
+i 23 AddKeyword Tommy ::nonevar ::ImmuneToHoldupKeyword_var
+i 14 ::temp5 Cait
+i 23 ForceRefTo ::Alias_CaitNoPickpocket_var ::nonevar ::temp5
+i 14 ::temp5 Tommy
+i 23 ForceRefTo ::Alias_TommyNoPickpocket_var ::nonevar ::temp5
+i 25 game GetAggressionAV ::temp6
+i 23 SetValue CaitsCombatant ::nonevar ::temp6 1
+i 23 GetActorReference ::Alias_CaitsCombatant_var ::temp1
+i 23 StartCombat Cait ::nonevar ::temp1 False
+i 23 GetActorReference ::Alias_Cait_var ::temp2
+i 23 StartCombat CaitsCombatant ::nonevar ::temp2 False
+i 14 ::temp8 self
+i 14 ::temp9 ::temp8
+i 23 CreateCrowdInLoadedArea ::temp9 ::nonevar
+function - Fragment_Stage_0204_Item_00
+local ::nonevar None
+local __temp Quest
+local kmyQuest czscript
+i 14 __temp self
+i 14 kmyQuest __temp
+i 23 SpotlightPlayer kmyQuest ::nonevar True
+function - Fragment_Stage_0150_Item_00
+local ::temp10 actor
+local ::temp11 actor
+local ::temp12 objectreference
+local ::temp13 Bool
+local ::nonevar None
+i 23 GetActorRef ::Alias_Cait_var ::temp10
+i 23 GetActorRef ::Alias_CaitsCombatant_var ::temp11
+i 14 ::temp12 ::temp11
+i 23 PlayIdleWithTarget ::temp10 ::temp13 ::PairedKill_var ::temp12
+i 22 ::temp13 2
+i 20 1
+i 23 GetActorReference ::Alias_CaitsCombatant_var ::temp10
+i 23 RemoveSpell ::temp10 ::temp13 ::CZ_LimitlessHealth_var
+i 23 GetActorReference ::Alias_CaitsCombatant_var ::temp11
+i 23 RemovePerk ::temp11 ::nonevar ::CZ_ReduceDamage_var
+i 23 GetActorReference ::Alias_Cait_var ::temp10
+i 23 RemovePerk ::temp10 ::nonevar ::CZ_ReduceDamage_var
+function - Fragment_Stage_0240_Item_00
+local ::temp42 Bool
+local ::temp43 Bool
+local ::nonevar None
+local __temp Quest
+local kmyQuest czscript
+local ::temp44 Bool
+i 14 __temp self
+i 14 kmyQuest __temp
+i 23 GetStageDone self ::temp42 250
+i 10 ::temp43 ::temp42
+i 22 ::temp43 3
+i 23 SetStage self ::temp44 250
+i 20 1
+i 23 SetRaiderAggression kmyQuest ::nonevar 2
+script Fragments:Quests:QF_MQ202_000229E9 Quest
+type ::Alias_Amari_var referencealias
+type ::Alias_NickValentine_var referencealias
+type ::Alias_PlayerMemoryLounger_var referencealias
+type ::MQ202_003_AmariIntroduction_var scene
+type ::MQ202_010_MemoryLounger_var scene
+type ::MQ203LoungerInstantEnterEnableMarker_var objectreference
+function - Fragment_Stage_0160_Item_00
+local ::temp24 inputenablelayer
+local ::nonevar None
+local ::temp26 actor
+local ::temp27 objectreference
+local ::temp28 objectreference
+local ::temp29 Bool
+local __temp Quest
+local kmyQuest mq202questscript
+i 14 __temp self
+i 14 kmyQuest __temp
+i 25 inputenablelayer Create ::temp24
+i 29 MQ202EnableLayer
+i 28 MQ202EnableLayer kmyQuest ::temp24
+i 23 DisablePlayerControls ::temp24 ::nonevar True True False False False True True False True True False
+i 23 GetActorRef ::Alias_Amari_var ::temp26
+i 23 SetGhost ::temp26 ::nonevar True
+i 23 GetActorRef ::Alias_NickValentine_var ::temp26
+i 23 SetGhost ::temp26 ::nonevar True
+i 23 GetRef ::Alias_PlayerMemoryLounger_var ::temp27
+i 23 BlockActivation ::temp27 ::nonevar True True
+i 23 GetRef ::Alias_PlayerMemoryLounger_var ::temp27
+i 25 game GetPlayer ::temp26
+i 14 ::temp28 ::temp26
+i 23 Activate ::temp27 ::temp29 ::temp28 True
+function - Fragment_Stage_0300_Item_00
+local ::temp36 Bool
+local __temp Quest
+local kmyQuest mq202questscript
+i 14 __temp self
+i 14 kmyQuest __temp
+i 23 SetStage ::MQ203_var ::temp36 10
+i 23 SetStage ::pMQ202CompanionPostSurgery_var ::temp36 10
+function - Fragment_Stage_0200_Item_00
+local ::nonevar None
+local ::temp33 actor
+i 23 Stop ::MQ202_003_AmariIntroduction_var ::nonevar
+i 23 Start ::MQ202_010_MemoryLounger_var ::nonevar
+i 23 GetActorRef ::Alias_Amari_var ::temp33
+i 23 EvaluatePackage ::temp33 ::nonevar False
+function - Fragment_Stage_0310_Item_00
+local ::nonevar None
+local ::temp39 actor
+local ::temp40 inputenablelayer
+local __temp Quest
+local kmyQuest mq202questscript
+i 14 __temp self
+i 14 kmyQuest __temp
+i 23 SetObjectiveCompleted self ::nonevar 100 True
+i 23 SetObjectiveDisplayed self ::nonevar 110 True False
+i 23 GetActorRef ::Alias_Amari_var ::temp39
+i 23 SetGhost ::temp39 ::nonevar False
+i 23 GetActorRef ::Alias_NickValentine_var ::temp39
+i 23 SetGhost ::temp39 ::nonevar False
+i 23 Disable ::MQ203LoungerInstantEnterEnableMarker_var ::nonevar False
+i 13 ::temp40 None
+i 29 MQ202EnableLayer
+script Fragments:Quests:QF_MQ203_000229EA Quest
+type ::MQ203LoungerInstantEnterEnableMarker_var objectreference
+function - Fragment_Stage_0010_Item_00
+local ::nonevar None
+local __temp Quest
+local kmyQuest mq203script
+i 14 __temp self
+i 14 kmyQuest __temp
+i 23 StartQuest kmyQuest ::nonevar
+i 23 SetActive self ::nonevar True
+function - Fragment_Stage_0020_Item_00
+local ::temp27 Bool
+local ::nonevar None
+i 23 SetStage ::MQ202_var ::temp27 310
+i 23 SetStage ::MQ202_var ::temp27 305
+i 23 Disable ::MQ203LoungerInstantEnterEnableMarker_var ::nonevar False
+function - Fragment_Stage_0100_Item_00
+local ::nonevar None
+i 23 Start ::MQ203AmariVoiceoverScene_var ::nonevar
+script Fragments:Quests:QF_MQ302Min_0010C64A Quest
+type ::Alias_TeleporterMinuteman01_var referencealias
+type ::Alias_TeleporterMinuteman02_var referencealias
+type ::Alias_TeleporterMinuteman03_var referencealias
+type ::MQ302Min_Preston_ChargePlanted_var scene
+function - Fragment_Stage_1600_Item_00
+local ::temp26 Bool
+local ::temp27 Bool
+local ::temp28 Bool
+local ::temp29 Bool
+local ::nonevar None
+local min01 actor
+local min02 actor
+local min03 actor
+i 23 IsObjectiveCompleted self ::temp26 400
+i 15 ::temp28 ::temp26 False
+i 22 ::temp28 3
+i 23 SetObjectiveDisplayed self ::nonevar 400 False False
+i 20 1
+i 23 Start ::MQ302Min_Preston_ChargePlanted_var ::nonevar
+i 23 IsObjectiveCompleted self ::temp29 450
+i 15 ::temp27 ::temp29 False
+i 22 ::temp27 3
+i 23 SetObjectiveDisplayed self ::nonevar 450 False False
+i 20 1
+i 23 SetObjectiveCompleted self ::nonevar 500 True
+i 23 SetObjectiveDisplayed self ::nonevar 600 True False
+i 23 GetActorRef ::Alias_TeleporterMinuteman01_var min01
+i 23 GetActorRef ::Alias_TeleporterMinuteman02_var min02
+i 23 GetActorRef ::Alias_TeleporterMinuteman03_var min03
+i 23 enableNoWait min01 ::nonevar False
+i 23 enableNoWait min02 ::nonevar False
+i 23 enableNoWait min03 ::nonevar False
+script Fragments:Quests:QF_MS01_000229F6 Quest
+type ::Alias_Bullet_var referencealias
+type ::MS01BulletFaction_var faction
+type ::MS01BulletMinion01Marker_var objectreference
+type ::MS01BulletMinion02Marker_var objectreference
+type ::MS01BulletMinion03Marker_var objectreference
+type ::MS01BulletSurround_var scene
+function - Fragment_Stage_0040_Item_00
+local ::nonevar None
+local ::temp6 actor
+local ::temp7 actor
+i 23 SetEnemy ::MS01BulletFaction_var ::nonevar ::PlayerFaction_var False False
+i 23 SetEnemy ::MS01BulletFaction_var ::nonevar ::PeabodyFaction_var False False
+i 23 GetActorRef ::Alias_Bullet_var ::temp6
+i 25 game GetPlayer ::temp7
+i 23 StartCombat ::temp6 ::nonevar ::temp7 False
+i 23 SetObjectiveCompleted self ::nonevar 1050 True
+function - Fragment_Stage_0000_Item_00
+local ::temp0 actor
+local ::temp1 form
+local ::nonevar None
+i 25 game GetPlayer ::temp0
+i 14 ::temp1 ::BobbyPin_var
+i 23 Additem ::temp0 ::nonevar ::temp1 10 False
+i 25 game GetPlayer ::temp0
+i 14 ::temp1 ::Caps001_var
+i 23 Additem ::temp0 ::nonevar ::temp1 200 False
+i 25 game GetPlayer ::temp0
+i 23 MoveTo ::temp0 ::nonevar ::MS01StartMarker_var 0 0 0 True
+function - Fragment_Stage_1050_Item_00
+local ::temp41 actor
+local ::temp42 actorbase
+local ::temp43 Int
+local ::temp44 Bool
+local ::temp45 objectreference
+local ::nonevar None
+local ::temp46 actor
+i 23 GetActorRef ::Alias_Bullet_var ::temp41
+i 23 GetActorBase ::temp41 ::temp42
+i 23 GetDeadCount ::temp42 ::temp43
+i 15 ::temp44 ::temp43 0
+i 22 ::temp44 10
+i 23 GetRef ::Alias_Bullet_var ::temp45
+i 23 MoveTo ::temp45 ::nonevar ::MS01BulletThreatenMarker_var 0 0 0 True
+i 23 PlaceActorAtMe ::MS01BulletMinion01Marker_var ::temp46 ::MS01BulletMinion_var 2 None
+i 23 PlaceActorAtMe ::MS01BulletMinion02Marker_var ::temp46 ::MS01BulletMinion_var 2 None
+i 23 PlaceActorAtMe ::MS01BulletMinion03Marker_var ::temp46 ::MS01BulletMinion_var 2 None
+i 25 utility Wait ::nonevar 5
+i 23 SetObjectiveDisplayed self ::nonevar 1050 True False
+i 23 Start ::MS01BulletSurround_var ::nonevar
+i 20 2
+i 23 SetObjectiveDisplayed self ::nonevar 1000 True False
+script Fragments:Scenes:SF_MQ302Min_Preston_ChargePl_0011386A Scene
+function - Fragment_End
+local ::temp0 quest
+local ::temp2 teleportreferencealias
+local ::nonevar None
+local ::temp3 actor
+local ::temp4 Bool
+local kmyQuest mq302minquestscript
+i 23 GetOwningQuest self ::temp0
+i 14 kmyQuest ::temp0
+i 14 ::temp2 ::Preston_var
+i 23 TeleportOut ::temp2 ::nonevar
+i 23 TeleportFollowers kmyQuest ::nonevar ::MQ302DogmeatInstituteTeleportRef_var ::MQ302FollowerInstituteTeleportRef_var
+i 25 utility Wait ::nonevar 1
+i 25 game GetPlayer ::temp3
+i 23 AddSpell ::temp3 ::temp4 ::TeleportPlayerOutSpell_var False
+i 25 utility Wait ::nonevar 4
+i 25 game GetPlayer ::temp3
+i 23 Moveto ::temp3 ::nonevar ::PlayerRelayMarker_var 0 0 0 True
+script Fragments:Scenes:SF_MS01BulletSurround_00106C9D Scene
+function - Fragment_Phase_02_Begin
+script Game ScriptObject
+function - GetHealthAV
+function - FadeOutGame
+param abFadingOut Bool
+param abBlackFade Bool
+param afSecsBeforeFade Float
+param afFadeDuration Float
+param abStayFaded Bool
+function - TurnPlayerRadioOn
+param abRadioOn Bool
+function - GetAggressionAV
+function - GetPlayer
+function - SetInsideMemoryHUDMode
+param aInsideMemory Bool
+script ImageSpaceModifier Form
+function - Apply
+param afStrength Float
+script InputEnableLayer ScriptObject
+function - Create
+function - DisablePlayerControls
+param abMovement Bool
+param abFighting Bool
+param abCamSwitch Bool
+param abLooking Bool
+param abSneaking Bool
+param abMenu Bool
+param abActivate Bool
+param abJournalTabs Bool
+param abVATS Bool
+param abFavorites Bool
+param abRunning Bool
+function - EnableSprinting
+param abEnable Bool
+function - EnableMovement
+param abEnable Bool
+function - Delete
+script Location Form
+function - IsLoaded
+script MQ101KelloggSequenceScript Quest
+type ::CryopodLevers_var refcollectionalias
+type ::InstScientistFemale_var referencealias
+type ::InstScientistMale_var referencealias
+type ::Kellogg_var referencealias
+type ::MQ101PlayerDuplicate_var referencealias
+type ::MQ105Vault111Door_var objectreference
+type ::MQ203Vault111LayerMarker_var objectreference
+type ::MQ203_var mq203script
+type ::MultiActorFurniture_var referencealias
+type ::PlayerDuplicate_var referencealias
+type ::PlayerPod3rdPerson_var referencealias
+type ::PlayerPod_var referencealias
+type ::SpouseFemale_var referencealias
+type ::SpouseMale_var referencealias
+type ::SpousePod_var referencealias
+type ::Spouse_var referencealias
+function - StartKelloggSequence
+param mySequenceNumber Int
+param bRestart Bool
+local ::nonevar None
+local ::temp29 Bool
+local ::temp30 Bool
+local ::temp33 form
+local ::temp34 actorbase
+local ::temp35 Int
+local ::temp42 objectreference
+local ::temp52 ScriptObject
+local ::temp31 Bool
+local PlayerREF actor
+local ::temp36 objectreference
+local ::temp37 objectreference
+local SpouseREF actor
+local KelloggREF actor
+local FemaleAgentREF actor
+local MaleAgentREF actor
+local PlayerDuplicateREF actor
+local PlayerPodREF objectreference
+local PlayerPod3rdPersonREF objectreference
+local ::temp43 Bool
+local ::temp44 Bool
+local ::temp45 Bool
+local ::temp51 mq203script#memoryactor[]
+i 23 IsRunning self ::temp29
+i 15 ::temp30 ::temp29 False
+i 22 ::temp30 3
+i 23 Start self ::temp31
+i 20 1
+i 13 ::SequenceNumber_var mySequenceNumber
+i 25 game GetPlayer PlayerREF
+i 23 GetBaseObject PlayerREF ::temp33
+i 14 ::temp34 ::temp33
+i 23 GetSex ::temp34 ::temp35
+i 15 ::temp31 ::temp35 1
+i 22 ::temp31 6
+i 23 GetRef ::SpouseMale_var ::temp36
+i 23 ForceRefTo ::Spouse_var ::nonevar ::temp36
+i 23 GetRef ::SpouseFemale_var ::temp36
+i 23 ForceRefTo ::PlayerDuplicate_var ::nonevar ::temp36
+i 20 5
+i 23 GetRef ::SpouseFemale_var ::temp36
+i 23 ForceRefTo ::Spouse_var ::nonevar ::temp36
+i 23 GetRef ::MQ101PlayerDuplicate_var ::temp37
+i 23 ForceRefTo ::PlayerDuplicate_var ::nonevar ::temp37
+i 23 GetActorRef ::Spouse_var SpouseREF
+i 23 GetActorRef ::Kellogg_var KelloggREF
+i 23 GetActorRef ::InstScientistFemale_var FemaleAgentREF
+i 23 GetActorRef ::InstScientistMale_var MaleAgentREF
+i 23 GetActorRef ::PlayerDuplicate_var PlayerDuplicateREF
+i 23 HasKeyword SpouseREF ::temp29 ::UseFurnitureDeath_var
+i 15 ::temp30 ::temp29 False
+i 22 ::temp30 3
+i 23 AddKeyword SpouseREF ::nonevar ::UseFurnitureDeath_var
+i 20 1
+i 13 ::SpouseSitPod_var 1
+i 23 BlockActivation ::CryopodLevers_var ::nonevar True True
+i 15 ::temp29 ::SequenceNumber_var 2
+i 22 ::temp29 3
+i 23 Enable ::MQ203Vault111LayerMarker_var ::nonevar False
+i 20 2
+i 23 Disable ::MQ203Vault111LayerMarker_var ::nonevar False
+i 15 ::temp30 ::SequenceNumber_var 0
+i 22 ::temp30 3
+i 23 BlockActivation KelloggREF ::nonevar True True
+i 20 2
+i 23 BlockActivation KelloggREF ::nonevar False False
+i 23 GetRef ::PlayerPod_var PlayerPodREF
+i 23 GetRef ::PlayerPod3rdPerson_var PlayerPod3rdPersonREF
+i 15 ::temp29 ::SequenceNumber_var 0
+i 22 ::temp29 4
+i 23 Enable PlayerPodREF ::nonevar False
+i 23 Disable PlayerPod3rdPersonREF ::nonevar False
+i 20 3
+i 23 Disable PlayerPodREF ::nonevar False
+i 23 Enable PlayerPod3rdPersonREF ::nonevar False
+i 16 ::temp30
+i 22 ::temp30 10
+i 23 Enable KelloggREF ::nonevar False
+i 23 Enable FemaleAgentREF ::nonevar False
+i 23 Enable MaleAgentREF ::nonevar False
+i 23 Enable SpouseREF ::nonevar False
+i 18 ::temp29
+i 22 ::temp29 3
+i 23 Enable PlayerDuplicateREF ::nonevar False
+i 20 1
+i 20 1
+i 19 ::temp29
+i 22 ::temp29 48
+i 15 ::temp30 bRestart False
+i 22 ::temp30 4
+i 23 SetOutfit SpouseREF ::nonevar ::Vault111SuitPlayerSpouse_var False
+i 23 ResetSpouse self ::nonevar SpouseREF
+i 20 1
+i 15 ::temp43 bRestart False
+i 22 ::temp43 16
+i 18 ::temp44
+i 22 ::temp44 13
+i 23 SetOutfit PlayerDuplicateREF ::nonevar ::Vault111SuitNoLoot_var False
+i 23 AddKeyword PlayerDuplicateREF ::nonevar ::AnimFurnCryopodPanic_var
+i 23 RemoveKeyword PlayerDuplicateREF ::nonevar ::AnimFurnInCryopodAwake_var
+i 23 RemoveKeyword PlayerDuplicateREF ::nonevar ::AnimFurnMaleSpouse_var
+i 23 RemoveKeyword PlayerDuplicateREF ::nonevar ::AnimFurnFemaleSpouse_var
+i 23 RemoveKeyword PlayerDuplicateREF ::nonevar ::AnimFurnSpouse_var
+i 23 ChangeAnimArchetype PlayerDuplicateREF ::temp45 None
+i 23 ChangeAnimFaceArchetype PlayerDuplicateREF ::nonevar None
+i 23 GetRef ::PlayerPod3rdPerson_var ::temp42
+i 23 MoveTo PlayerDuplicateREF ::nonevar ::temp42 0 0 0 True
+i 23 SnapIntoInteraction PlayerDuplicateREF ::temp45 PlayerPod3rdPersonREF
+i 20 1
+i 20 1
+i 16 ::temp45
+i 22 ::temp45 8
+i 23 EvaluatePackage KelloggREF ::nonevar False
+i 23 EvaluatePackage FemaleAgentREF ::nonevar False
+i 23 EvaluatePackage MaleAgentREF ::nonevar False
+i 23 MoveToPackageLocation KelloggREF ::nonevar
+i 23 MoveToPackageLocation FemaleAgentREF ::nonevar
+i 23 MoveToPackageLocation MaleAgentREF ::nonevar
+i 20 1
+i 15 ::temp44 ::SequenceNumber_var 2
+i 22 ::temp44 8
+i 23 SetOpen ::MQ105Vault111Door_var ::nonevar True
+i 23 Lock ::MQ105Vault111Door_var ::nonevar False False
+i 23 BlockActivation ::MQ105Vault111Door_var ::nonevar True True
+i 28 MemoryF_ID ::MQ203_var ::temp35
+i 23 GetMemoryActors ::MQ203_var ::temp51 ::temp35
+i 23 ResetActors ::MQ203_var ::nonevar ::temp51 True
+i 20 7
+i 15 ::temp43 ::SequenceNumber_var 1
+i 22 ::temp43 5
+i 23 SetOpen ::MQ105Vault111Door_var ::nonevar False
+i 23 Lock ::MQ105Vault111Door_var ::nonevar True False
+i 23 BlockActivation ::MQ105Vault111Door_var ::nonevar True True
+i 20 1
+i 20 1
+i 14 ::temp52 SpouseREF
+i 23 RegisterForRemoteEvent self ::temp43 ::temp52 "#a13dc00c"
+i 23 StartAnimationTimers self ::nonevar
+i 23 Start ::KelloggScene_var ::nonevar
+function - StartAnimationTimers
+local ::nonevar None
+local ::temp11 objectreference
+local ::temp12 Bool
+local SpouseREF actor
+i 23 GetActorRef ::Spouse_var SpouseREF
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3d4c2354"
+i 22 ::temp12 3
+i 13 AnimationTimersFired True
+i 20 1
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#404c280d"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3f4c267a"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3a4c1e9b"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#394c1d08"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3c4c21c1"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3b4c202e"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#364c184f"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#354c16bc"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3849dcde"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3949de71"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3649d9b8"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3749db4b"
+i 14 ::temp11 SpouseREF
+i 23 RegisterForAnimationEvent self ::temp12 ::temp11 "#3c49e32a"
+function - ResetSpouse
+param SpouseREF actor
+local ::temp58 objectreference
+local ::nonevar None
+local ::temp61 Bool
+local ::temp62 form
+i 23 GetRef ::SpousePod_var ::temp58
+i 23 MoveTo SpouseREF ::nonevar ::temp58 0 0 0 True
+i 23 GetRef ::MultiActorFurniture_var ::temp58
+i 23 SnapIntoInteraction SpouseREF ::temp61 ::temp58
+i 14 ::temp62 ::BabyBundled_var
+i 23 EquipItem SpouseREF ::nonevar ::temp62 False False
+script MQ203ActivationBlockerScript ReferenceAlias
+function - OnAliasInit
+local ::temp0 Bool
+local myRef objectreference
+local ::nonevar None
+local ::temp8 quest
+local ::temp9 mq203script
+local ::temp10 message
+i 15 ::temp0 bInitialized False
+i 22 ::temp0 13
+i 23 GetRef self myRef
+i 22 myRef 10
+i 13 bInitialized True
+i 23 BlockActivation myRef ::nonevar True ::hideActivateText_var
+i 22 ::useTextOverride_var 6
+i 23 GetOwningQuest self ::temp8
+i 14 ::temp9 ::temp8
+i 28 MQ203ActivationText ::temp9 ::temp10
+i 23 SetActivateTextOverride myRef ::nonevar ::temp10
+i 20 1
+i 20 1
+i 20 1
+script MQ203Script Quest
+type ::CSKelloggsBrain_var soundcategorysnapshot
+type ::EnableOnStart_var refcollectionalias
+type ::MemoryLoungerEnterImod_var imagespacemodifier
+type ::MQ101KelloggSequence_var mq101kelloggsequencescript
+type ::MQ203AmbientLightsEnableMarker_var objectreference
+type ::MQ203MemoryDenMagicDoor_var objectreference
+type ::PausedImod_var imagespacemodifier
+type ::QSTMQ203MemoryDenMemoryEnter_var sound
+type EnableLayer inputenablelayer
+function - ResetActors
+param actorArray mq203script#memoryactor[]
+param bResetPosition Bool
+local ::temp353 String
+local ::temp354 String
+local ::temp355 String
+local ::temp356 String
+local ::temp357 String
+local ::temp358 String
+local ::temp359 String
+local ::nonevar None
+local ::temp360 Int
+local ::temp361 Bool
+local I Int
+local ::temp362 mq203script#memoryactor
+local ::temp365 mq203script#memoryactor
+local ::temp367 objectreference
+local ::temp369 Bool
+local ::temp370 Bool
+local theAlias referencealias
+local theActor actor
+local theMarker objectreference
+local ::temp368 mq203activationblockerscript
+local ::temp371 Bool
+local ::temp372 String
+local ::temp373 String
+local ::temp374 String
+local ::temp375 String
+local ::temp376 String
+local ::temp377 package
+local ::temp378 String
+local ::temp379 String
+local ::temp380 String
+local ::temp381 package
+local ::temp382 String
+local ::temp383 String
+local ::temp384 String
+local ::temp385 String
+local ::temp386 String
+i 14 ::temp353 self
+i 27 ::temp354
+i 14 ::temp355 actorArray
+i 27 ::temp356
+i 27 ::temp357
+i 14 ::temp358 bResetPosition
+i 27 ::temp359
+i 23 myTrace self ::nonevar ::temp359 False
+i 13 I 0
+i 31 ::temp360
+i 16 ::temp361
+i 22 ::temp361 62
+i 32 ::temp362
+i 38 theAlias
+i 23 GetActorRef theAlias theActor
+i 32 ::temp365
+i 38 theMarker
+i 23 GetRef theAlias ::temp367
+i 22 ::temp367 4
+i 14 ::temp368 theAlias
+i 23 OnAliasInit ::temp368 ::nonevar
+i 20 1
+i 14 ::temp370 theActor
+i 22 ::temp370 4
+i 32 ::temp362
+i 38 ::temp369
+i 14 ::temp370 ::temp369
+i 22 ::temp370 7
+i 23 IsDead theActor ::temp371
+i 22 ::temp371 4
+i 23 Resurrect theActor ::nonevar
+i 23 SetAvoidPlayer theActor ::nonevar False
+i 20 1
+i 20 1
+i 14 ::temp371 theActor
+i 22 ::temp371 2
+i 14 ::temp371 theMarker
+i 22 ::temp371 34
+i 23 IsDisabled theActor ::temp369
+i 22 ::temp369 11
+i 14 ::temp353 self
+i 27 ::temp354
+i 14 ::temp355 theActor
+i 27 ::temp356
+i 27 ::temp357
+i 14 ::temp358 theMarker
+i 27 ::temp359
+i 23 myTrace self ::nonevar ::temp359 False
+i 23 Moveto theActor ::nonevar theMarker 0 0 0 True
+i 20 20
+i 23 EvaluatePackage theActor ::nonevar False
+i 14 ::temp372 self
+i 27 ::temp373
+i 14 ::temp374 theActor
+i 27 ::temp375
+i 27 ::temp376
+i 23 Getcurrentpackage theActor ::temp377
+i 14 ::temp378 ::temp377
+i 27 ::temp379
+i 27 ::temp380
+i 23 Getcurrentpackage theActor ::temp381
+i 14 ::temp382 ::temp381
+i 27 ::temp383
+i 27 ::temp384
+i 23 IsAIEnabled theActor ::temp370
+i 14 ::temp385 ::temp370
+i 27 ::temp386
+i 23 myTrace self ::nonevar ::temp386 False
+i 23 MoveToPackageLocation theActor ::nonevar
+i 23 SetAvoidPlayer theActor ::nonevar False
+i 20 1
+i 1 I
+i 20 -63
+function - GetMemoryActors
+param memoryID Int
+local ::temp421 Bool
+local ::temp422 Bool
+local ::temp423 Bool
+local ::temp424 Bool
+local ::temp425 Bool
+local ::temp426 Bool
+local ::temp427 Bool
+local ::temp428 Bool
+local theActors mq203script#memoryactor[]
+i 13 theActors None
+i 15 ::temp421 memoryID ::MemoryA_ID_var
+i 22 ::temp421 3
+i 13 theActors ::MemoryA_Actors_var
+i 20 29
+i 15 ::temp422 memoryID ::MemoryB_ID_var
+i 22 ::temp422 3
+i 13 theActors ::MemoryB_Actors_var
+i 20 25
+i 15 ::temp423 memoryID ::MemoryC_ID_var
+i 22 ::temp423 3
+i 13 theActors ::MemoryC_Actors_var
+i 20 21
+i 15 ::temp424 memoryID ::MemoryD_ID_var
+i 22 ::temp424 3
+i 13 theActors ::MemoryD_Actors_var
+i 20 17
+i 15 ::temp425 memoryID ::MemoryE_ID_var
+i 22 ::temp425 3
+i 13 theActors ::MemoryE_Actors_var
+i 20 13
+i 15 ::temp426 memoryID ::MemoryF_ID_var
+i 22 ::temp426 3
+i 13 theActors ::MemoryF_Actors_var
+i 20 9
+i 15 ::temp427 memoryID ::MemoryG_ID_var
+i 22 ::temp427 3
+i 13 theActors ::MemoryG_Actors_var
+i 20 5
+i 15 ::temp428 memoryID ::MemoryH_ID_var
+i 22 ::temp428 3
+i 13 theActors ::MemoryH_Actors_var
+i 20 1
+i 26 theActors
+function - StartQuest
+local ::nonevar None
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Int
+local ::temp4 Bool
+local I Int
+i 25 inputenablelayer Create EnableLayer
+i 23 DisablePlayerControls EnableLayer ::nonevar False True True False True True False True True True False
+i 23 EnableSprinting EnableLayer ::nonevar False
+i 25 game TurnPlayerRadioOn ::nonevar False
+i 23 PreloadTargetArea ::MQ203MemoryDenMagicDoor_var ::nonevar
+i 23 Apply ::MemoryLoungerEnterImod_var ::nonevar 1
+i 25 game FadeOutGame ::nonevar True False 0 3 True
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Play ::QSTMQ203MemoryDenMemoryEnter_var ::temp3 ::temp2
+i 23 StartKelloggSequence ::MQ101KelloggSequence_var ::nonevar 2 False
+i 25 utility Wait ::nonevar 5
+i 25 game GetPlayer ::temp1
+i 23 Moveto ::temp1 ::nonevar ::MQ202MemoryDenMovePlayerFromLounge_var 0 0 0 True
+i 25 utility Wait ::nonevar 1
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::MQ203MemoryDenMagicDoor_var ::temp4 ::temp2 False
+i 25 game GetPlayer ::temp1
+i 23 AddSpell ::temp1 ::temp4 ::MQ203PlayerInvisibility_var False
+i 23 EnableMovement EnableLayer ::nonevar False
+i 13 I 0
+i 23 GetCount ::EnableOnStart_var ::temp3
+i 16 ::temp4
+i 22 ::temp4 5
+i 23 GetAt ::EnableOnStart_var ::temp2 I
+i 23 Enable ::temp2 ::nonevar False
+i 1 I
+i 20 -6
+i 23 Enable ::MQ203AmbientLightsEnableMarker_var ::nonevar False
+i 23 SetStage self ::temp4 100
+i 23 Apply ::PausedImod_var ::nonevar 1
+i 23 Push ::CSKelloggsBrain_var ::nonevar 0
+i 23 EnableMovement EnableLayer ::nonevar True
+i 25 game FadeOutGame ::nonevar False False 0 3 False
+i 25 utility Wait ::nonevar 4
+i 23 SetStage self ::temp4 20
+i 25 game SetInsideMemoryHUDMode ::nonevar True
+function - myTrace
+param traceString String
+param bTraceStack Bool
+local ::nonevar None
+i 22 ::bShowTraces_var 4
+i 22 bTraceStack 2
+i 20 1
+i 20 1
+script ObjectReference Form
+function - Activate
+param akActivator ObjectReference
+param abDefaultProcessingOnly Bool
+function - PlaceActorAtMe
+param akActorToPlace actorbase
+param aiLevelMod Int
+param akZone encounterzone
+function - GetValue
+param akAV actorvalue
+function - HasKeyword
+param apKeyword keyword
+function - BlockActivation
+param abBlocked Bool
+param abHideActivateText Bool
+function - AddKeyword
+param apKeyword keyword
+function - PreloadTargetArea
+function - GetBaseObject
+function - Lock
+param abLock Bool
+param abAsOwner Bool
+function - GetCurrentLocation
+function - RemoveKeyword
+param apKeyword keyword
+function - AddItem
+param akItemToAdd Form
+param aiCount Int
+param abSilent Bool
+function - FindAllReferencesWithKeyword
+param akKeywordOrList Form
+param afRadius Float
+function - MoveTo
+param akTarget ObjectReference
+param afXOffset Float
+param afYOffset Float
+param afZOffset Float
+param abMatchRotation Bool
+function - EnableNoWait
+param abFadeIn Bool
+function - SetAnimationVariableFloat
+param arVariableName String
+param afNewValue Float
+function - GetParentCell
+function - SetActivateTextOverride
+param akText message
+function - Enable
+param abFadeIn Bool
+function - IsDisabled
+function - Unlock
+param abAsOwner Bool
+local ::nonevar None
+i 23 Lock self ::nonevar False abAsOwner
+function - SetOpen
+param abOpen Bool
+function - Disable
+param abFadeOut Bool
+function - SetDirectAtTarget
+param akTarget ObjectReference
+function - PlayAnimation
+param asAnimation String
+function - IgnoreFriendlyHits
+param abIgnore Bool
+function - SetValue
+param akAV actorvalue
+param afValue Float
+script Quest Form
+function - IsRunning
+function - SetActive
+param abActive Bool
+function - IsObjectiveCompleted
+param aiObjective Int
+function - IsStageDone
+param aiStage Int
+function - SetObjectiveDisplayed
+param aiObjective Int
+param abDisplayed Bool
+param abForce Bool
+function - SetObjectiveCompleted
+param aiObjective Int
+param abCompleted Bool
+function - GetStageDone
+param aiStage Int
+local ::temp39 Bool
+i 23 IsStageDone self ::temp39 aiStage
+i 26 ::temp39
+script RefCollectionAlias Alias
+function - BlockActivation
+param abBlocked Bool
+param abHideActivateText Bool
+local ::temp4 Int
+local ::temp5 Bool
+local I Int
+local theRef objectreference
+local ::nonevar None
+i 13 I 0
+i 23 GetCount self ::temp4
+i 16 ::temp5
+i 22 ::temp5 7
+i 23 GetAt self theRef I
+i 22 theRef 3
+i 23 BlockActivation theRef ::nonevar abBlocked abHideActivateText
+i 20 1
+i 1 I
+i 20 -8
+function - RemoveAll
+function - addRef
+param akNewRef objectreference
+function - GetAt
+param aiIndex Int
+function - GetCount
+script ReferenceAlias Alias
+function - GetReference
+function - GetRef
+local ::temp3 objectreference
+i 23 GetReference self ::temp3
+i 26 ::temp3
+function - GetActorRef
+local ::temp4 actor
+i 23 GetActorReference self ::temp4
+i 26 ::temp4
+function - GetActorReference
+local ::temp1 objectreference
+local ::temp2 actor
+i 23 GetReference self ::temp1
+i 14 ::temp2 ::temp1
+i 26 ::temp2
+function - ForceRefTo
+param akNewRef objectreference
+script Scene Form
+function - Stop
+script ScriptObject -
+function - StartTimer
+param afInterval Float
+param aiTimerID Int
+function - RegisterForRemoteEvent
+param akEventSource ScriptObject
+param asEventName String
+function - RegisterForAnimationEvent
+param akSender objectreference
+param asEventName String
+script Sound Form
+function - Play
+param akSource objectreference
+script SoundCategorySnapshot Form
+function - Push
+param afTransitionSecs Float
+script Utility ScriptObject
+function - Wait
+param afSeconds Float
+function - RandomFloat
+param afMin Float
+param afMax Float
+fragment 0002074B 100 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0100_Item_00
+fragment 0002074B 150 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0150_Item_00
+fragment 0002074B 200 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0200_Item_00
+fragment 0002074B 204 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0204_Item_00
+fragment 0002074B 205 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0205_Item_00
+fragment 0002074B 240 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0240_Item_00
+fragment 0002074B 250 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0250_Item_00
+fragment 0002074B 265 Fragments:Quests:QF_CZ_0002074B - Fragment_Stage_0265_Item_00
+fragment 000229E9 160 Fragments:Quests:QF_MQ202_000229E9 - Fragment_Stage_0160_Item_00
+fragment 000229E9 200 Fragments:Quests:QF_MQ202_000229E9 - Fragment_Stage_0200_Item_00
+fragment 000229E9 300 Fragments:Quests:QF_MQ202_000229E9 - Fragment_Stage_0300_Item_00
+fragment 000229E9 310 Fragments:Quests:QF_MQ202_000229E9 - Fragment_Stage_0310_Item_00
+fragment 000229EA 10 Fragments:Quests:QF_MQ203_000229EA - Fragment_Stage_0010_Item_00
+fragment 000229EA 20 Fragments:Quests:QF_MQ203_000229EA - Fragment_Stage_0020_Item_00
+fragment 000229EA 100 Fragments:Quests:QF_MQ203_000229EA - Fragment_Stage_0100_Item_00
+fragment 000229F6 0 Fragments:Quests:QF_MS01_000229F6 - Fragment_Stage_0000_Item_00
+fragment 000229F6 40 Fragments:Quests:QF_MS01_000229F6 - Fragment_Stage_0040_Item_00
+fragment 000229F6 1050 Fragments:Quests:QF_MS01_000229F6 - Fragment_Stage_1050_Item_00
+fragment 0010C64A 1600 Fragments:Quests:QF_MQ302Min_0010C64A - Fragment_Stage_1600_Item_00
+fragment 0101AC2B 5 DLC03:Fragments:Quests:QF_DLC03MQ06_WindFarmHandlin_0101AC2B - Fragment_Stage_0005_Item_00
+fragment 03035790 10 DLC04:Fragments:Quests:QF_DLC04MS01SierraAttacks_01035790 - Fragment_Stage_0010_Item_00
+verdict 0 0229E9 160
+moves Fragments:Quests:QF_MQ202_000229E9.Fragment_Stage_0160_Item_00: DisablePlayerControls
+wait 0
+end
+verdict 0 0229E9 200
+moves the scene MQ202_010_MemoryLounger -> MQ202 300 -> MQ203 10 -> mq203script.StartQuest -> MQ203Script.StartQuest: FadeOutGame
+wait 0
+end
+verdict 0 0229E9 300
+moves MQ203 10 -> mq203script.StartQuest -> MQ203Script.StartQuest: FadeOutGame
+wait 0
+end
+verdict 0 0229EA 10
+moves mq203script.StartQuest -> MQ203Script.StartQuest: FadeOutGame
+wait 0
+end
+verdict 0 10C64A 1600
+moves the scene MQ302Min_Preston_ChargePlanted -> Fragments:Scenes:SF_MQ302Min_Preston_ChargePl_0011386A.Fragment_End: MoveTo PlayerRelayMarker
+wait 0
+end
+verdict 0 02074B 100
+wait 0
+end
+verdict 0 02074B 200
+wait 10
+hostile-chain 250 -> Fragments:Quests:QF_CZ_0002074B.Fragment_Stage_0250_Item_00: SetEnemy CZ_Faction PlayerFaction
+hostile 00117D52 kSetEnemy property
+hostile 00247303 kSetEnemy with-first
+end
+verdict 0 02074B 240
+wait 0
+hostile-chain 250 -> Fragments:Quests:QF_CZ_0002074B.Fragment_Stage_0250_Item_00: SetEnemy CZ_Faction PlayerFaction
+hostile 00117D52 kSetEnemy property
+hostile 00247303 kSetEnemy with-first
+end
+verdict 0 02074B 250
+wait 20
+hostile-chain Fragments:Quests:QF_CZ_0002074B.Fragment_Stage_0250_Item_00: SetEnemy CZ_Faction PlayerFaction
+hostile 00117D52 kSetEnemy property
+hostile 00247303 kSetEnemy as-well
+end
+verdict 0 02074B 265
+wait 2
+end
+verdict 0 0229F6 0
+moves Fragments:Quests:QF_MS01_000229F6.Fragment_Stage_0000_Item_00: MoveTo MS01StartMarker
+wait 20
+end
+verdict 0 0229F6 40
+wait 0
+hostile-chain Fragments:Quests:QF_MS01_000229F6.Fragment_Stage_0040_Item_00: SetEnemy MS01BulletFaction PlayerFaction
+hostile 00106CA3 kSetEnemy property
+end
+verdict 0 0229F6 1050
+wait 50
+end
+verdict 3 035790 10
+wait 0
+hostile-chain DLC04:Fragments:Quests:QF_DLC04MS01SierraAttacks_01035790.Fragment_Stage_0010_Item_00: AddToFaction PlayerEnemyFaction
+hostile 00106C2F kAddToFaction property
+end
+verdict 1 01AC2B 5
+moves DLC03:Fragments:Quests:QF_DLC03MQ06_WindFarmHandlin_0101AC2B.Fragment_Stage_0005_Item_00: DisablePlayerControls
+wait 80
+end
