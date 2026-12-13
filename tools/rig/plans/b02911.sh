@@ -222,7 +222,9 @@ copyscripts)
 	find_base() { local who=$1 n id; shift; for n in "$@"; do id=$(dc "$who" "wsres find $n" | grep -oE '(^|; )[0-9A-F]{8} ' | head -1 | grep -oE '[0-9A-F]{8}'); [ -n "$id" ] && { echo "$id"; return 0; }; done; return 1; }
 	scr() { dc "$1" 'net status' | grep -oE "scripts\(atCreate=[0-9]+ atFinish=[0-9]+ copiesWithout=[0-9]+\)" | head -1; }
 	scr_n() { grep -oE "$2=[0-9]+" <<<"$(scr "$1")" | cut -d= -f2; }
-	av_of() { local o; o=$(dc "$1" "wsres av $BENCH"); grep -oE "(^|; )$2\[[^]]*\]=-?[0-9.]+" <<<"$o" | head -1 | grep -oE -- '-?[0-9.]+$' || echo "?(${o:0:120})"; }
+	# fig_of <who> <key>: the settlement figure the workshop bar shows at the workbench (dev wsnumbers: the host's game its own,
+	# a friend's game the host's as heard; a friend's own workbench counts nothing of the host's pieces, so wsres av reads 0 there).
+	fig_of() { local o; o=$(dc "$1" "wsnumbers $BENCH"); grep -oE "(^| )$2=-?[0-9.]+" <<<"$o" | head -1 | grep -oE -- '-?[0-9.]+$' || echo "?(${o:0:160})"; }
 	built() { put built "$(get built) $1"; }
 	case "$2" in
 	build)
@@ -240,7 +242,7 @@ copyscripts)
 		echo "the VM: $lines 'bookkeeping script' line(s); copiesWithout ${c0:-?} -> ${c1:-?}; $(scr vm)"
 		[ "$(( ${c1:-0} - ${c0:-0} ))" -ge 5 ] || { echo "copiesWithout grew by less than 5"; bad=1; }
 		[ "$lines" -ge 4 ] || { echo "fewer than 4 bases said 'bookkeeping script' (bed, crop, generator, store)"; bad=1; }
-		for k in food beds power; do h=$(av_of host $k); v=$(av_of vm $k); echo "  $k: host $h, VM $v"; [ -n "$h" ] && [ "$h" = "$v" ] || bad=1; done
+		sleep 5; for k in food beds power; do h=$(fig_of host $k); v=$(fig_of vm $k); echo "  $k (wsnumbers, the bar's): host $h, VM $v"; [ -n "$h" ] && [ "$h" = "$v" ] || bad=1; done
 		exit $bad ;;
 	traps)
 		own_sanctuary
