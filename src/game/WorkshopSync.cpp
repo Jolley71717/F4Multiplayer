@@ -3250,6 +3250,7 @@ namespace WorkshopSync
 		std::atomic<std::uint32_t> repairsNotAsked{ 0 };  // ...not asked (the host's setting off, something asked of that piece already; counted on the UI's thread too)
 		std::uint32_t            repairsServed = 0;    // the host's side: pieces repaired for a friend, paid from the workbench
 		std::uint32_t            repairsUnpaid = 0;    // ...refused: the workbench lacked the materials
+		std::uint32_t            repairsRefunded = 0;  // ...served, but the engine left the piece wrecked: the payment given back
 		constexpr std::uint32_t  DAMAGE_LOG_MAX = 40;
 
 		// A piece of ours whose damage is ours to tell: one we built (made at runtime), standing, one of a workbench's
@@ -7707,7 +7708,8 @@ namespace WorkshopSync
 		// A friend's repair of one of our pieces: checked again now, the cost worked out as workshop mode's Repair does (each
 		// line of the piece's recipe times fWorkshopRepairComponentMult, one at least) and taken from this workbench alone
 		// (the shared pile: never the host's pockets, and never a friend's), then the engine's own repair of the piece.
-		// Nothing is taken unless all of it can be. The mended piece is told to the friends as any damage is (SendDamage).
+		// Nothing is taken unless all of it can be, and nothing is kept for a piece the engine left wrecked. The mended piece
+		// is told to the friends as any damage is (SendDamage).
 		void ServeRepair(const Protocol::WorkshopRequest& a_request)
 		{
 			MainThread::Assert("WorkshopSync::ServeRepair");
@@ -7747,10 +7749,19 @@ namespace WorkshopSync
 			static REL::Relocation<repair_t> repair{ WORKSHOP_REPAIR };
 			repair(*target);
 			const bool whole = !Destructibles::PieceNeedsRepair(*target);
+			// Workshop::Repair (+37DD40, ID 2194899) takes nothing itself and says nothing of how it went: a piece it left wrecked
+			// is answered kFailed, and what was paid for it goes back to the workbench whole (WorkshopDamage::Refund).
+			std::string refunded;
+			if (!whole) {
+				refunded = PayFromBench(*bench, WorkshopDamage::Refund(*payment));
+				Storage::BenchChanged(a_request.workshop);
+				++repairsRefunded;
+			}
 			++repairsServed;
 			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} repaired for player {}'s request {}: paid {}{} | repaired{}", a_request.target,
 				base ? base->GetFormID() : 0, a_request.workshop, a_request.playerId, a_request.seq, paid,
-				payment->lost != 0 ? std::format(" ({} spare parts with no loose item lost)", payment->lost) : std::string{}, whole ? "" : " (the engine left it wrecked)");
+				payment->lost != 0 ? std::format(" ({} spare parts with no loose item lost)", payment->lost) : std::string{},
+				whole ? std::string{} : std::format(" (the engine left it wrecked: refunded {})", refunded));
 			AnswerRepair(a_request, whole ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed);
 		}
 
@@ -11336,9 +11347,9 @@ namespace WorkshopSync
 
 	std::string DescribeDamage()
 	{
-		return std::format("workshop damage: mirror={} tracked={} sent={} received={} mirrored={} wrecked={} mended={} failed={} capped={} deferred={} back={} lost={} dropped={} repairs={} repairsAsked={} repairsNotAsked={} repairsServed={} repairsUnpaid={}",
+		return std::format("workshop damage: mirror={} tracked={} sent={} received={} mirrored={} wrecked={} mended={} failed={} capped={} deferred={} back={} lost={} dropped={} repairs={} repairsAsked={} repairsNotAsked={} repairsServed={} repairsUnpaid={} repairsRefunded={}",
 			damageMirrorOn ? "on" : "off", damageReporter.Size(), damageSent, damageReceived, damageMirror.Size(), damageMirror.Lowered(), damageMirror.Mended(), damageMirror.Failed(),
-			damageMirror.Capped(), damageMirror.Deferred(), copiesBack, copiesLost.size(), damageMirror.Dropped(), repairsOn ? "on" : "off", repairsAsked, repairsNotAsked.load(), repairsServed, repairsUnpaid);
+			damageMirror.Capped(), damageMirror.Deferred(), copiesBack, copiesLost.size(), damageMirror.Dropped(), repairsOn ? "on" : "off", repairsAsked, repairsNotAsked.load(), repairsServed, repairsUnpaid, repairsRefunded);
 	}
 
 	std::string DescribeDamageOf(RE::TESObjectREFR* a_ref)
