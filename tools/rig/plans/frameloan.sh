@@ -15,7 +15,8 @@
 #   inpa                    exit 0 when the VM's player is in power armor
 #   hostcore                exit 0 when the host's frame holds its no-steal core
 #   bird                    the VM's console places a BoS vertibird (0005BCA6) by its player and keeps it
-#   board / unboard         a real E on the vertibird (up to 4) until seated (sitState=3) / a real E off its seat
+#   board / unboard         a walk to the vertibird, then a real E on it (up to 4) until seated (sitState=3) / a real E
+#                           off its seat
 RIG=$(cd "$(dirname "$0")/.." && pwd)
 . "$RIG/env.sh"
 ST=$CHECKS/frameloan.state; touch "$ST"
@@ -77,6 +78,9 @@ bird)
 	B=$(comm -13 <(echo "$b0") <(dc vm actors | grep -oE 'FF[0-9A-F]{6}' | sort) | head -1); put BIRD "$B"; echo "vertibird $B"; [ -n "$B" ] ;;
 board)
 	B=$(get BIRD); [ -n "$B" ] || exit 2
+	# to it first (the bird may have been placed where the VM stood before it walked to the frame)
+	r=$(dc vm "refinfo $B"); bx=$(fld "$r" x | cut -d. -f1); by=$(fld "$r" y | cut -d. -f1)
+	[ -n "$bx" ] && echo "VM walks to the bird $B: $(walk vm "$bx" "$by" 1 300 40)"
 	for i in 1 2 3 4; do dc vm "turnto $B 300 aim" >/dev/null; sleep 0.8; dc vm focus >/dev/null; dc vm "key 0x45 80" >/dev/null; sleep 3
 		s=$(dc vm paframes | grep -oE 'sitState=[0-9]+ occupied=[0-9A-F]+'); echo "real E $i on $B: $s"; grep -q 'sitState=3' <<<"$s" && exit 0; done; exit 1 ;;
 unboard)
