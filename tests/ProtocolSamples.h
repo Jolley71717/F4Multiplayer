@@ -237,6 +237,10 @@ namespace ProtocolSamples
 			s.push_back({ "Shot(sound)", Encode(Shot{ 3, 0, ShotAction::kShot, 0x0012A3B4 }, type), D(DecodeShot) });
 			s.push_back({ "Shot(aim)", Encode(Shot{ 3, 0, ShotAction::kShot, 0x0012A3B4, 1.5f, -12, 0x0001F00D }, type), D(DecodeShot) });
 		}
+		for (const auto type : { MT::kReportDevMark, MT::kDevMark }) {
+			s.push_back({ "DevMark", Encode(DevMark{ 3, 7, "the door at the diner" }, type), D(DecodeDevMark) });
+			s.push_back({ "DevMark(no note)", Encode(DevMark{ 3, 1, "" }, type), D(DecodeDevMark) });
+		}
 		for (const auto type : { MT::kReportKillMove, MT::kKillMove }) {
 			s.push_back({ "KillMove(player)", Encode(KillMove{ 3, 0, REF_A, 0x001EF20D }, type), D(DecodeKillMove) });
 			s.push_back({ "KillMove(npc)", Encode(KillMove{ 3, REF_A, REF_B, 0x00047FBE }, type), D(DecodeKillMove) });
@@ -526,6 +530,7 @@ namespace ProtocolSamples
 		case MT::kRequestWorldState:
 		case MT::kReportShot:
 		case MT::kReportKillMove:
+		case MT::kReportDevMark:
 		case MT::kReportStatus:
 		case MT::kReportTime:
 		case MT::kPing:
@@ -593,6 +598,7 @@ namespace ProtocolSamples
 		case MT::kQuestStage:
 		case MT::kShotFired:
 		case MT::kKillMove:
+		case MT::kDevMark:
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:

@@ -31,6 +31,7 @@
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/PingRules.h"
+#include "game/PlayAlong.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -1116,6 +1117,15 @@ namespace Party
 		void HandleHotkeys()
 		{
 			for (const auto action : Hotkeys::Poll()) {
+				// The play-along keys (dev channel only: Hotkeys reads them only then) work in a session or out of one.
+				if (action == Hotkeys::Action::kMark || action == Hotkeys::Action::kMoveMode) {
+					if (action == Hotkeys::Action::kMark) {
+						PlayAlong::MarkKey();
+					} else {
+						PlayAlong::MoveModeKey();
+					}
+					continue;
+				}
 				// The menu is how you get into a session, so it doesn't need one.
 				if (action == Hotkeys::Action::kMenu) {
 					UiPages::OpenFromKey();
@@ -1151,6 +1161,8 @@ namespace Party
 				case Hotkeys::Action::kEmoteClap:
 					Emote(action == Hotkeys::Action::kEmotePoint ? Protocol::ShotAction::kPoint : action == Hotkeys::Action::kEmoteCheer ? Protocol::ShotAction::kCheer : Protocol::ShotAction::kClap);
 					break;
+				case Hotkeys::Action::kMark:
+				case Hotkeys::Action::kMoveMode:
 				case Hotkeys::Action::kMenu:
 					break;  // handled above
 				}

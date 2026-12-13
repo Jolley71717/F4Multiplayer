@@ -402,6 +402,7 @@ namespace
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
 		Clock::time_point          lastPing{};
+		Clock::time_point          lastDevMark{};  // the last play-along mark passed on (DEV_MARK_SERVER_GAP)
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -5334,6 +5335,22 @@ void Server::Run()
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
 	};
 
+	// A play-along mark (dev channel, Protocol::DevMark): passed on to the others as the sender's, a few a second at most.
+	// The server keeps nothing of it; a game without the dev channel drops it.
+	const auto handleDevMark = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		const auto now = Clock::now();
+		if (!allowEvent(a_player) || now - a_player.lastDevMark < Protocol::DEV_MARK_SERVER_GAP) {
+			return;
+		}
+		auto mark = Protocol::DecodeDevMark(a_data);
+		if (!mark) {
+			return;
+		}
+		a_player.lastDevMark = now;
+		mark->playerId = a_player.id;
+		broadcast(Protocol::Encode(*mark, Protocol::MessageType::kDevMark), true, a_player.key);
+	};
+
 	const auto handlePing = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		const auto now = Clock::now();
 		if (!allowEvent(a_player) || now - a_player.lastPing < Protocol::PING_SERVER_GAP) {
@@ -6633,6 +6650,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportTime:
 			handleTime(a_player, a_data);
+			break;
+		case MessageType::kReportDevMark:
+			handleDevMark(a_player, a_data);
 			break;
 		case MessageType::kPing:
 			handlePing(a_player, a_data);

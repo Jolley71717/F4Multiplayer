@@ -89,6 +89,7 @@
 #include "game/WeaponFire.h"
 #include "game/VirtualPad.h"
 #include "game/FriendBot.h"
+#include "game/PlayAlong.h"
 #include "game/WindowFocus.h"
 #include "game/WorkshopResources.h"
 #include "game/WorkshopSync.h"
@@ -5915,6 +5916,10 @@ namespace DevCommands
 			Entry{ "pad", VirtualPad::Command },
 			Entry{ "walkto", VirtualPad::WalkTo },
 			Entry{ "friendbot", FriendBot::Command },
+			Entry{ "follow", PlayAlong::FollowCommand },   // play-along (docs/PLAY-ALONG.md)
+			Entry{ "assist", PlayAlong::AssistCommand },
+			Entry{ "patrol", PlayAlong::PatrolCommand },
+			Entry{ "mark", PlayAlong::MarkCommand },
 			Entry{ "mouse", Mouse },
 			Entry{ "click", Click },
 			Entry{ "mousedev", MouseDev },
@@ -6103,6 +6108,7 @@ namespace DevCommands
 		MouseFrame();
 		VirtualPad::Frame();
 		FriendBot::Frame();
+		PlayAlong::Frame();
 		if (!turn.active) {
 			return;
 		}
