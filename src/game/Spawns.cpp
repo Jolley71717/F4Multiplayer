@@ -480,15 +480,17 @@ namespace Spawns
 
 		// The kill itself (the console's, the engine's death path: animation, ragdoll, the quests' and scripts' death
 		// events). A protected one (only the player may kill it) has that lifted for this kill alone when a_mayLift: the
-		// console's kill names no killer (WorldSync::KillNamingNoKiller). True when its protection was lifted.
-		bool Kill(RE::Actor* a_actor, bool a_mayLift)
+		// console's kill names no killer (WorldSync::KillNamingNoKiller). a_ownersDeath: our copy of a friend's spawn, dead in
+		// its owner's game, so a deferred kill our quest script holds it under is ended first (CopyKill::EndsDeferredKill);
+		// our own spawn keeps its script's. True when its protection was lifted.
+		bool Kill(RE::Actor* a_actor, bool a_mayLift, bool a_ownersDeath)
 		{
 			const auto local = a_actor->GetFormID();
 			if (killedHere.size() >= MAX_KILLED_HERE) {
 				killedHere.clear();
 			}
 			killedHere.insert(local);
-			const bool lift = WorldSync::KillNamingNoKiller(a_actor, a_mayLift);
+			const bool lift = WorldSync::KillNamingNoKiller(a_actor, a_mayLift, a_ownersDeath);
 			protectionsLifted += lift;
 			++killsTried;
 			return lift;
@@ -532,7 +534,7 @@ namespace Spawns
 						++killsStoodUp;
 						NpcSync::CountCommands(1);
 					}
-					const bool lifted = Kill(actor, rule == CopyKill::Protection::kLift);
+					const bool lifted = Kill(actor, rule == CopyKill::Protection::kLift, whose == CopyKill::Whose::kCopy);
 					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
 						stood ? std::format(" (it lay down here, life state {}: stood up for the kill)", life) : "", tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
 					break;

@@ -439,6 +439,7 @@ namespace WorldSync
 		std::uint32_t killsRetried = 0;
 		std::uint32_t protectionsLifted = 0;  // protected NPCs whose protection was lifted for a reported death's kill
 		std::uint32_t protectionsKept = 0;    // protected NPCs left standing: the reported death was nobody's kill we know of
+		std::uint32_t deferredKillsEnded = 0;  // deferred kills a quest script held our copy under, ended for its owner's death (CopyKill::EndsDeferredKill)
 		std::unordered_set<std::uint32_t> protectedKept;  // those, logged once each
 		// A reported death's kill made here is watched until our copy lies dead (CopyKill::Book): a kill the engine took as a
 		// blow that only knocks down (a ghost of ours, a protected NPC whose override the kill came too late for) left the
@@ -676,6 +677,7 @@ namespace WorldSync
 		// a_inWorld (each Try* takes it): CanApply(), worked out once by the caller for all it tries.
 		bool                      CanApply();
 		const RE::ActorValueInfo* HealthInfo();
+		std::uint32_t             DeferredKillOf(RE::Actor* a_actor);  // a quest script's deferred kill count (CopyKill::EndsDeferredKill), 0: none
 		void                      LandKill(std::uint32_t a_refId, Clock::time_point a_now);
 		bool TryKill(std::uint32_t a_refId, const DeathReports::Report& a_death, bool a_inWorld)
 		{
@@ -864,16 +866,20 @@ namespace WorldSync
 						killsLandingFor.erase(report);
 						return;
 					}
-					if (KillNamingNoKiller(actor, protection == CopyKill::Protection::kLift) && tries == 0) {
+					// Its owner's game made the death (another game runs it, or nobody does now): a deferred kill a quest script of ours
+					// holds our copy under is ended for it (CopyKill::EndsDeferredKill). One our game runs keeps its script's deferral.
+					const bool ownersDeath = NpcSync::Owner(a_refId) != NpcSync::LocalPlayer();
+					const auto deferredAtTry = DeferredKillOf(actor);  // before this try's kill, which may end it
+					if (KillNamingNoKiller(actor, protection == CopyKill::Protection::kLift, ownersDeath) && tries == 0) {
 						++protectionsLifted;
 						REX::INFO("WorldSync: {:08X} is protected here (only a player may kill it): lifted for player {}'s kill", a_refId, death.killer);
 					}
 					if (tries > 0) {
 						++killsAgain;
-						REX::INFO("WorldSync: {:08X} still stood here {} s after its kill for player {}'s report (life state {}, health {:.0f}, ghost {}): killed again (try {})", a_refId,
-							std::chrono::duration_cast<std::chrono::seconds>(CopyKill::RETRY_AFTER).count() * tries, death.reporter,
+						REX::INFO("WorldSync: {:08X} still stood here {} s after its kill for player {}'s report (life state {}, health {:.0f}, ghost {}, deferredKill={}): killed again (try {})",
+							a_refId, std::chrono::duration_cast<std::chrono::seconds>(CopyKill::RETRY_AFTER).count() * tries, death.reporter,
 							static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), HealthInfo() ? static_cast<RE::ActorValueOwner&>(*actor).GetActorValue(*HealthInfo()) : -1.0f,
-							WeaponFire::GhostOfOurs(actor), tries + 1);
+							WeaponFire::GhostOfOurs(actor), deferredAtTry, tries + 1);
 					}
 					break;
 				}
@@ -3950,7 +3956,48 @@ namespace WorldSync
 		return std::ranges::any_of(aliases->aliasArray, [](const RE::BGSRefAliasInstanceData& a_entry) { return a_entry.alias && a_entry.alias->flags.all(RE::BGSBaseAlias::FLAGS::kEssential); });
 	}
 
-	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift)
+	namespace
+	{
+		// A deferred kill our quest script holds the actor under, ended the engine's way for a death its owning game made
+		// already (CopyKill::EndsDeferredKill: the engine's kill does nothing while it is set). Its count is set back to 1
+		// first, so the engine's end (+CD5A10, ID 2231156 -> +D3C440) only clears it and kills nobody; a later
+		// EndDeferredKill of the script's finds it cleared and does nothing. The flag passed is the one the script set
+		// (+0x4B5), which the end must match. True when one was ended.
+		// Ended as the console's kill is queued, not as it runs: Console_ExecuteCommand (+1036250, ID 2248537) only queues it,
+		// and Main::OnIdle's walk (+1036880, ID 2248538, at +C34794) runs it at the latest a frame later. Unlike the protection
+		// override, put back at once, nothing of ours undoes the end meanwhile: the count stays 0 until a script's
+		// StartDeferredKill sets it again, and a kill that then stands is tried again (CopyKill::Book), ending it again first.
+		bool EndDeferredKill(RE::Actor* a_actor, bool a_ownersDeath)
+		{
+			static REL::Relocation<void (*)(RE::Actor*, std::uint8_t)> endDeferredKill{ REL::ID(2231156) };  // Actor::EndDeferredKill +CD5A10
+			const auto middle = a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+			if (!middle || !CopyKill::EndsDeferredKill(middle->deferredKill, a_ownersDeath)) {
+				return false;
+			}
+			const auto   count = middle->deferredKill;
+			std::uint8_t flag = 0;
+			std::memcpy(&flag, &middle->scriptDeferredKill, sizeof(flag));  // a byte the scripts OR flags into, not a plain bool
+			middle->deferredKill = CopyKill::DEFERRED_COUNT_BEFORE_END;
+			endDeferredKill(a_actor, flag);
+			const bool cleared = middle->deferredKill == 0;
+			if (cleared) {
+				++deferredKillsEnded;
+			} else {  // the end refused (+D3C440 asks the flag to match): restored as it was, the kill stays held
+				middle->deferredKill = count;
+			}
+			REX::INFO("WorldSync: {:08X} was under a deferred kill here (a quest script's: count {}, flag {:02X}): {} for the death its owner's game made ({} such so far)",
+				a_actor->GetFormID(), count, flag, cleared ? "ended the engine's way, its kill queued next" : "the engine's end refused it, left held", deferredKillsEnded);
+			return cleared;
+		}
+
+		std::uint32_t DeferredKillOf(RE::Actor* a_actor)
+		{
+			const auto middle = a_actor && a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+			return middle ? middle->deferredKill : 0;
+		}
+	}
+
+	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift, bool a_ownersDeath)
 	{
 		// The engine's own override of a reference's protection (ExtraEssentialProtected, extra data 0x17, as a script's
 		// SetProtected sets it): its byte +0x19 is 0 (none), 1 (protected) or 2 (not). The kill (Actor::KillImpl, 1.11.240
@@ -3972,13 +4019,15 @@ namespace WorldSync
 			}
 			overrideProtected(extra, false);
 		}
+		EndDeferredKill(a_actor, a_ownersDeath);
 		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
 		RE::Console::ExecuteCommand(std::format("{:08X}.kill", a_actor->GetFormID()).c_str());
 		NpcSync::CountCommands(1);
 		if (lift) {
 			// Put back as it was at once (the kill is made in the console's call): a reference's override is kept in the
-			// save, and one brought back to life later (a death undone, a quest's resurrect) is protected as before. A kill
-			// the engine defers past this call finds it protected again and is refused; Spawns tries again (CopyKill::Book).
+			// save, and one brought back to life later (a death undone, a quest's resurrect) is protected as before. The kill's
+			// one deferral is a quest script's deferred kill (+CD5A30, CopyKill::EndsDeferredKill), which ignores protection and
+			// is ended above for a death its owner's game made; one still held stands, and the kill is tried again (CopyKill::Book).
 			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
 				reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = before;
 			}
@@ -4615,8 +4664,8 @@ namespace WorldSync
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
 			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, farPickupLog.Count(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
-		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
-			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
+		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} deferredKillsEnded={} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
+			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, deferredKillsEnded, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +

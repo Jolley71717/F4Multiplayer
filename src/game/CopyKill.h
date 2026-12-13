@@ -79,6 +79,25 @@ namespace CopyKill
 		return a_protected && !a_essential;
 	}
 
+	// A deferred kill (read from the 1.11.240 code, not yet seen in a game). A quest script's Actor.StartDeferredKill
+	// (+CD59D0, ID 2231154) sets the actor's MiddleHighProcessData::deferredKill (+0x488) to 1 and ORs its flag into
+	// scriptDeferredKill (+0x4B5). While it is set, the engine's kill (+CA00C0, ID 2230339) asks +CD5A30 (ID 2231157) first
+	// and kills nothing: it only raises the count and plays the dying stagger (+CD59F0 -> +D3C340, ID 2232520) and queues a
+	// TESDeferredKillEvent. The death lands only at Actor.EndDeferredKill (+CD5A10, ID 2231156 -> +D3C440, ID 2232521): with
+	// the flag matching, it zeroes the count and the flag and, if the count was above 1, kills with the player as killer
+	// (+C61800). So a protected NPC killed in the host's game stood alive in the friend's, where the same quest held it so
+	// (MS13's Paul Pembroke; a radiant courser died there only as its quest stopped), whatever protection we lifted.
+	// The deferral is ended before our kill (WorldSync::KillNamingNoKiller) only for a death the owning game made already
+	// (a_ownersDeath): a copy of an NPC another game runs, or nobody does. One our game runs keeps its script's deferral.
+	constexpr bool EndsDeferredKill(std::uint32_t a_deferredKill, bool a_ownersDeath)
+	{
+		return a_deferredKill != 0 && a_ownersDeath;
+	}
+
+	// The count the deferral is set to before the engine's end runs: 1, so the end only clears it and kills nobody (above 1
+	// it kills naming our player, whose kill it was not: each kill tried meanwhile raised it). Our console kill follows.
+	inline constexpr std::uint32_t DEFERRED_COUNT_BEFORE_END = 1;
+
 	// A data-file NPC's death another game reported (WorldSync), unlike our copy of a friend's runtime NPC (Spawns: the copy
 	// stands in for the friend's actor, so its death follows whatever killed it there). Our reference is our own story's:
 	// its protection is lifted only for a player's kill (Protocol::KillerOf: the reporter's game credits the kill to its

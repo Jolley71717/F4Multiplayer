@@ -104,8 +104,10 @@ namespace WorldSync
 	// events), which names no killer: no experience, crime or kill of our player's. A protected one (only the player may
 	// kill it) has its protection overridden on the reference for this one kill and put back as it was at once (CopyKill.h);
 	// an essential one is left as the engine has it (only knocked down). a_mayLift false: never lifted (a protected one is
-	// only knocked down). Main thread. True when its protection was lifted.
-	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true);
+	// only knocked down). a_ownersDeath: the owning game made this death already (a copy of an NPC another game runs, or
+	// nobody does), so a deferred kill a quest script of ours holds it under is ended first, the engine's way
+	// (CopyKill::EndsDeferredKill). Main thread. True when its protection was lifted.
+	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true, bool a_ownersDeath = false);
 	// Whether we know a_refId dead from another game's word (its report, or the session's dead list), not from our own
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
