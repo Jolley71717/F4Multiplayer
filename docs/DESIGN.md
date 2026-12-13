@@ -564,7 +564,8 @@
   or its cell is still on the way (the engine loads a fresh stand-in's 3D in the background: 1.0-6.6 s on the rig after fast
   travels, so 5 s took loading ones for unseen ones), and the wait starts again whenever its 3D or its cell comes or goes (a
   placement, a travel or a door, a cell coming drawn, a rebuild; a 3D that came is judged from when it came): the stand-in is
-  asked to build its 3D again (`Actor::Reset3D`, as FaceWatch asks for a head), once; still unseen that wait later it is placed
+  asked to build its 3D again (`Actor::Reset3D`, as FaceWatch asks for a head), once (a faded-out one is only said, once:
+  see the engine's actor fade below); still unseen that wait later it is placed
   again; that one, after its own wait and rebuild, is placed again plain: our default settler of their sex, without the look they picked, the ini's base, the copy of
   the base that wears their face, or their LooksMenu data, which is everything a fresh stand-in takes over from the one before
   (a reconnect alone places a fresh one with all of those, and did not help the reporter); then it is left as it is. With no
@@ -575,6 +576,21 @@
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
   `unseen=said/rebuilt/placed again/plain/left/seen again`; dev `standin <actor>` shows how any actor is drawn, and
   `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
+  Before that watch looks, every stand-in is kept out of the engine's actor fade (`src/game/StandInFade.h`, tested;
+  `KeepShown`). An actor is drawn at its 3D root's fade, written only by `Actor::SetAlpha` (+CDE010) from the high process's
+  fade alpha, which only `AIProcess::UpdateFade` (+D0AF70) moves, from the per-frame update and only while the process is high.
+  A high actor's 3D coming in starts a fade in from 0 (+C85560 calling +D0ADD0), so a fresh stand-in starts at fade 0; in a
+  live session (3 players) the host's stand-in, after the party teleport brought them to us, stayed at 0 for 13 minutes,
+  through a rebuild and ten fresh stand-ins, each starting the same fade. Now a stand-in in any of the engine's fades (in, out,
+  teleport in, teleport out with no door waiting on it, or normal below 1) has it ended the engine's own way (+D0B410:
+  alpha 1, state normal, UpdateAlpha). One normal at 1 with its 3D still faded within 800 units, with no invisibility and
+  script alpha 1, gets `Actor::UpdateAlpha` (vtable 0xFB) itself, once a spell: again only after a frame that needs none
+  (its 3D reached 1, it went beyond 800 units, its fade moved, it went see-through or lost its 3D). One whose process is not high, within 800 units with its
+  3D faded, has the 3D's fade set to 1. A teleport out with a door waiting (HighProcessData+0x228, which UpdateFade moves
+  the actor through as the fade ends) and the fades out to disable or delete are left alone. Each is a rate-limited line
+  with the fade's state, alpha, last applied alpha, invisibility, script alpha and process level; `net status`
+  `fades=ended/set/applied`. A faded stand-in is said once by the watch and never rebuilt or placed again: a rebuild
+  queues a 3D reset and a fresh 3D starts the same fade in from 0.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
@@ -655,6 +671,17 @@
   (src/game/EffectTask.h) hooks the queue's call (2229323 at +0x92C) and skips an effect whose actor we disabled since
   (`EffectTasks::Retire` notes an actor's effects before each disable of ours) or whose controller is no longer on
   `ActiveEffectReferenceEffectController`'s vtable (`effectGuard=`, `effectsRetired=`, `effectRefreshesSkipped=` in `net status`).
+- A console command (`Console_ExecuteCommand`, 2248537, +1036250) only appends to a queue, which `Main::OnIdle` (2228917)
+  walks once a frame at +C34794 (`Console_RunQueuedCommands`, 2248538, +1036880), running each entry in place with the end
+  read once. A console `save` or `load` runs inside that walk, and with it everything we do on a save or load, so a command
+  we queued then either regrew the full queue under the running script (the crash in `OutputInfoStream::Seek`) or landed
+  past the walk's end and was destroyed unrun. Every command of ours goes through `ConsoleQueue::Run`
+  (src/game/ConsoleHold.h): inside the walk (marked by a hook on the +C34794 call) it is held and queued once the walk
+  returns; off the main thread it is handed to it. A console `load` runs on a thread of its own while the walk pumps window
+  messages (+BF98D0, +C33950), so our pre-load work runs inside the walk: what was held before a load that ended in the walk
+  is dropped, not run in the save just loaded. `consoleGuard=`, `consoleHeld=`, `consoleHeldWalks=`, `consoleHeldMost=`,
+  `consoleDropped=`, `consoleLoops=` (walks holding commands ten times in a row, warned of) and `consolePosted=` in
+  `net status`.
 - The console's `kill` (2204420, +5C03D0) kills the actor and then, when its torso part is Explodable with an absolute
   chance (BPND flags 0x08 and 0x40), reads that part's limb actor value and blasts the torso with a hit. It never checks that
   the part names a value: with none it reads through null, vanilla too. Nuka-World's flying ant swarm
@@ -2311,7 +2338,16 @@ until its stages are read for RadiantRules' Entry::attack.
   animation-driven there (we place it), so on such a refusal the flag is cleared and the replay asked once more
   (`animDrivenCleared=`).
 - A stand-in drawn before its weapon is equipped stays empty-handed with the "drawn" flag set and
-  rejects attacks, so after every equipment change it holsters and draws again.
+  rejects attacks, so after every equipment change it holsters and draws again. The likely cause: an equip
+  with the weapon out hides the weapon's bones and asks for its subgraph, and the tail of the engine's
+  `Actor::Update` shows them and plays the drawn action once it has loaded; a puppet's update (the no-AI one)
+  never reached that tail. It now runs it (dev `weapontail [on|off|bare]`, on by default; the status line's
+  `weaponTail=weapon/default/open` counts the switches it finished, open before the call and nothing of them
+  open after, and the calls that left one open); the holster-and-redraw stays until a rig run shows it is no
+  longer needed. `weapontail bare` runs the tail with the holster-and-redraw off and DrawMatch's asking again
+  off too (only the first ask for each state the friend's weapon changes to; a re-ask or a stalled state set
+  back is skipped, the first skip logged), for that run: change weapons with the weapon drawn, then attack, and
+  the stand-in should hold and fire the new weapon.
 - Gunshot: the weapon's own attack sound fields are empty for vanilla guns. The game picks the
   sound when the weapon is equipped (by its keywords, which its mods add: a suppressor or an
   automatic receiver changes it) and keeps it in the equipped item's

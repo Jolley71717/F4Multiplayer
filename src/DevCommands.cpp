@@ -10,6 +10,7 @@
 
 #include <random>
 
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
@@ -1132,7 +1133,7 @@ namespace DevCommands
 			}
 			const std::string command{ a_args };
 			REX::INFO("DevCommands: console {}", command);
-			RE::Console::ExecuteCommand(command.c_str());
+			ConsoleQueue::Run(command);
 			return "ok";
 		}
 
@@ -1534,7 +1535,7 @@ namespace DevCommands
 			// we send, against the way they really went since the last sample; the camera, the weapon and the sneak, which may
 			// change what that Direction means.
 			if (trace.probe) {
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto& p = player->data.location;
 				float       dirGraph = -1.0f;
 				static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplFloat(directionVar, dirGraph);
@@ -1919,7 +1920,7 @@ namespace DevCommands
 				return "error: usage: dropitem <baseHex> [count]";
 			}
 			Drops::DevDropNext();
-			RE::Console::ExecuteCommand(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)).c_str());
+			ConsoleQueue::Run(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)));
 			return "ok";
 		}
 
@@ -3180,6 +3181,18 @@ namespace DevCommands
 		{
 			const auto args = SplitArgs(a_args);
 			return Puppets::SetPressPast(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// weapontail [on|off|bare]: puppets' updates end as Actor::Update does, so a weapon equipped drawn is shown and its
+		// drawn action played once its subgraph has loaded (Puppets::FinishSubgraphSwitches; on by default), or not (off: as
+		// before, for a test); bare: the tail with no holster-and-redraw after an equip (Puppets::RedrawWeapon does nothing)
+		// and no ask again from DrawMatch (only the first ask for each state), for a rig step that changes weapons drawn and
+		// fires, to see whether the tail alone keeps the weapon in hand. With no argument, the mode, the weapon and default
+		// subgraph switches it finished, the calls that left one open and the asks bare skipped.
+		std::string WeaponTailTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Puppets::SetWeaponTail(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
 		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
@@ -4921,7 +4934,7 @@ namespace DevCommands
 			if (!topic) {
 				return "error: usage: say <refHex> <topicHex>";
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()));
 			return "dispatched";
 		}
 
@@ -4983,7 +4996,7 @@ namespace DevCommands
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (player && player->IsGodMode() != want) {
-				RE::Console::ExecuteCommand("tgm");
+				ConsoleQueue::Run("tgm");
 			}
 			return std::format("god={}", player && player->IsGodMode());
 		}
@@ -5348,7 +5361,7 @@ namespace DevCommands
 					facts.rightLeg = owner.GetActorValue(*values->rightMobilityCondition);
 				}
 			}
-			static const RE::BSFixedString inSneak{ "iIsInSneak" };
+			static const RE::BSFixedString& inSneak = *new RE::BSFixedString{ "iIsInSneak" };
 			int                            graphSneak = -1;
 			static_cast<RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplInt(inSneak, graphSneak);
 			return std::format("sneak: blocked={} sneaking={} stance={} forceSneak={} iIsInSneak={} handler={} layersOff={} forced={:X} life={} knock={} melee={} legs={:.0f}/{:.0f} camera={}",
@@ -5881,7 +5894,7 @@ namespace DevCommands
 				}
 				poisonId = 0;
 				ref->SetDelete(true);
-				RE::Console::ExecuteCommand(std::format("save {}", args[2]).c_str());
+				ConsoleQueue::Run(std::format("save {}", args[2]));
 				return "ok";
 			}
 			return "error: saveguard [strays | rtti <offset> | exclude <ref> | poison <ref> <name>]";
@@ -5976,6 +5989,7 @@ namespace DevCommands
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
 			Entry{ "presspast", PressPastTest },
+			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
@@ -6105,8 +6119,8 @@ namespace DevCommands
 		while (yaw < 0.0f) yaw += 360.0f;
 		while (yaw >= 360.0f) yaw -= 360.0f;
 		const float pitch = turn.startPitch + (turn.endPitch - turn.startPitch) * eased;
-		RE::Console::ExecuteCommand(std::format("player.setangle z {:.2f}", yaw).c_str());
-		RE::Console::ExecuteCommand(std::format("player.setangle x {:.2f}", pitch).c_str());
+		ConsoleQueue::Run(std::format("player.setangle z {:.2f}", yaw));
+		ConsoleQueue::Run(std::format("player.setangle x {:.2f}", pitch));
 		if (t >= 1.0f) {
 			turn.active = false;
 		}

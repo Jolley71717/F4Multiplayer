@@ -58,6 +58,16 @@ namespace SharedWorkshop
 		return a_ruleOn && a_inSession && a_host;
 	}
 
+	// Whether the console's ScrapAll is refused: in a session, on any game but the host's. Its execute (+5FA9A0, ID 2205648)
+	// scraps (Workshop::ScrapReference, +393F30) or stores (Workshop::DestroyItem, +393220) every scrappable reference in the
+	// loaded cells around the nearest workbench (+37D070, ID 2194876), with none of the scrap or store hooks hearing it: on a
+	// friend's game every copy of the host's pieces there would go, here only. The host's game, or a game out of a session,
+	// runs it as the game does (the host's scraps are its own, reported by their destroyed events). Whatever the rule.
+	[[nodiscard]] constexpr bool RefusesScrapAll(bool a_inSession, bool a_host)
+	{
+		return a_inSession && !a_host;
+	}
+
 	// ---- A friend's E at the host's workbench --------------------------------------------------------------
 
 	// What a friend's game knows as its player activates a reference (TESObjectREFR::ActivateRef, as it sends the scripts' event).
@@ -1307,6 +1317,36 @@ namespace SharedWorkshop
 			return "endWireless";
 		}
 		return "?";
+	}
+
+	// A host's wire for a friend taken off the budget (scrapped, stored, or off its ends for a while) before CountWiresLater
+	// counted it: Workshop::Budget::RemoveObject (+3905A0, ID 2195108) takes off what the wire's drawn 3D holds whether or not
+	// Budget::AddObject (+3903E0, ID 2195107) ever added it, so a wire still waiting to be counted would drift the settlement's
+	// budget down by one wire each time. What the budget gets, by whether the wire still waits (a_waiting) and whether the
+	// removal is the engine's own (a_engine: Workshop::DestroyItem, +393220, ID 2195122, as the engine's scrap and store take a
+	// piece's wires with it (+393660, ID 2195123), notifies the destroyed event and then removes the wire from the budget, which
+	// we can't skip):
+	enum class WireUncount : std::uint8_t
+	{
+		kRemove,      // counted already: taken out
+		kSkip,        // never counted, and the removal is ours (Unbuild): nothing taken out, and the wait for it dropped
+		kCountFirst,  // never counted, and the engine removes it: counted at its destroyed event, so the removal after nets to nothing
+	};
+
+	[[nodiscard]] constexpr WireUncount Uncount(bool a_waiting, bool a_engine)
+	{
+		if (!a_waiting) {
+			return WireUncount::kRemove;
+		}
+		return a_engine ? WireUncount::kCountFirst : WireUncount::kSkip;
+	}
+
+	// Whether a wire's destroyed event counts it in the budget (kCountFirst). Not while our own removal of that very wire runs
+	// (a_ours: WorkshopSync's RemoveWire raises the event itself, then takes the wire out with Unbuild): the wire stays waiting
+	// for Unbuild's kSkip, so nothing is added to one set of totals and taken from another.
+	[[nodiscard]] constexpr bool CountsAtDestroyed(bool a_waiting, bool a_ours)
+	{
+		return !a_ours && Uncount(a_waiting, true) == WireUncount::kCountFirst;
 	}
 
 	// Whether a wire's end gets the engine's wireless update after the connection (kRadiatorWireless): one that radiates power
