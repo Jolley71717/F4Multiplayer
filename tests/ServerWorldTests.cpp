@@ -5279,3 +5279,24 @@ TEST("server world: a player's kill move is their fight with the victim, so its 
 	REQUIRE(other.size() == 1);
 	CHECK(Protocol::KillerOf(other[0]) == 0);
 }
+
+TEST("server world: a play-along mark goes to the others as the sender's, a few a second at most")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, Protocol::Encode(Protocol::DevMark{ 999, 1, "the diner" }, MT::kReportDevMark));
+	const auto toBob = Decoded(Received(f, 2), MT::kDevMark, Protocol::DecodeDevMark);
+	REQUIRE(toBob.size() == 1);
+	CHECK(toBob[0].playerId == alice);
+	CHECK(toBob[0].number == 1u);
+	CHECK(toBob[0].note == "the diner");
+	CHECK(Count(Received(f, 3), MT::kDevMark) == 1);
+	CHECK(Count(Received(f, 1), MT::kDevMark) == 0);
+	Clear(f, { 1, 2, 3 });
+	// A second at once (a key held down): not passed on.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::DevMark{ 0, 2, "" }, MT::kReportDevMark));
+	CHECK(Count(Received(f, 2), MT::kDevMark) == 0);
+}

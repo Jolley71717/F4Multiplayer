@@ -56,8 +56,15 @@ namespace ItemRollHook
 		constexpr std::array<Site, 2>     CALC_LEVEL_SITES{ { { 2200959, 0x53 }, { 2219486, 0x72 } } };
 		constexpr REL::ID                 NPC_LEVEL{ 2192891 };
 		constexpr std::array<Site, 2>     NPC_LEVEL_SITES{ { { 2200959, 0x47 }, { 2230799, 0x81 } } };
+		// Actor::GetLevel (+C633E0) on the player, which the list code reads beside the level it is given: in the pick-one helper
+		// (+319310, ID 2193273, at +31939B) it caps the list's level at the player's (its 10th argument set, its 9th not: all five
+		// calls above pass it set) and feeds the epic loot reshape (+31A210); in CalculateCurrentFormList's use-all branch (at
+		// +317960) it feeds that reshape too.
+		constexpr REL::ID                 ACTOR_LEVEL{ 2229734 };
+		constexpr std::array<Site, 1>     PICK_LEVEL_SITES{ { { 2193273, 0x8B } } };
+		constexpr std::array<Site, 1>     USE_ALL_LEVEL_SITES{ { { 2193259, 0x330 } } };
 
-		constexpr std::size_t HOOKS = 8;       // distinct hook functions, each one trampoline stub
+		constexpr std::size_t HOOKS = 10;      // distinct hook functions, each one trampoline stub
 		constexpr std::size_t CALL_STUB = 14;  // what a write_call<5> takes of the trampoline
 		constexpr std::size_t LIST_IN_FORM = 0x68;  // TESLevItem's TESLeveledList
 		constexpr std::uint32_t LOGGED_ROLLS = 16;  // a session's first seeded rolls, each logged
@@ -68,19 +75,23 @@ namespace ItemRollHook
 		using ListFn = std::uint64_t (*)(RE::TESLeveledList*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t);
 		using CalcLevelFn = std::uint16_t (*)(RE::TESObjectREFR*, bool);
 		using NpcLevelFn = std::uint16_t (*)(RE::TESActorBaseData*);
+		using ActorLevelFn = std::uint16_t (*)(RE::Actor*);
 
-		RngFn       originalRng = nullptr;
-		PassFn      originalInit = nullptr;
-		PassFn      originalEntries = nullptr;
-		PassFn      originalOutfit = nullptr;
-		PassFn      originalDeath = nullptr;
-		ListFn      originalList = nullptr;
-		CalcLevelFn originalCalcLevel = nullptr;
-		NpcLevelFn  originalNpcLevel = nullptr;
+		RngFn        originalRng = nullptr;
+		PassFn       originalInit = nullptr;
+		PassFn       originalEntries = nullptr;
+		PassFn       originalOutfit = nullptr;
+		PassFn       originalDeath = nullptr;
+		ListFn       originalList = nullptr;
+		CalcLevelFn  originalCalcLevel = nullptr;
+		NpcLevelFn   originalNpcLevel = nullptr;
+		ActorLevelFn originalPickLevel = nullptr;
+		ActorLevelFn originalUseAllLevel = nullptr;
 
 		std::atomic<bool>          installed{ false };
 		std::atomic<std::uint32_t> epoch{ ItemRoll::NO_EPOCH };  // main thread writes, the rolling threads read
 		std::atomic<std::uint32_t> seeded{ 0 }, draws{ 0 }, lists{ 0 }, levels{ 0 }, unseeded{ 0 }, noLevel{ 0 }, logBudget{ 0 };
+		std::atomic<std::uint32_t> pickLevels{ 0 }, useAllLevels{ 0 };  // the player's level read as the session's, by site
 		std::chrono::steady_clock::time_point inSessionSince{};  // main thread
 
 		constinit thread_local ItemRoll::Context tl{};
@@ -232,6 +243,25 @@ namespace ItemRollHook
 			return originalNpcLevel(a_data);
 		}
 
+		// The player's own level, read inside a list (its cap and its epic loot): the session's while a roll at it runs.
+		std::uint16_t PickLevelHook(RE::Actor* a_player)
+		{
+			if (const auto level = tl.PlayerLevel()) {
+				++pickLevels;
+				return *level;
+			}
+			return originalPickLevel(a_player);
+		}
+
+		std::uint16_t UseAllLevelHook(RE::Actor* a_player)
+		{
+			if (const auto level = tl.PlayerLevel()) {
+				++useAllLevels;
+				return *level;
+			}
+			return originalUseAllLevel(a_player);
+		}
+
 		// Every site of a group, where each calls a_target as 1.11.240 does; nothing if one doesn't.
 		template <std::size_t N>
 		std::optional<std::array<std::uintptr_t, N>> Sites(const std::array<Site, N>& a_sites, const REL::ID& a_target, const char* a_what)
@@ -281,7 +311,9 @@ namespace ItemRollHook
 		const auto list = death ? Sites(LIST_SITES, CALCULATE_LIST, "a leveled list's") : std::nullopt;
 		const auto calcLevel = list ? Sites(CALC_LEVEL_SITES, CALC_LEVEL, "a reference's level's") : std::nullopt;
 		const auto npcLevel = calcLevel ? Sites(NPC_LEVEL_SITES, NPC_LEVEL, "an NPC's level's") : std::nullopt;
-		if (!npcLevel) {
+		const auto pickLevel = npcLevel ? Sites(PICK_LEVEL_SITES, ACTOR_LEVEL, "a list pick's player level's") : std::nullopt;
+		const auto useAllLevel = pickLevel ? Sites(USE_ALL_LEVEL_SITES, ACTOR_LEVEL, "a use-all list's player level's") : std::nullopt;
+		if (!useAllLevel) {
 			return;
 		}
 		auto& trampoline = REL::GetTrampoline();
@@ -297,9 +329,12 @@ namespace ItemRollHook
 		originalList = Write(*list, &ListHook);
 		originalCalcLevel = Write(*calcLevel, &CalcLevelHook);
 		originalNpcLevel = Write(*npcLevel, &NpcLevelHook);
+		originalPickLevel = Write(*pickLevel, &PickLevelHook);
+		originalUseAllLevel = Write(*useAllLevel, &UseAllLevelHook);
 		installed = true;
 		REX::INFO("ItemRollHook: leveled items are rolled with the session's dice ({} calls hooked)",
-			RNG_SITES.size() + INIT_SITES.size() + ENTRY_SITES.size() + OUTFIT_SITES.size() + DEATH_SITES.size() + LIST_SITES.size() + CALC_LEVEL_SITES.size() + NPC_LEVEL_SITES.size());
+			RNG_SITES.size() + INIT_SITES.size() + ENTRY_SITES.size() + OUTFIT_SITES.size() + DEATH_SITES.size() + LIST_SITES.size() + CALC_LEVEL_SITES.size() + NPC_LEVEL_SITES.size() +
+				PICK_LEVEL_SITES.size() + USE_ALL_LEVEL_SITES.size());
 	}
 
 	void Frame(bool a_hosting)
@@ -332,8 +367,9 @@ namespace ItemRollHook
 	std::string Describe()
 	{
 		const auto now = epoch.load();
-		return std::format("itemRolls={} itemRollsSeeded={} itemDraws={} itemLists={} itemLevels={} itemRollsUnkeyed={} itemRollsNoLevel={} itemEpoch={}",
-			installed ? "hooked" : (Config::Get().sharedRolls ? "unhooked" : "off"), seeded.load(), draws.load(), lists.load(), levels.load(), unseeded.load(), noLevel.load(),
-			now == ItemRoll::NO_EPOCH ? std::string{ "none" } : std::to_string(now));
+		return std::format(
+			"itemRolls={} itemRollsSeeded={} itemDraws={} itemLists={} itemLevels={} itemPickLevels={} itemUseAllLevels={} itemRollsUnkeyed={} itemRollsNoLevel={} itemEpoch={}",
+			installed ? "hooked" : (Config::Get().sharedRolls ? "unhooked" : "off"), seeded.load(), draws.load(), lists.load(), levels.load(), pickLevels.load(),
+			useAllLevels.load(), unseeded.load(), noLevel.load(), now == ItemRoll::NO_EPOCH ? std::string{ "none" } : std::to_string(now));
 	}
 }

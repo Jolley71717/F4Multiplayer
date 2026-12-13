@@ -15,6 +15,21 @@ namespace FriendBot
 	// friendbot ... (FriendBotPlan::USAGE).
 	std::string Command(std::string_view a_args);
 
+	// Play-along's follow (PlayAlongPlan.h, the dev command `follow`, PlayAlong.cpp): the bot on after player a_player, with
+	// the follow distance and speed kept on the package, stuck moves, the mod's own travel where the leader can't be walked
+	// to only with a_allowTravel (else it pauses there, walking only), off when the leader leaves the session, and fights
+	// only with assist on. A Travel package by default, the engine's
+	// Follow procedure with a_followProcedure (FriendBotPlan::Mode: unsafe). Main thread.
+	std::string Follow(std::uint32_t a_player, bool a_followProcedure, bool a_allowTravel);
+	// Play-along's follow off (a no-op unless it is on): the player let go of at once.
+	void StopFollow(std::string_view a_why);
+	[[nodiscard]] bool Following();
+	// `assist on|off`: with play-along's follow, fight what the leader fights (PlayAlongPlan::PickAssistTarget), the weapon
+	// drawn and the trigger in bursts.
+	void SetAssist(bool a_on);
+	[[nodiscard]] bool Assisting();
+	[[nodiscard]] std::string FollowStatus();
+
 	// At the plugin's load, on the main thread (dev channel only): the save check (BGSSaveLoadManager::IsSavingAllowed) and
 	// the Pip-Boy key (PipboyHandler::HandleEvent) ask the engine whether the player is AI-driven, and refuse when it is; at
 	// both calls the bot lets go of the player first (FriendBotPlan.h says where and why).

@@ -28,7 +28,9 @@
 //   void MoveAcross(const Copy&, item)                   moves a piece of the world itself into the cell its new spot is in, as the
 //                                                        mover's own drop did (Loaded(item) has said that cell is attached here)
 //   void Keep(const Copy&, item)                         ours from now on, as the copy of that report (its workbench)
-//   void Discard(const Copy&)                            deleted, in time
+//   void Discard(const Copy&)                            deleted, in time (what our player kept in it to their pockets)
+//   void DiscardInto(const Copy&, const Copy& heir)      deleted, in time: what our player kept in it into heir, the copy kept
+//                                                        of the same piece, never their pockets
 //   Placeable CanPlace(item)
 //   std::optional<Copy> FindExisting(item)               a thing of the same object at the spot no copy of this run is (never a piece of ours); only one that CarriesKeyword is taken over
 //   bool MadeByUs(const Copy&)                           a copy of this kind made it (it carries the keyword that keeps
@@ -150,15 +152,21 @@ namespace WorkshopApply
 	// A save may hold copies that doubled what stood at the spot: an older version placed a piece once its workbench was
 	// in our worldspace, its own cell loaded or not, and so over what stood there unseen (the save's copy,
 	// after a load away from the settlement, or a piece of ours). Two at one spot flicker. All but the one kept go.
+	// What our player kept in a leftover goes into the copy kept of the same piece (the rig: two crates at one spot after a
+	// load, the empty one kept and the stash one emptied into the pockets); with none kept (a piece of ours there), to them.
 	template <class World>
-	void DiscardLeftovers(World& a_world, const Protocol::WorkshopItem& a_item, Counts& a_counts)
+	void DiscardLeftovers(World& a_world, const Protocol::WorkshopItem& a_item, Counts& a_counts, const typename World::Copy* a_kept)
 	{
 		for (int i = 0; i < MAX_LEFTOVERS; ++i) {
 			const auto leftover = a_world.LeftoverAt(a_item);
 			if (!leftover) {
 				return;
 			}
-			a_world.Discard(*leftover);
+			if (a_kept) {
+				a_world.DiscardInto(*leftover, *a_kept);
+			} else {
+				a_world.Discard(*leftover);
+			}
 			++a_counts.leftovers;
 		}
 	}
@@ -305,6 +313,21 @@ namespace WorkshopApply
 			}
 			return true;
 		}
+		// A copy of this very piece that goes because it is made again below (moved to another cell, or a cell apart at its
+		// spot): it goes once the new one stands, and what our player kept in it goes into the new one (DiscardInto), never
+		// into their pockets. If none is made after all (the piece can't be placed here, a piece of ours is there), it goes
+		// as any copy does.
+		std::optional<typename World::Copy> remade;
+		const auto                          settle = [&](const typename World::Copy* a_heir) {
+            if (remade) {
+                if (a_heir) {
+                    a_world.DiscardInto(*remade, *a_heir);
+                } else {
+                    a_world.Discard(*remade);
+                }
+                remade.reset();
+            }
+		};
 		if (const auto it = a_copies.find(a_key); it != a_copies.end()) {
 			auto now = a_world.StandingOf(it->second);
 			if (!now) {
@@ -323,11 +346,16 @@ namespace WorkshopApply
 				// made again (or the new thing made), below.
 				++(now->base == a_item.base ? a_counts.recreated : a_counts.baseMismatch);
 			}
-			a_world.Discard(it->second);
+			if (now && now->base == a_item.base) {
+				remade = it->second;  // the same piece, made again below
+			} else {
+				a_world.Discard(it->second);  // gone, or another thing under its ID now: what our player kept in it comes to them
+			}
 			a_copies.erase(it);  // (or the game dropped it)
 		}
 		const auto placeable = a_world.CanPlace(a_item);
 		if (placeable == Placeable::kNo) {
+			settle(nullptr);
 			return true;
 		}
 		if (placeable == Placeable::kFrame) {
@@ -337,6 +365,7 @@ namespace WorkshopApply
 				a_world.Discard(*left);
 				++a_counts.framesCleared;
 			}
+			settle(nullptr);
 			return true;
 		}
 		if (a_world.OursAt(a_item)) {
@@ -344,7 +373,8 @@ namespace WorkshopApply
 			// too, linked to our workbench, with its settler's job. A copy over it would double it, and taking it over would
 			// make it a copy: out of workshop mode's reach, off our workbench, and deleted when the session ends.
 			++a_counts.oursThere;
-			DiscardLeftovers(a_world, a_item, a_counts);
+			settle(nullptr);
+			DiscardLeftovers(a_world, a_item, a_counts, nullptr);
 			return true;
 		}
 		if (const auto twin = TwinOf(a_world, a_copies, a_key, a_item)) {
@@ -352,6 +382,7 @@ namespace WorkshopApply
 			// the second's would double it. Kept, for when the first's copy goes or moves (Untwin).
 			a_twins.insert_or_assign(a_key, Twin<Key>{ *twin, a_item });
 			++a_counts.twinned;
+			settle(nullptr);
 			return true;
 		}
 		if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
@@ -366,21 +397,30 @@ namespace WorkshopApply
 				a_copies.emplace(a_key, *existing);
 				a_world.Keep(*existing, a_item);
 				++a_counts.adopted;
-				DiscardLeftovers(a_world, a_item, a_counts);
+				settle(&*existing);
+				DiscardLeftovers(a_world, a_item, a_counts, &*existing);
 				return true;
 			}
-			a_world.Discard(*existing);  // at the spot, but a cell apart (on its edge): made again, below
+			// At the spot, but a cell apart (on its edge): made again, below, and what our player kept in it goes into the new one.
+			if (!remade) {
+				remade = *existing;
+			} else {
+				a_world.DiscardInto(*existing, *remade);  // (two of it: both end up in the new one, through the first)
+			}
 			++a_counts.recreated;
 		}
 		if (const auto made = a_world.Create(a_item)) {
 			if (placeable == Placeable::kStocked) {
-				a_world.Empty(*made);  // as the workshop builds it: empty
+				a_world.Empty(*made);  // as the workshop builds it: empty (before what our player kept in the old one goes in)
 				++a_counts.emptied;
 			}
 			a_copies.emplace(a_key, *made);
 			a_world.Keep(*made, a_item);
 			++a_counts.placed;
-			DiscardLeftovers(a_world, a_item, a_counts);
+			settle(&*made);  // before the leftovers are looked for: gone, it is none of them
+			DiscardLeftovers(a_world, a_item, a_counts, &*made);
+		} else {
+			settle(nullptr);
 		}
 		return true;
 	}

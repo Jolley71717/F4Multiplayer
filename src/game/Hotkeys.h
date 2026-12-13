@@ -15,6 +15,8 @@ namespace Hotkeys
 		kEmotePoint,    // pressed: emotes, played on your stand-in for others
 		kEmoteCheer,
 		kEmoteClap,
+		kMark,          // pressed, dev channel only (iKeyMark): a play-along mark in every game's log (PlayAlong)
+		kMoveMode,      // pressed, dev channel only (iKeyMoveMode): the stand-ins' engine movement mode on or off (PlayAlong)
 	};
 
 	// Actions triggered since the last call. Call once per frame from the main thread.

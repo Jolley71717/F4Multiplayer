@@ -1,8 +1,10 @@
 #include "game/Equipment.h"
+#include "game/Drop3D.h"
 
 #include "MainThread.h"
 #include "Protocol.h"
 #include "game/ClickWatch.h"
+#include "game/GearFacts.h"
 #include "game/GearPlan.h"
 #include "game/GearReport.h"
 #include "game/Hud.h"
@@ -140,7 +142,9 @@ namespace Equipment
 				return false;
 			}
 			const auto type = weapon->weaponData.type.get();
-			return type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine;
+			const bool throwable = type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine;
+			GearFacts::Shadow(weapon, GearClass::Question::kThrowable, throwable);  // shadow mode: the gear class beside it
+			return throwable;
 		}
 
 		// A weapon held in the hand: a gun or a melee weapon, not a grenade or mine (GearReport::HandsAsHeld).
@@ -1777,7 +1781,13 @@ namespace Equipment
 	bool IsPowerArmorPiece(const RE::TESForm* a_item)
 	{
 		const auto armor = a_item && a_item->GetFormType() == RE::ENUM_FORM_ID::kARMO ? a_item->As<RE::TESObjectARMO>() : nullptr;
-		return armor && armor->HasKeywordString("ArmorTypePower") && !IsFrameItem(armor);
+		if (!armor) {
+			return false;
+		}
+		const bool piece = armor->HasKeywordString("ArmorTypePower") && !IsFrameItem(armor);
+		// Shadow mode: the gear class (PowerArmorArmorKeyword_DO, playable, not in the FX slot) logged once where it differs.
+		GearFacts::Shadow(armor, GearClass::Question::kPowerArmorPiece, piece);
+		return piece;
 	}
 
 	std::uint32_t FramePick(RE::Actor* a_actor)
@@ -1948,6 +1958,10 @@ namespace Equipment
 		if (const auto owner = OriginalBase(a_actor)) {
 			setOwner(a_frame, owner);
 		}
+		// The switch-in queues the actor's model update and the frame's disable for the engine's task drain: both 3Ds held
+		// through it (Drop3D::Hold).
+		Drop3D::Hold(a_actor);
+		Drop3D::Hold(a_frame);
 		static REL::Relocation<void (*)(RE::Actor&, RE::TESObjectREFR*, bool)> switchIn{ SWITCH_INTO_POWER_ARMOR };
 		switchIn(*a_actor, a_frame, false);
 		return PowerArmorFrameOf(a_actor).get() == a_frame;
@@ -2069,8 +2083,10 @@ namespace Equipment
 		if (InPowerArmor(a_actor)) {
 			return PowerArmorState(a_actor) == 4 ? ExitResult::kWaiting : ExitResult::kFailed;
 		}
-		// Its own 3D back now, as the switch-in has the power armor one built (the transfer flagged it for rebuilding).
+		// Its own 3D back, as the switch-in has the power armor one built (the transfer flagged it for rebuilding): queued for
+		// the engine's task drain by Update3dModel (+D02600), so the 3D it replaces is held through it (Drop3D::Hold).
 		if (process && a_actor->Get3D()) {
+			Drop3D::Hold(a_actor);
 			update3d(process, a_actor, true);
 		}
 		return ExitResult::kOut;

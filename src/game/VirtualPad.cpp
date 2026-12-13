@@ -487,6 +487,41 @@ namespace VirtualPad
 		return true;
 	}
 
+	bool Steer(float a_leftX, float a_leftY, float a_rightX, std::uint16_t a_buttons)
+	{
+		if (hooked.empty()) {
+			return false;
+		}
+		if (walking) {
+			EndWalk("stopped by a play-along patrol");
+		}
+		Plug();
+		const auto now = Clock::now();
+		std::scoped_lock l{ lock };
+		pad.SetStick(false, a_leftX, a_leftY, now + STEER_HOLD);
+		pad.SetStick(true, a_rightX, 0.0f, now + STEER_HOLD);
+		if (a_buttons != 0) {
+			pad.PressButton(a_buttons, now + STEER_HOLD);
+		}
+		return true;
+	}
+
+	std::uint16_t ButtonFor(std::string_view a_event, std::uint16_t a_default)
+	{
+		const auto map = RE::ControlMap::GetSingleton();
+		const auto context = map ? map->controlMaps[static_cast<std::size_t>(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay)] : nullptr;
+		if (context) {
+			for (const auto& mapping : context->deviceMappings[static_cast<std::size_t>(RE::INPUT_DEVICE::kGamepad)]) {
+				const auto name = mapping.eventID.c_str();
+				const auto code = static_cast<std::uint32_t>(mapping.inputKey);
+				if (name && a_event == name && std::ranges::any_of(PadPlan::BUTTONS, [&](const auto& a_button) { return a_button.mask == code; })) {
+					return static_cast<std::uint16_t>(code);
+				}
+			}
+		}
+		return a_default;
+	}
+
 	void LetGoAim()
 	{
 		if (plugged.load()) {

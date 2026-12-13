@@ -2256,6 +2256,20 @@ namespace NpcSync
 			return "-";
 		}
 
+		// Moves a power armor frame in place as the engine moves a reference, not by writing its data.location and data.angle.
+		// TESObjectREFR::SetLocationOnReference (+513DB0, ID 2201138) first keeps the reference's starting position (+4FFBF0,
+		// which keeps it for power armor furniture among others), then sets the position, marks the reference moved for the save
+		// (its vfunc +0x68 with 2: AddChange(kMove)) and moves a persistent reference in its worldspace's location grid (+576360
+		// out, +576150 back in). SetAngleOnReference (+513AC0, ID 2201134) does the same for the angle: +4FFBF0, the angle,
+		// AddChange(kMove). Then its 3D and physics with it, as MovedObjects::Place and WorkshopSync's moves do. Written
+		// directly, nothing marked the move for the save, kept the starting position, or moved a persistent frame in the grid.
+		void PlaceFrame(RE::TESObjectREFR* a_frame, const RE::NiPoint3& a_position, float a_heading)
+		{
+			a_frame->SetLocationOnReference(a_position);
+			a_frame->SetAngleOnReference({ 0.0f, 0.0f, a_heading });
+			a_frame->Update3DPosition(true);
+		}
+
 		// A frame another game runs stands somewhere in their world: ours is moved there, in place when it is loaded
 		// near, else through the console as an NPC's copy is brought in (BringIn), a few tries at most (RetryBudget).
 		void ApplyFrameState(RE::TESObjectREFR* a_frame, const Protocol::ActorState& a_state, std::uint32_t a_owner, Clock::time_point a_now)
@@ -2284,9 +2298,7 @@ namespace NpcSync
 					if (!ours.upright) {
 						REX::INFO("NpcSync: frame {:08X} leans here (angle x {:.2f} y {:.2f}); stood up, as player {}'s game has it", id, a_frame->data.angle.x, a_frame->data.angle.y, a_owner);
 					}
-					a_frame->data.location = { theirs.x, theirs.y, theirs.z };
-					a_frame->data.angle = { 0.0f, 0.0f, a_state.heading };
-					a_frame->Update3DPosition(true);
+					PlaceFrame(a_frame, { theirs.x, theirs.y, theirs.z }, a_state.heading);
 					++framesNudged;
 					frameChoices[id] = static_cast<int>(move);
 				}
@@ -3420,9 +3432,7 @@ namespace NpcSync
 		// unloaded, and shared no more, with it). Brought otherwise, into the cell of the spot (BringFrame).
 		const bool nudge = ours.loaded && RemoteEdits::Within(distance, FrameShare::NUDGE_LIMIT) && FrameShare::KeepsCell(ours, a_at);
 		if (nudge) {
-			a_frame->data.location = { a_at.x, a_at.y, a_at.z };
-			a_frame->data.angle = { 0.0f, 0.0f, a_heading };
-			a_frame->Update3DPosition(true);
+			PlaceFrame(a_frame, { a_at.x, a_at.y, a_at.z }, a_heading);
 			++framesNudged;
 			REX::INFO("NpcSync: our frame {:08X}, given back, is moved to ({:.0f},{:.0f},{:.0f}) in {:08X}, {:.0f} units from where it stood; it is kept in cell {:08X}", id, a_at.x, a_at.y, a_at.z,
 				a_at.cell ? a_at.cell : a_at.worldspace, distance, CellIdOf(a_frame));

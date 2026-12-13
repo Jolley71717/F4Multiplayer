@@ -278,10 +278,12 @@
   the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
   body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
   a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
-  Either way, what is drawn is not only where we put it: between our update and the frame's drawing the engine's
-  movement controller walked the body on, always forward along its heading, about 1.15 times the sender's speed times
+  Either way, what is drawn is not only where we put it: between two of our updates the engine's movement controller
+  walked the body on, always forward along its heading, about 1.15 times the sender's speed times
   the time since our update, and on about a quarter of the frames not at all (the rig's probe, 2026-11-29: found less
-  put, +9 u a frame on average at a run, whichever way the friend went). The body was drawn going back against its way on
+  put, +9 u a frame on average at a run, whichever way the friend went). (In each actor's job, +DB9C00, the engine's
+  movement step comes first and our update last, so the walk found at an update is that frame's movement step and the
+  physics after the update before; see "Engine-driven movement" below.) The body was drawn going back against its way on
   18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
   298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
   across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
@@ -313,6 +315,91 @@
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  **Engine-driven movement** (`src/game/EngineDrive.h`, game-free, tested; dev `puppetdrive move on|off`, off by default
+  until the rig compares it with the glide above). Everything up to here moves a puppet against the engine: our update
+  puts it, and the engine's own step fights it. The engine moves every NPC this way (1.11.240): each actor's job
+  (+DB9C00, ID 2234149, queued by +DB2BA0) runs the movement step +C66160 -> +C66910 (ID 2229759) first: the movement
+  controller (Actor+0x318, slot 7) gives a speed, a movement direction and a turn; +D35520 and +D355C0 write the speed and
+  direction into the process (MiddleHighProcessData +0x428 and +0xC0) for the graph's channels; and
+  Actor::ApplyMovementDelta (vtable 0xAD, +CAB070) turns the actor by the turn and hands the delta, in the actor's own
+  frame (+y ahead, +x right: its unattached-cell branch moves the reference by M^T delta, M the heading's matrix from
+  +346FA0), to Actor_Move (+C76FE0), which gives the character controller the velocity delta / dt (+1896010: kept up
+  and down only in its swim state 5 and while flying; in any other state the controller's gravity and ground have the
+  height) and ends by handing the controller's place to the actor's move-finish sink (+CAC7D0). Then the animation update
+  (vtable 0x9F, +C67750), +C71F80, +DB2430 -> Actor::Update (vtable 0xCF, +C648A0: our UpdateHook), +CE1C40. So our
+  update's Actor::SetPosition is the frame's last write, not its first; and SetPosition(pos, true) (vtable 0xCA,
+  +C60B50) is the teleport path: it warps the controller, zeroes its linear velocity and the body's angular velocity,
+  clears the controller's flag bit 7 and its fall start (+0x328). Done every frame, the controller never builds a
+  fall, its ground state flickers, and anything reading its velocity sees a puppet standing.
+  With `move on`, a live puppet our update glides (a target, not held for furniture, not lying down, not its AI's turn,
+  not a dead mirror, gliding in the space it is in) has the engine's movement step run as it is, hooked at its call in
+  +C66160 (+C66160+0x120, the call's bytes checked at load; a trampoline call, not the vtable, so nothing changes for any
+  other actor), and only the movement call the step makes is given our step. So the movement controller still runs, and
+  so do the step's writes to the process (+D35520/+D355C0 the speed and direction, +D35600/+D35640/+D35680/+D356C0/+D35700
+  the rest of the rotation and its speed, +D35560 the animation speed at MiddleHighProcessData +0x42C, which
+  IMovementState's slot 6, +CB1AB0, and the save, +D02F40, read), the vtable +0x928 call and +CB0EF0, as with the mode
+  off. Our step is its path's velocity (the glide's, eased the same way) times the time since its last step, plus
+  (1 - e^(-dt/0.2 s)) of how far the engine's body is off its path, at most 240 u/s, never back against a run; that world
+  step turned into the actor's frame for its path's heading (EngineDrive::ToLocal) and given, with the turn to that
+  heading, to the engine's ApplyMovementDelta in place of the controller's (our ApplyMovementDeltaHook takes it once, no
+  hold applied); the legs' speed and direction written with the engine's own setters before it (Actor_Move reads the
+  desired speed) and after it (its motion feedback writes over them). Actor_Move and the character controller carry the
+  body, with collision, step-up, our ground and gravity and a real velocity, and our update puts it nowhere (UpdateNoAI
+  still places its 3D where the engine left it). The body's error against its path is measured on every step (it is
+  where the last physics left it, with no step of ours still to come); further off than 128 u across the ground or 160 u
+  up or down (a wall in our game the friend's lacks, a fall through), or after a 250 ms stall, our update puts it on its
+  path (the teleport path, only then), as on its first frame, after a cell change and past the glide's 256 u. Our update
+  places it, the engine's own step run as it is, also when:
+  - the step would hold it still: +C66910's branch with a process moves it by nothing while +C74250 (ID 2229912:
+    ragdolled, knocked or getting up) says so, while reanimating (Actor+0x134 bit 0) or knocked down (knock state 6), and
+    skips the step while sitting (sit/sleep state 3); taken wider (any knock, sit or sleep state, any life state but
+    alive), `placedStill`;
+  - its friend is off the ground by JumpTell's verdict below (a jump or fall told its graph by their height, and not
+    landed; not their state's `kInAir`, which flips every 30-300 ms on flat ground), or taking off before JumpTell calls
+    the jump at a 32 u rise: their state in the air with their path over 4 u above the body, held while the state stays
+    in the air for 200 ms at most, JumpTell confirming a real jump by then (running up stairs, the path is often that
+    far above the body as the state flickers), and taken again only once the state has landed (EngineDrive::Airborne; a flicker on flat ground has no such gap, a step off a ledge has the path below):
+    the controller would drop the step's height, so a jump's arc is placed as today (with `engine air`), `placedAir`;
+  - its graph drives it (Actor+0x43C bit 8, +C67430: the step asks the movement call nothing then), `placedGraph`, its
+    legs given again after the engine's step;
+  - the step made no movement call after all (`notTaken`).
+  +C66160 has a third caller, a loop over the process lists' highActorHandles (+DA9EE0, run when ProcessLists+0x215 is
+  set; its call at +DA9FEF) with no Actor::Update after it. Each step is stamped with its engine frame (the frame timer's
+  last time), and our update takes only its own frame's. A second step in one frame (`again`) is the engine's step with
+  its movement call skipped: let through, its movement controller's walk would move the body a second time, with nothing
+  of ours to put it back, and a zero step would set the controller's velocity to nothing and stall the body. The calls from that loop are counted (`fromLoop`, by the return address of +C66160's caller).
+  A placed frame after one the engine moved glides on from where the engine left the body (EngineDrive::HandBack), not
+  from where its step was aimed. With `move on` the steps go by the time the update runs (`clock frame` is ignored), so
+  an engine frame and a placed one after it are on one clock.
+  For whoever merges the move-finish sink's height keeping (`StandInMove::Holds(putLast)` in that sink) with this:
+  Actor_Move calls the sink inside the engine's step, before our update clears `putLast`, so the first engine-moved frame
+  after a placed one would read as placed by us. Each puppet's `engineDrives` is set just before the engine's step is
+  called and cleared as it returns: the sink must leave the height of such a frame alone.
+  Its swim is the engine's as well: Actor::Update, which a puppet does not run (UpdateNoAI), is where the engine finds the
+  water (+4CAE50, ID 2200268, the cell's water height against the actor's) and calls +CA5F90 (ID 2230399: sets or clears
+  ActorState's move mode bit 0x400 and performs the swim start or stop action, returning at once when the bit already
+  matches) and gives the controller the swim state (its wanted state, +0x304, 5, not in power armor; 0 as it stops,
+  unless in the air). Our update copied the friend's move mode wholesale, bit 0x400 with it, so the call never found a
+  change and the graph never swam (kSwimming was sent and read nowhere). With `move on` the copy carries the swim bit as
+  the engine's own call last left it (each puppet's `engineSwim`, whatever the mode copied since), and +CA5F90 is called
+  as the friend's swimming (their kSwimming flag, or a mirrored NPC's move mode bit) differs from it: a friend already
+  swimming as the mode goes on is asked a start, and with the mode off the next update stops a swim the engine started.
+  A rebuilt graph swims no swim started on the old one, so `engineSwim` is cleared with it and a start is asked again.
+  +CA5F90 clears the bit before the stop action and leaves it cleared if the action is refused, and Actor::Update would
+  take a non-swimmer out of the swim state on a later frame (+C656F2); no puppet runs it, so every update with the mode on
+  puts a non-swimmer in the swim state back on the ground, the stop refused or none asked; one still wanting the swim
+  state (+0x304 5) is given the ground, or in the air the air state (as Actor::Update gives 2 leaving the water), so a
+  stop in the air, the mode's own going off included, leaves no 5 for the controller to take as it lands. Swimming, the
+  step goes up and down too. The status line (`puppetdrive`, counted afresh by each `move on` or `move off`, for all
+  puppets and for each) says what it did: frames moved, still (dt 0), not taken, again, calls from the loop, corrected,
+  snaps by cause, placed by why, the worst error of the frames moved (across the ground and up or down) and of the snaps
+  apart, and swim starts and stops performed and refused. The probe's mode column is 3 for a frame the engine moved; its
+  place and heading are then the body's, its dirReal the way the body went since the update before, engApplied the
+  length of the body's real step and realX realY that step in its own frame, against engAskX engAskY, the steps given
+  to the movement call (jitter.awk gives its signed share along them and across them). Not looked into yet: where the physics step and its
+  move-finish write fall against the actor jobs (Actor_Move's own end hands the controller's place to the sink at once),
+  and whether the main thread's physics calls for moved objects (the RunDeferredHavokPhysicsCommands phase) can overlap
+  that step.
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every
@@ -462,10 +549,79 @@
   stand-in standing there is nothing to rebuild: it is logged once with the reason, and when placing one failed the next is
   tried plain. Every step is a WARN line naming the way and what the engine shows (cell, 3D, cull, fade, scale, parts, distance,
   face copy), and so is "shown again", with the step that did it: the next report's log names the member. A plain stand-in
-  stays plain for that friend until a load, a new look from them, or a reconnect. An invisibility effect on the friend (a
+  stays plain for that friend until a load, a new look from them, or a reconnect, unless they move on or apart from a spot
+  where fresh stand-ins were tried: a plain one placed where every stand-in fades proved nothing of their data, and one rig
+  run left a friend the default settler for the rest of the session that way. Plain from a spell that ended with a plain one
+  seen is kept through a move on with nothing tried since. Seen ends a spell only once seen
+  `SEEN_HOLD` (3 s) without a break: a fresh stand-in fades in as it comes, and a friend standing where every stand-in then
+  faded out again was seen for under a second each time, so the spell started over and a fresh one was placed every 12 s for as
+  long as they stood there (six in the minute before a crash, 0.29.10, 3 players); now that takes two fresh ones, the last
+  plain, then it is left. Left, it is not left for good. While they stay near that spot a fresh one is placed again every
+  `RETRY_AFTER` (60 s), not rebuilt first, so each retry is one placement. Once their own position (newest state, our space)
+  is more than `MOVED_ON` (600 units) from where it was as the spell began, all that was tried is forgotten, said once with the
+  distance, and the next spell is anchored where they are then: the engine fades actors out at spots, so a friend who walks on
+  gets a clean slate. The unseen wait runs on through it (a friend running while unseen is not given a new wait every 600
+  units), and a rebuild done before it still gets its "shown again". So too once they are well apart from us (`APART`, 3000 units, beyond `NEAR` so a friend the watch acts
+  on is never apart; or another space). Every fresh stand-in the watch places (placed again, plain, a retry) comes from one
+  budget per friend, `FRESH_MOST` (10) in any hour, that nothing forgetting a spell refills, only a load or a new look from
+  them: a friend pacing across the 600 line, or between two fade spots, would otherwise get a rebuild and a fresh stand-in or
+  two on every pass, the old loop again. Over budget it is said once, then nothing until one may be placed again. Each step
+  is a WARN line, those placing one with the hour's count (`fresh stand-ins this hour n/10`). Each new spell (seen again,
+  moved on after something was tried, apart) begins with a rebuild of the stand-in standing, even one placed by a retry;
+  rebuilds have an hourly budget of their own, the same 10, and out of it the step goes straight to a fresh stand-in. An
+  invisibility effect on the friend (a
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
-  `unseen=said/rebuilt/placed again/plain/left/seen again`; dev `standin <actor>` shows how any actor is drawn, and
-  `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
+  `unseen=said/rebuilt/placed again/plain/left/seen again unseenRetried= unseenCapped= unseenMovedOn= unseenApart=`; dev `standin <actor>` shows how any actor is drawn, and
+  `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`),
+  and `standindraw fade` fades it out every frame, a fade spot's path, counted only within `FADE_NEAR` as a real one; `off`
+  forgets what was tried but keeps each friend's budget.
+  A stand-in that goes is disabled only once the engine is done with its 3D (`DeferredDelete::Settled`, tested): its root
+  watched from frame to frame while it stood (`DeferredDelete::Root`), it waits until no rebuild we asked for is on its way
+  (`Actor::Reset3D` queued loads the new 3D in the background while the old one is still there: having a 3D said nothing) and
+  its root has stood `SETTLE` (1 s) unchanged; a 3D the engine dropped to nothing is waited for like a rebuild, and only one
+  that never had a 3D goes `MAX_WAIT` (15 s) after it was placed; a 3D gone with its cell (no parent cell, or one the engine
+  is letting go of or has let go of: not loaded, unloading, loaded but not attached, detaching; after a door, a coc, a fast
+  travel) is not waited for, unless a rebuild of ours is on its way (nothing shows a detach cancels a queued load). A cell on
+  its way in (loading, attach queued, attaching) keeps the wait. It is hidden meanwhile, and the whole wait is capped at
+  `MAX_WAIT` from when it was buried (a rebuild that never comes, a 3D that keeps changing): a stand-in that goes at the cap
+  with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's coming in is logged
+  (`rebuilt 3D came in`, `rebuildsIn=`). The rebuild keeps the root: on the rig every `Reset3D` we asked for built 22-29 of
+  67-69 nodes anew under the old root, so the root alone never showed it and each such stand-in waited the cap. While a
+  rebuild is on its way (and `WATCH_AFTER`, 5 s, after its last change once it came) the stand-in's tree and face node are
+  read each frame, on the main thread. The rebuild came once `REPLACED` (10%) of the nodes it had are gone, 10% of those it
+  has are new, and its face node is new (none before and one now, or another one, the old one gone from the tree), and it
+  is settled once the tree has stood `SETTLE` unchanged. Counts alone are not enough: on 67 nodes 10% is 7 gone and 7 new,
+  which an outfit swap can reach, and a rebuild taken as come too soon would disable a buried stand-in with the real one
+  maybe still queued, 0.29.10's pattern. The face node is the head the rebuild builds again; no gear of ours touches it. Gear
+  work of ours on the stand-in (put on, taken off, a gun drawn again) is taken into what the tree is set against for
+  `GEAR_QUIET` (5 s) after. Anything short of the evidence waits the cap, as before: a walk that stopped at the journal's 160
+  nodes (an early addition pushes nodes off its end, which reads as nodes gone), a new face node at the old address, or a
+  rebuild that came during gear work; the capped WARN says when the tree changed but the face node did not. A rebuilt tree
+  that changes again after standing `SETTLE` is said (`changed again after standing`, `treeAgain=`), to measure rebuilds in
+  stages. One not seen `STALE` (60 s) after it was asked is no longer waited for. A graveyard entry whose handle stops
+  resolving, in play or in the flush before a save, has its id looked up (`DeferredDelete::WhenLost`, tested). It is taken
+  for the one buried only when the reference there is at the address it had then and is ours, since created ids are given
+  out again (the friend's next stand-in, a light of ours on the same base), and another reference under the id is never
+  touched (`lostOther=`). Any friend's current stand-in, light or frame copy is another, even at the freed address on the
+  same base, whatever order the frame's work runs in. An id that is the game's now comes off our books (`SaveGuard::Release`),
+  so a later reference of the game's on that base given it does not pass for ours. If nothing is there, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D with
+  it, and it is said (`went with its cell before we disabled it`, `goneWithCell=`). If the one buried is still there, it goes
+  the graveyard's way by its id (`lostButThere=`): disabled only once `SafeToDisable` says so, so never with a rebuild of
+  ours on its way, its record dropped first if it has no cell, then marked for deletion `DELETE_AFTER_DISABLE` later, so it
+  cannot reach a save once the lost list lets it go. Left enabled, it would come back shown with its AI on when its cell
+  loads again. In 0.29.10 a stand-in asked
+  to rebuild a faded-out 3D was disabled 5 s later each time, and a job thread crashed 3 s after the sixth, walking a node of
+  an actor's 3D whose vtable was gone (Fallout4.exe+0x4E5EBA: the per-reference job that updates a 3D's nodes downward,
+  submitted from the actors' update). Which 3D it was could not be told, so every 3D of a friend's that the mod has the engine
+  drop or rebuild (a stand-in, frame copy or light disabled; a stand-in asked to build its 3D again) is said in the log with
+  the thread, its root, the root's parent and its node count (`Drop3D:` lines, `src/game/Drop3D.cpp`, stand-ins and
+  lights/frame copies each with their own budget of lines; off the main thread, in the late flush before a save or load, only
+  the root, its tree not walked), and kept with its nodes' addresses in a fixed ring (`src/game/Drop3DJournal.h`, tested): the crash report says whether a register at the
+  crash points at one of them, which, how long before and on which thread, or that none does (`drop3d:` in `net status`).
+  A stand-in disabled after a rebuild was asked has its tree set against the one it had then, node by node: all the same is a
+  rebuild that did not run, none the same at the old root address one the allocator gave the old address (`rebuildsNotRun=`,
+  `rebuiltSameRoot=`); the rig's verdicts (`partly built again`, 40-47 of 67-69 the same) are what the tree watch above is
+  built on.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
@@ -1273,7 +1429,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   lost at its return), and moves its frame there once the spot is in sight (`NpcSync::MoveOwnFrame`; the server keeps the
   spot within 1024 units of the borrower's last state, or it is that state). What came back waits for as long as the
   frame has no inventory here or the owner's player is in it. Every change to an inventory goes through `OwnGear`
-  (`kLoan`), and Drops never gives a lent copy away. The core is a fusion core by its id, the ordinary one (00075FE4) or the no-steal one (001BBFCA) that a frame found in the world holds, each lent and given back as its own base and never turned into the other, and never other ammunition
+  (`kLoan`), and Drops never gives a lent copy away. The core is a fusion core as the engine counts one (`PowerArmor::IsPowerArmorBattery`): an AMMO, MISC or ALCH with the battery keyword, read through the gear classifier (`GearClass`, `GearFacts`). In the base game, its DLC and the free Creation Club plugins only two forms carry it, the ordinary core (00075FE4) and the no-steal one (001BBFCA) that a frame found in the world holds, and a mod's own core is lent and kept the same way. The borrower makes the kit's tagged core only if its own game counts it as a core too (two games with different versions of a mod can disagree), and otherwise takes the frame with no core while the owner's stays theirs. Each core is lent and given back as its own base and never turned into another, and never any other item
   stored in the frame. A copy of a friend's frame holds no core until its kit is lent, and the game's own "put a fusion core in" on activating one moves one of our player's own into it (a rig run: at the first E, before any loan; the lend then emptied the copy and the core went with it, one every ask). So as our player activates such a copy their own cores are read, each stack with its charge (the activate event, `FrameLoans::OnPlayerActivated`), and what is gone from them a moment later and stands in the copy (`FrameLoan::CoresMoved`, never more than the copy holds, never a named core: the owner's lent core is named) goes back to them at its charge (`CoresToGiveBack`), tried every frame for 3 s and again just before a lend empties the copy; a core in the copy that no activate put there is never given to them, and one left as the lend empties it is reported in the log. The log carries one line for each ask, lend, entry and exit (the cores of our player and of the copy, with the power armor battery value) and, with the dev channel only, every core our own code moves with its file and line. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
   confirms is the owner's again after 15 s, and a confirmation that comes later is taken up all the same (the kit as the
   server kept it, each piece found again by base and condition). A loan ends without a return when
@@ -2202,7 +2358,16 @@ until its stages are read for RadiantRules' Entry::attack.
   animation-driven there (we place it), so on such a refusal the flag is cleared and the replay asked once more
   (`animDrivenCleared=`).
 - A stand-in drawn before its weapon is equipped stays empty-handed with the "drawn" flag set and
-  rejects attacks, so after every equipment change it holsters and draws again.
+  rejects attacks, so after every equipment change it holsters and draws again. The likely cause: an equip
+  with the weapon out hides the weapon's bones and asks for its subgraph, and the tail of the engine's
+  `Actor::Update` shows them and plays the drawn action once it has loaded; a puppet's update (the no-AI one)
+  never reached that tail. It now runs it (dev `weapontail [on|off|bare]`, on by default; the status line's
+  `weaponTail=weapon/default/open` counts the switches it finished, open before the call and nothing of them
+  open after, and the calls that left one open); the holster-and-redraw stays until a rig run shows it is no
+  longer needed. `weapontail bare` runs the tail with the holster-and-redraw off and DrawMatch's asking again
+  off too (only the first ask for each state the friend's weapon changes to; a re-ask or a stalled state set
+  back is skipped, the first skip logged), for that run: change weapons with the weapon drawn, then attack, and
+  the stand-in should hold and fire the new weapon.
 - Gunshot: the weapon's own attack sound fields are empty for vanilla guns. The game picks the
   sound when the weapon is equipped (by its keywords, which its mods add: a suppressor or an
   automatic receiver changes it) and keeps it in the equipped item's

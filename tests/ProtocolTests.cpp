@@ -3271,3 +3271,21 @@ TEST("protocol: KillMove round trips, and refuses what no game sends")
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0 }, MT::kReportKillMove)));            // no idle
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0xFF000123 }, MT::kReportKillMove)));   // a runtime idle
 }
+
+TEST("protocol: a play-along mark round trips, its note cut and cleaned, and number 0 refused")
+{
+	for (const auto type : { MT::kReportDevMark, MT::kDevMark }) {
+		const auto mark = DecodeDevMark(Encode(DevMark{ 2, 5, "at the diner" }, type));
+		REQUIRE(mark);
+		CHECK(mark->playerId == 2u);
+		CHECK(mark->number == 5u);
+		CHECK(mark->note == "at the diner");
+		const auto longNote = DecodeDevMark(Encode(DevMark{ 2, 6, std::string(400, 'n') }, type));
+		REQUIRE(longNote);
+		CHECK(longNote->note.size() == MAX_DEV_MARK_NOTE);
+		CHECK(!DecodeDevMark(Encode(DevMark{ 2, 0, "x" }, type)));
+	}
+	// Optional: ids no other message has, so a game or server without it drops it unread.
+	static_assert(static_cast<int>(MT::kReportDevMark) == 240);
+	static_assert(static_cast<int>(MT::kDevMark) == 241);
+}

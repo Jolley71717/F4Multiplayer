@@ -436,6 +436,9 @@ namespace FormTranslate
 		// A row of TerminalRules' table and its value.
 		case MessageType::kReportTerminalChoice:
 		case MessageType::kTerminalChoice:
+		// A play-along mark: a number and a note.
+		case MessageType::kReportDevMark:
+		case MessageType::kDevMark:
 		// Player ids, VATS and time multipliers.
 		case MessageType::kReportTimeScale:
 		case MessageType::kTimeScales:

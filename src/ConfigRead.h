@@ -342,6 +342,12 @@ namespace Config
 				a_settings.devChannel = detail::ParseBool(value);
 			} else if (key == "iDevChannelPort") {
 				detail::ParseInt(value, a_settings.devChannelPort);
+			} else if (key == "sEngineTrace") {
+				a_settings.engineTrace = value;
+			} else if (key == "iKeyMark") {
+				detail::ParseInt(value, a_settings.keyMark, 16);
+			} else if (key == "iKeyMoveMode") {
+				detail::ParseInt(value, a_settings.keyMoveMode, 16);
 			} else {
 				a_say(true, std::format("Config: unknown key '{}'", key));
 			}
