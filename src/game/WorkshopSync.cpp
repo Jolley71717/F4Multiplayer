@@ -198,6 +198,7 @@ namespace WorkshopSync
 		void ForgetGraphTold(std::uint32_t a_copy);
 		void Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted);
 		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref);  // a wire of ours not counted yet, at its destroyed event (below)
+		void UnlinkFromBench(RE::TESObjectREFR& a_ref);           // off its workbench as the engine unlinks a piece (below)
 		// The shared workshop (defined with it, below): a piece our workshop mode placed taken as a request of the host, and
 		// whether a piece of ours waits for the host's answer (its moves and scraps are not reported meanwhile).
 		bool HandOver(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench);
@@ -1219,11 +1220,6 @@ namespace WorkshopSync
 		std::uint64_t             putAwayShown = 0;  // pieces shown again (leaving, a workbench the host lost)
 		std::uint64_t             putAwayDone = 0;   // calls to cull and switch a piece's collision off
 
-		RE::BGSKeyword* WorkshopItemKeyword()
-		{
-			return RE::TESForm::GetFormByID<RE::BGSKeyword>(WORKSHOP_ITEM_KEYWORD);
-		}
-
 		// Gives a copy the keyword that keeps workshop mode from picking it. Saved with the copy, so one left in a save
 		// (a crash) stays out of reach too.
 		void BlockInteraction(RE::TESObjectREFR& a_copy)
@@ -1380,9 +1376,7 @@ namespace WorkshopSync
 				if (HasPowerLinks(*copy)) {
 					disconnect(*copy);
 				}
-				if (const auto keyword = WorkshopItemKeyword(); keyword && bench) {
-					copy->SetLinkedRef(nullptr, keyword);
-				}
+				UnlinkFromBench(*copy);
 				gridNamedFrame = ~0ull;  // the grids changed
 				REX::WARN("WorkshopSync: copy {:08X} was tied into our power (workbench {:08X}): taken off its grid, wires and workbench", a_id, bench ? bench->GetFormID() : 0);
 			}
@@ -5571,6 +5565,19 @@ namespace WorkshopSync
 			gridNamedFrame = ~0ull;
 		}
 
+		// Off the workbench it is linked to, as the engine unlinks a piece: Workshop::SetIsWorkshopItem(ref, false, bench)
+		// (+3859F0, ID 2194972) drops the WorkshopItem link and, given the bench, takes the reference off the special refs of the
+		// bench's location (+49F140, ID 2199648; DestroyItem does the same two). A bare SetLinkedRef(nullptr, WorkshopItem) did
+		// the first half only, leaving the location naming a reference that is no longer the workbench's (or gone).
+		void UnlinkFromBench(RE::TESObjectREFR& a_ref)
+		{
+			using link_t = void (*)(RE::TESObjectREFR&, bool, RE::TESObjectREFR*);
+			static REL::Relocation<link_t> link{ SET_IS_WORKSHOP_ITEM };
+			if (const auto bench = BenchOf(a_ref)) {
+				link(a_ref, false, bench);
+			}
+		}
+
 		// Takes a piece off our workshop: off every grid that names it, its power links, its workbench and, a_budgeted, its
 		// budget. For a piece of ours adopted as the host's copy, and for a wire of ours taken off the moment it was strung
 		// (both counted in the budget by the engine's placement: taken out again), and for a copy the engine's wiring tied in
@@ -5607,9 +5614,7 @@ namespace WorkshopSync
 				BudgetScope scope{ *a_bench };  // the bench's own totals, less this piece, written to the bench
 				budgetRemove(a_ref);
 			}
-			if (const auto keyword = WorkshopItemKeyword(); keyword && BenchOf(a_ref)) {
-				a_ref.SetLinkedRef(nullptr, keyword);
-			}
+			UnlinkFromBench(a_ref);
 			gridNamedFrame = ~0ull;  // the grids changed
 		}
 
@@ -5633,9 +5638,7 @@ namespace WorkshopSync
 					Unbuild(*end, a_bench, false);  // ...and only linked the ends: never counted, so never taken out
 				}
 			}
-			if (const auto keyword = WorkshopItemKeyword(); keyword && BenchOf(a_wire)) {
-				a_wire.SetLinkedRef(nullptr, keyword);
-			}
+			UnlinkFromBench(a_wire);
 			Bury(a_wire);
 			// Our bench's power rating and resources once more without it (as Adopt does): the engine's placement counted the
 			// copy ends as powered through the wire, which our grid no longer holds.
