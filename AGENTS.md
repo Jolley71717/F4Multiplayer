@@ -62,6 +62,14 @@ and ask.
 - Don't steer the game by screenshots (too slow and unreliable); script input and read the plugin log.
 - Never run two traces or soaks at once on the same machines.
 
+
+### Engine work
+
+- Read what the game does in its own code before writing or changing a hook, an engine call, a struct offset or a
+  workaround, and cite `+RVA` and the Address Library ID in comments and PRs (tools/engine-audit/README.md says how to get
+  the decompiled text; it never goes in the repo or anywhere public).
+- A fix that maps a game structure CommonLibF4 lacks also adds it to `tools/engine-audit/types/F4MPTypes.h` (rules in
+  its header), so the typed decompile grows where the plugin works.
 ### Cost and scale
 
 - Routine work (merges, builds, gates, rig batches, soaks, releases, replies) runs on Sonnet. Opus is for engine
