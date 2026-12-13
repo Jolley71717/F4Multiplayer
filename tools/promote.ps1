@@ -135,8 +135,18 @@ if ($NoIssueClose) {
 } else {
 	$releaseTag = "v$version"
 	try {
-		gh release view $releaseTag --json tagName 2>$null | Out-Null
-		if ($LASTEXITCODE -ne 0) {
+		# Windows PowerShell 5.1 turns a native command's stderr into a terminating error under 'Stop', and gh writes
+		# "release not found" there: asked under 'Continue', so an unpublished release is told apart from a failure.
+		$published = $false
+		$eap = $ErrorActionPreference
+		$ErrorActionPreference = 'Continue'
+		try {
+			gh release view $releaseTag --json tagName 2>$null | Out-Null
+			$published = ($LASTEXITCODE -eq 0)
+		} finally {
+			$ErrorActionPreference = $eap
+		}
+		if (-not $published) {
 			Write-Warning "$releaseTag is not published yet, so no issue is closed. After publishing: tools\close-shipped-issues.ps1 -Tag $releaseTag -Apply"
 		} else {
 			& (Join-Path $PSScriptRoot 'close-shipped-issues.ps1') -Tag $releaseTag -Apply
