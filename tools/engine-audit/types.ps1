@@ -29,6 +29,7 @@ param(
 	[string]$From = 'fo4full',
 	[string]$To = 'fo4typed',
 	[string]$MaxMem = '18G',
+	[int]$MaxCpu = 16,
 	[string]$Game = 'C:\Program Files (x86)\Steam\steamapps\common\Fallout 4'
 )
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,7 @@ if (-not $CommonLib) { $CommonLib = Join-Path $Repo 'lib\commonlibf4' }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $pdb = Join-Path $Out 'CommonLibF4.pdb'
 $classes = Join-Path $Out 'classes.tsv'
+$basesTsv = Join-Path $Out 'bases.tsv'
 
 function Get-VcVars {
 	$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -74,14 +76,28 @@ if ($Build) {
 	Write-Host 'types: laying out the headers (about 2 minutes)'
 	$rc = Invoke-Msvc "cl $flags $inc /d1reportAllClassLayout all.cpp" (Join-Path $Out 'layout.txt')
 	if ($rc -ne 0) { throw "types: the headers don't compile: see $Out\layout.txt" }
+	# And, per class, its direct bases and its own vtable pointer, with their offsets (bases.tsv: class, base|vfptr|
+	# vbase, offset, base): ApplyTypes lays each base's members into the class, so this->formID reads on an Actor.
 	$sizes = [ordered]@{}
+	$bases = New-Object System.Collections.Generic.List[string]
+	$cur = $null
 	foreach ($l in [IO.File]::ReadLines((Join-Path $Out 'layout.txt'))) {
-		if ($l -match '^(?:class|struct|union) ((?:RE|Scaleform)::.+?)\tsize\((\d+)\):$') {
+		if ($l -match '^(?:class|struct|union) (.+?)\tsize\((\d+)\):$') {
 			$n = $Matches[1]
-			if ($n -match '<lambda|<unnamed|anonymous|`|\$') { continue }
-			if (-not $sizes.Contains($n)) { $sizes[$n] = [int]$Matches[2] }
+			$size = [int]$Matches[2]
+			$cur = $null
+			if ($n -notmatch '^(RE|Scaleform)::' -or $n -match '<lambda|<unnamed|anonymous|`|\$' -or $sizes.Contains($n)) { continue }
+			$sizes[$n] = $size
+			$cur = $n
+		} elseif ($cur -and $l -match '^\s*(\d+)\t\| \+--- \(base class (.+)\)$') {
+			$bases.Add("$cur`tbase`t$($Matches[1])`t$($Matches[2])")
+		} elseif ($cur -and $l -match '^\s*(\d+)\t\| \{vfptr\}$') {
+			$bases.Add("$cur`tvfptr`t$($Matches[1])`t")
+		} elseif ($cur -and $l -match 'virtual base|\{vbptr\}') {
+			$bases.Add("$cur`tvbase`t0`t")
 		}
 	}
+	[IO.File]::WriteAllLines((Join-Path $Out 'bases.tsv'), $bases)
 
 	# Trusted: a header's static_assert(sizeof(X) == N) names it and N is its compiled size.
 	function Get-Norm([string]$s) { (($s -replace 'RE::', '') -replace '\b(class|struct|union|enum)\s+', '') -replace '\s', '' }
@@ -142,7 +158,7 @@ if ($Build) {
 }
 
 if ($Apply) {
-	foreach ($p in @($Ghidra, $Jdk, $pdb, $classes, (Join-Path $Project "$From.gpr"))) { if (-not (Test-Path -LiteralPath $p)) { throw "not found: $p" } }
+	foreach ($p in @($Ghidra, $Jdk, $pdb, $classes, $basesTsv, (Join-Path $Project "$From.gpr"))) { if (-not (Test-Path -LiteralPath $p)) { throw "not found: $p" } }
 	if (Get-Process java -ErrorAction SilentlyContinue) { throw 'types: a Java process is running (another Ghidra?): wait for it, two of them do not fit in memory' }
 	if (-not (Test-Path -LiteralPath (Join-Path $Project "$To.gpr"))) {
 		Write-Host "types: copying $From to $To"
@@ -157,7 +173,7 @@ if ($Apply) {
 	$env:GHIDRA_MAXMEM = $MaxMem
 	$headless = Join-Path $Ghidra 'support\analyzeHeadless.bat'
 	$log = Join-Path $Out 'apply.log'
-	$line = "call `"$headless`" `"$Project`" $To -process Fallout4.exe -noanalysis -max-cpu 16 -scriptPath `"$PSScriptRoot`" -postScript ApplyTypes.java `"$pdb`" `"$classes`" $binShort `"$CommonLib\include`""
+	$line = "call `"$headless`" `"$Project`" $To -process Fallout4.exe -noanalysis -max-cpu $MaxCpu -scriptPath `"$PSScriptRoot`" -postScript ApplyTypes.java `"$pdb`" `"$classes`" $binShort `"$CommonLib\include`" `"$basesTsv`""
 	$bat = Join-Path $Out 'apply.cmd'
 	Set-Content -LiteralPath $bat -Encoding ascii -Value "@echo off`r`n$line > `"$log`" 2>&1 < nul"
 	Write-Host "types: applying (log: $log)"

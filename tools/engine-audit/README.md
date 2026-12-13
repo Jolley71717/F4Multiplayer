@@ -117,7 +117,10 @@ powershell -ExecutionPolicy Bypass -File tools/engine-audit/types.ps1 -Repo <a c
    the plugin.
 2. **Apply** (`ApplyTypes.java`, on a copy: `fo4full` is copied to `fo4typed` once, the original stays as it was):
    - the PDB's types go into the project's data types under `/CommonLibF4.pdb` (types only: nothing else of that PDB
-     is the game's);
+     is the game's). Ghidra lays each class out with its own members only, its bases' bytes left blank, so each class
+     then gets its bases' members laid in at the compiler's offsets (`bases.tsv`, from the same layout report) and its
+     vtable pointer as `vftable`: `this->formID` reads on an Actor, and `(*this->vftable[0x8c])()` is slot 0x8c (140 in
+     `vtables.tsv`);
    - each function in a trusted class's vtable (the game's own RTTI) gets its first parameter typed as that class and
      named `this`: the most derived class that every vtable holding the function has at offset 0. A body the linker
      shares between unrelated classes gets nothing;
@@ -133,7 +136,10 @@ analyzeHeadless.bat %USERPROFILE%\tools\ghidra-full fo4typed -process Fallout4.e
 
 `-Build` or `-Apply` runs one half. The apply refuses to start while another Java process runs (two big Ghidra heaps
 don't fit in 32 GB); `-MaxMem` sets its heap (default 18G). The names a field gets are CommonLibF4's; a field it calls `padXXX` is one nobody
-has named yet, and a class it hasn't got (or whose size isn't asserted) is still offsets. After a CommonLibF4 update,
+has named yet, and a class it hasn't got (or whose size isn't asserted) is still offsets; so are bitfields (the
+decompiler doesn't read them) and a function nothing attributes to a class. Of the game's ~10,300 RTTI classes
+CommonLibF4 has ~950, so this types the core (forms, references, actors, processes, nodes) and leaves the rest as it
+was. After a CommonLibF4 update,
 build again and apply to a fresh copy (delete `fo4typed`).
 
 ## What it can't check

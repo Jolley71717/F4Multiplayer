@@ -1,9 +1,13 @@
 // ApplyTypes: puts CommonLibF4's class layouts on the analyzed Ghidra project of Fallout4.exe, so the decompiled game
 // reads "this->currentProcess" where it read "*(longlong *)(param_1 + 0x300)" (tools/engine-audit/README.md, "Typed").
-// Arguments: the types PDB and classes.tsv that types.ps1 builds, the Address Library file, CommonLibF4's include folder.
+// Arguments: the types PDB and classes.tsv that types.ps1 builds, the Address Library file, CommonLibF4's include
+// folder, and types.ps1's bases.tsv.
 //
 //   1. The PDB's types (every class CommonLibF4 declares, laid out by the compiler from the headers) go into the
 //      program's data types, under /CommonLibF4.pdb. Nothing else of the PDB is applied: it is not the game's.
+//      Ghidra lays a class out with its own members only (its bases' bytes are left blank), so each class then gets
+//      its bases' members laid in at the offsets the compiler gave them (bases.tsv), and its vtable pointer
+//      ("vftable"): this->formID reads on an Actor, (*this->vftable[0x8c])() calls its slot 0x8c.
 //   2. A class is trusted only when its header static_asserts its size (classes.tsv's last column) and the PDB's layout
 //      has that size.
 //   3. Every function in a trusted class's vtable (the game's own RTTI) gets "this" typed as that class: the class whose
@@ -53,6 +57,7 @@ public class ApplyTypes extends GhidraScript {
 	Map<Long, Set<Long>> zeroBases = new HashMap<>();    // class -> every class it holds at offset 0, itself included
 
 	int typedVirtual, typedMember, typedGlobals, committed, sharedSkipped, untrustedSkipped;
+	int flattened, flattenConflicts;
 
 	@Override
 	public void run() throws Exception {
@@ -61,11 +66,16 @@ public class ApplyTypes extends GhidraScript {
 		Path classes = Paths.get(args[1]);
 		readAddressLibrary(Paths.get(args[2]));
 		Path include = Paths.get(args[3]);
+		Path bases = Paths.get(args[4]);
 		base = currentProgram.getImageBase();
 		dtm = currentProgram.getDataTypeManager();
 
-		loadPdb(pdb);
+		boolean fresh = loadPdb(pdb);
 		indexStructs();
+		if (fresh) {
+			flattenAll(bases);
+			println(String.format("ApplyTypes: %d classes given their bases' members (%d members that didn't fit left out)", flattened, flattenConflicts));
+		}
 		readClasses(classes);
 		println(String.format("ApplyTypes: %d structs from the PDB, %d trusted classes", structs.size(), trusted.size()));
 
@@ -84,10 +94,10 @@ public class ApplyTypes extends GhidraScript {
 
 	// ---- 1. the PDB's types ------------------------------------------------------------------------------------------
 
-	void loadPdb(Path a_pdb) throws Exception {
+	boolean loadPdb(Path a_pdb) throws Exception {
 		if (dtm.getCategory(new CategoryPath(CategoryPath.ROOT, ROOT)) != null) {
 			println("ApplyTypes: the PDB's types are already in (" + ROOT + ")");
-			return;
+			return false;
 		}
 		PdbReaderOptions ro = new PdbReaderOptions();
 		PdbApplicatorOptions ao = new PdbApplicatorOptions();
@@ -111,6 +121,116 @@ public class ApplyTypes extends GhidraScript {
 			}
 		}
 		println("ApplyTypes: PDB types loaded");
+		return true;
+	}
+
+	// Each class with bases or a vtable pointer: its own members (Ghidra's "members only" layout), its vtable pointer, and
+	// each direct base's members (that base laid out the same way first), at the compiler's offsets. Built aside, then
+	// put in place of the PDB's struct (same type, so every pointer to it in other types sees the members too).
+	Map<String, List<String[]>> baseRows = new HashMap<>();
+	Set<String> virtualBases = new HashSet<>();
+	Map<String, StructureDataType> flat = new HashMap<>();
+
+	void flattenAll(Path a_tsv) throws Exception {
+		for (String line : Files.readAllLines(a_tsv, StandardCharsets.UTF_8)) {
+			String[] f = line.split("\t", -1);
+			if (f.length < 4) {
+				continue;
+			}
+			String n = norm(f[0]);
+			if (f[1].equals("vbase")) {
+				virtualBases.add(n);  // a virtual base's place isn't fixed: left as Ghidra laid it out
+			} else {
+				baseRows.computeIfAbsent(n, k -> new ArrayList<>()).add(f);
+			}
+		}
+		for (String n : baseRows.keySet()) {
+			flatten(n);
+		}
+		for (var e : flat.entrySet()) {
+			if (e.getValue() == null) {
+				continue;
+			}
+			structs.get(e.getKey()).replaceWith(e.getValue());
+			flattened++;
+		}
+	}
+
+	StructureDataType flatten(String a_n) {
+		if (flat.containsKey(a_n)) {
+			return flat.get(a_n);
+		}
+		flat.put(a_n, null);  // (a cycle can't happen, but would end here)
+		Structure s = structs.get(a_n);
+		List<String[]> rows = baseRows.get(a_n);
+		if (s == null || rows == null || virtualBases.contains(a_n)) {
+			return null;
+		}
+		StructureDataType f = new StructureDataType(s.getCategoryPath(), s.getName(), s.getLength(), dtm);
+		for (DataTypeComponent c : s.getDefinedComponents()) {
+			if (!filler(c)) {
+				copy(f, c, c.getOffset(), c.getFieldName());
+			}
+		}
+		DataType vft = dtm.getPointer(dtm.getPointer(VoidDataType.dataType));
+		for (String[] r : rows) {
+			int off = Integer.parseInt(r[2]);
+			if (r[1].equals("vfptr")) {
+				put(f, off, vft, "vftable");
+				continue;
+			}
+			String bn = norm(r[3]);
+			Structure b = flatten(bn);
+			if (b == null) {
+				b = structs.get(bn);
+			}
+			if (b == null || virtualBases.contains(bn)) {
+				flattenConflicts++;
+				continue;
+			}
+			for (DataTypeComponent c : b.getDefinedComponents()) {
+				if (filler(c)) {
+					continue;
+				}
+				String name = c.getFieldName();
+				if ("vftable".equals(name) && off + c.getOffset() != 0) {
+					name = "vftable_" + b.getName().replaceAll("[^A-Za-z0-9_]+", "_").replaceAll("_+$", "");  // a secondary base's
+				}
+				copy(f, c, off + c.getOffset(), name);
+			}
+		}
+		flat.put(a_n, f);
+		return f;
+	}
+
+	static boolean filler(DataTypeComponent a_c) {
+		DataType d = a_c.getDataType();
+		if (d instanceof Array a) {
+			d = a.getDataType();
+		}
+		String n = a_c.getFieldName();
+		return d instanceof Undefined || d == DataType.DEFAULT || n != null && n.startsWith("_padding");
+	}
+
+	void copy(StructureDataType a_f, DataTypeComponent a_c, int a_off, String a_name) {
+		try {
+			if (a_c.isBitFieldComponent()) {
+				BitFieldDataType bf = (BitFieldDataType) a_c.getDataType();
+				a_f.insertBitFieldAt(a_off, a_c.getLength(), bf.getBitOffset(), bf.getBaseDataType(), bf.getDeclaredBitSize(), a_name, a_c.getComment());
+			} else {
+				a_f.replaceAtOffset(a_off, a_c.getDataType(), a_c.getLength(), a_name, a_c.getComment());
+			}
+		} catch (Exception e) {
+			flattenConflicts++;
+		}
+	}
+
+	void put(StructureDataType a_f, int a_off, DataType a_dt, String a_name) {
+		try {
+			a_f.replaceAtOffset(a_off, a_dt, a_dt.getLength(), a_name, null);
+		} catch (Exception e) {
+			flattenConflicts++;
+		}
 	}
 
 	// ---- 2. which classes, by name ---------------------------------------------------------------------------------
