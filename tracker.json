@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T21:00:36+00:00",
+ "updated": "2026-12-13T21:17:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1770,7 +1770,7 @@
    "title": "Host leaving a named building (load door to the exterior) takes over a minute to load (Nexus)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
+   "stage": 3,
    "note": "Nothing of ours found waiting in a load; rig timing plan written"
   },
   {
