@@ -334,9 +334,12 @@ namespace AutoSave
 				return false;
 			}
 			const auto kind = saving;
-			// Killed outright: no save of any kind is made of the dead player. Frame takes back an autosave the game holds every
-			// frame they are dead, but the game's update can make one between the death and that frame, and the death's load
-			// would then load a save of a dead player. Here, as SaveGame asks, there is no such gap.
+			// Killed outright: no save of any kind is made of the dead player. The engine's own answer above already refuses
+			// one of a player dying or dead (IsSavingAllowed, +BFB3A0, ID 2228045, reads lifeState 1 and 2 off the player's
+			// ActorState at +0x130), and every save goes through it (SaveGame, +BF9330, ID 2228036, asks it first: quicksaves,
+			// the pause menu's, autosaves, the exit save). What this adds is the rest of Dead(): lifeState 5, which the
+			// game's IsDead counts too (+C73DF0, ID 2229903). Kept here, where every save asks, rather than relied on in
+			// Frame's take-back of a held autosave.
 			if (Dead()) {
 				REX::INFO("Save: {} refused: the player is dead ({})", AutoSaveRules::KindName(kind), LifeFacts());
 				ForgetReplaced(a_manager);
