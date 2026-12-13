@@ -19,13 +19,13 @@ TEST("takeover fight: a copy taken over mid-fight is one mirrored, alive, its we
 	CHECK(!TakeoverFight::MidFight({ .mirrored = true, .dead = true, .weaponDrawn = true, .foughtByUs = true }));
 }
 
-TEST("takeover fight: its fight starts against our player when we hit it, else its old runner's player, else nobody")
+TEST("takeover fight: a fight is started only for one our player fought: against us, else its old runner's player")
 {
 	using TakeoverFight::Foe;
 	CHECK(TakeoverFight::PickFoe(true, true, true) == Foe::kOurPlayer);   // our hit took it over
-	CHECK(TakeoverFight::PickFoe(false, true, true) == Foe::kOldRunner);  // it fought them there
+	CHECK(TakeoverFight::PickFoe(false, true, true) == Foe::kNone);  // weapon out only (alert, a standoff): no fight forced on us
 	CHECK(TakeoverFight::PickFoe(true, false, true) == Foe::kOldRunner);  // our hit, but not hostile to us
-	CHECK(TakeoverFight::PickFoe(false, true, false) == Foe::kOurPlayer);
+	CHECK(TakeoverFight::PickFoe(false, true, false) == Foe::kNone);  // a sneak past it stays a sneak
 	CHECK(TakeoverFight::PickFoe(true, false, false) == Foe::kNone);  // a friendly one we hit: its regen held only
 	CHECK(TakeoverFight::PickFoe(false, false, false) == Foe::kNone);
 }

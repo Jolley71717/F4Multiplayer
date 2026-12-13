@@ -3144,7 +3144,8 @@ namespace NpcSync
 
 		// The takeover of a copy in a fight (TakeoverFight.h), once its own AI runs (after StopMirroring): its fight started the way
 		// Papyrus's Actor.StartCombat does (+10FBD30 -> +C46B90, ID 2229207, with its own tests: neither dead, both with an AI
-		// process), against the foe picked; its regen held from now (HoldRegen).
+		// process; one in a dialogue package (+C959B0, type 0x1C) only against the player), against the foe picked; its regen held
+		// from now (HoldRegen).
 		void StartTakeoverFight(std::uint32_t a_id, const TakeoverFight::Facts& a_fight, std::uint32_t a_oldRunner, Clock::time_point a_now)
 		{
 			if (!TakeoverFight::MidFight(a_fight)) {
@@ -3162,7 +3163,10 @@ namespace NpcSync
 			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn));
 			RE::Actor* target = foe == TakeoverFight::Foe::kOurPlayer ? player : foe == TakeoverFight::Foe::kOldRunner ? standIn : nullptr;
 			bool started = false;
-			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat()) {
+			using InDialoguePackage = bool (*)(RE::Actor*);
+			static REL::Relocation<InDialoguePackage> inDialoguePackage{ REL::ID(2230165) };  // +C959B0: its current package is a dialogue one (type 0x1C)
+			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat() &&
+				(target == player || !inDialoguePackage(actor))) {
 				using StartCombat = void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
 				static REL::Relocation<StartCombat> startCombat{ REL::ID(2229207) };  // the task queue's start-combat +C46B90
 				if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
@@ -3174,7 +3178,7 @@ namespace NpcSync
 			REX::INFO("NpcSync: {:08X} came to us mid-fight from player {} (weapon out there {}, our hit {}): {}; its health regen held until its AI joins the fight", a_id, a_oldRunner,
 				a_fight.weaponDrawn, a_fight.foughtByUs,
 				started ? std::format("its fight started against {} {:08X}", foe == TakeoverFight::Foe::kOurPlayer ? "our player" : "player's stand-in", target->GetFormID()) :
-						  std::string("no foe known to start its fight with"));
+						  std::string("no fight started (only one our player fought gets one, against a foe here)"));
 		}
 
 		// Every frame: each copy taken over mid-fight has its health regen paused again (+D0D2B0, ID 2232004: raised only, capped
