@@ -55,6 +55,10 @@ namespace Party
 	// One player's line of PlayerLines, "" if they're gone.
 	[[nodiscard]] std::string PlayerLine(std::uint32_t a_id);
 	void TeleportToTarget();
+	// Why the last TeleportToTarget started no teleport, in English for the log; "" if it started one.
+	[[nodiscard]] std::string LastTeleportRefusal();
+	// Whether that refusal will come again whenever it is tried (Survival), not one of a moment (a menu, a scene, a memory).
+	[[nodiscard]] bool LastTeleportRefusalLasts();
 
 	// A friend's quest stage would move our player along with them (QuestSync's follow offer): the teleport key now goes
 	// to that friend. Returns the line saying what keeps the teleport from going right now ("" = nothing does).
@@ -65,6 +69,9 @@ namespace Party
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TeleportedTo(std::uint32_t a_id);
 	// A teleport to this friend is on its way (their cell loading): our player isn't beside them until it lands.
 	[[nodiscard]] bool TeleportingTo(std::uint32_t a_id);
+	// A teleport of ours is on its way or not yet landed (its cell loading, or the fall after it watched): false once it has
+	// landed ("landed after the teleport" in the log), or when none was made.
+	[[nodiscard]] bool TeleportLanding();
 	void SendPing();
 
 	// The pings shown on the compass: who pinged (their marker color) and where the target is now, in our player's cell

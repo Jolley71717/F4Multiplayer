@@ -280,6 +280,13 @@ The commands it uses:
   console (F5, F9, Tab, Esc, the Pip-Boy's page keys, favourites and its hotkeys, the console's) never take over. The
   press that takes over may do nothing itself if the game read it first: press it again. Status counts them
   (`letGoes=`, `offThreadAsks=`, `takeovers=`).
+- `follow <player N | N> [travel] [follow] | follow off | follow`, `assist on|off`, `patrol <course> | patrol record
+  [walk|run|sprint|jump|swim] | patrol save <name> | patrol list | patrol clear | patrol off`, `mark [note]`: the
+  play-along bots, for a person who plays a session as a client while two bot games follow them (docs/PLAY-ALONG.md).
+  `follow` is the friend bot above with a follow distance and speed kept on its package, stuck moves, the mod's own
+  travel to a friend where the leader can't be walked to only with `travel` (else it pauses there, walking only), and
+  fights only with `assist on`; `patrol` walks a recorded course in a loop with the virtual pad; `mark` writes `MARK n by player p` to this game's log and every other game's in
+  the session. The hotkeys `iKeyMark` and `iKeyMoveMode` (off unless set) do the same with the dev channel on.
 - `mousedev [fix]`: the game's mouse as Windows feeds it. The game reads the mouse through Raw Input
   (WM_INPUT to its window), and a game that came up behind another window was seen taking keys and never a
   click. The answer gives the raw input registrations (`raw=1:2 flags=0x0 to=game` is the mouse registered

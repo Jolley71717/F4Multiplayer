@@ -44,6 +44,8 @@ namespace Hotkeys
 		Key emotePoint;
 		Key emoteCheer;
 		Key emoteClap;
+		Key mark;      // dev channel only
+		Key moveMode;  // dev channel only
 
 		// For Describe: how often Poll ran, and the last actions it produced.
 		std::uint64_t polls = 0;
@@ -204,6 +206,10 @@ namespace Hotkeys
 		press(emotePoint, settings.keyEmotePoint, Action::kEmotePoint, "emote point");
 		press(emoteCheer, settings.keyEmoteCheer, Action::kEmoteCheer, "emote cheer");
 		press(emoteClap, settings.keyEmoteClap, Action::kEmoteClap, "emote clap");
+		if (settings.devChannel) {  // the play-along keys are a developer's, never a player's (docs/PLAY-ALONG.md)
+			press(mark, settings.keyMark, Action::kMark, "play-along mark");
+			press(moveMode, settings.keyMoveMode, Action::kMoveMode, "play-along movement mode");
+		}
 
 		// Teleport: a tap picks, a hold goes.
 		const bool teleportPhysical = IsDown(settings.keyTeleport);

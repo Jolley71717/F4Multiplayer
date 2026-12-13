@@ -1788,6 +1788,9 @@ namespace Sim
 				unless(false);
 			}
 			break;
+		case MT::kDevMark:
+			unless(Protocol::DecodeDevMark(a_data).has_value());
+			break;
 		case MT::kKillMove:
 			unless(Protocol::DecodeKillMove(a_data).has_value());
 			break;
