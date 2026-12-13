@@ -6,8 +6,17 @@
 // game's MainMenu.swf is left as it is: a mod that replaces it and keeps a Load entry gets ours too.
 namespace UiMainMenuEntry
 {
-	// At plugin load: hooks the main and pause menus' updates (their classes' vtables, by the address library).
+	// At plugin load: hooks the main and pause menus' updates and destructors (their classes' vtables, by the address
+	// library).
 	void Install();
+
+	// Whether a_menu is the main or pause menu that exists now: the one whose update last ran, not yet destroyed. Asks no
+	// menu of the UI, so takes no reference to one. Any thread.
+	[[nodiscard]] bool StillThere(const RE::IMenu* a_menu);
+
+	// Whether either menu's update has run through the hook: until one has (another plugin's AdvanceMovie hook that does
+	// not chain to ours), StillThere knows nothing. Any thread.
+	[[nodiscard]] bool UpdatesSeen();
 
 	// The mouse beside the open multiplayer menu, on the stage both movies share. Any thread. It reaches the main list in that
 	// menu's own update: a row under it is chosen, as a row of the game's own column is; a click on another row closes the

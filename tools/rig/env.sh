@@ -26,7 +26,7 @@ INPUT_PS1=$REPO/tools/input.ps1                                      # real mous
 dc() { local w=$1; shift; bash "$RIG/dcfast.sh" "$w" "$@" 2>/dev/null | tail -1; }
 host() { dc host "$@"; }
 vm() { dc vm "$@"; }
-vmssh() { ssh -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$VM_SSH" "$@" 2>/dev/null | tr -d '\r'; }
+vmssh() { ssh -n -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$VM_SSH" "$@" 2>/dev/null | tr -d '\r'; }
 # the VM's dev channel is reached through an ssh tunnel on 7792 (this PC) to the game's 7790 (the VM). The tunnel lives as
 # long as its ssh, and nothing made it again: on 2026-11-09 (the 0.16.1-rc1 soak) the VM stalled for about 36 s in its graphics
 # driver, the tunnel's ssh ended with it, and every VM call after was "Connection refused" on 7792 though the VM's game
@@ -38,7 +38,7 @@ tunnel_pid() { netstat -ano 2>/dev/null | tr -d '\r' | awk '$2 == "127.0.0.1:779
 # ends instead of staying as a session that forwards nothing; BatchMode: never a prompt.
 tunnel() {
 	local i; [ -n "$(tunnel_pid)" ] && return 0
-	(ssh -i "$VM_KEY" -N -L 7792:127.0.0.1:7790 -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ConnectTimeout=20 "$VM_SSH" >/dev/null 2>&1 &)
+	(ssh -n -i "$VM_KEY" -N -L 7792:127.0.0.1:7790 -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ConnectTimeout=20 "$VM_SSH" >/dev/null 2>&1 &)
 	for i in $(seq 1 20); do sleep 0.5; [ -n "$(tunnel_pid)" ] && return 0; done; return 1
 }
 # tunnel_restart: the ssh that holds 7792 is ended (only an ssh.exe: anything else on the port is left alone, and fails) and
