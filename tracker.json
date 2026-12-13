@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T07:51:46+00:00",
+ "updated": "2026-12-13T08:01:33+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4171,6 +4171,14 @@
    "note": "Built for the next release, experimental and off by default (bDownedCrawl); the crawl itself is untested.",
    "pr": 165,
    "desc": "Players asked to be able to crawl while downed, to reach a friend or cover. The next release adds an experimental host setting, bDownedCrawl, off by default. With it on, a downed player crawls slowly with the movement keys; a wall, ledge, railing or lack of ground stops it, and so does being within helping range of a friend. We could only test that the setting reaches every game, not the crawling itself."
+  },
+  {
+   "id": "jhorh",
+   "title": "Quest classifier: read scenes and dialogue, so talk-driven stages (base game and mods like America Rising 2) can be judged",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "jhyj",
