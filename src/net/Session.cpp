@@ -1392,6 +1392,7 @@ namespace Session
 			EncounterRuns::SetLocalPlayer(0);
 			Storage::OnDisconnected();  // before WorldSync forgets: the session's things leave a friend's copy we view
 			RemotePlayers::RemoveAll();
+			WorldSync::RestoreLiftsNow("the session's end");  // before Reset forgets them: no NPC is left unprotected for good
 			WorldSync::Reset();
 			CopyWatch::DropPlayerHits(false);  // the rig's `hitevents off` ends with the session: the next one hears our hits
 			SessionSteps::OnDisconnected(WorldSync::Loot());

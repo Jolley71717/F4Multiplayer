@@ -132,6 +132,11 @@ namespace WorldSync
 	// returns (ahead of a load's request, so the server numbers it before answering).
 	void FlushLoot();
 
+	// Before a save or a load, and at the session's end: every protection lifted for a kill not put back yet
+	// (CopyKill::RestoresLift) is put back now, so no save holds a quest NPC unprotected. A kill the console has not run yet
+	// leaves the NPC standing and is tried again (CopyKill::Book), which lifts it again. a_why: for the log.
+	void RestoreLiftsNow(std::string_view a_why);
+
 	// WorkshopSync is about to remove our copy of a container someone built: what it shows of the session's loot of the piece
 	// comes out of it first (that is in the piece, in its builder's game), so only our player's own things go to their pockets.
 	// False when what in it is our player's can't be known (BuiltHolders::Book::Unsure): nothing in it is to go to them.

@@ -4048,8 +4048,9 @@ namespace WorldSync
 	{
 		// Every frame (Frame): the protections lifted for a kill are put back as they were once the console's walk has run that
 		// kill (CopyKill::RestoresLift): a reference's override is kept in the save, and one brought back to life later (a death
-		// undone, a quest's resurrect) is protected as before. One gone meanwhile is forgotten.
-		void RestoreLifts(Clock::time_point a_now)
+		// undone, a quest's resurrect) is protected as before. One gone meanwhile is forgotten. a_all: every one now, whatever its
+		// wait (RestoreLiftsNow): a kill not run yet stands, and is tried again (CopyKill::Book), lifting it again.
+		void RestoreLifts(Clock::time_point a_now, bool a_all = false)
 		{
 			if (lifts.empty()) {
 				return;
@@ -4058,7 +4059,7 @@ namespace WorldSync
 			constexpr std::size_t                        PROTECTED_OVERRIDE = 0x19;   // ExtraEssentialProtected's byte (KillNamingNoKiller)
 			for (auto it = lifts.begin(); it != lifts.end();) {
 				++it->second.frames;
-				if (!CopyKill::RestoresLift(it->second.frames, a_now - it->second.at)) {
+				if (!a_all && !CopyKill::RestoresLift(it->second.frames, a_now - it->second.at)) {
 					++it;
 					continue;
 				}
@@ -4074,6 +4075,16 @@ namespace WorldSync
 				it = lifts.erase(it);
 			}
 		}
+	}
+
+	void RestoreLiftsNow(std::string_view a_why)
+	{
+		if (lifts.empty()) {
+			return;
+		}
+		const auto pending = lifts.size();
+		RestoreLifts(Clock::now(), true);
+		REX::INFO("WorldSync: {} protection(s) lifted for a kill put back at {}", pending, a_why);
 	}
 
 	bool ToldDead(std::uint32_t a_refId)
@@ -4578,7 +4589,7 @@ namespace WorldSync
 	{
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
 		dead.Reset(Clock::now());
-		lifts.clear();  // a load brings each override back from its save; a session end within a lift's 250 ms leaves that one lifted on a corpse
+		lifts.clear();  // put back before (RestoreLiftsNow: the session's end, a load); after a load an id may name another reference
 		raises.Clear();
 		standUps.Clear();
 		raisesHeldLogged.clear();
