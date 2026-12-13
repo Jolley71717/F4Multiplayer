@@ -302,3 +302,35 @@ TEST("copy kill: a retry waits while our copy is a ghost (counted as out of the 
 	CHECK(book.Judge(WOLFGANG, STANDING, t0 + 300ms) == Verdict::kKill);
 	CHECK(book.Tries(WOLFGANG) == 1);
 }
+
+TEST("copy kill: a quest script's deferred kill is ended for a death its owner's game made, never for one our game runs")
+{
+	// MS13 holds Paul Pembroke under a deferred kill (+CD5A30): the engine's kill only raises the count while it is set.
+	// The host's game killed him: the friend's copy has the deferral ended first, so the kill lands.
+	CHECK(CopyKill::EndsDeferredKill(1, true));
+	CHECK(CopyKill::EndsDeferredKill(4, true));  // earlier tries raised the count
+	// Ours to run: the deferral is our quest script's, ended by its own EndDeferredKill.
+	CHECK(!CopyKill::EndsDeferredKill(1, false));
+	// None: nothing to end.
+	CHECK(!CopyKill::EndsDeferredKill(0, true));
+	// The engine's end (+D3C440) kills naming the player only from a count above 1: set to 1 first, it kills nobody.
+	static_assert(CopyKill::DEFERRED_COUNT_BEFORE_END == 1);
+}
+
+TEST("copy kill: a lifted protection is put back only once the console's walk has run the queued kill")
+{
+	// Console_ExecuteCommand only queues the kill; put back right after it, the override was gone when the kill ran.
+	CHECK(!CopyKill::RestoresLift(0, 0ms));
+	CHECK(!CopyKill::RestoresLift(1, 1s));  // one frame: our frame may have come before the walk
+	CHECK(!CopyKill::RestoresLift(CopyKill::LIFT_FRAMES, 10ms));  // frames far faster than a game's: held a moment more
+	CHECK(CopyKill::RestoresLift(CopyKill::LIFT_FRAMES, CopyKill::LIFT_HOLD));
+	CHECK(CopyKill::RestoresLift(10, 2s));
+}
+
+TEST("copy kill: a lift is put back only while the override still holds our lifted value")
+{
+	static_assert(CopyKill::LIFTED_OVERRIDE == 2);  // OverrideProtected(false): (0 ^ 1) + 1
+	CHECK(CopyKill::PutsBackLift(2));
+	CHECK(!CopyKill::PutsBackLift(1));  // a quest's SetProtected(true) since: it stands
+	CHECK(!CopyKill::PutsBackLift(0));
+}

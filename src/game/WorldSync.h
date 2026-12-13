@@ -102,10 +102,12 @@ namespace WorldSync
 	[[nodiscard]] bool HealthWithoutEnd(RE::Actor* a_actor);
 	// Kills it with the console's `kill` (the engine's death path: animation, ragdoll, the quests' and scripts' death
 	// events), which names no killer: no experience, crime or kill of our player's. A protected one (only the player may
-	// kill it) has its protection overridden on the reference for this one kill and put back as it was at once (CopyKill.h);
+	// kill it) has its protection overridden on the reference for this one kill and put back as it was once the console's walk has run it (CopyKill::RestoresLift);
 	// an essential one is left as the engine has it (only knocked down). a_mayLift false: never lifted (a protected one is
-	// only knocked down). Main thread. True when its protection was lifted.
-	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true);
+	// only knocked down). a_ownersDeath: the owning game made this death already (a copy of an NPC another game runs, or
+	// nobody does), so a deferred kill a quest script of ours holds it under is ended first, the engine's way
+	// (CopyKill::EndsDeferredKill). Main thread. True when its protection was lifted.
+	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true, bool a_ownersDeath = false);
 	// Whether we know a_refId dead from another game's word (its report, or the session's dead list), not from our own
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
@@ -129,6 +131,11 @@ namespace WorldSync
 	// now, while the world they were made in stands, and what is the session's joins what TakeOutgoing
 	// returns (ahead of a load's request, so the server numbers it before answering).
 	void FlushLoot();
+
+	// Before a save or a load, and at the session's end: every protection lifted for a kill not put back yet
+	// (CopyKill::RestoresLift) is put back now, so no save holds a quest NPC unprotected. A kill the console has not run yet
+	// leaves the NPC standing and is tried again (CopyKill::Book), which lifts it again. a_why: for the log.
+	void RestoreLiftsNow(std::string_view a_why);
 
 	// WorkshopSync is about to remove our copy of a container someone built: what it shows of the session's loot of the piece
 	// comes out of it first (that is in the piece, in its builder's game), so only our player's own things go to their pockets.

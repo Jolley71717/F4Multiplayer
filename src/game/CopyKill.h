@@ -17,7 +17,7 @@
 // protected one stood on, though the report was taken as applied: a Railroad job's courser (RRR07's CourserTarget, a
 // protected alias) the host killed stood alive in the other game, where its alias holds our copy (rig, 2026-11-12). Naming
 // our player as the killer would make it our player's kill (experience, a crime); the reference's protection is overridden
-// for the kill instead and put back right after it (WorldSync::KillNamingNoKiller: clearing the flag alone was undone by
+// for the kill instead and put back once the console has run it (RestoresLift; WorldSync::KillNamingNoKiller: clearing the flag alone was undone by
 // that working out; read from the 1.11.240 disassembly, not yet seen in a game). A kill that leaves it standing is tried again.
 //
 // And a kill made when it can't land (a loading screen, the copy not loaded yet) was lost for good: the report marks the
@@ -78,6 +78,52 @@ namespace CopyKill
 	{
 		return a_protected && !a_essential;
 	}
+
+	// A deferred kill (read from the 1.11.240 code, not yet seen in a game). A quest script's Actor.StartDeferredKill
+	// (+CD59D0, ID 2231154) sets the actor's MiddleHighProcessData::deferredKill (+0x488) to 1 and ORs its flag into
+	// scriptDeferredKill (+0x4B5). While it is set, the engine's kill (+CA00C0, ID 2230339) asks +CD5A30 (ID 2231157) first
+	// and kills nothing: it only raises the count and plays the dying stagger (+CD59F0 -> +D3C340, ID 2232520) and queues a
+	// TESDeferredKillEvent. The death lands only at Actor.EndDeferredKill (+CD5A10, ID 2231156 -> +D3C440, ID 2232521): with
+	// the flag matching, it zeroes the count and the flag and, if the count was above 1, kills with the player as killer
+	// (+C61800). So a protected NPC killed in the host's game stood alive in the friend's, where the same quest held it so
+	// (MS13's Paul Pembroke; a radiant courser died there only as its quest stopped), whatever protection we lifted.
+	// The deferral is ended before our kill (WorldSync::KillNamingNoKiller) only for a death the owning game made already
+	// (a_ownersDeath): a copy of an NPC another game runs, or nobody does. One our game runs keeps its script's deferral.
+	constexpr bool EndsDeferredKill(std::uint32_t a_deferredKill, bool a_ownersDeath)
+	{
+		return a_deferredKill != 0 && a_ownersDeath;
+	}
+
+	// The lifted protection is put back only once the console's kill has run. Console_ExecuteCommand (+1036250, ID 2248537)
+	// only queues the command; Main::OnIdle's walk (Console_RunQueuedCommands +1036880, ID 2248538, called at +C34794) runs
+	// it once a frame. Put back right after the queueing, as it was, the override was gone before the kill ran, and a
+	// protected copy was only knocked down. Held instead for LIFT_FRAMES of our frames and LIFT_HOLD both, so at least one
+	// walk ran in between whichever side of the walk our frame runs on (one more frame for a command held through a walk).
+	inline constexpr std::uint32_t LIFT_FRAMES = 3;
+	inline constexpr auto          LIFT_HOLD = std::chrono::milliseconds(250);
+
+	constexpr bool RestoresLift(std::uint32_t a_framesSince, Clock::duration a_since)
+	{
+		return a_framesSince >= LIFT_FRAMES && a_since >= LIFT_HOLD;
+	}
+
+	// The value our lift leaves in ExtraEssentialProtected's override byte (+0x19): ExtraDataList::OverrideProtected
+	// (+292AA0, ID 2190654) writes (protected ^ 1) + 1, so 2 (not protected) for our lift and 1 for a script's
+	// Actor.SetProtected(true) (+10FB4D0, ID 2251650, which calls it the same way, then CalculateEssentialProtected).
+	inline constexpr std::uint8_t LIFTED_OVERRIDE = 2;
+
+	// Whether the override is put back as it was before our lift: only while it still holds our lifted value. A script that
+	// set it again during the wait (SetProtected(true): 1) keeps what it set. A SetProtected(false) then writes the same 2 as
+	// ours and can't be told apart: it is put back too, as one made before our lift would have been. SetEssential sets the
+	// base's flag, which the put-back does not touch.
+	constexpr bool PutsBackLift(std::uint8_t a_override)
+	{
+		return a_override == LIFTED_OVERRIDE;
+	}
+
+	// The count the deferral is set to before the engine's end runs: 1, so the end only clears it and kills nobody (above 1
+	// it kills naming our player, whose kill it was not: each kill tried meanwhile raised it). Our console kill follows.
+	inline constexpr std::uint32_t DEFERRED_COUNT_BEFORE_END = 1;
 
 	// A data-file NPC's death another game reported (WorldSync), unlike our copy of a friend's runtime NPC (Spawns: the copy
 	// stands in for the friend's actor, so its death follows whatever killed it there). Our reference is our own story's:
