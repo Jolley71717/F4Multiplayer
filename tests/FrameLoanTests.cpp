@@ -971,15 +971,13 @@ TEST("frame loan: a core with no charge noted is a full one, and matches one at 
 	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
 }
 
-TEST("frame loan: a core is the borrower's own only by its id and with no name, and a stack is found by that")
+TEST("frame loan: a core is the borrower's own only as a fusion core and with no name, and a stack is found by that")
 {
 	using FrameLoan::IsOwnCore;
 	using FrameLoan::IsStackOf;
-	CHECK(IsOwnCore(ORDINARY, false));
-	CHECK(IsOwnCore(NO_STEAL, false));
-	CHECK(!IsOwnCore(ORDINARY, true));  // the owner's lent core is named
-	CHECK(!IsOwnCore(NO_STEAL, true));
-	CHECK(!IsOwnCore(0x0001F66B, false));  // other ammunition
+	CHECK(IsOwnCore(true, false));   // a fusion core (the battery keyword), unnamed: either of the game's, or a mod's
+	CHECK(!IsOwnCore(true, true));   // the owner's lent core is named
+	CHECK(!IsOwnCore(false, false));  // other ammunition, or any other item
 	const CoreStack want{ ORDINARY, 1, 0.5f };
 	CHECK(IsStackOf(want, ORDINARY, false, 0.5f));
 	CHECK(!IsStackOf(want, ORDINARY, true, 0.5f));  // named: the owner's
@@ -1077,8 +1075,24 @@ TEST("frame loan: a core in the copy that no activate put there is never given t
 	// One went from them and a core of another base stands in the copy: none given back for it.
 	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, { { NO_STEAL, 1, 1.0f } }).empty());
 	// The owner's lent core is named, so it is never read as theirs, and the stack match refuses it.
-	CHECK(!FrameLoan::IsOwnCore(NO_STEAL, true));
+	CHECK(!FrameLoan::IsOwnCore(true, true));
 	CHECK(!FrameLoan::IsStackOf({ NO_STEAL, 1, 1.0f }, NO_STEAL, true, 1.0f));
+}
+
+TEST("frame loan: a mod's fusion core (a MISC with the battery keyword) moved into the copy goes back to our player, as the game's own do")
+{
+	// The lost-core class the game's own two were fixed for, with a core no id test knew: its base is just another base
+	// to CoresMoved and CoresToGiveBack once the battery keyword has called it a core (CoreStacksOf).
+	constexpr std::uint32_t MOD_CORE = 0x0A000801;
+	const auto              moved = FrameLoan::CoresMoved({ { MOD_CORE, 2, 1.0f } }, { { MOD_CORE, 1, 1.0f } }, { { MOD_CORE, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].base == MOD_CORE);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { MOD_CORE, 1, 1.0f } }).give) == 1);
+	CHECK(FrameLoan::IsStackOf({ MOD_CORE, 1, 1.0f }, MOD_CORE, false, 1.0f));
+	CHECK(!FrameLoan::IsStackOf({ MOD_CORE, 1, 1.0f }, MOD_CORE, true, 1.0f));  // the owner's, named
+	// A kit lends it as its core, the first of two.
+	std::vector<FrameLoan::KitStack> stacks{ { .piece = true, .fits = true }, { .core = true, .fits = true }, { .core = true, .fits = true } };
+	CHECK(FrameLoan::PickKit(stacks).size() == 2);
 }
 
 TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")

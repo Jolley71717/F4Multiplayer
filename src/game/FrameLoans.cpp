@@ -5,6 +5,7 @@
 #include "Text.h"
 #include "game/Equipment.h"
 #include "game/FrameLoan.h"
+#include "game/GearFacts.h"
 #include "game/Hud.h"
 #include "game/InventoryStacks.h"
 #include "game/ItemCopies.h"
@@ -353,11 +354,21 @@ namespace FrameLoans
 			return text && !text->displayName.empty() ? std::string{ text->displayName.c_str() } : std::string{};
 		}
 
-		// The fusion cores a frame runs on (FrameLoan::IsCoreId: the ordinary one and the no-steal one a frame found in the
-		// world holds). Never any other ammunition: a frame holds whatever its owner stored in it (the Transfer menu).
+		// The fusion cores a frame runs on, as the engine knows one: an AMMO, MISC or ALCH with its battery keyword
+		// (PowerArmor::IsPowerArmorBattery, +987DF0, ID 2219422, through GearFacts). The engine's power armor code asks the
+		// same of a frame's inventory to find its core (+991E20, ID 2219516; +9906B0, ID 2219493: an ARMO is a piece, a
+		// battery a core) and of the wearer's to load the next one (+98C920, ID 2219455, and +987DB0, ID 2219421: a count of
+		// the items with the battery keyword). So a mod's core is lent, kept and given back as the game's own two are. Never
+		// any other item: a frame holds whatever its owner stored in it (the Transfer menu). Where the keyword and today's
+		// id test (FrameLoan::IsCoreId) differ, the form is logged once (GearFacts::Shadow).
 		bool IsCore(const RE::TESBoundObject* a_object)
 		{
-			return a_object && a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID());
+			if (!a_object) {
+				return false;
+			}
+			const bool core = GearFacts::IsFusionCore(a_object);
+			GearFacts::Shadow(a_object, GearClass::Question::kFusionCore, a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID()));
+			return core;
 		}
 
 		// A frame's power armor piece, or a fusion core.
@@ -623,7 +634,7 @@ namespace FrameLoans
 		}
 
 		// Every stack of fusion cores a_ref holds that is not named (the owner's lent core always is): its base, how many,
-		// and its charge.
+		// and its charge. Every AMMO, MISC and ALCH is asked, as the engine asks them (IsCore).
 		std::vector<FrameLoan::CoreStack> CoreStacksOf(RE::TESObjectREFR* a_ref)
 		{
 			std::vector<FrameLoan::CoreStack> out;
@@ -633,12 +644,13 @@ namespace FrameLoans
 			}
 			RE::BSAutoReadLock l{ list->rwLock };
 			for (auto& item : list->data) {
-				if (!item.object || item.object->GetFormType() != RE::ENUM_FORM_ID::kAMMO) {
+				if (!item.object || !GearFacts::BatteryType(item.object)) {
 					continue;
 				}
-				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+				const bool core = IsCore(item.object);
+				for (auto stack = item.stackData.get(); core && stack; stack = stack->nextStack.get()) {
 					const auto extra = stack->extra.get();
-					if (!FrameLoan::IsOwnCore(item.object->GetFormID(), !NameOf(extra).empty()) || stack->count <= 0) {
+					if (!FrameLoan::IsOwnCore(core, !NameOf(extra).empty()) || stack->count <= 0) {
 						continue;
 					}
 					out.push_back({ .base = item.object->GetFormID(),
@@ -2059,9 +2071,11 @@ namespace FrameLoans
 			if (!object || !ItemCopies::Placeable(made)) {
 				continue;  // the return says nothing of it: the owner's stays as it is
 			}
-			// Only what a frame is lent with (FrameLoan::PickKit): power armor pieces, and one fusion core (ammunition), each
-			// slot once. Anything else a kit names is not made.
-			const bool core = object->GetFormType() == RE::ENUM_FORM_ID::kAMMO;
+			// Only what a frame is lent with (FrameLoan::PickKit): power armor pieces, and one fusion core, each slot once.
+			// Anything else a kit names is not made. The core is the owner's word (its tag): our game never classes it again,
+			// as two games with different versions of a mod could disagree. Only its form type is checked, one a battery can
+			// be (AMMO, MISC, ALCH: +987DF0).
+			const bool core = GearFacts::BatteryType(object);
 			const bool kind = item.core ? core && !coreMade : !core && Equipment::IsPowerArmorPiece(object) && !Equipment::IsFrameItem(object);
 			if (!kind || std::ranges::any_of(borrowed.tags, [&](const FrameLoan::Tag& a_tag) { return a_tag.slot == item.slot; })) {
 				REX::WARN("FrameLoans: player {}'s kit names {:08X} in slot {}, which a frame is not lent with; not made", a_lending.ownerId, item.base, item.slot);
