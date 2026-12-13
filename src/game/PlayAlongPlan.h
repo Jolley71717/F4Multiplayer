@@ -30,7 +30,7 @@ namespace PlayAlongPlan
 {
 	using Clock = std::chrono::steady_clock;
 
-	inline constexpr std::string_view FOLLOW_USAGE = "usage: follow <player N | N> [travel|follow] | follow off | follow";
+	inline constexpr std::string_view FOLLOW_USAGE = "usage: follow <player N | N> [travel] [follow] | follow off | follow (travel: the mod's travel to the leader where no walk reaches them; follow: the engine's Follow procedure, unsafe)";
 	inline constexpr std::string_view ASSIST_USAGE = "usage: assist on|off | assist";
 	inline constexpr std::string_view PATROL_USAGE =
 		"usage: patrol <course> | patrol off | patrol record [walk|run|sprint|jump|swim] | patrol save <name> | patrol clear | patrol list | patrol";
@@ -78,6 +78,7 @@ namespace PlayAlongPlan
 		Kind          kind = Kind::kStatus;
 		std::uint32_t player = 0;
 		bool          followProcedure = false;  // the engine's Follow procedure instead of Travel (FriendBotPlan::Mode)
+		bool          allowTravel = false;      // the mod's travel to a friend where no walk reaches the leader (off: it pauses)
 	};
 
 	inline std::variant<FollowCommand, std::string> ParseFollow(std::string_view a_args)
@@ -109,15 +110,20 @@ namespace PlayAlongPlan
 		command.kind = FollowCommand::Kind::kOn;
 		command.player = *id;
 		++next;
-		if (next < words.size()) {
-			if (words[next] != "travel" && words[next] != "follow") {
-				return error(std::format("'{}' is neither travel nor follow", words[next]));
+		// What follows the player, in any order: "travel" lets it use the mod's travel to a friend (the teleport key's
+		// hold) where no walk can reach the leader; "follow" gives the engine's Follow procedure instead of Travel.
+		bool seenTravel = false;
+		bool seenFollow = false;
+		for (; next < words.size(); ++next) {
+			if (words[next] == "travel" && !seenTravel) {
+				seenTravel = true;
+				command.allowTravel = true;
+			} else if (words[next] == "follow" && !seenFollow) {
+				seenFollow = true;
+				command.followProcedure = true;
+			} else {
+				return error(std::format("'{}' is neither travel nor follow, or said twice", words[next]));
 			}
-			command.followProcedure = words[next] == "follow";
-			++next;
-		}
-		if (next != words.size()) {
-			return error("too many words");
 		}
 		return command;
 	}

@@ -229,7 +229,7 @@ namespace PlayAlong
 			return "follow off; " + FriendBot::FollowStatus();
 		case PlayAlongPlan::FollowCommand::Kind::kOn:
 			StopPatrol("follow");
-			return FriendBot::Follow(command.player, command.followProcedure);
+			return FriendBot::Follow(command.player, command.followProcedure, command.allowTravel);
 		}
 		return {};
 	}

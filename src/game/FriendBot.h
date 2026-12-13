@@ -17,9 +17,10 @@ namespace FriendBot
 
 	// Play-along's follow (PlayAlongPlan.h, the dev command `follow`, PlayAlong.cpp): the bot on after player a_player, with
 	// the follow distance and speed kept on the package, stuck moves, the mod's own travel where the leader can't be walked
-	// to, off when the leader leaves the session, and fights only with assist on. A Travel package by default, the engine's
+	// to only with a_allowTravel (else it pauses there, walking only), off when the leader leaves the session, and fights
+	// only with assist on. A Travel package by default, the engine's
 	// Follow procedure with a_followProcedure (FriendBotPlan::Mode: unsafe). Main thread.
-	std::string Follow(std::uint32_t a_player, bool a_followProcedure);
+	std::string Follow(std::uint32_t a_player, bool a_followProcedure, bool a_allowTravel);
 	// Play-along's follow off (a no-op unless it is on): the player let go of at once.
 	void StopFollow(std::string_view a_why);
 	[[nodiscard]] bool Following();

@@ -162,7 +162,6 @@ namespace FriendBot
 		Clock::time_point                   padBusyUntil{};          // a stuck move holds the pad: Release leaves it alone until then
 		Clock::time_point                   nextDraw{};
 		std::uint32_t                       draws = 0;
-		std::uint32_t                       travelsMade = 0;
 		constexpr auto                      DRAW_EVERY = std::chrono::milliseconds(1500);
 		constexpr float                     STUCK_MARGIN = 150.0f;  // past the gap by this much, the bot should be moving
 		constexpr auto                      STUCK_HOLD = std::chrono::milliseconds(900);   // a stuck move's time off the package
@@ -613,8 +612,8 @@ namespace FriendBot
 				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven.load(), madePackage, packagesMade,
 				door ? std::format("{:08X}", door->ref) : std::string{ "none" }, doorsUsed, target ? std::format("{:08X}", *target) : std::string{ "none" }, aimFrames,
 				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine) +
-			       (bot.Along() ? std::format(" along=on assist={} speed={} stuck={} giveUps={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed),
-									  unstick.Times(), unstick.GiveUps(), travelsMade, draws) :
+			       (bot.Along() ? std::format(" along=on assist={} speed={} stuck={} giveUps={} travel={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed),
+									  unstick.Times(), unstick.GiveUps(), bot.TravelAllowed() ? "on" : "off", bot.Travels(), draws) :
 			                      std::string{});
 		}
 	}
@@ -656,7 +655,7 @@ namespace FriendBot
 		return Status();
 	}
 
-	std::string Follow(std::uint32_t a_player, bool a_followProcedure)
+	std::string Follow(std::uint32_t a_player, bool a_followProcedure, bool a_allowTravel)
 	{
 		if (!Config::Get().devChannel) {
 			return "error: follow is dev channel only";
@@ -670,10 +669,11 @@ namespace FriendBot
 		speed = PlayAlongPlan::Speed::kWalk;
 		unstick.Reset();
 		Log(bot.TurnOn(a_player));
-		bot.SetAlong(true);
+		bot.SetAlong(true, a_allowTravel);
 		const auto mode = bot.SetMode(a_followProcedure ? FriendBotPlan::Mode::kFollow : FriendBotPlan::Mode::kTravel);
-		Log(std::format("play-along: following player {} {} package, {} u behind, assist {}", a_player,
-			a_followProcedure ? "on the engine's Follow procedure (unsafe: FriendBotPlan::Mode)" : "on a Travel", keep.gap, assist ? "on" : "off"));
+		Log(std::format("play-along: following player {} {} package, {} u behind, assist {}, {}", a_player,
+			a_followProcedure ? "on the engine's Follow procedure (unsafe: FriendBotPlan::Mode)" : "on a Travel", keep.gap, assist ? "on" : "off",
+			a_allowTravel ? std::format("the mod's travel where no walk reaches them ({} at most)", FriendBotPlan::TRAVEL_TRIES) : std::string{ "walking only" }));
 		return std::format("following player {} ({}); {}", a_player, mode, Status());
 	}
 
@@ -873,7 +873,6 @@ namespace FriendBot
 			// The mod's own way to a friend, as the teleport key's hold does it (Party::TeleportTo: its checks, then a coc or
 			// cow to them; the landing is a load, which the bot waits through). A player's own travel, not the bot's.
 			Release("the mod's travel to the leader");
-			++travelsMade;
 			Party::TeleportTo(bot.Player());
 			break;
 		case Action::kFight:

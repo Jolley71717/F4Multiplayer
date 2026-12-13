@@ -26,7 +26,8 @@ of it is read, in a game without the dev channel. The code is `src/game/PlayAlon
    movement mode, `iKeyMoveMode = 6D` (numpad -).
 2. Host a session on PC A; join it from the VM, then from the person's PC. Each game's player list says which player
    number the person is (`player N`; the bots' dev channel answers `status` and `net` with it too).
-3. On each bot: `follow N` (N the person's number), and `assist on` if it should fight. From the rig's tools that is
+3. On each bot: `follow N` (N the person's number; walking only, add `travel` to let it teleport where no walk reaches
+   the person), and `assist on` if it should fight. From the rig's tools that is
    `dc host "follow 3"`, `dc vm "follow 3"`, `dc host "assist on"` (tools/rig/env.sh), or `tools/devctl.ps1 "follow 3"`
    on the machine itself.
 4. Play. Press the mark key whenever something looks wrong (or right, to compare later). `follow off` on a bot stops it.
@@ -36,24 +37,30 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
 
 ## The commands (dev channel)
 
-- `follow <player N | N> [travel|follow]`: follow that player. `follow off` stops; `follow` alone gives the state (the
-  friend bot's status line with `along=on assist= speed= stuck= travels=`).
+- `follow <player N | N> [travel] [follow]`: follow that player, walking only unless `travel` is given (below). `follow off` stops;
+  `follow` alone gives the state (the friend bot's status line with `along=on assist= speed= stuck= travel=on|off
+  travels=`).
   - **How it moves.** The engine's own AI movement, as it moves a companion or an NPC: the player is AI-driven
     (`Game.SetPlayerAIDriven`, PlayerCharacter::SetAIControlledPackage) and given a package the engine makes for the
     player itself, a Travel package to the leader's stand-in, made again as the leader moves. The engine's Travel
     procedure asks for a path on the navmesh and the actor's path follower walks it (stairs, doors in the way, around
     obstacles). `follow N follow` uses the engine's Follow procedure instead, which crashed a friend's game once a
-    stand-in went (FriendBotPlan.h); it is there to look into that, not to play on. Never a teleport: what moves the
-    player is the game's movement.
+    stand-in went (FriendBotPlan.h); it is there to look into that, not to play on. Without `travel`, never a teleport:
+    what moves the player is the game's movement.
   - **Distance and speed.** The package's location radius is the follow distance (300 units; 450 behind a leader in power
     armor), so the engine itself stops the player that far off. The package's preferred speed is chosen by how far behind
     the bot is: walk near, jog from 600, run from 1100. The engine's packages have no sprint.
   - **Doors.** When the leader's state names another cell, the bot walks to where it last saw them, picks the load door
     there that leads where they went and activates it, as E does.
   - **Fast travel, out of range.** Where the leader can't be walked to (no door leads where they went, the door does not
-    take the bot through, the leader's stand-in has been out of the loaded area for 8 s, or the bot was never where the
-    leader is), the bot uses the mod's own travel to a friend: the teleport key's hold (Party::TeleportTo, its checks and
-    all). At most 3 times, 20 s apart, then it stops following and logs why.
+    take the bot through, the leader's stand-in is out of the loaded area, or the bot was never where the leader is), the
+    bot pauses, lets go of its player and logs why (`paused: ... (walking only: ...)`). It follows again by itself once
+    a walk reaches the leader: their stand-in near again, or a door to where they are found.
+  - **The mod's travel, only when asked: `follow N travel`.** This is a teleport, not movement: the mod's own travel
+    to a friend, the teleport key's hold (Party::TeleportTo, its checks and all), used in the cases above (out of range
+    after 8 s, no door after 2 s, at once where the leader was never seen). At most 3 for each `follow` command, 20 s
+    apart, however often the leader is reached between; then the bot pauses as without it. Leave it off for any run
+    whose movement is being measured (the rig's rules count only real movement), and say in the report that it was on.
   - **Power armor, vertibirds.** In power armor: followed on foot from further off. In the air for more than 2.5 s (a
     vertibird): the bot stays near on the ground below, 1200 units measured flat, and does not count itself stuck.
   - **Stuck.** Farther than the distance and not 48 units further on in 4 s: a jump, a sidestep left, a jump, a sidestep
@@ -115,9 +122,10 @@ The lines just before a mark in each log are what each game was doing at that mo
 - Pick up, loot, trade, build, or press anything but a load door: they only follow, fight and walk courses.
 - Sprint while following (the engine's packages walk, jog or run), or follow into the air: in a vertibird the bot stays
   on the ground below.
-- Follow a script's move of the leader that leaves no door behind it, except by the mod's travel to a friend (which a
-  quest scene, a memory or survival difficulty refuse, as for any player).
-- Swim after the leader where the navmesh gives no path through the water: it waits on the shore, or travels.
+- Follow a script's move of the leader that leaves no door behind it, except with `follow N travel` (the mod's travel,
+  which a quest scene, a memory or survival difficulty refuse, as for any player).
+- Swim after the leader where the navmesh gives no path through the water: it waits on the shore (or, with `travel`,
+  travels).
 - Get unstuck everywhere: after the moves above it pauses and tries again, and logs `stuck`.
 - Read a person's mind: assist fights what the leader aims at or what attacks them; an enemy the leader ignores and that
   ignores both is left alone.
