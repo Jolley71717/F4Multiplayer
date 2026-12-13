@@ -47,7 +47,7 @@ namespace GearClass
 		FormType      type = FormType::kOther;
 		std::uint32_t id = 0;          // for the log only: never a rule
 		bool          runtime = false;  // made by this game at runtime (FF......)
-		bool          playable = true;  // TESForm::GetPlayable: the record's non-playable flag clear
+		bool          playable = true;  // ARMO only (its record's non-playable flag clear, +262590); not read for other types
 		bool          enchanted = false;  // the record's own enchantment (ARMO, WEAP)
 		std::uint32_t bipedSlots = 0;     // ARMO: slots 30-61, bit 0 is 30
 		bool          paRaceAddon = false;  // ARMO: an addon for the power armor race (PowerArmor::GetPowerArmorRace)
@@ -91,7 +91,7 @@ namespace GearClass
 	enum Trait : std::uint16_t
 	{
 		kRuntime = 1 << 0,
-		kNonPlayable = 1 << 1,
+		kNonPlayable = 1 << 1,  // armor only
 		kFeatured = 1 << 2,
 		kEnchanted = 1 << 3,
 		kFrameWearable = 1 << 4,  // shows on a power armor frame: a piece, or armor with a power armor race addon
@@ -185,7 +185,7 @@ namespace GearClass
 		}
 		std::uint16_t traits = 0;
 		traits |= a_facts.runtime ? kRuntime : 0;
-		traits |= !a_facts.playable ? kNonPlayable : 0;
+		traits |= a_facts.type == FormType::kArmor && !a_facts.playable ? kNonPlayable : 0;
 		traits |= a_facts.kwFeatured ? kFeatured : 0;
 		traits |= a_facts.enchanted ? kEnchanted : 0;
 		traits |= out.kind == Kind::kPowerArmorPiece || (out.kind == Kind::kClothing && a_facts.paRaceAddon) ? kFrameWearable : 0;

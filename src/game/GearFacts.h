@@ -18,12 +18,12 @@ namespace GearFacts
 	// Its class: from the cache, or read and kept.
 	[[nodiscard]] GearClass::Class Of(const RE::TESForm* a_form);
 
-	// A fusion core, as the engine counts one (PowerArmor::IsPowerArmorBattery, +987DF0): an AMMO, MISC or ALCH with
-	// the battery keyword.
+	// A fusion core, as the engine counts one: its own PowerArmor::IsPowerArmorBattery (+987DF0), called as is: an AMMO,
+	// MISC or ALCH with the battery keyword.
 	[[nodiscard]] bool IsFusionCore(const RE::TESForm* a_form);
 
-	// A form type an engine battery can be (AMMO, MISC, ALCH): what a friend's kit may name as its core.
-	[[nodiscard]] bool BatteryType(const RE::TESForm* a_form);
+	// A form's type as the class names it (kOther for null).
+	[[nodiscard]] GearClass::FormType TypeOf(const RE::TESForm* a_form);
 
 	// Shadow mode: a caller's own answer to a question beside the class's. Logged once per form and question where
 	// they differ (at most a budget of lines a session); nothing else changes.

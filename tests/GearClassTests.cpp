@@ -36,14 +36,14 @@ namespace
 		return { .type = FormType::kArmor, .id = a_id, .playable = a_playable, .bipedSlots = a_slots };
 	}
 
-	ItemFacts Weapon(std::uint32_t a_id, std::int8_t a_type, bool a_playable = true)
+	ItemFacts Weapon(std::uint32_t a_id, std::int8_t a_type)
 	{
-		return { .type = FormType::kWeapon, .id = a_id, .playable = a_playable, .weaponType = a_type };
+		return { .type = FormType::kWeapon, .id = a_id, .weaponType = a_type };
 	}
 
-	ItemFacts Carried(FormType a_type, std::uint32_t a_id, bool a_battery = false, bool a_playable = true)
+	ItemFacts Carried(FormType a_type, std::uint32_t a_id, bool a_battery = false)
 	{
-		return { .type = a_type, .id = a_id, .playable = a_playable, .battery = a_battery };
+		return { .type = a_type, .id = a_id, .battery = a_battery };
 	}
 
 	template <class F>
@@ -97,18 +97,18 @@ namespace
 			{ "fragGrenade", Weapon(0x000EEBED, WEAPON_GRENADE), Kind::kThrowable, 0 },
 			{ "fragMine", Weapon(0x000E56C2, WEAPON_MINE), Kind::kThrowable, 0 },
 			{ "ccSBJFO4003_PiggyBankBomb", Weapon(0xFE0010F5, WEAPON_GRENADE), Kind::kThrowable, 0 },
-			{ "LibertyPrimeBomb", Weapon(0x0017D52A, WEAPON_GRENADE, false), Kind::kThrowable, kNonPlayable },
+			{ "LibertyPrimeBomb", Weapon(0x0017D52A, WEAPON_GRENADE), Kind::kThrowable, 0 },
 			{ "10mm", Weapon(0x00004822, WEAPON_GUN), Kind::kGun, 0 },
 			{ "Cryolator", With(Weapon(0x00171B2B, WEAPON_GUN), [](ItemFacts& f) { f.kwFeatured = f.enchanted = true; }), Kind::kGun, kFeatured | kEnchanted },
 			{ "Knife", Weapon(0x000913CA, 1), Kind::kMelee, 0 },
 			{ "DN160_GrognakAxe", With(Weapon(0x00183FCD, 5), [](ItemFacts& f) { f.kwFeatured = true; }), Kind::kMelee, kFeatured },
-			{ "UnarmedHuman", Weapon(0x000C2C27, 0, false), Kind::kMelee, kNonPlayable },
+			{ "UnarmedHuman", Weapon(0x000C2C27, 0), Kind::kMelee, 0 },
 			{ "(synthetic) a bow (type 7): a melee swing until the class learns bows", Weapon(0x0A000801, 7), Kind::kMelee, 0 },
 			// Fusion cores: the battery keyword, whatever the type.
 			{ "AmmoFusionCore", Carried(FormType::kAmmo, FrameLoan::FUSION_CORE, true), Kind::kFusionCore, 0 },
-			{ "AmmoFusionCoreNoSteal", Carried(FormType::kAmmo, FrameLoan::FUSION_CORE_NO_STEAL, true, false), Kind::kFusionCore, kNonPlayable },
-			{ "AmmoFusionCoreMeltdown (an NPC's, no keyword)", Carried(FormType::kAmmo, 0x00178D66, false, false), Kind::kAmmo, kNonPlayable },
-			{ "CompanionAmmoFusionCell", Carried(FormType::kAmmo, 0x00245D69, false, false), Kind::kAmmo, kNonPlayable },
+			{ "AmmoFusionCoreNoSteal", Carried(FormType::kAmmo, FrameLoan::FUSION_CORE_NO_STEAL, true), Kind::kFusionCore, 0 },
+			{ "AmmoFusionCoreMeltdown (an NPC's, no keyword)", Carried(FormType::kAmmo, 0x00178D66), Kind::kAmmo, 0 },
+			{ "CompanionAmmoFusionCell", Carried(FormType::kAmmo, 0x00245D69), Kind::kAmmo, 0 },
 			{ "Ammo10mm", Carried(FormType::kAmmo, 0x0001F276), Kind::kAmmo, 0 },
 			{ "(synthetic) a mod's core, a MISC", Carried(FormType::kMisc, 0x0A000802, true), Kind::kFusionCore, 0 },
 			{ "(synthetic) a mod's core, an ALCH", Carried(FormType::kAid, 0x0A000803, true), Kind::kFusionCore, 0 },
@@ -117,8 +117,8 @@ namespace
 			{ "(synthetic) a magazine", With(Carried(FormType::kBook, 0x0A000805), [](ItemFacts& f) { f.kwFeatured = true; }), Kind::kBook, kFeatured },
 			{ "(synthetic) a bobblehead", With(Carried(FormType::kMisc, 0x0A000806), [](ItemFacts& f) { f.kwFeatured = true; }), Kind::kMisc, kFeatured },
 			// The frame's furniture.
-			{ "PowerArmorFrameFurnitureNoCore", With(ItemFacts{ .type = FormType::kFurniture, .id = 0x0002079E, .playable = false }, [](ItemFacts& f) { f.kwFurniturePA = true; }),
-				Kind::kFrameFurniture, kNonPlayable },
+			{ "PowerArmorFrameFurnitureNoCore", With(ItemFacts{ .type = FormType::kFurniture, .id = 0x0002079E }, [](ItemFacts& f) { f.kwFurniturePA = true; }),
+				Kind::kFrameFurniture, 0 },
 			{ "(synthetic) a chair", ItemFacts{ .type = FormType::kFurniture, .id = 0x0A000807 }, Kind::kNotItem, 0 },
 		};
 		return rows;
@@ -256,4 +256,12 @@ TEST("gear class: names for the log")
 	CHECK(SlotNames(SLOT_41 | (1u << 6)) == "36,41");
 	CHECK(SlotNames(SLOT_30) == "30");
 	CHECK(SlotNames(0) == "-");
+}
+
+TEST("gear class: playable is an armor fact only: the reader reads it of nothing else, and the class asks it of nothing else")
+{
+	CHECK(Classify(ItemFacts{ .type = FormType::kWeapon, .playable = false, .weaponType = WEAPON_GUN }).traits == 0);
+	CHECK(Classify(ItemFacts{ .type = FormType::kAmmo, .playable = false, .battery = true }).kind == Kind::kFusionCore);
+	CHECK(Classify(ItemFacts{ .type = FormType::kAmmo, .playable = false, .battery = true }).traits == 0);
+	CHECK(Classify(ItemFacts{ .type = FormType::kArmor, .playable = false }).traits == kNonPlayable);
 }

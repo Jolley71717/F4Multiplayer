@@ -194,11 +194,14 @@ namespace GearFacts
 		facts.type = TypeOf(*a_form);
 		facts.id = a_form->GetFormID();
 		facts.runtime = Runtime(facts.id);
-		facts.playable = a_form->GetPlayable(nullptr);
 		facts.kwFeatured = HasKeyword(*a_form, known.featured);
 		switch (facts.type) {
 		case FormType::kArmor:
 			if (const auto armor = a_form->As<RE::TESObjectARMO>()) {
+				// Playable is read for armor only: TESObjectARMO's GetPlayable (vtable slot 0x1D) is TESForm's own (+262590,
+				// ID 2189521), the record's non-playable flag (0x4) clear, whatever the instance. Other types' overrides are
+				// not read (WEAP has its own, +4816C0), and the class asks playable of armor alone.
+				facts.playable = armor->GetPlayable(nullptr);
 				static REL::Relocation<RE::BGSKeyword* (*)()>     frameKeyword{ POWER_ARMOR_FRAME_KEYWORD };
 				static REL::Relocation<RE::TESObjectARMO* (*)()>  defaultFrame{ POWER_ARMOR_DEFAULT_FRAME };
 				static REL::Relocation<RE::TESRace* (*)()>        powerArmorRace{ POWER_ARMOR_RACE };
@@ -266,12 +269,14 @@ namespace GearFacts
 
 	bool IsFusionCore(const RE::TESForm* a_form)
 	{
-		return a_form && GearClass::BatteryType(TypeOf(*a_form)) && Of(a_form).kind == GearClass::Kind::kFusionCore;
+		// The engine's own test, called as is (+987DF0, ID 2219422): it checks the form type itself (MISC, AMMO, ALCH) and
+		// takes null.
+		return a_form && RE::PowerArmor::IsPowerArmorBattery(a_form->As<RE::TESBoundObject>());
 	}
 
-	bool BatteryType(const RE::TESForm* a_form)
+	GearClass::FormType TypeOf(const RE::TESForm* a_form)
 	{
-		return a_form && GearClass::BatteryType(TypeOf(*a_form));
+		return a_form ? TypeOf(*a_form) : FormType::kOther;
 	}
 
 	void Shadow(const RE::TESForm* a_form, GearClass::Question a_question, bool a_old)
@@ -316,6 +321,33 @@ namespace GearFacts
 			return std::format("{}:{:06X}", file->GetFilename(), local);
 		}
 
+		// A field of the TSV: a tab, newline, carriage return or backslash in a name (a mod's) is escaped, so a row stays
+		// one line of the same columns.
+		std::string Field(std::string_view a_text)
+		{
+			std::string out;
+			out.reserve(a_text.size());
+			for (const char c : a_text) {
+				switch (c) {
+				case '\t':
+					out += "\\t";
+					break;
+				case '\n':
+					out += "\\n";
+					break;
+				case '\r':
+					out += "\\r";
+					break;
+				case '\\':
+					out += "\\\\";
+					break;
+				default:
+					out += c;
+				}
+			}
+			return out;
+		}
+
 		std::string Dump()
 		{
 			const auto path = DevChannel::DevFile("gearclass.tsv");
@@ -323,6 +355,9 @@ namespace GearFacts
 				return "error: no documents folder";
 			}
 			std::ofstream file{ path, std::ios::trunc };
+			if (!file) {
+				return std::format("error: could not open {}", path.string());
+			}
 			file << "file\ttype\tkey\tformid\tkind\ttraits\tslots\tweaponType\tname\n";
 			std::size_t rows = 0;
 			const auto  write = [&](auto& a_forms) {
@@ -332,9 +367,9 @@ namespace GearFacts
 					}
 					const auto c = Of(form);
 					const auto source = form->GetFile(0);
-					file << (source ? source->GetFilename() : std::string_view{ "runtime" }) << '\t' << GearClass::Name(c.type) << '\t' << KeyOf(*form) << '\t'
+					file << Field(source ? source->GetFilename() : std::string_view{ "runtime" }) << '\t' << GearClass::Name(c.type) << '\t' << Field(KeyOf(*form)) << '\t'
 						 << std::format("{:08X}", form->GetFormID()) << '\t' << GearClass::Name(c.kind) << '\t' << GearClass::TraitNames(c.traits) << '\t'
-						 << GearClass::SlotNames(c.bipedSlots) << '\t' << static_cast<int>(c.weaponType) << '\t' << RE::TESFullName::GetFullName(*form) << '\n';
+						 << GearClass::SlotNames(c.bipedSlots) << '\t' << static_cast<int>(c.weaponType) << '\t' << Field(RE::TESFullName::GetFullName(*form)) << '\n';
 					++rows;
 				}
 			};
@@ -347,6 +382,10 @@ namespace GearFacts
 			write(data->GetFormArray<RE::TESAmmo>());
 			write(data->GetFormArray<RE::TESObjectMISC>());
 			write(data->GetFormArray<RE::AlchemyItem>());
+			file.flush();
+			if (!file) {
+				return std::format("error: writing {} failed after {} rows", path.string(), rows);
+			}
 			return std::format("{} rows -> {}", rows, path.string());
 		}
 	}
