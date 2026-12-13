@@ -19,15 +19,17 @@ TEST("takeover fight: a copy taken over mid-fight is one mirrored, alive, its we
 	CHECK(!TakeoverFight::MidFight({ .mirrored = true, .dead = true, .weaponDrawn = true, .foughtByUs = true }));
 }
 
-TEST("takeover fight: a fight is started only for one our player fought: against us, else its old runner's player")
+TEST("takeover fight: a fight against our player only if we fought it, else against its old runner if near and hostile")
 {
 	using TakeoverFight::Foe;
-	CHECK(TakeoverFight::PickFoe(true, true, true) == Foe::kOurPlayer);   // our hit took it over
-	CHECK(TakeoverFight::PickFoe(false, true, true) == Foe::kNone);  // weapon out only (alert, a standoff): no fight forced on us
-	CHECK(TakeoverFight::PickFoe(true, false, true) == Foe::kOldRunner);  // our hit, but not hostile to us
-	CHECK(TakeoverFight::PickFoe(false, true, false) == Foe::kNone);  // a sneak past it stays a sneak
-	CHECK(TakeoverFight::PickFoe(true, false, false) == Foe::kNone);  // a friendly one we hit: its regen held only
-	CHECK(TakeoverFight::PickFoe(false, false, false) == Foe::kNone);
+	CHECK(TakeoverFight::PickFoe(true, true, true, true) == Foe::kOurPlayer);   // our hit took it over
+	CHECK(TakeoverFight::PickFoe(false, true, false, true) == Foe::kNone);      // weapon out only (alert, a standoff): no fight forced on us
+	CHECK(TakeoverFight::PickFoe(false, true, false, false) == Foe::kNone);     // a sneak past it stays a sneak
+	CHECK(TakeoverFight::PickFoe(false, true, true, true) == Foe::kOldRunner);  // a friend paused mid-fight and handed it over
+	CHECK(TakeoverFight::PickFoe(false, false, true, false) == Foe::kNone);     // its old runner far off: not what it fought
+	CHECK(TakeoverFight::PickFoe(true, false, true, true) == Foe::kOldRunner);  // our hit, but not hostile to us
+	CHECK(TakeoverFight::PickFoe(true, false, false, true) == Foe::kNone);      // a friendly one we hit: its regen held only
+	CHECK(TakeoverFight::PickFoe(false, false, false, false) == Foe::kNone);
 }
 
 TEST("takeover fight: its regen is held until the engine has it in combat, HOLD_MAX at most")
