@@ -3160,7 +3160,8 @@ namespace NpcSync
 			++regenHeld;
 			const auto standInId = a_oldRunner != 0 ? RemotePlayers::ActorIdOf(a_oldRunner) : 0;
 			const auto standIn = standInId != 0 ? SaveGuard::LookUp<RE::Actor>(standInId) : nullptr;
-			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn));
+			const bool standInNear = standIn && !standIn->IsDisabled() && standIn->GetParentCell() && actor->data.location.GetDistance(standIn->data.location) <= TakeoverFight::OLD_RUNNER_NEAR;
+			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn), standInNear);
 			RE::Actor* target = foe == TakeoverFight::Foe::kOurPlayer ? player : foe == TakeoverFight::Foe::kOldRunner ? standIn : nullptr;
 			bool started = false;
 			using InDialoguePackage = bool (*)(RE::Actor*);
@@ -3178,7 +3179,7 @@ namespace NpcSync
 			REX::INFO("NpcSync: {:08X} came to us mid-fight from player {} (weapon out there {}, our hit {}): {}; its health regen held until its AI joins the fight", a_id, a_oldRunner,
 				a_fight.weaponDrawn, a_fight.foughtByUs,
 				started ? std::format("its fight started against {} {:08X}", foe == TakeoverFight::Foe::kOurPlayer ? "our player" : "player's stand-in", target->GetFormID()) :
-						  std::string("no fight started (only one our player fought gets one, against a foe here)"));
+						  std::string("no fight started (only against our player if we fought it, or its old runner near)"));
 		}
 
 		// Every frame: each copy taken over mid-fight has its health regen paused again (+D0D2B0, ID 2232004: raised only, capped
