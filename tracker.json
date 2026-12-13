@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T04:02:52+00:00",
+ "updated": "2026-12-13T04:08:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -386,6 +386,14 @@
    "pr": 497
   },
   {
+   "id": "1lns7",
+   "title": "The applyingRemote guard around additem/removeitem does nothing: the console runs the command after the guard is gone",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "1lo5u",
    "title": "Shared workshop: a piece kept while the link fails unnoticed stands only in the friend's world (TLA+ finding)",
    "kind": "bug",
@@ -502,6 +510,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Shipped in 0.21.0"
+  },
+  {
+   "id": "26qwc",
+   "title": "A kill of a copy with no killer never lifts its protection: the console kill runs at the next walk, after the override is put back",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "2b4pz",
