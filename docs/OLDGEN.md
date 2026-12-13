@@ -79,9 +79,9 @@ leftover would start off:
 - **Struct layouts.** Comparing CommonLibF4's old-gen era headers with today's shows moved members in `ActorValueInfo`,
   `BSTimer`, `GameVM`, `UI` and `BGSComponent`, and size changes in `HitData`, `TESHitEvent` and
   `BGSDefaultObjectManager`. None is confirmed in the old code, and offsets the plugin reads by hand are unchecked.
-- **The library switch on 1.11.240.** No CommonLibF4 address the built DLL holds moved. Class layouts and enum values
-  were compared for PR #228's library commit, not for this newer one (PR #228 found a swapped enum that way). That
-  comparison and a game test are needed before any of this merges.
+- **The library switch on 1.11.240.** Its own pull request (967) carries it. Enum values and changed library code
+  were compared there; that found a frame-timer field the new library renamed and a dialogue-manager address it
+  corrected, both kept at what has run. Class layouts, virtual table order and a game test are still to do.
 - **Old F4SE (0.6.23)** was not downloaded or run.
 - The `addrcheck` tool checks 1.11.240 only.
 
@@ -110,7 +110,7 @@ After that, every new hook or engine call has to be read and tested on two games
 
 ## Order of work
 
-1. Compare layouts and enums for the new library commit, and test 1.11.240 in game.
+1. Finish comparing layouts for the new library commit, and test 1.11.240 in game.
 2. Merge the library switch on its own, so later work does not drift from `main` again.
 3. Write in (a) and (b), gated; old-gen stays refused.
 4. Read the matches and reverse the leftovers, one part at a time.
