@@ -3,6 +3,7 @@
 #include "game/AutoSaveRules.h"
 #include "game/DownRules.h"
 #include "game/Downed.h"
+#include "game/SlowLoad.h"
 
 #include <ShlObj.h>
 #undef ERROR  // wingdi.h's, which REX::ERROR is
@@ -313,7 +314,9 @@ namespace AutoSave
 		const auto       began = std::exchange(saveBegan, std::nullopt);
 		l.unlock();
 		const auto ms = began ? std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *began).count() : -1;
-		REX::INFO("Save: {} written ({} ms)", AutoSaveRules::Label(a_name), ms);
+		const auto label = AutoSaveRules::Label(a_name);
+		REX::INFO("Save: {} written ({} ms)", label, ms);
+		SlowLoad::SaveWritten(label, ms);  // a save inside a slow loading screen is named on its line
 	}
 
 	void OnPreLoad(std::string_view a_name)

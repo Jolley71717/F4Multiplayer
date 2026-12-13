@@ -53,6 +53,7 @@
 #include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
+#include "game/SlowLoad.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
 #include "game/MemoryLounger.h"
@@ -955,7 +956,15 @@ namespace
 		bool             Quitting() { return ::Quitting(); }
 		NestedPump::Seen Where() { return WhereDispatched(); }
 		void             Posted() { SaveLoadHold::Global().RunPosted(); }
-		void             Frame() { lastOutcome = RunFrame(true); }
+		void             Frame()
+		{
+			const auto began = std::chrono::steady_clock::now();
+			const auto outcome = RunFrame(true);
+			lastOutcome = outcome;
+			if (outcome == FrameWatch::Outcome::kWorked) {
+				SlowLoad::FrameWorked(began);  // the first after a slow loading screen: its cost, on a line of its own
+			}
+		}
 		void             Deferred()
 		{
 			std::scoped_lock l{ frameThreadsLock };

@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/FastLoadCap.h"
 #include "game/MoveSync.h"
+#include "game/SlowLoad.h"
 
 #include <format>
 #include <mutex>
@@ -35,7 +36,9 @@ namespace FastLoad
 				return;
 			}
 			if (a_change == Change::kOff) {
-				if (keeper.TurnOff(renderer->presentInterval)) {
+				const bool ours = keeper.TurnOff(renderer->presentInterval);
+				SlowLoad::VsyncOff(ours);  // for the slow screen's log line
+				if (ours) {
 					renderer->presentInterval = 0;
 				} else if (MoveSync::Loggable(keeper.FoundOff())) {
 					REX::INFO("FastLoad: vsync was already off as the loading screen opened (the game's settings or another mod): left as it is, and nothing put back after it ({} so far)",
@@ -47,6 +50,7 @@ namespace FastLoad
 			const auto othersBefore = keeper.OthersFirst();
 			if (const auto value = keeper.PutBack(before)) {
 				renderer->presentInterval = *value;
+				SlowLoad::VsyncBack(a_change);  // for the slow screen's log line
 				// Only when we had it off ourselves: a screen that found vsync off took nothing, and says nothing here.
 				if (keeper.OthersFirst() != othersBefore && MoveSync::Loggable(keeper.OthersFirst())) {
 					REX::INFO("FastLoad: vsync was set to {} by something else while the loading screen had it off: put back {}, what fast loading took ({} so far)", before, *value,
@@ -72,14 +76,21 @@ namespace FastLoad
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const auto now = Clock::now();
-				std::scoped_lock l{ lock };
-				// The settings are read per loading screen, not at install: the in-game menu can turn fast loading
-				// off and on, and a screen that started with vsync off still gets it back when it closes.
-				if (a_event.opening) {
-					const auto& config = Config::Get();
-					Apply(cap.Opened(config.fastLoading, std::chrono::seconds{ config.fastLoadingSeconds }, now), {});
-				} else {
-					Apply(cap.Closed(), cap.OffFor(now));
+				{
+					std::scoped_lock l{ lock };
+					// The settings are read per loading screen, not at install: the in-game menu can turn fast loading
+					// off and on, and a screen that started with vsync off still gets it back when it closes.
+					if (a_event.opening) {
+						const auto& config = Config::Get();
+						SlowLoad::Opened(config.fastLoading);  // first: the vsync change below is this screen's
+						Apply(cap.Opened(config.fastLoading, std::chrono::seconds{ config.fastLoadingSeconds }, now), {});
+					} else {
+						Apply(cap.Closed(), cap.OffFor(now));
+					}
+				}
+				// A screen up for more than 10 s gets a line in the log (SlowLoad.h), once vsync is back: outside the lock.
+				if (!a_event.opening) {
+					SlowLoad::Closed();
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
