@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 104 and seed -5843442021744912397 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3174] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 13 and seed -9097422574312986232 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2952] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,11 +12,11 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 06:16:43)
+Starting... (2026-12-10 07:24:04)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 06:16:43.
+Finished computing initial states: 8 distinct states generated at 2026-12-10 07:24:04.
 Error: Invariant NoForbiddenAsk is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -42,19 +42,19 @@ State 1: <Initial predicate>
 /\ gameSaves = 0
 /\ bit = FALSE
 /\ lastOurs = -1
-/\ rule = FALSE
+/\ rule = TRUE
 /\ downs = 0
 /\ bitFrom = {}
 /\ askBad = FALSE
 
-State 2: <RigSetIni line 193, col 5 to line 195, col 99 of module AutoSave>
+State 2: <RigSetIni line 196, col 5 to line 198, col 99 of module AutoSave>
 /\ travelMem = FALSE
 
-State 3: <Teleport line 249, col 5 to line 252, col 101 of module AutoSave>
+State 3: <Teleport line 252, col 5 to line 255, col 101 of module AutoSave>
 /\ landing = "travel"
 /\ teleports = 1
 
-State 4: <Land line 257, col 5 to line 263, col 89 of module AutoSave>
+State 4: <Land line 260, col 5 to line 266, col 89 of module AutoSave>
 /\ lastSave = -1
 /\ lastBegun = [ life |-> "up",
   kind |-> "none",
@@ -77,12 +77,12 @@ State 4: <Land line 257, col 5 to line 263, col 89 of module AutoSave>
 /\ gameSaves = 0
 /\ bit = TRUE
 /\ lastOurs = -1
-/\ rule = FALSE
+/\ rule = TRUE
 /\ downs = 0
 /\ bitFrom = {"teleport"}
 /\ askBad = TRUE
 
-1268 states generated, 603 distinct states found, 453 states left on queue.
+1258 states generated, 594 distinct states found, 444 states left on queue.
 The depth of the complete state graph search is 4.
 The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 8 and the 95th percentile is 8).
-Finished in 00s at (2026-12-10 06:16:43)
+Finished in 00s at (2026-12-10 07:24:04)

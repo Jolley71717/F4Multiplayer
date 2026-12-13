@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 105 and seed 7899836951281741192 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2997] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 95 and seed -3382625560050753533 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2762] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,79 +12,17 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 06:16:39)
+Starting... (2026-12-10 07:23:53)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 06:16:39.
-Error: Invariant DownSaveByRule is violated.
-Error: The behavior up to this point is:
-State 1: <Initial predicate>
-/\ lastSave = -1
-/\ lastBegun = [ life |-> "up",
-  kind |-> "none",
-  from |-> {},
-  why |-> "none",
-  sincePrev |-> 3,
-  sinceOurs |-> 3 ]
-/\ combat = FALSE
-/\ now = 0
-/\ askedAt = 0
-/\ asked = "none"
-/\ landing = "none"
-/\ survival = FALSE
-/\ travelMem = FALSE
-/\ deaths = 0
-/\ playerSaves = 0
-/\ teleports = 0
-/\ travelFile = FALSE
-/\ life = "up"
-/\ gameSaves = 0
-/\ bit = FALSE
-/\ lastOurs = -1
-/\ rule = FALSE
-/\ downs = 0
-/\ bitFrom = {}
-/\ askBad = FALSE
-
-State 2: <WentDown line 200, col 5 to line 208, col 125 of module AutoSave>
-/\ life = "down"
-/\ downs = 1
-
-State 3: <GameAuto line 286, col 5 to line 292, col 102 of module AutoSave>
-/\ gameSaves = 1
-/\ bit = TRUE
-/\ bitFrom = {"game"}
-
-State 4: <EngineSave line 313, col 5 to line 319, col 84 of module AutoSave>
-/\ lastSave = 0
-/\ lastBegun = [ life |-> "down",
-  kind |-> "auto",
-  from |-> {"game"},
-  why |-> "none",
-  sincePrev |-> 3,
-  sinceOurs |-> 3 ]
-/\ combat = FALSE
-/\ now = 0
-/\ askedAt = 0
-/\ asked = "none"
-/\ landing = "none"
-/\ survival = FALSE
-/\ travelMem = FALSE
-/\ deaths = 0
-/\ playerSaves = 0
-/\ teleports = 0
-/\ travelFile = FALSE
-/\ life = "down"
-/\ gameSaves = 1
-/\ bit = FALSE
-/\ lastOurs = -1
-/\ rule = FALSE
-/\ downs = 1
-/\ bitFrom = {}
-/\ askBad = FALSE
-
-1089 states generated, 527 distinct states found, 392 states left on queue.
-The depth of the complete state graph search is 4.
-The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 7 and the 95th percentile is 7).
-Finished in 00s at (2026-12-10 06:16:40)
+Finished computing initial states: 8 distinct states generated at 2026-12-10 07:23:53.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.8E-8
+  based on the actual fingerprints:  val = 2.0E-9
+1490582 states generated, 264812 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 20.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 9 and the 95th percentile is 3).
+Finished in 02s at (2026-12-10 07:23:56)

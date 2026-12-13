@@ -465,7 +465,9 @@ says so as you go down. Teleporting to a friend with F7 makes an autosave when y
 travel would, if the game's own "Save on travel" setting is on (Settings > Gameplay). The host can also have
 everyone's game make an autosave as they go down (`bSaveOnDown = true`, off by default; server:
 `--save-on-down`), so bleeding out takes you back only to that moment. Neither saves in Survival, and neither
-saves within a minute of another save.
+saves within a minute of another save. You can't save while you're down, in any way (quicksave, the pause menu, the
+console, the game's own autosaves): a save made then would stand you back up when a bleed-out loads it. Only the
+host's `bSaveOnDown` autosave is made as you go down.
 
 ### VATS in real time
 

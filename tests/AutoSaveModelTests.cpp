@@ -2,8 +2,9 @@
 // walked at random over the real Book, Wanted and ResolveTravel, glued as AutoSave.cpp glues them (Ask, TakeBack, Frame,
 // OnPreSave), with the engine's queued autosave and the game's own saves standing in for the game. At every step the code's
 // answers are compared with the spec's formulas (Result, Begin's "ours", Unanswered, Withdraw), and the spec's invariants are
-// checked on each save that begins. A disagreement is a bug in the code or in the spec; the findings (specs/tla/README.md,
-// "AutoSave: findings") must still be reachable with the real code, and the invariants that pass in the spec must pass here.
+// checked on each save that begins. A disagreement is a bug in the code or in the spec; the findings not yet fixed
+// (specs/tla/README.md, "AutoSave: findings") must still be reachable with the real code, and the invariants that pass in
+// the spec must pass here.
 
 #include "Test.h"
 
@@ -64,6 +65,8 @@ namespace
 		int misattributed = 0;    // Attributed
 		int saves = 0;
 		int oursMade = 0;
+		int refusedDown = 0;    // saves the save gate refused while the player was down
+		int downSavesMade = 0;  // the rule's own autosave, let through while down
 	};
 
 	// The spec's Book variables (asked, askedAt, lastSave, lastOurs), as the spec's actions change them.
@@ -86,8 +89,9 @@ namespace
 
 	// The game: AutoSave.cpp's glue around the Book, written again here because the real functions call the engine
 	// (BGSSaveLoadManager, the player) and can't run in a test. Ask, TakeBack, Frame and the WentDown and BleedOut steps
-	// stand for AutoSave.cpp's Ask, TakeBack, Frame, OnWentDown and OnDying, Begin for OnPreSave: a change there must be
-	// made here too, or this test checks the old glue.
+	// stand for AutoSave.cpp's Ask, TakeBack, Frame, OnWentDown and OnDying, Begin for OnPreSave, Gate for GateAsk (the
+	// save gate, with the real SaveHold): a change there must be made here too, or this test checks the old glue. The
+	// spec gates a player who is down (Downed::HoldsSaves); a dead one's save is the engine's own to refuse.
 	struct World
 	{
 		Switches          on;
@@ -102,8 +106,9 @@ namespace
 		int               landing = 0;  // 0 none, 1 travel, 2 hop
 		bool              bit = false;
 		unsigned          from = 0;
-		Book              book;
-		SpecBook          spec;
+		Book                    book;
+		AutoSaveRules::SaveHold hold;
+		SpecBook                spec;
 		int               teleports = 0, downs = 0, deaths = 0, gameSaves = 0, playerSaves = 0;
 
 		// AutoSave.cpp Ask: the real Book's answer, compared with the spec's Result; on kYes the engine's bit.
@@ -133,6 +138,9 @@ namespace
 			spec.askedAt = now;
 			bit = true;
 			from |= FromOf(a_why);
+			if (a_why == Why::kDown) {
+				hold.Grant();
+			}
 			// Allowed: the settings and the rules as they are in the game.
 			const bool allowed = !survival && (a_why == Why::kTeleport ? travelMem && a_life == Life::kUp : rule && a_life == Life::kDown);
 			if (!allowed) {
@@ -149,6 +157,25 @@ namespace
 			spec.asked = Why::kNone;
 			bit = false;
 			from = 0;
+			hold.Revoke();
+		}
+
+		// AutoSave.cpp GateAsk: the real SaveHold's answer for a save of a_kind against the spec's (a player who is down
+		// saves only the rule's own autosave, the one asked for with "down" in bitFrom). False: refused.
+		bool Gate(AutoSaveRules::SaveKind a_kind, unsigned a_from)
+		{
+			const bool down = life == Life::kDown;
+			const auto code = hold.Check(a_kind, down, now).gate;
+			const bool model = !down || (a_kind == AutoSaveRules::SaveKind::kAutosave && (a_from & kFromDown) != 0);
+			if ((code != AutoSaveRules::Gate::kRefuse) != model) {
+				++seen.disagree;
+			}
+			if (!model) {
+				++seen.refusedDown;
+			} else if (down) {
+				++seen.downSavesMade;
+			}
+			return model;
 		}
 
 		// A save begins (OnPreSave -> Book::Began): the code's "ours" against the spec's, then the invariants on it.
@@ -195,6 +222,9 @@ namespace
 		{
 			if (life == Life::kDead) {
 				TakeBack();
+			}
+			if (life != Life::kDown) {
+				hold.Revoke();
 			}
 			const auto code = book.Unanswered(now);
 			const auto model = spec.asked != Why::kNone && now - spec.askedAt >= ANSWER ? spec.asked : Why::kNone;
@@ -310,13 +340,18 @@ namespace
 					return false;
 				}
 				++playerSaves;
-				Begin(false, 0);
+				if (Gate(AutoSaveRules::SaveKind::kQuicksave, 0)) {
+					Begin(false, 0);
+				}
 				return true;
 			default:  // EngineSave
 				if (!bit || combat || (life == Life::kDead && !on.engineSavesDead)) {
 					return false;
 				}
-				Begin(true, from);
+				if (Gate(AutoSaveRules::SaveKind::kAutosave, from)) {
+					Begin(true, from);
+				}
+				// Made or refused, the engine's queued task is gone (the update drops its tasks after a refused commit).
 				bit = false;
 				from = 0;
 				return true;
@@ -357,6 +392,7 @@ TEST("autosave model: the code's Book answers as the spec's at every step, and t
 	CHECK(seen.saveOfDead == 0);
 	CHECK(seen.travelSaveDown == 0);
 	CHECK(seen.downSaveNotRule == 0);
+	CHECK(seen.downPlayerSave == 0);
 	CHECK(seen.oursTooClose == 0);
 	// The walk reaches what it is meant to: saves, the mod's among them.
 	CHECK(seen.saves > 1000);
@@ -371,14 +407,25 @@ TEST("autosave model: finding 1 is reachable with the real Book: saves told as s
 	CHECK(seen.gapAfterAny > 0);
 }
 
-TEST("autosave model: findings 2, 3 and 4 are reachable with the real code, each under its switch alone")
+TEST("autosave model: finding 2 is fixed by the save gate: no save while down but the rule's own")
 {
-	// AutoSave_DownMenu: the game's own autosave while the player is down.
-	CHECK(Walk({ .menuWhileDown = true }, 5000).downSaveNotRule > 0);
-	CHECK(Walk({}, 5000).downSaveNotRule == 0);
-	// AutoSave_DownQuick: the player's own quicksave while down; none without player saves (AutoSave_Calm).
-	CHECK(Walk({}, 5000).downPlayerSave > 0);
-	CHECK(Walk({ .maxPlayerSaves = 0 }, 5000).downPlayerSave == 0);
+	// AutoSave_DownMenu: the game's own autosave asked for while the player is down is refused.
+	const auto menu = Walk({ .menuWhileDown = true }, 5000);
+	CHECK(menu.disagree == 0);
+	CHECK(menu.downSaveNotRule == 0);
+	CHECK(menu.downPlayerSave == 0);
+	CHECK(menu.refusedDown > 0);
+	// AutoSave_DownQuick: the player's own quicksave while down is refused, and the rule's own autosave still goes through.
+	const auto quick = Walk({}, 5000);
+	CHECK(quick.downPlayerSave == 0);
+	CHECK(quick.refusedDown > 0);
+	CHECK(quick.downSavesMade > 0);
+	// With no player's save and no game's autosave while down, nothing is refused: only those are.
+	CHECK(Walk({ .maxPlayerSaves = 0 }, 5000).refusedDown == 0);
+}
+
+TEST("autosave model: findings 3 and 4 are reachable with the real code, each under its switch alone")
+{
 	// AutoSave_DeadFrame: the engine making the held autosave before the plugin's frame after a death.
 	CHECK(Walk({ .engineSavesDead = true }, 5000).saveOfDead > 0);
 	// AutoSave_FileOnly: the setting read from Fallout4Prefs.ini while a setini turned it off in memory.

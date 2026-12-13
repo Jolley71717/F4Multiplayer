@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -478,8 +479,8 @@ namespace FrameLoan
 
 	// How many lent items of one base, not found by their names (a_unfound), are taken from our copy all the same, as items
 	// of that base it still holds (a_inCopy). The copy was emptied before the kit went in, and nothing gets into it but off
-	// our player: their own pieces, which may stand in for a lent one of the same base, and their own fusion cores the
-	// engine moved in as the lent one ran down (a_reserved: what goes back to them, GiveRest), never taken. A copy left
+	// our player: their own pieces, which may stand in for a lent one of the same base, and any of their own fusion cores
+	// the entry moved into it (a_reserved: what GiveRest goes on to give back, CoresMoved), never taken. A copy left
 	// behind would be a second of the owner's item, which they keep (AfterReturn).
 	constexpr std::int32_t TakeUnnamed(std::int32_t a_unfound, std::int32_t a_inCopy, std::int32_t a_reserved)
 	{
@@ -564,6 +565,205 @@ namespace FrameLoan
 	// Frames held so at once, at most: as many as our game shares (FrameShare::MAX_MADE), and the ones given back and not yet
 	// let go of.
 	constexpr std::size_t MAX_HELD = 32;
+
+	// The fusion cores a frame runs on, both Fallout4.esm ammunition: AmmoFusionCore (the console's `player.additem 75FE4`)
+	// and AmmoFusionCoreNoSteal (001BBFCA), the one the game puts into a frame found in the world. The engine strips editor
+	// ids at runtime, so they are known by their ids. Never any other ammunition: a frame holds whatever its owner stored
+	// in it, and a stack of rounds is not a core. Each is kept as its own base all the way (lent, taken back, given back),
+	// never turned into the other.
+	constexpr std::uint32_t FUSION_CORE = 0x00075FE4;
+	constexpr std::uint32_t FUSION_CORE_NO_STEAL = 0x001BBFCA;
+
+	constexpr bool IsCoreId(std::uint32_t a_formID)
+	{
+		return a_formID == FUSION_CORE || a_formID == FUSION_CORE_NO_STEAL;
+	}
+
+	// ---- The borrower's own fusion cores -----------------------------------------------------------------------
+	// The game's own "put a fusion core in", as our player activates a copy of a friend's frame that holds none, moves one of
+	// their own cores into it (the rig: at the first E, before any loan), and the lend empties the copy, which destroyed it.
+	// Our game reads their cores (ones with no name: the owner's lent core is always named) as they activate the copy; what
+	// is gone from them a moment later and stands in the copy is what the game put in (CoresMoved), and goes back to them
+	// (CoresToGiveBack), from what the copy holds, each stack at its charge: never more than was gone, never a named core,
+	// never one nobody's activate put there. So nothing is made, and the owner's core is never the borrower's.
+
+	// One stack of cores: its base, how many, and its charge (below 0: no charge noted, which is a full core: a core never
+	// used has no condition of its own).
+	struct CoreStack
+	{
+		std::uint32_t base = 0;
+		std::int32_t  count = 0;
+		float         charge = -1.0f;
+	};
+
+	inline bool SameCharge(float a_a, float a_b)
+	{
+		const auto full = [](float a_charge) { return a_charge < 0.0f ? 1.0f : a_charge; };
+		return std::fabs(full(a_a) - full(a_b)) < 0.001f;
+	}
+
+	// A stack is one of our player's own cores (read as such) when its base is a fusion core and it has no name: every
+	// lent core is named as its owner's.
+	constexpr bool IsOwnCore(std::uint32_t a_base, bool a_named)
+	{
+		return IsCoreId(a_base) && !a_named;
+	}
+
+	// Whether a stack of the frame (its base, whether it is named, its charge) is the one a_want writes down.
+	inline bool IsStackOf(const CoreStack& a_want, std::uint32_t a_base, bool a_named, float a_charge)
+	{
+		return IsOwnCore(a_base, a_named) && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
+	}
+
+	// How many of one base at one charge a_stacks hold.
+	inline std::int32_t CoresOf(const std::vector<CoreStack>& a_stacks, std::uint32_t a_base, float a_charge)
+	{
+		std::int32_t count = 0;
+		for (const auto& stack : a_stacks) {
+			if (stack.base == a_base && SameCharge(stack.charge, a_charge)) {
+				count += stack.count;
+			}
+		}
+		return count;
+	}
+
+	// What the entry moved: of each base and charge, as many as our player has fewer of than before (a_before, a_after),
+	// and no more than the frame holds of it (a_inFrame): one dropped, sold or used before the entry completed was never
+	// moved, and is never written down.
+	inline std::vector<CoreStack> CoresMoved(const std::vector<CoreStack>& a_before, const std::vector<CoreStack>& a_after, const std::vector<CoreStack>& a_inFrame)
+	{
+		std::vector<CoreStack> out;
+		for (const auto& stack : a_before) {
+			if (std::ranges::any_of(out, [&](const CoreStack& a_done) { return a_done.base == stack.base && SameCharge(a_done.charge, stack.charge); })) {
+				continue;  // one entry for each base and charge
+			}
+			const auto gone = CoresOf(a_before, stack.base, stack.charge) - CoresOf(a_after, stack.base, stack.charge);
+			const auto there = CoresOf(a_inFrame, stack.base, stack.charge);
+			const auto moved = (std::min)(gone, there);
+			if (moved > 0) {
+				out.push_back({ .base = stack.base, .count = moved, .charge = stack.charge });
+			}
+		}
+		return out;
+	}
+
+	// Our player's cores as the main thread read them in one of its frames (FrameLoans' own count of them). The game's "put a
+	// fusion core in" is made as our player activates the copy, before the activate's event reaches us (the rig, 2026-12-12:
+	// the activate's event at .142, the core already in the copy at .172): read at the event, our player's cores had already
+	// lost the one moved, nothing counted as moved, and the lend destroyed one core of theirs at every borrow. The insert can
+	// come well before the event: an earlier press of E that the game took (the core went in) but whose activate never
+	// reached us (the rig, run 3: about 2 s before the press that did). So the main thread reads them every frame a copy of
+	// a friend's frame stands near and keeps the last few different readings, each with the last frame it was seen in, and
+	// an activate's baseline is, of each base and charge, the most any reading seen before the activate's own frame, and
+	// within SNAPSHOT_MAX_AGE frames of it, had. Too many is safe: what goes back is never more than gone from them and in
+	// the copy (CoresMoved), never a named core, and a copy holds nothing of its own (emptied as it is made). A reading not
+	// seen for SNAPSHOT_MAX_AGE frames (no copy near since) counts for nothing.
+	struct CoreSnapshot
+	{
+		std::vector<CoreStack> stacks;
+		std::uint64_t          frame = 0;  // the last frame this reading was seen in
+		bool                   taken = false;
+	};
+	using CoreSnapshots = std::array<CoreSnapshot, 4>;  // newest first, each different from the one after it
+	inline constexpr std::uint64_t SNAPSHOT_MAX_AGE = 600;  // about 10 s at 60 frames a second
+
+	inline bool SameStacks(const std::vector<CoreStack>& a_a, const std::vector<CoreStack>& a_b)
+	{
+		return a_a.size() == a_b.size() && std::ranges::all_of(a_a, [&](const CoreStack& a_stack) {
+			return std::ranges::any_of(a_b, [&](const CoreStack& a_other) {
+				return a_other.base == a_stack.base && a_other.count == a_stack.count && SameCharge(a_other.charge, a_stack.charge);
+			});
+		});
+	}
+
+	// A read in a_frame. The same as the newest reading: that one was seen again (its frame moves on), so an unchanged count
+	// never pushes an older, different one out. Another in the same frame as the newest: it replaces that one.
+	inline void PushSnapshot(CoreSnapshots& a_snaps, std::vector<CoreStack> a_stacks, std::uint64_t a_frame)
+	{
+		if (a_snaps[0].taken && SameStacks(a_snaps[0].stacks, a_stacks)) {
+			a_snaps[0].frame = (std::max)(a_snaps[0].frame, a_frame);
+			return;
+		}
+		if (a_snaps[0].taken && a_snaps[0].frame == a_frame) {
+			a_snaps[0].stacks = std::move(a_stacks);
+			return;
+		}
+		std::move_backward(a_snaps.begin(), a_snaps.end() - 1, a_snaps.end());
+		a_snaps[0] = CoreSnapshot{ .stacks = std::move(a_stacks), .frame = a_frame, .taken = true };
+	}
+
+	// The baseline for an activate seen while the main thread's count stood at a_frame: of each base and charge, the most
+	// any read from an earlier frame (and not too old) saw. None: no such read, and the cores are read at the activate.
+	inline std::optional<std::vector<CoreStack>> BaselineAt(const CoreSnapshots& a_snaps, std::uint64_t a_frame)
+	{
+		const auto counts = [&](const CoreSnapshot& a_snap) { return a_snap.taken && a_snap.frame < a_frame && a_frame - a_snap.frame <= SNAPSHOT_MAX_AGE; };
+		std::optional<std::vector<CoreStack>> out;
+		for (const auto& snap : a_snaps) {
+			if (!counts(snap)) {
+				continue;
+			}
+			if (!out) {
+				out.emplace();
+			}
+			for (const auto& stack : snap.stacks) {
+				if (std::ranges::none_of(*out, [&](const CoreStack& a_have) { return a_have.base == stack.base && SameCharge(a_have.charge, stack.charge); })) {
+					out->push_back({ .base = stack.base, .count = 0, .charge = stack.charge });
+				}
+			}
+		}
+		if (out) {
+			for (auto& stack : *out) {  // one entry per base and charge, at the most any one read had of it
+				for (const auto& snap : a_snaps) {
+					if (counts(snap)) {
+						stack.count = (std::max)(stack.count, CoresOf(snap.stacks, stack.base, stack.charge));
+					}
+				}
+			}
+		}
+		return out;
+	}
+
+	struct CoresBack
+	{
+		std::vector<CoreStack> give;     // what to move from the frame to our player: its base, how many, the charge of its stack
+		std::int32_t           missing = 0;  // written down but no longer in the frame (used up, say): not given, nothing made in its place
+	};
+
+	// What of a_moved goes back, from what the frame holds now (a_inFrame, never the owner's named core): each at its
+	// own charge first, then, a stack the entry moved having changed in the frame, of its base at any charge, never more
+	// than a_moved says and never more than the frame holds.
+	inline CoresBack CoresToGiveBack(const std::vector<CoreStack>& a_moved, std::vector<CoreStack> a_inFrame)
+	{
+		CoresBack out;
+		const auto take = [&](CoreStack& a_stack, std::int32_t& a_need) {
+			const auto n = (std::min)(a_need, a_stack.count);
+			if (n <= 0) {
+				return;
+			}
+			out.give.push_back({ .base = a_stack.base, .count = n, .charge = a_stack.charge });
+			a_stack.count -= n;
+			a_need -= n;
+		};
+		std::vector<std::int32_t> need;
+		for (const auto& moved : a_moved) {
+			auto left = moved.count;
+			for (auto& stack : a_inFrame) {
+				if (stack.base == moved.base && SameCharge(stack.charge, moved.charge)) {
+					take(stack, left);
+				}
+			}
+			need.push_back(left);
+		}
+		for (std::size_t i = 0; i < a_moved.size(); ++i) {
+			for (auto& stack : a_inFrame) {
+				if (stack.base == a_moved[i].base) {
+					take(stack, need[i]);
+				}
+			}
+			out.missing += need[i];
+		}
+		return out;
+	}
 
 	// A stack in the frame's inventory, as the kit is picked from it.
 	struct KitStack

@@ -677,7 +677,9 @@
     `WorkshopItemKeyword`; four a round, every 2 s, each at most every 5 s) and claims again the ones they run, which
     are not handed off meanwhile (`commanding=`, `settlerTakeovers=`). Giving a settler a job runs on the settler's
     own AI in the commanding player's game, and a mirrored settler has none. Settlers made at runtime (most
-    recruits) are not shared, so every game runs its own. A job is the commanding game's own state (the crop's or
+    recruits) are no plugin NPC: at a settlement the host owns, the host's are shared as settler spawns and a friend's own
+    are put away for the session (Shared workshop: "Settlers the host's game recruited" and "Our own runtime settlers at
+    the host's settlements"); anywhere else every game runs its own. A job is the commanding game's own state (the crop's or
     post's owner, the settler's worker flags in Papyrus) and is not sent: the friend's game sees the settler move, not
     its job, and keeps the jobs its own player gave. On the rig (2026-11-01, Sanctuary, Codsworth as the shared settler)
     the host and the joiner each gave him a crop through workshop mode, the joiner's game taking him over first
@@ -1263,7 +1265,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (no `oursThere` while lent). As they get out (2 s settled, and out of power armor) the copies are gathered from the
   frame and the player and removed (one whose name did not hold is taken from the frame by its base, never a core of the
   player's own; each not found by its name is logged with what the frame and the player hold of its base), what else of the player's own the
-  frame holds goes back to them (their cores, as many as they lost to it; their own pieces, put on from the Pip-Boy),
+  frame holds goes back to them (their own pieces, put on from the Pip-Boy; their cores never reach it, see below),
   their copy goes (found by its handle or, the engine having made it anew with its cell, by its id; one not found is put
   back under the save guard by its id and forgotten), and `kReturnFrame` says where it stands and each piece's condition:
   the owner's game wears its pieces down to that (never up), keeps a piece the borrower's game did not find as it is
@@ -1271,8 +1273,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   lost at its return), and moves its frame there once the spot is in sight (`NpcSync::MoveOwnFrame`; the server keeps the
   spot within 1024 units of the borrower's last state, or it is that state). What came back waits for as long as the
   frame has no inventory here or the owner's player is in it. Every change to an inventory goes through `OwnGear`
-  (`kLoan`), and Drops never gives a lent copy away. The core is the vanilla fusion core by its id, never other ammunition
-  stored in the frame. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
+  (`kLoan`), and Drops never gives a lent copy away. The core is a fusion core by its id, the ordinary one (00075FE4) or the no-steal one (001BBFCA) that a frame found in the world holds, each lent and given back as its own base and never turned into the other, and never other ammunition
+  stored in the frame. A copy of a friend's frame holds no core until its kit is lent, and the game's own "put a fusion core in" on activating one moves one of our player's own into it (a rig run: at the first E, before any loan; the lend then emptied the copy and the core went with it, one every ask). So as our player activates such a copy their own cores are read, each stack with its charge (the activate event, `FrameLoans::OnPlayerActivated`), and what is gone from them a moment later and stands in the copy (`FrameLoan::CoresMoved`, never more than the copy holds, never a named core: the owner's lent core is named) goes back to them at its charge (`CoresToGiveBack`), tried every frame for 3 s and again just before a lend empties the copy; a core in the copy that no activate put there is never given to them, and one left as the lend empties it is reported in the log. The log carries one line for each ask, lend, entry and exit (the cores of our player and of the copy, with the power armor battery value) and, with the dev channel only, every core our own code moves with its file and line. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
   confirms is the owner's again after 15 s, and a confirmation that comes later is taken up all the same (the kit as the
   server kept it, each piece found again by base and condition). A loan ends without a return when
   either player leaves, the spawn ends, or the borrower loads a save (`kFrameReturned` with `ended`; an ask not yet
@@ -1735,7 +1737,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   by Preston's story event, it is never started again here (NOT_RESTARTED). Not seen in a game: whether a friend's 400
   adds its removed refugees as settlers all the same is for the rig. The Castle's siege (MinDefendCastle) is no run
   shared here: the session's host decides it as its settlement attacks (below, "Settlement attacks"); its starter and
-  its waves' helper run in each game for its own run.
+  its waves' helper run in each game for its own run, and the Defenders a friend's own run makes are put away at the
+  host's Castle as any settler a friend's game made at run time at the host's settlements ("Our own runtime settlers at
+  the host's settlements", under Shared workshop): the class MinRecruit09's removal was one case of.
   *What the jobs' story event sets.* A settlement job's script (`MinRecruitQuestScript` and those extending it)
   keeps in its `OnStoryScript` whether the settlement was the player's as the job began (`startsOwned`: the
   workbench in its `Workshop` alias is owned by the player's NPC). The handler does nothing else with it and no
@@ -2097,7 +2101,8 @@ the Castle is loaded. 200 is the waves dead (DoBattleEnd, 98% of them): it compl
 whose scenes set 300 and 400 (the reward, MinRecruitQuestScript.FinishQuest), and 500 stops it. It never rolls damage.
 The host's game reports it as an attack (kReportSettlementAttack, no new message or field): rolled while the quest runs,
 underway at its 150, defended at its 200, over as it stops. A friend's game never starts the quest for the host's and
-never stops its own (its Defenders are the Castle's settlers): its own run, if it has one (the same point of the
+never stops its own (its Defenders are the Castle's settlers; at the host's Castle they are put away for the session, so the
+host's Defenders' copies are the only ones: "Our own runtime settlers at the host's settlements" under Shared workshop): its own run, if it has one (the same point of the
 story), is held while the host's run is on or the host's game has said the Castle is the host's (that holds for the
 session, as a siege waits for its fight far longer than a word or a live run is kept, until the host's game says otherwise
 or leaves). Held: its 150 is marked
@@ -5379,10 +5384,58 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
   (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
-  within the same day. Weather is forced only outside in the same worldspace. With no host's game here (a dedicated
+  within the same day. With no host's game here (a dedicated
   server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
   session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
   a report past it is passed on moved only as far as that goes).
+- Weather (src/game/WeatherFollow.h, WorldClock.cpp): followed only outside in the host's worldspace, and there only in
+  the host's weather region (below). The sky's
+  `currentWeather` is the incoming weather from the first frame of a change, which then fades in over that weather's own
+  transition time in game hours (`currentWeatherPct`; a radiation storm builds up over minutes), and the sky's region
+  picks a new weather whenever the current one has run its time, or at once when it isn't one of the region's. Followers
+  used to take the host's `currentWeather` at once with `Sky::ForceWeather(w, false)`: at the start of the host's slow
+  change into a radiation storm they had the whole storm under the host's clear dusk, and between reports their own
+  regions went on picking weathers. Now the report carries the change under way too (`lastWeather`, the fraction, protocol
+  `WorldTime::outgoing`/`transition`; the session file keeps the old layout without them), and the clock's keeper
+  reports a change of its weather at once (at most once a second). A follower looks at its sky every second: it forces the
+  host's weather over its region's (`Sky::SetWeather(w, override = true, ...)`, ID 2208859, +6BFB60), makes the host's
+  changes the way its game makes its own (the same transition, as long as the host's; a change of its own under way is
+  hurried), and keeps the forced weather from running out (the game lets even a forced weather go once it has run its
+  time, so `lastWeatherUpdate` is started again once a second, and moved along with the clock when the clock follows
+  the host's). What the host didn't do is put right at once (`ForceWeather(w, true)`): arriving (a join, a load, outside
+  again), a weather its own game picked, the console's `fw`. Arriving partway through a change of the host's: under
+  halfway, the weather the host's is changing from, then the whole change from its start (so it finishes up to half a
+  change after the host's); from halfway on, the host's new weather at once (up to half a change before it). A change it
+  asked for that waits on one of its own more than 20 s is made at once. Inside, or while the host is, it does nothing
+  (what it forced stays until its game lets it go, as before); outside in another land, with no report for 30 s, or at
+  the session's end (whatever the game is doing then: not only in the world), it lets its forced weather go and its
+  game's own comes back; with no sky to let it go in at the session's end, the next save out of a session does.
+  Weather regions: a worldspace's weather comes from its regions (REGN records with weather data), each over its own
+  cells, so following by worldspace alone gave a player at Sanctuary the host's Glowing Sea radiation storm (radiation
+  included), one at the Glowing Sea the host's clear Sanctuary sky, and the same for the coast's fog. The report now
+  carries the sender's weather region and where it stands (`WorldTime::region`, `x`, `y`). A cell's weather region is
+  read from its region list (`TESObjectCELL::GetRegionList`, ID 2200265): of the regions over it with weather data, an
+  override region first, then the highest priority, then the lowest form ID. A follower follows only in the host's
+  region; with none read on either side, only within 3 exterior cells (12288 units) of the host, and it lets go only
+  past 4. A move in or out counts once it has held 5 s, so walking along a region's edge doesn't switch weathers back
+  and forth. Out of the host's region its forced weather is let go and its own region's runs (the game's own change, as
+  at any region's edge); walking back in, its sky changes to the host's by a transition, as at a region's edge, not at
+  once (a load, join or trip through another land is still an arrival: at once). Limits: a weather a quest of the
+  player's forces is overwritten by the host's while it follows (as before this change), and the region is taken as
+  the engine's region lists say, not tested against every DLC worldspace. The sky's forced weather is written into saves (`overrideWeather`, read back on load), and a
+  lock of ours would follow the player into a load of that save alone. So no save holds it: just before one is written
+  (kPreSaveGame, after the session's other steps) `overrideWeather` is cleared by hand, the same weather left showing and
+  its time started again (no `ReleaseWeatherOverride`, which would have the region look again), and right after
+  (kPostSaveGame) it is set back, while the follower still follows that weather and nothing else forced one meanwhile.
+  Should a save hold it all the same (the step failed or didn't run), its co-save's `WTHR` record names the weather, and
+  after its load the lock is let go unless the session in progress wants that very weather. A forced weather in a save
+  without the record is the player's game's own (a quest, the console) and stays: builds before this one never forced
+  the host's weather over the region's. Logged (rate-limited): the keeper's `our weather sent to the session` (the form ID, a
+  transition or not), each follower's `weather ...: the host's is ..., ours had ...` (what it set, forced) and, each
+  time, `weather in|out of the host's weather region (ours ..., the host's ..., N units apart)`. `net
+  status`: `weather=` (ours, `current<-outgoing@fraction` while a change runs) `forced= hostWeather= region= hostRegion=
+  following=
+  snaps= changes= locks= releases= saveUnforces= loadReleases=` (`weatherSets=` counts snaps, changes and locks). Not tested in a game yet.
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our
@@ -5554,6 +5607,42 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   "Save: <kind> (<location>, <date>) begins (the mod's autosave after a teleport | ... | the player's or the
   game's)" and "written (N ms)", and each load "Save: loading ..." (F4SE's message data; the character's
   name, hex in the file name, is left out); a request with no save within 10 s logs a warning.
+- No save while down (`AutoSaveRules::SaveGate` and `SaveHold`, tested; `AutoSave::Install`). A save made while the
+  player is down loads with them down, and `Downed::OnGameLoaded` stands them up on the spot as if helped, so before
+  this a quicksave, a pause-menu save, a console save or the game's own autosave (opening the Pip-Boy or pausing can
+  make one) turned the bleed-out into a free revive (found with the TLA+ model of saves).
+  Now, from going down until the player stands (down, helped and getting up, or bled out until the death's load:
+  `DownRules::Self::HoldsSaves`, tested, published by `Downed` as an atomic for any thread) the game makes no save at
+  all, except the autosave the host's `bSaveOnDown` asks for as they go down, once (`SaveHold::Grant` when it is asked
+  for, used by the first autosave let through, revoked when it is taken back before a bleed-out's kill or once the
+  player is up). Up again, in the cooldown too, saves are as ever; out of a session there is no down. One gate covers
+  every save: `BGSSaveLoadManager::SaveGame` (+BF9330, id 2228036) asks `IsSavingAllowed` (id 2228045) at +0x25 before
+  anything else (before F4SE's pre-save message), and the hook there answers no on top of the engine's own answer; on
+  a no, SaveGame makes nothing, as when the engine refuses. Which save it is comes from SaveGame's caller in the save
+  manager's update (id 2228083): the autosave's commit (task 0x200, which every autosave becomes three frames after
+  its `kAutoSave`, ours, the game's or a script's) at +0x154, the quicksave's (0x400) at +0x219, save and quit's two at
+  +0x2B3 and +0x335; and the manager's quicksave and autosave made at once, not queued (id 2228041 at +0x5E, id
+  2228043 at +0xE4); each of those calls is hooked to name its kind on the thread for the gate, and any other caller
+  (the pause menu's save, the console's, a forced save) is "another". Only an autosave can be the rule's: a game
+  autosave asked for at the same moment merges into the same commit, the one save of the down. A refused save the
+  player asked for (F5, the pause menu's, the console's, save and quit) says "You can't save while you're down" on the
+  HUD (at most every 3 s); a refused autosave only logs. Save and quit while down quits without the exit save, so the
+  next game goes on from the last save before the down, as a bleed-out would. Each refusal logs "Save: <kind> refused:
+  the player is down", the rule's save "Save: an autosave while down goes ahead"; `Describe` counts both. A save that
+  began before the player went down is a save of them standing and is kept (the down is seen on the main thread
+  between frames, the save is made whole within one); one queued before and made after goes through the gate then.
+  A refused save keeps the file it was to replace (`AutoSaveRules::ForgetsReplaced`, tested). Before SaveGame, its
+  caller names the file the new save replaces in the manager's `savefileNameToDelete` (+0xE0): the quicksave, the
+  oldest autosave of the rotation, the last exit save. SaveGame deletes it once the new save is written and clears the
+  name, but a refusal at +0x25 returns with the name still set, and SaveGame's next save of any kind deleted that file:
+  F5 refused while down, helped up, a pause-menu save (which names nothing to replace), and the quicksave was gone. The
+  gate clears the name on every refusal, the engine's own too (main thread, inside SaveGame). Likewise a refused save
+  and quit keeps the last exit save's name (`exitsaveFileName`, +0x120, `AutoSaveRules::KeepsLastExitName`, tested):
+  the update records the name it saved under whatever SaveGame answered (+0x2D3 and +0x355, hooked), which would leave
+  the real last exit save's file behind for good. A refused save not named "Autosave…" also fires the engine's own
+  "can't save" event (6); whether the vanilla HUD shows its own message next to ours is a rig check.
+  All nine code sites are checked at load and by `tools/addrcheck.ps1`: if any differs (another plugin's patch), no
+  hook goes in and saves are as before, with a warning in the log.
 - Session rules (`Protocol::SessionRules`, protocol 49): the host's ini (src/game/HostRules.h; F4MPServer's
   options) sets them and the server sends them with every `Welcome`, the host's own game included, so every
   game plays by the same ones until the session ends (`sQuests`, the quests shared with the story, is one since protocol
@@ -6908,7 +6997,8 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own settlers, turrets and robots (actors) stand around the host's settlement in the friend's game; a loose object
+Not covered: our own turrets and robots (actors) stand around the host's settlement in the friend's game (our own settlers made
+at run time are put away, below; a plugin's settler is every game's); a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
 
@@ -7195,6 +7285,145 @@ for a beacon's arrival). It asserts that nothing is shared before the NPC is the
 settler and the VM hears of it as one, places a living copy where the host's settler stands and takes the settlement as one
 the host's game runs and offers Command on the copy, that the VM's save loaded alone holds no copy, that the VM has it again after a rejoin, and that the
 copy goes when the host's settler is removed.
+
+### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopSync.cpp)
+
+**What went wrong.** The section above shares the host's runtime settlers, but each friend's game still made its own at the
+same settlement, and those stood beside the host's copies. Two reports, one cause: the Castle's siege held in the friend's game
+(the host's run the shared one) still ran its own stage 10, which makes its Defenders at run time and makes them the Castle's
+settlers, so the friend saw two sets (seen on the rig); and a recruit of the friend's own world (its own save's radio beacon at a
+settlement both own) stood in the friend's game only, which the host's game never had and the host's figures never counted
+(a 0.29.4 player's report: recruits of the other player's beacon not shown, not counted). MinRecruit09's refugees were the one
+class done right already: the job is shared by its run and the friend's own refugees are removed as the owner's come
+(`Spawns::FollowedRadiantOf`, "The Minutemen's" under Spawns).
+
+**The decisions.**
+- *Who makes the recruit*: at a settlement the host owns, the host's game, alone. Its world is the session's: its beacon, its
+  daily update, its quests' stages. Each of its runtime settlers is one shared settler everywhere: a settler spawn (the section
+  above) in every friend's game, named among its settlers so a friend's workshop mode commands it by request, and counted in the
+  host's figures, which a friend's workshop bar shows ("The host's settlement figures").
+- *A friend's game's own recruit there* (its own save's beacon, its own run of a quest stage that recruits, from before the
+  session or during it): **put away for the session** (a persistent one: "No save holds one we disabled", below), not
+  handed to the host. It is of the friend's own world, which the session does not play; handed over, every friend's beacon would add recruits to the host's world on top of the host's own
+  roll. The other choice is the maintainer's to make (a friend's own recruit asks the host's game for one of its own, a new
+  request op): not built.
+- *While the host is away*: away from the settlement (in the session, elsewhere), the host's game still runs it: its runtime
+  settlers stand there in its world, unloaded, and a friend's game shows them as the host's game has them loaded (a spawn's
+  limit, above); the friend's own stay put away. Out of the session (the host left or never came), nothing is put away: the
+  friend's world is its own, and a recruit its beacon brings there stays the friend's.
+- *Leave and rejoin*: leaving shows every one of them again, standing where it was, its job and its home as its own world
+  had them; back in a session they are put away again once the host's game names its settlements (every 5 s after a
+  welcome). A save, in or out of a session, holds them standing (below).
+
+**Which actor.** In a friend's game while its pieces are put away (`PutAwayActive`: the local `bPutAwayOwnSettlements`, a
+friend's game in a session whose host is there and whose shared workshop is the rule), every actor our game made at run time
+(0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
+alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
+a turret, a brahmin or any other creature has none), no robot (a piece), not our player's companion, and no copy of a
+friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
+attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
+stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
+linked there.
+
+**How.** Disabled (the reference's `Disable`): an actor's 3D culled would still think, talk, fight and be shot. Not deleted,
+moved, unlinked or unassigned: its job, home and workshop link are its own world's and come back with it. One our player talks
+to or commands, or one in a fight, waits for a later look (never taken out of a fight). Actor's `Disable` queues the disable
+(the flag is set a moment later); a look that still sees it on gives our disable six looks (3 s) to land before asking again.
+One let go before our disable landed (the session ends, its cell detaches, in that moment) stays in the book, covered by the
+save and detach steps below, and is enabled as soon as the disable lands (checked before every frame's game work, in a session or
+out of it). One whose disable has not landed stays listed until the next load, however long, so a late landing is still
+cleared for a save and enabled. A Disable of the game's on one of our runtime actors is noted by the hook with its time; for
+ten seconds, or until a look sees the flag on, that settler is neither put away nor put away again, so a game disable
+queued just before ours is never claimed as ours.
+Shown again (`Enable`) when its workbench stops being the host's, when it is no longer listed there as such a settler (moved,
+dead, a companion now), when the session ends or the host's game goes, when the switch is turned off, and the moment it could
+be unloaded (below). The world gone (a load) forgets them untouched.
+
+**Only our own disable is undone.** One its own game's scripts switched off before we looked is never ours (we never switch
+it on). For one we hold, a Disable call by anyone but us is watched where it starts: Actor's `Disable` (its vtable slot,
+1.11.240's +C5D0D0, hooked: the engine's calls, and a script's or the console's on an actor not disabled yet), and, since a
+script's and the console's disable read the flag first and never call it on one disabled already (seen on the rig: a script's
+Disable of a put-away settler was lost and the settler stood again when the friend left), their own entry points too: the
+Papyrus natives into the same flag-checking worker, `ObjectReference.Disable`, `DisableNoWait` and `DisableLinkChain`
+(found by name in any case, on the type once it is linked; each native's object given its own copy of its vtable, its 0x17
+slots, with `MarshallAndDispatch` wrapped, the pointer swapped atomically; set up at the first look in a session;
+`DisableLinkChain` notes each reference down the chain its keyword names, as the worker walks it) and the `disable`
+command's execute function. Checked again every 10 s: if another plugin has bound one of them anew or patched the command
+since, the watch fails closed (`settlersScriptWatched=false`, nothing put away from then on). A
+Disable of the game's on one we hold makes the disable the game's (`settlersGameDisabled=`). It is then never enabled by us
+and never cleared for a save; let go, it stays as the game left it (`settlersLeftGames=`). A script of its own that enables it
+again hands it back: put away again, ours (`settlersAgain=`). If the slot does not hold what 1.11.240 holds (another plugin's
+hook), or the two natives or the command are not found, nothing is put away at all (`settlersReady=false` or
+`settlersScriptWatched=false`, a warning): a disable we cannot tell from the game's is not ours to
+make.
+
+**No save holds one we disabled, whatever unloads.** A save writes a reference's form flags, the disabled flag among them.
+Before every save (the workshop's pre-save step) the flag of each one whose disable is ours is cleared, so the save holds it
+standing, and set again at the post-save message, before anything else runs (`AfterSaveSettlers`), as SaveGuard clears and
+sets the temporary flag of what stands through a save. That reaches only what is in memory. A temporary reference is not kept:
+when its cell unloads, what the engine keeps of it goes into the cell's stored changes (disabled flag and all), out of any
+pre-save step's reach, and our handle to it dies; a save after that would hold it disabled for good. So two guards, each
+enough alone:
+- *Only a reference that cannot be unloaded while held is put away*: one with the persistent flag (1 << 10: a persistent
+  reference stays in memory wherever it goes, its 3D alone unloads), in an attached cell. Every frame, one we hold that is no
+  longer both (its quest's alias let it go, so it is temporary again; its cell detached) is let go at once, shown standing.
+- *Before its cell can go*, at the cell's pre-detach event (`CellAttachDetachEvent`, kPreDetach; a cell detaches before it
+  can unload, on fast travel, a door, walking out of the loaded grid), each one we hold in that cell whose disable is ours has
+  its flag cleared there and then, and the next frame lets it go (`settlersDetached=`). Whatever the engine stores of it from
+  then on holds it standing.
+So while it is disabled by us it is persistent, in an attached cell and reachable before a save; for a save to hold it
+disabled both guards would have to fail together. If the detach event cannot be watched, nothing is put away
+(`settlersReady=false`). A crash, or a save loaded without the plugin, has the friend's own settlers as its own world had them.
+
+The price: a settler that is a temporary reference is left standing, as before this change (`settlersTemporary=`, the first 16
+logged: `is a temporary reference: left standing`). A beacon's recruit may be one: `WorkshopParentScript.CreateActor` places it
+without forcing it persistent, so it is persistent only while an alias holds it. The Castle's Defenders are in the siege's
+aliases while it runs (read from the scripts, not seen). Whether the friend's own beacon recruits are persistent is for the rig
+to say; if most are not, the maintainer's option is to put temporary ones away too, with the pre-detach clear as their only
+guard.
+
+**What it fixes.** The Castle's siege: the friend's own Defenders (made at its 10, the Castle's settlers, in its aliases) are
+put away as they are made, so the host's Defenders' copies are the Castle's only ones, as the host's waves are the only ones
+(the siege's hold, "Settlement attacks"). A friend's own beacon recruits at the host's settlement no longer stand there, those
+that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
+the follow.
+
+**Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
+Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
+A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
+siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
+look (up to half a second standing). The friend's own world's count of that settlement (its Pip-Boy list, its own daily update)
+still counts its own settlers; the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
+while the host's game has it loaded (the spawn rule). The Disable slot, its queue, the pre-detach event coming before every
+unload, the disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being persistent, linked
+and commandable as the host's are, are read from the disassembly, the scripts and the engine's data, not seen; the friend's own
+siege's Post scenes after the host's 200 (Ronnie Shaw's) run with its Defenders put away, also unseen. The unit tests drive the
+book's save, detach and ownership work (`PutAway::Settlers` `BeforeSave`, `AfterSave`, `Detaching`, `Drop`, `Landed`, `GameDisabled`, the same
+calls `BeforeSave` and `AfterSaveSettlers` make, on a fake of the flags); that the engine writes the flags only between the two,
+that the hook sees a script's Disable and that the event comes before every unload are the rig's to show.
+
+**Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
+settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched`; the log says
+`our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
+as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
+the VM's `settlersReady=true`):
+1. The Castle's siege with both players there (console placement to the Castle, said so): each game has one set of Defenders
+   (the host's own, the VM's copies; the VM's own put away, `settlersPutAway=` the count its 10 made, `settlersTemporary=` 0
+   there); then the VM leaves and its own Defenders stand again.
+2. A recruit at the host's Sanctuary with the VM there: the host's game makes one (the `sharedws-recruit` stand-in: a settler's
+   base placed and `AddActorToWorkshopPUBLIC`); the VM's game makes its own the same way but persistent
+   (`player.cf "ObjectReference.PlaceAtMe" <base> 1 1 0 0`, then `AddActorToWorkshopPUBLIC`), which is put away within a
+   second: one settler in both games, counted in the host's figures the VM's bar shows. One made with a plain `placeatme` (a
+   temporary reference) is logged `left standing`.
+3. A save in the VM's game while its own recruit is put away, loaded alone (out of the session): the recruit stands.
+4. The VM's recruit put away, then the VM travels far (fast travel to Diamond City, or walks out until the log says the
+   Sanctuary cell detached with it: `settlersDetached=` up, `settlersGuarded=` up), saves there, quits the session and loads that
+   save alone, then goes back to Sanctuary: the recruit stands.
+5. Two of the VM's recruits put away (`settlersScriptWatched=true`), then one disabled by a script (`console
+   <ref>.cf "ObjectReference.Disable" 0`) and the other by the console (`console <ref>.disable`): `settlersGameDisabled=` up
+   by 2, a `disabled by its own game too` line for each (each entry is watched on its own: `cf` reaches only the script
+   natives' wrapper, `disable` only the command's hook); the VM leaves the session: both stay disabled
+   (`settlersLeftGames=2`), and a save then loaded alone holds both disabled. `settlersGameDisabled=0` in every other step.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 
