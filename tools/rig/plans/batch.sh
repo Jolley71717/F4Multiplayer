@@ -569,8 +569,8 @@ nukawalk)
 		place host "$px" "$py" $((cz + 400)) 0; place vm $((px + 150)) "$py" $((cz + 400)) 0; sleep 8
 	fi
 	echo "both players walk in to the CenterMarker (real movement)"
-	bash "$RIG/walkto.sh" vm "$cx" "$cy" 1.0 300 150 > "$OUTD/nukawalk-vm.txt" 2>&1 &
-	echo "host: $(bash "$RIG/walkto.sh" host "$cx" "$cy" 1.0 300 150 2>&1 | tail -1)"
+	timeout 300 bash "$RIG/walkto.sh" vm "$cx" "$cy" 1.0 300 150 > "$OUTD/nukawalk-vm.txt" 2>&1 &   # (a walk that never ends took the 1 h cap once)
+	echo "host: $(timeout 300 bash "$RIG/walkto.sh" host "$cx" "$cy" 1.0 300 150 2>&1 | tail -1)"
 	wait; dc host "pad unplug" >/dev/null; dc vm "pad unplug" >/dev/null; echo "vm: $(tail -1 "$OUTD/nukawalk-vm.txt")"
 	for t in $(seq 1 20); do done11 host "$Q" && done11 vm "$QV" && break; sleep 3; done
 	echo "stage 11: host $(done11 host "$Q" && echo done || echo 'not done'), vm $(done11 vm "$QV" && echo done || echo 'not done')"

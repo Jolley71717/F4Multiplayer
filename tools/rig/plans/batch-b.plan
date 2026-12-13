@@ -250,7 +250,10 @@ run plans/batch.sh nukastop
 expect exit 0
 
 final
-expect both has 'Puppets: hooked the actor''s move-finish sink' -- 911's hook in both games
+run plans/batch.sh wholelog host has 'Puppets: hooked the actor.s move-finish sink' -- 911's hook in the host's whole log (it is logged at install, before any step's window)
+expect exit 0
+run plans/batch.sh wholelog vm has 'Puppets: hooked the actor.s move-finish sink' -- 911's hook in the VM's whole log
+expect exit 0
 expect both none 'move-finish sink is not as 1.11.240 has it'
 expect both none 'ANOTHER THREAD'
 report both 'RemotePlayers: player [0-9]+ stand-in FF[0-9A-F]{6} given'
