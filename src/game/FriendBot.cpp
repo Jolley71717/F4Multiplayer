@@ -204,7 +204,6 @@ namespace FriendBot
 		Clock::time_point                   nextDraw{};
 		std::uint32_t                       draws = 0;
 		constexpr auto                      DRAW_EVERY = std::chrono::milliseconds(1500);
-		constexpr float                     STUCK_MARGIN = 150.0f;  // past the gap by this much, the bot should be moving
 		constexpr auto                      STUCK_HOLD = std::chrono::milliseconds(900);   // a stuck move's time off the package
 		constexpr auto                      GIVE_UP_HOLD = std::chrono::seconds(10);
 
@@ -619,7 +618,45 @@ namespace FriendBot
 			}
 			if (a_move == Move::kGiveUp) {
 				Release("stuck");
-				bot.LetGoFor(a_now, GIVE_UP_HOLD, "stuck: a jump and a sidestep each way did not free us; trying again shortly");
+		// Whether a jump could free us: the way ahead (the player's facing) blocked low and clear higher up, by the engine's
+		// own pick through the cell's physics world (TESObjectCELL::Pick, as Party's ping and DevCommands' grounding use it).
+		// Each ray starts BLOCK_FROM ahead of the feet, out of our own body. Open ground, or a wall too high to jump: no.
+		constexpr float BLOCK_FROM = 30.0f;
+		constexpr float BLOCK_REACH = 110.0f;
+		constexpr float BLOCK_LOW = 35.0f;    // a knee's height: a rock, a step, a rail
+		constexpr float BLOCK_HIGH = 110.0f;  // above what a jump clears: open there, a jump gets over
+
+		bool BlockedAheadLow(RE::PlayerCharacter* a_player)
+		{
+			const auto cell = a_player ? a_player->GetParentCell() : nullptr;
+			if (!cell) {
+				return false;
+			}
+			const auto& feet = a_player->data.location;
+			const float dx = std::sin(a_player->data.angle.z);
+			const float dy = std::cos(a_player->data.angle.z);
+			const auto  hits = [&](float a_height) {
+				RE::bhkPickData pick;
+				pick.SetStartEnd({ feet.x + dx * BLOCK_FROM, feet.y + dy * BLOCK_FROM, feet.z + a_height },
+					{ feet.x + dx * BLOCK_REACH, feet.y + dy * BLOCK_REACH, feet.z + a_height });
+				static_cast<void>(cell->Pick(pick));
+				return pick.HasHit();
+			};
+			return hits(BLOCK_LOW) && !hits(BLOCK_HIGH);
+		}
+
+				// With follow N travel, the mod's travel to the leader (as the plan's other travels); otherwise a pause.
+				const auto travel = bot.TravelWhenStuck(a_now, std::format("stuck {} times in a row", PlayAlongPlan::Unstick::MOVES));
+				if (travel.action == FriendBotPlan::Action::kTravelToHost) {
+					Log(travel.log);
+					Party::TeleportTo(bot.Player());
+					return;
+				}
+				if (travel.action != FriendBotPlan::Action::kNone) {
+					Log(travel.log);  // the last travel still landing: the plan's pause
+					return;
+				}
+				bot.LetGoFor(a_now, GIVE_UP_HOLD, "stuck: the moves did not free us; trying again shortly");
 				Log(std::format("stuck {} times in a row: paused for {} s", PlayAlongPlan::Unstick::MOVES, std::chrono::duration_cast<std::chrono::seconds>(GIVE_UP_HOLD).count()));
 				return;
 			}
@@ -947,10 +984,14 @@ namespace FriendBot
 			ApplySpeed(player, speed);
 		}
 
-		// Play-along: driven after the leader, farther than the gap and some, and not getting anywhere: a stuck move.
+		// Play-along: driven after the leader, farther than the gap and some, and our own body going nowhere (its position and
+		// its speed: IMovementState::DoGetCurrentSpeed, the actor's +CB1AD0, ID 2230507, the character controller's velocity):
+		// a stuck move.
 		if (bot.Along()) {
-			const bool shouldMove = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && behind > gap + STUCK_MARGIN;
-			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove), now);
+			const bool  driving = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && player;
+			const bool  shouldMove = PlayAlongPlan::ShouldMove(driving, behind, gap);
+			const float ownSpeed = shouldMove ? static_cast<const RE::IMovementState&>(*player).DoGetCurrentSpeed() : 0.0f;
+			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, ownSpeed, shouldMove, [&] { return BlockedAheadLow(player); }), now);
 		}
 
 		if (bot.On() && now >= nextStatus) {

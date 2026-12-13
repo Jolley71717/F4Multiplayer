@@ -62,13 +62,18 @@ load, a save, a menu, a conversation, and while its own player is down or dead, 
     a walk reaches the leader: their stand-in near again, or a door to where they are found.
   - **The mod's travel, only when asked: `follow N travel`.** This is a teleport, not movement: the mod's own travel
     to a friend, the teleport key's hold (Party::TeleportTo, its checks and all), used in the cases above (out of range
-    after 8 s, no door after 2 s, at once where the leader was never seen). At most 3 for each `follow` command, 20 s
-    apart, however often the leader is reached between; then the bot pauses as without it. Leave it off for any run
-    whose movement is being measured (the rig's rules count only real movement), and say in the report that it was on.
+    after 8 s, no door after 2 s, including where the leader was never seen) and when the stuck moves fail. At most 3 for
+    each `follow` command, 20 s apart, however often the leader is reached between; then the bot pauses as without it.
+    Leave it off for any run whose movement is being measured (the rig's rules count only real movement), and say in the
+    report that it was on.
   - **Power armor, vertibirds.** In power armor: followed on foot from further off. In the air for more than 2.5 s (a
     vertibird): the bot stays near on the ground below, 1200 units measured flat, and does not count itself stuck.
-  - **Stuck.** Farther than the distance and not 48 units further on in 4 s: a jump, a sidestep left, a jump, a sidestep
-    right (with the virtual pad, the buttons the game's control map gives them), then a 10 s pause, and again.
+  - **Stuck.** Only more than 150 units past the follow distance, and judged by the bot's own body: under 48
+    units of ground gained in 4 s and its own speed under 40 u/s all that while (a bot walking while the leader
+    outpaces it is not stuck, nor one at its stop distance). Then four moves with the virtual pad (the buttons the game's
+    control map gives them): a sidestep left, right, left, right on open ground; a jump in place of the first and third
+    only where the way ahead is blocked low and clear above. Then, with `follow N travel`, the mod's travel to the leader;
+    without, a 10 s pause, and again.
 - `assist on|off`: with `follow`, fight on the leader's side. The target is what the leader aims at (their weapon out,
   within 8 degrees of their aim), else what attacks the leader, else what attacks the bot; the bot starts no fight of its
   own. It draws its weapon (the engine's own draw, as the ready-weapon key's hold does it), aims with the virtual pad's

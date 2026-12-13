@@ -263,9 +263,23 @@ namespace PlayAlongPlan
 
 	// ---- stuck: jump, then sidestep ----
 
-	// While the bot should be moving (farther from the leader than the gap and some, the engine driving it), it is stuck
-	// when it has not moved STUCK_MOVE in STUCK_AFTER. Each time it is: a jump, a sidestep to the left, a jump, a sidestep
-	// to the right; then it gives up for a while (the glue pauses the follow and logs it) and starts over. Any progress
+	// Whether the bot should be moving: the engine drives it after the leader and it is past the follow distance by
+	// STUCK_MARGIN. Within the gap the package's own radius stops the player (the engine's Travel is done there), so no
+	// ground is gained and none is owed: a bot standing at its stop distance is never stuck.
+	inline constexpr float STUCK_MARGIN = 150.0f;
+
+	inline bool ShouldMove(bool a_driving, float a_behind, float a_gap)
+	{
+		return a_driving && std::isfinite(a_behind) && a_behind > a_gap + STUCK_MARGIN;
+	}
+
+	// While the bot should be moving (ShouldMove), it is stuck when, by its own body, it has gone nowhere: less than
+	// STUCK_MOVE of flat ground in STUCK_AFTER, and its own speed (the engine's DoGetCurrentSpeed, the character
+	// controller's velocity) under STILL_SPEED all that while. How far behind the leader it is says nothing here: a bot
+	// that walks while a leader outpaces it is not stuck. Each time it is stuck: a jump, but only when the way ahead is
+	// blocked low and clear higher up (a_blockedAhead, asked then: something to jump onto or over), otherwise a sidestep;
+	// four moves (left, right, left, right on open ground; jump, left, jump, right at an obstacle), then it gives up
+	// (Move::kGiveUp: the glue travels to the leader when it may, otherwise pauses a while) and starts over. Any progress
 	// starts the count over.
 	class Unstick
 	{
@@ -281,11 +295,15 @@ namespace PlayAlongPlan
 
 		static constexpr auto  STUCK_AFTER = std::chrono::seconds(4);
 		static constexpr float STUCK_MOVE = 48.0f;
-		static constexpr int   MOVES = 4;  // jump, left, jump, right
+		static constexpr float STILL_SPEED = 40.0f;  // under a walk's slowest (90 u/s, Gait.h): not walking
+		static constexpr int   MOVES = 4;
 
-		Move Step(Clock::time_point a_now, const Point& a_us, bool a_shouldMove)
+		// a_blockedAhead: bool(), called only when a move is due.
+		template <class BlockedAhead>
+		Move Step(Clock::time_point a_now, const Point& a_us, float a_speed, bool a_shouldMove, BlockedAhead&& a_blockedAhead)
 		{
-			if (!a_shouldMove || !since || Flat(a_us, anchor) > STUCK_MOVE) {  // flat: a jump's rise is no ground gained
+			const bool moving = std::isfinite(a_speed) && a_speed >= STILL_SPEED;
+			if (!a_shouldMove || !since || moving || Flat(a_us, anchor) > STUCK_MOVE) {  // flat: a jump's rise is no ground gained
 				anchor = a_us;
 				since = a_now;
 				if (!a_shouldMove || moves > 0) {
@@ -304,14 +322,18 @@ namespace PlayAlongPlan
 				return Move::kGiveUp;
 			}
 			++stuckTimes;
-			switch (moves++) {
-			case 0:
-			case 2:
-				return Move::kJump;
-			case 1:
-				return Move::kSidestepLeft;
-			default:
+			const int move = moves++;
+			if (move == 3) {
 				return Move::kSidestepRight;
+			}
+			const bool blocked = static_cast<bool>(a_blockedAhead());
+			switch (move) {
+			case 0:
+				return blocked ? Move::kJump : Move::kSidestepLeft;
+			case 1:
+				return blocked ? Move::kSidestepLeft : Move::kSidestepRight;
+			default:
+				return blocked ? Move::kJump : Move::kSidestepLeft;
 			}
 		}
 

@@ -916,5 +916,15 @@ namespace FriendBotPlan
 	public:
 		// Where the host's stand-in was last seen in our place: the spot PickDoor measures from.
 		[[nodiscard]] const Point& LastSeen() const { return lastSeen; }
+
+		// Play-along's stuck moves gave up (PlayAlongPlan::Unstick): the mod's travel to the leader when this follow may
+		// still use it (Action::kTravelToHost, or a pause while the last travel lands); nothing (kNone) otherwise.
+		Decision TravelWhenStuck(Clock::time_point a_now, std::string a_why)
+		{
+			if (!CanTravel()) {
+				return {};
+			}
+			return Travel(a_now, std::move(a_why));
+		}
 	};
 }
