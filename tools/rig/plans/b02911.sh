@@ -83,7 +83,8 @@ build_host() {
 	[ -n "$ref" ] || { echo "the host's $1 was not placed: $out" >&2; return 1; }
 	sleep 2; dc host "wsfinish $ref $BENCH" >/dev/null; sleep 3; echo "$ref"
 }
-copy_wait() { wait_for "${3:-60}" eval '[ -n "$(ws_copy_of "$1" "$2")" ]' && ws_copy_of "$1" "$2"; }   # copy_wait <who> <ref> [s]
+_has_copy() { [ -n "$(ws_copy_of "$1" "$2")" ]; }
+copy_wait() { wait_for "${3:-60}" _has_copy "$1" "$2" && ws_copy_of "$1" "$2"; }   # copy_wait <who> <ref> [s] (no eval: inside wait_for, $1 and $2 are its own)
 # gfx_has <who> <tag> <text>: the open container menu's display objects dumped (dev gfx), and whether one shows that text
 gfx_has() {
 	rmark "$1" "$2"; dc "$1" "gfx ContainerMenu root 8" >/dev/null; sleep 1
