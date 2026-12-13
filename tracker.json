@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T05:17:07+00:00",
+ "updated": "2026-12-13T05:35:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -198,8 +198,9 @@
    "title": "Weather follow: pick the weather region exactly as the engine does",
    "kind": "feature",
    "priority": 3,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 961
   },
   {
    "id": "0rv7",
@@ -468,6 +469,14 @@
    "priority": 4,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "1xdvc",
+   "title": "Play-along: a bot that lost sight of its leader finds the door to the leader's cell by itself",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1yxy",
@@ -4609,6 +4618,14 @@
    "pr": 495
   },
   {
+   "id": "lxd0j",
+   "title": "Weather follow: the arrival snap's forced weather clears the joiner's own region pick until the next cell",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "lz8p0",
    "title": "Workshop: a move report waiting for its cell is retried behind a newer report of the same piece and wins",
    "kind": "bug",
@@ -5535,6 +5552,14 @@
    "stage": 7,
    "note": "",
    "pr": 728
+  },
+  {
+   "id": "r0gpu",
+   "title": "VATS in a session: real time or group slowdown only, never one game slowing alone",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "r2av",
