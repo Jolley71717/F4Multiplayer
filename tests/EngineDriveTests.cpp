@@ -351,7 +351,7 @@ TEST("EngineDrive: only a jump or a new space starts the drive again at rest; a 
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFarUp));
 }
 
-TEST("EngineDrive: any snap but a new space waits SNAP_GAP after the last")
+TEST("EngineDrive: a far or fresh snap waits SNAP_GAP after the last; a jump or a new space never waits")
 {
 	using EngineDrive::Snap;
 	const float none = std::numeric_limits<float>::infinity();
@@ -360,11 +360,11 @@ TEST("EngineDrive: any snap but a new space waits SNAP_GAP after the last")
 	CHECK(!EngineDrive::MaySnap(Snap::kFar, EngineDrive::SNAP_GAP - 0.01f));
 	CHECK(!EngineDrive::MaySnap(Snap::kFarUp, 0.0f));
 	CHECK(!EngineDrive::MaySnap(Snap::kFresh, 0.5f));
-	CHECK(!EngineDrive::MaySnap(Snap::kJump, 0.5f));
+	CHECK(EngineDrive::MaySnap(Snap::kJump, 0.0f));  // a party teleport within one worldspace just after another snap
 	CHECK(EngineDrive::MaySnap(Snap::kJump, none));
 	CHECK(EngineDrive::MaySnap(Snap::kSpace, 0.0f));
 	CHECK(!EngineDrive::MaySnap(Snap::kNone, none));
-	CHECK(EngineDrive::Waits(Snap::kJump));
+	CHECK(!EngineDrive::Waits(Snap::kJump));
 	CHECK(!EngineDrive::Waits(Snap::kSpace));
 	// Within the gap, Plan catches a far body up instead: only a NaN is still placed.
 	EngineDrive::Tuning tuning;

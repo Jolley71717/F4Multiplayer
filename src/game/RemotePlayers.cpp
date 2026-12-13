@@ -402,6 +402,10 @@ namespace RemotePlayers
 		// to 1 for a stand-in whose process is not high.
 		std::uint32_t   fadesEnded = 0;
 		std::uint32_t   fadesRooted = 0;
+		std::uint32_t   fadesApplied = 0;  // ... and normal fades at 1 whose 3D stayed faded, applied (Actor::UpdateAlpha)
+		LogPace::Pace   fadeApplyPace;
+		// Actor::UpdateAlpha (+CDDEA0, ID 2231254): its vtable slot.
+		constexpr std::size_t UPDATE_ALPHA_INDEX = 0xFB;
 		LogPace::Pace   fadeEndPace;
 		LogPace::Pace   fadeRootPace;
 		// AIProcess's end of a fade (+D0B410): fadeAlpha 1, its state normal, then Actor::UpdateAlpha. (AIProcess*, Actor*)
@@ -3562,6 +3566,13 @@ namespace RemotePlayers
 			if (facts.high && process->high) {
 				facts.state = static_cast<std::uint32_t>(process->high->fadeState.underlying());
 				facts.alpha = process->high->fadeAlpha;
+				facts.door = process->high->teleportFadeRef != nullptr;
+			}
+			if (process && process->middleHigh) {
+				facts.scriptAlpha = process->middleHigh->alphaMult;
+			}
+			if (const auto values = RE::ActorValue::GetSingleton(); values && values->invisibility) {
+				facts.invisibility = static_cast<RE::ActorValueOwner*>(a_actor)->GetActorValue(*values->invisibility);
 			}
 			facts.root = root ? root->fadeAmount : 1.0f;
 			facts.away = a_player ? a_actor->data.location.GetDistance(a_player->data.location) : 0.0f;
@@ -3609,6 +3620,18 @@ namespace RemotePlayers
 							  "engine's way ({}; after: {}) ({} since the last line, {} so far)",
 						a_remote.id, actor->GetFormID(), StandInFade::Name(facts.state), facts.alpha, facts.root, facts.away, before, DescribeFade(actor), fadeEndPace.Since(),
 						fadeEndPace.Count());
+				}
+				return;
+			}
+			if (act == StandInFade::Act::kApply) {
+				using UpdateAlphaFn = void (*)(RE::Actor*);
+				const auto vtable = *reinterpret_cast<const UpdateAlphaFn* const*>(actor);
+				vtable[UPDATE_ALPHA_INDEX](actor);
+				++fadesApplied;
+				if (fadeApplyPace.Due(a_now)) {
+					REX::WARN("RemotePlayers: player {} stand-in {:08X} had its fade normal at 1 and its 3D at {:.2f}, {:.0f} units from us: applied it (Actor::UpdateAlpha; {}; "
+							  "after: {}) ({} since the last line, {} so far)",
+						a_remote.id, actor->GetFormID(), facts.root, facts.away, before, DescribeFade(actor), fadeApplyPace.Since(), fadeApplyPace.Count());
 				}
 				return;
 			}
@@ -4398,8 +4421,8 @@ namespace RemotePlayers
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
 				out += std::format(" unseen={}/{}/{}/{}/{}/{}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain);
 			}
-			if (fadesEnded || fadesRooted) {
-				out += std::format(" fades={}/{}", fadesEnded, fadesRooted);
+			if (fadesEnded || fadesRooted || fadesApplied) {
+				out += std::format(" fades={}/{}/{}", fadesEnded, fadesRooted, fadesApplied);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {

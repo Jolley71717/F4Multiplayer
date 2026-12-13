@@ -30,8 +30,10 @@
 // same fade in again, so placing it again cannot mend it (and placing a faded stand-in again is what preceded a crash on a job
 // thread walking a freed 3D). A stand-in is drawn where its friend is: no fade of the engine's is ours to show on it. So every
 // frame a stand-in's fade is ended the engine's own way (Act::kEnd), and one whose process is not high, near us with its 3D
-// faded, has its 3D's fade set to 1 (Act::kRoot), which is all SetAlpha would do. The fades out to disable or delete are
-// the engine's way of taking an actor away and are left alone; so is a stand-in with no 3D, disabled or marked for deletion.
+// faded, has its 3D's fade set to 1 (Act::kRoot), which is all SetAlpha would do; one high, normal at 1 with its 3D still
+// faded near us, has UpdateAlpha applied (Act::kApply) unless an invisibility or a script's alpha makes it see-through. The
+// fades out to disable or delete are the engine's way of taking an actor away and are left alone, as is a teleport out with a
+// door waiting on it (its door's teleport comes as it ends) and a stand-in with no 3D, disabled or marked for deletion.
 namespace StandInFade
 {
 	// HighProcessData::FADE_STATE (+0x220).
@@ -59,6 +61,9 @@ namespace StandInFade
 		bool          high = false;     // ... a high one (processLevel 0): the engine's fade runs for it
 		std::uint32_t state = 0;        // ... its fade's state (State), when high
 		float         alpha = 1.0f;     // ... its fadeAlpha, when high
+		bool          door = false;     // ... a door's teleport is waiting on its fade (HighProcessData +0x228, teleportFadeRef)
+		float         invisibility = 0.0f;  // its Invisibility actor value (Actor::UpdateAlpha's second factor)
+		float         scriptAlpha = 1.0f;   // its script alpha (MiddleHighProcessData +0x448, Actor.SetAlpha)
 		float         root = 1.0f;      // its 3D root's fadeAmount
 		float         away = 0.0f;      // how far it is from us
 	};
@@ -68,6 +73,7 @@ namespace StandInFade
 		kNone,
 		kEnd,   // the engine's fade ended the engine's way (+D0B410)
 		kRoot,  // not high: its 3D's fade set to 1
+		kApply, // high, its fade normal at 1, its 3D still faded: Actor::UpdateAlpha (vtable 0xFB) applies it
 	};
 
 	constexpr Act Decide(const Facts& a_facts)
@@ -80,11 +86,19 @@ namespace StandInFade
 			case State::kIn:
 			case State::kOut:
 			case State::kTeleportIn:
-			case State::kTeleportOut:
 				return Act::kEnd;
+			case State::kTeleportOut:
+				// With a door waiting on it, UpdateFade moves the actor through that door as the fade ends (+D0AF70 reads and
+				// clears +0x228): ended here, the door's teleport would never come. Left to the engine.
+				return a_facts.door ? Act::kNone : Act::kEnd;
 			case State::kNormal:
 				// UpdateFade sets a normal fade below 1 back to 1 itself, when it runs: ended here when it does not.
-				return a_facts.alpha >= 1.0f ? Act::kNone : Act::kEnd;
+				if (!(a_facts.alpha >= 1.0f)) {
+					return Act::kEnd;
+				}
+				// At 1 with its 3D still faded near us: what UpdateAlpha would write was never applied. Applied, unless
+				// something of the game's own makes it see-through (an invisibility, a script's alpha).
+				return a_facts.away <= NEAR && !(a_facts.root >= 1.0f) && !(a_facts.invisibility > 0.0f) && a_facts.scriptAlpha >= 1.0f ? Act::kApply : Act::kNone;
 			default:
 				return Act::kNone;  // out to disable or delete, or a state the engine has no name for
 			}

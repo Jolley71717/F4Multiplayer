@@ -61,11 +61,37 @@ TEST("StandInFade: the engine's fades out to disable or delete are its own, and 
 	CHECK(Decide(In(static_cast<State>(7), 0.0f)) == Act::kNone);  // no state the engine names
 }
 
-TEST("StandInFade: a high stand-in, normal at alpha 1 with its 3D faded, is not ours (invisibility or a script's alpha)")
+TEST("StandInFade: a high stand-in, normal at alpha 1 with its 3D faded near us, has UpdateAlpha applied unless the game makes it see-through")
 {
 	auto facts = Shown();
 	facts.root = 0.0f;
+	CHECK(Decide(facts) == Act::kApply);
+	facts.root = 0.5f;
+	CHECK(Decide(facts) == Act::kApply);
+	facts.root = std::numeric_limits<float>::quiet_NaN();
+	CHECK(Decide(facts) == Act::kApply);
+	facts.root = 0.0f;
+	facts.invisibility = 1.0f;  // a Stealth Boy
 	CHECK(Decide(facts) == Act::kNone);
+	facts.invisibility = 0.0f;
+	facts.scriptAlpha = 0.3f;  // a script's Actor.SetAlpha
+	CHECK(Decide(facts) == Act::kNone);
+	facts.scriptAlpha = 1.0f;
+	facts.away = NEAR + 1.0f;
+	CHECK(Decide(facts) == Act::kNone);
+	CHECK(Decide(Shown()) == Act::kNone);  // its 3D shown: nothing to apply
+}
+
+TEST("StandInFade: a teleport out with a door waiting on it is the engine's, and left alone")
+{
+	auto facts = In(State::kTeleportOut, 0.3f);
+	facts.door = true;  // UpdateFade moves it through that door as the fade ends (+D0AF70)
+	CHECK(Decide(facts) == Act::kNone);
+	facts.door = false;
+	CHECK(Decide(facts) == Act::kEnd);
+	auto in = In(State::kTeleportIn, 0.0f);
+	in.door = true;
+	CHECK(Decide(in) == Act::kEnd);
 }
 
 TEST("StandInFade: a stand-in whose process is not high, near us with its 3D faded, has its 3D's fade set to 1")

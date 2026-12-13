@@ -62,11 +62,12 @@ namespace LegsSpeed
 		return std::isfinite(a_drawn) ? (std::max)(a_drawn, MoveSync::STOP) : MoveSync::STOP;
 	}
 
-	// The watch for legs still under a moving body: a person's copy (a stand-in or a mirrored NPC) going faster than FAST for
-	// longer than FOR with no footstep (its graph's FootLeft or FootRight event, sent only by a locomotion clip as it
-	// plays: the engine's own word that its legs move, not what we sent) for FOR. A warning each episode, at most one per
-	// WARN_GAP for one actor, all counted.
-	inline constexpr float FAST = 60.0f;            // u/s
+	// The watch for legs still under a moving body: a person's copy (a stand-in or a mirrored NPC) going faster than FAST
+	// (the speed the engine itself counts as moving: its Speed channel's move start and stop, +DF3710, so a sneak walk too) for
+	// longer than FOR with no footstep (its graph's FootLeft or FootRight event, sent only by a locomotion clip as it plays:
+	// the engine's own word that its legs move, not what we sent) for FOR. A warning each episode, at most one per WARN_GAP
+	// for one actor, all counted.
+	inline constexpr float FAST = 5.0f;             // u/s
 	inline constexpr float FOR = 1.0f;              // s
 	inline constexpr float WARN_GAP = 10.0f;        // s
 

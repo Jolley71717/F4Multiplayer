@@ -24,7 +24,7 @@
 // (ToLocal), with the turn to its path's heading. Placed (SetPosition) only
 // past SNAP: further off than the body can be caught up with (a wall in our game the friend's lacks, a fall through); and
 // a jump (Arrival: a travel, a teleport, a new space, a fresh body that far off) before the engine's step runs, its
-// character controller with it; any but a new space at most once each SNAP_GAP. A stall (no step of ours for maxFrame:
+// character controller with it; a far or fresh one at most once each SNAP_GAP. A stall (no step of ours for maxFrame:
 // one long frame, a hitch) is no reason to place it: its step is maxFrame's (the time clamped), and what it fell behind
 // is caught up with. Live sessions logged a hitch putting every engine-driven puppet on its path at 0 u off, hundreds of
 // times an hour, each warping the controller to rest; the graph's legs went out of step with it.
@@ -94,8 +94,10 @@ namespace EngineDrive
 
 	inline constexpr Tuning DEFAULT{};
 
-	// A puppet is put on its path (Plan's kFar, kFarUp; Arrival's kFresh, kJump) at most once in this long: in between
-	// it is caught up with (Plan, catchUpMax). Only a new space (kSpace) is put there whenever it comes.
+	// A puppet is put on its path past the snap distances (Plan's kFar, kFarUp) or as a fresh body (Arrival's kFresh) at most
+	// once in this long: in between it is caught up with (Plan, catchUpMax). A jump (kJump: a travel, a teleport, a party
+	// teleport within one worldspace) or a new space (kSpace) is put there whenever it comes: caught up with, it would run
+	// thousands of units at catchUpMax.
 	inline constexpr float SNAP_GAP = 1.0f;  // s
 
 	enum class Snap : std::uint8_t
@@ -160,12 +162,12 @@ namespace EngineDrive
 		return Snap::kNone;
 	}
 
-	// Whether a snap of this cause waits for SNAP_GAP since the puppet's last (a_since seconds; infinite for none yet): any
-	// but a new space (kSpace, which comes once per crossing: its space is taken as the drive's by the update after). So no
-	// cause can put one puppet on its path, warping its controller to rest, more than once a second.
+	// Whether a snap of this cause waits for SNAP_GAP since the puppet's last (a_since seconds; infinite for none yet): a far
+	// one or a fresh body's. A jump or a new space never waits: each comes once (its body is put on its path, or its space
+	// taken as the drive's by the update after), so neither repeats frame after frame.
 	[[nodiscard]] constexpr bool Waits(Snap a_snap)
 	{
-		return a_snap == Snap::kFar || a_snap == Snap::kFarUp || a_snap == Snap::kFresh || a_snap == Snap::kJump;
+		return a_snap == Snap::kFar || a_snap == Snap::kFarUp || a_snap == Snap::kFresh;
 	}
 	[[nodiscard]] constexpr bool MaySnap(Snap a_snap, float a_since)
 	{

@@ -137,9 +137,9 @@ TEST("LegsSpeed: the watch: slow, briefly fast, or a single leap is no episode")
 	float            t = 0.0f;
 	(void)LegsSpeed::Look(watch, 0.0f, 0.0f, 0, At(t));
 	int seen = 0;
-	for (int i = 0; i < 600; ++i) {  // a slow walk at 40 u/s, no steps seen
+	for (int i = 0; i < 600; ++i) {  // creeping at 4 u/s (under the engine's moving line), no steps seen
 		t += FRAME;
-		seen += LegsSpeed::Look(watch, 40.0f, FRAME, 0, At(t)) != LegsSpeed::Seen::kNone;
+		seen += LegsSpeed::Look(watch, 4.0f, FRAME, 0, At(t)) != LegsSpeed::Seen::kNone;
 	}
 	for (int i = 0; i < 50; ++i) {  // fast under a second
 		t += FRAME;

@@ -354,9 +354,9 @@
   step's time is clamped to 250 ms and the rest is caught up with (`stalled`). Live sessions snapped every
   engine-driven puppet on each hitch, at 0 u off, hundreds of times an hour, each warping the controller to rest, and
   the legs went out of step. A snap also sets the drive's time, so a call with no update after it (the loop over the
-  high actors, +DA9EE0, which runs while game time is skipped) cannot find the same gap again. No cause but a new space
-  puts one puppet on its path more than once a second (`EngineDrive::SNAP_GAP`; in between it is caught up with,
-  `waited`). Before that, a
+  high actors, +DA9EE0, which runs while game time is skipped) cannot find the same gap again. A far or fresh snap puts one puppet on its path at most once a second
+  (`EngineDrive::SNAP_GAP`; in between it is caught up with, `waited`); a jump or a new space whenever it comes (a
+  party teleport within one worldspace must not wait, or the body runs thousands of units to catch up). Before that, a
   jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a body the
   engine has not moved for us yet (its character controller new since its last step: its 3D came in or was built again)
   further off than 128 u or 160 u, is put on its path in the hook, before the engine's step runs, reference and controller both
@@ -374,7 +374,7 @@
   caught up at up to 240 u/s on its own. So with the mode on both go by one speed (`LegsSpeed.h`): MoveSync by the
   drawn speed smoothed over 80 ms, and the speed fed is 0 standing and at least 10 u/s moving, set again in the same
   update when MoveSync starts or stops it. A watch for legs still under a moving body, any mode: a person's copy on the
-  ground going over 60 u/s across the ground (where its body really is, update to update) for over a second with no
+  ground going over 5 u/s (the engine's own moving line, so a sneak walk too) across the ground (where its body really is, update to update) for over a second with no
   footstep from its graph for a second (its FootLeft and FootRight animation events, counted through Actor's graph
   event sink, slot 1, as GraphProbe hooks it: the engine's own word that the legs move) logs a warning (at most one
   line per actor each 10 s) and counts it, `net status legsStill=N`. The engine's step moves the controller, not the reference: the controller's step
@@ -600,10 +600,14 @@
   A high actor's 3D coming in starts a fade in from 0 (+C85560 calling +D0ADD0), so a fresh stand-in starts at fade 0; in a
   live session (3 players) the host's stand-in, after the party teleport brought them to us, stayed at 0 for 13 minutes,
   through a rebuild and ten fresh stand-ins, each starting the same fade. Now a stand-in in any of the engine's fades (in, out,
-  teleport in or out, or normal below 1) has it ended the engine's own way (+D0B410: alpha 1, state normal, UpdateAlpha); one
-  whose process is not high, within 800 units with its 3D faded, has the 3D's fade set to 1. The fades out to disable or delete
-  are left alone. Each is a rate-limited line with the fade's state, alpha, last applied alpha, invisibility, script alpha and
-  process level, and a faded-out line from the watch carries the same; `net status` `fades=ended/set`.
+  teleport in, teleport out with no door waiting on it, or normal below 1) has it ended the engine's own way (+D0B410:
+  alpha 1, state normal, UpdateAlpha). One normal at 1 with its 3D still faded within 800 units, with no invisibility and
+  script alpha 1, gets `Actor::UpdateAlpha` (vtable 0xFB) itself. One whose process is not high, within 800 units with its
+  3D faded, has the 3D's fade set to 1. A teleport out with a door waiting (HighProcessData+0x228, which UpdateFade moves
+  the actor through as the fade ends) and the fades out to disable or delete are left alone. Each is a rate-limited line
+  with the fade's state, alpha, last applied alpha, invisibility, script alpha and process level; `net status`
+  `fades=ended/set/applied`. A faded stand-in is said once by the watch and never rebuilt or placed again: a rebuild
+  queues a 3D reset and a fresh 3D starts the same fade in from 0.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
