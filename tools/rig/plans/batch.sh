@@ -972,6 +972,10 @@ realgrab)
 	# sums <copy>: per item, the VM's pockets, its copy, and the two together
 	sums() { local it id p c; for it in $ITEMS; do id=${it%%:*}; p=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$'); c=$(dc vm "count $1 $id" | grep -oE '[0-9]+$'); echo "$id ${p:-0} ${c:-0} $(( ${p:-0} + ${c:-0} ))"; done; }
 	S0=$(sums "$V"); echo "before (item pockets copy sum):"; sed 's/^/  /' <<<"$S0"
+	# The host's crate holds the stacks shared with it (shared contents): those are the host's piece's, never the VM's, so the
+	# scrap brings the VM only what the host's crate does not hold (the design: the share stays with the host's crate or bench).
+	declare -A SH=(); for it in $ITEMS; do SH[${it%%:*}]=$(dc host "count $H ${it%%:*}" | grep -oE '[0-9]+$'); done
+	echo "the host's crate's share:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "${SH[${it%%:*}]:-0}"; done)"
 	grab_to() {   # grab_to <y>: the host picks its crate up in workshop mode with a real E, walks it to y, drops it with a real E
 		GY0=$(field "$(dc host "refinfo $H")" y)
 		dc host "workshop enter $BENCH" >/dev/null; sleep 4
@@ -1020,10 +1024,10 @@ realgrab)
 	echo "the VM's handedOn $h0 -> $h1, rescued $r0 -> $r1"
 	[ "${h1:-0}" -gt "${h0:-0}" ] || { echo "handedOn did not grow"; bad=1; }
 	[ "${r1:-0}" = "${r0:-0}" ] || { echo "rescued grew: a stash went to the pockets"; bad=1; }
-	echo "3. the host scraps its crate (dev wsscrap: the game's own scrap); the stash comes to the VM's pockets exactly once"
+	echo "3. the host scraps its crate (dev wsscrap: the game's own scrap); the VM's own stash comes to its pockets exactly once, the share never"
 	dc host "wsscrap $H" >/dev/null; sleep 8
-	for it in $ITEMS; do id=${it%%:*}; c=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$'); want=$(( ${P0[$id]:-0} + ${it##*:} ))
-		echo "  $id: pockets $c, want $want"; [ "${c:-0}" = "$want" ] || bad=1
+	for it in $ITEMS; do id=${it%%:*}; c=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$'); own=$(( ${it##*:} - ${SH[$id]:-0} )); [ $own -lt 0 ] && own=0; want=$(( ${P0[$id]:-0} + own ))
+		echo "  $id: pockets $c, want $want (put ${it##*:}, the host's share ${SH[$id]:-0})"; [ "${c:-0}" = "$want" ] || { bad=1; [ "${c:-0}" -gt "$want" ] && echo "  $id: $(( ${c:-0} - want )) more than the VM's own: the share reached the pockets, or a stack doubled"; }
 		[ "${c:-0}" -gt "${P0[$id]:-0}" ] && dc vm "console player.removeitem $id $(( c - ${P0[$id]:-0} ))" >/dev/null; done
 	echo "clean-up: what the scrap brought taken back out of the VM's pockets (console removeitem)"
 	exit $bad ;;

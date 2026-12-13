@@ -53,7 +53,7 @@ step rescue
 run plans/batch.sh home
 expect exit 0
 run plans/b02911.sh rescue
-expect exit 0 -- the copy started empty; the VM's pockets got back exactly what it put in
+expect exit 0 -- the copy started empty; the VM's pockets got back its own, none of the host's share
 expect vm has 'WorkshopSync: copy [0-9A-F]{8} \(base 00175500, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: 2 stacks, 9 items' -- the rescue moved the whole stash
 expect vm none 'still has no inventory list after a read' -- no copy without a list (else the fallback emptying ran: reported below)
 report vm 'emptied with the engine.s RemoveAllItems'
@@ -63,7 +63,7 @@ step menu-move
 run plans/batch.sh home
 expect exit 0
 run plans/b02911.sh menumove 3
-expect exit 0 -- in every try the VM's pockets ended with exactly what it put in: nothing lost or doubled
+expect exit 0 -- in every try the VM's pockets ended with its own (what it put in less the host crate's share): nothing lost, doubled or shared into the pockets
 set REFUSED vm 'gifts' 'transfersRefusedOnGone=([0-9]+)'
 report vm 'Equipment: a move (into|out of) the container menu.s [0-9A-F]{8} refused: it is (deleted|disabled)'
 report vm 'Equipment: the container menu was open on [0-9A-F]{8}, which is .*: the menu is closed'

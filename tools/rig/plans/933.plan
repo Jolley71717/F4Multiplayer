@@ -35,7 +35,7 @@ run plans/batch.sh outpa
 run plans/batch.sh home
 expect exit 0
 run plans/batch.sh realgrab
-expect exit 0 -- after each move the VM's new copy holds the stash and its pockets are unchanged; after the scrap the pockets hold it once (exit 1 is the bug, 2 no scene)
+expect exit 0 -- after each move the VM's new copy holds the stash and its pockets are unchanged; after the scrap the pockets get the VM's own once and none of the host crate's share (exit 1 is the bug, 2 no scene)
 expect vm has 'WorkshopSync: copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went into the copy kept of its piece, FF[0-9A-F]{6}: [1-9][0-9]* stacks, [1-9][0-9]* items'
 expect vm count 'base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: [1-9]' <= 1 -- into the pockets only at the scrap
 expect vm none 'the copy kept, FF[0-9A-F]{6}, is gone' -- no heir lost on the way

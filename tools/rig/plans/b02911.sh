@@ -206,10 +206,13 @@ rescue)
 	echo "  put: $(dc vm "storage put $V $STIM 5"); $(dc vm "storage put $V $RADAWAY 4")"; sleep 8
 	echo "before the scrap: pockets $(n_of vm $PLAYER $STIM)/$(n_of vm $PLAYER $RADAWAY) (were $s0/$r0), the VM's copy $(n_of vm "$V" $STIM)/$(n_of vm "$V" $RADAWAY), the host's $(n_of host "$H" $STIM)/$(n_of host "$H" $RADAWAY)"
 	[ "$(n_of vm "$V" $STIM)" = 5 ] && [ "$(n_of vm "$V" $RADAWAY)" = 4 ] || { echo "the stash is not in the copy: no scene"; dc host "wsscrap $H" >/dev/null; exit 2; }
+	# What the host's Footlocker holds of it is the share (shared contents): the host's piece's, never the VM's, so the
+	# scrap brings the VM back only what the host's does not hold (the design).
+	hs=$(n_of host "$H" $STIM); hr=$(n_of host "$H" $RADAWAY); ws=$((s0 + 5 - hs)); wr=$((r0 + 4 - hr)); [ $ws -lt $s0 ] && ws=$s0; [ $wr -lt $r0 ] && wr=$r0
 	echo "the host scraps its Footlocker (dev wsscrap)"; dc host "wsscrap $H" >/dev/null; sleep 10
 	s1=$(n_of vm $PLAYER $STIM); r1=$(n_of vm $PLAYER $RADAWAY)
-	echo "after the scrap: the VM's copy $V: $(dc vm "refinfo $V" | grep -oE 'deleted=[a-z]+|disabled=[a-z]+' | tr '\n' ' '); pockets $s1/$r1 (want $((s0 + 5))/$((r0 + 4)))"
-	[ "$s1" = $((s0 + 5)) ] && [ "$r1" = $((r0 + 4)) ] || { echo "the stash did not come back whole: Stimpaks $((s1 - s0)) of 5, RadAway $((r1 - r0)) of 4"; bad=1; }
+	echo "after the scrap: the VM's copy $V: $(dc vm "refinfo $V" | grep -oE 'deleted=[a-z]+|disabled=[a-z]+' | tr '\n' ' '); pockets $s1/$r1 (want $ws/$wr: before + put - the host's share $hs/$hr)"
+	[ "$s1" = $ws ] && [ "$r1" = $wr ] || { echo "the pockets are not the VM's own: Stimpaks $((s1 - s0)) back (own $((ws - s0))), RadAway $((r1 - r0)) back (own $((wr - r0)))$([ $s1 -gt $ws ] || [ $r1 -gt $wr ] && echo ': the share reached the pockets')"; bad=1; }
 	[ "$s1" -gt "$s0" ] && dc vm "console player.removeitem $STIM $((s1 - s0))" >/dev/null; [ "$r1" -gt "$r0" ] && dc vm "console player.removeitem $RADAWAY $((r1 - r0))" >/dev/null
 	echo "console clean-up: the rescued stash taken back out of the VM's pockets"
 	exit $bad ;;
@@ -304,6 +307,10 @@ menumove)
 		for it in $ITEMS; do W0[${it%%:*}]=$(whole "${it%%:*}" "$V"); done
 		for it in $ITEMS; do echo "  put ${it%%:*} x${it##*:}: $(dc vm "storage put $V ${it%%:*} ${it##*:}" | cut -c1-100)"; sleep 0.5; done; sleep 6
 		echo "  the VM's copy $V before the scrap:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm "$V" "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done); the host's crate:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host "$H" "${it%%:*}")"; done); the host's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host $BENCH "${it%%:*}")"; done)"
+		# The host's crate's share (the stacks shared with it) is the host's piece's, never the VM's: the scrap must bring the
+		# VM only what the host's crate does not hold, and none of the share (the design; a dev wsscrap without `engine` then
+		# deletes the share with the crate, a test limit: nothing goes to the host's bench).
+		declare -A SH=(); for it in $ITEMS; do SH[${it%%:*}]=$(n_of host "$H" "${it%%:*}"); done
 		ropen vm "$V" || { echo "no container menu on $V: $OPEN_WHY"; dc host "wsscrap $H" >/dev/null; exit 2; }
 		g0=$(field "$(dc vm gifts)" transfersRefusedOnGone); sleep 2
 		rmark vm "menumove-$try"
@@ -318,11 +325,14 @@ menumove)
 		closed=$(rsince vm "menumove-$try" | grep -c 'the menu is closed, so nothing is put into it')
 		[ -n "$other" ] && { echo "  FAIL: during the try the VM activated something other than its copy: $other"; rsince vm "menumove-$try" | grep -E 'Equipment: .*container menu|our player activated' | head -12 | sed 's/^/    /'; bad=1; }
 		line=""
-		for it in $ITEMS; do id=${it%%:*}; want=$(( ${P0[$id]} + ${it##*:} )); have=$(n_of vm $PLAYER "$id"); w1=$(whole "$id" ""); line+=" $id:$have/$want(whole ${W0[$id]}->$w1)"
-			[ "$have" = "$want" ] && [ "$w1" = "${W0[$id]}" ] || bad=1
+		for it in $ITEMS; do id=${it%%:*}; sh=${SH[$id]:-0}; own=$(( ${it##*:} - sh )); [ $own -lt 0 ] && own=0
+			want=$(( ${P0[$id]} + own )); have=$(n_of vm $PLAYER "$id"); w1=$(whole "$id" ""); ww=$(( ${W0[$id]} - sh ))
+			line+=" $id:$have/$want(share $sh; whole ${W0[$id]}->$w1, want $ww)"
+			[ "$have" = "$want" ] && [ "$w1" = "$ww" ] || bad=1
+			[ "$have" -gt "$want" ] && [ "$sh" -gt 0 ] && line+="[the share reached the pockets]"
 			[ "$have" -gt "${P0[$id]}" ] && dc vm "console player.removeitem $id $((have - ${P0[$id]}))" >/dev/null; done
 		echo "  after the scrap, the host's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host $BENCH "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done)"
-		echo "  try $try ($hit; the menu-closed line seen $closed time(s)): the VM's pockets now/want, and pockets + the VM's workbench + the copy before/after:$line; transfersRefusedOnGone $g0 -> $g1"
+		echo "  try $try ($hit; the menu-closed line seen $closed time(s)): the VM's pockets now/want (want: before + put - the host's crate's share), and pockets + the VM's workbench + the copy before/after:$line; transfersRefusedOnGone $g0 -> $g1"
 		[ $bad = 1 ] && { echo "something was lost or doubled, or another container was reached"; break; }
 		[ $hits -gt 0 ] && break
 	done
