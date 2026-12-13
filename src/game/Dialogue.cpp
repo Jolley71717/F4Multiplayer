@@ -13,6 +13,7 @@
 #include "game/Puppets.h"
 #include "game/QuestSync.h"
 #include "game/Story.h"
+#include "game/SceneClaim.h"
 
 namespace Dialogue
 {
@@ -75,12 +76,17 @@ namespace Dialogue
 		std::uint32_t          stallEndedEngineWay = 0;  // of stall.Total(), the ones SpeakerShutMenu closed
 		std::uint32_t          stallScenesStopped = 0;
 		bool                   stallGaveUpReported = false;
+		std::uint32_t endedEngineWay = 0;  // forced ends made through SpeakerShutMenu (End)
 
 		RE::BGSScene* PlayerScene()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			return player ? player->GetCurrentScene() : nullptr;
 		}
+
+		// How long our player's scene keeps a claim on its NPCs (SceneClaim.h), looked at every frame (Frame).
+		SceneClaim::Watch sceneClaim;
+		std::uint32_t     sceneClaimsCapped = 0;  // stretches of a scene whose claim ran out (said once each)
 
 		// The scene our player is in when another game's NPCs play it (ForeignScene.h): looked at a few times a second while
 		// there is one, stopped here once it has been for the grace, and its NPCs not claimed (Holds).
@@ -417,22 +423,51 @@ namespace Dialogue
 
 	bool Holds(RE::TESObjectREFR* a_ref)
 	{
+		return HoldOf(a_ref) != Hold::kNone;
+	}
+
+	bool HoldsForClaim(RE::TESObjectREFR* a_ref)
+	{
+		switch (HoldOf(a_ref)) {
+		case Hold::kSpeaker:
+			return true;
+		case Hold::kScene:
+			{
+				const auto now = Clock::now();
+				if (sceneClaim.KeepsClaim(now)) {
+					return true;
+				}
+				if (sceneClaim.FirstCapped(now)) {
+					++sceneClaimsCapped;
+					REX::INFO("Dialogue: our player has been in scene {:08X} {} s with no dialogue menu: its NPCs ({:08X} first) are no longer claimed for it ({} such so far)",
+						sceneClaim.Scene(), std::chrono::duration_cast<std::chrono::seconds>(SceneClaim::CLAIM_FOR).count(), a_ref->GetFormID(), sceneClaimsCapped);
+				}
+				return false;
+			}
+		case Hold::kNone:
+			break;
+		}
+		return false;
+	}
+
+	Hold HoldOf(RE::TESObjectREFR* a_ref)
+	{
 		if (!a_ref) {
-			return false;
+			return Hold::kNone;
 		}
 		if (const auto topics = TopicManager(); topics && topics->menuOpen && topics->speaker.get().get() == a_ref) {
 			// Not the speaker of a menu another game's scene opened here: it is not our conversation (ForeignScene.h).
-			return !ForeignScene::IsForeign(SceneNow(Clock::now()));
+			return ForeignScene::IsForeign(SceneNow(Clock::now())) ? Hold::kNone : Hold::kSpeaker;
 		}
 		// Not a scene a friend's stage started here (Codsworth's search, from his talk's stage): the friend is
 		// playing it, and its people are theirs to run; claimed for it, Codsworth would be taken from the friend
 		// mid-search. The friend's later stages end it here.
 		const auto scene = PlayerScene();
 		if (!scene || scene->GetFormID() == QuestSync::SessionScene() || a_ref->GetCurrentScene() != scene) {
-			return false;
+			return Hold::kNone;
 		}
 		// Not a scene another game's NPCs play, which is stopped here and whose NPCs stay theirs (ForeignScene.h).
-		return !ForeignScene::IsForeign(SceneNow(Clock::now()));
+		return ForeignScene::IsForeign(SceneNow(Clock::now())) ? Hold::kNone : Hold::kScene;
 	}
 
 	bool StageHeldBack(std::uint32_t a_quest, std::optional<std::chrono::steady_clock::time_point> a_remote)
@@ -449,6 +484,8 @@ namespace Dialogue
 	void Frame()
 	{
 		StopForeignScene();
+		const auto playerScene = PlayerScene();  // how long it keeps a claim on its NPCs (HoldsForClaim)
+		sceneClaim.Frame(playerScene ? playerScene->GetFormID() : 0, OpenMenus::Open(OpenMenus::Menu::kDialogue), Clock::now());
 		const auto topics = TopicManager();
 		// A conversation that holds our player with no way to answer or leave, and nothing moving, is ended (StalledDialogue.h).
 		if (topics && WatchStall(topics, Clock::now())) {
@@ -513,16 +550,32 @@ namespace Dialogue
 		if (!a_forced) {
 			return MenuInput::Tap(RE::DialogueMenu::MENU_NAME, "Cancel", MenuInput::TAB);
 		}
-		// The speaker's side, the scene it plays with the player if it is the one that holds them (a scene starts the menu
-		// again as soon as it is reset), the reset, and the menu: it stays up after the reset (the rig, 2026-11-26), and a
+		// The game's own end (SpeakerShutMenu, +BB0720) while the menu is open with a live speaker, as its Goodbye makes it: the
+		// speaker's side and package, the player walked out of a dialogue scene, the reset and the menu's close. The bare reset
+		// alone (+BAEED0) left the player in the scene and the speaker in its dialogue package: the joiner, ended so by `dialogue
+		// reset`, held Arturo for 18 minutes (SceneClaim.h). Else, or with the conversation still open after it, the old way:
+		// the speaker's side and the reset. Then the scene it plays with the player if that one still holds them (a scene starts
+		// the menu again as soon as it is reset), and the menu: it stayed up after the bare reset (the rig, 2026-11-26), and a
 		// hide while the conversation still held the speaker crashed the game (MenuMessages), so it goes last.
-		if (const auto speaker = topics->speaker.get(); speaker && !speaker->IsDeleted()) {
-			speaker->SetDialoguewithPlayer(false, false, nullptr);
+		const auto speaker = topics->speaker.get();
+		const bool live = speaker && !speaker->IsDeleted();
+		bool       engineWay = false;
+		if (topics->menuOpen && live) {
+			SpeakerShutMenu(topics, nullptr, PlayerScene(), true);  // no speaker: the manager's own, as the Goodbye passes it
+			engineWay = true;
+			++endedEngineWay;
+		}
+		if (live) {
+			if (!engineWay) {
+				speaker->SetDialoguewithPlayer(false, false, nullptr);
+			}
 			if (const auto scene = PlayerScene(); scene && speaker->GetCurrentScene() == scene) {
 				Papyrus::CallMethod(scene, "Scene", "Stop", true);
 			}
 		}
-		ResetMenu(topics);
+		if (!engineWay || topics->menuOpen) {
+			ResetMenu(topics);
+		}
 		if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
 			queue->AddMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
 		}
@@ -558,7 +611,8 @@ namespace Dialogue
 		const auto topics = TopicManager();
 		// stalled: conversations ended for holding our player with input off and nothing moving (StalledDialogue.h)/of them ended
 		// the game's way/their scenes stopped too, and how long the open one has stood still (s).
-		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{}/{} stillFor={:.0f}", topics && topics->menuOpen, ended, foreignStopped, stall.Total(),
-			stallEndedEngineWay, stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count());
+		// endedEngineWay: forced ends made through the game's own SpeakerShutMenu; sceneClaimsCapped: scenes whose claim on their NPCs ran out (SceneClaim.h).
+		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{}/{} stillFor={:.0f} endedEngineWay={} sceneClaimsCapped={}", topics && topics->menuOpen, ended,
+			foreignStopped, stall.Total(), stallEndedEngineWay, stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped);
 	}
 }
