@@ -1,7 +1,7 @@
 {
- "release": "0.29.10",
+ "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T08:01:33+00:00",
+ "updated": "2026-12-13T13:47:06+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -441,8 +441,8 @@
    "title": "A friend wearing only armor pieces shows up in a settler's clothes in other players' games",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed on main; ships in the next release",
+   "stage": 7,
+   "note": "Shipped in 0.29.11",
    "pr": 838
   },
   {
@@ -550,7 +550,7 @@
    "title": "TLA+ specs of sync logic (item pickup first, then join-while-syncing, container/door races)",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
+   "stage": 7,
    "note": ""
   },
   {
@@ -1071,7 +1071,7 @@
    "title": "Stimpaks differ between a dead NPC's corpse in the owner's game and the copy (GitHub #694)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
+   "stage": 7,
    "note": ""
   },
   {
@@ -1461,6 +1461,14 @@
    "note": "Player report #858: Finch Farm outcome differs between host and joiner"
   },
   {
+   "id": "6nj3e",
+   "title": "Items doubled when the host scraps a crate while a friend takes from its copy's open menu",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "6o40",
    "title": "Compare mods lists the HD texture pack as missing",
    "kind": "bug",
@@ -1557,6 +1565,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Players asked for it too; planned after the security patch"
+  },
+  {
+   "id": "6yjh0",
+   "title": "Workshop: four engine-review fixes (wire budget drift, half unlink, failed repair refund, ScrapAll on a friend's game)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": ""
   },
   {
    "id": "6zyrk",
@@ -2219,6 +2235,14 @@
    "note": "Merged: first to recruit keeps the companion; ships in the next feature release"
   },
   {
+   "id": "aeiee",
+   "title": "Stand-ins finish a weapon switch as Actor::Update does; power armor frames moved with SetLocationOnReference",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": ""
+  },
+  {
    "id": "af5k",
    "title": "A friend in power armor slides along without walking",
    "kind": "bug",
@@ -2634,7 +2658,7 @@
    "title": "Joiner soft-lock: stuck in a dialogue with Codsworth (no input) after his ownership flips back and forth",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
+   "stage": 3,
    "note": "",
    "pr": 969
   },
@@ -2869,7 +2893,7 @@
    "title": "Console commands queued just before a load run after it, maybe on a reused temporary reference",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 7,
    "note": ""
   },
   {
@@ -3224,7 +3248,7 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
+   "stage": 7,
    "note": "Smoother movement shipped in 0.29.10; rim edges still being tuned",
    "pr": 886
   },
@@ -3544,8 +3568,8 @@
    "title": "Friend wears a stray chest + right arm armor piece near you (Creation Club NCR Ranger Veteran Armor with torso mods)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed on main: a friend's armor no longer brings its mods' effects into your game; ships in the next release",
+   "stage": 7,
+   "note": "Shipped in 0.29.11: a friend's armor no longer brings its mods' effects into your game",
    "pr": 569
   },
   {
@@ -3771,7 +3795,7 @@
    "title": "Host's stand-in stays faded out (invisible) for 13 min after a party teleport; the fallback shows a stranger (plain settler)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
+   "stage": 7,
    "note": ""
   },
   {
@@ -4177,7 +4201,7 @@
    "title": "Quest classifier: read scenes and dialogue, so talk-driven stages (base game and mods like America Rising 2) can be judged",
    "kind": "feature",
    "priority": 1,
-   "stage": 1,
+   "stage": 2,
    "note": ""
   },
   {
@@ -5071,7 +5095,7 @@
    "title": "CTD a few seconds after launch with the Fusion Wabbajack modlist",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 7,
    "note": ""
   },
   {
@@ -6849,6 +6873,14 @@
    "note": "Merged for the next release: stuck damage ghosts come off; tested in two games.",
    "pr": 194,
    "desc": "A player on 0.9.1 with a long mod list reported enemies that healed whenever they were hit and could not be hurt by the client, in long sessions. 0.9.1 and 0.9.2 fixed related causes. The next release also stops a health report already on its way from healing back the hit that took an enemy over. We could not reproduce this exact case in testing."
+  },
+  {
+   "id": "wpwfg",
+   "title": "Shared loot: the list code's own read of the player's level is the session's too",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": ""
   },
   {
    "id": "wvcs",
