@@ -1,7 +1,7 @@
 {
- "release": "0.29.11",
+ "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-13T23:36:26+00:00",
+ "updated": "2026-12-13T23:46:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -459,8 +459,8 @@
    "title": "A friend's own build adopted as a copy of the host's piece keeps its scripts running",
    "kind": "bug",
    "priority": 3,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.29.12"
   },
   {
    "id": "1vf3",
@@ -1490,8 +1490,8 @@
    "title": "Items doubled when the host scraps a crate while a friend takes from its copy's open menu",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.29.12"
   },
   {
    "id": "6o40",
@@ -5623,8 +5623,8 @@
    "title": "When a container copy goes, the stash moved by the console command can land after the copy is deleted, losing items (0.29.11)",
    "kind": "bug",
    "priority": 1,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.29.12"
   },
   {
    "id": "qhtfo",
