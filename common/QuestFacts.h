@@ -169,6 +169,24 @@ namespace QuestFacts
 	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held = nullptr,
 		std::size_t a_most = static_cast<std::size_t>(-1));
 
+	// One row of the game's own table of a quest's stage fragments (GameScript::FragmentSystem::questFragments): the
+	// stage, the item within it, and the script and function the game runs for them. The game runs a stage's fragment
+	// from this table only, whatever the function is named; the script is most often one never bound to the quest
+	// (src/game/QuestClassifierGame.cpp says how the game runs it).
+	struct StageFragment
+	{
+		int         stage = 0;
+		int         item = 0;
+		std::string script;
+		std::string function;
+	};
+
+	// a_quest's fragments in a_world from its rows of the game's table, as questscan reads them from the quest's VMAD
+	// (ParentScan.QuestFragmentStages): for each stage, the functions of the empty state its rows name, in their
+	// script's order; a function no row names is no fragment, whatever its name. A script a_world lacks adds nothing
+	// (the quest's own scripts list names it, so a verdict that needs it is unknown).
+	void AddFragments(World& a_world, Form a_quest, std::span<const StageFragment> a_table);
+
 	// The fixture in a_text, or nothing (a_error says which line is wrong). a_scripts: scripts read from .pex files, put in
 	// the world by AddScript before the lines are read; a_text names their functions in its fragment lines.
 	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error, std::span<const Pex::Script> a_scripts = {});

@@ -1025,21 +1025,35 @@ public static class MoveScan
     static string Direct(List<GearScan.Instr> a_code)
     {
         var players = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // a variable holding a door read out of a door's alias or property: that name
+        var doors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Func<string, bool> player = v => players.Contains(v) || Bare(v).IndexOf("PlayerRef", StringComparison.OrdinalIgnoreCase) >= 0;
+        Func<string, string> door = v => { string d; return doors.TryGetValue(v, out d) ? d : Bare(v).IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0 ? Bare(v) : null; };
         foreach (var i in a_code)
         {
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); continue; }
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "FadeOutGame") && i.Args.Count > 3 && Is(i.Args[3], "True")) return "FadeOutGame";
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "DisablePlayerControls") && (i.Args.Count <= 3 || Is(i.Args[3], "True"))) return "DisablePlayerControls";
-            if (i.Op == 13 || i.Op == 14) { if (player(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]); continue; }
+            if (i.Op == 13 || i.Op == 14)
+            {
+                if (player(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]);
+                var d = door(i.Args[1]);
+                if (d != null) doors[i.Args[0]] = d; else doors.Remove(i.Args[0]);
+                continue;
+            }
             if (i.Op != 23) continue;
             var m = i.Args[0]; var self = i.Args[1];
-            if ((Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference")) && Bare(self).IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0) { players.Add(i.Args[2]); continue; }
+            bool getter = Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference");
+            if (getter && Bare(self).IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0) { players.Add(i.Args[2]); continue; }
             if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) return "MoveTo " + Bare(i.Args.Count > 3 ? i.Args[3] : "");
             if (Is(m, "DisablePlayerControls") && (i.Args.Count <= 3 || Is(i.Args[3], "True"))) return "DisablePlayerControls";
             if (Is(m, "EnableMovement") && i.Args.Count > 3 && Is(i.Args[3], "False")) return "EnableMovement(false)";
-            if (Is(m, "Activate") && i.Args.Count > 3 && player(i.Args[3]) && Bare(self).IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0) return "the player through " + Bare(self);
+            if (Is(m, "Activate") && i.Args.Count > 3 && player(i.Args[3]) && door(self) != null) return "the player through " + door(self);
             players.Remove(i.Args[2]);
+            doors.Remove(i.Args[2]);
+            // a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it goes
+            // through that door
+            if (getter && Bare(self).IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0) doors[i.Args[2]] = Bare(self);
         }
         return null;
     }
@@ -3311,8 +3325,10 @@ public static class RuleScan
         return (shared == "shared (safe)" || shared == "shared (silent)") && SafeScan.IsQuickStart(a_quest, a_file);
     }
 
-    // A stage's wait in tenths of a second, as the tables keep it: 0 to 255, NaN 0 (a script may wait a negative time)
-    public static int Tenths(double a_seconds) { var t = Math.Round(10 * a_seconds); return double.IsNaN(t) || t < 0 ? 0 : (int)Math.Min(255, t); }
+    // A stage's wait in tenths of a second, as the tables keep it: rounded up to the tenth that covers it (a
+    // Utility.Wait(0.25) is 3, never 2: a wait cut short is the unsafe way; less than a millionth of a tenth over is float
+    // noise), 0 to 255, NaN 0 (a script may wait a negative time)
+    public static int Tenths(double a_seconds) { var t = Math.Ceiling(10 * a_seconds - 1e-6); return double.IsNaN(t) || t < 0 ? 0 : (int)Math.Min(255, t); }
 
     public static double Waits(GearScan.Func f)
     {

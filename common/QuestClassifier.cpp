@@ -306,7 +306,14 @@ namespace QuestClassifier
 		std::optional<std::string> MovesDirect(const Code& a_code)
 		{
 			std::set<std::string, QuestFacts::CaseLess> players;
+			ByName<std::string>                         doors;  // a variable holding a door read out of a door's alias or property: that name
 			const auto player = [&](const std::string& v) { return players.contains(v) || Contains(Bare(v), "PlayerRef"); };
+			const auto door = [&](const std::string& v) -> std::optional<std::string> {
+				if (const auto it = doors.find(v); it != doors.end()) {
+					return it->second;
+				}
+				return Contains(Bare(v), "Door") ? std::optional<std::string>{ Bare(v) } : std::nullopt;
+			};
 			for (const auto* p : a_code) {
 				const auto& i = *p;
 				const auto& a = i.args;
@@ -326,6 +333,11 @@ namespace QuestClassifier
 					} else {
 						players.erase(a[0]);
 					}
+					if (const auto d = door(a[1])) {
+						doors[a[0]] = *d;
+					} else {
+						doors.erase(a[0]);
+					}
 					continue;
 				}
 				if (i.op != Pex::kCallMethod || a.size() < 3) {
@@ -333,7 +345,8 @@ namespace QuestClassifier
 				}
 				const auto& m = a[0];
 				const auto& self = a[1];
-				if ((Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference")) && Contains(Bare(self), "Player")) {
+				const bool  getter = Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference");
+				if (getter && Contains(Bare(self), "Player")) {
 					players.insert(a[2]);
 					continue;
 				}
@@ -346,10 +359,18 @@ namespace QuestClassifier
 				if (Is(m, "EnableMovement") && a.size() > 3 && Is(a[3], "False")) {
 					return "EnableMovement(false)";
 				}
-				if (Is(m, "Activate") && a.size() > 3 && player(a[3]) && Contains(Bare(self), "Door")) {
-					return "the player through " + Bare(self);
+				if (Is(m, "Activate") && a.size() > 3 && player(a[3])) {
+					if (const auto d = door(self)) {
+						return "the player through " + *d;
+					}
 				}
 				players.erase(a[2]);
+				doors.erase(a[2]);
+				// a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it
+				// goes through that door
+				if (getter && Contains(Bare(self), "Door")) {
+					doors[a[2]] = Bare(self);
+				}
 			}
 			return std::nullopt;
 		}
@@ -424,11 +445,12 @@ namespace QuestClassifier
 			return std::nullopt;
 		}
 
-		// A stage's wait in tenths of a second, as the tables keep it (questscan's RuleScan.Tenths): rounded half to even as
-		// .NET's Math.Round, 0 to 255, NaN 0 (a script may wait a negative time, or -Infinity)
+		// A stage's wait in tenths of a second, as the tables keep it (questscan's RuleScan.Tenths): rounded up to the tenth
+		// that covers it (a Utility.Wait(0.25) is 3, never 2: a wait cut short is the unsafe way; less than a millionth of a
+		// tenth over is float noise, not rounded up), 0 to 255, NaN 0 (a script may wait a negative time, or -Infinity)
 		std::uint8_t Tenths(double a_seconds)
 		{
-			const auto t = std::nearbyint(10 * a_seconds);
+			const auto t = std::ceil(10 * a_seconds - 1e-6);
 			return std::isnan(t) || t < 0 ? 0 : static_cast<std::uint8_t>(std::min(255.0, t));
 		}
 

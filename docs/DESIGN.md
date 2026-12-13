@@ -4920,7 +4920,11 @@ For now it only logs, and only with `bQuestClassifierShadow = true` in the ini (
 game loaded: the engine binds quests' scripts from a queue it empties as a new or loaded game completes, so at data
 load few or none are bound, and facts read before any was make every verdict unknown. On the main thread it reads the
 game's quests, and from the VM the scripts bound to each and their properties (copied as the VM copies a variable,
-under its lock of the bound scripts); on a worker thread, each script's .pex through the game's own resource loader (the
+under its lock of the bound scripts), and each quest's stage fragments from the VM's own table of them, the one the
+game runs a fragment from (FragmentSystem: the script and function of each stage, with the fragment script's properties
+as its VMAD gave them). The fragment script is run unbound, never one of the quest's bound scripts: the first shadow
+runs looked for fragments among those and found none, so every verdict was "no effect". On a worker thread, each
+script's .pex through the game's own resource loader (the
 order of loose files and archives is the game's); then it logs one `QuestClassifier:` line for each stage of each
 shared quest of the plugins other than the four masters, 5,000 at most. Nothing is set, skipped or held by what it says.
 A stage that reaches a quest one of whose bound scripts could not be read is unknown (its fragments may be there).
