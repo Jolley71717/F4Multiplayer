@@ -3157,6 +3157,18 @@ namespace DevCommands
 			return Puppets::SetPressPast(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// weapontail [on|off|bare]: puppets' updates end as Actor::Update does, so a weapon equipped drawn is shown and its
+		// drawn action played once its subgraph has loaded (Puppets::FinishSubgraphSwitches; on by default), or not (off: as
+		// before, for a test); bare: the tail with no holster-and-redraw after an equip (Puppets::RedrawWeapon does nothing)
+		// and no ask again from DrawMatch (only the first ask for each state), for a rig step that changes weapons drawn and
+		// fires, to see whether the tail alone keeps the weapon in hand. With no argument, the mode, the weapon and default
+		// subgraph switches it finished, the calls that left one open and the asks bare skipped.
+		std::string WeaponTailTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Puppets::SetWeaponTail(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
 		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
 		// and height, and its body's collision layer and group; +bit or -bit sets or clears that flag bit first (0-31). For
 		// reading what lets characters through one another (the engine's down start sets bit 27).
@@ -5950,6 +5962,7 @@ namespace DevCommands
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
 			Entry{ "presspast", PressPastTest },
+			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
