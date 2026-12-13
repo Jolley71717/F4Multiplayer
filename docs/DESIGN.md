@@ -2154,7 +2154,12 @@ until its stages are read for RadiantRules' Entry::attack.
   animation-driven there (we place it), so on such a refusal the flag is cleared and the replay asked once more
   (`animDrivenCleared=`).
 - A stand-in drawn before its weapon is equipped stays empty-handed with the "drawn" flag set and
-  rejects attacks, so after every equipment change it holsters and draws again.
+  rejects attacks, so after every equipment change it holsters and draws again. The likely cause: an equip
+  with the weapon out hides the weapon's bones and asks for its subgraph, and the tail of the engine's
+  `Actor::Update` shows them and plays the drawn action once it has loaded; a puppet's update (the no-AI one)
+  never reached that tail. It now runs it (dev `weapontail [on|off]`, on by default; the status line's
+  `weaponTail=` counts weapon/default switches it finished); the holster-and-redraw stays until a rig run shows
+  it is no longer needed.
 - Gunshot: the weapon's own attack sound fields are empty for vanilla guns. The game picks the
   sound when the weapon is equipped (by its keywords, which its mods add: a suppressor or an
   automatic receiver changes it) and keeps it in the equipped item's

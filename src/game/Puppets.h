@@ -118,6 +118,11 @@ namespace Puppets
 	// (as before: the press does nothing), "" to only read; the mode and the counts (the dev channel's presspast).
 	[[nodiscard]] std::string SetPressPast(std::string_view a_mode);
 
+	// Puppets' updates end as the engine's Actor::Update does, finishing a weapon or default animation subgraph switch once
+	// its subgraph has loaded (a weapon equipped drawn is shown and its drawn action played): "on" (the default) or "off" (as
+	// before), "" to only read; the mode and how many switches it finished (the dev channel's weapontail).
+	[[nodiscard]] std::string SetWeaponTail(std::string_view a_mode);
+
 	// True for any puppet: a remote player's stand-in or a mirrored NPC.
 	[[nodiscard]] bool IsRegistered(const RE::Actor* a_actor);
 
