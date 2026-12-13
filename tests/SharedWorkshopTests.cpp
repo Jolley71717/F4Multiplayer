@@ -855,6 +855,35 @@ TEST("shared workshop: the host strings a friend's wire with the connection last
 	CHECK(!KeepsEndPower(RADIATORS_FIRST));
 }
 
+TEST("shared workshop: a host's wire for a friend that goes before it was counted takes nothing out of the budget, whoever removes it")
+{
+	// Counted already: taken out, by us or the engine.
+	CHECK(Uncount(false, false) == WireUncount::kRemove);
+	CHECK(Uncount(false, true) == WireUncount::kRemove);
+	// Never counted: our removal skips Budget::RemoveObject; the engine's (DestroyItem) can't be skipped, so it is counted
+	// first at its destroyed event and the removal nets to nothing.
+	CHECK(Uncount(true, false) == WireUncount::kSkip);
+	CHECK(Uncount(true, true) == WireUncount::kCountFirst);
+
+	// The budget, in step: the wire strung (waiting to be counted), then gone before CountWiresLater, each way. It drifted
+	// down by one wire each time when every removal took it out.
+	for (const bool engine : { false, true }) {
+		std::int64_t budget = 10;  // the settlement's other pieces
+		switch (Uncount(true, engine)) {
+		case WireUncount::kRemove:
+			--budget;
+			break;
+		case WireUncount::kSkip:
+			break;
+		case WireUncount::kCountFirst:
+			++budget;  // counted at the destroyed event
+			--budget;  // the engine's removal right after it
+			break;
+		}
+		CHECK(budget == 10);
+	}
+}
+
 TEST("shared workshop: the host's wire for a friend gathers a pylon's receivers in range after the connection, as the engine's own wiring does, so a light under the pylon is lit in both games")
 {
 	// Which ends get the engine's wireless update: one that radiates and takes no power (a pylon, a conduit). A receiver (a

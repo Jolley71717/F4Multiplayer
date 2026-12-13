@@ -197,6 +197,7 @@ namespace WorkshopSync
 		bool IsWorkshopObject(const RE::TESObjectREFR* a_ref);
 		void ForgetGraphTold(std::uint32_t a_copy);
 		void Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted);
+		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref);  // a wire of ours not counted yet, at its destroyed event (below)
 		// The shared workshop (defined with it, below): a piece our workshop mode placed taken as a request of the host, and
 		// whether a piece of ours waits for the host's answer (its moves and scraps are not reported meanwhile).
 		bool HandOver(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench);
@@ -906,6 +907,10 @@ namespace WorkshopSync
 				// inside it (one from another thread was never in step with that read).
 				if (MainThread::IsMain()) {
 					destroyedHere = a_event.objectDestroyed ? a_event.objectDestroyed->GetFormID() : 0;
+					// Before the engine's own Budget::RemoveObject, which Workshop::DestroyItem runs right after this event.
+					if (a_event.objectDestroyed) {
+						CountBeforeEngineRemoves(*a_event.objectDestroyed);
+					}
 				}
 				// A destroyed piece is disabled or deleted by now: judged again only as the same form of the same base.
 				OnMain("destroyed", a_event.objectDestroyed, a_event.workshop, false, OnDestroyed);
@@ -4223,9 +4228,45 @@ namespace WorkshopSync
 		std::vector<WireToCount> wiresToCount;
 		std::uint32_t            wiresCounted = 0;
 		std::uint32_t            wiresUncounted = 0;  // drawn, but the budget's AddObject added nothing for them by WIRE_COUNT_GIVE_UP
+		std::uint32_t            wiresOffUncounted = 0;      // taken off by us before they were counted: nothing taken out of the budget (Unbuild)
+		std::uint32_t            wiresCountedAtRemoval = 0;  // ...by the engine's DestroyItem: counted at its destroyed event, before its removal
 		constexpr auto           WIRE_COUNT_GIVE_UP = std::chrono::seconds(10);
 		std::set<std::uint32_t>  unopenedTold;  // workbenches the host was told to open once (a notice each)
 		std::set<std::uint32_t>  awayTold;      // players whose request came from away from its settlement (said once each, AskerAway)
+
+		// Whether the wire still waits to be counted in the budget (CountWiresLater): if so, the wait dropped. The main thread.
+		bool TakeUncounted(const RE::TESObjectREFR& a_wire)
+		{
+			const auto before = wiresToCount.size();
+			std::erase_if(wiresToCount, [&](const WireToCount& a_one) { return a_one.wire.get().get() == &a_wire; });
+			return wiresToCount.size() != before;
+		}
+
+		// The destroyed event of a host's wire for a friend that CountWiresLater has not counted yet. Workshop::DestroyItem
+		// (+393220, ID 2195122: the engine's scrap and store of a piece take its wires with it through +393660, ID 2195123)
+		// notifies the event and then runs Workshop::Budget::RemoveObject (+3905A0, ID 2195108) on the wire, which takes off what
+		// its drawn 3D holds though Budget::AddObject (+3903E0, ID 2195107) never added it. So it is added now, in the very totals
+		// that removal uses (no scope of ours: the engine's own, or the scrap's or store's for a friend), and the two net to
+		// nothing (SharedWorkshop::Uncount, kCountFirst). Our own RemoveWire notifies the event too: the wire is then counted here
+		// and taken out by its Unbuild, the same net nothing. The main thread.
+		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref)
+		{
+			if (wiresToCount.empty()) {
+				return;
+			}
+			const bool waiting = TakeUncounted(a_ref);
+			if (SharedWorkshop::Uncount(waiting, true) != SharedWorkshop::WireUncount::kCountFirst) {
+				return;
+			}
+			using ref_t = void (*)(RE::TESObjectREFR&);
+			static REL::Relocation<ref_t> budget{ BUDGET_ADD_OBJECT };
+			if (a_ref.Get3D()) {
+				budget(a_ref);
+			}
+			++wiresCountedAtRemoval;
+			REX::INFO("WorkshopSync: our wire {:08X} for a friend goes before it was counted in the budget: counted now, so the engine's removal of it takes out only that",
+				a_ref.GetFormID());
+		}
 
 		bool RuleOn()
 		{
@@ -5534,7 +5575,10 @@ namespace WorkshopSync
 		// budget. For a piece of ours adopted as the host's copy, and for a wire of ours taken off the moment it was strung
 		// (both counted in the budget by the engine's placement: taken out again), and for a copy the engine's wiring tied in
 		// (never counted: a wire's placement adds only the wire, and links the ends; the budget is left alone). Not a word of
-		// the power audit's warnings: this is the rule's own doing.
+		// the power audit's warnings: this is the rule's own doing. A host's wire for a friend that CountWiresLater has not counted
+		// yet (a friend's scrap or store of it at once, or a neighbour's PowerOff) is never in the budget: Budget::RemoveObject
+		// (+3905A0, ID 2195108) would take it off all the same, so it is not asked, and the wait to count it is dropped (a wire
+		// strung again after, PowerOn, waits anew) (SharedWorkshop::Uncount, kSkip).
 		void Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted)
 		{
 			using remove_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&);
@@ -5555,7 +5599,11 @@ namespace WorkshopSync
 					removeItem(WorkshopDataOf(other), a_ref);
 				}
 			}
-			if (a_budgeted && a_bench && a_ref.Get3D()) {
+			const auto uncount = SharedWorkshop::Uncount(a_budgeted && TakeUncounted(a_ref), false);
+			if (uncount == SharedWorkshop::WireUncount::kSkip) {
+				++wiresOffUncounted;
+				REX::INFO("WorkshopSync: our wire {:08X} for a friend taken off before it was counted in the budget: nothing taken out of it", id);
+			} else if (a_budgeted && a_bench && a_ref.Get3D()) {
 				BudgetScope scope{ *a_bench };  // the bench's own totals, less this piece, written to the bench
 				budgetRemove(a_ref);
 			}
@@ -10576,10 +10624,10 @@ namespace WorkshopSync
 
 	std::string DescribeShared()
 	{
-		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
+		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} wiresOffUncounted={} wiresCountedAtRemoval={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
 			HostRules::Get().sharedWorkshop, EditAllowed(), sharedDev ? (*sharedDev ? "on" : "off") : "host", hostId.load(), hostGone, HandsOver(), Serves(), picksInstalled, pickRuns.load(), pickCopyHits.load(), pickCopyRefused.load(), filterAdmitted.load(), filterOtherBench.load(), standInsPassed.load(), picksAdmitted.load(), wirePickRuns.load(), wireTargets.load(), wireFilterCopyYes.load(), wireFilterCopyNo.load(), grabsRefused.load(),
 			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
-			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted,
+			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted, wiresOffUncounted, wiresCountedAtRemoval,
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
 		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
 				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost);

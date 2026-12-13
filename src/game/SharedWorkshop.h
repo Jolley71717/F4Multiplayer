@@ -1243,6 +1243,28 @@ namespace SharedWorkshop
 		return "?";
 	}
 
+	// A host's wire for a friend taken off the budget (scrapped, stored, or off its ends for a while) before CountWiresLater
+	// counted it: Workshop::Budget::RemoveObject (+3905A0, ID 2195108) takes off what the wire's drawn 3D holds whether or not
+	// Budget::AddObject (+3903E0, ID 2195107) ever added it, so a wire still waiting to be counted would drift the settlement's
+	// budget down by one wire each time. What the budget gets, by whether the wire still waits (a_waiting) and whether the
+	// removal is the engine's own (a_engine: Workshop::DestroyItem, +393220, ID 2195122, as the engine's scrap and store take a
+	// piece's wires with it (+393660, ID 2195123), notifies the destroyed event and then removes the wire from the budget, which
+	// we can't skip):
+	enum class WireUncount : std::uint8_t
+	{
+		kRemove,      // counted already: taken out
+		kSkip,        // never counted, and the removal is ours (Unbuild): nothing taken out, and the wait for it dropped
+		kCountFirst,  // never counted, and the engine removes it: counted at its destroyed event, so the removal after nets to nothing
+	};
+
+	[[nodiscard]] constexpr WireUncount Uncount(bool a_waiting, bool a_engine)
+	{
+		if (!a_waiting) {
+			return WireUncount::kRemove;
+		}
+		return a_engine ? WireUncount::kCountFirst : WireUncount::kSkip;
+	}
+
 	// Whether a wire's end gets the engine's wireless update after the connection (kRadiatorWireless): one that radiates power
 	// (a pylon, a conduit) and takes none itself, so the call's receiver half, which unpowers a wired receiver outside
 	// workshop mode, never runs on it. A generator (no radiation), a light or a beacon (receivers) is left as the connection
