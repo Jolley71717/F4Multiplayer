@@ -53,6 +53,7 @@
 #include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
+#include "game/SlowLoad.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
 #include "game/MemoryLounger.h"
@@ -849,6 +850,11 @@ namespace
 			}
 			Session::Frame();  // its parts are timed inside it
 			{
+				// Hosting or joined, for a slow loading screen's line (its event comes on the UI's thread, Session is the main thread's).
+				const auto status = Session::GetStatus();
+				SlowLoad::NoteRole(status.hosting, status.link == Session::Status::Link::kJoined);
+			}
+			{
 				PERF_SCOPE("Background");
 				RunInBackground();
 				if (a_onMain) {
@@ -955,7 +961,15 @@ namespace
 		bool             Quitting() { return ::Quitting(); }
 		NestedPump::Seen Where() { return WhereDispatched(); }
 		void             Posted() { SaveLoadHold::Global().RunPosted(); }
-		void             Frame() { lastOutcome = RunFrame(true); }
+		void             Frame()
+		{
+			const auto began = std::chrono::steady_clock::now();
+			const auto outcome = RunFrame(true);
+			lastOutcome = outcome;
+			if (outcome == FrameWatch::Outcome::kWorked) {
+				SlowLoad::FrameWorked(began);  // the first after a slow loading screen: its cost, on a line of its own
+			}
+		}
 		void             Deferred()
 		{
 			std::scoped_lock l{ frameThreadsLock };
