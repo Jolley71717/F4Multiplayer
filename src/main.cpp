@@ -1343,7 +1343,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WorkshopSync::InstallBenchUse();  // a friend's E at the host's workbench opens workshop mode there, their game claiming nothing
 	VirtualPad::Install();  // the dev channel's virtual gamepad: the game's XInput imports (dev channel only)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)
-	CreationsReply::Install();   // Bethesda.net's answer for the Creations menu reaches only a menu still open (a vanilla crash)
+	CreationsReply::Install();   // Bethesda.net's answer for the Creations menu reaches only a menu that still exists (a vanilla crash)
 
 	if (const auto serialization = F4SE::GetSerializationInterface()) {
 		serialization->SetUniqueID(SERIALIZATION_ID);

@@ -1,5 +1,7 @@
 #include "game/CreationsReply.h"
 
+#include "game/UiMainMenuEntry.h"
+
 #include <atomic>
 
 namespace CreationsReply
@@ -30,28 +32,12 @@ namespace CreationsReply
 
 		std::atomic<std::uint32_t> dropped{ 0 };
 
-		// The menu as the UI has it now, if it is the one the callback keeps (held while the game's callback runs); the
-		// main menu, or the pause menu (the same class, StartMenuBase, the same Call).
-		Scaleform::Ptr<RE::IMenu> Live(const RE::StartMenuBase* a_menu)
-		{
-			const auto ui = RE::UI::GetSingleton();
-			if (!ui || !a_menu) {
-				return nullptr;
-			}
-			const auto kept = static_cast<const RE::IMenu*>(a_menu);
-			if (auto menu = ui->GetMenu(RE::MainMenu::MENU_NAME); menu && menu.get() == kept) {
-				return menu;
-			}
-			if (auto menu = ui->GetMenu(RE::PauseMenu::MENU_NAME); menu && menu.get() == kept) {
-				return menu;
-			}
-			return nullptr;
-		}
-
+		// The answer comes on the main thread (Bethesda.net's completions, the crash's thread), where the menus are made,
+		// updated and destroyed: a menu UiMainMenuEntry still has (the main menu, or the pause menu: the same class,
+		// StartMenuBase, the same Call) lives for the whole callback.
 		void DoCallHook(ServerStatusCallback* a_this, void* a_result, void* a_id, const void* a_info)
 		{
-			const auto menu = Live(a_this->menu);
-			if (!menu) {
+			if (!UiMainMenuEntry::StillThere(a_this->menu)) {
 				// Nothing of the answer is for anyone now: it would show a box or open the Creations or login menu for a menu
 				// that is gone (a load already under way).
 				const auto count = ++dropped;
@@ -73,6 +59,6 @@ namespace CreationsReply
 		}
 		original = reinterpret_cast<DoCallFn>(current);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&DoCallHook));
-		REX::INFO("CreationsReply: the Creations server check's callback runs only for a menu still open (vtable {:X})", vtable);
+		REX::INFO("CreationsReply: the Creations server check's callback runs only for a menu that still exists (vtable {:X})", vtable);
 	}
 }
