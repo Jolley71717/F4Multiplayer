@@ -980,10 +980,14 @@ realgrab)
 		dc host "workshop select $H" >/dev/null; sleep 0.5
 		dc host focus >/dev/null; rkey host "$VK_E" 100; sleep 1.5
 		rwalk host $HX "$1" 60 0.5 || true; echo "  the host walks to y=$1 holding it: $WALKED"
-		local k y; for k in 1 2 3; do
-			sleep 1; dc host focus >/dev/null; rkey host "$VK_E" 150; sleep 2.5
-			y=$(field "$(dc host "refinfo $H")" y); echo "  the drop's real E #$k: the crate's reference at y=$y"
-			[ "${y%.*}" -gt $(( ${GY0%.*} + 200 )) ] 2>/dev/null || [ "${y%.*}" -lt $(( ${GY0%.*} - 200 )) ] 2>/dev/null && break
+		local k w held; for k in 1 2 3 4; do
+			w=$(dc host workshop); held=$(field "$w" held)
+			[ "$k" = 1 ] && echo "  holding: held=$held canPlace=$(field "$w" canPlace) placeStatus=$(field "$w" placeStatus)"
+			[ -n "$held" ] && [ "$held" != 00000000 ] || { [ "$k" = 1 ] && echo "  the host holds nothing: the pick-up E did not take"; break; }
+			[ "$(field "$w" canPlace)" = true ] || { echo "  can't place here (placeStatus=$(field "$w" placeStatus)): 40 u further"; rwalk host $HX $(( $1 + 40 * k * ( $1 > ${GY0%.*} ? 1 : -1 ) )) 30 0.4 || true; }
+			sleep 0.5; dc host focus >/dev/null; rkey host "$VK_E" 150; sleep 2
+			w=$(dc host workshop); echo "  the drop's real E #$k: held=$(field "$w" held) canPlace=$(field "$w" canPlace)"
+			[ "$(field "$w" held)" = 00000000 ] && break
 		done
 		dc host "workshop exit" >/dev/null; sleep 3
 		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; dc host "workshop exit" >/dev/null; sleep 3; }
@@ -1005,12 +1009,12 @@ realgrab)
 	}
 	h0=$(field "$(dc vm 'net status')" handedOn); r0=$(field "$(dc vm 'net status')" rescued)
 	echo "1. the host carries its crate 300 u over the edge (set-up: dev workshop enter and workshop select; the pick-up, walk and drop real)"
-	grab_to $((EDGE_Y + 300))
+	grab_to $((EDGE_Y + 40))
 	[ "${GY%.*}" -gt "$EDGE_Y" ] 2>/dev/null || { echo "the crate did not cross the edge (y=$GY): the grab or the walk failed, nothing tested"; dc host "wsscrap $H" >/dev/null; exit 2; }
 	moved "$V" "over the edge"; rc=$?; [ $rc = 2 ] && { dc host "wsscrap $H" >/dev/null; exit 2; }
 	V2=$NEWCOPY
 	echo "2. the host carries it back south of the edge"
-	grab_to $((EDGE_Y - 300))
+	grab_to $((EDGE_Y - 260))
 	if [ "${GY%.*}" -lt "$EDGE_Y" ] 2>/dev/null; then moved "$V2" "back over the edge"; V3=${NEWCOPY:-$V2}; else echo "the crate did not come back over the edge (y=$GY): step 2 not tested"; V3=$V2; fi
 	h1=$(field "$(dc vm 'net status')" handedOn); r1=$(field "$(dc vm 'net status')" rescued)
 	echo "the VM's handedOn $h0 -> $h1, rescued $r0 -> $r1"

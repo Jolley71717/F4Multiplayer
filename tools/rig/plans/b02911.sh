@@ -219,7 +219,7 @@ copyscripts)
 	find_base() { local who=$1 n id; shift; for n in "$@"; do id=$(dc "$who" "wsres find $n" | grep -oE '(^|; )[0-9A-F]{8} ' | head -1 | grep -oE '[0-9A-F]{8}'); [ -n "$id" ] && { echo "$id"; return 0; }; done; return 1; }
 	scr() { dc "$1" 'net status' | grep -oE "scripts\(atCreate=[0-9]+ atFinish=[0-9]+ copiesWithout=[0-9]+\)" | head -1; }
 	scr_n() { grep -oE "$2=[0-9]+" <<<"$(scr "$1")" | cut -d= -f2; }
-	av_of() { local o; o=$(dc "$1" "wsres av $BENCH"); grep -oE "$2: all=[0-9.]+" <<<"$o" | head -1 | grep -oE '[0-9.]+$' || echo "?(${o:0:120})"; }
+	av_of() { local o; o=$(dc "$1" "wsres av $BENCH"); grep -oE "(^|; )$2\[[^]]*\]=-?[0-9.]+" <<<"$o" | head -1 | grep -oE -- '-?[0-9.]+$' || echo "?(${o:0:120})"; }
 	built() { put built "$(get built) $1"; }
 	case "$2" in
 	build)
@@ -303,7 +303,7 @@ menumove)
 		for it in $ITEMS; do dc vm "console player.additem ${it%%:*} ${it##*:}" >/dev/null; done; sleep 2
 		for it in $ITEMS; do W0[${it%%:*}]=$(whole "${it%%:*}" "$V"); done
 		for it in $ITEMS; do echo "  put ${it%%:*} x${it##*:}: $(dc vm "storage put $V ${it%%:*} ${it##*:}" | cut -c1-100)"; sleep 0.5; done; sleep 6
-		echo "  the VM's copy $V before the scrap:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm "$V" "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done)"
+		echo "  the VM's copy $V before the scrap:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm "$V" "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done); the host's crate:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host "$H" "${it%%:*}")"; done); the host's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host $BENCH "${it%%:*}")"; done)"
 		ropen vm "$V" || { echo "no container menu on $V: $OPEN_WHY"; dc host "wsscrap $H" >/dev/null; exit 2; }
 		g0=$(field "$(dc vm gifts)" transfersRefusedOnGone); sleep 2
 		rmark vm "menumove-$try"
@@ -321,6 +321,7 @@ menumove)
 		for it in $ITEMS; do id=${it%%:*}; want=$(( ${P0[$id]} + ${it##*:} )); have=$(n_of vm $PLAYER "$id"); w1=$(whole "$id" ""); line+=" $id:$have/$want(whole ${W0[$id]}->$w1)"
 			[ "$have" = "$want" ] && [ "$w1" = "${W0[$id]}" ] || bad=1
 			[ "$have" -gt "${P0[$id]}" ] && dc vm "console player.removeitem $id $((have - ${P0[$id]}))" >/dev/null; done
+		echo "  after the scrap, the host's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of host $BENCH "${it%%:*}")"; done); the VM's workbench:$(for it in $ITEMS; do printf ' %s=%s' "${it%%:*}" "$(n_of vm $BENCH "${it%%:*}")"; done)"
 		echo "  try $try ($hit; the menu-closed line seen $closed time(s)): the VM's pockets now/want, and pockets + the VM's workbench + the copy before/after:$line; transfersRefusedOnGone $g0 -> $g1"
 		[ $bad = 1 ] && { echo "something was lost or doubled, or another container was reached"; break; }
 		[ $hits -gt 0 ] && break
