@@ -27,4 +27,19 @@
 namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
+
+	// One queued console command: an element of the console queue, a BSTArray whose data, capacity and size are the
+	// globals at +3312828, +3312830 and +3312838. Console_ExecuteCommand (+1036250, ID 2248537) appends one per command
+	// with an element size of 0x100 and writes both Scripts; Console_RunQueuedCommands (+1036880, ID 2248538) runs
+	// `command` in place (Script_CompileAndRun +5B2690, ID 2204287) when `forEach.text` (+B8) is null, else takes `command`'s
+	// text through its ForEach path over the loaded cells with `forEach` (+5B2770, +5B2050), and
+	// destroys both (+5B13A0) after the walk. No RTTI name of its own (src/game/ConsoleHold.h).
+	struct ConsoleQueueEntry_F4MP
+	{
+		Script command;  // 00
+		Script forEach;  // 80
+	};
+	static_assert(offsetof(ConsoleQueueEntry_F4MP, command) == 0x00);
+	static_assert(offsetof(ConsoleQueueEntry_F4MP, forEach) == 0x80);
+	static_assert(sizeof(ConsoleQueueEntry_F4MP) == 0x100);
 }
