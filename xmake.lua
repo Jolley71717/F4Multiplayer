@@ -73,7 +73,9 @@ option_end()
 
 local function werror()
     if has_config("werror") and is_plat("windows") and get_config("toolchain") ~= "xwin" then
-        add_cxxflags("/WX", { force = true })
+        -- lib/ headers (CommonLibF4, the SDK, enet) are external: their warnings are not ours, so a submodule bump or a new MSVC can
+        -- not fail every branch (<...> includes and everything under lib/)
+        add_cxxflags("/WX", "/external:anglebrackets", "/external:W0", "/external:I", path.join(os.projectdir(), "lib"), { force = true })
     end
 end
 
