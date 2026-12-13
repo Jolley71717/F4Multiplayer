@@ -586,6 +586,13 @@ namespace Puppets
 			}
 		}
 
+		// Dev `weapontail bare`: Actor::Update's tail (FinishSubgraphSwitches) and none of what would mend a stand-in left
+		// empty-handed after an equip: no holster-and-redraw (RedrawWeapon) and no ask again from DrawMatch (a re-ask, a
+		// slow holster or a stalled state set back; only the first ask for each state its friend's weapon changes to), so the
+		// rig can see whether the tail alone keeps a weapon changed while drawn in hand and firing.
+		std::atomic<bool>          redrawOff{ false };
+		std::atomic<std::uint32_t> bareSkips{ 0 };  // DrawMatch asks skipped for it
+
 		std::atomic<std::uint32_t> drawAsks{ 0 };     // draws and holsters asked of puppets (dev status line)
 		std::atomic<std::uint32_t> drawGiveUps{ 0 };  // states a puppet never took in DrawMatch::MAX_TRIES asks
 		std::atomic<std::uint32_t> drawRestarts{ 0 };  // draws and holsters that stalled half-way, set back and asked again
@@ -623,6 +630,7 @@ namespace Puppets
 					return;
 				}
 				const auto giveUps = entry->draw.giveUps;
+				const auto counted = entry->draw;  // its tries and asks before this one, put back if bare skips it (below)
 				stalledFor = now - entry->draw.seenSince;
 				what = DrawMatch::Next(entry->draw, wantDrawn, state, entry->redraw, entry->nextDrawAttempt, now);
 				if (entry->draw.giveUps != giveUps) {
@@ -630,6 +638,20 @@ namespace Puppets
 					if (MoveSync::Loggable(drawGiveUps.load(std::memory_order_relaxed))) {
 						REX::INFO("Puppets: {:08X} did not take {} in {} asks; let be until its friend's weapon or its gear changes", a_actor->GetFormID(), wantDrawn ? "a draw" : "a holster",
 							DrawMatch::MAX_TRIES);
+					}
+				}
+				// Bare (redrawOff): an ask again would mend what the tail alone left; skipped. The skipped ask is not counted as
+				// a try, an ask or a restart, so no give-up later names asks that never reached the stand-in: in bare it is
+				// asked (and skipped) every RETRY instead of given up on.
+				if (what != DrawMatch::Do::kNothing && redrawOff.load(std::memory_order_relaxed) &&
+					(what == DrawMatch::Do::kRestart || entry->draw.gaveUp || entry->draw.tries > 1)) {
+					what = DrawMatch::Do::kNothing;
+					entry->draw.tries = counted.tries;
+					entry->draw.asks = counted.asks;
+					entry->draw.restarts = counted.restarts;
+					if (bareSkips.fetch_add(1, std::memory_order_relaxed) == 0) {
+						REX::INFO("Puppets: {:08X}'s weapon asked again ({} tries, weapon state {}): skipped, as `weapontail bare` is on; later skips only counted",
+							a_actor->GetFormID(), entry->draw.tries, std::to_underlying(state));
 					}
 				}
 				if (what != DrawMatch::Do::kNothing) {
@@ -1057,6 +1079,100 @@ namespace Puppets
 			return true;
 		}
 
+		// The rest of the engine's Actor::Update (+C648A0, vtable 0xCF) after the initial pose (SetUpRebuiltGraph): two steps
+		// that finish what an animation subgraph load left pending, which its no-AI update (vtable 0xD0, +C66150, a jump to
+		// UpdateActor3DPosition) never takes.
+		// - (+CB3560, ID 2230557) called with false: once a default-animation switch's subgraph has loaded (+CFE250), the
+		//   request is taken (+CFE3C0) and, with the weapon away, the action the switch left pending is played (or an idle).
+		// - (+CB37A0, ID 2230558) called with the process's "weapon subgraph not ready" flag (+CFE6D0, ID 2231763: the high
+		//   process's byte at 0x594, set by +CFE6B0 when an earlier call found the actor unable to take it): once the weapon's
+		//   subgraph has loaded (AIProcess::IsWeaponSubgraphFinishedLoading, +CFE460), or with that flag set and no request
+		//   open (+CFE630), the request is taken (+CFE5D0), the flag cleared and, with the weapon drawing or drawn, the
+		//   drawn-weapon action played (an idle if refused); with it away, the default-switch step above is done. Either way
+		//   the weapon's bones are shown again unless an action holds them.
+		// Actor_HandleItemEquip (+C686D0) hides the weapon's bones (AIProcess::SetWeaponBonesCulled(..., 1, 2)) on an equip
+		// with the weapon out, asks for the new weapon's subgraph (AIProcess::RequestLoadAnimationsForWeaponChange, +CFE4E0)
+		// and leaves the rest to that step. Without it a stand-in that changed weapons drawn stayed empty-handed with its drawn
+		// flag set and refused attacks (DESIGN.md, stand-ins' weapons), which RedrawWeapon and DrawMatch work around by putting
+		// it away and drawing it again. Called where the engine calls it: on the actor-update job thread, after the actor's
+		// update and initial pose.
+		constexpr REL::ID FINISH_DEFAULT_SWITCH{ 2230557 };
+		constexpr REL::ID FINISH_WEAPON_SWITCH{ 2230558 };
+		constexpr REL::ID WEAPON_SUBGRAPH_NOT_READY{ 2231763 };
+		// Read around the two steps only to count the switches they finish; all only read. The loaded checks (+CFE250, ID
+		// 2231753, and +CFE460) test the subgraph set block's requested sets (middle-high process +0x2B8, counts at +0x38 and
+		// +0x78): false while those are empty, but a taken request does not plainly empty them (+D28C50 swaps them), so they
+		// may stay true with nothing pending. What a switch keeps open is the actor's own request: the middle-high process's
+		// arrays at 0x2F0 (default, count 0x308) and 0x330 (weapon, count 0x348), filled by +CFE2D0 and +CFE4E0 and emptied
+		// when a step takes them (+D28C50); +CFE630 (ID 2231760) reads the weapon's count, nothing reads the default's.
+		constexpr REL::ID          DEFAULT_SUBGRAPH_LOADED{ 2231753 };
+		constexpr REL::ID          WEAPON_REQUEST_OPEN{ 2231760 };
+		constexpr std::ptrdiff_t   DEFAULT_REQUEST_COUNT = 0x308;
+
+		// The dev channel's `weapontail [on|off|bare]`: on by default; off as before (no tail), for a test against it; bare:
+		// the tail with redrawOff (above MatchWeaponDrawn).
+		std::atomic<bool> weaponTail{ true };
+		// The switches each step finished (open before the call, taken by the step, nothing of it open after), and the
+		// calls that ran a step on an open switch and left it open (for the dev status line and weapontail).
+		std::atomic<std::uint32_t> defaultTailRuns{ 0 };
+		std::atomic<std::uint32_t> weaponTailRuns{ 0 };
+		std::atomic<std::uint32_t> tailLeftOpen{ 0 };
+
+		// The two steps (above), as Actor::Update ends. Actor-update job thread; only with the graph ready (ReadyForGraph).
+		void FinishSubgraphSwitches(RE::Actor* a_actor)
+		{
+			if (!weaponTail.load(std::memory_order_relaxed)) {
+				return;
+			}
+			const auto process = a_actor->currentProcess;
+			if (!process) {
+				return;
+			}
+			static REL::Relocation<void (*)(RE::Actor*, bool)>           finishDefault{ FINISH_DEFAULT_SWITCH };
+			static REL::Relocation<void (*)(RE::Actor*, bool)>           finishWeapon{ FINISH_WEAPON_SWITCH };
+			static REL::Relocation<bool (*)(RE::AIProcess*)>             notReady{ WEAPON_SUBGRAPH_NOT_READY };
+			static REL::Relocation<bool (*)(RE::AIProcess*, RE::Actor*)> defaultLoaded{ DEFAULT_SUBGRAPH_LOADED };
+			static REL::Relocation<bool (*)(RE::AIProcess*)>             weaponRequested{ WEAPON_REQUEST_OPEN };
+			const auto defaultRequested = [process] {
+				const auto middle = reinterpret_cast<const std::uint8_t*>(process->middleHigh);
+				return middle && *reinterpret_cast<const std::uint32_t*>(middle + DEFAULT_REQUEST_COUNT) != 0;
+			};
+			// Each step: open before (its request, or the weapon's not-ready flag), run (the step's own test), open after.
+			const bool defaultOpen = defaultRequested();
+			const bool defaultRan = defaultLoaded(process, a_actor);
+			finishDefault(a_actor, false);
+			const bool defaultAfter = defaultRequested();
+			const bool retry = notReady(process);
+			const bool weaponOpen = retry || weaponRequested(process);
+			const bool weaponRan = process->IsWeaponSubgraphFinishedLoading(*a_actor) || (retry && !weaponRequested(process));
+			const auto state = WeaponStateOf(a_actor);
+			finishWeapon(a_actor, retry);
+			const bool weaponAfter = notReady(process) || weaponRequested(process);
+			const bool defaultLeft = defaultOpen && defaultRan && defaultAfter;
+			const bool weaponLeft = weaponOpen && weaponRan && weaponAfter;
+			if (defaultLeft || weaponLeft) {
+				const auto n = tailLeftOpen.fetch_add(1, std::memory_order_relaxed) + 1;
+				if (MoveSync::Loggable(n)) {
+					REX::INFO("Puppets: {:08X}'s {} subgraph switch still open after Actor::Update's tail (weapon state {}, retry={}; {} so far)",
+						a_actor->GetFormID(), weaponLeft ? "weapon" : "default", static_cast<int>(state), retry, n);
+				}
+			}
+			if (defaultOpen && defaultRan && !defaultAfter) {
+				const auto n = defaultTailRuns.fetch_add(1, std::memory_order_relaxed) + 1;
+				if (MoveSync::Loggable(n)) {
+					REX::INFO("Puppets: {:08X}'s default animation subgraph loaded; its switch finished as Actor::Update would ({} so far)",
+						a_actor->GetFormID(), n);
+				}
+			}
+			if (weaponOpen && weaponRan && !weaponAfter) {
+				const auto n = weaponTailRuns.fetch_add(1, std::memory_order_relaxed) + 1;
+				if (MoveSync::Loggable(n)) {
+					REX::INFO("Puppets: {:08X}'s weapon subgraph loaded (weapon state {}, retry={}); its switch finished as Actor::Update would ({} so far)",
+						a_actor->GetFormID(), static_cast<int>(state), retry, n);
+				}
+			}
+		}
+
 		// Dev (trace ... probe): the rows ProbeRow describes, kept until the trace drains them (DrainProbe).
 		constexpr std::size_t PROBE_ROWS = 20000;
 		std::atomic<bool>     probeOn{ false };
@@ -1286,6 +1402,7 @@ namespace Puppets
 					return;
 				}
 				SetUpRebuiltGraph(a_this, *puppet);
+				FinishSubgraphSwitches(a_this);
 				if (!OccupiedFurniture(a_this)) {
 					auto still = *puppet;
 					still.target.speed = 0.0f;
@@ -1447,6 +1564,9 @@ namespace Puppets
 				return;
 			}
 			SetUpRebuiltGraph(a_this, *puppet);
+			// Then the rest of Actor::Update's tail: a weapon equipped drawn is shown and its drawn action played once its
+			// subgraph has loaded (FinishSubgraphSwitches).
+			FinishSubgraphSwitches(a_this);
 			if (puppet->hasTarget && !puppet->down) {
 				DriveAnimation(a_this, *puppet);
 				// How the legs reach its graph beyond its process (GraphChannels::Legs): kept in its channels, or (a4c3feb28) its
@@ -2001,6 +2121,21 @@ namespace Puppets
 			noDoorBehind);
 	}
 
+	std::string SetWeaponTail(std::string_view a_mode)
+	{
+		if (a_mode == "on" || a_mode == "off" || a_mode == "bare") {
+			weaponTail = a_mode != "off";
+			redrawOff = a_mode == "bare";
+			REX::INFO("Puppets: the tail of Actor::Update (subgraph switches finished) {}{}", a_mode == "off" ? "not run (as before)" : "run for puppets",
+				a_mode == "bare" ? ", with no holster-and-redraw after an equip" : "");
+		} else if (!a_mode.empty()) {
+			return "error: usage: weapontail [on|off|bare]";
+		}
+		const char* mode = !weaponTail.load() ? "off" : redrawOff.load() ? "bare" : "on";
+		return std::format("weapontail={} defaultSwitches={} weaponSwitches={} leftOpen={} bareSkips={}", mode, defaultTailRuns.load(std::memory_order_relaxed),
+			weaponTailRuns.load(std::memory_order_relaxed), tailLeftOpen.load(std::memory_order_relaxed), bareSkips.load(std::memory_order_relaxed));
+	}
+
 	void Register(RE::Actor* a_actor, Kind a_kind)
 	{
 		if (!a_actor) {
@@ -2150,8 +2285,14 @@ namespace Puppets
 		RE::Console::ExecuteCommand(std::format("{:08X}.evp", a_actor->GetFormID()).c_str());
 	}
 
+	// May become unnecessary now that the hooked update finishes the weapon's subgraph switch itself (FinishSubgraphSwitches,
+	// dev `weapontail`), as does DrawMatch's asking again: both kept until a rig run shows a stand-in draws its new weapon
+	// without them. Dev `weapontail bare` skips it and DrawMatch's asking again (MatchWeaponDrawn), for that run.
 	void RedrawWeapon(RE::Actor* a_actor)
 	{
+		if (redrawOff.load(std::memory_order_relaxed)) {
+			return;
+		}
 		std::scoped_lock l{ lock };
 		if (const auto entry = Find(a_actor)) {
 			entry->redraw = true;
@@ -2826,6 +2967,14 @@ namespace Puppets
 		}
 		if (const auto restarts = drawRestarts.load(std::memory_order_relaxed); restarts != 0) {
 			out += std::format("{}drawRestarts={}", out.empty() ? "" : " ", restarts);
+		}
+		// The weapon and default subgraph switches Actor::Update's tail finished (FinishSubgraphSwitches), then the calls that
+		// left one open; "(off)" when switched off, "(bare)" with the holster-and-redraw off.
+		if (const auto weapon = weaponTailRuns.load(std::memory_order_relaxed), def = defaultTailRuns.load(std::memory_order_relaxed),
+			left = tailLeftOpen.load(std::memory_order_relaxed);
+			weapon != 0 || def != 0 || left != 0 || !weaponTail.load(std::memory_order_relaxed) || redrawOff.load(std::memory_order_relaxed)) {
+			out += std::format("{}weaponTail={}/{}/{}{}", out.empty() ? "" : " ", weapon, def, left,
+				!weaponTail.load(std::memory_order_relaxed) ? "(off)" : redrawOff.load(std::memory_order_relaxed) ? "(bare)" : "");
 		}
 		if (const auto dropped = doNothingsDropped.load(std::memory_order_relaxed); dropped != 0) {
 			out += std::format("{}doNothingsDropped={}", out.empty() ? "" : " ", dropped);
