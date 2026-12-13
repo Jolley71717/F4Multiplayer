@@ -70,6 +70,7 @@
 #include "game/WorkshopSync.h"
 #include "game/Voice.h"
 #include "game/Party.h"
+#include "game/PlayAlong.h"
 #include "game/WorldClock.h"
 #include "game/NpcSync.h"
 #include "game/Perf.h"
@@ -1186,6 +1187,11 @@ namespace Session
 					Party::ApplyHeartbeatAck(*msg);
 				}
 				break;
+			case MessageType::kDevMark:
+				if (const auto msg = Protocol::DecodeDevMark(a_data)) {
+					PlayAlong::OnRemoteMark(*msg);  // dev channel only: written to the log only with bDevChannel on
+				}
+				break;
 			case MessageType::kKillMove:
 				if (const auto msg = Protocol::DecodeKillMove(a_data)) {
 					KillMoveSync::Apply(*msg);
@@ -2195,6 +2201,11 @@ namespace Session
 		Party::Frame();
 		if (welcomed) {
 			WorldClock::Frame();
+		}
+		for (auto& packet : PlayAlong::TakeOutgoing()) {  // dev channel only: play-along marks
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
 		}
 		for (auto& packet : Party::TakeOutgoing()) {
 			if (welcomed) {

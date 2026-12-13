@@ -1,0 +1,420 @@
+// The play-along bots (src/game/PlayAlongPlan.h, and the friend bot's play-along layer in FriendBotPlan.h): the dev
+// commands' words, the follow distance and speed, stuck moves, the assist target and the trigger's bursts, the patrol loop
+// and its course file, the mark's line, and the bot leaving, travelling and giving up as play-along's follow.
+
+#include "Test.h"
+
+#include "game/FriendBotPlan.h"
+#include "game/PlayAlongPlan.h"
+
+using namespace std::chrono_literals;
+using PlayAlongPlan::Speed;
+
+namespace
+{
+	const auto START = PlayAlongPlan::Clock::time_point{} + 1h;
+
+	template <class T>
+	T Ok(const std::variant<T, std::string>& a_parsed)
+	{
+		if (const auto error = std::get_if<std::string>(&a_parsed)) {
+			Test::Fail(__FILE__, __LINE__, "did not parse: " + *error);
+			throw Test::Abort{};
+		}
+		return std::get<T>(a_parsed);
+	}
+
+	template <class T>
+	bool Refused(const std::variant<T, std::string>& a_parsed)
+	{
+		return std::holds_alternative<std::string>(a_parsed) && std::get<std::string>(a_parsed).starts_with("error: ");
+	}
+
+	constexpr FriendBotPlan::Place HALL{ 0x0001F00D, 0 };
+	constexpr FriendBotPlan::Place OUTSIDE{ 0, 0x0000003C };
+
+	FriendBotPlan::Facts Together()
+	{
+		FriendBotPlan::Facts f;
+		f.inGame = true;
+		f.hostKnown = true;
+		f.ourPlace = HALL;
+		f.hostPlace = HALL;
+		f.hostHere = true;
+		f.hostActor = 0xFF001234;
+		f.hostAt = { 500.0f, 0.0f, 0.0f };
+		f.radius = 300.0f;
+		f.speed = 0;
+		return f;
+	}
+
+	FriendBotPlan::Bot Along(std::uint32_t a_player = 2)
+	{
+		FriendBotPlan::Bot bot;
+		bot.TurnOn(a_player);
+		bot.SetAlong(true);
+		return bot;
+	}
+}
+
+TEST("play-along: follow's words")
+{
+	using Kind = PlayAlongPlan::FollowCommand::Kind;
+	CHECK(Ok(PlayAlongPlan::ParseFollow("")).kind == Kind::kStatus);
+	CHECK(Ok(PlayAlongPlan::ParseFollow("status")).kind == Kind::kStatus);
+	CHECK(Ok(PlayAlongPlan::ParseFollow("off")).kind == Kind::kOff);
+	const auto player = Ok(PlayAlongPlan::ParseFollow("player 3"));
+	CHECK(player.kind == Kind::kOn);
+	CHECK(player.player == 3u);
+	CHECK(!player.followProcedure);
+	const auto bare = Ok(PlayAlongPlan::ParseFollow("2 follow"));
+	CHECK(bare.player == 2u);
+	CHECK(bare.followProcedure);
+	CHECK(!Ok(PlayAlongPlan::ParseFollow("player 2 travel")).followProcedure);
+	CHECK(Refused(PlayAlongPlan::ParseFollow("player")));
+	CHECK(Refused(PlayAlongPlan::ParseFollow("player 0")));
+	CHECK(Refused(PlayAlongPlan::ParseFollow("bob")));
+	CHECK(Refused(PlayAlongPlan::ParseFollow("2 run")));
+	CHECK(Refused(PlayAlongPlan::ParseFollow("off now")));
+	CHECK(Refused(PlayAlongPlan::ParseFollow("2 travel more")));
+}
+
+TEST("play-along: assist's words")
+{
+	CHECK(!Ok(PlayAlongPlan::ParseAssist("")).has_value());
+	CHECK(Ok(PlayAlongPlan::ParseAssist("on")) == std::optional<bool>{ true });
+	CHECK(Ok(PlayAlongPlan::ParseAssist("off")) == std::optional<bool>{ false });
+	CHECK(Refused(PlayAlongPlan::ParseAssist("maybe")));
+	CHECK(Refused(PlayAlongPlan::ParseAssist("on off")));
+}
+
+TEST("play-along: patrol's words")
+{
+	using Kind = PlayAlongPlan::PatrolCommand::Kind;
+	CHECK(Ok(PlayAlongPlan::ParsePatrol("")).kind == Kind::kStatus);
+	CHECK(Ok(PlayAlongPlan::ParsePatrol("off")).kind == Kind::kOff);
+	CHECK(Ok(PlayAlongPlan::ParsePatrol("list")).kind == Kind::kList);
+	CHECK(Ok(PlayAlongPlan::ParsePatrol("clear")).kind == Kind::kClear);
+	const auto record = Ok(PlayAlongPlan::ParsePatrol("record"));
+	CHECK(record.kind == Kind::kRecord);
+	CHECK(record.leg == PlayAlongPlan::Leg::kWalk);
+	CHECK(Ok(PlayAlongPlan::ParsePatrol("record swim")).leg == PlayAlongPlan::Leg::kSwim);
+	CHECK(Ok(PlayAlongPlan::ParsePatrol("record sprint")).leg == PlayAlongPlan::Leg::kSprint);
+	const auto save = Ok(PlayAlongPlan::ParsePatrol("save diner_loop-2"));
+	CHECK(save.kind == Kind::kSave);
+	CHECK(save.name == "diner_loop-2");
+	const auto start = Ok(PlayAlongPlan::ParsePatrol("diner"));
+	CHECK(start.kind == Kind::kStart);
+	CHECK(start.name == "diner");
+	CHECK(Refused(PlayAlongPlan::ParsePatrol("record fly")));
+	CHECK(Refused(PlayAlongPlan::ParsePatrol("save")));
+	CHECK(Refused(PlayAlongPlan::ParsePatrol("save a/b")));
+	CHECK(Refused(PlayAlongPlan::ParsePatrol("diner now")));
+	CHECK(Refused(PlayAlongPlan::ParsePatrol("off now")));
+}
+
+TEST("play-along: the follow distance grows for a frame and for the air")
+{
+	const PlayAlongPlan::KeepSettings keep;
+	CHECK(PlayAlongPlan::GapFor(keep, false, false) == keep.gap);
+	CHECK(PlayAlongPlan::GapFor(keep, true, false) == keep.powerArmorGap);
+	CHECK(PlayAlongPlan::GapFor(keep, true, true) == keep.airborneGap);
+	CHECK(keep.gap >= 200.0f);
+	CHECK(keep.gap <= 400.0f);
+}
+
+TEST("play-along: the package's speed goes up at once and down only well inside a band")
+{
+	const PlayAlongPlan::KeepSettings keep;
+	CHECK(PlayAlongPlan::ChooseSpeed(300.0f, Speed::kWalk, keep) == Speed::kWalk);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.jogFrom, Speed::kWalk, keep) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.runFrom + 1.0f, Speed::kWalk, keep) == Speed::kRun);
+	// Running, a little nearer than the run band: still running; well inside it: jogging; near: walking.
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.runFrom - 50.0f, Speed::kRun, keep) == Speed::kRun);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.runFrom - keep.slowAfter - 1.0f, Speed::kRun, keep) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(100.0f, Speed::kRun, keep) == Speed::kWalk);
+	CHECK(PlayAlongPlan::ChooseSpeed(keep.jogFrom - 50.0f, Speed::kJog, keep) == Speed::kJog);
+	CHECK(PlayAlongPlan::ChooseSpeed(std::numeric_limits<float>::quiet_NaN(), Speed::kJog, keep) == Speed::kJog);
+	// The engine's own numbers (PACKAGE_DATA::maxSpeed).
+	static_assert(static_cast<int>(Speed::kWalk) == 0);
+	static_assert(static_cast<int>(Speed::kJog) == 1);
+	static_assert(static_cast<int>(Speed::kRun) == 2);
+}
+
+TEST("play-along: the leader is airborne only after their in-air flag holds")
+{
+	PlayAlongPlan::Airborne air;
+	CHECK(!air.Step(START, true));
+	CHECK(!air.Step(START + 1s, true));  // a jump, a fall
+	CHECK(air.Step(START + 3s, true));   // a vertibird
+	CHECK(!air.Step(START + 4s, false));
+	CHECK(!air.Step(START + 5s, true));  // counted again from the start
+}
+
+TEST("play-along: stuck: a jump, a sidestep each way, then it gives up; any progress starts over")
+{
+	using Move = PlayAlongPlan::Unstick::Move;
+	PlayAlongPlan::Unstick stuck;
+	const PlayAlongPlan::Point here{ 0.0f, 0.0f, 0.0f };
+	CHECK(stuck.Step(START, here, true) == Move::kNone);
+	CHECK(stuck.Step(START + 3s, here, true) == Move::kNone);
+	CHECK(stuck.Step(START + 4s, here, true) == Move::kJump);
+	CHECK(stuck.Step(START + 8s, { 10.0f, 0.0f, 40.0f }, true) == Move::kSidestepLeft);  // a jump's rise is no ground gained
+	CHECK(stuck.Step(START + 12s, here, true) == Move::kJump);
+	CHECK(stuck.Step(START + 16s, here, true) == Move::kSidestepRight);
+	CHECK(stuck.Step(START + 20s, here, true) == Move::kGiveUp);
+	CHECK(stuck.GiveUps() == 1);
+	CHECK(stuck.Times() == 4);
+	// Then it starts over.
+	CHECK(stuck.Step(START + 24s, here, true) == Move::kJump);
+	// Ground gained: nothing, and the moves start over.
+	CHECK(stuck.Step(START + 25s, { 200.0f, 0.0f, 0.0f }, true) == Move::kNone);
+	CHECK(stuck.Step(START + 29s, { 200.0f, 0.0f, 0.0f }, true) == Move::kJump);
+	// Not meant to move (near the leader): never stuck.
+	CHECK(stuck.Step(START + 40s, here, false) == Move::kNone);
+	CHECK(stuck.Step(START + 60s, here, false) == Move::kNone);
+}
+
+TEST("play-along: assist shoots what the leader aims at, else what attacks them, else what attacks us")
+{
+	PlayAlongPlan::AssistCandidate aimed{ .ref = 1, .toUs = 900, .toLeader = 700, .alive = true, .hostile = true, .inCombat = true, .seen = true, .leaderAimOff = 3.0f };
+	PlayAlongPlan::AssistCandidate onLeader{ .ref = 2, .toUs = 500, .toLeader = 300, .alive = true, .hostile = true, .inCombat = true, .seen = true, .attacksLeader = true, .leaderAimOff = 40.0f };
+	PlayAlongPlan::AssistCandidate onUs{ .ref = 3, .toUs = 200, .toLeader = 600, .alive = true, .hostile = true, .inCombat = true, .seen = true, .attacksUs = true };
+	PlayAlongPlan::AssistCandidate idle{ .ref = 4, .toUs = 100, .toLeader = 100, .alive = true, .hostile = true, .seen = true };
+	std::vector<PlayAlongPlan::AssistCandidate> all{ idle, onUs, onLeader, aimed };
+	CHECK(all[*PlayAlongPlan::PickAssistTarget(all, true)].ref == 1u);
+	// The leader's weapon away: their aim says nothing.
+	CHECK(all[*PlayAlongPlan::PickAssistTarget(all, false)].ref == 2u);
+	// Unseen, or out of range: not that one.
+	all[2].seen = false;
+	CHECK(all[*PlayAlongPlan::PickAssistTarget(all, false)].ref == 3u);
+	all[1].toUs = all[1].toLeader = PlayAlongPlan::ASSIST_RANGE + 1.0f;
+	CHECK(!PlayAlongPlan::PickAssistTarget(all, false));
+	// An actor nobody fights, aimed at by the leader in passing, is no target: the bot starts no fight.
+	std::vector<PlayAlongPlan::AssistCandidate> calm{ idle };
+	calm[0].leaderAimOff = 1.0f;
+	CHECK(!PlayAlongPlan::PickAssistTarget(calm, true));
+}
+
+TEST("play-along: the angle off the leader's aim")
+{
+	const PlayAlongPlan::Point eye{ 0.0f, 0.0f, 0.0f };
+	// Heading 0 is north (+y); pi/2 is east (+x).
+	CHECK(PlayAlongPlan::AimOff(eye, 0.0f, 0.0f, { 0.0f, 1000.0f, 0.0f }) < 0.1f);
+	CHECK(std::abs(PlayAlongPlan::AimOff(eye, 0.0f, 0.0f, { 1000.0f, 0.0f, 0.0f }) - 90.0f) < 0.1f);
+	CHECK(PlayAlongPlan::AimOff(eye, std::numbers::pi_v<float> / 2.0f, 0.0f, { 1000.0f, 0.0f, 0.0f }) < 0.1f);
+	// Up is positive pitch.
+	CHECK(PlayAlongPlan::AimOff(eye, 0.0f, 45.0f, { 0.0f, 1000.0f, 1000.0f }) < 0.1f);
+	CHECK(PlayAlongPlan::AimOff(eye, 0.0f, 0.0f, eye) < 0.0f);  // on top of it: unknown
+}
+
+TEST("play-along: the trigger in bursts while the aim is on")
+{
+	PlayAlongPlan::Burst burst;
+	CHECK(!burst.Fire(START, false));
+	CHECK(burst.Fire(START, true));
+	CHECK(burst.Fire(START + 500ms, true));
+	CHECK(!burst.Fire(START + 700ms, true));
+	CHECK(burst.Fire(START + 1000ms, true));
+	CHECK(!burst.Fire(START + 1100ms, false));
+	CHECK(burst.Fire(START + 1200ms, true));  // a new aim starts a burst at once
+}
+
+TEST("play-along: the course file round trips, and skips what it can't read")
+{
+	std::vector<PlayAlongPlan::Course> courses;
+	PlayAlongPlan::PutCourse(courses, { "diner", 0, 0x3C, { { PlayAlongPlan::Leg::kWalk, { 1.0f, 2.0f, 3.0f } }, { PlayAlongPlan::Leg::kSwim, { -400.5f, 20.0f, -8.0f } } } });
+	PlayAlongPlan::PutCourse(courses, { "cellar", 0x0001F00D, 0, { { PlayAlongPlan::Leg::kJump, { 5.0f, 5.0f, 5.0f } } } });
+	const auto text = PlayAlongPlan::WriteCourses(courses);
+	const auto read = PlayAlongPlan::ParseCourses(text);
+	CHECK(read.skipped == 0);
+	REQUIRE(read.courses.size() == 2);
+	CHECK(read.courses[0].name == "diner");
+	CHECK(read.courses[0].worldspace == 0x3Cu);
+	REQUIRE(read.courses[0].points.size() == 2);
+	CHECK(read.courses[0].points[1].leg == PlayAlongPlan::Leg::kSwim);
+	CHECK(read.courses[0].points[1].at.x == -400.5f);
+	CHECK(read.courses[1].cell == 0x0001F00Du);
+	// A course saved again under its name takes the old one's place.
+	PlayAlongPlan::PutCourse(courses, { "diner", 0, 0x3C, { { PlayAlongPlan::Leg::kRun, { 9.0f, 9.0f, 9.0f } } } });
+	CHECK(courses.size() == 2);
+	CHECK(courses[0].points.size() == 1);
+	// Lines it can't read: counted and skipped, the rest kept (CRLF and comments too).
+	const auto messy = PlayAlongPlan::ParseCourses("# hi\r\nwalk 1 2 3\r\ncourse a cell 0 world 3C\r\nfly 1 2 3\r\nrun 1 2\r\nrun 1 2 3 # end\r\ncourse b/ cell 0 world 3C\r\n");
+	CHECK(messy.skipped == 4);
+	REQUIRE(messy.courses.size() == 1);
+	CHECK(messy.courses[0].points.size() == 1);
+}
+
+TEST("play-along: a patrol walks its points in a loop, jumps where told, and skips a point it can't reach")
+{
+	using Do = PlayAlongPlan::PatrolRun::Do;
+	PlayAlongPlan::Course course{ "loop", 0, 0x3C, { { PlayAlongPlan::Leg::kWalk, { 1000.0f, 0.0f, 0.0f } }, { PlayAlongPlan::Leg::kJump, { 1000.0f, 1000.0f, 0.0f } } } };
+	PlayAlongPlan::PatrolRun run{ course, START };
+	CHECK(run.Step(START, { 0.0f, 0.0f, 0.0f }).what == Do::kSteer);
+	const auto first = run.Step(START + 5s, { 950.0f, 0.0f, 0.0f });
+	CHECK(first.what == Do::kArrived);
+	CHECK(first.log.starts_with("patrol loop loop 1 point 1 of 2 (walk) reached in 5.0 s"));
+	CHECK(run.Index() == 1u);
+	CHECK(run.Step(START + 6s, { 1000.0f, 500.0f, 0.0f }).what == Do::kSteer);
+	CHECK(run.Step(START + 7s, { 1000.0f, 850.0f, 0.0f }).what == Do::kJump);  // the jump leg's jump, once
+	CHECK(run.Step(START + 7s, { 1000.0f, 860.0f, 0.0f }).what == Do::kSteer);
+	CHECK(run.Step(START + 8s, { 1000.0f, 950.0f, 0.0f }).what == Do::kArrived);
+	CHECK(run.Index() == 0u);
+	CHECK(run.Loops() == 1);
+	// Stuck on the first leg (begun at 8 s): the first check, a standing start's grace later, only notes how far it got;
+	// the next finds no ground gained and jumps; the one after skips the point.
+	const auto t = START + 10s;
+	CHECK(run.Step(t, { 0.0f, 0.0f, 0.0f }).what == Do::kSteer);
+	CHECK(run.Step(t + 10s, { 5.0f, 0.0f, 0.0f }).what == Do::kSteer);
+	const auto jump = run.Step(t + 15s, { 6.0f, 0.0f, 0.0f });
+	CHECK(jump.what == Do::kJump);
+	CHECK(jump.log.find("stuck") != std::string::npos);
+	const auto skip = run.Step(t + 20s, { 7.0f, 0.0f, 0.0f });
+	CHECK(skip.what == Do::kSkip);
+	CHECK(run.Index() == 1u);
+}
+
+TEST("play-along: the mark's line")
+{
+	PlayAlongPlan::MarkFacts mark;
+	mark.number = 3;
+	mark.by = 2;
+	mark.note = PlayAlongPlan::CleanNote("  the \"diner\" door\n ");
+	mark.time = "2026-12-12 20:31:05.123Z";
+	mark.at = { 100.0f, 0.0f, 0.0f };
+	mark.worldspace = 0x3C;
+	mark.friends.push_back({ 1, PlayAlongPlan::Point{ 400.0f, 0.0f, 0.0f }, PlayAlongPlan::Point{ 410.0f, 0.0f, 0.0f }, 0, 0x3C, true });
+	mark.friends.push_back({ 3, std::nullopt, std::nullopt, 0x0001F00D, 0, false });
+	mark.stages = { { 0x0001F25E, 30 }, { 0x000229E8, 100 } };
+	mark.session = "link=joined id=2";
+	CHECK(PlayAlongPlan::FormatMark(mark) ==
+		  "MARK 3 by player 2 (ours) note=\"the 'diner' door\" time=2026-12-12 20:31:05.123Z at=(100,0,0) cell=00000000 world=0000003C"
+		  " | player 1: standIn=(400,0,0) dist=300 reported=(410,0,0) drift=10 pa"
+		  " | player 3: standIn=none reported=elsewhere(cell 0001F00D world 00000000)"
+		  " | quests: 0001F25E=30 000229E8=100 | session: link=joined id=2");
+	mark.ours = false;
+	mark.stages.clear();
+	mark.friends.clear();
+	const auto theirs = PlayAlongPlan::FormatMark(mark);
+	CHECK(theirs.starts_with("MARK 3 by player 2 (theirs)"));
+	CHECK(theirs.find("quests: none") != std::string::npos);
+}
+
+TEST("play-along: a note is one printable line, cut on a character")
+{
+	CHECK(PlayAlongPlan::CleanNote("a\tb\x01") == "a b");
+	CHECK(PlayAlongPlan::CleanNote(std::string(200, 'x')).size() == PlayAlongPlan::MAX_NOTE);
+	// "é" is two bytes: cut before it, not through it.
+	CHECK(PlayAlongPlan::CleanNote("ab\xC3\xA9", 3) == "ab");
+}
+
+TEST("play-along follow: the package carries the distance and speed, and is made again when either changes")
+{
+	auto bot = Along();
+	auto facts = Together();
+	CHECK(bot.Step(START, facts).action == FriendBotPlan::Action::kFollowHost);
+	CHECK(bot.Step(START + 1s, facts).action == FriendBotPlan::Action::kNone);
+	facts.speed = 2;  // fell behind: run
+	CHECK(bot.Step(START + 1500ms, facts).action == FriendBotPlan::Action::kFollowHost);
+	facts.radius = 450.0f;  // the leader got into a frame
+	CHECK(bot.Step(START + 2s, facts).action == FriendBotPlan::Action::kFollowHost);
+	CHECK(bot.Step(START + 2500ms, facts).action == FriendBotPlan::Action::kNone);
+}
+
+TEST("play-along follow: the leader leaving the session turns it off and lets go")
+{
+	auto bot = Along(3);
+	bot.Step(START, Together());
+	auto gone = Together();
+	gone.hostKnown = false;
+	gone.hostHere = false;
+	const auto off = bot.Step(START + 1s, gone);
+	CHECK(off.action == FriendBotPlan::Action::kRelease);
+	CHECK(off.log == "player 3 is not in the session (left, or the session ended): follow off");
+	CHECK(!bot.On());
+	// A loading screen is no leaving: the friend bot of old just pauses.
+	auto plain = FriendBotPlan::Bot{};
+	plain.TurnOn(3);
+	plain.Step(START, Together());
+	CHECK(plain.Step(START + 1s, gone).log == "paused: no host in the session");
+	CHECK(plain.On());
+}
+
+TEST("play-along follow: a fast travel the bot can't walk: the mod's travel, a few times, then it stops")
+{
+	auto bot = Along(2);
+	bot.Step(START, Together());
+	// The leader is outside now, and no load door near where they were leads there.
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	CHECK(bot.Step(START + 1s, gone).action == FriendBotPlan::Action::kPickDoor);
+	CHECK(bot.Step(START + 2s, gone).action == FriendBotPlan::Action::kNone);
+	const auto travel = bot.Step(START + 1s + FriendBotPlan::NO_DOOR_GRACE, gone);
+	CHECK(travel.action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(travel.log.find("the mod's travel to player 2") != std::string::npos);
+	CHECK(travel.log.find("try 1 of 3") != std::string::npos);
+	CHECK(bot.Travels() == 1);
+	// Waiting for it to land: no second travel at once.
+	CHECK(bot.Step(START + 5s, gone).action != FriendBotPlan::Action::kTravelToHost);
+	auto t = START + 1s + FriendBotPlan::NO_DOOR_GRACE;
+	for (int i = 2; i <= FriendBotPlan::TRAVEL_TRIES; ++i) {
+		t += FriendBotPlan::TRAVEL_RETRY;
+		CHECK(bot.Step(t, gone).action == FriendBotPlan::Action::kTravelToHost);
+	}
+	t += FriendBotPlan::TRAVEL_RETRY;
+	const auto giveUp = bot.Step(t, gone);
+	CHECK(giveUp.action == FriendBotPlan::Action::kRelease);
+	CHECK(giveUp.log.ends_with("did not bring us to them: follow off"));
+	CHECK(!bot.On());
+}
+
+TEST("play-along follow: landed beside the leader, the travels start over")
+{
+	auto bot = Along(2);
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	// Never seen here: the mod's travel at once.
+	CHECK(bot.Step(START, gone).action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(bot.Travels() == 1);
+	auto outside = Together();
+	outside.ourPlace = OUTSIDE;
+	outside.hostPlace = OUTSIDE;
+	CHECK(bot.Step(START + 10s, outside).action == FriendBotPlan::Action::kFollowHost);
+	CHECK(bot.Travels() == 0);
+}
+
+TEST("play-along follow: the leader out of range in the same place: the mod's travel after a grace")
+{
+	auto bot = Along(2);
+	bot.Step(START, Together());
+	auto far = Together();
+	far.hostHere = false;
+	CHECK(bot.Step(START + 1s, far).log == "paused: the host's stand-in is not here");
+	CHECK(bot.Step(START + 5s, far).action == FriendBotPlan::Action::kNone);
+	CHECK(bot.Step(START + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE, far).action == FriendBotPlan::Action::kTravelToHost);
+}
+
+TEST("play-along follow: a door that won't take us through: the mod's travel instead of stopping")
+{
+	auto bot = Along(2);
+	bot.Step(START, Together());
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	bot.Step(START + 1s, gone);
+	gone.door = FriendBotPlan::Door{ 0x00DD0001, { 520.0f, 0.0f, 0.0f }, OUTSIDE };
+	gone.us = { 510.0f, 0.0f, 0.0f };
+	auto t = START + 2s;
+	bot.Step(t, gone);
+	gone.door.reset();
+	FriendBotPlan::Decision last;
+	for (int i = 0; i < 6 && last.action != FriendBotPlan::Action::kTravelToHost; ++i) {
+		t += FriendBotPlan::DOOR_RETRY;
+		last = bot.Step(t, gone);
+	}
+	CHECK(last.action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(last.log.starts_with("door 00DD0001 did not take us through after 3 tries"));
+}

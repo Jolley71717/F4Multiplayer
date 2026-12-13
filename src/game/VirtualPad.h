@@ -46,6 +46,16 @@ namespace VirtualPad
 	// walkto in progress is stopped first. Main thread.
 	bool HoldAim(float a_rightX, float a_rightY, float a_rightTrigger);
 
+	// A play-along patrol's leg (PlayAlong.cpp): the left stick moves (x right, y forward, -1..1), the right stick turns, and
+	// a_buttons (XINPUT masks: the sprint button) are held, all for half a second, so the pad falls back to the middle if the
+	// patrol's frames stop. A walkto in progress is stopped first. Main thread.
+	bool Steer(float a_leftX, float a_leftY, float a_rightX, std::uint16_t a_buttons);
+
+	// The pad button the game's control map gives a user event in play (its main gameplay context's gamepad mapping, e.g.
+	// "Jump", "Sprint"), so the pad presses what a player's own pad would; a_default when the map can't be read or binds no
+	// single button to it. Main thread.
+	[[nodiscard]] std::uint16_t ButtonFor(std::string_view a_event, std::uint16_t a_default);
+
 	// The friend bot lets go: everything back to the middle (the pad stays plugged in). Main thread.
 	void LetGoAim();
 }

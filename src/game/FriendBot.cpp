@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/Downed.h"
+#include "game/Equipment.h"
 #include "game/FriendBotPlan.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
@@ -9,6 +10,8 @@
 #include "game/OpenMenus.h"
 #include "game/PackageRelease.h"
 #include "game/PadPlan.h"
+#include "game/Party.h"
+#include "game/PlayAlongPlan.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/TextureFlush.h"
@@ -73,7 +76,17 @@ namespace FriendBot
 			std::array<std::byte, 0x40> bytes{};
 		};
 
-		RE::TESPackage* MakePackage(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target)
+		// Play-along's follow distance and speed (PlayAlongPlan.h), on the package itself, so the engine keeps them:
+		//  - PackageLocation::SetRadius (+764B50, id 2211917) writes the location's radius (+0xC), for every location type but
+		//    those that have none; the Travel procedure's update (BGSProcedureTravelExecState, +7478E0, id 2211366) is done once
+		//    the actor is at the location (TESPackage::IsActorAtLocation, vtable 0x4A), so the player stops that far from the
+		//    leader. A radius of 0 leaves the location as the engine makes it.
+		//  - PACKAGE_DATA::maxSpeed (TESPackage+0x26, the engine's setter +759990, id 2211699): the preferred speed (walk 0,
+		//    jog 1, run 2; a new package's is 2, TESPackage::InitializeData +7599A0), copied into the running package's data
+		//    (+CEA9B0, id 2231448) for the movement. -1 leaves it as made.
+		constexpr REL::ID LOCATION_SET_RADIUS{ 2211917 };  // PackageLocation::SetRadius(radius) +764B50
+
+		RE::TESPackage* MakePackage(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, float a_radius = 0.0f, std::int8_t a_speed = -1)
 		{
 			static REL::Relocation<RE::TESPackage* (*)(std::int32_t)>                 create{ CREATE_PACKAGE };
 			static REL::Relocation<void (*)(RE::TESPackage*, std::int32_t)>           setProcedure{ SET_PROCEDURE };
@@ -100,6 +113,13 @@ namespace FriendBot
 			locationCtor(location.bytes.data());
 			locationType(location.bytes.data(), LOCATION_NEAR_REF);
 			locationRef(location.bytes.data(), a_near);
+			if (a_radius > 0.0f) {
+				static REL::Relocation<void (*)(void*, std::uint32_t)> locationRadius{ LOCATION_SET_RADIUS };
+				locationRadius(location.bytes.data(), static_cast<std::uint32_t>(a_radius));
+			}
+			if (a_speed >= 0) {
+				package->data.maxSpeed = a_speed;
+			}
 			setLocation(package, location.bytes.data());
 			locationDtor(location.bytes.data());
 			Scratch target;
@@ -131,6 +151,22 @@ namespace FriendBot
 		std::uint32_t                       fireFrames = 0;
 		std::uint32_t                       engineLetGoes = 0;       // let go because the engine asked (a save, the Pip-Boy key)
 		std::thread::id                     mainThread;
+
+		// Play-along (PlayAlongPlan.h): the follow's distance and speed, stuck moves, and fighting on the leader's side.
+		bool                                assist = false;          // `assist on`: fight what the leader fights (else no fights at all)
+		PlayAlongPlan::KeepSettings         keep;
+		PlayAlongPlan::Speed                speed = PlayAlongPlan::Speed::kWalk;
+		PlayAlongPlan::Airborne             airborne;
+		PlayAlongPlan::Unstick              unstick;
+		PlayAlongPlan::Burst                burst;
+		Clock::time_point                   padBusyUntil{};          // a stuck move holds the pad: Release leaves it alone until then
+		Clock::time_point                   nextDraw{};
+		std::uint32_t                       draws = 0;
+		std::uint32_t                       travelsMade = 0;
+		constexpr auto                      DRAW_EVERY = std::chrono::milliseconds(1500);
+		constexpr float                     STUCK_MARGIN = 150.0f;  // past the gap by this much, the bot should be moving
+		constexpr auto                      STUCK_HOLD = std::chrono::milliseconds(900);   // a stuck move's time off the package
+		constexpr auto                      GIVE_UP_HOLD = std::chrono::seconds(10);
 
 		constexpr auto TARGET_EVERY = std::chrono::milliseconds(250);
 		constexpr auto STATUS_EVERY = std::chrono::seconds(5);
@@ -230,17 +266,19 @@ namespace FriendBot
 			aiDriven = false;
 			drivenTarget = 0;
 			drivenNear = 0;
-			VirtualPad::LetGoAim();
+			if (Clock::now() >= padBusyUntil) {
+				VirtualPad::LetGoAim();  // (a stuck move pressing the pad is left to finish)
+			}
 		}
 
-		bool Drive(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, std::string_view a_what)
+		bool Drive(std::int32_t a_procedure, RE::TESObjectREFR* a_near, RE::Actor* a_target, std::string_view a_what, float a_radius = 0.0f, std::int8_t a_speed = -1)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (!player || !player->currentProcess || !a_near) {
 				return false;
 			}
 			VirtualPad::LetGoAim();
-			const auto package = MakePackage(a_procedure, a_near, a_target);
+			const auto package = MakePackage(a_procedure, a_near, a_target, a_radius, a_speed);
 			if (!package) {
 				Log(std::format("could not make a {} package", a_what));
 				return false;
@@ -256,7 +294,8 @@ namespace FriendBot
 			++packagesMade;
 			const auto current = player->currentProcess->currentPackage.package;
 			if (packagesMade <= 20 || packagesMade % 50 == 0) {
-				REX::INFO("FriendBot: {} package {:08X} to {:08X} (the player's current package now {:08X}, {} made)", a_what, madePackage, a_near->GetFormID(),
+				REX::INFO("FriendBot: {} package {:08X} to {:08X}{}{} (the player's current package now {:08X}, {} made)", a_what, madePackage, a_near->GetFormID(),
+					a_radius > 0.0f ? std::format(" radius {:.0f}", a_radius) : std::string{}, a_speed >= 0 ? std::format(" speed {}", PlayAlongPlan::Name(static_cast<PlayAlongPlan::Speed>(a_speed))) : std::string{},
 					current ? current->GetFormID() : 0, packagesMade);
 			}
 			return true;
@@ -455,11 +494,107 @@ namespace FriendBot
 			const float yawOff = PadPlan::AngleDiff(PadPlan::Bearing(dx, dy), yaw);
 			const float pitchOff = FriendBotPlan::PitchTo((to.z + CHEST_HEIGHT) - (me.z + EYE_HEIGHT), std::hypot(dx, dy)) - pitch;
 			const auto  aim = FriendBotPlan::AimAt(yawOff, pitchOff);
-			VirtualPad::HoldAim(aim.rightX, aim.rightY, aim.fire ? 1.0f : 0.0f);
+			bool        fire = aim.fire;
+			if (bot.Along()) {
+				// Play-along's assist: the weapon out first, then the trigger in bursts (a semi-automatic fires once a pull).
+				// Drawing is the engine's own: the ReadyWeapon key's hold (ReadyWeaponHandler::HandleEvent +DE01D0, id 2234886,
+				// vtable 2571D50 slot 8) calls the player's DrawWeaponMagicHands (vtable +0x648, slot 0xC9) with the weapon's
+				// state, the call made here; the trigger is the pad's right trigger, read by the game's AttackBlockHandler
+				// (HandleEvent +DDF5A0, id 2234877, vtable 2571C50 slot 8) as a player's own.
+				if (!a_player->GetWeaponMagicDrawn()) {
+					fire = false;
+					if (const auto now = Clock::now(); now >= nextDraw) {
+						nextDraw = now + DRAW_EVERY;
+						a_player->DrawWeaponMagicHands(true);
+						if (draws++ < 20) {
+							REX::INFO("FriendBot: assist: the weapon drawn to fight {:08X}", *target);
+						}
+					}
+				}
+				fire = burst.Fire(Clock::now(), fire);
+			}
+			VirtualPad::HoldAim(aim.rightX, aim.rightY, fire ? 1.0f : 0.0f);
 			++aimFrames;
-			if (aim.fire) {
+			if (fire) {
 				++fireFrames;
 			}
+		}
+
+		// Play-along's assist (PlayAlongPlan::PickAssistTarget): what the leader aims at, or what attacks them, or what
+		// attacks us. The leader's aim is their latest state's heading and pitch, from their stand-in's eyes; whom an actor
+		// fights is its combat target (Actor::currentCombatTarget, +0x380).
+		std::optional<std::uint32_t> LookForAssistTarget(RE::PlayerCharacter* a_player, RE::Actor* a_leader, const std::optional<Protocol::PlayerState>& a_state)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			if (!lists) {
+				return std::nullopt;
+			}
+			std::vector<PlayAlongPlan::AssistCandidate> candidates;
+			const auto&                                 me = a_player->data.location;
+			const bool                                  aiming = a_leader && a_state && (a_state->flags & Protocol::kWeaponDrawn) != 0;
+			for (const auto& handle : lists->highActorHandles) {
+				const auto ptr = handle.get();
+				const auto actor = ptr.get();
+				if (!actor || actor == a_player || actor == a_leader || RemotePlayers::PlayerIdFor(actor->GetFormID()) != 0 || !LiveActor(actor) || actor->IsDead(false)) {
+					continue;
+				}
+				const auto& at = actor->data.location;
+				PlayAlongPlan::AssistCandidate c;
+				c.ref = actor->GetFormID();
+				c.toUs = std::hypot(at.x - me.x, at.y - me.y, at.z - me.z);
+				c.toLeader = a_leader ? std::hypot(at.x - a_leader->data.location.x, at.y - a_leader->data.location.y, at.z - a_leader->data.location.z) : c.toUs;
+				if (std::min(c.toUs, c.toLeader) > PlayAlongPlan::ASSIST_RANGE) {
+					continue;
+				}
+				c.alive = true;
+				c.hostile = actor->GetHostileToActor(a_player);
+				if (!c.hostile) {
+					continue;
+				}
+				c.inCombat = actor->IsInCombat();
+				const auto fights = actor->currentCombatTarget.get();
+				c.attacksLeader = a_leader && fights.get() == a_leader;
+				c.attacksUs = fights.get() == a_player;
+				if (aiming) {
+					const auto& l = a_leader->data.location;
+					c.leaderAimOff = PlayAlongPlan::AimOff({ l.x, l.y, l.z + EYE_HEIGHT }, a_state->heading, static_cast<float>(a_state->pitch), { at.x, at.y, at.z + CHEST_HEIGHT });
+				}
+				if (c.inCombat || c.attacksLeader || c.attacksUs) {
+					bool picked = false;
+					c.seen = a_player->HasLOSToTarget(actor, &picked);
+				}
+				candidates.push_back(c);
+			}
+			const auto pick = PlayAlongPlan::PickAssistTarget(candidates, aiming);
+			return pick ? std::optional{ candidates[*pick].ref } : std::nullopt;
+		}
+
+		// Play-along's stuck moves (PlayAlongPlan::Unstick): off the package for a moment, and the pad's own jump or a step
+		// to the side, the buttons the game's control map gives them (a player's own input), then the package again.
+		void StuckMove(PlayAlongPlan::Unstick::Move a_move, Clock::time_point a_now)
+		{
+			using Move = PlayAlongPlan::Unstick::Move;
+			if (a_move == Move::kNone) {
+				return;
+			}
+			if (a_move == Move::kGiveUp) {
+				Release("stuck");
+				bot.LetGoFor(a_now, GIVE_UP_HOLD, "stuck: a jump and a sidestep each way did not free us; trying again shortly");
+				Log(std::format("stuck {} times in a row: paused for {} s", PlayAlongPlan::Unstick::MOVES, std::chrono::duration_cast<std::chrono::seconds>(GIVE_UP_HOLD).count()));
+				return;
+			}
+			Release(std::format("stuck: {}", PlayAlongPlan::Name(a_move)));
+			padBusyUntil = a_now + STUCK_HOLD;
+			if (a_move == Move::kJump) {
+				// The control map's gamepad Jump (Y, as the game ships it, when it can't be read).
+				const auto button = VirtualPad::ButtonFor("Jump", 0x8000);
+				VirtualPad::Command(std::format("button {} 150", PadPlan::ButtonList(button)));
+			} else {
+				VirtualPad::Command(std::format("stick l {} 0.2 700", a_move == Move::kSidestepLeft ? "-1" : "1"));
+			}
+			bot.LetGoFor(a_now, STUCK_HOLD, std::format("stuck: {}", PlayAlongPlan::Name(a_move)));
+			Log(std::format("stuck (no {:.0f} units gained in {} s): {}", PlayAlongPlan::Unstick::STUCK_MOVE,
+				std::chrono::duration_cast<std::chrono::seconds>(PlayAlongPlan::Unstick::STUCK_AFTER).count(), PlayAlongPlan::Name(a_move)));
 		}
 
 		std::string Status()
@@ -477,7 +612,10 @@ namespace FriendBot
 				Name(bot.Wanted()), Name(bot.Now()), bot.Pause().empty() ? std::string{} : std::format(" (\"{}\")", bot.Pause()), Name(bot.Package()),
 				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven.load(), madePackage, packagesMade,
 				door ? std::format("{:08X}", door->ref) : std::string{ "none" }, doorsUsed, target ? std::format("{:08X}", *target) : std::string{ "none" }, aimFrames,
-				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine);
+				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine) +
+			       (bot.Along() ? std::format(" along=on assist={} speed={} stuck={} giveUps={} travels={} draws={}", assist ? "on" : "off", PlayAlongPlan::Name(speed),
+									  unstick.Times(), unstick.GiveUps(), travelsMade, draws) :
+			                      std::string{});
 		}
 	}
 
@@ -496,6 +634,7 @@ namespace FriendBot
 		case Kind::kStatus:
 			return Status();
 		case Kind::kOn:
+			bot.SetAlong(false);  // the friend bot as it always was (play-along's follow is the dev command follow)
 			Log(bot.TurnOn(command.player));
 			break;
 		case Kind::kOff:
@@ -514,6 +653,62 @@ namespace FriendBot
 			Log(bot.SetMode(command.mode));
 			break;
 		}
+		return Status();
+	}
+
+	std::string Follow(std::uint32_t a_player, bool a_followProcedure)
+	{
+		if (!Config::Get().devChannel) {
+			return "error: follow is dev channel only";
+		}
+		if (!RemotePlayers::Has(a_player)) {
+			return std::format("error: player {} is not in the session", a_player);
+		}
+		Release("follow");
+		pendingDoor.reset();
+		target.reset();
+		speed = PlayAlongPlan::Speed::kWalk;
+		unstick.Reset();
+		Log(bot.TurnOn(a_player));
+		bot.SetAlong(true);
+		const auto mode = bot.SetMode(a_followProcedure ? FriendBotPlan::Mode::kFollow : FriendBotPlan::Mode::kTravel);
+		Log(std::format("play-along: following player {} {} package, {} u behind, assist {}", a_player,
+			a_followProcedure ? "on the engine's Follow procedure (unsafe: FriendBotPlan::Mode)" : "on a Travel", keep.gap, assist ? "on" : "off"));
+		return std::format("following player {} ({}); {}", a_player, mode, Status());
+	}
+
+	void StopFollow(std::string_view a_why)
+	{
+		if (!bot.On() || !bot.Along()) {
+			return;
+		}
+		Log(std::format("play-along: follow off ({})", a_why));
+		bot.TurnOff();
+		bot.SetAlong(false);
+		Release(a_why);
+		pendingDoor.reset();
+		target.reset();
+	}
+
+	bool Following()
+	{
+		return bot.On() && bot.Along();
+	}
+
+	void SetAssist(bool a_on)
+	{
+		assist = a_on;
+		target.reset();
+		Log(std::format("play-along: assist {}", a_on ? "on" : "off"));
+	}
+
+	bool Assisting()
+	{
+		return assist;
+	}
+
+	std::string FollowStatus()
+	{
 		return Status();
 	}
 
@@ -585,9 +780,32 @@ namespace FriendBot
 				facts.hostAt = PointOf(hostActor->data.location);
 			}
 		}
+		// Play-along: the follow distance and the package's speed from how far behind we are; the leader in a frame or in the
+		// air (a vertibird: their state off the ground for good) is followed on foot, from further off, measured flat.
+		std::optional<Protocol::PlayerState> leaderState;
+		bool                                 leaderAirborne = false;
+		float                                gap = 0.0f;
+		float                                behind = 0.0f;
+		if (bot.Along()) {
+			leaderState = bot.Player() != 0 ? RemotePlayers::LastStateOf(bot.Player()) : std::nullopt;
+			leaderAirborne = airborne.Step(now, leaderState && (leaderState->flags & Protocol::kInAir) != 0);
+			gap = PlayAlongPlan::GapFor(keep, hostActor && Equipment::InPowerArmor(hostActor), leaderAirborne);
+			if (facts.hostHere) {
+				const PlayAlongPlan::Point us{ facts.us.x, facts.us.y, facts.us.z };
+				const PlayAlongPlan::Point leader{ facts.hostAt.x, facts.hostAt.y, facts.hostAt.z };
+				behind = leaderAirborne ? PlayAlongPlan::Flat(us, leader) : PlayAlongPlan::Distance(us, leader);
+				speed = PlayAlongPlan::ChooseSpeed(behind, speed, keep);
+			}
+			facts.radius = gap;
+			facts.speed = static_cast<std::int8_t>(speed);
+		}
 		if (facts.inGame && !facts.loading && now >= nextTargetLook) {
 			nextTargetLook = now + TARGET_EVERY;
-			target = LookForTarget(player, facts.hostHere ? hostActor : nullptr);
+			if (!bot.Along()) {
+				target = LookForTarget(player, facts.hostHere ? hostActor : nullptr);
+			} else {
+				target = assist ? LookForAssistTarget(player, facts.hostHere ? hostActor : nullptr, leaderState) : std::nullopt;
+			}
 		}
 		facts.target = target;
 		facts.door = pendingDoor;
@@ -631,7 +849,7 @@ namespace FriendBot
 			break;
 		case Action::kFollowHost:
 			if (hostActor) {
-				Drive(bot.Package() == FriendBotPlan::Mode::kFollow ? PROCEDURE_FOLLOW : PROCEDURE_TRAVEL, hostActor, hostActor, Name(bot.Package()));
+				Drive(bot.Package() == FriendBotPlan::Mode::kFollow ? PROCEDURE_FOLLOW : PROCEDURE_TRAVEL, hostActor, hostActor, Name(bot.Package()), facts.radius, facts.speed);
 			}
 			break;
 		case Action::kTravelToDoor:
@@ -651,6 +869,13 @@ namespace FriendBot
 				Log(std::format("activated door {:08X}: {}", door->ref, done ? "accepted" : "refused"));
 			}
 			break;
+		case Action::kTravelToHost:
+			// The mod's own way to a friend, as the teleport key's hold does it (Party::TeleportTo: its checks, then a coc or
+			// cow to them; the landing is a load, which the bot waits through). A player's own travel, not the bot's.
+			Release("the mod's travel to the leader");
+			++travelsMade;
+			Party::TeleportTo(bot.Player());
+			break;
 		case Action::kFight:
 			if (aiDriven) {
 				Release("a fight");
@@ -659,6 +884,12 @@ namespace FriendBot
 				Aim(player);
 			}
 			break;
+		}
+
+		// Play-along: driven after the leader, farther than the gap and some, and not getting anywhere: a stuck move.
+		if (bot.Along()) {
+			const bool shouldMove = aiDriven && bot.Now() == FriendBotPlan::State::kFollow && facts.hostHere && !leaderAirborne && behind > gap + STUCK_MARGIN;
+			StuckMove(unstick.Step(now, { facts.us.x, facts.us.y, facts.us.z }, shouldMove), now);
 		}
 
 		if (bot.On() && now >= nextStatus) {
