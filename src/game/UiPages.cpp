@@ -580,7 +580,7 @@ namespace UiPages
 			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
 			if (!a_on) {
 				Show(Text::Get("menu.direct_off_confirm"), { back, { Text::Get("menu.direct_turn_off"), [] {
-																	  Session::SetDirectJoin(false);
+																	  (void)Session::SetDirectJoin(false);  // a failure is logged there, and the page shows the state it left
 																	  ShowHostControls(0);
 																  } } });
 				return;

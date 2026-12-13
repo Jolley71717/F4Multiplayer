@@ -330,8 +330,8 @@ namespace EncounterRuns
 					continue;
 				}
 				const auto since = runningSince.try_emplace(id, a_now).first->second;
-				const bool heard = std::ranges::any_of(book.Runs(), [&](const RunBook::Run& a_run) { return a_run.quest == id; });
-				if (book.Shares(id) || Spawns::EncounterGivingWay(id) || !Encounters::EndsHollow(Hollow(quest), heard, a_now - since)) {
+				const bool hasRun = std::ranges::any_of(book.Runs(), [&](const RunBook::Run& a_run) { return a_run.quest == id; });
+				if (book.Shares(id) || Spawns::EncounterGivingWay(id) || !Encounters::EndsHollow(Hollow(quest), hasRun, a_now - since)) {
 					continue;
 				}
 				StopRun(id, "a save's run with none of its actors, nobody's");

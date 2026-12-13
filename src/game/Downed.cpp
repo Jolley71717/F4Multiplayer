@@ -1136,11 +1136,11 @@ namespace Downed
 			return;
 		}
 		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives.
-		const auto helper = RemotePlayers::PositionOf(a_revive.playerId);
-		if (!DownRules::HelpFromBeside(helper ? std::optional{ helper->GetDistance(player->data.location) } : std::nullopt)) {
+		const auto beside = RemotePlayers::PositionOf(a_revive.playerId);
+		if (!DownRules::HelpFromBeside(beside ? std::optional{ beside->GetDistance(player->data.location) } : std::nullopt)) {
 			if (farHelpLogged.insert(a_revive.playerId).second) {
 				REX::WARN("Downed: a help-up from player {} ignored: they are {} (said once a player)", a_revive.playerId,
-					helper ? std::format("{:.0f} units away", helper->GetDistance(player->data.location)) : std::string{ "not in our cell" });
+					beside ? std::format("{:.0f} units away", beside->GetDistance(player->data.location)) : std::string{ "not in our cell" });
 			}
 			return;
 		}

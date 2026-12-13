@@ -63,6 +63,20 @@ local function analyze()
     end
 end
 
+-- CI: a warning in our own sources fails the build (xmake f --werror=y; build.yml sets it). Called from our targets only, so
+-- a warning in lib/ or the SDK never does, and a local build is unchanged.
+option("werror")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Treat MSVC warnings in our own sources as errors (CI)")
+option_end()
+
+local function werror()
+    if has_config("werror") and is_plat("windows") and get_config("toolchain") ~= "xwin" then
+        add_cxxflags("/WX", { force = true })
+    end
+end
+
 -- profiling, developer builds only: xmake f --tracy=<a Tracy source folder> builds the plugin with Tracy's client
 -- (the folder's version must be the profiler's). It listens on this machine only and sends only while a capture is
 -- connected; tools/package.ps1 always configures without it, and refuses a DLL holding it.
@@ -102,6 +116,7 @@ target("F4MPCommon")
     add_includedirs("common", { public = true })
     add_includedirs("src")  -- for headers with no game dependency, e.g. game/SharedRoll.h
     analyze()
+    werror()
     add_packages("enet", { public = true })
     if is_plat("windows") then
         add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
@@ -127,6 +142,7 @@ target("F4Multiplayer")
 
     add_deps("F4MPCommon")
     analyze()
+    werror()
 
     -- add src files
     add_files("src/**.cpp")
@@ -150,6 +166,7 @@ target("F4MPServer")
     set_kind("binary")
     add_deps("F4MPCommon")
     analyze()
+    werror()
     add_files("server/**.cpp")
 
 -- fake player for testing without a second copy of the game
@@ -157,6 +174,7 @@ target("F4MPBot")
     set_kind("binary")
     add_deps("F4MPCommon")
     analyze()
+    werror()
     add_files("bot/**.cpp")
 
 -- unit tests for the protocol, the server and the game-free client logic (no game needed). Built by a
@@ -165,6 +183,7 @@ target("F4MPTests")
     set_kind("binary")
     add_deps("F4MPCommon")
     analyze()
+    werror()
     add_files("tests/**.cpp")
     if is_plat("windows") and get_config("toolchain") ~= "xwin" then
         add_files("tests/CallGuardTestHelpers.asm")  -- functions that break the calling convention, for CallGuardTests

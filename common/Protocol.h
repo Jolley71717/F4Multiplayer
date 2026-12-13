@@ -5635,15 +5635,15 @@ namespace Protocol
 				w.U32(item);
 			}
 			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
-			std::vector<const ItemMods*> mods;
+			std::vector<const ItemMods*> worn;
 			for (const auto& entry : a_msg.mods) {
-				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
-					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-					mods.push_back(&entry);
+				if (worn.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(worn, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					worn.push_back(&entry);
 				}
 			}
-			w.U8(static_cast<std::uint8_t>(mods.size()));
-			for (const auto entry : mods) {
+			w.U8(static_cast<std::uint8_t>(worn.size()));
+			for (const auto entry : worn) {
 				w.U32(entry->item);
 				w.U16(entry->templateIndex);
 				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);

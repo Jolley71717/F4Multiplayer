@@ -197,7 +197,7 @@ TEST("stand-in calm: a stand-in is placed in the faction SaveGuard knows it by, 
 	REQUIRE(commands.size() == 2);
 	unsigned ref = 0, faction = 0;
 	int      rank = -1;
-	REQUIRE(std::sscanf(commands[0].c_str(), "%08X.addtofaction %08X %d", &ref, &faction, &rank) == 3);
+	REQUIRE(sscanf_s(commands[0].c_str(), "%08X.addtofaction %08X %d", &ref, &faction, &rank) == 3);
 	CHECK(ref == 0xFF002482);
 	CHECK(SaveStrays::StandInFaction(faction, rank));
 	CHECK(commands[1] == "FF002482.setignorefriendlyhits 1");
