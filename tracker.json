@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T03:41:17+00:00",
+ "updated": "2026-12-13T04:02:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2759,6 +2759,14 @@
    "title": "Frame watch still warns during a host loading screen (coc during the soak's reconnect step)",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "djlo6",
+   "title": "Console commands queued just before a load run after it, maybe on a reused temporary reference",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
