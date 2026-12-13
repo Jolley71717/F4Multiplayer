@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T04:08:42+00:00",
+ "updated": "2026-12-13T04:12:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -444,6 +444,14 @@
    "stage": 5,
    "note": "Merged; ships in the next release",
    "pr": 910
+  },
+  {
+   "id": "1sumc",
+   "title": "A friend's own build adopted as a copy of the host's piece keeps its scripts running",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1vf3",
