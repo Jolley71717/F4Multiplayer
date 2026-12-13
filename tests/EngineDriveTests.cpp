@@ -165,11 +165,24 @@ TEST("EngineDrive: a body stuck where the friend's game has none is put on its p
 	CHECK(ran.snaps >= 1);
 }
 
-TEST("EngineDrive: put on its path after a stall, far off across the ground, far off up or down, or at a NaN")
+TEST("EngineDrive: put on its path far off across the ground, far off up or down, or at a NaN; never for a stall")
 {
 	EngineDrive::Tuning tuning;
 	const Vec           here{ 0.0f, 0.0f, 0.0f };
-	CHECK(EngineDrive::Plan(here, here, {}, tuning.maxFrame + 0.01f, false, tuning).snap == EngineDrive::Snap::kStall);
+	// A stall at 0 u off (a live session: 950 of these in 40 minutes, each warping the controller): stepped on, not placed.
+	const auto stall = EngineDrive::Plan(here, here, { 300.0f, 0.0f, 0.0f }, tuning.maxFrame + 0.01f, false, tuning);
+	CHECK(stall.snap == EngineDrive::Snap::kNone);
+	CHECK(stall.stalled);
+	CHECK(Near(stall.delta.x, 300.0f * tuning.maxFrame));  // its time clamped to maxFrame
+	CHECK(Near(stall.velocity.x, 300.0f));
+	CHECK(!EngineDrive::Plan(here, here, {}, tuning.maxFrame, false, tuning).stalled);
+	// A long stall far behind: caught up with no faster than ever (catchUpMax), not placed.
+	const auto behind = EngineDrive::Plan(here, { 100.0f, 0.0f, 0.0f }, {}, 5.0f, false, tuning);
+	CHECK(behind.snap == EngineDrive::Snap::kNone);
+	CHECK(behind.delta.x > 0.0f);
+	CHECK(behind.delta.x <= tuning.catchUpMax * tuning.maxFrame + 0.01f);
+	// Past the snap distances a long frame still snaps, as a short one does: for the offset, not the frame.
+	CHECK(EngineDrive::Plan(here, { tuning.snapXY + 1.0f, 0.0f, 0.0f }, {}, 5.0f, false, tuning).snap == EngineDrive::Snap::kFar);
 	CHECK(EngineDrive::Plan(here, { tuning.snapXY + 1.0f, 0.0f, 0.0f }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kFar);
 	CHECK(EngineDrive::Plan(here, { tuning.snapXY - 1.0f, 0.0f, 0.0f }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kNone);
 	CHECK(EngineDrive::Plan(here, { 0.0f, 0.0f, -(tuning.snapZ + 1.0f) }, {}, FRAME, false, tuning).snap == EngineDrive::Snap::kFarUp);
@@ -309,10 +322,16 @@ TEST("EngineDrive: a jump is put on its path before the engine's step: past the 
 	CHECK(EngineDrive::Arrival(here, off(0.0f, tuning.jump + 1.0f, 0.0f), true, true, tuning) == EngineDrive::Snap::kJump);
 	CHECK(EngineDrive::Arrival(here, off(0.0f, 0.0f, tuning.jump + 1.0f), true, true, tuning) == EngineDrive::Snap::kJump);
 	CHECK(EngineDrive::Arrival(here, off(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f), true, true, tuning) == EngineDrive::Snap::kJump);
-	// A new space or a new body, however near: a door, a fresh stand-in's 3D, a rebuilt one.
+	// A new space, however near: a door.
 	CHECK(EngineDrive::Arrival(here, here, false, true, tuning) == EngineDrive::Snap::kSpace);
-	CHECK(EngineDrive::Arrival(here, here, true, false, tuning) == EngineDrive::Snap::kFresh);
 	CHECK(EngineDrive::Arrival(here, off(5000.0f, 0.0f, 0.0f), false, false, tuning) == EngineDrive::Snap::kSpace);
+	// A new body (a fresh stand-in's 3D, a rebuilt one) only past Plan's snap distances: nearer, Plan catches it up (a
+	// live session's fresh snaps were at 0 u off, each warping the controller and zeroing its velocity).
+	CHECK(EngineDrive::Arrival(here, here, true, false, tuning) == EngineDrive::Snap::kNone);
+	CHECK(EngineDrive::Arrival(here, off(tuning.snapXY - 1.0f, 0.0f, 0.0f), true, false, tuning) == EngineDrive::Snap::kNone);
+	CHECK(EngineDrive::Arrival(here, off(tuning.snapXY + 1.0f, 0.0f, 0.0f), true, false, tuning) == EngineDrive::Snap::kFresh);
+	CHECK(EngineDrive::Arrival(here, off(0.0f, 0.0f, tuning.snapZ + 1.0f), true, false, tuning) == EngineDrive::Snap::kFresh);
+	CHECK(EngineDrive::Arrival(here, off(3392.0f, 410.0f, 0.0f), true, false, tuning) == EngineDrive::Snap::kFresh);
 	// The jump is the default's: the glide's own snap distance.
 	CHECK(Near(EngineDrive::DEFAULT.jump, 256.0f));
 	CHECK(EngineDrive::DEFAULT.jump > EngineDrive::DEFAULT.snapXY);
@@ -330,6 +349,155 @@ TEST("EngineDrive: only a jump or a new space starts the drive again at rest; a 
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kStall));
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFar));
 	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFarUp));
+}
+
+TEST("EngineDrive: a far or fresh snap waits SNAP_GAP after the last; a jump or a new space never waits")
+{
+	using EngineDrive::Snap;
+	const float none = std::numeric_limits<float>::infinity();
+	CHECK(EngineDrive::MaySnap(Snap::kFar, none));
+	CHECK(EngineDrive::MaySnap(Snap::kFar, EngineDrive::SNAP_GAP));
+	CHECK(!EngineDrive::MaySnap(Snap::kFar, EngineDrive::SNAP_GAP - 0.01f));
+	CHECK(!EngineDrive::MaySnap(Snap::kFarUp, 0.0f));
+	CHECK(!EngineDrive::MaySnap(Snap::kFresh, 0.5f));
+	CHECK(EngineDrive::MaySnap(Snap::kJump, 0.0f));  // a party teleport within one worldspace just after another snap
+	CHECK(EngineDrive::MaySnap(Snap::kJump, none));
+	CHECK(EngineDrive::MaySnap(Snap::kSpace, 0.0f));
+	CHECK(!EngineDrive::MaySnap(Snap::kNone, none));
+	CHECK(!EngineDrive::Waits(Snap::kJump));
+	CHECK(!EngineDrive::Waits(Snap::kSpace));
+	// Within the gap, Plan catches a far body up instead: only a NaN is still placed.
+	EngineDrive::Tuning tuning;
+	const auto          far = EngineDrive::Plan({}, { tuning.snapXY + 50.0f, 0.0f, 0.0f }, {}, FRAME, false, tuning, false);
+	CHECK(far.snap == Snap::kNone);
+	CHECK(far.delta.x > 0.0f);
+	CHECK(EngineDrive::Plan({}, { 0.0f, 0.0f, tuning.snapZ + 50.0f }, {}, FRAME, false, tuning, false).snap == Snap::kNone);
+	CHECK(EngineDrive::Plan({}, { std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f }, {}, FRAME, false, tuning, false).snap == Snap::kFar);
+}
+
+TEST("EngineDrive: property: an offset within the snap distances never snaps, for any frame time, velocity or way")
+{
+	EngineDrive::Tuning tuning;
+	const float         dts[]{ 0.0f, 0.001f, FRAME, 0.1f, tuning.maxFrame, tuning.maxFrame + 0.001f, 0.5f, 1.0f, 5.0f, 60.0f, 3600.0f, std::numeric_limits<float>::infinity() };
+	const float         speeds[]{ 0.0f, 50.0f, 400.0f, 1500.0f };
+	int                 cases = 0;
+	int                 snaps = 0;
+	for (const float dt : dts) {
+		for (const float speed : speeds) {
+			for (int a = 0; a < 16; ++a) {
+				const float angle = 2.0f * PI * static_cast<float>(a) / 16.0f;
+				for (const float across : { 0.0f, 0.5f, 10.0f, 64.0f, tuning.snapXY * 0.99f }) {
+					for (const float up : { 0.0f, -40.0f, tuning.snapZ * 0.99f }) {
+						for (const bool vertical : { false, true }) {
+							const Vec found{ 1000.0f, -2000.0f, 50.0f };
+							const Vec target{ found.x + across * std::cos(angle), found.y + across * std::sin(angle), found.z + up };
+							const Vec velocity{ speed * std::sin(angle), speed * std::cos(angle), 0.0f };
+							const auto step = EngineDrive::Plan(found, target, velocity, dt, vertical, tuning);
+							++cases;
+							snaps += step.snap != EngineDrive::Snap::kNone;
+							CHECK(std::isfinite(step.delta.x) && std::isfinite(step.delta.y) && std::isfinite(step.delta.z));
+						}
+					}
+				}
+			}
+		}
+	}
+	CHECK(cases > 5000);
+	CHECK(snaps == 0);
+}
+
+TEST("EngineDrive: property: hitches with the body on its path give no snaps")
+{
+	// A run at 400 u/s with a hitch of 0.26 to 0.5 s every 30th frame; the body takes every step it is given. After a
+	// hitch it is behind by what the clamped step did not cover (at most 100 u, within the snap distance), caught up with
+	// before the next.
+	EngineDrive::Tuning tuning;
+	Vec                 body{};
+	const Vec           eased{ 400.0f, 0.0f, 0.0f };
+	float               t = 0.0f;
+	int                 snaps = 0;
+	int                 stalls = 0;
+	for (int i = 0; i < 900; ++i) {
+		const float dt = i % 30 == 29 ? 0.26f + 0.02f * static_cast<float>((i / 30) % 13) : FRAME;
+		t += dt;
+		const Vec  target{ 400.0f * t, 0.0f, 0.0f };
+		const auto step = EngineDrive::Plan(body, target, eased, dt, false, tuning);
+		snaps += step.snap != EngineDrive::Snap::kNone;
+		stalls += step.stalled;
+		body = step.snap != EngineDrive::Snap::kNone ? target : body + step.delta;
+	}
+	CHECK(stalls == 30);
+	CHECK(snaps == 0);
+	// The same with the body on its path at each hitch (standing still, its friend standing): none at all.
+	body = {};
+	snaps = 0;
+	for (int i = 0; i < 600; ++i) {
+		const float dt = i % 10 == 9 ? 2.0f : FRAME;
+		snaps += EngineDrive::Plan(body, {}, {}, dt, false, tuning).snap != EngineDrive::Snap::kNone;
+	}
+	CHECK(snaps == 0);
+}
+
+TEST("EngineDrive: property: a snap is followed by no other while the body tracks its path")
+{
+	EngineDrive::Tuning tuning;
+	for (const float speed : { 0.0f, 150.0f, 400.0f, 700.0f }) {
+		for (const float take : { 1.0f, 0.9f }) {
+			// Put far behind (a wall), snapped, then free: it takes its steps (all, or 90% of them, a slope).
+			Vec   body{ -500.0f, 0.0f, 0.0f };
+			Vec   eased{ speed, 0.0f, 0.0f };
+			float t = 0.0f;
+			int   snaps = 0;
+			int   after = 0;
+			for (int i = 0; i < 300; ++i) {
+				const float dt = i % 25 == 24 ? 0.3f : FRAME;  // with a hitch now and then
+				t += dt;
+				const Vec  target{ speed * t, 0.0f, 0.0f };
+				const auto step = EngineDrive::Plan(body, target, eased, dt, false, tuning);
+				if (step.snap != EngineDrive::Snap::kNone) {
+					++snaps;
+					after += i > 0;
+					body = target;
+					continue;
+				}
+				body = body + step.delta * take;
+			}
+			CHECK(snaps == 1);  // the first frame's, 500 u off
+			CHECK(after == 0);
+		}
+	}
+}
+
+TEST("EngineDrive: a stalled step is counted as moved and stalled, not as a snap")
+{
+	EngineDrive::Counts counts;
+	const auto          step = EngineDrive::Plan({}, {}, { 100.0f, 0.0f, 0.0f }, 1.0f, false);
+	counts.Snapped(step);
+	counts.Took(step, 1.0f, true);
+	CHECK(counts.Snaps() == 0);
+	CHECK(counts.moved == 1);
+	CHECK(counts.stalled == 1);
+	CHECK(counts.Any());
+}
+
+TEST("EngineDrive: a body held far behind is put on its path at most once a SNAP_GAP")
+{
+	// A wall in our game only: the body takes nothing of its steps while its path runs on at 300 u/s for 5 s.
+	EngineDrive::Tuning tuning;
+	Vec                 body{};
+	float               lastSnap = -std::numeric_limits<float>::infinity();
+	int                 snaps = 0;
+	for (float t = FRAME; t <= 5.0f; t += FRAME) {
+		const Vec  target{ 300.0f * t, 0.0f, 0.0f };
+		const auto step = EngineDrive::Plan(body, target, { 300.0f, 0.0f, 0.0f }, FRAME, false, tuning, !(t - lastSnap < EngineDrive::SNAP_GAP));
+		if (step.snap != EngineDrive::Snap::kNone) {
+			++snaps;
+			lastSnap = t;
+			body = target;
+		}
+	}
+	CHECK(snaps >= 4);
+	CHECK(snaps <= 5);  // not every frame past 128 u
 }
 
 TEST("EngineDrive: a puppet with no 3D or character controller is not given to the engine's step")

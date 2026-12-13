@@ -347,22 +347,44 @@
   body, with collision, step-up, our ground and gravity and a real velocity, and our update puts it nowhere (UpdateNoAI
   still places its 3D where the engine left it). The body's error against its path is measured on every step (it is
   where the last physics left it, with no step of ours still to come); further off than 128 u across the ground or 160 u
-  up or down (a wall in our game the friend's lacks, a fall through), or after a 250 ms stall, our update puts it on its
-  path (the teleport path, only then), as on its first frame, after a cell change and past the glide's 256 u. Before
-  that, a jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a
-  body the engine has not moved for us yet (its character controller new since its last step: its 3D came in or was
-  built again) is put on its path in the hook, before the engine's step runs, reference and controller both
+  up or down (a wall in our game the friend's lacks, a fall through), both from its path and from where its path's
+  velocity over the time since its last step (up to 1 s) accounts for (after a hitch a running body that was on its path
+  is a hitch's run behind it), our update puts it on its path (the teleport path, only then), as on its first frame,
+  after a cell change and past the glide's 256 u. A stall (one frame longer than 250 ms: a hitch) is never a snap: its
+  step's time is clamped to 250 ms and the rest is caught up with (`stalled`). Live sessions snapped every
+  engine-driven puppet on each hitch, at 0 u off, hundreds of times an hour, each warping the controller to rest, and
+  the legs went out of step. A snap also sets the drive's time, so a call with no update after it (the loop over the
+  high actors, +DA9EE0, which runs while game time is skipped) cannot find the same gap again. A far or fresh snap puts one puppet on its path at most once a second
+  (`EngineDrive::SNAP_GAP`; in between it is caught up with, `waited`); a jump or a new space whenever it comes (a
+  party teleport within one worldspace must not wait, or the body runs thousands of units to catch up). Before that, a
+  jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a body the
+  engine has not moved for us yet (its character controller new since its last step: its 3D came in or was built again)
+  further off than 128 u or 160 u, is put on its path in the hook, before the engine's step runs, reference and controller both
   (SetPosition(pos, true)), the controller's cached step cleared as the engine clears it after a warp of its own
   (+1894D10, ID 2278188), and the step makes no movement call that frame (a second call of the step in that frame is
   `again`); our update puts it there again, and after a jump or a new space its glide starts at rest (a fresh body
-  starts from its path's velocity). The engine's step moves the controller, not the reference: the controller's step
+  starts from its path's velocity and keeps its legs' way). After a snap or a skipped second call its legs' speed and
+  direction are given back over the movement controller's, whether or not the step made the call that gives them: the
+  graph's Speed channel reads them in the animation update next in the job and queues a move stop below 5 u/s, and the
+  snap's SetPosition (+C60B50) tells the graph nothing itself. Two things start and stop the legs: our MoveSync (25 and 10 u/s, told
+  again every 500 ms) and the engine's own Speed channel poll (+DF3710, ID 2235182), which queues the move start or stop
+  action (0x5E, 0x5F) as the process's desired speed crosses 5 u/s. With the mode on, a moving puppet's desired speed was
+  its drawn speed this frame, near 0 whenever the body was ahead of its path or put on it, so the channel stopped legs
+  ours said moved (the log's `out of step ... (moving=true)`), and MoveSync went by the friend's speed while the body
+  caught up at up to 240 u/s on its own. So with the mode on both go by one speed (`LegsSpeed.h`): MoveSync by the
+  drawn speed smoothed over 80 ms, and the speed fed is 0 standing and at least 10 u/s moving, set again in the same
+  update when MoveSync starts or stops it. A watch for legs still under a moving body, any mode: a person's copy on the
+  ground going over 5 u/s (the engine's own moving line, so a sneak walk too) across the ground (where its body really is, update to update) for over a second with no
+  footstep from its graph for a second (its FootLeft and FootRight animation events, counted through Actor's graph
+  event sink, slot 1, as GraphProbe hooks it: the engine's own word that the legs move) logs a warning (at most one
+  line per actor each 10 s) and counts it, `net status legsStill=N`. The engine's step moves the controller, not the reference: the controller's step
   (+1896010, called by Actor_Move +C76FE0) moves it from its own position and Actor_Move's move-finish event writes where
   it got to into the reference, so a reference put far without its controller is taken back. A jump within one space
   (two states more than 256 u apart, MotionPath::JUMP) is never blended across, as a new space is not: the drawn state
   stays at the state before it until the time of the state past it, and the path ends at it (MotionPath::Ahead), so
   neither the target nor the velocity the glide eases toward runs through the ground at thousands of units a second
   over the gap between the two stamps. Snaps are counted by
-  cause, `snaps=stall/far/farUp jumps=jump/space/fresh`, one line logged per snap (the first five, then every 50th).
+  cause, `stalled=N snaps=stall/far/farUp jumps=jump/space/fresh waited=N` (stall always 0 now), one line logged per snap (the first five, then every 50th).
   A puppet with no 3D or controller yet (a fresh stand-in) is not given to the engine's step at all (`placedNoBody`):
   Actor_Move returns at once with no loaded 3D. Nor does any update of the engine's run for it then, so RemotePlayers
   puts a stand-in with no 3D at its friend's spot itself, mode on or off: the engine makes its controller where the
@@ -572,6 +594,20 @@
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
   `unseen=said/rebuilt/placed again/plain/left/seen again`; dev `standin <actor>` shows how any actor is drawn, and
   `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
+  Before that watch looks, every stand-in is kept out of the engine's actor fade (`src/game/StandInFade.h`, tested;
+  `KeepShown`). An actor is drawn at its 3D root's fade, written only by `Actor::SetAlpha` (+CDE010) from the high process's
+  fade alpha, which only `AIProcess::UpdateFade` (+D0AF70) moves, from the per-frame update and only while the process is high.
+  A high actor's 3D coming in starts a fade in from 0 (+C85560 calling +D0ADD0), so a fresh stand-in starts at fade 0; in a
+  live session (3 players) the host's stand-in, after the party teleport brought them to us, stayed at 0 for 13 minutes,
+  through a rebuild and ten fresh stand-ins, each starting the same fade. Now a stand-in in any of the engine's fades (in, out,
+  teleport in, teleport out with no door waiting on it, or normal below 1) has it ended the engine's own way (+D0B410:
+  alpha 1, state normal, UpdateAlpha). One normal at 1 with its 3D still faded within 800 units, with no invisibility and
+  script alpha 1, gets `Actor::UpdateAlpha` (vtable 0xFB) itself. One whose process is not high, within 800 units with its
+  3D faded, has the 3D's fade set to 1. A teleport out with a door waiting (HighProcessData+0x228, which UpdateFade moves
+  the actor through as the fade ends) and the fades out to disable or delete are left alone. Each is a rate-limited line
+  with the fade's state, alpha, last applied alpha, invisibility, script alpha and process level; `net status`
+  `fades=ended/set/applied`. A faded stand-in is said once by the watch and never rebuilt or placed again: a rebuild
+  queues a 3D reset and a fresh 3D starts the same fade in from 0.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and

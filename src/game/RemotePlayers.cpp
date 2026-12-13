@@ -24,6 +24,7 @@
 #include "game/SaveStrays.h"
 #include "game/StandInCalm.h"
 #include "game/StandInDraw.h"
+#include "game/StandInFade.h"
 #include "game/StandInGear.h"
 #include "game/StandInHold.h"
 #include "game/StandInRange.h"
@@ -397,6 +398,18 @@ namespace RemotePlayers
 		std::uint32_t   unseenPlain = 0;     // ... placed again plain after that
 		std::uint32_t   unseenKept = 0;      // ... left unseen, no try left
 		std::uint32_t   seenAgain = 0;       // ... shown again after any of those
+		// Stand-ins kept out of the engine's actor fade (StandInFade.h, KeepShown): fades ended the engine's way, and 3D fades set
+		// to 1 for a stand-in whose process is not high.
+		std::uint32_t   fadesEnded = 0;
+		std::uint32_t   fadesRooted = 0;
+		std::uint32_t   fadesApplied = 0;  // ... and normal fades at 1 whose 3D stayed faded, applied (Actor::UpdateAlpha)
+		LogPace::Pace   fadeApplyPace;
+		// Actor::UpdateAlpha (+CDDEA0, ID 2231254): its vtable slot.
+		constexpr std::size_t UPDATE_ALPHA_INDEX = 0xFB;
+		LogPace::Pace   fadeEndPace;
+		LogPace::Pace   fadeRootPace;
+		// AIProcess's end of a fade (+D0B410): fadeAlpha 1, its state normal, then Actor::UpdateAlpha. (AIProcess*, Actor*)
+		constexpr REL::ID END_FADE{ 2231944 };
 		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame, to see the steps above on the rig.
 		enum class DrawTest { kOff, kHold };
 		DrawTest        drawTest = DrawTest::kOff;
@@ -3540,6 +3553,99 @@ namespace RemotePlayers
 			return parts;
 		}
 
+		// The engine's actor fade on a stand-in (StandInFade.h): what its process and 3D say this frame.
+		StandInFade::Facts FadeFacts(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
+		{
+			StandInFade::Facts facts;
+			const auto root = a_actor->Get3D();
+			const auto process = a_actor->currentProcess;
+			facts.has3D = root != nullptr;
+			facts.gone = a_actor->IsDisabled() || a_actor->IsDeleted();
+			facts.process = process != nullptr;
+			facts.high = process && process->processLevel == 0;
+			if (facts.high && process->high) {
+				facts.state = static_cast<std::uint32_t>(process->high->fadeState.underlying());
+				facts.alpha = process->high->fadeAlpha;
+				facts.door = process->high->teleportFadeRef != nullptr;
+			}
+			if (process && process->middleHigh) {
+				facts.scriptAlpha = process->middleHigh->alphaMult;
+			}
+			if (const auto values = RE::ActorValue::GetSingleton(); values && values->invisibility) {
+				facts.invisibility = static_cast<RE::ActorValueOwner*>(a_actor)->GetActorValue(*values->invisibility);
+			}
+			facts.root = root ? root->fadeAmount : 1.0f;
+			facts.away = a_player ? a_actor->data.location.GetDistance(a_player->data.location) : 0.0f;
+			return facts;
+		}
+
+		// What the engine's fade on a stand-in is made of, for the log: its state, alpha, what SetAlpha last wrote, its invisibility
+		// and script alpha (the factors of Actor::UpdateAlpha, +CDDEA0) and its process level.
+		std::string DescribeFade(RE::Actor* a_actor)
+		{
+			const auto process = a_actor->currentProcess;
+			const auto high = process ? process->high : nullptr;
+			const auto middle = process ? process->middleHigh : nullptr;
+			const auto values = RE::ActorValue::GetSingleton();
+			const float invisibility = values && values->invisibility ? static_cast<RE::ActorValueOwner*>(a_actor)->GetActorValue(*values->invisibility) : -1.0f;
+			const auto  root = a_actor->Get3D();
+			return std::format("level={} state={} alpha={:.2f} lastSet={:.2f} invisibility={:.2f} scriptAlpha={:.2f} root={:.2f}", process ? static_cast<int>(process->processLevel) : -1,
+				high ? StandInFade::Name(static_cast<std::uint32_t>(high->fadeState.underlying())) : "none", high ? high->fadeAlpha : -1.0f, high ? high->maxAlpha : -1.0f, invisibility,
+				middle ? middle->alphaMult : -1.0f, root ? root->fadeAmount : -1.0f);
+		}
+
+		// A stand-in kept out of the engine's actor fade (StandInFade.h), each frame, on the main thread: a fade of the engine's
+		// ended its own way (+D0B410, ID 2231944: fadeAlpha 1, state normal, Actor::UpdateAlpha), or, its process not high (where
+		// the engine writes no fade on its 3D), its 3D's fade set to 1 as Actor::SetAlpha (+CDE010) would. Only the live
+		// stand-in's own 3D, read this frame, is written.
+		void KeepShown(RemotePlayer& a_remote, RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			const auto actor = GetActor(a_remote);
+			if (!actor) {
+				return;
+			}
+			const auto facts = FadeFacts(actor, a_player);
+			const auto act = StandInFade::Decide(facts);
+			if (act == StandInFade::Act::kNone) {
+				return;
+			}
+			const auto before = DescribeFade(actor);
+			if (act == StandInFade::Act::kEnd) {
+				using EndFadeFn = void (*)(RE::AIProcess*, RE::Actor*);
+				static REL::Relocation<EndFadeFn> endFade{ END_FADE };
+				endFade(actor->currentProcess, actor);
+				++fadesEnded;
+				if (fadeEndPace.Due(a_now)) {
+					REX::INFO("RemotePlayers: player {} stand-in {:08X} was in the engine's actor fade {} at {:.2f}, its 3D at {:.2f}, {:.0f} units from us: ended it the "
+							  "engine's way ({}; after: {}) ({} since the last line, {} so far)",
+						a_remote.id, actor->GetFormID(), StandInFade::Name(facts.state), facts.alpha, facts.root, facts.away, before, DescribeFade(actor), fadeEndPace.Since(),
+						fadeEndPace.Count());
+				}
+				return;
+			}
+			if (act == StandInFade::Act::kApply) {
+				using UpdateAlphaFn = void (*)(RE::Actor*);
+				const auto vtable = *reinterpret_cast<const UpdateAlphaFn* const*>(actor);
+				vtable[UPDATE_ALPHA_INDEX](actor);
+				++fadesApplied;
+				if (fadeApplyPace.Due(a_now)) {
+					REX::WARN("RemotePlayers: player {} stand-in {:08X} had its fade normal at 1 and its 3D at {:.2f}, {:.0f} units from us: applied it (Actor::UpdateAlpha; {}; "
+							  "after: {}) ({} since the last line, {} so far)",
+						a_remote.id, actor->GetFormID(), facts.root, facts.away, before, DescribeFade(actor), fadeApplyPace.Since(), fadeApplyPace.Count());
+				}
+				return;
+			}
+			if (const auto root = actor->Get3D()) {
+				root->fadeAmount = 1.0f;
+			}
+			++fadesRooted;
+			if (fadeRootPace.Due(a_now)) {
+				REX::WARN("RemotePlayers: player {} stand-in {:08X} has a process that is not high, where the engine writes no fade on its 3D, and its 3D stood at fade {:.2f} "
+						  "{:.0f} units from us: set to 1 ({}) ({} since the last line, {} so far)",
+					a_remote.id, actor->GetFormID(), facts.root, facts.away, before, fadeRootPace.Since(), fadeRootPace.Count());
+			}
+		}
+
 		std::string DescribeDrawn(const RemotePlayer& a_remote, RE::Actor* a_actor, const StandInDraw::Facts& a_facts, Clock::time_point a_now)
 		{
 			if (!a_actor) {
@@ -3604,6 +3710,10 @@ namespace RemotePlayers
 				return;
 			}
 			const auto why = StandInDraw::Name(StandInDraw::WhyNot(facts));
+			// Faded out though KeepShown ran first: what the engine's fade is made of (Actor::UpdateAlpha's factors), said with each step.
+			if (actor && StandInDraw::WhyNot(facts) == StandInDraw::Why::kFaded) {
+				REX::WARN("RemotePlayers: player {} stand-in {:08X} faded out, the engine's fade: {}", a_remote.id, actor->GetFormID(), DescribeFade(actor));
+			}
 			switch (then) {
 			case StandInDraw::Then::kSay:
 				++unseenSaid;
@@ -4215,6 +4325,11 @@ namespace RemotePlayers
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).
 		for (auto& [id, remote] : players) {
+			// Out of the engine's actor fade first (StandInFade.h): a fade it holds a stand-in in is ended here, not mended by placing
+			// it again (a fresh one starts the same fade).
+			if (!loading) {
+				KeepShown(remote, player, now);
+			}
 			WatchDrawn(remote, player, localCell, loading, now);
 		}
 		KeepUsCalm(player, now);
@@ -4305,6 +4420,9 @@ namespace RemotePlayers
 				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
 				out += std::format(" unseen={}/{}/{}/{}/{}/{}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain);
+			}
+			if (fadesEnded || fadesRooted || fadesApplied) {
+				out += std::format(" fades={}/{}/{}", fadesEnded, fadesRooted, fadesApplied);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {
