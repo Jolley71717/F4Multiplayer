@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T07:45:34+00:00",
+ "updated": "2026-12-13T07:51:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -619,7 +619,7 @@
    "title": "Crash in the main menu's load path (+B049BD) after the missing-content box, two loads 1.4 s apart",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
+   "stage": 3,
    "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin",
    "pr": 970
   },
@@ -1666,7 +1666,7 @@
    "title": "Crash on quitting the game: a BSFixedString released by an exit handler after the string pool is gone",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
+   "stage": 3,
    "note": "",
    "pr": 970
   },
