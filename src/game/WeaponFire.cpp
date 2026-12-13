@@ -1,6 +1,7 @@
 #include "game/WeaponFire.h"
 
 #include "game/BlastShield.h"
+#include "game/ConsoleQueue.h"
 #include "game/GameClock.h"
 #include "game/ClickWatch.h"
 #include "game/CopyWatch.h"
@@ -219,7 +220,7 @@ namespace WeaponFire
 
 		bool ReleaseAnimationDriven(RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString animationDriven{ "bAnimationDriven" };
+			static const RE::BSFixedString& animationDriven = *new RE::BSFixedString{ "bAnimationDriven" };
 			if (Puppets::InFurniture(a_actor) || Equipment::InPowerArmor(a_actor)) {
 				return false;
 			}
@@ -690,7 +691,7 @@ namespace WeaponFire
 
 	void PlayShot(RE::Actor* a_actor, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
 	{
-		static const RE::BSFixedString attackStart{ "attackStart" };
+		static const RE::BSFixedString& attackStart = *new RE::BSFixedString{ "attackStart" };
 		++replayed;
 		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
 			return;
@@ -805,7 +806,7 @@ namespace WeaponFire
 
 	void PlayAction(RE::Actor* a_actor, std::uint8_t a_action)
 	{
-		static const RE::BSFixedString reloadStart{ "reloadStart" };
+		static const RE::BSFixedString& reloadStart = *new RE::BSFixedString{ "reloadStart" };
 		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
 			return;
 		}
@@ -815,7 +816,7 @@ namespace WeaponFire
 		// Emotes: an idle, played the way the console does (the stand-in takes it while standing still).
 		if (const auto idle = EmoteIdle(a_action)) {
 			ClickWatch::Note(ClickRates::Source::kEmote);
-			RE::Console::ExecuteCommand(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle));
 			++actionsPlayed;
 			return;
 		}
@@ -1929,7 +1930,7 @@ namespace WeaponFire
 					ledger.Sent(formId, frames);
 				}
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
 			NpcSync::CountCommands(1);
 			if (readbacksLogged < 120) {
 				++readbacksLogged;

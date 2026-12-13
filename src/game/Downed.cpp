@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/ConsoleQueue.h"
 #include "game/DownRules.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
@@ -636,7 +637,7 @@ namespace Downed
 		// stance and the graph's iIsInSneak), and the graph told the sneak stop an NPC's takes, should it be crouched anyway.
 		void Unsneak(RE::PlayerCharacter* a_player)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			a_player->SetSneaking(false);
 			static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			REX::INFO("Downed: up again and sneaking; standing us (sneaking now {})", a_player->IsSneaking());
@@ -646,7 +647,7 @@ namespace Downed
 		// sneak, where the sneak key's start is refused until a load. The graph is told its sneak stop; taken, it was in sneak.
 		void GraphSneakStop(RE::PlayerCharacter* a_player, bool a_settled)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			const bool taken = static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			if (taken) {
 				REX::WARN("Downed: up again ({}), went down sneaking, standing, but the graph was still in its sneak; told it to stop", a_settled ? "settled" : "getting up");
@@ -801,7 +802,7 @@ namespace Downed
 					REX::INFO("Downed: bled out; the game loads the newest save (the \"Save: loading\" line names it)");
 				}
 				AutoSave::OnDying();  // no autosave the game still holds is made of the dead player
-				RE::Console::ExecuteCommand("player.kill");
+				ConsoleQueue::Run("player.kill");
 			}
 		}
 

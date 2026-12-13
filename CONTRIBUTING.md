@@ -109,6 +109,10 @@ There is no formatter configuration; match the code around you. The things that 
 - **The game is single-threaded.** `RE::` objects are only touched from the game's main thread.
   The network thread and the server thread hand work over through the existing task queues; see
   [docs/DESIGN.md](docs/DESIGN.md) before adding a thread or a lock.
+- **A static game object is never destroyed.** A static `RE::BSFixedString` (or a container of
+  them) is made once and kept: `static const RE::BSFixedString& name = *new RE::BSFixedString{ "Speed" };`.
+  A plain static's destructor runs when the plugin unloads, after the game's own exit handlers, and
+  would hand the string back to a string pool the game is done with.
 
 ## The protocol
 
