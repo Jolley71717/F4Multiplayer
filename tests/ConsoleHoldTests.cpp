@@ -52,39 +52,113 @@ TEST("console hold: every route has a name for the log")
 TEST("console hold: the held commands come back in the order they were asked for, and none are left")
 {
 	ConsoleHold::Held held;
-	held.Hold("00001234.evp");
-	held.Hold("setstage 0001ED83 10");
-	held.Hold("player.modav experience 25");
+	held.Hold("00001234.evp", 0);
+	held.Hold("setstage 0001ED83 10", 0);
+	held.Hold("player.modav experience 25", 0);
 	CHECK(held.Waiting() == 3);
-	const auto lines = held.Take();
+	const auto lines = held.Take(0);
 	const std::vector<std::string> want{ "00001234.evp", "setstage 0001ED83 10", "player.modav experience 25" };
 	CHECK(lines == want);
 	CHECK(held.Waiting() == 0);
-	CHECK(held.Take().empty());
+	CHECK(held.Take(0).empty());
+	CHECK(held.LastDropped() == 0);
 }
 
 TEST("console hold: a walk that held nothing hands back nothing and is not counted")
 {
 	ConsoleHold::Held held;
-	CHECK(held.Take().empty());
+	CHECK(held.Take(0).empty());
 	CHECK(held.Walks() == 0);
 	CHECK(held.Total() == 0);
 	CHECK(held.Most() == 0);
+	CHECK(held.Dropped() == 0);
+	CHECK(!held.Logged());
+	CHECK(!held.Looping());
 }
 
 TEST("console hold: the counts add up over walks; the most is one walk's")
 {
 	ConsoleHold::Held held;
-	held.Hold("a");
-	held.Hold("b");
-	held.Hold("c");
-	CHECK(held.Take().size() == 3);
-	held.Hold("d");
-	const auto last = held.Take();
+	held.Hold("a", 0);
+	held.Hold("b", 0);
+	held.Hold("c", 0);
+	CHECK(held.Take(0).size() == 3);
+	held.Hold("d", 0);
+	const auto last = held.Take(0);
 	CHECK(last.size() == 1 && last[0] == "d");
 	CHECK(held.Total() == 4);
 	CHECK(held.Walks() == 2);
 	CHECK(held.Most() == 3);
+}
+
+TEST("console hold: a load that ended in the walk drops what was asked for before it (the session's end), keeps what came after")
+{
+	ConsoleHold::Held held;
+	// Before the load: the pre-load work (asked for with no load ended yet).
+	held.Hold("stopquest 0001ED83", 0);
+	held.Hold("FF000ABC.removeallitems", 0);
+	held.Hold("FF000ABC.removefromfaction 0001C21C", 0);
+	// The load ends (one ended now); the after-load work asks for its own.
+	held.Hold("setstage 0001ED83 10", 1);
+	held.Hold("startquest 0002A3B4", 1);
+	const auto lines = held.Take(1);
+	const std::vector<std::string> want{ "setstage 0001ED83 10", "startquest 0002A3B4" };
+	CHECK(lines == want);
+	CHECK(held.LastDropped() == 3);
+	CHECK(held.Dropped() == 3);
+	CHECK(held.Total() == 5);
+	CHECK(held.Waiting() == 0);
+	// The next walk, no load: nothing dropped, the total kept.
+	held.Hold("player.kill", 1);
+	CHECK(held.Take(1).size() == 1);
+	CHECK(held.LastDropped() == 0);
+	CHECK(held.Dropped() == 3);
+}
+
+TEST("console hold: a walk whose held commands all came before a load hands none back and ends the streak")
+{
+	ConsoleHold::Held held;
+	held.Hold("a", 0);
+	CHECK(held.Take(0).size() == 1);
+	CHECK(held.Streak() == 1);
+	held.Hold("b", 0);
+	held.Hold("c", 0);
+	CHECK(held.Take(1).empty());
+	CHECK(held.LastDropped() == 2);
+	CHECK(held.Streak() == 0);
+	CHECK(held.Walks() == 1);
+}
+
+TEST("console hold: the first walks that hold commands are logged, the later ones not")
+{
+	ConsoleHold::Held held;
+	for (std::uint64_t walk = 1; walk <= ConsoleHold::LOGGED_WALKS + 2; ++walk) {
+		held.Hold("player.kill", 0);
+		CHECK(held.Take(0).size() == 1);
+		CHECK(held.Logged() == (walk <= ConsoleHold::LOGGED_WALKS));
+		CHECK(!held.Take(0).size());  // a walk with none between: no streak
+		CHECK(!held.Logged());
+	}
+}
+
+TEST("console hold: walks that hold commands STREAK times in a row are warned of once; a walk holding none starts over")
+{
+	ConsoleHold::Held held;
+	std::uint32_t warned = 0;
+	for (std::uint32_t walk = 1; walk <= ConsoleHold::STREAK * 2 + 3; ++walk) {
+		held.Hold("00001234.equipitem 0001F66B", 0);
+		CHECK(held.Take(0).size() == 1);
+		CHECK(held.Streak() == walk);
+		warned += held.Looping() ? 1 : 0;
+	}
+	CHECK(warned == 1);  // the STREAK-th only, not every walk after it
+	CHECK(held.Take(0).empty());
+	CHECK(held.Streak() == 0);
+	for (std::uint32_t walk = 1; walk <= ConsoleHold::STREAK; ++walk) {
+		held.Hold("x", 0);
+		CHECK(held.Take(0).size() == 1);
+	}
+	CHECK(held.Looping());  // a new streak is warned of again
 }
 
 TEST("console hold: Main::OnIdle's call of the console queue's walk, as 1.11.240 has it, is read as a call of it")

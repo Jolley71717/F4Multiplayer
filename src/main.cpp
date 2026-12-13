@@ -724,6 +724,7 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
+			ConsoleQueue::OnLoadEnded();  // first: what a console load's walk still holds for the world before is dropped (ConsoleHold.h)
 			RunAfterLoad([loaded = a_msg->type == F4SE::MessagingInterface::kPostLoadGame, hold = SaveLoadHold::Global().Newest()] {
 				// An exception must not keep the hold from ending.
 				try {

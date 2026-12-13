@@ -23,15 +23,22 @@ namespace ConsoleQueue
 		WalkFn originalWalk = nullptr;
 
 		std::atomic<bool> installed{ false };
-		bool              inWalk = false;  // the main thread's alone: set only around the walk, which runs on it
-		ConsoleHold::Held held;            // the main thread's alone
+		// How deep the main thread is in the walk (the main thread's alone). The walk has one caller and never runs
+		// itself, but a depth keeps a nested one, should another plugin's pump bring it about, from ending the hold early.
+		std::uint32_t     walkDepth = 0;
+		ConsoleHold::Held held;  // the main thread's alone
+
+		// Loads ended (F4SE's post-load and new-game messages, from the load's thread): each command carries the count it
+		// was asked for at, so a walk that a load ended in drops what it held for the world before (ConsoleHold.h).
+		std::atomic<std::uint64_t> loadsEnded{ 0 };
 
 		// For net status, from any thread.
 		std::atomic<std::uint64_t> heldCount{ 0 };
 		std::atomic<std::uint64_t> heldWalks{ 0 };
 		std::atomic<std::size_t>   heldMost{ 0 };
+		std::atomic<std::uint64_t> droppedCount{ 0 };
 		std::atomic<std::uint64_t> postedCount{ 0 };
-		std::atomic<bool>          heldLogged{ false };
+		std::atomic<std::uint32_t> loopWarnings{ 0 };
 		std::atomic<bool>          postedLogged{ false };
 
 		void Execute(const std::string& a_command)
@@ -39,24 +46,58 @@ namespace ConsoleQueue
 			RE::Console::ExecuteCommand(a_command.c_str());
 		}
 
-		// Replaces Main::OnIdle's call of Console_RunQueuedCommands (+C34794): what is asked for inside the walk is held,
-		// and handed to the engine's queue, in order, once the walk is over (the queue empty then: growing it is safe).
+		std::string Joined(const std::vector<std::string>& a_lines)
+		{
+			std::string text;
+			for (const auto& line : a_lines) {
+				text += text.empty() ? "'" : ", '";
+				text += line;
+				text += "'";
+			}
+			return text;
+		}
+
+		// The held commands, once the outermost walk is over: those asked for before a load that ended in it are dropped,
+		// the rest handed to the engine's queue in order (the queue empty then: growing it is safe).
+		void HandOver()
+		{
+			auto       lines = held.Take(loadsEnded.load(std::memory_order_acquire));
+			const auto dropped = held.LastDropped();
+			if (dropped > 0) {
+				droppedCount.store(held.Dropped(), std::memory_order_relaxed);
+				REX::INFO("ConsoleQueue: a load ended in the console queue's walk: {} command(s) held for the world before it dropped", dropped);
+			}
+			if (lines.empty()) {
+				return;
+			}
+			heldWalks.store(held.Walks(), std::memory_order_relaxed);
+			if (held.Logged()) {
+				REX::INFO("ConsoleQueue: {} command(s) asked for in the console queue's walk (a console save or load?), held, go to it now: {}{}", lines.size(),
+					Joined(lines), held.Walks() == ConsoleHold::LOGGED_WALKS ? " (the last walk logged; net status counts them)" : "");
+			}
+			if (held.Looping()) {
+				loopWarnings.fetch_add(1, std::memory_order_relaxed);
+				REX::WARN("ConsoleQueue: {} walks in a row held commands of ours (a command whose effect asks for another, once a frame?); this one: {}",
+					ConsoleHold::STREAK, Joined(lines));
+			}
+			for (const auto& line : lines) {
+				Execute(line);
+			}
+		}
+
+		// Replaces Main::OnIdle's call of Console_RunQueuedCommands (+C34794): what is asked for inside the walk is held
+		// until it is over.
 		void WalkHook()
 		{
-			inWalk = true;
+			++walkDepth;
 			originalWalk();
-			inWalk = false;
+			--walkDepth;
+			if (walkDepth > 0) {
+				return;
+			}
 			// An exception must never escape into the game's frame loop.
 			try {
-				auto lines = held.Take();
-				if (lines.empty()) {
-					return;
-				}
-				heldWalks.store(held.Walks(), std::memory_order_relaxed);
-				REX::DEBUG("ConsoleQueue: {} command(s) held in the console queue's walk go to it now", lines.size());
-				for (const auto& line : lines) {
-					Execute(line);
-				}
+				HandOver();
 			} catch (...) {
 				REX::ERROR("ConsoleQueue: handing the held commands to the console failed");
 			}
@@ -65,6 +106,33 @@ namespace ConsoleQueue
 		bool MainRuns()
 		{
 			return std::strcmp(MainThread::HookState(), "failed") != 0;
+		}
+
+		// a_loads: the loads ended when the command was asked for. a_handedOver: a command another thread asked for, run
+		// where the main thread's work runs (counted and logged when it was handed over, not again).
+		void Dispatch(std::string a_command, std::uint64_t a_loads, bool a_handedOver)
+		{
+			const bool onMain = MainThread::IsMain();
+			switch (ConsoleHold::RouteFor(onMain, onMain && walkDepth > 0, MainRuns())) {
+			case ConsoleHold::Route::kNow:
+				Execute(a_command);
+				return;
+			case ConsoleHold::Route::kHold:
+				held.Hold(std::move(a_command), a_loads);
+				heldCount.store(held.Total(), std::memory_order_relaxed);
+				heldMost.store(held.Most(), std::memory_order_relaxed);
+				return;
+			case ConsoleHold::Route::kPost:
+				if (!a_handedOver) {
+					if (!postedLogged.exchange(true)) {
+						REX::INFO("ConsoleQueue: '{}' asked for off the main thread: handed to it, as is every one after (net status counts them)", a_command);
+					}
+					postedCount.fetch_add(1, std::memory_order_relaxed);
+				}
+				// A frame before the game window is hooked runs off the main thread too: it hands the command on again.
+				MainThread::Post([command = std::move(a_command), a_loads]() mutable { Dispatch(std::move(command), a_loads, true); });
+				return;
+			}
 		}
 	}
 
@@ -93,50 +161,21 @@ namespace ConsoleQueue
 		return true;
 	}
 
-	namespace
-	{
-		// a_handedOver: a command another thread asked for, run where the main thread's work runs (counted and logged when
-		// it was handed over, not again).
-		void Dispatch(std::string a_command, bool a_handedOver)
-		{
-			const bool onMain = MainThread::IsMain();
-			switch (ConsoleHold::RouteFor(onMain, onMain && inWalk, MainRuns())) {
-			case ConsoleHold::Route::kNow:
-				Execute(a_command);
-				return;
-			case ConsoleHold::Route::kHold:
-				if (!heldLogged.exchange(true)) {
-					REX::INFO("ConsoleQueue: '{}' asked for while the console queue runs (a console save or load?): held until it returns, as is every "
-					          "one after (net status counts them)",
-						a_command);
-				}
-				held.Hold(std::move(a_command));
-				heldCount.store(held.Total(), std::memory_order_relaxed);
-				heldMost.store(held.Most(), std::memory_order_relaxed);
-				return;
-			case ConsoleHold::Route::kPost:
-				if (!a_handedOver) {
-					if (!postedLogged.exchange(true)) {
-						REX::INFO("ConsoleQueue: '{}' asked for off the main thread: handed to it, as is every one after (net status counts them)", a_command);
-					}
-					postedCount.fetch_add(1, std::memory_order_relaxed);
-				}
-				// A frame before the game window is hooked runs off the main thread too: it hands the command on again.
-				MainThread::Post([command = std::move(a_command)]() mutable { Dispatch(std::move(command), true); });
-				return;
-			}
-		}
-	}
-
 	void Run(std::string a_command)
 	{
-		Dispatch(std::move(a_command), false);
+		Dispatch(std::move(a_command), loadsEnded.load(std::memory_order_acquire), false);
+	}
+
+	void OnLoadEnded()
+	{
+		loadsEnded.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	std::string Describe()
 	{
-		return std::format("consoleGuard={} consoleHeld={} consoleHeldWalks={} consoleHeldMost={} consolePosted={}", installed ? "on" : "off",
-			heldCount.load(std::memory_order_relaxed), heldWalks.load(std::memory_order_relaxed), heldMost.load(std::memory_order_relaxed),
+		return std::format("consoleGuard={} consoleHeld={} consoleHeldWalks={} consoleHeldMost={} consoleDropped={} consoleLoops={} consolePosted={}",
+			installed ? "on" : "off", heldCount.load(std::memory_order_relaxed), heldWalks.load(std::memory_order_relaxed),
+			heldMost.load(std::memory_order_relaxed), droppedCount.load(std::memory_order_relaxed), loopWarnings.load(std::memory_order_relaxed),
 			postedCount.load(std::memory_order_relaxed));
 	}
 }

@@ -17,7 +17,12 @@ namespace ConsoleQueue
 	// main thread. The order of the commands one thread asks for is kept.
 	void Run(std::string a_command);
 
-	// For `net status`: whether the hook is in, how many commands were held in a walk (and the most one walk held) and how
+	// F4SE's post-load or new-game message, on any thread, before the after-load work: what a walk still holds from before
+	// is dropped when it ends, as it names the world the load replaced.
+	void OnLoadEnded();
+
+	// For `net status`: whether the hook is in; how many commands were held in a walk, the walks that held any and the most
+	// one walk held; how many were dropped at a load; how many times walks held commands STREAK times in a row; and how
 	// many were handed to the main thread.
 	[[nodiscard]] std::string Describe();
 }
