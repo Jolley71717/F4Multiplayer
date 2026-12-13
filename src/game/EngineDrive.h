@@ -23,7 +23,8 @@
 // its last step, plus a bounded part of how far the engine's body is off the path (Plan), turned into the actor's own frame
 // (ToLocal), with the turn to its path's heading. Placed (SetPosition) only
 // past SNAP: further off than the body can be caught up with (a wall in our game the friend's lacks, a fall through), or
-// after a stall. Kept free of the game so it can be tested.
+// after a stall; and a jump (Arrival: a travel, a teleport, a new space, a new body) before the engine's step runs, its
+// character controller with it. Kept free of the game so it can be tested.
 namespace EngineDrive
 {
 	using Vec = MotionDrive::Vec;
@@ -83,6 +84,7 @@ namespace EngineDrive
 		float maxFrame = 0.25f;     // s: a longer gap since its last step is a stall: put there (MotionDrive::Tuning::maxFrame)
 		float moving = 50.0f;       // u/s: faster than this a step never goes back against the velocity
 		float noticed = 4.0f;       // u: off its path by at least this, the step counts as a correction
+		float jump = 256.0f;        // u: further off than this either way, it jumped (Arrival; MotionDrive::Tuning::snap)
 	};
 
 	inline constexpr Tuning DEFAULT{};
@@ -93,6 +95,9 @@ namespace EngineDrive
 		kStall,  // no step for maxFrame
 		kFar,    // off its path across the ground by more than snapXY
 		kFarUp,  // ... or up or down by more than snapZ
+		kJump,   // off its path by more than Tuning::jump either way: its friend jumped (Arrival)
+		kSpace,  // in another space than it was driven in (an interior cell, or the worldspace outdoors)
+		kFresh,  // a body the engine has not moved for us yet: its 3D and character controller came in, or were built again
 	};
 
 	[[nodiscard]] inline const char* Name(Snap a_snap)
@@ -104,14 +109,59 @@ namespace EngineDrive
 			return "far";
 		case Snap::kFarUp:
 			return "farUp";
+		case Snap::kJump:
+			return "jump";
+		case Snap::kSpace:
+			return "space";
+		case Snap::kFresh:
+			return "fresh";
 		default:
 			return "none";
 		}
 	}
 
+	// A jump, checked before Plan and before the engine's movement step runs (MoveStepHook). The engine's step moves the body
+	// its character controller has, not the reference: the controller's step (+1896010, ID 2278207, called by Actor_Move
+	// +C76FE0) moves the controller from the controller's own position, and Actor_Move's move-finish event then writes where
+	// it got to into the reference (+CAC7D0 -> +E1C7F0). So a body that jumped is put on its path, reference and character
+	// controller both, as our update puts it with the mode off (Actor::SetPosition(pos, true), +C60B50, ID 2229706: the
+	// controller warped by +1894C50 and its velocity zeroed), with the controller's cached step cleared as the engine clears
+	// it after a warp of its own (+1894D10, ID 2278188), and no movement call that frame; after a jump or a new space the
+	// drive starts again at rest (Jumped).
+	// Jumped: in another space (a_sameSpace false); a body the engine has not moved for us yet (a_sameBody false: the
+	// character controller is new since its last step, its 3D came in or was built again, and +C5F600, ID 2229704, made it
+	// wherever the reference stood then, +CBFDB0); or further off its path than Tuning::jump either way (a travel, a
+	// teleport, a fresh stand-in placed where its friend's state was a moment before their jump reached it). kNone: Plan
+	// decides.
+	[[nodiscard]] inline Snap Arrival(const Vec& a_found, const Vec& a_target, bool a_sameSpace, bool a_sameBody, const Tuning& a_tuning = DEFAULT)
+	{
+		if (!a_sameSpace) {
+			return Snap::kSpace;
+		}
+		if (!a_sameBody) {
+			return Snap::kFresh;
+		}
+		const Vec   off = a_target - a_found;
+		const float across = off.LengthXY();
+		const float up = std::abs(off.z);
+		if (!std::isfinite(across) || !std::isfinite(up) || across > a_tuning.jump || up > a_tuning.jump) {
+			return Snap::kJump;
+		}
+		return Snap::kNone;
+	}
+
+	// A jump or a new space: the drive starts again at rest where it is put, not with the velocity it had on the other side
+	// (a run toward a door, the moment before a teleport), which would carry the body on past its friend. A fresh body
+	// (kFresh) is no jump: it is put where its friend is going and starts from their path's velocity, or each new stand-in
+	// stopped and started again.
+	[[nodiscard]] constexpr bool Jumped(Snap a_snap)
+	{
+		return a_snap == Snap::kJump || a_snap == Snap::kSpace;
+	}
+
 	struct Step
 	{
-		Vec   delta;               // the world step the engine is asked to move the body by this frame
+		Vec   delta;              // the world step the engine is asked to move the body by this frame
 		Vec   velocity;            // delta over the frame's time: the way and speed the body is driven (its legs')
 		float error = 0.0f;        // how far the body was off its path across the ground before the step
 		float errorZ = 0.0f;       // ... and up or down
@@ -187,11 +237,14 @@ namespace EngineDrive
 	{
 		bool live = false;          // a target, not held, not down, not the AI's turn, not dead
 		bool gliding = false;       // the glide drive, not a placed state
-		bool started = false;       // its glide started (MotionDrive::State::started) in the space it is in now
+		bool started = false;       // its glide started (MotionDrive::State::started); a new space since is Arrival's snap
 		bool stilled = false;       // the engine's step moves it by none of the movement controller's step (Stilled)
 		bool airborne = false;      // in the air (Airborne: JumpTell's verdict, or a take-off)
 		bool animationDriven = false;
-		bool again = false;         // it was already moved by the engine's step this frame (a second caller of +C66160)
+		bool again = false;         // it was already moved by the engine's step, or snapped, this frame (a second caller of +C66160)
+		// It has its 3D and a character controller. A fresh stand-in has neither for a second or so: Actor_Move (+C76FE0)
+		// returns at once with no loaded 3D, so the engine's step would move nothing while our update put it nowhere.
+		bool body = true;
 	};
 
 	enum class Who : std::uint8_t
@@ -202,12 +255,16 @@ namespace EngineDrive
 		kGraph,    // ... its graph drives it
 		kStill,    // ... the engine's step holds it still (knocked down, getting up, reanimating, sitting)
 		kAgain,    // the engine's step with its movement call skipped: it already took ours this frame
+		kNoBody,   // ... no 3D or character controller yet: the engine's step would move nothing
 	};
 
 	[[nodiscard]] inline Who Decide(const Facts& a_facts)
 	{
 		if (!a_facts.live || !a_facts.gliding || !a_facts.started) {
 			return Who::kOurs;
+		}
+		if (!a_facts.body) {
+			return Who::kNoBody;
 		}
 		if (a_facts.again) {
 			return Who::kAgain;
@@ -367,9 +424,13 @@ namespace EngineDrive
 		std::uint64_t snapStall = 0;
 		std::uint64_t snapFar = 0;
 		std::uint64_t snapFarUp = 0;
+		std::uint64_t snapJump = 0;   // Arrival's: further off than Tuning::jump
+		std::uint64_t snapSpace = 0;  // ... in another space
+		std::uint64_t snapFresh = 0;  // ... a body the engine has not moved for us yet
 		std::uint64_t placedAir = 0;
 		std::uint64_t placedGraph = 0;
 		std::uint64_t placedStill = 0;
+		std::uint64_t placedNoBody = 0;
 		float         maxError = 0.0f;
 		float         maxErrorZ = 0.0f;
 		float         maxSnapError = 0.0f;
@@ -394,6 +455,9 @@ namespace EngineDrive
 			case Who::kAgain:
 				++again;
 				break;
+			case Who::kNoBody:
+				++placedNoBody;
+				break;
 			default:
 				break;
 			}
@@ -409,6 +473,15 @@ namespace EngineDrive
 				break;
 			case Snap::kFarUp:
 				++snapFarUp;
+				break;
+			case Snap::kJump:
+				++snapJump;
+				break;
+			case Snap::kSpace:
+				++snapSpace;
+				break;
+			case Snap::kFresh:
+				++snapFresh;
 				break;
 			default:
 				++snapFar;
@@ -448,7 +521,7 @@ namespace EngineDrive
 			}
 		}
 
-		[[nodiscard]] std::uint64_t Snaps() const { return snapStall + snapFar + snapFarUp; }
-		[[nodiscard]] bool          Any() const { return moved + still + notTaken + again + fromLoop + Snaps() + placedAir + placedGraph + placedStill + swimStarts + swimStartsRefused + swimStops + swimStopsRefused != 0; }
+		[[nodiscard]] std::uint64_t Snaps() const { return snapStall + snapFar + snapFarUp + snapJump + snapSpace + snapFresh; }
+		[[nodiscard]] bool          Any() const { return moved + still + notTaken + again + fromLoop + Snaps() + placedAir + placedGraph + placedStill + placedNoBody + swimStarts + swimStartsRefused + swimStops + swimStopsRefused != 0; }
 	};
 }

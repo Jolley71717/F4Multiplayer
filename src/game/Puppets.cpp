@@ -294,6 +294,14 @@ namespace Puppets
 			// engineFrame), or found it too far off its path to catch up with (engineSnap: the update puts it there).
 			bool                                  engineStepped = false;
 			bool                                  engineSnap = false;
+			// ... and the snap was a jump (EngineDrive::Jumped): the drive starts again at rest where it is put.
+			bool                                  engineJump = false;
+			// The character controller the engine's step last moved for us: another one (its 3D came in or was built again) is
+			// put on its path first (EngineDrive::Arrival, kFresh). Only compared, never followed.
+			const RE::bhkCharacterController*     engineBody = nullptr;
+			// The engine frame it was last snapped in (MoveStepHook): a second call of the movement step in that frame is
+			// kAgain, as after a step it took, not a plan of its own from the drive's velocity and time before the snap.
+			std::uint64_t                         engineSnapFrame = ~std::uint64_t{ 0 };
 			EngineFrame                           engineFrame;
 			// Our step for the movement call while the engine's step runs (engineAsk), and whether the call took it.
 			std::optional<EngineAsk>              engineAsk;
@@ -1276,6 +1284,7 @@ namespace Puppets
 		constexpr REL::ID     SET_DESIRED_SPEED{ 2232365 }; // +D35520: (AIProcess*, float) writes MiddleHighProcessData+0x428 (desiredSpeed)
 		constexpr REL::ID     SET_MOVE_ANGLE{ 2232369 };    // +D355C0: (AIProcess*, float) writes MiddleHighProcessData+0xC0 (rotation.z)
 		constexpr REL::ID     SET_SWIMMING{ 2230399 };      // +CA5F90: (Actor*, bool) the swim bit, and the swim start or stop action as it changes
+		constexpr REL::ID     CONTROLLER_RESET{ 2278188 };  // +1894D10: (bhkCharacterController*) its last step's cache cleared (a warp's)
 		constexpr std::size_t MOVE_STEP_STUB = 14;          // what a write_call<5> takes of the trampoline
 
 		using MoveStepFn = void (*)(RE::Actor*, float);
@@ -1359,6 +1368,9 @@ namespace Puppets
 			const bool  swimming = (state.moveMode & EngineDrive::SWIM_BIT) != 0;
 			const auto& location = a_this->data.location;
 			const MotionDrive::Vec found{ location.x, location.y, location.z };
+			// Its body as the engine's step moves it: the character controller (none until its 3D is in, +C5F600).
+			const auto        process = a_this->currentProcess;
+			const auto* const controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
 
 			auto              who = EngineDrive::Who::kOurs;
 			EngineDrive::Step step;
@@ -1367,6 +1379,7 @@ namespace Puppets
 			float             heading = 0.0f;
 			float             dt = 0.0f;
 			std::uint64_t     snaps = 0;
+			bool              snapped = false;  // put on its path here, before the engine's step, which makes no movement call
 			std::optional<Channels> fed;  // its graph drives it: its legs, given again after the engine's step
 			{
 				std::scoped_lock l{ lock };
@@ -1375,9 +1388,10 @@ namespace Puppets
 					EngineDrive::Facts facts;
 					facts.live = entry->hasTarget && !entry->held && !entry->down && now >= entry->aiUntil && !(entry->kind == Kind::kNpc && dead);
 					facts.gliding = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !entry->target.place;
-					facts.started = entry->drive.started && cell == entry->driveCell;
-					facts.again = entry->engineStepped && entry->engineFrame.frame == frame;
+					facts.started = entry->drive.started;  // a new space since is a snap (EngineDrive::Arrival)
+					facts.again = (entry->engineStepped && entry->engineFrame.frame == frame) || entry->engineSnapFrame == frame;
 					facts.stilled = stilled;
+					facts.body = controller && a_this->Get3D();
 					auto path = entry->target.path;
 					if (path.Empty()) {
 						path.Add({ now, entry->target.position.x, entry->target.position.y, entry->target.position.z, entry->target.heading });
@@ -1416,12 +1430,30 @@ namespace Puppets
 							eased = EngineDrive::Ease(entry->drive.velocity, MotionDrive::PathVelocity(path, now, window), dt, window);
 							target = MotionDrive::Of(*here);
 							heading = here->heading;
-							step = EngineDrive::Plan(found, target, eased, dt, swimming);
+							// A jump first (a travel, a teleport, a door, a fresh or rebuilt body), then the step's own snaps.
+							const auto arrival = EngineDrive::Arrival(found, target, cell == entry->driveCell, controller == entry->engineBody);
+							entry->engineBody = controller;
+							if (arrival != EngineDrive::Snap::kNone) {
+								const auto off = target - found;
+								step.snap = arrival;
+								step.error = off.LengthXY();
+								step.errorZ = std::abs(off.z);
+							} else {
+								step = EngineDrive::Plan(found, target, eased, dt, swimming);
+							}
 							if (step.snap != EngineDrive::Snap::kNone) {
-								entry->engineSnap = true;  // UpdateHook puts it on its path
+								// Put on its path now, before the engine's step (below, outside the lock), and again by UpdateHook after
+								// it; the step makes no movement call this frame (as kAgain), so nothing moves it from the old spot.
+								entry->engineSnap = true;
+								entry->engineSnapFrame = frame;
+								entry->engineJump = EngineDrive::Jumped(step.snap);
+								entry->engineAsk = EngineAsk{ {}, 0.0f, false };
+								entry->engineTook = false;
+								entry->engineDrives = true;
 								engineStats.Snapped(step);
 								entry->engineCounts.Snapped(step);
 								snaps = engineStats.Snaps();
+								snapped = true;
 								who = EngineDrive::Who::kOurs;
 							} else {
 								entry->engineAsk = EngineAsk{ step.delta, heading };
@@ -1432,12 +1464,26 @@ namespace Puppets
 					}
 				}
 			}
-			if (step.snap != EngineDrive::Snap::kNone && MoveSync::Loggable(static_cast<std::uint32_t>(snaps))) {
-				REX::INFO("Puppets: {:08X} was {:.0f} u off its path across the ground and {:.0f} up or down ({}): put on it ({} snaps so far)", a_this->GetFormID(),
-					step.error, step.errorZ, EngineDrive::Name(step.snap), snaps);
+			if (snapped) {
+				// As our update puts it with the mode off: the reference and its character controller both, the controller's
+				// velocity zeroed (Actor::SetPosition(pos, true), +C60B50, ID 2229706: +1894C50 warps the controller, slot 0x34,
+				// as the controller's own step warps it inside the engine's step, +1896010, ID 2278207). Then its cache of its last step is
+				// cleared as the engine clears it after it sets a controller's transform itself (+1894D10, ID 2278188, called by
+				// +1896010 and for every controller by +C00AB0): its collector refs released and ClearPreviousStepCachedDataImpl
+				// (slot 0x36), so its next step starts from where it is put.
+				a_this->SetPosition(RE::NiPoint3{ target.x, target.y, target.z }, true);
+				a_this->SetHeading(heading);
+				if (const auto body = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
+					static REL::Relocation<void (*)(RE::bhkCharacterController*)> resetController{ CONTROLLER_RESET };
+					resetController(body);
+				}
+				if (MoveSync::Loggable(static_cast<std::uint32_t>(snaps))) {
+					REX::INFO("Puppets: {:08X} was {:.0f} u off its path across the ground and {:.0f} up or down ({}): put on it, its character controller with it ({} snaps so far)",
+						a_this->GetFormID(), step.error, step.errorZ, EngineDrive::Name(step.snap), snaps);
+				}
 			}
 			originalMoveStep(a_this, a_delta);
-			if (who == EngineDrive::Who::kAgain) {
+			if (who == EngineDrive::Who::kAgain || snapped) {
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(a_this)) {
 					entry->engineAsk.reset();
@@ -1599,6 +1645,7 @@ namespace Puppets
 					// What the engine's movement step did with it this frame (MoveStepHook), for this update only.
 					it->second.engineStepped = false;
 					it->second.engineSnap = false;
+					it->second.engineJump = false;
 				}
 			}
 
@@ -1742,6 +1789,11 @@ namespace Puppets
 						step.stepped = frame.dt > 0.0f;
 					} else if (puppet->engineSnap) {
 						step = MotionDrive::Advance(puppet->drive, path, placeAt, tuning);  // not started, no place found: put on its path
+						if (puppet->engineJump) {
+							// At rest where it is put (EngineDrive::Jumped): across a jump its path's velocity is the jump itself.
+							puppet->drive.velocity = {};
+							step.velocity = {};
+						}
 					} else {
 						step = MotionDrive::Advance(puppet->drive, path, placeAt, tuning, MotionDrive::Vec{ found.x, found.y, found.z });
 					}
@@ -3306,10 +3358,12 @@ namespace Puppets
 	{
 		std::string DescribeCounts(const EngineDrive::Counts& a_counts)
 		{
-			return std::format("moved={} still={} notTaken={} again={} fromLoop={} corrected={} snaps={}/{}/{} placedAir={} placedGraph={} placedStill={} maxErr={:.1f}/{:.1f} "
-							   "snapErr={:.1f}/{:.1f} swimStarts={}/{} swimStops={}/{}",
+			// snaps: stall/far/farUp, then jump/space/fresh (EngineDrive::Arrival).
+			return std::format("moved={} still={} notTaken={} again={} fromLoop={} corrected={} snaps={}/{}/{} jumps={}/{}/{} placedAir={} placedGraph={} placedStill={} "
+							   "placedNoBody={} maxErr={:.1f}/{:.1f} snapErr={:.1f}/{:.1f} swimStarts={}/{} swimStops={}/{}",
 				a_counts.moved, a_counts.still, a_counts.notTaken, a_counts.again, a_counts.fromLoop, a_counts.corrected, a_counts.snapStall, a_counts.snapFar, a_counts.snapFarUp,
-				a_counts.placedAir, a_counts.placedGraph, a_counts.placedStill, a_counts.maxError, a_counts.maxErrorZ, a_counts.maxSnapError, a_counts.maxSnapErrorZ,
+				a_counts.snapJump, a_counts.snapSpace, a_counts.snapFresh, a_counts.placedAir, a_counts.placedGraph, a_counts.placedStill, a_counts.placedNoBody,
+				a_counts.maxError, a_counts.maxErrorZ, a_counts.maxSnapError, a_counts.maxSnapErrorZ,
 				a_counts.swimStarts, a_counts.swimStartsRefused, a_counts.swimStops, a_counts.swimStopsRefused);
 		}
 	}
