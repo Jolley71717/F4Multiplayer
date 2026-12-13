@@ -334,6 +334,14 @@ namespace AutoSave
 				return false;
 			}
 			const auto kind = saving;
+			// Killed outright: no save of any kind is made of the dead player. Frame takes back an autosave the game holds every
+			// frame they are dead, but the game's update can make one between the death and that frame, and the death's load
+			// would then load a save of a dead player. Here, as SaveGame asks, there is no such gap.
+			if (Dead()) {
+				REX::INFO("Save: {} refused: the player is dead ({})", AutoSaveRules::KindName(kind), LifeFacts());
+				ForgetReplaced(a_manager);
+				return false;
+			}
 			const bool down = Downed::HoldsSaves();
 			std::unique_lock l{ lock };
 			const auto answer = hold.Check(kind, down, Clock::now());
