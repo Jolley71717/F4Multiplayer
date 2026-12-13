@@ -302,6 +302,8 @@ namespace Puppets
 			// The engine frame it was last snapped in (MoveStepHook): a second call of the movement step in that frame is
 			// kAgain, as after a step it took, not a plan of its own from the drive's velocity and time before the snap.
 			std::uint64_t                         engineSnapFrame = ~std::uint64_t{ 0 };
+			// When it was last put on its path by a far or fresh snap: another waits EngineDrive::SNAP_GAP (MaySnap).
+			std::optional<std::chrono::steady_clock::time_point> engineSnapAt;
 			EngineFrame                           engineFrame;
 			// Our step for the movement call while the engine's step runs (engineAsk), and whether the call took it.
 			std::optional<EngineAsk>              engineAsk;
@@ -1430,16 +1432,25 @@ namespace Puppets
 							eased = EngineDrive::Ease(entry->drive.velocity, MotionDrive::PathVelocity(path, now, window), dt, window);
 							target = MotionDrive::Of(*here);
 							heading = here->heading;
-							// A jump first (a travel, a teleport, a door, a fresh or rebuilt body), then the step's own snaps.
-							const auto arrival = EngineDrive::Arrival(found, target, cell == entry->driveCell, controller == entry->engineBody);
+							// A jump first (a travel, a teleport, a door, a fresh or rebuilt body far off), then the step's own snaps. A
+							// far or fresh one waits SNAP_GAP after the last (EngineDrive::MaySnap): the body is caught up with meanwhile.
+							const float since = entry->engineSnapAt ? std::chrono::duration<float>(now - *entry->engineSnapAt).count() : std::numeric_limits<float>::infinity();
+							const auto  arrival = EngineDrive::Arrival(found, target, cell == entry->driveCell, controller == entry->engineBody);
 							entry->engineBody = controller;
-							if (arrival != EngineDrive::Snap::kNone) {
+							const bool waited = EngineDrive::Waits(arrival) && !EngineDrive::MaySnap(arrival, since);
+							if (arrival != EngineDrive::Snap::kNone && !waited) {
 								const auto off = target - found;
 								step.snap = arrival;
 								step.error = off.LengthXY();
 								step.errorZ = std::abs(off.z);
 							} else {
-								step = EngineDrive::Plan(found, target, eased, dt, swimming);
+								const bool maySnap = !(since < EngineDrive::SNAP_GAP);
+								step = EngineDrive::Plan(found, target, eased, dt, swimming, EngineDrive::DEFAULT, maySnap);
+								const bool far = step.error > EngineDrive::DEFAULT.snapXY || step.errorZ > EngineDrive::DEFAULT.snapZ;
+								if (waited || (!maySnap && far)) {
+									++engineStats.snapsWaited;
+									++entry->engineCounts.snapsWaited;
+								}
 							}
 							if (step.snap != EngineDrive::Snap::kNone) {
 								// Put on its path now, before the engine's step (below, outside the lock), and again by UpdateHook after
@@ -1447,6 +1458,9 @@ namespace Puppets
 								entry->engineSnap = true;
 								entry->engineSnapFrame = frame;
 								entry->engineJump = EngineDrive::Jumped(step.snap);
+								if (EngineDrive::Waits(step.snap)) {
+									entry->engineSnapAt = now;
+								}
 								entry->engineAsk = EngineAsk{ {}, 0.0f, false };
 								entry->engineTook = false;
 								entry->engineDrives = true;
@@ -1484,11 +1498,23 @@ namespace Puppets
 			}
 			originalMoveStep(a_this, a_delta);
 			if (who == EngineDrive::Who::kAgain || snapped) {
-				std::scoped_lock l{ lock };
-				if (const auto entry = Find(a_this)) {
-					entry->engineAsk.reset();
-					entry->engineTook = false;
-					entry->engineDrives = false;
+				std::optional<Channels> legs;
+				{
+					std::scoped_lock l{ lock };
+					if (const auto entry = Find(a_this)) {
+						entry->engineAsk.reset();
+						entry->engineTook = false;
+						entry->engineDrives = false;
+						legs = entry->fed;
+					}
+				}
+				// Its legs given back whether or not the engine's step made the skipped movement call that gives them
+				// (TakeEngineAsk): else its movement controller's speed is what the step left (+C66910 writes it by +D35520), a
+				// body just warped and at rest after a snap, and the graph's Speed channel, read from it in the animation update
+				// that runs next in this job, queues a move stop below 5 u/s (GraphChannels.h): the legs stopped and were started
+				// again (the graph out of step). The snap's Actor::SetPosition (+C60B50) itself tells the graph nothing.
+				if (legs) {
+					GiveLegs(a_this, *legs);
 				}
 				return;
 			}
@@ -1762,7 +1788,12 @@ namespace Puppets
 					// by the loop over the high actors (+DA9EE0) in a frame with no update after it is not this update's.
 					engineStep = engineOn && puppet->engineStepped && puppet->engineFrame.frame == EngineFrameNow() && puppet->drive.started;
 					if (puppet->engineSnap) {
-						Restart(*puppet);
+						// Put on its path: its glide starts again there. Its legs' way is kept unless it jumped (a far or fresh body's
+						// snap goes on the way it went, or its legs turned back to the start of a blend each time).
+						puppet->drive.started = false;
+						if (puppet->engineJump) {
+							puppet->legs = {};
+						}
 					}
 					const float dt = engineStep ? puppet->engineFrame.dt : puppet->drive.started ? std::chrono::duration<float>(placeAt - puppet->drive.at).count() : 0.0f;
 					auto        path = puppet->target.path;
@@ -3358,11 +3389,12 @@ namespace Puppets
 	{
 		std::string DescribeCounts(const EngineDrive::Counts& a_counts)
 		{
-			// snaps: stall/far/farUp, then jump/space/fresh (EngineDrive::Arrival).
-			return std::format("moved={} still={} notTaken={} again={} fromLoop={} corrected={} snaps={}/{}/{} jumps={}/{}/{} placedAir={} placedGraph={} placedStill={} "
-							   "placedNoBody={} maxErr={:.1f}/{:.1f} snapErr={:.1f}/{:.1f} swimStarts={}/{} swimStops={}/{}",
-				a_counts.moved, a_counts.still, a_counts.notTaken, a_counts.again, a_counts.fromLoop, a_counts.corrected, a_counts.snapStall, a_counts.snapFar, a_counts.snapFarUp,
-				a_counts.snapJump, a_counts.snapSpace, a_counts.snapFresh, a_counts.placedAir, a_counts.placedGraph, a_counts.placedStill, a_counts.placedNoBody,
+			// snaps: stall (none now: a stall is stepped on, stalled)/far/farUp, then jump/space/fresh (EngineDrive::Arrival); waited:
+			// frames far off, or a fresh body, within SNAP_GAP of its last snap, caught up with instead.
+			return std::format("moved={} still={} notTaken={} again={} fromLoop={} corrected={} stalled={} snaps={}/{}/{} jumps={}/{}/{} waited={} placedAir={} placedGraph={} "
+							   "placedStill={} placedNoBody={} maxErr={:.1f}/{:.1f} snapErr={:.1f}/{:.1f} swimStarts={}/{} swimStops={}/{}",
+				a_counts.moved, a_counts.still, a_counts.notTaken, a_counts.again, a_counts.fromLoop, a_counts.corrected, a_counts.stalled, a_counts.snapStall, a_counts.snapFar,
+				a_counts.snapFarUp, a_counts.snapJump, a_counts.snapSpace, a_counts.snapFresh, a_counts.snapsWaited, a_counts.placedAir, a_counts.placedGraph, a_counts.placedStill, a_counts.placedNoBody,
 				a_counts.maxError, a_counts.maxErrorZ, a_counts.maxSnapError, a_counts.maxSnapErrorZ,
 				a_counts.swimStarts, a_counts.swimStartsRefused, a_counts.swimStops, a_counts.swimStopsRefused);
 		}

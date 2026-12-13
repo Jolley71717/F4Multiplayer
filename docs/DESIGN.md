@@ -347,22 +347,28 @@
   body, with collision, step-up, our ground and gravity and a real velocity, and our update puts it nowhere (UpdateNoAI
   still places its 3D where the engine left it). The body's error against its path is measured on every step (it is
   where the last physics left it, with no step of ours still to come); further off than 128 u across the ground or 160 u
-  up or down (a wall in our game the friend's lacks, a fall through), or after a 250 ms stall, our update puts it on its
-  path (the teleport path, only then), as on its first frame, after a cell change and past the glide's 256 u. Before
-  that, a jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a
-  body the engine has not moved for us yet (its character controller new since its last step: its 3D came in or was
-  built again) is put on its path in the hook, before the engine's step runs, reference and controller both
+  up or down (a wall in our game the friend's lacks, a fall through), our update puts it on its path (the
+  teleport path, only then), at most once a second (`EngineDrive::SNAP_GAP`; in between it is caught up with, `waited`),
+  as on its first frame, after a cell change and past the glide's 256 u. A stall (no step for 250 ms) is never a
+  snap: it steps on by one frame's velocity and catches up with the rest (`stalled`). A live session snapped on stalls
+  at 0 u off 950 times in 40 minutes, each warping the controller to rest, and the legs went out of step. Before that, a
+  jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a body the
+  engine has not moved for us yet (its character controller new since its last step: its 3D came in or was built again)
+  further off than 128 u or 160 u, is put on its path in the hook, before the engine's step runs, reference and controller both
   (SetPosition(pos, true)), the controller's cached step cleared as the engine clears it after a warp of its own
   (+1894D10, ID 2278188), and the step makes no movement call that frame (a second call of the step in that frame is
   `again`); our update puts it there again, and after a jump or a new space its glide starts at rest (a fresh body
-  starts from its path's velocity). The engine's step moves the controller, not the reference: the controller's step
+  starts from its path's velocity and keeps its legs' way). After a snap or a skipped second call its legs' speed and
+  direction are given back over the movement controller's, whether or not the step made the call that gives them: the
+  graph's Speed channel reads them in the animation update next in the job and queues a move stop below 5 u/s, and the
+  snap's SetPosition (+C60B50) tells the graph nothing itself. The engine's step moves the controller, not the reference: the controller's step
   (+1896010, called by Actor_Move +C76FE0) moves it from its own position and Actor_Move's move-finish event writes where
   it got to into the reference, so a reference put far without its controller is taken back. A jump within one space
   (two states more than 256 u apart, MotionPath::JUMP) is never blended across, as a new space is not: the drawn state
   stays at the state before it until the time of the state past it, and the path ends at it (MotionPath::Ahead), so
   neither the target nor the velocity the glide eases toward runs through the ground at thousands of units a second
   over the gap between the two stamps. Snaps are counted by
-  cause, `snaps=stall/far/farUp jumps=jump/space/fresh`, one line logged per snap (the first five, then every 50th).
+  cause, `stalled=N snaps=stall/far/farUp jumps=jump/space/fresh waited=N` (stall always 0 now), one line logged per snap (the first five, then every 50th).
   A puppet with no 3D or controller yet (a fresh stand-in) is not given to the engine's step at all (`placedNoBody`):
   Actor_Move returns at once with no loaded 3D. Nor does any update of the engine's run for it then, so RemotePlayers
   puts a stand-in with no 3D at its friend's spot itself, mode on or off: the engine makes its controller where the
