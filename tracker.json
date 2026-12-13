@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T05:35:21+00:00",
+ "updated": "2026-12-13T05:48:45+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -475,7 +475,7 @@
    "title": "Play-along: a bot that lost sight of its leader finds the door to the leader's cell by itself",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
@@ -917,8 +917,9 @@
    "title": "Play-along bots walk while their follow package says run",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Looked into: the run setting never reaches a player character; bots stay at walking pace (~100 u/s)"
+   "stage": 2,
+   "note": "Looked into: the run setting never reaches a player character; bots stay at walking pace (~100 u/s)",
+   "pr": 962
   },
   {
    "id": "43s2",
@@ -4306,6 +4307,14 @@
    "kind": "bug",
    "priority": 2,
    "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "kka49",
+   "title": "Play-along: stuck is judged by distance gained on the leader, so an outpaced bot hops in place and never travels",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
    "note": ""
   },
   {
