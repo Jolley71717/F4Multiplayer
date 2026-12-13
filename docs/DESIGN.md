@@ -4905,6 +4905,25 @@ quickstarts only. A stage play never sets changes nothing in play when marked, a
 player's own only while it is done in that game (QUICKSTART_SETS), so a stage the fight sets in play is shared as
 before.
 
+### The quest classifier's shadow mode (common/QuestClassifier.h, src/game/QuestClassifierGame.cpp)
+
+The hand rows of StageRules.h cover the four masters' quests only; a mod's quest gets none, so its stages are set in a
+friend's game whatever they do there. The quest classifier reads what a stage does from the quest's own data, as
+tools/questscan.cs reads the masters' to make most of those rows: its fragment's code, the functions it calls, the stages
+it sets and the quests it starts, as deep as they go (a C++ twin of questscan's walk, checked against it on every shared
+quest stage of the base game by the local parity test). It says whether a stage moves the player (and how, by the first
+chain that shows it), how long its fragment waits, and which factions it turns on the player. A walk cut short (too
+deep, too long, a big function entered over and over) or one that meets what it can't follow (a script that could not
+be read, parents that go round, a scene) is unknown, never "no effect".
+
+For now it only logs, at data load: the game's quests, the scripts bound to each and their properties from the VM,
+and each script's .pex read through the game's own resource loader on a worker thread (the order of loose files and
+archives is the game's), then one `QuestClassifier:` line for each stage of each shared quest of the plugins other
+than the four masters. Nothing is set, skipped or held by what it says. With the developer channel on it also judges
+the masters' shared quests and sums up in one line how the verdicts stand against the hand rows. `questverdicts
+<questHex>` (dev channel) shows a quest's lines. A hand row will always win, and a derived verdict will never apply to
+a master's quest; the next steps switch derived verdicts on one kind at a time for modded quests.
+
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)
 
 The game's quest scripts fade the screen out and leave it so (`Game.FadeOutGame` with `abStayFaded`) until
