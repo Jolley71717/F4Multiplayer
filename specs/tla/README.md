@@ -43,7 +43,9 @@ TLC_WORKERS=1 JAVA_OPTS=-Xmx1g ./runall.sh ItemPickup_Calm   # a light run on a 
 
 Each `.cfg` is one model (bounds, switches, invariants). `models.txt` lists every model with what it must give: `pass`
 (TLC explores every state and finds no error) or `violates <Invariant>` (a finding below, which must still be found; a
-model whose only `PROPERTY` is a temporal formula names that property, as TLC names none for its violation) and
+model whose only `PROPERTY` is a temporal formula names that property, as TLC names none for its violation; `runall.sh`
+reads the config with `tools/tla/cfgnames.awk`, as TLC does, takes a violation only with TLC's exit 12 or 13, and
+removes the committed trace before each run) and
 a time limit. `.github/workflows/tla.yml` runs them all on every pull request and push to main that touches this folder,
 weekly, and by hand (`gh workflow run tla.yml -f models="ItemPickup_Late"` once it is on main); it downloads the jar
 above and checks its sha256 before using it. Each spec runs in a job of its own, side by side (`tools/tla/matrix.py`
@@ -3999,19 +4001,19 @@ Results (a local run, one TLC worker; the traces in `traces/` are those runs'):
 ## EngineDrive: what is modelled
 
 One stand-in moved by the engine's own movement step (puppetdrive move on, `src/game/EngineDrive.h`), frame by frame,
-while its friend moves along their path (`specs/tla/EngineDrive.tla`). The spec's header says where each fact about the
-game was read (+RVA and Address Library ID); the decompiled game itself is not in the repo.
+while its friend runs along their path at 400 u/s (`specs/tla/EngineDrive.tla`). The spec's header says where each fact
+about the game was read (+RVA and Address Library ID); the decompiled game itself is not in the repo.
 
 Each frame, in the order the game runs it for the actor:
 
 0. the graph's own updates: a stop it took plays out (`StopFrames`), then it stands;
-1. the frame's dt is at most `Tuning::maxFrame` or longer (a hitch, `Hitches`, at most one every `HitchSpacing` frames),
-   and the movement step finds the body off its path by some distance across the ground and up or down (`Found`: it
-   changes by one unit a frame, by `HitchFrames` over a hitch, or past `Tuning::jump` at once for a travel);
-2. `Puppets::MoveStepHook`: `EngineDrive::Arrival`, then `EngineDrive::Plan`, decide a snap or a step. A snap is
+1. a normal frame or a hitch of `h` ticks (`Hitches`, at most one every `HitchSpacing` frames); where the movement step
+   finds the body: behind its path by what the last step left, plus the path's run over a hitch, plus a unit of noise
+   either way, or pushed (`Pushes`: a wall, a teleport); and whether its body is new (`Freshes`: its 3D rebuilt);
+2. `Puppets::MoveStepHook`: `Arrival`, then `Plan`, decide a snap or a step, by `Rule`. A snap is
    `Actor::SetPosition(pos, true)` (+C60B50, ID 2229706: the character controller warped, its linear and angular
    velocity zeroed, its hard-landing bit and fall height cleared) and +1894D10 (ID 2278188: its support and bump bodies
-   released and its last step's cache cleared);
+   released and its last step's cache cleared); a step moves it by the path's velocity times dt plus a capped catch-up;
 3. `DriveAnimation`'s `MoveSync::Drive`: the start, and every `RESYNC` a "moveStart" again, which only a standing graph
    takes (the log's "graph was out of step with its owner's copy (moving=1); sent moveStart again");
 4. the Speed channel's poll (+DF3710, ID 2235182) queues the engine's ActionMoveStop (0x5F) as the desired speed falls
@@ -4022,53 +4024,84 @@ A snap's frame may dip the speed the poll reads under its threshold, or not (cho
 step writes its movement controller's own speed into the desired speed before the movement call that puts ours back,
 and the controller starts its next step at rest with no support; which of these took the graph out in the live game is
 not settled by reading, and the game showed it happening (2026-12-12: some 1200 snaps in 55 minutes, the graph out of
-locomotion after them, the body gliding with its legs still). A frame with no snap keeps the speed, whatever its dt.
+locomotion after them, the body gliding with its legs still). A frame with no snap keeps the speed.
 
-`Rule` picks the snap rule: `"today"` is the shipped `Plan`, whose `dt > maxFrame` check (`EngineDrive.h:189`,
-`Snap::kStall`) comes before any offset check; `"fixed"` snaps after a long frame only past the snap distances.
-Distances are in units of 32 u (`snapXY` 128 = 4, `snapZ` 160 = 5, `jump` 256 = 8).
+`Rule` picks the snap rule:
 
-Properties: `NoSnapInReach` (invariant: a body within `snapXY` across and `snapZ` up or down is never snapped, whatever
-the frame's dt), `NoSnapBurst` (invariant: no two snaps of a tracking body within `SnapGap` frames) and `LocoHeld`
-(temporal, the frames weakly fair: a body that tracks its path from some frame on has its graph in locomotion from some
-frame on).
+- `"today"`: the shipped `EngineDrive.h` (feat/standin-engine-move). `Arrival` snaps a new body (`kFresh`) wherever it
+  is and a body further off than `jump` (`kJump`); `Plan`'s `dt > maxFrame` check (line 189, `kStall`) comes before its
+  offset checks, which judge the raw offset.
+- `"pr973"`: `EngineDrive.h` on fix/standin-fade-out (PR 973) at 274677f566. `Arrival` judges the raw offset (`kJump`
+  past `jump`; `kFresh` for a new body past `jump` or the snap distances); `Plan` clamps a stall's dt to `maxFrame` and
+  no longer snaps for it, and judges far off by what the path's velocity over the gap (at most `hitchLead`) doesn't
+  account for; every snap of these kinds waits `SNAP_GAP` after the last (`MaySnap`).
+- `"ideal"`: an idealised rule, no code's: every check (the jump's too) judges what the path's run over the gap doesn't
+  account for, no stall snap, and a hitch's step is the velocity times the whole dt. Under it a tracking body is never
+  snapped, so `LocoHeld` holds by construction; the model checks only that nothing else keeps the graph out.
 
-Left out: other spaces and new bodies (`kSpace`, `kFresh`: a travel or a rebuilt 3D), the air and swimming, the graph
-driving the body, the friend stopping and starting (the log's "set off on a start it refused" is MoveSync's set-off
-check after a stop of theirs: the same refusal seen from a start of ours), more than one stand-in.
+Units: distance in 16 u (`snapXY` 128 = 8, `snapZ` 160 = 10, `jump` 256 = 16); dt in ticks of 1/25 s (`maxFrame` ~ 6,
+`hitchLead` 25), 400 u/s = 1 unit a tick; a hitch's capped catch-up (`catchUpMax` times `maxFrame`, 60 u) rounded down
+to 3, so the model errs toward a leftover; the timers in frames (`RESYNC` 3, `SNAP_GAP` 6), a hitch counting 2.
+
+Properties: `NoSnapInReach` (invariant: a body within `snapXY` across and `snapZ` up or down, the path's run over the
+gap taken off, is never snapped, whatever dt), `NoHitchSnap` (invariant: a hitch alone never snaps a tracking body;
+tracking is in reach, or out of it only by a hitch's lag from a tracking frame with no push since), `NoSnapBurst`
+(invariant: no two snaps of a tracking body within 4 frames) and `LocoHeld` (temporal, the frames weakly fair: a body
+tracking from some frame on has its graph in locomotion from some frame on).
+
+Left out: another space (`kSpace`, which never waits), the air and swimming, the graph driving the body, PR 973's legs
+fed from the body's speed, the friend stopping and starting (the log's "set off on a start it refused" is MoveSync's
+set-off check after a stop of theirs), more than one stand-in.
 
 ## EngineDrive: findings
 
 ### 1. Every hitch snaps every engine-driven stand-in, however near its path (the shipped rule)
 
-`EngineDrive_Hitch.cfg`, `NoSnapInReach`, 3 steps: the friend sets off, the graph takes the start; the next frame is a
-hitch, and `Plan` returns `kStall` with the body 0 u off its path. `EngineDrive_HitchBurst.cfg`, `NoSnapBurst`, 4 steps:
-two hitches in a row snap a body on its path twice, a frame apart.
+`EngineDrive_Hitch.cfg`, `NoSnapInReach`, 3 steps: the friend sets off and the graph takes the start; the next frame is
+a 0.28 s hitch, and `Plan` returns `kStall` with the body 16 u off once the hitch's run is taken off.
+`EngineDrive_HitchBurst.cfg`, `NoSnapBurst`, 4 steps: two hitches in a row snap a body on its path twice, a frame apart.
 
-`EngineDrive_HitchLoop.cfg`, `LocoHeld`, with a hitch at most every 7 frames and the body within 128 u of its path from
-the start of the loop on: a hitch snaps it (`kStall`); the speed the poll reads dips, ActionMoveStop is performed and
-the graph leaves locomotion; the next frame the speed is back, the ActionMoveStart the poll queues falls in the stop
-and is refused; the stop plays out and the graph stands while the body glides on; the resync's "moveStart" is taken
-("out of step ... sent moveStart again"); the next hitch snaps it again, and so on for ever. The graph is never in
-locomotion for good, however rare the hitches.
+`EngineDrive_HitchLoop.cfg`, `LocoHeld`, a hitch at most every 7 frames: a hitch snaps the body (`kStall`); the speed
+the poll reads dips, ActionMoveStop is performed and the graph leaves locomotion; the next frame the speed is back and
+the ActionMoveStart the poll queues falls in the stop and is refused; the stop plays out and the graph stands while the
+body glides on; the resync's "moveStart" is taken ("out of step ... sent moveStart again"); the next hitch snaps it
+again, for ever. The graph never holds locomotion for good, however rare the hitches.
 
-Fix (`Rule = "fixed"`, on `fix/standin-fade-out`): a long frame snaps only past the snap distances.
-`EngineDrive_FixHitch.cfg` (hitches on any frame) passes all three properties; `EngineDrive_Calm.cfg` (the shipped rule,
-no hitch) passes too, so the hitch is the whole cause in the model.
+### 2. PR 973: a hitch of about 0.6 s or more still snaps a body on its path, as a jump (hypothesis)
+
+`EngineDrive_Pr973Hitch.cfg`, `NoSnapInReach`, 4 steps: the body runs 16 u behind its path; a 0.72 s hitch; the movement
+step finds it 272 u behind, all but 16 u of it the path's run over the hitch, and `Arrival`, which judges the raw
+offset, returns `kJump`. At 400 u/s that comes for any hitch over (256 u less the lag) / 400 u/s, some 0.6 s; the snap
+also starts the drive again at rest (`Jumped`). The leftover `kFar` the review asked about (after the clamped step the
+body still past `snapXY`, a hitch over ~0.72 s at 400 u/s) is ruled out at this speed: every hitch long enough for it
+is a `kJump` first. With 0.28 s hitches (`EngineDrive_Pr973Short.cfg`) PR 973 passes all four properties.
+Suggested: `Arrival`'s jump check on the offset less the path's run over the gap, as `Plan`'s far checks.
+
+### 3. PR 973: a new body found during a hitch is judged on its raw offset (hypothesis)
+
+`EngineDrive_Pr973Fresh.cfg`, `NoSnapInReach`, 6 steps: a push snaps the body (`kFar`); within `SNAP_GAP` a second push
+during a hitch waits and is caught up to 112 u; then a 0.28 s hitch with a new body (a 3D rebuilt as a cell loads): the
+body is 208 u behind, 96 u once the hitch's run is taken off, and `Arrival`'s `kFresh`, on the raw offset, snaps it.
+
+`EngineDrive_IdealHitch.cfg` (the idealised rule, hitches of 0.28 to 0.8 s, new bodies, pushes) passes all four, and
+`EngineDrive_Calm.cfg` (the shipped rule, no hitch, no new body) passes too.
 
 ### Rig recipe (EngineDrive)
 
 With puppetdrive move on, a friend running in a straight line in view of the host, and hitches made on the host (each
 quicksave stalls a frame past 0.25 s): with the shipped rule `puppetdrive status` counts a stall snap (`snaps=` its
-first figure) at every hitch, and the log shows "out of step ... sent moveStart again" after each; with the fix the
-stall snaps stay 0 and no resync is taken while the friend runs.
+first figure) at every hitch, and the log shows "out of step ... sent moveStart again" after each; with PR 973 the stall
+snaps stay 0. For finding 2, a hitch of a second (a big cell load) while the friend sprints: a jump snap (`jumps=`).
 
 Results (a local run, 4 TLC workers; the traces in `traces/` are those runs'):
 
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
-| `EngineDrive_Calm` | the shipped rule, no hitch | pass | pass | 468 | 9 | 1 s |
-| `EngineDrive_Hitch` | the shipped rule, a hitch on any frame | violates `NoSnapInReach` | violates `NoSnapInReach` | 51 | 3 steps | 1 s |
-| `EngineDrive_HitchBurst` | as `Hitch`, `NoSnapBurst` alone | violates `NoSnapBurst` | violates `NoSnapBurst` | 356 | 4 steps | 1 s |
-| `EngineDrive_HitchLoop` | the shipped rule, a hitch at most every 7 frames, `LocoHeld` alone | violates `LocoHeld` | violates `LocoHeld` | 2,751 | 25 steps | 2 s |
-| `EngineDrive_FixHitch` | the fixed rule, a hitch on any frame | pass | pass | 874 | 7 | 1 s |
+| `EngineDrive_Calm` | the shipped rule, no hitch, pushes | pass | pass | 413 | 9 | 1 s |
+| `EngineDrive_Hitch` | the shipped rule, a 0.28 s hitch on any frame | violates `NoSnapInReach` | violates `NoSnapInReach` | 17 | 3 steps | 1 s |
+| `EngineDrive_HitchBurst` | as `Hitch`, `NoSnapBurst` alone | violates `NoSnapBurst` | violates `NoSnapBurst` | 187 | 4 steps | 2 s |
+| `EngineDrive_HitchLoop` | the shipped rule, a hitch at most every 7 frames, `LocoHeld` alone | violates `LocoHeld` | violates `LocoHeld` | 2,641 | 26 steps (a loop) | 2 s |
+| `EngineDrive_IdealHitch` | the idealised rule, hitches of 0.28 to 0.8 s, new bodies | pass | pass | 3,285 | 7 | 20 s |
+| `EngineDrive_Pr973Hitch` | PR 973, hitches of 0.28 to 0.8 s | violates `NoSnapInReach` | violates `NoSnapInReach` | 53 | 4 steps | 2 s |
+| `EngineDrive_Pr973Short` | PR 973, a 0.28 s hitch on any frame, every property | pass | pass | 7,846 | 10 | 7 s |
+| `EngineDrive_Pr973Fresh` | PR 973, a 0.28 s hitch, new bodies | violates `NoSnapInReach` | violates `NoSnapInReach` | 3,817 | 6 steps | 1 s |

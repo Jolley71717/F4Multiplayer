@@ -360,12 +360,10 @@ if [ -f "$tla/models.txt" ]; then
 				if ! [[ "$inv" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]]; then
 					fail "$where" "$cfg: violates needs an invariant's name"
 				else
-					# an invariant of the model's, or its one PROPERTY (runall.sh: a temporal violation names none)
-					props=$(tr -d '\r' < "$tla/$cfg" | awk '/^PROPERT(Y|IES)([[:space:]]|$)/ { on = 1; for (i = 2; i <= NF; i++) print $i; next }
-						/^[^[:space:]]/ { on = 0 } on { print $1 }')
-					{ tr -d '\r' < "$tla/$cfg" | awk '/^INVARIANTS?([[:space:]]|$)/ { on = 1; for (i = 2; i <= NF; i++) print $i; next }
-						/^[^[:space:]]/ { on = 0 } on { print $1 }' | grep -qxF "$inv" ||
-						[ "$props" = "$inv" ]; } ||
+					# an invariant of the model's, or its one PROPERTY (runall.sh: a temporal violation names none), read as
+					# TLC reads the config (tools/tla/cfgnames.awk: comments dropped, a section ends only at a keyword)
+					props=$(awk -v want=PROPERTY -f tools/tla/cfgnames.awk "$tla/$cfg")
+					{ awk -v want=INVARIANT -f tools/tla/cfgnames.awk "$tla/$cfg" | grep -qxF "$inv" || [ "$props" = "$inv" ]; } ||
 						fail "$where" "$cfg: $inv is not among the model's INVARIANTS, nor its one PROPERTY"
 					[ ! -f "$tla/$spec.tla" ] || grep -qE "^$inv ==" "$tla/$spec.tla" || fail "$where" "$cfg: $spec.tla defines no $inv"
 				fi

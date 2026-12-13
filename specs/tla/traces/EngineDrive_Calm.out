@@ -1,21 +1,21 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 76 and seed -936689921088245730 with 4 workers on 16 cores with 7081MB heap and 64MB offheap memory [pid: 36692] (Windows 11 10.0 amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 26 and seed -5192525099249895890 with 4 workers on 16 cores with 7081MB heap and 64MB offheap memory [pid: 42620] (Windows 11 10.0 amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~\git\F4Multiplayer\.claude\worktrees\agent-a7e8b9257a6bff865\specs\tla\EngineDrive.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module EngineDrive
-Starting... (2026-12-13 00:54:49)
+Starting... (2026-12-13 01:19:02)
 Implied-temporal checking--satisfiability problem has 1 branches.
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 00:54:49.
-Progress(9) at 2026-12-13 00:54:49: 10,149 states generated, 468 distinct states found, 0 states left on queue.
-Checking temporal properties for the complete state space with 468 total distinct states at (2026-12-13 00:54:49)
-Finished checking temporal properties in 00s at 2026-12-13 00:54:49
+Finished computing initial states: 1 distinct state generated at 2026-12-13 01:19:02.
+Progress(9) at 2026-12-13 01:19:02: 10,739 states generated, 413 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 413 total distinct states at (2026-12-13 01:19:02)
+Finished checking temporal properties in 00s at 2026-12-13 01:19:02
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 2.5E-13
-10149 states generated, 468 distinct states found, 0 states left on queue.
+  calculated (optimistic):  val = 2.3E-13
+10739 states generated, 413 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 9.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 14 and the 95th percentile is 4).
-Finished in 00s at (2026-12-13 00:54:49)
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 21 and the 95th percentile is 5).
+Finished in 00s at (2026-12-13 01:19:02)

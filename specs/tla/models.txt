@@ -264,4 +264,7 @@ EngineDrive_Calm.cfg              EngineDrive  1   pass
 EngineDrive_Hitch.cfg             EngineDrive  1   violates NoSnapInReach
 EngineDrive_HitchBurst.cfg        EngineDrive  1   violates NoSnapBurst
 EngineDrive_HitchLoop.cfg         EngineDrive  1   violates LocoHeld
-EngineDrive_FixHitch.cfg          EngineDrive  1   pass
+EngineDrive_IdealHitch.cfg        EngineDrive  2   pass
+EngineDrive_Pr973Hitch.cfg        EngineDrive  1   violates NoSnapInReach
+EngineDrive_Pr973Short.cfg        EngineDrive  1   pass
+EngineDrive_Pr973Fresh.cfg        EngineDrive  1   violates NoSnapInReach

@@ -1,0 +1,69 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 17 and seed 4220911138045024497 with 4 workers on 16 cores with 7081MB heap and 64MB offheap memory [pid: 42836] (Windows 11 10.0 amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\F4Multiplayer\.claude\worktrees\agent-a7e8b9257a6bff865\specs\tla\EngineDrive.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module EngineDrive
+Starting... (2026-12-13 01:19:28)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 01:19:28.
+Error: Invariant NoSnapInReach is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ tracked = TRUE
+/\ fresh = FALSE
+/\ graph = "idle"
+/\ snapAge = 6
+/\ resyncIn = 0
+/\ snap = "none"
+/\ beyondXY = 0
+/\ offZ = 0
+/\ told = FALSE
+/\ acted = "none"
+/\ restZ = 0
+/\ offXY = 0
+/\ stopLeft = 0
+/\ gap = 5
+/\ pushed = FALSE
+/\ restXY = 0
+/\ speedLow = TRUE
+/\ hitch = 0
+/\ since = 5
+/\ calm = 0
+
+State 2: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ graph = "loco"
+/\ resyncIn = 3
+/\ told = TRUE
+/\ acted = "startRefused"
+/\ speedLow = FALSE
+
+State 3: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ resyncIn = 2
+/\ acted = "none"
+
+State 4: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ tracked = TRUE
+/\ fresh = FALSE
+/\ graph = "loco"
+/\ snapAge = 0
+/\ resyncIn = 3
+/\ snap = "jump"
+/\ beyondXY = 1
+/\ offZ = 0
+/\ told = TRUE
+/\ acted = "none"
+/\ restZ = 0
+/\ offXY = 17
+/\ stopLeft = 0
+/\ gap = 5
+/\ pushed = FALSE
+/\ restXY = 0
+/\ speedLow = FALSE
+/\ hitch = 18
+/\ since = 0
+/\ calm = 0
+
+134 states generated, 53 distinct states found, 45 states left on queue.
+The depth of the complete state graph search is 4.
+Finished in 00s at (2026-12-13 01:19:28)
