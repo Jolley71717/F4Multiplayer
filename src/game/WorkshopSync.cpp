@@ -1935,10 +1935,7 @@ namespace WorkshopSync
 			}
 			const auto emptied = InventoryStacks::RemoveAllBut(&a_ref, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); });
 			if (!a_ref.inventoryList) {
-				// The engine's RemoveAllItems (+505E40, ID 2200985: InventoryStacks::MoveAll) fills a list from the base's
-				// container itself before it takes it all out, here and now, as the console's removeallitems (+5BE490, ID
-				// 2204390) does in its call; that command, queued, landed after what went in right after (above).
-				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the engine's RemoveAllItems instead", a_ref.GetFormID());
+				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the engine's RemoveAllItems instead (its base's list made, then cleared)", a_ref.GetFormID());
 				InventoryStacks::MoveAll(&a_ref);
 			}
 			return emptied;
@@ -2148,11 +2145,7 @@ namespace WorkshopSync
 				return false;
 			}
 			if (HoldsItems(ref)) {
-				// Into the workbench here and now, with the engine's RemoveAllItems (+505E40, ID 2200985: InventoryStacks::MoveAll),
-				// as the game's own scrap moves a piece's contents (Workshop::ScrapReference +393F30, ID 2195125, at +3941B8). The
-				// console's removeallitems, queued, ran in the walk of the console queue after this frame's work (ConsoleQueue):
-				// after the disable or the take-out just below, on a reference already on its way out.
-				InventoryStacks::MoveAll(ref, workshop);
+				InventoryStacks::MoveAll(ref, workshop);  // as ScrapReference gives the workbench a piece's contents, now
 				REX::INFO("WorkshopSync: a friend scrapped {:08X}; what it held here went to workbench {:08X}", ref->GetFormID(), workshop->GetFormID());
 			}
 			if (takeOut) {
@@ -4047,6 +4040,14 @@ namespace WorkshopSync
 		constexpr REL::ID WORKSHOP_GET_RECIPE{ 2194980 };
 		constexpr REL::ID PLACED_EVENT_SOURCE{ 2195289 };      // Workshop::QSource<Workshop::ItemPlacedEvent>()
 		constexpr REL::ID ADD_CONNECTION{ 2194998 };           // Workshop::ExtraData::AddConnection(TESObjectREFR&, TESObjectREFR&, TESObjectREFR* wire)
+		// The workshop's wire shaping (+38DB50, ID 2195071; 1.11.240, read statically): (context, wire, end A, its connect node,
+		// end B, its connect node). Each end's point is read from its WorkshopConnectPoints node (+38D4F0; the reference's own
+		// place while it has no 3D), the wire is put at their midpoint (SetLocationOnReference), its spline set from the half
+		// vector with a thickness from its length (SetBendableSplineInfo +2915A0), its 3D rebuild queued; then, with a context,
+		// a check against workshop mode's placement (+38C8A0), skipped with none, and the length check (+38CED0, which also
+		// writes workshop mode's wire status byte, written again by its own update each frame). Workshop::PlaceCurrentReference
+		// calls it for a placed wire (+399465), and through +38DD30 for the wires of a moved piece (+39BD07).
+		constexpr REL::ID SHAPE_WIRE{ 2195071 };
 		// PowerUtils::UpdateMovingWirelessItem(TESObjectREFR&, Workshop::ExtraData&) (1.11.240, read statically): on a radiator
 		// (the PowerRadiation value), GatherPotentialConnectionsAroundRadiator, and ConnectToRadiator for each receiver in its
 		// range it doesn't reach yet; then, only on a receiver (ItemIsPowerReceiver), its wireless link read again (RemoveConnection,
@@ -6865,8 +6866,19 @@ namespace WorkshopSync
 			return std::format("{:08X}(radiates {:.0f}: its receivers gathered)", a_end.GetFormID(), radiation);
 		}
 
+		// The wire given its shape between its two ends by the workshop's own shaping (SHAPE_WIRE, +38DB50), with no context
+		// (the path the engine's code allows: its placement check skipped) and node 0 at both ends, as ConnectSpline is given.
+		// The argument order is PlaceCurrentReference's (+399465): the wire, then the end it was strung to, then the first.
+		// Whether the workshop's own check (+38CED0) passed it; it is shaped either way.
+		bool ShapeBetweenEnds(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to)
+		{
+			using shape_t = bool (*)(void*, RE::TESObjectREFR*, RE::TESObjectREFR*, std::uint32_t, RE::TESObjectREFR*, std::uint32_t);
+			static REL::Relocation<shape_t> shape{ SHAPE_WIRE };
+			return shape(nullptr, &a_wire, &a_to, 0, &a_from, 0);
+		}
+
 		// A wire between two of our pieces, strung with SharedWorkshop::StringWire's steps: as wswire strings one (SplineUtils::
-		// ConnectSpline, Workshop::ExtraData::AddConnection, the bench link, the spline rebuilt), plus the radiator ends'
+		// ConnectSpline, the workshop's shaping, Workshop::ExtraData::AddConnection, the bench link, the spline rebuilt), plus the radiator ends'
 		// receivers gathered, the wire static, the bench's totals and the placed event. Nothing after the connection decides an
 		// end's power again (SharedWorkshop.h, WireStep). The engine's own wiring (Workshop::PlaceCurrentReference) runs
 		// PowerUtils::UpdateMovingWirelessItem on both ends after AddConnection, but inside workshop mode; this path runs outside
@@ -6902,6 +6914,11 @@ namespace WorkshopSync
 					break;
 				case SharedWorkshop::WireStep::kSpline:
 					RE::SplineUtils::ConnectSpline(&from, 0, &to, 0, &wire);
+					break;
+				case SharedWorkshop::WireStep::kShape:
+					if (!ShapeBetweenEnds(wire, from, to)) {
+						log += "(shaped; the workshop's wire check says no)";
+					}
 					break;
 				case SharedWorkshop::WireStep::kConnect:
 					addConnection(&data, from, to, &wire);  // the grids merged and evaluated: the ends' power decided here
@@ -11191,6 +11208,11 @@ namespace WorkshopSync
 		requests.Asked(*seq, request);
 		++wiresAsked;
 		return std::format("requested seq={} wire between player {}'s {:08X} and {:08X} at workbench {:08X}", *seq, from->first, from->second, to->second, benchId);
+	}
+
+	bool ShapeWireForDev(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to)
+	{
+		return ShapeBetweenEnds(a_wire, a_from, a_to);
 	}
 
 	std::string GatherAtRadiatorsForDev(RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to, RE::TESObjectREFR& a_bench)

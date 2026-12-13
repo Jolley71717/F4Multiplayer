@@ -10,13 +10,13 @@
 #include "game/EngineRefs.h"
 #include "game/FrameLoans.h"
 #include "game/FriendFrame.h"
-#include "game/InventoryStacks.h"
 #include "game/FriendLight.h"
 #include "game/FriendPlace.h"
 #include "game/GameStop.h"
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
+#include "game/InventoryStacks.h"
 #include "game/LogPace.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
@@ -1189,13 +1189,9 @@ namespace RemotePlayers
 			// the frame's items onto the actor), and a pre-placed loot frame's base (the museum's T-45, 0019DED9) carries a
 			// whole set of pieces: the copy left where a friend got out rolled a fresh set for whoever here stepped into it,
 			// a suit nobody in the session ever had, and the copy the stand-in gets into would have had those pieces moved
-			// onto it. The friend's own pieces cannot go into a copy; it stands empty. Emptied here and now with the engine's
-			// RemoveAllItems (+505E40, ID 2200985: InventoryStacks::MoveAll), as the workshop empties a reference it builds and
-			// the console's removeallitems (+5BE490, ID 2204390) does in its call: that command, queued, ran in the walk of the
-			// console queue after this frame's work (ConsoleQueue), so a stand-in getting into the copy in the same frame found
-			// it full (Equipment::SwitchIntoPowerArmor).
+			// onto it. The friend's own pieces cannot go into a copy; it stands empty.
 			if (Equipment::MayChange(frame.get(), OwnGear::Change::kEmptyFrame)) {
-				InventoryStacks::MoveAll(frame.get());
+				InventoryStacks::MoveAll(frame.get());  // now: the engine's RemoveAllItems, its list made from the base and cleared
 			}
 			++framesPlaced;
 			SaveGuard::Track(frame.get());
