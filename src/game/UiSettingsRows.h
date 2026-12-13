@@ -259,7 +259,7 @@ namespace UiSettingsRows
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 17> INI_ONLY{
+	inline constexpr std::array<std::string_view, 19> INI_ONLY{
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
@@ -270,6 +270,8 @@ namespace UiSettingsRows
 		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel",
 		// the developer channel (tools/devctl.ps1)
 		"bDevChannel", "iDevChannelPort",
+		// the play-along keys, read only with the developer channel on (docs/PLAY-ALONG.md)
+		"iKeyMark", "iKeyMoveMode",
 	};
 	// Keys Config::Read still knows only to say they are no longer read.
 	inline constexpr std::array<std::string_view, 2> RETIRED{ "bVoiceLines", "bExperimentalVoiceLines" };

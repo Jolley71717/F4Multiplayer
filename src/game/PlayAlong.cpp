@@ -36,6 +36,13 @@ namespace PlayAlong
 			REX::INFO("PlayAlong: {}", a_line);
 		}
 
+		// A HUD note for the developer at the keys: English, as the dev channel's replies are (src/TextEnglish.h: what only
+		// a developer reads is not in the language files). No player sees one: every caller checks the dev channel first.
+		void DevNote(const std::string& a_text)
+		{
+			Hud::Notify(a_text);
+		}
+
 		struct Place
 		{
 			std::uint32_t cell = 0;
@@ -339,7 +346,7 @@ namespace PlayAlong
 		if (by != 0) {
 			outgoing.push_back(Protocol::Encode(Protocol::DevMark{ 0, number, note }, Protocol::MessageType::kReportDevMark));
 		}
-		Hud::Notify(std::format("MARK {} written{}", number, by != 0 ? " (asked of the others too)" : ""));
+		DevNote(std::format("MARK {} written{}", number, by != 0 ? " (asked of the others too)" : ""));
 		return line;
 	}
 
@@ -362,11 +369,11 @@ namespace PlayAlong
 		const auto answer = handler ? handler(on ? "move on" : "move off") : std::string{ "error: no puppetdrive command" };
 		Log(std::format("movement mode key: puppetdrive move {} -> {}", on ? "on" : "off", answer));
 		if (answer.starts_with("error")) {
-			Hud::Notify("Stand-in engine movement: not in this build");
+			DevNote("Stand-in engine movement: not in this build");
 			return;
 		}
 		moveMode = on;
-		Hud::Notify(std::format("Stand-in engine movement: {}", on ? "on" : "off"));
+		DevNote(std::format("Stand-in engine movement: {}", on ? "on" : "off"));
 	}
 
 	void Frame()
