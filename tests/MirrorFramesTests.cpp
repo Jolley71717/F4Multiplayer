@@ -60,7 +60,7 @@ TEST("mirror frames: out of the copy as the owner's copy gets out, or into anoth
 	f.state = 1;                      // getting in: the engine's exit begins only from in
 	CHECK(Choose(f) == Do::kNothing);
 	// An exit begun and waiting on the engine (its preload): carried on, even with the owner's copy back in that suit.
-	for (const std::uint8_t state : { 3, 4, 5 }) {
+	for (const std::uint8_t state : std::initializer_list<std::uint8_t>{ 3, 4, 5 }) {
 		f = InCopy();
 		f.state = state;
 		CHECK(Choose(f) == Do::kGetOut);

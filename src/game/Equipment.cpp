@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "Protocol.h"
 #include "game/ClickWatch.h"
+#include "game/ConsoleQueue.h"
 #include "game/GearPlan.h"
 #include "game/GearReport.h"
 #include "game/Hud.h"
@@ -725,7 +726,7 @@ namespace Equipment
 				return true;
 			}
 			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", a_actor->GetFormID(), a_item).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", a_actor->GetFormID(), a_item));
 			return false;
 		}
 
@@ -736,7 +737,7 @@ namespace Equipment
 				return true;
 			}
 			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item));
 			return false;
 		}
 
@@ -938,7 +939,7 @@ namespace Equipment
 							  "run here on the stand-in",
 						a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), record->GetFormID(), RE::TESFullName::GetFullName(*record));
 				}
-				RE::Console::ExecuteCommand(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), a_item).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), a_item));
 				return nullptr;
 			}
 			RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
@@ -1050,7 +1051,7 @@ namespace Equipment
 				Give(a_actor, a_item, theirs);
 			}
 			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, a_item).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, a_item));
 			return false;
 		}
 	}
@@ -1738,7 +1739,7 @@ namespace Equipment
 		// What it wears that they don't comes off, so the two look the same.
 		for (const auto worn : Read(a_actor)) {
 			if (!std::ranges::contains(a_items, worn)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", id, worn).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
 			}
 		}
 		HoldThrowable(a_actor, a_items);
@@ -1881,7 +1882,7 @@ namespace Equipment
 		}
 		for (const auto worn : Read(a_actor)) {
 			if (pieceOrWeapon(RE::TESForm::GetFormByID(worn)) && !std::ranges::contains(a_items, worn)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", id, worn).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
 			}
 		}
 		HoldThrowable(a_actor, a_items);
@@ -1940,7 +1941,7 @@ namespace Equipment
 			// container (a loot frame's pieces) as the actor gets in. The copy was emptied with the console as it was placed
 			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the console's emptying as before.
 			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the console", a_frame->GetFormID(), a_actor->GetFormID());
-			RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_frame->GetFormID()).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.removeallitems", a_frame->GetFormID()));
 		}
 		// The actor's own: the engine's switch-in sounds the steal alarm when the frame, or else its cell, has an owner the
 		// actor is not. It gives a frame to the NPC getting out of it in the same way.
@@ -2146,14 +2147,14 @@ namespace Equipment
 		if (!root) {
 			return false;
 		}
-		static const RE::BSFixedString bone{ POWER_ARMOR_BONE };
+		static const RE::BSFixedString& bone = *new RE::BSFixedString{ POWER_ARMOR_BONE };
 		return root->GetObjectByName(bone) != nullptr;
 	}
 
 	bool LegRotation(RE::Actor* a_actor, float (&a_out)[9])
 	{
 		const auto root = a_actor ? a_actor->Get3D() : nullptr;
-		static const RE::BSFixedString bone{ LEG_BONE };
+		static const RE::BSFixedString& bone = *new RE::BSFixedString{ LEG_BONE };
 		const auto leg = root ? root->GetObjectByName(bone) : nullptr;
 		if (!leg) {
 			return false;
@@ -2170,8 +2171,8 @@ namespace Equipment
 	bool FeetApart(RE::Actor* a_actor, float& a_out)
 	{
 		const auto root = a_actor ? a_actor->Get3D() : nullptr;
-		static const RE::BSFixedString leftName{ "LLeg_Foot" };
-		static const RE::BSFixedString rightName{ "RLeg_Foot" };
+		static const RE::BSFixedString& leftName = *new RE::BSFixedString{ "LLeg_Foot" };
+		static const RE::BSFixedString& rightName = *new RE::BSFixedString{ "RLeg_Foot" };
 		const auto left = root ? root->GetObjectByName(leftName) : nullptr;
 		const auto right = root ? root->GetObjectByName(rightName) : nullptr;
 		if (!left || !right) {
@@ -2251,7 +2252,7 @@ namespace Equipment
 			}
 			Give(a_puppet, item, StandInGear::ModsOf(a_mods, item));
 			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, item).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, item));
 		}
 		HoldThrowable(a_puppet, a_items);
 		REX::INFO("Equipment: stand-in {:08X} emptied ({} stacks taken out{}) and dressed in {} items", id, emptied, hadList ? "" : ", no inventory list", a_items.size());
@@ -2348,7 +2349,7 @@ namespace Equipment
 				continue;
 			}
 			if (!Has(a_actor, item)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), item).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), item));
 			}
 			if (const auto held = EngineHolds(a_actor, item)) {
 				LoadThrowable3D(a_actor, weapon, *held);
@@ -2860,6 +2861,42 @@ namespace Equipment
 			}
 		}
 
+		// The container menu, open on a container that is deleted or disabled under it (a friend scraps the piece our copy
+		// stands for, a copy made again, a body cleaned up): the game leaves the menu open on the gone reference, and what
+		// our player puts in it then is gone with it (a friend's 10mm stored into a scrapped copy, the rig, 2026-12-09). So
+		// the menu is watched every frame it is open, whoever removes its container and however, and closed the frame its
+		// container goes. Each show and hide of the menu is numbered (menuShows): the watch of an earlier one stops.
+		std::atomic<std::uint32_t> menuShows{ 0 };
+		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
+
+		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
+		{
+			if (menuShows.load() != a_show) {
+				return;  // the menu was hidden, or shown again for another container: a newer watch has it
+			}
+			// Until the menu is counted open (OpenMenus may lag its show by a frame or two), and for good once it is shut.
+			if (!OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+				if (a_frames < 60) {
+					MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames + 1); });
+				}
+				return;
+			}
+			const auto ref = a_target.get();
+			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
+				return;
+			}
+			if (!Hud::IsSettled()) {
+				MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames); });
+				return;
+			}
+			menuShows.fetch_add(1);  // closed once: this watch ends here
+			HideContainerMenu();
+			++menusClosedOnGone;
+			REX::INFO("Equipment: the container menu was open on {:08X}, which is {}: the menu is closed, so nothing is put into it and lost",
+				ref ? ref->GetFormID() : 0, !ref ? "gone" : ref->IsDeleted() ? "deleted" : "disabled");
+		}
+
 		// The container menu draws its two lists from the inventories when it opens and again after a transfer it makes
 		// itself (or as the player switches between them); an item put in or taken out from outside the menu (a gift's copy,
 		// a take granted or held back) is only drawn at the next of those. So the menu's own code draws both lists again
@@ -2963,6 +3000,9 @@ namespace Equipment
 				}
 				RedrawNow(static_cast<RE::ContainerMenu*>(a_menu), "message", redrawsOnMessage);
 			}
+			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide) {
+				menuShows.fetch_add(1);  // its container's watch (WatchMenuTarget) ends with it
+			}
 			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
 				// A redraw asked of a menu isn't owed to the next: a menu just shown draws its own lists, a hidden one is gone.
 				if (containerRedraw.exchange(false)) {
@@ -2982,6 +3022,10 @@ namespace Equipment
 					++transfersClosedAtShow;
 				}
 				MainThread::Post([target, closed] { CheckTransfer(target, closed); });
+				if (!closed) {
+					const auto show = menuShows.fetch_add(1) + 1;
+					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
+				}
 				if (!closed) {
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
@@ -3086,7 +3130,7 @@ namespace Equipment
 
 	std::string DescribeFrameMends()
 	{
-		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={}", seatsFreed.load(), framesStoodUp.load(),
-			refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load());
+		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={} menusClosedOnGone={}", seatsFreed.load(),
+			framesStoodUp.load(), refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load(), menusClosedOnGone.load());
 	}
 }

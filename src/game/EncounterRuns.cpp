@@ -1,4 +1,5 @@
 #include "game/EncounterRuns.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 
 #include "game/EncounterRunBook.h"
@@ -148,14 +149,14 @@ namespace EncounterRuns
 			const auto driver = DriverOf(a_quest);
 			if (const auto end = Encounters::EndFirst(driver ? driver->row : nullptr, driver && QuestStageLayout::IsStageDone(quest, driver->row->end))) {
 				OurActs::Note(a_quest, OurActs::By::kEncounterRuns, OurActs::Act::kStageSet, *end);
-				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", a_quest, *end).c_str());
+				ConsoleQueue::Run(std::format("setstage {:08X} {}", a_quest, *end));
 				pendingStops.push_back({ a_quest, *end, Clock::now() + Encounters::END_FIRST_WAIT });
 				REX::INFO("EncounterRuns: {:08X} '{}' stopped here ({}): its clean-up stage {} set first, its trigger armed again; stopped in {} s", a_quest, NameOf(a_quest), a_why,
 					*end, std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count());
 				return;
 			}
 			OurActs::Note(a_quest, OurActs::By::kEncounterRuns, OurActs::Act::kStopped);
-			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_quest).c_str());
+			ConsoleQueue::Run(std::format("stopquest {:08X}", a_quest));
 		}
 
 		// The stops StopRun put off, once their wait is over (in a session or out of one: the session's end books them).
@@ -172,7 +173,7 @@ namespace EncounterRuns
 					REX::INFO("EncounterRuns: {:08X} '{}' runs anew (its clean-up stage {} not done): left running", a_stop.quest, NameOf(a_stop.quest), a_stop.end);
 				} else {
 					OurActs::Note(a_stop.quest, OurActs::By::kEncounterRuns, OurActs::Act::kStopped);
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_stop.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", a_stop.quest));
 					REX::INFO("EncounterRuns: {:08X} '{}' stopped, {} s after its clean-up stage {}", a_stop.quest, NameOf(a_stop.quest),
 						std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count(), a_stop.end);
 				}
@@ -330,8 +331,8 @@ namespace EncounterRuns
 					continue;
 				}
 				const auto since = runningSince.try_emplace(id, a_now).first->second;
-				const bool heard = std::ranges::any_of(book.Runs(), [&](const RunBook::Run& a_run) { return a_run.quest == id; });
-				if (book.Shares(id) || Spawns::EncounterGivingWay(id) || !Encounters::EndsHollow(Hollow(quest), heard, a_now - since)) {
+				const bool hasRun = std::ranges::any_of(book.Runs(), [&](const RunBook::Run& a_run) { return a_run.quest == id; });
+				if (book.Shares(id) || Spawns::EncounterGivingWay(id) || !Encounters::EndsHollow(Hollow(quest), hasRun, a_now - since)) {
 					continue;
 				}
 				StopRun(id, "a save's run with none of its actors, nobody's");
