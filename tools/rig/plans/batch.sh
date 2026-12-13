@@ -136,6 +136,14 @@
 #              the host's own move, no grab, said). Exit 0 when the VM's new copy holds the stash, the VM's pockets and the
 #              host's crate are as before; 1 not; 2 no scene. The host scraps its crate after (what it held to the VM: taken
 #              back out by console)
+#   realgrab   933's rig plan with a real grab: the host's crate built 450 u south of the edge y=90112 (setpos of both players
+#              and wsreport place, said); the VM puts a 10mm pistol, a laser rifle and 5 Stimpaks in its copy (console additem,
+#              dev storage put, said); the host, in workshop mode (dev workshop enter, said), looks at the crate (turnto) and
+#              has it highlighted (dev workshop select, said), picks it up with a real E, walks it 300 u past the edge (the pad)
+#              and drops it with a real E; then the same back south of the edge; then scraps it (dev wsscrap: the game's own
+#              scrap, said). Exit 0 when after each move the VM's new copy holds the stash, its pockets are as before, and after
+#              the scrap the pockets hold the stash exactly once (pockets plus the VM's copy, per item, never change); 1 not;
+#              2 no scene (no copy, or the grab didn't move the crate over the edge). What the scrap brought is taken back out
 #   freshwire  a friend's scrap of a wire's end right as the host strings the wire: the host builds a generator and a
 #              construction light at Sanctuary (setpos and wsreport place, said); with the host's `wsmode hold` the VM asks a
 #              wire between their copies (dev wswire) and the light's scrap (dev wsscrap); `wsmode serve` makes both. Exit 0
@@ -151,7 +159,7 @@
 #   livehold [s] holds the session up to s seconds (default 2700) or until $STAGE/live.stop exists, printing both bots'
 #              follow status every 5 min; then follow off and puppetdrive move off on both. Exit 0
 # An unknown command prints this header and touches no game (lib.sh, sourced below, turns the games' autosaves off)
-case "$1" in liveload|livefollow|livehold|menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in liveload|livefollow|livehold|menuscrap|rejoin|free|deadsave|deadtravel|home|outpa|perks|limb|detect|detectcmp|veil|mine|jumps|rim|heightcmp|takeover|loadsave|bosboard|ridewatch|unboard|nukajob|nukastop|nukawalk|etrace|wholelog|lvlroll|weaponswap|jitter|jittercheck|stairs|swim|heirmove|realgrab|freshwire|scrapall|gearshadow) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
 # etrace selftest: held3d.awk on fixtures, before lib.sh (it touches no game). Exit 0 when each fixture gets its verdict.
 if [ "$1 $2" = "etrace selftest" ]; then
 	HA="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/held3d.awk"; T=$(mktemp -d); bad=0
@@ -941,6 +949,74 @@ heirmove)
 	echo "clean-up: the host scraps its crate; what it held comes to the VM's pockets and is taken out by console (removeitem)"
 	dc host "wsscrap $H" >/dev/null; sleep 6
 	for it in $ITEMS; do c=$(dc vm "count 00000014 ${it%%:*}" | grep -oE '[0-9]+$'); [ "${c:-0}" -gt 0 ] && dc vm "console player.removeitem ${it%%:*} $c" >/dev/null; done
+	exit $bad ;;
+realgrab)
+	host_ws_open
+	ITEMS="00004822:1 0009983B:1 00023736:5"; EDGE_Y=90112; bad=0
+	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
+	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
+	echo "set-up: both players 450 u south of the cell edge y=$EDGE_Y, facing north (console setpos); the host's crate placed ahead of it (wsreport place, wsfinish)"
+	place host $HX $((EDGE_Y - 450)) $HZ 0; place vm $((HX + 250)) $((EDGE_Y - 500)) $HZ 0; sleep 4
+	out=$(dc host "wsreport place $CRATE $BENCH"); H=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	[ -n "$H" ] || { echo "the host's crate was not placed: $out"; exit 2; }
+	sleep 2; dc host "wsfinish $H $BENCH" >/dev/null; sleep 3
+	wait_for 60 eval '[ -n "$(ws_copy_of vm "$H")" ]' || { echo "the VM made no copy of the host's crate $H in 60 s"; dc host "wsscrap $H" >/dev/null; exit 2; }
+	V=$(ws_copy_of vm "$H"); ri=$(dc host "refinfo $H"); hx=$(field "$ri" x); hy=$(field "$ri" y)
+	echo "the host's crate $H at ($hx, $hy) cell $(field "$ri" cell); the VM's copy $V cell $(field "$(dc vm "refinfo $V")" cell)"
+	rwalk vm "${hx%.*}" "${hy%.*}" 120 0.8 || true; echo "the VM walks to it: $WALKED"
+	declare -A P0=(); for it in $ITEMS; do P0[${it%%:*}]=$(dc vm "count 00000014 ${it%%:*}" | grep -oE '[0-9]+$'); done
+	echo "console set-up: the VM's player given $ITEMS (player.additem); put in with the menu's transfer (dev storage put)"
+	for it in $ITEMS; do dc vm "console player.additem ${it%%:*} ${it##*:}" >/dev/null; done; sleep 2
+	for it in $ITEMS; do echo "  put ${it%%:*}: $(dc vm "storage put $V ${it%%:*} ${it##*:}" | cut -c1-120)"; sleep 1; done
+	sleep 8
+	# sums <copy>: per item, the VM's pockets, its copy, and the two together
+	sums() { local it id p c; for it in $ITEMS; do id=${it%%:*}; p=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$'); c=$(dc vm "count $1 $id" | grep -oE '[0-9]+$'); echo "$id ${p:-0} ${c:-0} $(( ${p:-0} + ${c:-0} ))"; done; }
+	S0=$(sums "$V"); echo "before (item pockets copy sum):"; sed 's/^/  /' <<<"$S0"
+	grab_to() {   # grab_to <y>: the host picks its crate up in workshop mode with a real E, walks it to y, drops it with a real E
+		dc host "workshop enter $BENCH" >/dev/null; sleep 4
+		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; }
+		dc host "turnto $H 300 aim" >/dev/null; sleep 1
+		dc host "workshop select $H" >/dev/null; sleep 0.5
+		dc host focus >/dev/null; rkey host "$VK_E" 100; sleep 1.5
+		rwalk host $HX "$1" 60 0.5 || true; echo "  the host walks to y=$1 holding it: $WALKED"
+		sleep 1; dc host focus >/dev/null; rkey host "$VK_E" 100; sleep 2
+		dc host "workshop exit" >/dev/null; sleep 3
+		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; dc host "workshop exit" >/dev/null; sleep 3; }
+		ri=$(dc host "refinfo $H"); GY=$(field "$ri" y); echo "  the host's crate now at ($(field "$ri" x), $GY) cell $(field "$ri" cell)"
+	}
+	# moved <old copy> <label>: the VM's copy made again, holding the stash; pockets as before; sums the same
+	moved() {
+		local n="" t S1 id p c s p0 c0 s0
+		for t in $(seq 1 30); do n=$(ws_copy_of vm "$H"); [ -n "$n" ] && [ "$n" != "$1" ] && break; sleep 1; done
+		sleep 6; n=$(ws_copy_of vm "$H")
+		echo "$2: the VM's copy now ${n:-none} (was $1)"
+		if [ -z "$n" ] || [ "$n" = "$1" ]; then echo "$2: the VM's copy was not made again: the heir path not reached"; return 2; fi
+		S1=$(sums "$n"); sed 's/^/  /' <<<"$S1"
+		while read -r id p0 c0 s0; do read -r _ p c s <<<"$(grep "^$id " <<<"$S1")"
+			[ "$p" = "$p0" ] || { echo "$2: $id in the VM's pockets $p0 -> $p (the stash went to the pockets)"; bad=1; }
+			[ "$c" = "$c0" ] || { echo "$2: $id in the VM's copy $c0 -> $c"; bad=1; }
+		done <<<"$S0"
+		NEWCOPY=$n
+	}
+	h0=$(field "$(dc vm 'net status')" handedOn); r0=$(field "$(dc vm 'net status')" rescued)
+	echo "1. the host carries its crate 300 u over the edge (set-up: dev workshop enter and workshop select; the pick-up, walk and drop real)"
+	grab_to $((EDGE_Y + 300))
+	[ "${GY%.*}" -gt "$EDGE_Y" ] 2>/dev/null || { echo "the crate did not cross the edge (y=$GY): the grab or the walk failed, nothing tested"; dc host "wsscrap $H" >/dev/null; exit 2; }
+	moved "$V" "over the edge"; rc=$?; [ $rc = 2 ] && { dc host "wsscrap $H" >/dev/null; exit 2; }
+	V2=$NEWCOPY
+	echo "2. the host carries it back south of the edge"
+	grab_to $((EDGE_Y - 300))
+	if [ "${GY%.*}" -lt "$EDGE_Y" ] 2>/dev/null; then moved "$V2" "back over the edge"; V3=${NEWCOPY:-$V2}; else echo "the crate did not come back over the edge (y=$GY): step 2 not tested"; V3=$V2; fi
+	h1=$(field "$(dc vm 'net status')" handedOn); r1=$(field "$(dc vm 'net status')" rescued)
+	echo "the VM's handedOn $h0 -> $h1, rescued $r0 -> $r1"
+	[ "${h1:-0}" -gt "${h0:-0}" ] || { echo "handedOn did not grow"; bad=1; }
+	[ "${r1:-0}" = "${r0:-0}" ] || { echo "rescued grew: a stash went to the pockets"; bad=1; }
+	echo "3. the host scraps its crate (dev wsscrap: the game's own scrap); the stash comes to the VM's pockets exactly once"
+	dc host "wsscrap $H" >/dev/null; sleep 8
+	for it in $ITEMS; do id=${it%%:*}; c=$(dc vm "count 00000014 $id" | grep -oE '[0-9]+$'); want=$(( ${P0[$id]:-0} + ${it##*:} ))
+		echo "  $id: pockets $c, want $want"; [ "${c:-0}" = "$want" ] || bad=1
+		[ "${c:-0}" -gt "${P0[$id]:-0}" ] && dc vm "console player.removeitem $id $(( c - ${P0[$id]:-0} ))" >/dev/null; done
+	echo "clean-up: what the scrap brought taken back out of the VM's pockets (console removeitem)"
 	exit $bad ;;
 freshwire)
 	host_ws_open

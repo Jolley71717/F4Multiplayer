@@ -45,8 +45,19 @@
 #   framegive mark   943's frame move: the VM's player position kept (in the borrowed suit: where the frame will stand)
 #   framegive check  after the VM got out: exit 0 when the host's own frame (frameloan.sh's HOSTFRAME) stands within 60 u of
 #              the kept spot, 1 farther, 2 nothing kept
+#   copyscripts build   959's settlement pieces: the host builds a bed, two mutfruit, a small generator and a store stall by
+#              its workbench (each base found by name with dev wsres find; console placement: wsreport place + wsfinish, said).
+#              Exit 0 when the VM's log says, for each base, "carries only the settlement's bookkeeping script", its net status
+#              copiesWithout grew by 5 or more, and the VM's workbench figures (wsres av: food, beds, power) are the host's;
+#              1 not; 2 no scene
+#   copyscripts traps   a weapon rack and a trap (by name, if this game has them; said when not) built by the host: exit 0 when
+#              the VM's atCreate grew by the number built (their copies keep their scripts); then the VM walks through the
+#              trap's copy (real movement) and its log after is shown; 1 not; 2 none could be built
+#   copyscripts friend  the VM asks a bed and a rack at the host's workbench (dev wsreport place on the VM: a friend's
+#              request): exit 0 when the host's atFinish grew by the number built and its atCreate did not; 1 not
+#   copyscripts clean   the host scraps everything the steps above built (dev wsscrap). Exit 0
 # An unknown command prints this header and touches no game.
-case "$1" in raiders|vmload|vmlevel|lootcmp|listdraw|rescue|menumove|wireshape|framegive) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
+case "$1" in copyscripts|raiders|vmload|vmlevel|lootcmp|listdraw|rescue|menumove|wireshape|framegive) ;; *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}"; exit 2 ;; esac
 cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=b02911-$1
 . ./lib.sh
@@ -202,33 +213,113 @@ rescue)
 	[ "$s1" -gt "$s0" ] && dc vm "console player.removeitem $STIM $((s1 - s0))" >/dev/null; [ "$r1" -gt "$r0" ] && dc vm "console player.removeitem $RADAWAY $((r1 - r0))" >/dev/null
 	echo "console clean-up: the rescued stash taken back out of the VM's pockets"
 	exit $bad ;;
+copyscripts)
+	# find_base <who> <name...>: the first buildable whose name holds one of the names (wsres find), its form ID
+	find_base() { local who=$1 n id; shift; for n in "$@"; do id=$(dc "$who" "wsres find $n" | grep -oE '(^|; )[0-9A-F]{8} ' | head -1 | grep -oE '[0-9A-F]{8}'); [ -n "$id" ] && { echo "$id"; return 0; }; done; return 1; }
+	scr() { dc "$1" 'net status' | grep -oE "scripts\(atCreate=[0-9]+ atFinish=[0-9]+ copiesWithout=[0-9]+\)" | head -1; }
+	scr_n() { grep -oE "$2=[0-9]+" <<<"$(scr "$1")" | cut -d= -f2; }
+	av_of() { dc "$1" "wsres av $BENCH" | grep -oE "(^| )$2: all=[0-9.]+" | head -1 | grep -oE '[0-9.]+$'; }
+	built() { put built "$(get built) $1"; }
+	case "$2" in
+	build)
+		own_sanctuary; start_spot
+		bad=0; n=0; c0=$(scr_n vm copiesWithout); rmark vm copyscripts-build
+		for what in "bed:Sleeping Bag:Mattress:Bed" "crop:Mutfruit" "crop:Mutfruit" "generator:Generator - Small:Small Generator:Generator" "store:Misc:Store:Trading"; do
+			IFS=: read -r kind a b c <<<"$what"; base=$(find_base host "$a" ${b:+"$b"} ${c:+"$c"}) || { echo "no buildable $kind found by name ($a $b $c)"; bad=1; continue; }
+			dc host "console player.setangle z $(( (n * 50 + 20) % 360 ))" >/dev/null; sleep 0.5
+			ref=$(build_host "$base") || { echo "the host's $kind $base was not placed"; bad=1; continue; }
+			built "$ref"; n=$((n + 1)); echo "  the host's $kind: base $base, ref $ref (set-up: console setangle, wsreport place, wsfinish)"
+		done
+		sleep 10
+		c1=$(scr_n vm copiesWithout); lines=$(rsince vm copyscripts-build | grep -c "carries only the settlement's bookkeeping script")
+		echo "the VM: $lines 'bookkeeping script' line(s); copiesWithout ${c0:-?} -> ${c1:-?}; $(scr vm)"
+		[ "$(( ${c1:-0} - ${c0:-0} ))" -ge 5 ] || { echo "copiesWithout grew by less than 5"; bad=1; }
+		[ "$lines" -ge 4 ] || { echo "fewer than 4 bases said 'bookkeeping script' (bed, crop, generator, store)"; bad=1; }
+		for k in food beds power; do h=$(av_of host $k); v=$(av_of vm $k); echo "  $k: host $h, VM $v"; [ -n "$h" ] && [ "$h" = "$v" ] || bad=1; done
+		exit $bad ;;
+	traps)
+		own_sanctuary
+		bad=0; n=0; a0=$(scr_n vm atCreate); rmark vm copyscripts-traps
+		for what in "rack:Weapon Rack:Rack" "trap:Grenade Bouquet:Tripwire:Trap"; do
+			IFS=: read -r kind a b c <<<"$what"; base=$(find_base host "$a" ${b:+"$b"} ${c:+"$c"}) || { echo "no $kind in this game's build menu (by name $a $b $c): not tested"; continue; }
+			dc host "console player.setangle z $(( n * 90 + 200 ))" >/dev/null; sleep 0.5
+			ref=$(build_host "$base") || { echo "the host's $kind $base was not placed"; continue; }
+			built "$ref"; n=$((n + 1)); put "$kind" "$ref"; echo "  the host's $kind: base $base, ref $ref (set-up: console setangle, wsreport place, wsfinish)"
+		done
+		[ $n = 0 ] && exit 2
+		sleep 8; a1=$(scr_n vm atCreate)
+		echo "the VM's atCreate ${a0:-?} -> ${a1:-?} for $n built; $(scr vm)"
+		[ "$(( ${a1:-0} - ${a0:-0} ))" -ge "$n" ] || { echo "atCreate grew by less than $n"; bad=1; }
+		rsince vm copyscripts-traps | grep -E "RackDisplays|Traps:" | head -6 | sed 's/^/  /'
+		T=$(get trap)
+		if [ -n "$T" ] && VT=$(copy_wait vm "$T" 20); then
+			echo "the VM walks through the trap's copy $VT (real movement)"; rmark vm copyscripts-walk
+			ri=$(dc vm "refinfo $VT"); tx=$(field "$ri" x); ty=$(field "$ri" y)
+			rwalk vm "${tx%.*}" "$(( ${ty%.*} - 300 ))" 60 0.8 || true; rwalk vm "${tx%.*}" "$(( ${ty%.*} + 300 ))" 40 0.8 || true; sleep 4
+			echo "  after the walk (the VM's log): $(rsince vm copyscripts-walk | grep -ciE 'trap|explo|grenade') line(s) naming a trap, an explosion or a grenade"
+			rsince vm copyscripts-walk | grep -iE 'trap|explo|grenade' | head -5 | sed 's/^/    /'
+		fi
+		exit $bad ;;
+	friend)
+		own_sanctuary; start_spot
+		bad=0; n=0; f0=$(scr_n host atFinish); a0=$(scr_n host atCreate)
+		for what in "bed:Sleeping Bag:Mattress:Bed" "rack:Weapon Rack:Rack"; do
+			IFS=: read -r kind a b c <<<"$what"; base=$(find_base vm "$a" ${b:+"$b"} ${c:+"$c"}) || { echo "no $kind by name on the VM: not tested"; continue; }
+			out=$(dc vm "wsreport place $base $BENCH quiet"); ref=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+			[ -n "$ref" ] || { echo "the VM's $kind was not placed: ${out:0:160}"; continue; }
+			put vmbuilt "$(get vmbuilt) $ref"; n=$((n + 1)); echo "  the VM asks its $kind: base $base, its piece $ref (a friend's request: dev wsreport place)"; sleep 4
+		done
+		[ $n = 0 ] && exit 2
+		sleep 10; f1=$(scr_n host atFinish); a1=$(scr_n host atCreate)
+		echo "the host's atFinish ${f0:-?} -> ${f1:-?}, atCreate ${a0:-?} -> ${a1:-?} for $n asked; $(scr host)"
+		[ "$(( ${f1:-0} - ${f0:-0} ))" -ge "$n" ] || { echo "atFinish grew by less than $n"; bad=1; }
+		[ "${a1:-0}" = "${a0:-0}" ] || { echo "atCreate grew: a friend's piece started its scripts at creation"; bad=1; }
+		exit $bad ;;
+	clean)
+		for r in $(get vmbuilt); do dc vm "wsscrap $r" >/dev/null; sleep 1; done; [ -n "$(get vmbuilt)" ] && echo "clean-up: the VM asked the scrap of its $(wc -w <<<"$(get vmbuilt)") piece(s) (dev wsscrap: a friend's request)"; put vmbuilt ""
+		for r in $(get built); do dc host "wsscrap $r" >/dev/null; sleep 0.5; done
+		echo "clean-up: the host scrapped $(wc -w <<<"$(get built)") piece(s) it built (dev wsscrap)"; put built ""; put rack ""; put trap ""
+		exit 0 ;;
+	*) echo "copyscripts build|traps|friend|clean"; exit 2 ;;
+	esac ;;
 menumove)
 	tries=${2:-3}; ITEMS="$STIM:5 $RADAWAY:4 $AMMO10:30 $GUN:1 $LASER:1 $CELLS:20"; bad=0; hits=0
 	own_sanctuary
+	# The crate stands 450 u or more from the workbench, the players facing away from it, so no stray E reaches the bench
+	ri=$(dc host "refinfo $BENCH"); bx=$(field "$ri" x); by=$(field "$ri" y)
+	read -r SX SY SA <<<"$(awk -v bx="${bx%.*}" -v by="${by%.*}" -v hx=$HX -v hy=$HY 'BEGIN { dx = hx - bx; dy = hy - by; d = sqrt(dx*dx + dy*dy); if (d < 1) { dx = 0; dy = 1; d = 1 }
+		k = (d < 450 ? 450 / d : 1); a = atan2(dx, dy) * 180 / 3.14159265; if (a < 0) a += 360; printf "%d %d %d\n", bx + dx * k, by + dy * k, a }')"
+	whole() { local id=$1 c=0; [ -n "$2" ] && [ "$(field "$(dc vm "refinfo $2")" deleted)" = false ] && c=$(n_of vm "$2" "$id"); echo $(( $(n_of vm $PLAYER "$id") + $(n_of vm $BENCH "$id") + ${c:-0} )); }
 	for try in $(seq 1 "$tries"); do
-		start_spot
+		echo "set-up: the host at ($SX, $SY), $(( $(awk -v a=$SX -v b=$SY -v c="${bx%.*}" -v d="${by%.*}" 'BEGIN { printf "%d", sqrt((a-c)^2 + (b-d)^2) }') )) u from the workbench, facing away from it (heading $SA); the VM beside it (console setpos)"
+		place host "$SX" "$SY" $HZ "$SA"; place vm $((SX + 150)) $((SY - 60)) $HZ "$SA"; sleep 4
 		H=$(build_host $CRATE) || exit 2
 		V=$(copy_wait vm "$H") || { echo "the VM made no copy of the host's crate $H"; dc host "wsscrap $H" >/dev/null; exit 2; }
-		declare -A P0=(); for it in $ITEMS; do P0[${it%%:*}]=$(n_of vm $PLAYER "${it%%:*}"); done
+		declare -A P0=() W0=(); for it in $ITEMS; do P0[${it%%:*}]=$(n_of vm $PLAYER "${it%%:*}"); done
 		echo "try $try: the host's crate $H, the VM's copy $V; console set-up: the VM is given $ITEMS (player.additem) and puts them in (dev storage put)"
 		rwalk vm "$V" 110 || true
 		for it in $ITEMS; do dc vm "console player.additem ${it%%:*} ${it##*:}" >/dev/null; done; sleep 2
+		for it in $ITEMS; do W0[${it%%:*}]=$(whole "${it%%:*}" "$V"); done
 		for it in $ITEMS; do dc vm "storage put $V ${it%%:*} ${it##*:}" >/dev/null; sleep 0.5; done; sleep 6
 		ropen vm "$V" || { echo "no container menu on $V: $OPEN_WHY"; dc host "wsscrap $H" >/dev/null; exit 2; }
 		g0=$(field "$(dc vm gifts)" transfersRefusedOnGone); sleep 2
-		echo "  the VM's menu is open on $V ($OPENED_BY); the host scraps its crate while the VM presses a real E every ~0.15 s"
+		rmark vm "menumove-$try"
+		echo "  the VM's menu is open on $V ($OPENED_BY); the host scraps its crate while the VM presses a real E every ~0.15 s, only while that menu is open"
 		dc vm focus >/dev/null
-		( for k in $(seq 1 20); do dc vm "key 0x45 40" >/dev/null; sleep 0.05; done ) & spam=$!
+		( for k in $(seq 1 20); do menu_open vm ContainerMenu || break; dc vm "key 0x45 40" >/dev/null; sleep 0.05; done ) & spam=$!
 		sleep 0.6; dc host "wsscrap $H" >/dev/null; wait $spam; sleep 8
-		menu_open vm ContainerMenu && { rkey vm "$VK_TAB"; sleep 2; }
+		menu_open vm ContainerMenu && { echo "  the VM's container menu still open 8 s after the scrap: closed with a real Tab"; rkey vm "$VK_TAB"; sleep 2; }
 		g1=$(field "$(dc vm gifts)" transfersRefusedOnGone)
 		[ "${g1:-0}" -gt "${g0:-0}" ] && { hits=$((hits + 1)); hit="hit: $((g1 - g0)) move(s) refused"; } || hit="missed: no move fell between the scrap and the menu's close"
+		other=$(rsince vm "menumove-$try" | grep -oE 'our player activated [0-9A-F]{8}' | grep -v "activated $V" | sort -u | tr '\n' ' ')
+		closed=$(rsince vm "menumove-$try" | grep -c 'the menu is closed, so nothing is put into it')
+		[ -n "$other" ] && { echo "  FAIL: during the try the VM activated something other than its copy: $other"; rsince vm "menumove-$try" | grep -E 'Equipment: .*container menu|our player activated' | head -12 | sed 's/^/    /'; bad=1; }
 		line=""
-		for it in $ITEMS; do id=${it%%:*}; want=$(( ${P0[$id]} + ${it##*:} )); have=$(n_of vm $PLAYER "$id"); line+=" $id:$have/$want"
-			[ "$have" = "$want" ] || bad=1
+		for it in $ITEMS; do id=${it%%:*}; want=$(( ${P0[$id]} + ${it##*:} )); have=$(n_of vm $PLAYER "$id"); w1=$(whole "$id" ""); line+=" $id:$have/$want(whole ${W0[$id]}->$w1)"
+			[ "$have" = "$want" ] && [ "$w1" = "${W0[$id]}" ] || bad=1
 			[ "$have" -gt "${P0[$id]}" ] && dc vm "console player.removeitem $id $((have - ${P0[$id]}))" >/dev/null; done
-		echo "  try $try ($hit): the VM's pockets now/want:$line; transfersRefusedOnGone $g0 -> $g1"
-		[ $bad = 1 ] && { echo "something was lost or doubled"; break; }
+		echo "  try $try ($hit; the menu-closed line seen $closed time(s)): the VM's pockets now/want, and pockets + the VM's workbench + the copy before/after:$line; transfersRefusedOnGone $g0 -> $g1"
+		[ $bad = 1 ] && { echo "something was lost or doubled, or another container was reached"; break; }
 		[ $hits -gt 0 ] && break
 	done
 	echo "menumove: $hits of $try tries had a move refused; pockets $([ $bad = 0 ] && echo whole every try || echo 'NOT whole')"

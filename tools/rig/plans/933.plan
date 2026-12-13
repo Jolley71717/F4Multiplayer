@@ -26,19 +26,18 @@ cell   SanctuaryExt
 restore latest
 timeline vm 'WorkshopSync: (copy [0-9A-F]{8}|our copy|adopted|leftover)'
 
-# ---- 1. the host moves the crate over a cell edge: the stash goes into the copy made again ---------------------------------------
+# ---- 1. the host carries the crate over a cell edge and back with a real grab, then scraps it ------------------------------------
+# (plans/batch.sh realgrab: workshop enter and workshop select are set-up, said; the pick-up, the walk and the drop are real keys
+# and the pad.) Before, on 0.29.11 (a manual run of the same helper with the release on the rig), the stash goes to the pockets.
 step heir-move
 need vm 'net status' 'status=joined' rejoin
 run plans/batch.sh outpa
 run plans/batch.sh home
 expect exit 0
-set HANDED0 vm 'net status' 'handedOn=([0-9]+)'
-run plans/batch.sh heirmove
-expect exit 0 -- the VM's new copy past the edge holds the stash; the VM's pockets and the host's crate as before (exit 1 is the bug)
-expect vm has 'WorkshopSync: copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went into the copy kept of its piece, FF[0-9A-F]{6}: [1-9][0-9]* stacks, [1-9][0-9]* items' -- the old copy emptied into the new one
-expect vm count 'base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: [1-9]' <= 1 -- into the pockets only at the end scrap (the helper's clean-up)
-set HANDED1 vm 'net status' 'handedOn=([0-9]+)'
-expect differ HANDED0 HANDED1 -- handedOn counted the hand-over
+run plans/batch.sh realgrab
+expect exit 0 -- after each move the VM's new copy holds the stash and its pockets are unchanged; after the scrap the pockets hold it once (exit 1 is the bug, 2 no scene)
+expect vm has 'WorkshopSync: copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went into the copy kept of its piece, FF[0-9A-F]{6}: [1-9][0-9]* stacks, [1-9][0-9]* items'
+expect vm count 'base 002381BA, cell [0-9A-F]+\) goes \(.*\); what it held went to the player: [1-9]' <= 1 -- into the pockets only at the scrap
 expect vm none 'the copy kept, FF[0-9A-F]{6}, is gone' -- no heir lost on the way
 report vm 'base 002381BA'
 

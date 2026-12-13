@@ -1,0 +1,68 @@
+# 959.plan: the rig recipe of the pull request "Workshop copies start only the scripts the base needs" (its rig plan comment,
+# 2026-12-13). Run on the Intel PC:
+#     bash tools/rig/runplan.sh 959
+# 1. Settlement pieces: the host builds a bed, two mutfruit, a small generator and a store stall by its workbench (each found by
+#    name, dev wsres find; console placement: wsreport place + wsfinish, said). The VM's copies start no scripts ("carries only
+#    the settlement's bookkeeping script", copiesWithout +5 or more) and its workbench figures are the host's. No crash here is
+#    also what proves the bind table's layout read (a wrong layout would write into the game's lock).
+# 2. A weapon rack and a trap built by the host (if this game has them): their copies keep their scripts (atCreate grows); the
+#    VM walks through the trap's copy with real movement and its log after is reported.
+# 3. The VM asks a bed and a rack at the host's workbench (a friend's request): the host's pieces start at their finish
+#    (atFinish), not at their creation.
+# 4. The VM's own quick save and quick load (real F5, F9) with the copies standing: no crash, still in the session, no stray.
+# Before, on 0.29.11 (a manual run of `copyscripts build` with the release on the rig): no "bookkeeping script" line, and
+# copiesWithout is not in net status.
+# Not covered: the host racking a weapon with a real E (the rack's own menu), a put on a friend's rack within a second of its
+# placing (review point 5), Vault 88's gear door. Set-up placements are console or dev, said in each run-*.txt.
+
+title  Workshop copies start only the scripts their base needs: settlement pieces none, racks and traps theirs
+pr     959
+cell   SanctuaryExt
+restore latest
+timeline vm 'WorkshopSync: [0-9A-F]{8} carries only|RackDisplays|Traps:'
+
+# ---- 1. the settlement's pieces: copies start no scripts; the figures agree ---------------------------------------------------------
+step pieces
+need vm 'net status' 'status=joined' rejoin
+run plans/batch.sh home
+expect exit 0
+run plans/b02911.sh copyscripts build
+expect exit 0 -- each base said 'bookkeeping script' on the VM, copiesWithout grew by 5 or more, food, beds and power the same on both
+expect vm has 'WorkshopSync: [0-9A-F]{8} carries only the settlement.s bookkeeping script'
+report vm 'carries only the settlement'
+
+# ---- 2. a rack and a trap: their copies keep their scripts ------------------------------------------------------------------------
+step racks-traps
+run plans/b02911.sh copyscripts traps
+expect exit 0 -- the VM's atCreate grew by the number built (2 is no scene: this game has neither)
+report vm 'RackDisplays|Traps:'
+
+# ---- 3. the friend's own pieces start at their finish on the host --------------------------------------------------------------------
+step friend-pieces
+run plans/b02911.sh copyscripts friend
+expect exit 0 -- the host's atFinish grew by the number asked, its atCreate did not
+
+# ---- 4. the VM's quick save and quick load with the copies standing (real F5, F9) -----------------------------------------------------
+step saves
+need vm status 'ingame=true'
+dc vm focus
+dc vm 'key 0x74 80' -- the VM's quick save (F5)
+waitfor vm 'Save: .* written \(' 45
+wait 3
+dc vm focus
+dc vm 'key 0x78 80' -- the VM's quick load (F9)
+waitfor vm 'Save: loading ' 60
+wait 25
+dc vm status
+expect reply 'ingame=true' -- the VM is back in the game after its load
+dc vm 'net status'
+expect reply 'status=joined' -- still in the session after the load
+expect vm none 'SaveGuard: .*stray' -- no stray copy after the load
+
+# ---- clean-up -------------------------------------------------------------------------------------------------------------------------
+step clean
+run plans/b02911.sh copyscripts clean
+expect exit 0
+
+final
+report both 'carries only the settlement|atCreate|atFinish'
