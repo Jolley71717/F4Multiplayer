@@ -2,8 +2,10 @@
 # 2026-12-13). Run on the Intel PC:
 #     bash tools/rig/runplan.sh 959
 # 1. Settlement pieces: the host builds a bed, two mutfruit, a small generator and a store stall by its workbench (each found by
-#    name, dev wsres find; console placement: wsreport place + wsfinish, said). The VM's copies start no scripts ("carries only
-#    the settlement's bookkeeping script", copiesWithout +5 or more) and its workbench figures are the host's. No crash here is
+#    name, dev wsres find; console placement: wsreport place + wsfinish, said). The bed's and the generator's copies start no
+#    scripts ("carries only the settlement's bookkeeping script", copiesWithout +2 or more: their bases hold WorkshopObjectScript
+#    only; the store's DefaultBlockActivationOnLoad and the mutfruit's no script data take the start path, by design) and the
+#    bar's figures (wsnumbers) are the host's on both. No crash here is
 #    also what proves the bind table's layout read (a wrong layout would write into the game's lock).
 # 2. A weapon rack and a trap built by the host (if this game has them): their copies keep their scripts (atCreate grows); the
 #    VM walks through the trap's copy with real movement and its log after is reported.
@@ -27,7 +29,7 @@ need vm 'net status' 'status=joined' rejoin
 run plans/batch.sh home
 expect exit 0
 run plans/b02911.sh copyscripts build
-expect exit 0 -- each base said 'bookkeeping script' on the VM, copiesWithout grew by 5 or more, food, beds and power the same on both
+expect exit 0 -- the bed's and the generator's bases said 'bookkeeping script' on the VM, copiesWithout grew by 2 or more, the bar's food, beds and power the same on both
 expect vm has 'WorkshopSync: [0-9A-F]{8} carries only the settlement.s bookkeeping script'
 report vm 'carries only the settlement'
 

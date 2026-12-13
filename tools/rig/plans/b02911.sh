@@ -47,8 +47,9 @@
 #              the kept spot, 1 farther, 2 nothing kept
 #   copyscripts build   959's settlement pieces: the host builds a bed, two mutfruit, a small generator and a store stall by
 #              its workbench (each base found by name with dev wsres find; console placement: wsreport place + wsfinish, said).
-#              Exit 0 when the VM's log says, for each base, "carries only the settlement's bookkeeping script", its net status
-#              copiesWithout grew by 5 or more, and the VM's workbench figures (wsres av: food, beds, power) are the host's;
+#              Exit 0 when the VM's log says, for the bed's and the generator's bases (WorkshopObjectScript only), "carries only the
+#              settlement's bookkeeping script", its net status copiesWithout grew by 2 or more, and the bar's figures (wsnumbers:
+#              food, beds, power) are the host's on both (the store's and the mutfruit's copies take the start path, by design);
 #              1 not; 2 no scene
 #   copyscripts traps   a weapon rack and a trap (by name, if this game has them; said when not) built by the host: exit 0 when
 #              the VM's atCreate grew by the number built (their copies keep their scripts); then the VM walks through the
@@ -229,19 +230,24 @@ copyscripts)
 	case "$2" in
 	build)
 		own_sanctuary; start_spot
-		bad=0; n=0; c0=$(scr_n vm copiesWithout); rmark vm copyscripts-build
+		bad=0; n=0; bk=""; c0=$(scr_n vm copiesWithout); rmark vm copyscripts-build
 		for what in "bed:Sleeping Bag:Mattress:Bed" "crop:Mutfruit" "crop:Mutfruit" "generator:Generator - Small:Small Generator:Generator" "store:Misc:Store:Trading"; do
 			IFS=: read -r kind a b c <<<"$what"; ref=""
 			dc host "console player.setangle z $(( (n * 50 + 20) % 360 ))" >/dev/null; sleep 0.5
 			for base in $(find_bases host "$a" ${b:+"$b"} ${c:+"$c"}); do ref=$(build_host "$base" 2>/dev/null) && break; ref=""; done
 			[ -n "$ref" ] || { echo "the host's $kind: nothing by name ($a $b $c) could be placed"; bad=1; continue; }
 			built "$ref"; n=$((n + 1)); echo "  the host's $kind: base $base, ref $ref (set-up: console setangle, wsreport place, wsfinish)"
+			case $kind in bed|generator) bk="$bk $base";; esac
 		done
 		sleep 10
 		c1=$(scr_n vm copiesWithout); lines=$(rsince vm copyscripts-build | grep -c "carries only the settlement's bookkeeping script")
 		echo "the VM: $lines 'bookkeeping script' line(s); copiesWithout ${c0:-?} -> ${c1:-?}; $(scr vm)"
-		[ "$(( ${c1:-0} - ${c0:-0} ))" -ge 5 ] || { echo "copiesWithout grew by less than 5"; bad=1; }
-		[ "$lines" -ge 4 ] || { echo "fewer than 4 bases said 'bookkeeping script' (bed, crop, generator, store)"; bad=1; }
+		# By the bases' script data (Fallout4.esm): the bed and the generator carry only WorkshopObjectScript, so their copies
+		# start nothing; the store stall also has DefaultBlockActivationOnLoad (its own working) and the wild mutfruit no
+		# script data at all, so those two take the start path, by design.
+		[ "$(( ${c1:-0} - ${c0:-0} ))" -ge 2 ] || { echo "copiesWithout grew by less than 2 (the bed and the generator)"; bad=1; }
+		for b in $bk; do rsince vm copyscripts-build | grep -q "$b carries only the settlement's bookkeeping script" || { echo "$b (bed or generator) did not say 'bookkeeping script'"; bad=1; }; done
+		[ -n "$bk" ] || { echo "neither a bed nor a generator was built: not tested"; bad=1; }
 		sleep 5; for k in food beds power; do h=$(fig_of host $k); v=$(fig_of vm $k); echo "  $k (wsnumbers, the bar's): host $h, VM $v"; [ -n "$h" ] && [ "$h" = "$v" ] || bad=1; done
 		exit $bad ;;
 	traps)
