@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T05:48:45+00:00",
+ "updated": "2026-12-13T05:52:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2251,6 +2251,14 @@
    "stage": 7,
    "note": "Fix in PR: the camera's way back no longer loops after a second down",
    "pr": 322
+  },
+  {
+   "id": "ausf6",
+   "title": "Menu: a failed turn-off of direct join shows the player nothing",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ayr5r",
@@ -6779,6 +6787,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Player report: a Grand Tour objective doesn't complete"
+  },
+  {
+   "id": "wvhkh",
+   "title": "Stand-in movement (puppetdrive move on): a far jump (travel, teleport) is never snapped; the stand-in stays behind",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "ww4h",
