@@ -225,23 +225,60 @@ zline() {
 }
 
 case "$1" in
+liveload)
+	# liveload <save>: the host goes on from a kept save of an earlier live session (its session file first, as kept with it);
+	# the VM joins again if the load dropped it. The rig's own session files are put back byte for byte at the end.
+	save=${2:?liveload <save>}; K="$STAGE/kept/$save"
+	[ -f "$HOST_SAVES/$save.fos" ] || { echo "no $save.fos in the host's Saves"; exit 2; }
+	for f in "$K"/F4Multiplayer.dev.*.session*; do [ -f "$f" ] && cp -f "$f" "$HOST_F4SE/" && echo "session file back: $(basename "$f")"; done
+	echo "host: console load $save"; dc host "console load $save" >/dev/null; sleep 12
+	wait_ingame host 120 || { echo "the host is not in the game 4 min after the load"; exit 2; }
+	sleep 8; dc host "god on" >/dev/null
+	echo "host: $(dc host pos | cut -c1-140)"
+	if ! dc vm 'net status' | grep -q 'status=joined'; then echo "the VM was dropped by the load: it joins again"; (. "$RIG/rigops.sh"; ops_vm_join) || { echo "the VM did not join again"; exit 2; }; fi
+	echo "vm: $(dc vm 'net status' | cut -c1-140)"
+	echo "lobby=$(field "$(dc host 'net status')" lobby)"
+	exit 0 ;;
 livefollow)
+	# livefollow [travel]: both bots follow the newest player who joined other than 2, with the engine's move on
 	N=$(hostsince 1 | grep -oE 'Session: player [0-9]+ joined' | grep -oE '[0-9]+' | grep -vx 2 | tail -1)
 	[ -n "$N" ] || { echo "no third player joined the host"; exit 2; }
-	echo "player $N joined: both bots follow them, walking only (no travel), with the engine's move on"
+	echo "player $N joined: both bots follow them${2:+ (travel on)}, with the engine's move on"
 	for w in host vm; do
 		echo "$w: puppetdrive move on: $(dc $w 'puppetdrive move on' | cut -c1-160)"
-		echo "$w: follow $N: $(dc $w "follow $N" | cut -c1-220)"
+		echo "$w: follow $N ${2:-}: $(dc $w "follow $N ${2:-}" | cut -c1-220)"
+		[ -n "${2:-}" ] && echo "$w: assist on: $(dc $w 'assist on' | cut -c1-120)"
 	done
+	echo "$N" > "$STAGE/live.player"
 	exit 0 ;;
 livehold)
-	stop="${STAGE:?}/live.stop"; rm -f "$stop"; end=$((SECONDS + ${2:-2700})); last=$SECONDS
+	# livehold [s] [savebase]: holds until s seconds or $STAGE/live.stop. With a savebase, a hard save on each machine every
+	# 15 min and at the end (savebase-2, -3, ...; the VM's savebase-N-vm), each copied with the session files into
+	# $STAGE/kept/<name>; speedmult back to 100 first. Then follow off and the engine's move off.
+	live_save() {  # live_save <name>
+		local nm=$1 K="$STAGE/kept/$1" w i f
+		mkdir -p "$K"
+		for w in host vm; do dc $w "console player.setav speedmult 100" >/dev/null; done
+		dc host "console save $nm" >/dev/null
+		for i in $(seq 1 30); do sleep 2; [ -f "$HOST_SAVES/$nm.fos" ] && [ -f "$HOST_SAVES/$nm.f4se" ] && break; done
+		sleep 3
+		for f in "$HOST_SAVES/$nm.fos" "$HOST_SAVES/$nm.f4se" "$HOST_F4SE"/F4Multiplayer.dev.*.session*; do [ -f "$f" ] && cp -f "$f" "$K/"; done
+		dc vm "console save $nm-vm" >/dev/null; sleep 8
+		mkdir -p "$K/vm"
+		for f in "$nm-vm.fos" "$nm-vm.f4se"; do scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:$VM_SAVES/$f" "$K/vm/" 2>/dev/null; done
+		scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:$VM_F4SE/F4Multiplayer.dev.*.session*" "$K/vm/" 2>/dev/null
+		printf 'Kept %s at the maintainer'"'"'s request (relayed): a hard save of the live session on the AMD PC'"'"'s local build e02bff4a83 (host: %s; VM: vm/%s-vm). speedmult was put to 100 on both first. To come back: load %s on the host, with this folder'"'"'s session file copied into the F4SE folder first.\n' "$(date '+%F %H:%M')" "$nm" "$nm" "$nm" > "$K/README.txt"
+		echo "$(date +%H:%M:%S) saved $nm: host $(ls "$K"/*.fos 2>/dev/null | wc -l) save, $(ls "$K"/*.session* 2>/dev/null | wc -l) session file(s); vm $(ls "$K"/vm/*.fos 2>/dev/null | wc -l) save"
+	}
+	stop="${STAGE:?}/live.stop"; rm -f "$stop"; end=$((SECONDS + ${2:-2700})); last=$SECONDS; base=${3:-}; n=2; saved=$SECONDS
 	while [ $SECONDS -lt $end ] && [ ! -f "$stop" ]; do
 		sleep 15
 		if [ $((SECONDS - last)) -ge 300 ]; then last=$SECONDS; for w in host vm; do echo "$(date +%H:%M:%S) $w: $(dc $w follow | cut -c1-220)"; done; fi
+		if [ -n "$base" ] && [ $((SECONDS - saved)) -ge 900 ]; then live_save "$base-$n"; n=$((n + 1)); saved=$SECONDS; fi
 	done
 	[ -f "$stop" ] && echo "stopped by $stop" || echo "held the full time"
 	rm -f "$stop"
+	[ -n "$base" ] && live_save "$base-$n"
 	for w in host vm; do echo "$w: $(dc $w 'follow off' | cut -c1-120); $(dc $w 'puppetdrive move off' | cut -c1-120)"; done
 	exit 0 ;;
 menuscrap)
