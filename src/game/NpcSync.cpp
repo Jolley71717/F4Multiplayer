@@ -49,6 +49,7 @@
 #include "game/SettlerCommand.h"
 #include "game/Spawns.h"
 #include "game/StandInRange.h"
+#include "game/TakeoverFight.h"
 #include "game/TalkOwner.h"
 #include "Text.h"
 #include "game/Story.h"
@@ -2686,6 +2687,104 @@ namespace NpcSync
 				++it;
 			}
 		}
+
+		// A copy taken over mid-fight (TakeoverFight.h): its fight started at once, and its health regen held every frame until
+		// the engine has it in combat. By the NPC's session id, since when.
+		std::unordered_map<std::uint32_t, Clock::time_point> regenHolds;
+		std::uint32_t takeoverFights = 0;  // copies taken over mid-fight whose fight we started (+C46B90)
+		std::uint32_t regenHeld = 0, regenJoined = 0, regenRanOut = 0;  // regen holds begun / ended as its AI joined the fight / ran out
+
+		// What the mirror says of its fight, read before the takeover lets it go (StopMirroring).
+		TakeoverFight::Facts FightAtTakeover(std::uint32_t a_id, Clock::time_point a_now)
+		{
+			TakeoverFight::Facts facts;
+			const auto it = mirrors.find(a_id);
+			if (it == mirrors.end() || !it->second.registered || LoadedActor(a_id) != it->second.registered) {
+				return facts;
+			}
+			const auto actor = it->second.registered;
+			facts.mirrored = true;
+			facts.dead = actor->IsDead(false);
+			facts.weaponDrawn = !it->second.snapshots.empty() && (it->second.snapshots.back().state.flags & Protocol::kWeaponDrawn) != 0;
+			facts.foughtByUs = hold.FoughtLately(a_id, a_now);
+			return facts;
+		}
+
+		// The takeover of a copy in a fight (TakeoverFight.h), once its own AI runs (after StopMirroring): its fight started the way
+		// Papyrus's Actor.StartCombat does (+10FBD30 -> +C46B90, ID 2229207, with its own tests: neither dead, both with an AI
+		// process), against the foe picked; its regen held from now (HoldRegen).
+		void StartTakeoverFight(std::uint32_t a_id, const TakeoverFight::Facts& a_fight, std::uint32_t a_oldRunner, Clock::time_point a_now)
+		{
+			if (!TakeoverFight::MidFight(a_fight)) {
+				return;
+			}
+			const auto actor = LoadedActor(a_id);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!actor || !player || actor->IsDead(false)) {
+				return;
+			}
+			regenHolds[a_id] = a_now;
+			++regenHeld;
+			const auto standInId = a_oldRunner != 0 ? RemotePlayers::ActorIdOf(a_oldRunner) : 0;
+			const auto standIn = standInId != 0 ? SaveGuard::LookUp<RE::Actor>(standInId) : nullptr;
+			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn));
+			RE::Actor* target = foe == TakeoverFight::Foe::kOurPlayer ? player : foe == TakeoverFight::Foe::kOldRunner ? standIn : nullptr;
+			bool started = false;
+			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat()) {
+				using StartCombat = void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
+				static REL::Relocation<StartCombat> startCombat{ REL::ID(2229207) };  // the task queue's start-combat +C46B90
+				if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
+					startCombat(tasks, actor, target, false);  // not its preferred target only: as StartCombat's default
+					started = true;
+					++takeoverFights;
+				}
+			}
+			REX::INFO("NpcSync: {:08X} came to us mid-fight from player {} (weapon out there {}, our hit {}): {}; its health regen held until its AI joins the fight", a_id, a_oldRunner,
+				a_fight.weaponDrawn, a_fight.foughtByUs,
+				started ? std::format("its fight started against {} {:08X}", foe == TakeoverFight::Foe::kOurPlayer ? "our player" : "player's stand-in", target->GetFormID()) :
+						  std::string("no foe known to start its fight with"));
+		}
+
+		// Every frame: each copy taken over mid-fight has its health regen paused again (+D0D2B0, ID 2232004: raised only, capped
+		// at fHealthRegenDelayMax) until the engine has it in combat, where CombatHealthRegenMult holds it (+CC8E40), or for
+		// TakeoverFight::HOLD_MAX.
+		void HoldRegen(Clock::time_point a_now)
+		{
+			if (regenHolds.empty()) {
+				return;
+			}
+			using PauseRegen = void (*)(RE::AIProcess*, RE::ActorValueInfo*, float);
+			static REL::Relocation<PauseRegen> pauseRegen{ REL::ID(2232004) };  // AIProcess's regen pause for an actor value +D0D2B0
+			const auto values = RE::ActorValue::GetSingleton();
+			const auto health = values ? values->health : nullptr;
+			for (auto it = regenHolds.begin(); it != regenHolds.end();) {
+				const auto actor = owned.contains(it->first) ? LoadedActor(it->first) : nullptr;
+				if (!actor || !health || actor->IsDead(false)) {
+					it = regenHolds.erase(it);  // not ours any more, gone, or dead: nothing to hold
+					continue;
+				}
+				const auto since = a_now - it->second;
+				switch (TakeoverFight::Judge(actor->IsInCombat(), since)) {
+				case TakeoverFight::Hold::kJoined:
+					++regenJoined;
+					REX::INFO("NpcSync: {:08X} held its regen until its AI joined the fight ({:.1f} s)", it->first, std::chrono::duration<float>(since).count());
+					it = regenHolds.erase(it);
+					continue;
+				case TakeoverFight::Hold::kRanOut:
+					++regenRanOut;
+					REX::INFO("NpcSync: {:08X} held its regen for {} s and its AI joined no fight: let go", it->first,
+						std::chrono::duration_cast<std::chrono::seconds>(TakeoverFight::HOLD_MAX).count());
+					it = regenHolds.erase(it);
+					continue;
+				case TakeoverFight::Hold::kKeep:
+					if (actor->currentProcess) {
+						pauseRegen(actor->currentProcess, health, TakeoverFight::PAUSE);
+					}
+					++it;
+					continue;
+				}
+			}
+		}
 	}
 
 	void SetLocalPlayer(std::uint32_t a_id)
@@ -2768,7 +2867,9 @@ namespace NpcSync
 					}
 				}
 				rolls.Forget(entry.refId);  // ours runs now: what it is here is what we report (the session's, if it took)
+				const auto fight = FightAtTakeover(entry.refId, now);  // read off the mirror before it goes
 				StopMirroring(entry.refId, true);  // ours to run: one lying down for its old runner's stays down (CopyDown::AtLetGo)
+				StartTakeoverFight(entry.refId, fight, turn.from, now);  // its own AI now: in its fight at once, its regen held till then
 			} else {
 				handOffBook.Theirs(entry.refId, entry.playerId);  // the friend's game runs it: the hand-off took, and their game can run it
 				owned.erase(entry.refId);
@@ -3161,6 +3262,7 @@ namespace NpcSync
 			SendList(claims, [](const std::vector<Protocol::ActorClaim>& a) { return Protocol::Encode(a); }, true);
 		}
 		UpdateMirrors(now);
+		HoldRegen(now);  // copies taken over mid-fight, this frame's takeovers included (TakeoverFight.h)
 		MirrorFrames::Update();
 	}
 
@@ -3335,6 +3437,7 @@ namespace NpcSync
 		notBrought.clear();
 		notBroughtOver.clear();
 		absentFought.clear();
+		regenHolds.clear();
 		heardDead.clear();
 		effectHold.Clear();
 		localId = 0;
@@ -3630,7 +3733,8 @@ namespace NpcSync
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
-				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept);
+		       // takeoverFights: copies taken over mid-fight whose fight we started; regenHolds: their regen held/till their AI joined the fight/ran out (TakeoverFight.h).
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} takeoverFights={} regenHolds={}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
+				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, takeoverFights, regenHeld, regenJoined, regenRanOut);
 	}
 }
