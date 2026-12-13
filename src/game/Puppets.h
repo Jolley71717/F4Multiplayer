@@ -119,8 +119,9 @@ namespace Puppets
 	[[nodiscard]] std::string SetPressPast(std::string_view a_mode);
 
 	// Puppets' updates end as the engine's Actor::Update does, finishing a weapon or default animation subgraph switch once
-	// its subgraph has loaded (a weapon equipped drawn is shown and its drawn action played): "on" (the default) or "off" (as
-	// before), "" to only read; the mode and how many switches it finished (the dev channel's weapontail).
+	// its subgraph has loaded (a weapon equipped drawn is shown and its drawn action played): "on" (the default), "off" (as
+	// before) or "bare" (the tail, and no holster-and-redraw after an equip: RedrawWeapon does nothing), "" to only read; the
+	// mode, the switches it finished and the calls that left one open (the dev channel's weapontail).
 	[[nodiscard]] std::string SetWeaponTail(std::string_view a_mode);
 
 	// True for any puppet: a remote player's stand-in or a mirrored NPC.
