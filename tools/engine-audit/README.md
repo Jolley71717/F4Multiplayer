@@ -142,6 +142,10 @@ CommonLibF4 has ~950, so this types the core (forms, references, actors, process
 was. After a CommonLibF4 update,
 build again and apply to a fresh copy (delete `fo4typed`).
 
+A typed read is a hint, not proof. A matching size proves the layout, not the names: CommonLibF4 has some wrong
+names as well as `padXXX`, so a hook still names and cites its own offsets. Functions reached through a second base
+class (a non-zero `this` adjustment) stay untyped.
+
 ## What it can't check
 
 Whether a function does what its comment says. The facts file puts each comment beside the function's calls, text and
