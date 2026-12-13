@@ -72,6 +72,8 @@ namespace QuestClassifierGame
 			std::size_t                           bound = 0;  // quests with a script bound
 			std::size_t                           withFragments = 0;       // quests with stage fragments in the game's table
 			std::size_t                           fragmentProperties = 0;  // of them, whose fragment script's properties were read
+			Clock::duration                       tableLocked{};           // the game's table of stage fragments held locked, in all
+			bool                                  tableCut = false;        // that table outgrew the copy: every quest's verdict is unknown
 			bool                                  dev = false;  // the developer channel: the masters judged, the lines kept
 		};
 
@@ -261,39 +263,84 @@ namespace QuestClassifierGame
 		constexpr std::uint32_t MOST_PROPERTIES = 4096;  // of one fragment script: past it, the rest are not read
 		constexpr std::uint32_t MOST_ELEMENTS = 4096;    // of one array property
 
-		// On the main thread: every quest's stage fragments as the game runs them, by quest, under the table's own lock.
-		std::map<Form, std::vector<QuestFacts::StageFragment>> StageFragments()
+		// On the main thread: every quest's stage fragments as the game runs them, by quest. Under the table's own lock
+		// (the VM's threads take it to run a fragment) only references are copied: each row's Fragment, held by its
+		// reference count (an atomic add, as the game's own BSTSmartPointer copies do), into room counted beforehand; its
+		// names are made into strings once the lock is let go. a_locked: how long the lock was held, in all; a_cut: the
+		// table kept growing past the room made for it, and some rows were left out.
+		std::map<Form, std::vector<QuestFacts::StageFragment>> StageFragments(Clock::duration& a_locked, bool& a_cut)
 		{
+			using Fragment = RE::GameScript::FragmentSystem::Fragment;
+			struct Row
+			{
+				Form                          quest;
+				std::uint32_t                 stage;
+				std::uint32_t                 item;
+				RE::BSTSmartPointer<Fragment> fragment;
+			};
 			std::map<Form, std::vector<QuestFacts::StageFragment>> table;
 			const auto game = RE::GameVM::GetSingleton();
 			if (!game) {
 				return table;
 			}
-			auto&          system = game->fragmentSystem;
-			RE::BSAutoLock lock{ system.kQuestFragmentSpinLock };
-			for (const auto& quest : system.questFragments) {
-				const auto* stages = quest.second.get();
-				if (!stages) {
-					continue;
-				}
-				for (const auto& stage : stages->stageFragments) {
-					const auto* items = stage.second.get();
-					if (!items) {
-						continue;
-					}
-					for (const auto& item : items->itemFragments) {
-						const auto* fragment = item.second.get();
-						const char* script = fragment ? fragment->objectName.c_str() : nullptr;
-						const char* function = fragment ? fragment->functionName.c_str() : nullptr;
-						if (!script || !*script || !function || !*function) {
-							continue;
+			auto&      system = game->fragmentSystem;
+			const auto each = [&](auto&& a_row) {
+				for (const auto& quest : system.questFragments) {
+					if (const auto* stages = quest.second.get()) {
+						for (const auto& stage : stages->stageFragments) {
+							if (const auto* items = stage.second.get()) {
+								for (const auto& item : items->itemFragments) {
+									if (item.second) {
+										a_row(quest.first, stage.first, item.first, item.second);
+									}
+								}
+							}
 						}
-						table[quest.first].push_back({ static_cast<int>(stage.first), static_cast<int>(item.first), script, function });
 					}
+				}
+			};
+			std::size_t count = 0;
+			auto        at = Clock::now();
+			{
+				RE::BSAutoLock lock{ system.kQuestFragmentSpinLock };
+				each([&](auto, auto, auto, const auto&) { ++count; });
+			}
+			a_locked += Clock::now() - at;
+			std::vector<Row> rows;
+			// with room for rows added in between; a table that grew past it is copied again into room for all it had
+			// (the game adds rows only as a form's script data is read, +10B9E10 ID 2250494, so a second copy is rare)
+			for (int tries = 0; tries < 4; ++tries) {
+				rows.clear();
+				rows.reserve(count + count / 8 + 16);
+				count = 0;
+				at = Clock::now();
+				{
+					RE::BSAutoLock lock{ system.kQuestFragmentSpinLock };
+					each([&](Form a_quest, std::uint32_t a_stage, std::uint32_t a_item, const RE::BSTSmartPointer<Fragment>& a_fragment) {
+						if (rows.size() < rows.capacity()) {
+							rows.push_back({ a_quest, a_stage, a_item, a_fragment });
+						}
+						++count;
+					});
+				}
+				a_locked += Clock::now() - at;
+				if (count <= rows.size()) {
+					break;
 				}
 			}
-			for (auto& [form, rows] : table) {
-				std::ranges::sort(rows, {}, [](const QuestFacts::StageFragment& r) { return std::pair{ r.stage, r.item }; });
+			if (count > rows.size()) {
+				a_cut = true;  // the stages of the rows left out are unknown (Gather)
+			}
+			for (const auto& row : rows) {
+				const char* script = row.fragment->objectName.c_str();
+				const char* function = row.fragment->functionName.c_str();
+				if (script && *script && function && *function) {
+					table[row.quest].push_back({ static_cast<int>(row.stage), static_cast<int>(row.item), script, function });
+				}
+			}
+			rows.clear();  // the Fragments' references let go here, out of the lock
+			for (auto& [form, list] : table) {
+				std::ranges::sort(list, {}, [](const QuestFacts::StageFragment& r) { return std::pair{ r.stage, r.item }; });
 			}
 			return table;
 		}
@@ -392,7 +439,7 @@ namespace QuestClassifierGame
 			}
 			g->dev = Config::Get().devChannel;
 			g->world.scenesRead = false;
-			auto fragments = StageFragments();
+			auto fragments = StageFragments(g->tableLocked, g->tableCut);
 			std::map<std::string, std::set<Form>, QuestFacts::CaseLess> attached;  // script -> the quests it is bound to
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
 				if (!quest) {
@@ -430,6 +477,12 @@ namespace QuestClassifierGame
 				info.scripts = BoundTo(*vm, quest, facts);
 				facts.scripts = info.scripts;
 				g->bound += !info.scripts.empty();
+				if (g->tableCut) {
+					// named as a script that could not be read: a stage of the quest, or a verdict that reaches it, is unknown
+					constexpr std::string_view cut = "(the game's stage fragments, not all copied)";
+					facts.scripts.emplace_back(cut);
+					g->world.unread.emplace(cut);
+				}
 				for (const auto& s : info.scripts) {
 					attached[s].insert(form);  // its own scripts only, as questscan's NoteScripts: a fragment script names no quest
 				}
@@ -778,6 +831,7 @@ namespace QuestClassifierGame
 		void Begin()
 		{
 			std::unique_ptr<Gathered> g;
+			const auto                start = Clock::now();  // Gather runs on the main thread: the frame waits for it
 			try {
 				g = Gather();
 			} catch (const std::exception& e) {
@@ -785,8 +839,11 @@ namespace QuestClassifierGame
 				SetProgress("failed reading the quests");
 				return;
 			}
-			REX::INFO("QuestClassifier: at the first game loaded, {} of {} quests have scripts bound{}; {} have stage fragments in the game's table, {} with their fragment script's properties",
-				g->bound, g->quests.size(), g->bound ? "" : " (none: every verdict is unknown)", g->withFragments, g->fragmentProperties);
+			const auto took = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+			const auto locked = std::chrono::duration_cast<std::chrono::microseconds>(g->tableLocked).count();
+			REX::INFO("QuestClassifier: at the first game loaded, {} of {} quests have scripts bound{}; {} have stage fragments in the game's table{}, {} with their fragment script's properties; read on the main thread in {} us, the fragment table locked for {} us of it",
+				g->bound, g->quests.size(), g->bound ? "" : " (none: every verdict is unknown)", g->withFragments,
+				g->tableCut ? " (it kept growing and was not all copied: every verdict is unknown)" : "", g->fragmentProperties, took, locked);
 			SetProgress("judging");
 			std::scoped_lock lock{ workerLock };
 			if (stopping) {
