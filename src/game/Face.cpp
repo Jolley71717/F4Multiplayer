@@ -471,9 +471,11 @@ namespace Face
 			return;
 		}
 		++rebuilds;
-		// Everything built again on the engine's next update of it (queued, not from inside our frame), head included:
-		// LooksMenu asks the same after editing an NPC's face.
-		a_actor->Reset3D(true, 0, true, 0);
+		// Everything built again, head included (LooksMenu asks the same after editing an NPC's face), now, from our frame: not
+		// queued. Queued, it ran in the engine's task drain (+BD7240 -> +C35690), which removes all its parts (+CA2550 ->
+		// +358900) after letting go of the scene walk's references to its nodes and before waiting for that walk: a part
+		// freed under the walk. Our frame runs after the drain's wait.
+		a_actor->Reset3D(true, 0, false, 0);
 	}
 
 	void Built(std::uint32_t a_playerId, std::uint32_t a_actorId)

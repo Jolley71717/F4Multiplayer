@@ -626,6 +626,7 @@ namespace RemotePlayers
 		std::uint32_t   spawns = 0;          // stand-ins placed
 		std::uint32_t   unseenSaid = 0;      // friends near us with no stand-in for StandInDraw::DRAW_WAIT, said
 		std::uint32_t   unseenRebuilds = 0;  // stand-ins near us not shown for that long, asked to build their 3D again
+		std::uint32_t   unseenHeld = 0;      // ... whose rebuild waited, as the engine would drop one asked then (StandInDraw::kRebuildHeld)
 		std::uint32_t   unseenReplaced = 0;  // ... placed again after that
 		std::uint32_t   unseenPlain = 0;     // ... placed again plain after that
 		std::uint32_t   unseenKept = 0;      // ... left unseen, no try left
@@ -2064,6 +2065,13 @@ namespace RemotePlayers
 			a_player.actor = {};
 			a_player.faceWatch = {};  // the next one is watched afresh
 			a_player.root3D = {};
+		}
+
+		// A rebuild asked now would be dropped by the engine (StandInDraw::Facts::rebuildHeld): no AI process, no 3D, or its
+		// model still loading in the background (TESObjectREFR::modelState 1).
+		bool RebuildHeld(RE::Actor* a_actor)
+		{
+			return !a_actor->currentProcess || !a_actor->Get3D() || a_actor->modelState == 1;
 		}
 
 		// The stand-in is asked to build its 3D again (queued: the engine loads the new one in the background). Said and kept
@@ -3812,10 +3820,10 @@ namespace RemotePlayers
 			}
 			const auto cell = a_actor->GetParentCell();
 			const auto root = a_actor->Get3D();
-			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={}", a_actor->GetFormID(),
+			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={} process={} modelState={}", a_actor->GetFormID(),
 				a_remote.draw.plain ? " plain" : "", cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? "" : " (not drawn)", root != nullptr, a_facts.culled, a_facts.fade, a_facts.scale,
 				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_facts.away, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
-				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, a_remote.downed, a_remote.inPowerArmor, a_remote.menu);
+				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, a_remote.downed, a_remote.inPowerArmor, a_remote.menu, a_actor->currentProcess != nullptr, static_cast<int>(a_actor->modelState));
 		}
 
 		// A friend who stands near us (by their newest state, what the compass goes by) and is not shown, whatever the way: said,
@@ -3849,6 +3857,7 @@ namespace RemotePlayers
 						root->fadeAmount = 0.0f;
 					}
 					facts.busy = Equipment::InPowerArmor(actor) || a_remote.inPowerArmor;
+					facts.rebuildHeld = RebuildHeld(actor);
 					facts.cellDrawn = cell && cell->IsAttached();
 					facts.has3D = root != nullptr;
 					facts.culled = root && root->GetAppCulled();
@@ -3882,6 +3891,10 @@ namespace RemotePlayers
 				++unseenRebuilds;
 				REX::WARN("RemotePlayers: player {} is near us and not shown: {}; asked the engine to build its 3D again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
 				AskRebuild(a_remote, actor, a_now);
+				break;
+			case StandInDraw::Then::kRebuildHeld:
+				++unseenHeld;
+				REX::INFO("RemotePlayers: player {} is near us and not shown: {}; rebuild waits: the engine would drop one asked now ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
 				break;
 			case StandInDraw::Then::kReplace:
 				++unseenReplaced;
@@ -3966,8 +3979,13 @@ namespace RemotePlayers
 				StandInDraw::Restart(player.draw);
 				DeleteActor(player);
 			}
+		} else if (a_mode == "reset") {
+			// For the rig: every friend's watch as a load leaves it, budgets full (StandInDraw::Afresh).
+			for (auto& [id, player] : players) {
+				StandInDraw::Afresh(player.draw);
+			}
 		} else if (!a_mode.empty()) {
-			return "usage: standindraw [off|once|hold|fade]";
+			return "usage: standindraw [off|once|hold|fade|reset]";
 		}
 		const auto now = Clock::now();
 		std::string out = std::format("standindraw: {} (unseen said/rebuilt/placed again/plain/left={}/{}/{}/{}/{} retried={} capped={} movedOn={} apart={})",
@@ -4009,6 +4027,7 @@ namespace RemotePlayers
 
 	void Update()
 	{
+		Drop3D::Frame();  // the roots held through the engine's last task drain are let go of (Drop3D::Hold)
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto localCell = player ? player->GetParentCell() : nullptr;
 		const bool loading = Hud::LoadingScreenUp();
@@ -4604,9 +4623,9 @@ namespace RemotePlayers
 			out += std::format(" held={}/{} ahead={}", heldFrames, movingFrames, aheadFrames);
 			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
 				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
-			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
-				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced,
-					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
+			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain || unseenHeld) {
+				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={} unseenHeld={}", unseenSaid, unseenRebuilds, unseenReplaced,
+					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart, unseenHeld);
 			}
 			if (settleCapped || rebuildsIn || goneWithCell || lostButThere || lostOther || treeAgain) {
 				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={} lostButThere={} lostOther={} treeAgain={}", rebuildsIn, settleCapped, goneWithCell,

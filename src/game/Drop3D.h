@@ -29,6 +29,18 @@ namespace Drop3D
 	// Addresses only: what they name is read for the walk and nothing else.
 	std::size_t Nodes(RE::NiAVObject* a_root, std::span<std::uintptr_t> a_out, bool& a_capped);
 
+	// a_ref's 3D is about to be dropped or swapped by work the engine queues (a disable, a switch into a power armor frame, an
+	// update of its model): its root is held until HOLD_FRAMES of our frames have passed, so that nothing under it is freed in
+	// the engine's task drain. That drain (DynamicJobList's step +BD7240) first lets go of the scene walk's own references to
+	// its nodes (+4C18D0) and runs the queued tasks (+C35690) before it waits for the walk (+16884A0): a node whose last
+	// reference a task drops there is freed while the walk (+4C1A30 -> +4E5E70) may still read it. Our frames run after that
+	// wait, so the hold ends where nothing walks it. Note holds too. Main thread only (else not held).
+	void Hold(RE::TESObjectREFR* a_ref);
+
+	// Once a frame of ours, main thread: lets go of the roots held HOLD_FRAMES frames ago.
+	void Frame();
+	constexpr std::uint32_t HOLD_FRAMES = 2;
+
 	// For the crash report only: read on the crashing thread, never locked.
 	const Journal& ForCrash();
 

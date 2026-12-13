@@ -734,3 +734,23 @@ TEST("StandInDraw: the dev's restart (standindraw off) forgets what was tried bu
 	Afresh(track);
 	CHECK(FreshInWindow(track, t0 + 21min) == 0);
 }
+
+TEST("StandInDraw: a rebuild the engine would drop now waits, said once; asked once it would not; skipped after REBUILD_HELD_MOST")
+{
+	auto held = Culled();
+	held.rebuildHeld = true;  // its model still loading in the background (modelState 1): Reset3D would be thrown away
+	Track track;
+	Placed(track);
+	CHECK(Frame(track, held, t0) == Then::kNothing);
+	CHECK(Frame(track, held, t0 + DRAW_WAIT) == Then::kRebuildHeld);
+	CHECK(Frame(track, held, t0 + DRAW_WAIT + 1s) == Then::kNothing);  // said once
+	CHECK(Frame(track, Culled(), t0 + DRAW_WAIT + 2s) == Then::kRebuild);  // the load is done: asked now
+
+	// held past REBUILD_HELD_MOST: no rebuild asked, straight on to a fresh stand-in
+	Track stuck;
+	Placed(stuck);
+	CHECK(Frame(stuck, held, t0) == Then::kNothing);
+	CHECK(Frame(stuck, held, t0 + DRAW_WAIT) == Then::kRebuildHeld);
+	CHECK(Frame(stuck, held, t0 + DRAW_WAIT + REBUILD_HELD_MOST - 1ms) == Then::kNothing);
+	CHECK(Frame(stuck, held, t0 + DRAW_WAIT + REBUILD_HELD_MOST) == Then::kReplace);
+}

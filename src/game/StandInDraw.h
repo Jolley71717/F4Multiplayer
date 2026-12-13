@@ -47,6 +47,9 @@ namespace StandInDraw
 	// each fresh stand-in, the spell started over each time, and a fresh one was placed every 12 s for as long as they stood
 	// there (six in the minute before a crash, 0.29.10). Now that place takes two fresh stand-ins, the last plain, then is left.
 	constexpr auto SEEN_HOLD = std::chrono::seconds(3);
+	// A rebuild the engine would drop if asked now (Facts::rebuildHeld) is asked once it would not, for at most this long; then the
+	// step is skipped for a fresh stand-in.
+	constexpr auto REBUILD_HELD_MOST = std::chrono::seconds(10);
 	// Left as it is, the friend could stay unseen for as long as both stood near (players took that for a broken mod), so it is
 	// not left for good:
 	//   - while they stay near the spot, a fresh stand-in is placed again every RETRY_AFTER (not rebuilt first: each retry is one
@@ -105,6 +108,12 @@ namespace StandInDraw
 		bool  placed = false;       // a stand-in stands for them
 		bool  spawnFailed = false;  // ... none, and placing one has failed since the last one stood
 		bool  busy = false;         // its 3D is a power armor frame's (or it is on its way into one): not looked at
+		// A rebuild asked now would be dropped by the engine: its model is still loading (modelState 1), or it has no AI process
+		// or no 3D. Actor::Reset3D (+C742F0) queues task 0x19, which runs +CA2550: that returns at once with no process (+0x300)
+		// or no 3D, and AIProcess::Update3dModel (+D02600) returns at once while the model loader holds the reference
+		// (TESObjectREFR::modelState == 1, +2C6E60). Nothing asks again: the rebuild never came (rig batch A3, on two stand-ins
+		// placed just before).
+		bool  rebuildHeld = false;
 		bool  cellDrawn = false;    // it is in a cell the engine draws
 		bool  has3D = false;        // its 3D is loaded
 		bool  culled = false;       // ... with its root culled
@@ -196,6 +205,7 @@ namespace StandInDraw
 		kNothing,
 		kSay,      // none stands, for a reason of the game's or ours: said once
 		kRebuild,  // ask the engine to build its 3D again
+		kRebuildHeld,  // a rebuild is due but the engine would drop it now (Facts::rebuildHeld): waited for, said once
 		kReplace,  // place a fresh stand-in
 		kPlain,    // place a fresh one, plain (or, none standing, the next one)
 		kGiveUp,   // left as it is, said once
@@ -240,6 +250,8 @@ namespace StandInDraw
 		Clock::time_point unseenSince{};
 		bool              said = false;     // none standing was said in this spell
 		bool              rebuilt = false;  // this stand-in was asked to build its 3D again
+		bool              heldSaid = false;  // its rebuild waited for the engine (kRebuildHeld) in this spell, since heldSince
+		Clock::time_point heldSince{};
 		int               replaces = 0;     // fresh stand-ins placed in this spell
 		bool              plain = false;    // theirs are placed plain
 		bool              gaveUp = false;   // said once
@@ -297,6 +309,7 @@ namespace StandInDraw
 		a_track.retries = 0;
 		a_track.spotSet = false;
 		a_track.rebuilt = false;
+		a_track.heldSaid = false;
 	}
 
 	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD. One
@@ -306,6 +319,7 @@ namespace StandInDraw
 		a_track.seeing = false;
 		a_track.unseen = false;
 		a_track.rebuilt = a_track.gaveUp;
+		a_track.heldSaid = false;
 		a_track.had3D = false;
 		a_track.hadCell = false;
 	}
@@ -416,6 +430,18 @@ namespace StandInDraw
 			a_track.said = true;
 			a_track.acted = true;
 			return Then::kSay;
+		}
+		if (!a_track.rebuilt && a_facts.rebuildHeld) {
+			if (!a_track.heldSaid) {
+				a_track.heldSaid = true;
+				a_track.heldSince = a_now;
+				a_track.acted = true;
+				return Then::kRebuildHeld;
+			}
+			if (a_now - a_track.heldSince < REBUILD_HELD_MOST) {
+				return Then::kNothing;
+			}
+			a_track.rebuilt = true;  // held too long: no rebuild asked, straight on to a fresh stand-in
 		}
 		if (!a_track.rebuilt) {
 			a_track.rebuilt = true;

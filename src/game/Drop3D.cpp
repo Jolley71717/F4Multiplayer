@@ -4,6 +4,8 @@
 
 #include <array>
 #include <format>
+#include <utility>
+#include <vector>
 
 namespace Drop3D
 {
@@ -19,6 +21,12 @@ namespace Drop3D
 		std::uint32_t rebuildsNotRun = 0;   // stand-ins disabled with the very tree they had when asked to rebuild it
 		std::uint32_t rebuiltSameRoot = 0;  // ... with all of it new but the root at the old address
 		constexpr std::uint32_t LOG_MOST = 300;
+
+		// Roots held through the engine's next task drain (Hold), with the frame of ours each was held in.
+		std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, std::uint64_t>> held;
+		std::uint64_t frames = 0;
+		std::uint32_t heldEver = 0;
+		std::uint32_t heldMost = 0;
 
 		template <std::size_t N>
 		void Walk(RE::NiAVObject* a_root, Drop3DJournal::Entry<N>& a_entry)
@@ -64,6 +72,23 @@ namespace Drop3D
 		return count;
 	}
 
+	void Hold(RE::TESObjectREFR* a_ref)
+	{
+		const auto root = a_ref && MainThread::IsMain() ? a_ref->Get3D() : nullptr;
+		if (!root) {
+			return;
+		}
+		held.emplace_back(RE::NiPointer<RE::NiAVObject>(root), frames);
+		++heldEver;
+		heldMost = (std::max)(heldMost, static_cast<std::uint32_t>(held.size()));
+	}
+
+	void Frame()
+	{
+		++frames;
+		std::erase_if(held, [](const auto& a_held) { return a_held.second + HOLD_FRAMES <= frames; });
+	}
+
 	void Note(Drop3DJournal::What a_what, RE::TESObjectREFR* a_ref, std::uint32_t a_player, std::optional<std::chrono::steady_clock::duration> a_sinceRebuild)
 	{
 		if (!a_ref) {
@@ -74,6 +99,7 @@ namespace Drop3D
 			++offMain;  // the flush before a save or load, on the load's thread when the main thread is late (RunBeforeSaveOrLoad)
 		}
 		++noted;
+		Hold(a_ref);
 		const auto root = a_ref->Get3D();
 		auto&      entry = journal.Begin();
 		entry.atMs = Drop3DJournal::NowMs();
@@ -131,6 +157,7 @@ namespace Drop3D
 
 	std::string Describe()
 	{
-		return std::format("drop3d: noted={} offMain={} rebuildsNotRun={} rebuiltSameRoot={}", noted, offMain, rebuildsNotRun, rebuiltSameRoot);
+		return std::format("drop3d: noted={} offMain={} rebuildsNotRun={} rebuiltSameRoot={} held={} heldEver={} heldMost={}", noted, offMain, rebuildsNotRun, rebuiltSameRoot,
+			held.size(), heldEver, heldMost);
 	}
 }

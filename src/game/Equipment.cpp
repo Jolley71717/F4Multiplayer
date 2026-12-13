@@ -1,4 +1,5 @@
 #include "game/Equipment.h"
+#include "game/Drop3D.h"
 
 #include "MainThread.h"
 #include "Protocol.h"
@@ -1947,6 +1948,10 @@ namespace Equipment
 		if (const auto owner = OriginalBase(a_actor)) {
 			setOwner(a_frame, owner);
 		}
+		// The switch-in queues the actor's model update and the frame's disable for the engine's task drain: both 3Ds held
+		// through it (Drop3D::Hold).
+		Drop3D::Hold(a_actor);
+		Drop3D::Hold(a_frame);
 		static REL::Relocation<void (*)(RE::Actor&, RE::TESObjectREFR*, bool)> switchIn{ SWITCH_INTO_POWER_ARMOR };
 		switchIn(*a_actor, a_frame, false);
 		return PowerArmorFrameOf(a_actor).get() == a_frame;
@@ -2039,8 +2044,10 @@ namespace Equipment
 		if (InPowerArmor(a_actor)) {
 			return PowerArmorState(a_actor) == 4 ? ExitResult::kWaiting : ExitResult::kFailed;
 		}
-		// Its own 3D back now, as the switch-in has the power armor one built (the transfer flagged it for rebuilding).
+		// Its own 3D back, as the switch-in has the power armor one built (the transfer flagged it for rebuilding): queued for
+		// the engine's task drain by Update3dModel (+D02600), so the 3D it replaces is held through it (Drop3D::Hold).
 		if (process && a_actor->Get3D()) {
+			Drop3D::Hold(a_actor);
 			update3d(process, a_actor, true);
 		}
 		return ExitResult::kOut;
