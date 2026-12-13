@@ -77,6 +77,10 @@ namespace LootSync
 		virtual bool                   QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) = 0;
 		// Puts another player's change into the world (removeitem takes what is there).
 		virtual void                   Apply(const Protocol::ContainerChange& a_change) = 0;
+		// Takes the session's share out of a copy that goes (CopyGoing, a_change.count < 0), there and then: right after, the
+		// copy is deleted and what is left in it moved into our player's pockets or the copy kept of its piece
+		// (InventoryStacks::MoveAll), before a queued console removeitem would land. Apply, by default.
+		virtual void                   TakeOutNow(const Protocol::ContainerChange& a_change) { Apply(a_change); }
 
 		// Shared storage (StorageView.h): who keeps the holder's true copy. Nobody, by default (no rule).
 		virtual StorageView::Keeper           Keeper(std::uint32_t) { return StorageView::Keeper::kNone; }
@@ -698,7 +702,7 @@ namespace LootSync
 			for (const auto& [item, count] : share.items) {
 				const auto have = CountOf(a_local, item, a_world);
 				if (const auto take = (std::min)(have, count); take > 0) {
-					a_world.Apply({ a_local, item, -static_cast<std::int32_t>((std::min<std::int64_t>)(take, Protocol::MAX_ITEM_COUNT)) });
+					a_world.TakeOutNow({ a_local, item, -static_cast<std::int32_t>((std::min<std::int64_t>)(take, Protocol::MAX_ITEM_COUNT)) });
 					++out.taken;
 				}
 			}
