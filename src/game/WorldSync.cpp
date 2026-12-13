@@ -23,6 +23,7 @@
 #include "game/Equipment.h"
 #include "game/FloraShare.h"
 #include "game/FoundDead.h"
+#include "game/GearFacts.h"
 #include "game/GameStop.h"
 #include "game/HealthShare.h"
 #include "game/Hud.h"
@@ -1809,7 +1810,10 @@ namespace WorldSync
 
 		EquipWatcher equipWatcher;
 
-		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
+		// FeaturedItem (FeaturedItem_DO): personal loot, each player takes their own copy (LootScope::IsPersonal). Not only
+		// bobbleheads and magazines: by design it also covers the gear that carries it, Grognak's axe, the Cryolator, the
+		// Silver Shroud costume and Creation Club items (the Halloween hat, a power armor helmet), 2026-12-12.
+		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;
 
 		// What kind of item a base form is, for LootScope (the quest-alias fact is the holder's, see
 		// HoldsAsQuestItem).
@@ -1857,6 +1861,7 @@ namespace WorldSync
 			}
 			const auto keywords = a_item->As<RE::BGSKeywordForm>();
 			facts.featured = keywords && keywords->HasKeywordID(FEATURED_ITEM_KEYWORD);
+			GearFacts::ShadowLoot(a_item, facts);  // shadow mode: the gear class's LootScope facts beside these
 			return facts;
 		}
 

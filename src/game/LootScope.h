@@ -34,7 +34,7 @@ namespace LootScope
 	struct ItemFacts
 	{
 		Item kind = Item::kOther;
-		bool featured = false;    // the FeaturedItem keyword: bobbleheads and magazines
+		bool featured = false;    // the FeaturedItem keyword: bobbleheads and magazines, and by design the gear that carries it (Grognak's axe, the Cryolator, the Silver Shroud, Creation Club items)
 		bool questAlias = false;  // the holder's stack of it fills a quest alias (only known for a take, and only on the receiver)
 	};
 

@@ -324,7 +324,10 @@ namespace Drops
 
 		using ItemCopies::KindOf;
 
-		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
+		// FeaturedItem (FeaturedItem_DO): personal loot, each player takes their own copy (LootScope::IsPersonal). Not only
+		// bobbleheads and magazines: by design it also covers the gear that carries it, Grognak's axe, the Cryolator, the
+		// Silver Shroud costume and Creation Club items (the Halloween hat, a power armor helmet), 2026-12-12.
+		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;
 
 		bool Featured(const RE::TESForm* a_form)
 		{
