@@ -92,8 +92,17 @@
 # the HUD put in memory mode), by their fragment, a script they call, a stage they set or a scene they start (ImodScan in
 # tools/questscan.cs says how): what src/game/StageRules.h's SOLO rows were checked against (Kellogg's memory's
 # PausedImod, MQ203 100 and 120, stays on in a friend's game that never runs the memory's way out).
+# With -Facts -Quests 'Edid:stage,stage;Edid' (or all): for those stages (every stage of a quest named alone; with all, of
+# every quest shared by its type, a finale or a dialogue quest), the facts the plugin's classifier (common/QuestClassifier.h)
+# walks and this scan's verdicts on them (-Moves' walk, -Rules' wait, -Hostile's rows with no hand input), what
+# tests/QuestClassifierTests.cpp checks the C++ walk against. They hold the game's script code as the walk reads it, so they
+# are written outside the repository: to %TEMP%\F4MP-QuestFacts.txt (or -Out, which may not be in the repository but for its
+# build folder); -PexOut <folder> copies the recorded scripts' .pex there too. With -Verdicts as well, only each stage's
+# decision inputs and verdicts (the calls it reaches with the forms they touch, unordered; the verdicts), written to
+# tests/data/QuestVerdicts.txt (or -Out). FactScan in tools/questscan.cs says what is recorded.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
 	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$WorkshopObjectives, [switch]$Imods,
+	[switch]$Facts, [switch]$Verdicts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.cs')) -ReferencedAssemblies System.Core -Language CSharp
@@ -107,6 +116,22 @@ if ($DisabledParents) {
 $filter = Join-Path $PSScriptRoot '..\src\game\QuestFilter.h'
 $radiants = Join-Path $PSScriptRoot '..\src\game\RadiantRules.h'
 $stageRules = Join-Path $PSScriptRoot '..\src\game\StageRules.h'
+if ($Facts) {
+	$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\') + '\'
+	if (-not $PSBoundParameters.ContainsKey('Out')) {
+		$Out = if ($Verdicts) { Join-Path $repo 'tests\data\QuestVerdicts.txt' } else { Join-Path ([IO.Path]::GetTempPath()) 'F4MP-QuestFacts.txt' }
+	}
+	$Out = [IO.Path]::GetFullPath($Out)
+	foreach ($path in @($Out, $(if ($PexOut) { [IO.Path]::GetFullPath($PexOut) + '\' }))) {
+		if (-not $Verdicts -and $path -and $path.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase) -and -not $path.StartsWith($repo + 'build\', [StringComparison]::OrdinalIgnoreCase)) {
+			throw "-Facts writes the game's script code: $path is in the repository (write it outside it, or under build)"
+		}
+	}
+	$text = [FactScan]::Run($Data, [string[]]$Quests, $(if ($Verdicts) { '' } else { $PexOut }), -not $Verdicts)
+	[IO.File]::WriteAllText($Out, $text)  # ASCII, CRLF
+	"# wrote $Out ($($text.Length) bytes)"
+	return
+}
 if ($WorkshopObjectives) { [WorkshopObjectiveScan]::Run($Data); return }
 if ($Imods) { [ImodScan]::Run($Data); return }
 if ($Function) { [MoveScan]::Dump($Data, $Function); return }
