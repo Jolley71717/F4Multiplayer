@@ -5416,7 +5416,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   carries the sender's weather region and where it stands (`WorldTime::region`, `x`, `y`). The weather region is the
   game's own: the one it picked for the player on entering the cell (`PlayerRegionState`, +DA6DD0, ID 2233969), which
   its sky runs (`Sky::UpdateWeather`, +6BC5E0, ID 2208848). A forced weather clears that pick (`Sky::ForceWeather`,
-  +6BFCE0, ID 2208861), so where the game holds none the plugin makes the same pick where the player stands: of the
+  +6BFCE0, ID 2208861; a follower's snap does), so the plugin keeps the pick it read for that cell, and only where none
+  was read in the cell makes the same pick where the player stands: of the
   cell's region list (`TESObjectCELL::GetRegionList`, ID 2200265), in order, the regions not deleted, of the cell's
   worldspace (or none), whose area holds the player's position (the game's own test, +3F6E70, ID 2196424) and that have
   weather data; the first of them, replaced only by an override region over one that isn't or, alike in that, by a

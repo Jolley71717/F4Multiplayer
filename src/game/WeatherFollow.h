@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <vector>
 
 // How a follower's sky takes the host's weather (src/game/WorldClock.cpp), kept free of the game so it is unit tested
 // (tests/WeatherFollowTests.cpp).
@@ -113,6 +114,91 @@ namespace WeatherFollow
 		}
 		return best ? best->id : 0;
 	}
+
+	// A node of the game's singly linked lists (BSSimpleList: a cell's region list, a region's point lists and its data
+	// list): the item, then the next node. The pick (+DA6DD0, ID 2233969) walks each until a node or its item is null.
+	template <class T>
+	struct ListNode
+	{
+		T               item;
+		const ListNode* next;
+	};
+
+	// Calls a_each on each item of the list from a_head, as the pick walks it, until a_each returns true; whether one did.
+	template <class T, class Each>
+	bool AnyListed(const ListNode<T>* a_head, Each&& a_each)
+	{
+		for (auto node = a_head; node && node->item; node = node->next) {
+			if (a_each(node->item)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// What the pick reads of a region before its area and its data.
+	struct RegionEntry
+	{
+		std::uint32_t id = 0;
+		bool          deleted = false;     // TESForm::formFlags 0x20
+		std::uint32_t worldspace = 0;      // TESRegion::worldSpace (0: none, any worldspace's)
+		bool          hasArea = false;     // TESRegion::pointLists set and not an empty list
+	};
+
+	// The pick (+DA6DD0, ID 2233969) over a cell's region entries in the list's order, for a cell of a_worldspace:
+	// a deleted region, another worldspace's and one with no area are skipped; then a region counts only when a_holds
+	// says its area holds the position, and has weather data when a_weather returns it (priority, override). Ranked by
+	// WeatherRegion. a_holds and a_weather are asked only of regions that get that far, as in the game.
+	template <class Entries, class Holds, class Weather>
+	[[nodiscard]] std::uint32_t PickRegion(const Entries& a_entries, std::uint32_t a_worldspace, Holds&& a_holds, Weather&& a_weather)
+	{
+		std::vector<RegionCandidate> candidates;
+		for (const auto& entry : a_entries) {
+			const RegionEntry& region = entry;
+			if (region.deleted || (region.worldspace != 0 && region.worldspace != a_worldspace) || !region.hasArea ||
+				!a_holds(entry)) {
+				continue;
+			}
+			if (const std::optional<RegionCandidate> weather = a_weather(entry)) {
+				candidates.push_back({ region.id, weather->priority, weather->override });
+			}
+		}
+		return WeatherRegion(candidates);
+	}
+
+	// Our weather region from the game's stored pick. The game picks on entering a cell (at the position it entered at)
+	// and keeps that pick until the next cell, but a forced weather (Sky::ForceWeather, +6BFCE0, ID 2208861: our
+	// follower's snap) clears it. So the last stored pick is remembered for the cell it was read in, and only where none
+	// was read in this cell is the pick made at our position instead.
+	class RegionMemory
+	{
+	public:
+		// a_cell: our exterior cell's form id; a_stored: the game's stored pick now (0: none); a_pick: the pick made where
+		// we stand, asked only when needed.
+		template <class Pick>
+		std::uint32_t Region(std::uint32_t a_cell, std::uint32_t a_stored, Pick&& a_pick)
+		{
+			if (a_cell != cell) {
+				cell = a_cell;  // another cell: the pick kept was the last one's
+				kept = 0;
+			}
+			if (a_stored != 0) {
+				kept = a_stored;
+			}
+			return kept != 0 ? kept : a_pick();
+		}
+
+		// Inside, a load, the session's end: nothing kept.
+		void Forget()
+		{
+			cell = 0;
+			kept = 0;
+		}
+
+	private:
+		std::uint32_t cell = 0;
+		std::uint32_t kept = 0;
+	};
 
 	// Where a weather region can't be read on either side (a cell with none), the host's weather is followed within this of
 	// it instead: three exterior cells (4096 units each), about a region's edge to its middle in the Commonwealth's smaller
