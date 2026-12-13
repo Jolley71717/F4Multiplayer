@@ -295,6 +295,84 @@ TEST("EngineDrive: a placed frame after one the engine moved glides on from wher
 	CHECK(Near(step.error, 60.0f + 400.0f * FRAME, 0.5f));  // measured from the body
 }
 
+TEST("EngineDrive: a jump is put on its path before the engine's step: past the jump distance either way, a new space, a new body")
+{
+	EngineDrive::Tuning tuning;
+	const Vec           here{ 100.0f, -50.0f, 20.0f };
+	const auto          off = [&](float a_x, float a_y, float a_z) { return Vec{ here.x + a_x, here.y + a_y, here.z + a_z }; };
+	// Within the jump distance: Plan's to decide (its own snaps at 128/160 u, a stall).
+	CHECK(EngineDrive::Arrival(here, here, true, true, tuning) == EngineDrive::Snap::kNone);
+	CHECK(EngineDrive::Arrival(here, off(tuning.jump - 1.0f, 0.0f, 0.0f), true, true, tuning) == EngineDrive::Snap::kNone);
+	CHECK(EngineDrive::Arrival(here, off(0.0f, 0.0f, -(tuning.jump - 1.0f)), true, true, tuning) == EngineDrive::Snap::kNone);
+	// The travel that was taken back: 3417 u across the ground.
+	CHECK(EngineDrive::Arrival(here, off(3392.0f, 410.0f, 0.0f), true, true, tuning) == EngineDrive::Snap::kJump);
+	CHECK(EngineDrive::Arrival(here, off(0.0f, tuning.jump + 1.0f, 0.0f), true, true, tuning) == EngineDrive::Snap::kJump);
+	CHECK(EngineDrive::Arrival(here, off(0.0f, 0.0f, tuning.jump + 1.0f), true, true, tuning) == EngineDrive::Snap::kJump);
+	CHECK(EngineDrive::Arrival(here, off(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f), true, true, tuning) == EngineDrive::Snap::kJump);
+	// A new space or a new body, however near: a door, a fresh stand-in's 3D, a rebuilt one.
+	CHECK(EngineDrive::Arrival(here, here, false, true, tuning) == EngineDrive::Snap::kSpace);
+	CHECK(EngineDrive::Arrival(here, here, true, false, tuning) == EngineDrive::Snap::kFresh);
+	CHECK(EngineDrive::Arrival(here, off(5000.0f, 0.0f, 0.0f), false, false, tuning) == EngineDrive::Snap::kSpace);
+	// The jump is the default's: the glide's own snap distance.
+	CHECK(Near(EngineDrive::DEFAULT.jump, 256.0f));
+	CHECK(EngineDrive::DEFAULT.jump > EngineDrive::DEFAULT.snapXY);
+	CHECK(std::string_view{ EngineDrive::Name(EngineDrive::Snap::kJump) } == "jump");
+	CHECK(std::string_view{ EngineDrive::Name(EngineDrive::Snap::kSpace) } == "space");
+	CHECK(std::string_view{ EngineDrive::Name(EngineDrive::Snap::kFresh) } == "fresh");
+}
+
+TEST("EngineDrive: only a jump starts the drive again at rest; Plan's snaps keep the path's velocity")
+{
+	CHECK(EngineDrive::Jumped(EngineDrive::Snap::kJump));
+	CHECK(EngineDrive::Jumped(EngineDrive::Snap::kSpace));
+	CHECK(EngineDrive::Jumped(EngineDrive::Snap::kFresh));
+	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kNone));
+	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kStall));
+	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFar));
+	CHECK(!EngineDrive::Jumped(EngineDrive::Snap::kFarUp));
+}
+
+TEST("EngineDrive: a puppet with no 3D or character controller is not given to the engine's step")
+{
+	EngineDrive::Facts facts{ .live = true, .gliding = true, .started = true };
+	facts.body = false;
+	CHECK(EngineDrive::Decide(facts) == EngineDrive::Who::kNoBody);
+	facts.again = true;  // no body: nothing the engine's step could have moved this frame either
+	CHECK(EngineDrive::Decide(facts) == EngineDrive::Who::kNoBody);
+	facts.live = false;
+	CHECK(EngineDrive::Decide(facts) == EngineDrive::Who::kOurs);
+	facts = { .live = true, .gliding = true, .started = false };
+	facts.body = false;
+	CHECK(EngineDrive::Decide(facts) == EngineDrive::Who::kOurs);  // not started: our update puts it there first anyway
+}
+
+TEST("EngineDrive: a jump's snaps are counted by cause, with the step's")
+{
+	EngineDrive::Counts counts;
+	EngineDrive::Step   step;
+	step.error = 3416.9f;
+	step.snap = EngineDrive::Snap::kJump;
+	counts.Snapped(step);
+	step.error = 0.0f;
+	step.snap = EngineDrive::Snap::kSpace;
+	counts.Snapped(step);
+	step.snap = EngineDrive::Snap::kFresh;
+	counts.Snapped(step);
+	step.snap = EngineDrive::Snap::kStall;
+	counts.Snapped(step);
+	CHECK(counts.snapJump == 1);
+	CHECK(counts.snapSpace == 1);
+	CHECK(counts.snapFresh == 1);
+	CHECK(counts.snapStall == 1);
+	CHECK(counts.snapFar == 0);
+	CHECK(counts.Snaps() == 4);
+	CHECK(Near(counts.maxSnapError, 3416.9f, 0.01f));
+	counts = {};
+	counts.Placed(EngineDrive::Who::kNoBody);
+	CHECK(counts.placedNoBody == 1);
+	CHECK(counts.Any());
+}
+
 TEST("EngineDrive: the counts count what they say")
 {
 	EngineDrive::Counts counts;
