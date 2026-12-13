@@ -16,7 +16,7 @@ namespace ExitTexture
 		constexpr REL::ID TEXTURE_DB{ 4796306 };            // BSResource::EntryDB<BSTextureDB::DBTraits>*, +30E88F8
 		constexpr REL::ID RELEASE_ENTRY{ 2269463 };         // bool(entry): the last reference let go
 		constexpr REL::ID QUEUE_RELEASE{ 2191991 };         // void(database + 0x100, entry)
-		constexpr std::uintptr_t RELEASE_LIST = 0x100;
+		constexpr std::uintptr_t RELEASE_LIST = 0x100;  // F4MPTypes.h: TextureEntryDB_F4MP::releaseList
 
 		void** handle = nullptr;
 		std::uintptr_t* database = nullptr;

@@ -1,5 +1,6 @@
 #include "game/CreationsReply.h"
 
+#include "MainThread.h"
 #include "game/UiMainMenuEntry.h"
 
 #include <atomic>
@@ -32,16 +33,19 @@ namespace CreationsReply
 
 		std::atomic<std::uint32_t> dropped{ 0 };
 
-		// The answer comes on the main thread (Bethesda.net's completions, the crash's thread), where the menus are made,
-		// updated and destroyed: a menu UiMainMenuEntry still has (the main menu, or the pause menu: the same class,
-		// StartMenuBase, the same Call) lives for the whole callback.
+		// The answer came on the main thread in the crash, where the menus are made, updated and destroyed: a menu
+		// UiMainMenuEntry still has (the main menu, or the pause menu: the same class, StartMenuBase, the same Call) then
+		// lives for the whole callback. Bethesda.net's completion thread isn't otherwise known, so a drop says which it was.
 		void DoCallHook(ServerStatusCallback* a_this, void* a_result, void* a_id, const void* a_info)
 		{
-			if (!UiMainMenuEntry::StillThere(a_this->menu)) {
+			// No update seen through our hook (another plugin's that doesn't chain): nothing is known of the menus, and the
+			// game's own behaviour is kept rather than every answer dropped.
+			if (UiMainMenuEntry::UpdatesSeen() && !UiMainMenuEntry::StillThere(a_this->menu)) {
 				// Nothing of the answer is for anyone now: it would show a box or open the Creations or login menu for a menu
 				// that is gone (a load already under way).
 				const auto count = ++dropped;
-				REX::WARN("CreationsReply: Bethesda.net's answer for the Creations menu came after the menu it was asked from had closed; let go ({} so far)", count);
+				REX::WARN("CreationsReply: Bethesda.net's answer for the Creations menu came after the menu it was asked from had closed; let go ({} so far; on the main thread: {})",
+					count, MainThread::IsMain());
 				return;
 			}
 			original(a_this, a_result, a_id, a_info);

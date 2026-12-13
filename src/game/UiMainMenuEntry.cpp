@@ -44,6 +44,8 @@ namespace UiMainMenuEntry
 		};
 		Hooked mainMenu{ "main menu" };
 		Hooked pauseMenu{ "pause menu" };
+		// Whether either update has run here: another plugin that hooks AdvanceMovie and doesn't chain to ours keeps it false.
+		std::atomic<bool> updateSeen{ false };
 
 		std::string label;  // read once at Install, after Text::Load: the menus' update threads only read it
 
@@ -292,6 +294,7 @@ namespace UiMainMenuEntry
 		void MainMenuAdvance(RE::IMenu* a_this, float a_timeDelta, std::uint64_t a_time)
 		{
 			mainMenu.live.store(a_this);
+			updateSeen.store(true);
 			mainMenu.original(a_this, a_timeDelta, a_time);
 			++advances;
 			Apply(mainMenu, a_this);
@@ -300,6 +303,7 @@ namespace UiMainMenuEntry
 		void PauseMenuAdvance(RE::IMenu* a_this, float a_timeDelta, std::uint64_t a_time)
 		{
 			pauseMenu.live.store(a_this);
+			updateSeen.store(true);
 			pauseMenu.original(a_this, a_timeDelta, a_time);
 			++advances;
 			Apply(pauseMenu, a_this);
@@ -330,6 +334,11 @@ namespace UiMainMenuEntry
 	bool StillThere(const RE::IMenu* a_menu)
 	{
 		return a_menu && (mainMenu.live.load() == a_menu || pauseMenu.live.load() == a_menu);
+	}
+
+	bool UpdatesSeen()
+	{
+		return updateSeen.load();
 	}
 
 	void PanelMouse(float a_x, float a_y, bool a_click)

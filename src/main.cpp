@@ -592,12 +592,12 @@ namespace
 			// Quitting ended the server thread without its last save (up to 15 s of kills and loot lost each time).
 			ExitMusic::AtShutdown([] {
 				shutdownStage = true;  // first: a frame message the engine dispatches from here on runs nothing
+				ExitTexture::AtShutdown();  // before the session's: the Pip-Boy light's texture let go while the texture database is surely there
 				try {
 					Session::Shutdown();
 				} catch (const std::exception& e) {
 					REX::ERROR("Session: shutting down: {}", e.what());
 				}
-				ExitTexture::AtShutdown();  // the Pip-Boy light's texture let go while the texture database is still there
 			});
 			CrashWatch::OnDataReady();  // every plugin is in now: which crash logger is loaded, and whether one took the filter
 			CallGuardSetup::LookForHooks("game data ready");  // and which of them hooks a function the call guard guards

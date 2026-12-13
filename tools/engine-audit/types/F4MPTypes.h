@@ -30,12 +30,44 @@ namespace RE
 
 	// The std::function that StartMenuBase's EnterCreationClub hands Bethesda.net's server-status request
 	// (std::_Func_impl_no_alloc<lambda_b4c5b0b43adc9175cc4e5b0308e10dbd, void, BNetResult, unsigned __int64,
-	// BSExternalServerStatusInfo const&>, vtable +253FF98, ID 4824486). The plugin's CreationsReply.cpp keeps the same layout.
+	// BSExternalServerStatusInfo const&>, vtable +253FF98, ID 4824486). Its RTTI name is no C++ name (a template of a
+	// lambda), so the entry has a name of ours. The plugin's CreationsReply.cpp keeps the same layout.
 	struct EnterCreationClubCallback_F4MP
 	{
 		std::uintptr_t vtable;  // 00 set where it is built: StartMenuBase's Call (+B01440, ID 2224526), case 0x2C
 		StartMenuBase* menu;    // 08 the menu (`this` there); copied by its _Copy (+B04930, ID 4483066), read by its _Do_call (+B04960, ID 11752899)
 	};
 	static_assert(offsetof(EnterCreationClubCallback_F4MP, menu) == 0x08);
+	// The size: its _Delete_this (slot 4, +B04950, ID 4483067) frees 0x10 bytes.
 	static_assert(sizeof(EnterCreationClubCallback_F4MP) == 0x10);
+
+	// BSResource::EntryDB<BSTextureDB::DBTraits>, the texture database (one, in static storage, pointer +30E88F8, ID
+	// 4796306; made by +17A33F0, ID 2274872). Overlays that class, which CommonLibF4 lacks; a nested template's RTTI name
+	// is no C++ name, so the entry has a name of ours. For reading only.
+	struct TextureEntryDBReleaseBin_F4MP
+	{
+		std::int32_t   lock;     // 00 a spin lock: taken by +2CB690 (ID 2191991) and +17A79D0 (ID 2274934)
+		std::uint32_t  pad04;
+		std::uintptr_t head;     // 08 the first entry queued (+17A79D0 takes from here)
+		std::uintptr_t tail;     // 10 where the next entry is linked (+2CB690 writes through it, then points it at entry + 0x18)
+	};
+	static_assert(offsetof(TextureEntryDBReleaseBin_F4MP, head) == 0x08);
+	static_assert(offsetof(TextureEntryDBReleaseBin_F4MP, tail) == 0x10);
+	static_assert(sizeof(TextureEntryDBReleaseBin_F4MP) == 0x18);
+
+	struct TextureEntryDB_F4MP
+	{
+		std::uintptr_t                vtable;           // 00000 set by +17A33F0 (ID 2274872) and its destructor +17A6A30 (ID 2274915)
+		std::byte                     pad00008[0xF8];
+		std::uintptr_t                releaseList;      // 00100 the release list: the address the entries' release queue (+2CB690, ID 2191991) is given, by the player's destructor body (+D53D80, ID 2232884) and the exit handler +240A980 (ID 1151058); +17A33F0 sets this first field
+		std::byte                     pad00108[0x225F8];
+		TextureEntryDBReleaseBin_F4MP releaseBins[64];  // 22700 the list's bins: +2CB690 picks one by its next bin index (the list + 0x22600), +17A79D0 empties them
+		std::uint32_t                 nextBin;          // 22D00 the next bin index, 0 to 63 (+2CB690 reads it as the list + 0x22C00; +17A79D0 steps it). The quit crash read it with a null database: 0x22D00
+		std::byte                     pad22D04[0xFC];
+	};
+	static_assert(offsetof(TextureEntryDB_F4MP, releaseList) == 0x100);
+	static_assert(offsetof(TextureEntryDB_F4MP, releaseBins) == 0x22700);
+	static_assert(offsetof(TextureEntryDB_F4MP, nextBin) == 0x22D00);
+	// The size: its deleting destructor (+17A6A30, ID 2274915) frees 0x22E00 bytes.
+	static_assert(sizeof(TextureEntryDB_F4MP) == 0x22E00);
 }

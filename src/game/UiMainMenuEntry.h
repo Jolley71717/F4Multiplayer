@@ -14,6 +14,10 @@ namespace UiMainMenuEntry
 	// menu of the UI, so takes no reference to one. Any thread.
 	[[nodiscard]] bool StillThere(const RE::IMenu* a_menu);
 
+	// Whether either menu's update has run through the hook: until one has (another plugin's AdvanceMovie hook that does
+	// not chain to ours), StillThere knows nothing. Any thread.
+	[[nodiscard]] bool UpdatesSeen();
+
 	// The mouse beside the open multiplayer menu, on the stage both movies share. Any thread. It reaches the main list in that
 	// menu's own update: a row under it is chosen, as a row of the game's own column is; a click on another row closes the
 	// multiplayer menu and presses that row.
