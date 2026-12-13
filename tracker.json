@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T05:04:42+00:00",
+ "updated": "2026-12-13T05:17:07+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -198,7 +198,7 @@
    "title": "Weather follow: pick the weather region exactly as the engine does",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
@@ -218,6 +218,14 @@
    "stage": 7,
    "note": "Shipped in 0.14.0 (2026-11-08, GitHub + Nexus)",
    "pr": 340
+  },
+  {
+   "id": "0tg85",
+   "title": "Downed: the player can't turn the camera while down",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0tgg",
@@ -894,6 +902,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "42nk3",
+   "title": "Play-along bots walk while their follow package says run",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": "Looked into: the run setting never reaches a player character; bots stay at walking pace (~100 u/s)"
   },
   {
    "id": "43s2",
@@ -4653,6 +4669,14 @@
    "note": ""
   },
   {
+   "id": "m78ka",
+   "title": "Quest classifier shadow: derives no move or hostile stages (0 of 201 and 0 of 232 the hand tables know)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "m9vat",
    "title": "Dev channel returns only the first line of a multi-line answer (e.g. destruct near)",
    "kind": "bug",
@@ -6097,6 +6121,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 658
+  },
+  {
+   "id": "ts8lb",
+   "title": "Play-along: a following bot helps its downed leader up",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in a live session: the bots never help a downed leader up"
   },
   {
    "id": "tuu6",
