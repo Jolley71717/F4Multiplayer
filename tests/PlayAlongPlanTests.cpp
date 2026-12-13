@@ -171,8 +171,8 @@ TEST("play-along: the bots close in from near: the follow distance and the speed
 
 TEST("play-along: behind a leader in power armor, distance alone gives the run")
 {
-	// The live rig: radius 350 (the leader in X-01), the leader 821 away, the package at a walk. The bands are distances
-	// from the leader, the same whatever the gap: past runFrom it runs, leader running or not.
+	// Radius 350 (the leader in X-01): the bands are distances from the leader, the same whatever the gap, so past runFrom it
+	// runs, leader running or not. (A "walk at 821" seen live was a stale re-follow line; the status line read 179 then.)
 	const PlayAlongPlan::KeepSettings keep;
 	const float gap = PlayAlongPlan::GapFor(keep, true, false);
 	CHECK(gap == 350.0f);
@@ -583,7 +583,7 @@ TEST("play-along follow: without travel asked for, a leader no walk reaches paus
 	CHECK(bot.Step(START + 10min + 1s, Together()).action == FriendBotPlan::Action::kFollowHost);
 }
 
-TEST("play-along follow: with travel asked for, a fast travel the bot can't walk: the mod's travel, then walking only")
+TEST("play-along follow: with travel asked for, a fast travel the bot can't walk: the mod's travel, then walking only once travels gain nothing")
 {
 	auto bot = Along(2);
 	bot.SetAlong(true, true);
@@ -601,19 +601,21 @@ TEST("play-along follow: with travel asked for, a fast travel the bot can't walk
 	CHECK(bot.Travels() == 1);
 	// Waiting for it to land: no second travel at once.
 	CHECK(bot.Step(START + 5s, gone).action != FriendBotPlan::Action::kTravelToHost);
-	auto t = START + 1s + FriendBotPlan::NO_DOOR_GRACE;
-	for (int i = 2; i <= FriendBotPlan::TRAVEL_TRIES; ++i) {
-		t += FriendBotPlan::TRAVEL_RETRY;
-		CHECK(bot.Step(t, gone).action == FriendBotPlan::Action::kTravelToHost);
-	}
-	// The cap reached: no more travels in this window; it pauses walking only, still on.
-	for (int i = 0; i < 10; ++i) {
+	auto t = START + 1s + FriendBotPlan::NO_DOOR_GRACE + FriendBotPlan::TRAVEL_RETRY;
+	CHECK(bot.Step(t, gone).action == FriendBotPlan::Action::kTravelToHost);
+	// A third asked for within TRAVEL_GAIN of the second, which came within TRAVEL_GAIN of the first: the last two gained
+	// nothing, so no more travels for this follow; it pauses walking only, still on.
+	t += FriendBotPlan::TRAVEL_RETRY;
+	const auto refused = bot.Step(t, gone);
+	CHECK(refused.action == FriendBotPlan::Action::kRelease);
+	CHECK(refused.log.find("no travel, as the last 2 gained nothing (each needed again within 2 min)") != std::string::npos);
+	for (int i = 0; i < 20; ++i) {
 		t += FriendBotPlan::TRAVEL_RETRY;
 		CHECK(bot.Step(t, gone).action != FriendBotPlan::Action::kTravelToHost);
 	}
-	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES);
+	CHECK(bot.Travels() == 2);
 	CHECK(bot.On());
-	CHECK(bot.Pause().find("walking only: the 3 travels allowed in 5 min are used") != std::string::npos);
+	CHECK(bot.Pause().find("walking only: 2 travels in a row gained nothing") != std::string::npos);
 	// A new follow command gives it its travels again.
 	bot.SetAlong(true, true);
 	CHECK(bot.Travels() == 0);
@@ -625,8 +627,9 @@ TEST("play-along follow: the travel cap is 3 in any 5 min, however often the lea
 	bot.SetAlong(true, true);
 	auto far = Together();
 	far.hostHere = false;
+	CHECK(bot.Step(START, Together()).action == FriendBotPlan::Action::kFollowHost);
+	// Travels 130 s apart, each past TRAVEL_GAIN of the last: none counts as wasted.
 	auto t = START;
-	CHECK(bot.Step(t, Together()).action == FriendBotPlan::Action::kFollowHost);
 	for (int i = 1; i <= FriendBotPlan::TRAVEL_TRIES; ++i) {
 		// The leader out of range for the grace: the mod's travel; it lands beside them; they run off again.
 		bot.Step(t + 1s, far);
@@ -634,20 +637,22 @@ TEST("play-along follow: the travel cap is 3 in any 5 min, however often the lea
 		CHECK(bot.Travels() == i);
 		CHECK(bot.Step(t + 30s, Together()).action == FriendBotPlan::Action::kFollowHost);
 		CHECK(bot.Travels() == i);  // reaching the leader gives no travel back
-		t += 1min;
+		if (i < FriendBotPlan::TRAVEL_TRIES) {
+			t += 130s;
+		}
 	}
-	bot.Step(t + 1s, far);
-	const auto capped = bot.Step(t + 1min, far);
+	// A fourth within 5 min of the first (at 9 s; now 299 s): capped.
+	bot.Step(t + 31s, far);
+	const auto capped = bot.Step(t + 39s, far);
 	CHECK(capped.action != FriendBotPlan::Action::kTravelToHost);
 	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES);
 	CHECK(bot.Pause() == "the host's stand-in is not here (walking only: the 3 travels allowed in 5 min are used)");
 	CHECK(bot.On());
 	// Following again once a walk reaches them.
-	CHECK(bot.Step(t + 2min, Together()).action == FriendBotPlan::Action::kFollowHost);
+	CHECK(bot.Step(t + 60s, Together()).action == FriendBotPlan::Action::kFollowHost);
 	// Once the first travel is 5 min old, one may be made again, in the same follow.
-	const auto first = START + 1s + FriendBotPlan::OUT_OF_RANGE_GRACE;
-	bot.Step(first + FriendBotPlan::TRAVEL_WINDOW, far);
-	const auto again = bot.Step(first + FriendBotPlan::TRAVEL_WINDOW + FriendBotPlan::OUT_OF_RANGE_GRACE, far);
+	bot.Step(START + 330s, far);
+	const auto again = bot.Step(START + 330s + FriendBotPlan::OUT_OF_RANGE_GRACE, far);
 	CHECK(again.action == FriendBotPlan::Action::kTravelToHost);
 	CHECK(bot.Travels() == FriendBotPlan::TRAVEL_TRIES + 1);
 }
@@ -735,4 +740,138 @@ TEST("play-along follow: a door that won't take us through: the mod's travel wit
 			CHECK(last.log == "paused: door 00DD0001 did not take us through after 3 tries (walking only: follow N travel allows the mod's travel)");
 		}
 	}
+}
+
+TEST("play-along: the engine's path to the leader: failed searches, a held failure or a partial path's end mean it fails")
+{
+	using State = PlayAlongPlan::PathState;
+	using Watch = PlayAlongPlan::PathWatch;
+	// Two failures in a row, the Travel procedure asking again between: it fails.
+	{
+		Watch watch;
+		CHECK(!watch.Step(START, State::kSearching, true));
+		CHECK(!watch.Step(START + 200ms, State::kFailed, true));
+		CHECK(!watch.Step(START + 400ms, State::kSearching, true));
+		const auto why = watch.Step(START + 600ms, State::kFailed, true);
+		CHECK(why.has_value());
+		CHECK(why->find("failed 2 times in 4 s") != std::string::npos);
+		// Said once: the watch starts over.
+		CHECK(!watch.Step(START + 700ms, State::kFailed, true));
+	}
+	// A failure held: it fails once HELD is up.
+	{
+		Watch watch;
+		CHECK(!watch.Step(START, State::kFailed, true));
+		CHECK(!watch.Step(START + 1s, State::kFailed, true));
+		const auto why = watch.Step(START + Watch::HELD, State::kFailed, true);
+		CHECK(why.has_value());
+		CHECK(why->find("not asked again for 1500 ms") != std::string::npos);
+	}
+	// A path followed to its end with the leader still beyond the gap (a partial path): it fails.
+	{
+		Watch watch;
+		CHECK(!watch.Step(START, State::kFollowing, true));
+		CHECK(!watch.Step(START + 1s, State::kDone, true));
+		CHECK(!watch.Step(START + 2s, State::kDone, true));  // held 1 s: not yet
+		const auto why = watch.Step(START + 2s + 600ms, State::kDone, true);
+		CHECK(why.has_value());
+		CHECK(why->find("path ended") != std::string::npos);
+	}
+	// "Done" with no path seen in the watch (the reader says true with no arbiter at all): never a failure.
+	{
+		Watch watch;
+		for (auto t = START; t < START + 10s; t += 250ms) {
+			CHECK(!watch.Step(t, State::kDone, true));
+		}
+	}
+	// A path followed between failures: nothing fails.
+	{
+		Watch watch;
+		CHECK(!watch.Step(START, State::kFailed, true));
+		CHECK(!watch.Step(START + 300ms, State::kFollowing, true));
+		CHECK(!watch.Step(START + 600ms, State::kFailed, true));
+		CHECK(!watch.Step(START + 900ms, State::kFollowing, true));
+		CHECK(!watch.Step(START + 1200ms, State::kFailed, true));
+	}
+	// Failures far apart: each out of the window by the next.
+	{
+		Watch watch;
+		CHECK(!watch.Step(START, State::kFailed, true));
+		CHECK(!watch.Step(START + 1s, State::kSearching, true));
+		CHECK(!watch.Step(START + 6s, State::kFailed, true));
+		CHECK(!watch.Step(START + 6s + 100ms, State::kSearching, true));
+	}
+	// Not behind (within the gap) or not driven: nothing is judged, and what was seen is forgotten.
+	{
+		Watch watch;
+		CHECK(!watch.Step(START, State::kFailed, true));
+		CHECK(!watch.Step(START + 100ms, State::kSearching, true));
+		CHECK(!watch.Step(START + 200ms, State::kFailed, false));
+		CHECK(!watch.Step(START + 300ms, State::kFailed, true));
+		CHECK(!watch.Step(START + 400ms, State::kSearching, true));
+		CHECK(watch.Step(START + 500ms, State::kFailed, true).has_value());
+	}
+}
+
+TEST("play-along: the point under the leader stands for them only near, and the aim at it ends")
+{
+	CHECK(PlayAlongPlan::PointStandsFor(0.0f, 0.0f));
+	CHECK(PlayAlongPlan::PointStandsFor(200.0f, 100.0f));    // the leader on a crate beside the navmesh
+	CHECK(!PlayAlongPlan::PointStandsFor(300.0f, 10.0f));    // past a wall, or another room
+	CHECK(!PlayAlongPlan::PointStandsFor(20.0f, 500.0f));    // the floor below
+	CHECK(!PlayAlongPlan::PointStandsFor(20.0f, -100.0f));   // above them
+	CHECK(PlayAlongPlan::PointAimEnds(1s, 500.0f, 10.0f).empty());
+	CHECK(PlayAlongPlan::PointAimEnds(1s, 90.0f, 10.0f).find("reached the point") != std::string::npos);
+	CHECK(PlayAlongPlan::PointAimEnds(1s, 500.0f, 400.0f).find("the leader left the point") != std::string::npos);
+	CHECK(PlayAlongPlan::PointAimEnds(PlayAlongPlan::POINT_FOR, 500.0f, 10.0f).find("15 s at the point") != std::string::npos);
+}
+
+TEST("play-along follow: a new follow forgets where the leader was last seen")
+{
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	bot.Step(START, Together());
+	CHECK(bot.LastSeen().x == 500.0f);
+	bot.SetAlong(true, true);
+	CHECK(bot.LastSeen().x == 0.0f);
+	// A door search now starts from our own spot (never seen here in this follow), not the old sighting.
+	auto gone = Together();
+	gone.hostPlace = OUTSIDE;
+	gone.hostHere = false;
+	CHECK(bot.Step(START + 1s, gone).action == FriendBotPlan::Action::kPickDoor);
+	CHECK(bot.Search().exactOnly);
+}
+
+TEST("play-along follow: a stuck with the leader on another floor travels uncounted; the same floor uses up the cap")
+{
+	auto bot = Along(2);
+	bot.SetAlong(true, true);
+	CHECK(bot.Step(START, Together()).action == FriendBotPlan::Action::kFollowHost);
+	auto t = START;
+	// The live rig: travels 30 to 40 s apart, the leader floors away. Each is made, none counted, past the cap and the
+	// "gained nothing" rule both.
+	for (int i = 1; i <= FriendBotPlan::TRAVEL_TRIES + 2; ++i) {
+		t += 35s;
+		const auto travel = bot.TravelWhenStuck(t, "stuck 4 times in a row", -500.0f);
+		CHECK(travel.action == FriendBotPlan::Action::kTravelToHost);
+		CHECK(travel.log.find("(the leader 500 below)") != std::string::npos);
+		CHECK(travel.log.find(std::format("not counted; {} of {} such in this follow", i, FriendBotPlan::FLOOR_TRAVELS)) != std::string::npos);
+		CHECK(bot.Step(t + 5s, Together()).action == FriendBotPlan::Action::kFollowHost);
+	}
+	// On the same floor: counted, 1 of 3.
+	const auto same = bot.TravelWhenStuck(t + 40s, "stuck 4 times in a row", 40.0f);
+	CHECK(same.action == FriendBotPlan::Action::kTravelToHost);
+	CHECK(same.log.find("1 of 3 in 5 min") != std::string::npos);
+	// FLOOR_TRAVELS of them at most in a follow, then the capped kind.
+	auto floors = Along(2);
+	floors.SetAlong(true, true);
+	floors.Step(START, Together());
+	auto u = START;
+	for (int i = 0; i < FriendBotPlan::FLOOR_TRAVELS; ++i) {
+		u += 35s;
+		CHECK(floors.TravelWhenStuck(u, "stuck", 300.0f).log.find("not counted") != std::string::npos);
+		floors.Step(u + 5s, Together());
+	}
+	u += 35s;
+	CHECK(floors.TravelWhenStuck(u, "stuck", 300.0f).log.find("1 of 3 in 5 min") != std::string::npos);
 }

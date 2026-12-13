@@ -300,8 +300,9 @@ namespace PlayAlongPlan
 		static constexpr auto  MOVE_SETTLE = std::chrono::seconds(3);  // past the glue's 0.9 s hold and the package's return
 		static constexpr int   MOVES = 4;
 		// After a travel lands (Landed): this long with no judging, the path the package asks for given time to start from
-		// the new spot. The live rig: a first stuck 2 s after the landing, the window having begun before it.
-		static constexpr auto AFTER_TRAVEL = std::chrono::seconds(20);
+		// the new spot. The live rig: a first stuck 2 s after the landing, the window having begun before it. Short, as the
+		// travel itself is never judged (FriendBot.cpp: no window until it lands) and a bot lost again at once should move.
+		static constexpr auto AFTER_TRAVEL = std::chrono::seconds(6);
 
 		// a_blockedAhead: bool(), called only when a move is due.
 		template <class BlockedAhead>
@@ -408,6 +409,144 @@ namespace PlayAlongPlan
 			return "give up";
 		}
 		return "?";
+	}
+
+	// ---- the engine's path to the leader ----
+
+	// What the engine says of the path the player's package asked for, read each frame the bot drives (FriendBot.cpp,
+	// PathStateOf). The movement path arbiter's state (+0x48 of MovementPathManagerArbiter; its interface's readers +1E53D50
+	// to +1E53EA0, IDs 2301987 to 2301991, read under its lock): 1 searching (set by +1E54650, ID 2301996), 2 following a
+	// path found (+1E54450, ID 2301995, from the search's result +1E54180, ID 2301993: a full path, or a partial one where
+	// the request allows it), 3 at its end (+1E54920, ID 2301998), 0 with the request still there: the search failed
+	// (+1E54A60, ID 2301999, called with 1 by +1E54180 on a failed search; it tells the listeners, as ForcePathFailure
+	// +5F74F0, ID 2205580, does).
+	enum class PathState : std::uint8_t
+	{
+		kNone,       // no request
+		kSearching,  // 1
+		kFollowing,  // 2
+		kDone,       // 3: the end of the path reached (of a partial one too: not the leader)
+		kFailed,     // 0 with a request
+	};
+
+	// Whether the engine's path to the leader fails, while the bot is driven after them and behind by more than the gap
+	// (ShouldMove). The live rig: the host's bot stood on the upper floor of an interior, the leader below, under 48 u in
+	// 4 s again and again (24 stucks), the package making no way down. The Travel procedure's own update (+7478E0, ID
+	// 2211366) drops a failed request and asks again later, so a failure shows as a moment of kFailed, not a held state:
+	// FAILS of them within WINDOW with no path followed in FOLLOWED_LATELY, or kFailed or kDone held for HELD (a partial
+	// path's end reached, the leader still far), is a path that fails. Says why, once; Reset after acting on it.
+	class PathWatch
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		static constexpr auto WINDOW = std::chrono::seconds(4);
+		static constexpr int  FAILS = 2;
+		static constexpr auto FOLLOWED_LATELY = std::chrono::seconds(2);
+		static constexpr auto HELD = std::chrono::milliseconds(1500);
+
+		[[nodiscard]] std::optional<std::string> Step(Clock::time_point a_now, PathState a_state, bool a_shouldMove)
+		{
+			if (!a_shouldMove) {
+				Reset();
+				return std::nullopt;
+			}
+			if (a_state == PathState::kSearching || a_state == PathState::kFollowing) {
+				sawPath = true;
+			}
+			if (a_state == PathState::kFollowing) {
+				lastFollowing = a_now;
+			}
+			if (a_state == PathState::kFailed && last != PathState::kFailed) {
+				fails.push_back(a_now);
+			}
+			std::erase_if(fails, [&](Clock::time_point a_at) { return a_now - a_at > WINDOW; });
+			if (!sameSince || a_state != last) {
+				sameSince = a_now;
+				last = a_state;
+			}
+			if (lastFollowing && a_now - *lastFollowing < FOLLOWED_LATELY) {
+				return std::nullopt;
+			}
+			if (static_cast<int>(fails.size()) >= FAILS) {
+				Reset();
+				return std::format("the engine's path search failed {} times in {} s", FAILS, WINDOW.count());
+			}
+			// kDone only after a path was asked for and searched or followed in this watch: the reader of it says true with no
+			// arbiter at all (+DC24F0, ID 2234308).
+			const bool held = a_state == PathState::kFailed || (a_state == PathState::kDone && sawPath);
+			if (held && a_now - *sameSince >= HELD) {
+				const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *sameSince).count();
+				Reset();
+				return a_state == PathState::kFailed ? std::format("the engine's path search failed and was not asked again for {} ms", ms) :
+				                                       std::format("the engine's path ended {} ms ago with the leader still beyond the gap", ms);
+			}
+			return std::nullopt;
+		}
+
+		void Reset()
+		{
+			fails.clear();
+			lastFollowing.reset();
+			sameSince.reset();
+			last = PathState::kNone;
+			sawPath = false;
+		}
+
+	private:
+		std::vector<Clock::time_point>   fails;
+		std::optional<Clock::time_point> lastFollowing;
+		std::optional<Clock::time_point> sameSince;
+		PathState                        last = PathState::kNone;
+		bool                             sawPath = false;  // kSearching or kFollowing seen since Reset
+	};
+
+	inline std::string_view Name(PathState a_state)
+	{
+		switch (a_state) {
+		case PathState::kNone:
+			return "none";
+		case PathState::kSearching:
+			return "searching";
+		case PathState::kFollowing:
+			return "following";
+		case PathState::kDone:
+			return "done";
+		case PathState::kFailed:
+			return "failed";
+		}
+		return "?";
+	}
+
+	// The fallback when the path to the leader fails (PathWatch): the package aimed at the navmesh's nearest point under the
+	// leader instead (FriendBot.cpp, NearestNavmeshPoint, the same find a travel's landing uses), only where that point is
+	// within POINT_FLAT and POINT_DOWN of them (farther, it is another floor or the other side of a wall), for at most
+	// POINT_FOR, or until the bot is within POINT_REACHED of it, or the leader is POINT_LEFT from it; then the leader again.
+	inline constexpr float POINT_FLAT = 256.0f;
+	inline constexpr float POINT_DOWN = 160.0f;
+	inline constexpr float POINT_REACHED = 96.0f;
+	inline constexpr float POINT_LEFT = 384.0f;
+	inline constexpr auto  POINT_FOR = std::chrono::seconds(15);
+
+	// Whether a point found under the leader is near enough to stand for them: its flat distance and how far it is below.
+	inline bool PointStandsFor(float a_flat, float a_below)
+	{
+		return a_flat <= POINT_FLAT && a_below >= -POINT_FLAT / 4.0f && a_below <= POINT_DOWN;
+	}
+
+	// Why an aim at the point ends (empty: it goes on).
+	inline std::string PointAimEnds(std::chrono::steady_clock::duration a_for, float a_toPoint, float a_leaderFromPoint)
+	{
+		if (a_toPoint <= POINT_REACHED) {
+			return std::format("reached the point under the leader ({:.0f} away)", a_toPoint);
+		}
+		if (a_leaderFromPoint >= POINT_LEFT) {
+			return std::format("the leader left the point ({:.0f} from it)", a_leaderFromPoint);
+		}
+		if (a_for >= POINT_FOR) {
+			return std::format("{} s at the point under the leader", std::chrono::duration_cast<std::chrono::seconds>(POINT_FOR).count());
+		}
+		return {};
 	}
 
 	// ---- assist: the leader's fight ----
