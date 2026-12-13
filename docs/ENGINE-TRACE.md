@@ -19,7 +19,7 @@ the bytes it moves, and what its arguments are. The table's comment gives each o
 - **wrap**: as an entry, but the stub calls the rest of the function and records again as it returns: a row with
   extra 0 as it is entered and one with extra 1 as it returns, on the same thread. Only for code with no stack
   arguments whose moved instructions don't touch rsp. `JobList_MainStep` is one: +BD7240, wrapped at the 10-byte
-  thunk +BD6D40 that is its only way in (DynamicJobList's handler table, +2F31048).
+  thunk +BD6D40 that is its only way in (DynamicJobList's handler table, an initialized pointer at +2F31048).
 - **call**: one `call rel32` points at a stub instead. That caller only (used where the function itself is too small to
   patch: `Actor_GetLevel` is 16 bytes, so its two calls from the leveled-list code are probed).
 - **slot**: one vtable slot points at a stub. Calls through that class's vtable only (`Actor_Update`: Actor's vtable,
@@ -90,21 +90,25 @@ flight from before it can't land in the cleared ring.
 | `enginetrace only <formid>\|players\|all` | actor probes' calls for one actor, for the players (ours and the stand-ins'), or everyone's. Probes whose tag is no actor (quests, job lists) and the plugin's own marks are never filtered |
 | `enginetrace ring <probe,...\|all\|default\|none>` | which probes' calls become ring rows (`default`: the table's `ordered` ones). Busy probes (`JobList_Wait`, 39 callers, many a frame; `Actor_Update`; the movement probes) are counted only: named here, they fill the ring in seconds |
 | `enginetrace order <a> <b> [same]` | over the ring: in each frame (with `same`, each frame and actor) where both ran, whether a's first call came before b's: `order a<b groups= held= broke= onlyA= onlyB= firstBroke= dropped= lost= verdict=` |
-| `enginetrace between <span> <probe,...>` | over the ring: the listed probes' rows on the main thread inside each of the span probe's main-thread spans, entered (extra 0) to returned (extra 1): `between span spans= inside= concurrent= split= open= offMain= firstInside= firstProbe= dropped= lost= verdict=`. The span is a wrap probe (`JobList_MainStep`) or `f4mp_frame` |
+| `enginetrace between <span> <probe,...>` | over the ring: the listed probes' rows on the main thread inside each of the span probe's main-thread spans, entered (extra 0) to returned (extra 1): `between span spans= inside= concurrent= split= open= stale= offMain= firstInside= firstProbe= dropped= lost= verdict=`. The span is a wrap probe (`JobList_MainStep`) or `f4mp_frame` |
 
 `verdict` is what a plan asserts:
 - `pass`: there was evidence (`groups` or `spans` above 0) and the ring is whole (`dropped=0 lost=0`).
 - `fail`: the rows show the order broken (`broke` or `inside` above 0).
 - `empty`: there was nothing to judge.
-- `unproven`: the ring dropped or lost rows. A row written over could hide a break, and a row lost could fake one.
+- `unproven`: the ring dropped or lost rows (a row written over could hide a break, and a row lost could fake one),
+  or, for `between`, a span never returned (`stale`).
 
 Turn recording `off` before asking, so no row is mid-write while the ring is read.
 
 `between`'s other numbers:
-- `concurrent`: listed rows from other threads during a span (not nested in it).
+- `concurrent`: listed rows from other threads during a span (not nested in it). The verdict leaves them out: a `pass` says none of
+  ours ran nested inside the step on the main thread, not whether they raced the job threads.
 - `split`: spans in which `BSGraphics::State::frameCount` ticked. The frame count is not the anchor, so this shows the
   rig where the counter turns against the step.
 - `open`: a span cut off by the ring's start or not yet returned.
+- `stale`: a begin that never returned and isn't the last, as when an exception unwinds out of the function past the
+  stub. Every row after it would look inside, so the verdict is `unproven`.
 - `offMain`: the span probe's rows on other threads. If the step ran there, `spans` stays 0 and the verdict `empty`.
 
 The dump's line for a probe:

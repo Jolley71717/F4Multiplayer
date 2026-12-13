@@ -141,10 +141,11 @@ namespace Trace::Probes
 	//   from +C3488B, +C356BA, +C3660E, +C452AE. mov rax,rsp; mov [rax+8],rbx (7 bytes, two instructions).
 	// - JobList_MainStep: +BD7240 (2227626), entered and returned from: +4C18D0(0), +DB30D0, +4DF9B0, +C35690, then four
 	//   job lists each waited on by +16884A0, then a tail jump to +C34DD0. Its one way in is the 10-byte thunk +BD6D40
-	//   (mov rdx,rcx; xor ecx,ecx; jmp +BD7240), reached only through DynamicJobList's handler table (+2F31048, set in
-	//   +BD44A0); nothing else calls or jumps to +BD7240, and nothing lands inside the thunk. So the thunk is wrapped: its
-	//   first two instructions (5 bytes) moved, and the stub calls +BD6D45 (the jmp) with a frame of its own. +BD7240 takes
-	//   no stack arguments (sub rsp,28h, then globals only). The thunk has no ID: BD6CE0's (2227616) + 0x60.
+	//   (mov rdx,rcx; xor ecx,ecx; jmp +BD7240), reached only through DynamicJobList's handler table (an initialized
+	//   .data pointer at +2F31048, handed to the list in +BD44A0); nothing else calls or jumps to +BD7240, and nothing
+	//   lands inside the thunk. So the thunk is wrapped: its first two instructions (5 bytes) moved, and the stub calls
+	//   +BD6D45 (the jmp) with a frame of its own. +BD7240 takes no stack arguments (sub rsp,28h, then globals only).
+	//   The thunk has no ID: BD6CE0's (2227616) + 0x60.
 	// - JobList_Wait +16884A0 (2268879): (job list slot*): spins, then waits on the list's event; 39 callers, many a frame.
 	//   Counted, not ordered (its rows would fill the ring in seconds). mov rcx,[rcx]; test rcx,rcx (6 bytes; the jne at +6 is where the stub goes back to).
 	// - Actor_Update: Actor's vtable (+25683B0, ID 1455516) slot 0xCF, +C648A0 (2229751): NPCs' and stand-ins' update

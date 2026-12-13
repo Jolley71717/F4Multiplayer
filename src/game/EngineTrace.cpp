@@ -76,12 +76,14 @@ namespace EngineTrace
 
 		PluginHost  host;
 		int         playersIn = 0;
-		std::string pending;  // sEngineTrace's probes, put in at the first frame
+		std::string pending;  // sEngineTrace's probes, put in at the first frame on the main thread
+		DWORD       mainThread = 0;
 	}
 
 	void Install()
 	{
-		Trace::Init(host, static_cast<std::uint32_t>(GetCurrentThreadId()));  // F4SE loads the plugin on the game's main thread
+		mainThread = GetCurrentThreadId();  // F4SE loads the plugin on the game's main thread
+		Trace::Init(host, static_cast<std::uint32_t>(mainThread));
 		const auto& list = Config::Get().engineTrace;
 		if (list.empty()) {
 			return;
@@ -100,7 +102,9 @@ namespace EngineTrace
 
 	void Frame()
 	{
-		if (!pending.empty()) {
+		// Only on the main thread: RunFrame also runs on a job thread before the window is hooked, and patching suspends
+		// every thread but the caller.
+		if (!pending.empty() && GetCurrentThreadId() == mainThread) {
 			REX::INFO("EngineTrace: sEngineTrace: {}", Trace::Command("on " + pending));
 			pending.clear();
 		}

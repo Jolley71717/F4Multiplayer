@@ -684,14 +684,36 @@ TEST("EngineTrace: between counts our marks on the main thread inside each JobLi
 	CHECK(between.offMain == 1);
 	CHECK(between.firstInside == std::optional<std::uint32_t>{ 2 });
 	CHECK(Trace::Describe(between, "JobList_MainStep", {}) ==
-		  "between JobList_MainStep spans=2 inside=1 concurrent=1 split=1 open=2 offMain=1 firstInside=2 firstProbe=f4mp_disable dropped=0 lost=0 verdict=fail");
+		  "between JobList_MainStep spans=2 inside=1 concurrent=1 split=1 open=2 stale=0 offMain=1 firstInside=2 firstProbe=f4mp_disable dropped=0 lost=0 verdict=fail");
 
 	// Without the inside row: a pass, but only with spans and a whole ring.
 	std::erase_if(rows, [&](const Trace::Row& a_row) { return a_row.frame == 2 && a_row.probe == disable; });
 	const auto clean = Trace::Inside(rows, step, ours);
 	CHECK(Trace::Describe(clean, "JobList_MainStep", {}).ends_with("verdict=pass"));
 	CHECK(Trace::Describe(clean, "JobList_MainStep", { .dropped = 1 }).ends_with("dropped=1 lost=0 verdict=unproven"));
-	CHECK(Trace::Describe(Trace::Inside({}, step, ours), "JobList_MainStep", {}).ends_with("spans=0 inside=0 concurrent=0 split=0 open=0 offMain=0 firstInside=none firstProbe=none dropped=0 lost=0 verdict=empty"));
+	CHECK(Trace::Describe(Trace::Inside({}, step, ours), "JobList_MainStep", {}).ends_with("spans=0 inside=0 concurrent=0 split=0 open=0 stale=0 offMain=0 firstInside=none firstProbe=none dropped=0 lost=0 verdict=empty"));
+
+	// A begin that never returned (an exception out of +BD7240) and isn't the last: every row after it looked inside,
+	// so the check is unproven, not failed. The last begin, still open, is only a span in progress.
+	std::vector<Trace::Row> stuck;
+	std::uint64_t           n = 0;
+	const auto              put = [&](std::uint16_t a_probe, std::uint32_t a_frame, std::uint32_t a_extra) {
+        stuck.push_back({ .seq = n++, .frame = a_frame, .extra = a_extra, .probe = a_probe, .main = true });
+	};
+	put(step, 1, 0);  // never returns
+	put(step, 2, 0);
+	put(disable, 2, 0);
+	put(step, 2, 1);
+	put(step, 3, 0);  // in progress
+	const auto abandoned = Trace::Inside(stuck, step, ours);
+	CHECK(abandoned.stale == 1);
+	CHECK(abandoned.open == 1);
+	CHECK(Trace::Describe(abandoned, "JobList_MainStep", {}).ends_with("verdict=unproven"));
+	stuck.erase(stuck.begin());
+	const auto inProgress = Trace::Inside(stuck, step, ours);
+	CHECK(inProgress.stale == 0);
+	CHECK(inProgress.open == 1);
+	CHECK(Trace::Describe(inProgress, "JobList_MainStep", {}).ends_with("verdict=fail"));
 }
 
 TEST("EngineTrace: the dump's lines and rows read as a rig plan's regexes expect")

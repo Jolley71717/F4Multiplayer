@@ -279,7 +279,7 @@ namespace Trace
 			}
 		}
 
-		// The ring, made the first time tracing is turned on (2 MB a plugin that never traces doesn't hold). Main thread,
+		// The ring, made the first time tracing is turned on (8 MB a plugin that never traces doesn't hold). Main thread,
 		// before any probe can record.
 		void MakeRing(std::size_t a_size = RING_SIZE)
 		{
@@ -530,7 +530,8 @@ namespace Trace
 		std::uint32_t                inside = 0;      // a_inside rows on the main thread inside a span
 		std::uint32_t                concurrent = 0;  // a_inside rows of other threads in a span's time
 		std::uint32_t                split = 0;       // spans whose two rows have different frame numbers
-		std::uint32_t                open = 0;        // ends with no begin (cut off by the ring), and a begin not ended yet
+		std::uint32_t                open = 0;        // ends with no begin (cut off by the ring), and the last begin if not ended yet
+		std::uint32_t                stale = 0;       // begins never ended and not the last (an exception out of the span): unproven
 		std::uint32_t                offMain = 0;     // the span probe's rows on other threads (not spans: the anchor is the main thread's)
 		std::optional<std::uint32_t> firstInside;     // the first frame with an inside row
 		std::optional<std::uint16_t> firstProbe;      // ... and its probe
@@ -538,26 +539,32 @@ namespace Trace
 
 	inline Between Inside(std::span<const Row> a_rows, std::uint16_t a_span, std::span<const std::size_t> a_inside)
 	{
-		Between       out;
-		std::uint32_t depth = 0;
-		std::uint32_t beganIn = 0;  // the frame the outermost open span began in
+		Between                    out;
+		std::vector<std::uint64_t> begun;          // the open begins' row numbers, innermost last
+		std::optional<std::uint64_t> lastBegin;    // the span probe's last begin on the main thread
+		std::uint32_t              beganIn = 0;    // the frame the outermost open span began in
 		for (const auto& row : a_rows) {
 			if (row.probe == a_span) {
 				if (!row.main) {
 					++out.offMain;
 				} else if (row.extra == 0) {
-					if (depth++ == 0) {
+					if (begun.empty()) {
 						beganIn = row.frame;
 					}
-				} else if (depth == 0) {
+					begun.push_back(row.seq);
+					lastBegin = row.seq;
+				} else if (begun.empty()) {
 					++out.open;  // its begin was before the ring's oldest row
-				} else if (--depth == 0) {
-					++out.spans;
-					out.split += row.frame != beganIn ? 1 : 0;
+				} else {
+					begun.pop_back();
+					if (begun.empty()) {
+						++out.spans;
+						out.split += row.frame != beganIn ? 1 : 0;
+					}
 				}
 				continue;
 			}
-			if (depth == 0 || std::ranges::find(a_inside, static_cast<std::size_t>(row.probe)) == a_inside.end()) {
+			if (begun.empty() || std::ranges::find(a_inside, static_cast<std::size_t>(row.probe)) == a_inside.end()) {
 				continue;
 			}
 			if (!row.main) {
@@ -570,17 +577,23 @@ namespace Trace
 				out.firstProbe = row.probe;
 			}
 		}
-		out.open += depth > 0 ? 1 : 0;
+		// The last begin still open is a span in progress. Any other open begin never returned (an exception unwound out of
+		// the function past the stub): every row after it looked inside, so the check proves nothing.
+		if (!begun.empty()) {
+			const bool inProgress = begun.back() == lastBegin;
+			out.open += inProgress ? 1 : 0;
+			out.stale = static_cast<std::uint32_t>(begun.size()) - (inProgress ? 1 : 0);
+		}
 		return out;
 	}
 
 	inline std::string Describe(const Between& a_between, std::string_view a_span, const Evidence& a_evidence)
 	{
 		const auto probe = a_between.firstProbe && *a_between.firstProbe < Probes::COUNT ? Probes::PROBES[*a_between.firstProbe].name : std::string_view{ "none" };
-		return std::format("between {} spans={} inside={} concurrent={} split={} open={} offMain={} firstInside={} firstProbe={} dropped={} lost={} verdict={}", a_span,
-			a_between.spans, a_between.inside, a_between.concurrent, a_between.split, a_between.open, a_between.offMain,
+		return std::format("between {} spans={} inside={} concurrent={} split={} open={} stale={} offMain={} firstInside={} firstProbe={} dropped={} lost={} verdict={}",
+			a_span, a_between.spans, a_between.inside, a_between.concurrent, a_between.split, a_between.open, a_between.stale, a_between.offMain,
 			a_between.firstInside ? std::to_string(*a_between.firstInside) : std::string{ "none" }, probe, a_evidence.dropped, a_evidence.lost,
-			Verdict(a_evidence, a_between.inside > 0, a_between.spans > 0));
+			a_between.stale > 0 ? std::string_view{ "unproven" } : Verdict(a_evidence, a_between.inside > 0, a_between.spans > 0));
 	}
 
 	// --- the command's words ---
