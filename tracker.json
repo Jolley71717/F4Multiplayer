@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-13T07:20:07+00:00",
+ "updated": "2026-12-13T07:25:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1789,6 +1789,14 @@
    "stage": 7,
    "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 647
+  },
+  {
+   "id": "89605",
+   "title": "A stand-in glides with its legs still (graph refuses or drops the move start) under puppetdrive move on",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "8bqc",
