@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-12T21:15:35+00:00",
+ "updated": "2026-12-13T01:49:31+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -172,8 +172,8 @@
    "title": "Walking near a settlement as a joiner still moves every item from a host-built stash container into their inventory (0.29.10, after the 0.29.4 fix)",
    "kind": "bug",
    "priority": 1,
-   "stage": 4,
-   "note": "Rig-tested: the stash stays after a load and a walk back"
+   "stage": 5,
+   "note": "Merged into main (PR 929); ships with the next release"
   },
   {
    "id": "0my0",
@@ -3427,8 +3427,8 @@
    "title": "Power armor loan: the borrower loses one of its own fusion cores on every borrow",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "Cause found on the rig: the core goes at the first press, before the loan",
+   "stage": 5,
+   "note": "Fixed: rig-tested (73 pass) and merged into the 1.0 branch; ships with 1.0",
    "pr": 919
   },
   {
@@ -5507,8 +5507,8 @@
    "title": "The engine may save a dead player while the mod's autosave is held",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "Fix on fix/no-save-dead (next-1.0): the save gate refuses every save while dead"
+   "stage": 5,
+   "note": "Fixed: rig-tested and merged into the 1.0 branch; ships with 1.0"
   },
   {
    "id": "rf47",
