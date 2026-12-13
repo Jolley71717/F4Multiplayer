@@ -63,6 +63,57 @@ namespace QuestClassifier
 
 		bool Own(std::string_view a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
 
+		// questscan's HasWord: a_name has a_word, or its plural, as a whole word, case ignored. Its words are split as an
+		// editor ID or a variable is written: at what is not a letter, before a capital after a small letter, and before
+		// the last capital of a run of them a small letter follows (BunkerDoor, Door01, Alias_DOORS_Front, MQ101DoorRef,
+		// but not Indoor, Outdoor or Doorway).
+		bool HasWord(std::string_view a_name, std::string_view a_word)
+		{
+			const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+			const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+			const auto match = [&](std::string_view w) {
+				return Is(w, a_word) || (w.size() == a_word.size() + 1 && Lower(w.back()) == 's' && Is(w.substr(0, a_word.size()), a_word));
+			};
+			std::size_t start = 0;
+			for (std::size_t k = 0; k <= a_name.size(); ++k) {
+				const bool end = k == a_name.size() || !(upper(a_name[k]) || lower(a_name[k]));
+				const bool split = !end && k > start &&
+				                   ((lower(a_name[k - 1]) && upper(a_name[k])) ||
+									   (upper(a_name[k - 1]) && upper(a_name[k]) && k + 1 < a_name.size() && lower(a_name[k + 1])));
+				if (end || split) {
+					if (match(a_name.substr(start, k - start))) {
+						return true;
+					}
+					start = end ? k + 1 : k;
+				}
+			}
+			return false;
+		}
+
+		// questscan's Written: the variable an instruction writes, or none. In the facts an instruction the walk doesn't
+		// read keeps only its first argument, which is where most of them write. Of the rest, propset's, array_setelement's
+		// and the array changes' first is a property's name or the array (clearing a mark on them is harmless), and
+		// array_findelement and array_findstruct write an index into their second, never a reference the walk follows.
+		const std::string* Written(const Instr& a_instr)
+		{
+			const auto& a = a_instr.args;
+			switch (a_instr.op) {
+			case Pex::kJmp:
+			case Pex::kJmpT:
+			case Pex::kJmpF:
+			case Pex::kReturn:
+				return nullptr;
+			case Pex::kCallMethod:
+			case Pex::kCallStatic:
+			case Pex::kPropGet:
+				return a.size() > 2 ? &a[2] : nullptr;
+			case Pex::kCallParent:
+				return a.size() > 1 ? &a[1] : nullptr;
+			default:
+				return a.empty() ? nullptr : &a[0];
+			}
+		}
+
 		// .NET's string.Split on one separator, empty parts kept
 		std::vector<std::string> Split(std::string_view a_text, std::string_view a_separator)
 		{
@@ -312,13 +363,14 @@ namespace QuestClassifier
 				if (const auto it = doors.find(v); it != doors.end()) {
 					return it->second;
 				}
-				return Contains(Bare(v), "Door") ? std::optional<std::string>{ Bare(v) } : std::nullopt;
+				return HasWord(Bare(v), "Door") ? std::optional<std::string>{ Bare(v) } : std::nullopt;
 			};
 			for (const auto* p : a_code) {
 				const auto& i = *p;
 				const auto& a = i.args;
 				if (i.op == Pex::kCallStatic && a.size() > 2 && Is(a[0], "game") && Is(a[1], "GetPlayer")) {
 					players.insert(a[2]);
+					doors.erase(a[2]);
 					continue;
 				}
 				if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "FadeOutGame") && a.size() > 3 && Is(a[3], "True")) {
@@ -341,6 +393,12 @@ namespace QuestClassifier
 					continue;
 				}
 				if (i.op != Pex::kCallMethod || a.size() < 3) {
+					// anything else that writes a variable (a static call's result, a property read, an array's element)
+					// leaves it holding neither the player nor a door
+					if (const auto* written = Written(i)) {
+						players.erase(*written);
+						doors.erase(*written);
+					}
 					continue;
 				}
 				const auto& m = a[0];
@@ -348,6 +406,7 @@ namespace QuestClassifier
 				const bool  getter = Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference");
 				if (getter && Contains(Bare(self), "Player")) {
 					players.insert(a[2]);
+					doors.erase(a[2]);
 					continue;
 				}
 				if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) {
@@ -368,7 +427,7 @@ namespace QuestClassifier
 				doors.erase(a[2]);
 				// a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it
 				// goes through that door
-				if (getter && Contains(Bare(self), "Door")) {
+				if (getter && HasWord(Bare(self), "Door")) {
 					doors[a[2]] = Bare(self);
 				}
 			}

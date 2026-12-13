@@ -1656,8 +1656,9 @@ TEST("quest classifier: a stage's fragments are the game's own table's: one it b
 namespace
 {
 	// The ways the base game's fragments send the player through a door they read out of an alias (MS07c 230's
-	// Alias_BunkerDoor, MQ206 1000's teleporter door through a cast), and two that go nowhere: a radio's alias the
-	// player activates (MS17 204), and a door's variable written over before the Activate.
+	// Alias_BunkerDoor, MQ206 1000's teleporter door through a cast, a plural in capitals, a door's own property), and
+	// those that go nowhere: a radio's alias the player activates (MS17 204), a door's variable written over before the
+	// Activate (by another GetRef, a static call's result, a property read), and "door" inside a word (Indoor, Outdoor).
 	constexpr std::string_view DOORS = R"(facts 1
 quest 05000D00 ModDoors 2 0000 10
 script Fragments:Quests:QF_ModDoors_05000D00 Quest
@@ -1710,20 +1711,72 @@ i 23 GetRef ::Alias_Box_var ::temp0
 i 25 game GetPlayer ::temp1
 i 14 ::temp2 ::temp1
 i 23 Activate ::temp0 ::temp3 ::temp2 False
+function - Fragment_Stage_0050_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_IndoorMarker_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+i 23 Activate ::OutdoorLight_var ::temp3 ::temp2 False
+function - Fragment_Stage_0060_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::temp4 objectreference
+local ::nonevar None
+i 23 GetRef ::Alias_BunkerDoor_var ::temp0
+i 25 ModUtil FindButton ::temp0
+i 23 GetRef ::Alias_TeleporterMagicDoor_var ::temp4
+i 28 Button ::self ::temp4
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+i 23 Activate ::temp4 ::temp3 ::temp2 False
+function - Fragment_Stage_0070_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_VaultDOORS_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+function - Fragment_Stage_0080_Item_00
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::MQ101DoorRef_var ::temp3 ::temp2 False
 fragment 05000D00 10 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0010_Item_00
 fragment 05000D00 20 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0020_Item_00
 fragment 05000D00 30 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0030_Item_00
 fragment 05000D00 40 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0040_Item_00
+fragment 05000D00 50 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0050_Item_00
+fragment 05000D00 60 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0060_Item_00
+fragment 05000D00 70 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0070_Item_00
+fragment 05000D00 80 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0080_Item_00
 )";
 }
 
-TEST("quest classifier: the player activating a door read out of its alias goes through it (MS07c 230, MQ206 1000); a radio's alias, or a door's variable written over, doesn't")
+TEST("quest classifier: the player activating a door read out of its alias goes through it (MS07c 230, MQ206 1000); a radio's alias, a door's variable written over, or \"door\" inside a word (Indoor) doesn't")
 {
 	constexpr Form QUEST = 0x05000D00;
 	CHECK(JudgeOne(DOORS, QUEST, 10).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0010_Item_00: the player through Alias_BunkerDoor");
 	CHECK(JudgeOne(DOORS, QUEST, 20).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0020_Item_00: the player through Alias_TeleporterMagicDoor");
 	CHECK(!JudgeOne(DOORS, QUEST, 30).moves);
 	CHECK(!JudgeOne(DOORS, QUEST, 40).moves);
+	CHECK(!JudgeOne(DOORS, QUEST, 50).moves);  // "door" inside a word: an indoor marker, an outdoor light
+	CHECK(!JudgeOne(DOORS, QUEST, 60).moves);  // a door's variable written over by a static call, and by a property read
+	CHECK(JudgeOne(DOORS, QUEST, 70).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0070_Item_00: the player through Alias_VaultDOORS");
+	CHECK(JudgeOne(DOORS, QUEST, 80).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0080_Item_00: the player through MQ101DoorRef");
 }
 
 TEST("quest classifier: a stage's wait is rounded up to the tenth that covers it, never cut short")
@@ -1746,4 +1799,53 @@ fragment 05000E00 10 Fragments:Quests:QF_ModWaits_05000E00 - Fragment_Stage_0010
 	CHECK(JudgeOne(facts("0.1"), 0x05000E00, 10).wait == 1);
 	CHECK(JudgeOne(facts("30"), 0x05000E00, 10).wait == 255);
 	CHECK(JudgeOne(facts("-1"), 0x05000E00, 10).wait == 0);
+}
+
+TEST("quest classifier: waits that add up to a whole tenth in decimals stay that tenth, not the next: 0.1 + 0.2 is 3, 0.7 is 7")
+{
+	// in doubles 0.1 + 0.2 is 0.30000000000000004 and 10 * 0.7 is 7.000000000000001: rounded up as they are, a tenth too
+	// many; Tenths leaves what is less than a millionth of a tenth over
+	const auto facts = [](std::initializer_list<std::string_view> a_waits) {
+		std::string lines;
+		for (const auto seconds : a_waits) {
+			lines += std::format("i 25 utility Wait ::nonevar {}\n", seconds);
+		}
+		return std::format(R"(facts 1
+quest 05000E00 ModWaits 2 0000 10
+script Fragments:Quests:QF_ModWaits_05000E00 Quest
+function - Fragment_Stage_0010_Item_00
+local ::nonevar None
+{}fragment 05000E00 10 Fragments:Quests:QF_ModWaits_05000E00 - Fragment_Stage_0010_Item_00
+)",
+			lines);
+	};
+	CHECK(JudgeOne(facts({ "0.1", "0.2" }), 0x05000E00, 10).wait == 3);
+	CHECK(JudgeOne(facts({ "0.7" }), 0x05000E00, 10).wait == 7);
+	CHECK(JudgeOne(facts({ "12.3" }), 0x05000E00, 10).wait == 123);
+	CHECK(JudgeOne(facts({ "0.1", "0.2", "0.0001" }), 0x05000E00, 10).wait == 4);  // a ten-thousandth over is a real wait
+}
+
+TEST("quest classifier: a stage whose fragment is in a script the game names but that could not be read is unknown, not \"no effect\"")
+{
+	std::string error;
+	auto        fixture = QuestFacts::Parse(TABLED, error);
+	REQUIRE(fixture);
+	const std::string script = "Fragments:Quests:QF_ModTabled_05000C00";
+	const std::string missing = "Fragments:Quests:QF_ModTabledMore_05000C00";
+	// as the game gathers it: the table names a second fragment script, which the reader could not read
+	const std::vector<QuestFacts::StageFragment> table = {
+		{ 20, 0, script, "Fragment_Stage_0020_Item_00" },
+		{ 50, 0, missing, "Fragment_Stage_0050_Item_00" },
+	};
+	auto& quest = fixture->world.quests.at(TABLED_QUEST);
+	quest.scripts = { script, missing };
+	fixture->world.unread.insert(missing);
+	QuestFacts::AddFragments(fixture->world, TABLED_QUEST, table);
+	CHECK(!quest.fragments.contains(50));  // nothing of a script the world lacks
+	Classifier classifier{ fixture->world };
+	const auto unread = classifier.Judge(TABLED_QUEST, 50);
+	CHECK(!unread.moves && unread.unknown);
+	CHECK(unread.why == "ModTabled's script " + missing + " could not be read");
+	const auto found = classifier.Judge(TABLED_QUEST, 20);  // an effect found in the script that was read stands
+	CHECK(found.moves == script + ".Fragment_Stage_0020_Item_00: FadeOutGame");
 }

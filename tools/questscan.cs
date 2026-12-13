@@ -1021,6 +1021,45 @@ public static class MoveScan
         return next;
     }
 
+    // a_name has a_word, or its plural, as a whole word, case ignored. Its words are split as an editor ID or a variable is
+    // written: at what is not a letter, before a capital after a small letter, and before the last capital of a run of
+    // them a small letter follows (BunkerDoor, Door01, Alias_DOORS_Front, MQ101DoorRef, but not Indoor, Outdoor or
+    // Doorway). As common/QuestClassifier.cpp HasWord.
+    static bool HasWord(string a_name, string a_word)
+    {
+        Func<char, bool> upper = c => c >= 'A' && c <= 'Z';
+        Func<char, bool> lower = c => c >= 'a' && c <= 'z';
+        Func<string, bool> match = w => Is(w, a_word) || (w.Length == a_word.Length + 1 && char.ToLowerInvariant(w[w.Length - 1]) == 's' && Is(w.Substring(0, a_word.Length), a_word));
+        int start = 0;
+        for (int k = 0; k <= a_name.Length; ++k)
+        {
+            bool end = k == a_name.Length || !(upper(a_name[k]) || lower(a_name[k]));
+            bool split = !end && k > start && ((lower(a_name[k - 1]) && upper(a_name[k])) || (upper(a_name[k - 1]) && upper(a_name[k]) && k + 1 < a_name.Length && lower(a_name[k + 1])));
+            if (end || split)
+            {
+                if (match(a_name.Substring(start, k - start))) return true;
+                start = end ? k + 1 : k;
+            }
+        }
+        return false;
+    }
+
+    // The variable an instruction writes, or null. In the facts an instruction the walk doesn't read keeps only its first
+    // argument, which is where most of them write; of the rest, propset's, array_setelement's and the array changes' first
+    // is a property's name or the array (clearing a mark on them is harmless), and array_findelement and array_findstruct
+    // write an index into their second, never a reference the walk follows. Taken the same from the whole instruction, so
+    // that the facts give what it gives. As common/QuestClassifier.cpp Written.
+    static string Written(GearScan.Instr i)
+    {
+        switch (i.Op)
+        {
+            case 20: case 21: case 22: case 26: return null;
+            case 23: case 25: case 28: return i.Args.Count > 2 ? i.Args[2] : null;
+            case 24: return i.Args.Count > 1 ? i.Args[1] : null;
+            default: return i.Args.Count > 0 ? i.Args[0] : null;
+        }
+    }
+
     // What a function does to the player itself (not through what it calls), or null.
     static string Direct(List<GearScan.Instr> a_code)
     {
@@ -1028,10 +1067,10 @@ public static class MoveScan
         // a variable holding a door read out of a door's alias or property: that name
         var doors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Func<string, bool> player = v => players.Contains(v) || Bare(v).IndexOf("PlayerRef", StringComparison.OrdinalIgnoreCase) >= 0;
-        Func<string, string> door = v => { string d; return doors.TryGetValue(v, out d) ? d : Bare(v).IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0 ? Bare(v) : null; };
+        Func<string, string> door = v => { string d; return doors.TryGetValue(v, out d) ? d : HasWord(Bare(v), "Door") ? Bare(v) : null; };
         foreach (var i in a_code)
         {
-            if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); continue; }
+            if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); doors.Remove(i.Args[2]); continue; }
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "FadeOutGame") && i.Args.Count > 3 && Is(i.Args[3], "True")) return "FadeOutGame";
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "DisablePlayerControls") && (i.Args.Count <= 3 || Is(i.Args[3], "True"))) return "DisablePlayerControls";
             if (i.Op == 13 || i.Op == 14)
@@ -1041,10 +1080,17 @@ public static class MoveScan
                 if (d != null) doors[i.Args[0]] = d; else doors.Remove(i.Args[0]);
                 continue;
             }
-            if (i.Op != 23) continue;
+            if (i.Op != 23)
+            {
+                // anything else that writes a variable (a static call's result, a property read, an array's element) leaves
+                // it holding neither the player nor a door
+                var w = Written(i);
+                if (w != null) { players.Remove(w); doors.Remove(w); }
+                continue;
+            }
             var m = i.Args[0]; var self = i.Args[1];
             bool getter = Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference");
-            if (getter && Bare(self).IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0) { players.Add(i.Args[2]); continue; }
+            if (getter && Bare(self).IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0) { players.Add(i.Args[2]); doors.Remove(i.Args[2]); continue; }
             if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) return "MoveTo " + Bare(i.Args.Count > 3 ? i.Args[3] : "");
             if (Is(m, "DisablePlayerControls") && (i.Args.Count <= 3 || Is(i.Args[3], "True"))) return "DisablePlayerControls";
             if (Is(m, "EnableMovement") && i.Args.Count > 3 && Is(i.Args[3], "False")) return "EnableMovement(false)";
@@ -1053,7 +1099,7 @@ public static class MoveScan
             doors.Remove(i.Args[2]);
             // a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it goes
             // through that door
-            if (getter && Bare(self).IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0) doors[i.Args[2]] = Bare(self);
+            if (getter && HasWord(Bare(self), "Door")) doors[i.Args[2]] = Bare(self);
         }
         return null;
     }
