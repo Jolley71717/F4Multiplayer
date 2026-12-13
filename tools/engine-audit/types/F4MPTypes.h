@@ -62,4 +62,19 @@ namespace RE
 	static_assert(offsetof(BoundScriptProperty_F4MP, value) == 0x10);
 	static_assert(offsetof(BoundScriptProperty_F4MP, elements) == 0x18);
 	static_assert(sizeof(BoundScriptProperty_F4MP) == 0x20);
+
+	// BGSRefAlias::fillData (CommonLibF4: GenericFillData, three opaque words at BGSRefAlias +28) as a forced alias and a
+	// unique actor's alias hold it; the word means what fillType (BGSBaseAlias +20) says. An overlay of GenericFillData,
+	// read only. Read by src/game/QuestClassifierGame.cpp (SpeakerOf), the quest classifier's scenes; RadiantSync
+	// calibrates the forced word at run time.
+	struct BGSRefAliasFill_F4MP
+	{
+		// 00: fillType 1 (forced, ALFR): the reference's ObjectRefHandle, from TESObjectREFR::GetHandle in
+		//     BGSRefAlias::Load +62C850 (ID 2206688); fillType 6 (unique actor, ALUA): the TESNPC*, a form ID from Load
+		//     until InitItem +62DA60 (ID 2206689) looks it up
+		std::uint32_t refHandle;
+		std::byte     pad04[0x14];  // 04: other fill types' words
+	};
+	static_assert(offsetof(BGSRefAliasFill_F4MP, refHandle) == 0x00);
+	static_assert(sizeof(BGSRefAliasFill_F4MP) == 0x18);
 }
