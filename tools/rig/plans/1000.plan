@@ -1,5 +1,5 @@
-# The rig plan of the pull request "Rig: a traced check of settlement item sync". Run on the Intel PC with
-#     bash tools/rig/runplan.sh <this plan>
+# 1000.plan, the rig plan of the pull request "Rig: a traced check of settlement item sync". Run on the Intel PC with
+#     bash tools/rig/runplan.sh 1000
 # Each scene is one player's real action at the host's Sanctuary. The engine trace (docs/ENGINE-TRACE.md) counts, in both games,
 # the engine's own workshop functions and the plugin's marks for each sync step, so each change is seen to land once, in the game
 # that must carry it out, with nothing made twice and no echo back to the game it came from.
@@ -19,7 +19,7 @@
 # plugin's own code calls the same function (MakeReferenceStatic in its finish of a piece), the count is at least, not exactly.
 
 title  Settlement items traced in both games: a build, scrap, store, settler job, container change and map marker land once
-pr     0
+pr     1000
 cell   SanctuaryExt
 restore latest
 timeline both 'WorkshopSync: (request|our|copy|[0-9A-F]{8} \(base)|MapShare'
