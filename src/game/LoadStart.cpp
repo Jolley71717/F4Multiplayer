@@ -1,6 +1,7 @@
 #include "game/LoadStart.h"
 
 #include "game/LoadingNotice.h"
+#include "game/OpenMenus.h"
 #include "net/Session.h"
 
 namespace LoadStart
@@ -23,10 +24,10 @@ namespace LoadStart
 			if (!out.valid) {
 				return out;
 			}
-			// The handler's first test: UI::GetMenuOpen's (the menu's kOnStack, +58 bit 6) of "MessageBoxMenu"
-			// (+1A87BE0, ID 2284881, through +1A80320, ID 2284747).
-			const auto ui = RE::UI::GetSingleton();
-			out.messageBox = ui && ui->GetMenuOpen("MessageBoxMenu");
+			// The handler's first test: whether "MessageBoxMenu" is up (+1A87BE0, ID 2284881, through +1A80320, ID 2284747:
+			// the menu's kOnStack, +58 bit 6). Asked of OpenMenus, which keeps it from the menu's own open and close events,
+			// as the plugin asks every menu (no reference to it taken here).
+			out.messageBox = OpenMenus::Open(OpenMenus::Menu::kMessageBox);
 			out.door = queued.walkThroughDoor != nullptr;
 			out.marker = static_cast<bool>(queued.fastTravelMarker);
 			const auto cell = a_player.GetParentCell();
