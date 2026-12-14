@@ -26,6 +26,11 @@
 //   pumps window messages until the job ends: the main thread does nothing else meanwhile, and the loading screen comes
 //   up from inside that job. TextureWait already sits in front of that call, on the main thread; the notice goes out
 //   from there, before runPump.
+//   The door's Activate queues its move on one of two paths, and only its walk-through path names the door
+//   (walkThroughDoor, +30), and then only for a door without flag 2 (+469410's second call of +D579C0). Its instant path
+//   (the first call, taken for one already opening or closing, among others) leaves walkThroughDoor empty. A load door
+//   used on the rig (Diamond City's) left it empty and was told as a coc. So LoadStart also hooks the door's Activate
+//   (slot 64) and notes a move it queued (Queued::byDoor).
 //   The handler leaves the move queued while a MessageBoxMenu is open (+D56330's first test, through +1A87BE0, ID
 //   2284881, and +1A80320, ID 2284747), and drops a move to a map marker unmade when the player's cell has form flag
 //   0x10 (its second test). Neither is a load: no notice (Sender).
@@ -87,6 +92,7 @@ namespace LoadingNotice
 		bool valid = false;              // queuedTargetLoc.isValid
 		bool messageBox = false;         // a MessageBoxMenu is open: the engine leaves the move queued for a later frame
 		bool door = false;               // walkThroughDoor names a door
+		bool byDoor = false;             // a door's Activate queued it (LoadStart's hook), walkThroughDoor named or not
 		bool marker = false;             // fastTravelMarker names a map marker
 		bool cellRefusesMarker = false;  // our player's cell has form flag 0x10: a move to a marker is dropped unmade
 	};
@@ -95,7 +101,7 @@ namespace LoadingNotice
 	constexpr std::uint8_t KindOf(const Queued& a_queued)
 	{
 		using namespace Protocol::LoadingKind;
-		return a_queued.door ? kDoor : a_queued.marker ? kFastTravel : kOther;
+		return a_queued.door || a_queued.byDoor ? kDoor : a_queued.marker ? kFastTravel : kOther;
 	}
 
 	// Whether the engine makes the queued move in this frame's PositionPlayerJob (+D56330's first two tests).

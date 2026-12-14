@@ -10,6 +10,7 @@
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EnableParents.h"
+#include "game/LoadStart.h"
 #include "game/LooksMenu.h"
 #include "RewardBook.h"
 #include "game/QuestClassifierGame.h"
@@ -1376,6 +1377,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
+	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
 	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
