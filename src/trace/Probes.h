@@ -239,6 +239,12 @@ namespace Trace::Probes
 	//   Workshop_PlaceCurrentReference +398CB0 (2195155): (context): workshop mode's own placement of the held piece, called
 	//   by its menu's handler (+B2D370 and four more calls there) and by +397420 (+3975A7). A player's real placement only:
 	//   the plugin's finish of a friend's piece never calls it. mov rax,rsp; mov [rax+8],rcx.
+	//   Workshop_PutDown +397780 (2195152, a name of ours): (context, bool): the put-down of the held piece, new or moved: the menu's
+	//   Accept with a piece held calls it with 0 (+B2D667 for a moved one, +B2D6CF for a new one) and only then, in one mode,
+	//   PlaceCurrentReference (+B2D6E2), so a plain Enter on a new piece reaches this and not that (the rig counted 0
+	//   PlaceCurrentReference calls for three pieces put down). It ends in MakeReferenceStatic (+3982CD). The plugin never
+	//   calls it: the host's move of a friend's piece runs its second half's steps one by one (SharedMove.h). Extra: none (the
+	//   bool is read as a whole register here). mov [rsp+10h],dl; mov [rsp+8],rcx.
 	//   Workshop_MakeReferenceStatic +38C3B0 (2195055): (ref&): the last step of a placement and of a move's drop, called by
 	//   PlaceCurrentReference (+399564), +397780 (+3982CD), +39B9A0 (+39BAA2), +37DF60 (+37E11C), and by the plugin's
 	//   finish of a friend's piece, its wire and its move (WorkshopSync.cpp). Tag: the piece. push rsi; sub rsp,50h.
@@ -328,6 +334,8 @@ namespace Trace::Probes
 			"an item's instance data built from its template (tag: the item)"),
 		Entry("Workshop_PlaceCurrentReference", 2195155, 0x398CB0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x48, 0x08 }, NONE, NONE, false, true,
 			"workshop mode's own placement of the held piece (a player's)"),
+		Entry("Workshop_PutDown", 2195152, 0x397780, { 0x88, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08 }, NONE, NONE, false, true,
+			"workshop mode puts the held piece down (a player's Accept on a new or moved piece)"),
 		Entry("Workshop_MakeReferenceStatic", 2195055, 0x38C3B0, { 0x40, 0x56, 0x48, 0x83, 0xEC, 0x50 }, RCX_FORM, NONE, false, true,
 			"a placed or moved workshop piece made static (tag: the piece)"),
 		Entry("Workshop_ScrapReference", 2195125, 0x393F30, { 0x48, 0x8B, 0xC4, 0x4C, 0x89, 0x40, 0x18 }, NONE, NONE, false, true, "the engine's scrap of a workshop piece"),

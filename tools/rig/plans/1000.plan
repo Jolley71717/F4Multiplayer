@@ -30,8 +30,8 @@ need vm 'net status' 'status=joined' rejoin -- the friend is in the host's sessi
 need host rules 'sharedWorkshop=true .*sharedWorkshopEdit=true|sharedWorkshopEdit=true .*sharedWorkshop=true' -- the shared workshop and its edits are on
 run repro/settle-trace.sh setup
 expect exit 0 -- the set-up was made (2 is VOID, a step it could not do)
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 dc host enginetrace only all
 dc vm enginetrace only all
 dc host enginetrace off
@@ -48,8 +48,8 @@ dc host enginetrace ring default
 dc vm enginetrace ring default
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 run repro/settle-trace.sh build host hgen POWER,GENERATORS
 expect exit 0 -- the host put a generator down by the menu and Enter
 run repro/settle-trace.sh build host hlight POWER,LIGHTS 000D38D4
@@ -63,13 +63,13 @@ dc host enginetrace off
 dc vm enginetrace off
 dc host enginetrace dump
 dc vm enginetrace dump
-expect host has 'EngineTrace: Workshop_PlaceCurrentReference on calls=3 main=3 ' -- the host's three Enters placed three pieces, on the main thread
+expect host has 'EngineTrace: Workshop_PutDown on calls=3 ' -- the host's three Enters put three pieces down (the menu's Accept reaches the put-down +397780, not PlaceCurrentReference: the first run counted 0 of that for three pieces)
 expect host has 'EngineTrace: Budget_AddObject on calls=[3-9]' -- each counted in the host's budget
 expect host has 'EngineTrace: f4mp_ws_copy on calls=0 ' -- the host made no copy of its own pieces
 expect host has 'EngineTrace: f4mp_ws_request on calls=0 ' -- and asked nobody
 expect vm has 'EngineTrace: f4mp_ws_copy on calls=3 ' -- one copy in the friend's game for each piece, none made twice
 expect vm has 'EngineTrace: f4mp_ws_copy_gone on calls=0 ' -- and none thrown away and made again
-expect vm has 'EngineTrace: Workshop_PlaceCurrentReference on calls=0 ' -- the friend's workshop placed nothing
+expect vm has 'EngineTrace: Workshop_PutDown on calls=0 ' -- the friend's workshop placed nothing
 expect vm has 'EngineTrace: f4mp_ws_request on calls=0 ' -- and the friend's game asked nothing back (no echo)
 
 # ---- 2. the friend's build: placed by the friend, made by the host's game once, taken back as the friend's copy ------------------------
@@ -78,8 +78,8 @@ run repro/settle-trace.sh enter vm
 expect exit 0 -- the friend is in workshop mode by its real E
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 run repro/settle-trace.sh build vm fbed FURNITURE,BEDS
 expect exit 0 -- the friend put a bed down by the menu and Enter
 waitfor vm 'WorkshopSync: request [0-9]+ \(build\) at workbench 000250FE: applied' 30 -- the host's game made it and answered
@@ -88,14 +88,14 @@ dc host enginetrace off
 dc vm enginetrace off
 dc host enginetrace dump
 dc vm enginetrace dump
-expect vm has 'EngineTrace: Workshop_PlaceCurrentReference on calls=1 main=1 ' -- the friend's Enter placed it in the friend's game once
+expect vm has 'EngineTrace: Workshop_PutDown on calls=1 ' -- the friend's Enter put it down in the friend's game once
 expect vm has 'EngineTrace: f4mp_ws_request on calls=1 ' -- and asked it of the host's game once
 expect vm has 'EngineTrace: f4mp_ws_adopt on calls=1 ' -- the friend's piece taken as its copy of the host's, once
 expect vm has 'EngineTrace: f4mp_ws_copy on calls=0 ' -- no second copy made of the host's piece beside it
 expect vm has 'EngineTrace: Budget_RemoveObject on calls=[1-9]' -- the friend's piece left the friend's budget
 dc vm enginetrace order f4mp_ws_adopt Budget_RemoveObject same
 expect reply 'broke=0 .*dropped=0 lost=0 verdict=pass' -- the piece was taken as a copy before it left the budget, in one frame
-expect host has 'EngineTrace: Workshop_PlaceCurrentReference on calls=0 ' -- the host's workshop placed nothing of its own
+expect host has 'EngineTrace: Workshop_PutDown on calls=0 ' -- the host's workshop placed nothing of its own
 expect host has 'EngineTrace: f4mp_ws_serve on calls=1 ' -- the host's game carried the request out once
 expect host has 'EngineTrace: Workshop_MakeReferenceStatic on calls=[1-9]' -- and finished its piece as workshop mode does
 expect host has 'EngineTrace: Budget_AddObject on calls=[1-9]' -- counted in the host's budget
@@ -107,8 +107,8 @@ expect reply 'groups=[1-9][0-9]* .*broke=0 .*dropped=0 lost=0 verdict=pass' -- t
 step friend-scrap
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 run repro/settle-trace.sh scrap vm hgen
 expect exit 0 -- the friend pressed Scrap on its copy of the host's generator and confirmed
 waitfor vm 'WorkshopSync: request [0-9]+ \(scrap\) at workbench 000250FE: applied' 30 -- the host's game scrapped it and answered
@@ -133,8 +133,8 @@ expect reply 'groups=[1-9][0-9]* .*broke=0 .*dropped=0 lost=0 verdict=pass' -- t
 step friend-store
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 run repro/settle-trace.sh store vm hlight
 expect exit 0 -- the friend pressed Store on its copy of the host's light and answered Yes
 waitfor vm 'WorkshopSync: request [0-9]+ \(store\) at workbench 000250FE: applied' 30 -- the host's game stored it and answered
@@ -157,11 +157,11 @@ expect reply 'groups=[1-9][0-9]* .*broke=0 .*dropped=0 lost=0 verdict=pass' -- t
 step friend-assign
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 run repro/settle-trace.sh assign vm hbed
 expect exit 0 -- the friend commanded Codsworth and gave him its copy of the host's bed, with Accept both times
-waitfor vm 'WorkshopSync: request [0-9]+ \(assign\) at workbench 000250FE: applied' 30 -- the host's game gave the job and answered
+waitfor vm 'WorkshopSync: request [0-9]+ \(assign\) .*at workbench 000250FE: applied' 30 -- the host's game gave the job and answered
 wait 5
 dc host enginetrace off
 dc vm enginetrace off
@@ -188,8 +188,8 @@ dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem
 dc vm enginetrace ring f4mp_loot_sent,f4mp_loot_apply
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 dc vm storage put $BOX 00023736 1
 wait 4
 dc vm storage take $BOX 00023736 1
@@ -212,8 +212,8 @@ dc host enginetrace ring default
 dc vm enginetrace ring default
 dc host enginetrace clear
 dc vm enginetrace clear
-dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
-dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc host enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
+dc vm enginetrace on Workshop_PlaceCurrentReference,Workshop_PutDown,Workshop_MakeReferenceStatic,Workshop_ScrapReference,Workshop_DestroyItem,Workshop_FinishDestroyItem,PlayerCharacter_GiveCommand,SendCommandModeGiveCommand,Console_ShowMap,Budget_AddObject,Budget_RemoveObject,TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_ws_request,f4mp_ws_serve,f4mp_ws_adopt,f4mp_ws_copy,f4mp_ws_copy_gone,f4mp_loot_sent,f4mp_loot_apply,f4mp_map_apply
 run repro/settle-trace.sh marker
 expect exit 0 -- a marker both maps hid is on the friend's map now
 wait 12

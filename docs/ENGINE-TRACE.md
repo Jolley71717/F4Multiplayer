@@ -60,6 +60,9 @@ For the shared workshop and the settlement's other syncs, each in the default ri
 
 - `Workshop_PlaceCurrentReference` +398CB0 (ID 2195155). Workshop mode's own placement, so a player's real build and never
   the plugin's finish of a friend's piece.
+- `Workshop_PutDown` +397780 (2195152). Workshop mode puts the held piece down, new or moved. The menu's Accept
+  reaches this one on a plain Enter, and PlaceCurrentReference only in one mode after it, so this is the one that counts a
+  player's builds. The plugin never calls it.
 - `Workshop_MakeReferenceStatic` +38C3B0 (2195055). The last step of a placement or a move's drop, and of the plugin's
   finish too. Its tag is the piece.
 - `Workshop_ScrapReference` +393F30 (2195125). The engine's scrap.

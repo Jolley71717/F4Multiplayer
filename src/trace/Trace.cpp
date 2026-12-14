@@ -75,6 +75,7 @@ namespace Trace
 			REL::ID{ 2200919 },  // +500BA0 TESObjectREFR::RemoveItem
 			REL::ID{ 2189244 },  // +2550F0 BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra
 			REL::ID{ 2195155 },  // +398CB0 Workshop::PlaceCurrentReference
+			REL::ID{ 2195152 },  // +397780 Workshop_PutDown (no name of its own; SharedMove.h: UpdateActiveEdit's second half)
 			REL::ID{ 2195055 },  // +38C3B0 Workshop::MakeReferenceStatic
 			REL::ID{ 2195125 },  // +393F30 Workshop::ScrapReference
 			REL::ID{ 2195122 },  // +393220 Workshop::DestroyItem

@@ -147,6 +147,11 @@ scrap | store)
 	[ -n "$ref" ] || verdict VOID "$who has no piece for '$2' ($(cat "$STATE" | tr '\n' ' '))"
 	_ws_in "$who" || verdict VOID "$who is not in workshop mode (enter first)"
 	ws_top "$who"; _held "$who" && verdict VOID "$who's workshop mode holds something ($(ws_state "$who" | cut -c1-120))"
+	# First to the spot its owner built it from, a way that game walked from the bench (the friend's straight walk from the
+	# bench to the host's generator stuck 826 units off on something between), then up to the piece.
+	ow=$(_who_of "$2"); if [ "$ow" = host ]; then spot=${HOST_SPOT:--79750 89150}; elif [ "$ow" = vm ]; then spot=${FRIEND_SPOT:--79900 89350}; else spot=""; fi
+	# shellcheck disable=SC2086
+	[ -n "$spot" ] && rwalk "$who" $spot 60
 	_near "$who" "$ref"
 	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
 	if [ "$ACTION" = scrap ]; then k=$(_key "$who" XButton); m=ExamineConfirmMenu; else k=$(_key "$who" Cancel); m=MessageBoxMenu; fi
