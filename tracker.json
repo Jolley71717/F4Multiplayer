@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T00:18:29+00:00",
+ "updated": "2026-12-14T03:01:03+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1837,7 +1837,7 @@
    "id": "89605",
    "title": "A stand-in glides with its legs still (graph refuses or drops the move start) under puppetdrive move on",
    "kind": "bug",
-   "priority": 1,
+   "priority": 3,
    "stage": 1,
    "note": ""
   },
@@ -6968,7 +6968,7 @@
    "id": "wvhkh",
    "title": "Stand-in movement (puppetdrive move on): a far jump (travel, teleport) is never snapped; the stand-in stays behind",
    "kind": "bug",
-   "priority": 1,
+   "priority": 3,
    "stage": 6,
    "note": "",
    "pr": 965
@@ -7607,9 +7607,10 @@
    "id": "zfnm",
    "title": "Drinking from sinks and open water isn't shown to the other player; swimming looks rough",
    "kind": "bug",
-   "priority": 3,
+   "priority": 2,
    "stage": 1,
-   "note": "Taken on 2026-11-21: moved ahead of other work at the maintainer's request"
+   "note": "For 1.0: swimming fixed on the current movement; draft PR 542 being revived",
+   "pr": 542
   },
   {
    "id": "zh8z",
