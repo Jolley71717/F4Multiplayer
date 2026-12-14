@@ -227,8 +227,9 @@ expect host has 'EngineTrace: f4mp_map_apply on calls=1 ' -- the host's game too
 expect host has 'EngineTrace: Console_ShowMap on calls=1 main=1 ' -- and showed it with the console's ShowMap once, on the main thread
 dc host enginetrace order f4mp_map_apply Console_ShowMap
 expect reply 'broke=0 .*dropped=0 lost=0 verdict=(pass|empty)' -- where both ran in a frame, the mark came first (empty when the console's walk held it a frame)
-dc host net status
-expect reply 'map: markers=[0-9]+ discovered=[0-9]+ reported=$HREP ' -- the host's game reported nothing of it back
+until host 'net status' 'map: markers=[0-9]+ discovered=[0-9]+ reported=$HREP ' 3 -- the host's game reported nothing of it back (asked as the set above asks it)
+wait 1
+enduntil
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------------------
 final
