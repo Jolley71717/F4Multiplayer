@@ -79,6 +79,8 @@ namespace SessionFile
 	// 47 adds to 46 container changes at the containers players built (a built holder: Protocol::ContainerChange::builder,
 	// written after the container, inside the world state packets, as on the wire), and the emptying numbered when such a
 	// piece is scrapped. A session with none is written as before (46 or older); a file before 47 never holds one.
+	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
+	// 49 quest alias deaths. The next free one is 50.
 	inline constexpr std::uint16_t FORMAT = 47;
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
