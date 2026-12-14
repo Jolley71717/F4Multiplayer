@@ -1,18 +1,23 @@
 # 542.plan: the rig recipe of the pull request "Stand-ins swim as their friend does". Run on the Intel PC:
 #     bash tools/rig/runplan.sh 542
-# What it shows: the friend (the VM) really swims in the river below Sanctuary, and the host's game has the friend's stand-in
+# What it shows: the friend (the VM) really swims in the creek east of Sanctuary, and the host's game has the friend's stand-in
 # perform the swim's start and stop by the engine's own actions.
 # The engine's own swim (read in 1.11.240's code): the water step of an actor's update (+C648A0, ID 2229751) calls the swim
 # setter (Actor_Swim, +CA5F90, ID 2230399), which performs ActionSwimStart/Stop only when the move mode's swim bit changes. In
 # the VM's game the probe Actor_Swim counts the friend's own swim set and cleared. In the host's game Actor_PerformAction
 # (+CD6C60, ID 2231177) counts the actions performed on the stand-in (enginetrace only: the stand-in alone), and the plugin's
 # lines say which action it was and that the graph took it.
-# The scene: the river under Sanctuary's bridge (the bridge at (-76744, 83336), cell -19,20, water at z 7250). The VM starts on
-# the north-west bank at (-76278, 84464) and walks (the pad) south to the water under the bridge's middle, where a bridge
-# spans the channel. Its game's move mode must show the swim there (a need: if it does not, the scene is wrong, not the mod).
-# The spots were picked from the cell's placed objects (the bridge, the river rocks), not tried in a game. If the water is too
-# shallow there, move the two points along the river before reading anything into a failure.
-# Set-up by console, said so: both players put on the north bank by player.setpos (x, y, then z 7900 to drop onto the ground),
+# The scene: the Sanctuary creek east of Sanctuary (cell -17,21, ExtCreekSanctuaryWater at z 7250), picked from the game's
+# data. The swim needs the water over the actor's feet to reach fShouldersUnderwaterThreshold (0.7, the setting at +2F1D460)
+# of its height: the water step's submersion test in +C648A0, with the height from +C70510 (ID 2229853), the bound box's
+# height times its scale. That is by estimate 120 to 130 for a person, so about 85 to 90 deep. Fallout4.esm's terrain (LAND)
+# puts the ground at (-66176, 88320) at 7024, 226 under the water, and still 98 to 242 under it 256 units all round. The VM
+# starts on the south-east bank at (-65855, 87544), ground 7342, and walks (the pad) about 840 units north-west into it. The
+# depth along the way goes -92, -40, 13, 56, 95, 154, 226, so the swim should start a little past half way. Placed objects
+# within 350 units of that line are three shrubs and a leaning tree 130 units off it. Its game's move mode must show the swim
+# there (a need: if it does not, the scene is wrong, not the mod). The first try, under the bridge at (-76744, 83336), was 63
+# deep where the friend stood (ground 7187). That was too shallow and it never swam.
+# Set-up by console, said so: both players put on the south-east bank by player.setpos (x, y, then z 7700 to drop onto the ground),
 # both in god mode (dev god: the river's rads and what lives in it). Every move after that is a real walk on the VM's pad. The
 # host never saves.
 # Not asserted: the stand-in's pose as drawn (no screenshots). The stand-in's graph is asked the engine's action first, and its
@@ -24,17 +29,17 @@ cell   SanctuaryExt
 restore latest
 timeline both 'Puppets: [0-9A-F]{8} asked to (start|stop) swimming'
 
-# ---- 1. both on the north bank of the river ------------------------------------------------------------------------------------
+# ---- 1. both on the south-east bank of the creek ---------------------------------------------------------------------------------
 step place
 need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
 dc host god on -- the river's rads and what lives in it
 dc vm god on
-dc host console player.setpos x -76700
-dc host console player.setpos y 84800
-dc host console player.setpos z 7900
-dc vm console player.setpos x -76278
-dc vm console player.setpos y 84464
-dc vm console player.setpos z 7900
+dc host console player.setpos x -65450
+dc host console player.setpos y 87250
+dc host console player.setpos z 7700
+dc vm console player.setpos x -65855
+dc vm console player.setpos y 87544
+dc vm console player.setpos z 7700
 wait 8
 set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
 need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- on the bank the friend does not swim
@@ -49,7 +54,7 @@ dc host enginetrace clear
 dc vm enginetrace on Actor_Swim
 dc vm enginetrace only 00000014
 dc vm enginetrace clear
-walk vm -76744 83336 1 120 240 soft
+walk vm -66176 88320 1 120 240 soft
 wait 3
 need vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' -- the friend swims (the scene: deep enough water)
 wait 3
@@ -72,7 +77,7 @@ dc host enginetrace clear
 dc vm enginetrace on Actor_Swim
 dc vm enginetrace only 00000014
 dc vm enginetrace clear
-walk vm -76278 84464 1 120 240 soft
+walk vm -65855 87544 1 120 240 soft
 wait 3
 need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- the friend is out of the water
 dc vm enginetrace dump
