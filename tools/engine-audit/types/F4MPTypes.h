@@ -243,4 +243,64 @@ namespace RE
 	static_assert(offsetof(JobListServingThread_F4MP, running) == 0x6E);
 	// The size: its deleting destructor (+BD72E0, ID 2227627) frees 0x70 bytes.
 	static_assert(sizeof(JobListServingThread_F4MP) == 0x70);
+
+	// One entry of a combat group's target list (no RTTI name; the engine's own name for it is CombatTarget). Entries are
+	// 0xD0 bytes apart: CombatGroup::AddTarget (+E922A0, ID 2238104) grows the list by that and the target selector's pick
+	// (+EE8D00, ID 2240429) steps by it. Plugin: src/game/NpcSync.cpp (CombatTargetEntry).
+	struct CombatTarget_F4MP
+	{
+		std::uint32_t handle;          // 00 the target's handle: AddTarget writes it, the selector's pick reads it
+		std::byte     pad04[0xB0];     // 04
+		float         lastAttackedAt;  // B4 the AI timer of the target's last attack on the group: +E95DE0 (ID 2238154) stamps it
+		std::byte     padB8[0x18];     // B8
+	};
+	static_assert(offsetof(CombatTarget_F4MP, lastAttackedAt) == 0xB4);
+	static_assert(sizeof(CombatTarget_F4MP) == 0xD0);
+
+	// One member of a combat group (no RTTI name), 0x18 bytes apart: AddTarget walks them, the member's handle first.
+	struct CombatGroupMember_F4MP
+	{
+		std::uint32_t handle;  // 00
+		std::byte     pad04[0x14];
+	};
+	static_assert(sizeof(CombatGroupMember_F4MP) == 0x18);
+
+	// Overlays CombatGroup (no RTTI; CommonLibF4 only declares the class). 0x128 bytes: allocated so by +ED4A20 (ID
+	// 2240029). For reading only. Plugin: src/game/NpcSync.cpp (CombatGroupLayout).
+	struct CombatGroup_F4MP
+	{
+		std::byte               pad00[0x08];     // 00
+		CombatTarget_F4MP*      targets;         // 08 AddTarget's list (a BSTArray), read by the selector's pick
+		std::uint32_t           targetCapacity;  // 10 AddTarget passes it when it grows the list
+		std::uint32_t           pad14;           // 14
+		std::uint32_t           targetCount;     // 18 AddTarget grows it, the selector's pick counts to it
+		std::uint32_t           pad1C;           // 1C
+		CombatGroupMember_F4MP* members;         // 20 AddTarget walks them
+		std::byte               pad28[0x08];     // 28
+		std::uint32_t           memberCount;     // 30 AddTarget counts to it
+		std::byte               pad34[0xEC];     // 34
+		BSReadWriteLock         lock;            // 120 AddTarget takes it for writing
+	};
+	static_assert(offsetof(CombatGroup_F4MP, targets) == 0x08);
+	static_assert(offsetof(CombatGroup_F4MP, targetCapacity) == 0x10);
+	static_assert(offsetof(CombatGroup_F4MP, targetCount) == 0x18);
+	static_assert(offsetof(CombatGroup_F4MP, members) == 0x20);
+	static_assert(offsetof(CombatGroup_F4MP, memberCount) == 0x30);
+	static_assert(offsetof(CombatGroup_F4MP, lock) == 0x120);
+	static_assert(sizeof(CombatGroup_F4MP) == 0x128);
+
+	// Overlays CombatController (no RTTI; CommonLibF4 only declares the class, Actor::combatController at 0x328). 0x190
+	// bytes: CombatManager's start of combat (+ED28C0, ID 2239999) allocates it so and builds it with +878990 (ID 2216378).
+	// For reading only.
+	struct CombatController_F4MP
+	{
+		std::byte         pad00[0x40];  // 00
+		CombatGroup_F4MP* group;        // 40 the constructor's third argument; the start of combat adds a target to it
+		std::byte         pad48[0x20];  // 48
+		std::uint32_t     attacker;     // 68 the actor's own handle, set by the constructor; the selector reads it
+		std::byte         pad6C[0x124]; // 6C
+	};
+	static_assert(offsetof(CombatController_F4MP, group) == 0x40);
+	static_assert(offsetof(CombatController_F4MP, attacker) == 0x68);
+	static_assert(sizeof(CombatController_F4MP) == 0x190);
 }

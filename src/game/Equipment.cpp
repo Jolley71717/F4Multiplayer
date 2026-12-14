@@ -2369,7 +2369,10 @@ namespace Equipment
 				continue;
 			}
 			if (!Has(a_actor, item)) {
-				ConsoleQueue::Run(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), item));
+				// Given here and now (Give's AddInventoryItem, +502C70, ID 2200949), as the console's additem (+5BD760, ID
+				// 2204385) gives it in its call: the command, queued, ran in the walk of the console queue after this frame's
+				// work (ConsoleQueue), and the equip just below asked for a throwable the actor didn't have yet.
+				Give(a_actor, item, nullptr, 0, true);
 			}
 			if (const auto held = EngineHolds(a_actor, item)) {
 				LoadThrowable3D(a_actor, weapon, *held);

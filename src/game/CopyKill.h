@@ -17,8 +17,8 @@
 // protected one stood on, though the report was taken as applied: a Railroad job's courser (RRR07's CourserTarget, a
 // protected alias) the host killed stood alive in the other game, where its alias holds our copy (rig, 2026-11-12). Naming
 // our player as the killer would make it our player's kill (experience, a crime); the reference's protection is overridden
-// for the kill instead and put back right after it (WorldSync::KillNamingNoKiller: clearing the flag alone was undone by
-// that working out; read from the 1.11.240 disassembly, not yet seen in a game). A kill that leaves it standing is tried again.
+// for the kill instead and put back once the kill has landed (WorldSync::KillNamingNoKiller: clearing the flag alone was
+// undone by that working out; Lifts below says when it is put back). A kill that leaves it standing is tried again.
 //
 // And a kill made when it can't land (a loading screen, the copy not loaded yet) was lost for good: the report marks the
 // spawn dead at once (SpawnBook::Theirs::Died), so nothing tried again. Each death waits here until our reference lies
@@ -62,9 +62,10 @@ namespace CopyKill
 	// The owner's own grenade killed Wolfgang at Drumlin Diner in their game and reported him dead as he began to fall, 80 ms
 	// later; the other game's copy was still the ghost the grenade's replay had made it, and the console's kill (protection
 	// lifted) only knocked it down: it got up alive and stayed so, while the session had him dead (rig, 2026-12-03; a Nexus
-	// report of 4 players on 0.28.0, alive on every screen but the thrower's). The ghost comes off a frame after the setghost 0
-	// that the death sends (WeaponFire::EndShield), so the kill waits for that, GHOST_WAIT at most (a ghost the console never
-	// takes off is the ledger's to send again: past this the kill goes, and the Book below tries it again).
+	// report of 4 players on 0.28.0, alive on every screen but the thrower's). The ghost comes off with the setghost 0 that
+	// the death sends (WeaponFire::EndShield; a frame later when it goes through the console), so the kill waits for that,
+	// GHOST_WAIT at most (a ghost that never comes off is the ledger's to send again: past this the kill goes, and the Book
+	// below tries it again).
 	constexpr auto GHOST_WAIT = std::chrono::seconds(5);
 
 	constexpr bool WaitsForGhost(bool a_ourGhost, Clock::duration a_sinceHeard)
@@ -241,6 +242,102 @@ namespace CopyKill
 			Clock::time_point firstAt{};   // the first try
 			Clock::time_point triedAt{};   // the last
 			Whose             whose = Whose::kCopy;
+		};
+		std::unordered_map<std::uint32_t, Entry> waiting;
+	};
+
+	// A protection lifted for a kill (WorldSync::KillNamingNoKiller), put back once the kill has landed. Not at once, nor as
+	// the console's walk ends: the console's kill (+5C03D0, ID 2204420) hands the kill to the task queue through +C61800
+	// (ID 2229715) and +C463C0 (ID 2229199), which runs it at once only on the thread that last emptied that queue (its id at
+	// +32FF800, written by the queue's drains +C45150, ID 2229181, and +C452C0, ID 2229183) and queues it from any other. The
+	// job lists' steps empty it too (+C35690, ID 2228933, from +BD7240, ID 2227626; +C365F0, ID 2228937, from +BD6170, ID
+	// 2227597), so the main thread's kill is mostly queued. Main::OnIdle (+C339D0, ID 2228917) walks the console queue at +C34794 and empties the task queue at +C3488B, after it:
+	// put back as the walk ended, the protection was worked out again before the kill (rig, 2026-12-13: the engine trace
+	// found Actor::CalculateEssentialProtected, +C5B2B0, ID 2229621, before Actor::KillImpl, +CA00C0, ID 2230339, in each of
+	// 4 kills of a protected copy). KillImpl works it out again itself (+CA0297) and asks CanKillMe (+C5B410, ID 2229623, at
+	// +CA0AB9), which lets only the player kill a protected one: the copy went down (essential-down) and got up again.
+	// So the lift is held until our reference is dying or dead, LIFT_HOLD at most after the last lift (a kill that never
+	// lands: put back all the same, as the reference's override is kept in its save), and every one is put back before a
+	// save or a load and at a session's end.
+	constexpr auto LIFT_HOLD = std::chrono::seconds(10);  // past the last of the Book's tries (RETRY_AFTER * TRIES)
+
+	// Where a lifted reference's kill stands, as a frame reads it.
+	enum class Landing
+	{
+		kStanding,  // alive, or down (it gets up): the kill has not landed
+		kLanded,    // dying or dead
+		kGone,      // no reference, or deleted: nothing to put back on
+	};
+
+	// Why a lift is put back.
+	enum class PutBack
+	{
+		kLanded,    // the kill landed
+		kTimedOut,  // LIFT_HOLD passed with no kill landing
+		kNow,       // a save, a load or the session's end comes
+	};
+
+	class Lifts
+	{
+	public:
+		struct Due
+		{
+			std::uint32_t id = 0;
+			std::uint8_t  before = 0;  // the override to put back
+			PutBack       why = PutBack::kLanded;
+		};
+
+		// A lift for a kill: a_current is the override as it reads now. The first lift keeps it, to be put back; a kill tried
+		// again while it waits reads its own lift, so the first value is kept. Either way the hold starts again.
+		void Lift(std::uint32_t a_id, std::uint8_t a_current, Clock::time_point a_now)
+		{
+			const auto it = waiting.try_emplace(a_id, Entry{ .before = a_current }).first;
+			it->second.liftedAt = a_now;
+		}
+
+		// Each frame: a_landing(id) says where each lifted reference's kill stands. Landed, or standing LIFT_HOLD after its
+		// last lift: due. Gone: forgotten.
+		template <class LandingOf>
+		[[nodiscard]] std::vector<Due> Take(Clock::time_point a_now, LandingOf&& a_landing)
+		{
+			std::vector<Due> due;
+			for (auto it = waiting.begin(); it != waiting.end();) {
+				const Landing landing = a_landing(it->first);
+				if (landing == Landing::kGone) {
+					it = waiting.erase(it);
+					continue;
+				}
+				const bool landed = landing == Landing::kLanded;
+				if (landed || a_now - it->second.liftedAt >= LIFT_HOLD) {
+					due.push_back({ it->first, it->second.before, landed ? PutBack::kLanded : PutBack::kTimedOut });
+					it = waiting.erase(it);
+					continue;
+				}
+				++it;
+			}
+			return due;
+		}
+
+		// Before a save or a load, and at a session's end: every one, at once.
+		[[nodiscard]] std::vector<Due> TakeAll()
+		{
+			std::vector<Due> due;
+			due.reserve(waiting.size());
+			for (const auto& [id, entry] : waiting) {
+				due.push_back({ id, entry.before, PutBack::kNow });
+			}
+			waiting.clear();
+			return due;
+		}
+
+		[[nodiscard]] bool        Waiting(std::uint32_t a_id) const { return waiting.contains(a_id); }
+		[[nodiscard]] std::size_t Size() const { return waiting.size(); }
+
+	private:
+		struct Entry
+		{
+			std::uint8_t      before = 0;
+			Clock::time_point liftedAt{};
 		};
 		std::unordered_map<std::uint32_t, Entry> waiting;
 	};

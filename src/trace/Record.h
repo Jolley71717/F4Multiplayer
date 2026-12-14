@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -460,7 +461,9 @@ namespace Trace
 	// --- "A ran before B" ---
 
 	// Over the ring's rows: each frame (with a_sameTag, each frame and tag: one actor's) where both probes ran, whether
-	// a's first call came before b's first call.
+	// a's first call came before b's first call. With a_sameTag, when both probes' extra names a form (Probes::NamesForm:
+	// a give's item and an equip's), the group is that form's too, so a give and an equip of other items in the frame
+	// say nothing of this item's.
 	struct Ordering
 	{
 		std::uint32_t                groups = 0;  // frames (or frame and tag) with both
@@ -477,12 +480,14 @@ namespace Trace
 		{
 			std::optional<std::uint64_t> a, b;
 		};
-		std::map<std::pair<std::uint32_t, std::uint32_t>, Firsts> groups;
+		const bool byForm = a_sameTag && a_a < Probes::COUNT && a_b < Probes::COUNT && Probes::NamesForm(Probes::PROBES[a_a].extra) &&
+		                    Probes::NamesForm(Probes::PROBES[a_b].extra);
+		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Firsts> groups;
 		for (const auto& row : a_rows) {
 			if (row.probe != a_a && row.probe != a_b) {
 				continue;
 			}
-			auto& g = groups[{ row.frame, a_sameTag ? row.tag : 0u }];
+			auto& g = groups[{ row.frame, a_sameTag ? row.tag : 0u, byForm ? row.extra : 0u }];
 			auto& first = row.probe == a_a ? g.a : g.b;
 			if (!first || row.seq < *first) {
 				first = row.seq;
@@ -497,7 +502,7 @@ namespace Trace
 				} else {
 					++out.broke;
 					if (!out.firstBroke) {
-						out.firstBroke = key.first;
+						out.firstBroke = std::get<0>(key);
 					}
 				}
 			} else if (g.a) {

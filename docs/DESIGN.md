@@ -734,6 +734,15 @@
   hands the victim's to `AIProcess::EnterCombat` unchecked, and `TESObjectREFR::Disable` deletes an actor's process at once:
   a stand-in replaced in a fight crashed the game there. `CombatReactions` (src/game/CombatReaction.h) hooks the task's call
   and skips a victim that is disabled, deleted or has no process (`reactionsSkipped=` in `net status`).
+  A friend's blow on an NPC our game runs arrives as a number taken off its health (`kReportDamage`), so no hit is
+  handled here and nothing told the NPC who struck it. A raider shot by a friend's stand-in standing next to it kept to
+  whoever hit it in its own game. Since then the blow, once applied, gets the same reaction the engine gives every hit
+  (`Actor::DoHitMe` ends with it), queued the engine's way (`TaskQueueInterface`, +C4C670, ID 2229308, as a poisoned
+  hit with no damage queues it) with the attacker our game has of it. That is the friend's stand-in for their player's
+  blow and our copy of their NPC for their NPC's. The NPC enters combat with it and its combat group stamps that
+  target's entry with the attack, which the target selector weighs. Only for a victim hostile to that attacker already,
+  so a companion or a settler a friend grazes is not turned on their stand-in (`CombatReaction::JudgeBlow`,
+  `friendsBlowsReacted=` and `friendsBlowsSkipped=` in `net status`).
 - An effect with hit-effect art refreshes it through the task queue's message 0x0F (2229195, +C46060, queued by 2226031),
   which keeps the effect as a bare pointer and takes no reference (the queue's other messages that keep an object take
   one). An actor's effects live in its AI process, which `TESObjectREFR::Disable` deletes at once: a refresh queued before
@@ -878,8 +887,31 @@
   `swim=<in> asks/taken/giveUps` per stand-in (a stop counts as asked, not taken). Each start and stop logs the
   stand-in's own swim bit and its graph's `iSyncSwimState` (`none` when the graph has no such variable, as no person's graph does), and the engine trace's
   `Anim_ReevaluateGraphState` counts the reevaluations. Nothing is asked of our own player.
+- Drinking from water (a sink, a fountain, open water; ActionState.h, WeaponFire.cpp). A drink is a looping activate,
+  whose idles hang under ActionActivateLoopingBegin (0002AE5D; the idles pick `g_drinkStart`, or
+  `swimDrinkStart` for a swimmer) and ActionActivateLoopingEnd (0002AE5C, `drinkEnd`) (default objects 375
+  and 376 of the game's table, "Action - Begin/End Looping Activate"). The activate key's handler performs them
+  (`ActivateHandler`'s button slot, +DDF390, ID 2234876, by `PlayerControls_DoAction` +DDA940, ID 2234796): the press
+  performs 375 and keeps the activator in `PlayerCharacter::loopingActivateRef` (+0xA5C), the release performs 376
+  and clears it. Each sip is the graph's `LoopingActivate` event, whose handler (`LoopingActivateHandler`, +E00360,
+  ID 2235378) has the player activate that ref again. The drinker's game hears the start from its own player's graph
+  and the end from that ref clearing (the graph never announces `drinkEnd` on the drinker's own game: a rig run showed
+  it), and says so on the action channel (`ShotAction::kDrinkStart` 10 and `kDrinkStop` 11, which arrive with the
+  0.30.0 minor release), and the stand-in performs the same two actions. The channel is
+  unreliable, so the start is said again every second while the drink lasts and a stand-in drinks for 2.5 s after
+  the last start it heard: a lost stop ends by itself, a lost start is made up by the next. A stand-in that walks or
+  is in the air stops at once. The drinker's game also says stop when its player walks, or when the graph has said
+  nothing for 30 s. The graph's `LoopingActivate` can come after the release (a rig run saw one 380 ms on, with the
+  ref already clear, and +D69AA0 then activates the furniture or the crosshair's pick instead), so a sip keeps a drink
+  going but starts one only while the ref is set. What the drink does (the water's spell, the radiation) stays the
+  drinker's game's alone.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
-  the HUD shows the name when you look at them (pressing E still does nothing).
+  the HUD shows the name when you look at them (pressing E still does nothing). A living copy of a friend's NPC that is
+  hostile to our player shows its name alone too, and E on it starts nothing. The game's own prompt over an NPC
+  (`TESNPC::GetActivateText`, +656D60, ID 2207443) reads no hostility, and only stand-ins were covered, so our copy of a
+  raider the other game ran read "Talk" while it fought there. Hostility is the engine's (`Actor::GetHostileToActor`).
+  A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
+  with the first puppet of either kind.
 
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
@@ -974,7 +1006,12 @@
   two players shooting one traded it every 5 s until the runner's own hits kept it), with the quick ones logged. `ownedBlocked=` is NPCs we run found with
   their movement blocked (a script's doing, or a copy's flag left on one; logged once each), `fightStandIns=` how many
   of ours fight a friend's stand-in, which can't be hurt or pushed aside. `mirror <ref>` ends with the engine's AI
-  facts for any NPC (`ai:` process level, current package and its type, combat target, movement blocked, sit state).
+  facts for any NPC (`ai:` process level, current package and its type, combat target, movement blocked, sit state),
+  and for one not mirrored whom it fights and could fight (`fight:`). That lists each entry of its combat group's
+  target list with how long ago that target last attacked the group, and each friend's stand-in here with whether the
+  NPC is hostile to it, how well it detects it (the engine's detection level, -1000 for none), the stand-in's AI process
+  level, place and distance. A fight that leaves a friend's stand-in alone then says why, whether never a target, never
+  detected, or ranked below another.
 - When the owner unloads the NPC (or leaves), it is released and the next player who has it loaded
   claims it. One that dies is kept until its death is reported (up to 15 s, `NpcHold`), and one our player hit
   in the last 10 s is not handed to a nearer friend. Mirrored NPCs are handed back to their own AI before saving.
