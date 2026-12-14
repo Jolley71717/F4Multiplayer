@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T14:51:57+00:00",
+ "updated": "2026-12-14T14:53:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -691,6 +691,14 @@
    "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
    "pr": 488,
    "partial": "0.19.0"
+  },
+  {
+   "id": "2x4fw",
+   "title": "Hooks: a vtable slot held by code in no module (another plugin's own trampoline memory, as Berry Mentats' slot stub is) is chained, but the log doesn't say another plugin held it",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found in an audit; after 0.30.0"
   },
   {
    "id": "31gu",
