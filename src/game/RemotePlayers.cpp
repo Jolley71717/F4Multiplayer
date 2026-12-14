@@ -33,6 +33,7 @@
 #include "game/StandInRange.h"
 #include "game/StandInPipboy.h"
 #include "game/StandInSeat.h"
+#include "game/StandInSilence.h"
 #include "game/StandInSpace.h"
 #include "game/StandInPass.h"
 #include "game/StateBuffer.h"
@@ -43,6 +44,7 @@
 #include "Config.h"
 #include "MainThread.h"
 #include "Text.h"
+#include "game/CombatReactions.h"
 #include "game/EffectTasks.h"
 #include "game/FriendBot.h"
 #include "game/Equipment.h"
@@ -186,6 +188,9 @@ namespace RemotePlayers
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
+			bool                 silent = false;         // their stand-in is kept, frozen, through a silence past STALE_AFTER (StandInSilence::Silent)
+			Clock::duration      silentFor{};            // the longest silence of the current one, for the log
+			StandInSilence::Book foes;                   // NPCs of ours that fought a stand-in of theirs that went, for the next (TurnFoes)
 		};
 
 		std::map<std::uint32_t, RemotePlayer> players;
@@ -388,6 +393,12 @@ namespace RemotePlayers
 		std::uint32_t   framesPlaced = 0;
 		std::uint32_t   framesFollowed = 0;  // frames moved back under their stand-in
 		std::uint32_t   leftBehind = 0;      // stand-ins replaced because they were left in another cell
+		std::uint32_t   silentHolds = 0;     // silences past STALE_AFTER a stand-in was kept through, frozen (StandInSilence)
+		std::uint32_t   silentOutlasted = 0; // ... that ended with their states coming again, the same stand-in still there
+		std::uint32_t   silentTakenAway = 0; // stand-ins taken away because their friend was silent past HOLD_LIMIT
+		std::uint32_t   foesKept = 0;        // NPCs of ours that fought a stand-in as it went, kept for the next (StandInSilence::Book)
+		std::uint32_t   foesTurned = 0;      // ... turned on the next stand-in (TurnFoes)
+		std::uint32_t   foesDropped = 0;     // ... dropped (dead, gone, not ours, fighting another, on it already, or FOE_KEEP passed)
 		std::uint32_t   downedStandIns = 0;  // stand-ins knocked down here while their friend was up, and stood up again (StandInDown::KnockedDown)
 		LogPace::Pace   knockedPace;         // ... their log line
 		constexpr float STAND_IN_HEALTH = 10000.0f;  // a stand-in's health (see Spawn)
@@ -1800,10 +1811,41 @@ namespace RemotePlayers
 			}
 		}
 
+		// The actors besides stand-ins and our player whose combat target (Actor::currentCombatTarget) is a_standIn, in our
+		// high and middle-high process lists: the ones that fight it, by form ID.
+		std::vector<std::uint32_t> FoesOf(const RE::Actor* a_standIn)
+		{
+			std::vector<std::uint32_t> out;
+			const auto                 lists = RE::ProcessLists::GetSingleton();
+			const RE::Actor*           us = RE::PlayerCharacter::GetSingleton();
+			if (!lists || !a_standIn) {
+				return out;
+			}
+			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
+				for (const auto& handle : *handles) {
+					const auto actor = handle.get();
+					if (!actor || actor.get() == a_standIn || actor.get() == us || actor->IsDead(false) || Puppets::IsPuppet(actor.get())) {
+						continue;
+					}
+					if (actor->currentCombatTarget.get().get() == a_standIn) {
+						out.push_back(actor->GetFormID());
+					}
+				}
+			}
+			return out;
+		}
+
 		void DeleteActor(RemotePlayer& a_player)
 		{
 			DeleteLight(a_player);
 			const auto actor = GetActor(a_player);
+			// Whoever fights it as it goes is turned on the next one for this friend (StandInSilence::Book, TurnFoes): left
+			// alone, they stood with no combat target for over a minute (0.29.3 on the rig).
+			if (actor) {
+				const auto foes = FoesOf(actor);
+				a_player.foes.Take(actor->GetFormID(), foes, Clock::now());
+				foesKept += static_cast<std::uint32_t>((std::min)(foes.size(), StandInSilence::FOES_MAX));
+			}
 			// One in furniture gets up before it goes. Left snapped into a terminal as the player went to another cell, it
 			// crashed the game: the engine still ran its furniture package once it had no AI process.
 			if (actor && Puppets::FurnitureOf(actor)) {
@@ -2598,6 +2640,12 @@ namespace RemotePlayers
 		return 0;
 	}
 
+	bool Silent(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && it->second.silent;
+	}
+
 	bool IsStandInBase(std::uint32_t a_base)
 	{
 		if (!a_base) {
@@ -2629,6 +2677,9 @@ namespace RemotePlayers
 				++kept;
 			} else {
 				DeleteActor(player);
+			}
+			if (!a_save) {
+				player.foes.Clear();  // a load takes the world they fought in: nobody is turned on the stand-in placed after it
 			}
 			if (!a_save || !KeepParkedThroughSave(player)) {
 				DeleteParked(player);  // placed again after the save, where their frame still stands
@@ -3826,6 +3877,112 @@ namespace RemotePlayers
 		return out;
 	}
 
+	namespace
+	{
+		// A stand-in goes for a_why (Update's reasons): said in the log, with how many of our NPCs fought it and wait for
+		// the next. Before this, the ones Update took away for being out of sight, left behind or gone from under us went
+		// without a word, and a new form ID for the same friend was all the log showed.
+		void TakeAway(RemotePlayer& a_remote, RE::Actor* a_actor, std::string_view a_why)
+		{
+			const auto id = a_actor ? a_actor->GetFormID() : a_remote.registeredId;
+			DeleteActor(a_remote);
+			const auto& foes = a_remote.foes;
+			REX::INFO("RemotePlayers: player {} stand-in {:08X} taken away: {}{}", a_remote.id, id, a_why,
+				!foes.Empty() && foes.from == id ? std::format("; {} NPC(s) of ours fighting it wait for the next one", foes.foes.size()) : std::string{});
+		}
+
+		// Their stand-in kept through a silence past STALE_AFTER (StandInSilence::Silent): said as it begins and as it ends.
+		void NoteSilence(RemotePlayer& a_remote, const RE::Actor* a_actor, bool a_held, Clock::duration a_silence)
+		{
+			const bool silent = StandInSilence::Silent(a_held, a_silence);
+			if (silent) {
+				a_remote.silentFor = (std::max)(a_remote.silentFor, a_silence);
+			}
+			if (silent && !a_remote.silent) {
+				++silentHolds;
+				REX::INFO("RemotePlayers: player {} has sent nothing for {} ms; their stand-in {:08X} is kept where it stands, frozen, for up to {} s of silence", a_remote.id,
+					std::chrono::duration_cast<std::chrono::milliseconds>(a_silence).count(), a_actor ? a_actor->GetFormID() : 0,
+					std::chrono::duration_cast<std::chrono::seconds>(StandInSilence::HOLD_LIMIT).count());
+			} else if (!silent && a_remote.silent && a_held) {
+				++silentOutlasted;
+				REX::INFO("RemotePlayers: player {} is heard again after about {} ms of silence; their stand-in {:08X} stood through it", a_remote.id,
+					std::chrono::duration_cast<std::chrono::milliseconds>(a_remote.silentFor).count(), a_actor ? a_actor->GetFormID() : 0);
+			}
+			if (!silent) {
+				a_remote.silentFor = {};
+			}
+			a_remote.silent = silent;
+		}
+
+		// The NPCs of ours that fought their last stand-in as it went (StandInSilence::Book) are turned on a_standIn once it can be
+		// fought: each still free, here and near. Left alone they stood with no target for over a minute (0.29.3 on the rig, an 8 s
+		// silence of the friend's game). Main thread.
+		void TurnFoes(RemotePlayer& a_remote, RE::Actor* a_standIn, Clock::time_point a_now)
+		{
+			auto& book = a_remote.foes;
+			if (book.Empty()) {
+				return;
+			}
+			if (const auto expired = book.Expire(a_now)) {
+				foesDropped += static_cast<std::uint32_t>(expired);
+				REX::INFO("RemotePlayers: player {}: {} NPC(s) that fought their last stand-in waited {} s for a new one that could be fought; let go", a_remote.id, expired,
+					std::chrono::duration_cast<std::chrono::seconds>(StandInSilence::FOE_KEEP).count());
+				return;
+			}
+			if (!a_standIn || a_standIn->GetFormID() == book.from) {
+				return;
+			}
+			const StandInSilence::Target target{
+				.standing = !a_standIn->IsDisabled() && !a_standIn->IsDeleted(),
+				.has3D = a_standIn->Get3D() != nullptr,
+				.process = a_standIn->currentProcess != nullptr,
+				.dead = a_standIn->IsDead(false),
+			};
+			if (!StandInSilence::Ready(target)) {
+				return;
+			}
+			const auto standInCell = a_standIn->GetParentCell();
+			const auto from = book.from;
+			std::erase_if(book.foes, [&](std::uint32_t a_id) {
+				const auto foe = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+				StandInSilence::Foe facts;
+				facts.present = foe && !foe->IsDeleted() && !foe->IsDisabled() && foe->GetParentCell();
+				if (facts.present) {
+					facts.dead = foe->IsDead(false);
+					const auto session = NpcSync::SessionId(a_id);
+					facts.ours = !Puppets::IsPuppet(foe) && !(session && NpcSync::Mirrored(session));
+					facts.process = foe->currentProcess != nullptr;
+					facts.hostile = !facts.process || foe->GetHostileToActor(a_standIn);  // Actor::GetHostileToActor, +C7BBA0 ID 2229968
+					facts.talking = CombatReactions::InDialogue(foe);
+					const auto onWhom = foe->currentCombatTarget.get();
+					facts.onNew = onWhom.get() == a_standIn;
+					facts.onOther = onWhom && !facts.onNew && onWhom->GetFormID() != from;
+					const auto cell = foe->GetParentCell();
+					facts.sameSpace = cell == standInCell || (standInCell && !cell->IsInterior() && !standInCell->IsInterior() && cell->worldSpace == standInCell->worldSpace);
+					facts.distance = foe->data.location.GetDistance(a_standIn->data.location);
+				}
+				auto verdict = StandInSilence::Judge(facts);
+				if (verdict == StandInSilence::Verdict::kTurn && !CombatReactions::StartCombat(foe, a_standIn)) {
+					verdict = StandInSilence::Verdict::kWait;  // the native's own checks said not now: looked at again next frame
+				}
+				if (!StandInSilence::Done(verdict)) {
+					return false;
+				}
+				if (verdict == StandInSilence::Verdict::kTurn) {
+					++foesTurned;
+				} else {
+					++foesDropped;
+				}
+				REX::INFO("RemotePlayers: player {}: {:08X}, which fought their stand-in {:08X} as it went, {} (the new one {:08X})", a_remote.id, a_id, from,
+					StandInSilence::Name(verdict), a_standIn->GetFormID());
+				return true;
+			});
+			if (book.Empty()) {
+				book.Clear();
+			}
+		}
+	}
+
 	void Update()
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -3899,7 +4056,13 @@ namespace RemotePlayers
 			remote.states.Frame(now);
 			const auto& snaps = remote.states.snapshots;
 			movingFrames += !snaps.empty() && snaps.back().state.speed > 0.0f && now - remote.states.arrived < 1s;
+			// A stand-in that stands is kept through a silence up to HOLD_LIMIT, held at their newest state (StandInSilence): it
+			// used to go at STALE_AFTER, and the NPCs fighting it lost their target.
+			const auto standing = GetActor(remote);
+			const auto silence = snaps.empty() ? Clock::duration::zero() : now - snaps.back().stamp;
+			remote.states.staleAfter = StandInSilence::StaleAfter(standing != nullptr);
 			const auto sampled = remote.states.Sample(now);
+			NoteSilence(remote, standing, standing && sampled, silence);
 			// The newest state's own speed, as for movingFrames: Sample stops a long hold's speed, and those are the holds to count.
 			heldFrames += sampled && sampled->held && snaps.back().state.speed > 0.0f && now - remote.states.arrived < 1s;
 			aheadFrames += sampled && sampled->ahead && now - remote.states.arrived < 1s;
@@ -3959,7 +4122,7 @@ namespace RemotePlayers
 				// The game removed our puppet (e.g. cell unload); forget the stale registration. Its form may still be
 				// there: it is kept out of saves while it is.
 				SaveGuard::Forget(remote.registeredId);
-				DeleteActor(remote);
+				TakeAway(remote, nullptr, "the game took it from under us (its cell unloaded, or it was deleted)");
 			}
 			// Down because we laid it down for its downed friend (DownRules::StandInDown) is not broken.
 			const bool laid = actor && remote.standInDown.Laid() && DownRules::IsDownState(LifeState(actor)) && !actor->IsDisabled();
@@ -4011,11 +4174,19 @@ namespace RemotePlayers
 			}
 			const auto look = StandInRange::Frame(remote.range, sight, now);
 			if (!look.visible) {
+				const StandInSilence::NoneFacts none{
+					.sampled = sampled.has_value(),
+					.heardAny = !snaps.empty(),
+					.silence = silence,
+					.beyond = remote.place.beyond,
+					.loading = loading,
+					.sameSpace = sight.sameSpace,
+				};
+				remote.noStandIn = StandInSilence::WhyNone(none);
 				if (actor) {
-					DeleteActor(remote);
+					silentTakenAway += !none.sampled && none.heardAny && none.silence > StandInSilence::HOLD_LIMIT;
+					TakeAway(remote, actor, remote.noStandIn);
 				}
-				remote.noStandIn = !sampled ? "no state of theirs to draw from" : remote.place.beyond ? "they are in a place our game lacks" : loading ? "a loading screen is up" :
-				                   !sight.sameSpace ? "the state they are drawn from is in another space than ours" : "the state they are drawn from is out of sight";
 				continue;
 			}
 			// Their spot, unless it is ours: never through our own body (StandInSpace). Placed, followed by its frame copy, checked
@@ -4025,7 +4196,7 @@ namespace RemotePlayers
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;
 				respawnWaits += look.left == StandInRange::Left::kReplaceLater;
-				DeleteActor(remote);
+				TakeAway(remote, actor, look.left == StandInRange::Left::kReplaceLater ? "never drawn where it was placed (none placed again for a moment)" : "left in a cell that is not ours, or one no longer drawn");
 				actor = nullptr;
 			}
 
@@ -4143,6 +4314,8 @@ namespace RemotePlayers
 				remote.noStandIn = "";
 				StandInDraw::Placed(remote.draw);
 			}
+			// The NPCs that fought their last stand-in as it went, turned on this one once it can be fought.
+			TurnFoes(remote, actor, now);
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a
@@ -4427,6 +4600,9 @@ namespace RemotePlayers
 				out += std::format(" fades={}/{}/{}", fadesEnded, fadesRooted, fadesApplied);
 			}
 		}
+		// Silences a stand-in was kept through, and the NPCs that fought one as it went (StandInSilence).
+		out += std::format(" silentHolds={} silentOutlasted={} silentTakenAway={} foesKept={} foesTurned={} foesDropped={}", silentHolds, silentOutlasted, silentTakenAway, foesKept,
+			foesTurned, foesDropped);
 		if (laidDown || wouldNotGetUp) {
 			out += std::format(" laidDown={} stoodUpDown={} wouldNotGetUp={}", laidDown, stoodUpDown, wouldNotGetUp);
 		}

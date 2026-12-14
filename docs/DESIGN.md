@@ -438,13 +438,35 @@
   `standinpass [on|off]` switches it, and says each friend's state). Before every load,
   all puppets are deleted so they never end up in a save file; before a save, one standing in a cell stays drawn and is kept
   out of the save all the same (see "Kept through a save" below), and the others are deleted as at a load.
+  A friend whose states stop (their game hitched or saved slowly, a Steam relay route dropped) keeps the stand-in that stands
+  for them for up to `HOLD_LIMIT` (10 s), frozen where their newest state put it, standing (the state buffer's hold, as in the
+  first moments of any late state), and still the target of whoever fights it (`src/game/StandInSilence.h`, game-free, tested).
+  It used to go once the newest state was `STALE_AFTER` (5 s) old, without a word in the log, and come back with a new form ID
+  when their states did. The NPCs fighting it then stood with no combat target for over a minute (0.29.3 on the rig, an 8 s
+  stall of the friend's game). A new stand-in is still never placed from a state older than `STALE_AFTER`. The frozen one fires
+  nothing (its shots are replays of theirs, and none come) and cannot die (it is essential, and gets up if knocked down). The
+  hits it takes past `STALE_AFTER` are not passed on to them, as a paused game takes none (`net status` `standInHitsSilent=`).
+  Passed on, every blow of the silence reached them at once as their game came back. Past `HOLD_LIMIT` it goes, and with the
+  friend still in the session their next stand-in is placed when their states come again. Whoever of ours fought the one that
+  went (an actor whose `currentCombatTarget` it was, in our high and middle-high process lists, not a stand-in, not one
+  mirrored from another game) is kept for `FOE_KEEP` (30 s). Once the next one stands with its 3D and AI process, each of them
+  still alive, hostile to it, near (`FOE_REACH`, 8192 units, in its space), not talking and fighting nobody else is turned on it with the
+  engine's own start of combat, as Papyrus' `Actor.StartCombat` makes it (+10FBD30, ID 2251663, which calls the task queue's
+  +C46B90, ID 2229207, here with no preferred target, and the unpack +C4D320, ID 2229323, hands task 0x61 to
+  `AIProcess::EnterCombat`, +D00F80, ID 2231840). That holds for a stand-in replaced for any other reason too (out of sight,
+  left behind, a new look, a save). Every stand-in Update takes away is logged with its reason (`RemotePlayers: player N
+  stand-in X taken away`, then why), the silences it was kept through are logged as they begin and end, and `net status`
+  counts `silentHolds=`, `silentOutlasted=`, `silentTakenAway=`, `foesKept=`, `foesTurned=` and `foesDropped=`. The pause menu
+  does not silence a friend (their frame work runs under it). Their loading screen does, and nothing they send says one is up.
+  So the stand-in stands frozen at the door until their first state from the other side names another space, or until
+  `HOLD_LIMIT` passes. Saying so would take a protocol change.
   A friend who is near us and not shown (`src/game/StandInDraw.h`, game-free, tested). A player's report (0.20.1): a friend on
   the compass and acting on the world, not drawn, three times in 25-30 h; a disconnect and a reload did not bring them back, a
   restart did. The cause was not found in the code, so the whole class is watched instead of one way
   into it. The compass goes by a friend's newest state, so the watch does too, in a pass of its own after the stand-ins' pass
   (none of that pass's ways out can keep a friend from being looked at): whenever the newest state has them in our space within
   `NEAR` (2500 units) of us, no load on, and their states still come (one taken, or one that came and was refused as no newer
-  than the newest held, within the 5 s after which a stand-in is taken away; a friend whose states have stopped, on their own
+  than the newest held, within the 5 s after which no stand-in is placed from their states; a friend whose states have stopped, on their own
   loading screen after travelling away or with their game stopped, is only where they were, and is not looked at), they should
   be seen, and each way they can fail to be is named: no stand-in stands for them (with why: no state to draw from, the drawn
   state in another space or out of sight, the last one never drawn, placing failed; and with what their states were doing: how

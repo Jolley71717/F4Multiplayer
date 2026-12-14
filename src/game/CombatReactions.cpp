@@ -119,6 +119,49 @@ namespace CombatReactions
 		}
 	}
 
+	namespace
+	{
+		// Whether an actor's process runs a dialogue package (+C959B0, ID 2230165): Actor.StartCombat's native leaves such
+		// an actor out of combat, unless its target is the player.
+		constexpr REL::ID IN_DIALOGUE{ 2230165 };
+		// The task queue's start of combat (+C46B90, ID 2229207): (TaskQueueInterface*, the actor, its target, whether the
+		// target is preferred). It makes task 0x61 of the two handles; off the main thread it is queued, on it the unpack
+		// (+C4D320, ID 2229323) runs it at once: the actor's AI process checked, AIProcess::EnterCombat (+D00F80, ID 2231840)
+		// unless the target is in its combat group's targets already (+87A7E0, ID 2216394). A preferred target would also
+		// set a new target selector on its combat controller (+87B680, ID 2216406): not asked for.
+		constexpr REL::ID QUEUE_START_COMBAT{ 2229207 };
+	}
+
+	bool InDialogue(RE::Actor* a_actor)
+	{
+		if (!a_actor || !a_actor->currentProcess) {
+			return false;
+		}
+		static REL::Relocation<bool (*)(RE::Actor*)> inDialogue{ IN_DIALOGUE };
+		return inDialogue(a_actor);
+	}
+
+	bool StartCombat(RE::Actor* a_actor, RE::Actor* a_target)
+	{
+		// As the native (+10FBD30, ID 2251663) checks, before it hands the two to the task queue.
+		if (!a_actor || !a_target || a_actor == a_target || a_actor == RE::PlayerCharacter::GetSingleton()) {
+			return false;
+		}
+		if (a_actor->IsDead(false) || a_target->IsDead(false) || !a_actor->currentProcess || !a_target->currentProcess) {
+			return false;
+		}
+		if (InDialogue(a_actor)) {
+			return false;
+		}
+		const auto tasks = RE::TaskQueueInterface::GetSingleton();
+		if (!tasks) {
+			return false;
+		}
+		static REL::Relocation<void (*)(RE::TaskQueueInterface*, RE::Actor*, RE::Actor*, bool)> queue{ QUEUE_START_COMBAT };
+		queue(tasks, a_actor, a_target, false);
+		return true;
+	}
+
 	std::string Describe()
 	{
 		return std::format("reactionGuard={} reactionsSkipped={} friendsBlowsReacted={} friendsBlowsSkipped={}", installed ? "on" : "off", skipped.load(std::memory_order_relaxed),
