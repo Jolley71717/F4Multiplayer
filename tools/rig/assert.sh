@@ -551,7 +551,17 @@ _prefixes() {  # _prefixes <file> <level>: "Prefix xN" per distinct prefix, most
 FUZZ_LEDGER_LINE="\] \[W\] WorldSync: the server's log ends at #[0-9]+; let go of [0-9]+ waiting container changes numbered past it"
 log_check() {  # log_check <who> <label>
 	local f e w a wf x=0 xs=""; f=$(log_delta_file "$1")
-	if [ ! -s "$f" ]; then fail_mod "$2 plugin log" "no new lines since the mark: the log was not read (or the game wrote nothing)"; return; fi
+	if [ ! -s "$f" ]; then
+		# A quiet game is not a log that was not read: the newest log was fetched, it is still the marked file at the marked
+		# size, and the game answers in the game. Then the step simply gave that game nothing to log (2026-12-14: the friend's
+		# game wrote nothing while the host's Codsworth walked his supply line in 1012.plan, and the run was a FAIL for it).
+		local now="$A_OUT/lognow-$1/0.log"
+		if [ -s "$now" ] && [ "$(head -1 "$now")" = "${MARK_FIRST[$1]}" ] && [ "$(stat -c %s "$now")" = "${MARK_SIZE[$1]:-x}" ] &&
+			dc "$1" status 2>/dev/null | grep -q 'ingame=true'; then
+			pass "$2 plugin log" "quiet: read, and the game wrote nothing since the mark while it stayed in the game"; return
+		fi
+		fail_mod "$2 plugin log" "no new lines since the mark: the log was not read (or the game wrote nothing)"; return
+	fi
 	hang_check "$1" "$f"   # each hang by name (its Hang lines are in the warning count below as well)
 	e=$(grep -cE '^\[[^]]*\] \[[^]]*\] \[E\] ' "$f")
 	a=$(grep -ciE 'assert(ion)? (failed|failure)|ASSERT:|assertion failed' "$f")
@@ -972,6 +982,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	has "channel: the log's errors are a FAIL with a no-answer state present" "$o" $'FAIL\tb1\tend vm plugin log errors\t1 new [E] line(s)'; has "channel: ... its asserts" "$o" $'FAIL\tb1\tend vm plugin log asserts\t1 line(s)'
 	has "channel: ... and its privacy scan" "$o" $'FAIL\tb1\tend vm privacy: Steam ids\t'; hasnt "channel: ... none of them a rig fault" "$o" "rig fault (channel)"
 	o=$(brk 'log_delta_file() { echo "'"$d/none.txt"'"; }; calls 1; na vm; log_check vm "end vm" >/dev/null; cat "$A_RESULTS"'); has "channel: a log that could not be read is a FAIL too" "$o" $'FAIL\tb1\tend vm plugin log\tno new lines'
+	# a quiet game: the log read, still the marked file at the marked size, the game in the game, passes; out of the game it fails
+	quiet='mkdir -p "$A_OUT/lognow-vm"; printf "first\nx\n" > "$A_OUT/lognow-vm/0.log"; MARK_FIRST[vm]=first; MARK_SIZE[vm]=8; log_delta_file() { : > "$A_OUT/q.txt"; echo "$A_OUT/q.txt"; };'
+	o=$(brk "$quiet"' dc() { echo "ingame=true cell=x"; }; log_check vm "walks vm" >/dev/null; cat "$A_RESULTS"'); has "quiet: a read log the game wrote nothing to, in the game, passes" "$o" $'PASS\tb1\twalks vm plugin log\tquiet'
+	o=$(brk "$quiet"' dc() { echo "ingame=false"; }; log_check vm "walks vm" >/dev/null; cat "$A_RESULTS"'); has "quiet: ... out of the game it is a FAIL" "$o" $'FAIL\tb1\twalks vm plugin log\tno new lines'
+	o=$(brk "$quiet"' MARK_SIZE[vm]=3; dc() { echo "ingame=true"; }; log_check vm "walks vm" >/dev/null; cat "$A_RESULTS"'); has "quiet: ... and so is a log whose size moved with no delta read" "$o" $'FAIL\tb1\twalks vm plugin log\tno new lines'
 	# a game that crashed is a crash: crash_verdict (steps.sh's own, with the two machines' listings stubbed) is a FAIL with a
 	# no-answer state present, and that game's channel faults are FAILs again (also one a re-run had set aside)
 	crash_list_host() { echo ok; echo "crash-1.log 5"; }; crash_list_vm() { echo ok; echo "crash-1.log 5"; echo "crash-9.log 7"; }; crash_events_host() { echo ok; }; crash_events_vm() { echo ok; }
