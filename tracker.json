@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T20:42:39+00:00",
+ "updated": "2026-12-14T21:11:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4651,8 +4651,8 @@
    "title": "Concord (When Freedom Calls): the Deathclaw's manhole doesn't open in the joiner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix built; review and rig test next",
+   "stage": 4,
+   "note": "Passed its rig test; merges for 0.30.1",
    "pr": 1017
   },
   {
