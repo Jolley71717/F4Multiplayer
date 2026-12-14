@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T14:46:47+00:00",
+ "updated": "2026-12-14T14:51:57+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5641,6 +5641,15 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 449
+  },
+  {
+   "id": "pvbza",
+   "title": "Hooks: a hook of ours stays out (feature off, one WARN) when another mod already hooked the same place, instead of chaining to it",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 3,
+   "note": "Reviewed; start-up check passed, test with another mod's hook next",
+   "pr": 1002
   },
   {
    "id": "pxbc6",
