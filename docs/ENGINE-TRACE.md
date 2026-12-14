@@ -19,7 +19,9 @@ the bytes it moves, and what its arguments are. The table's comment gives each o
 - **wrap**: as an entry, but the stub calls the rest of the function and records again as it returns: a row with
   extra 0 as it is entered and one with extra 1 as it returns, on the same thread. Only for code with no stack
   arguments whose moved instructions don't touch rsp. `JobList_MainStep` is one: +BD7240, wrapped at the 10-byte
-  thunk +BD6D40 that is its only way in (DynamicJobList's handler table, an initialized pointer at +2F31048).
+  thunk +BD6D40 that is its only way in (DynamicJobList's handler table, an initialized pointer at +2F31048). Despite
+  its name it never runs on the main thread: it is DynamicJobList's end callback, run by JobListManager::ServingThread
+  (+BD7430) inside the serving cycle that Main::Update kicks (+BD5190) and waits for (+BD51C0).
 - **call**: one `call rel32` points at a stub instead. That caller only (used where the function itself is too small to
   patch: `Actor_GetLevel` is 16 bytes, so its two calls from the leveled-list code are probed).
 - **slot**: one vtable slot points at a stub. Calls through that class's vtable only (`Actor_Update`: Actor's vtable,
@@ -93,7 +95,7 @@ flight from before it can't land in the cleared ring.
 | `enginetrace only <formid>\|players\|all` | actor probes' calls for one actor, for the players (ours and the stand-ins'), or everyone's. Probes whose tag is no actor (quests, job lists) and the plugin's own marks are never filtered |
 | `enginetrace ring <probe,...\|all\|default\|none>` | which probes' calls become ring rows (`default`: the table's `ordered` ones). Busy probes (`JobList_Wait`, 39 callers, many a frame; `Actor_Update`; the movement probes) are counted only: named here, they fill the ring in seconds |
 | `enginetrace order <a> <b> [same]` | over the ring: in each frame (with `same`, each frame and actor) where both ran, whether a's first call came before b's: `order a<b groups= held= broke= onlyA= onlyB= firstBroke= dropped= lost= verdict=` |
-| `enginetrace between <span> <probe,...>` | over the ring: the listed probes' rows on the main thread inside each of the span probe's main-thread spans, entered (extra 0) to returned (extra 1): `between span spans= inside= concurrent= split= open= stale= offMain= firstInside= firstProbe= dropped= lost= verdict=`. The span is a wrap probe (`JobList_MainStep`) or `f4mp_frame` |
+| `enginetrace between <span> <probe,...>` | over the ring: the listed probes' rows on the main thread inside each of the span probe's main-thread spans, entered (extra 0) to returned (extra 1): `between span spans= inside= concurrent= split= open= stale= offMain= firstInside= firstProbe= dropped= lost= verdict=`. The span is `f4mp_frame` or a wrap probe that runs on the main thread (`JobList_MainStep` runs on the serving thread: its rows are all `offMain`) |
 | `enginetrace window <open> <close> <probe,...> [outside]` | over the ring, every thread: a window runs from a row of `open` to the next row of `close` (a wrap's or `f4mp_frame`'s rows open only as they begin and close only as they end); the listed probes' rows inside and outside windows: `window open close [outside] windows= inside= outside= early= pending= open= frames= firstInside= firstProbe= firstOutside= dropped= lost= verdict=`. With `outside` the check turns round: every listed row inside a window |
 
 `verdict` is what a plan asserts:
@@ -115,10 +117,13 @@ Turn recording `off` before asking, so no row is mid-write while the ring is rea
   stub. Every row after it would look inside, so the verdict is `unproven`.
 - `offMain`: the span probe's rows on other threads. If the step ran there, `spans` stays 0 and the verdict `empty`.
 
-`window` is for a stretch that crosses threads, as the scene walk does: `TESAnim_Queue` (PostAllRenderJobList's TESAnim
-step, on a job list thread) takes each animated root with a reference and queues its walk on
-DynamicJobList; `JobList_MainStep` (+BD7240) lets go of those references first and waits for the walk last. A 3D freed
-in that stretch can be walked while freed. Its numbers:
+`window` is for a stretch that crosses threads, as the scene walk does. `TESAnim_Queue` (PostAllRenderJobList's TESAnim
+step, on a job list thread) takes each animated root with a reference and queues its walk on DynamicJobList, which runs
+it in the next serving cycle; `JobList_MainStep` (+BD7240, at that cycle's end) lets go of those references first and
+waits for the walk last. So a walk runs inside a `WalkJob_4C1A30` to `JobList_MainStep` window (a walk's row is written as
+it begins, and +BD7240 returns after the last one ends), and a 3D detached outside every such window is never detached
+under a walk. `window f4mp_frame f4mp_frame <probes>` reads the plugin's frames as windows (a begin opens, an end
+closes). Its numbers:
 - `early`: listed rows before the ring's first open (that window's open may be written over): not judged.
 - `pending`: listed rows in a window still open at the ring's end: not judged.
 - `frames`: `f4mp_frame` begins inside windows, whether listed or not. Above 0, the plugin's frame work runs inside the
@@ -138,8 +143,8 @@ every 10 s gives each selected probe's calls: `EngineTrace: on at frame N, filte
 
 The CSV's columns: `seq,frame,probe,thread,main,tag,extra`. `tag` is the probe's subject (an actor's or a quest's form
 ID, or a pointer's low bits). `extra` is a second number: a quest stage, a bool argument, a wrap's or `f4mp_frame`'s
-0 for begin and 1 for end. To confirm the frame grouping `order` uses, look in the CSV: a `JobList_MainStep` pair and
-the `f4mp_frame` pair of one frame should carry the same frame number, or `split` says how often they don't.
+0 for begin and 1 for end. To confirm the frame grouping `order` uses, look in the CSV: an `f4mp_frame` pair's rows
+should carry the same frame number.
 
 The ini key `sEngineTrace = <probe,...|all>` (in `Data/F4SE/Plugins/F4Multiplayer.ini`, not in the shipped file, and
 only with `bDevChannel=1`) does `enginetrace on` at the first frame, so a rig run counts from the main menu on.
@@ -151,7 +156,7 @@ dump's lines and the order replies (`tools/rig/plans/README.md` has the format):
 
 ```
 step reset-order
-dc host enginetrace on Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel,JobList_MainStep,f4mp_frame,f4mp_disable,f4mp_reset3d_queued
+dc host enginetrace on Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel,Actor_Drop3D,f4mp_frame,f4mp_disable,f4mp_reset3d_queued
 dc host enginetrace ring default
 dc host enginetrace only players
 dc host enginetrace clear
@@ -159,11 +164,11 @@ run repro/standin-unseen-net.sh 'host vm'
 dc host enginetrace off
 dc host enginetrace dump
 expect host has 'EngineTrace: Actor_Reset3DRun on calls=[1-9]' -- the reset ran
-expect host none 'EngineTrace: .* refused' -- every probe went in
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 dc host enginetrace order Actor_Reset3D AIProcess_Update3dModel same
 expect reply 'groups=[1-9][0-9]* .*dropped=0 lost=0 verdict=pass' -- each actor's reset came before its model update, frame by frame
-dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued
-expect reply 'spans=[1-9][0-9]* .*offMain=0 .*dropped=0 lost=0 verdict=pass' -- none of our teardowns ran inside the engine's job-list step
+dc host enginetrace window f4mp_frame f4mp_frame Actor_Drop3D outside
+expect reply 'windows=[1-9][0-9]* inside=[1-9][0-9]* outside=0 .*dropped=0 lost=0 verdict=pass' -- every stand-in 3D dropped inside our frame
 ```
 
 The scene should fit in the ring: at the default probes' rate (a few rows a frame) that is over a minute. `status`

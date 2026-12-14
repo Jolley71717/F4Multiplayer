@@ -39,7 +39,7 @@ namespace Trace
 			REL::ID{ 2231882 },  // +D02600 AIProcess::Update3dModel
 			REL::ID{ 2200153 },  // +4C18D0 ReleaseList_4C18D0
 			REL::ID{ 2229181 },  // +C45150 TaskQueue_Drain
-			REL::ID{ 2227616 },  // +BD6CE0, 0x60 past it the thunk +BD6D40, +BD7240's one way in: JobList_MainStep (wrapped)
+			REL::ID{ 2227616 },  // +BD6CE0, 0x60 past it the thunk +BD6D40, +BD7240's one way in: JobList_MainStep (wrapped; the serving thread's)
 			REL::ID{ 2268879 },  // +16884A0 JobList_Wait
 			REL::ID{ 1455516 },  // +25683B0 Actor's vtable (slot 0xCF: Actor::Update)
 			REL::ID{ 2229759 },  // +C66910 Actor_MoveStep

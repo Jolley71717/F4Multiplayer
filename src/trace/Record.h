@@ -520,9 +520,9 @@ namespace Trace
 
 	// Over the ring's rows: the spans of a span probe on the main thread, from each row with extra 0 (entered, begins) to
 	// its matching row with extra 1 (returned, ends), nested ones counted once; and the rows of the a_inside probes in
-	// them. A wrap probe (JobList_MainStep) and f4mp_frame write such pairs. Inside rows on the main thread ran within the
-	// span: nested in it (a pump the engine ran, our frame message in it). Rows on other threads in a span's time are
-	// `concurrent`, not inside. Frames don't come into it: the span is the anchor, and `split` says how many spans saw
+	// them. A wrap probe and f4mp_frame write such pairs (JobList_MainStep too, but on the serving thread: no spans, only
+	// offMain; `window` is the check for it). Inside rows on the main thread ran within the span: nested in it (a pump the
+	// engine ran, our frame message in it). Rows on other threads in a span's time are `concurrent`, not inside. Frames don't come into it: the span is the anchor, and `split` says how many spans saw
 	// BSGraphics::State's frame count tick between their two rows (where the engine's frame turns, as the rig confirms).
 	struct Between
 	{

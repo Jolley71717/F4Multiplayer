@@ -9,6 +9,10 @@
 # tests.
 # Walks are relative to the host, who stands still at SanctuaryExt's marker. If a walk gets stuck there often, pick fixed
 # points for this cell once and use `walk vm <x> <y>` instead.
+# A step that needs a full budget of fresh stand-ins asks for one (`standindraw reset`, as a load leaves it) before its
+# `need`: the steps before it spend the budget, and only a load, a new look or a rejoin refills it.
+# Every step's "plugin log warnings" is a WARN by design: the stand-in watch says each step it takes at [W] (not shown,
+# placed again, plain, left, retry, capped, moved on, apart), and these steps force them. [E] lines and asserts still fail.
 
 title  Stand-ins: no endless replacing of a faded friend, no disable while a rebuild loads
 pr     917
@@ -17,11 +21,14 @@ restore latest
 timeline both 'RemotePlayers|Drop3D|SaveFlush|SaveGuard|DeferredDelete'
 
 # ---- 1. forced cull: the steps' order (the repro's own REPRO verdict is wrong here: the lines decide) -----------------------------
+# The repro culls once (a rebuild, then shown again), then every frame (placed again, plain, left), then turns it off.
 step forced-cull
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 run repro/standin-unseen-net.sh 'host vm'
-expect both order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'placed again, fresh stand-ins this hour' 'is shown again, after' 'placed again plain' 'left as it is' -- rebuild, placed, shown, plain, left, in order
-expect both within 5 'asked the engine to build its 3D again \((FF[0-9A-F]{6})' 'stand-in \1''s rebuilt 3D came in' -- each rebuild came in within 5 s
+expect both order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'is shown again, after' 'placed again, fresh stand-ins this hour' 'placed again plain' 'left as it is' -- rebuild, shown again, then placed, plain, left, in order
+expect both within 10 'asked the engine to build its 3D again \((FF[0-9A-F]{6})' 'stand-in \1''s rebuilt 3D came in' -- each rebuild came in within 10 s (the VM's 3D loads take up to about 7 s)
+report both 'rebuilt 3D came in.* [0-9]+ ms after it was asked for'
+report both 'its tree past the walk''s limit|its tree changed, its face node did not'
 expect both rising 'fresh stand-ins this hour ([0-9]+)/' -- n/10 never goes down
 expect both none 'ANOTHER THREAD' -- no 3D dropped off the main thread
 expect both counter offMain == 0
@@ -33,6 +40,7 @@ report both 'changed again after standing'
 
 # ---- 2. forced fade: said once, never rebuilt or placed again (a fade is the engine's, KeepShown ends it) ----------------------
 step forced-fade
+dc host standindraw reset
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 walkrel vm host 226 90
 dc host standindraw fade
@@ -43,13 +51,18 @@ expect host none 'asked the engine to build its 3D again|placed again|a fresh st
 expect host none 'ANOTHER THREAD'
 dc host standindraw off
 
-# ---- 2b. the scene walk and our 3D work: none of a stand-in's 3D dropped or rebuilt between TESAnim and +BD7240's wait --------
-# TESAnim (+BD5760) takes each animated root with a reference and queues its walk (+4C1A30) on DynamicJobList; +BD7240 lets
-# go of those references first and waits for the walk last. First a short scene with the walks in the ring: every walk
-# starts inside a TESAnim -> JobList_MainStep window, so the window covers the walk. Then a forced cull, the dependable
-# re-place (rebuild, placed again, plain, left: two stand-ins disabled), with our own teardowns in the ring: none of them
-# inside a window. frames= says whether our frame work falls inside windows at all. The cull is left on for 3b.
+# ---- 2b. the scene walk and our 3D work: no stand-in 3D detached while a walk runs ------------------------------------------------
+# The engine (1.11.240): the walk (+4C1A30 -> +4E5E70) runs on DynamicJobList, which only JobListManager::ServingThread
+# (+BD7430) starts, inside a serving cycle that Main::Update kicks (+BD5190) and waits for (+BD51C0) before it returns;
+# DynamicJobList's end callback +BD7240 (the JobList_MainStep probe, on the serving thread) waits for the last walk. Our
+# frame runs from Main::Run's message pump, outside Main::Update. TESAnim (+BD5760) takes the roots and queues the walks
+# the next cycle runs. So a walk runs inside a WalkJob_4C1A30 -> JobList_MainStep window, and our frames must fall
+# outside every one. First a 3 s scene with the walks in the ring (about 25000 rows a second: longer overflows it): no
+# walk begins inside our frame, and no frame of ours begins or ends inside a walk's window; together, no overlap. Then a
+# forced cull, the dependable re-place (rebuild, placed again, plain, left: two stand-ins disabled), with our teardowns in
+# the ring: every stand-in 3D dropped inside our frame. The full replies go to the notes (`set`). The cull is left on for 3b.
 step walk-window
+dc host standindraw reset
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 walkrel vm host 226 90
 dc host enginetrace on TESAnim_Queue,WalkJob_4C1A30,JobList_MainStep,Actor_Disable,REFR_DisableRun,Actor_Drop3D,Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel,f4mp_frame,f4mp_disable,f4mp_reset3d_queued
@@ -58,16 +71,19 @@ dc host enginetrace ring default
 dc host enginetrace ring WalkJob_4C1A30
 dc host enginetrace only all
 dc host enginetrace clear
-wait 10
+wait 3
 dc host enginetrace off
 dc host enginetrace dump
-expect host none 'EngineTrace: .* refused' -- every probe went in
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 expect host has 'EngineTrace: WalkJob_4C1A30 on calls=[1-9]' -- walks ran
 expect host has 'EngineTrace: WalkJob_4C1A30 on calls=[0-9]+ main=[0-9]+ other=[1-9]' -- on job threads
-dc host enginetrace window TESAnim_Queue JobList_MainStep WalkJob_4C1A30 outside
+expect host has 'EngineTrace: JobList_MainStep on calls=[1-9][0-9]* main=0 ' -- +BD7240 never on the main thread (the serving thread's)
+set WALKS_COVERED host 'enginetrace window TESAnim_Queue JobList_MainStep WalkJob_4C1A30 outside' '(windows=.*)'
 expect reply 'windows=[1-9][0-9]* inside=[1-9][0-9]* outside=0 .*dropped=0 lost=0 verdict=pass' -- every walk inside a TESAnim -> +BD7240 window
-dc host enginetrace window TESAnim_Queue JobList_MainStep f4mp_frame
-expect reply 'frames=[0-9]+' -- frames= says how many of our frames began inside a window (report)
+set WALKS_IN_FRAMES host 'enginetrace window f4mp_frame f4mp_frame WalkJob_4C1A30' '(windows=.*)'
+expect reply 'windows=[1-9][0-9]* inside=0 .*dropped=0 lost=0 verdict=pass' -- no walk begins inside our frame
+set FRAMES_IN_WALKS host 'enginetrace window WalkJob_4C1A30 JobList_MainStep f4mp_frame' '(windows=.*)'
+expect reply 'windows=[1-9][0-9]* inside=0 .* frames=0 .*dropped=0 lost=0 verdict=pass' -- no frame of ours begins or ends between a walk's start and +BD7240's return
 # The re-place, recorded: the walks counted only (in the ring they would fill it in seconds), the players' calls only.
 dc host enginetrace ring default
 dc host enginetrace only players
@@ -81,10 +97,9 @@ expect host has 'EngineTrace: Actor_Drop3D on calls=[1-9][0-9]* main=[1-9]' -- s
 expect host has 'EngineTrace: Actor_Reset3DRun on calls=[1-9]' -- the rebuild ran
 expect host has 'EngineTrace: REFR_DisableRun on calls=[1-9]' -- the disables ran
 expect host order 'asked the engine to build its 3D again' 'placed again, fresh stand-ins this hour' 'placed again plain' 'left as it is' -- rebuilt, placed again, plain, left
-dc host enginetrace window TESAnim_Queue JobList_MainStep Actor_Drop3D,Actor_Reset3DRun,AIProcess_Update3dModel,f4mp_disable,f4mp_reset3d_queued
-expect reply 'windows=[1-9][0-9]* inside=0 .*dropped=0 lost=0 verdict=pass' -- no stand-in 3D dropped or rebuilt between TESAnim and +BD7240's wait
-dc host enginetrace between JobList_MainStep f4mp_disable,f4mp_reset3d_queued,Actor_Drop3D
-expect reply 'spans=[1-9][0-9]* .*dropped=0 lost=0 verdict=pass' -- none of ours nested in the step on the main thread
+set DROPS_IN_FRAMES host 'enginetrace window f4mp_frame f4mp_frame Actor_Drop3D outside' '(windows=.*)'
+expect reply 'windows=[1-9][0-9]* inside=[1-9][0-9]* outside=0 .*dropped=0 lost=0 verdict=pass' -- every stand-in 3D dropped inside our frame (an outside one is the engine's own, in its drain)
+set RESETS_IN_FRAMES host 'enginetrace window f4mp_frame f4mp_frame Actor_Reset3DRun,AIProcess_Update3dModel outside' '(windows=.*)'
 dc host enginetrace order f4mp_disable Actor_Drop3D same
 expect reply 'groups=[1-9][0-9]* .*broke=0 .*verdict=pass' -- each disabled stand-in's 3D dropped in the same frame, after our disable
 expect host none 'ANOTHER THREAD'
@@ -92,9 +107,11 @@ expect host none 'disabling it now.*a rebuild we asked for still on its way'
 dc host enginetrace only all
 
 # ---- 3b. moved on, the cull still held from 2b: once, past 600 units, and the new spell starts with a rebuild -------------------
+# The spell began at 226@90 (2b). 380@0 is about 440 from there, 500@270 about 730: moved on on the second leg only, whatever
+# the 30-unit arrival radius (at 380@270 it was 606 at best: the line never came).
 step moved-on
-walkrel vm host 380 0
-walkrel vm host 380 270
+walkrel vm host 380 0 30
+walkrel vm host 500 270 30
 wait 10
 expect host count 'moved on [0-9]+ units' == 1 -- moved on logged once
 expect host has 'moved on (60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,}) units' -- past 600 units
@@ -103,14 +120,21 @@ expect host before 'asked the engine to build its 3D again' 'placed again' -- th
 # batch 4 found the new spell rebuilding the leftover PLAIN stand-in: see this step's lines in timeline-host.txt
 report host 'asked the engine to build its 3D again \(FF[0-9A-F]{6}'
 
-# ---- 3c. pacing between two spots 700 units apart: the budget caps at 10 with one line, then silence ----------------------------
+# ---- 3c. pacing round three spots 780 units apart: the budget caps at 10 with one line, then silence -----------------------------
+# A spell's spot is where it began, and a move on begins the next where the friend is as it passes 600 units: mid-walk. So
+# pacing between two spots moves on once and then never again (each new spot is 600 from the last, the far end no farther:
+# the line of the last run). Round a triangle (450 from the host at 0, 120 and 240 degrees) every leg moves on once, and
+# each new spell spends a fresh stand-in or two.
 step pacing
-repeat 6
-walkrel vm host 380 0
+repeat 4
+walkrel vm host 450 0 30
 wait 28
-walkrel vm host 380 134
+walkrel vm host 450 120 30
+wait 28
+walkrel vm host 450 240 30
 wait 28
 endrepeat
+report host 'moved on [0-9]+ units'
 expect host count 'a fresh stand-in is due, but [0-9]+ were placed' == 1 -- one cap line
 expect host rising 'fresh stand-ins this hour ([0-9]+)/'
 expect host none 'fresh stand-ins this hour (1[1-9]|[2-9][0-9])/' -- never more than 10
@@ -119,6 +143,7 @@ expect host none 'placed again|a fresh stand-in again, retry' -- nothing placed 
 
 # ---- 3d. well apart: straight away more than 3000 units, not through a door -------------------------------------------------------
 step apart
+dc host standindraw reset
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 walkrel vm host 250 90
 waitfor host 'left as it is' 150

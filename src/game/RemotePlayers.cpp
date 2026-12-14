@@ -295,6 +295,17 @@ namespace RemotePlayers
 			// 2229568, then +50C8D0, 2201055) detaches and lets go of the root and the actor's parts at once (false: no detach
 			// or release task queued), as the engine's own 3D rebuild does (+D27280 calls it the same way); task 0x15 then
 			// finds no 3D and returns. The root is still held past the drain (Drop3D::Note above).
+			// No walk runs while it detaches. The walk (+4C1A30, 2200155 -> +4E5E70, 2200557: a node's children by index, no
+			// reference on them) runs only on DynamicJobList, which only JobListManager::ServingThread (+BD7430, 2227631)
+			// starts, inside a serving cycle: wait for its kick event (+0x58), reset its done event (+0x60), run the lists
+			// in order (Dynamic eighth, then its callback +BD7240, whose JobList_Wait ends the walk), SetEvent(+0x60). The
+			// main thread brackets each cycle inside Main::Update (+C339D0, 2228917): +BD5190 (2227537) sets the state
+			// to 1 and the kick, and +BD51C0 (2227538) waits on +0x60 before Main::Update returns; no direct call between
+			// the two reaches a window-message pump. Our frame runs from Main::Run's pump (+C314F0, 4484191 -> +C336B0,
+			// 2228915), outside Main::Update (one dispatched inside +C3B030 waits: NestedPump), so never inside a cycle.
+			// A walk TESAnim (+BD5760, 2227557) queued runs in the next cycle, its root held by +4C1F70 (2200156)
+			// until +4C18D0: it finds the tree as this left it. The rig checks it (917.plan, walk-window: no walk
+			// begins in our frame, no frame of ours begins or ends between a walk and +BD7240's return).
 			if (a_ref->Get3D()) {
 				a_ref->Set3D(nullptr, false);
 			}
