@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T17:36:54+00:00",
+ "updated": "2026-12-14T17:38:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4434,9 +4434,9 @@
    "id": "jhorh",
    "title": "Quest classifier: read scenes and dialogue, so talk-driven stages (base game and mods like America Rising 2) can be judged",
    "kind": "feature",
-   "priority": 1,
+   "priority": 2,
    "stage": 2,
-   "note": ""
+   "note": "Moved to 2.0; 1.0 quest sharing uses the current tables"
   },
   {
    "id": "jhyj",
@@ -5035,9 +5035,9 @@
    "id": "m78ka",
    "title": "Quest classifier shadow: derives no move or hostile stages (0 of 201 and 0 of 232 the hand tables know)",
    "kind": "bug",
-   "priority": 1,
+   "priority": 2,
    "stage": 3,
-   "note": "",
+   "note": "Moved to 2.0; the shadow mode in the mod stays",
    "pr": 968
   },
   {
