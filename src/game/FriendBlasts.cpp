@@ -367,13 +367,18 @@ namespace FriendBlasts
 		// game's or one plugin's hook of it (ours then goes in front of it and calls it).
 		std::optional<std::uintptr_t> Calls(std::span<const std::uintptr_t> a_sites, const REL::ID& a_target, std::string_view a_what)
 		{
+			// Every site passed is written by the caller, so every one is judged. More sites than this holds are refused
+			// rather than half judged.
 			std::array<HookChain::Found, 2> found{};
-			for (std::size_t i = 0; i < a_sites.size() && i < found.size(); ++i) {
+			if (a_sites.empty() || a_sites.size() > found.size()) {
+				return std::nullopt;
+			}
+			for (std::size_t i = 0; i < a_sites.size(); ++i) {
 				found[i] = HookChain::AtCall(a_sites[i], a_target.address());
 			}
-			const auto common = HookChain::Common(std::span{ found.data(), std::min(a_sites.size(), found.size()) });
+			const auto common = HookChain::Common(std::span{ found.data(), a_sites.size() });
 			if (common) {
-				for (std::size_t i = 0; i < a_sites.size() && i < found.size(); ++i) {
+				for (std::size_t i = 0; i < a_sites.size(); ++i) {
 					HookChain::Note(found[i], a_what);
 				}
 			}

@@ -231,6 +231,11 @@ namespace Config
 		// hooks out when something goes wrong (bSharedRolls).
 		bool sharedRolls = true;
 
+		// Not a host's rule: a hook on a call another plugin hooked first goes in front of that plugin's hook and calls it
+		// (docs/HOOKS.md). Off: such a call is left to the other plugin, with a warning, and that feature of ours stays out,
+		// for a player whose other mod reads where its hook was called from (bChainHooks).
+		bool chainHooks = true;
+
 		// Not a host's rule: at a settlement the host owns, your own pieces built before the session are put away for the session
 		// (hidden, solid unless bPutAwayWalkThrough, never deleted, moved or disabled: PutAway.h), so the host's version of it is the one in the way
 		// of nothing. Off: both versions stand superimposed, as before (bPutAwayOwnSettlements).

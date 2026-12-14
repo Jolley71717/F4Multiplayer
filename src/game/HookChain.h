@@ -35,6 +35,7 @@ namespace HookChain
 	{
 		kGame,       // the function 1.11.240 has there, hooked and chained to
 		kPlugin,     // another plugin's function, hooked and chained to (both run)
+		kPluginKept, // another plugin's hook on a call, left to it because bChainHooks is off
 		kOtherGame,  // another function of the game's, not 1.11.240's code here, left alone
 		kGenerated,  // code in no module at a call, which may rely on the caller's frame, left alone
 		kOurs,       // our own hook, never chained to itself, left alone
@@ -153,6 +154,8 @@ namespace HookChain
 			return "the game's own";
 		case Holder::kPlugin:
 			return "another plugin's hook";
+		case Holder::kPluginKept:
+			return "another plugin's hook, left to it (bChainHooks = false)";
 		case Holder::kOtherGame:
 			return "another function of the game's";
 		case Holder::kGenerated:

@@ -1,5 +1,7 @@
 #include "game/HookChain.h"
 
+#include "Config.h"
+
 // The game's side of HookChain.h, which reads from memory what a call or a vtable slot leads to.
 namespace HookChain
 {
@@ -62,7 +64,13 @@ namespace HookChain
 			return {};
 		}
 		const auto [function, module] = Follow(*target);
-		return { Judge(function, a_expected, module, false), *target, function };
+		auto holder = Judge(function, a_expected, module, false);
+		// bChainHooks off: a call another plugin hooked first is left to it, as before chaining. Only calls: a plugin's
+		// hook on a call may read where it was called from, which ours in front of it would change. Slots chain either way.
+		if (holder == Holder::kPlugin && !Config::Get().chainHooks) {
+			holder = Holder::kPluginKept;
+		}
+		return { holder, *target, function };
 	}
 
 	Found AtSlot(std::uintptr_t a_value, std::uintptr_t a_expected)

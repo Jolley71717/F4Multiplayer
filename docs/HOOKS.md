@@ -40,7 +40,9 @@ theirs. Vtable slot hooks read the slot when they go in and call what they read,
 
 One thing changes for the other plugin when ours wraps it. Its hook is called from our hook, not straight from the
 game's call, so a hook that tells its call sites apart by its own return address would see ours. None of the plugins
-named below is known to do that.
+named below is known to do that. A player whose game crashes or misbehaves with such a mod sets `bChainHooks = false`
+in F4Multiplayer.ini, with no new build. Then a call another plugin hooked first is left to it, with a WARN, as before
+this audit, and that feature of ours stays out. Slot hooks chain either way, as they always did.
 
 ## Call hooks (`write_call<5>`)
 
