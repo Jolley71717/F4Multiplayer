@@ -53,8 +53,17 @@ namespace Trace
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
+			REL::ID{ 2248538 },  // +1036880 Console_RunQueuedCommands
+			REL::ID{ 2204287 },  // +5B2690 Script_CompileAndRun
+			REL::ID{ 2229669 },  // +C5D360 Actor::SetGhost
+			REL::ID{ 2230113 },  // +C8F9F0 Actor::AddToFaction
+			REL::ID{ 2230115 },  // +C8FB70 Actor::RemoveFromFaction
+			REL::ID{ 2230339 },  // +CA00C0 Actor::KillImpl
+			REL::ID{ 2229621 },  // +C5B2B0 Actor::CalculateEssentialProtected
+			REL::ID{ 2231392 },  // +CE5E20 ActorEquipManager::EquipObject
 			REL::ID{ 2193273 },  // +319310, its call of Actor_GetLevel at offset 0x8B
 			REL::ID{ 2193259 },  // +317630 TESLeveledList::CalculateCurrentFormList, its call of Actor_GetLevel at offset 0x330
+			REL::ID{ 2200949 },  // +502C70 TESObjectREFR::AddInventoryItem
 			REL::ID{ 2228915 },  // +C336B0 Pump_C336B0
 			REL::ID{ 2228916 },  // +C33950 Pump_C33950
 			REL::ID{ 2228984 },  // +C3A010 Pump_C3A010

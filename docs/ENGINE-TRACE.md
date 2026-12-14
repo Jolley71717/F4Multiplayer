@@ -26,6 +26,15 @@ the bytes it moves, and what its arguments are. The table's comment gives each o
   slot 0xCF; the player's own vtable has its own update and is not counted).
 - **mark**: nothing patched. A point in the plugin's own code, sent through `Trace::Mark` (below).
 
+For the console's timing (what the plugin queues as a console line against what it now asks of the engine at once):
+`Console_RunQueuedCommands` +1036880 (ID 2248538, the walk of the console queue, once a frame), `Script_CompileAndRun`
++5B2690 (2204287, each line the walk runs), `Actor_SetGhost` +C5D360 (2229669), `Actor_AddToFaction` +C8F9F0 (2230113),
+`Actor_RemoveFromFaction` +C8FB70 (2230115), `Actor_KillImpl` +CA00C0 (2230339, extra: the killer),
+`Actor_CalculateEssentialProtected` +C5B2B0 (2229621), `ActorEquipManager_EquipObject` +CE5E20 (2231392) and
+`TESObjectREFR_AddInventoryItem` +502C70 (2200949, extra: the item; its tag a container or an actor, never filtered). The
+last three are busy (the player's update works the protection out every frame; a cell's load equips and fills many
+actors): counted, not in the default ring, so a plan names them with `ring` and narrows the first two with `only`.
+
 `enginetrace list` shows them all, with their state. Today's table: `Actor_Reset3D` +C742F0, `Actor_Reset3DRun`
 +CA2550, `AIProcess_Update3dModel` +D02600, `ReleaseList_4C18D0` +4C18D0, `TaskQueue_Drain` +C45150,
 `JobList_MainStep` +BD7240 (wrap), `JobList_Wait` +16884A0, `Actor_Update` (slot 0xCF), `Actor_MoveStep` +C66910,
