@@ -60,6 +60,11 @@ namespace Trace
 			REL::ID{ 2228984 },  // +C3A010 Pump_C3A010
 			REL::ID{ 2228998 },  // +C3B030 Pump_C3B030
 			REL::ID{ 2229119 },  // +C42470 Pump_C42470
+			REL::ID{ 2227557 },  // +BD5760 TESAnim_Queue
+			REL::ID{ 2200155 },  // +4C1A30 WalkJob_4C1A30
+			REL::ID{ 2229661 },  // +C5D0D0 Actor_Disable
+			REL::ID{ 2201151 },  // +515FC0 REFR_DisableRun
+			REL::ID{ 2229568 },  // +C58D50 Actor::Set3D, its call of +CE06C0 at offset 0x231: Actor_Drop3D
 		};
 
 		consteval bool AddressesMatch()
@@ -633,7 +638,7 @@ namespace Trace
 
 		constexpr std::string_view USAGE =
 			"error: usage: enginetrace [status] | on [probe,...|all] | off | dump | clear | list | only <formid>|players|all | ring <probe,...|all|default|none> | "
-			"order <a> <b> [same] | between <span> <probe,...>";
+			"order <a> <b> [same] | between <span> <probe,...> | window <open> <close> <probe,...> [outside]";
 	}
 
 	void Init(Host& a_host, std::uint32_t a_mainThread)
@@ -776,6 +781,17 @@ namespace Trace
 			}
 			const auto taken = recorder.Take();
 			return Trace::Describe(Inside(taken.rows, span, *inside), words[1], taken.evidence);
+		}
+		if (verb == "window" && (words.size() == 4 || (words.size() == 5 && words[4] == "outside"))) {
+			std::string error;
+			const auto  open = Index(words[1], error);
+			const auto  close = Index(words[2], error);
+			const auto  listed = ProbeList(words[3], error);
+			if (!error.empty() || !listed) {
+				return error;
+			}
+			const auto taken = recorder.Take();
+			return Trace::Describe(Windows(taken.rows, open, close, *listed), words[1], words[2], words.size() == 5, taken.evidence);
 		}
 		return std::string{ USAGE };
 	}

@@ -174,6 +174,24 @@ namespace Trace::Probes
 	//   +C3A010 (2228984) push rbx; sub rsp,60h. +C3B030 (2228998) sub rsp,68h; xor r9d,r9d. +C42470 (2229119) sub rsp,68h;
 	//   mov rax,[rip+disp32] (the global at +32DD150): the one moved instruction that reads rip-relative, its disp32 (at 7 of
 	//   the moved bytes) set again for the stub's place.
+	// - TESAnim_Queue +BD5760 (2227557): PostAllRenderJobList's TESAnim step (its step table at +2F30F50). It hands +BD54F0 to
+	//   ActorUpdateJobList and +BD5720 to DynamicJobList, then +2D1B40 -> +4C4990 and +E41160 -> +E55E80 add each animated
+	//   root to the scene walk's list (+4C1F70: one reference each, released by +4C18D0 at +BD7240's start) and hand the walk
+	//   +4C1A30 to DynamicJobList, which +BD7240 waits on (+16884A0). So a 3D freed after this and before that wait can be
+	//   walked while freed. sub rsp,48h; mov eax,[rip+disp32] (10 bytes; the disp32 at 6, set again for the stub's place).
+	// - WalkJob_4C1A30 +4C1A30 (2200155): one root's scene walk (-> +4E5E70, the crash's reader), a job on a worker; rcx is
+	//   its entry in the list (stride 0x18). Counted, not ordered: put it in the ring only for a short sub-scene.
+	//   mov r11,rsp; push rbp; push rsi (5 bytes).
+	// - Actor_Disable +C5D0D0 (2229661): Actor's vtable slot 0xB0, the disable we call: not the player, not disabled
+	//   already, it queues task 0x4A (+C4A5F0) and sets moreFlags 0x400. push rbx; sub rsp,20h (6 bytes).
+	// - REFR_DisableRun +515FC0 (2201151): the disable itself (task 0x4A's work; a non-actor's slot 0xB0 runs it at once).
+	//   It asks for its 3D to be dropped through +C48390 (task 0x15, Set3D(nullptr, false)): queued from anywhere but the
+	//   task drain, and run at once inside it. mov r11,rsp; push r15 (5 bytes).
+	// - Actor_Drop3D: the call at +C58F81 (+C58D50, 2229568, + 0x231) of +CE06C0, in Actor::Set3D (slot 0x88): reached
+	//   only when an actor that has 3D is given none, after its root is let go of (+50C8D0); rcx is the actor (mov rcx,rsi).
+	//   So its thread and place in the ring say where an actor's 3D was dropped: our frame, or the engine's task drain.
+	// - TaskQueueInterface::QueueUpdate3D +C48470 (2229234) is not probed: it opens with test rdx,rdx; je (a branch can't
+	//   be moved), and its only callers are the workshop's (+37E026, +38204D, +38C50A), none of a stand-in's.
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
@@ -205,6 +223,11 @@ namespace Trace::Probes
 		Entry("Pump_C3A010", 2228984, 0xC3A010, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x60 }, NONE, NONE, false, false, "the engine pumps window messages (+C3A010)"),
 		Entry("Pump_C3B030", 2228998, 0xC3B030, { 0x48, 0x83, 0xEC, 0x68, 0x45, 0x33, 0xC9 }, NONE, NONE, false, false, "the engine pumps window messages (+C3B030)"),
 		Entry("Pump_C42470", 2229119, 0xC42470, { 0x48, 0x83, 0xEC, 0x68, 0x48, 0x8B, 0x05, 0xD5, 0xAC, 0x69, 0x02 }, NONE, NONE, false, false, "the engine pumps window messages (+C42470)", 7),
+		Entry("TESAnim_Queue", 2227557, 0xBD5760, { 0x48, 0x83, 0xEC, 0x48, 0x8B, 0x05, 0x1E, 0xBB, 0x6C, 0x02 }, NONE, NONE, false, true, "TESAnim: the scene walk's roots taken and its jobs queued", 6),
+		Entry("WalkJob_4C1A30", 2200155, 0x4C1A30, { 0x4C, 0x8B, 0xDC, 0x55, 0x56 }, NONE, RCX_INT, false, false, "one root's scene walk run on a worker (extra: its entry)"),
+		Entry("Actor_Disable", 2229661, 0xC5D0D0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 }, RCX_FORM, NONE, true, true, "an actor's disable asked for (queues task 0x4A)"),
+		Entry("REFR_DisableRun", 2201151, 0x515FC0, { 0x4C, 0x8B, 0xDC, 0x41, 0x57 }, RCX_FORM, NONE, true, true, "a reference's disable run (at once, or task 0x4A in the drain)"),
+		Call("Actor_Drop3D", 2229568, 0x231, 0xC58F81, 0xCE06C0, RCX_FORM, true, "an actor's 3D dropped (Actor::Set3D given none)"),
 		Mark("f4mp_frame", MarkId::kFrame, false, "the plugin's frame work on the main thread (extra 0: begins, 1: ends)"),
 		Mark("f4mp_disable", MarkId::kDisable, true, "a stand-in or a copy disabled by the plugin"),
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),
