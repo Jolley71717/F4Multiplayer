@@ -39,6 +39,17 @@ waitfor vm 'Companions: our aliases hold 00002F25' 20
 waitfor vm 'Companions: 00002F25 \(.*\) is ours' 20
 waitfor host 'Companions: 00002F25 \(.*\) is player [0-9]+.s' 20
 expect host none 'Companions: our aliases hold 00002F25' -- not the host's companion
+wait 5
+dc vm mirror 00002F25
+expect reply '.' -- watched: who the friend's game says runs its new companion (owner, owned, mirror)
+dc host mirror 00002F25
+expect reply '.' -- watched: the same in the host's game
+dc vm refinfo 00002F25
+expect reply '.' -- watched: Nick in the friend's game (his cell, 3D, disabled)
+dc vm flags 00002F25
+expect reply '.' -- watched: his flags and life state there
+dc vm status
+expect reply '.' -- watched: the friend's own cell, to compare with his
 
 # ---- 1. the host goes out first: its door does not take the friend's Nick ---------------------------------------------------------
 step host-out
@@ -61,6 +72,10 @@ expect reply 'Companion=00002F25' -- the friend still has him
 # ---- 2. the friend goes out: Nick comes along in the friend's game, and in the host's game stands with the friend ------------------
 step friend-out
 walkto vm 000022CB 0.8 120 60
+dc vm mirror 00002F25
+expect reply '.' -- watched: who runs Nick as the friend reaches the door
+dc vm refinfo 00002F25
+expect reply '.' -- watched: where Nick is in the friend's game then
 dc vm pad stick l 0 0 300
 wait 2
 until vm status 'interior=false' 3
