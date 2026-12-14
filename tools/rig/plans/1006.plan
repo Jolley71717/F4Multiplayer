@@ -17,7 +17,7 @@
 # friend's goes to the host as a build request, as a build in its workshop mode does). The host opens Sanctuary's workshop once
 # first (workshop enter, then exit, as steps.sh's shared workshop steps do), as the host's game makes its workshop data then and
 # refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench (turnto, as 1004.plan's
-# door presses are), then the pad's A to use it and the pad's B to leave the menu. The host never saves.
+# door presses are), then the pad's A to use it, and Esc to leave the menu (the pad's B left nothing open on the rig) with a wait until it is gone. The host never saves.
 # The weapons bench (workbenchWeaponsA, 0017B3A4) opens ExamineMenu, the menu the catch-up guard watches.
 # Not asserted: what the third person looks like (no screenshots); the power armor station (an E there needs a frame in it).
 
@@ -77,8 +77,16 @@ dc vm pad button a
 wait 7 -- the walk to the marker, the enter idle, the menu
 dc host benchwatch
 dc vm benchwatch
-dc host pad button b -- out of the menu
-dc vm pad button b
+dc host focus
+dc host key 0x1B 60 -- Esc: out of the menu, as the rig's own menu close (state.sh) leaves one
+dc vm focus
+dc vm key 0x1B 60
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- the host's ExamineMenu is gone before the next press
+wait 1
+enduntil
+until vm 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- and the friend's
+wait 1
+enduntil
 wait 5 -- the exit idle
 endrepeat
 expect host count 'BenchWatch: our E at bench $HB .*: its menu opened \(' >= 4 -- the host's E at its own bench opened the menu (one miss allowed: an E that hit nothing leaves no line)
@@ -104,8 +112,16 @@ dc vm pad button a
 wait 7
 dc host benchwatch
 dc vm benchwatch
-dc host pad button b
-dc vm pad button b
+dc host focus
+dc host key 0x1B 60 -- Esc: out of the menu, as the rig's own menu close (state.sh) leaves one
+dc vm focus
+dc vm key 0x1B 60
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- the host's ExamineMenu is gone before the next press
+wait 1
+enduntil
+until vm 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- and the friend's
+wait 1
+enduntil
 wait 5
 endrepeat
 expect host count 'BenchWatch: our E at bench $HV .*: its menu opened \(' >= 4 -- the host's E at the friend's bench opened the menu
@@ -128,8 +144,16 @@ dc host pad button a -- the host's E at the same bench while the friend is in it
 wait 7
 dc host benchwatch
 dc vm benchwatch
-dc host pad button b
-dc vm pad button b
+dc host focus
+dc host key 0x1B 60 -- Esc: out of the menu, as the rig's own menu close (state.sh) leaves one
+dc vm focus
+dc vm key 0x1B 60
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- the host's ExamineMenu is gone before the next press
+wait 1
+enduntil
+until vm 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- and the friend's
+wait 1
+enduntil
 wait 5
 endrepeat
 report both 'BenchWatch: our E at bench' -- what each game made of a bench the other player is in (not asserted: the engine's answer is the evidence)
