@@ -390,23 +390,24 @@ namespace RemotePlayers
 		// A stand-in's 3D this frame: its root (DeferredDelete::See), and its tree while a rebuild of ours is on its way or
 		// settling (SeeTree: the engine rebuilds part of the tree under the same root). The tree is walked on the main thread
 		// only (the flush before a save may run on the load's thread: there the root alone, and the cap). Says the rebuild's
-		// coming in, and a rebuilt tree that changed again after it had stood SETTLE (to measure rebuilds in stages).
-		void See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
+		// coming in, and a rebuilt tree that changed again after it had stood SETTLE (to measure rebuilds in stages). True when a
+		// rebuild came in this frame.
+		bool See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
 		{
 			const auto root = a_ref->Get3D();
 			if (DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now)) {
 				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "a new root");
-				return;
+				return true;
 			}
 			if (!root || !MainThread::IsMain() || !DeferredDelete::WatchTree(a_root, a_now)) {
-				return;
+				return false;
 			}
 			const auto       since = a_root.since;
 			const WalkedTree walked(a_ref);
 			switch (DeferredDelete::SeeTree(a_root, walked.tree, a_now)) {
 			case DeferredDelete::TreeSaw::kRebuildIn:
 				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "its tree and face node built again under the same root");
-				break;
+				return true;
 			case DeferredDelete::TreeSaw::kChangedAgain:
 				++treeAgain;
 				REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D changed again{} after standing {} ms unchanged ({} nodes; treeAgain={})", a_player,
@@ -415,6 +416,7 @@ namespace RemotePlayers
 			case DeferredDelete::TreeSaw::kNothing:
 				break;
 			}
+			return false;
 		}
 
 		// Whether the engine is done with the reference's 3D, so it may be disabled now: a stand-in's watched on from when it
@@ -4068,9 +4070,9 @@ namespace RemotePlayers
 				break;
 			case StandInDraw::Then::kMovedOn:
 				++unseenMovedOn;
-				REX::WARN("RemotePlayers: player {} moved on {:.0f} units (more than {:.0f}) from where they were as they stopped being shown, after fresh stand-ins were "
+				REX::WARN("RemotePlayers: player {} moved on {:.1f} units (more than {:.0f}) from where they were as they stopped being shown, after fresh stand-ins were "
 						  "tried for them; that is forgotten and they are watched afresh from here, {}",
-					a_remote.id, std::sqrt(StandInDraw::Distance2(facts.at, before.spot)), StandInDraw::MOVED_ON, fresh);
+					a_remote.id, StandInDraw::Shown(StandInDraw::Distance2(facts.at, before.spot)), StandInDraw::MOVED_ON, fresh);
 				break;
 			case StandInDraw::Then::kApart:
 				++unseenApart;
@@ -4483,8 +4485,16 @@ namespace RemotePlayers
 				StandInDraw::Placed(remote.draw);
 				remote.root3D = {};
 			}
-			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
-			See3D(remote.root3D, remote.id, actor, now, "");
+			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in. One the watch
+			// asked for a culled root shows the root now: the engine's rebuild keeps the root and its cull (StandInDraw::Track::uncull),
+			// so only a fresh stand-in showed it, 5 s on. The dev's `standindraw hold` culls it again in the watch below.
+			if (See3D(remote.root3D, remote.id, actor, now, "") && StandInDraw::RebuildIn(remote.draw)) {
+				if (const auto root = actor->Get3D(); root && root->GetAppCulled()) {
+					root->SetAppCulled(false);
+					REX::INFO("RemotePlayers: player {} stand-in {:08X}'s root, culled when its rebuild was asked for, is shown: the rebuild keeps the root as it was", remote.id,
+						actor->GetFormID());
+				}
+			}
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a

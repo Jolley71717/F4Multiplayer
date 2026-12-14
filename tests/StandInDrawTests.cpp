@@ -7,6 +7,7 @@
 
 #include "game/StandInDraw.h"
 
+#include <cmath>
 #include <limits>
 #include <string_view>
 #include <vector>
@@ -774,4 +775,80 @@ TEST("StandInDraw: a rebuild the engine would drop now waits, said once; asked o
 	CHECK(Frame(stuck, held, t0 + DRAW_WAIT) == Then::kRebuildHeld);
 	CHECK(Frame(stuck, held, t0 + DRAW_WAIT + REBUILD_HELD_MOST - 1ms) == Then::kNothing);
 	CHECK(Frame(stuck, held, t0 + DRAW_WAIT + REBUILD_HELD_MOST) == Then::kReplace);
+}
+
+TEST("StandInDraw: a rebuild asked for a culled root shows the root as it comes in (the engine's keeps the root and its cull), once")
+{
+	// culled: rebuilt, and as the rebuild comes in the root is to be shown; asked once
+	Track track;
+	Placed(track);
+	CHECK(Frame(track, Culled(), t0) == Then::kNothing);
+	CHECK(Frame(track, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
+	CHECK(RebuildIn(track));
+	CHECK(!RebuildIn(track));
+	// the rebuild came in with the root still culled, and it was shown: seen, so shown again, after the rebuild
+	CHECK(Frame(track, Seen(), t0 + DRAW_WAIT + 1s) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t0 + DRAW_WAIT + 1s + SEEN_HOLD) == Then::kSeenAgain);
+
+	// held culled (the dev's hold culls it again each frame): shown once, culled again, and the steps go on as before
+	Track hold;
+	Placed(hold);
+	CHECK(Frame(hold, Culled(), t0) == Then::kNothing);
+	CHECK(Frame(hold, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
+	CHECK(RebuildIn(hold));
+	CHECK(Frame(hold, Culled(), t0 + DRAW_WAIT + 1s) == Then::kNothing);
+	CHECK(Frame(hold, Culled(), t0 + 2 * DRAW_WAIT) == Then::kReplace);
+
+	// any other way: a rebuild that comes in shows nothing (a root not culled, or a head the FaceWatch asked for)
+	for (auto way : { No3D(), Seen() }) {
+		if (way.has3D) {
+			way.parts = 0;  // a bare skeleton
+		}
+		Track other;
+		Placed(other);
+		CHECK(Frame(other, way, t0) == Then::kNothing);
+		CHECK(Frame(other, way, t0 + LOAD_WAIT) == Then::kRebuild);
+		CHECK(!RebuildIn(other));
+	}
+
+	// a fresh stand-in (a new root) or a spell over before it comes in: nothing left to show
+	Track placed;
+	Placed(placed);
+	CHECK(Frame(placed, Culled(), t0) == Then::kNothing);
+	CHECK(Frame(placed, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
+	Placed(placed);
+	CHECK(!RebuildIn(placed));
+	Track forgot;
+	Placed(forgot);
+	CHECK(Frame(forgot, Culled(), t0) == Then::kNothing);
+	CHECK(Frame(forgot, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
+	Forget(forgot);
+	CHECK(!RebuildIn(forgot));
+
+	// moved on with only that rebuild in the spell: the spell runs on, and so does the rebuild's showing
+	Track moved;
+	Placed(moved);
+	CHECK(Frame(moved, UnseenAt(SPOT_A), t0) == Then::kNothing);
+	CHECK(Frame(moved, UnseenAt(SPOT_A), t0 + DRAW_WAIT) == Then::kRebuild);
+	CHECK(Frame(moved, UnseenAt(Off(SPOT_A, 700.0f)), t0 + DRAW_WAIT + 1s) == Then::kNothing);
+	CHECK(RebuildIn(moved));
+}
+
+TEST("StandInDraw: a move on is said to a tenth rounded up, so it never reads as MOVED_ON itself")
+{
+	CHECK(Shown(MOVED_ON * MOVED_ON) == 600.0);
+	const float past = std::nextafter(MOVED_ON * MOVED_ON, std::numeric_limits<float>::infinity());
+	CHECK(past > MOVED_ON * MOVED_ON);  // a move on, by Frame's test
+	CHECK(Shown(past) > MOVED_ON);
+	CHECK(Shown(past) == 600.1);
+	CHECK(Shown(604.02f * 604.02f) == 604.1);
+	CHECK(Shown(1200.0f * 1200.0f) == 1200.0);
+	CHECK(Shown(0.0f) == 0.0);
+	// every squared distance Frame takes for a move on is said past MOVED_ON
+	for (float d = MOVED_ON; d < MOVED_ON + 1.0f; d += 0.001f) {
+		const float d2 = d * d;
+		if (d2 > MOVED_ON * MOVED_ON) {
+			CHECK(Shown(d2) > MOVED_ON);
+		}
+	}
 }

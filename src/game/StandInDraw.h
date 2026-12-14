@@ -2,6 +2,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 
 // A friend who stands near us and is not shown (game/RemotePlayers.cpp). Kept free of the game so it can be tested.
@@ -82,6 +83,15 @@ namespace StandInDraw
 		const float dz = a_one.z - a_other.z;
 		return dx * dx + dy * dy + dz * dz;
 	}
+
+	// How far one moved on, as the log says it: the distance rounded up to a tenth, so that a move on (farther than MOVED_ON)
+	// never reads as MOVED_ON itself ("moved on 600 units (more than 600)" was 600.x, rounded). In double: the float square
+	// root of the least squared distance past MOVED_ON's rounds to MOVED_ON exactly.
+	inline double Shown(float a_distance2)
+	{
+		return std::ceil(std::sqrt(static_cast<double>(a_distance2)) * 10.0) / 10.0;
+	}
+
 	// Well apart: farther than this from us, or in another space. Beyond NEAR, where nothing is looked at: one this watch acts
 	// on is never apart, so forgetting can never feed a loop of fresh stand-ins.
 	constexpr float APART = 3000.0f;
@@ -271,6 +281,14 @@ namespace StandInDraw
 		// begins with one, and a friend pacing between fade spots would otherwise have one asked on every pass. Out of it,
 		// the step is skipped.
 		Budget rebuilds;
+		// The rebuild asked in this spell was for a culled root: when it comes in, the root is shown (RebuildIn). The engine
+		// rebuilds a stand-in's 3D under the same root and leaves the root's own cull as it was. Actor::Reset3D (+C742F0,
+		// ID 2229913) runs +CA2550 (2230341), which asks AIProcess::Update3dModel (+D02600, 2231882) for flags 0x17; bit 0x4
+		// sends +D27280 (2232144) to queue an AIProcess::PendingActorHeadData (vtable +256AAC0), and its finish (+D2E520,
+		// 2232247) runs +D27280 again (flags & 0x113) on the root the reference already has (its Get3D), whose flags it
+		// touches only to clear bit 30. Nothing on that path calls NiAVObject::SetAppCulled (+16C86C0, 2270107). So a root
+		// culled before a rebuild is culled after it (both games on the rig: only a fresh stand-in, a new root, was shown).
+		bool uncull = false;
 	};
 
 	// Fresh stand-ins placed by this watch in the FRESH_WINDOW up to a_now.
@@ -310,6 +328,16 @@ namespace StandInDraw
 		a_track.spotSet = false;
 		a_track.rebuilt = false;
 		a_track.heldSaid = false;
+		a_track.uncull = false;
+	}
+
+	// A rebuild we asked for came in (its root, or its tree and face node under the same root, built again): whether its root
+	// is to be shown now, because the rebuild was asked for a culled one (Track::uncull). Once per rebuild asked.
+	constexpr bool RebuildIn(Track& a_track)
+	{
+		const bool uncull = a_track.uncull;
+		a_track.uncull = false;
+		return uncull;
 	}
 
 	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD. One
@@ -320,6 +348,7 @@ namespace StandInDraw
 		a_track.unseen = false;
 		a_track.rebuilt = a_track.gaveUp;
 		a_track.heldSaid = false;
+		a_track.uncull = false;  // a new root
 		a_track.had3D = false;
 		a_track.hadCell = false;
 	}
@@ -369,11 +398,13 @@ namespace StandInDraw
 		if (a_facts.located && a_track.spotSet && Distance2(a_facts.at, a_track.spot) > MOVED_ON * MOVED_ON) {
 			const bool tried = a_track.replaces > 0 || a_track.gaveUp;
 			const bool rebuilt = a_track.rebuilt;
+			const bool uncull = a_track.uncull;
 			Forget(a_track);
 			if (tried) {
 				a_track.plain = false;
 			} else {
 				a_track.rebuilt = rebuilt;  // nothing but a rebuild in it: the spell runs on, its next step the fresh stand-in
+				a_track.uncull = uncull;    // ... and that rebuild, maybe still on its way, still shows a culled root
 			}
 			a_track.spotSet = true;
 			a_track.spot = a_facts.at;
@@ -458,6 +489,7 @@ namespace StandInDraw
 			a_track.rebuilt = true;
 			if (Spend(a_track.rebuilds, a_now)) {  // out of the rebuilds' budget: straight on to a fresh one
 				a_track.unseenSince = a_now;        // the rebuild gets its own wait (LOAD_WAIT while the new 3D loads)
+				a_track.uncull = WhyNot(a_facts) == Why::kCulled;
 				a_track.acted = true;
 				return Then::kRebuild;
 			}

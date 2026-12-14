@@ -1,7 +1,8 @@
 # 917.plan: the rig recipe of the pull request "Stand-ins: no endless replacing of a faded friend, no disable while a rebuild
 # loads, crash report names dropped 3D", steps 1 to 4 and the log half of step 5. Run on the Intel PC:
 #     bash tools/rig/runplan.sh 917
-# The host watches; the VM's player moves with real movement (the virtual pad, walkto.sh). No console placement.
+# The host watches; the VM's player moves with real movement (the virtual pad, walkto.sh). Console travel only to change the
+# host's cell (`coc`, set-up for the scene, not the movement tested): step 3d (well apart, by travel) and step 4.
 # Not scripted: step 5's look for an extra frozen body in the default settler outfit (eyes, not the log), and step 4's save
 # (a save on the host would write into the player's own Saves folder).
 # Since next-1.0 a fade is only said, so steps 3b to 4 run on a cull (`standindraw hold`, from 2b on), which counts at any
@@ -22,10 +23,12 @@ timeline both 'RemotePlayers|Drop3D|SaveFlush|SaveGuard|DeferredDelete'
 
 # ---- 1. forced cull: the steps' order (the repro's own REPRO verdict is wrong here: the lines decide) -----------------------------
 # The repro culls once (a rebuild, then shown again), then every frame (placed again, plain, left), then turns it off.
+# The cull is on the stand-in's root, and the engine's rebuild keeps the root and its cull, so the watch shows the root as the
+# rebuild it asked for a culled root comes in (without that, only the fresh stand-in 5 s on showed it: last live run).
 step forced-cull
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 run repro/standin-unseen-net.sh 'host vm'
-expect both order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'is shown again, after' 'placed again, fresh stand-ins this hour' 'placed again plain' 'left as it is' -- rebuild, shown again, then placed, plain, left, in order
+expect both order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'root, culled when its rebuild was asked for, is shown' 'is shown again, after' 'placed again, fresh stand-ins this hour' 'placed again plain' 'left as it is' -- rebuild, came in, root shown, shown again, then placed, plain, left, in order
 expect both within 10 'asked the engine to build its 3D again \((FF[0-9A-F]{6})' 'stand-in \1''s rebuilt 3D came in' -- each rebuild came in within 10 s (the VM's 3D loads take up to about 7 s)
 report both 'rebuilt 3D came in.* [0-9]+ ms after it was asked for'
 report both 'its tree past the walk''s limit|its tree changed, its face node did not'
@@ -113,9 +116,9 @@ step moved-on
 walkrel vm host 380 0 30
 walkrel vm host 500 270 30
 wait 10
-expect host count 'moved on [0-9]+ units' == 1 -- moved on logged once
-expect host has 'moved on (60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,}) units' -- past 600 units
-window host after 'moved on [0-9]+ units'
+expect host count 'moved on [0-9.]+ units' == 1 -- moved on logged once
+expect host has 'moved on (600\.[1-9]|60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,})(\.[0-9])? units' -- past 600 units (said to a tenth, rounded up)
+window host after 'moved on [0-9.]+ units'
 expect host before 'asked the engine to build its 3D again' 'placed again' -- the new spell starts with a rebuild
 # batch 4 found the new spell rebuilding the leftover PLAIN stand-in: see this step's lines in timeline-host.txt
 report host 'asked the engine to build its 3D again \(FF[0-9A-F]{6}'
@@ -134,23 +137,28 @@ wait 28
 walkrel vm host 450 240 30
 wait 28
 endrepeat
-report host 'moved on [0-9]+ units'
+report host 'moved on [0-9.]+ units'
 expect host count 'a fresh stand-in is due, but [0-9]+ were placed' == 1 -- one cap line
 expect host rising 'fresh stand-ins this hour ([0-9]+)/'
 expect host none 'fresh stand-ins this hour (1[1-9]|[2-9][0-9])/' -- never more than 10
 window host after 'a fresh stand-in is due, but [0-9]+ were placed'
 expect host none 'placed again|a fresh stand-in again, retry' -- nothing placed after the cap
 
-# ---- 3d. well apart: straight away more than 3000 units, not through a door -------------------------------------------------------
+# ---- 3d. well apart, by travel: the host goes to another space after the friend was left as it is -------------------------------
+# Not by walking: any walk away passes MOVED_ON (600) long before APART (3000), and the move on forgets what was tried, so
+# apart has nothing left to forget (the last live run walked 3200 and never saw it). The host's travel puts the friend in
+# another space at once, with the spell still held ('in another space' on the last run's cell change). The host's `coc`
+# is set-up for the scene (console travel), not the movement tested.
 step apart
 dc host standindraw reset
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 walkrel vm host 250 90
 waitfor host 'left as it is' 150
-walkrel vm host 3200 0 150
+coc host qasmoke
 wait 5
-expect host has 'moved well apart from us' -- apart logged
-walkrel vm host 250 90
+expect host has 'moved well apart from us' -- apart logged, on travel
+coc host SanctuaryExt
+wait 10
 
 # ---- 4. cell change right after a fresh stand-in: every replaced one ends, none disabled while its rebuild loads -----------------
 step cell-change

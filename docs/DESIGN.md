@@ -564,7 +564,9 @@
   or its cell is still on the way (the engine loads a fresh stand-in's 3D in the background: 1.0-6.6 s on the rig after fast
   travels, so 5 s took loading ones for unseen ones), and the wait starts again whenever its 3D or its cell comes or goes (a
   placement, a travel or a door, a cell coming drawn, a rebuild; a 3D that came is judged from when it came): the stand-in is
-  asked to build its 3D again (`Actor::Reset3D`, as FaceWatch asks for a head), once (a faded-out one is only said, once:
+  asked to build its 3D again (`Actor::Reset3D`, as FaceWatch asks for a head), once (the engine rebuilds it under the same
+  root and leaves the root's cull as it was, so one asked for a culled root has its root shown as the rebuild comes in; a
+  faded-out one is only said, once:
   see the engine's actor fade below); still unseen that wait later it is placed
   again; that one, after its own wait and rebuild, is placed again plain: our default settler of their sex, without the look they picked, the ini's base, the copy of
   the base that wears their face, or their LooksMenu data, which is everything a fresh stand-in takes over from the one before

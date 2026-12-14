@@ -290,7 +290,10 @@ EOF
 	t 1 real spacing "$RETRY" 59 61;    t 1 real quiet "$RETRY" 'asked the engine to build its 3D again'
 	t 1 real rising 'fresh stand-ins this hour ([0-9]+)/'
 	t 1 real has 'not shown: its 3D is faded out.*away=([0-9]{1,2}|[0-7][0-9]{2})[^0-9]'
-	t 1 real has 'moved on (60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,}) units'
+	PAST600='moved on (600\.[1-9]|60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,})(\.[0-9])? units'   # 917.plan's: a whole number (0.29.10) or a tenth rounded up
+	t 1 real has "$PAST600"
+	printf '[W] RemotePlayers: player 2 moved on 600.1 units (more than 600)\n' > "$d/moved1"; printf '[W] RemotePlayers: player 2 moved on 600.0 units (more than 600)\n' > "$d/moved0"
+	t 1 moved1 has "$PAST600"; t 0 moved0 has "$PAST600"; t 1 moved1 count 'moved on [0-9.]+ units' == 1
 	t 1 real count 'a fresh stand-in is due, but [0-9]+ were placed' == 1
 	t 1 realback before 'asked the engine to build its 3D again' 'placed again'
 	t 1 real17 each "$PLACED" "$END917"; t 0 real each "$PLACED" "$END917"   # FF001089 and FF00108A end past the excerpt
