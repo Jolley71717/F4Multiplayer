@@ -341,6 +341,16 @@ namespace Protocol
 	inline constexpr std::uint8_t CHANNEL_STATE = 1;  // unreliable, sequenced
 	inline constexpr std::uint8_t CHANNEL_COUNT = 2;
 
+	// Ids taken on other branches and open pull requests, so two never pick the same value. Main is merged into next-1.0
+	// after every merge, so a clash breaks one of them. Take the next free value, add it here in the same pull request, and
+	// drop a line once its change is merged on main (the enum then holds it).
+	//   203, 204  next-1.0, kill moves (kReportKillMove, kKillMove)
+	//   205       quest alias deaths (kQuestAliasDeaths)
+	//   206       free
+	//   207, 208  the loading notice (kReportLoading, kPlayerLoading)
+	//   209, 210  using what someone built (switches, built doors)
+	//   211-214   moving a body by hand, renumbered from its first 203-206
+	//   215       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
