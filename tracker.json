@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T19:41:34+00:00",
+ "updated": "2026-12-14T20:08:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -716,8 +716,8 @@
    "title": "Settlements: the host's builds don't show for the other player when building together (Nexus, 0.17.0)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "A traced rig check of settlement item sync (PR 1000), reviewed; rig run queued",
+   "stage": 4,
+   "note": "Passed its rig test; merges for 0.30.1",
    "pr": 1000
   },
   {
