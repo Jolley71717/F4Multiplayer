@@ -1500,7 +1500,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   stays shared, as any spawn, until it unloads or dies. At most `LedCreatures::MAX_SHARED` (8) at once, of the game's 32
   plain places; past them one waits (said once, `ledHeld=`). One that fights is a fight's spawn as before. A person
   linked to an NPC is left alone: each game's quests make their own people. Log: `Spawns: sharing <ref> (base <base>) as
-  <id>, walking with our NPC <leader> (calm)`. `net status`: spawns `led: ledOurs= ledShared= ledHeld=`. Rig plan:
+  <id>, walking with our NPC <leader> (calm)`, and one linked to a living actor and calm but not led says the fact that
+  failed, once. `net status`: spawns `led: ledOurs= ledShared= ledHeld=`. Dev `sharewhy <ref>`: which return of the rules
+  it takes, whether the scan sees it, and every fact. Rig plan:
   tools/rig/plans/<PR>.plan (Codsworth made Sanctuary's provisioner to Abernathy Farm and his brahmin made by console, the
   scripts' own calls). Not run in a game.
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,

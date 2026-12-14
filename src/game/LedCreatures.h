@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 // Creatures that walk with an NPC, seen by friends (GitHub #813: a friend saw the host's provisioner walk its supply line,
 // and not the pack brahmin beside it).
@@ -69,5 +70,30 @@ namespace LedCreatures
 			return Verdict::kNo;
 		}
 		return a_shared < MAX_SHARED ? Verdict::kShare : Verdict::kWait;
+	}
+
+	// The first fact that keeps a creature from being led, for the log and the dev channel's readout ("none" when it is
+	// led). In the order Led reads them, the leader first: a creature linked to no living actor is no case of this rule.
+	[[nodiscard]] constexpr std::string_view Failing(const Facts& a_facts)
+	{
+		if (!a_facts.leader) {
+			return "no living actor linked";
+		}
+		if (!a_facts.creature) {
+			return "not a creature (its race allows PC dialogue)";
+		}
+		if (a_facts.vertibird) {
+			return "a vertibird";
+		}
+		if (a_facts.fights) {
+			return "fighting or hostile (a fight's spawn)";
+		}
+		if (!a_facts.leaderRunHere) {
+			return "its leader is not run by our game";
+		}
+		if (!a_facts.leaderNear) {
+			return "its leader is not near it in its space";
+		}
+		return "none";
 	}
 }

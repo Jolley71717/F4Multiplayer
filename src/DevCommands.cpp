@@ -2704,6 +2704,13 @@ namespace DevCommands
 			return cell->IsInterior() ? cell->GetFormID() : (cell->worldSpace ? cell->worldSpace->GetFormID() : 0);
 		}
 
+		// sharewhy <refHex>: why our runtime NPC is or isn't shared as a spawn (Spawns::DescribeShare).
+		std::string ShareWhy(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
+		}
+
 		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
 		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
 		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
@@ -6134,6 +6141,7 @@ namespace DevCommands
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
 			Entry{ "gap", Gap },
+			Entry{ "sharewhy", ShareWhy },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },

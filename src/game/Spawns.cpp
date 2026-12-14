@@ -174,6 +174,8 @@ namespace Spawns
 		// that found MAX_SHARED shared already, each noted once.
 		std::unordered_set<std::uint32_t> ledOffered;
 		std::unordered_set<std::uint32_t> ledHeldNoted;
+		std::unordered_set<std::uint32_t> ledMissNoted;  // linked to a living actor and calm, not led: said once each (ledMissLogged in all)
+		std::uint32_t                     ledMissLogged = 0;
 		std::uint32_t                     ledShared = 0, ledHeld = 0;
 		// Runs of ours that ended (their quest stopped) and their actors shared on plain; actors of runs we stopped that we
 		// removed; friends' encounters heard to be over.
@@ -368,47 +370,59 @@ namespace Spawns
 			return !a_actor->IsDead(false) && !NpcSync::IsOurCompanion(a_actor) && (a_actor->IsInCombat() || a_actor->GetHostileToActor(a_player));
 		}
 
-		// Whether our runtime creature walks with an NPC our game runs (LedCreatures.h), and that NPC's id here (a_leader, 0:
-		// none). The leader is read from the creature's linked references (ExtraLinkedRef, through LinkedTargets): Papyrus's
-		// SetLinkedRef writes them with TESObjectREFR::SetLinkedRef (+5648D0, ID 2202684, which also gives the target the
-		// child entry and makes the linked reference persistent while linked), and a supply line's brahmin is linked so to its
-		// provisioner (WorkshopParentScript.CaravanActorBrahminCheck, keyword WorkshopLinkFollow). Any keyword counts: what
-		// tells a lead is a living actor our game runs, standing beside it.
-		LedCreatures::Facts LedFactsOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player, std::uint32_t& a_leader)
+		// What LedFactsOf read: the facts, the living actor it is linked to (the one our game runs beside it if any, else the
+		// first; 0: none), and how many linked-ref entries it has (for the dev channel's readout).
+		struct LedLook
 		{
 			LedCreatures::Facts facts;
-			a_leader = 0;
+			std::uint32_t       leader = 0;
+			std::uint32_t       links = 0;
+		};
+
+		// Whether our runtime NPC walks with an NPC our game runs (LedCreatures.h). The leader is read from its linked
+		// references (ExtraLinkedRef, through LinkedTargets): Papyrus's SetLinkedRef writes them with
+		// TESObjectREFR::SetLinkedRef (+5648D0, ID 2202684, which also gives the target the child entry and makes the linked
+		// reference persistent while linked), and a supply line's brahmin is linked so to its provisioner
+		// (WorkshopParentScript.CaravanActorBrahminCheck, keyword WorkshopLinkFollow). Any keyword counts: what tells a lead
+		// is a living actor our game runs, standing beside it.
+		LedLook LedFactsOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
+		{
+			LedLook look;
+			auto&   facts = look.facts;
 			const auto race = a_actor->race;
 			facts.creature = race && (static_cast<std::uint32_t>(race->data.flags) & QuestActors::RACE_ALLOWS_DIALOGUE) == 0;
 			facts.vertibird = race && race->GetFormID() == QuestActors::VERTIBIRD_RACE;
-			const auto linked = facts.creature && !facts.vertibird && a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLinkedRef>() : nullptr;
+			facts.fights = a_player && OursToShare(a_actor, a_player);
+			const auto linked = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLinkedRef>() : nullptr;
 			if (!linked) {
-				return facts;
+				return look;
 			}
-			facts.fights = OursToShare(a_actor, a_player);
 			const auto at = SpotOf(a_actor);
 			for (const auto& link : linked->linkedRefs) {
+				++look.links;
 				const auto target = LinkedTargets::Target(link);
 				const auto leader = target ? target->As<RE::Actor>() : nullptr;
 				if (!leader || leader == a_actor || leader->IsPlayerRef() || Puppets::IsPuppet(leader) || Puppets::IsRegistered(leader) || leader->IsDead(false) ||
 					leader->IsDeleted() || leader->IsDisabled()) {
 					continue;
 				}
-				facts.leader = true;
 				const auto id = leader->GetFormID();
 				// Ours to run: one of our own spawns (a host's recruit shared as a settler), or a plugin's NPC the session has
 				// our game run now. Never one we only mirror, nor a runtime NPC of ours no friend's game has.
 				const bool runs = Protocol::IsSpawnRef(id) ? ours.IdOf(id) != 0 : Protocol::IsShareableRef(id) && NpcSync::RunsLocally(id);
 				const auto there = SpotOf(leader);
 				const bool near = LedCreatures::Near(there.cell == at.cell && there.worldspace == at.worldspace, there.x - at.x, there.y - at.y, there.z - at.z);
-				facts.leaderRunHere = runs;
-				facts.leaderNear = near;
+				if (!facts.leader || (runs && near)) {
+					facts.leader = true;
+					facts.leaderRunHere = runs;
+					facts.leaderNear = near;
+					look.leader = id;
+				}
 				if (runs && near) {
-					a_leader = id;
 					break;
 				}
 			}
-			return facts;
+			return look;
 		}
 
 		// Our runtime NPCs that are hostile or fighting but cannot be reported (SpawnBook::ShareBlock), by their ids here:
@@ -2249,12 +2263,23 @@ namespace Spawns
 		std::uint32_t ledBy = 0;
 		if (player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0) {
 			std::erase_if(ledOffered, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
-			const auto led = LedFactsOf(a_actor, player, ledBy);
-			switch (LedCreatures::Decide(led, ledOffered.size())) {
+			const auto look = LedFactsOf(a_actor, player);
+			switch (LedCreatures::Decide(look.facts, ledOffered.size())) {
 			case LedCreatures::Verdict::kNo:
-				ledBy = 0;
+				// Linked to a living actor and calm, yet not led: said once for each, a few lines in all, with the fact that
+				// failed, so "never shared" can be told from "never seen" (the scan sees only actors in high process).
+				if (look.facts.leader && !look.facts.fights) {
+					if (ledMissNoted.size() >= MAX_BLOCKED_NOTED) {
+						ledMissNoted.clear();
+					}
+					if (ledMissNoted.insert(local).second && ++ledMissLogged <= LOGGED) {
+						REX::INFO("Spawns: {:08X} (race {:08X}) is linked to the living {:08X} but not shared as walking with it: {}", local,
+							a_actor->race ? a_actor->race->GetFormID() : 0, look.leader, LedCreatures::Failing(look.facts));
+					}
+				}
 				break;
 			case LedCreatures::Verdict::kShare:
+				ledBy = look.leader;
 				break;
 			case LedCreatures::Verdict::kWait:
 				if (ledHeldNoted.size() >= MAX_BLOCKED_NOTED) {
@@ -2262,7 +2287,7 @@ namespace Spawns
 				}
 				if (ledHeldNoted.insert(local).second) {
 					++ledHeld;
-					REX::INFO("Spawns: {:08X}, walking with our NPC {:08X}, waits: {} creatures led so are shared already", local, ledBy, ledOffered.size());
+					REX::INFO("Spawns: {:08X}, walking with our NPC {:08X}, waits: {} creatures led so are shared already", local, look.leader, ledOffered.size());
 				}
 				return 0;
 			}
@@ -3153,6 +3178,7 @@ namespace Spawns
 		settlersHeldNoted.clear();
 		ledOffered.clear();  // the loaded world's ids name other NPCs
 		ledHeldNoted.clear();
+		ledMissNoted.clear();
 		piecesNoted.clear();
 		pendingStops.clear();  // a quest of the world left behind
 		pendingSweeps.clear();
@@ -3240,6 +3266,7 @@ namespace Spawns
 		settlersHeldNoted.clear();
 		ledOffered.clear();
 		ledHeldNoted.clear();
+		ledMissNoted.clear();
 		piecesNoted.clear();
 		pendingStops.clear();
 		pendingSweeps.clear();
@@ -3266,6 +3293,76 @@ namespace Spawns
 		if (WorldSync::InWorld()) {
 			TakeHits();
 		}
+	}
+
+	std::string DescribeShare(std::uint32_t a_ref)
+	{
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+		const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+		if (!actor) {
+			return "error: no such actor";
+		}
+		const auto local = actor->GetFormID();
+		const auto process = actor->currentProcess;
+		bool       high = false;
+		if (const auto lists = RE::ProcessLists::GetSingleton()) {
+			for (const auto& handle : lists->highActorHandles) {
+				if (handle.get().get() == actor) {
+					high = true;
+					break;
+				}
+			}
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const bool mayFollow = !actor->IsDead(false) && !NpcSync::IsOurCompanion(actor);
+		const auto followedRun = mayFollow ? FollowedRadiantOf(actor) : 0u;
+		auto       encounter = mayFollow ? EncounterOf(actor) : AliasKey{};
+		const bool encounterRuns = encounter.quest != 0 && QuestRunningHere(encounter.quest);
+		const auto ownedRadiant = mayFollow && (encounter.quest == 0 || !encounterRuns) ? OwnedRadiantOf(actor) : 0u;
+		const auto settlerBench = player && mayFollow && (encounter.quest == 0 || !encounterRuns) && ownedRadiant == 0 ? WorkshopSync::SettlerBenchToShare(*actor) : 0u;
+		const auto look = LedFactsOf(actor, player);
+		const auto& f = look.facts;
+		const bool fights = player && OursToShare(actor, player);
+		const auto base = BaseToPlace(actor);
+		// The first of Share's returns it would take now, in Share's order (nothing here changes anything).
+		std::string_view gate = "offered";
+		if (actor->IsPlayerRef() || Puppets::IsRegistered(actor) || Puppets::IsPuppet(actor)) {
+			gate = "a player or a stand-in";
+		} else if (actor->IsDeleted() || actor->IsDisabled()) {
+			gate = "deleted or disabled";
+		} else if (!actor->Get3D() || !actor->GetParentCell()) {
+			gate = "no 3D or no cell";
+		} else if (!Protocol::IsSpawnRef(local)) {
+			gate = "no runtime NPC (a plugin's: NpcSync mirrors it)";
+		} else if (theirs.IdOf(local) != 0) {
+			gate = "our copy of a friend's spawn";
+		} else if (LocalPlayer() == 0) {
+			gate = "not in a session";
+		} else if (Leaving(local)) {
+			gate = "leaving";
+		} else if (AwaitsFollowRemoval(actor)) {
+			gate = "awaits its removal (a followedRun run's)";
+		} else if (ours.IdOf(local) == 0 && WorkshopSync::PieceActor(*actor) != BuiltWalk::ActorPiece::kNo) {
+			gate = "a workshop piece";
+		} else if (followedRun != 0) {
+			gate = "a followedRun radiant's";
+		} else if (encounter.quest != 0 && (EncounterRuns::Follows(encounter.quest) || encounters.IsStopped(encounter.quest, Clock::now()))) {
+			gate = "a followedRun or stopped encounter's";
+		} else if (yielding.contains(local)) {
+			gate = "yielding to a friend's twin";
+		} else if (ours.IdOf(local) != 0) {
+			gate = "shared already";
+		} else if (!player || (!encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !LedCreatures::Led(f) && !fights)) {
+			gate = "calm and no rule's (not shared)";
+		} else if (SpawnBook::ShareBlock(base, Placeable(SpotOf(actor))) != SpawnBook::Block::kNone) {
+			gate = "blocked (no base or no place)";
+		}
+		return std::format(
+			"share {:08X} gate='{}' high={} level={} spawnId={:08X} copyOf={:08X} followedRadiant={:08X} encounter={:08X}{} ownedRadiant={:08X} settlerBench={:08X} fights={} "
+			"base={:08X} led: links={} leader={:08X} creature={} vertibird={} leaderRunHere={} leaderNear={} ledFails='{}' ledOurs={}",
+			local, gate, high, process ? static_cast<int>(process->processLevel) : -1, ours.IdOf(local), theirs.IdOf(local), followedRun, encounter.quest,
+			encounter.quest != 0 && !encounterRuns ? "(not running)" : "", ownedRadiant, settlerBench, fights, base, look.links, look.leader, f.creature, f.vertibird,
+			f.leaderRunHere, f.leaderNear, LedCreatures::Failing(f), ledOffered.size());
 	}
 
 	std::string Describe()

@@ -76,3 +76,32 @@ TEST("led creatures: near is the same space and within LEAD_RANGE, in 3D")
 	CHECK(!LedCreatures::Near(true, 0.0f, 0.0f, -LedCreatures::LEAD_RANGE - 1.0f));
 	CHECK(!LedCreatures::Near(false, 0.0f, 0.0f, 0.0f));  // another cell or worldspace, however close the numbers
 }
+
+TEST("led creatures: the log and the readout name the first fact that fails, none when led")
+{
+	static_assert(LedCreatures::Failing(Brahmin()) == "none");
+	const auto failing = [](auto a_change) {
+		auto facts = Brahmin();
+		a_change(facts);
+		return LedCreatures::Failing(facts);
+	};
+	CHECK(failing([](Facts& f) { f.leader = false; }) == "no living actor linked");
+	CHECK(failing([](Facts& f) { f.creature = false; }) == "not a creature (its race allows PC dialogue)");
+	CHECK(failing([](Facts& f) { f.vertibird = true; }) == "a vertibird");
+	CHECK(failing([](Facts& f) { f.fights = true; }) == "fighting or hostile (a fight's spawn)");
+	CHECK(failing([](Facts& f) { f.leaderRunHere = false; }) == "its leader is not run by our game");
+	CHECK(failing([](Facts& f) { f.leaderNear = false; }) == "its leader is not near it in its space");
+	// The leader first: no link is the answer however the rest stand.
+	CHECK(failing([](Facts& f) { f.leader = false; f.creature = false; f.leaderNear = false; }) == "no living actor linked");
+	// Each fact Failing names is one Led reads: whatever Failing says, "none" and Led agree.
+	for (unsigned bits = 0; bits < 64; ++bits) {
+		Facts f;
+		f.creature = bits & 1;
+		f.vertibird = bits & 2;
+		f.fights = bits & 4;
+		f.leader = bits & 8;
+		f.leaderRunHere = bits & 16;
+		f.leaderNear = bits & 32;
+		CHECK((LedCreatures::Failing(f) == "none") == LedCreatures::Led(f));
+	}
+}
