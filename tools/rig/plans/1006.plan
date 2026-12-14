@@ -17,7 +17,7 @@
 # friend's goes to the host as a build request, as a build in its workshop mode does). The host opens Sanctuary's workshop once
 # first (workshop enter, then exit, as steps.sh's shared workshop steps do), as the host's game makes its workshop data then and
 # refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench (turnto, as 1004.plan's
-# door presses are), then the pad's A to use it, the pad unplugged so the game takes the keyboard again, and Tab to leave the menu, its Exit key on the keyboard, pressed again until it is gone (neither the pad's B nor Esc closed it on the rig, nor Tab with the pad still plugged in). The host never saves.
+# door presses are), then the pad's A to use it, the pad unplugged after. The menu is closed by its hide message, said as set-up: neither the pad's B, Esc nor Tab closed it reliably on the rig, on the shipped 0.30.0 build too, and a probe showed the hide leaves both games with normal controls and a player who walks. The host never saves.
 # The weapons bench (workbenchWeaponsA, 0017B3A4) opens ExamineMenu, the menu the catch-up guard watches.
 # Not asserted: what the third person looks like (no screenshots); the power armor station (an E there needs a frame in it).
 
@@ -79,16 +79,13 @@ dc host benchwatch
 dc vm benchwatch
 dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
 dc vm pad unplug
-until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed again while the host's ExamineMenu is still open
-dc host focus
-dc host key 0x09 60
-wait 3 -- the menu's close before the next look, so a second Tab never opens the Pip-Boy
-enduntil
-until vm 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- and the friend's, the same way
-dc vm focus
-dc vm key 0x09 60
-wait 3
-enduntil
+dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too; the menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
+dc vm menu ExamineMenu hide -- set-up: the same in the friend's game
+wait 2
+dc host menus
+expect reply 'open=([^E ]|E[^x ])*( |$)' -- the host's bench menu is closed
+dc vm menus
+expect reply 'open=([^E ]|E[^x ])*( |$)' -- and the friend's
 wait 5 -- the exit idle
 endrepeat
 expect host count 'BenchWatch: our E at bench $HB .*: its menu opened \(' >= 4 -- the host's E at its own bench opened the menu (one miss allowed: an E that hit nothing leaves no line)
@@ -116,16 +113,13 @@ dc host benchwatch
 dc vm benchwatch
 dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
 dc vm pad unplug
-until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed again while the host's ExamineMenu is still open
-dc host focus
-dc host key 0x09 60
-wait 3 -- the menu's close before the next look, so a second Tab never opens the Pip-Boy
-enduntil
-until vm 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- and the friend's, the same way
-dc vm focus
-dc vm key 0x09 60
-wait 3
-enduntil
+dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too; the menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
+dc vm menu ExamineMenu hide -- set-up: the same in the friend's game
+wait 2
+dc host menus
+expect reply 'open=([^E ]|E[^x ])*( |$)' -- the host's bench menu is closed
+dc vm menus
+expect reply 'open=([^E ]|E[^x ])*( |$)' -- and the friend's
 wait 5
 endrepeat
 expect host count 'BenchWatch: our E at bench $HV .*: its menu opened \(' >= 4 -- the host's E at the friend's bench opened the menu
@@ -150,16 +144,13 @@ dc host benchwatch
 dc vm benchwatch
 dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
 dc vm pad unplug
-until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed again while the host's ExamineMenu is still open
-dc host focus
-dc host key 0x09 60
-wait 3 -- the menu's close before the next look, so a second Tab never opens the Pip-Boy
-enduntil
-until vm 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- and the friend's, the same way
-dc vm focus
-dc vm key 0x09 60
-wait 3
-enduntil
+dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too; the menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
+dc vm menu ExamineMenu hide -- set-up: the same in the friend's game
+wait 2
+dc host menus
+expect reply 'open=([^E ]|E[^x ])*( |$)' -- the host's bench menu is closed
+dc vm menus
+expect reply 'open=([^E ]|E[^x ])*( |$)' -- and the friend's
 wait 5
 endrepeat
 report both 'BenchWatch: our E at bench' -- what each game made of a bench the other player is in (not asserted: the engine's answer is the evidence)
