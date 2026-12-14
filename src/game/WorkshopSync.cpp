@@ -12166,8 +12166,8 @@ namespace WorkshopSync
 		}
 		if (UseLogDue()) {
 			const auto after = OpenOf(*ref);
-			REX::INFO("WorkshopSync: player {}'s press on our {:08X} ({}) {} ({}), open {} -> {}", a_press.playerId, a_press.refId, BuiltUse::NameOf(use),
-				replay == BuiltUse::Replay::kPress ? "pressed by their stand-in" : "set", standInHere ? "by their stand-in" : "by the game's handler",
+			REX::INFO("WorkshopSync: player {}'s press on our {:08X} ({}) {}, open {} -> {}", a_press.playerId, a_press.refId, BuiltUse::NameOf(use),
+				replay == BuiltUse::Replay::kPress ? "pressed by their stand-in" : standInHere ? "set by their stand-in's press" : "set by the game's handler",
 				open ? (*open ? "yes" : "no") : "?", after ? (*after ? "yes" : "no") : "?");
 		}
 	}
