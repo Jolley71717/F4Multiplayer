@@ -7,7 +7,9 @@
 #      is dismissed, and Nick is recruited again in the friend's game, ours again at the server.
 #   2. The host takes on Nick and tells him to wait, and goes out through the office's door. The host's game keeps Nick,
 #      unloaded there, as its own to run and says him standing. In the friend's game, still in the office, his copy stays
-#      the host's and mirrored, and never runs its own AI. Then the host tells him to follow from outside: let go.
+#      the host's and mirrored, and never runs its own AI. The friend talks to him and then punches him (real press and
+#      clicks), and he stays the host's (whether the punches hurt him is watched, not judged). Then the host tells him to follow
+#      from outside: let go.
 # Set-up by console or the dev channel, said so: both players in god mode (dev god), Nick (00002F25, placed in that
 # office) enabled in both games, Piper (00002F1F) enabled and moved to each player by console (moveto) in both games,
 # as npc-power-armor-hold.sh does. The recruits, the wait, the follow and the dismissals are the console's calls of the
@@ -116,6 +118,41 @@ expect vm none 'NpcSync: 00002F25 runs its own AI here' -- the friend's copy nev
 expect host none 'NpcSync: our companion 00002F25, kept waiting while unloaded, no longer waits' -- kept the whole time
 dc host 'net status'
 expect reply 'waitingKept=[1-9]'
+# (b) the friend talks to him while he waits unloaded in the host's game: the friend's talk can't take him over
+dc vm turnto 00002F25 300
+wait 1
+dc vm pad button a -- the friend's real press on Nick (talk)
+wait 4
+report vm 'NpcSync: (not )?talking to 00002F25'
+dc vm dialogue
+dc vm pad button b -- the friend backs out of what the press opened
+wait 2
+dc vm pad unplug
+wait 3
+dc vm mirror 00002F25
+expect reply 'owner=[1-9][0-9]* owned=false mirror=true' -- after the friend's talk, still the host's
+dc host mirror 00002F25
+expect reply 'owned=true' -- the host's game still runs him
+# (a) the friend hits him (fists, real clicks): does the damage land on a companion kept by a game that has him unloaded,
+# and does he stay the host's? Watched, not judged. A hit that leaves him stuck or unhurt is a follow-up, not this PR's fail
+dc vm flags 00002F25
+dc vm draw on
+wait 2
+repeat 3
+dc vm turnto 00002F25 300 aim
+dc vm click 80 -- the friend's real punch
+wait 1
+endrepeat
+wait 2
+dc vm flags 00002F25
+report vm 'NpcSync: .*00002F25'
+report host 'NpcSync: .*00002F25|CombatReactions: .*00002F25'
+dc vm draw off
+dc vm mirror 00002F25
+expect reply 'owner=[1-9][0-9]* owned=false mirror=true' -- after the friend's punches, still the host's
+dc host mirror 00002F25
+expect reply 'owned=true' -- the host's game still runs him
+expect host none 'NpcSync: our companion 00002F25, kept waiting while unloaded, no longer waits' -- kept through the talk and the punches
 
 # ---- 4. told to follow from outside: let go ------------------------------------------------------------------------------------
 step follow
