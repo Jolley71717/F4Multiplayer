@@ -10,6 +10,7 @@
 
 #include <random>
 
+#include "game/BenchWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "game/EngineTrace.h"
@@ -3261,6 +3262,13 @@ namespace DevCommands
 			return MemoryLounger::Describe();
 		}
 
+		// benchwatch: our player's ways into crafting benches since the game started, by how each ended (the menu, or why
+		// none came), and the last one (BenchWatch).
+		std::string BenchWatchCommand(std::string_view)
+		{
+			return BenchWatch::Describe();
+		}
+
 		// pathto <actorHex> <refHex> [speed 0-1]: the actor walks (0) or runs (1, the default) to the reference on its own AI,
 		// by Papyrus Actor.PathToReference (latent: the VM runs it until the actor arrives or gives up). For the rig: a
 		// companion recruited by console never follows its player, so a run of theirs is asked for this way.
@@ -6087,6 +6095,7 @@ namespace DevCommands
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
+			Entry{ "benchwatch", BenchWatchCommand },
 			Entry{ "pathto", PathTo },
 			Entry{ "papyrus", CallPapyrus },
 			Entry{ "scriptping", ScriptPingCommand },

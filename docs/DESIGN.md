@@ -2939,6 +2939,18 @@ counts every item across the host's chest and the players' inventories in each s
     as its own and the two fed each other (found on the rig: a put grew without end, a take ran down to a refusal).
   - Out of a session no Frame() runs, so a disconnect fills workshop mode's or the crafting menu's list again there and
     then (the view's end puts our own stash back in the copy).
+  - An E at a crafting bench, ours or a copy, is watched until its menu opens (`BenchWatch`, GitHub #816: the player
+    shown in third person for a moment, then let go with no menu, in both games). The engine (1.11.240, read in its
+    code) opens the menu only as the enter idle starts, after the walk to the bench's marker: TESFurniture::Activate
+    (+44CA40, ID 2198054) gives the player a sit package and the furniture camera, and the furniture step (+D34950, ID
+    2232356) drops the sit if another actor is on the chosen marker, else starts the idle and calls
+    UIUtils::ShowCraftingMenu (+1086F30, ID 2249718), which opens nothing if marker 0 is someone else's. An activation of
+    the bench while the player gets in takes them out instead (Activate's other branch). Each E at a bench logs one line,
+    `BenchWatch: our E at bench ...`: the menu's time, or which of those ended it (activated again, another actor on
+    its marker, marker 0 someone else's, the menu closed at once by the plugin or not, let go by nothing seen), with
+    the sit states seen and the markers' users; dev `benchwatch` gives the counts. The catch-up guard (CatchUpMenus)
+    counts our player as acting for the whole way into a bench and while in one (`BenchEnter::AtBench`), so a bench's
+    ExamineMenu after a long walk is never taken for one a friend's quest stage opened. Not tested in a game yet.
   - The host's game reports its own engine and script changes at a workbench it keeps (its builds, its scraps, the
     day's production) as the keeper's own moves; it flushes its own pending loot before each listing so a move sent
     after it can't count twice.

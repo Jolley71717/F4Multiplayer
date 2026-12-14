@@ -124,6 +124,10 @@ namespace QuestSync
 	// stage opened here (CatchUpMenus). Any thread.
 	void OnPlayerActivated();
 
+	// How many menus the catch-up guard has closed so far (CatchUpMenus: hides and cancels sent), for BenchWatch's report of
+	// a bench menu that went at once. Main thread.
+	[[nodiscard]] std::uint32_t MenusClosed();
+
 	// The scene the player is in, if a friend's stage set here started it (0: none, or one of their own). It is
 	// the session's: the friend is playing it, their game runs its people, and their later stages end it here.
 	// It holds no friends' stages back (SceneHold), its people aren't claimed for it (Dialogue::Holds), and
