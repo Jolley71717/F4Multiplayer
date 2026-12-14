@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T11:34:42+00:00",
+ "updated": "2026-12-14T11:41:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7698,8 +7698,8 @@
    "title": "Drinking from sinks and open water isn't shown to the other player; swimming looks rough",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "For 1.0: swimming fixed on the current movement; draft PR 542 being revived",
+   "stage": 4,
+   "note": "Swim rig-tested: the engine resets the stand-in's graph after our stop; drink goes to 0.30.0 (#998)",
    "pr": 542
   },
   {
