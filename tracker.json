@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T15:04:58+00:00",
+ "updated": "2026-12-14T15:08:50+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5674,8 +5674,8 @@
    "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "found in PR 834's rig runs"
+   "stage": 1,
+   "note": "Being looked into: keep a friend's stand-in through a short silence"
   },
   {
    "id": "q0ka",
