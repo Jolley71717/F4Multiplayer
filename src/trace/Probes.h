@@ -43,6 +43,7 @@ namespace Trace::Probes
 		kInt,   // its low 32 bits (a stage, a bool)
 		kForm,  // a TESForm*: its form ID (0 for null)
 		kPtr,   // a pointer of another kind: its low 32 bits
+		kFormAt,  // a pointer to a TESForm* (a BGSObjectInstance, whose object comes first): that form's ID (0 for null)
 	};
 
 	struct Arg
@@ -50,6 +51,12 @@ namespace Trace::Probes
 		From from = From::kNone;
 		As   as = As::kInt;
 	};
+
+	// Whether the argument names a form (an item, a faction), so two probes' rows can be matched by it.
+	constexpr bool NamesForm(const Arg& a_arg)
+	{
+		return a_arg.from != From::kNone && (a_arg.as == As::kForm || a_arg.as == As::kFormAt);
+	}
 
 	inline constexpr std::size_t MAX_MOVED = 16;
 
@@ -79,6 +86,7 @@ namespace Trace::Probes
 	inline constexpr Arg RCX_INT{ From::kRcx, As::kInt };
 	inline constexpr Arg RDX_INT{ From::kRdx, As::kInt };
 	inline constexpr Arg R8_INT{ From::kR8, As::kInt };
+	inline constexpr Arg R8_FORM_AT{ From::kR8, As::kFormAt };
 	inline constexpr Arg RCX_PTR{ From::kRcx, As::kPtr };
 	inline constexpr Arg RDX_PTR{ From::kRdx, As::kPtr };
 
@@ -184,7 +192,11 @@ namespace Trace::Probes
 	//   reference's override, its base and its aliases; called by KillImpl (+CA0297), the player's update (+D58FDB, every
 	//   frame: counted, not ordered) and four more. push rbx; sub rsp,20h.
 	// - ActorEquipManager_EquipObject +CE5E20 (2231392): (manager, actor, instance&, ...): 54 callers, many at a cell's
-	//   load: counted, not ordered. Tag: the actor (rdx). mov r11,rsp; mov [r11+20h],rsi.
+	//   load: counted, not ordered. Tag: the actor (rdx). Extra: the item's form ID, from the BGSObjectInstance r8 points
+	//   to (its object first, which the function reads before anything else), so an order of a give before an equip
+	//   matches the same item. Some callers run off the main thread, the task queue's equip among them: task 0x85, queued
+	//   by +C4CEC0 (2229317) for Papyrus's Actor.EquipItem (+10F8590, 2251583) and run by the drain (+C45150) on whichever
+	//   thread empties the queue, through +C4D320's call at +C50389 of +CA8240 (2230440). mov r11,rsp; mov [r11+20h],rsi.
 	// - Actor_GetLevel +C633E0 (2229734) is 16 bytes (two movs and a jmp): not patched at its entry. Its two calls of the
 	//   leveled-list code are probed instead: +31939B (2193273 +0x8B) and +317960 (TESLeveledList::CalculateCurrentFormList,
 	//   2193259 +0x330), each with the player in rcx (read from +32DD370).
@@ -200,8 +212,7 @@ namespace Trace::Probes
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
-	//   inside JobList_MainStep on the main thread (`enginetrace between`). f4mp_dress, a stand-in we empty and dress
-	//   again (Equipment::Apply), whose frame an order of gives and equips leaves out (`enginetrace order ... except`).
+	//   inside JobList_MainStep on the main thread (`enginetrace between`).
 	inline constexpr std::array PROBES{
 		Entry("Actor_Reset3D", 2229913, 0xC742F0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset asked for (runs it or queues it)"),
 		Entry("Actor_Reset3DRun", 2230341, 0xCA2550, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset run (at once or from the task queue)"),
@@ -232,7 +243,8 @@ namespace Trace::Probes
 		Entry("Actor_KillImpl", 2230339, 0xCA00C0, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, RCX_FORM, RDX_FORM, true, true, "an actor's kill (extra: the killer, 0 for none)"),
 		Entry("Actor_CalculateEssentialProtected", 2229621, 0xC5B2B0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 }, RCX_FORM, NONE, true, false,
 			"an actor's protection and essential flags worked out again"),
-		Entry("ActorEquipManager_EquipObject", 2231392, 0xCE5E20, { 0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x73, 0x20 }, RDX_FORM, NONE, true, false, "an item equipped on an actor"),
+		Entry("ActorEquipManager_EquipObject", 2231392, 0xCE5E20, { 0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x73, 0x20 }, RDX_FORM, R8_FORM_AT, true, false,
+			"an item equipped on an actor (extra: the item)"),
 		Call("Actor_GetLevel_31939B", 2193273, 0x8B, 0x31939B, 0xC633E0, RCX_FORM, true, "the player's level read by the leveled-list code at +31939B"),
 		Call("Actor_GetLevel_317960", 2193259, 0x330, 0x317960, 0xC633E0, RCX_FORM, true, "the player's level read by CalculateCurrentFormList at +317960"),
 		Entry("TESObjectREFR_AddInventoryItem", 2200949, 0x502C70, { 0x48, 0x8B, 0xC4, 0x44, 0x89, 0x48, 0x20 }, RCX_FORM, RDX_FORM, false, false,
@@ -247,7 +259,6 @@ namespace Trace::Probes
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),
 		Mark("f4mp_drop3d_hold", MarkId::kDrop3DHold, true, "a 3D drop held by the plugin (reserved)"),
 		Mark("f4mp_drop3d_release", MarkId::kDrop3DRelease, true, "a held 3D drop let go (reserved)"),
-		Mark("f4mp_dress", MarkId::kDress, true, "a stand-in emptied and dressed again by the plugin"),
 	};
 
 	inline constexpr std::size_t COUNT = PROBES.size();

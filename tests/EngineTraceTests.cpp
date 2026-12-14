@@ -616,49 +616,6 @@ TEST("EngineTrace: after a clear the ring holds only the rows written since, num
 	CHECK(ring.Lost() == 0);
 }
 
-TEST("EngineTrace: order except leaves out the frames (and actors) where a third probe ran, a stand-in's redress (rig plan 984)")
-{
-	const auto give = Index("TESObjectREFR_AddInventoryItem");
-	const auto equip = Index("ActorEquipManager_EquipObject");
-	const auto dress = static_cast<std::uint16_t>(Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kDress)));
-	REQUIRE(dress < Trace::Probes::COUNT);
-	CHECK(Trace::Probes::PROBES[dress].name == "f4mp_dress");
-	std::vector<Trace::Row> rows;
-	std::uint64_t           seq = 0;
-	const auto              add = [&](std::uint16_t a_probe, std::uint32_t a_frame, std::uint32_t a_tag) { rows.push_back({ .seq = seq++, .frame = a_frame, .tag = a_tag, .probe = a_probe }); };
-	add(give, 1, 0xFF001079);
-	add(equip, 1, 0xFF001079);  // frame 1: the grenade given, then equipped
-	add(dress, 2, 0xFF001079);
-	add(equip, 2, 0xFF001079);
-	add(give, 2, 0xFF001079);  // frame 2: the redress, an equip before the first give
-	add(give, 2, 0xFF00107A);
-	add(equip, 2, 0xFF00107A);  // ... another stand-in, not redressed, in the same frame
-	add(dress, 3, 0xFF001079);  // frame 3: a redress with neither probe
-	add(equip, 4, 0xFF001079);
-	add(give, 4, 0xFF001079);  // frame 4: broken, no redress
-	const Trace::Evidence whole{};
-	const auto            plain = Trace::Order(rows, give, equip, true);
-	CHECK(plain.groups == 4);
-	CHECK(plain.broke == 2);
-	CHECK(!plain.skipped);
-	const auto except = Trace::Order(rows, give, equip, true, dress);
-	CHECK(except.groups == 3);
-	CHECK(except.held == 2);
-	CHECK(except.broke == 1);
-	CHECK(except.firstBroke == std::optional<std::uint32_t>{ 4 });
-	CHECK(except.skipped == std::optional<std::uint32_t>{ 1 });  // the redress alone, not frame 3's mark with nothing else
-	CHECK(Trace::Describe(except, "A", "B", true, whole, "f4mp_dress") ==
-		  "order A<B same except f4mp_dress skipped=1 groups=3 held=2 broke=1 onlyA=0 onlyB=0 firstBroke=4 dropped=0 lost=0 verdict=fail");
-	// by frame alone, the redress takes the other stand-in's give and equip in that frame with it
-	const auto byFrame = Trace::Order(rows, give, equip, false, dress);
-	CHECK(byFrame.groups == 2);
-	CHECK(byFrame.skipped == std::optional<std::uint32_t>{ 1 });
-	// without frame 4 it passes: the redress was the only break
-	rows.resize(rows.size() - 2);
-	CHECK(Trace::Describe(Trace::Order(rows, give, equip, true, dress), "A", "B", true, whole, "f4mp_dress").ends_with("broke=0 onlyA=0 onlyB=0 firstBroke=none dropped=0 lost=0 verdict=pass"));
-	CHECK(Trace::Describe(Trace::Order(rows, give, equip, true), "A", "B", true, whole).ends_with("verdict=fail"));
-}
-
 TEST("EngineTrace: order says in how many frames a's first call came before b's, and passes only with rows to judge and none missing")
 {
 	const auto a = Index("Actor_Reset3D");
@@ -694,6 +651,40 @@ TEST("EngineTrace: order says in how many frames a's first call came before b's,
 	CHECK(Trace::Describe(Trace::Order({}, a, b, false), "A", "B", false, whole).ends_with("groups=0 held=0 broke=0 onlyA=0 onlyB=0 firstBroke=none dropped=0 lost=0 verdict=empty"));
 	CHECK(Trace::Describe(byActor, "A", "B", true, { .dropped = 5 }).ends_with("dropped=5 lost=0 verdict=unproven"));
 	CHECK(Trace::Describe(byFrame, "A", "B", false, { .lost = 1 }).ends_with("dropped=0 lost=1 verdict=unproven"));
+}
+
+TEST("EngineTrace: order with same matches a give and an equip by their item too, so other items' equips in the frame are no break (rig plan 984)")
+{
+	using Trace::Probes::NamesForm;
+	using Trace::Probes::PROBES;
+	const auto give = Index("TESObjectREFR_AddInventoryItem");
+	const auto equip = Index("ActorEquipManager_EquipObject");
+	REQUIRE(NamesForm(PROBES[give].extra));
+	REQUIRE(NamesForm(PROBES[equip].extra));
+	CHECK(PROBES[equip].extra.as == Trace::Probes::As::kFormAt);  // through the BGSObjectInstance r8 points to
+	CHECK(!NamesForm(PROBES[Index("Actor_Reset3D")].extra));    // a flag: those pairs group by frame and actor alone
+	constexpr std::uint32_t STAND_IN = 0xFF0010A6, GRENADE = 0x000EEBED, SUIT = 0x0001EED7, GUN = 0x0000DF42;
+	std::vector<Trace::Row> rows;
+	std::uint64_t           seq = 0;
+	const auto add = [&](std::uint16_t a_probe, std::uint32_t a_frame, std::uint32_t a_item) { rows.push_back({ .seq = seq++, .frame = a_frame, .tag = STAND_IN, .extra = a_item, .probe = a_probe }); };
+	// The rig's frame 18660: a redress's console lines equip two other items, then the grenade is given and equipped.
+	add(equip, 18660, GUN);
+	add(equip, 18660, SUIT);
+	add(give, 18660, GRENADE);
+	add(equip, 18660, GRENADE);
+	// A frame where the grenade's equip came before its give: still a break.
+	add(equip, 18700, GRENADE);
+	add(give, 18700, GRENADE);
+	const auto byItem = Trace::Order(rows, give, equip, true);
+	CHECK(byItem.groups == 2);
+	CHECK(byItem.held == 1);
+	CHECK(byItem.broke == 1);
+	CHECK(byItem.firstBroke == std::optional<std::uint32_t>{ 18700 });
+	CHECK(byItem.onlyB == 2);  // the gun's and the suit's equips, given in no frame here
+	// Without the break, it passes; by frame alone the other items' equips would break it.
+	rows.resize(rows.size() - 2);
+	CHECK(Trace::Order(rows, give, equip, true).broke == 0);
+	CHECK(Trace::Order(rows, give, equip, false).broke == 1);
 }
 
 TEST("EngineTrace: between counts our marks on the main thread inside each JobList_MainStep, entered to returned")
@@ -805,6 +796,5 @@ TEST("EngineTrace: a mark's F4SE message is read only at its type, length and ve
 	// The numbers are the senders': fixed.
 	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kFrame) == 1);
 	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kDrop3DRelease) == 5);
-	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kDress) == 6);
 	static_assert(Trace::MARK_MESSAGE == 0x4B4D5254);
 }

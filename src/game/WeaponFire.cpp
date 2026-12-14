@@ -1908,6 +1908,10 @@ namespace WeaponFire
 			std::uint32_t id = 0;  // the actor's form id
 			bool          on = false;
 			std::uint64_t frame = 0;
+			// A later setghost went out for the same copy, so this one's is no longer what the ghost is to read: a copy made a
+			// ghost against a friend's explosion and taken off again in the same frame, as its owner's death report or its
+			// mirror's end came (EndShield). Said, and not judged "not yet as set" (rig plan 984).
+			bool          replaced = false;
 		};
 
 		constexpr std::uint64_t    READBACK_LAST = 5;
@@ -1946,8 +1950,11 @@ namespace WeaponFire
 				++readbacksLogged;
 				REX::INFO("WeaponFire: {}.setghost {} sent, the ghost reads {} at once", NameOf(formId), a_on ? 1 : 0, CopyWatch::GhostState(a_actor));
 			}
+			for (auto& earlier : ghostReadbacks) {
+				earlier.replaced = earlier.replaced || earlier.id == formId;
+			}
 			if (ghostReadbacks.size() < BlastShield::MAX_SHIELDED) {
-				ghostReadbacks.push_back({ formId, a_on, frames });
+				ghostReadbacks.push_back({ .id = formId, .on = a_on, .frame = frames });
 			}
 			return true;
 		}
@@ -1964,14 +1971,14 @@ namespace WeaponFire
 					return after > READBACK_LAST;
 				}
 				const auto actor = ActorOf(a_readback.id);
-				const bool still = actor && a_readback.on != actor->GetGhost();
+				const bool still = actor && !a_readback.replaced && a_readback.on != actor->GetGhost();
 				if (after == READBACK_LAST && !a_readback.on && still) {
 					++ghostsStuck;  // the ledger sends setghost 0 again, as often as it takes
 				}
 				if (readbacksLogged < 120 || (after == READBACK_LAST && still && stillGhostLog.Take(Clock::now()))) {
 					++readbacksLogged;
 					REX::INFO("WeaponFire: {}, {} frame{} after setghost {}: the ghost reads {}{}", NameOf(a_readback.id), after, after == 1 ? "" : "s", a_readback.on ? 1 : 0,
-						CopyWatch::GhostState(actor), still ? ", not yet as set" : "");
+						CopyWatch::GhostState(actor), a_readback.replaced ? "; a later setghost replaced it" : still ? ", not yet as set" : "");
 				}
 				return after == READBACK_LAST;
 			});

@@ -137,6 +137,21 @@ namespace Trace
 			}
 		}
 
+		// The form a pointer to a TESForm* names (a BGSObjectInstance's object), 0 for null. Under __try, as FormIdAt.
+		std::uint32_t FormIdThrough(std::uint64_t a_at)
+		{
+			if (a_at < 0x10000) {
+				return 0;
+			}
+			std::uint64_t form = 0;
+			__try {
+				form = *reinterpret_cast<const std::uint64_t*>(a_at);
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return 0;
+			}
+			return FormIdAt(form);
+		}
+
 		std::uint32_t Pick(Probes::Arg a_arg, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8)
 		{
 			std::uint64_t value = 0;
@@ -153,7 +168,14 @@ namespace Trace
 				value = a_r8;
 				break;
 			}
-			return a_arg.as == Probes::As::kForm ? FormIdAt(value) : static_cast<std::uint32_t>(value);
+			switch (a_arg.as) {
+			case Probes::As::kForm:
+				return FormIdAt(value);
+			case Probes::As::kFormAt:
+				return FormIdThrough(value);
+			default:
+				return static_cast<std::uint32_t>(value);
+			}
 		}
 
 		// What every stub calls (Stub.h), on whatever thread the engine ran the probed code. No lock, no allocation. A wrap's
@@ -642,7 +664,7 @@ namespace Trace
 
 		constexpr std::string_view USAGE =
 			"error: usage: enginetrace [status] | on [probe,...|all] | off | dump | clear | list | only <formid>|players|all | ring <probe,...|all|default|none> | "
-			"order <a> <b> [same] [except <c>] | between <span> <probe,...>";
+			"order <a> <b> [same] | between <span> <probe,...>";
 	}
 
 	void Init(Host& a_host, std::uint32_t a_mainThread)
@@ -761,21 +783,16 @@ namespace Trace
 			}
 			return Status();
 		}
-		// order <a> <b> [same] [except <c>]
-		const bool orderSame = words.size() >= 4 && words[3] == "same";
-		const auto orderRest = orderSame ? 4u : 3u;
-		const bool orderExcept = words.size() == orderRest + 2 && words[orderRest] == "except";
-		if (verb == "order" && words.size() >= 3 && (words.size() == orderRest || orderExcept)) {
+		if (verb == "order" && (words.size() == 3 || (words.size() == 4 && words[3] == "same"))) {
 			std::string error;
 			const auto  a = Index(words[1], error);
 			const auto  b = Index(words[2], error);
-			const auto  except = orderExcept ? std::optional{ Index(words[orderRest + 1], error) } : std::nullopt;
 			if (!error.empty()) {
 				return error;
 			}
 			const auto taken = recorder.Take();
-			return Trace::Describe(Order(taken.rows, a, b, orderSame, except), words[1], words[2], orderSame, taken.evidence,
-				orderExcept ? words[orderRest + 1] : std::string_view{});
+			const bool same = words.size() == 4;
+			return Trace::Describe(Order(taken.rows, a, b, same), words[1], words[2], same, taken.evidence);
 		}
 		if (verb == "between" && words.size() == 3) {
 			std::string error;

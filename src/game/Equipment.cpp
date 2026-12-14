@@ -20,7 +20,6 @@
 #include "game/Storage.h"
 #include "game/TextureFlush.h"
 #include "game/WorldSync.h"
-#include "trace/Mark.h"
 
 #include <algorithm>
 #include <array>
@@ -2110,9 +2109,6 @@ namespace Equipment
 		MainThread::Assert("Equipment::Apply");
 		const WorkMark done{ a_puppet };
 		const auto id = a_puppet->GetFormID();
-		// The engine trace's ring, when it records: this frame's gives and equips on it are a redress, many at once, which an
-		// order of a give before its equip leaves out (`enginetrace order ... except f4mp_dress`, rig plan 984).
-		Trace::Mark(Trace::MarkId::kDress, id);
 		const auto wearing = Read(a_puppet);
 		const bool inArmor = InPowerArmor(a_puppet);
 		// A gun of theirs it has on already (one in its hand, not a grenade): kept, and put on as WearOnStandIn puts it on
