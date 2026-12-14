@@ -1012,7 +1012,7 @@ void Server::Run()
 				                "isn't shared by its stages); left out",
 					questStagesLeftOut));  // the file keeps them until the session's next save; each load leaves them out again
 			}
-			questAliasDeaths.Restore(saved->questAliasDeaths);
+			questAliasDeaths.Restore(saved->questAliasDeaths, saved->hostQuestAliasDeaths);
 			worldTime = saved->worldTime;
 			for (const auto& [ref, flags] : saved->markers) {
 				markers[ref] = flags;
@@ -1107,6 +1107,7 @@ void Server::Run()
 		}
 		snapshot.questStages = questStages;
 		snapshot.questAliasDeaths = questAliasDeaths.Keys();
+		snapshot.hostQuestAliasDeaths = questAliasDeaths.HostsOwn();
 		snapshot.worldTime = worldTime;
 		for (const auto& [ref, flags] : markers) {
 			snapshot.markers.emplace_back(ref, flags);
@@ -1295,6 +1296,20 @@ void Server::Run()
 		for (const auto& [key, other] : players) {
 			if (key != a_except && other.welcomed) {
 				send(key, a_packet, a_reliable);
+			}
+		}
+	};
+
+	// The session's quest aliases whose creature died (src/game/QuestAliasDeaths.h) as a_player's game hears them: the host's
+	// game without its world's own (a death it reported with no friend near), as it isn't sent its own dead NPCs (hostDeaths).
+	const auto aliasDeathsFor = [&](const Player& a_player) {
+		return Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.For(a_player.local) });
+	};
+	// The list changed: every welcomed game hears it, each as it should (aliasDeathsFor).
+	const auto tellAliasDeaths = [&]() {
+		for (const auto& [key, other] : players) {
+			if (other.welcomed) {
+				send(key, aliasDeathsFor(other), true);
 			}
 		}
 	};
@@ -1538,13 +1553,13 @@ void Server::Run()
 		}
 		// The quest aliases whose creature died, even none, ahead of the quest stages a catch-up starts their quests
 		// again with: the game's new creature of one is killed, not shared (src/game/QuestAliasDeaths.h), and one of any
-		// alias waits for this list after a welcome or a load.
-		send(a_to, Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.Keys() }), true);
+		// alias waits for this list after a welcome or a load. The host's game's without its world's own (aliasDeathsFor).
+		const auto receiver = players.find(a_to);
+		const bool toHost = receiver != players.end() && receiver->second.local;
+		send(a_to, Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.For(toHost) }), true);
 		// Not the host's own game's deaths to that game (hostDeaths): its save has each one dead, or, from before the kill,
 		// alive, and then it is alive for the session again.
-		const auto receiver = players.find(a_to);
 		const auto receiverId = receiver != players.end() ? receiver->second.id : 0;
-		const bool toHost = receiver != players.end() && receiver->second.local;
 		const auto sent = [&](std::uint32_t a_ref) { return !toHost || !hostDeaths.contains(a_ref); };
 		// Deaths with a known place go first, one by one with the place; the list that follows then finds
 		// them already dead, so each copy lies where the killer saw it fall.
@@ -2764,50 +2779,6 @@ void Server::Run()
 		}
 	};
 
-	// A spawn died: in its owner's game, or in the game of a player fighting their copy of it (they hurt it or tried to
-	// take it over within Options::deathGrace, as for any NPC another game runs). Not kept with the session's dead: it is
-	// in no save but its owner's, and its id may name another spawn later. Its owner's game kills it (a friend's kill),
-	// the others their copies, and then it is nobody's: an owner of 0 ends it everywhere.
-	const auto handleSpawnDeath = [&](Player& a_player, Protocol::ActorDeath a_death) {
-		const auto it = spawns.find(a_death.refId);
-		if (it == spawns.end() || a_death.foundDead) {
-			return;
-		}
-		const auto now = Clock::now();
-		if (it->second.playerId != a_player.id && !wasFighting(a_player, a_death.refId, now)) {
-			++droppedDeaths;
-			if (now - droppedDeathLogged >= DROPPED_DEATH_LOG_INTERVAL) {
-				droppedDeathLogged = now;
-				log(std::format("server: death of spawn {:08X} from player {} dropped: player {} runs it and the reporter wasn't fighting it ({} dropped since the last such line)",
-					a_death.refId, a_player.id, it->second.playerId, std::exchange(droppedDeaths, 0)));
-			}
-			return;
-		}
-		// A quest alias's creature (SpawnKind::kQuestActor): its alias goes on the session's list of those whose creature
-		// died, so a game that starts the quest again later kills its own new one (src/game/QuestAliasDeaths.h).
-		const bool aliasDied = it->second.kind == Protocol::SpawnKind::kQuestActor && it->second.quest != 0 &&
-		                       questAliasDeaths.Died({ it->second.quest, it->second.alias });
-		const Protocol::QuestAliasKey aliasKey{ it->second.quest, it->second.alias };
-		spawns.erase(it);
-		actorOwners.erase(a_death.refId);
-		npcEquipment.erase(a_death.refId);
-		npcBuilds.Forget(a_death.refId);
-		npcHealths.Forget(a_death.refId);
-		npcIdentities.erase(a_death.refId);
-		a_death.killerId = friendsKill(a_player, a_death, now);
-		a_death.playerId = a_player.id;
-		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
-		creditKill(a_death);
-		sendOwners({ { a_death.refId, 0 } }, 0);
-		endLoansOfGoneSpawns();
-		if (aliasDied) {
-			touched();
-			log(std::format("server: spawn {:08X}, quest {:08X}'s creature from alias {}, died: the alias is on the session's list of the dead ({} on it)", a_death.refId, aliasKey.quest,
-				aliasKey.alias, questAliasDeaths.Keys().size()));
-			broadcast(Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.Keys() }), true, 0);
-		}
-	};
-
 	// Whether a friend may have seen this death of the host's game's: a welcomed player other than the host's game in the
 	// same interior cell, or outdoors in the same worldspace within REVIVE_REACH of where it fell (of the host when that
 	// isn't known: a found-dead report, a death with no 3D), so their game had it loaded and saw it die. Such a death is
@@ -2835,6 +2806,53 @@ void Server::Run()
 			const float dx = other.state.x - x, dy = other.state.y - y, dz = other.state.z - z;
 			return other.state.cell != 0 || dx * dx + dy * dy + dz * dz <= REVIVE_REACH * REVIVE_REACH;
 		});
+	};
+
+	// A spawn died: in its owner's game, or in the game of a player fighting their copy of it (they hurt it or tried to
+	// take it over within Options::deathGrace, as for any NPC another game runs). Not kept with the session's dead: it is
+	// in no save but its owner's, and its id may name another spawn later. Its owner's game kills it (a friend's kill),
+	// the others their copies, and then it is nobody's: an owner of 0 ends it everywhere.
+	const auto handleSpawnDeath = [&](Player& a_player, Protocol::ActorDeath a_death) {
+		const auto it = spawns.find(a_death.refId);
+		if (it == spawns.end() || a_death.foundDead) {
+			return;
+		}
+		const auto now = Clock::now();
+		if (it->second.playerId != a_player.id && !wasFighting(a_player, a_death.refId, now)) {
+			++droppedDeaths;
+			if (now - droppedDeathLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+				droppedDeathLogged = now;
+				log(std::format("server: death of spawn {:08X} from player {} dropped: player {} runs it and the reporter wasn't fighting it ({} dropped since the last such line)",
+					a_death.refId, a_player.id, it->second.playerId, std::exchange(droppedDeaths, 0)));
+			}
+			return;
+		}
+		// A quest alias's creature (SpawnKind::kQuestActor): its alias goes on the session's list of those whose creature
+		// died, so a game that starts the quest again later kills its own new one (src/game/QuestAliasDeaths.h). One the
+		// host's game reported with no friend near is its world's own, as an NPC's death is (hostDeaths): its game isn't
+		// told it, so a save of the host's from before the fight has its creature alive again, for everyone once shared.
+		const bool hostsOwn = a_player.local && !friendNear(a_player, a_death);
+		const bool aliasDied = it->second.kind == Protocol::SpawnKind::kQuestActor && it->second.quest != 0 &&
+		                       questAliasDeaths.Died({ it->second.quest, it->second.alias }, hostsOwn);
+		const Protocol::QuestAliasKey aliasKey{ it->second.quest, it->second.alias };
+		spawns.erase(it);
+		actorOwners.erase(a_death.refId);
+		npcEquipment.erase(a_death.refId);
+		npcBuilds.Forget(a_death.refId);
+		npcHealths.Forget(a_death.refId);
+		npcIdentities.erase(a_death.refId);
+		a_death.killerId = friendsKill(a_player, a_death, now);
+		a_death.playerId = a_player.id;
+		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(a_death);
+		sendOwners({ { a_death.refId, 0 } }, 0);
+		endLoansOfGoneSpawns();
+		if (aliasDied) {
+			touched();
+			log(std::format("server: spawn {:08X}, quest {:08X}'s creature from alias {}, died: the alias is on the session's list of the dead ({} on it){}", a_death.refId,
+				aliasKey.quest, aliasKey.alias, questAliasDeaths.Size(), hostsOwn ? "; the host's world's own, seen by no friend: not told to the host's game" : ""));
+			tellAliasDeaths();
+		}
 	};
 
 	// Whether a spot is within a_range of where the player is, in the same interior cell or worldspace, or of where they
@@ -4994,10 +5012,11 @@ void Server::Run()
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);
-		// A live creature of a quest alias on the list of the dead (a respawn of a fight still on, or a new run): off it.
+		// A live creature of a quest alias on the list of the dead (a respawn of a fight still on, a new run, or the host's game's
+		// own made anew from a save before the fight): off it.
 		if (spawn->kind == Protocol::SpawnKind::kQuestActor && questAliasDeaths.Granted({ spawn->quest, spawn->alias })) {
 			touched();
-			broadcast(Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.Keys() }), true, 0);
+			tellAliasDeaths();
 		}
 	};
 

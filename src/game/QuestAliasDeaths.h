@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <span>
@@ -25,7 +26,7 @@
 //
 // So the server keeps the aliases whose creature died as a spawn (List): a death of a kQuestActor spawn puts its alias on
 // the list, a new one of that alias granted takes it off (a respawn of a live fight, DN119's own respawns among them, or a
-// new run). Each game hears the whole list as it changes and in each world state, before its quest stages (kQuestAliasDeaths).
+// new run). Each game hears the list as it changes and in each world state, before its quest stages (kQuestAliasDeaths).
 // A game's own new creature from an alias on the list is killed quietly there (the console's kill, no killer: no XP, no
 // crime; the quest's own death events run as for any death, so a quest that counts its dead goes on) and is never shared
 // (Book::Judge: kHold). Unless that alias's creature died in this game's own world since it last loaded (DiedHere): a live
@@ -33,58 +34,123 @@
 // Until the list has come after a welcome or a load, such a creature is not shared yet (kWait): the list says whether it is
 // one the session saw die.
 //
+// Only a quest the engine runs once is judged (Judged): one with the run-once flag (TESQuest::data.flags 0x100). The
+// engine starts such a quest once in a world: the start (+66E340, ID 2207784) sets TESQuest::alreadyRun (+0x2B6) and marks
+// the quest changed for the save (change flag 0x4000000), and EnsureQuestStarted (+66B440, ID 2207742) refuses to start a
+// run-once quest that has run. The save keeps alreadyRun (written at +66C490, ID 2207766, read back at +66CA40, ID 2207767,
+// cleared at +66D580, ID 2207769 for a world reverted to before the start), and Quest.Reset (+1185E50, ID 2254376; its
+// TESQuest reset +66BB30, ID 2207747, clears the stages and the current stage) leaves it. So a run-once quest's alias makes
+// a second creature only in a world from before its run: a game that joined or restarted with an older save, or the host's
+// game loading one. A quest that can run again (no run-once flag: a radiant, a bounty, one a script stops and starts, or
+// one that starts with the game) makes a new creature for each new run, which is a new fight, never a won one: its aliases
+// may be on the server's list (the server knows no quest's flags), but none of its creatures is ever held or waits. Left
+// open: Quest.Reset on a run-once quest that starts enabled starts it again (+1185E50 calls BGSStoryTeller::BeginStartUpQuest
+// +7FF280, ID 2214209, which runs the start without the run-once check). The game's scripts that reset their own quest
+// reset ones with no run-once flag (MS04MemoryDenSceneHandler, the Institute's repeatable InstR quests).
+//
+// The host's game loading a save from before the fight: the session's quest stages are kept and sent to it again, as to any
+// game after a load, and so is this list, but for the deaths that are its world's own, as with the session's dead NPCs
+// (Server's hostDeaths): a death the host's game reported with no friend near (List::Died's a_hostsOwn) is left out of the
+// list its game hears (List::For). Its save is the truth about that fight: from before it, its quest makes the creature
+// anew and alive, its game shares it, and the grant takes the alias off the list for everyone (a host who died in the fight
+// alone and loads finds its enemies alive). A death a friend may have seen stays a shared event: the host's game hears it,
+// and its new creature of that alias is held as in any other game, as a friend's copy of it lies dead.
+//
 // A collection's member (Match::kNear) or a script's placing (Match::kPlaced) is left as it was: neither names one creature
 // by its alias alone.
 namespace QuestAliasDeaths
 {
 	using Key = Protocol::QuestAliasKey;
 
+	// TESQuest::data.flags' run-once bit (QuestActors::QUEST_RUN_ONCE, CommonLibF4's QuestFlag::kRunOnce).
+	inline constexpr std::uint16_t QUEST_RUN_ONCE = 0x0100;
+
+	// Whether our creature's alias is judged against the list: a single alias that created it (QuestActors::Match::kAlias),
+	// of a quest with those flags that the engine runs once in a world.
+	[[nodiscard]] constexpr bool Judged(bool a_singleAlias, std::uint16_t a_questFlags) { return a_singleAlias && (a_questFlags & QUEST_RUN_ONCE) != 0; }
+
 	// The server's list, oldest first, at most Protocol::MAX_QUEST_ALIAS_DEATHS (the oldest goes past them).
 	class List
 	{
 	public:
-		// A spawn of that alias died: true when the list changed (it is the newest now).
-		bool Died(const Key& a_key)
+		// A spawn of that alias died: true when the list changed (it is the newest now, or the host's game hears it now).
+		// a_hostsOwn: the host's game reported it with no friend near. An alias stays the host's own only while every death
+		// of it on the list was.
+		bool Died(const Key& a_key, bool a_hostsOwn = false)
 		{
-			const bool had = !keys.empty() && keys.back() == a_key;
-			if (had) {
+			const auto it = std::ranges::find(entries, a_key, &Entry::key);
+			const bool hostsOwn = a_hostsOwn && (it == entries.end() || it->hostsOwn);
+			if (it != entries.end() && std::next(it) == entries.end() && it->hostsOwn == hostsOwn) {
 				return false;
 			}
-			std::erase(keys, a_key);
-			keys.push_back(a_key);
-			if (keys.size() > Protocol::MAX_QUEST_ALIAS_DEATHS) {
-				keys.erase(keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(keys.size() - Protocol::MAX_QUEST_ALIAS_DEATHS));
+			if (it != entries.end()) {
+				entries.erase(it);
+			}
+			entries.push_back({ a_key, hostsOwn });
+			if (entries.size() > Protocol::MAX_QUEST_ALIAS_DEATHS) {
+				entries.erase(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(entries.size() - Protocol::MAX_QUEST_ALIAS_DEATHS));
 			}
 			return true;
 		}
 
 		// A spawn of that alias was granted: a live one again. True when the list changed.
-		bool Granted(const Key& a_key) { return std::erase(keys, a_key) != 0; }
+		bool Granted(const Key& a_key) { return std::erase_if(entries, [&](const Entry& a_entry) { return a_entry.key == a_key; }) != 0; }
 
-		[[nodiscard]] bool Holds(const Key& a_key) const { return std::ranges::contains(keys, a_key); }
+		[[nodiscard]] bool Holds(const Key& a_key) const { return std::ranges::contains(entries, a_key, &Entry::key); }
 
-		void Restore(std::span<const Key> a_keys)
+		// The file's list (Keys) and which of them are the host's own (HostsOwn).
+		void Restore(std::span<const Key> a_keys, std::span<const Key> a_hostsOwn = {})
 		{
-			keys.clear();
+			entries.clear();
 			for (const auto& key : a_keys) {
-				Died(key);
+				Died(key, std::ranges::contains(a_hostsOwn, key));
 			}
 		}
 
-		void Clear() { keys.clear(); }
+		void Clear() { entries.clear(); }
 
-		[[nodiscard]] const std::vector<Key>& Keys() const { return keys; }
+		[[nodiscard]] std::vector<Key> Keys() const { return For(false); }
+
+		// The list as a game hears it: the host's game (a_host) without its world's own.
+		[[nodiscard]] std::vector<Key> For(bool a_host) const
+		{
+			std::vector<Key> out;
+			out.reserve(entries.size());
+			for (const auto& entry : entries) {
+				if (!a_host || !entry.hostsOwn) {
+					out.push_back(entry.key);
+				}
+			}
+			return out;
+		}
+
+		[[nodiscard]] std::vector<Key> HostsOwn() const
+		{
+			std::vector<Key> out;
+			for (const auto& entry : entries) {
+				if (entry.hostsOwn) {
+					out.push_back(entry.key);
+				}
+			}
+			return out;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return entries.size(); }
 
 	private:
-		std::vector<Key> keys;
+		struct Entry
+		{
+			Key  key;
+			bool hostsOwn = false;
+		};
+		std::vector<Entry> entries;
 	};
 
-	// One alias that keys our creature (Spawns' KeysOf), and whether it is a single alias that created it
-	// (QuestActors::Match::kAlias): only those are judged.
+	// One alias that keys our creature (Spawns' KeysOf), and whether it is judged (Judged): only those are.
 	struct Held
 	{
 		Key  key;
-		bool single = false;
+		bool judged = false;
 	};
 
 	enum class Verdict
@@ -129,7 +195,7 @@ namespace QuestAliasDeaths
 		void DiedHere(std::span<const Held> a_keys)
 		{
 			for (const auto& held : a_keys) {
-				if (held.single && diedHere.size() < MAX_DIED_HERE) {
+				if (held.judged && diedHere.size() < MAX_DIED_HERE) {
 					diedHere.insert(held.key);
 				}
 			}
@@ -139,7 +205,7 @@ namespace QuestAliasDeaths
 		{
 			bool any = false;
 			for (const auto& held : a_keys) {
-				if (!held.single) {
+				if (!held.judged) {
 					continue;
 				}
 				any = true;
@@ -150,11 +216,11 @@ namespace QuestAliasDeaths
 			return any && !current ? Verdict::kWait : Verdict::kShare;
 		}
 
-		// The first of its single aliases the session has dead (for the log): nothing when none is.
+		// The first of its judged aliases the session has dead (for the log): nothing when none is.
 		[[nodiscard]] std::optional<Key> DeadOf(std::span<const Held> a_keys) const
 		{
 			for (const auto& held : a_keys) {
-				if (held.single && dead.contains(held.key)) {
+				if (held.judged && dead.contains(held.key)) {
 					return held.key;
 				}
 			}

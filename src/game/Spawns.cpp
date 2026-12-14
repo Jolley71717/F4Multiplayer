@@ -911,6 +911,7 @@ namespace Spawns
 		struct HeldKey : QuestActors::Key
 		{
 			QuestActors::Match match = QuestActors::Match::kAlias;
+			std::uint16_t      questFlags = 0;  // TESQuest::data.flags of its quest (QuestAliasDeaths::Judged reads its run-once bit)
 		};
 
 		struct HeldKeys
@@ -950,6 +951,7 @@ namespace Spawns
 					key.quest = entry.quest->GetFormID();
 					key.alias = static_cast<std::uint16_t>(entry.alias->aliasID);
 					key.match = QuestActors::MatchOf(kind, fill);
+					key.questFlags = facts.flags;
 					out.keys.push_back(key);
 				}
 			}
@@ -1066,16 +1068,17 @@ namespace Spawns
 			std::vector<QuestAliasDeaths::Held> out;
 			out.reserve(a_keys.keys.size());
 			for (const auto& key : a_keys.keys) {
-				out.push_back({ { key.quest, key.alias }, key.match == QuestActors::Match::kAlias });
+				out.push_back({ { key.quest, key.alias }, QuestAliasDeaths::Judged(key.match == QuestActors::Match::kAlias, key.questFlags) });
 			}
 			return out;
 		}
 
-		// Whether our living creature, not shared yet, is held back for the session's list (Share): one from a single alias
-		// whose creature died in the session, and not in our world since the last load, is killed now as a copy of a dead
-		// spawn is (the console's kill, no killer: no XP; Actor::KillImpl +CA00C0, ID 2230339, rewards experience only to a
-		// killer that is the player, and it runs the quest's own death events), and is never shared. One from any single
-		// alias waits while the list has not come since the welcome or the load.
+		// Whether our living creature, not shared yet, is held back for the session's list (Share): one from a single alias,
+		// of a quest the engine runs once (QuestAliasDeaths::Judged), whose creature died in the session, and not in our world
+		// since the last load, is killed now as a copy of a dead spawn is (the console's kill, no killer: no XP;
+		// Actor::KillImpl +CA00C0, ID 2230339, rewards experience only to a killer that is the player, and it runs the quest's
+		// own death events), and is never shared. One from any such alias waits while the list has not come since the welcome
+		// or the load.
 		bool HeldForAliasDeath(RE::Actor* a_actor, std::uint32_t a_local, Clock::time_point a_now)
 		{
 			if (aliasHeld.contains(a_local)) {
@@ -3052,9 +3055,9 @@ namespace Spawns
 
 	std::uint32_t OnLocalDeath(std::uint32_t a_local)
 	{
-		// A creature of ours from a quest's single alias that died in our world, not held for the session's list: that
-		// alias's next creature is a respawn of a fight going on here (DN119's script places one as the last dies), shared
-		// as before. Ours we paired with a friend's spawn and killed for its death there count too.
+		// A creature of ours from a judged alias (QuestAliasDeaths::Judged) that died in our world, not held for the session's
+		// list: that alias's next creature is a respawn of a fight going on here (DN119's script places one as the last dies),
+		// shared as before. Ours we paired with a friend's spawn and killed for its death there count too.
 		if (!aliasHeld.erase(a_local)) {
 			if (const auto actor = SaveGuard::LookUp<RE::Actor>(a_local)) {
 				aliasDeaths.DiedHere(AliasHeldOf(KeysOf(actor, true)));

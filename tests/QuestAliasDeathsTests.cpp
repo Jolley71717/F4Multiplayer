@@ -6,6 +6,7 @@
 
 #include "SessionFile.h"
 #include "game/CopyKill.h"
+#include "game/QuestActors.h"
 #include "game/QuestAliasDeaths.h"
 
 #include <cstring>
@@ -58,6 +59,16 @@ namespace
 	}
 
 	std::vector<Held> Single(Key a_key) { return { Held{ a_key, true } }; }
+
+	// Fallout4.esm's flags, as the ESM dump reads them: DN119Fight is Run Once; DN083_Barney (Gun Run) Start Game Enabled,
+	// Starts Enabled and Run Once. A repeatable quest has neither; one that starts with the game alone can stop and start again.
+	constexpr std::uint16_t DN119_FLAGS = QuestAliasDeaths::QUEST_RUN_ONCE;
+	constexpr std::uint16_t DN083_FLAGS = QuestActors::QUEST_STARTS_ENABLED | QuestAliasDeaths::QUEST_RUN_ONCE;
+	constexpr std::uint16_t REPEATABLE_FLAGS = QuestActors::QUEST_RUNNING;
+	constexpr std::uint16_t STARTS_ENABLED_FLAGS = QuestActors::QUEST_RUNNING | QuestActors::QUEST_STARTS_ENABLED;
+
+	// The judged aliases of a creature from a_key's single alias, in a quest with those flags (as Spawns' AliasHeldOf has them).
+	std::vector<Held> Of(Key a_key, std::uint16_t a_flags) { return { Held{ a_key, QuestAliasDeaths::Judged(true, a_flags) } }; }
 }
 
 // ---- the server's list ----------------------------------------------------------------------------------------------
@@ -290,18 +301,233 @@ TEST("quest alias deaths: the session file reaches layout 49 only with a dead al
 	CHECK(version < SessionFile::QUEST_ALIAS_DEATHS);
 
 	snapshot.questAliasDeaths = { MOLERAT02, MIRELURK26 };
+	snapshot.hostQuestAliasDeaths = { MIRELURK26 };
 	auto with = SessionFile::Encode(snapshot);
 	std::memcpy(&version, with.data() + 4, sizeof(version));
 	CHECK(version == SessionFile::QUEST_ALIAS_DEATHS);
 	const auto read = SessionFile::Decode(with);
 	REQUIRE(read);
 	CHECK((read->questAliasDeaths == std::vector<Key>{ MOLERAT02, MIRELURK26 }));
+	CHECK(read->hostQuestAliasDeaths == std::vector<Key>{ MIRELURK26 });
 	CHECK(read->deadActors.size() == 1);
 
+	// None of the host's own: written as none, read back as none.
+	snapshot.hostQuestAliasDeaths.clear();
+	const auto noneOwn = SessionFile::Decode(SessionFile::Encode(snapshot));
+	REQUIRE(noneOwn);
+	CHECK(noneOwn->hostQuestAliasDeaths.empty());
+	CHECK(noneOwn->questAliasDeaths.size() == 2);
+
 	// 48 is next-1.0's layout (its built gifts): a file of it never holds the list, and one with the packet is damaged.
-	CHECK(SessionFile::QUEST_ALIAS_DEATHS == 49);
-	CHECK(!SessionFile::HasQuestAliasDeaths(48));
+	static_assert(SessionFile::QUEST_ALIAS_DEATHS == 49);
+	static_assert(!SessionFile::HasQuestAliasDeaths(48));
 	const std::uint16_t old = SessionFile::QUEST_ALIAS_DEATHS - 1;
 	std::memcpy(with.data() + 4, &old, sizeof(old));
 	CHECK(!SessionFile::Decode(with));
+}
+
+// ---- a quest's new run (the engine's run-once flag) -----------------------------------------------------------------
+
+TEST("quest alias deaths: only a quest the engine runs once is judged: DN119 and Gun Run are, a repeatable quest is not")
+{
+	static_assert(QuestAliasDeaths::QUEST_RUN_ONCE == QuestActors::QUEST_RUN_ONCE);
+	CHECK(QuestAliasDeaths::Judged(true, DN119_FLAGS));
+	CHECK(QuestAliasDeaths::Judged(true, DN083_FLAGS | QuestActors::QUEST_RUNNING));
+	CHECK(!QuestAliasDeaths::Judged(false, DN119_FLAGS));  // a collection's member, a script's placing
+	CHECK(!QuestAliasDeaths::Judged(true, REPEATABLE_FLAGS));
+	CHECK(!QuestAliasDeaths::Judged(true, STARTS_ENABLED_FLAGS));
+	CHECK(!QuestAliasDeaths::Judged(true, 0));
+}
+
+TEST("quest alias deaths: a quest that stops and starts again makes a new fight: its new run's creature is shared, its alias on the list or not")
+{
+	constexpr std::uint32_t REPEATS = 0x0002F000;  // a quest with no run-once flag (a script stops and starts it)
+	constexpr Key           RAIDER{ REPEATS, 5 };
+	Book                    book;
+	// Its first run's creature died: the server lists its alias, as for any quest's (it knows no quest's flags).
+	const std::vector<Key> list{ RAIDER, MOLERAT01 };
+	book.Heard(list);
+	// The quest stops, and starts again in the same game: its alias makes a new creature, shared as before.
+	CHECK(book.Judge(Of(RAIDER, REPEATABLE_FLAGS)) == Verdict::kShare);
+	CHECK(book.Judge(Of(RAIDER, STARTS_ENABLED_FLAGS)) == Verdict::kShare);
+	CHECK(!book.DeadOf(Of(RAIDER, REPEATABLE_FLAGS)));
+	// Its death here notes nothing.
+	book.DiedHere(Of(RAIDER, REPEATABLE_FLAGS));
+	CHECK(book.DiedHereCount() == 0);
+	// The run-once fight's alias beside it is still held.
+	CHECK(book.Judge(Of(MOLERAT01, DN119_FLAGS)) == Verdict::kHold);
+	// After a load or a rejoin, before the list comes: the repeatable quest's creature doesn't wait for it.
+	book.Loaded();
+	CHECK(book.Judge(Of(RAIDER, REPEATABLE_FLAGS)) == Verdict::kShare);
+	CHECK(book.Judge(Of(MOLERAT01, DN119_FLAGS)) == Verdict::kWait);
+	book.Heard(list);
+	CHECK(book.Judge(Of(RAIDER, REPEATABLE_FLAGS)) == Verdict::kShare);
+}
+
+TEST("quest alias deaths: a radiant run after a rejoin is a new fight: never keyed, never held, never waits")
+{
+	constexpr std::uint32_t RADIANT = 0x0002F100;
+	constexpr Key           TARGET{ RADIANT, 2 };
+	// A radiant quest's created creature is never keyed as a quest actor (RadiantRules shares those by their run): no
+	// kQuestActor spawn of it, so its death never lists its alias.
+	QuestActors::Quest radiant{ .shared = true, .official = true, .flags = REPEATABLE_FLAGS, .type = QuestActors::QUEST_TYPE_MISC, .radiant = true };
+	CHECK(!QuestActors::Keyed(radiant, QuestActors::FILL_CREATED, 0, MOLERAT, TARGET.alias, true));
+	CHECK(!QuestActors::Keyed(radiant, QuestActors::FILL_CREATED, 0, MOLERAT, TARGET.alias, false));
+	// Even run-once flagged, a radiant is never keyed.
+	radiant.flags |= QuestAliasDeaths::QUEST_RUN_ONCE;
+	CHECK(!QuestActors::Keyed(radiant, QuestActors::FILL_CREATED, 0, MOLERAT, TARGET.alias, true));
+	// And were its alias on the list (an older build's), its quest runs again: its next run's creature after a rejoin is
+	// shared, with or without the list.
+	Book book;
+	book.Welcomed();
+	CHECK(book.Judge(Of(TARGET, REPEATABLE_FLAGS)) == Verdict::kShare);
+	const std::vector<Key> list{ TARGET };
+	book.Heard(list);
+	CHECK(book.Judge(Of(TARGET, REPEATABLE_FLAGS)) == Verdict::kShare);
+}
+
+// ---- the host's game loading a save from before the fight -------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint64_t HOST_IDENTITY = 0x1111;
+	constexpr float         FAR_AWAY = 100000.0f;  // far from the fight (1000, 2000): no friend's game has it loaded
+
+	Server::Options Hosted()
+	{
+		Server::Options options;
+		options.hostIdentity = HOST_IDENTITY;
+		return options;
+	}
+
+	void JoinAsHost(Fixture& a_f, PeerId a_peer)
+	{
+		a_f.fake->SetLocal(a_peer);
+		JoinAs(a_f, a_peer, "Host", HOST_IDENTITY);
+	}
+
+	std::vector<std::uint8_t> At(std::uint32_t a_sequence, float a_x, float a_y)
+	{
+		Protocol::PlayerState state;
+		state.sequence = a_sequence;
+		state.worldspace = WORLD;
+		state.x = a_x, state.y = a_y, state.z = 100.0f;
+		return Protocol::Encode(state);
+	}
+
+	std::vector<std::uint8_t> LoadRequest() { return Protocol::Encode(Protocol::WorldRequest{ 0, 0, Protocol::WorldRequest::kLoad }); }
+
+	// The last list a_packets told, or none.
+	std::optional<std::vector<Key>> LastList(const std::vector<std::vector<std::uint8_t>>& a_packets)
+	{
+		auto lists = Lists(a_packets);
+		return lists.empty() ? std::nullopt : std::optional{ lists.back() };
+	}
+}
+
+TEST("quest alias deaths: the host's own fight, seen by no friend, isn't told to its game; its load from before has the creature alive for everyone")
+{
+	Fixture f{ Hosted() };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, FAR_AWAY, 0.0f));  // far from the fight
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	Clear(f, { 1, 2 });
+
+	// The host fights alone: the alias is on the session's list, but its game isn't told so.
+	f.fake->Deliver(1, Died(SPAWN));
+	CHECK(LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01 });
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{});
+	// A newcomer hears it: the fight is won for a game that comes to it later.
+	JoinAs(f, 3, "Carol", 0xCA7);
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{ MOLERAT01 });
+
+	// The host dies and its game loads a save from before the fight: the world state's list leaves it out, so the quest's
+	// new creature there is shared, and its grant takes the alias off the list for everyone.
+	f.fake->Deliver(1, LoadRequest());
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{});
+	f.fake->Deliver(2, LoadRequest());
+	CHECK(LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01 });  // a friend's load still has it
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, Report(Molerat(SPAWN2, 3)));
+	CHECK(LastList(Received(f, 2)) == std::vector<Key>{});
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{});
+}
+
+TEST("quest alias deaths: a host's fight a friend may have seen stays a shared event, told to the host's game after its load too")
+{
+	Fixture f{ Hosted() };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, 1500.0f, 2000.0f));  // beside the host: the molerats are loaded in his game too
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	f.fake->Deliver(1, Report(Molerat(SPAWN2, 22)));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Died(SPAWN));
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT01 });
+
+	// Bob leaves; the host kills the second alone: that one is its world's own.
+	f.fake->Drop(2);
+	Clear(f, { 1 });
+	f.fake->Deliver(1, Died(SPAWN2));
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT01 });
+
+	// Its load from before the fight: the shared one is told (its new creature there is held, as Bob's copy lay dead), its
+	// own is not.
+	f.fake->Deliver(1, LoadRequest());
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT01 });
+
+	// An alias stays the host's own only while every death of it was: a friend near at its next creature's death makes it
+	// a shared one from then on.
+	List list;
+	CHECK(list.Died(MOLERAT02, true));
+	CHECK(list.For(true).empty());
+	CHECK(list.For(false) == std::vector<Key>{ MOLERAT02 });
+	CHECK(!list.Died(MOLERAT02, true));  // nothing new
+	CHECK(list.Died(MOLERAT02, false));  // seen this time: the host's game hears it now
+	CHECK(list.For(true) == std::vector<Key>{ MOLERAT02 });
+	CHECK(!list.Died(MOLERAT02, true));  // and stays shared
+	CHECK(list.HostsOwn().empty());
+	const std::vector<Key> keys{ MOLERAT01, MOLERAT02 }, own{ MOLERAT02 };
+	list.Restore(keys, own);
+	CHECK(list.HostsOwn() == own);
+	CHECK(list.For(true) == std::vector<Key>{ MOLERAT01 });
+	CHECK(list.Size() == 2);
+}
+
+TEST("quest alias deaths: on a dedicated server no game is the host's: every death is told to every game")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	Clear(f, { 1 });
+	f.fake->Deliver(1, Died(SPAWN));  // alone
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT01 });
+	f.fake->Deliver(1, LoadRequest());
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT01 });
+}
+
+TEST("quest alias deaths: the host's own stay its own after the server restarts")
+{
+	const TempSessionFile file;
+	auto                  options = Hosted();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		JoinAsHost(f, 1);
+		f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+		f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+		f.fake->Deliver(1, Died(SPAWN));  // alone
+		Clear(f, { 1 });
+	}  // stopping saves
+	{
+		Fixture f{ options };
+		JoinAsHost(f, 1);
+		CHECK(LastList(Received(f, 1)) == std::vector<Key>{});
+		JoinAs(f, 2, "Bob", 0xB0B);
+		CHECK(LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01 });
+	}
 }

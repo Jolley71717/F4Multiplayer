@@ -13,8 +13,9 @@
 # molerats killed by the console's kill in the host's game, which runs them. The friend's restart is rigops.sh restartvm (the
 # game stopped and started again, into SanctuaryExt by coc from its main menu, and joined through Steam), as a player's
 # restart and rejoin. The friend's trip back is a coc too.
-# Not asserted: a live fight's respawn in the game where the alias's creature died (shared and paired as before); the unit
-# tests hold that rule (tests/QuestAliasDeathsTests.cpp).
+# Not asserted: a live fight's respawn in the game where the alias's creature died (shared and paired as before), the host's game
+# loading a save from before the fight (its own fight seen by no friend has its molerats alive again, for everyone), and a
+# quest that runs again (no run-once flag: never held). The unit tests hold those rules (tests/QuestAliasDeathsTests.cpp).
 
 title  Quests: a fight that was won stays won for a friend whose game starts again
 pr     1013

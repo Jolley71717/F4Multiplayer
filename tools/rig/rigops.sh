@@ -163,26 +163,35 @@ ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=join
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
 	ops_say "the VM did not join (its net status: $(dc vm 'net status' | cut -c1-120))"; return 1
 }
+
+# _up_in <w> <cell>: that game into a cell, god on, with working input: up to 5 starts (one start with dead input is the
+# game's, not the rig's fault, so its game starts again).
+_up_in() {
+	local w=$1 cell=$2 n
+	for n in 1 2 3 4 5; do
+		_load "$w" "$cell" && { ops_say "$w in $cell, god on, moves on a real key"; return 0; }
+		[ $n = 5 ] && { ops_say "$w never came up with working input after 5 starts"; return 1; }
+		ops_say "$w: no movement on a real key (try $n); its game again"; _restart_one "$w" || return 1
+	done
+}
+
 ops_join() {  # ops_join [cell]
-	local cell=${1:-SanctuaryExt} w n
+	local cell=${1:-SanctuaryExt} w
 	for w in host vm; do
-		for n in 1 2 3 4 5; do
-			_load "$w" "$cell" && { ops_say "$w in $cell, god on, moves on a real key"; break; }
-			[ $n = 5 ] && { ops_say "$w never came up with working input after 5 starts"; return 1; }
-			ops_say "$w: no movement on a real key (try $n); its game again"; _restart_one "$w" || return 1
-		done
+		_up_in "$w" "$cell" || return 1
 	done
 	ops_vm_join
 }
 
 # ops_restart_vm [cell]: the VM's game quit to the desktop and started again (its autosaves off), into a cell by coc from its
 # main menu (a fresh world, as a friend's game that starts again and joins), and joined to the host's lobby again. For a plan's
-# `run rigops.sh restartvm <cell>`; the `need vm 'net status' 'status=joined'` after it says whether it worked.
+# `run rigops.sh restartvm <cell>`; the `need vm 'net status' 'status=joined'` after it says whether it worked. A start whose
+# input is dead is started again, as for ops_join (_up_in).
 ops_restart_vm() {
 	local cell=${1:-SanctuaryExt}
 	_restart_one vm || { ops_say "vm: its game did not answer after the restart"; return 1; }
-	_load vm "$cell" || { ops_say "vm: its game did not come up in $cell"; return 1; }
-	ops_say "vm in $cell again, a fresh world, god on"
+	_up_in vm "$cell" || return 1
+	ops_say "vm in $cell again, a fresh world"
 	ops_vm_join
 }
 

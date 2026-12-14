@@ -84,8 +84,9 @@ namespace SessionFile
 	// written as before (47 or older); a file before 48 never holds one, and its drops read as they always did.
 	// 49 adds to 48 the quest aliases whose creature died in the session (Snapshot::questAliasDeaths, as one
 	// kQuestAliasDeaths packet after the rolls; src/game/QuestAliasDeaths.h), so a game that starts such a quest again
-	// after a restart kills its new creature rather than fighting it anew (GitHub #771). A session with none is written as
-	// before (48 or older); a file before 49 reads as one with none.
+	// after a restart kills its new creature rather than fighting it anew (GitHub #771), and those of them that are the host's
+	// world's own (Snapshot::hostQuestAliasDeaths, a count and each quest and alias after hostDeaths), never told to the
+	// host's game. A session with none is written as before (48 or older); a file before 49 reads as one with none.
 	inline constexpr std::uint16_t FORMAT = 49;
 	inline constexpr std::uint16_t QUEST_ALIAS_DEATHS = 49;
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
@@ -220,8 +221,11 @@ namespace SessionFile
 		std::uint16_t                                       npcLevel = 0;
 		std::uint16_t                                       legendaryMult = 0;  // the session's legendary chance multiplier, thousandths (SessionWorld)
 		std::vector<Protocol::RollLife>                     rollLives;          // how many times each plugin's NPC died (a roll's seed takes it)
-		// The quest aliases whose creature died in the session, oldest first (src/game/QuestAliasDeaths.h). Layout 49.
+		// The quest aliases whose creature died in the session, oldest first (src/game/QuestAliasDeaths.h), and those of them
+		// that are the host's world's own (a death its game reported with no friend near: never told to the host's game, as
+		// hostDeaths). Layout 49.
 		std::vector<Protocol::QuestAliasKey>                questAliasDeaths;
+		std::vector<Protocol::QuestAliasKey>                hostQuestAliasDeaths;
 
 		[[nodiscard]] bool Empty() const
 		{
@@ -259,7 +263,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
 			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
-			!a_snapshot.questAliasDeaths.empty());
+			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -277,6 +281,14 @@ namespace SessionFile
 			put(static_cast<std::uint32_t>(a_snapshot.hostDeaths.size()));
 			for (const auto id : a_snapshot.hostDeaths) {
 				put(id);
+			}
+		}
+		if (HasQuestAliasDeaths(layout)) {
+			const auto count = (std::min<std::size_t>)(a_snapshot.hostQuestAliasDeaths.size(), Protocol::MAX_QUEST_ALIAS_DEATHS);
+			put(static_cast<std::uint32_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				put(a_snapshot.hostQuestAliasDeaths[i].quest);
+				put(a_snapshot.hostQuestAliasDeaths[i].alias);
 			}
 		}
 
@@ -401,6 +413,18 @@ namespace SessionFile
 			snapshot.hostDeaths.resize(hostDeathCount);
 			for (auto& id : snapshot.hostDeaths) {
 				take(id);
+			}
+		}
+		if (HasQuestAliasDeaths(version)) {
+			std::uint32_t hostAliasCount = 0;
+			if (!take(hostAliasCount) || hostAliasCount > Protocol::MAX_QUEST_ALIAS_DEATHS) {
+				return std::nullopt;
+			}
+			snapshot.hostQuestAliasDeaths.resize(hostAliasCount);
+			for (auto& key : snapshot.hostQuestAliasDeaths) {
+				if (!take(key.quest) || !take(key.alias)) {
+					return std::nullopt;
+				}
 			}
 		}
 		while (offset < a_data.size()) {
