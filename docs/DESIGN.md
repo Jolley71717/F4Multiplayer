@@ -6975,6 +6975,21 @@ maintainer's PC with xEdit, form lists expanded), 2294 in all.
 - *Display cases and other `Default2StateActivator` pieces* are pressed again, which toggles the builder's piece. A
   state for them is not reported, so two presses at once could leave them apart. Unsure.
 - *Radios* are pressed again, which starts or stops the builder's radio. Each game plays its own radio station.
+- *The recruitment beacon (a built workshop radio).* The bookkeeping script keeps its station's on and off itself
+  (`WorkshopObjectScript.OnActivate`, Base/WorkshopObjectScript.psc). When the player presses a piece whose base has
+  `WorkshopParent.WorkshopRadioObject`, it flips `bRadioOn` and has `WorkshopParent.UpdateRadioObject(self)` start the
+  station if `bRadioOn` and the piece is powered, else stop it. It does so for the player alone. A friend's press,
+  pressed again by their stand-in or set by the game's handler, toggles the switch and left `bRadioOn` behind, so the
+  builder's next press, the bookkeeping's later updates and the save read it wrong. So after a friend's press on one,
+  the builder's game sets `bRadioOn` as the player's press would have (`BuiltUse::RadioOnAfter`: on exactly when the
+  switch is closed, as the player's presses keep them from the piece's start, or flipped for a radio that isn't a switch)
+  and queues the parent's own `UpdateRadioObject(self)` (`SetRadioOn` in WorkshopSync.cpp). The keyword is matched as
+  the script's own `HasKeyword` does, by the property's VM handle. Only the script by its own name, so the Nuka-World
+  raider transmitter, whose script extends it and updates its station for anyone, is left to its own press. The
+  friend's copy is consistent as it is. Its base carries only the bookkeeping script, so the copy starts no scripts
+  and keeps no station of its own in the friend's game. The other scripts on built switches, built doors and
+  `WORLD_ONLY` keep no player-only state. The player's comment (`PlayerComment`) is left out on purpose, and the
+  Nuka-World animatronic trainer animates in the builder's game only for the builder's own press (a look, not a state).
 - *Power bikes* are furniture. Riding one is each player's own, and what it powers is the builder's, so the pedaling
   friend powers nothing in the builder's game.
 - *Powered doors* are vanilla doors with a mod's script, or the Vault gear door (an ACTI). The grid's power reaches them

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -215,6 +216,46 @@ namespace BuiltUse
 		default:
 			return Replay::kRefuse;
 		}
+	}
+
+	// ---- A built workshop radio --------------------------------------------------------------------------
+
+	// The settlement's bookkeeping script keeps a workshop radio's on and off itself (Base/WorkshopObjectScript.psc,
+	// OnActivate). When the player presses a piece whose base has its WorkshopParent's WorkshopRadioObject keyword (the
+	// recruitment beacon, a switch), it flips RADIO_ON and has WorkshopParent.UpdateRadioObject(self)
+	// (Base/WorkshopParentScript.psc) start the station if RADIO_ON and the piece is powered, else stop it. It does so only
+	// for the player (akActionRef == Game.GetPlayer()). A friend's press is pressed again by their stand-in or the game's
+	// handler, which toggles the switch and leaves RADIO_ON as it was, so the builder's next press, the bookkeeping's
+	// later updates and the save would read it wrong. So after a friend's press on one, the builder's game sets
+	// RADIO_ON as the player's press would have (RadioOnAfter) and runs UpdateRadioObject itself.
+	inline constexpr std::string_view RADIO_SCRIPT = "WorkshopObjectScript";
+	inline constexpr std::string_view RADIO_ON = "bRadioOn";
+	inline constexpr std::string_view RADIO_PARENT = "WorkshopParent";
+	inline constexpr std::string_view RADIO_KEYWORD = "WorkshopRadioObject";
+	inline constexpr std::string_view RADIO_UPDATE = "UpdateRadioObject";
+
+	// RADIO_ON after a friend's press on our radio, a_now its value before, or none when the press changed nothing. A
+	// radio that is a switch was made as a_want asks (Replay::kToggle). The player's own presses flip the switch and RADIO_ON
+	// together from the piece's start (closed, and RADIO_ON true), so the radio is on exactly when the switch is closed
+	// (on). A radio that isn't a switch (a mod's) was pressed by the stand-in (Replay::kPress), and RADIO_ON flips, as
+	// the player's press flips it.
+	[[nodiscard]] constexpr std::optional<bool> RadioOnAfter(Replay a_replay, Protocol::BuiltWant a_want, bool a_now)
+	{
+		if (a_replay == Replay::kPress) {
+			return !a_now;
+		}
+		if (a_replay != Replay::kToggle) {
+			return std::nullopt;
+		}
+		switch (a_want) {
+		case Protocol::BuiltWant::kOpen:
+			return false;
+		case Protocol::BuiltWant::kClosed:
+			return true;
+		case Protocol::BuiltWant::kPress:
+			break;
+		}
+		return std::nullopt;
 	}
 
 	// ---- The builder's side: our pieces' states, reported --------------------------------------------

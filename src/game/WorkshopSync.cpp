@@ -11882,6 +11882,7 @@ namespace WorkshopSync
 		std::uint32_t              pressesUnread = 0;    // presses on a state piece's copy whose state couldn't be read: not sent
 		std::uint32_t              replaysPressed = 0;   // friends' presses on our pieces pressed by their stand-in
 		std::uint32_t              replaysToggled = 0;   // ...set to what their copy showed (through the game's handler)
+		std::uint32_t              radiosSet = 0;        // ...of which on a built radio, its station set (SetRadioOn)
 		std::uint32_t              replaysAlready = 0;   // ...that stood so already
 		std::uint32_t              replaysRefused = 0;   // ...refused (no piece of ours, a use that isn't shared, too far, no stand-in)
 		std::uint32_t              usedStatesSent = 0;
@@ -11978,6 +11979,74 @@ namespace WorkshopSync
 			using activate_t = void (*)(RE::TESObjectREFR*, RE::TESObjectREFR*);
 			static REL::Relocation<activate_t> activate{ OPEN_CLOSE_ACTIVATE };
 			activate(&a_ref, nullptr);
+		}
+
+		// A built workshop radio of ours after a friend's press (a_replay, a_want), as BuiltUse::RadioOnAfter says. Its bookkeeping
+		// script's RADIO_ON is set, and its WorkshopParent's own UpdateRadioObject(self) queued to start or stop the station, as
+		// WorkshopObjectScript.OnActivate does for the player. Only a piece whose bound bookkeeping script has a WorkshopParent
+		// whose WorkshopRadioObject keyword is on the base, as the script itself tests (HasKeyword). The keyword is matched by
+		// its VM handle, as the script's property holds it. What RADIO_ON was set to, or none for no such radio, no script for
+		// it in the VM, or a press that changed nothing.
+		std::optional<bool> SetRadioOn(RE::TESObjectREFR& a_ref, BuiltUse::Replay a_replay, Protocol::BuiltWant a_want)
+		{
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			const auto base = a_ref.GetObjectReference();
+			const auto keywords = base ? base->As<RE::BGSKeywordForm>() : nullptr;
+			if (!vm || !keywords) {
+				return std::nullopt;
+			}
+			// The bound bookkeeping script by its own name, as the VM's ForEachBoundObject visits the piece's scripts
+			// (FindBoundObject misses workshop scripts, see the dev command scriptvars). A script extending it is left be: it
+			// may press its radio its own way (the Nuka-World raider transmitter does, for anyone).
+			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto  handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESObjectREFR>(), &a_ref);
+			RE::BSTSmartPointer<RE::BSScript::Object>                                                 self;
+			const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object* a_object) {
+				const auto  type = a_object ? a_object->type.get() : nullptr;
+				const char* name = type ? type->GetName() : nullptr;
+				if (name && ScriptNames::Same(name, BuiltUse::RADIO_SCRIPT)) {
+					self = RE::BSTSmartPointer<RE::BSScript::Object>{ a_object };
+					return Papyrus::BOUND_DONE;
+				}
+				return Papyrus::BOUND_NEXT;
+			} };
+			if (handle == handles.EmptyHandle()) {
+				return std::nullopt;
+			}
+			vm->ForEachBoundObject(handle, visit);
+			const auto radioOn = self ? Papyrus::Variable(*self, BuiltUse::RADIO_ON) : nullptr;
+			const auto parentVar = self ? Papyrus::Variable(*self, BuiltUse::RADIO_PARENT) : nullptr;
+			if (!radioOn || !radioOn->is<bool>() || !parentVar || !parentVar->is<RE::BSScript::Object>()) {
+				return std::nullopt;
+			}
+			const auto parent = RE::BSScript::get<RE::BSScript::Object>(*parentVar);
+			const auto keywordVar = parent ? Papyrus::Variable(*parent, BuiltUse::RADIO_KEYWORD) : nullptr;
+			const auto keyword = keywordVar && keywordVar->is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(*keywordVar) : nullptr;
+			if (!keyword) {
+				return std::nullopt;
+			}
+			bool        radio = false;
+			keywords->ForEachKeyword([&](RE::BGSKeyword* a_keyword) {
+				radio = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::BGSKeyword>(), a_keyword) == keyword->handle;
+				return radio ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+			});
+			if (!radio) {
+				return std::nullopt;
+			}
+			const auto on = BuiltUse::RadioOnAfter(a_replay, a_want, RE::BSScript::get<bool>(*radioOn));
+			if (!on) {
+				return std::nullopt;
+			}
+			*radioOn = *on;
+			const bool queued = Papyrus::CallOn(parent, BuiltUse::RADIO_UPDATE, [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
+				a_out[0] = self;
+			});
+			if (!queued) {
+				REX::WARN("WorkshopSync: our radio {:08X}: {} set, but its {} could not be queued", a_ref.GetFormID(), BuiltUse::RADIO_ON, BuiltUse::RADIO_UPDATE);
+			}
+			return on;
 		}
 
 		bool UseLogDue()
@@ -12176,6 +12245,14 @@ namespace WorkshopSync
 			}
 			++replaysToggled;
 		}
+		// Neither the stand-in's press nor the handler runs the bookkeeping script's radio part, which is the player's
+		// alone, so a built radio is set here.
+		if (const auto on = SetRadioOn(*ref, replay, a_press.want)) {
+			++radiosSet;
+			if (UseLogDue()) {
+				REX::INFO("WorkshopSync: player {}'s press on our radio {:08X}, its station set {}", a_press.playerId, a_press.refId, *on ? "on" : "off");
+			}
+		}
 		if (UseLogDue()) {
 			const auto after = OpenOf(*ref);
 			REX::INFO("WorkshopSync: player {}'s press on our {:08X} ({}) {}, open {} -> {}", a_press.playerId, a_press.refId, BuiltUse::NameOf(use),
@@ -12194,9 +12271,9 @@ namespace WorkshopSync
 
 	std::string DescribeBuiltUse()
 	{
-		return std::format("builtUse: presses sent={} local={} unread={} | friends' presses pressed={} set={} already={} refused={} | states tracked={} sent={} received={} "
+		return std::format("builtUse: presses sent={} local={} unread={} | friends' presses pressed={} set={} radios={} already={} refused={} | states tracked={} sent={} received={} "
 						   "mirrored={} set={} dropped={}",
-			pressesSent, pressesLocal, pressesUnread, replaysPressed, replaysToggled, replaysAlready, replaysRefused, usedReporter.Size(), usedStatesSent, usedStatesReceived,
+			pressesSent, pressesLocal, pressesUnread, replaysPressed, replaysToggled, radiosSet, replaysAlready, replaysRefused, usedReporter.Size(), usedStatesSent, usedStatesReceived,
 			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped());
 	}
 

@@ -167,6 +167,26 @@ TEST("built use: the builder's game sets a state piece only when it differs, pre
 	}
 }
 
+TEST("built use: a friend's press on a built radio sets its station as the player's own press would")
+{
+	// For a radio that is a switch, switched off (open) the station stops, switched on (closed) it starts, as the player's
+	// presses keep them together, whatever the script held before.
+	CHECK(RadioOnAfter(Replay::kToggle, BuiltWant::kOpen, true) == false);
+	CHECK(RadioOnAfter(Replay::kToggle, BuiltWant::kOpen, false) == false);
+	CHECK(RadioOnAfter(Replay::kToggle, BuiltWant::kClosed, false) == true);
+	CHECK(RadioOnAfter(Replay::kToggle, BuiltWant::kPress, true) == std::nullopt);
+	// A radio that isn't a switch, pressed by the stand-in, flips, as the player's press flips it.
+	CHECK(RadioOnAfter(Replay::kPress, BuiltWant::kPress, true) == false);
+	CHECK(RadioOnAfter(Replay::kPress, BuiltWant::kPress, false) == true);
+	// A press that changed nothing, or a refused one, leaves the script as it is.
+	CHECK(RadioOnAfter(Replay::kAlready, BuiltWant::kOpen, true) == std::nullopt);
+	CHECK(RadioOnAfter(Replay::kRefuse, BuiltWant::kClosed, false) == std::nullopt);
+	// Through the whole decision, a friend switches our radio off, then on, and a press on one that stands so already.
+	CHECK(RadioOnAfter(Decide(Use::kState, BuiltWant::kOpen, false), BuiltWant::kOpen, true) == false);
+	CHECK(RadioOnAfter(Decide(Use::kState, BuiltWant::kClosed, true), BuiltWant::kClosed, false) == true);
+	CHECK(RadioOnAfter(Decide(Use::kState, BuiltWant::kClosed, false), BuiltWant::kClosed, true) == std::nullopt);
+}
+
 TEST("built use: the reporter sends what changed, everything on a join and every snapshot, and forgets what is gone")
 {
 	using namespace std::chrono_literals;
