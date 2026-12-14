@@ -346,6 +346,8 @@ namespace Config
 				a_settings.devChannel = detail::ParseBool(value);
 			} else if (key == "iDevChannelPort") {
 				detail::ParseInt(value, a_settings.devChannelPort);
+			} else if (key == "sEngineTrace") {
+				a_settings.engineTrace = value;
 			} else {
 				a_say(true, std::format("Config: unknown key '{}'", key));
 			}

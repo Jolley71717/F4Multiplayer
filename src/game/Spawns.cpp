@@ -1,6 +1,7 @@
 #include "game/Spawns.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "trace/Mark.h"
 
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
@@ -2468,6 +2469,7 @@ namespace Spawns
 			return false;  // left enabled, as before: it goes by the scan's removal or the 30 s limit once its alias is forced
 		}
 		EffectTasks::Retire(actor);
+		Trace::Mark(Trace::MarkId::kDisable, actor->GetFormID());  // the engine trace's ring, when it records
 		actor->Disable();
 		followDisabled[a_local] = actor->GetHandle();
 		OurActs::Note(a_local, OurActs::By::kEncounters, OurActs::Act::kDisabled);
