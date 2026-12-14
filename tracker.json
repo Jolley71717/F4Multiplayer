@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T15:25:42+00:00",
+ "updated": "2026-12-14T15:30:05+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -280,6 +280,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.9",
    "pr": 876
+  },
+  {
+   "id": "0wwey",
+   "title": "A friend's game runs its own AI for the owner's NPCs during the owner's loading screen (3 s silence fallback), as no loading notice reaches it",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "12xr4",
@@ -1914,8 +1922,9 @@
    "title": "A companion told to wait and left behind can be taken over by another player's game nearby, where it wanders until its owner returns",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found by the companion audit; queued"
+   "stage": 4,
+   "note": "PR reviewed; refused recruit passes on the rig, the wait case fails across the owner's load and waits on a loading signal",
+   "pr": 1005
   },
   {
    "id": "8i16",
@@ -4486,8 +4495,9 @@
    "title": "If the server refuses a friend's recruit, the friend ends up with no companion: the game already dismissed their previous one",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found by the companion audit; queued"
+   "stage": 4,
+   "note": "PR reviewed; refused recruit passes on the rig, the wait case fails across the owner's load and waits on a loading signal",
+   "pr": 1005
   },
   {
    "id": "k3vb",
