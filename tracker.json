@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T21:24:43+00:00",
+ "updated": "2026-12-14T21:53:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2376,6 +2376,14 @@
    "priority": 2,
    "stage": 7,
    "note": ""
+  },
+  {
+   "id": "aez35",
+   "title": "Berry Mentats: run on every Fallout 4 version (old-gen 1.10.163, next-gen 1.10.984, current 1.11.x) through the all-in-one CommonLibF4",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": "Queued"
   },
   {
    "id": "af5k",
