@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T10:26:18+00:00",
+ "updated": "2026-12-14T10:28:00+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -198,8 +198,8 @@
    "title": "Weather follow: pick the weather region exactly as the engine does",
    "kind": "feature",
    "priority": 3,
-   "stage": 4,
-   "note": "Rig-tested: all behaviour checks passed (2 idle-log plan nits)",
+   "stage": 5,
+   "note": "Merged into the 1.0 branch",
    "pr": 961
   },
   {
