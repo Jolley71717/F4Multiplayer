@@ -5,6 +5,8 @@
 #     bash tools/rig/runplan.sh 983
 # Set-up by console, said so: both players start at Cambridge Police Station and go to each settlement by coc, the host
 # first (its game has the cell loaded and its pieces as the server knows them), then the friend: the arrival measured.
+# A coc character owns no settlement, and a friend gets copies only of a settlement the host owns: each one is made the
+# host's by console (WorkshopScript.SetOwnedByPlayer on its workbench, as steps.sh's workshop steps do), once the host is there.
 # No movement is injected; nobody walks in this plan.
 
 title  Arrival ping: the friend's script VM answers while the host's settlement pieces are copied in (small vs big)
@@ -27,6 +29,7 @@ report vm 'scriptping [0-9]+ \(copies [0-9]+ at the send\) answered in'
 # ---- 1. small: the friend arrives at Abernathy Farm ----------------------------------------------------------------------------
 step small
 coc host AbernathyFarmExt
+dc host console '0006F5C5.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Abernathy Farm the host's (set-up)
 wait 10
 dc vm scriptping 0 100
 coc vm AbernathyFarmExt
@@ -40,12 +43,13 @@ report vm 'WorkshopSync: '
 # ---- 2. big: the friend arrives at Sanctuary ------------------------------------------------------------------------------------
 step big
 coc host SanctuaryExt
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
 wait 10
 dc vm scriptping 0 100
 coc vm SanctuaryExt
 wait 60
 dc vm scriptping status
-expect reply 'answered=[1-9]'
+expect reply 'answered=[1-9].* copies=[1-9]' -- the VM answered, and the host's pieces were copied in
 dc vm scriptping stop
 report vm 'scriptping [0-9]+ \(copies [0-9]+ at the send\) answered in [0-9]{3,}\.'
 report vm 'WorkshopSync: '
