@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T18:14:46+00:00",
+ "updated": "2026-12-14T18:59:11+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3096,8 +3096,9 @@
    "title": "Settlement power switches only work for the host: a friend can't turn a generator's circuit or an electric door on or off with a switch",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Reported on Nexus; queued"
+   "stage": 2,
+   "note": "Built (0.31.0); review asked for changes",
+   "pr": 1014
   },
   {
    "id": "dta6",
@@ -6101,6 +6102,30 @@
    "stage": 7,
    "note": "Shipped in 0.28.1",
    "pr": 788
+  },
+  {
+   "id": "rsh8w",
+   "title": "Built pressure plates and tripwires a friend steps on trigger only in the friend's game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found while fixing settlement switches"
+  },
+  {
+   "id": "rsmd2",
+   "title": "Built elevators can't be used by a friend: their call buttons are placed by a script",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found while fixing settlement switches"
+  },
+  {
+   "id": "rt8cy",
+   "title": "Workshop terminal light toggles reach only the game whose player used the terminal",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found while fixing settlement switches"
   },
   {
    "id": "ru5xn",
