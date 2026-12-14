@@ -200,6 +200,8 @@ namespace Puppets
 			std::uint8_t                          appliedFlags = 0;  // flags whose animation events were sent (kInAir: a jump or fall told, not landed)
 			JumpTell::Air                         jumpAir;           // its friend's time off the ground by their states (JumpTell.h)
 			ActionState::Track                    swim;              // its graph asked into and out of the swim as its owner's state says (DriveAnimation)
+			ActionState::Track                    drink;             // ... and into and out of a drink from water
+			std::chrono::steady_clock::time_point drinkUntil{};      // its friend drinks until then, as far as was heard (SetDrinking)
 			std::chrono::steady_clock::time_point aiUntil{};        // the engine's own update (with AI) runs until then: furniture use (power armor) needs it
 			std::chrono::steady_clock::time_point nextIdleRefresh{};
 			std::chrono::steady_clock::time_point nextDrawAttempt{};
@@ -556,6 +558,7 @@ namespace Puppets
 						// sneaks, and tests its start at once.
 						entry->appliedFlags = 0;
 						ActionState::Reset(entry->swim);
+						ActionState::Reset(entry->drink);
 						entry->nextResync = {};
 						entry->setOffCheck = {};
 					}
@@ -691,9 +694,9 @@ namespace Puppets
 		// put back (see DriveAnimation): for the dev status line.
 		std::atomic<std::uint64_t> standInResyncs{ 0 };
 
-		// Enters and leaves of the swim the graph refused (DriveAnimation), for the log's first lines.
+		// Enters and leaves of the swim and of a drink the graph refused (DriveAnimation), for the log's first lines.
 		std::atomic<std::uint32_t> actionAsks{ 0 };
-		// Asks the graph took: the first 50, then every 50th (a few for each swim); refused ones as MoveSync::Loggable.
+		// Asks the graph took: the first 50, then every 50th (a few for each swim and drink); refused ones as MoveSync::Loggable.
 		std::atomic<std::uint32_t> actionsTaken{ 0 };
 
 		bool ActionLoggable(bool a_taken)
@@ -938,7 +941,10 @@ namespace Puppets
 			// asked once as it no longer does, as the action alone (the graph answers no to every stop, ActionState.h). Not before
 			// it has a graph. A mirrored NPC swims by its move mode alone (its state has no swim flag). Its own move mode is its
 			// owner's by now (written before the no-AI update), so the reevaluation the stop sets off finds IsSwimming false.
+			// A drink from water is entered and left the same way (its stop asked once too, with its bare event if the action
+			// is not taken). A mirrored NPC never drinks: only a player holds the activate key on water.
 			auto swim = a_puppet.swim;
+			auto drink = a_puppet.drink;
 			if (kind.family != MirrorGait::Family::kNone) {
 				const bool swims = ActionState::Swims((motion.flags & Protocol::kSwimming) != 0, motion.moveMode);
 				if (const auto ask = ActionState::Next(swim, swims, now); ask != ActionState::Ask::kNothing) {
@@ -956,6 +962,17 @@ namespace Puppets
 						// The graph's answer is logged as it came: a swim state's modifier takes the stop and answers no.
 						REX::INFO("Puppets: {:08X} asked to stop swimming, as its owner no longer does: ActionSwimStop performed, once (the graph answered {}; owner's moveMode={:04X}; {})",
 							a_actor->GetFormID(), how == Performed::kAction ? "taken" : "no, as its swim's modifiers take the stop", motion.moveMode, SwimSeen(a_actor));
+					}
+				}
+				const bool drinks = a_puppet.kind == Kind::kPlayer && ActionState::Drinks(a_puppet.drinkUntil, motion.speed > MoveSync::START, (motion.flags & Protocol::kInAir) != 0, now);
+				if (const auto ask = ActionState::Next(drink, drinks, now); ask != ActionState::Ask::kNothing) {
+					const bool enter = ask == ActionState::Ask::kEnter;
+					const auto how = PerformOrNotify(a_actor, enter ? ActionState::DRINK_START : ActionState::DRINK_STOP,
+						enter ? ActionState::DrinkStartEvent(swims) : ActionState::DRINK_STOP_EVENT);
+					ActionState::Answer(drink, how != Performed::kNo);
+					if (ActionLoggable(how != Performed::kNo)) {
+						REX::INFO("Puppets: {:08X} asked to {} drinking, as its friend {}: {} (try {} of {})", a_actor->GetFormID(), enter ? "start" : "stop",
+							enter ? "drinks" : "no longer does", PerformedName(how), drink.tries, ActionState::MAX_TRIES);
 					}
 				}
 			}
@@ -1002,6 +1019,7 @@ namespace Puppets
 						entry->wayRetell = wayRetell;
 						entry->sneakWeaponAway = sneakAway;
 						entry->swim = swim;
+						entry->drink = drink;
 						if (retellSneak) {
 							entry->sneakRetell = {};
 						}
@@ -1151,6 +1169,7 @@ namespace Puppets
 			a_puppet.moving = false;
 			a_puppet.appliedFlags = 0;
 			ActionState::Reset(a_puppet.swim);
+			ActionState::Reset(a_puppet.drink);
 			a_puppet.nextResync = {};
 			a_puppet.setOffCheck = {};
 			a_puppet.idleRelease = {};
@@ -1162,6 +1181,7 @@ namespace Puppets
 					entry->moving = false;
 					entry->appliedFlags = 0;
 					ActionState::Reset(entry->swim);
+					ActionState::Reset(entry->drink);
 					entry->nextResync = {};
 					entry->setOffCheck = {};
 					entry->idleRelease = {};
@@ -2401,6 +2421,14 @@ namespace Puppets
 		}
 	}
 
+	void SetDrinking(RE::Actor* a_actor, bool a_drinks)
+	{
+		std::scoped_lock l{ lock };
+		if (const auto entry = Find(a_actor)) {
+			entry->drinkUntil = a_drinks ? std::chrono::steady_clock::now() + ActionState::HOLD : std::chrono::steady_clock::time_point{};
+		}
+	}
+
 	void AllowAI(RE::Actor* a_actor, std::chrono::milliseconds a_for)
 	{
 		std::scoped_lock l{ lock };
@@ -2418,6 +2446,7 @@ namespace Puppets
 				// is sent again (the sneak) and tested (the start) as it follows its target once more.
 				entry->appliedFlags = 0;
 				ActionState::Reset(entry->swim);
+				ActionState::Reset(entry->drink);
 				entry->nextResync = {};
 				entry->setOffCheck = {};
 				Restart(*entry);  // it glides on from where it was left standing
@@ -2475,6 +2504,7 @@ namespace Puppets
 				entry->moving = false;
 				entry->appliedFlags = 0;
 				ActionState::Reset(entry->swim);
+				ActionState::Reset(entry->drink);
 				entry->nextResync = {};
 				entry->setOffCheck = {};
 				entry->idleRelease = {};
@@ -2637,6 +2667,7 @@ namespace Puppets
 			entry->moving = false;
 			entry->appliedFlags = 0;
 			ActionState::Reset(entry->swim);
+			ActionState::Reset(entry->drink);
 			entry->nextResync = {};
 			entry->setOffCheck = {};
 			entry->idleRelease = {};
@@ -2781,13 +2812,17 @@ namespace Puppets
 					list.push_back(sent.second);
 				}
 			}
-			// The swim start's bare events (ActionState.h, PerformOrNotify). The stop is never sent bare.
+			// The swim start's bare events (ActionState.h, PerformOrNotify). The swim's stop is never sent bare.
 			for (const bool person : { false, true }) {
 				for (const bool armor : { false, true }) {
 					for (const bool weaponOut : { false, true }) {
 						list.push_back(ActionState::SwimStartEvent(person, armor, weaponOut));
 					}
 				}
+			}
+			// The drink's bare events, its start's and its stop's.
+			for (const auto name : { ActionState::DrinkStartEvent(false), ActionState::DrinkStartEvent(true), ActionState::DRINK_STOP_EVENT }) {
+				list.push_back(name);
 			}
 			std::vector<Entry> table;
 			for (const auto name : list) {
@@ -2890,8 +2925,9 @@ namespace Puppets
 		// put on its path rather than glided, and the Direction its legs were last given from the way it went (-1 none).
 		out += std::format(" drive={} gliding={} driveErr={:.1f} placements={} legs={:.2f}", GetDrive() == Drive::kGlide ? "glide" : "place", puppet.drive.started,
 			puppet.driveError, puppet.placements, puppet.legs.direction.value_or(-1.0f));
-		// The swim its graph was asked into (ActionState.h): whether it is taken to be in, then asks/taken/given up.
-		out += std::format(" swim={} {}/{}/{}", puppet.swim.in, puppet.swim.asks, puppet.swim.taken, puppet.swim.giveUps);
+		// The swim and the drink its graph was asked into (ActionState.h): whether it is taken to be in, then asks/taken/given up.
+		out += std::format(" swim={} {}/{}/{} drink={} {}/{}/{}", puppet.swim.in, puppet.swim.asks, puppet.swim.taken, puppet.swim.giveUps, puppet.drink.in, puppet.drink.asks, puppet.drink.taken,
+			puppet.drink.giveUps);
 		return out + " " + DescribeAim(a_actor);
 	}
 

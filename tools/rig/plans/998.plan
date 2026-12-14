@@ -1,0 +1,139 @@
+# 998.plan: the rig recipe of the pull request "Stand-ins drink from water as their friend does". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 998
+# It stacks on 542, the swim. The friend drinks while swimming, so the swim steps are kept as the scene and checked again.
+# What it shows: the friend (the VM) really swims in the creek east of Sanctuary and drinks from it, and the host's game has the
+# friend's stand-in perform the swim's start and stop and the drink's start and stop, each by the engine's own actions.
+# The engine's own swim (read in 1.11.240's code): the water step of an actor's update (+C648A0, ID 2229751) calls the swim
+# setter (Actor_Swim, +CA5F90, ID 2230399), which performs ActionSwimStart/Stop only when the move mode's swim bit changes. In
+# the VM's game the probe Actor_Swim counts the friend's own swim set and cleared; in the host's game Actor_PerformAction
+# (+CD6C60, ID 2231177) counts the actions performed on the stand-in (enginetrace only: the stand-in alone), and the plugin's
+# lines say which action it was and how the graph answered. The swim's stop is performed once and the graph answers it no (542.plan
+# says why), so the swim-out step looks for the engine's reevaluation of the stand-in's graph (Anim_ReevaluateGraphState, +E00390,
+# ID 2235379), as 542.plan does. A drink's sips are the graph's LoopingActivate event, counted in the VM's game by
+# LoopingActivate_Handle (+E00360, ID 2235378).
+# The drink's end: the activate key's handler (+DDF390, ID 2234876) clears PlayerCharacter::loopingActivateRef as A is let go.
+# The first run (of the combined build) showed the graph never says drinkEnd on the drinker's game, so the plugin reads that.
+# The second run showed the end 10 ms after the release, then one more sip 380 ms on, with the ref already clear. It began a drink
+# that lasted the 30 s the plugin waits for a quiet graph. Now a sip starts a drink only while the ref is set, and the drink step
+# counts one start and one end on the VM and one start on the stand-in.
+# The scene is 542.plan's (read there): the Sanctuary creek in cell -17,21, 226 deep at (-66176, 88320) by Fallout4.esm's
+# terrain, reached by an 840-unit walk from a dry bank at (-65855, 87544). Its game's move mode must show the swim there (a need:
+# if it does not, the scene is wrong, not the mod).
+# Set-up by console, said so: both players put on the south-east bank by player.setpos (x, y, then z 7700 to drop onto the ground),
+# both in god mode (dev god: the river's rads and what lives in it). Every move after that is real: the walk on the VM's pad,
+# its look down (the pad's right stick) and the drink (the pad's A held, the game's own activate). The host never saves.
+# Not asserted: the stand-in's pose as drawn (no screenshots); which of the two drink actions' idles played (the stand-in's
+# graph is asked the engine's action first, and its bare event only if the action is not taken: the line says which).
+
+title  Stand-ins drink from water as their friend does, by the engine own looping activate actions (the swim is the scene)
+pr     998
+cell   SanctuaryExt
+restore latest
+timeline both 'Puppets: [0-9A-F]{8} asked to (start|stop) (swimming|drinking)|WeaponFire: our player (drinks|no longer drinks)'
+
+# ---- 1. both on the south-east bank of the creek ---------------------------------------------------------------------------------
+step place
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on -- the river's rads and what lives in it
+dc vm god on
+dc host console player.setpos x -65450
+dc host console player.setpos y 87250
+dc host console player.setpos z 7700
+dc vm console player.setpos x -65855
+dc vm console player.setpos y 87544
+dc vm console player.setpos z 7700
+wait 8
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- on the bank the friend does not swim
+dc host anim $P
+expect reply 'swim=false ' -- nor does its stand-in
+
+# ---- 2. the friend walks into deep water and swims: the stand-in is asked into the swim -------------------------------------------
+step swim-in
+dc host enginetrace on Actor_PerformAction,Actor_Swim
+dc host enginetrace only $P
+dc host enginetrace clear
+dc vm enginetrace on Actor_Swim
+dc vm enginetrace only 00000014
+dc vm enginetrace clear
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 2 -- the friend swims (the scene: deep enough water), read right after the walk, as its swim can end 5 to 6 s after the pad stops
+walk vm -66176 88320 1 200 240 soft
+wait 1
+enduntil
+dc host anim $P
+expect reply 'swim=true [1-9][0-9]*/[1-9][0-9]*/0 ' -- taken to be in the swim, asked and taken, none given up (read at once: the friend's swim can end 5 to 6 s after the pad stops)
+wait 1
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'EngineTrace: Actor_Swim on calls=[1-9]' -- the friend's own game set its swim (the engine's water step)
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect host has 'Puppets: $P asked to start swimming, as its owner swims: the action was taken' -- the stand-in's graph took ActionSwimStart
+expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]' -- an engine action performed on the stand-in
+report host 'EngineTrace: Actor_Swim on calls=' -- whether the host's own water step also ran the stand-in's swim setter (its move mode is written by the plugin first, so it should find no change)
+
+# ---- 3. a drink while swimming: the friend looks down and holds A -------------------------------------------------------------------
+step drink
+dc host enginetrace on Actor_PerformAction
+dc host enginetrace only $P
+dc host enginetrace clear
+dc vm enginetrace on LoopingActivate_Handle
+dc vm enginetrace only 00000014
+dc vm enginetrace clear
+dc vm pad stick r 0 -1 700 -- looks down at the water (the pad's right stick)
+wait 2
+dc vm pad button a 3500 -- holds activate: the game's own drink
+wait 7
+dc vm pad stick r 0 1 700 -- looks up again
+wait 2
+dc vm pad unplug
+expect vm has 'WeaponFire: our player drinks from water' -- the friend's game heard its own drink and told the others
+expect vm has 'WeaponFire: our player no longer drinks from water \(the activate key was let go\)' -- its end, from the key's handler letting go of the water (its graph never says drinkEnd here)
+expect vm count 'WeaponFire: our player drinks from water' == 1 -- one press, one drink: a sip after the release starts none (the last run had one 380 ms on)
+expect vm count 'WeaponFire: our player no longer drinks from water' == 1 -- and it ends once
+dc vm enginetrace dump
+expect vm has 'EngineTrace: LoopingActivate_Handle on calls=[1-9]' -- the friend's game drank (its graph's sips)
+dc host enginetrace dump
+expect host has 'Puppets: $P asked to start drinking, as its friend drinks: (the action was taken|the action was not taken, its event was)' -- the stand-in drank
+expect host has 'Puppets: $P asked to stop drinking, as its friend no longer does: (the action was taken|the action was not taken, its event was)' -- and stopped
+expect host count 'Puppets: $P asked to start drinking, as its friend drinks: (the action was taken|the action was not taken, its event was)' == 1 -- one drink only: no second one set off by a late sip
+expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]' -- by an engine action on the stand-in
+report host 'Puppets: $P asked to (start|stop) drinking'
+dc host anim $P
+expect reply 'drink=false [1-9][0-9]*/[1-9][0-9]*/0 ' -- out of the drink again, none given up
+
+# ---- 4. back to the bank: the swim ends, the stand-in is asked out of it -----------------------------------------------------------
+step swim-out
+# The probes go in before the friend is walked back to the deep point. Its swim can end 5 to 6 s after the pad stops, as it
+# floats up, so the stand-in's stop can come before a later clear.
+dc host enginetrace on Actor_PerformAction,Anim_ReevaluateGraphState
+dc host enginetrace only $P
+dc host enginetrace clear
+dc vm enginetrace on Actor_Swim
+dc vm enginetrace only 00000014
+dc vm enginetrace clear
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 3 -- the friend still swims as the step starts (else walked back to the deep point)
+walk vm -66176 88320 1 200 240 soft
+wait 2
+enduntil
+walk vm -65855 87544 1 120 240 soft
+wait 3
+need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- the friend is out of the water
+dc vm enginetrace dump
+expect vm has 'EngineTrace: Actor_Swim on calls=[1-9]' -- its own game cleared its swim
+dc host enginetrace dump
+expect host has 'Puppets: $P asked to stop swimming, as its owner no longer does: ActionSwimStop performed, once' -- the stop performed (its answer is the graph's no, logged)
+expect host has 'Puppets: $P asked to stop swimming.*its swim bit 0' -- the stand-in's own move mode is out of the water as the stop is asked, so the reevaluation goes to the base state
+expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]'
+expect host has 'EngineTrace: Anim_ReevaluateGraphState on calls=[1-9]' -- the swim's modifiers took SwimStop and the engine reevaluated the stand-in's graph
+report host 'Puppets: $P asked to stop swimming'
+dc host anim $P
+expect reply 'swim=false ([2-9]|[1-9][0-9]+)/[1-9][0-9]*/0 ' -- out of the swim: the start and the stop asked, the start taken, none given up
+dc host god off
+dc vm god off
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect host none 'Puppets: [0-9A-F]{8} asked to (start swimming|start drinking|stop drinking).*neither the action nor its event was taken' -- every swim start and drink ask taken one way or the other (a swim stop is answered no by every graph)
+expect vm none 'WeaponFire: our player no longer drinks from water \(their graph went quiet\)' -- no drink lasted until its graph went quiet (a drink a late sip set off ended so)
+report host 'Puppets: [0-9A-F]{8} asked to (start|stop) (swimming|drinking)'

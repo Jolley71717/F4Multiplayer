@@ -1,5 +1,6 @@
 #include "game/WeaponFire.h"
 
+#include "game/ActionState.h"
 #include "game/BlastShield.h"
 #include "game/ConsoleQueue.h"
 #include "game/GameClock.h"
@@ -309,6 +310,13 @@ namespace WeaponFire
 		// Where our player aimed as each gunshot not yet taken left (TakeShots), oldest first, at most ShotAim::MAX_QUEUED.
 		std::vector<ShotAim::Sent> shotAims;
 		std::vector<std::uint8_t>  playerActions;
+		// Our player's drink from water, as its graph tells it (ActionState.h): said to the other games as it starts, again
+		// while it lasts and as it ends. Under actionLock.
+		ActionState::Drinking      drinking;
+		std::uint32_t              drinkRenewsSaid = 0;  // renewals queued: the first few are logged (every start and stop is)
+		constexpr std::uint32_t    DRINK_RENEWS_LOGGED = 12;
+		// Our player's legs play faster than this (units a second): they walk, and no drink goes on (MoveSync::START).
+		constexpr float            DRINK_WALK_SPEED = 25.0f;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> npcActions;
 		constexpr std::size_t      MAX_PENDING_ACTIONS = 64;
 
@@ -318,6 +326,26 @@ namespace WeaponFire
 			if (shotsToCheck.size() < MAX_SHOTS_TO_CHECK && std::ranges::find(shotsToCheck, a_shooter) == shotsToCheck.end()) {
 				shotsToCheck.push_back(a_shooter);
 			}
+		}
+
+		// Under actionLock: what ActionState says of our player's drink goes out with the other actions. Returns whether the
+		// caller logs it outside the lock: every start and stop, and only the first few renewals (they would hide the rest).
+		bool QueueDrink(ActionState::Say a_say)
+		{
+			if (a_say == ActionState::Say::kNothing || playerActions.size() >= MAX_PENDING_ACTIONS) {
+				return false;
+			}
+			playerActions.push_back(a_say == ActionState::Say::kStop ? Protocol::ShotAction::kDrinkStop : Protocol::ShotAction::kDrinkStart);
+			return a_say != ActionState::Say::kRenew || ++drinkRenewsSaid <= DRINK_RENEWS_LOGGED;
+		}
+
+		void LogDrink(bool a_log, ActionState::Say a_say, std::string_view a_why)
+		{
+			if (!a_log) {
+				return;
+			}
+			const auto what = a_say == ActionState::Say::kStart ? "drinks" : a_say == ActionState::Say::kRenew ? "still drinks" : "no longer drinks";
+			REX::INFO("WeaponFire: our player {} from water ({}): told to the other games", what, a_why);
 		}
 
 		std::atomic<bool>        logging{ false };
@@ -375,6 +403,21 @@ namespace WeaponFire
 				if (playerActions.size() < MAX_PENDING_ACTIONS) {
 					playerActions.push_back(*action);
 				}
+			}
+			if (const auto drink = ActionState::DrinkOf(tag); drink != ActionState::Drink::kNone) {
+				// Whether the activate key holds the water now: a sip after its release starts no drink (ActionState::Drinking).
+				// Read on the graph event sink's thread while the main thread's key handler writes it. It is a 32-bit handle read
+				// once, so it is the old value or the new one, and a sip racing the release is judged by either, as the rule allows.
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+				auto       say = ActionState::Say::kNothing;
+				bool       log = false;
+				{
+					std::scoped_lock l{ actionLock };
+					say = ActionState::Heard(drinking, drink, looping, std::chrono::steady_clock::now());
+					log = QueueDrink(say);
+				}
+				LogDrink(log, say, tag);
 			}
 			if (logging) {
 				std::scoped_lock l{ logLock };
@@ -621,8 +664,34 @@ namespace WeaponFire
 		void EndDueShields();
 	}
 
+	namespace
+	{
+		// Each frame: our player's drink is told again while it lasts, and ended as the activate key lets go of the water,
+		// as they walk, or when their graph has said nothing of it for long (ActionState::Tick). The graph never announces
+		// the end on the drinker's own game, so the key's handler's own state is read: loopingActivateRef (+0xA5C), kept
+		// by ActivateHandler's button slot (+DDF390, ID 2234876) from the press to the release (ActionState::Drinking).
+		void TickDrink()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+			const bool moving = middle && middle->animationSpeed > DRINK_WALK_SPEED;
+			const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+			auto       say = ActionState::Say::kNothing;
+			auto       why = ActionState::Ended::kNot;
+			bool       log = false;
+			{
+				std::scoped_lock l{ actionLock };
+				say = ActionState::Tick(drinking, moving, looping, std::chrono::steady_clock::now());
+				why = drinking.ended;
+				log = QueueDrink(say);
+			}
+			LogDrink(log, say, say == ActionState::Say::kStop ? ActionState::EndedName(why) : "it lasts");
+		}
+	}
+
 	void Frame()
 	{
+		TickDrink();
 		loopsEnded += static_cast<std::uint32_t>(loopingShots.EndDue(std::chrono::steady_clock::now(), [](RE::BSSoundHandle& a_handle) {
 			a_handle.FadeOutAndRelease(LOOP_FADE_MS);
 		}));
