@@ -3,10 +3,11 @@
 #     bash tools/rig/runplan.sh 987
 # The engine trace (docs/ENGINE-TRACE.md) shows where each change went in: inside the plugin's frame work (f4mp_frame), in the
 # call, and not later in the console's walk, which runs outside it. The counts read right after show it landed.
-# Set-up by console or the dev channel, said so: stimpaks given by console additem (a from-nothing add, never sent: each game's
-# copy is stocked by its own console), both games taken to Graygarden (console coc) for a placed NPC the host's console kills, the
-# session's loot rule (dev rules set, the default off: shared). A put or a take is the menu's own transfer (dev storage put and
-# take), as perplayer-loot.sh and workshop-host-builds.sh make them. No movement is injected.
+# Set-up by console or the dev channel, said so: stimpaks (and, for the corpse, Mutant Hound Chops) given by console additem (a
+# from-nothing add, never sent: each game's copy is stocked by its own console), both games taken to Corvega (console coc) for a
+# placed raider the host's console kills, both players in god mode there (dev god), the session's loot rule (dev rules set, the
+# default off: shared). A put or a take is the menu's own transfer (dev storage put and take), as perplayer-loot.sh and
+# workshop-host-builds.sh make them. No movement is injected.
 # Not asserted with the trace:
 # - that a count read later in the same frame found the change: the plugin's read is its own code, and its own reads come
 #   before a take too (InventoryNow::Remove reads the count first), so no first-call order of an engine probe can say it. The
@@ -67,38 +68,51 @@ expect vm none 'WorkshopSync: copy [0-9A-F]{8} .*what it held went to the player
 report vm 'WorkshopSync: copy [0-9A-F]{8} .* goes'
 
 # ---- 3. a friend's corpse loot: the take lands in the host's body at once ------------------------------------------------------------
-# A placed NPC both games know by one id: Graygarden's Mr Handy GraygardenWorker01Ref (000FDEE6, base 000F1497: Unique, not
-# protected or essential; in no quest alias, only GraygardenLocation's reference lists), run by the host's game. Not a dev `spawn`
-# (the run of 2026-12-13: a calm one the host spawns is never offered to the session, so the friend had no copy to loot). Last, as
-# it takes both games to Graygarden by console (coc, said so), where the friend's game loads its copy of him.
+# A placed NPC both games know by one id, killed by a console kill that names no killer, so it must be neither protected nor
+# essential in the rig's save (Actor boolFlags 0x80000 kProtected, 0x40000 kEssential, as Actor::CalculateEssentialProtected
+# +C5B2B0, ID 2229621, works them out). Graygarden's Mr Handy (000FDEE6) was the first pick, but the run of 2026-12-14 read
+# boolFlags 10082104 on him: protected in the save (he is a settlement's worker, with WorkshopNPCScript), though his base is
+# not, so the kill only put him down. A `.kill 14` (a player's kill) would kill him in the host's game, but on this branch the
+# friend's copy of a protected NPC still only goes down (the fix of that is another pull request's). So: Corvega's raider
+# 0007BCE9 (base LvlRaiderBoltAction 000CE987: not unique, protected or essential; in no quest alias, no settlement), one of the
+# raiders hits.sh kills in both games. The host enters Corvega first, so its game runs him (as hits.sh does), then the friend.
+# Both players in god mode (dev god): he is hostile and armed. The item is Mutant Hound Chops (0021188E), which no NPC's
+# inventory or leveled list holds: a raider's death item (LLD_Raider 0004E350) can add a stimpak at his death, which would
+# throw the counts off. Last, as it takes both games to Corvega by console (coc, said so).
 step corpse-loot
 set HOST host 'net status' ' id=([0-9]+) '
-coc host GraygardenExt
-coc vm GraygardenExt
-need host 'flags 000FDEE6' 'dead=false' -- he stands in the rig's save
-until vm 'mirror 000FDEE6' 'mirror=true .*loaded=true' 10
+dc host god on -- the raider shoots
+dc vm god on
+coc host CorvegaAssemblyPlant01
+wait 20
+coc vm CorvegaAssemblyPlant01
+need host 'flags 0007BCE9' 'boolFlags=[0-9A-F]{3}[0-3][0-9A-F]{4} .*lifeState=0 .*dead=false' -- he stands, neither protected nor essential, in the rig's save
+until vm 'mirror 0007BCE9' 'mirror=true .*loaded=true' 10
 wait 2
 enduntil
-need host 'refinfo 000FDEE6' 'owner=$HOST ' -- the host's game runs him
-dc host console 000FDEE6.additem 00023736 3
-dc vm console 000FDEE6.additem 00023736 3
-dc host console 000FDEE6.kill
+need host 'refinfo 0007BCE9' 'owner=$HOST ' -- the host's game runs him
+need vm 'flags 0007BCE9' 'boolFlags=[0-9A-F]{3}[0-3][0-9A-F]{4} ' -- the friend's copy is neither protected nor essential either
+dc host console 0007BCE9.additem 0021188E 3
+dc vm console 0007BCE9.additem 0021188E 3
+dc host console 0007BCE9.kill
 wait 10
-need host 'count 000FDEE6 00023736' '^3$' -- the host's body holds the 3
-need vm 'flags 000FDEE6' 'dead=true' -- the friend's copy lies dead
-need vm 'count 000FDEE6 00023736' '^3$'
+need host 'count 0007BCE9 0021188E' '^3$' -- the host's body holds the 3
+need vm 'flags 0007BCE9' 'dead=true' -- the friend's copy lies dead
+need vm 'count 0007BCE9 0021188E' '^3$'
 dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
 dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
 dc host enginetrace clear
-dc vm storage take 000FDEE6 00023736 2
+dc vm storage take 0007BCE9 0021188E 2
 wait 6
 dc host enginetrace off
 dc host enginetrace dump
 expect host has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the take came out of the host's body on the main thread
 dc host enginetrace between f4mp_frame TESObjectREFR_RemoveItem
 expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- in our frame work, in the call
-dc host count 000FDEE6 00023736
+dc host count 0007BCE9 0021188E
 expect reply '^1$' -- the friend's take of 2 is out of the host's body
+dc host god off
+dc vm god off
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------------------
 final
