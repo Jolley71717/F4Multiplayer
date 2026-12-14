@@ -1,4 +1,5 @@
 #include "game/RadiantSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 
 #include "Config.h"
@@ -1479,7 +1480,7 @@ namespace RadiantSync
 					++it;
 					continue;
 				case RadiantRules::StopStep::kRearm:
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM).c_str());
+					ConsoleQueue::Run(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM));
 					it->rearmed = true;
 					it->stopAt = a_now + RadiantRules::STOP_REARM_WAIT;
 					++triggerRearms;
@@ -1510,7 +1511,7 @@ namespace RadiantSync
 					if (a_booksHere && !it->actors.empty()) {
 						Spawns::RemoveRunActors(it->quest, it->actors);
 					}
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", it->quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", it->quest));
 					it->directAt = a_now;
 					++triggerStoppedDirect;
 					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", it->quest,
@@ -1927,7 +1928,7 @@ namespace RadiantSync
 					// again after a plain stop. Stopped as the family's are (settled, its 1000, its made actors removed).
 					StopTriggered(quest, std::format("player {}'s run {} of it started here with other markers ({})", start.run.origin, start.run.serial, FirstDecisive(mismatches)));
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", start.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", start.quest));
 				}
 				Decline(start.quest, start.run, std::format("started here, it picked other targets ({}), so it was stopped again", FirstDecisive(mismatches)));
 				if (start.replaced) {
@@ -2158,7 +2159,7 @@ namespace RadiantSync
 					next.holders.push_back(holder.quest);
 					REX::INFO("RadiantSync: {:08X} '{}', a job of ours never given to this player, holds a target of player {}'s run {} of {:08X} '{}': stopped for theirs",
 						holder.quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(holder.quest)), a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest));
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", holder.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", holder.quest));
 				}
 				++holdersStopped;
 				next.stopping = true;
@@ -2299,7 +2300,7 @@ namespace RadiantSync
 				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
 				return;
 			}
-			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
+			ConsoleQueue::Run(std::format("stopquest {:08X}", a_start.quest));
 		}
 
 		// A friend's run, its turn come: started here with its fills, compared with this game's run of it (that run
@@ -2529,7 +2530,7 @@ namespace RadiantSync
 				if (!placeBook.Moves(id, alias, local)) {
 					continue;
 				}
-				RE::Console::ExecuteCommand(std::format("{:08X}.moveto {:08X}", local, a_place.theirs).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.moveto {:08X}", local, a_place.theirs));
 				if (placeActorsMoved++ < LOGGED) {
 					REX::INFO("{}: this game's own {:08X} (alias {}) moved to their reference {:08X} (alias {}): this game's marker leads to where their actor stands", a_who, local,
 						alias, a_place.theirs, a_place.at);
@@ -3001,7 +3002,7 @@ namespace RadiantSync
 					// set back as it stops, or no job would roll at that trigger, or at all, here again.
 					StopTriggered(quest, "it was left hollow");
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", id));
 				}
 				RestartOwn(id, "it was left hollow (nothing stands for its objective)");
 				const char* name = QuestName(quest);

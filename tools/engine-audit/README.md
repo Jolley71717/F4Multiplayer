@@ -99,6 +99,62 @@ analyzeHeadless.bat %USERPROFILE%\tools\ghidra-full fo4full -process Fallout4.ex
 Then any question is a search: `rg "\t2D1B40\t" refs.tsv` (what reaches it), `rg "SwitchFromPowerArmor" strings.tsv`,
 `rg -n "\+0x108\)" decomp` (every read of a node's flags). It is the game's code: it stays on this PC.
 
+## Typed: the game's code with CommonLibF4's classes
+
+Out of the box the decompiler knows no class of the game, so every field is an offset: `*(longlong *)(param_1 + 0x300)`.
+`types.ps1` puts CommonLibF4's class layouts on a copy of the analyzed project, so the same line reads
+`this->currentProcess`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/types.ps1 -Repo <a checkout with lib/commonlibf4>
+```
+
+1. **Build** (no Ghidra, about 5 minutes): MSVC compiles CommonLibF4's headers with `/d1reportAllClassLayout`, which
+   lists every class it lays out and its size, then compiles a file naming each of them (an explicit instantiation, so
+   private nested classes too) with debug info and links it into `CommonLibF4.pdb`, a PDB of nothing but types. Every
+   offset in it is the compiler's, from the headers. A class is *trusted* when a header `static_assert`s its size and
+   that is its compiled size (`classes.tsv`: name, size, trusted). Needs MSVC and the spdlog that `xmake` fetched for
+   the plugin.
+2. **Apply** (`ApplyTypes.java`, on a copy: `fo4full` is copied to `fo4typed` once, the original stays as it was):
+   - the PDB's types go into the project's data types under `/CommonLibF4.pdb` (types only: nothing else of that PDB
+     is the game's). Ghidra lays each class out with its own members only, its bases' bytes left blank, so each class
+     then gets its bases' members laid in at the compiler's offsets (`bases.tsv`, from the same layout report) and its
+     vtable pointer as `vftable`: `this->formID` reads on an Actor, and `(*this->vftable[0x8c])()` is slot 0x8c (140 in
+     `vtables.tsv`);
+   - each function in a trusted class's vtable (the game's own RTTI) gets its first parameter typed as that class and
+     named `this`: the most derived class that every vtable holding the function has at offset 0. A body the linker
+     shares between unrelated classes gets nothing;
+   - so do the non-virtual members CommonLibF4 calls as `func(this, ...)` through a `decltype(&Class::Func)`;
+   - the globals CommonLibF4 reads through `REL::Relocation<T*>` (the singletons) get their type.
+   A function whose parameters only the decompiler guessed gets them committed first, as Ghidra's own Decompiler
+   Parameter ID analysis does, so the first one can hold the type.
+3. Then the text, from `fo4typed`, in the same format as above:
+
+```powershell
+analyzeHeadless.bat %USERPROFILE%\tools\ghidra-full fo4typed -process Fallout4.exe -noanalysis -readOnly -max-cpu 16 -scriptPath tools\engine-audit -postScript DumpAll.java <Address Library .bin by its 8.3 path> %USERPROFILE%\tools\fo4-text-typed
+```
+
+`-Build` or `-Apply` runs one half. The apply refuses to start while another Java process runs (two big Ghidra heaps
+don't fit in 32 GB); `-MaxMem` sets its heap (default 18G). The names a field gets are CommonLibF4's; a field it calls `padXXX` is one nobody
+has named yet, and a class it hasn't got (or whose size isn't asserted) is still offsets; so are bitfields (the
+decompiler doesn't read them) and a function nothing attributes to a class. Of the game's ~10,300 RTTI classes
+CommonLibF4 has ~950, so this types the core (forms, references, actors, processes, nodes) and leaves the rest as it
+was. After a CommonLibF4 update,
+build again and apply to a fresh copy (delete `fo4typed`).
+
+A typed read is a hint, not proof. A matching size proves the layout, not the names: CommonLibF4 has some wrong
+names as well as `padXXX`, so a hook still names and cites its own offsets. Functions reached through a second base
+class (a non-zero `this` adjustment) stay untyped.
+
+### Adding a structure (a habit, not a project)
+
+CommonLibF4 maps about a tenth of the game's classes, so many structures the plugin works with (the task queue, the
+job lists, quest stage and alias internals, the character controller, workshop internals) read as raw offsets. When an
+engine fix maps one, the same pull request adds what it learned to `types/F4MPTypes.h` (its header says how: the RTTI
+name, only fields read in the game's code with their +RVA, size and offset asserts, no decompiled code). Then
+`types.ps1` (both halves) and the dump again on a fresh copy, so the next look at that code reads names. Entries
+without a size assert aren't applied.
+
 ## What it can't check
 
 Whether a function does what its comment says. The facts file puts each comment beside the function's calls, text and

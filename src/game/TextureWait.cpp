@@ -1,6 +1,7 @@
 #include "game/TextureWait.h"
 
 #include "HangWatch.h"
+#include "game/ConsoleQueue.h"
 #include "game/TextureFlush.h"
 
 #include <array>
@@ -425,7 +426,7 @@ namespace TextureWait
 			if (!rest.empty() && !out.starts_with("error")) {
 				const std::string command{ rest };
 				REX::INFO("Texture wait: strand, then console {} (dev)", command);
-				RE::Console::ExecuteCommand(command.c_str());
+				ConsoleQueue::Run(command);
 				out += "; then " + command;
 			}
 			return out;

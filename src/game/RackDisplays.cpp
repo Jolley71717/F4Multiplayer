@@ -1,5 +1,6 @@
 #include "game/RackDisplays.h"
 
+#include "game/BaseScripts.h"
 #include "game/Collisions.h"
 #include "game/EngineRefs.h"
 #include "game/Equipment.h"
@@ -126,8 +127,12 @@ namespace RackDisplays
 			return a_ref && !a_ref->IsDeleted() && a_ref->GetParentCell() != nullptr;
 		}
 
-		// Whether a_ref is a weapon rack (it has the rack script): a yes kept for the load, a no asked again a little later
-		// (its script may not be bound yet: RackShare::RackBook). Never made (a_create false), only found.
+		// Whether a_ref is a weapon rack: its base carries the rack script in its data (BaseScripts: what the game binds to
+		// every reference of it, whether this one has its scripts started or not), or, for a rack whose script is on the
+		// reference itself, the script is bound to it. DLC05 marks its racks only so: no keyword (its armor racks have one,
+		// DLC05ArmorRackKeyword; the weapon racks, DLC05WorkshopWeaponRack* and DLC05WorkshopPistolRack*, none), and another
+		// mod's rack that extends the script is one too. A yes kept for the load, a no asked again a little later (a
+		// reference's own script may not be bound yet: RackShare::RackBook). Never made (a_create false), only found.
 		bool IsRack(RE::TESObjectREFR* a_ref)
 		{
 			const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
@@ -139,7 +144,7 @@ namespace RackDisplays
 			if (const auto known = racks.Find(key, now)) {
 				return *known;
 			}
-			const bool isRack = Papyrus::BoundObject(a_ref, RACK_SCRIPT, false) != nullptr;
+			const bool isRack = BaseScripts::Has(base, RACK_SCRIPT) || Papyrus::BoundObject(a_ref, RACK_SCRIPT, false) != nullptr;
 			if (racks.Set(key, isRack, now) && Log()) {
 				REX::INFO("RackDisplays: rack {} found", RefTag::Of(a_ref));
 			}

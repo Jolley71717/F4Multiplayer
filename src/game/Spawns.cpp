@@ -1,4 +1,5 @@
 #include "game/Spawns.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "trace/Mark.h"
 
@@ -1260,7 +1261,7 @@ namespace Spawns
 				RemoveActor(actor, removal.quest);
 			}
 			for (const auto quest : due) {
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", quest).c_str());
+				ConsoleQueue::Run(std::format("stopquest {:08X}", quest));
 				OurActs::Note(quest, OurActs::By::kEncounters, OurActs::Act::kStopped);
 				NpcSync::CountCommands(1);
 			}

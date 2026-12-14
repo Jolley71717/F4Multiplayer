@@ -58,6 +58,16 @@ namespace SharedWorkshop
 		return a_ruleOn && a_inSession && a_host;
 	}
 
+	// Whether the console's ScrapAll is refused: in a session, on any game but the host's. Its execute (+5FA9A0, ID 2205648)
+	// scraps (Workshop::ScrapReference, +393F30) or stores (Workshop::DestroyItem, +393220) every scrappable reference in the
+	// loaded cells around the nearest workbench (+37D070, ID 2194876), with none of the scrap or store hooks hearing it: on a
+	// friend's game every copy of the host's pieces there would go, here only. The host's game, or a game out of a session,
+	// runs it as the game does (the host's scraps are its own, reported by their destroyed events). Whatever the rule.
+	[[nodiscard]] constexpr bool RefusesScrapAll(bool a_inSession, bool a_host)
+	{
+		return a_inSession && !a_host;
+	}
+
 	// ---- A friend's E at the host's workbench --------------------------------------------------------------
 
 	// What a friend's game knows as its player activates a reference (TESObjectREFR::ActivateRef, as it sends the scripts' event).
@@ -1203,6 +1213,7 @@ namespace SharedWorkshop
 	{
 		kLink,              // Workshop::SetIsWorkshopItem(wire, true, bench): the bench link, a special ref of its location
 		kSpline,            // SplineUtils::ConnectSpline(from, to, wire): the wire's ends
+		kShape,             // the workshop's wire shaping (+38DB50): placed between its ends, its spline set from them
 		kConnect,           // Workshop::ExtraData::AddConnection(from, to, wire): the grids merged and their power evaluated
 		kRadiatorWireless,  // PowerUtils::UpdateMovingWirelessItem on each end that radiates and takes no power (GathersReceivers)
 		kCount,             // its budget counted once its spline is drawn (WorkshopSync's CountWiresLater: no 3D yet)
@@ -1213,7 +1224,7 @@ namespace SharedWorkshop
 		kEndWireless,       // PowerUtils::UpdateMovingWirelessItem on a receiver end: here it unpowers the light (never in WIRE_STEPS)
 	};
 
-	inline constexpr std::array<WireStep, 9> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless,
+	inline constexpr std::array<WireStep, 10> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kShape, WireStep::kConnect, WireStep::kRadiatorWireless,
 		WireStep::kCount, WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
 
 	[[nodiscard]] constexpr const char* Name(WireStep a_step)
@@ -1223,6 +1234,8 @@ namespace SharedWorkshop
 			return "link";
 		case WireStep::kSpline:
 			return "spline";
+		case WireStep::kShape:
+			return "shape";
 		case WireStep::kConnect:
 			return "connect";
 		case WireStep::kRadiatorWireless:
@@ -1241,6 +1254,36 @@ namespace SharedWorkshop
 			return "endWireless";
 		}
 		return "?";
+	}
+
+	// A host's wire for a friend taken off the budget (scrapped, stored, or off its ends for a while) before CountWiresLater
+	// counted it: Workshop::Budget::RemoveObject (+3905A0, ID 2195108) takes off what the wire's drawn 3D holds whether or not
+	// Budget::AddObject (+3903E0, ID 2195107) ever added it, so a wire still waiting to be counted would drift the settlement's
+	// budget down by one wire each time. What the budget gets, by whether the wire still waits (a_waiting) and whether the
+	// removal is the engine's own (a_engine: Workshop::DestroyItem, +393220, ID 2195122, as the engine's scrap and store take a
+	// piece's wires with it (+393660, ID 2195123), notifies the destroyed event and then removes the wire from the budget, which
+	// we can't skip):
+	enum class WireUncount : std::uint8_t
+	{
+		kRemove,      // counted already: taken out
+		kSkip,        // never counted, and the removal is ours (Unbuild): nothing taken out, and the wait for it dropped
+		kCountFirst,  // never counted, and the engine removes it: counted at its destroyed event, so the removal after nets to nothing
+	};
+
+	[[nodiscard]] constexpr WireUncount Uncount(bool a_waiting, bool a_engine)
+	{
+		if (!a_waiting) {
+			return WireUncount::kRemove;
+		}
+		return a_engine ? WireUncount::kCountFirst : WireUncount::kSkip;
+	}
+
+	// Whether a wire's destroyed event counts it in the budget (kCountFirst). Not while our own removal of that very wire runs
+	// (a_ours: WorkshopSync's RemoveWire raises the event itself, then takes the wire out with Unbuild): the wire stays waiting
+	// for Unbuild's kSkip, so nothing is added to one set of totals and taken from another.
+	[[nodiscard]] constexpr bool CountsAtDestroyed(bool a_waiting, bool a_ours)
+	{
+		return !a_ours && Uncount(a_waiting, true) == WireUncount::kCountFirst;
 	}
 
 	// Whether a wire's end gets the engine's wireless update after the connection (kRadiatorWireless): one that radiates power
@@ -1303,6 +1346,30 @@ namespace SharedWorkshop
 		return gathered;
 	}
 
+	// Whether an order gives the wire its shape as the engine's own wiring does: once, after its ends are known (the spline)
+	// and before its 3D is rebuilt and it is made static (MakeReferenceStatic moves it into the cell where the shaping put
+	// it). ConnectSpline (+38DFE0) only links the ends; with no spline extra the wire's half-extent is zero and
+	// RebuildBendableSpline (+512700) builds nothing: a wire strung outside workshop mode whose 3D loaded before its links
+	// got no shape ever (the engine's Load3D fallback, +50B284, shapes only one whose links already resolve).
+	[[nodiscard]] constexpr bool ShapesBetweenEnds(std::span<const WireStep> a_steps)
+	{
+		bool spline = false;
+		bool shaped = false;
+		for (const auto step : a_steps) {
+			if (step == WireStep::kSpline) {
+				spline = true;
+			} else if (step == WireStep::kShape) {
+				if (!spline || shaped) {
+					return false;
+				}
+				shaped = true;
+			} else if ((step == WireStep::kRebuild || step == WireStep::kStatic) && !shaped) {
+				return false;
+			}
+		}
+		return shaped;
+	}
+
 	// Strings the wire: WIRE_STEPS in order, with the workbench set as workshop mode's current one for all of them and put
 	// back after (the Engine as for Finish, its Do taking a WireStep). How many steps ran.
 	template <class Engine>
@@ -1310,6 +1377,7 @@ namespace SharedWorkshop
 	{
 		static_assert(KeepsEndPower(WIRE_STEPS));
 		static_assert(GathersAfterConnect(WIRE_STEPS));
+		static_assert(ShapesBetweenEnds(WIRE_STEPS));
 		std::size_t done = 0;
 		[[maybe_unused]] const auto scope = a_engine.Bench();
 		for (const auto step : WIRE_STEPS) {

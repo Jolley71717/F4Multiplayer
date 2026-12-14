@@ -1,4 +1,5 @@
 #include "game/WorldSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 
 #include "Config.h"
@@ -617,9 +618,9 @@ namespace WorldSync
 			const float apart = a_actor->data.location.GetDistance(a_at);
 			if (placed && apart > CORPSE_SLACK && RemoteEdits::MayMoveCorpse(apart)) {
 				const auto id = a_actor->GetFormID();
-				RE::Console::ExecuteCommand(std::format("{:08X}.setpos x {:.1f}", id, a_at.x).c_str());
-				RE::Console::ExecuteCommand(std::format("{:08X}.setpos y {:.1f}", id, a_at.y).c_str());
-				RE::Console::ExecuteCommand(std::format("{:08X}.setpos z {:.1f}", id, a_at.z).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.setpos x {:.1f}", id, a_at.x));
+				ConsoleQueue::Run(std::format("{:08X}.setpos y {:.1f}", id, a_at.y));
+				ConsoleQueue::Run(std::format("{:08X}.setpos z {:.1f}", id, a_at.z));
 				NpcSync::CountCommands(3);
 				++corpsesMoved;
 			}
@@ -765,7 +766,7 @@ namespace WorldSync
 			if (const auto standIn = a_death.killer ? RemotePlayers::ActorIdOf(a_death.killer) : 0) {
 				// The calling reference is the source of the push and the argument is what flies: the stand-in
 				// pushes the corpse (the other way round ragdolled the stand-in).
-				RE::Console::ExecuteCommand(std::format("{:08X}.pushactoraway {:08X} 3", standIn, a_refId).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.pushactoraway {:08X} 3", standIn, a_refId));
 				NpcSync::CountCommands(1);
 			}
 			REX::INFO("WorldSync: killed {:08X} (died in another player's world)", a_refId);
@@ -2013,9 +2014,32 @@ namespace WorldSync
 					std::format("{:08X}.additem {:08X} {}", a_change.container, a_change.item, a_change.count);
 				{
 					++applyingRemote;  // never our own change (ContainerWatcher)
-					RE::Console::ExecuteCommand(command.c_str());
+					ConsoleQueue::Run(command);
 					--applyingRemote;
 				}
+			}
+
+			// The session's share out of a copy that goes, with the engine's own RemoveItem (TESObjectREFR vtable 0x6D, +500BA0,
+			// ID 2200919: it works on the reference's inventory list before it returns), not the console's queued removeitem: the
+			// copy's delete and the move of what is left (InventoryStacks::MoveAll) come right after, and the share went with
+			// that move before the console landed (the rig: a crate carried over a cell edge, its shared stimpaks doubled in the
+			// copy made again; scrapped, they came to the pockets too).
+			void TakeOutNow(const Protocol::ContainerChange& a_change) override
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_change.container);
+				const auto object = ItemCopies::InventoryObject(a_change.item);
+				if (!ref || !object || a_change.count >= 0 || !Equipment::MayChange(ref, OwnGear::Change::kContainer)) {
+					return;
+				}
+				const auto have = static_cast<std::int64_t>(ref->GetInventoryObjectCount(object));
+				const auto n = static_cast<std::int32_t>((std::min)(have, -static_cast<std::int64_t>(a_change.count)));
+				if (n <= 0) {
+					return;
+				}
+				RE::TESObjectREFR::RemoveItemData data{ object, n };
+				++applyingRemote;  // never our own change (ContainerWatcher)
+				ref->RemoveItem(data);
+				--applyingRemote;
 			}
 
 			// Shared storage: who keeps a container, and our view of a friend's (Storage).
@@ -2989,7 +3013,7 @@ namespace WorldSync
 			const auto base = ref->GetObjectReference();
 			switch (FloraShare::OnPickup(base && base->Is(RE::ENUM_FORM_ID::kFLOR), FloraShare::Harvested(ref->formFlags))) {
 			case FloraShare::Pickup::kHarvest:
-				RE::Console::ExecuteCommand(std::format("{:08X}.setharvested 1", a_refId).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.setharvested 1", a_refId));
 				++harvestsApplied;
 				return true;
 			case FloraShare::Pickup::kHarvested:
@@ -3321,7 +3345,7 @@ namespace WorldSync
 					break;
 				case ScriptDoors::Act::kSet:
 					// Through the console, as QuestSync sets a friend's stage: the stage's script runs as it did for them.
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", quest->GetFormID(), door.stage).c_str());
+					ConsoleQueue::Run(std::format("setstage {:08X} {}", quest->GetFormID(), door.stage));
 					++scriptDoorsSet;
 					REX::INFO("WorldSync: {} {} here now (setting {:08X} stage {}, done in another player's game)", door.what, door.state, quest->GetFormID(), door.stage);
 					break;
@@ -3839,7 +3863,7 @@ namespace WorldSync
 			overrideProtected(extra, false);
 		}
 		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
-		RE::Console::ExecuteCommand(std::format("{:08X}.kill", a_actor->GetFormID()).c_str());
+		ConsoleQueue::Run(std::format("{:08X}.kill", a_actor->GetFormID()));
 		NpcSync::CountCommands(1);
 		if (lift) {
 			// Put back as it was at once (the kill is made in the console's call): a reference's override is kept in the

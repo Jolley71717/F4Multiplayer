@@ -125,7 +125,8 @@ describes each one.
    goes to an F4SE UI task: those run on a job thread beside the main thread's drawing, and a menu
    looked up there (as `gfx` once did) could decide which thread destroys a closing menu.
 4. **Commands are plain functions** (`src/DevCommands.cpp`). Each takes the rest of the line and
-   returns a string. Console commands go through the game's own console (`RE::Console::ExecuteCommand`).
+   returns a string. Console commands go through the game's own console, by `ConsoleQueue::Run` (never
+   `RE::Console::ExecuteCommand` directly: src/game/ConsoleHold.h says why).
    Everything else calls the game's code directly through CommonLibF4: forms, actors, menus, the
    audio manager.
 5. **Off in releases.** It only starts when `bDevChannel = true` is set in `F4Multiplayer.ini`. The
