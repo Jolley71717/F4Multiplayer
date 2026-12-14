@@ -176,6 +176,15 @@ toggled (only that line changes; comments and the rest of the file stay):
 | Lend power armor | `bLendPowerArmor` | the next time a friend asks |
 | VATS skips friends | `bVatsSkipsFriends` | the next time VATS looks for targets |
 | VATS skips friends' companions | `bVatsSkipsFriendsCompanions` | the next time VATS looks for targets |
+| [beta] New movement for other players | `bEngineMovement` | at once |
+| [beta] Quest classifier | `bQuestClassifierShadow` | the next game loaded |
+
+The two *[beta]* switches are experimental and off by default. *New movement for other players* (Friends you see)
+has friends' characters and the NPCs mirrored from their games walk with the game's own movement step instead of
+being put on their path every frame (docs/DESIGN.md, "Engine-driven movement"); it is only how your game draws
+others, nothing is sent, so friends need not turn it on. *Quest classifier* (Game) is the classifier's shadow mode:
+once a start of the game, at the next game loaded, it judges your other mods' quests and logs its verdicts; it
+changes nothing yet.
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*.
 

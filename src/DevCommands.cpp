@@ -10,7 +10,9 @@
 
 #include <random>
 
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "game/EngineTrace.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
 #include "game/Conversations.h"
@@ -78,6 +80,7 @@
 #include "game/DeathDrops.h"
 #include "game/Traps.h"
 #include "game/VatsTargets.h"
+#include "game/QuestClassifierGame.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
 #include "game/QuestStart.h"
@@ -1131,7 +1134,7 @@ namespace DevCommands
 			}
 			const std::string command{ a_args };
 			REX::INFO("DevCommands: console {}", command);
-			RE::Console::ExecuteCommand(command.c_str());
+			ConsoleQueue::Run(command);
 			return "ok";
 		}
 
@@ -1302,11 +1305,14 @@ namespace DevCommands
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
 		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
 		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
-		//          legs polls heldPoll chDir chSpeed queued engWay
+		//          legs polls heldPoll chDir chSpeed queued engWay engAskX engAskY realX realY
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
-		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
+		//          2 put on its path while gliding, 3 moved by the engine with our step (puppetdrive move on; x y z and rz then the
+		//          body's as the engine left it, dirReal the way it went since the update before, engApplied and engAppliedZ how
+		//          far it really went in its own frame); err: gliding or moved by the engine, how far off its path it was before the
+		//          step (across the ground alone, moved by the engine); engAsked,
 		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
 		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
 		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
@@ -1323,7 +1329,9 @@ namespace DevCommands
 		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
 		//          turn (a clip's root motion: 0.5 a backward clip), from the engine's steps as it asks them, in its own frame
 		//          (before 2026-11-30 the heading was taken off them again: that column read the Direction fed less the heading);
-		//          -1 not seen or none)
+		//          -1 not seen or none; engAskX engAskY: the steps asked of the engine's movement calls since our update before,
+		//          summed in its own frame (+x right, +y ahead), units; realX realY: moved by the engine (mode 3, after another),
+		//          the body's real step over that time in the same frame, 0 else)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -1372,13 +1380,14 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f},{:.2f},{:.2f},{:.2f},{:.2f}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
 					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
-					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay));
+					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay,
+					row.engine.askedX, row.engine.askedY, row.realX, row.realY));
 			}
 		}
 
@@ -1527,7 +1536,7 @@ namespace DevCommands
 			// we send, against the way they really went since the last sample; the camera, the weapon and the sneak, which may
 			// change what that Direction means.
 			if (trace.probe) {
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto& p = player->data.location;
 				float       dirGraph = -1.0f;
 				static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplFloat(directionVar, dirGraph);
@@ -1912,7 +1921,7 @@ namespace DevCommands
 				return "error: usage: dropitem <baseHex> [count]";
 			}
 			Drops::DevDropNext();
-			RE::Console::ExecuteCommand(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)).c_str());
+			ConsoleQueue::Run(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)));
 			return "ok";
 		}
 
@@ -2777,6 +2786,14 @@ namespace DevCommands
 			return out;
 		}
 
+		// questverdicts <questHex>: the quest classifier's verdicts on a quest's stages, as its shadow mode logged them at data load
+		// (QuestClassifierGame.h), or why it has none.
+		std::string QuestVerdicts(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex>";
+		}
+
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked
 		// twice, the visitor answering kContinue and then kStop each time, so the visit counts show which of the two the
 		// engine takes as "go on" (WorldSync counts the scripts on doors and gates this way).
@@ -3005,14 +3022,17 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [move on|off]: how every puppet's update moves it to its path
 		// (Puppets::Drive: put on it every frame, as shipped up to 0.29, or glided along it, the default, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
 		// own walk of a puppet we place is let through (as shipped up to 0.29), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
 		// the default, StandInMove.h). Gliding, each step is taken on the time
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
-		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
-		// five, and the engine's movement calls on puppets held and let through so far.
+		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). move on moves a live gliding puppet with
+		// the engine's own movement step instead of putting it on its path every frame, its swim started and stopped by the
+		// engine's own call (EngineDrive.h; off, the default, is today's way); with it on, steps are on the time the update runs
+		// whatever the clock, and each move on or off counts afresh. With no argument, all six, the engine's movement calls on
+		// puppets held and let through so far, and the move mode's counts, for all puppets and for each.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -3031,8 +3051,12 @@ namespace DevCommands
 					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
 				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
 					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
+				} else if (args[i] == "move" && i + 1 < args.size() && (args[i + 1] == "on" || args[i + 1] == "off")) {
+					if (!Puppets::SetEngineDriven(args[++i] == "on")) {
+						return "error: the movement step is not hooked (see the log); puppetdrive move stays off";
+					}
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [move on|off]";
 				}
 			}
 			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
@@ -3158,6 +3182,18 @@ namespace DevCommands
 		{
 			const auto args = SplitArgs(a_args);
 			return Puppets::SetPressPast(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// weapontail [on|off|bare]: puppets' updates end as Actor::Update does, so a weapon equipped drawn is shown and its
+		// drawn action played once its subgraph has loaded (Puppets::FinishSubgraphSwitches; on by default), or not (off: as
+		// before, for a test); bare: the tail with no holster-and-redraw after an equip (Puppets::RedrawWeapon does nothing)
+		// and no ask again from DrawMatch (only the first ask for each state), for a rig step that changes weapons drawn and
+		// fires, to see whether the tail alone keeps the weapon in hand. With no argument, the mode, the weapon and default
+		// subgraph switches it finished, the calls that left one open and the asks bare skipped.
+		std::string WeaponTailTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Puppets::SetWeaponTail(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
 		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
@@ -3486,6 +3522,9 @@ namespace DevCommands
 			using add_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&, RE::TESObjectREFR&, RE::TESObjectREFR*);
 			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
+			// Its shape, as the workshop's own wiring gives it (+38DB50): ConnectSpline only links the ends, and a wire whose 3D
+			// loaded before the links had none ever (no geometry, bound radius 0).
+			const bool checked = WorkshopSync::ShapeWireForDev(*wire, *from, *to);
 			addConnection(data, *from, *to, wire.get());
 			// The radiator half of the engine's own wiring (a pylon's receivers in range gathered), as the host's wire for a
 			// friend runs it: so the rig's host-side wire powers what the player's own would.
@@ -3494,7 +3533,7 @@ namespace DevCommands
 			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
 				tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
 			}
-			return std::format("wire {:08X} (radiators: {})", wire->GetFormID(), radiators);
+			return std::format("wire {:08X} (shaped{}; radiators: {})", wire->GetFormID(), checked ? "" : ", the workshop's wire check says no", radiators);
 		}
 
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
@@ -4899,7 +4938,7 @@ namespace DevCommands
 			if (!topic) {
 				return "error: usage: say <refHex> <topicHex>";
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()));
 			return "dispatched";
 		}
 
@@ -4961,7 +5000,7 @@ namespace DevCommands
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (player && player->IsGodMode() != want) {
-				RE::Console::ExecuteCommand("tgm");
+				ConsoleQueue::Run("tgm");
 			}
 			return std::format("god={}", player && player->IsGodMode());
 		}
@@ -5326,7 +5365,7 @@ namespace DevCommands
 					facts.rightLeg = owner.GetActorValue(*values->rightMobilityCondition);
 				}
 			}
-			static const RE::BSFixedString inSneak{ "iIsInSneak" };
+			static const RE::BSFixedString& inSneak = *new RE::BSFixedString{ "iIsInSneak" };
 			int                            graphSneak = -1;
 			static_cast<RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplInt(inSneak, graphSneak);
 			return std::format("sneak: blocked={} sneaking={} stance={} forceSneak={} iIsInSneak={} handler={} layersOff={} forced={:X} life={} knock={} melee={} legs={:.0f}/{:.0f} camera={}",
@@ -5859,7 +5898,7 @@ namespace DevCommands
 				}
 				poisonId = 0;
 				ref->SetDelete(true);
-				RE::Console::ExecuteCommand(std::format("save {}", args[2]).c_str());
+				ConsoleQueue::Run(std::format("save {}", args[2]));
 				return "ok";
 			}
 			return "error: saveguard [strays | rtti <offset> | exclude <ref> | poison <ref> <name>]";
@@ -5918,6 +5957,7 @@ namespace DevCommands
 			Entry{ "aliases", Aliases },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
+			Entry{ "questverdicts", QuestVerdicts },
 			Entry{ "global", Global },
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },
@@ -5935,6 +5975,7 @@ namespace DevCommands
 			Entry{ "handthrowable", HandThrowableCommand },
 			Entry{ "trails", TrailsCommand },
 			Entry{ "launchlog", LaunchLogCommand },
+			Entry{ "enginetrace", EngineTrace::Command },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
 			Entry{ "openstate", OpenState },
@@ -5953,6 +5994,7 @@ namespace DevCommands
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
 			Entry{ "presspast", PressPastTest },
+			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
@@ -6082,8 +6124,8 @@ namespace DevCommands
 		while (yaw < 0.0f) yaw += 360.0f;
 		while (yaw >= 360.0f) yaw -= 360.0f;
 		const float pitch = turn.startPitch + (turn.endPitch - turn.startPitch) * eased;
-		RE::Console::ExecuteCommand(std::format("player.setangle z {:.2f}", yaw).c_str());
-		RE::Console::ExecuteCommand(std::format("player.setangle x {:.2f}", pitch).c_str());
+		ConsoleQueue::Run(std::format("player.setangle z {:.2f}", yaw));
+		ConsoleQueue::Run(std::format("player.setangle x {:.2f}", pitch));
 		if (t >= 1.0f) {
 			turn.active = false;
 		}

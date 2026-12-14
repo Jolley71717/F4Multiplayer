@@ -336,12 +336,18 @@ namespace Config
 				a_settings.crashReport = detail::ParseBool(value);
 			} else if (key == "bCallGuard") {
 				a_settings.callGuard = detail::ParseBool(value);
+			} else if (key == "bEngineMovement") {
+				a_settings.engineMovement = detail::ParseBool(value);
+			} else if (key == "bQuestClassifierShadow") {
+				a_settings.questClassifierShadow = detail::ParseBool(value);
 			} else if (key == "sLogLevel") {
 				a_settings.logLevel = value;
 			} else if (key == "bDevChannel") {
 				a_settings.devChannel = detail::ParseBool(value);
 			} else if (key == "iDevChannelPort") {
 				detail::ParseInt(value, a_settings.devChannelPort);
+			} else if (key == "sEngineTrace") {
+				a_settings.engineTrace = value;
 			} else {
 				a_say(true, std::format("Config: unknown key '{}'", key));
 			}

@@ -1319,7 +1319,7 @@ namespace FrameLoans
 			}
 			// Everything drawn within EXIT_CLEARANCE that may stand where they step back to: frames of any kind (ours, the world's,
 			// a stand-in's copy, a friend's frame left where they got out) and actors, but our player and the frame they are in.
-			int         frames = 0;
+			int         framesNear = 0;
 			int         actors = 0;
 			std::string near;
 			if (const auto tes = RE::TES::GetSingleton()) {
@@ -1332,14 +1332,14 @@ namespace FrameLoans
 					if (!isFrame && !isActor) {
 						return RE::BSContainer::ForEachResult::kContinue;
 					}
-					++(isFrame ? frames : actors);
+					++(isFrame ? framesNear : actors);
 					if (near.size() < 400) {
 						near += std::format(" {}{:08X}@{:.0f}", isFrame ? "frame " : "actor ", a_ref->GetFormID(), a_ref->data.location.GetDistance(a_player->data.location));
 					}
 					return RE::BSContainer::ForEachResult::kContinue;
 				});
 			}
-			return out + std::format("; drawn within {:.0f}: {} frames, {} actors{}", FrameLoan::EXIT_CLEARANCE, frames, actors, near);
+			return out + std::format("; drawn within {:.0f}: {} frames, {} actors{}", FrameLoan::EXIT_CLEARANCE, framesNear, actors, near);
 		}
 
 		// Any menu of the game's up (every one OpenMenus knows takes the player's control: dialogue, VATS, a terminal, a lock,

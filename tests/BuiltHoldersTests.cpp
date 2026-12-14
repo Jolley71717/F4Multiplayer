@@ -388,6 +388,45 @@ TEST("built holders: a copy made again shows what the piece holds, and one that 
 	CHECK(p.host.In(PIECE, STIM) == 4);
 }
 
+TEST("built holders: a copy that goes takes the host's share out there and then, before what is left moves on")
+{
+	// The game's console lands a moment later; what is left in the copy moves at once (InventoryStacks::MoveAll) and the
+	// copy is deleted. The share taken out by the console would have gone along with it, and been had twice.
+	Pair p;
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+	p.friendGame.holders[COPY][AMMO] = 9;  // the friend's own
+
+	p.friendGame.queueApply = true;
+	p.friendGame.RemoveCopy(COPY);
+	p.friendGame.Land();
+	CHECK(p.friendGame.Carried(STIM) == 10);  // none of the host's five
+	CHECK(p.friendGame.Carried(AMMO) == 9);
+	CHECK(p.host.In(PIECE, STIM) == 5);
+}
+
+TEST("built holders: the host's scrap empties our copy of the share there and then, before the copy goes to our pockets")
+{
+	// The piece's emptying comes first; our copy is brought to show none of it, and is deleted a moment later with what is
+	// left in it going to our player. Taken out by the console, the share was still in the copy then, and came to us.
+	Pair p;
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+	p.friendGame.holders[COPY][AMMO] = 9;  // the friend's own
+
+	p.friendGame.queueApply = true;
+	p.host.built.erase(PIECE);
+	Scrap(p.f, 1, PIECE);
+	Sync(p.f, 1);
+	p.Settle();
+	p.friendGame.RemoveCopy(COPY);
+	p.friendGame.Land();
+	CHECK(p.friendGame.Carried(STIM) == 10);  // none of the host's five
+	CHECK(p.friendGame.Carried(AMMO) == 9);
+}
+
 TEST("built holders: a copy not here when the change comes is given it as its menu opens")
 {
 	Pair p;

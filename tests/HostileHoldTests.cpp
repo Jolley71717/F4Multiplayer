@@ -514,7 +514,7 @@ TEST("hostile hold: a stage that turns one actor on the player by itself is held
 	using HostileHold::Wanted;
 	constexpr std::uint32_t SIERRA = 0xFF000801;      // her reference here
 	constexpr std::uint32_t SIERRA_NPC = 0x06013A43;  // her NPC_ here
-	constexpr std::uint32_t OTHER = 0xFF000802;
+	constexpr std::uint32_t OTHER_REF = 0xFF000802;
 	constexpr std::uint32_t OTHER_NPC = 0x06000ABC;
 	const auto judged = [&](const Wanted& a_wanted, std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_placedAs = 0) {
 		return Judge(&actorOnly, { .live = true, .nearFriend = false, .factionNear = IsWanted(a_wanted, a_ref, a_base, a_placedAs) });
@@ -522,14 +522,14 @@ TEST("hostile hold: a stage that turns one actor on the player by itself is held
 	// Alias empty, filled from her unique actor: she is near, the stage waits; someone else is, it is set.
 	const Wanted byUnique{ .fillBase = SIERRA_NPC };
 	CHECK(judged(byUnique, SIERRA, SIERRA_NPC) == Verdict::kHostileWaits);
-	CHECK(judged(byUnique, OTHER, OTHER_NPC) == Verdict::kSet);
+	CHECK(judged(byUnique, OTHER_REF, OTHER_NPC) == Verdict::kSet);
 	// Alias empty, forced to a placed reference: that reference, not another of the same NPC_.
 	const Wanted byReference{ .fillRef = SIERRA };
 	CHECK(judged(byReference, SIERRA, SIERRA_NPC) == Verdict::kHostileWaits);
-	CHECK(judged(byReference, OTHER, SIERRA_NPC) == Verdict::kSet);
+	CHECK(judged(byReference, OTHER_REF, SIERRA_NPC) == Verdict::kSet);
 	// The alias filled here: the actor it holds, whatever it is filled from.
-	const Wanted aliased{ .aliased = OTHER, .fillRef = SIERRA, .fillBase = SIERRA_NPC };
-	CHECK(judged(aliased, OTHER, OTHER_NPC) == Verdict::kHostileWaits);
+	const Wanted aliased{ .aliased = OTHER_REF, .fillRef = SIERRA, .fillBase = SIERRA_NPC };
+	CHECK(judged(aliased, OTHER_REF, OTHER_NPC) == Verdict::kHostileWaits);
 	CHECK(judged(aliased, SIERRA, SIERRA_NPC) == Verdict::kSet);
 	// Alias empty and filled from no one actor: nobody is it, and ActorNear doesn't look.
 	CHECK(!Wanted{}.Any());
@@ -549,21 +549,21 @@ TEST("hostile hold: a stage that turns one actor on the player by itself is held
 	CHECK(!IsWanted(byLeveledUnique, BRANDIS, BRANDIS_ROLL, 0));  // by his own NPC_ alone he is never found (before)
 	CHECK(IsWanted(byLeveledUnique, BRANDIS, BRANDIS_ROLL, BRANDIS_NPC));
 	CHECK(judged(byLeveledUnique, BRANDIS, BRANDIS_ROLL, BRANDIS_NPC) == Verdict::kHostileWaits);
-	CHECK(judged(byLeveledUnique, OTHER, RAIDER_ROLL, RAIDER_PLACED) == Verdict::kSet);  // another leveled actor
-	CHECK(judged(byLeveledUnique, OTHER, OTHER_NPC) == Verdict::kSet);                   // one that isn't leveled
+	CHECK(judged(byLeveledUnique, OTHER_REF, RAIDER_ROLL, RAIDER_PLACED) == Verdict::kSet);  // another leveled actor
+	CHECK(judged(byLeveledUnique, OTHER_REF, OTHER_NPC) == Verdict::kSet);                   // one that isn't leveled
 	// Where he was placed as is no reference: a fill by reference still wants that reference alone.
-	CHECK(!IsWanted(Wanted{ .fillRef = BRANDIS_NPC }, OTHER, RAIDER_ROLL, BRANDIS_NPC));
+	CHECK(!IsWanted(Wanted{ .fillRef = BRANDIS_NPC }, OTHER_REF, RAIDER_ROLL, BRANDIS_NPC));
 	// The alias filled here: the actor it holds, whatever he was placed as.
-	const Wanted aliasedOther{ .aliased = OTHER, .fillBase = BRANDIS_NPC };
+	const Wanted aliasedOther{ .aliased = OTHER_REF, .fillBase = BRANDIS_NPC };
 	CHECK(judged(aliasedOther, BRANDIS, BRANDIS_ROLL, BRANDIS_NPC) == Verdict::kSet);
-	CHECK(judged(aliasedOther, OTHER, RAIDER_ROLL, RAIDER_PLACED) == Verdict::kHostileWaits);
+	CHECK(judged(aliasedOther, OTHER_REF, RAIDER_ROLL, RAIDER_PLACED) == Verdict::kHostileWaits);
 	// His rows name that NPC_: Call to Arms's 139 and 140 (StartCombat on its alias 0).
 	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 139, 140 }) {
-		const auto rows = StageRules::HostileActorsOf(StageRules::File::kFallout4, 0x0B1D79, stage);
-		REQUIRE(rows.size() == 1);
-		CHECK(rows[0].fill == StageRules::ActorFill::kUnique);
-		CHECK(rows[0].fillFile == 0);
-		CHECK(rows[0].fillId == BRANDIS_NPC);
+		const auto stageRows = StageRules::HostileActorsOf(StageRules::File::kFallout4, 0x0B1D79, stage);
+		REQUIRE(stageRows.size() == 1);
+		CHECK(stageRows[0].fill == StageRules::ActorFill::kUnique);
+		CHECK(stageRows[0].fillFile == 0);
+		CHECK(stageRows[0].fillId == BRANDIS_NPC);
 	}
 }
 
@@ -653,7 +653,7 @@ TEST("hostile hold: the movers that are a faction's kick-out run the kick-out it
 		CHECK(!KickOutOf(File::kFallout4, 0x0FDC8C, stage));
 	}
 	CHECK(!KickOutOf(File::kFallout4, 0x043275, 1));
-	for (const std::uint16_t stage : { std::uint16_t{ 1 }, std::uint16_t{ 20 }, std::uint16_t{ 25 }, std::uint16_t{ 30 } }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ std::uint16_t{ 1 }, std::uint16_t{ 20 }, std::uint16_t{ 25 }, std::uint16_t{ 30 } }) {
 		CHECK(!KickOutOf(File::kFallout4, 0x142FD3, stage));
 	}
 	// The Brotherhood's kick-out through InstMassFusion 30 is a SetPlayerEnemy row: with the kick-out run here, no mover a

@@ -1,5 +1,6 @@
 #include "game/MapShare.h"
 
+#include "game/ConsoleQueue.h"
 #include "game/MapMarkerLayout.h"
 
 #include "Config.h"
@@ -106,7 +107,7 @@ namespace MapShare
 					continue;
 				}
 				// The console command records the change for the save (writing the flags wouldn't).
-				RE::Console::ExecuteCommand(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : "").c_str());
+				ConsoleQueue::Run(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : ""));
 				known[marker.refId] = Flags(marker.refId).value_or(want);  // not our discovery
 				++applied;
 				if ((want & CAN_TRAVEL) && !(*flags & CAN_TRAVEL)) {

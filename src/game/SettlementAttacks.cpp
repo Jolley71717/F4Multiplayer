@@ -1,4 +1,5 @@
 #include "game/SettlementAttacks.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 
 #include "AttackBook.h"
@@ -306,7 +307,7 @@ namespace SettlementAttacks
 
 		void Console(const std::string& a_command)
 		{
-			RE::Console::ExecuteCommand(a_command.c_str());
+			ConsoleQueue::Run(a_command);
 			NpcSync::CountCommands(1);
 		}
 

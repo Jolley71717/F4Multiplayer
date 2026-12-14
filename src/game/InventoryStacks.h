@@ -67,6 +67,16 @@ namespace InventoryStacks
 		return removed;
 	}
 
+	// Everything a_ref holds moved into a_to there and then, or, with no a_to, gone: the engine's own RemoveAllItems(ref,
+	// target, 0) (+505E40, ID 2200985), as Workshop::ScrapReference moves a scrapped container's contents into the workbench
+	// (+3941B8: (piece, workbench, 0)) and the workshop's build empties the container it makes (+392A7A: (piece, none, 0)).
+	// The console's removeallitems calls the same function (its handler +5BE490), but lands a moment after its call (above),
+	// so a reference deleted or filled right after lost what it held or what went in; this lands before it returns. What it
+	// does (1.11.240, read statically): a reference never read whose base has a container gets its list made first (the
+	// base's container rolled in); with a target, every playable stack is removed into it under the list's lock (the
+	// player's quest items stay when the player is the source); with none, the list is cleared whole. Main thread.
+	void MoveAll(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_to = nullptr);
+
 	// A stack a quest holds (it fills a quest's alias): never taken by the session's emptying.
 	inline bool QuestItem(const RE::ExtraDataList* a_extra)
 	{

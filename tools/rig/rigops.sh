@@ -20,6 +20,8 @@
 #                              hashes that run printed in its own log ("BUILD-HASH", build.yml)
 #   tools/rig/releases.lock    a release's zip, DLL and PDB, reviewed like any change; runplan.sh also checks the zip against
 #                              GitHub's own digest of the release asset
+# A second plugin beside F4Multiplayer (runplan.sh --extra, extra.sh) is held to the same rule: a build.yml run of a pull
+# request the same owner opened in a repository $STAGE/extra-builds.conf names, its hashes as that run printed them, in dll.lock.
 # The joiner's Steam link needs the host's Steam id: HOST_STEAMID64 in the stage's rig.conf (never in the repository).
 # VM_STEAM in rig.conf overrides where Steam is on the VM.
 [ -n "$RIG" ] || . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
