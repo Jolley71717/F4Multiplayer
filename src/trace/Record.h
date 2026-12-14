@@ -520,9 +520,9 @@ namespace Trace
 
 	// Over the ring's rows: the spans of a span probe on the main thread, from each row with extra 0 (entered, begins) to
 	// its matching row with extra 1 (returned, ends), nested ones counted once; and the rows of the a_inside probes in
-	// them. A wrap probe (JobList_MainStep) and f4mp_frame write such pairs. Inside rows on the main thread ran within the
-	// span: nested in it (a pump the engine ran, our frame message in it). Rows on other threads in a span's time are
-	// `concurrent`, not inside. Frames don't come into it: the span is the anchor, and `split` says how many spans saw
+	// them. A wrap probe and f4mp_frame write such pairs (JobList_MainStep too, but on the serving thread: no spans, only
+	// offMain; `window` is the check for it). Inside rows on the main thread ran within the span: nested in it (a pump the
+	// engine ran, our frame message in it). Rows on other threads in a span's time are `concurrent`, not inside. Frames don't come into it: the span is the anchor, and `split` says how many spans saw
 	// BSGraphics::State's frame count tick between their two rows (where the engine's frame turns, as the rig confirms).
 	struct Between
 	{
@@ -594,6 +594,109 @@ namespace Trace
 			a_span, a_between.spans, a_between.inside, a_between.concurrent, a_between.split, a_between.open, a_between.stale, a_between.offMain,
 			a_between.firstInside ? std::to_string(*a_between.firstInside) : std::string{ "none" }, probe, a_evidence.dropped, a_evidence.lost,
 			a_between.stale > 0 ? std::string_view{ "unproven" } : Verdict(a_evidence, a_between.inside > 0, a_between.spans > 0));
+	}
+
+	// --- "none of these ran in that stretch", on every thread ---
+
+	// Over the ring's rows in the order they were written (one sequence for all threads): a window opens at a row of
+	// a_open and closes at the next row of a_close, whatever thread wrote them. A wrap's rows and f4mp_frame's have two
+	// ends: such a probe opens a window only as it begins (extra 0) and closes one only as it ends (extra 1). More opens
+	// before the close keep the one window. A listed row written while a window is open is inside; one written while none
+	// is, outside. Rows before the ring's first open are early (their window's open may be written over), and the rows of
+	// a window still open at the end are pending: neither is judged. f4mp_frame's begins inside windows are counted too:
+	// whether the plugin's frame work falls in the stretch at all.
+	struct Window
+	{
+		std::uint32_t                windows = 0;  // opened and closed
+		std::uint32_t                inside = 0;   // listed rows inside a closed window
+		std::uint32_t                outside = 0;  // listed rows outside any window, after the first open
+		std::uint32_t                early = 0;    // listed rows before the first open
+		std::uint32_t                pending = 0;  // listed rows in a window not closed by the ring's end
+		std::uint32_t                open = 0;     // 1 when the last window is still open
+		std::uint32_t                frames = 0;   // f4mp_frame begins inside a closed window
+		std::optional<std::uint32_t> firstInside;  // the first frame with an inside row
+		std::optional<std::uint16_t> firstProbe;   // ... and its probe
+		std::optional<std::uint32_t> firstOutside;  // the first frame with an outside row
+	};
+
+	// Whether a_row of a_probe opens (a_end false) or closes (a_end true) a window.
+	inline bool IsEnd(const Row& a_row, std::size_t a_probe, bool a_end)
+	{
+		if (a_row.probe != a_probe) {
+			return false;
+		}
+		const auto& p = Probes::PROBES[a_probe];
+		const bool  twoEnds = p.kind == Probes::Kind::kWrap || (p.kind == Probes::Kind::kMark && p.mark == MarkId::kFrame);
+		return !twoEnds || a_row.extra == (a_end ? 1u : 0u);
+	}
+
+	inline Window Windows(std::span<const Row> a_rows, std::size_t a_open, std::size_t a_close, std::span<const std::size_t> a_listed)
+	{
+		Window                       out;
+		const auto                   frame = Probes::FindMark(static_cast<std::uint32_t>(MarkId::kFrame));
+		bool                         seenOpen = false;
+		bool                         in = false;
+		std::uint32_t                inside = 0;  // the open window's, judged when it closes
+		std::uint32_t                frames = 0;
+		std::optional<std::uint32_t> firstFrame;
+		std::optional<std::uint16_t> firstProbe;
+		for (const auto& row : a_rows) {
+			const bool listed = std::ranges::find(a_listed, static_cast<std::size_t>(row.probe)) != a_listed.end();
+			// A listed row is judged before it opens or closes anything: a probe both listed and the close is outside.
+			if (listed) {
+				if (in) {
+					++inside;
+					if (!firstFrame) {
+						firstFrame = row.frame;
+						firstProbe = row.probe;
+					}
+				} else if (!seenOpen) {
+					++out.early;
+				} else {
+					++out.outside;
+					if (!out.firstOutside) {
+						out.firstOutside = row.frame;
+					}
+				}
+			}
+			if (in && row.probe == frame && row.extra == 0) {
+				++frames;
+			}
+			if (!in && IsEnd(row, a_open, false)) {
+				in = true;
+				seenOpen = true;
+				inside = 0;
+				frames = 0;
+				firstFrame.reset();
+				firstProbe.reset();
+			} else if (in && IsEnd(row, a_close, true)) {
+				in = false;
+				++out.windows;
+				out.inside += inside;
+				out.frames += frames;
+				if (firstFrame && !out.firstInside) {
+					out.firstInside = firstFrame;
+					out.firstProbe = firstProbe;
+				}
+			}
+		}
+		if (in) {
+			out.open = 1;
+			out.pending = inside;
+		}
+		return out;
+	}
+
+	// a_outside: the check is that every listed row is inside a window (the stretch covers them), not that none is.
+	inline std::string Describe(const Window& a_window, std::string_view a_open, std::string_view a_close, bool a_outside, const Evidence& a_evidence)
+	{
+		const auto probe = a_window.firstProbe && *a_window.firstProbe < Probes::COUNT ? Probes::PROBES[*a_window.firstProbe].name : std::string_view{ "none" };
+		const auto frame = [](const std::optional<std::uint32_t>& a_frame) { return a_frame ? std::to_string(*a_frame) : std::string{ "none" }; };
+		const bool broken = a_outside ? a_window.outside > 0 : a_window.inside > 0;
+		const bool judged = a_window.windows > 0 && (!a_outside || a_window.inside > 0);
+		return std::format("window {} {}{} windows={} inside={} outside={} early={} pending={} open={} frames={} firstInside={} firstProbe={} firstOutside={} dropped={} lost={} verdict={}",
+			a_open, a_close, a_outside ? " outside" : "", a_window.windows, a_window.inside, a_window.outside, a_window.early, a_window.pending, a_window.open,
+			a_window.frames, frame(a_window.firstInside), probe, frame(a_window.firstOutside), a_evidence.dropped, a_evidence.lost, Verdict(a_evidence, broken, judged));
 	}
 
 	// --- the command's words ---

@@ -202,4 +202,45 @@ namespace RE
 	static_assert(offsetof(PlayerRegionState, weatherRegion) == 0x48);
 	static_assert(offsetof(PlayerRegionState, lock) == 0x68);
 	static_assert(sizeof(PlayerRegionState) == 0x78);  // freed with this size (+DA7530, ID 2233976)
+
+	// What PostAllRenderJobList's TESAnim step (+BD5760, ID 2227557) builds on its stack and hands each animated root's
+	// queueing (+4C1960, ID 2200154; +4C4990, ID 2200174 by way of +2D1B40): the frame's time, and the two job lists the
+	// root's jobs go on. No RTTI (a plain struct): a name of ours.
+	struct TESAnimJobs_F4MP
+	{
+		float          delta;          // 00 the frame's time (+32DD124), set by +BD5760
+		std::uint32_t  walkArg;        // 04 handed to +4C1F70 as its first argument by +4C1960 and +4C4990
+		std::uintptr_t actorUpdate;    // 08 ActorUpdateJobList's slot: +4DF1F0, the root's animation job, goes on it (+4C1960, +4C4990)
+		std::uintptr_t dynamic;        // 10 DynamicJobList's slot: +4C1A30 (ID 2200155), the root's scene walk, goes on it; +BD7240 waits on it
+	};
+	static_assert(offsetof(TESAnimJobs_F4MP, walkArg) == 0x04);
+	static_assert(offsetof(TESAnimJobs_F4MP, actorUpdate) == 0x08);
+	static_assert(offsetof(TESAnimJobs_F4MP, dynamic) == 0x10);
+	// The size: the four fields +BD5760 fills, and nothing past them read by +4C1960 or +4C4990.
+	static_assert(sizeof(TESAnimJobs_F4MP) == 0x18);
+
+	// JobListManager::ServingThread (vtable +255E3B8; one, in static storage at +32A1320, its pointer at +32A12F0), a
+	// BSThread (CommonLibF4's, 0x50) that runs the frame's job lists in order. Overlays that class, which CommonLibF4
+	// lacks; laid out flat (the BSThread part as one block) so it stays a plain struct. For reading only.
+	struct JobListServingThread_F4MP
+	{
+		std::uintptr_t vtable;          // 00 set by +BD44A0 (ID 2227533) and its destructor +BD72E0 (ID 2227627)
+		std::byte      bsThread[0x48];  // 08 the rest of BSThread (CommonLibF4's RE::BSThread)
+		std::byte      pad50[0x08];
+		void*          kick;            // 58 auto-reset event, made unsignalled by +BD44A0; set by +BD5190 (ID 2227537), waited on by the run loop +BD7430 (ID 2227631)
+		void*          done;            // 60 manual-reset event, made signalled by +BD44A0; reset by +BD7430 as a cycle begins and set as it ends, waited on by +BD51C0 (ID 2227538)
+		std::int32_t   state;           // 68 1: run the job lists (+BD5190 sets it from 0, +BD51C0 puts it back to 0); 2: +BD7430's other loop
+		std::uint8_t   quit;            // 6C +BD7430 loops while it is 0
+		std::uint8_t   inLists;         // 6D 1 while +BD7430 starts and waits on each list in turn
+		std::uint8_t   running;         // 6E set to 1 as +BD7430 starts, 0 as it ends
+		std::uint8_t   pad6F;
+	};
+	static_assert(offsetof(JobListServingThread_F4MP, kick) == 0x58);
+	static_assert(offsetof(JobListServingThread_F4MP, done) == 0x60);
+	static_assert(offsetof(JobListServingThread_F4MP, state) == 0x68);
+	static_assert(offsetof(JobListServingThread_F4MP, quit) == 0x6C);
+	static_assert(offsetof(JobListServingThread_F4MP, inLists) == 0x6D);
+	static_assert(offsetof(JobListServingThread_F4MP, running) == 0x6E);
+	// The size: its deleting destructor (+BD72E0, ID 2227627) frees 0x70 bytes.
+	static_assert(sizeof(JobListServingThread_F4MP) == 0x70);
 }
