@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T15:10:32+00:00",
+ "updated": "2026-12-14T15:24:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5665,8 +5665,8 @@
    "title": "Hooks: a hook of ours stays out (feature off, one WARN) when another mod already hooked the same place, instead of chaining to it",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Rig-tested with Berry Mentats: both mods' hooks run",
+   "stage": 5,
+   "note": "Merged for 0.30.0",
    "pr": 1002
   },
   {
