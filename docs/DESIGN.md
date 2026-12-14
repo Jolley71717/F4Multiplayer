@@ -1482,6 +1482,27 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   keyTakenPlain=`. Rig: `tools/rig/repro/quest-collection-raiders.sh` (Special Delivery's reinforcements: doubled on
   0.21.1, paired with the fix, a hit either way reaching the other game) and `tools/rig/repro/script-placed-raiders.sh
   [after|together]` (a raider placed at one marker in each game, in turn or at once).
+- *Creatures that walk with an NPC (src/game/LedCreatures.h, no new wire).* A supply line's pack brahmin is a reference the
+  host's game makes at run time: `WorkshopParentScript.CaravanActorBrahminCheck` (run from the provisioner's
+  `WorkshopNPCScript.OnLoad`, and from `TurnOnCaravanActor`) places one of its `CaravanBrahmin` property
+  (WorkshopCaravanBrahmin, 00114A66 in Fallout4.esm) at the provisioner with `PlaceAtMe`, makes the provisioner its owner,
+  puts it in WorkshopParent's `CaravanBrahminAliases` collection and links it to the provisioner with `SetLinkedRef`
+  (keyword WorkshopLinkFollow), which its follow package walks after. It is calm, no encounter's alias holds it, it is linked
+  to no workbench and carries no command keyword, so none of the rules above shared it, while the provisioner (a plugin's
+  NPC, or a host's recruit shared as a settler) was: a friend saw the provisioner walk the line alone (GitHub #813, 0.28.1).
+  Now our runtime creature (its live race allows no PC dialogue, as QuestActors reads it; never a vertibird), calm, one of
+  whose linked references (`ExtraLinkedRef`, written by `TESObjectREFR::SetLinkedRef`, +5648D0, ID 2202684) is a living
+  actor our game runs for the session (a plugin's NPC NpcSync names us the runner of, or one of our own spawns) in its
+  space within `LEAD_RANGE` (2048), is shared as a plain spawn: the friend's game places a copy (from the NPC it was placed
+  as once our roll of it came, as for any spawn: WorkshopCaravanBrahmin with its packs) and our states move it beside their
+  copy of the leader. Any keyword counts, so a mod's caravan, or a pet that follows its owner the same way, is shared too.
+  The game that runs the leader shares it, so a creature goes with whoever moves the NPC it follows; one shared already
+  stays shared, as any spawn, until it unloads or dies. At most `LedCreatures::MAX_SHARED` (8) at once, of the game's 32
+  plain places; past them one waits (said once, `ledHeld=`). One that fights is a fight's spawn as before. A person
+  linked to an NPC is left alone: each game's quests make their own people. Log: `Spawns: sharing <ref> (base <base>) as
+  <id>, walking with our NPC <leader> (calm)`. `net status`: spawns `led: ledOurs= ledShared= ledHeld=`. Rig plan:
+  tools/rig/plans/<PR>.plan (Codsworth made Sanctuary's provisioner to Abernathy Farm and his brahmin made by console, the
+  scripts' own calls). Not run in a game.
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,
   and its actors are shared as spawns from the moment they stand, calm or not: a man held at gunpoint and called a
   synth (RESceneLC01, whose accusor only aims), travellers, a trader, a settler asking for help. Up to 0.13.2 a
