@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T17:21:15+00:00",
+ "updated": "2026-12-14T17:36:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3090,6 +3090,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed in 0.15.1"
+  },
+  {
+   "id": "dssj4",
+   "title": "Settlement power switches only work for the host: a friend can't turn a generator's circuit or an electric door on or off with a switch",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus; queued"
   },
   {
    "id": "dta6",
