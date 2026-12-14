@@ -195,6 +195,11 @@ namespace Trace::Probes
 	// - TESQuest_SetStage +66B550 (2207743): (quest, uint16 stage). mov [rsp+10h],rbx.
 	// - TESQuest_SetCompleted +66ACE0 (2207732): (quest, bool): sets or clears the completed flag (2 of +0xF4). push rbx;
 	//   sub rsp,30h.
+	// - ExtraDataList_SetOwner +27AC00 (2190115): (a reference's extra data list, owner form, bool): sets a reference's
+	//   ExtraOwnership, or takes it off for a null owner. ObjectReference.SetActorRefOwner's native (+115CE00, 2253534,
+	//   registered in +115F4A0) calls it with the reference's list and the actor, so the workshop scripts' AssignActor lands
+	//   here; 23 direct callers, none a frame's (TESObjectREFR::SetOwner +562380 among them). Tag: the owner (an actor for
+	//   SetActorRefOwner: `only` filters it); extra: the bool. push rbp; push r12; push r14; push r15 (8 bytes).
 	// - QuestEvent_668260 +668260 (2207701): (uint kind, pointer): fills an event and sends it through +6807B0's source.
 	//   No direct caller in the decompile (a function-pointer table's). sub rsp,38h; mov [rsp+20h],ecx.
 	// - Sky_ForceWeather +6BFCE0 (2208861): (sky, weather, bool override): the weather at once; clears the player's weather
@@ -352,6 +357,7 @@ namespace Trace::Probes
 			"an actor's graph reevaluated by the engine's handler (tag: the actor)"),
 		Entry("TESQuest_SetStage", 2207743, 0x66B550, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_FORM, RDX_INT, false, true, "a quest's stage set (extra: the stage)"),
 		Entry("TESQuest_SetCompleted", 2207732, 0x66ACE0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30 }, RCX_FORM, RDX_INT, false, true, "a quest's completed flag set or cleared"),
+		Entry("ExtraDataList_SetOwner", 2190115, 0x27AC00, { 0x40, 0x55, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57 }, RDX_FORM, R8_INT, true, false, "a reference's owner set or taken off (tag: the owner)"),
 		Entry("QuestEvent_668260", 2207701, 0x668260, { 0x48, 0x83, 0xEC, 0x38, 0x89, 0x4C, 0x24, 0x20 }, RDX_PTR, RCX_INT, false, true, "a quest event sent (extra: its kind)"),
 		Entry("Sky_ForceWeather", 2208861, 0x6BFCE0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RDX_FORM, R8_INT, false, true, "the sky's weather set at once (tag: the weather; extra: forced)"),
 		Entry("Sky_SetWeather", 2208859, 0x6BFB60, { 0x48, 0x83, 0x79, 0x48, 0x00 }, RDX_FORM, R8_INT, false, true, "the sky's weather set or changed to (tag: the weather; extra: forced)"),
