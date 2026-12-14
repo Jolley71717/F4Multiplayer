@@ -3,7 +3,7 @@
 #     bash tools/rig/runplan.sh 984
 # The engine trace (docs/ENGINE-TRACE.md) proves the order where it can; the rest is read from the plugin's own lines.
 # Set-up by console, said so: the friend's frag grenades (additem, equipitem), their throw is real input (the VM's virtual pad, RB held),
-# and feral ghouls the friend's game makes (dev spawnenemies), and the host's kill of a protected settler it places, naming the
+# and feral ghouls the friend's game makes (dev spawnenemies), and the host's kill of Supervisor White at Graygarden (protected), naming the
 # host's player as the killer (console kill: a player's kill, which the game allows on a protected NPC). No movement is injected.
 # Not asserted with the trace:
 # - the faction calls (Rolls): no scene puts a friend's roll with vendor factions on an NPC on cue. Their counts are reported,
@@ -14,11 +14,48 @@
 
 title  Console timing: the kill of a protected copy lands before its protection is put back; ghosts and a replayed grenade made at once
 pr     984
-cell   CambridgePDExt
+cell   GraygardenExt
 restore latest
-timeline both 'WorldSync: 0005DE4B|WeaponFire: .*setghost|Equipment: throwable'
+timeline both 'WorldSync: 00020A4A|WeaponFire: .*setghost|Equipment: throwable'
 
-# ---- 1. the friend's grenade: the stand-in is given it before it is equipped, and our copies made ghosts at once -------------------
+# ---- 1. a protected copy killed for the host's kill: the kill lands, then the protection is put back -----------------------------
+# Supervisor White (SupervisorWhiteRef 00020A4A, base 00020A47: Unique, Protected; in no quest alias, only GraygardenLocation's actor
+# list), run by the host's game. A placed reference, so both games know it by the same id. First, while he stands: the ghouls of
+# step 2 would fight the farm's robots. (Scribe Haylen was the first pick, but a quest alias makes her essential in the rig's save:
+# boolFlags 0x40000, kEssential, not 0x80000, kProtected; Actor::CalculateEssentialProtected +C5B2B0, ID 2229621, sets 0x40000 from
+# the base's flag bit 1 and 0x80000 from bit 11.) The friend walks to him (real movement, walkto.sh) so his copy is loaded. The trace
+# runs in the VM's game, where his copy is killed with its protection lifted (WorldSync::KillNamingNoKiller) and put back once the
+# console's kill has landed.
+step protected-kill
+set HOST host 'net status' ' id=([0-9]+) '
+run walkto.sh vm 00020A4A 1 300 40
+until vm 'mirror 00020A4A' 'mirror=true .*loaded=true' 10
+wait 2
+enduntil
+need host 'refinfo 00020A4A' 'owner=$HOST ' -- the host's game runs him
+need vm 'flags 00020A4A' 'boolFlags=[0-9A-F]{3}[89AB][0-9A-F]{4} .*lifeState=0 ' -- his copy stands, protected (kProtected 0x80000) and not essential (0x40000 clear)
+dc vm enginetrace on Console_RunQueuedCommands,Script_CompileAndRun,Actor_KillImpl,Actor_CalculateEssentialProtected,f4mp_frame
+dc vm enginetrace ring Console_RunQueuedCommands,Script_CompileAndRun,Actor_KillImpl,Actor_CalculateEssentialProtected,f4mp_frame
+dc vm enginetrace only 00020A4A
+dc vm enginetrace clear
+dc host console 00020A4A.kill 14
+waitfor vm '00020A4A is protected here \(only a player may kill it\): lifted for player' 30
+wait 6
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'EngineTrace: Actor_KillImpl on calls=1 main=1 ' -- one kill, on the main thread: it landed the first time
+dc vm enginetrace order Actor_KillImpl Actor_CalculateEssentialProtected same
+expect reply 'groups=[1-9][0-9]* .*broke=0 .*dropped=0 lost=0 verdict=pass' -- his protection worked out again only after the kill, not before it
+dc vm enginetrace order Script_CompileAndRun Actor_KillImpl
+expect reply 'groups=[1-9][0-9]* .*dropped=0 lost=0 verdict=pass' -- the kill came from the console's queued line
+dc vm flags 00020A4A
+expect reply 'boolFlags=[0-9A-F]{3}[89AB][0-9A-F]{4} .*dead=true' -- dead, and protected again
+expect vm none '00020A4A still stood here' -- no second kill
+expect vm none '00020A4A still stands after' -- never given up
+report vm 'EngineTrace: Actor_CalculateEssentialProtected on calls'
+
+# ---- 2. the friend's grenade: the stand-in is given it before it is equipped, and our copies made ghosts at once -------------------
 # The trace runs in the host's game: the friend's stand-in and the host's copies of the friend's ghouls are there.
 step grenade
 dc host enginetrace on TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Actor_AddToFaction,Actor_RemoveFromFaction,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame
@@ -48,44 +85,6 @@ expect host none 'Equipment: throwable 0000E56B on [0-9A-F]+ through the equip m
 expect host none '1 frame after setghost 1: .*not yet as set' -- a ghost set reads set a frame later
 report host 'Equipment: throwable 0000E56B'
 report host 'frames? after setghost'
-
-# ---- 2. a protected copy killed for the host's kill: the kill lands, then the protection is put back -----------------------------
-# A settler the host's game places (console placement, said so): EncWorkshopNPCMaleFarmer02 (00113343), whose base is protected and
-# not essential, in no quest alias. (Scribe Haylen was the first pick, but a quest alias makes her essential in the rig's save:
-# boolFlags 0x40000, kEssential, not 0x80000, kProtected; Actor::CalculateEssentialProtected +C5B2B0, ID 2229621, sets 0x40000 from
-# the base's flag bit 1 and 0x80000 from bit 11.) The friend walks over (real movement, walkto.sh) so the copy loads. The trace runs
-# in the VM's game, where the copy is killed with its protection lifted (WorldSync::KillNamingNoKiller) and put back once the
-# console's kill has landed.
-step protected-kill
-set HOST host 'net status' ' id=([0-9]+) '
-set NPC host 'spawn 00113343 250' 'ref=([0-9A-F]{8})'
-wait 3
-run walkto.sh vm $NPC 1 200 40
-until vm 'mirror $NPC' 'mirror=true .*loaded=true' 10
-wait 2
-enduntil
-need host 'refinfo $NPC' 'owner=$HOST ' -- the host's game runs it
-need vm 'flags $NPC' 'boolFlags=[0-9A-F]{3}[89AB][0-9A-F]{4} .*lifeState=0 ' -- its copy stands, protected (kProtected 0x80000) and not essential (0x40000 clear)
-dc vm enginetrace on Console_RunQueuedCommands,Script_CompileAndRun,Actor_KillImpl,Actor_CalculateEssentialProtected,f4mp_frame
-dc vm enginetrace ring Console_RunQueuedCommands,Script_CompileAndRun,Actor_KillImpl,Actor_CalculateEssentialProtected,f4mp_frame
-dc vm enginetrace only $NPC
-dc vm enginetrace clear
-dc host console $NPC.kill 14
-waitfor vm '$NPC is protected here \(only a player may kill it\): lifted for player' 30
-wait 6
-dc vm enginetrace off
-dc vm enginetrace dump
-expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
-expect vm has 'EngineTrace: Actor_KillImpl on calls=1 main=1 ' -- one kill, on the main thread: it landed the first time
-dc vm enginetrace order Actor_KillImpl Actor_CalculateEssentialProtected same
-expect reply 'groups=[1-9][0-9]* .*broke=0 .*dropped=0 lost=0 verdict=pass' -- its protection worked out again only after the kill, not before it
-dc vm enginetrace order Script_CompileAndRun Actor_KillImpl
-expect reply 'groups=[1-9][0-9]* .*dropped=0 lost=0 verdict=pass' -- the kill came from the console's queued line
-dc vm flags $NPC
-expect reply 'boolFlags=[0-9A-F]{3}[89AB][0-9A-F]{4} .*dead=true' -- dead, and protected again
-expect vm none '$NPC still stood here' -- no second kill
-expect vm none '$NPC still stands after' -- never given up
-report vm 'EngineTrace: Actor_CalculateEssentialProtected on calls'
 
 # ---- the whole run --------------------------------------------------------------------------------------------------------------------
 final
