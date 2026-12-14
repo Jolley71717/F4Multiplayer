@@ -3,6 +3,7 @@
 
 #include <map>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 // Using what someone built across games: which pieces' presses go to their builder's game, and how the switches' and
@@ -17,9 +18,9 @@ namespace
 	constexpr std::uint32_t OTHER = 0xFF000A03;
 	constexpr std::uint32_t BUILDER = 2;
 
-	Facts Of(Form a_form, bool a_switch = false, bool a_blocked = false, bool a_workbench = false)
+	Facts Of(Form a_form, bool a_switch = false, bool a_blocked = false, bool a_workbench = false, bool a_presser = false)
 	{
-		return Facts{ a_form, a_switch, a_blocked, a_workbench };
+		return Facts{ a_form, a_switch, a_blocked, a_workbench, a_presser };
 	}
 
 	// Our pieces as the builder's game has them: their open state (none: gone, or no longer ours).
@@ -81,6 +82,36 @@ TEST("built use: each kind of piece gets its use from the game's data alone")
 	CHECK(UseOf(Of(Form::kFlora)) == Use::kElsewhere);
 	CHECK(UseOf(Of(Form::kActivator, false, false, true)) == Use::kElsewhere);
 	CHECK(UseOf(Of(Form::kFurniture, false, false, true)) == Use::kElsewhere);
+}
+
+TEST("built use: an activator whose press acts on whoever pressed it is each player's own, and is never sent")
+{
+	// A drink, an item, a message or a menu. The copy's press already gave it to the friend in their own game.
+	CHECK(UseOf(Of(Form::kActivator, false, false, false, true)) == Use::kOwn);
+	// A switch's state is shared whatever its scripts, and a blocked one is nothing to use.
+	CHECK(UseOf(Of(Form::kActivator, true, false, false, true)) == Use::kState);
+	CHECK(UseOf(Of(Form::kActivator, false, true, false, true)) == Use::kNone);
+}
+
+TEST("built use: a press acts on the presser when the base has a water type or any script not known to act only on the world")
+{
+	using Names = std::vector<std::string_view>;
+	// With no scripts and no water the engine's press acts on the piece alone (its sound, its animation, a radio's toggle).
+	CHECK(!ForPresser(false, Names{}));
+	// Water is drunk by whoever pressed it.
+	CHECK(ForPresser(true, Names{}));
+	CHECK(ForPresser(true, Names{ "Default1StateActivator" }));
+	// Scripts that act on the piece or the world, in any case the VM keeps.
+	CHECK(!ForPresser(false, Names{ "Default1StateActivator", "WorkshopSendEventOnActivateScript" }));
+	CHECK(!ForPresser(false, Names{ "workshopobjectscript" }));
+	CHECK(!ForPresser(false, Names{ "dlc05:dlc05workshopelevatorscript", "DefaultSetPlayerOnElevator" }));
+	CHECK(!ForPresser(false, Names{ "NukaColaMachineScript" }));
+	// A drink from a fountain, a token machine taking money, and a script nobody read (a mod's) act on the presser.
+	CHECK(ForPresser(false, Names{ "drinkFromFountainScript", "drinkableActivatorScript" }));
+	CHECK(ForPresser(false, Names{ "DLC04:DLC04ArcadeTokenMachine" }));
+	CHECK(ForPresser(false, Names{ "Default1StateActivator", "SomeModGiveItemScript" }));
+	// A script extending a world one is still read by its own name, as it may add what it gives the presser.
+	CHECK(ForPresser(false, Names{ "Default1StateActivatorPlus" }));
 }
 
 TEST("built use: every switch and every built door reports its state, blocked or not, and nothing else does")

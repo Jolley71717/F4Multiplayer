@@ -11941,8 +11941,9 @@ namespace WorkshopSync
 			return a_base && isSwitch(a_base);
 		}
 
-		// What the game's data says of a reference (a copy's base is its piece's).
-		BuiltUse::Facts FactsOf(RE::TESObjectREFR& a_ref)
+		// What the game's data says of a reference (a copy's base is its piece's). a_presser false skips Facts::forPresser, which
+		// reads the base's scripts, for a caller that asks only ReportsState.
+		BuiltUse::Facts FactsOf(RE::TESObjectREFR& a_ref, bool a_presser = true)
 		{
 			BuiltUse::Facts facts;
 			const auto      base = a_ref.GetObjectReference();
@@ -11953,6 +11954,17 @@ namespace WorkshopSync
 			facts.isSwitch = IsSwitchBase(base);
 			facts.blocked = ActivationBlocked(&a_ref);
 			facts.workbench = IsWorkbenchAnchor(&a_ref);
+			if (facts.form == BuiltUse::Form::kActivator && a_presser) {
+				// The engine's activator press (TESObjectACTI::Activate, +45B600, ID 2198384) has the base's water type act
+				// on the presser (its vtable slot 0x40 with the activator, a drink). Its other parts, the activate sound,
+				// the open-close handler (+304B40) and the radio toggle (flag 0x10), act on the piece. The base's scripts
+				// are read as the VM binds them (BaseScripts), and a script that may act on the presser makes the press
+				// each player's own.
+				const auto acti = base->As<RE::TESObjectACTI>();
+				const bool water = acti && acti->waterForm != nullptr;
+				const auto names = BaseScripts::Of(base);
+				facts.forPresser = BuiltUse::ForPresser(water, names ? *names : std::vector<std::string>{});
+			}
 			return facts;
 		}
 
@@ -12039,7 +12051,7 @@ namespace WorkshopSync
 					}
 				}
 				for (const auto id : ids) {
-					if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) }; ref && OwnPiece(*ref) && BuiltUse::ReportsState(FactsOf(*ref))) {
+					if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) }; ref && OwnPiece(*ref) && BuiltUse::ReportsState(FactsOf(*ref, false))) {
 						usedReporter.Track(id);
 					}
 				}
@@ -12051,7 +12063,7 @@ namespace WorkshopSync
 			std::optional<bool> Open(std::uint32_t a_id)
 			{
 				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
-				if (!ref || !OwnPiece(*ref) || !BuiltUse::ReportsState(FactsOf(*ref))) {
+				if (!ref || !OwnPiece(*ref) || !BuiltUse::ReportsState(FactsOf(*ref, false))) {
 					return std::nullopt;
 				}
 				return OpenOf(*ref);
@@ -12195,7 +12207,7 @@ namespace WorkshopSync
 		}
 		const auto facts = FactsOf(*a_ref);
 		const auto open = OpenOf(*a_ref);
-		auto       out = std::format("{:08X}: use={} switch={} blocked={} open={}", a_ref->GetFormID(), BuiltUse::NameOf(BuiltUse::UseOf(facts)), facts.isSwitch,
+		auto       out = std::format("{:08X}: use={} switch={} presser={} blocked={} open={}", a_ref->GetFormID(), BuiltUse::NameOf(BuiltUse::UseOf(facts)), facts.isSwitch, facts.forPresser,
 				  facts.blocked, open ? (*open ? "yes" : "no") : "none");
 		if (const auto key = KeyOfCopy(a_ref->GetFormID())) {
 			const auto want = usedMirror.WantOf(*key);

@@ -6893,9 +6893,12 @@ recompute (+C4C280, ID 2229304), and the grid powers or cuts what hangs off the 
   (the builder as the session keeps the piece, `Activation::builder`) and what the press asks (`Activation::want`). The
   server sends it as `kActivation` to the builder only, and only for a piece `WorkshopStore` keeps under that key, never
   one of the sender's own, never to a builder who isn't there or whose piece is of another world of theirs.
-- A plain press (`Use::kPress`, a bell, a speaker) is pressed again in the builder's game by the presser's stand-in
-  (`ActivateRef`), as WorldSync does a world button, so a script that acts on whoever pressed it acts on the friend.
-  It needs the stand-in there with its 3D and the piece loaded.
+- A plain press (`Use::kPress`, a bell, a speaker, a radio) is pressed again in the builder's game by the presser's
+  stand-in (`ActivateRef`), as WorldSync does a world button. It needs the stand-in there with its 3D and the piece
+  loaded. Only a press whose effect is on the piece or the world is sent so. A copy is not blocked, so the presser's own
+  game already ran the copy's press for its own player, and a press that acts on whoever pressed it (a drink, an item, a
+  message, a menu) would be given to the stand-in again in the builder's game. That press is each player's own
+  (`Use::kOwn`), and nothing is sent.
 - A piece with a state (`Use::kState`, a switch, a generator, a built door) carries the state the press left the copy in
   (`BuiltWant::kOpen` or `kClosed`). The builder's game makes its piece so only if it isn't so already
   (`BuiltUse::Decide`), by the stand-in's press when it stands there, else by the game's handler alone (+304B40 with no
@@ -6921,10 +6924,26 @@ recompute (+C4C280, ID 2229304), and the grid powers or cuts what hangs off the 
 | FURN, TERM | own | each player's own use in their own game, nothing sent |
 | DOOR, activation not blocked | state | set in the builder's game, mirrored on the copies |
 | ACTI with the switch keyword, activation not blocked | state | as a door |
+| any other ACTI, activation not blocked, its press for the presser | own | each player's own, nothing sent |
 | any other ACTI, activation not blocked | press | pressed again by the presser's stand-in |
 | anything whose activation is blocked, LIGH, STAT, SCOL, MSTT, MISC | none | nothing to use |
 
 Every switch (a FURN one too) and every built door reports its state, blocked or not (`BuiltUse::ReportsState`).
+
+**Whose is a press (`Facts::forPresser`).** The engine's activator press (`TESObjectACTI::Activate`, +45B600, ID 2198384)
+does four things. It plays the base's activate sound at the piece, has the base's water type act on the presser (its
+vtable slot 0x40 with the activator, a drink), runs the open-close handler (+304B40) on the piece, and toggles a radio
+(flag 0x10) at the piece. Only the water acts on the presser. Then the VM runs the OnActivate of each script the base
+carries (read as the VM binds them, `BaseScripts`). The game's script sources were read for every script on a built
+activator. Those whose OnActivate acts only on the piece, its linked refs or the world, or does nothing for anyone but
+the player, are `BaseScriptRules::WORLD_ONLY`: `Default1StateActivator` (an animation), `Default2StateActivator` (its own
+open state), `WorkshopSendEventOnActivateScript` (a story event at its location), `WorkshopLightboxScript` (its own
+colour), `NukaColaMachineScript` (its open or close animation), `DefaultBlockActivationOnLoad` (a trace),
+`WorkshopObjectScript` (only for the player), `DLC04:DLC04_AnimatronicControlOTScript` (an animation, only for the
+player), and four with no OnActivate (`WorkshopPoweredSpeakerScript`, `DLC05:DLC05WorkshopElevatorScript`,
+`DefaultSetPlayerOnElevator`, `DLC05:DLC05WorkshopJunkMortar`). A press is the presser's when the base has a water type
+or carries any script not on that list, by its own name, so a script that extends one of them, and every mod's script
+nobody read, makes it the presser's. Sending nothing is the safe side.
 
 **The sweep.** Every form a workshop recipe builds in Fallout4.esm and the six DLCs (read from the game's data on the
 maintainer's PC with xEdit, form lists expanded), 2294 in all.
@@ -6933,7 +6952,8 @@ maintainer's PC with xEdit, form lists expanded), 2294 in all.
 |---|---|---|---|
 | ACTI, switch | 44 | state | switch box, delayed and interval switches, switched pylons, generators (small, medium, large, fusion, the Vault-Tec ones), fusebox and circuit breakers, siren, recruitment beacon, TVs and jukeboxes, pressure plate, laser tripwires, conveyor tripwires, ball track triggers, basketball hoop switches, conduit floor switch, power armor displays, decontamination arch, relaxation siren, the raider radio transmitter, the NOT gate |
 | ACTI, switch, blocked | 4 | none (state reported) | power counter, tame siren, the two firing targets |
-| ACTI, other | 171 | press | bells, powered speakers, lightboxes, nixie tube, marquee arrows and posters, display cases, Nuka-Cola and Vim machines, fountains, sinks, radios, water purifiers and pumps, Eat-o-Tronics, the animatronic trainer, the token dispenser, the actuator, the crib, the logic gates, lamps that switch, the elevators, the Vault gear door |
+| ACTI, other, for the world | 167 | press | bells, powered speakers, lightboxes, nixie tube, marquee arrows and posters, display cases, Nuka-Cola and Vim machines, radios, water purifiers and pumps, Eat-o-Tronics, the animatronic trainer, the actuator, the crib, the logic gates, lamps that switch, the elevators, the Vault gear door |
+| ACTI, other, for the presser | 4 | own | the Vault sink and the Vault water fountain (`drinkFromFountainScript` casts the drink on the player), the Nuka-World token dispenser (`DLC04ArcadeTokenMachine` takes the player's money, gives tokens, shows a message), the summoning bell of the Creation Club's Vault workshops (`VRWorkshopSummonObjectScript` starts its summon for the player) |
 | ACTI, blocked | 390 | none | lights, conduits, wires, pylons, most decorations |
 | DOOR | 39 | state | painted wood, shack, metal, mesh and junk doors, fence gates, barn, warehouse and greenhouse doors, boxcar doors, the Vault sliding door |
 | FURN | 208 | own | seats, beds, workstations, the 5 Vault-Tec power bikes (switches, their state reported) |
@@ -6960,11 +6980,20 @@ maintainer's PC with xEdit, form lists expanded), 2294 in all.
 - *Powered doors* are vanilla doors with a mod's script, or the Vault gear door (an ACTI). The grid's power reaches them
   in the builder's game, and their state reaches the copies as a door's. A mod's door that opens by power alone, with no
   open state, shows as its copy's own.
-- *A late joiner while the builder is away.* The states are not kept by the server. A joiner sees the builder's switches
-  as the builder's game last sent them once the builder is back (their game sends everything when anyone joins).
+- *Pieces that look like the presser's and aren't, by the data.* The Nuka-Cola and Vim machines a workshop builds are
+  empty machines whose script only plays their open or close animation. The Eat-o-Tronics carry no script and no water
+  type, so the engine's press gives only its sound and animation. The water purifiers and pumps carry only the
+  bookkeeping script, which acts for the player alone, and their water is the settlement's, not the press's. The
+  display cases toggle their own open state. So they are pressed again, and their stand-in is given nothing.
+- *Unsure.* No script on a built activator in the game's data was left unread, so none is the presser's for want of
+  knowing. A mod's activator with a script is, until its script is read and added to `WORLD_ONLY`.
+- *Builder away = old state.* The server does not keep states (`kBuiltStates` is relayed, never stored). A joiner sees
+  the old state of a switch or door, the one their copy was made with, until the builder's game is back and sends
+  everything (it does when anyone joins).
 
 Dev: `wsuse` (counters: presses sent, local, unread, friends' presses pressed, set, already so, refused, states tracked,
-sent, received, mirrored, set, dropped), `wsuse <ref>` (its use, whether it's a switch, blocked, its open state, and for a
+sent, received, mirrored, set, dropped), `wsuse <ref>` (its use, whether it's a switch, whether its press is the
+presser's, blocked, its open state, and for a
 copy its builder's key and the open state and power its builder's game said, for our piece whether it's tracked and
 powered), `wsuse copy <theirRef>` (our copy of a piece by its builder's id).
 

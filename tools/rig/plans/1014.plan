@@ -1,12 +1,15 @@
 # 1014.plan: the rig recipe of the pull request "Built pieces: a friend's press on the host's switch reaches the host's
 # game". Run on the Intel PC:
 #     bash tools/rig/runplan.sh 1014
-# The host builds a generator, a switch wired between it and a light, a built door (a picket fence gate) and a bell at
-# Sanctuary. The friend (the VM) turns the switch off on its copy, opens the door's copy and rings the bell's copy, each
-# with a real press of the pad's A while facing it (turnto). Asserted: each press reaches the host's game (the switch and
-# the door set there, the bell pressed by the friend's stand-in), the host's light goes dark, and the friend's copies show
-# the host's state. Then the host turns the switch back on with a real press and the friend's copies follow. Last the
-# friend leaves and joins again, and its new copies show the switch on and the door open.
+# The host builds a generator, a switch wired between it and a light, a built door (a picket fence gate), a bell and a
+# Nuka-Cola machine at Sanctuary. The friend (the VM) turns the switch off on its copy, opens the door's copy, rings the
+# bell's copy and presses the machine's copy, each with a real press of the pad's A while facing it (turnto). Asserted:
+# each press reaches the host's game (the switch and the door set there, the bell and the machine pressed by the friend's
+# stand-in), the machine's press gives the stand-in nothing and opens no menu in the host's game, the host's light goes
+# dark, and the friend's copies show the host's state. Then the host turns the switch back on with a real press and the
+# friend's copies follow. Last the friend leaves and joins again, and its new copies show the switch on and the door open.
+# The pieces whose press is each player's own (a sink, a fountain, the Nuka-World token machine) are all in add-ons, so
+# the unit tests cover that class here.
 # Set-up by console or the dev channel, said so: Sanctuary made the host's by console (WorkshopScript.SetOwnedByPlayer on
 # its workbench, as 983.plan does), each piece placed with the engine's own finish (wsreport place, wsfinish) and the two
 # wires strung by dev wswire, as steps.sh's shared workshop steps do. The host walks between placements (real movement) so
@@ -44,6 +47,10 @@ walkrel host host 300 270
 set B host 'wsreport place 000C01D0 000250FE quiet' '([0-9A-F]{8})'
 dc host wsfinish $B 000250FE
 expect reply '^finished' -- the bell is built
+walkrel host host 300 0
+set N host 'wsreport place 000302DC 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $N 000250FE
+expect reply '^finished' -- the Nuka-Cola machine is built
 dc host wswire $G $S
 expect reply '^wire' -- generator to switch
 dc host wswire $S $L
@@ -52,13 +59,15 @@ until host 'wsuse $L' 'powered=true' 10
 wait 2
 enduntil
 dc host wsuse $S
-expect reply 'use=state switch=true blocked=false open=no' -- the switch is a state piece, and on (closed)
+expect reply 'use=state switch=true presser=false blocked=false open=no' -- the switch is a state piece, and on (closed)
 dc host wsuse $D
-expect reply 'use=state switch=false blocked=false open=no' -- the gate is a state piece, and shut
+expect reply 'use=state switch=false presser=false blocked=false open=no' -- the gate is a state piece, and shut
 dc host wsuse $B
 expect reply 'use=press' -- the bell is pressed again
 dc host wsuse $L
 expect reply 'use=none' -- a light is nothing to use
+dc host wsuse $N
+expect reply 'use=press switch=false presser=false' -- the Nuka-Cola machine script only plays its own animation
 
 # ---- 1. the friend turns the switch off ----------------------------------------------------------------------------------------
 step friend-switch
@@ -127,6 +136,26 @@ wait 2
 dc vm pad unplug
 waitfor host 'WorkshopSync: player [0-9]+.s press on our $B \(press\) pressed by their stand-in' 15
 expect vm has 'WorkshopSync: our player pressed $BC, a copy of [0-9A-F]{8}.s $B \(press, want 0\)' -- the friend's game sent a plain press
+
+# ---- 3b. the friend presses the Nuka-Cola machine: pressed again, and the stand-in is given nothing and shown nothing --------------
+step friend-machine
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+set PI host 'inventory $P' 'hash=([0-9A-F]{16})'
+set NC vm 'wsuse copy $N' 'copy=([0-9A-F]{8})'
+walkto vm $NC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $NC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's Nuka-Cola machine
+wait 2
+dc vm pad unplug
+waitfor host 'WorkshopSync: player [0-9]+.s press on our $N \(press\) pressed by their stand-in' 15
+wait 3
+dc host inventory $P
+expect reply 'hash=$PI' -- the friend's stand-in in the host's game was given nothing and lost nothing
+dc host paused
+expect reply 'menuMode=0 ' -- and no menu or message opened in the host's game
 
 # ---- 4. the host turns the switch back on: the friend's copies follow -----------------------------------------------------------
 step host-switch

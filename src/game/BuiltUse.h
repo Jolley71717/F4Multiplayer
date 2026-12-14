@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/BaseScriptRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -72,15 +73,29 @@ namespace BuiltUse
 		bool isSwitch = false;   // the game's own switch test (+45B320): an ACTI or FURN with the ActivatorIsSwitch keyword
 		bool blocked = false;    // its activation is blocked (+514430): the ActivationBlockedKeywordObject keyword, or BlockActivation
 		bool workbench = false;  // a workbench (any form): its use is shared by the shared workshop and storage
+		// A press may act on whoever pressed it, or the data can't tell. So it is when its base has a water type (the
+		// engine's activator press, +45B600, ID 2198384, has the water act on the presser, a drink), or carries a script that
+		// isn't one of BaseScriptRules::WORLD_ONLY (a drink, an item, a message or a menu for the presser). The engine's press
+		// does nothing else to the presser, as its activate sound, the open-close handler (+304B40) and the radio toggle act
+		// on the piece.
+		bool forPresser = false;
 	};
+
+	// Facts::forPresser from an activator's data: whether its base has a water type, and the names of the scripts it
+	// carries (none for a base with no scripts).
+	template <class Names>
+	[[nodiscard]] constexpr bool ForPresser(bool a_water, const Names& a_scripts)
+	{
+		return a_water || BaseScriptRules::MayActOnPresser(a_scripts);
+	}
 
 	// How a press on a copy is shared.
 	enum class Use : std::uint8_t
 	{
 		kNone,       // nothing to use (activation blocked, a light, a static): never sent
-		kPress,      // a button, a bell, a speaker: pressed again in the builder's game by the presser's stand-in
+		kPress,      // a bell, a speaker, a radio: its effect is on the world, pressed again in the builder's game by the presser's stand-in
 		kState,      // a switch, a generator, a built door: its open state set in the builder's game, and mirrored
-		kOwn,        // a seat, a bed, a terminal: each player's own use in their own game, nothing sent
+		kOwn,        // a seat, a bed, a terminal, a drink: each player's own use in their own game, nothing sent
 		kElsewhere,  // a container, a workbench, a turret, a crop: shared by its own system, nothing sent from here
 	};
 
@@ -103,7 +118,12 @@ namespace BuiltUse
 			if (a_facts.blocked) {
 				return Use::kNone;
 			}
-			return a_facts.isSwitch ? Use::kState : Use::kPress;
+			if (a_facts.isSwitch) {
+				return Use::kState;
+			}
+			// A presser's effect is each player's own. The copy's press already gave it to them in their own game, and
+			// a stand-in pressing the real piece would be given it again, or shown a menu, in the builder's.
+			return a_facts.forPresser ? Use::kOwn : Use::kPress;
 		case Form::kLight:
 		case Form::kOther:
 			break;
