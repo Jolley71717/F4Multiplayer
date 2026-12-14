@@ -43,7 +43,8 @@ actors): counted, not in the default ring, so a plan names them with `ring` and 
 
 `enginetrace list` shows them all, with their state. Today's table: `Actor_Reset3D` +C742F0, `Actor_Reset3DRun`
 +CA2550, `AIProcess_Update3dModel` +D02600, `ReleaseList_4C18D0` +4C18D0, `TaskQueue_Drain` +C45150,
-`JobList_MainStep` +BD7240 (wrap), `JobList_Wait` +16884A0, `Actor_Update` (slot 0xCF), `Actor_MoveStep` +C66910,
+`JobList_MainStep` +BD7240 (wrap), `JobList_Wait` +16884A0, `Actor_Update` (slot 0xCF), `VM_DispatchMethodCall` +211D030 (a
+method queued on a script object, counted only), `Actor_MoveStep` +C66910,
 `Actor_ApplyMovementDelta` +CAB070, `Actor_SetPosition` +C60B50, `Actor_Swim` +CA5F90, `Actor_Subgraph_CB3560`,
 `Actor_WeaponSubgraph_CB37A0`, `Actor_PerformAction` +CD6C60, `LoopingActivate_Handle` +E00360 (a drink's sip), `Anim_ReevaluateGraphState` +E00390,
 `TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,

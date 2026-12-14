@@ -46,6 +46,7 @@ namespace Trace
 			REL::ID{ 2230460 },  // +CAB070 Actor::ApplyMovementDelta
 			REL::ID{ 2229706 },  // +C60B50 Actor::SetPosition
 			REL::ID{ 2230399 },  // +CA5F90 Actor_Swim
+			REL::ID{ 2315168 },  // +211D030 VM_DispatchMethodCall (IVirtualMachine slot 0x2D)
 			REL::ID{ 2230557 },  // +CB3560 Actor_Subgraph_CB3560
 			REL::ID{ 2230558 },  // +CB37A0 Actor_WeaponSubgraph_CB37A0
 			REL::ID{ 2231177 },  // +CD6C60 Actor_PerformAction

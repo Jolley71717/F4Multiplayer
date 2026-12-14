@@ -171,6 +171,12 @@ namespace Trace::Probes
 	//   Only when the flag changed, it performs ActionSwimStart_DO or ActionSwimStop_DO (+32172A8, +32172E0) with the action
 	//   data Actor_PerformAction builds; called by the water step of Actor's update (+C648A0: +C656F2, +C6591E, +C65CBF)
 	//   and by +D584CB.
+	// - VM_DispatchMethodCall: the VM's DispatchMethodCall on a script object, IVirtualMachine slot 0x2D in VirtualMachine's
+	//   vtable (+28FB520), +211D030 (2315168): a 29-byte thunk that passes a false flag on to +2129210 (2315262), the queued
+	//   call itself. Probed at the thunk, not at +2129210, which the VM's SendEvent (slot 0x2B, +211C500) also calls for every
+	//   script an event reaches. A native or a plugin queues a method this way (Papyrus.h's CallOn and CallMethod); the
+	//   thunk's only references are data (the slot at +28FB688, and +40B9FA8), none a jump into it. Counted, not ordered.
+	//   sub rsp,38h; mov rax,[rsp+60h] (9 bytes: the stub runs the stack read at the caller's rsp).
 	// - Actor_Subgraph_CB3560 +CB3560 (2230557), Actor_WeaponSubgraph_CB37A0 +CB37A0 (2230558): (actor, bool): the actor's
 	//   graph and weapon subgraph steps (AIProcess_IsWeaponSubgraphFinishedLoading in the second). push rbp; push rbx;
 	//   push rdi; lea rbp,[rsp-47h].
@@ -335,6 +341,7 @@ namespace Trace::Probes
 		Entry("Actor_ApplyMovementDelta", 2230460, 0xCAB070, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, true, false, "an actor's movement applied"),
 		Entry("Actor_SetPosition", 2229706, 0xC60B50, { 0x40, 0x53, 0x56, 0x48, 0x83, 0xEC, 0x28 }, RCX_FORM, NONE, true, false, "an actor placed"),
 		Entry("Actor_Swim", 2230399, 0xCA5F90, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's swimming set or cleared"),
+		Entry("VM_DispatchMethodCall", 2315168, 0x211D030, { 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x44, 0x24, 0x60 }, NONE, NONE, false, false, "a method call on a script object queued in the VM"),
 		Entry("Actor_Subgraph_CB3560", 2230557, 0xCB3560, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's graph step"),
 		Entry("Actor_WeaponSubgraph_CB37A0", 2230558, 0xCB37A0, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's weapon subgraph step"),
 		Entry("Actor_PerformAction", 2231177, 0xCD6C60, { 0x40, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00 }, RCX_FORM, Arg{ From::kRdx, As::kForm }, true, true,
