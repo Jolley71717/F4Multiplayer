@@ -4,6 +4,9 @@
 # The host watches; the VM's player moves with real movement (the virtual pad, walkto.sh). No console placement.
 # Not scripted: step 5's look for an extra frozen body in the default settler outfit (eyes, not the log), and step 4's save
 # (a save on the host would write into the player's own Saves folder).
+# Since next-1.0 a fade is only said, so steps 3b to 4 run on a cull (`standindraw hold`, from 2b on), which counts at any
+# distance within NEAR: the old 3a (shown again while away within NEAR) cannot be forced that way and is left to the unit
+# tests.
 # Walks are relative to the host, who stands still at SanctuaryExt's marker. If a walk gets stuck there often, pick fixed
 # points for this cell once and use `walk vm <x> <y>` instead.
 
@@ -45,7 +48,7 @@ dc host standindraw off
 # go of those references first and waits for the walk last. First a short scene with the walks in the ring: every walk
 # starts inside a TESAnim -> JobList_MainStep window, so the window covers the walk. Then a forced cull, the dependable
 # re-place (rebuild, placed again, plain, left: two stand-ins disabled), with our own teardowns in the ring: none of them
-# inside a window. frames= says whether our frame work falls inside windows at all.
+# inside a window. frames= says whether our frame work falls inside windows at all. The cull is left on for 3b.
 step walk-window
 need host standindraw 'player [0-9]+ fresh 0/10' rejoin
 walkrel vm host 226 90
@@ -72,7 +75,6 @@ dc host enginetrace clear
 dc host enginetrace on TESAnim_Queue,WalkJob_4C1A30,JobList_MainStep,Actor_Disable,REFR_DisableRun,Actor_Drop3D,Actor_Reset3D,Actor_Reset3DRun,AIProcess_Update3dModel,f4mp_frame,f4mp_disable,f4mp_reset3d_queued
 dc host standindraw hold
 waitfor host 'left as it is' 180
-dc host standindraw off
 dc host enginetrace off
 dc host enginetrace dump
 expect host has 'EngineTrace: Actor_Drop3D on calls=[1-9][0-9]* main=[1-9]' -- stand-ins' 3D dropped on the main thread
@@ -89,19 +91,8 @@ expect host none 'ANOTHER THREAD'
 expect host none 'disabling it now.*a rebuild we asked for still on its way'
 dc host enginetrace only all
 
-# ---- 3a. away and back: shown again while away, and back near the steps start with a rebuild ------------------------------------
-step recovery-away
-walkrel vm host 1124 90
-wait 5
-expect host has 'is shown again, after' -- shown again while away
-walkrel vm host 250 90
-wait 15
-window host after 'is shown again, after'
-expect host before 'asked the engine to build its 3D again' 'placed again' -- back near, a rebuild first, not straight to a fresh stand-in
-
-# ---- 3b. moved on: once, past 600 units, and the new spell starts with a rebuild -------------------------------------------------
+# ---- 3b. moved on, the cull still held from 2b: once, past 600 units, and the new spell starts with a rebuild -------------------
 step moved-on
-waitfor host 'left as it is' 120
 walkrel vm host 380 0
 walkrel vm host 380 270
 wait 10
