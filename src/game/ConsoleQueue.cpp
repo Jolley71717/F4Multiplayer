@@ -8,7 +8,6 @@
 #include <atomic>
 #include <cstring>
 #include <format>
-#include <functional>
 #include <utility>
 
 namespace ConsoleQueue
@@ -28,7 +27,6 @@ namespace ConsoleQueue
 		// itself, but a depth keeps a nested one, should another plugin's pump bring it about, from ending the hold early.
 		std::uint32_t     walkDepth = 0;
 		ConsoleHold::Held held;  // the main thread's alone
-		ConsoleHold::Afters<std::function<void()>> afters;  // the main thread's alone (AfterLanding)
 
 		// Loads ended (F4SE's post-load and new-game messages, from the load's thread): each command carries the count it
 		// was asked for at, so a walk that a load ended in drops what it held for the world before (ConsoleHold.h).
@@ -87,19 +85,6 @@ namespace ConsoleQueue
 			}
 		}
 
-		// The work waiting for commands that have run now (AfterLanding), before the held ones are handed over: theirs waits
-		// for the next walk. One that throws is logged, and the rest still run.
-		void RunAfters()
-		{
-			for (auto& work : afters.Take(loadsEnded.load(std::memory_order_acquire))) {
-				try {
-					work();
-				} catch (...) {
-					REX::ERROR("ConsoleQueue: work waiting for a console command to land failed");
-				}
-			}
-		}
-
 		// Replaces Main::OnIdle's call of Console_RunQueuedCommands (+C34794): what is asked for inside the walk is held
 		// until it is over.
 		void WalkHook()
@@ -112,7 +97,6 @@ namespace ConsoleQueue
 			}
 			// An exception must never escape into the game's frame loop.
 			try {
-				RunAfters();
 				HandOver();
 			} catch (...) {
 				REX::ERROR("ConsoleQueue: handing the held commands to the console failed");
@@ -180,33 +164,6 @@ namespace ConsoleQueue
 	void Run(std::string a_command)
 	{
 		Dispatch(std::move(a_command), loadsEnded.load(std::memory_order_acquire), false);
-	}
-
-	void AfterLanding(std::function<void()> a_work)
-	{
-		if (!a_work) {
-			return;
-		}
-		if (!MainThread::IsMain()) {
-			if (MainRuns()) {
-				// Handed over after the commands this thread asked for before it (MainThread::Post keeps the order), so they
-				// are queued on the main thread first.
-				MainThread::Post([work = std::move(a_work)]() mutable { AfterLanding(std::move(work)); });
-			} else {
-				a_work();  // its commands went to the engine at once too (ConsoleHold::RouteFor): no walk of ours to wait on
-			}
-			return;
-		}
-		if (!installed) {
-			// No walk of ours to see end: the next frame's work comes after this frame's walk.
-			if (MainRuns()) {
-				MainThread::Post(std::move(a_work));
-			} else {
-				a_work();
-			}
-			return;
-		}
-		afters.Add(std::move(a_work), walkDepth > 0, loadsEnded.load(std::memory_order_acquire));
 	}
 
 	void OnLoadEnded()
