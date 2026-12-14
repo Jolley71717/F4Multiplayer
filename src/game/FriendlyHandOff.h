@@ -41,7 +41,8 @@ namespace FriendlyHandOff
 	{
 		Spot          at;
 		std::uint8_t  menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
-		bool          hostile = false;                   // the NPC is hostile to their stand-in here
+		bool          loading = false;                   // their game is loading (their notice, LoadingNotice.h)
+		bool          hostile = false;                  // the NPC is hostile to their stand-in here
 		bool          refused = false;                   // it came back from them unclaimed, twice in a row (HandOffClaim::Book::BackedOff)
 		std::uint32_t id = 0;                            // their player id
 	};
@@ -70,14 +71,14 @@ namespace FriendlyHandOff
 	};
 
 	// The friend an NPC not near us goes to: the first within FRIEND_WITHIN of it and nearer by enough, whom it is not
-	// hostile to, whose game is not stopped by a menu and has not left it unclaimed twice in a row. None: nullptr.
+	// hostile to, whose game is not stopped by a menu or loading and has not left it unclaimed twice in a row. None: nullptr.
 	inline const Friend* TakerOf(const Npc& a_npc, const Spot& a_us, const std::vector<Friend>& a_friends)
 	{
 		const float ours = RemoteEdits::Distance(a_npc.at, a_us);
 		const bool  far = !RemoteEdits::SameSpace(a_npc.at, a_us);
 		for (const auto& f : a_friends) {
 			const float theirs = RemoteEdits::Distance(a_npc.at, f.at);
-			if (f.hostile || f.refused || PauseHandOff::Stopped(f.menu) || !RemoteEdits::Within(theirs, FRIEND_WITHIN)) {
+			if (f.hostile || f.refused || PauseHandOff::Stopped(f.menu, f.loading) || !RemoteEdits::Within(theirs, FRIEND_WITHIN)) {
 				continue;
 			}
 			if (far || theirs * NEARER_BY <= ours) {

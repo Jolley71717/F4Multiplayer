@@ -204,6 +204,8 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
+	// 0.31.0: a game starting a load says so first (kReportLoading 207, kPlayerLoading 208: Loading), and its next state
+	// says it is back. New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -418,6 +420,7 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
+		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.31.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -503,6 +506,7 @@ namespace Protocol
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
+		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.31.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2559,6 +2563,33 @@ namespace Protocol
 		bool operator==(const PlayerStatus&) const = default;
 	};
 
+	// What a player's game is loading (Loading::kind). A value a game doesn't know is still a load, named "a load".
+	namespace LoadingKind
+	{
+		inline constexpr std::uint8_t kOther = 0;         // a move the game queued with no door and no marker (a console coc, a script's move)
+		inline constexpr std::uint8_t kDoor = 1;          // a load door: the queued move names the door walked through
+		inline constexpr std::uint8_t kFastTravel = 2;    // a fast travel: the queued move names a map marker
+		inline constexpr std::uint8_t kSaveLoad = 3;      // a save being loaded
+		inline constexpr std::uint8_t kMax = kSaveLoad;
+	}
+
+	// A player's game starts a load (0.31.0): its main thread is about to stop in the engine's move of the player (a load
+	// door, a fast travel, a coc) or in a save's load, and it sends nothing until that is over. Said once, before the
+	// stop, from the main thread; the network thread sends it while the game loads (NetClient, SteamClient). No message
+	// says the load ended: the sender's next player state, numbered after lastSequence, does. kReportLoading: playerId is
+	// ignored (the server puts the sender's). kPlayerLoading: whose game it is. Friends' games hold the NPCs that game
+	// runs still instead of running them, and take its stand-in away at once (src/game/LoadingNotice.h). A game from
+	// before 0.31.0 drops both types unread (neither its client's nor its server's dispatch has a case for them), and
+	// never joins a 0.31.0 session anyway (common/VersionCheck.h). Trailing bytes are let be, for fields a later version adds.
+	struct Loading
+	{
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = LoadingKind::kOther;  // LoadingKind; a value past kMax (a later version's kind) is kept as it came
+		std::uint32_t lastSequence = 0;            // PlayerState::sequence of the last state the sender sent before the load (0: none yet)
+
+		bool operator==(const Loading&) const = default;
+	};
+
 	// ---- power armor lent between players (protocol 55) ----------------------------------------------
 
 	// A frame one game made at runtime is shared as a spawn (FrameShare::SharesMade): its owner's game runs it, and every
@@ -3711,6 +3742,30 @@ namespace Protocol
 		r.U8();
 		PlayerReloaded msg;
 		msg.playerId = r.U32();
+		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportLoading or kPlayerLoading.
+	inline std::vector<std::uint8_t> Encode(const Loading& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.lastSequence);
+		return w.Data();
+	}
+
+	inline std::optional<Loading> DecodeLoading(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Loading msg;
+		msg.playerId = r.U32();
+		msg.kind = r.U8();
+		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
 			return std::nullopt;
 		}

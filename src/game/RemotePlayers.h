@@ -43,6 +43,10 @@ namespace RemotePlayers
 	// The kind of menu they are in (Protocol::MenuKind, from their status): in the Pip-Boy their stand-in raises its own
 	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons).
 	void SetMenu(std::uint32_t a_id, std::uint8_t a_menu);
+	// Their game starts a load (kPlayerLoading, LoadingNotice.h): their stand-in is taken away at once (Update) and the
+	// NPCs their game runs are held still (NpcSync, through List's loading), until one of their states numbered after the
+	// notice's lastSequence comes, or LoadingNotice::LIMIT passes.
+	void SetLoading(const Protocol::Loading& a_notice);
 	// Their power armor state, the base form of the frame they are in and, when every game has that frame (a
 	// pre-placed one), its reference (else 0); out of it, the frame they got out of last, where it stands in their world
 	// (a copy is shown there).
@@ -68,6 +72,8 @@ namespace RemotePlayers
 		RE::Actor*                           actor = nullptr;  // their stand-in, if spawned
 		std::uint8_t                         menu = 0;         // the menu they are in (Protocol::MenuKind), from their status
 		bool                                 unreachable = false;  // their latest state names a place our game does not have (NoteUnplaced)
+		bool                                 loading = false;      // their game is loading (their notice, SetLoading), until a later state of theirs
+		std::uint8_t                         loadingKind = 0;      // what it loads (Protocol::LoadingKind), while loading
 	};
 
 	[[nodiscard]] std::vector<Info> List();
