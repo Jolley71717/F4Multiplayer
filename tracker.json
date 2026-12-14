@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T11:13:48+00:00",
+ "updated": "2026-12-14T11:15:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2374,8 +2374,8 @@
    "title": "Probe rows read bool and char arguments as 32 bits, so they show junk when the caller sets only the low byte",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix built in Berry Mentats PR 10"
+   "stage": 5,
+   "note": "Merged into Berry Mentats; F4MP's copy is fixed when it moves to Berry Mentats"
   },
   {
    "id": "ayr5r",
