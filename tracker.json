@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T15:08:50+00:00",
+ "updated": "2026-12-14T15:10:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -695,7 +695,7 @@
   },
   {
    "id": "2x4fw",
-   "title": "Hooks: a vtable slot held by code in no module (another plugin's own trampoline memory, as Berry Mentats' slot stub is) is chained, but the log doesn't say another plugin held it",
+   "title": "Hooks: a vtable slot held by code in no module (another plugin's own trampoline memory, as Berry Mentats' slot stub is) is chained and logged, but only by its address, not the plugin it belongs to",
    "kind": "feature",
    "priority": 4,
    "stage": 0,
@@ -5665,8 +5665,8 @@
    "title": "Hooks: a hook of ours stays out (feature off, one WARN) when another mod already hooked the same place, instead of chaining to it",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; start-up check passed, test with another mod's hook next",
+   "stage": 4,
+   "note": "Rig-tested with Berry Mentats: both mods' hooks run",
    "pr": 1002
   },
   {
