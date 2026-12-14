@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T03:32:01+00:00",
+ "updated": "2026-12-14T06:17:03+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1364,6 +1364,14 @@
    "pr": 891
   },
   {
+   "id": "61mno",
+   "title": "A calm NPC from the dev spawn command is never shared: other games get no copy",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the rig 2026-12-13"
+  },
+  {
    "id": "64x3",
    "title": "A friend sneaking and moving glides instead of sneak-walking",
    "kind": "bug",
@@ -2389,6 +2397,14 @@
    "stage": 7,
    "note": "Merged for the next release; tested in two games.",
    "pr": 210
+  },
+  {
+   "id": "b5z5r",
+   "title": "The 'Spawns: sharing' log line stops after a session's first 20 spawns",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found by the rig 2026-12-13"
   },
   {
    "id": "b6tn",
@@ -5660,6 +5676,15 @@
    "stage": 7,
    "note": "",
    "pr": 302
+  },
+  {
+   "id": "qlmrz",
+   "title": "refinfo's owner= reads 0 for spawns",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 2,
+   "note": "Fix in PR 994 (copyof/spawnof)",
+   "pr": 994
   },
   {
    "id": "qm3xu",
