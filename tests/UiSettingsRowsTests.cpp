@@ -385,9 +385,9 @@ TEST("settings rows: a name typed into the ini stays a value of the name row, re
 TEST("settings rows: the two [beta] switches are rows of the player's own, off by default, and say what they are")
 {
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
-	// (bEngineMovement), and nothing else moved.
+	// (bEngineMovement), and nothing else moved. The engine trace's sEngineTrace (#948) is the one ini-only key added since.
 	CHECK(UiSettingsRows::ROWS.size() == 57u);
-	CHECK(UiSettingsRows::INI_ONLY.size() == 17u);
+	CHECK(UiSettingsRows::INI_ONLY.size() == 18u);
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 5u);
 	for (const auto key : { std::string_view{ "bEngineMovement" }, std::string_view{ "bQuestClassifierShadow" } }) {
