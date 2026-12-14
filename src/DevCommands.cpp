@@ -2706,7 +2706,7 @@ namespace DevCommands
 
 		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
 		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
-		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> b=<id|point>". The rig reads whether a copy walks beside the NPC
+		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
 		// it follows, and whether either moved from where it stood.
 		std::string Gap(std::string_view a_args)
 		{
@@ -2722,14 +2722,14 @@ namespace DevCommands
 				if (!x || !y) {
 					return "error: usage: gap <refHex|spawnHex> <x> <y>";
 				}
-				return std::format("gap={:.1f} sameSpace=true a={:08X} b=({:.0f},{:.0f})", std::hypot(at.x - *x, at.y - *y), a->GetFormID(), *x, *y);
+				return std::format("gap={:.1f} sameSpace=true a={:08X} at=({:.0f},{:.0f},{:.0f}) b=({:.0f},{:.0f})", std::hypot(at.x - *x, at.y - *y), a->GetFormID(), at.x, at.y, at.z, *x, *y);
 			}
 			const auto b = LookupRefOrSpawn(args[1]);
 			if (!b) {
 				return "error: usage: gap <refHex|spawnHex> <refHex|spawnHex> (no such reference)";
 			}
 			const auto space = SpaceOf(a);
-			return std::format("gap={:.1f} sameSpace={} a={:08X} b={:08X}", at.GetDistance(b->data.location), space != 0 && space == SpaceOf(b), a->GetFormID(), b->GetFormID());
+			return std::format("gap={:.1f} sameSpace={} a={:08X} at=({:.0f},{:.0f},{:.0f}) b={:08X}", at.GetDistance(b->data.location), space != 0 && space == SpaceOf(b), a->GetFormID(), at.x, at.y, at.z, b->GetFormID());
 		}
 
 		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
