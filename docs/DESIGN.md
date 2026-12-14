@@ -1503,7 +1503,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   <id>, walking with our NPC <leader> (calm)`, and one linked to a living actor and calm but not led says the fact that
   failed, once. `net status`: spawns `led: ledOurs= ledShared= ledHeld=`. Dev `sharewhy <ref>`: which return of the rules
   it takes, whether the scan sees it, and every fact. Rig plan:
-  tools/rig/plans/<PR>.plan (Codsworth made Sanctuary's provisioner to Abernathy Farm and his brahmin made by console, the
+  tools/rig/plans/1012.plan (Codsworth made Sanctuary's provisioner to Abernathy Farm and his brahmin made by console, the
   scripts' own calls). Not run in a game.
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,
   and its actors are shared as spawns from the moment they stand, calm or not: a man held at gunpoint and called a
