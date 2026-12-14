@@ -31,7 +31,10 @@ dc vm god on
 dc host console '00002F25.enable' -- Nick, in both games (set-up)
 dc vm console '00002F25.enable'
 wait 3
-dc vm console 'cqf Followers "FollowersScript.SetCompanion" 00002F25' -- the friend takes him on (the recruit reply's own call)
+dc vm console 'cqf Followers "FollowersScript.SetCompanion" 00002F25 1 1 1' -- the friend takes him on (the recruit reply's own call, as repro/companion-dismiss-stuck.sh makes it: SetCompanion(actor, SetCompanion = true, FillCompanionAlias = true, SuppressDismissMessage = true, so no message box), FollowersScript.psc; with no arguments after the actor the console call ran nothing)
+until vm companions '00002F25 ''Nick Valentine'' owner=[0-9]+ ours=true' 5 -- set-up: the friend's Followers alias holds him
+wait 2
+enduntil
 waitfor vm 'Companions: our aliases hold 00002F25' 20
 waitfor vm 'Companions: 00002F25 \(.*\) is ours' 20
 waitfor host 'Companions: 00002F25 \(.*\) is player [0-9]+.s' 20
