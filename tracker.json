@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T20:08:13+00:00",
+ "updated": "2026-12-14T20:19:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4651,8 +4651,9 @@
    "title": "Concord (When Freedom Calls): the Deathclaw's manhole doesn't open in the joiner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Being looked into"
+   "stage": 2,
+   "note": "Fix built; review and rig test next",
+   "pr": 1017
   },
   {
    "id": "kka49",
@@ -5715,6 +5716,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 449
+  },
+  {
+   "id": "pujbu",
+   "title": "Ambush creatures whose scripts open a linked lid or cover open it only in the game that runs the creature",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in review"
   },
   {
    "id": "pvbza",
@@ -7195,6 +7204,14 @@
    "priority": 2,
    "stage": 7,
    "note": ""
+  },
+  {
+   "id": "wtbkj",
+   "title": "Protectron pods don't open in a friend's game (their graph has no Open event)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in review"
   },
   {
    "id": "wvcs",
