@@ -8,6 +8,10 @@ ones that matter for ordering, and writes both out on demand, in lines a rig pla
 It is a developer's tool. Nothing is patched until the dev channel's `enginetrace on` (or the rig's `sEngineTrace` ini
 key, honoured only with `bDevChannel=1`) asks for probes by name, and a player's game never does either.
 
+The same trace is published on its own for other mod authors as [Berry Mentats](https://github.com/Jolley71717/BerryMentats)
+(also on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580)): any probe by Address Library ID or name, turned on
+from the game's console, with no F4Multiplayer needed.
+
 ## Probes
 
 The probes are compiled in (`src/trace/Probes.h`), never typed in: `enginetrace on` takes names from that table only.
