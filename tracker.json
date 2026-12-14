@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T13:34:38+00:00",
+ "updated": "2026-12-14T14:30:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -339,6 +339,14 @@
    "stage": 7,
    "note": "Merged after rig run 7",
    "pr": 494
+  },
+  {
+   "id": "17ww6",
+   "title": "Companions: a mod companion whose wait uses its own global isn't seen as waiting, so another game can take it over",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in an audit"
   },
   {
    "id": "19ja",
@@ -946,6 +954,14 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped in 0.21.1"
+  },
+  {
+   "id": "45epy",
+   "title": "Companions: a waiting companion is released when its owner leaves the session, and the friend's game runs it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in an audit"
   },
   {
    "id": "45w2g",
