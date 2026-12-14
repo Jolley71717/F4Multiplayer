@@ -5584,9 +5584,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Weather regions: a worldspace's weather comes from its regions (REGN records with weather data), each over its own
   cells, so following by worldspace alone gave a player at Sanctuary the host's Glowing Sea radiation storm (radiation
   included), one at the Glowing Sea the host's clear Sanctuary sky, and the same for the coast's fog. The report now
-  carries the sender's weather region and where it stands (`WorldTime::region`, `x`, `y`). A cell's weather region is
-  read from its region list (`TESObjectCELL::GetRegionList`, ID 2200265): of the regions over it with weather data, an
-  override region first, then the highest priority, then the lowest form ID. A follower follows only in the host's
+  carries the sender's weather region and where it stands (`WorldTime::region`, `x`, `y`). The weather region is the
+  game's own: the one it picked for the player on entering the cell (`PlayerRegionState`, +DA6DD0, ID 2233969), which
+  its sky runs (`Sky::UpdateWeather`, +6BC5E0, ID 2208848). A forced weather clears that pick (`Sky::ForceWeather`,
+  +6BFCE0, ID 2208861; a follower's snap does), so the plugin keeps the pick it read for that cell, and only where none
+  was read in the cell makes the same pick where the player stands: of the
+  cell's region list (`TESObjectCELL::GetRegionList`, ID 2200265), in order, the regions not deleted, of the cell's
+  worldspace (or none), whose area holds the player's position (the game's own test, +3F6E70, ID 2196424) and that have
+  weather data; the first of them, replaced only by an override region over one that isn't or, alike in that, by a
+  strictly higher priority (a tie keeps the first listed). A follower follows only in the host's
   region; with none read on either side, only within 3 exterior cells (12288 units) of the host, and it lets go only
   past 4. A move in or out counts once it has held 5 s, so walking along a region's edge doesn't switch weathers back
   and forth. Out of the host's region its forced weather is let go and its own region's runs (the game's own change, as
@@ -5606,7 +5612,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   time, `weather in|out of the host's weather region (ours ..., the host's ..., N units apart)`. `net
   status`: `weather=` (ours, `current<-outgoing@fraction` while a change runs) `forced= hostWeather= region= hostRegion=
   following=
-  snaps= changes= locks= releases= saveUnforces= loadReleases=` (`weatherSets=` counts snaps, changes and locks). Not tested in a game yet.
+  snaps= changes= locks= releases= saveUnforces= loadReleases= gameRegion= pickedRegion=` (`weatherSets=` counts snaps,
+  changes and locks; `gameRegion=` is the game's stored pick as it is now, `pickedRegion=` the pick made where the player
+  stands, for a rig plan to compare). Not tested in a game yet.
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our
