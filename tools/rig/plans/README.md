@@ -108,6 +108,10 @@ Known traps:
 - Some `net status` counters print only once the friend has moved this session.
 - A repro script's own `REPRO:` verdict can disagree with its lines. Check the lines, not the verdict.
 - The host's Saves folder is the player's own: a plan never saves on the host.
+- An NPC made at runtime (dev `spawn`, `spawnenemies`) has another reference in each game. Name the friend's copy with the dev
+  commands, not the `Spawns: sharing` log line (written only for a session's first spawns): `set SPAWN host 'spawnof $NPC'
+  'spawn=([0-9A-F]{8})'`, then `set COPY vm 'copyof $SPAWN' 'ref=([0-9A-F]{8})'` (docs/DEV-CHANNEL.md). Only a hostile spawn is
+  shared; a calm one has no copy. A placed NPC has the same id in both games and needs neither.
 
 ## What goes on the rig
 
