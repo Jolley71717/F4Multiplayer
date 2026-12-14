@@ -128,6 +128,8 @@ namespace Text
 		// The loan ended without our player giving it back; and the name each lent piece carries while we hold it.
 		{ "party.frame_owner_left", "{player} left: their power armor goes when you get out" },
 		{ "party.frame_loan_over", "The power armor you borrowed went back to its owner" },
+		{ "party.frame_stuck", "Can't get you out of the borrowed power armor: save and load to get out" },
+		{ "party.frame_stuck_save", "Can't get you out of the borrowed power armor: load a save made before you borrowed it" },
 		{ "party.lent_item", "{player}'s {item}" },
 		// A friend's name tag (their name, with their health when hurt) while they are in their Pip-Boy, or another menu.
 		{ "party.tag_pipboy", "{name} [Pip-Boy]" },
@@ -194,6 +196,7 @@ namespace Text
 		{ "down.cant_help_fighting", "Can't help {player} up during a fight" },
 		{ "down.bleed_out_loads_save", "If nobody helps you up in {n} seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", "If you die, the game loads your last save" },
+		{ "down.no_save", "You can't save while you're down" },
 
 		// --- The host's rules for being down and per-player loot, as a joiner is told them (HostRules::Summary) ---
 		{ "rules.host", "Host's rules: {rules}" },
@@ -525,6 +528,10 @@ namespace Text
 		{ "menu.player_name_what", "the name friends see; a name of your own is written in the ini" },
 		{ "menu.language", "Language" },
 		{ "menu.language_what", "the language of the mod's texts (from the next start of the game)" },
+		{ "menu.beta_new_movement", "[beta] New movement for other players" },
+		{ "menu.beta_new_movement_what", "experimental: friends and the NPCs mirrored from their games walk with the game's own movement instead of being placed every frame; it changes only how your game shows them, so friends needn't turn it on" },
+		{ "menu.beta_quest_classifier", "[beta] Quest classifier" },
+		{ "menu.beta_quest_classifier_what", "experimental: judges your other mods' quests by their scripts and logs its verdicts; changes nothing yet (takes effect at the next load, but it judges only once per game start)" },
 		{ "menu.max_players", "Players" },
 		{ "menu.max_players_what", "how many can be in the session, you included (host's setting, from the next session hosted)" },
 		{ "menu.save_session", "Keep the session" },

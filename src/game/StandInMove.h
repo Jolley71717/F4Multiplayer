@@ -5,7 +5,9 @@
 #include <cstdint>
 
 // The engine's own movement of a puppet between our updates (public issue #679). Our update puts a puppet on its path
-// (Actor::SetPosition, the character controller with it), and then, before the frame is drawn, the engine moves it again:
+// (Actor::SetPosition, the character controller with it), and then, before our next update, the engine moves it again (in
+// each actor's job, +DB9C00, the engine's movement step +C66910 comes first and our update, Actor::Update, last: so this is
+// the next frame's step; EngineDrive.h has the order, and a mode that lets that step move the body with our step instead):
 // its movement controller (Actor+318, MovementControllerNPC) takes the desired speed we give it for its legs
 // (MiddleHighProcessData::desiredSpeed) and walks it forward along its heading, whatever way its path goes. The rig's probe
 // (2026-11-29, trace probe rows: found less put) saw it on every kind of move: always forward along the heading, never back

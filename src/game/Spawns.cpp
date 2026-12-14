@@ -1,5 +1,7 @@
 #include "game/Spawns.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "trace/Mark.h"
 
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
@@ -1274,7 +1276,7 @@ namespace Spawns
 				RemoveActor(actor, removal.quest);
 			}
 			for (const auto quest : due) {
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", quest).c_str());
+				ConsoleQueue::Run(std::format("stopquest {:08X}", quest));
 				OurActs::Note(quest, OurActs::By::kEncounters, OurActs::Act::kStopped);
 				NpcSync::CountCommands(1);
 			}
@@ -2467,6 +2469,7 @@ namespace Spawns
 			return false;  // left enabled, as before: it goes by the scan's removal or the 30 s limit once its alias is forced
 		}
 		EffectTasks::Retire(actor);
+		Trace::Mark(Trace::MarkId::kDisable, actor->GetFormID());  // the engine trace's ring, when it records
 		actor->Disable();
 		followDisabled[a_local] = actor->GetHandle();
 		OurActs::Note(a_local, OurActs::By::kEncounters, OurActs::Act::kDisabled);

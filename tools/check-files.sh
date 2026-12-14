@@ -338,6 +338,10 @@ else
 	missing_tool .github/scripts/link_guard.py "python 3.11+"
 fi
 
+# The rig's save checker (tools/rig/savescheck.sh; specs/tla/README.md, "RigSaves: checking a real run") on made-up backups.
+out=$(bash tools/rig/savescheck.sh selftest 2>&1)
+grep -qE '^selftest: [0-9]+ cases, 0 failed$' <<<"$out" || fail tools/rig/savescheck.sh "the save checker's self-test failed: ${out//$'\n'/ | }"
+
 # The TLA+ models' manifest (specs/tla/models.txt, run by tla.yml): every model there and only those, each line
 # "<config.cfg> <Spec> <minutes> pass" or "... violates <Invariant>" with the spec and the invariant real (the invariant
 # among the model's INVARIANTS and defined in the spec), each spec's time limits fitting in one job (tla.yml runs one per
@@ -469,7 +473,7 @@ for f in tools/rig/*.sh tools/rig/repro/*.sh; do
 	while IFS=: read -r line _; do
 		sed -n "${line},$((line + 5))p" "$f" | grep -qE '(_autosave_off_after|repro_autosave_off|rig_autosave_off) ' ||
 			fail "$f" "line $line starts a game or runs rig.sh join without turning the game's own autosaves off in the 5 lines after it"
-	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#')
+	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE '^[0-9]+:[^#]*taskkill //IM f4se_loader\.exe')   # (a taskkill of the loader stops a game)
 done
 
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"

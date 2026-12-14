@@ -622,6 +622,8 @@ namespace FormTranslate
 			Apply<WorldTime>(a_packet, ctx, DecodeWorldTime, [&](WorldTime& m) {
 				ctx.Detail(m.worldspace);
 				ctx.Detail(m.weather);
+				ctx.Detail(m.outgoing);
+				ctx.Detail(m.region);
 				return true;
 			}, typed);
 			break;

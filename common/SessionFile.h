@@ -292,7 +292,7 @@ namespace SessionFile
 			packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout)));
 		}
 		if (a_snapshot.worldTime) {
-			packet(Protocol::Encode(*a_snapshot.worldTime, Protocol::MessageType::kWorldTime));
+			packet(Protocol::EncodeKeptWorldTime(*a_snapshot.worldTime));
 		}
 		Protocol::ForEachChunk(a_snapshot.markers, Protocol::MAX_MARKERS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 			Protocol::MarkersFound batch;
@@ -423,7 +423,7 @@ namespace SessionFile
 				break;
 			}
 			case Protocol::MessageType::kWorldTime: {
-				const auto time = Protocol::DecodeWorldTime(packet);
+				const auto time = Protocol::DecodeKeptWorldTime(packet);
 				if (!time) {
 					return std::nullopt;
 				}

@@ -18,8 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.29.10")
-add_defines('F4MP_VERSION="0.29.10"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.29.12")
+add_defines('F4MP_VERSION="0.29.12"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -63,6 +63,22 @@ local function analyze()
     end
 end
 
+-- CI: a warning in our own sources fails the build (xmake f --werror=y; build.yml sets it). Called from our targets only, so
+-- a warning in lib/ or the SDK never does, and a local build is unchanged.
+option("werror")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Treat MSVC warnings in our own sources as errors (CI)")
+option_end()
+
+local function werror()
+    if has_config("werror") and is_plat("windows") and get_config("toolchain") ~= "xwin" then
+        -- lib/ headers (CommonLibF4, the SDK, enet) are external: their warnings are not ours, so a submodule bump or a new MSVC can
+        -- not fail every branch (<...> includes and everything under lib/)
+        add_cxxflags("/WX", "/external:anglebrackets", "/external:W0", "/external:I", path.join(os.projectdir(), "lib"), { force = true })
+    end
+end
+
 -- profiling, developer builds only: xmake f --tracy=<a Tracy source folder> builds the plugin with Tracy's client
 -- (the folder's version must be the profiler's). It listens on this machine only and sends only while a capture is
 -- connected; tools/package.ps1 always configures without it, and refuses a DLL holding it.
@@ -102,6 +118,7 @@ target("F4MPCommon")
     add_includedirs("common", { public = true })
     add_includedirs("src")  -- for headers with no game dependency, e.g. game/SharedRoll.h
     analyze()
+    werror()
     add_packages("enet", { public = true })
     if is_plat("windows") then
         add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
@@ -115,6 +132,19 @@ target("F4MPCommon")
         end
     end
 
+-- the engine trace (src/trace, docs/ENGINE-TRACE.md): a library of its own that knows the game only through CommonLibF4,
+-- so it can one day be linked into a plugin of its own; today the plugin links it, through src/game/EngineTrace.cpp
+if is_plat("windows") then
+target("F4MPTrace")
+    set_kind("static")
+    add_deps("commonlibf4")
+    analyze()
+    add_files("src/trace/**.cpp")
+    add_headerfiles("src/trace/**.h")
+    add_includedirs("src")  -- its own headers as trace/X.h, as the plugin and the tests include them
+target_end()
+end
+
 -- client plugin, loaded into the game by F4SE (Windows and MSVC only: it needs CommonLibF4 and the game)
 if is_plat("windows") then
 target("F4Multiplayer")
@@ -125,11 +155,12 @@ target("F4Multiplayer")
         description = "Multiplayer for Fallout 4"
     })
 
-    add_deps("F4MPCommon")
+    add_deps("F4MPCommon", "F4MPTrace")
     analyze()
+    werror()
 
-    -- add src files
-    add_files("src/**.cpp")
+    -- add src files (the trace's are its own library's)
+    add_files("src/**.cpp|trace/**.cpp")
     add_headerfiles("src/**.h")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
@@ -150,6 +181,7 @@ target("F4MPServer")
     set_kind("binary")
     add_deps("F4MPCommon")
     analyze()
+    werror()
     add_files("server/**.cpp")
 
 -- fake player for testing without a second copy of the game
@@ -157,6 +189,7 @@ target("F4MPBot")
     set_kind("binary")
     add_deps("F4MPCommon")
     analyze()
+    werror()
     add_files("bot/**.cpp")
 
 -- unit tests for the protocol, the server and the game-free client logic (no game needed). Built by a
@@ -165,6 +198,7 @@ target("F4MPTests")
     set_kind("binary")
     add_deps("F4MPCommon")
     analyze()
+    werror()
     add_files("tests/**.cpp")
     if is_plat("windows") and get_config("toolchain") ~= "xwin" then
         add_files("tests/CallGuardTestHelpers.asm")  -- functions that break the calling convention, for CallGuardTests

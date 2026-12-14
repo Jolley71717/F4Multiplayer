@@ -2682,6 +2682,17 @@ namespace Protocol
 		float         daysPassed = 0.0f;  // GameDaysPassed: tells a long sleep from a short one
 		std::uint32_t worldspace = 0;     // where the weather applies (0 = inside)
 		std::uint32_t weather = 0;        // TESWeather form ID, or 0
+		// The weather change under way in the sender's sky (Sky::lastWeather, currentWeatherPct): from `outgoing` to
+		// `weather`, `transition` of the way there. Outgoing 0 and transition 1: none. Not in the session file
+		// (EncodeKeptWorldTime): a saved session starts with none.
+		std::uint32_t outgoing = 0;
+		float         transition = 1.0f;  // 0..1
+		// Where the weather applies within the worldspace: the weather region of the sender's cell (TESRegion form ID, 0 =
+		// none could be read) and where it stands (x, y), for a follower to tell whether its own weather region is the
+		// sender's (WeatherFollow::Range). Not in the session file either.
+		std::uint32_t region = 0;
+		float         x = 0.0f;
+		float         y = 0.0f;
 	};
 
 	// What a ping points at (Ping::kind).
@@ -5624,15 +5635,15 @@ namespace Protocol
 				w.U32(item);
 			}
 			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
-			std::vector<const ItemMods*> mods;
+			std::vector<const ItemMods*> worn;
 			for (const auto& entry : a_msg.mods) {
-				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
-					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-					mods.push_back(&entry);
+				if (worn.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(worn, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					worn.push_back(&entry);
 				}
 			}
-			w.U8(static_cast<std::uint8_t>(mods.size()));
-			for (const auto entry : mods) {
+			w.U8(static_cast<std::uint8_t>(worn.size()));
+			for (const auto entry : worn) {
 				w.U32(entry->item);
 				w.U16(entry->templateIndex);
 				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
@@ -6866,32 +6877,74 @@ namespace Protocol
 		return msg;
 	}
 
+	namespace detail
+	{
+		// a_change: with the weather change under way (outgoing, transition), as on the wire; without, as the session file
+		// has kept it since before there was one.
+		inline std::vector<std::uint8_t> EncodeWorldTime(const WorldTime& a_msg, MessageType a_type, bool a_change)
+		{
+			Writer w{ a_type };
+			w.U32(a_msg.playerId);
+			w.F32(a_msg.gameHour);
+			w.F32(a_msg.daysPassed);
+			w.U32(a_msg.worldspace);
+			w.U32(a_msg.weather);
+			if (a_change) {
+				w.U32(a_msg.outgoing);
+				w.F32(a_msg.transition);
+				w.U32(a_msg.region);
+				w.F32(a_msg.x);
+				w.F32(a_msg.y);
+			}
+			return w.Data();
+		}
+
+		inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data, bool a_change)
+		{
+			Reader r{ a_data };
+			r.U8();
+			WorldTime msg;
+			msg.playerId = r.U32();
+			msg.gameHour = r.F32();
+			msg.daysPassed = r.F32();
+			msg.worldspace = r.U32();
+			msg.weather = r.U32();
+			if (a_change) {
+				msg.outgoing = r.U32();
+				msg.transition = r.F32();
+				msg.region = r.U32();
+				msg.x = r.F32();
+				msg.y = r.F32();
+			}
+			if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
+				!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f || !std::isfinite(msg.transition) ||
+				msg.transition < 0.0f || msg.transition > 1.0f || !std::isfinite(msg.x) || !std::isfinite(msg.y)) {
+				return std::nullopt;
+			}
+			return msg;
+		}
+	}
+
 	inline std::vector<std::uint8_t> Encode(const WorldTime& a_msg, MessageType a_type)
 	{
-		Writer w{ a_type };
-		w.U32(a_msg.playerId);
-		w.F32(a_msg.gameHour);
-		w.F32(a_msg.daysPassed);
-		w.U32(a_msg.worldspace);
-		w.U32(a_msg.weather);
-		return w.Data();
+		return detail::EncodeWorldTime(a_msg, a_type, true);
 	}
 
 	inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data)
 	{
-		Reader r{ a_data };
-		r.U8();
-		WorldTime msg;
-		msg.playerId = r.U32();
-		msg.gameHour = r.F32();
-		msg.daysPassed = r.F32();
-		msg.worldspace = r.U32();
-		msg.weather = r.U32();
-		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
-			!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f) {
-			return std::nullopt;
-		}
-		return msg;
+		return detail::DecodeWorldTime(a_data, true);
+	}
+
+	// The server's session file's kWorldTime: without the weather change under way (it would be long over when the file is
+	// read), so the file's layout stays as it was. Reads as none under way.
+	inline std::vector<std::uint8_t> EncodeKeptWorldTime(const WorldTime& a_msg)
+	{
+		return detail::EncodeWorldTime(a_msg, MessageType::kWorldTime, false);
+	}
+
+	inline std::optional<WorldTime> DecodeKeptWorldTime(std::span<const std::uint8_t> a_data)
+	{
+		return detail::DecodeWorldTime(a_data, false);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Ping& a_msg, MessageType a_type)

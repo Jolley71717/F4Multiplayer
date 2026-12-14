@@ -1,0 +1,217 @@
+# Rig test plans
+
+A pull request's rig test, written once so it runs again on the rig with nobody at the keyboard:
+
+```bash
+bash tools/rig/runplan.sh 917                 # tools/rig/plans/917.plan, with PR 917's CI build
+bash tools/rig/runplan.sh 917 --build         # start build.yml for the PR's head first if it has no build yet
+bash tools/rig/runplan.sh --check tools/rig/plans/*.plan   # read the plans and say what each would do; touches nothing
+bash tools/rig/runplan.sh selftest            # the log checks on made-up logs
+```
+
+`runplan.sh` runs on the PC that hosts the rig. It:
+
+1. downloads the build;
+2. takes the rig (`rigq.sh take`);
+3. backs up the ini, session and save files (`backup.sh save`) and hashes the `Fallout4*.ini` files;
+4. turns the host's dev channel on;
+5. installs the build on both machines and checks its sha256 there;
+6. starts and joins both games in the plan's cell;
+7. runs the plan.
+
+Whatever happens, even a failure or Ctrl-C, it then:
+
+1. stops both games;
+2. puts the release back (default the newest in `releases.lock`, from `$STAGE/releases/<version>/`) and checks its hashes on both machines;
+3. restores the backup and checks it;
+4. frees the rig;
+5. prints about 20 lines: the verdict, each step's count, the restore, and each failure with the log lines around it.
+
+Everything else is in the run folder under `$STAGE/checks/plan-<name>-<time>`:
+
+- `results.tsv`;
+- `summary-full.txt`;
+- each step's log window;
+- `notes.txt` (the `report` lines);
+- a `timeline-<host|vm>.txt` per `timeline` line, which holds every line naming a reference, grouped by its id.
+
+The exit code is 0 for PASS, 1 for FAIL, 2 when the run could not start, and 3 for RIG (the rig, not the mod, stopped a check).
+
+## The format
+
+One directive a line. `#` starts a comment line. Words are split on blanks; `'...'` is one word taken as it is (`''` inside
+it is one `'`), so a regex goes in single quotes. Any line may end with `-- <label>`, the name the summary gives it: the rest of the line, taken as it is (apostrophes and all).
+A `$NAME` (or `${NAME}`) in a line is the value a `set` or `log` line before it gave; reading the plan refuses a name
+nothing gives first. A `run` script finds the run folder in `$PLAN_OUT`.
+Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` also take `both`.
+
+### Header (before the first step)
+
+| line | meaning |
+|---|---|
+| `title <text>` | what the plan tests |
+| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes); `--run <id>` on a `build.yml` run's build, `--release <version>` on a locked release (the regression gate). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
+| `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
+| `restore <version>` | the release put back afterwards: `latest` (the default) is the newest release in `releases.lock` |
+| `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
+
+### Steps
+
+`step <name>` starts a step. The log checks after it read that step's window: each game's plugin log since the step began.
+At the step's end, each game's new lines are also checked for `[E]` lines, asserts and hangs (`assert.sh log_check`).
+`final`, the last step if there is one, reads the whole run's log instead.
+
+| line | what it does |
+|---|---|
+| `dc <who> <command...>` | a dev-channel command; its reply is what `expect reply` reads |
+| `need <who> <command> <regex> [rejoin]` | the reply must match. With `rejoin`, the VM joins again once if it doesn't. Unmet, the rest of the step is not run (RIG) |
+| `run <script> [args...]` | a script under `tools/rig`; its output goes to the run folder, and its exit code is what `expect exit` reads |
+| `walk <who> <x> <y> [speed] [radius] [timeout] [soft]` | real movement with `walkto.sh`. If it gets stuck, it takes a 500-unit side step and tries again, twice. Never arriving stops the step (RIG); with `soft` it is a WARN and the step goes on from where the player stopped |
+| `walkrel <who> <from> <distance> <bearing> [radius] [soft]` | the same, to a point that far from `<from>`'s player. Bearing 0 is +y, 90 is +x |
+| `wait <seconds>` | waits |
+| `waitfor <who> <regex> <seconds>` | waits for a new line matching the regex. Each `waitfor` looks past the line the last one found. Never coming is a FAIL and stops the step |
+| `window <who> after <regex>` | narrows that game's window to the lines after the first match. `window <who> reset` widens it again |
+| `coc <who> <cell>` | the console's `coc`, then waits until that game is in the game again |
+| `report <who> <regex>` | never fails: how many lines match and the first of them, in the summary's notes |
+| `repeat <n>` ... `endrepeat` | the lines between, n times (inside one step) |
+
+### Checks
+
+| check | passes when |
+|---|---|
+| `expect <who> has <re>` | a line matches |
+| `expect <who> none <re>` | no line matches |
+| `expect <who> count <re> <op> <n>` | the count of matching lines compares (`== != < <= > >=`) |
+| `expect <who> order <re> <re> [...]` | lines match each regex, in that order |
+| `expect <who> before <a> <b>` | an `a` line comes before the first `b` line, if there is one |
+| `expect <who> within <s> <a> <b>` | every `a` line is followed within s seconds by a `b` line. `\1` in `b` is `a`'s first group, taken literally (a stand-in's id). The gaps are said |
+| `expect <who> spacing <re> <min> <max>` | consecutive matching lines are min to max seconds apart (two lines or more) |
+| `expect <who> quiet <a> <b>` | no `b` line between two consecutive `a` lines (two `a` lines or more) |
+| `expect <who> rising <re>` | the number in the first group never goes down |
+| `expect <who> each <a> <b>` | every id in `a`'s first group has a later line matching `b`, with `\1` as that id |
+| `expect <who> counter <name>[/1\|/2] <op> <n>` | the `name=` value in `net status` now (`/1` is the part before a `/`) |
+| `expect reply <re>` | the last `dc` reply matches |
+| `expect exit <n>` | the last `run` ended with that code |
+
+Every log check fails on an empty window. A check that read nothing never passes. A failed log check is the mod's (FAIL) and
+keeps the log lines that show why. The summary prints them for the first three failures; the rest are in `ctx/` in the run
+folder. A dev command that got no answer is the rig's (RIG), as everywhere in `assert.sh`.
+
+To prove which engine functions ran, how often and in what order, a plan turns the engine trace on, runs its scene, dumps
+it and checks its lines (`dc host enginetrace dump`, then `expect host has 'EngineTrace: <probe> on calls=[1-9]'`), or
+asks the order outright (`dc host enginetrace order <a> <b> same`, then `expect reply 'verdict=pass'`, which needs rows to judge and
+none dropped or lost: `clear` right before the scene, `off` before asking). The probes, the
+command and a whole example step are in [docs/ENGINE-TRACE.md](../../../docs/ENGINE-TRACE.md#in-a-rig-plan).
+
+Known traps:
+
+- Some `net status` counters print only once the friend has moved this session.
+- A repro script's own `REPRO:` verdict can disagree with its lines. Check the lines, not the verdict.
+- The host's Saves folder is the player's own: a plan never saves on the host.
+
+## The regression gate
+
+`tools/rig/baseline.sh` runs one plan twice on the rig: once on the last good release, then once on a candidate build. It
+compares the two result tables check by check and blocks on regressions. Running and judging it needs no person and no AI.
+
+```bash
+bash tools/rig/baseline.sh run 971                  # PR 971's build against the newest release in releases.lock
+bash tools/rig/baseline.sh run run:12345678901      # a build.yml run's build (a bare number of 7 digits or more is a run id)
+bash tools/rig/baseline.sh run pr:971 --base v0.29.10 --plan baseline   # another base release, another plan
+bash tools/rig/baseline.sh compare <dir>/base <dir>/cand   # the diff again, offline, from two saved runs: no rig, no game
+```
+
+Like `runplan.sh`, it runs on the PC that hosts the rig. A run:
+
+1. fetches and checks both builds before it takes the rig (`runplan.sh --fetch-only`). The base release's zip is checked
+   against `releases.lock` and GitHub's digest. The candidate's files are checked against the hashes its `build.yml` run
+   printed, and only the repository owner's own PRs are accepted;
+2. takes the rig once for both runs (`rigq.sh take baseline-<candidate>`) and frees it at the end, whatever happens;
+3. runs the plan (default `plans/baseline.plan`) with the base release (`runplan.sh --release`), then with the candidate
+   (`--run` or `--pr`). Both runs use `--held` and their own folder. Each run backs up and restores the inis, sessions and
+   saves and puts the release back, as every `runplan.sh` run does. Both runs use the same plan, cell, placements, walks,
+   fuzz seed and repro time cap (`REPRO_CAP=1200`). If the base run's put back fails, the gate stops there;
+4. gathers both result tables: `runplan.sh`'s own, and those of the scripts its steps ran (`smoke.sh`'s folders, a repro
+   script's `REPRO:` line). It diffs them with `baseline.awk`;
+5. runs each plan step with an INCONCLUSIVE check once more on both builds, in a plan of only those steps, and judges those
+   checks again from the rerun;
+6. writes `$STAGE/baseline/<date>-<candidate>/report.md` and prints the verdict as its last line:
+   `GATE: PASS|FAIL <n> regressions, <n> fixed, <n> inconclusive`. The exit code is 0 for PASS and 1 for anything else,
+   including a gate that could not run (the GATE line says why).
+
+The folder holds `base/` and `cand/`, each with these files:
+
+- `run/`: the `runplan.sh` folder;
+- `sub/`: the gathered script results;
+- `checks.tsv` and `metrics.tsv`;
+- `run.txt` and `runplan.rc`;
+- `rerun/`, when there was a rerun.
+
+Next to them are `diff.tsv` (every check and metric with its verdict), `rerun.plan` and `report.md`.
+
+### What each verdict means
+
+A check is one name in a step. A name recorded more than once counts as one check: FAIL if any row failed; RIG if no row
+passed or warned; otherwise WARN or PASS. 8-hex-digit reference ids in a name are ignored. HEAL and VOID rows are left out, and so
+are the install and put back sections.
+
+| base → candidate | verdict | counts |
+|---|---|---|
+| PASS → FAIL, PASS → WARN, WARN → FAIL | REGRESSION | blocks the gate |
+| not in the base → FAIL | REGRESSION | blocks the gate |
+| FAIL → PASS, FAIL → WARN | FIXED | said in the verdict |
+| RIG on either side, or not made by the candidate | INCONCLUSIVE | rerun once, then counted |
+| FAIL → FAIL | STILL-FAILING | said, not counted |
+| WARN → PASS | BETTER | said, not counted |
+| not in the base → PASS, WARN or RIG | NEW | said, not counted |
+| the same | SAME | listed in diff.tsv |
+
+The metrics come from what the checks print. `baseline.tol` gives each metric's tolerance:
+`<metric> <worse: up|down> <abs> <rel %>`. A candidate worse than the base by more than the larger of `abs` and `rel %` of
+the base's value is a REGRESSION. A candidate exactly at the tolerance is SAME. A candidate better by more than it is
+IMPROVED, which is said but not counted. A metric on one side only is MISSING, and one with no line in `baseline.tol` is
+UNCHECKED.
+
+| metric | where it comes from | tolerance |
+|---|---|---|
+| `lag_ms` | smoke's movement trace, each way (`movement ...: lag`) | 60 ms or 25 % |
+| `jitter_p95_pct` | `standin-jitter.sh`'s drawn stand-in, step speed off its average, p95, per leg | 10 or 30 % |
+| `snapBacks` | the snaps: `net status` `snapBacks=` of each game, at the end (`baseline.sh counters`) | 2 or 50 % |
+| `graphResyncs` | graph out of step: `net status` `graphResyncs=` of each game, at the end | 3 or 50 % |
+| `warn_per_min` | `[W]` lines of the steps' log checks, both games, per minute of steps | 2 or 50 % |
+| `crash_count` | the new crash logs `runplan.sh`'s end check names | 0 |
+| `frame_p50_ms`, `frame_p99_ms` | smoke's `perf after <step>` rows (frame time), each game | 0.15 / 0.5 ms or 50 % |
+
+The gate is FAIL on any regression. It is also FAIL when no check was made on both sides, and when more than
+`inconclusive_max` checks (3) are still INCONCLUSIVE after the rerun. Otherwise it is PASS. An INCONCLUSIVE check was not
+compared, so read the report's list before trusting a PASS that has some. The tolerances are loose on purpose: tighten one
+once a few reports show how much it moves between two runs of the same build.
+
+`plans/baseline.plan` is the gate's default plan: join, the movement trace, the stand-in jitter course, combat, workshop,
+quests, fuzz, and the VM's quick save and load. A whole run should take about 25 minutes per build; that is an estimate, not
+yet timed on the rig. A plan without a `pr` line runs only with `--pr`, `--run` or `--release`.
+
+`bash tools/rig/assert.sh selftest` tests the gathering and the diff on made-up result files, with no game and no VM. It
+covers every transition, each tolerance edge, the rerun and the gate's reasons.
+
+## What goes on the rig
+
+Only a DLL this repository's own GitHub builds made, never a file from anywhere else.
+
+- **A pull request's build:** `build.yml` prints the sha256 of the DLL and PDB it built in its own log (`BUILD-HASH`).
+  `runplan.sh` downloads the artifact and refuses it unless both files have exactly those hashes. Then it writes them to
+  `$STAGE/builds/dll.lock`. Only the repository owner's own pull requests are fetched; one from anyone else, or from a
+  fork, is refused.
+- **A release:** `tools/rig/releases.lock` holds each release's zip, DLL and PDB hashes. It is reviewed like any change.
+  Before it takes the rig, `runplan.sh` checks the stage's zip against that line and against GitHub's own digest of the
+  release asset. It checks the PDB as well.
+- `rigops.sh install` and `installdir` refuse any file whose sha256 is in neither lock. So a DLL put on the rig by hand,
+  downloaded from a PR, attached to an issue or built anywhere else never goes on. A local build doesn't either: push the
+  branch and let `build.yml` build it.
+
+A new release becomes the restore point by its line in `releases.lock`, which `tools/promote.ps1` writes as it makes the
+release (zip, DLL and PDB hashes); commit it in a PR once the release is published. Plans put back `latest`, the newest
+release the file names, so until that PR is merged the rig keeps putting back the release before: nothing breaks in
+between. `runplan.sh` fetches a release zip the stage lacks from the GitHub release itself and checks it against the lock
+and GitHub's digest; the PDB is never published, so `promote.ps1` copies it into the stage, and a release with no PDB
+there goes back without one (said in the summary).

@@ -278,10 +278,12 @@
   the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
   body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
   a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
-  Either way, what is drawn is not only where we put it: between our update and the frame's drawing the engine's
-  movement controller walked the body on, always forward along its heading, about 1.15 times the sender's speed times
+  Either way, what is drawn is not only where we put it: between two of our updates the engine's movement controller
+  walked the body on, always forward along its heading, about 1.15 times the sender's speed times
   the time since our update, and on about a quarter of the frames not at all (the rig's probe, 2026-11-29: found less
-  put, +9 u a frame on average at a run, whichever way the friend went). The body was drawn going back against its way on
+  put, +9 u a frame on average at a run, whichever way the friend went). (In each actor's job, +DB9C00, the engine's
+  movement step comes first and our update last, so the walk found at an update is that frame's movement step and the
+  physics after the update before; see "Engine-driven movement" below.) The body was drawn going back against its way on
   18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
   298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
   across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
@@ -313,6 +315,113 @@
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  **Engine-driven movement** (`src/game/EngineDrive.h`, game-free, tested; dev `puppetdrive move on|off`, off by default
+  until the rig compares it with the glide above; players can turn it on as *[beta] New movement for other players*,
+  `bEngineMovement`, on the menu's Friends you see page, which switches it at once as the dev command does and is read at
+  start-up after the movement step is hooked. It is this game's own: nothing of it is sent, so friends need not match).
+  Everything up to here moves a puppet against the engine: our update
+  puts it, and the engine's own step fights it. The engine moves every NPC this way (1.11.240): each actor's job
+  (+DB9C00, ID 2234149, queued by +DB2BA0) runs the movement step +C66160 -> +C66910 (ID 2229759) first: the movement
+  controller (Actor+0x318, slot 7) gives a speed, a movement direction and a turn; +D35520 and +D355C0 write the speed and
+  direction into the process (MiddleHighProcessData +0x428 and +0xC0) for the graph's channels; and
+  Actor::ApplyMovementDelta (vtable 0xAD, +CAB070) turns the actor by the turn and hands the delta, in the actor's own
+  frame (+y ahead, +x right: its unattached-cell branch moves the reference by M^T delta, M the heading's matrix from
+  +346FA0), to Actor_Move (+C76FE0), which gives the character controller the velocity delta / dt (+1896010: kept up
+  and down only in its swim state 5 and while flying; in any other state the controller's gravity and ground have the
+  height) and ends by handing the controller's place to the actor's move-finish sink (+CAC7D0). Then the animation update
+  (vtable 0x9F, +C67750), +C71F80, +DB2430 -> Actor::Update (vtable 0xCF, +C648A0: our UpdateHook), +CE1C40. So our
+  update's Actor::SetPosition is the frame's last write, not its first; and SetPosition(pos, true) (vtable 0xCA,
+  +C60B50) is the teleport path: it warps the controller, zeroes its linear velocity and the body's angular velocity,
+  clears the controller's flag bit 7 and its fall start (+0x328). Done every frame, the controller never builds a
+  fall, its ground state flickers, and anything reading its velocity sees a puppet standing.
+  With `move on`, a live puppet our update glides (a target, not held for furniture, not lying down, not its AI's turn,
+  not a dead mirror, gliding in the space it is in) has the engine's movement step run as it is, hooked at its call in
+  +C66160 (+C66160+0x120, the call's bytes checked at load; a trampoline call, not the vtable, so nothing changes for any
+  other actor), and only the movement call the step makes is given our step. So the movement controller still runs, and
+  so do the step's writes to the process (+D35520/+D355C0 the speed and direction, +D35600/+D35640/+D35680/+D356C0/+D35700
+  the rest of the rotation and its speed, +D35560 the animation speed at MiddleHighProcessData +0x42C, which
+  IMovementState's slot 6, +CB1AB0, and the save, +D02F40, read), the vtable +0x928 call and +CB0EF0, as with the mode
+  off. Our step is its path's velocity (the glide's, eased the same way) times the time since its last step, plus
+  (1 - e^(-dt/0.2 s)) of how far the engine's body is off its path, at most 240 u/s, never back against a run; that world
+  step turned into the actor's frame for its path's heading (EngineDrive::ToLocal) and given, with the turn to that
+  heading, to the engine's ApplyMovementDelta in place of the controller's (our ApplyMovementDeltaHook takes it once, no
+  hold applied); the legs' speed and direction written with the engine's own setters before it (Actor_Move reads the
+  desired speed) and after it (its motion feedback writes over them). Actor_Move and the character controller carry the
+  body, with collision, step-up, our ground and gravity and a real velocity, and our update puts it nowhere (UpdateNoAI
+  still places its 3D where the engine left it). The body's error against its path is measured on every step (it is
+  where the last physics left it, with no step of ours still to come); further off than 128 u across the ground or 160 u
+  up or down (a wall in our game the friend's lacks, a fall through), or after a 250 ms stall, our update puts it on its
+  path (the teleport path, only then), as on its first frame, after a cell change and past the glide's 256 u. Before
+  that, a jump (EngineDrive::Arrival): further off than 256 u either way (a travel, a teleport), in another space, or a
+  body the engine has not moved for us yet (its character controller new since its last step: its 3D came in or was
+  built again) is put on its path in the hook, before the engine's step runs, reference and controller both
+  (SetPosition(pos, true)), the controller's cached step cleared as the engine clears it after a warp of its own
+  (+1894D10, ID 2278188), and the step makes no movement call that frame (a second call of the step in that frame is
+  `again`); our update puts it there again, and after a jump or a new space its glide starts at rest (a fresh body
+  starts from its path's velocity). The engine's step moves the controller, not the reference: the controller's step
+  (+1896010, called by Actor_Move +C76FE0) moves it from its own position and Actor_Move's move-finish event writes where
+  it got to into the reference, so a reference put far without its controller is taken back. A jump within one space
+  (two states more than 256 u apart, MotionPath::JUMP) is never blended across, as a new space is not: the drawn state
+  stays at the state before it until the time of the state past it, and the path ends at it (MotionPath::Ahead), so
+  neither the target nor the velocity the glide eases toward runs through the ground at thousands of units a second
+  over the gap between the two stamps. Snaps are counted by
+  cause, `snaps=stall/far/farUp jumps=jump/space/fresh`, one line logged per snap (the first five, then every 50th).
+  A puppet with no 3D or controller yet (a fresh stand-in) is not given to the engine's step at all (`placedNoBody`):
+  Actor_Move returns at once with no loaded 3D. Nor does any update of the engine's run for it then, so RemotePlayers
+  puts a stand-in with no 3D at its friend's spot itself, mode on or off: the engine makes its controller where the
+  reference stands as the 3D comes in (+C5F600, from data.location). It stood where it was placed, a moment of its
+  friend's path before their travel reached it, and its 3D came in 400 to 3400 u off, for a frame. Our update
+  places it, the engine's own step run as it is, also when:
+  - the step would hold it still: +C66910's branch with a process moves it by nothing while +C74250 (ID 2229912:
+    ragdolled, knocked or getting up) says so, while reanimating (Actor+0x134 bit 0) or knocked down (knock state 6), and
+    skips the step while sitting (sit/sleep state 3); taken wider (any knock, sit or sleep state, any life state but
+    alive), `placedStill`;
+  - its friend is off the ground by JumpTell's verdict below (a jump or fall told its graph by their height, and not
+    landed; not their state's `kInAir`, which flips every 30-300 ms on flat ground), or taking off before JumpTell calls
+    the jump at a 32 u rise: their state in the air with their path over 4 u above the body, held while the state stays
+    in the air for 200 ms at most, JumpTell confirming a real jump by then (running up stairs, the path is often that
+    far above the body as the state flickers), and taken again only once the state has landed (EngineDrive::Airborne; a flicker on flat ground has no such gap, a step off a ledge has the path below):
+    the controller would drop the step's height, so a jump's arc is placed as today (with `engine air`), `placedAir`;
+  - its graph drives it (Actor+0x43C bit 8, +C67430: the step asks the movement call nothing then), `placedGraph`, its
+    legs given again after the engine's step;
+  - the step made no movement call after all (`notTaken`).
+  +C66160 has a third caller, a loop over the process lists' highActorHandles (+DA9EE0, run when ProcessLists+0x215 is
+  set; its call at +DA9FEF) with no Actor::Update after it. Each step is stamped with its engine frame (the frame timer's
+  last time), and our update takes only its own frame's. A second step in one frame (`again`) is the engine's step with
+  its movement call skipped: let through, its movement controller's walk would move the body a second time, with nothing
+  of ours to put it back, and a zero step would set the controller's velocity to nothing and stall the body. The calls from that loop are counted (`fromLoop`, by the return address of +C66160's caller).
+  A placed frame after one the engine moved glides on from where the engine left the body (EngineDrive::HandBack), not
+  from where its step was aimed. With `move on` the steps go by the time the update runs (`clock frame` is ignored), so
+  an engine frame and a placed one after it are on one clock.
+  For whoever merges the move-finish sink's height keeping (`StandInMove::Holds(putLast)` in that sink) with this:
+  Actor_Move calls the sink inside the engine's step, before our update clears `putLast`, so the first engine-moved frame
+  after a placed one would read as placed by us. Each puppet's `engineDrives` is set just before the engine's step is
+  called and cleared as it returns: the sink must leave the height of such a frame alone.
+  Its swim is the engine's as well: Actor::Update, which a puppet does not run (UpdateNoAI), is where the engine finds the
+  water (+4CAE50, ID 2200268, the cell's water height against the actor's) and calls +CA5F90 (ID 2230399: sets or clears
+  ActorState's move mode bit 0x400 and performs the swim start or stop action, returning at once when the bit already
+  matches) and gives the controller the swim state (its wanted state, +0x304, 5, not in power armor; 0 as it stops,
+  unless in the air). Our update copied the friend's move mode wholesale, bit 0x400 with it, so the call never found a
+  change and the graph never swam (kSwimming was sent and read nowhere). With `move on` the copy carries the swim bit as
+  the engine's own call last left it (each puppet's `engineSwim`, whatever the mode copied since), and +CA5F90 is called
+  as the friend's swimming (their kSwimming flag, or a mirrored NPC's move mode bit) differs from it: a friend already
+  swimming as the mode goes on is asked a start, and with the mode off the next update stops a swim the engine started.
+  A rebuilt graph swims no swim started on the old one, so `engineSwim` is cleared with it and a start is asked again.
+  +CA5F90 clears the bit before the stop action and leaves it cleared if the action is refused, and Actor::Update would
+  take a non-swimmer out of the swim state on a later frame (+C656F2); no puppet runs it, so every update with the mode on
+  puts a non-swimmer in the swim state back on the ground, the stop refused or none asked; one still wanting the swim
+  state (+0x304 5) is given the ground, or in the air the air state (as Actor::Update gives 2 leaving the water), so a
+  stop in the air, the mode's own going off included, leaves no 5 for the controller to take as it lands. Swimming, the
+  step goes up and down too. The status line (`puppetdrive`, counted afresh by each `move on` or `move off`, for all
+  puppets and for each) says what it did: frames moved, still (dt 0), not taken, again, calls from the loop, corrected,
+  snaps by cause, placed by why, the worst error of the frames moved (across the ground and up or down) and of the snaps
+  apart, and swim starts and stops performed and refused. The probe's mode column is 3 for a frame the engine moved; its
+  place and heading are then the body's, its dirReal the way the body went since the update before, engApplied the
+  length of the body's real step and realX realY that step in its own frame, against engAskX engAskY, the steps given
+  to the movement call (jitter.awk gives its signed share along them and across them). Not looked into yet: where the physics step and its
+  move-finish write fall against the actor jobs (Actor_Move's own end hands the controller's place to the sink at once),
+  and whether the main thread's physics calls for moved objects (the RunDeferredHavokPhysicsCommands phase) can overlap
+  that step.
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every
@@ -455,7 +564,8 @@
   or its cell is still on the way (the engine loads a fresh stand-in's 3D in the background: 1.0-6.6 s on the rig after fast
   travels, so 5 s took loading ones for unseen ones), and the wait starts again whenever its 3D or its cell comes or goes (a
   placement, a travel or a door, a cell coming drawn, a rebuild; a 3D that came is judged from when it came): the stand-in is
-  asked to build its 3D again (`Actor::Reset3D`, as FaceWatch asks for a head), once; still unseen that wait later it is placed
+  asked to build its 3D again (`Actor::Reset3D`, as FaceWatch asks for a head), once (a faded-out one is only said, once:
+  see the engine's actor fade below); still unseen that wait later it is placed
   again; that one, after its own wait and rebuild, is placed again plain: our default settler of their sex, without the look they picked, the ini's base, the copy of
   the base that wears their face, or their LooksMenu data, which is everything a fresh stand-in takes over from the one before
   (a reconnect alone places a fresh one with all of those, and did not help the reporter); then it is left as it is. With no
@@ -488,6 +598,21 @@
   `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`),
   and `standindraw fade` fades it out every frame, a fade spot's path, counted only within `FADE_NEAR` as a real one; `off`
   forgets what was tried but keeps each friend's budget.
+  Before that watch looks, every stand-in is kept out of the engine's actor fade (`src/game/StandInFade.h`, tested;
+  `KeepShown`). An actor is drawn at its 3D root's fade, written only by `Actor::SetAlpha` (+CDE010) from the high process's
+  fade alpha, which only `AIProcess::UpdateFade` (+D0AF70) moves, from the per-frame update and only while the process is high.
+  A high actor's 3D coming in starts a fade in from 0 (+C85560 calling +D0ADD0), so a fresh stand-in starts at fade 0; in a
+  live session (3 players) the host's stand-in, after the party teleport brought them to us, stayed at 0 for 13 minutes,
+  through a rebuild and ten fresh stand-ins, each starting the same fade. Now a stand-in in any of the engine's fades (in, out,
+  teleport in, teleport out with no door waiting on it, or normal below 1) has it ended the engine's own way (+D0B410:
+  alpha 1, state normal, UpdateAlpha). One normal at 1 with its 3D still faded within 800 units, with no invisibility and
+  script alpha 1, gets `Actor::UpdateAlpha` (vtable 0xFB) itself, once a spell: again only after a frame that needs none
+  (its 3D reached 1, it went beyond 800 units, its fade moved, it went see-through or lost its 3D). One whose process is not high, within 800 units with its
+  3D faded, has the 3D's fade set to 1. A teleport out with a door waiting (HighProcessData+0x228, which UpdateFade moves
+  the actor through as the fade ends) and the fades out to disable or delete are left alone. Each is a rate-limited line
+  with the fade's state, alpha, last applied alpha, invisibility, script alpha and process level; `net status`
+  `fades=ended/set/applied`. A faded stand-in is said once by the watch and never rebuilt or placed again: a rebuild
+  queues a 3D reset and a fresh 3D starts the same fade in from 0.
   A stand-in that goes is disabled only once the engine is done with its 3D (`DeferredDelete::Settled`, tested): its root
   watched from frame to frame while it stood (`DeferredDelete::Root`), it waits until no rebuild we asked for is on its way
   (`Actor::Reset3D` queued loads the new 3D in the background while the old one is still there: having a 3D said nothing) and
@@ -615,6 +740,17 @@
   (src/game/EffectTask.h) hooks the queue's call (2229323 at +0x92C) and skips an effect whose actor we disabled since
   (`EffectTasks::Retire` notes an actor's effects before each disable of ours) or whose controller is no longer on
   `ActiveEffectReferenceEffectController`'s vtable (`effectGuard=`, `effectsRetired=`, `effectRefreshesSkipped=` in `net status`).
+- A console command (`Console_ExecuteCommand`, 2248537, +1036250) only appends to a queue, which `Main::OnIdle` (2228917)
+  walks once a frame at +C34794 (`Console_RunQueuedCommands`, 2248538, +1036880), running each entry in place with the end
+  read once. A console `save` or `load` runs inside that walk, and with it everything we do on a save or load, so a command
+  we queued then either regrew the full queue under the running script (the crash in `OutputInfoStream::Seek`) or landed
+  past the walk's end and was destroyed unrun. Every command of ours goes through `ConsoleQueue::Run`
+  (src/game/ConsoleHold.h): inside the walk (marked by a hook on the +C34794 call) it is held and queued once the walk
+  returns; off the main thread it is handed to it. A console `load` runs on a thread of its own while the walk pumps window
+  messages (+BF98D0, +C33950), so our pre-load work runs inside the walk: what was held before a load that ended in the walk
+  is dropped, not run in the save just loaded. `consoleGuard=`, `consoleHeld=`, `consoleHeldWalks=`, `consoleHeldMost=`,
+  `consoleDropped=`, `consoleLoops=` (walks holding commands ten times in a row, warned of) and `consolePosted=` in
+  `net status`.
 - The console's `kill` (2204420, +5C03D0) kills the actor and then, when its torso part is Explodable with an absolute
   chance (BPND flags 0x08 and 0x40), reads that part's limb actor value and blasts the torso with a hit. It never checks that
   the part names a value: with none it reads through null, vanilla too. Nuka-World's flying ant swarm
@@ -746,7 +882,9 @@
     `WorkshopItemKeyword`; four a round, every 2 s, each at most every 5 s) and claims again the ones they run, which
     are not handed off meanwhile (`commanding=`, `settlerTakeovers=`). Giving a settler a job runs on the settler's
     own AI in the commanding player's game, and a mirrored settler has none. Settlers made at runtime (most
-    recruits) are not shared, so every game runs its own. A job is the commanding game's own state (the crop's or
+    recruits) are no plugin NPC: at a settlement the host owns, the host's are shared as settler spawns and a friend's own
+    are put away for the session (Shared workshop: "Settlers the host's game recruited" and "Our own runtime settlers at
+    the host's settlements"); anywhere else every game runs its own. A job is the commanding game's own state (the crop's or
     post's owner, the settler's worker flags in Papyrus) and is not sent: the friend's game sees the settler move, not
     its job, and keeps the jobs its own player gave. On the rig (2026-11-01, Sanctuary, Codsworth as the shared settler)
     the host and the joiner each gave him a crop through workshop mode, the joiner's game taking him over first
@@ -1332,7 +1470,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (no `oursThere` while lent). As they get out (2 s settled, and out of power armor) the copies are gathered from the
   frame and the player and removed (one whose name did not hold is taken from the frame by its base, never a core of the
   player's own; each not found by its name is logged with what the frame and the player hold of its base), what else of the player's own the
-  frame holds goes back to them (their cores, as many as they lost to it; their own pieces, put on from the Pip-Boy),
+  frame holds goes back to them (their own pieces, put on from the Pip-Boy; their cores never reach it, see below),
   their copy goes (found by its handle or, the engine having made it anew with its cell, by its id; one not found is put
   back under the save guard by its id and forgotten), and `kReturnFrame` says where it stands and each piece's condition:
   the owner's game wears its pieces down to that (never up), keeps a piece the borrower's game did not find as it is
@@ -1340,8 +1478,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   lost at its return), and moves its frame there once the spot is in sight (`NpcSync::MoveOwnFrame`; the server keeps the
   spot within 1024 units of the borrower's last state, or it is that state). What came back waits for as long as the
   frame has no inventory here or the owner's player is in it. Every change to an inventory goes through `OwnGear`
-  (`kLoan`), and Drops never gives a lent copy away. The core is the vanilla fusion core by its id, never other ammunition
-  stored in the frame. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
+  (`kLoan`), and Drops never gives a lent copy away. The core is a fusion core by its id, the ordinary one (00075FE4) or the no-steal one (001BBFCA) that a frame found in the world holds, each lent and given back as its own base and never turned into the other, and never other ammunition
+  stored in the frame. A copy of a friend's frame holds no core until its kit is lent, and the game's own "put a fusion core in" on activating one moves one of our player's own into it (a rig run: at the first E, before any loan; the lend then emptied the copy and the core went with it, one every ask). So as our player activates such a copy their own cores are read, each stack with its charge (the activate event, `FrameLoans::OnPlayerActivated`), and what is gone from them a moment later and stands in the copy (`FrameLoan::CoresMoved`, never more than the copy holds, never a named core: the owner's lent core is named) goes back to them at its charge (`CoresToGiveBack`), tried every frame for 3 s and again just before a lend empties the copy; a core in the copy that no activate put there is never given to them, and one left as the lend empties it is reported in the log. The log carries one line for each ask, lend, entry and exit (the cores of our player and of the copy, with the power armor battery value) and, with the dev channel only, every core our own code moves with its file and line. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
   confirms is the owner's again after 15 s, and a confirmation that comes later is taken up all the same (the kit as the
   server kept it, each piece found again by base and condition). A loan ends without a return when
   either player leaves, the spawn ends, or the borrower loads a save (`kFrameReturned` with `ended`; an ask not yet
@@ -1354,7 +1492,37 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   of a friend's frame kept near them meanwhile) and tells them the loan is over; only a borrower whose owner is gone as
   the end comes is told the owner left (`FrameLoan::SendsOut`, `SaysOwnerLeft`; the TLA+ model's fix `sendout`). A save made in a borrowed frame keeps it and notes it in the co-save's `LOAN` record;
   loaded again, the player is sent out (again until they are), the copies go, and their own pieces and cores in the
-  frame go back to them. Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
+  frame go back to them. A send-out (Papyrus `SwitchToPowerArmor(None)`) only begins the engine's exit, which the
+  player's own update carries on; one left half done, or never begun, leaves the player in the suit, and their hold of E
+  does nothing either (a 3-player session on 0.29.10: eight send-outs and a hold of E over 21 s). Still in 20 s after the
+  first send-out (`SEND_OUT_LIMIT`), the borrower's game runs the engine's own exit steps to their end at once, as it does
+  for a friend's NPC getting out of a copy (`FrameLoan::ForcesOut`, `Equipment::ForceOutOfPowerArmor`: no exit
+  animation, set down where they stand, never over an anim graph preload still loading, never on a body), every 5 s,
+  three times at most; the send-outs stop as the first is due, so none lands on it and none keeps the power armor state
+  from settling (`FrameLoan::SendsAgain`). It waits while anything else has the player: seated in
+  other furniture than the frame (a vertibird ride in the suit, where the vanilla exit refuses: forced there, the frame
+  would be put at them in the air and they set down in the seat out of it), off the ground, any menu up (dialogue, VATS,
+  a terminal, a lock, waiting, sleeping, a message box, the inventory ones) or a loading screen, or the power armor
+  state changed in the last 3 s (an exit going on by itself); a try put off so is no try (`FrameLoan::ClearToForce`).
+  Still in after the three, or 60 s after the first send-out however many ran (`TELL_STUCK_AFTER`: a state that never
+  settles runs none), the player is told so once nothing else has them: after a loan ended, to save and load (`party.frame_stuck`: the clean-up
+  after the load sends them out); in the clean-up after a load, to load a save made before they borrowed it
+  (`party.frame_stuck_save`: loading the same save again comes back round). Each try logs the player's power armor state, the exit's preload, what is drawn within
+  256 units of them and which input layers have Activate off. The engine disables every worn frame and drops its 3D
+  (`disabled=true 3d=false` in those lines is the frame being worn, not a cause), and the frame gate (`KeptOutHere`,
+  Equipment's furniture hook) is only on the way in: E held to get out activates no furniture and passes no gate of
+  ours. The owner's game holds a frame it lends persistent from the offer until the loan is over
+  (`FrameLoan::ChooseHold`, `Equipment::HoldFrame`: a promotion with the frame's own base as its owner, which the
+  engine's own promotion of a worn frame, owned by the power armor race, never meets). A frame made at runtime is not
+  persistent, and the engine frees it with its cell: as the lender walked or travelled away with the borrower beside
+  them, the frame walk found it no more, its spawn was let go and the server ended the loan, and the borrower was sent
+  out (the TLA+ model's finding 3, fix `keeplent`). Held, it stays in memory (its 3D unloaded) and shared wherever the
+  lender goes; it is let go once the loan is over, no move or put-back waits for it, and its 3D is in again, so it
+  unloads with its cell as before. A load forgets what is held without letting go (that world is gone); a save made while
+  one is lent keeps that frame persistent in the save, which is harmless (it stays in memory, as a frame once worn does,
+  and the next time that frame is lent and given back it is let go of). An offer forgotten after 15 s stays held two
+  minutes more (`FrameLoan::HOLD_AFTER_OFFER`), as the server may grant it late while the lender walks away (the model's
+  finding 4). Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
   chest, a workbench, a vendor, the floor), on neither them nor the frame as the loan ended (by name, or from the frame
   by base and mods), is forfeit, one forfeit for each copy left behind, whether the loan ended with a return, without
   one, or with the clean-up after loading a save made in the frame (`FrameLoan::MAX_FORFEITS`: at most 64, the oldest
@@ -1774,7 +1942,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   by Preston's story event, it is never started again here (NOT_RESTARTED). Not seen in a game: whether a friend's 400
   adds its removed refugees as settlers all the same is for the rig. The Castle's siege (MinDefendCastle) is no run
   shared here: the session's host decides it as its settlement attacks (below, "Settlement attacks"); its starter and
-  its waves' helper run in each game for its own run.
+  its waves' helper run in each game for its own run, and the Defenders a friend's own run makes are put away at the
+  host's Castle as any settler a friend's game made at run time at the host's settlements ("Our own runtime settlers at
+  the host's settlements", under Shared workshop): the class MinRecruit09's removal was one case of.
   *What the jobs' story event sets.* A settlement job's script (`MinRecruitQuestScript` and those extending it)
   keeps in its `OnStoryScript` whether the settlement was the player's as the job began (`startsOwned`: the
   workbench in its `Workshop` alias is owned by the player's NPC). The handler does nothing else with it and no
@@ -2136,7 +2306,8 @@ the Castle is loaded. 200 is the waves dead (DoBattleEnd, 98% of them): it compl
 whose scenes set 300 and 400 (the reward, MinRecruitQuestScript.FinishQuest), and 500 stops it. It never rolls damage.
 The host's game reports it as an attack (kReportSettlementAttack, no new message or field): rolled while the quest runs,
 underway at its 150, defended at its 200, over as it stops. A friend's game never starts the quest for the host's and
-never stops its own (its Defenders are the Castle's settlers): its own run, if it has one (the same point of the
+never stops its own (its Defenders are the Castle's settlers; at the host's Castle they are put away for the session, so the
+host's Defenders' copies are the only ones: "Our own runtime settlers at the host's settlements" under Shared workshop): its own run, if it has one (the same point of the
 story), is held while the host's run is on or the host's game has said the Castle is the host's (that holds for the
 session, as a siege waits for its fight far longer than a word or a live run is kept, until the host's game says otherwise
 or leaves). Held: its 150 is marked
@@ -2236,7 +2407,16 @@ until its stages are read for RadiantRules' Entry::attack.
   animation-driven there (we place it), so on such a refusal the flag is cleared and the replay asked once more
   (`animDrivenCleared=`).
 - A stand-in drawn before its weapon is equipped stays empty-handed with the "drawn" flag set and
-  rejects attacks, so after every equipment change it holsters and draws again.
+  rejects attacks, so after every equipment change it holsters and draws again. The likely cause: an equip
+  with the weapon out hides the weapon's bones and asks for its subgraph, and the tail of the engine's
+  `Actor::Update` shows them and plays the drawn action once it has loaded; a puppet's update (the no-AI one)
+  never reached that tail. It now runs it (dev `weapontail [on|off|bare]`, on by default; the status line's
+  `weaponTail=weapon/default/open` counts the switches it finished, open before the call and nothing of them
+  open after, and the calls that left one open); the holster-and-redraw stays until a rig run shows it is no
+  longer needed. `weapontail bare` runs the tail with the holster-and-redraw off and DrawMatch's asking again
+  off too (only the first ask for each state the friend's weapon changes to; a re-ask or a stalled state set
+  back is skipped, the first skip logged), for that run: change weapons with the weapon drawn, then attack, and
+  the stand-in should hold and fire the new weapon.
 - Gunshot: the weapon's own attack sound fields are empty for vanilla guns. The game picks the
   sound when the weapon is equipped (by its keywords, which its mods add: a suppressor or an
   automatic receiver changes it) and keeps it in the equipped item's
@@ -3277,6 +3457,20 @@ So players give each other items by dropping them, and the server decides who ha
   with a random number of the giver's game (the nonce), its mods and template combination (read as
   Equipment reads worn gear, so a legendary effect travels as the mod it is), a power armor piece's
   condition, a name the player gave it, and where it lies.
+  A move of the giver (a fast travel, a load door, a coc) clears the cells around them, and an item lying there goes
+  with its cell, out of reach until the cell loads again: a drop followed by a fast travel 166 ms later was found gone
+  and never shared. So right before every move starts, and in a frame that sees a loading screen or the drop's cell no
+  longer attached (only after it was seen attached: a fresh drop's cell doesn't read so in its first frames), each drop
+  the server hasn't answered is reported where it lies, if it wasn't already, and its item makes way at once, while its
+  cell is still there (`DropBook::SettleOf`). The server's offer then finds it gone already and confirms it
+  (`DropBook::AnswerOf`); a refusal, or the session ending before the answer, gives the item back to the giver's world
+  (where it lay if they are near it, else into their inventory). A drop whose reference was already gone when looked at
+  stays forgotten: it can't be told from one picked up again.
+  "Right before every move" is the hook `TextureWait` installs in front of `Main::OnIdle`'s call to
+  `PositionPlayerJob::Run`. That call runs every frame; its job calls `PlayerCharacter::HandlePositionPlayerRequest`,
+  which moves the player only when `queuedTargetLoc` or `queuedFlightLoc` is set (their `isValid`, read in 1.11.240's
+  code), so the drops act only in a frame where one of them is (`DropBook::MoveStarting`). Each drop that makes way so
+  logs which trigger it was: a move, a loading screen, or its cell going.
 - Not given, staying on the giver's ground in their game only (said once a session): keys, notes,
   holotapes, books, bobbleheads, magazines (everyone collects their own), quest items, an item whose base
   or a mod was made at runtime (no other game has it: `DropBook::Judge`), more than one reference holds.
@@ -4925,6 +5119,32 @@ quickstarts only. A stage play never sets changes nothing in play when marked, a
 player's own only while it is done in that game (QUICKSTART_SETS), so a stage the fight sets in play is shared as
 before.
 
+### The quest classifier's shadow mode (common/QuestClassifier.h, src/game/QuestClassifierGame.cpp)
+
+The hand rows of StageRules.h cover the four masters' quests only; a mod's quest gets none, so its stages are set in a
+friend's game whatever they do there. The quest classifier reads what a stage does from the quest's own data, as
+tools/questscan.cs reads the masters' to make most of those rows: its fragment's code, the functions it calls, the stages
+it sets and the quests it starts, as deep as they go (a C++ twin of questscan's walk, checked against it on every shared
+quest stage of the base game by the local parity test). It says whether a stage moves the player (and how, by the first
+chain that shows it), how long its fragment waits, and which factions it turns on the player. A walk cut short (too
+deep, too long, a big function entered over and over) or one that meets what it can't follow (a script that could not
+be read, parents that go round, a scene) is unknown, never "no effect".
+
+For now it only logs, and only with `bQuestClassifierShadow = true` in the ini (off by default; the menu's Game page
+sets it as *[beta] Quest classifier*, "logs its verdicts; changes nothing yet", and it takes effect at the next game
+loaded, since `OnGameLoaded` reads the switch at each load until it has run once a start of the game), once, at the first
+game loaded with it on: the engine binds quests' scripts from a queue it empties as a new or loaded game completes, so at data
+load few or none are bound, and facts read before any was make every verdict unknown. On the main thread it reads the
+game's quests, and from the VM the scripts bound to each and their properties (copied as the VM copies a variable,
+under its lock of the bound scripts); on a worker thread, each script's .pex through the game's own resource loader (the
+order of loose files and archives is the game's); then it logs one `QuestClassifier:` line for each stage of each
+shared quest of the plugins other than the four masters, 5,000 at most. Nothing is set, skipped or held by what it says.
+A stage that reaches a quest one of whose bound scripts could not be read is unknown (its fragments may be there).
+It stops at 8,000 scripts, 256 MB of facts or 2 minutes, reading included, and at quit, where it is waited for. With
+the developer channel on it also judges the masters' shared quests, sums up in one line how the verdicts stand against
+the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. A hand row will always win, and a derived verdict will never apply to
+a master's quest; the next steps switch derived verdicts on one kind at a time for modded quests.
+
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)
 
 The game's quest scripts fade the screen out and leave it so (`Game.FadeOutGame` with `abStayFaded`) until
@@ -5404,10 +5624,58 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
   (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
-  within the same day. Weather is forced only outside in the same worldspace. With no host's game here (a dedicated
+  within the same day. With no host's game here (a dedicated
   server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
   session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
   a report past it is passed on moved only as far as that goes).
+- Weather (src/game/WeatherFollow.h, WorldClock.cpp): followed only outside in the host's worldspace, and there only in
+  the host's weather region (below). The sky's
+  `currentWeather` is the incoming weather from the first frame of a change, which then fades in over that weather's own
+  transition time in game hours (`currentWeatherPct`; a radiation storm builds up over minutes), and the sky's region
+  picks a new weather whenever the current one has run its time, or at once when it isn't one of the region's. Followers
+  used to take the host's `currentWeather` at once with `Sky::ForceWeather(w, false)`: at the start of the host's slow
+  change into a radiation storm they had the whole storm under the host's clear dusk, and between reports their own
+  regions went on picking weathers. Now the report carries the change under way too (`lastWeather`, the fraction, protocol
+  `WorldTime::outgoing`/`transition`; the session file keeps the old layout without them), and the clock's keeper
+  reports a change of its weather at once (at most once a second). A follower looks at its sky every second: it forces the
+  host's weather over its region's (`Sky::SetWeather(w, override = true, ...)`, ID 2208859, +6BFB60), makes the host's
+  changes the way its game makes its own (the same transition, as long as the host's; a change of its own under way is
+  hurried), and keeps the forced weather from running out (the game lets even a forced weather go once it has run its
+  time, so `lastWeatherUpdate` is started again once a second, and moved along with the clock when the clock follows
+  the host's). What the host didn't do is put right at once (`ForceWeather(w, true)`): arriving (a join, a load, outside
+  again), a weather its own game picked, the console's `fw`. Arriving partway through a change of the host's: under
+  halfway, the weather the host's is changing from, then the whole change from its start (so it finishes up to half a
+  change after the host's); from halfway on, the host's new weather at once (up to half a change before it). A change it
+  asked for that waits on one of its own more than 20 s is made at once. Inside, or while the host is, it does nothing
+  (what it forced stays until its game lets it go, as before); outside in another land, with no report for 30 s, or at
+  the session's end (whatever the game is doing then: not only in the world), it lets its forced weather go and its
+  game's own comes back; with no sky to let it go in at the session's end, the next save out of a session does.
+  Weather regions: a worldspace's weather comes from its regions (REGN records with weather data), each over its own
+  cells, so following by worldspace alone gave a player at Sanctuary the host's Glowing Sea radiation storm (radiation
+  included), one at the Glowing Sea the host's clear Sanctuary sky, and the same for the coast's fog. The report now
+  carries the sender's weather region and where it stands (`WorldTime::region`, `x`, `y`). A cell's weather region is
+  read from its region list (`TESObjectCELL::GetRegionList`, ID 2200265): of the regions over it with weather data, an
+  override region first, then the highest priority, then the lowest form ID. A follower follows only in the host's
+  region; with none read on either side, only within 3 exterior cells (12288 units) of the host, and it lets go only
+  past 4. A move in or out counts once it has held 5 s, so walking along a region's edge doesn't switch weathers back
+  and forth. Out of the host's region its forced weather is let go and its own region's runs (the game's own change, as
+  at any region's edge); walking back in, its sky changes to the host's by a transition, as at a region's edge, not at
+  once (a load, join or trip through another land is still an arrival: at once). Limits: a weather a quest of the
+  player's forces is overwritten by the host's while it follows (as before this change), and the region is taken as
+  the engine's region lists say, not tested against every DLC worldspace. The sky's forced weather is written into saves (`overrideWeather`, read back on load), and a
+  lock of ours would follow the player into a load of that save alone. So no save holds it: just before one is written
+  (kPreSaveGame, after the session's other steps) `overrideWeather` is cleared by hand, the same weather left showing and
+  its time started again (no `ReleaseWeatherOverride`, which would have the region look again), and right after
+  (kPostSaveGame) it is set back, while the follower still follows that weather and nothing else forced one meanwhile.
+  Should a save hold it all the same (the step failed or didn't run), its co-save's `WTHR` record names the weather, and
+  after its load the lock is let go unless the session in progress wants that very weather. A forced weather in a save
+  without the record is the player's game's own (a quest, the console) and stays: builds before this one never forced
+  the host's weather over the region's. Logged (rate-limited): the keeper's `our weather sent to the session` (the form ID, a
+  transition or not), each follower's `weather ...: the host's is ..., ours had ...` (what it set, forced) and, each
+  time, `weather in|out of the host's weather region (ours ..., the host's ..., N units apart)`. `net
+  status`: `weather=` (ours, `current<-outgoing@fraction` while a change runs) `forced= hostWeather= region= hostRegion=
+  following=
+  snaps= changes= locks= releases= saveUnforces= loadReleases=` (`weatherSets=` counts snaps, changes and locks). Not tested in a game yet.
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our
@@ -5579,6 +5847,42 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   "Save: <kind> (<location>, <date>) begins (the mod's autosave after a teleport | ... | the player's or the
   game's)" and "written (N ms)", and each load "Save: loading ..." (F4SE's message data; the character's
   name, hex in the file name, is left out); a request with no save within 10 s logs a warning.
+- No save while down (`AutoSaveRules::SaveGate` and `SaveHold`, tested; `AutoSave::Install`). A save made while the
+  player is down loads with them down, and `Downed::OnGameLoaded` stands them up on the spot as if helped, so before
+  this a quicksave, a pause-menu save, a console save or the game's own autosave (opening the Pip-Boy or pausing can
+  make one) turned the bleed-out into a free revive (found with the TLA+ model of saves).
+  Now, from going down until the player stands (down, helped and getting up, or bled out until the death's load:
+  `DownRules::Self::HoldsSaves`, tested, published by `Downed` as an atomic for any thread) the game makes no save at
+  all, except the autosave the host's `bSaveOnDown` asks for as they go down, once (`SaveHold::Grant` when it is asked
+  for, used by the first autosave let through, revoked when it is taken back before a bleed-out's kill or once the
+  player is up). Up again, in the cooldown too, saves are as ever; out of a session there is no down. One gate covers
+  every save: `BGSSaveLoadManager::SaveGame` (+BF9330, id 2228036) asks `IsSavingAllowed` (id 2228045) at +0x25 before
+  anything else (before F4SE's pre-save message), and the hook there answers no on top of the engine's own answer; on
+  a no, SaveGame makes nothing, as when the engine refuses. Which save it is comes from SaveGame's caller in the save
+  manager's update (id 2228083): the autosave's commit (task 0x200, which every autosave becomes three frames after
+  its `kAutoSave`, ours, the game's or a script's) at +0x154, the quicksave's (0x400) at +0x219, save and quit's two at
+  +0x2B3 and +0x335; and the manager's quicksave and autosave made at once, not queued (id 2228041 at +0x5E, id
+  2228043 at +0xE4); each of those calls is hooked to name its kind on the thread for the gate, and any other caller
+  (the pause menu's save, the console's, a forced save) is "another". Only an autosave can be the rule's: a game
+  autosave asked for at the same moment merges into the same commit, the one save of the down. A refused save the
+  player asked for (F5, the pause menu's, the console's, save and quit) says "You can't save while you're down" on the
+  HUD (at most every 3 s); a refused autosave only logs. Save and quit while down quits without the exit save, so the
+  next game goes on from the last save before the down, as a bleed-out would. Each refusal logs "Save: <kind> refused:
+  the player is down", the rule's save "Save: an autosave while down goes ahead"; `Describe` counts both. A save that
+  began before the player went down is a save of them standing and is kept (the down is seen on the main thread
+  between frames, the save is made whole within one); one queued before and made after goes through the gate then.
+  A refused save keeps the file it was to replace (`AutoSaveRules::ForgetsReplaced`, tested). Before SaveGame, its
+  caller names the file the new save replaces in the manager's `savefileNameToDelete` (+0xE0): the quicksave, the
+  oldest autosave of the rotation, the last exit save. SaveGame deletes it once the new save is written and clears the
+  name, but a refusal at +0x25 returns with the name still set, and SaveGame's next save of any kind deleted that file:
+  F5 refused while down, helped up, a pause-menu save (which names nothing to replace), and the quicksave was gone. The
+  gate clears the name on every refusal, the engine's own too (main thread, inside SaveGame). Likewise a refused save
+  and quit keeps the last exit save's name (`exitsaveFileName`, +0x120, `AutoSaveRules::KeepsLastExitName`, tested):
+  the update records the name it saved under whatever SaveGame answered (+0x2D3 and +0x355, hooked), which would leave
+  the real last exit save's file behind for good. A refused save not named "Autosave…" also fires the engine's own
+  "can't save" event (6); whether the vanilla HUD shows its own message next to ours is a rig check.
+  All nine code sites are checked at load and by `tools/addrcheck.ps1`: if any differs (another plugin's patch), no
+  hook goes in and saves are as before, with a warning in the log.
 - Session rules (`Protocol::SessionRules`, protocol 49): the host's ini (src/game/HostRules.h; F4MPServer's
   options) sets them and the server sends them with every `Welcome`, the host's own game included, so every
   game plays by the same ones until the session ends (`sQuests`, the quests shared with the story, is one since protocol
@@ -6933,7 +7237,8 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own settlers, turrets and robots (actors) stand around the host's settlement in the friend's game; a loose object
+Not covered: our own turrets and robots (actors) stand around the host's settlement in the friend's game (our own settlers made
+at run time are put away, below; a plugin's settler is every game's); a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
 
@@ -7220,6 +7525,145 @@ for a beacon's arrival). It asserts that nothing is shared before the NPC is the
 settler and the VM hears of it as one, places a living copy where the host's settler stands and takes the settlement as one
 the host's game runs and offers Command on the copy, that the VM's save loaded alone holds no copy, that the VM has it again after a rejoin, and that the
 copy goes when the host's settler is removed.
+
+### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopSync.cpp)
+
+**What went wrong.** The section above shares the host's runtime settlers, but each friend's game still made its own at the
+same settlement, and those stood beside the host's copies. Two reports, one cause: the Castle's siege held in the friend's game
+(the host's run the shared one) still ran its own stage 10, which makes its Defenders at run time and makes them the Castle's
+settlers, so the friend saw two sets (seen on the rig); and a recruit of the friend's own world (its own save's radio beacon at a
+settlement both own) stood in the friend's game only, which the host's game never had and the host's figures never counted
+(a 0.29.4 player's report: recruits of the other player's beacon not shown, not counted). MinRecruit09's refugees were the one
+class done right already: the job is shared by its run and the friend's own refugees are removed as the owner's come
+(`Spawns::FollowedRadiantOf`, "The Minutemen's" under Spawns).
+
+**The decisions.**
+- *Who makes the recruit*: at a settlement the host owns, the host's game, alone. Its world is the session's: its beacon, its
+  daily update, its quests' stages. Each of its runtime settlers is one shared settler everywhere: a settler spawn (the section
+  above) in every friend's game, named among its settlers so a friend's workshop mode commands it by request, and counted in the
+  host's figures, which a friend's workshop bar shows ("The host's settlement figures").
+- *A friend's game's own recruit there* (its own save's beacon, its own run of a quest stage that recruits, from before the
+  session or during it): **put away for the session** (a persistent one: "No save holds one we disabled", below), not
+  handed to the host. It is of the friend's own world, which the session does not play; handed over, every friend's beacon would add recruits to the host's world on top of the host's own
+  roll. The other choice is the maintainer's to make (a friend's own recruit asks the host's game for one of its own, a new
+  request op): not built.
+- *While the host is away*: away from the settlement (in the session, elsewhere), the host's game still runs it: its runtime
+  settlers stand there in its world, unloaded, and a friend's game shows them as the host's game has them loaded (a spawn's
+  limit, above); the friend's own stay put away. Out of the session (the host left or never came), nothing is put away: the
+  friend's world is its own, and a recruit its beacon brings there stays the friend's.
+- *Leave and rejoin*: leaving shows every one of them again, standing where it was, its job and its home as its own world
+  had them; back in a session they are put away again once the host's game names its settlements (every 5 s after a
+  welcome). A save, in or out of a session, holds them standing (below).
+
+**Which actor.** In a friend's game while its pieces are put away (`PutAwayActive`: the local `bPutAwayOwnSettlements`, a
+friend's game in a session whose host is there and whose shared workshop is the rule), every actor our game made at run time
+(0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
+alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
+a turret, a brahmin or any other creature has none), no robot (a piece), not our player's companion, and no copy of a
+friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
+attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
+stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
+linked there.
+
+**How.** Disabled (the reference's `Disable`): an actor's 3D culled would still think, talk, fight and be shot. Not deleted,
+moved, unlinked or unassigned: its job, home and workshop link are its own world's and come back with it. One our player talks
+to or commands, or one in a fight, waits for a later look (never taken out of a fight). Actor's `Disable` queues the disable
+(the flag is set a moment later); a look that still sees it on gives our disable six looks (3 s) to land before asking again.
+One let go before our disable landed (the session ends, its cell detaches, in that moment) stays in the book, covered by the
+save and detach steps below, and is enabled as soon as the disable lands (checked before every frame's game work, in a session or
+out of it). One whose disable has not landed stays listed until the next load, however long, so a late landing is still
+cleared for a save and enabled. A Disable of the game's on one of our runtime actors is noted by the hook with its time; for
+ten seconds, or until a look sees the flag on, that settler is neither put away nor put away again, so a game disable
+queued just before ours is never claimed as ours.
+Shown again (`Enable`) when its workbench stops being the host's, when it is no longer listed there as such a settler (moved,
+dead, a companion now), when the session ends or the host's game goes, when the switch is turned off, and the moment it could
+be unloaded (below). The world gone (a load) forgets them untouched.
+
+**Only our own disable is undone.** One its own game's scripts switched off before we looked is never ours (we never switch
+it on). For one we hold, a Disable call by anyone but us is watched where it starts: Actor's `Disable` (its vtable slot,
+1.11.240's +C5D0D0, hooked: the engine's calls, and a script's or the console's on an actor not disabled yet), and, since a
+script's and the console's disable read the flag first and never call it on one disabled already (seen on the rig: a script's
+Disable of a put-away settler was lost and the settler stood again when the friend left), their own entry points too: the
+Papyrus natives into the same flag-checking worker, `ObjectReference.Disable`, `DisableNoWait` and `DisableLinkChain`
+(found by name in any case, on the type once it is linked; each native's object given its own copy of its vtable, its 0x17
+slots, with `MarshallAndDispatch` wrapped, the pointer swapped atomically; set up at the first look in a session;
+`DisableLinkChain` notes each reference down the chain its keyword names, as the worker walks it) and the `disable`
+command's execute function. Checked again every 10 s: if another plugin has bound one of them anew or patched the command
+since, the watch fails closed (`settlersScriptWatched=false`, nothing put away from then on). A
+Disable of the game's on one we hold makes the disable the game's (`settlersGameDisabled=`). It is then never enabled by us
+and never cleared for a save; let go, it stays as the game left it (`settlersLeftGames=`). A script of its own that enables it
+again hands it back: put away again, ours (`settlersAgain=`). If the slot does not hold what 1.11.240 holds (another plugin's
+hook), or the two natives or the command are not found, nothing is put away at all (`settlersReady=false` or
+`settlersScriptWatched=false`, a warning): a disable we cannot tell from the game's is not ours to
+make.
+
+**No save holds one we disabled, whatever unloads.** A save writes a reference's form flags, the disabled flag among them.
+Before every save (the workshop's pre-save step) the flag of each one whose disable is ours is cleared, so the save holds it
+standing, and set again at the post-save message, before anything else runs (`AfterSaveSettlers`), as SaveGuard clears and
+sets the temporary flag of what stands through a save. That reaches only what is in memory. A temporary reference is not kept:
+when its cell unloads, what the engine keeps of it goes into the cell's stored changes (disabled flag and all), out of any
+pre-save step's reach, and our handle to it dies; a save after that would hold it disabled for good. So two guards, each
+enough alone:
+- *Only a reference that cannot be unloaded while held is put away*: one with the persistent flag (1 << 10: a persistent
+  reference stays in memory wherever it goes, its 3D alone unloads), in an attached cell. Every frame, one we hold that is no
+  longer both (its quest's alias let it go, so it is temporary again; its cell detached) is let go at once, shown standing.
+- *Before its cell can go*, at the cell's pre-detach event (`CellAttachDetachEvent`, kPreDetach; a cell detaches before it
+  can unload, on fast travel, a door, walking out of the loaded grid), each one we hold in that cell whose disable is ours has
+  its flag cleared there and then, and the next frame lets it go (`settlersDetached=`). Whatever the engine stores of it from
+  then on holds it standing.
+So while it is disabled by us it is persistent, in an attached cell and reachable before a save; for a save to hold it
+disabled both guards would have to fail together. If the detach event cannot be watched, nothing is put away
+(`settlersReady=false`). A crash, or a save loaded without the plugin, has the friend's own settlers as its own world had them.
+
+The price: a settler that is a temporary reference is left standing, as before this change (`settlersTemporary=`, the first 16
+logged: `is a temporary reference: left standing`). A beacon's recruit may be one: `WorkshopParentScript.CreateActor` places it
+without forcing it persistent, so it is persistent only while an alias holds it. The Castle's Defenders are in the siege's
+aliases while it runs (read from the scripts, not seen). Whether the friend's own beacon recruits are persistent is for the rig
+to say; if most are not, the maintainer's option is to put temporary ones away too, with the pre-detach clear as their only
+guard.
+
+**What it fixes.** The Castle's siege: the friend's own Defenders (made at its 10, the Castle's settlers, in its aliases) are
+put away as they are made, so the host's Defenders' copies are the Castle's only ones, as the host's waves are the only ones
+(the siege's hold, "Settlement attacks"). A friend's own beacon recruits at the host's settlement no longer stand there, those
+that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
+the follow.
+
+**Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
+Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
+A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
+siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
+look (up to half a second standing). The friend's own world's count of that settlement (its Pip-Boy list, its own daily update)
+still counts its own settlers; the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
+while the host's game has it loaded (the spawn rule). The Disable slot, its queue, the pre-detach event coming before every
+unload, the disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being persistent, linked
+and commandable as the host's are, are read from the disassembly, the scripts and the engine's data, not seen; the friend's own
+siege's Post scenes after the host's 200 (Ronnie Shaw's) run with its Defenders put away, also unseen. The unit tests drive the
+book's save, detach and ownership work (`PutAway::Settlers` `BeforeSave`, `AfterSave`, `Detaching`, `Drop`, `Landed`, `GameDisabled`, the same
+calls `BeforeSave` and `AfterSaveSettlers` make, on a fake of the flags); that the engine writes the flags only between the two,
+that the hook sees a script's Disable and that the event comes before every unload are the rig's to show.
+
+**Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
+settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched`; the log says
+`our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
+as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
+the VM's `settlersReady=true`):
+1. The Castle's siege with both players there (console placement to the Castle, said so): each game has one set of Defenders
+   (the host's own, the VM's copies; the VM's own put away, `settlersPutAway=` the count its 10 made, `settlersTemporary=` 0
+   there); then the VM leaves and its own Defenders stand again.
+2. A recruit at the host's Sanctuary with the VM there: the host's game makes one (the `sharedws-recruit` stand-in: a settler's
+   base placed and `AddActorToWorkshopPUBLIC`); the VM's game makes its own the same way but persistent
+   (`player.cf "ObjectReference.PlaceAtMe" <base> 1 1 0 0`, then `AddActorToWorkshopPUBLIC`), which is put away within a
+   second: one settler in both games, counted in the host's figures the VM's bar shows. One made with a plain `placeatme` (a
+   temporary reference) is logged `left standing`.
+3. A save in the VM's game while its own recruit is put away, loaded alone (out of the session): the recruit stands.
+4. The VM's recruit put away, then the VM travels far (fast travel to Diamond City, or walks out until the log says the
+   Sanctuary cell detached with it: `settlersDetached=` up, `settlersGuarded=` up), saves there, quits the session and loads that
+   save alone, then goes back to Sanctuary: the recruit stands.
+5. Two of the VM's recruits put away (`settlersScriptWatched=true`), then one disabled by a script (`console
+   <ref>.cf "ObjectReference.Disable" 0`) and the other by the console (`console <ref>.disable`): `settlersGameDisabled=` up
+   by 2, a `disabled by its own game too` line for each (each entry is watched on its own: `cf` reaches only the script
+   natives' wrapper, `disable` only the command's hook); the VM leaves the session: both stay disabled
+   (`settlersLeftGames=2`), and a save then loaded alone holds both disabled. `settlersGameDisabled=0` in every other step.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

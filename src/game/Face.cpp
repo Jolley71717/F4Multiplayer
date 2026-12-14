@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/EngineRefs.h"
+#include "trace/Mark.h"
 
 namespace Face
 {
@@ -475,6 +476,8 @@ namespace Face
 		// queued. Queued, it ran in the engine's task drain (+BD7240 -> +C35690), which removes all its parts (+CA2550 ->
 		// +358900) after letting go of the scene walk's references to its nodes and before waiting for that walk: a part
 		// freed under the walk. Our frame runs after the drain's wait.
+		// The engine trace's mark (when it records): extra 1 = built at once from our frame, not queued.
+		Trace::Mark(Trace::MarkId::kReset3DQueued, a_actor->GetFormID(), 1);
 		a_actor->Reset3D(true, 0, false, 0);
 	}
 
@@ -504,6 +507,7 @@ namespace Face
 		++repairs;
 		REX::WARN("Face: our own player's head is still gone after the stand-in that took it went; asked the engine for it back");
 		constexpr auto head = static_cast<std::uint32_t>(std::to_underlying(RE::RESET_3D_FLAGS::kHead) | std::to_underlying(RE::RESET_3D_FLAGS::kFace));
+		Trace::Mark(Trace::MarkId::kReset3DQueued, player->GetFormID());
 		player->Reset3D(false, head, true, 0);
 	}
 

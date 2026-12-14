@@ -1,4 +1,5 @@
 #include "game/RadiantSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 
 #include "Config.h"
@@ -167,7 +168,7 @@ namespace RadiantSync
 		{
 			std::optional<std::size_t> index;
 			for (std::size_t i = 0; i < a_quest->aliases.size(); ++i) {
-				if (const auto alias = a_quest->aliases[i]; alias && alias->aliasID == a_alias) {
+				if (const auto alias = a_quest->aliases[static_cast<std::uint32_t>(i)]; alias && alias->aliasID == a_alias) {
 					index = i;
 					break;
 				}
@@ -181,15 +182,15 @@ namespace RadiantSync
 					}
 				}
 			}
-			std::string held;
+			std::string listed;
 			for (const auto& handle : handles) {
 				const auto ref = handle.get();
-				held += std::format("{}{:08X}{}", held.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
+				listed += std::format("{}{:08X}{}", listed.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
 			}
 			const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(a_copy);
 			const auto cell = copy ? copy->GetParentCell() : nullptr;
 			return std::format("alias at {} holds {} handle(s) [{}]; quest flags {:04X}, promotion {}; copy {}", index ? std::to_string(*index) : std::string{ "none" }, handles.size(),
-				held, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
+				listed, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
 				copy ? std::format("{}{}{} in {:08X}", copy->IsDeleted() ? "deleted " : "", copy->IsDisabled() ? "disabled " : "", copy->Get3D() ? "3D" : "no 3D", cell ? cell->GetFormID() : 0u) :
 					   std::string{ "gone" });
 		}
@@ -829,10 +830,10 @@ namespace RadiantSync
 					a_run.origin, a_run.serial, id, QuestName(a_quest), RadiantRules::INTRO_SCRIPT, RadiantRules::INTRO_STAGES[0], RadiantRules::INTRO_STAGES[1],
 					RadiantRules::INTRO_STAGES[2]);
 			}
-			const bool taken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
+			const bool introTaken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
 			                   RadiantRules::IntroTaken(*vars->marks, TakenHere(id, a_stages));
 			const auto ours = RadiantRules::Intro(RE::BSScript::get<bool>(*vars->preston), RE::BSScript::get<bool>(*vars->radio));
-			const auto set = RadiantRules::IntroToSet(a_intro, ours, taken);
+			const auto set = RadiantRules::IntroToSet(a_intro, ours, introTaken);
 			if (set == 0) {
 				return;
 			}
@@ -846,7 +847,7 @@ namespace RadiantSync
 			if (introsSet++ < LOGGED) {
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' was given by {} in their game: {} set in this game's {} too (it held {} here{})", a_run.origin,
 					a_run.serial, id, QuestName(a_quest), RadiantRules::IntroText(a_intro), RadiantRules::IntroText(set), RadiantRules::INTRO_SCRIPT, RadiantRules::IntroText(ours),
-					taken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
+					introTaken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
 			}
 		}
 
@@ -1479,7 +1480,7 @@ namespace RadiantSync
 					++it;
 					continue;
 				case RadiantRules::StopStep::kRearm:
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM).c_str());
+					ConsoleQueue::Run(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM));
 					it->rearmed = true;
 					it->stopAt = a_now + RadiantRules::STOP_REARM_WAIT;
 					++triggerRearms;
@@ -1510,7 +1511,7 @@ namespace RadiantSync
 					if (a_booksHere && !it->actors.empty()) {
 						Spawns::RemoveRunActors(it->quest, it->actors);
 					}
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", it->quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", it->quest));
 					it->directAt = a_now;
 					++triggerStoppedDirect;
 					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", it->quest,
@@ -1927,7 +1928,7 @@ namespace RadiantSync
 					// again after a plain stop. Stopped as the family's are (settled, its 1000, its made actors removed).
 					StopTriggered(quest, std::format("player {}'s run {} of it started here with other markers ({})", start.run.origin, start.run.serial, FirstDecisive(mismatches)));
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", start.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", start.quest));
 				}
 				Decline(start.quest, start.run, std::format("started here, it picked other targets ({}), so it was stopped again", FirstDecisive(mismatches)));
 				if (start.replaced) {
@@ -2158,7 +2159,7 @@ namespace RadiantSync
 					next.holders.push_back(holder.quest);
 					REX::INFO("RadiantSync: {:08X} '{}', a job of ours never given to this player, holds a target of player {}'s run {} of {:08X} '{}': stopped for theirs",
 						holder.quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(holder.quest)), a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest));
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", holder.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", holder.quest));
 				}
 				++holdersStopped;
 				next.stopping = true;
@@ -2299,7 +2300,7 @@ namespace RadiantSync
 				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
 				return;
 			}
-			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
+			ConsoleQueue::Run(std::format("stopquest {:08X}", a_start.quest));
 		}
 
 		// A friend's run, its turn come: started here with its fills, compared with this game's run of it (that run
@@ -2477,9 +2478,9 @@ namespace RadiantSync
 		void ResendChangedFills()
 		{
 			for (const auto& [id, run] : book.Ours(self)) {
-				const auto sent = sentFills.find(id);
+				const auto sentBefore = sentFills.find(id);
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-				if (sent == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sent->second) {
+				if (sentBefore == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sentBefore->second) {
 					continue;
 				}
 				SendAgain(id, run);
@@ -2529,7 +2530,7 @@ namespace RadiantSync
 				if (!placeBook.Moves(id, alias, local)) {
 					continue;
 				}
-				RE::Console::ExecuteCommand(std::format("{:08X}.moveto {:08X}", local, a_place.theirs).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.moveto {:08X}", local, a_place.theirs));
 				if (placeActorsMoved++ < LOGGED) {
 					REX::INFO("{}: this game's own {:08X} (alias {}) moved to their reference {:08X} (alias {}): this game's marker leads to where their actor stands", a_who, local,
 						alias, a_place.theirs, a_place.at);
@@ -3001,7 +3002,7 @@ namespace RadiantSync
 					// set back as it stops, or no job would roll at that trigger, or at all, here again.
 					StopTriggered(quest, "it was left hollow");
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", id));
 				}
 				RestartOwn(id, "it was left hollow (nothing stands for its objective)");
 				const char* name = QuestName(quest);

@@ -17,11 +17,15 @@
 #include "game/Spawns.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
 #include <atomic>
 #include <format>
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <source_location>
 #include <unordered_map>
 #include <utility>
 
@@ -33,6 +37,18 @@ namespace FrameLoans
 		using FrameLoan::Stage;
 
 		// ---- the borrower's side ----
+
+		// The last resort of a send-out that does not get our player out (FrameLoan::ForcesOut): the engine's exit run to its
+		// end at once, how many times and the last, and whether they were told to save and load.
+		struct Forcing
+		{
+			std::uint32_t                    forced = 0;
+			std::optional<Clock::time_point> forcedAt;
+			bool                             told = false;
+			std::optional<std::uint8_t>      state;  // the engine's power armor state as last looked at, and since when
+			Clock::time_point                stateSince{};
+			std::uint32_t                    putOff = 0;  // tries put off because something else had the player (logged once)
+		};
 
 		// The loan of a friend's frame to our player: asked for, lent, worn. One at a time (the server holds us to one).
 		struct Borrowed
@@ -54,9 +70,7 @@ namespace FrameLoans
 			std::optional<Clock::time_point> firstSentOutAt;
 			std::uint32_t                    sendOuts = 0;
 			bool                             stuckSaid = false;  // still in it SEND_OUT_LIMIT after the first: logged once
-			// Our player's own fusion cores (none of the lent ones) as they got in, by base: the engine moves one into the frame
-			// as the lent one runs down, and at most what they lost so is given back from it (GiveRest).
-			std::unordered_map<std::uint32_t, std::int32_t> ownCores;
+			Forcing                          forcing;            // and then taken out by the engine's exit (FrameLoan::ForcesOut)
 			// The instance mods each lent item's copy was made with, by slot: a lent item not found by its name is taken from our
 			// copy only as a stack of these (FrameLoan::FitsUnnamed), never our player's own piece of its base with other mods.
 			std::unordered_map<std::uint8_t, std::vector<std::uint32_t>> mods;
@@ -79,6 +93,29 @@ namespace FrameLoans
 		// the gate reads only this, which the main thread sets after each change (Publisher), and hands the rest of a
 		// press to the main thread (Press).
 		std::atomic<std::uint64_t> enterable{ 0 };
+		// Our player's own fusion cores as they activated a copy of a friend's frame (OnPlayerActivated), and which copy: the
+		// game's own "put a fusion core in" on a frame with none moves one of theirs into the copy (the rig's batch 3: at the
+		// first E, before any loan), and what moved is given back (GiveBackInserted).
+		// OnPlayerActivated runs on the thread the engine activates on, not the main one: these, and the snapshots it takes its
+		// baseline from, are read and written under activateLock.
+		std::mutex                        activateLock;
+		std::vector<FrameLoan::CoreStack> activateCores;
+		std::uint32_t                     activatedCopy = 0;
+		std::optional<Clock::time_point>  activatedAt;
+		// Our player's cores, read by the main thread every frame a copy of a friend's frame stands near them (ReadCores), the
+		// last two; frames counts the main thread's frames (Frame). An activate takes its baseline from these (FrameLoan::
+		// BaselineAt): read at the activate, the game's insert had already taken the core from our player.
+		FrameLoan::CoreSnapshots          coreSnaps{};
+		std::atomic<std::uint64_t>        frames{ 0 };
+		std::atomic<std::uint32_t>        baselinesRead{ 0 };  // activates whose baseline was a frame's read (the rest read at the activate)
+
+		void ForgetActivate()
+		{
+			std::scoped_lock l{ activateLock };
+			activatedAt.reset();
+			activatedCopy = 0;
+			activateCores.clear();
+		}
 
 		void Publish()
 		{
@@ -149,6 +186,18 @@ namespace FrameLoans
 		std::vector<PendingBack> backs;
 		constexpr auto       MOVE_LIMIT = std::chrono::minutes(30);  // a spot never come near again: it stays where it stood
 		constexpr std::size_t MAX_MOVES = 16;
+		// Our frames held in memory while lent (FrameLoan::ChooseHold), until let go of. Kept past the session's end (a frame
+		// given back far away is let go of once its cell is loaded here again), not past a load (the loaded world's frames are
+		// the save's).
+		struct HeldFrame
+		{
+			std::uint32_t       local = 0;
+			RE::ObjectRefHandle handle;
+			bool                took = false;  // the engine took the hold (Equipment::HoldFrame): it is let go of so too
+			std::optional<Clock::time_point> givenUpAt;  // its offer given up unconfirmed (LEND_WAIT): held HOLD_AFTER_OFFER more
+		};
+		std::vector<HeldFrame> heldFrames;
+		bool                   heldFull = false;  // MAX_HELD reached: logged once
 
 		// ---- everyone's ----
 
@@ -178,6 +227,7 @@ namespace FrameLoans
 			// many: the record holds only what is left (a save made now must not forfeit those at its load).
 			bool                 wornTaken = false;
 			std::size_t          taken = 0;
+			Forcing              forcing;  // still in after that: taken out by the engine's exit (FrameLoan::ForcesOut)
 
 			std::optional<Clock::time_point> outSince;  // our player first read as out of the frame (FrameLoan::CleanupDue)
 		};
@@ -202,7 +252,10 @@ namespace FrameLoans
 		std::uint32_t asked = 0, refusedHere = 0, lentHere = 0, worn = 0, returned = 0, ownerlessEnds = 0, sentOutOwnerless = 0, lentOut = 0, givenBack = 0, piecesWorn = 0, piecesKept = 0, piecesGiven = 0, movedBack = 0, cleanedUp = 0,
 		              unnamedTaken = 0,  // lent items gathered by their base, their names lost (GatherUnnamed)
 		              forfeitsTaken = 0,
-		              stuckIn = 0;  // clean-ups after a load whose send-out never got our player out (FrameLoan::TakesWornBack)
+		              stuckIn = 0,  // clean-ups after a load whose send-out never got our player out (FrameLoan::TakesWornBack)
+		              forcedOut = 0, forcedOutDone = 0, toldStuck = 0,  // FrameLoan::ForcesOut: tries, the ones that got them out, word to load
+		              framesHeld = 0, framesLetGo = 0,                 // FrameLoan::ChooseHold
+		              mendedAfterForce = 0;                            // MendAfterForce: a forced exit that left its input layer or HUD
 
 		// A notice, not again while it is the last one said a moment ago (a press is asked about more than once).
 		void Say(const std::string& a_text)
@@ -300,14 +353,11 @@ namespace FrameLoans
 			return text && !text->displayName.empty() ? std::string{ text->displayName.c_str() } : std::string{};
 		}
 
-		// The fusion core a frame runs on (Fallout4.esm's AmmoFusionCore; the console's `player.additem 75FE4`). The engine
-		// strips editor ids at runtime, so it is known by its id. Never any other ammunition: a frame holds whatever its owner
-		// stored in it (the Transfer menu), and a stack of rounds is not a core.
-		constexpr std::uint32_t FUSION_CORE = 0x00075FE4;
-
+		// The fusion cores a frame runs on (FrameLoan::IsCoreId: the ordinary one and the no-steal one a frame found in the
+		// world holds). Never any other ammunition: a frame holds whatever its owner stored in it (the Transfer menu).
 		bool IsCore(const RE::TESBoundObject* a_object)
 		{
-			return a_object && a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && a_object->GetFormID() == FUSION_CORE;
+			return a_object && a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID());
 		}
 
 		// A frame's power armor piece, or a fusion core.
@@ -351,9 +401,40 @@ namespace FrameLoans
 			return std::nullopt;
 		}
 
-		// That stack out of a_ref: gone, or into a_to (the engine's own RemoveItem, InventoryStacks).
-		void RemoveStack(RE::TESObjectREFR* a_ref, const Hit& a_hit, RE::TESObjectREFR* a_to = nullptr)
+		// How a core is known: by our id test (FrameLoan::IsCoreId), by the engine's own battery keyword test (the one the
+		// power armor code counts a core by), or both; empty if neither.
+		const char* CoreMatch(const RE::TESBoundObject* a_object)
 		{
+			if (!a_object) {
+				return "";
+			}
+			const auto type = a_object->GetFormType();
+			if (type != RE::ENUM_FORM_ID::kAMMO && type != RE::ENUM_FORM_ID::kMISC && type != RE::ENUM_FORM_ID::kALCH) {
+				return "";
+			}
+			const bool byId = type == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID());
+			const bool byKeyword = RE::PowerArmor::IsPowerArmorBattery(a_object);
+			return byId && byKeyword ? "id+battery keyword" : byId ? "id only" : byKeyword ? "battery keyword only" : "";
+		}
+
+		// A core our own code moves, logged with who moved it (the rig's log says what took the borrower's).
+		void LogCoreMove(const char* a_what, const RE::TESBoundObject* a_object, std::int32_t a_count, const std::source_location& a_at)
+		{
+			if (!Config::Get().devChannel) {
+				return;  // the dev channel only: a player's log carries one line for each ask, lend, entry and exit
+			}
+			const auto match = CoreMatch(a_object);
+			if (*match) {
+				const std::string_view file = a_at.file_name();
+				const auto             slash = file.find_last_of("/\\");
+				REX::INFO("FrameLoans: core {}: {} of {:08X} ({}), by {}:{}", a_what, a_count, a_object->GetFormID(), match, slash == std::string_view::npos ? file : file.substr(slash + 1), a_at.line());
+			}
+		}
+
+		// That stack out of a_ref: gone, or into a_to (the engine's own RemoveItem, InventoryStacks).
+		void RemoveStack(RE::TESObjectREFR* a_ref, const Hit& a_hit, RE::TESObjectREFR* a_to = nullptr, const std::source_location& a_at = std::source_location::current())
+		{
+			LogCoreMove(a_to ? "moved to our player" : "removed", a_hit.object, a_hit.count, a_at);
 			InventoryStacks::RemoveStack(a_ref, { .object = a_hit.object, .stack = a_hit.stack, .count = a_hit.count }, a_to);
 		}
 
@@ -541,20 +622,163 @@ namespace FrameLoans
 			return count;
 		}
 
-		// Our player's own fusion cores as they get in (Borrowed::ownCores): the vanilla core and each lent core's base.
-		void NoteOwnCores(RE::PlayerCharacter* a_player)
+		// Every stack of fusion cores a_ref holds that is not named (the owner's lent core always is): its base, how many,
+		// and its charge.
+		std::vector<FrameLoan::CoreStack> CoreStacksOf(RE::TESObjectREFR* a_ref)
 		{
-			borrowed.ownCores.clear();
-			borrowed.ownCores[FUSION_CORE] = CountOf(a_player, FUSION_CORE);
-			for (const auto& tag : borrowed.tags) {
-				if (tag.core) {
-					borrowed.ownCores[tag.base] = CountOf(a_player, tag.base);
+			std::vector<FrameLoan::CoreStack> out;
+			const auto                        list = a_ref ? a_ref->inventoryList : nullptr;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				if (!item.object || item.object->GetFormType() != RE::ENUM_FORM_ID::kAMMO) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					const auto extra = stack->extra.get();
+					if (!FrameLoan::IsOwnCore(item.object->GetFormID(), !NameOf(extra).empty()) || stack->count <= 0) {
+						continue;
+					}
+					out.push_back({ .base = item.object->GetFormID(),
+						.count = static_cast<std::int32_t>(stack->count),
+						.charge = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? extra->GetHealthPerc() : -1.0f });
 				}
 			}
+			return out;
 		}
+
+		// Our player's cores, read once a frame while a copy of a friend's frame stands within NEAR_COPY of them and they are out
+		// of power armor (an activate is at arm's length): the baselines an activate takes (OnPlayerActivated). Only their own
+		// fusion cores (CoreStacksOf), and only then: a frame with no copy near reads nothing.
+		constexpr float         NEAR_COPY = 1000.0f;  // a running player covers ~200 units in NEAR_LOOK frames at 30 fps
+		constexpr std::uint64_t NEAR_LOOK = 5;
+
+		void ReadCores()
+		{
+			const auto frame = frames.fetch_add(1) + 1;
+			const auto player = Player();
+			if (!player || Equipment::InPowerArmor(player)) {
+				return;
+			}
+			// Whether a copy is near, looked at every NEAR_LOOK frames (Spawns::FrameCopies goes over every copy placed); the
+			// cores, every frame while one is.
+			static bool near = false;
+			if (frame % NEAR_LOOK == 0) {
+				near = std::ranges::any_of(Spawns::FrameCopies(), [&](const RE::ObjectRefHandle& a_handle) {
+					const auto ref = a_handle.get();
+					return ref && !ref->IsDeleted() && ref->data.location.GetDistance(player->data.location) <= NEAR_COPY;
+				});
+			}
+			if (!near) {
+				return;
+			}
+			auto stacks = CoreStacksOf(player);
+			std::scoped_lock l{ activateLock };
+			FrameLoan::PushSnapshot(coreSnaps, std::move(stacks), frame);
+		}
+
+		std::string DescribeCores(const std::vector<FrameLoan::CoreStack>& a_stacks)
+		{
+			std::string text;
+			for (const auto& stack : a_stacks) {
+				text += std::format("{}{} of {:08X} at {:.3f}", text.empty() ? "" : ", ", stack.count, stack.base, stack.charge);
+			}
+			return text.empty() ? "none" : text;
+		}
+
+		// Every stack of a_ref that is a core by our id test or by the engine's battery keyword test: base, count, charge, its
+		// name if it has one, and which test took it.
+		std::string CoreLines(RE::TESObjectREFR* a_ref)
+		{
+			const auto list = a_ref ? a_ref->inventoryList : nullptr;
+			if (!list) {
+				return "no inventory";
+			}
+			std::string text;
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				const auto match = CoreMatch(item.object);
+				if (!*match) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					const auto extra = stack->extra.get();
+					const auto name = NameOf(extra);
+					const float charge = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? extra->GetHealthPerc() : -1.0f;
+					text += std::format("{}[{} of {:08X}, charge {:.3f}, {}, by {}]", text.empty() ? "" : " ", stack->count, item.object->GetFormID(), charge,
+						name.empty() ? "unnamed" : "named", match);
+				}
+			}
+			return text.empty() ? "none" : text;
+		}
+
+		float BatteryValue(RE::PlayerCharacter* a_player)
+		{
+			const auto info = RE::ActorValue::GetSingleton() ? RE::ActorValue::GetSingleton()->powerArmorBattery : nullptr;
+			return info && a_player ? static_cast<RE::ActorValueOwner*>(a_player)->GetActorValue(*info) : -1.0f;
+		}
+
+		// The rig's view of the cores: our player's and our copy's, and the power armor battery value, at one moment.
+		// One line each for an ask, a lend, an entry and an exit (a_always); every other (a core our own code moves, the copy
+		// before the lend empties it) with the dev channel only.
+		void LogCores(const char* a_when, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, bool a_always = false)
+		{
+			if (!a_always && !Config::Get().devChannel) {
+				return;
+			}
+			REX::INFO("FrameLoans: cores {}: battery value {:.2f}; our player holds {}; our copy {:08X} holds {}", a_when, BatteryValue(a_player), CoreLines(a_player), borrowed.copy, CoreLines(a_copy));
+		}
+
+		// A copy of a friend's frame our player activated: the game's own "put a fusion core in" on a frame with none (it has none
+		// until its kit is lent) may have moved one of our player's own cores into it, and the lend empties the copy, which
+		// destroyed it (the rig's batch 3: at the first E, before any loan, every time). What gone from our player since
+		// they activated it (activateCores) and stands in the copy, each at its charge and never more than the copy holds
+		// (FrameLoan::CoresMoved), goes back to them, a stack at a time (FrameLoan::CoresToGiveBack). Nothing else of the copy
+		// is touched: not a named core (the owner's, lent), and a core in a copy nobody's activate put there is not theirs.
+		// How many went back: 0 when none was found (not put in yet, or the copy cannot be changed now: our player is in it).
+		std::int32_t GiveBackInserted(std::uint32_t a_copyId)
+		{
+			const auto player = Player();
+			const auto copy = a_copyId ? SaveGuard::LookUp<RE::TESObjectREFR>(a_copyId) : nullptr;
+			if (!player || !copy || copy->IsDeleted() || PlayerIn(copy) || !Equipment::MayChange(player, OwnGear::Change::kLoan) || !Equipment::MayChange(copy, OwnGear::Change::kLoan)) {
+				return 0;
+			}
+			const auto inCopy = CoreStacksOf(copy);
+			std::vector<FrameLoan::CoreStack> before;
+			{
+				std::scoped_lock l{ activateLock };
+				before = activateCores;
+			}
+			const auto moved = FrameLoan::CoresMoved(before, CoreStacksOf(player), inCopy);
+			if (moved.empty()) {
+				return 0;
+			}
+			const auto back = FrameLoan::CoresToGiveBack(moved, inCopy);
+			std::int32_t given = 0;
+			for (const auto& stack : back.give) {
+				auto hit = FindStack(copy, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) -> std::optional<Hit> {
+					const float charge = a_extra && a_extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? a_extra->GetHealthPerc() : -1.0f;
+					return FrameLoan::IsStackOf(stack, a_object->GetFormID(), !NameOf(a_extra).empty(), charge) ? std::optional<Hit>{ Hit{} } : std::nullopt;
+				});
+				if (!hit) {
+					continue;
+				}
+				hit->count = (std::min)(hit->count, stack.count);
+				RemoveStack(copy, *hit, player);
+				given += hit->count;
+			}
+			REX::INFO("FrameLoans: our player's own cores the game put into frame {:08X} as they activated it: {}; {} given back to them", a_copyId, DescribeCores(moved), DescribeCores(back.give));
+			return given;
+		}
+
 
 		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
 		std::string DescribeAround(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy);
+		bool        InventoryBusy();
+		bool        ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what,
+				   std::string_view a_stuckText);
 
 		// The lent items no name found (Gather from the copy and from our player first), taken from our copy all the same by
 		// their base (FrameLoan::TakeUnnamed): one stack of it, one item, each, and only a stack with the mods its copy was made
@@ -613,31 +837,15 @@ namespace FrameLoans
 		}
 
 		// What of our player's own the engine moved into our copy goes back to them, once the lent items are gathered (none
-		// of those is counted): their own fusion cores, as the lent one ran down (of each base, at most as many as they have
-		// fewer of now than as they got in, and only what the copy still holds of it), and their own power armor pieces,
-		// put on the frame from the Pip-Boy in place of lent ones (those came off onto our player, and are gathered from
-		// there), which the engine puts into the frame as they get out: every piece left in it, as the lent ones are gone by
-		// now, and the copy was emptied before the kit went in (OnFrameLent), so no piece in it is from anywhere else.
-		// Nothing else of the copy goes to them: whatever more it holds goes with it.
+		// of those is counted): their own power armor pieces, put on the frame from the Pip-Boy in place of lent ones (those
+		// came off onto our player, and are gathered from there), which the engine puts into the frame as they get out: every
+		// piece left in it, as the lent ones are gone by now, and the copy was emptied before the kit went in (OnFrameLent), so
+		// no piece in it is from anywhere else. Nothing else of the copy goes to them: whatever more it holds goes with it.
+		// Their own fusion cores the game put into it as they activated it were given back then (GiveBackInserted).
 		void GiveRest(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player)
 		{
 			if (!Equipment::MayChange(a_player, OwnGear::Change::kLoan) || !Equipment::MayChange(a_copy, OwnGear::Change::kLoan)) {
 				return;
-			}
-			for (const auto& [base, before] : borrowed.ownCores) {
-				const auto lost = before - CountOf(a_player, base);
-				const auto there = CountOf(a_copy, base);
-				const auto give = (std::min)(lost, there);
-				const auto form = RE::TESForm::GetFormByID(base);
-				const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
-				if (give <= 0 || !object) {
-					continue;
-				}
-				REX::INFO("FrameLoans: {} of {:08X}, our player's own fusion cores, go from the borrowed frame back to them", give, base);
-				RE::TESObjectREFR::RemoveItemData data{ object, give };
-				data.otherContainer = a_player;
-				data.reason = RE::ITEM_REMOVE_REASON::kStoreContainer;
-				a_copy->RemoveItem(data);
 			}
 			GiveOwn(a_copy, a_player, false);
 		}
@@ -723,14 +931,12 @@ namespace FrameLoans
 			if (player && !Equipment::InPowerArmor(player)) {
 				Gather(player, borrowed.tags, found);
 			}
-			// A lent item whose name did not hold is taken from the copy by its base: never one of our player's own cores the
-			// engine moved in as the lent one ran down (GiveRest gives those back).
-			GatherUnnamed(copy.get(), player, borrowed.tags, found, borrowed.mods, [&](const FrameLoan::Tag& a_tag) {
-				const auto own = borrowed.ownCores.find(a_tag.base);
-				return own != borrowed.ownCores.end() && player ? own->second - CountOf(player, a_tag.base) : 0;
-			});
+			// A lent item whose name did not hold is taken from the copy by its base. Nothing of our player's own cores is left in
+			// the copy to be taken for it: the game put them there as they activated it, and they were given back then.
+			GatherUnnamed(copy.get(), player, borrowed.tags, found, borrowed.mods, [](const FrameLoan::Tag&) { return 0; });
 			if (copy && player) {
 				GiveRest(copy.get(), player);
+				LogCores("at the exit, after the return gave back", player, copy.get(), true);
 			}
 			// Never our player's own suit (RemotePlayers::OurFrame, Spawns' Occupied).
 			if (player && copy && player->lastUsedPowerArmor.get().get() == copy.get()) {
@@ -826,11 +1032,26 @@ namespace FrameLoans
 				.ownerHere = borrowed.owner != 0 && RemotePlayers::Has(borrowed.owner),
 				.in = PlayerIn(borrowed.copy) };
 			const auto sinceSent = borrowed.sentOutAt ? std::optional<Clock::duration>{ a_now - *borrowed.sentOutAt } : std::nullopt;
-			if (!FrameLoan::SendsOut(facts, sinceSent)) {
+			const auto player = Player();
+			// Sent out a while and still in: the last resort (FrameLoan::ForcesOut), between the send-outs.
+			if (player && borrowed.firstSentOutAt && FrameLoan::SendsOut(facts, std::nullopt)) {
+				const auto copy = CopyRef();
+				if (ForceOut(borrowed.forcing, *borrowed.firstSentOutAt, player, copy.get(), a_now, "the frame lent to us, its loan over", "party.frame_stuck")) {
+					return;  // out: the next frame goes on as for any exit (Frame: kOut, then Finish)
+				}
+			}
+			if (!FrameLoan::SendsOut(facts, sinceSent) || !player) {
 				return;
 			}
-			const auto player = Player();
-			if (!player) {
+			// No more send-outs once the forced exit is due (FrameLoan::SendsAgain): none lands on an exit a send-out just
+			// began, and none keeps the power armor state from settling for it.
+			if (borrowed.firstSentOutAt && !FrameLoan::SendsAgain(a_now - *borrowed.firstSentOutAt)) {
+				if (!borrowed.stuckSaid) {
+					borrowed.stuckSaid = true;
+					REX::WARN("FrameLoans: our player is still in {:08X}, player {}'s frame lent to us no more, {} s after the first of {} send-outs; no more send-outs, the engine's exit is next ({})",
+						borrowed.copy, borrowed.owner, std::chrono::duration_cast<std::chrono::seconds>(a_now - *borrowed.firstSentOutAt).count(), borrowed.sendOuts,
+						DescribeAround(player, CopyRef().get()));
+				}
 				return;
 			}
 			const bool first = !borrowed.firstSentOutAt;
@@ -845,10 +1066,6 @@ namespace FrameLoans
 				REX::INFO("FrameLoans: player {} is in the session and their frame (spawn {:08X}, none after our own link failed; our copy {:08X}), which our player wears, is lent to us no more; our player is sent out of it{} ({})",
 					borrowed.owner, borrowed.spawnId, borrowed.copy, sent ? "" : " (the call could not be made)", DescribeAround(player, CopyRef().get()));
 				Say(Text::Get("party.frame_loan_over"));
-			} else if (!borrowed.stuckSaid && a_now - *borrowed.firstSentOutAt >= FrameLoan::SEND_OUT_LIMIT) {
-				borrowed.stuckSaid = true;
-				REX::WARN("FrameLoans: our player is still in {:08X}, player {}'s frame lent to us no more, {} s after the first of {} send-outs ({})", borrowed.copy, borrowed.owner,
-					std::chrono::duration_cast<std::chrono::seconds>(a_now - *borrowed.firstSentOutAt).count(), borrowed.sendOuts, DescribeAround(player, CopyRef().get()));
 			}
 		}
 
@@ -994,6 +1211,7 @@ namespace FrameLoans
 					item->health = after.health;
 					hit->count = 1;
 					RemoveStack(a_frame, *hit);
+					LogCoreMove("added to the owner's frame (the return's wear)", hit->object, 1, std::source_location::current());
 					a_frame->AddObjectToContainer(hit->object, ItemCopies::ExtraFor(*item, hit->object), 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
 				}
 				++wornDown;
@@ -1065,15 +1283,24 @@ namespace FrameLoans
 			const auto middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
 			const auto seat = middle ? middle->occupiedFurniture.get() : nullptr;
 			const auto frame = Equipment::PowerArmorFrameOf(a_player);
-			std::string out = std::format("our player at ({:.0f},{:.0f},{:.0f}), in power armor={}, seated in {:08X}, frame {:08X}; the frame disabled={} 3d={}", at->x, at->y, at->z,
-				Equipment::InPowerArmor(a_player), seat ? seat->GetFormID() : 0, frame ? frame->GetFormID() : 0, a_copy && a_copy->IsDisabled(), a_copy && a_copy->Get3D() != nullptr);
+			// The engine's power armor state (2 in; 3 to 5 an exit begun and not over, 4 waiting on the preload of the exit's 3D)
+			// and that preload: an exit begun and left tells the next send-out and the hold of E nothing more. A worn frame is
+			// disabled with no 3D of its own by the engine itself: that is no sign of anything.
+			const auto process = a_player->currentProcess;
+			std::string out = std::format("our player at ({:.0f},{:.0f},{:.0f}), in power armor={} (state {}, exit preload loading={}, process {}), seated in {:08X}, frame {:08X}; the frame disabled={} 3d={} at {:.0f} units; {}",
+				at->x, at->y, at->z, Equipment::InPowerArmor(a_player), Equipment::PowerArmorState(a_player), Equipment::PowerArmorPreloadPending(a_player),
+				process ? static_cast<int>(process->processLevel) : -1, seat ? seat->GetFormID() : 0, frame ? frame->GetFormID() : 0, a_copy && a_copy->IsDisabled(), a_copy && a_copy->Get3D() != nullptr,
+				a_copy ? a_copy->data.location.GetDistance(a_player->data.location) : -1.0f, Equipment::DescribePlayerUse());
 			float         nearest = -1.0f;
 			std::uint32_t nearestId = 0;
 			bool          nearestLoaded = false;
 			int           within = 0;
 			for (const auto& handle : Spawns::FrameCopies()) {
 				const auto ref = handle.get();
-				const auto spot = ref ? SpotOf(ref.get()) : std::nullopt;
+				if (!ref || ref.get() == a_copy) {
+					continue;  // the frame they are in is no other frame in their way
+				}
+				const auto  spot = SpotOf(ref.get());
 				const float distance = spot ? RemoteEdits::Distance(*at, *spot) : -1.0f;
 				if (!(distance >= 0.0f)) {
 					continue;
@@ -1086,9 +1313,213 @@ namespace FrameLoans
 				}
 			}
 			if (nearestId == 0) {
-				return out + "; no copy of a friend's frame in its space";
+				out += "; no other copy of a friend's frame in its space";
+			} else {
+				out += std::format("; the nearest other copy of a friend's frame {:08X} {:.0f} units off (3d={}), {} within {:.0f}", nearestId, nearest, nearestLoaded, within, FrameLoan::EXIT_CLEARANCE);
 			}
-			return out + std::format("; the nearest copy of a friend's frame {:08X} {:.0f} units off (3d={}), {} within {:.0f}", nearestId, nearest, nearestLoaded, within, FrameLoan::EXIT_CLEARANCE);
+			// Everything drawn within EXIT_CLEARANCE that may stand where they step back to: frames of any kind (ours, the world's,
+			// a stand-in's copy, a friend's frame left where they got out) and actors, but our player and the frame they are in.
+			int         framesNear = 0;
+			int         actors = 0;
+			std::string near;
+			if (const auto tes = RE::TES::GetSingleton()) {
+				tes->ForEachReferenceInRange(a_player->data.location, FrameLoan::EXIT_CLEARANCE, [&](RE::TESObjectREFR* a_ref) {
+					if (!a_ref || a_ref == static_cast<RE::TESObjectREFR*>(a_player) || a_ref == a_copy || a_ref->IsDeleted() || a_ref->IsDisabled() || !a_ref->Get3D()) {
+						return RE::BSContainer::ForEachResult::kContinue;
+					}
+					const bool isFrame = Equipment::IsPowerArmorFrame(a_ref->GetObjectReference());
+					const bool isActor = a_ref->As<RE::Actor>() != nullptr;
+					if (!isFrame && !isActor) {
+						return RE::BSContainer::ForEachResult::kContinue;
+					}
+					++(isFrame ? framesNear : actors);
+					if (near.size() < 400) {
+						near += std::format(" {}{:08X}@{:.0f}", isFrame ? "frame " : "actor ", a_ref->GetFormID(), a_ref->data.location.GetDistance(a_player->data.location));
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			return out + std::format("; drawn within {:.0f}: {} frames, {} actors{}", FrameLoan::EXIT_CLEARANCE, framesNear, actors, near);
+		}
+
+		// Any menu of the game's up (every one OpenMenus knows takes the player's control: dialogue, VATS, a terminal, a lock,
+		// the wait and sleep menus, a message box, the inventory ones, the console, the pause menu), or a loading screen.
+		bool AnyMenuUp()
+		{
+			if (Hud::LoadingScreenUp()) {
+				return true;
+			}
+			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(OpenMenus::Menu::kCount); ++i) {
+				if (OpenMenus::Open(static_cast<OpenMenus::Menu>(i))) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// After a forced exit that got our player out: what the engine's own exit lets go of as its animation ends, let go of
+		// here (Equipment::MendAfterForcedExit: the exit's input layer, the power armor HUD), looked for each frame for
+		// MEND_FRAMES, as the forced steps may leave them a frame after. Said once in the log, with what was done.
+		constexpr std::uint32_t MEND_FRAMES = 180;
+
+		void MendAfterForce(RE::ObjectRefHandle a_frame, std::uint32_t a_frames)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto frame = a_frame.get();
+			if (const auto done = Equipment::MendAfterForcedExit(player, frame.get()); !done.empty()) {
+				++mendedAfterForce;
+				REX::WARN("FrameLoans: after the forced exit, what the engine's exit lets go of as its animation ends was still held, {} frames on: {}", a_frames, done);
+				return;
+			}
+			if (a_frames < MEND_FRAMES) {
+				MainThread::Post([a_frame, a_frames] { MendAfterForce(a_frame, a_frames + 1); });
+			}
+		}
+
+		// The last resort (FrameLoan::ForcesOut) of a send-out that has not got our player out of a_copy since a_firstSentOut:
+		// the engine's exit run to its end at once (Equipment::ForceOutOfPowerArmor), or, after MAX_FORCES of those or
+		// TELL_STUCK_AFTER since the first send-out, word of what to do (a_stuckText). Called every frame while they are being
+		// sent out: it follows the engine's power armor state, and puts a try off while anything else has them
+		// (FrameLoan::ClearToForce: a try put off is no try). a_what: which frame, for the log. True: out.
+		bool ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what,
+			std::string_view a_stuckText)
+		{
+			if (!a_player || !a_copy) {
+				return false;
+			}
+			const auto state = Equipment::PowerArmorState(a_player);
+			if (!a_forcing.state || *a_forcing.state != state) {
+				a_forcing.state = state;
+				a_forcing.stateSince = a_now;
+			}
+			using CharacterState = RE::IMovementState::CHARACTER_STATE;
+			const auto middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
+			const auto seat = middle ? middle->occupiedFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			FrameLoan::ForceFacts facts{ .sinceFirst = a_now - a_firstSentOut,
+				.forced = a_forcing.forced,
+				.sinceForced = a_forcing.forcedAt ? std::optional<Clock::duration>{ a_now - *a_forcing.forcedAt } : std::nullopt,
+				.told = a_forcing.told,
+				// Fallout 4 has no mount for the player: a vertibird's seat, the one ride there is, is furniture.
+				.otherSeat = seat && seat.get() != a_copy,
+				.offGround = static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState() != CharacterState::kOnGround,
+				.menu = AnyMenuUp(),
+				.steady = a_now - a_forcing.stateSince };
+			const auto since = std::chrono::duration_cast<std::chrono::seconds>(a_now - a_firstSentOut).count();
+			// Said once in the log, the first time a try that was due waits on something else having our player.
+			auto putOff = facts;
+			putOff.otherSeat = putOff.offGround = putOff.menu = false;
+			if (!FrameLoan::ClearToForce(facts) && FrameLoan::ForcesOut(putOff) != FrameLoan::Force::kNone && a_forcing.putOff++ == 0) {
+				REX::INFO("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out; the engine's exit waits while {}{}{} ({})", a_copy->GetFormID(), a_what, since,
+					facts.otherSeat ? std::format("they sit in {:08X} ", seat->GetFormID()) : std::string{}, facts.offGround ? "they are off the ground " : "", facts.menu ? "a menu is up" : "",
+					DescribeAround(a_player, a_copy));
+			}
+			switch (FrameLoan::ForcesOut(facts)) {
+			case FrameLoan::Force::kNone:
+				return false;
+			case FrameLoan::Force::kForce:
+				{
+					if (Equipment::PowerArmorFrameOf(a_player).get() != a_copy) {
+						return false;  // seated in it and not all the way in yet: the next frame
+					}
+					const auto around = DescribeAround(a_player, a_copy);
+					const auto result = Equipment::ForceOutOfPowerArmor(a_player, a_copy);
+					const bool out = result == Equipment::ExitResult::kOut;
+					// One put off by a preload still loading counts too (a preload takes well under FORCE_EVERY): a preload that
+					// never loads still ends in the word to save and load.
+					++a_forcing.forced;
+					a_forcing.forcedAt = a_now;
+					++forcedOut;
+					forcedOutDone += out ? 1 : 0;
+					if (out) {
+						MendAfterForce(a_copy->GetHandle(), 0);  // at once, while the copy surely stands; then a frame at a time
+					}
+					REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out; the engine's exit is run to its end at once (try {} of {}): {}, power armor state {} now ({})", a_copy->GetFormID(), a_what,
+						since, a_forcing.forced, FrameLoan::MAX_FORCES,
+						out                                               ? "out" :
+						result == Equipment::ExitResult::kWaiting         ? "an anim graph preload of theirs is still loading; tried again" :
+						result == Equipment::ExitResult::kRefused         ? "refused (not all the way in, a body, or not ours to change)" :
+						                                                    "still in",
+						Equipment::PowerArmorState(a_player), around);
+					return out;
+				}
+			case FrameLoan::Force::kTellStuck:
+				a_forcing.told = true;
+				++toldStuck;
+				REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out and {} runs of the engine's exit (power armor state {}, unchanged {} ms); they are told so ({}) ({})",
+					a_copy->GetFormID(), a_what, since, a_forcing.forced, state, std::chrono::duration_cast<std::chrono::milliseconds>(facts.steady).count(), a_stuckText,
+					DescribeAround(a_player, a_copy));
+				Say(Text::Get(a_stuckText));
+				return false;
+			}
+			return false;
+		}
+
+		// ---- our frames held while lent (FrameLoan::ChooseHold) ----
+
+		bool IsLent(std::uint32_t a_local)
+		{
+			return std::ranges::any_of(lent, [&](const auto& a_entry) { return a_entry.second.local == a_local; });
+		}
+
+		bool Waits(std::uint32_t a_local)
+		{
+			return std::ranges::any_of(moves, [&](const Move& a_move) { return a_move.local == a_local; }) ||
+			       std::ranges::any_of(backs, [&](const PendingBack& a_back) { return a_back.local == a_local; });
+		}
+
+		// Each frame of ours lent or offered is held in memory (Equipment::HoldFrame) so that its cell unloading as our player
+		// goes away frees it no more, and with it the spawn and the loan; each held one is let go of once its loan is over,
+		// nothing waits for it, an offer of it given up is HOLD_AFTER_OFFER old (a late grant), and its 3D is in.
+		void UpdateHeld(Clock::time_point a_now)
+		{
+			for (const auto& [spawnId, loan] : lent) {
+				const auto it = std::ranges::find_if(heldFrames, [&](const HeldFrame& a_held) { return a_held.local == loan.local; });
+				if (it != heldFrames.end()) {
+					it->givenUpAt.reset();  // lent again (the late confirm): held for this loan now
+				}
+				if (FrameLoan::ChooseHold(it != heldFrames.end(), true, Waits(loan.local), false) != FrameLoan::FrameHold::kKeep) {
+					continue;
+				}
+				const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(loan.local);
+				if (!frame || frame->IsDeleted() || !Equipment::IsPowerArmorFrame(frame->GetObjectReference())) {
+					continue;
+				}
+				if (heldFrames.size() >= FrameLoan::MAX_HELD) {
+					if (!heldFull) {
+						heldFull = true;
+						REX::WARN("FrameLoans: {} of our frames are held already; our frame {:08X}, lent to player {}, is not, and its loan ends if its cell unloads", heldFrames.size(), loan.local, loan.borrower);
+					}
+					continue;
+				}
+				const bool wasPersistent = Equipment::IsPersistent(frame);
+				const bool took = Equipment::HoldFrame(frame);
+				heldFrames.push_back({ .local = loan.local, .handle = frame->GetHandle(), .took = took });
+				++framesHeld;
+				REX::INFO("FrameLoans: our frame {:08X}, lent to player {}, is held in memory while it is lent ({}; persistent before={} now={})", loan.local, loan.borrower,
+					took ? "the engine took the hold" : "the engine refused the hold: its loan ends if its cell unloads", wasPersistent, Equipment::IsPersistent(frame));
+			}
+			std::erase_if(heldFrames, [&](const HeldFrame& a_held) {
+				const auto frame = a_held.handle.get();
+				if (!frame || frame->IsDeleted() || frame->GetFormID() != a_held.local) {
+					REX::INFO("FrameLoans: our frame {:08X}, held while lent, is gone (scrapped or deleted); nothing to let go of", a_held.local);
+					return true;
+				}
+				const auto sinceGivenUp = a_held.givenUpAt ? std::optional<Clock::duration>{ a_now - *a_held.givenUpAt } : std::nullopt;
+				const auto hold = FrameLoan::ChooseHold(true, IsLent(a_held.local), Waits(a_held.local), frame->Get3D() != nullptr, sinceGivenUp);
+				if (hold != FrameLoan::FrameHold::kLetGo) {
+					return false;
+				}
+				// The engine's answer is whether no owner is left holding the frame: one something else holds too (a quest
+				// alias) stays persistent, ours taken off all the same.
+				const bool last = a_held.took && Equipment::LetGoOfFrame(frame.get());
+				++framesLetGo;
+				REX::INFO("FrameLoans: our frame {:08X} is lent no more and is let go of ({}; persistent now={})", a_held.local,
+					!a_held.took ? "it was never held" : last ? "nothing else holds it" : "something else holds it too", Equipment::IsPersistent(frame.get()));
+				return true;
+			});
+			if (heldFrames.size() < FrameLoan::MAX_HELD) {
+				heldFull = false;
+			}
 		}
 
 		// The send-out did not get our player out (FrameLoan::TakesWornBack): the lent items on them are taken off them where
@@ -1123,7 +1554,13 @@ namespace FrameLoans
 				if (FrameLoan::TakesWornBack(sinceFirst, job.wornTaken) && !InventoryBusy()) {  // put off while a menu shows their inventory
 					TakeWornBack(job, player, copy, a_now);
 				}
-				if (!job.asked || a_now - job.askedAt >= SEND_OUT_AGAIN) {
+				// Still in after that: the last resort (FrameLoan::ForcesOut), between the send-outs.
+				if (job.asked && ForceOut(job.forcing, job.firstAskedAt, player, copy, a_now, "the frame a loaded save had them in", "party.frame_stuck_save")) {
+					return;  // out: the next frame goes on as for any exit
+				}
+				// No more send-outs once the forced exit is due (FrameLoan::SendsAgain): none lands on an exit a send-out just
+				// began, and none keeps the power armor state from settling for it (TakeWornBack logs the moment they stop).
+				if (!job.asked || (FrameLoan::SendsAgain(a_now - job.firstAskedAt) && a_now - job.askedAt >= SEND_OUT_AGAIN)) {
 					const bool first = !job.asked;
 					job.asked = true;
 					job.askedAt = a_now;
@@ -1358,6 +1795,7 @@ namespace FrameLoans
 					outgoing.push_back(Protocol::Encode(Protocol::FrameBorrow{ 0, a_spawnId }, Protocol::MessageType::kBorrowFrame));
 					++asked;
 					REX::INFO("FrameLoans: asking player {} for their frame {:08X} (our copy {:08X})", a_owner, a_spawnId, a_local);
+					LogCores("at the ask", Player(), frame, true);
 					Say(Text::Format("party.frame_asking", { { "player", name } }));
 					return;
 				}
@@ -1376,6 +1814,37 @@ namespace FrameLoans
 				return;
 			}
 		}
+	}
+
+	void OnPlayerActivated(const RE::TESObjectREFR* a_target)
+	{
+		if (!a_target) {
+			return;
+		}
+		const auto local = a_target->GetFormID();
+		if (Spawns::CopyIdOf(local) == 0 || Spawns::FrameCopyOwnerOf(local) == 0) {
+			return;  // not a copy of a friend's frame
+		}
+		std::scoped_lock l{ activateLock };
+		if (activatedAt && activatedCopy == local) {
+			return;  // a press again before the first's is settled: the first read is the one before the game put anything in
+		}
+		// Our player's own cores before they activated it (before the game's own "put a core in", which moves one into a frame
+		// with none, and is made before this event reaches us): what is gone from them a moment later and stands in the copy
+		// was put there by it (GiveBackInserted). The main thread's read from a frame before this one; none recent, read now.
+		const bool fromReads = [&] {
+			if (auto base = FrameLoan::BaselineAt(coreSnaps, frames.load())) {
+				activateCores = std::move(*base);
+				++baselinesRead;
+				return true;
+			}
+			activateCores = CoreStacksOf(Player());
+			return false;
+		}();
+		REX::INFO("FrameLoans: our player's cores before they activated {:08X}: {} ({})", local, DescribeCores(activateCores),
+			fromReads ? "the most the reads near the copy saw" : "no read near a copy in the last 10 s: read at the activate");
+		activatedCopy = local;
+		activatedAt = Clock::now();
 	}
 
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner)
@@ -1566,6 +2035,15 @@ namespace FrameLoans
 		// goes in, should it go again. Our copy was emptied as it was placed (RemotePlayers' PlaceCopy), long before a press
 		// could ask for it; this takes what got in since.
 		const bool hadList = copy->inventoryList != nullptr;
+		// Our player's own cores the game put into it as they activated it go back to them before it is emptied (the lend
+		// emptying them was the loss: the rig's batch 3). None then in it is theirs: any other is reported, and emptied as before.
+		if (GiveBackInserted(copy->GetFormID()) > 0) {
+			ForgetActivate();
+		}
+		if (const auto left = CoreStacksOf(copy.get()); !left.empty()) {
+			REX::WARN("FrameLoans: our copy {:08X} still holds {} as it is emptied for a lend; nothing says it came from our player", copy->GetFormID(), DescribeCores(left));
+		}
+		LogCores("our copy before the lend empties it", Player(), copy.get());
 		const auto emptied = InventoryStacks::RemoveAllBut(copy.get(), [](RE::TESBoundObject*, RE::ExtraDataList*) { return false; });
 		const auto owner = RemotePlayers::NameOf(a_lending.ownerId);
 		bool       coreMade = false;
@@ -1596,6 +2074,7 @@ namespace FrameLoans
 			if (const auto mods = ModsOf(object, extra.get())) {
 				borrowed.mods[item.slot] = *mods;
 			}
+			LogCoreMove("added to our copy (the lent kit)", object, 1, std::source_location::current());
 			copy->AddObjectToContainer(object, extra, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
 			borrowed.tags.push_back({ .slot = item.slot, .base = item.base, .name = made.name, .core = item.core });
 		}
@@ -1608,6 +2087,7 @@ namespace FrameLoans
 				return FrameLoan::IsTagged(a_tag, a_object->GetFormID(), NameOf(a_extra)) ? std::optional<Hit>{ Hit{} } : std::nullopt;
 			}).has_value();
 		});
+		LogCores("our copy before the lend drops the strays (what is not the kit)", Player(), copy.get());
 		const auto strays = InventoryStacks::RemoveAllBut(copy.get(), [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) {
 			return FrameLoan::KeepsAfterLend(borrowed.tags, a_object->GetFormID(), NameOf(a_extra), allNamed);
 		});
@@ -1617,7 +2097,8 @@ namespace FrameLoans
 		borrowed.since = Clock::now();
 		borrowed.lentAt = borrowed.since;
 		++lentHere;
-		REX::INFO("FrameLoans: player {} lent us frame {:08X}; {} of its {} items are in our copy {:08X} ({} stacks taken out before{}, {} after)", a_lending.ownerId, a_lending.spawnId, borrowed.tags.size(),
+		LogCores("as the frame was lent", Player(), copy.get(), true);
+		REX::INFO("FrameLoans: player {} lent us frame {:08X}; {} of its {} items are in our copy {:08X} (our copy's own base container emptied before the kit went in: {} stacks{}; {} left over after)", a_lending.ownerId, a_lending.spawnId, borrowed.tags.size(),
 			a_lending.kit.size(), borrowed.copy, emptied, hadList ? "" : ", which had no inventory list", strays);
 		// Read back at once: each copy made must be found by its name, as the return finds it (Gather).
 		for (const auto& tag : borrowed.tags) {
@@ -1684,6 +2165,21 @@ namespace FrameLoans
 		if (cleanup) {
 			RunCleanup(now);
 		}
+		// A core of our player's the game put into a copy they activated is given back as soon as it is in, tried every frame
+		// for 3 s after the activate (FrameLoans' GiveBackInserted).
+		ReadCores();
+		std::optional<Clock::time_point> since;
+		std::uint32_t                    which = 0;
+		{
+			std::scoped_lock l{ activateLock };
+			since = activatedAt;
+			which = activatedCopy;
+		}
+		if (since) {
+			if (GiveBackInserted(which) > 0 || now - *since > std::chrono::seconds(3)) {
+				ForgetActivate();
+			}
+		}
 		if (borrowed.stage != Stage::kNone) {
 			const auto copy = CopyRef();
 			const FrameLoan::WearFacts facts{ .copyThere = copy && !copy->IsDeleted(), .in = PlayerIn(borrowed.copy), .inArmor = Equipment::InPowerArmor(Player()) };
@@ -1705,7 +2201,7 @@ namespace FrameLoans
 					++worn;
 					REX::INFO("FrameLoans: our player got into {:08X}, player {}'s frame lent to us; it holds {} of {} lent items by name, our player {}", borrowed.copy, borrowed.owner,
 						SeenIn(live, borrowed.tags).slots.size(), borrowed.tags.size(), SeenIn(Player(), borrowed.tags).slots.size());
-					NoteOwnCores(Player());
+					LogCores("as our player got in", Player(), live, true);
 				}
 				borrowed.stage = Stage::kWorn;
 				borrowed.since = now;
@@ -1718,6 +2214,7 @@ namespace FrameLoans
 				}
 				break;
 			case FrameLoan::Step::kOut:
+				LogCores("right after getting out", Player(), live);
 				borrowed.stage = Stage::kOut;
 				borrowed.since = now;
 				break;
@@ -1757,6 +2254,12 @@ namespace FrameLoans
 				return false;
 			}
 			REX::INFO("FrameLoans: our frame {:08X} offered to player {} was never confirmed; ours again", a_entry.first, a_entry.second.borrower);
+			// Held a while yet: the server may grant it late (FrameLoan::ChooseHold, HOLD_AFTER_OFFER).
+			for (auto& held : heldFrames) {
+				if (held.local == a_entry.second.local) {
+					held.givenUpAt = now;
+				}
+			}
 			return true;
 		});
 		// Ours given back while it had no inventory here, or our player was in it: what came back put on it once it can be,
@@ -1838,6 +2341,8 @@ namespace FrameLoans
 			}
 			return true;
 		});
+		// Ours lent held in memory, let go of once the loan and what waits for the frame are over.
+		UpdateHeld(now);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -1872,6 +2377,9 @@ namespace FrameLoans
 		lent.clear();
 		backs.clear();
 		moves.clear();
+		// The world they are held in goes with the load: nothing is let go of (a save made while one was held keeps it held).
+		heldFrames.clear();
+		heldFull = false;
 	}
 
 	void OnGameLoaded()
@@ -1886,6 +2394,8 @@ namespace FrameLoans
 		lent.clear();
 		moves.clear();
 		backs.clear();  // the frames they were for are the loaded world's now
+		heldFrames.clear();
+		heldFull = false;
 		std::optional<FrameLoan::Record> record;
 		{
 			std::scoped_lock l{ recordLock };
@@ -1951,8 +2461,10 @@ namespace FrameLoans
 
 	std::string Describe()
 	{
-		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} sentOut={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{}",
+		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} sentOut={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{} forced={}/{} mended={} toldStuck={} framesHeld={} (held={} letGo={})",
 			static_cast<int>(borrowed.stage), borrowed.spawnId, borrowed.copy, borrowed.tags.size(), borrowed.held.size(), borrowed.ownerless, lent.size(), lentTo.size(), moves.size(), backs.size(), asked, refusedHere, lentHere, worn, returned, ownerlessEnds, sentOutOwnerless,
-			piecesGiven, unnamedTaken, forfeited.size(), forfeitsTaken, sweepStuck ? " (stuck)" : "", lentOut, givenBack, piecesWorn, piecesKept, movedBack, cleanedUp, stuckIn, cleanup && cleanup->waitingOut ? " (sending out)" : "");
+			piecesGiven, unnamedTaken, forfeited.size(), forfeitsTaken, sweepStuck ? " (stuck)" : "", lentOut, givenBack, piecesWorn, piecesKept, movedBack, cleanedUp, stuckIn, cleanup && cleanup->waitingOut ? " (sending out)" : "",
+			forcedOutDone, forcedOut, mendedAfterForce, toldStuck, heldFrames.size(), framesHeld, framesLetGo) +
+		       std::format(" baselines={}", baselinesRead.load());
 	}
 }
