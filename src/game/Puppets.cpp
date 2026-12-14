@@ -27,7 +27,6 @@
 #include "game/StandInMove.h"
 #include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
-#include "game/TextureFlush.h"
 
 #include "MainThread.h"
 #include "Protocol.h"
@@ -3643,10 +3642,9 @@ namespace Puppets
 			REX::WARN("Puppets: no room for the movement step's hook ({} bytes free); puppetdrive move stays off", trampoline.free_size());
 			return;
 		}
-		const auto                  site = MOVE_STEP_CALLER.address() + MOVE_STEP_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != MOVE_STEP.address()) {
+		const auto site = MOVE_STEP_CALLER.address() + MOVE_STEP_CALL;
+		// The engine's movement step, or another plugin's hook of this call (ours goes in front of it and calls it, docs/HOOKS.md).
+		if (!HookChain::Note(HookChain::AtCall(site, MOVE_STEP.address()), "Puppets: the actor's movement step")) {
 			REX::WARN("Puppets: the actor's step doesn't call the movement step where 1.11.240 does (another plugin's patch?); left as it is, puppetdrive move stays off");
 			return;
 		}
