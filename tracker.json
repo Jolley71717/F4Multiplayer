@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T14:30:23+00:00",
+ "updated": "2026-12-14T14:31:39+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4459,8 +4459,8 @@
    "title": "A raider run by another game ignores the player standing next to it (and offers Talk in their game)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "PR 999 reviewed; rig test next",
+   "stage": 4,
+   "note": "Rig-tested: a friend's hit on an NPC the host runs makes it fight back",
    "pr": 999
   },
   {
