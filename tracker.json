@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T16:06:18+00:00",
+ "updated": "2026-12-14T16:09:05+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1317,6 +1317,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Being built for 0.19.0"
+  },
+  {
+   "id": "5jo8d",
+   "title": "Engine trace: each dump overwrites the ring CSV, so an earlier step's per-call rows (caller, thread, extra) are lost when a later step dumps",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "5kid",
