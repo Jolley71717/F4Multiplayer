@@ -36,6 +36,12 @@ engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued` (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
 reserved for when the plugin holds 3D drops).
 
+For a friend's loot put into our world at once (InventoryNow): `TESObjectREFR_RemoveItem` +500BA0 (ID 2200919: every
+reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TESObjectREFR_AddInventoryItem` +502C70
+(2200949, extra: the item) and `TemplateItems_CreateInstanceData` +2550F0 (2189244, an item's instance built from its
+template; tag: the item). The first two's tag is the reference, a container or an actor; none is filtered. All three are counted, not in the default
+ring (a cell's load fills many inventories): a plan names them with `ring`.
+
 ### How a probe runs
 
 An entry, call or slot stub never wraps the engine's function. It saves every volatile register and the flags, calls
