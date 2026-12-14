@@ -1787,7 +1787,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
   A copy's parts (NpcSync `ApplyActorMods`) wait out a fight read as a hit on it lately or its weapon out, not the engine's
   combat flag: a puppet's combat update is never run, so a hit leaves IsInCombat set for good and its parts never came.
-- *A fight that was won stays won (src/game/QuestAliasDeaths.h, kQuestAliasDeaths 203, 0.31.0, GitHub #771).* A
+- *A fight that was won stays won (src/game/QuestAliasDeaths.h, kQuestAliasDeaths 205, 0.31.0, GitHub #771).* A
   created alias makes its creature as its quest starts. The alias fill's created case (+675D60, ID 2207851, called for
   each alias from FillAliases +66EE80, ID 2207786) makes a temporary reference of the alias's leveled actor at its linked
   marker. A game that restarts after the fight, or joins after it, starts the quest again from the catch-up (the
@@ -1795,7 +1795,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   Landfill, the joiner's restart made four new molerats. As a player came near they were shared as new spawns, the host's
   game placed copies, and the fight was on in both games again (0.28.0). A spawn's death ends the spawn and is kept
   nowhere, so nothing said those molerats were the session's dead. Now the server keeps the quest aliases whose creature
-  died as a kQuestActor spawn (`QuestAliasDeaths::List`, at most 512 with the oldest dropped, saved in session layout 48).
+  died as a kQuestActor spawn (`QuestAliasDeaths::List`, at most 512 with the oldest dropped, saved in session layout 49).
   A death puts the alias on the list, and a new spawn of that alias granted takes it off (a respawn of a fight still
   going, DN119's own among them, or a new run). Every game hears the whole list as it changes and in each world state,
   ahead of its quest stages. A game's own creature from a single created alias on the list (`Match::kAlias`), not shared

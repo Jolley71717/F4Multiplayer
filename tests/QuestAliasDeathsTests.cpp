@@ -279,7 +279,7 @@ TEST("quest alias deaths: the list is kept in the session file, so a joiner afte
 	}
 }
 
-TEST("quest alias deaths: the session file reaches layout 48 only with a dead alias, and an older one with one is damaged")
+TEST("quest alias deaths: the session file reaches layout 49 only with a dead alias, and an older one with one is damaged")
 {
 	SessionFile::Snapshot snapshot;
 	snapshot.contentHash = 1;
@@ -298,6 +298,9 @@ TEST("quest alias deaths: the session file reaches layout 48 only with a dead al
 	CHECK((read->questAliasDeaths == std::vector<Key>{ MOLERAT02, MIRELURK26 }));
 	CHECK(read->deadActors.size() == 1);
 
+	// 48 is next-1.0's layout (its built gifts): a file of it never holds the list, and one with the packet is damaged.
+	CHECK(SessionFile::QUEST_ALIAS_DEATHS == 49);
+	CHECK(!SessionFile::HasQuestAliasDeaths(48));
 	const std::uint16_t old = SessionFile::QUEST_ALIAS_DEATHS - 1;
 	std::memcpy(with.data() + 4, &old, sizeof(old));
 	CHECK(!SessionFile::Decode(with));
