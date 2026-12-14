@@ -1,6 +1,7 @@
 #include "game/NpcSync.h"
 
 #include "game/ActorMods.h"
+#include "game/AmbushShare.h"
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/AimPoint.h"
@@ -141,6 +142,7 @@ namespace NpcSync
 			Clock::time_point  lastTime{};
 			Puppets::GaitGraph graph;  // which locomotion graph it has (Puppets::GaitGraphOf), asked again while it had none
 			Clock::time_point  ranSince{};  // when the server gave it to us (FriendlyHandOff::SETTLED)
+			AmbushShare::Seat  seat;        // the ambush furniture it lay in at the last look (WatchSeats)
 		};
 
 		std::uint32_t localId = 0;
@@ -244,6 +246,8 @@ namespace NpcSync
 		// others dress their copies the same.
 		constexpr auto                                                GEAR_INTERVAL = 1s;
 		Clock::time_point                                             nextGear{};
+		constexpr auto                                                SEAT_INTERVAL = 250ms;  // how often the seats of the NPCs we run are looked at (WatchSeats)
+		Clock::time_point                                             nextSeats{};
 		std::unordered_map<std::uint32_t, Protocol::NpcEquipment>      sentGear;   // owned NPCs: what was last reported
 		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> knownGear;  // mirrored NPCs: what their owner reported
 		std::uint32_t                                                 gearSent = 0;
@@ -1283,6 +1287,34 @@ namespace NpcSync
 			}
 			fastNpcs = fast;
 			SendList(states, [](const std::vector<Protocol::ActorState>& a) { return Protocol::Encode(a, Protocol::MessageType::kActorStates); }, false);
+		}
+
+		// The seats of the NPCs we run, looked at for ambush furniture (AmbushShare::Watch). A creature of ours that comes out
+		// of the hole it lay in opens it in every game, as its own exit opened ours. One that lies in a hole the session has
+		// open again closes it. A copy of a friend's has no AI and plays no exit, so only the game that runs it says it.
+		void WatchSeats(Clock::time_point a_now)
+		{
+			if (GamePaused()) {
+				return;
+			}
+			for (auto& [id, track] : owned) {
+				const auto actor = LoadedActor(id);
+				if (!actor || Puppets::IsRegistered(actor)) {
+					track.seat = {};  // not here to look at, so what it sat in before is not known to be left
+					continue;
+				}
+				const auto          furniture = Puppets::FurnitureOf(actor);
+				AmbushShare::Look   look;
+				look.furniture = furniture ? furniture->GetFormID() : 0;
+				look.ambush = furniture && WorldSync::IsAmbushFurniture(furniture.get());
+				look.alive = !actor->IsDead(false);
+				look.sessionOpen = look.ambush ? WorldSync::AmbushSaid(look.furniture) : std::nullopt;
+				const auto said = AmbushShare::Watch(track.seat, look, a_now);
+				if (said.say != AmbushShare::Say::kNothing) {
+					REX::INFO("NpcSync: {:08X} (ours) {} ambush furniture {:08X}", LocalId(id), said.say == AmbushShare::Say::kOpened ? "came out of" : "lies again in", said.furniture);
+					WorldSync::ReportAmbush(said.furniture, said.say == AmbushShare::Say::kOpened);
+				}
+			}
 		}
 
 		// Reports the gear of the NPCs we run whenever it changes (and once when we start running one).
@@ -3197,6 +3229,10 @@ namespace NpcSync
 				nextStates = now + STATE_INTERVAL;
 			}
 			SendOwnedStates(now);
+		}
+		if (now >= nextSeats) {
+			nextSeats = now + SEAT_INTERVAL;
+			WatchSeats(now);
 		}
 		if (now >= nextGear) {
 			nextGear = now + GEAR_INTERVAL;
