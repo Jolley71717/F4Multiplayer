@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T16:03:35+00:00",
+ "updated": "2026-12-14T16:06:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5692,8 +5692,8 @@
    "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Built: kept through a short silence, foes turned on the next stand-in; not tested in a game yet",
+   "stage": 3,
+   "note": "Reviewed; on the rig next",
    "pr": 1007
   },
   {
