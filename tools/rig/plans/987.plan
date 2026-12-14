@@ -1,0 +1,119 @@
+# 987.plan: the rig recipe of the pull request "Loot sync: a friend's container change goes in there and then, not through the
+# console's queue". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 987
+# The engine trace (docs/ENGINE-TRACE.md) shows where each change went in: inside the plugin's frame work (f4mp_frame), in the
+# call, and not later in the console's walk, which runs outside it. The counts read right after show it landed.
+# Set-up by console or the dev channel, said so: stimpaks (and, for the corpse, Mutant Hound Chops) given by console additem (a
+# from-nothing add, never sent: each game's copy is stocked by its own console), both games taken to Corvega (console coc) for a
+# placed raider the host's console kills, both players in god mode there (dev god), the session's loot rule (dev rules set, the
+# default off: shared). A put or a take is the menu's own transfer (dev storage put and take), as perplayer-loot.sh and
+# workshop-host-builds.sh make them. No movement is injected.
+# Not asserted with the trace:
+# - that a count read later in the same frame found the change: the plugin's read is its own code, and its own reads come
+#   before a take too (InventoryNow::Remove reads the count first), so no first-call order of an engine probe can say it. The
+#   counts the dev channel reads right after are checked instead, and the host's log for the book's own complaints.
+# - the copy deleted right after a take (step 2): the delete and the move of what is left are the plugin's own; checked from
+#   WorkshopSync's line for what the copy held going to the friend's pockets (none of the share).
+
+title  Loot applied at once: the put and take of a friend, corpse loot and the share of a copy land in the call
+pr     987
+cell   SanctuaryExt
+restore latest
+timeline both 'LootSync|Storage|WorkshopSync: copy'
+
+# ---- 1. a friend's put and take of one item in a shared chest: both land, the put first ------------------------------------------
+step chest-put-take
+dc host rules set perPlayerLoot off -- the default: world containers shared
+set BOX host containers '^([0-9A-F]{8}) '
+dc vm console player.additem 00023736 2
+wait 3
+set BEFORE host 'count $BOX 00023736' '^([0-9]+)$'
+dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,TemplateItems_CreateInstanceData,f4mp_frame
+dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,TemplateItems_CreateInstanceData,f4mp_frame
+dc host enginetrace clear
+dc vm storage put $BOX 00023736 1
+dc vm storage take $BOX 00023736 1
+wait 6
+dc host enginetrace off
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect host has 'EngineTrace: TESObjectREFR_AddInventoryItem on calls=[1-9][0-9]* main=[1-9]' -- the friend's put went in on the main thread
+expect host has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the friend's take came out on the main thread
+dc host enginetrace between f4mp_frame TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- in our frame work, in the call: not later in the console's walk
+dc host enginetrace order TESObjectREFR_AddInventoryItem TESObjectREFR_RemoveItem same
+expect reply 'broke=0 .*dropped=0 lost=0 verdict=(pass|empty)' -- where the put and the take landed in one frame, the put came first
+dc host count $BOX 00023736
+expect reply '^$BEFORE$' -- the box holds what it held: the take took the stimpak the put brought
+report host 'EngineTrace: TemplateItems_CreateInstanceData on calls'
+
+# ---- 2. a copy's share taken out, then the copy deleted: the share never reaches the friend's pockets --------------------------------
+# workshop-host-builds.sh's containers phase: the host builds a container through the menu and puts 7 stimpaks in it, the friend 3
+# into its copy and takes 2 out, then the friend leaves and joins again twice: each leave deletes the friend's copy right after the
+# session's share is taken out of it (TakeOutNow). The trace runs in the friend's game.
+step copy-goes
+dc vm enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
+dc vm enginetrace ring TESObjectREFR_RemoveItem,f4mp_frame
+dc vm enginetrace only all
+dc vm enginetrace clear
+run repro/workshop-host-builds.sh containers
+expect exit 0 -- the scene was played (2: VOID, a step it could not do)
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the share taken out on the main thread
+dc vm enginetrace between f4mp_frame TESObjectREFR_RemoveItem
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 ' -- in our frame work, in the call
+expect vm none 'WorkshopSync: copy [0-9A-F]{8} .*what it held went to the player: [0-9]+ stacks, [1-9]' -- none of the share came to the friend's pockets
+report vm 'WorkshopSync: copy [0-9A-F]{8} .* goes'
+
+# ---- 3. a friend's corpse loot: the take lands in the host's body at once ------------------------------------------------------------
+# A placed NPC both games know by one id, killed by a console kill that names no killer, so it must be neither protected nor
+# essential in the rig's save (Actor boolFlags 0x80000 kProtected, 0x40000 kEssential, as Actor::CalculateEssentialProtected
+# +C5B2B0, ID 2229621, works them out). Graygarden's Mr Handy (000FDEE6) was the first pick, but the run of 2026-12-14 read
+# boolFlags 10082104 on him: protected in the save (he is a settlement's worker, with WorkshopNPCScript), though his base is
+# not, so the kill only put him down. A `.kill 14` (a player's kill) would kill him in the host's game, but on this branch the
+# friend's copy of a protected NPC still only goes down (the fix of that is another pull request's). So: Corvega's raider
+# 0007BCE9 (base LvlRaiderBoltAction 000CE987: not unique, protected or essential; in no quest alias, no settlement), one of the
+# raiders hits.sh kills in both games. The host enters Corvega first, so its game runs him (as hits.sh does), then the friend.
+# Both players in god mode (dev god): he is hostile and armed. The item is Mutant Hound Chops (0021188E), which no NPC's
+# inventory or leveled list holds: a raider's death item (LLD_Raider 0004E350) can add a stimpak at his death, which would
+# throw the counts off. Last, as it takes both games to Corvega by console (coc, said so).
+step corpse-loot
+set HOST host 'net status' ' id=([0-9]+) '
+dc host god on -- the raider shoots
+dc vm god on
+coc host CorvegaAssemblyPlant01
+wait 20
+coc vm CorvegaAssemblyPlant01
+need host 'flags 0007BCE9' 'boolFlags=[0-9A-F]{3}[0-3][0-9A-F]{4} .*lifeState=0 .*dead=false' -- he stands, neither protected nor essential, in the rig's save
+until vm 'mirror 0007BCE9' 'mirror=true .*loaded=true' 10
+wait 2
+enduntil
+need host 'refinfo 0007BCE9' 'owner=$HOST ' -- the host's game runs him
+need vm 'flags 0007BCE9' 'boolFlags=[0-9A-F]{3}[0-3][0-9A-F]{4} ' -- the friend's copy is neither protected nor essential either
+dc host console 0007BCE9.additem 0021188E 3
+dc vm console 0007BCE9.additem 0021188E 3
+dc host console 0007BCE9.kill
+wait 10
+need host 'count 0007BCE9 0021188E' '^3$' -- the host's body holds the 3
+need vm 'flags 0007BCE9' 'dead=true' -- the friend's copy lies dead
+need vm 'count 0007BCE9 0021188E' '^3$'
+dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
+dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
+dc host enginetrace clear
+dc vm storage take 0007BCE9 0021188E 2
+wait 6
+dc host enginetrace off
+dc host enginetrace dump
+expect host has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the take came out of the host's body on the main thread
+dc host enginetrace between f4mp_frame TESObjectREFR_RemoveItem
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- in our frame work, in the call
+dc host count 0007BCE9 0021188E
+expect reply '^1$' -- the friend's take of 2 is out of the host's body
+dc host god off
+dc vm god off
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'MainThread: InventoryNow::(Add|Remove) ran off the main thread' -- a friend's change put in on the main thread only

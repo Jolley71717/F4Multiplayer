@@ -8,6 +8,10 @@ ones that matter for ordering, and writes both out on demand, in lines a rig pla
 It is a developer's tool. Nothing is patched until the dev channel's `enginetrace on` (or the rig's `sEngineTrace` ini
 key, honoured only with `bDevChannel=1`) asks for probes by name, and a player's game never does either.
 
+The same trace is also its own mod for other mod authors, [Berry Mentats](https://github.com/Jolley71717/BerryMentats),
+on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580) too. It takes any probe by Address Library ID or name, turns
+on from the game's console and doesn't need F4Multiplayer.
+
 ## Probes
 
 The probes are compiled in (`src/trace/Probes.h`), never typed in: `enginetrace on` takes names from that table only.
@@ -35,6 +39,12 @@ the bytes it moves, and what its arguments are. The table's comment gives each o
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, and the
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued` (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
 reserved for when the plugin holds 3D drops).
+
+For a friend's loot put into our world at once (InventoryNow): `TESObjectREFR_RemoveItem` +500BA0 (ID 2200919: every
+reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TESObjectREFR_AddInventoryItem` +502C70
+(2200949, extra: the item) and `TemplateItems_CreateInstanceData` +2550F0 (2189244, an item's instance built from its
+template; tag: the item). The first two's tag is the reference, a container or an actor; none is filtered. All three are counted, not in the default
+ring (a cell's load fills many inventories): a plan names them with `ring`.
 
 ### How a probe runs
 

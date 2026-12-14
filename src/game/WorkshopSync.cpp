@@ -12733,6 +12733,11 @@ namespace WorkshopSync
 		return out + std::format("; copies named={} gone named={}", copiesNamed, gone);
 	}
 
+	std::uint32_t CopiesMade()
+	{
+		return scriptsAtCreate + scriptsAtFinish + copiesWithoutScripts;
+	}
+
 	std::string Describe()
 	{
 		std::uint32_t droppedNow = 0;
