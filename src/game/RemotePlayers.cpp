@@ -287,6 +287,17 @@ namespace RemotePlayers
 			EffectTasks::Retire(a_ref);  // the disable frees its effects with its AI process: a refresh queued for one is skipped (EffectTask.h)
 			Trace::Mark(Trace::MarkId::kDisable, a_ref->GetFormID());  // the engine trace's ring, when it records
 			a_ref->Disable();
+			// Its 3D dropped here, in our frame, not in the engine's task drain. An actor's disable (+C5D0D0, ID 2229661) only
+			// queues task 0x4A (+C4A5F0) and marks the actor (moreFlags 0x400); the disable itself (+515FC0, 2201151, run
+			// at once for a frame copy) asks for the 3D to be dropped as task 0x15 (+C48390, 2229233), which runs inside the
+			// drain at +BD7240's start: after +4C18D0 let go of the scene walk's references and before +BD7240 waits for the
+			// walk TESAnim queued (+BD5760 -> +4C1A30 on DynamicJobList). Set3D(nullptr, false) (slot 0x88; Actor's +C58D50,
+			// 2229568, then +50C8D0, 2201055) detaches and lets go of the root and the actor's parts at once (false: no detach
+			// or release task queued), as the engine's own 3D rebuild does (+D27280 calls it the same way); task 0x15 then
+			// finds no 3D and returns. The root is still held past the drain (Drop3D::Note above).
+			if (a_ref->Get3D()) {
+				a_ref->Set3D(nullptr, false);
+			}
 			a_grave.disabledAt = a_now;
 		}
 

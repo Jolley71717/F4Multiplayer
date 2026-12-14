@@ -1956,7 +1956,17 @@ namespace Equipment
 		Drop3D::Hold(a_frame);
 		static REL::Relocation<void (*)(RE::Actor&, RE::TESObjectREFR*, bool)> switchIn{ SWITCH_INTO_POWER_ARMOR };
 		switchIn(*a_actor, a_frame, false);
-		return PowerArmorFrameOf(a_actor).get() == a_frame;
+		const bool inside = PowerArmorFrameOf(a_actor).get() == a_frame;
+		// The frame's 3D dropped here, in our frame (as RemotePlayers drops a disabled stand-in's): the switch-in (+989D90,
+		// ID 2219442) queues the frame's disable as task 0x4A (+C4A5F0, 2229272), whose 3D drop (+515FC0 -> +C48390) would
+		// run in the engine's task drain while the scene walk may still read it. Set3D(nullptr, false) detaches and lets go of
+		// it now, queuing nothing; the disable then finds none. The actor's own model update stays the engine's (+D02600
+		// asked to queue it, task 0x4D through +C469D0): running it here as well would build the model twice, the second
+		// in the drain. Its old 3D stays held (above).
+		if (inside && a_frame->Get3D()) {
+			a_frame->Set3D(nullptr, false);
+		}
+		return inside;
 	}
 
 	bool PowerArmorPreloadPending(RE::Actor* a_actor)
@@ -2075,11 +2085,14 @@ namespace Equipment
 		if (InPowerArmor(a_actor)) {
 			return PowerArmorState(a_actor) == 4 ? ExitResult::kWaiting : ExitResult::kFailed;
 		}
-		// Its own 3D back, as the switch-in has the power armor one built (the transfer flagged it for rebuilding): queued for
-		// the engine's task drain by Update3dModel (+D02600), so the 3D it replaces is held through it (Drop3D::Hold).
+		// Its own 3D back, as the switch-in has the power armor one built (the transfer flagged it for rebuilding). A mirror's
+		// is rebuilt here, in our frame: Update3dModel (+D02600) asked not to queue runs the rebuild (+D27280, 2232144) at
+		// once, as a 3D reset run at once does (+CA2550 calls it so), dropping the old 3D with Set3D(nullptr, false); asked to
+		// queue, it is task 0x4D (+C469D0, 2229205), run in the engine's task drain while the scene walk TESAnim queued may
+		// still read the 3D it frees. Our player's is left to the drain as before. Held either way (Drop3D::Hold).
 		if (process && a_actor->Get3D()) {
 			Drop3D::Hold(a_actor);
-			update3d(process, a_actor, true);
+			update3d(process, a_actor, !a_placeIsOwners);
 		}
 		return ExitResult::kOut;
 	}
