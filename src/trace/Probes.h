@@ -184,11 +184,23 @@ namespace Trace::Probes
 	// - Actor_GetLevel +C633E0 (2229734) is 16 bytes (two movs and a jmp): not patched at its entry. Its two calls of the
 	//   leveled-list code are probed instead: +31939B (2193273 +0x8B) and +317960 (TESLeveledList::CalculateCurrentFormList,
 	//   2193259 +0x330), each with the player in rcx (read from +32DD370).
+	// - TESObjectREFR_AddInventoryItem +502C70 (2200949): (ref, object, extra, count, ...): an item put into a reference's
+	//   inventory, the console's additem's (+522E30) and 36 more callers (leveled lists, a workshop's scrap): counted, not
+	//   ordered. Tag: the reference (a container or an actor, never filtered); extra: the item's form ID. mov rax,rsp;
+	//   mov [rax+20h],r9d.
 	// - The engine's window-message pumps, counted only (a pump nested in a load, a menu or a video shows there):
 	//   +C336B0 (2228915) push rbp; push rbx; push rdi; lea rbp,[rsp-47h]. +C33950 (2228916) mov r11,rsp; sub rsp,68h.
 	//   +C3A010 (2228984) push rbx; sub rsp,60h. +C3B030 (2228998) sub rsp,68h; xor r9d,r9d. +C42470 (2229119) sub rsp,68h;
 	//   mov rax,[rip+disp32] (the global at +32DD150): the one moved instruction that reads rip-relative, its disp32 (at 7 of
 	//   the moved bytes) set again for the stub's place.
+	// - TESObjectREFR_RemoveItem +500BA0 (2200919): (ref, handle out, RemoveItemData*): TESObjectREFR's vtable slot 0x6D
+	//   (the projectiles', explosions' and hazards' too); Actor's own slot (+C9ACD0, 2230239) calls it first (+C9ACF2), so this
+	//   one entry sees every reference's removal, an actor's too, and +C9ACD0 is not probed besides. Counted, not ordered.
+	//   Tag: the reference (never filtered). mov [rsp+18h],r8.
+	// - TemplateItems_CreateInstanceData +2550F0 (2189244, BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra):
+	//   (object, extra list, filter, bool): an item's instance built from its template, called by the console's additem
+	//   step (+522F4A), inside AddInventoryItem (+502E60) and by three more: counted, not ordered. Tag: the object.
+	//   mov [rsp+20h],r9b.
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
@@ -221,11 +233,16 @@ namespace Trace::Probes
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
 		Call("Actor_GetLevel_31939B", 2193273, 0x8B, 0x31939B, 0xC633E0, RCX_FORM, true, "the player's level read by the leveled-list code at +31939B"),
 		Call("Actor_GetLevel_317960", 2193259, 0x330, 0x317960, 0xC633E0, RCX_FORM, true, "the player's level read by CalculateCurrentFormList at +317960"),
+		Entry("TESObjectREFR_AddInventoryItem", 2200949, 0x502C70, { 0x48, 0x8B, 0xC4, 0x44, 0x89, 0x48, 0x20 }, RCX_FORM, RDX_FORM, false, false,
+			"an item put into a reference's inventory (extra: the item)"),
 		Entry("Pump_C336B0", 2228915, 0xC336B0, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, NONE, NONE, false, false, "the engine pumps window messages (+C336B0)"),
 		Entry("Pump_C33950", 2228916, 0xC33950, { 0x4C, 0x8B, 0xDC, 0x48, 0x83, 0xEC, 0x68 }, NONE, NONE, false, false, "the engine pumps window messages (+C33950)"),
 		Entry("Pump_C3A010", 2228984, 0xC3A010, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x60 }, NONE, NONE, false, false, "the engine pumps window messages (+C3A010)"),
 		Entry("Pump_C3B030", 2228998, 0xC3B030, { 0x48, 0x83, 0xEC, 0x68, 0x45, 0x33, 0xC9 }, NONE, NONE, false, false, "the engine pumps window messages (+C3B030)"),
 		Entry("Pump_C42470", 2229119, 0xC42470, { 0x48, 0x83, 0xEC, 0x68, 0x48, 0x8B, 0x05, 0xD5, 0xAC, 0x69, 0x02 }, NONE, NONE, false, false, "the engine pumps window messages (+C42470)", 7),
+		Entry("TESObjectREFR_RemoveItem", 2200919, 0x500BA0, { 0x4C, 0x89, 0x44, 0x24, 0x18 }, RCX_FORM, NONE, false, false, "an item taken out of a reference's inventory"),
+		Entry("TemplateItems_CreateInstanceData", 2189244, 0x2550F0, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, RCX_FORM, NONE, false, false,
+			"an item's instance data built from its template (tag: the item)"),
 		Mark("f4mp_frame", MarkId::kFrame, false, "the plugin's frame work on the main thread (extra 0: begins, 1: ends)"),
 		Mark("f4mp_disable", MarkId::kDisable, true, "a stand-in or a copy disabled by the plugin"),
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),

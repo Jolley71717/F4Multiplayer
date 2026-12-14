@@ -427,6 +427,68 @@ TEST("built holders: the host's scrap empties our copy of the share there and th
 	CHECK(p.friendGame.Carried(AMMO) == 9);
 }
 
+// A friend's change goes into our game there and then (WorldSync's EngineWorld, InventoryNow), as the model's Apply does by
+// default. queueApply: as the console's queued additem and removeitem put it in before, a moment later (Land): each test
+// shows what that cost.
+
+TEST("built holders: the host's put and take of the same item in one batch go into our copy in their order")
+{
+	// Our copy is brought to show the book after each: the put adds three, the take gives them up. Through the console the
+	// add waited in its queue while the take came out there and then (TakeOutNow) and found none to take; the add landed
+	// after it, and the copy showed three the piece no longer had.
+	for (const bool now : { true, false }) {
+		Pair p;
+		p.friendGame.queueApply = !now;
+		p.host.Put(p.f, PIECE, STIM, 3);
+		p.host.Take(p.f, PIECE, STIM, 3);
+		p.friendGame.Receive(p.f);  // both in one batch
+		p.friendGame.Land();
+		CHECK(p.host.In(PIECE, STIM) == 0);
+		CHECK(p.friendGame.In(COPY, STIM) == (now ? 0 : 3));
+	}
+}
+
+TEST("built holders: a copy deleted right after a put and a take in one batch hands our player only their own")
+{
+	// The same batch, and then our copy goes (a cell edge, a scrap): what is left in it is our player's. Through the
+	// console the three it showed came to our pockets, had twice.
+	for (const bool now : { true, false }) {
+		Pair p;
+		p.friendGame.holders[COPY][AMMO] = 9;  // the friend's own
+		p.friendGame.queueApply = !now;
+		p.host.Put(p.f, PIECE, STIM, 3);
+		p.host.Take(p.f, PIECE, STIM, 3);
+		p.friendGame.Receive(p.f);
+		p.friendGame.Land();
+		p.friendGame.RemoveCopy(COPY);
+		CHECK(p.friendGame.Carried(AMMO) == 9);
+		CHECK(p.friendGame.Carried(STIM) == (now ? 10 : 13));
+		CHECK(p.host.Carried(STIM) == 10);
+	}
+}
+
+TEST("built holders: a friend's take from our own piece is out of it before a scrap in the same frame moves what is left")
+{
+	// The host scraps the piece in the frame the friend's take comes in: the engine moves what is in it to the workbench
+	// (InventoryStacks::MoveAll) at once. Through the console the take landed after, on a piece already gone, and the
+	// workbench got the three the friend had taken as well.
+	for (const bool now : { true, false }) {
+		Pair p;
+		p.host.Put(p.f, PIECE, STIM, 5);
+		p.Settle();
+		REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+		p.host.queueApply = !now;
+		p.friendGame.Take(p.f, COPY, STIM, 3);
+		p.host.Receive(p.f);
+		const auto moved = p.host.In(PIECE, STIM);  // the scrap's move, in the same frame
+		p.host.holders.erase(PIECE);
+		p.host.built.erase(PIECE);
+		p.host.Land();
+		CHECK(p.friendGame.Carried(STIM) == 13);
+		CHECK(moved == (now ? 2 : 5));  // five in the session, three of them the friend's now: two
+	}
+}
+
 TEST("built holders: a copy not here when the change comes is given it as its menu opens")
 {
 	Pair p;

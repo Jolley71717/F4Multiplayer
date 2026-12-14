@@ -1,0 +1,2 @@
+Your friend now swims when they swim, instead of walking or standing in the water.
+When your friend puts something into a container or takes something out, it reaches your game right away, so an item put in and taken straight back out no longer goes missing.
