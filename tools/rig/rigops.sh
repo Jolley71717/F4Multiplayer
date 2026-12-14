@@ -10,6 +10,7 @@
 #   rigops.sh start                start both games, wait for the host's "Game data ready", the tunnel, both dev channels
 #   rigops.sh join [cell]          both games into a cell (default SanctuaryExt) with god mode on and real input checked,
 #                                  then the VM joins the host's lobby through Steam
+#   rigops.sh restartvm [cell]     the VM's game quit and started again, into a cell (a fresh world), and joined again
 #
 # Nothing here takes the rig: the caller holds rig.lock (rigq.sh take, guard.sh) and has backed up the ini and the session
 # files (backup.sh save). Every copy is checked by sha256 on the machine it went to; a mismatch is exit 1, said.
@@ -174,10 +175,21 @@ ops_join() {  # ops_join [cell]
 	ops_vm_join
 }
 
+# ops_restart_vm [cell]: the VM's game quit to the desktop and started again (its autosaves off), into a cell by coc from its
+# main menu (a fresh world, as a friend's game that starts again and joins), and joined to the host's lobby again. For a plan's
+# `run rigops.sh restartvm <cell>`; the `need vm 'net status' 'status=joined'` after it says whether it worked.
+ops_restart_vm() {
+	local cell=${1:-SanctuaryExt}
+	_restart_one vm || { ops_say "vm: its game did not answer after the restart"; return 1; }
+	_load vm "$cell" || { ops_say "vm: its game did not come up in $cell"; return 1; }
+	ops_say "vm in $cell again, a fresh world, god on"
+	ops_vm_join
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case "$1" in
 	stop) ops_stop;; install) shift; ops_install "$@";; installdir) ops_installdir "$2";; hashes) ops_hashes;;
-	start) ops_start;; join) ops_join "$2";;
+	start) ops_start;; join) ops_join "$2";; restartvm) ops_restart_vm "$2";;
 	*) sed -n '2,20p' "$0"; exit 2;;
 	esac
 fi

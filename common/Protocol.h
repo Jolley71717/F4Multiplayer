@@ -5,6 +5,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -517,6 +518,7 @@ namespace Protocol
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
+		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -2376,6 +2378,31 @@ namespace Protocol
 		bool operator==(const Spawn&) const = default;
 	};
 
+	// The most quest aliases QuestAliasDeaths holds: the session forgets its oldest past these.
+	inline constexpr std::size_t MAX_QUEST_ALIAS_DEATHS = 512;
+
+	// A quest alias (src/game/QuestActors.h): the quest's form ID and the alias's ID in it.
+	struct QuestAliasKey
+	{
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
+
+		auto operator<=>(const QuestAliasKey&) const = default;
+	};
+
+	// kQuestAliasDeaths (since 0.31.0): every quest alias whose creature died in the session, the whole list each time,
+	// oldest first. The server sends it as it changes, and in each world state ahead of the quest stages. A shared
+	// quest's creature that died as a spawn of that kind (SpawnKind::kQuestActor) puts its alias on the list, and a new
+	// one of that alias granted as a spawn takes it off (a respawn, or a new run). A game whose catch-up starts the quest
+	// again, or that joins after the fight, makes a new creature for each such alias: there it is killed quietly (no
+	// killer, no XP) and never shared, so a fight that was won stays won (GitHub #771; src/game/QuestAliasDeaths.h).
+	struct QuestAliasDeaths
+	{
+		std::vector<QuestAliasKey> aliases;
+
+		bool operator==(const QuestAliasDeaths&) const = default;
+	};
+
 	// ActorState::aimPitch while the owner's copy aims at nothing: a value PackPitch never gives.
 	inline constexpr std::int8_t NO_AIM = -128;
 
@@ -4165,6 +4192,43 @@ namespace Protocol
 		// A plain spawn names no quest; a quest actor's and an encounter's name theirs, and a settler's its workbench (in
 		// quest's place) and no alias.
 		if (msg.kind > SpawnKind::kSettler || (msg.kind == SpawnKind::kPlain) != (msg.quest == 0) || (msg.kind == SpawnKind::kSettler && msg.alias != 0)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Up to MAX_QUEST_ALIAS_DEATHS aliases (any more are left off: the server keeps no more).
+	inline std::vector<std::uint8_t> Encode(const QuestAliasDeaths& a_msg)
+	{
+		Writer     w{ MessageType::kQuestAliasDeaths };
+		const auto count = (std::min)(a_msg.aliases.size(), MAX_QUEST_ALIAS_DEATHS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.aliases[i].quest);
+			w.U16(a_msg.aliases[i].alias);
+		}
+		return w.Data();
+	}
+
+	// None if it names a quest that is no plugin's (none, or one made at runtime: no other game has it), or holds too many.
+	inline std::optional<QuestAliasDeaths> DecodeQuestAliasDeaths(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		QuestAliasDeaths msg;
+		const auto       count = r.U16();
+		if (!r.Ok() || count > MAX_QUEST_ALIAS_DEATHS) {
+			return std::nullopt;
+		}
+		msg.aliases.resize(count);
+		for (auto& key : msg.aliases) {
+			key.quest = r.U32();
+			key.alias = r.U16();
+			if (!r.Ok() || !IsShareableRef(key.quest)) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;
