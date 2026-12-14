@@ -456,22 +456,40 @@ TEST("weather region memory: the game's stored pick is kept for its cell when a 
 			return a_region;
 		};
 	};
+	// The plugin's start: no way in seen, so a none read is unknown and the pick is made where we stand.
+	CHECK(m.Region(0xC0, 0, pickHere(0xB)) == 0xB);
+	CHECK(picks == 1);
 	// The game's pick, read while it holds it.
 	CHECK(m.Region(0xC1, 0xA, pickHere(0xB)) == 0xA);
-	CHECK(picks == 0);
+	CHECK(picks == 1);
 	// Our snap forced a weather, clearing it: the same cell keeps the game's pick, not the one at our position.
 	CHECK(m.Region(0xC1, 0, pickHere(0xB)) == 0xA);
-	CHECK(picks == 0);
-	// Another cell: what was kept was the last cell's. The game's new pick when it has one...
-	CHECK(m.Region(0xC2, 0xD, pickHere(0xB)) == 0xD);
-	// ...else (cleared before we read it, or none over the cell) the pick where we stand.
-	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xB);
 	CHECK(picks == 1);
-	CHECK(m.Region(0xC3, 0, pickHere(0)) == 0);
-	// A new stored pick in the same cell (a hot load) replaces the kept one.
+	// Another cell: what was kept was the last cell's. The game's new pick...
+	CHECK(m.Region(0xC2, 0xD, pickHere(0xB)) == 0xD);
+	// ...or none: the cell was entered outside every weather region's area. That is the game's pick for the whole cell,
+	// even where we stand in an area later (the pick where we stand would find one): not asked.
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0);
+	CHECK(picks == 1);
+	// A new stored pick in the same cell replaces the kept one, and is kept when cleared.
 	CHECK(m.Region(0xC3, 0xE, pickHere(0xB)) == 0xE);
 	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xE);
-	// Forget (inside, a load, the session's end): nothing kept, even back in the same cell.
-	m.Forget();
+	// Inside, or a load: nothing kept, even back in the same cell, and the game picks again on the way back out, none or not.
+	m.Forget(true);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0);
+	m.Forget(true);
+	CHECK(m.Region(0xC3, 0xA, pickHere(0xB)) == 0xA);
+	CHECK(picks == 1);
+	// The session's end: the next first read may follow a weather forced earlier in this cell, so a none is unknown again
+	// until the game's pick is read or we change cells.
+	m.Forget(false);
 	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xB);
+	CHECK(picks == 2);
+	CHECK(m.Region(0xC3, 0xF, pickHere(0xB)) == 0xF);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xF);
+	m.Forget(false);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xB);
+	CHECK(m.Region(0xC4, 0, pickHere(0xB)) == 0);
+	CHECK(picks == 3);
 }

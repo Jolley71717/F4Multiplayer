@@ -168,8 +168,12 @@ namespace WeatherFollow
 
 	// Our weather region from the game's stored pick. The game picks on entering a cell (at the position it entered at)
 	// and keeps that pick until the next cell, but a forced weather (Sky::ForceWeather, +6BFCE0, ID 2208861: our
-	// follower's snap) clears it. So the last stored pick is remembered for the cell it was read in, and only where none
-	// was read in this cell is the pick made at our position instead.
+	// follower's snap) clears it. So the stored pick is remembered for the cell it was read in. Read first after a way in
+	// the game picks on (another exterior cell, out of an interior, a load: the cell-change sink +DA6930, ID 2233963, and
+	// the hot-load sink +DA6AD0, ID 2233964), it is the game's pick for this cell, none included: a cell entered from
+	// outside a region's area has no weather region, though the player walks into the area later in the cell. Only where
+	// no such way in was seen (a session's start, when a weather forced earlier may have cleared it) is a stored none
+	// taken as unknown, and the pick made at our position instead.
 	class RegionMemory
 	{
 	public:
@@ -179,25 +183,31 @@ namespace WeatherFollow
 		std::uint32_t Region(std::uint32_t a_cell, std::uint32_t a_stored, Pick&& a_pick)
 		{
 			if (a_cell != cell) {
+				known = cell != 0 || picksAgain;  // the game picked on our way in: its pick, none or not, is this cell's
 				cell = a_cell;  // another cell: the pick kept was the last one's
 				kept = 0;
 			}
 			if (a_stored != 0) {
 				kept = a_stored;
+				known = true;
 			}
-			return kept != 0 ? kept : a_pick();
+			return known ? kept : a_pick();
 		}
 
-		// Inside, a load, the session's end: nothing kept.
-		void Forget()
+		// Nothing kept. a_picksAgain: the game picks again on the way back out (inside, a load); not at a session's end.
+		void Forget(bool a_picksAgain)
 		{
 			cell = 0;
 			kept = 0;
+			known = false;
+			picksAgain = a_picksAgain;
 		}
 
 	private:
 		std::uint32_t cell = 0;
 		std::uint32_t kept = 0;
+		bool          known = false;       // kept is the game's pick for this cell (0: it picked none)
+		bool          picksAgain = false;  // the next cell read is one the game has just picked for (not at the plugin's start)
 	};
 
 	// Where a weather region can't be read on either side (a cell with none), the host's weather is followed within this of

@@ -5612,7 +5612,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   time, `weather in|out of the host's weather region (ours ..., the host's ..., N units apart)`. `net
   status`: `weather=` (ours, `current<-outgoing@fraction` while a change runs) `forced= hostWeather= region= hostRegion=
   following=
-  snaps= changes= locks= releases= saveUnforces= loadReleases=` (`weatherSets=` counts snaps, changes and locks). Not tested in a game yet.
+  snaps= changes= locks= releases= saveUnforces= loadReleases= gameRegion= pickedRegion=` (`weatherSets=` counts snaps,
+  changes and locks; `gameRegion=` is the game's stored pick as it is now, `pickedRegion=` the pick made where the player
+  stands, for a rig plan to compare). Not tested in a game yet.
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our

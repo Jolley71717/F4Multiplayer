@@ -225,10 +225,22 @@ namespace WorldClock
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto cell = player ? player->GetParentCell() : nullptr;
 			if (!cell || cell->IsInterior()) {
-				regionMemory.Forget();
+				regionMemory.Forget(true);  // inside: the game picks again on the way out
 				return 0;
 			}
 			return regionMemory.Region(cell->GetFormID(), StoredRegion(), [&] { return PickedRegion(cell, player->data.location); });
+		}
+
+		// For `net status` (a rig plan compares them): the game's stored pick as it is now, and the pick made where we stand.
+		// Outside only; 0 inside.
+		std::pair<std::uint32_t, std::uint32_t> RegionPicks()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (!cell || cell->IsInterior()) {
+				return { 0, 0 };
+			}
+			return { StoredRegion(), PickedRegion(cell, player->data.location) };
 		}
 
 		float DistanceToHost()
@@ -251,7 +263,7 @@ namespace WorldClock
 			}
 			const auto ours = Worldspace(RE::PlayerCharacter::GetSingleton());
 			if (ours == 0) {
-				regionMemory.Forget();  // inside: the pick kept was outside's (OwnRegion isn't asked here)
+				regionMemory.Forget(true);  // inside: the pick kept was outside's (OwnRegion isn't asked here); picked again on the way out
 			}
 			if (ours == 0 || host->worldspace == 0) {
 				return WeatherFollow::Place::kPaused;
@@ -522,7 +534,7 @@ namespace WorldClock
 		atMidnight = false;
 		follower.Fresh();  // the save's sky is the save's: the host's weather comes at once
 		range.Forget();    // and where the save stands, in the host's weather region or not, is taken at once
-		regionMemory.Forget();  // the save's region pick is read again
+		regionMemory.Forget(true);  // the save's region pick is read again (the game picks at the load: +DA6AD0)
 	}
 
 	void Reset()
@@ -533,7 +545,6 @@ namespace WorldClock
 		host.reset();
 		inSession = false;
 		range.Forget();
-		regionMemory.Forget();
 		// The session is over: a weather we forced for the host is let go, and our game's own comes back. Whatever the game
 		// is doing (a load screen, the main menu): Frame doesn't run out of a session, so nothing later would. With no sky
 		// to let it go in, the next save out of a session does (BeforeSave).
@@ -547,6 +558,9 @@ namespace WorldClock
 		}
 		lastSent = {};
 		Rebaseline();
+		// After Rebaseline: in the next session, a first read in the cell we stand in now may come after a forced weather
+		// cleared the game's pick (our snap in this session): a none read then is unknown, and the pick where we stand is made.
+		regionMemory.Forget(false);
 	}
 
 	void BeforeSave()
@@ -678,10 +692,12 @@ namespace WorldClock
 		const auto sky = RE::Sky::GetSingleton();
 		const auto forced = sky && sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
 		const auto hostWeather = HostFresh() ? WeatherText(WeatherFollow::Shown{ host->weather, host->outgoing, host->transition }) : "none"s;
+		const auto [gameRegion, pickedRegion] = RegionPicks();
 		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} weatherSets={} "
-						   "weather={} forced={:08X} hostWeather={} region={:08X} hostRegion={:08X} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={}",
+						   "weather={} forced={:08X} hostWeather={} region={:08X} hostRegion={:08X} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={} "
+						   "gameRegion={:08X} pickedRegion={:08X}",
 			c->gameHour->value, c->gameDaysPassed->value, c->gameMonth ? c->gameMonth->value + 1 : 0.0f, c->gameDay->value,
 			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather, OwnRegion(), HostFresh() ? host->region : 0u,
-			follower.Asked(), snaps, changes, locks, releases, saveUnforces, loadReleases);
+			follower.Asked(), snaps, changes, locks, releases, saveUnforces, loadReleases, gameRegion, pickedRegion);
 	}
 }

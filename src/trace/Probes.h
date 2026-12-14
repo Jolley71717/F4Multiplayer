@@ -164,6 +164,16 @@ namespace Trace::Probes
 	//   sub rsp,30h.
 	// - QuestEvent_668260 +668260 (2207701): (uint kind, pointer): fills an event and sends it through +6807B0's source.
 	//   No direct caller in the decompile (a function-pointer table's). sub rsp,38h; mov [rsp+20h],ecx.
+	// - Sky_ForceWeather +6BFCE0 (2208861): (sky, weather, bool override): the weather at once; clears the player's weather
+	//   region pick (+30EB310's state + 0x48). Called by Sky_SetWeather with no current weather (+6BFBCA), by +835803 and
+	//   by the task queue's unpack (+C4ED1C, task 0x35). Tag: the weather; extra: override. mov [rsp+8],rbx.
+	// - Sky_SetWeather +6BFB60 (2208859): (sky, weather, bool override, bool accelerate): with no current weather it is
+	//   ForceWeather; else forced (override) or the default weather, which also clears the region pick. Called by the
+	//   console's SetWeather (+5CFA5D), +D7657D and +118A9B0. Tag: the weather; extra: override. cmp qword [rcx+48h],0
+	//   (5 bytes; the je at +6BFB65 reads its flags after the stub's jump back, and nothing lands inside).
+	// - Regions_Pick_DA6DD0 +DA6DD0 (2233969): (cell, position*, region state*): the regions over a position in a cell,
+	//   the weather region among them; called by the player's region state on a cell change (+DA6A53) and a hot load
+	//   (+DA6B2C), and by the sky into a state of its own (+6C2515). Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
 	// - Actor_GetLevel +C633E0 (2229734) is 16 bytes (two movs and a jmp): not patched at its entry. Its two calls of the
@@ -196,6 +206,10 @@ namespace Trace::Probes
 		Entry("TESQuest_SetStage", 2207743, 0x66B550, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_FORM, RDX_INT, false, true, "a quest's stage set (extra: the stage)"),
 		Entry("TESQuest_SetCompleted", 2207732, 0x66ACE0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30 }, RCX_FORM, RDX_INT, false, true, "a quest's completed flag set or cleared"),
 		Entry("QuestEvent_668260", 2207701, 0x668260, { 0x48, 0x83, 0xEC, 0x38, 0x89, 0x4C, 0x24, 0x20 }, RDX_PTR, RCX_INT, false, true, "a quest event sent (extra: its kind)"),
+		Entry("Sky_ForceWeather", 2208861, 0x6BFCE0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RDX_FORM, R8_INT, false, true, "the sky's weather set at once (tag: the weather; extra: forced)"),
+		Entry("Sky_SetWeather", 2208859, 0x6BFB60, { 0x48, 0x83, 0x79, 0x48, 0x00 }, RDX_FORM, R8_INT, false, true, "the sky's weather set or changed to (tag: the weather; extra: forced)"),
+		Entry("Regions_Pick_DA6DD0", 2233969, 0xDA6DD0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, false, true,
+			"the regions over a position picked, the weather region among them (tag: the cell)"),
 		Entry("Budget_AddObject", 2195107, 0x3903E0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object added"),
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
 		Call("Actor_GetLevel_31939B", 2193273, 0x8B, 0x31939B, 0xC633E0, RCX_FORM, true, "the player's level read by the leveled-list code at +31939B"),
