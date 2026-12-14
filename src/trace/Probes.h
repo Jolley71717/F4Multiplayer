@@ -163,12 +163,8 @@ namespace Trace::Probes
 	//   graph and weapon subgraph steps (AIProcess_IsWeaponSubgraphFinishedLoading in the second). push rbp; push rbx;
 	//   push rdi; lea rbp,[rsp-47h].
 	// - Actor_PerformAction +CD6C60 (2231177): (actor, action, target): an action performed (TESActionData, priority 2, run
-	//   by +DC0250); Puppets performs the swim's and a drink's on a stand-in by it. Tag: the actor; extra: the action's form
+	//   by +DC0250); Puppets performs the swim's on a stand-in by it. Tag: the actor; extra: the action's form
 	//   ID. push rbx; sub rsp,90h.
-	// - LoopingActivate_Handle +E00360 (2235378): LoopingActivateHandler's handler (slot 1 of +2574920): the graph's
-	//   `LoopingActivate` event, each sip of a drink from water; for the player it activates the water again (+D69AA0).
-	//   Tag: the actor (rdx). sub rsp,28h; cmp rdx,[rip+..] (the disp32 at byte 7 set again for the stub; the jne at
-	//   +E0036B is past the moved bytes and nothing lands inside).
 	// - TESQuest_SetStage +66B550 (2207743): (quest, uint16 stage). mov [rsp+10h],rbx.
 	// - TESQuest_SetCompleted +66ACE0 (2207732): (quest, bool): sets or clears the completed flag (2 of +0xF4). push rbx;
 	//   sub rsp,30h.
@@ -205,8 +201,6 @@ namespace Trace::Probes
 		Entry("Actor_WeaponSubgraph_CB37A0", 2230558, 0xCB37A0, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's weapon subgraph step"),
 		Entry("Actor_PerformAction", 2231177, 0xCD6C60, { 0x40, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00 }, RCX_FORM, Arg{ From::kRdx, As::kForm }, true, true,
 			"an action performed by an actor (tag: the actor; extra: the action)"),
-		Entry("LoopingActivate_Handle", 2235378, 0xE00360, { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x3B, 0x15, 0xE5, 0xDA, 0x3E, 0x02 }, RDX_FORM, NONE, true, true,
-			"a sip of a looping activate (a drink from water) handled (tag: the actor)", 7),
 		Entry("TESQuest_SetStage", 2207743, 0x66B550, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_FORM, RDX_INT, false, true, "a quest's stage set (extra: the stage)"),
 		Entry("TESQuest_SetCompleted", 2207732, 0x66ACE0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30 }, RCX_FORM, RDX_INT, false, true, "a quest's completed flag set or cleared"),
 		Entry("QuestEvent_668260", 2207701, 0x668260, { 0x48, 0x83, 0xEC, 0x38, 0x89, 0x4C, 0x24, 0x20 }, RDX_PTR, RCX_INT, false, true, "a quest event sent (extra: its kind)"),

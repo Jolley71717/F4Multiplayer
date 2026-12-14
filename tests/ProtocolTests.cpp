@@ -1090,8 +1090,7 @@ TEST("protocol: Shot round trips, for the player and for an NPC")
 		CHECK(!IsDataFileForm(0xFF000801));
 		CHECK(!IsDataFileForm(0));
 
-		for (const auto action : { ShotAction::kReload, ShotAction::kAimStart, ShotAction::kAimStop, ShotAction::kLightOn, ShotAction::kLightOff, ShotAction::kPoint, ShotAction::kCheer, ShotAction::kClap, ShotAction::kThrow, ShotAction::kDrinkStart,
-			 ShotAction::kDrinkStop }) {
+		for (const auto action : { ShotAction::kReload, ShotAction::kAimStart, ShotAction::kAimStop, ShotAction::kLightOn, ShotAction::kLightOff, ShotAction::kPoint, ShotAction::kCheer, ShotAction::kClap, ShotAction::kThrow }) {
 			const auto other = DecodeShot(Encode(Shot{ 4, 0, action }, type));
 			REQUIRE(other);
 			CHECK(other->action == action);

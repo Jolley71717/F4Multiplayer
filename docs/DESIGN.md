@@ -688,19 +688,6 @@
   a landing, a get-up in the way) is made again every 0.5 s, six times, then let be until the owner's state changes;
   a graph built anew or put back in its base state is asked again; when the action is not taken at all the bare
   event is sent. `puppet` shows `swim=<in> asks/taken/giveUps` per stand-in. Nothing is asked of our own player.
-- Drinking from water (a sink, a fountain, open water; ActionState.h, WeaponFire.cpp). Holding the activate key on
-  water has the engine perform ActionActivateLoopingBegin (0002AE5D; the idles pick `g_drinkStart`, or
-  `swimDrinkStart` for a swimmer) and ActionActivateLoopingEnd (0002AE5C, `drinkEnd`) on release (default objects 375
-  and 376 of the game's table, "Action - Begin/End Looping Activate"; the code that performs them was not found by
-  name). Each sip is the graph's `LoopingActivate` event, whose handler (`LoopingActivateHandler`, +E00360, ID 2235378)
-  has the player activate the water again. The drinker's game
-  hears its own player's graph announce them and says so on the action channel (`ShotAction::kDrinkStart` 10 and
-  `kDrinkStop` 11, added without a new protocol version as `kThrow` was: a server or a game from before drops them
-  unread), and the stand-in performs the same two actions. The channel is unreliable, so the start is said again
-  every second while the drink lasts and a stand-in drinks for 2.5 s after the last start it heard: a lost stop ends
-  by itself, a lost start is made up by the next. A stand-in that walks or is in the air stops at once; the
-  drinker's game says stop when its player walks, or when the graph has said nothing for 30 s. What the drink does
-  (the water's spell, the radiation) stays the drinker's game's alone.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 
