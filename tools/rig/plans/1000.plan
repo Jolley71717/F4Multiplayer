@@ -170,7 +170,7 @@ dc vm enginetrace off
 dc host enginetrace dump
 dc vm enginetrace dump
 expect vm has 'EngineTrace: PlayerCharacter_GiveCommand on calls=[1-9]' -- the friend's Accept gave the command in its own game (off the main thread, workshop mode's UI thread, as our own line says)
-expect vm has 'EngineTrace: SendCommandModeGiveCommand on calls=0 ' -- whose scripts never heard it (nothing assigned in the friend's game)
+expect vm has 'EngineTrace: SendCommandModeGiveCommand on calls=[01] ' -- whose scripts never heard the job. One call is the settler's selection in command mode, a command other than the job that our hook passes on (the second run had it 16 s before the Accept, at the first GiveCommand's frame, and none at the Accept's)
 expect vm has 'EngineTrace: f4mp_ws_request on calls=1 ' -- the job asked of the host's game once
 expect host has 'EngineTrace: f4mp_ws_serve on calls=1 ' -- the host's game queued the job for its workshop script once
 expect host has 'EngineTrace: SendCommandModeGiveCommand on calls=0 ' -- by the script, not by a command of the host's player
