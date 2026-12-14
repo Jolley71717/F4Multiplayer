@@ -102,6 +102,10 @@ namespace RemotePlayers
 	// The player a stand-in actor belongs to, or 0.
 	std::uint32_t PlayerIdFor(std::uint32_t a_actorFormId);
 
+	// Their stand-in is kept, frozen, through a silence of theirs past StateBuffer::STALE_AFTER (StandInSilence::Silent):
+	// hits on it are not passed on to them, as a paused game takes none. Main thread.
+	[[nodiscard]] bool Silent(std::uint32_t a_id);
+
 	// Whether stand-ins may be placed from this base: the default settlers, the ini's iPuppetBaseForm, and
 	// the looks friends asked for this run (non-unique NPCs; a friend's look is known only once that friend
 	// has joined). So SaveGuard can tell a stand-in an earlier version saved.

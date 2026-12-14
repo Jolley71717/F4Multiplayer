@@ -138,6 +138,9 @@ namespace StateBuffer
 		Clock::time_point        handedTo{};  // the newest state's stamp when the last frame sampled: where the path it handed over ends
 		Clock::time_point        framed{};    // when Frame last ran
 		Correction               correction;  // a jump being eased out (Correct)
+		// How old the newest state may be and still be drawn (held there, standing): STALE_AFTER, or longer for a stand-in
+		// kept through a silence (StandInSilence::StaleAfter, which RemotePlayers sets before each Sample).
+		Clock::duration          staleAfter = STALE_AFTER;
 
 		// Takes a state that came at a_now; false (and nothing kept) when it is no newer than the newest held.
 		bool Push(const Protocol::PlayerState& a_state, Clock::time_point a_now)
@@ -338,7 +341,7 @@ namespace StateBuffer
 		std::optional<Sampled> Raw(Clock::time_point a_now) const
 		{
 			const auto& snaps = snapshots;
-			if (snaps.empty() || a_now - snaps.back().stamp > STALE_AFTER) {
+			if (snaps.empty() || a_now - snaps.back().stamp > staleAfter) {
 				return std::nullopt;
 			}
 
