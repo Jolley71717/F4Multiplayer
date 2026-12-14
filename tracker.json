@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T20:21:30+00:00",
+ "updated": "2026-12-14T20:30:14+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5739,8 +5739,8 @@
    "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; on the rig next",
+   "stage": 4,
+   "note": "Passed its rig test; merges for 0.30.1",
    "pr": 1007
   },
   {
