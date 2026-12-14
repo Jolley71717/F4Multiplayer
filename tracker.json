@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T07:31:37+00:00",
+ "updated": "2026-12-14T07:59:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5715,6 +5715,14 @@
    "priority": 2,
    "stage": 1,
    "note": "Looked into: likely not encounters on 0.29.4+; separate cause filed; waiting for logs"
+  },
+  {
+   "id": "ql4y4",
+   "title": "Berry Mentats: AIProcess_Update3dModel and Actor_MoveStep show identical call counts (one probe's count likely lands in the other's slot)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig. Queued after the stand-in uncull fix; Berry Mentats' counts aren't trusted on the rig until it's fixed."
   },
   {
    "id": "qliu",
