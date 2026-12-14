@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T17:06:35+00:00",
+ "updated": "2026-12-14T17:21:15+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3256,6 +3256,14 @@
    "note": ""
   },
   {
+   "id": "eda1y",
+   "title": "Settlement brahmin the host's game makes at run time (linked to the workbench, not commandable) are never shared while calm",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in a review"
+  },
+  {
    "id": "ee4t",
    "title": "A spawn copy from a friend's encounter that dies only in our game is never raised",
    "kind": "bug",
@@ -3743,8 +3751,9 @@
    "title": "A host settler's pack brahmin on a supply line is invisible in the joiner's game (GH #813)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Being looked into"
+   "stage": 2,
+   "note": "Built and reviewed; on the rig after 0.30.0's playtest (0.30.1)",
+   "pr": 1012
   },
   {
    "id": "gzjo8",
@@ -4729,8 +4738,8 @@
    "title": "A game that restarts and rejoins (or joins late) re-creates a finished fight's quest creatures alive; they are shared and fight again",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Being looked into (0.31.0)"
   },
   {
    "id": "kwoh",
