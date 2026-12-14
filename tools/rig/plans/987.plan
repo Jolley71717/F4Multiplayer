@@ -4,14 +4,14 @@
 # The engine trace (docs/ENGINE-TRACE.md) shows where each change went in: inside the plugin's frame work (f4mp_frame), in the
 # call, and not later in the console's walk, which runs outside it. The counts read right after show it landed.
 # Set-up by console or the dev channel, said so: stimpaks given by console additem (a from-nothing add, never sent: each game's
-# copy is stocked by its own console), an NPC placed in front of the host (dev spawn) and killed by the host's console, the
+# copy is stocked by its own console), both games taken to Graygarden (console coc) for a placed NPC the host's console kills, the
 # session's loot rule (dev rules set, the default off: shared). A put or a take is the menu's own transfer (dev storage put and
 # take), as perplayer-loot.sh and workshop-host-builds.sh make them. No movement is injected.
 # Not asserted with the trace:
 # - that a count read later in the same frame found the change: the plugin's read is its own code, and its own reads come
 #   before a take too (InventoryNow::Remove reads the count first), so no first-call order of an engine probe can say it. The
 #   counts the dev channel reads right after are checked instead, and the host's log for the book's own complaints.
-# - the copy deleted right after a take (step 3): the delete and the move of what is left are the plugin's own; checked from
+# - the copy deleted right after a take (step 2): the delete and the move of what is left are the plugin's own; checked from
 #   WorkshopSync's line for what the copy held going to the friend's pockets (none of the share).
 
 title  Loot applied at once: the put and take of a friend, corpse loot and the share of a copy land in the call
@@ -29,7 +29,6 @@ wait 3
 set BEFORE host 'count $BOX 00023736' '^([0-9]+)$'
 dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,TemplateItems_CreateInstanceData,f4mp_frame
 dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,TemplateItems_CreateInstanceData,f4mp_frame
-dc host enginetrace only all
 dc host enginetrace clear
 dc vm storage put $BOX 00023736 1
 dc vm storage take $BOX 00023736 1
@@ -47,37 +46,7 @@ dc host count $BOX 00023736
 expect reply '^$BEFORE$' -- the box holds what it held: the take took the stimpak the put brought
 report host 'EngineTrace: TemplateItems_CreateInstanceData on calls'
 
-# ---- 2. a friend's corpse loot: the take lands in the host's body at once ------------------------------------------------------------
-# The friend's game names its copy of the host's spawn by its own id: the spawn id from the host's log, then the copy's from the
-# friend's (as steps.sh's _copy_named). $NPC is the host's reference, $COPY the friend's.
-step corpse-loot
-set BASE host safenpc '([0-9A-F]{8})'
-set NPC host 'spawn $BASE 250' 'ref=([0-9A-F]{8})'
-waitfor host 'Spawns: sharing $NPC \(base [0-9A-F]{8}\) as [0-9A-F]{8}' 30
-log SPAWN host 'Spawns: sharing $NPC \(base [0-9A-F]{8}\) as ([0-9A-F]{8})'
-waitfor vm 'our copy [0-9A-F]{8} \(spawn $SPAWN\)|Spawns: [0-9A-F]{8}, our copy of spawn $SPAWN, came back' 30
-log COPY vm 'our copy ([0-9A-F]{8}) \(spawn $SPAWN\)'
-dc host console $NPC.additem 00023736 3
-dc vm console $COPY.additem 00023736 3
-dc host console $NPC.kill
-wait 10
-need host 'count $NPC 00023736' '^3$' -- the host's body holds the 3
-need vm 'flags $COPY' 'dead=true' -- the friend's copy lies dead
-need vm 'count $COPY 00023736' '^3$'
-dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
-dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
-dc host enginetrace clear
-dc vm storage take $COPY 00023736 2
-wait 6
-dc host enginetrace off
-dc host enginetrace dump
-expect host has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the take came out of the host's body on the main thread
-dc host enginetrace between f4mp_frame TESObjectREFR_RemoveItem
-expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- in our frame work, in the call
-dc host count $NPC 00023736
-expect reply '^1$' -- the friend's take of 2 is out of the host's body
-
-# ---- 3. a copy's share taken out, then the copy deleted: the share never reaches the friend's pockets --------------------------------
+# ---- 2. a copy's share taken out, then the copy deleted: the share never reaches the friend's pockets --------------------------------
 # workshop-host-builds.sh's containers phase: the host builds a container through the menu and puts 7 stimpaks in it, the friend 3
 # into its copy and takes 2 out, then the friend leaves and joins again twice: each leave deletes the friend's copy right after the
 # session's share is taken out of it (TakeOutNow). The trace runs in the friend's game.
@@ -96,6 +65,40 @@ dc vm enginetrace between f4mp_frame TESObjectREFR_RemoveItem
 expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 ' -- in our frame work, in the call
 expect vm none 'WorkshopSync: copy [0-9A-F]{8} .*what it held went to the player: [0-9]+ stacks, [1-9]' -- none of the share came to the friend's pockets
 report vm 'WorkshopSync: copy [0-9A-F]{8} .* goes'
+
+# ---- 3. a friend's corpse loot: the take lands in the host's body at once ------------------------------------------------------------
+# A placed NPC both games know by one id: Graygarden's Mr Handy GraygardenWorker01Ref (000FDEE6, base 000F1497: Unique, not
+# protected or essential; in no quest alias, only GraygardenLocation's reference lists), run by the host's game. Not a dev `spawn`
+# (the run of 2026-12-13: a calm one the host spawns is never offered to the session, so the friend had no copy to loot). Last, as
+# it takes both games to Graygarden by console (coc, said so), where the friend's game loads its copy of him.
+step corpse-loot
+set HOST host 'net status' ' id=([0-9]+) '
+coc host GraygardenExt
+coc vm GraygardenExt
+need host 'flags 000FDEE6' 'dead=false' -- he stands in the rig's save
+until vm 'mirror 000FDEE6' 'mirror=true .*loaded=true' 10
+wait 2
+enduntil
+need host 'refinfo 000FDEE6' 'owner=$HOST ' -- the host's game runs him
+dc host console 000FDEE6.additem 00023736 3
+dc vm console 000FDEE6.additem 00023736 3
+dc host console 000FDEE6.kill
+wait 10
+need host 'count 000FDEE6 00023736' '^3$' -- the host's body holds the 3
+need vm 'flags 000FDEE6' 'dead=true' -- the friend's copy lies dead
+need vm 'count 000FDEE6 00023736' '^3$'
+dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
+dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
+dc host enginetrace clear
+dc vm storage take 000FDEE6 00023736 2
+wait 6
+dc host enginetrace off
+dc host enginetrace dump
+expect host has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the take came out of the host's body on the main thread
+dc host enginetrace between f4mp_frame TESObjectREFR_RemoveItem
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- in our frame work, in the call
+dc host count 000FDEE6 00023736
+expect reply '^1$' -- the friend's take of 2 is out of the host's body
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------------------
 final
