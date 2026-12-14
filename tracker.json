@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T18:59:11+00:00",
+ "updated": "2026-12-14T19:21:36+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4747,8 +4747,8 @@
    "title": "A game that restarts and rejoins (or joins late) re-creates a finished fight's quest creatures alive; they are shared and fight again",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Built (0.31.0); review asked for changes",
+   "stage": 3,
+   "note": "Reviewed; waits for 0.31.0 and a rig run",
    "pr": 1013
   },
   {
