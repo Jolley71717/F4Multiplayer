@@ -65,6 +65,14 @@ namespace Trace
 			REL::ID{ 2229119 },  // +C42470 Pump_C42470
 			REL::ID{ 2200919 },  // +500BA0 TESObjectREFR::RemoveItem
 			REL::ID{ 2189244 },  // +2550F0 BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra
+			REL::ID{ 2195155 },  // +398CB0 Workshop::PlaceCurrentReference
+			REL::ID{ 2195055 },  // +38C3B0 Workshop::MakeReferenceStatic
+			REL::ID{ 2195125 },  // +393F30 Workshop::ScrapReference
+			REL::ID{ 2195122 },  // +393220 Workshop::DestroyItem
+			REL::ID{ 2195123 },  // +393660 Workshop_FinishDestroyItem
+			REL::ID{ 2233152 },  // +D733A0 PlayerCharacter_GiveCommand
+			REL::ID{ 2201591 },  // +52C310 SendCommandModeGiveCommand
+			REL::ID{ 2204588 },  // +5C8770 Console_ShowMap
 		};
 
 		consteval bool AddressesMatch()

@@ -10,6 +10,7 @@
 #include "game/Story.h"
 #include "game/WorldSync.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 namespace MapShare
 {
@@ -107,6 +108,7 @@ namespace MapShare
 					continue;
 				}
 				// The console command records the change for the save (writing the flags wouldn't).
+				Trace::Mark(Trace::MarkId::kMapApply, marker.refId, want);  // the engine trace's ring, when it records
 				ConsoleQueue::Run(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : ""));
 				known[marker.refId] = Flags(marker.refId).value_or(want);  // not our discovery
 				++applied;
