@@ -74,6 +74,22 @@ namespace QuestClassifier
 		int                        depth = 0;  // the deepest it went
 	};
 
+	// What a scene or a line of dialogue (a topic info) does once it plays (JudgeScene, JudgeLine; the game's facts, with
+	// World::dialogueRead).
+	struct Talk
+	{
+		// walked as a stage is, into all it runs: a scene's fragments (begin, end, each phase's and action's), the stages it
+		// sets, the lines its actions say (their fragments and the stages they set) and the scenes it starts; a line's
+		// fragments and the stages it sets. Moves and the hostile chain (no faction rows, no wait: a scene's waits are its
+		// lines), unknown as a stage's is.
+		Verdict effects;
+		// the stages it sets itself, each once, as (quest form, stage): a scene's as it or a phase begins or ends and as a
+		// timer of it ends (SCQS), a line's as it begins or ends (TIQS), and each SetStage its fragments make with a stage
+		// they name, through the functions they call; not the stages those set in turn (each stage's own verdict says)
+		std::vector<std::pair<Form, int>> sets;
+		bool                              unnamed = false;  // a SetStage whose quest or stage is no literal it could name
+	};
+
 	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a
 	// step), more than kSteps functions, stages and scenes entered, or more than kWork instructions read (a function's code
 	// each time it is entered, so a big function entered again and again through cycles counts each time) stops the walk
@@ -97,6 +113,10 @@ namespace QuestClassifier
 
 		// a_quest's stage a_stage; a quest not in the facts gets an empty verdict
 		Verdict Judge(Form a_quest, int a_stage);
+
+		// a scene (BGSScene) or a line (TESTopicInfo) by its form; one not in the facts gets an empty verdict
+		Talk JudgeScene(Form a_scene);
+		Talk JudgeLine(Form a_info);
 
 	private:
 		struct Impl;

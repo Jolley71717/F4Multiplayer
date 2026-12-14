@@ -5,6 +5,7 @@
 #include "PexReader.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
+#include "SceneClassifier.h"
 #include "game/Papyrus.h"
 #include "game/QuestClassifierReport.h"
 #include "game/QuestFilter.h"
@@ -17,6 +18,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <format>
 #include <map>
@@ -75,6 +77,10 @@ namespace QuestClassifierGame
 			Clock::duration                       tableLocked{};           // the game's table of stage fragments held locked, in all
 			bool                                  tableCut = false;        // that table outgrew the copy: every quest's verdict is unknown
 			bool                                  dev = false;  // the developer channel: the masters judged, the lines kept
+			// the fragment scripts of each quest's scenes and lines (read with the quest's own scripts); whether the scenes and
+			// dialogue were read (a scene or line fragment table that kept growing leaves them unread, as before)
+			std::map<Form, std::vector<std::string>> dialogueScripts;
+			bool                                     dialogue = false;
 		};
 
 		std::atomic<bool> stopping{ false };
@@ -394,6 +400,380 @@ namespace QuestClassifierGame
 			return true;
 		}
 
+		// ---- Scenes and dialogue, as the game holds them ------------------------------------------------------------
+		//
+		// The stages a scene, a phase, a timer action or a line sets are not in the forms: each Load puts them in a table of
+		// the game's own keyed by the object, and the game reads them from there as the scene or line plays. Their getters
+		// (each "none" is -1, the game's constant at +24D7AC0):
+		// - a scene's begin and end (SCQS, BGSScene::Load +634750 ID 2206816 -> +6364B0): +6363F0 (ID 2206834), read as the
+		//   scene begins and ends (+636620 ID 2206836);
+		// - a phase's begin and end (SCQS in the phase's chunks, +6425C0 ID 2207048 -> +642AB0): +642A00 (ID 2207053), the
+		//   same table +642880 (ID 2207052) reads as the phase starts;
+		// - a timer action's end (SCQS, BGSSceneActionTimer's Load +6413C0 ID 2207015 -> +641700): +641660 (ID 2207018);
+		// - a line's begin and end (TIQS, TESTopicInfo's Load -> +69F320 ID 2208461): +69F260 (ID 2208460), the table
+		//   +69F5A0 (ID 2208465) reads as the line begins or ends, posting the stage with the line's event (+52E790 ID
+		//   2201722), then the same for its shared info (dataInfo); on its begin it starts its scene (TESTopicInfo::GetScene
+		//   +69EBC0 ID 2208453) unless that waits for its end (StartSceneOnEnd, flag 1).
+		// The fragments are the VM's FragmentSystem's, as a quest's stages' are: sceneFragments (begin, end, each action's
+		// and each phase's begin and end, read from the scene's VMAD by +10BB670 ID 2250504 into +1093960, +1093AD0,
+		// +1093C40, +1093DC0, +1094050, IDs 2249905-2249909, under kSceneFragmentSpinLock, FragmentSystem +A0) and
+		// topicInfoFragments (begin, end: +10BB430 ID 2250503 into +1093400 and +1093570, IDs 2249901-2249902, under
+		// kTopicInfoFragmentSpinLock, +68).
+		// A scene action's topics (BGSSceneActionConversationBase's PTOP/NTOP/NETO/QTOP at +20, +412460 ID 2196780: the player's
+		// four picks in a player dialogue action, the NPC's answers in an NPC response action; the player dialogue action's NPC
+		// answers NPOT/NNGT/NNUT/NQUT at +98, +414450 ID 2196809; a dialogue action's DATA at +20, +63D7B0 ID 2206961), its alias
+		// (ALID, +08: BGSSceneAction::Load +63D150 ID 2206940) and a start-scene action's scenes (STSC, +417E50 ID 2196846) are
+		// CommonLibF4's fields, each checked against its Load.
+		using StagePair = void (*)(const void*, std::int16_t*, std::int16_t*);
+		using StageOne = std::int16_t (*)(const void*);
+
+		void AddStage(std::vector<int>& a_stages, std::int16_t a_stage)
+		{
+			if (a_stage >= 0 && std::ranges::find(a_stages, a_stage) == a_stages.end()) {
+				a_stages.push_back(a_stage);
+			}
+		}
+
+		void PairStages(const REL::Relocation<StagePair>& a_get, const void* a_of, std::vector<int>& a_into)
+		{
+			std::int16_t begin = -1, end = -1;
+			a_get(a_of, &begin, &end);
+			AddStage(a_into, begin);
+			AddStage(a_into, end);
+		}
+
+		// A fragment table's rows, as StageFragments copies a quest's: under its lock only references are taken, into room
+		// counted first; the names are read once the lock is let go. a_each(row) calls row(form, fragment) for each.
+		using Fragment = RE::GameScript::FragmentSystem::Fragment;
+		struct FragmentRow
+		{
+			Form                          form;
+			RE::BSTSmartPointer<Fragment> fragment;
+		};
+
+		template <class Each>
+		std::vector<FragmentRow> CopyRows(RE::BSSpinLock& a_lock, Each&& a_each, Clock::duration& a_locked, bool& a_cut)
+		{
+			std::size_t count = 0;
+			auto        at = Clock::now();
+			{
+				RE::BSAutoLock lock{ a_lock };
+				a_each([&](Form, const RE::BSTSmartPointer<Fragment>& a_fragment) { count += a_fragment != nullptr; });
+			}
+			a_locked += Clock::now() - at;
+			std::vector<FragmentRow> rows;
+			for (int tries = 0; tries < 4; ++tries) {
+				rows.clear();
+				rows.reserve(count + count / 8 + 16);
+				count = 0;
+				at = Clock::now();
+				{
+					RE::BSAutoLock lock{ a_lock };
+					a_each([&](Form a_form, const RE::BSTSmartPointer<Fragment>& a_fragment) {
+						if (!a_fragment) {
+							return;
+						}
+						if (rows.size() < rows.capacity()) {
+							rows.push_back({ a_form, a_fragment });
+						}
+						++count;
+					});
+				}
+				a_locked += Clock::now() - at;
+				if (count <= rows.size()) {
+					break;
+				}
+			}
+			a_cut = a_cut || count > rows.size();
+			return rows;
+		}
+
+		// each form's fragment script and the functions of it the game runs, from its rows (references let go here)
+		std::map<Form, std::pair<std::string, std::vector<std::string>>> FragmentNames(std::vector<FragmentRow> a_rows)
+		{
+			std::map<Form, std::pair<std::string, std::vector<std::string>>> names;
+			for (const auto& row : a_rows) {
+				const char* script = row.fragment->objectName.c_str();
+				const char* function = row.fragment->functionName.c_str();
+				if (!script || !*script || !function || !*function) {
+					continue;
+				}
+				auto& [s, functions] = names[row.form];
+				if (s.empty()) {
+					s = script;
+				}
+				if (std::ranges::none_of(functions, [&](const std::string& f) { return QuestFacts::Same(f, function); })) {
+					functions.emplace_back(function);
+				}
+			}
+			a_rows.clear();
+			return names;
+		}
+
+		constexpr Form PLAYER_REF = 0x14;
+
+		// Who an alias of a_quest is, by how it is filled (BGSRefAlias::Load +62C850 ID 2206688: ALFR forced, its reference's
+		// handle in fillData's first word; ALUA a unique actor, its TESNPC there after InitItem +62DA60 ID 2206689). The fill is
+		// copied under the quest's alias lock, the reference looked up after it is let go (the layout: F4MPTypes.h,
+		// BGSRefAliasFill_F4MP).
+		QuestFacts::Speaker SpeakerOf(RE::TESQuest* a_quest, std::uint32_t a_alias)
+		{
+			std::optional<std::uint16_t> fill;
+			std::uint64_t                word = 0;
+			bool                         collection = false;
+			{
+				const RE::BSAutoReadLock lock{ a_quest->aliasAccessLock };
+				for (const auto alias : a_quest->aliases) {
+					if (!alias || alias->aliasID != a_alias) {
+						continue;
+					}
+					const char*            type = alias->QType().c_str();
+					const std::string_view kind = type ? type : "";
+					if (kind == RE::BGSRefAlias::TYPE) {
+						const auto* ref = static_cast<const RE::BGSRefAlias*>(alias);
+						fill = ref->fillType;
+						word = ref->fillData.data[0];
+					} else {
+						collection = kind == "RefColl";
+					}
+					break;
+				}
+			}
+			if (collection) {
+				return QuestFacts::Speaker::kGeneric;
+			}
+			if (!fill) {
+				return QuestFacts::Speaker::kUnknown;
+			}
+			switch (static_cast<RE::BGSRefAlias::FILL_TYPE>(*fill)) {
+			case RE::BGSRefAlias::FILL_TYPE::kForced:
+				{
+					RE::ObjectRefHandle handle;
+					const auto          native = static_cast<std::uint32_t>(word);
+					std::memcpy(&handle, &native, sizeof(native));
+					const auto ref = handle.get();
+					if (!ref) {
+						return QuestFacts::Speaker::kUnknown;
+					}
+					if (ref->GetFormID() == PLAYER_REF) {
+						return QuestFacts::Speaker::kPlayer;
+					}
+					const auto* base = ref->GetObjectReference();
+					const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
+					return npc && npc->IsUnique() ? QuestFacts::Speaker::kUnique : QuestFacts::Speaker::kPlaced;
+				}
+			case RE::BGSRefAlias::FILL_TYPE::kUniqueActor:
+				return QuestFacts::Speaker::kUnique;
+			case RE::BGSRefAlias::FILL_TYPE::kConditions:
+			case RE::BGSRefAlias::FILL_TYPE::kFromEvent:
+			case RE::BGSRefAlias::FILL_TYPE::kCreated:
+			case RE::BGSRefAlias::FILL_TYPE::kNearAlias:
+				return QuestFacts::Speaker::kGeneric;
+			default:
+				return QuestFacts::Speaker::kUnknown;  // from another alias, or another quest's: not followed
+			}
+		}
+
+		void AddTopic(const RE::TESTopic* a_topic, std::vector<Form>& a_into)
+		{
+			if (a_topic && std::ranges::find(a_into, a_topic->GetFormID()) == a_into.end()) {
+				a_into.push_back(a_topic->GetFormID());
+			}
+		}
+
+		// One scene action as the facts hold it.
+		std::optional<QuestFacts::SceneAction> ActionOf(RE::BGSSceneAction* a_action, std::vector<int>& a_sceneStages)
+		{
+			using Type = RE::SCENE_ACTION_TYPE;
+			const auto type = a_action->GetActionType();
+			if (static_cast<std::uint32_t>(type) > static_cast<std::uint32_t>(Type::kRadio)) {
+				return std::nullopt;
+			}
+			QuestFacts::SceneAction a;
+			a.kind = static_cast<QuestFacts::ActionKind>(type);
+			a.alias = a_action->actorID < 0x7FFFFFFF ? static_cast<int>(a_action->actorID) : -1;
+			switch (type) {
+			case Type::kDialogue:
+				AddTopic(static_cast<RE::BGSSceneActionDialogue*>(a_action)->topic, a.lines);
+				break;
+			case Type::kPlayerDialogue:
+				{
+					const auto* p = static_cast<RE::BGSSceneActionPlayerDialogue*>(a_action);
+					for (std::size_t k = 0; k < 4; ++k) {
+						AddTopic(p->responseTopics[k], a.choices);
+						AddTopic(p->pNPCResponseTopics[k], a.lines);
+					}
+					break;
+				}
+			case Type::kNPCResponse:
+				{
+					const auto* r = static_cast<RE::BGSSceneActionNPCResponseDialogue*>(a_action);
+					for (std::size_t k = 0; k < 4; ++k) {
+						AddTopic(r->responseTopics[k], a.lines);
+					}
+					break;
+				}
+			case Type::kStartScene:
+				{
+					a.alias = -1;
+					const auto* s = static_cast<RE::BGSSceneActionStartScene*>(a_action);
+					const auto  add = [&](const RE::BGSScene* a_scene) {
+                        if (a_scene && std::ranges::find(a.scenes, a_scene->GetFormID()) == a.scenes.end()) {
+                            a.scenes.push_back(a_scene->GetFormID());
+                        }
+					};
+					for (const auto* data : s->scenesA) {
+						if (data) {
+							add(data->pScene);
+						}
+					}
+					add(s->scene);
+					break;
+				}
+			case Type::kTimer:
+				{
+					a.alias = -1;
+					static const REL::Relocation<StageOne> get{ REL::ID{ 2207018 } };  // +641660
+					AddStage(a.stages, get(a_action));
+					for (const int st : a.stages) {
+						AddStage(a_sceneStages, static_cast<std::int16_t>(st));
+					}
+					break;
+				}
+			default:
+				break;
+			}
+			return a;
+		}
+
+		// On the main thread: every scene, topic and line into a_g's facts, with their fragments from the VM's tables and
+		// the stages they set from the game's. False: a fragment table kept growing and was not all copied (the scenes are
+		// then left unread, as before: a stage that starts one is unknown).
+		bool GatherDialogue(Gathered& a_g)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto game = RE::GameVM::GetSingleton();
+			if (!handler || !game) {
+				return false;
+			}
+			auto& system = game->fragmentSystem;
+			bool  cut = false;
+			auto  sceneNames = FragmentNames(CopyRows(
+                system.kSceneFragmentSpinLock, [&](auto&& a_row) {
+                    for (const auto& [form, fragments] : system.sceneFragments) {
+                        if (const auto* s = fragments.get()) {
+                            a_row(form, s->beginFragment);
+                            a_row(form, s->endFragment);
+                            for (const auto& action : s->actionFragments) {
+                                a_row(form, action.second);
+                            }
+                            for (const auto& phase : s->phaseFragments) {
+                                if (const auto* p = phase.second.get()) {
+                                    a_row(form, p->beginFragment);
+                                    a_row(form, p->endFragment);
+                                }
+                            }
+                        }
+                    }
+                },
+                a_g.tableLocked, cut));
+			auto infoNames = FragmentNames(CopyRows(
+                system.kTopicInfoFragmentSpinLock, [&](auto&& a_row) {
+                    for (const auto& [form, fragments] : system.topicInfoFragments) {
+                        if (const auto* f = fragments.get()) {
+                            a_row(form, f->beginFragment);
+                            a_row(form, f->endFragment);
+                        }
+                    }
+                },
+                a_g.tableLocked, cut));
+			if (cut) {
+				return false;
+			}
+			const auto scriptOf = [&](Form a_quest, const std::string& a_script) {
+				if (a_quest && !a_script.empty()) {
+					a_g.dialogueScripts[a_quest].push_back(a_script);
+				}
+			};
+			const REL::Relocation<StagePair> sceneStages{ REL::ID{ 2206834 } };  // +6363F0
+			const REL::Relocation<StagePair> phaseStages{ REL::ID{ 2207053 } };  // +642A00
+			const REL::Relocation<StagePair> infoStages{ REL::ID{ 2208460 } };   // +69F260
+			for (const auto scene : handler->GetFormArray<RE::BGSScene>()) {
+				if (!scene) {
+					continue;
+				}
+				QuestFacts::Scene s;
+				s.form = scene->GetFormID();
+				const char* editorId = scene->GetFormEditorID();
+				s.editorId = editorId ? editorId : "";
+				s.quest = scene->parentQuest ? scene->parentQuest->GetFormID() : 0;
+				PairStages(sceneStages, scene, s.stages);  // as it begins and ends
+				for (const auto phase : scene->phases) {
+					if (phase) {
+						PairStages(phaseStages, phase, s.stages);  // as the phase begins and ends
+					}
+				}
+				s.detailed = true;
+				s.beginsOnStart = (scene->flags & 1) != 0;  // FNAM's first bit (BGSScene::FLAG::kBeginOnQuestStart)
+				if (const auto it = sceneNames.find(s.form); it != sceneNames.end()) {
+					s.script = it->second.first;
+					s.functions = std::move(it->second.second);
+				}
+				for (const auto action : scene->actions) {
+					if (action) {
+						if (auto a = ActionOf(action, s.stages)) {
+							s.actions.push_back(std::move(*a));
+						}
+					}
+				}
+				if (scene->parentQuest) {
+					for (const auto& action : s.actions) {
+						if (action.alias >= 0 && !s.speakers.contains(action.alias)) {
+							s.speakers[action.alias] = SpeakerOf(scene->parentQuest, static_cast<std::uint32_t>(action.alias));
+						}
+					}
+				}
+				scriptOf(s.quest, s.script);
+				a_g.world.scenes[s.form] = std::move(s);
+			}
+			for (const auto topic : handler->GetFormArray<RE::TESTopic>()) {
+				if (!topic) {
+					continue;
+				}
+				QuestFacts::Topic t;
+				t.form = topic->GetFormID();
+				t.quest = topic->ownerQuest ? topic->ownerQuest->GetFormID() : 0;
+				t.type = topic->data.type;
+				t.subtype = topic->data.subtype;
+				for (std::uint32_t k = 0; topic->topicInfos && k < topic->numTopicInfos; ++k) {
+					auto* info = topic->topicInfos[k];
+					if (!info) {
+						continue;
+					}
+					QuestFacts::Info i;
+					i.form = info->GetFormID();
+					i.topic = t.form;
+					i.quest = t.quest;
+					PairStages(infoStages, info, i.stages);  // as it begins and ends
+					if (const auto* scene = info->GetScene()) {
+						i.scene = scene->GetFormID();
+					}
+					if (info->dataInfo && info->dataInfo != info) {
+						i.shared = info->dataInfo->GetFormID();
+					}
+					if (const auto it = infoNames.find(i.form); it != infoNames.end()) {
+						i.script = it->second.first;
+						i.functions = std::move(it->second.second);
+					}
+					scriptOf(i.quest, i.script);
+					t.infos.push_back(i.form);
+					a_g.world.infos[i.form] = std::move(i);
+				}
+				a_g.world.topics[t.form] = std::move(t);
+			}
+			return true;
+		}
+
 		// On the main thread: how many quests have a script bound, of how many.
 		std::pair<std::size_t, std::size_t> BoundCount()
 		{
@@ -438,8 +818,16 @@ namespace QuestClassifierGame
 				}
 			}
 			g->dev = Config::Get().devChannel;
-			g->world.scenesRead = false;
 			auto fragments = StageFragments(g->tableLocked, g->tableCut);
+			g->dialogue = GatherDialogue(*g);
+			if (!g->dialogue) {
+				g->world.scenes.clear();
+				g->world.topics.clear();
+				g->world.infos.clear();
+				g->dialogueScripts.clear();
+			}
+			g->world.scenesRead = g->dialogue;
+			g->world.dialogueRead = g->dialogue;
 			std::map<std::string, std::set<Form>, QuestFacts::CaseLess> attached;  // script -> the quests it is bound to
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
 				if (!quest) {
@@ -585,6 +973,11 @@ namespace QuestClassifierGame
 						Script(s);
 					}
 				}
+				if (const auto it = g.dialogueScripts.find(a_quest); it != g.dialogueScripts.end()) {
+					for (const auto& s : it->second) {
+						Script(s);  // its scenes' and lines' fragments
+					}
+				}
 			}
 
 			void Script(std::string_view a_name)
@@ -723,6 +1116,17 @@ namespace QuestClassifierGame
 			return a_form;
 		}
 
+		// A master's stage's verdict as the hand rows are compared with it
+		QuestClassifierReport::Judged JudgedOf(const Gathered& a_g, Form a_form, int a_stage, const QuestClassifier::Verdict& a_verdict)
+		{
+			QuestClassifierReport::Judged j{ MasterKey(a_g, a_form), a_stage, a_verdict.moves, a_verdict.wait };
+			j.unknown = a_verdict.unknown;
+			for (const auto& row : a_verdict.hostile) {
+				j.hostile.emplace(MasterKey(a_g, row.faction), static_cast<int>(row.call));
+			}
+			return j;
+		}
+
 		void Work(std::unique_ptr<Gathered> a_g)
 		{
 			auto&      g = *a_g;
@@ -753,6 +1157,20 @@ namespace QuestClassifierGame
 			}
 			reader.Run(deadline);
 			reader.Fragments();
+			if (g.dialogue) {
+				// a scene's or a line's script the walk could meet that was not read (another quest's, or past a limit) is as
+				// one that could not be: a verdict that reaches it is unknown
+				for (const auto& [form, scene] : g.world.scenes) {
+					if (!scene.script.empty() && !g.world.ScriptOf(scene.script)) {
+						g.world.unread.insert(scene.script);
+					}
+				}
+				for (const auto& [form, line] : g.world.infos) {
+					if (!line.script.empty() && !g.world.ScriptOf(line.script)) {
+						g.world.unread.insert(line.script);
+					}
+				}
+			}
 			g.world.Index();
 			const auto readIn = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
 			REX::INFO("QuestClassifier: shadow mode, nothing applied: {} shared quests of {} other plugins to judge{}; {} scripts read ({} MB of facts), {} named with no file, {} not read{}{}, in {} ms",
@@ -760,9 +1178,48 @@ namespace QuestClassifierGame
 				reader.missing, reader.failed, reader.failed > MAX_WARNINGS ? std::format(" (the first {} named above)", MAX_WARNINGS) : std::string{},
 				reader.skipped ? std::format(", {} past a limit{}", reader.skipped, reader.late ? " (the time)" : "") : std::string{}, readIn);
 
-			std::size_t lines = 0, judged = 0, unknown = 0, found = 0;
-			bool        late = reader.late;
-			const auto  judge = [&](QuestClassifier::Classifier& a_classifier, Form a_form, bool a_log, QuestClassifierReport::Against* a_against) {
+			bool       late = reader.late;
+			const auto stopNow = [&] { return stopping.load(std::memory_order_relaxed) || Clock::now() > deadline; };
+
+			// Before the scenes were read, a stage that starts one was unknown: judged once more as then, to count the stages
+			// the scenes and dialogue make known (and the masters' comparison with the hand rows as it stood)
+			std::set<std::pair<Form, int>> before;  // unknown with no scenes read
+			QuestClassifierReport::Against againstBefore;
+			if (g.dialogue && !late) {
+				g.world.scenesRead = false;
+				g.world.dialogueRead = false;
+				QuestClassifier::Classifier old{ g.world };
+				for (const auto* list : { &mods, &masters }) {
+					for (const auto form : *list) {
+						for (const auto stage : g.quests.at(form).stages) {
+							if (stopNow()) {
+								late = true;
+								break;
+							}
+							const auto v = old.Judge(form, stage);
+							if (v.unknown) {
+								before.emplace(form, stage);
+							}
+							if (list == &masters) {
+								QuestClassifierReport::Add(againstBefore, JudgedOf(g, form, stage, v));
+							}
+						}
+					}
+				}
+				g.world.scenesRead = true;
+				g.world.dialogueRead = true;
+			}
+
+			struct Tally
+			{
+				std::size_t judged = 0, unknown = 0, found = 0;
+				std::size_t knownNow = 0, unknownNow = 0;  // unknown with no scenes read and known now; the other way
+				std::size_t talk = 0, watched = 0;         // stages reached by dialogue: talk-advance, watched-advance
+			};
+			std::size_t lines = 0;
+			const auto  judge = [&](QuestClassifier::Classifier& a_classifier, Form a_form, bool a_log, Tally& a_tally, const SceneClassifier::Reader* a_talk,
+                                   const std::map<Form, std::vector<const SceneClassifier::SceneVerdict*>>& a_scenes, QuestClassifierReport::Against* a_against,
+                                   QuestClassifierReport::TalkAgainst* a_talkAgainst) {
 				if (late) {
 					return;
 				}
@@ -770,32 +1227,47 @@ namespace QuestClassifierGame
 				const auto&              facts = g.world.quests.at(a_form);
 				std::vector<std::string> block;
 				const auto               put = [&](std::string a_line) {
-					if (a_log && lines++ < MAX_STAGE_LINES) {
-						REX::INFO("{}", a_line);
-					}
-					if (g.dev) {
-						block.push_back(std::move(a_line));
-					}
+                    if (a_log && lines++ < MAX_STAGE_LINES) {
+                        REX::INFO("{}", a_line);
+                    }
+                    if (g.dev) {
+                        block.push_back(std::move(a_line));
+                    }
 				};
 				put(std::format("QuestClassifier: {} '{}' (type {}, {} stages, {} with a fragment, {} scripts bound)", QuestName(info), info.name, info.type, info.stages.size(),
 					facts.fragments.size(), info.scripts.size()));
 				for (const auto stage : info.stages) {
-					if (stopping.load(std::memory_order_relaxed) || Clock::now() > deadline) {
+					if (stopNow()) {
 						late = true;
 						break;
 					}
 					const auto v = a_classifier.Judge(a_form, stage);  // unknown when a script of the quest could not be read
-					++judged;
-					unknown += v.unknown;
-					found += v.moves || v.hostileChain || v.wait;
-					put(std::format("QuestClassifier: {} stage {}: {}", QuestName(info), stage, QuestClassifierReport::Words(v)));
-					if (a_against) {
-						QuestClassifierReport::Judged j{ MasterKey(g, a_form), stage, v.moves, v.wait };
-						j.unknown = v.unknown;
-						for (const auto& row : v.hostile) {
-							j.hostile.emplace(MasterKey(g, row.faction), static_cast<int>(row.call));
+					++a_tally.judged;
+					a_tally.unknown += v.unknown;
+					a_tally.found += v.moves || v.hostileChain || v.wait;
+					if (g.dialogue) {
+						const bool was = before.contains({ a_form, stage });
+						a_tally.knownNow += was && !v.unknown;
+						a_tally.unknownNow += !was && v.unknown;
+					}
+					auto line = std::format("QuestClassifier: {} stage {}: {}", QuestName(info), stage, QuestClassifierReport::Words(v));
+					if (const auto talk = a_talk ? a_talk->Stage(a_form, stage) : std::nullopt) {
+						line += "; dialogue: " + SceneClassifier::Words(*talk);
+						const bool advance = talk->kind == SceneClassifier::Kind::kTalkAdvance;
+						++(advance ? a_tally.talk : a_tally.watched);
+						if (a_talkAgainst) {
+							QuestClassifierReport::AddTalk(*a_talkAgainst, MasterKey(g, a_form), stage, advance);
 						}
-						QuestClassifierReport::Add(*a_against, j);
+					}
+					put(std::move(line));
+					if (a_against) {
+						QuestClassifierReport::Add(*a_against, JudgedOf(g, a_form, stage, v));
+					}
+				}
+				if (const auto it = a_scenes.find(a_form); it != a_scenes.end()) {
+					for (const auto* scene : it->second) {
+						const auto& edid = g.world.scenes.at(scene->scene).editorId;
+						put(std::format("QuestClassifier: {} scene {:08X}{}: {}", QuestName(info), scene->scene, edid.empty() ? std::string{} : " " + edid, SceneClassifier::Words(*scene)));
 					}
 				}
 				if (g.dev) {
@@ -803,29 +1275,80 @@ namespace QuestClassifierGame
 					blocks[a_form] = std::move(block);
 				}
 			};
+			// each quest's scenes, for its block
+			const auto byQuest = [](const SceneClassifier::Reader* a_talk) {
+				std::map<Form, std::vector<const SceneClassifier::SceneVerdict*>> scenes;
+				if (a_talk) {
+					for (const auto& [form, v] : a_talk->Scenes()) {
+						scenes[v.quest].push_back(&v);
+					}
+				}
+				return scenes;
+			};
+			// the scenes and dialogue in one line
+			const auto talkLine = [&](std::string_view a_whose, const SceneClassifier::Reader& a_talk, const Tally& a_tally) {
+				std::map<SceneClassifier::Kind, std::size_t> kinds;
+				for (const auto& [form, v] : a_talk.Scenes()) {
+					++kinds[v.kind];
+				}
+				std::string list;
+				for (const auto kind : { SceneClassifier::Kind::kTalkAdvance, SceneClassifier::Kind::kPlayerTalk, SceneClassifier::Kind::kWatchedAdvance, SceneClassifier::Kind::kAmbient,
+						 SceneClassifier::Kind::kUnknown }) {
+					list += std::format("{}{} {}", list.empty() ? "" : ", ", SceneClassifier::KindName(kind), kinds[kind]);
+				}
+				REX::INFO("QuestClassifier: the scenes and dialogue of {}: {} scenes judged ({}), {} lines ({} unknown, {} said in a scene){}; {} stages reached by dialogue "
+						  "(talk-advance {}, watched-advance {}); {} stages known now that were unknown with no scenes read, {} unknown now that were known",
+					a_whose, a_talk.Scenes().size(), list, a_talk.lines, a_talk.unknownLines, a_talk.linesInScenes, a_talk.stopped ? " (stopped early)" : "", a_tally.talk + a_tally.watched,
+					a_tally.talk, a_tally.watched, a_tally.knownNow, a_tally.unknownNow);
+			};
+			Tally modsTally;
 			{
-				QuestClassifier::Classifier classifier{ g.world };
+				const std::set<Form>                   ours(mods.begin(), mods.end());
+				QuestClassifier::Classifier            classifier{ g.world };
+				std::optional<SceneClassifier::Reader> talk;
+				if (g.dialogue && !late) {
+					talk.emplace(g.world, classifier, &ours, stopNow);
+				}
+				const auto scenes = byQuest(talk ? &*talk : nullptr);
 				for (const auto form : mods) {
-					judge(classifier, form, true, nullptr);
+					judge(classifier, form, true, modsTally, talk ? &*talk : nullptr, scenes, nullptr, nullptr);
+				}
+				if (talk) {
+					talkLine("other plugins", *talk, modsTally);
 				}
 			}
 			if (lines > MAX_STAGE_LINES) {
 				REX::INFO("QuestClassifier: {} more lines not logged{}", lines - MAX_STAGE_LINES, g.dev ? " (the dev command questverdicts shows any quest's)" : "");
 			}
-			const auto modsJudged = judged, modsFound = found, modsUnknown = unknown;
+			Tally mastersTally;
 			if (!masters.empty()) {
-				QuestClassifierReport::Against against;
-				QuestClassifier::Classifier    classifier{ g.world };
+				const std::set<Form>                   ours(masters.begin(), masters.end());
+				QuestClassifierReport::Against         against;
+				QuestClassifierReport::TalkAgainst     talkAgainst;
+				QuestClassifier::Classifier            classifier{ g.world };
+				std::optional<SceneClassifier::Reader> talk;
+				if (g.dialogue && !late) {
+					talk.emplace(g.world, classifier, &ours, stopNow);
+				}
+				const auto scenes = byQuest(talk ? &*talk : nullptr);
 				for (const auto form : masters) {
-					judge(classifier, form, false, &against);
+					judge(classifier, form, false, mastersTally, talk ? &*talk : nullptr, scenes, &against, &talkAgainst);
+				}
+				if (g.dialogue) {
+					REX::INFO("QuestClassifier: the masters against the hand tables with no scenes read: {}", QuestClassifierReport::Summary(againstBefore));
 				}
 				REX::INFO("QuestClassifier: the masters against the hand tables: {}", QuestClassifierReport::Summary(against, 20));
+				if (talk) {
+					talkLine("the masters", *talk, mastersTally);
+					REX::INFO("QuestClassifier: the masters' dialogue against the hand tables: {}", QuestClassifierReport::TalkSummary(talkAgainst, 20));
+				}
 			}
 			const auto seconds = std::chrono::duration<double>(Clock::now() - start).count();
 			REX::INFO("QuestClassifier: {} stages of other plugins judged ({} with an effect found, {} unknown){} in {:.1f} s",
-				modsJudged, modsFound, modsUnknown, late ? (stopping ? "; stopped as the game quit" : "; stopped at the time budget, the rest not judged") : "", seconds);
-			SetProgress(std::format("done: {} stages judged in {:.1f} s{}", judged, seconds, late ? " (stopped early)" : ""));
+				modsTally.judged, modsTally.found, modsTally.unknown, late ? (stopping ? "; stopped as the game quit" : "; stopped at the time budget, the rest not judged") : "", seconds);
+			SetProgress(std::format("done: {} stages judged in {:.1f} s{}", modsTally.judged + mastersTally.judged, seconds, late ? " (stopped early)" : ""));
 		}
+
 
 		// On the main thread, at the first game loaded: the facts now, judged on a worker.
 		void Begin()

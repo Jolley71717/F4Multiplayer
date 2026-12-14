@@ -818,6 +818,42 @@ TEST("quest classifier: on the installed game's every shared quest stage, each v
 	CHECK(differ == 0);
 	CHECK(unknown == 0);
 	Report("every shared quest's stage", Compare(judged));
+	// the game's facts before the scenes were read (the shadow mode until now): a stage that starts a scene is unknown.
+	// What the scenes make known, of the masters' (the lines a scene says are read only in a game: questscan holds none)
+	{
+		auto before = Load(local->facts);
+		REQUIRE(before);
+		before->world.scenesRead = false;
+		Classifier  old{ before->world };
+		std::size_t was = 0;
+		for (const auto& r : fixture->verdicts) {
+			was += old.Judge(r.quest, r.stage).unknown;
+		}
+		Test::Print("  with no scenes read, %zu of the %zu stages are unknown (a scene started); with them read, %zu\n", was, judged.size(), unknown);
+		CHECK(was > unknown);
+	}
+	// the stages the masters' scenes set themselves (as they begin and end, each phase), against the hand rows: what the
+	// rows already do with a stage a conversation reaches (the lines' own stages are read only in a game)
+	{
+		std::set<std::pair<Form, int>>     set;
+		std::map<std::string, std::size_t> flags;
+		std::size_t                         withRow = 0;
+		for (const auto& [form, scene] : fixture->world.scenes) {
+			for (const int stage : scene.stages) {
+				if (scene.quest && (scene.quest >> 24) <= 3 && set.emplace(scene.quest, stage).second) {
+					if (const auto* rule = StageRules::Find(static_cast<StageRules::File>(scene.quest >> 24), scene.quest & 0xFFFFFF, static_cast<std::uint16_t>(stage))) {
+						++withRow;
+						++flags[QuestClassifierReport::FlagNames(rule->flags)];
+					}
+				}
+			}
+		}
+		std::string list;
+		for (const auto& [name, count] : flags) {
+			list += std::format("{}{} {}", list.empty() ? "" : ", ", name, count);
+		}
+		Test::Print("  the masters' scenes set %zu stages themselves; %zu have a hand row (%s)\n", set.size(), withRow, list.c_str());
+	}
 	// MS01's 0 moves the player to its start marker, as its hand row says; the scan's rule leaves a stage 0 that is no
 	// start-up stage out of the tables (a quickstart's way), and the verdict says so: that row was added by hand.
 	Classifier fresh{ fixture->world };

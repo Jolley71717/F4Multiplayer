@@ -4969,6 +4969,54 @@ the developer channel on it also judges the masters' shared quests, sums up in o
 the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. A hand row will always win, and a derived verdict will never apply to
 a master's quest; the next steps switch derived verdicts on one kind at a time for modded quests.
 
+#### Conversations (common/SceneClassifier.h)
+
+A quest that goes on by talking is the one players notice: each had to talk to every NPC of a mod's opening, because
+the stages that talking sets were each player's own. The classifier reads the conversations too, from the game's
+memory as it holds them, on the main thread with the quests (src/game/QuestClassifierGame.cpp, GatherDialogue):
+
+- each scene: its quest, the stages it sets as it begins and ends, as each phase begins and ends and as a timer action
+  ends (the game's own SCQS getters for each: scene +6363F0 ID 2206834, phase +642A00 ID 2207053, timer +641660 ID
+  2207018, the ones its runtime calls), whether it begins as its quest starts (FNAM's first bit), and each action:
+  who says it (the alias), the topics it says (dialogue: one; NPC response and player dialogue: the four the player's
+  choice answers to and the four the NPC says back; BGSSceneAction::Load +63D150 ID 2206940, the conversation actions'
+  +412460 ID 2196780 and +414450 ID 2196809), the scenes it starts;
+- who speaks: the alias's fill as the quest's alias data holds it (+62C850 ID 2206688): one forced to the player,
+  a unique actor or a forced unique NPC, a forced placed NPC, or anyone matching (by conditions, an event, created,
+  near another alias): generic;
+- each topic's lines: the stages a line sets as it begins and ends (TIQS, +69F260 ID 2208460, read when the runtime
+  posts the line's begin and end, +69F5A0 ID 2208465), the scene it starts (+69EBC0 ID 2208453), the line whose
+  responses and script it shares (its data line);
+- the fragments of scenes and lines from the VM's own tables (FragmentSystem's scene and topic info fragments, filled
+  from each form's VMAD: +10BB670 ID 2250504 and +10BB430 ID 2250503), read as the stage fragments are.
+
+A stage that starts a scene was unknown until now; the scene is now walked: its own fragments, the stages it sets and,
+in a game, every line its actions say with their fragments (a fragment's `GetOwningQuest()` is the line's or the
+scene's quest). A scene that says a topic or line the facts lack, or a line whose script could not be read, is unknown.
+On the installed base game, 1,014 of the 4,566 shared quest stages were unknown for a scene they start; none is now (the
+local parity test, with questscan's facts, which hold no lines).
+
+Each scene, and each stage some dialogue sets, gets a kind; the advice is what sharing would do, and nothing applies it yet:
+
+- **talk-advance**: the player picks a line (player dialogue or NPC response) or an alias forced to the player speaks,
+  and the scene or one of its lines sets a stage; or the stage is set by a player's line outside any scene (a player
+  dialogue topic, a greeting). Share the stage; don't replay the scene: a friend who wasn't there gets the stage and
+  skips the talk. This is the mod quest's opening above.
+- **player-talk**: the player talks, nothing is set: either player's own, mirrored to the friend as a watcher at most.
+- **watched-advance**: NPCs only, and a stage is set (or a stage set by an NPC's own line, a bark): share the stage; the
+  scene plays where its NPCs run and the friend watches it.
+- **ambient**: NPCs only, nothing set: local only.
+- **unknown**: never applied.
+
+With the shadow mode on, each shared quest's block gets one line per scene (`QuestClassifier: <quest> scene <form>
+<editor id>: <kind>: <advice>; <who talks>; speakers: ...; sets ...; started by ...`), a stage some dialogue sets says so
+after its verdict (`; dialogue: talk-advance (a player's line <form> in the scene <form>): share the stage, don't
+replay the scene`), and one line sums up the kinds, the lines read, the stages reached by dialogue and how many stages
+the scenes made known. With the developer channel on the masters get the same, and the stages their dialogue reaches
+are set against the hand rows (how many have one, by its flags). Not read yet: the scenes a quest's start begins (a
+`Start()` walks the quest's start-up stage, not its begin-on-start scenes); the properties of a scene's or line's own
+fragment script beyond what the walk reads; a speaker filled from another alias or from outside (unknown).
+
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)
 
 The game's quest scripts fade the screen out and leave it so (`Game.FadeOutGame` with `abStayFaded`) until
