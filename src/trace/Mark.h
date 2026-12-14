@@ -23,6 +23,7 @@ namespace Trace
 		kReset3DQueued = 3,  // f4mp_reset3d_queued: a 3D rebuild the plugin queues (tag: whose)
 		kDrop3DHold = 4,     // f4mp_drop3d_hold: a 3D drop held (reserved: sent once the plugin holds them)
 		kDrop3DRelease = 5,  // f4mp_drop3d_release: ... and let go (reserved likewise)
+		kDress = 6,          // f4mp_dress: a stand-in the plugin empties and dresses again (Equipment::Apply; tag: its form ID)
 	};
 
 	inline constexpr std::string_view RECEIVER = "F4MPTrace";  // the trace plugin's name, as F4SE's Dispatch takes it

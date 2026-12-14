@@ -460,7 +460,9 @@ namespace Trace
 	// --- "A ran before B" ---
 
 	// Over the ring's rows: each frame (with a_sameTag, each frame and tag: one actor's) where both probes ran, whether
-	// a's first call came before b's first call.
+	// a's first call came before b's first call. With a_except, a group where that probe ran too is left out and counted
+	// (skipped): a frame of work that gives and equips many things at once, where an equip ahead of the first give says
+	// nothing of the order asked about (a stand-in emptied and dressed again: f4mp_dress).
 	struct Ordering
 	{
 		std::uint32_t                groups = 0;  // frames (or frame and tag) with both
@@ -469,27 +471,44 @@ namespace Trace
 		std::uint32_t                onlyA = 0;
 		std::uint32_t                onlyB = 0;
 		std::optional<std::uint32_t> firstBroke;  // the first frame where b came first
+		std::optional<std::uint32_t> skipped;     // with a_except: groups with a or b left out because it ran there too
 	};
 
-	inline Ordering Order(std::span<const Row> a_rows, std::uint16_t a_a, std::uint16_t a_b, bool a_sameTag)
+	inline Ordering Order(std::span<const Row> a_rows, std::uint16_t a_a, std::uint16_t a_b, bool a_sameTag, std::optional<std::uint16_t> a_except = std::nullopt)
 	{
 		struct Firsts
 		{
 			std::optional<std::uint64_t> a, b;
+			bool                         except = false;
 		};
 		std::map<std::pair<std::uint32_t, std::uint32_t>, Firsts> groups;
 		for (const auto& row : a_rows) {
-			if (row.probe != a_a && row.probe != a_b) {
+			const bool except = a_except && row.probe == *a_except;
+			if (row.probe != a_a && row.probe != a_b && !except) {
 				continue;
 			}
 			auto& g = groups[{ row.frame, a_sameTag ? row.tag : 0u }];
+			if (except) {
+				g.except = true;
+				continue;
+			}
 			auto& first = row.probe == a_a ? g.a : g.b;
 			if (!first || row.seq < *first) {
 				first = row.seq;
 			}
 		}
 		Ordering out;
+		if (a_except) {
+			out.skipped = 0;
+		}
 		for (const auto& [key, g] : groups) {
+			if (!g.a && !g.b) {
+				continue;  // the except probe alone
+			}
+			if (g.except) {
+				++*out.skipped;
+				continue;
+			}
 			if (g.a && g.b) {
 				++out.groups;
 				if (*g.a < *g.b) {
@@ -509,9 +528,11 @@ namespace Trace
 		return out;
 	}
 
-	inline std::string Describe(const Ordering& a_order, std::string_view a_a, std::string_view a_b, bool a_sameTag, const Evidence& a_evidence)
+	// a_except: the except probe's name, said with the groups it left out (only when Order was given one).
+	inline std::string Describe(const Ordering& a_order, std::string_view a_a, std::string_view a_b, bool a_sameTag, const Evidence& a_evidence, std::string_view a_except = {})
 	{
-		return std::format("order {}<{}{} groups={} held={} broke={} onlyA={} onlyB={} firstBroke={} dropped={} lost={} verdict={}", a_a, a_b, a_sameTag ? " same" : "",
+		const auto except = a_order.skipped ? std::format(" except {} skipped={}", a_except, *a_order.skipped) : std::string{};
+		return std::format("order {}<{}{}{} groups={} held={} broke={} onlyA={} onlyB={} firstBroke={} dropped={} lost={} verdict={}", a_a, a_b, a_sameTag ? " same" : "", except,
 			a_order.groups, a_order.held, a_order.broke, a_order.onlyA, a_order.onlyB, a_order.firstBroke ? std::to_string(*a_order.firstBroke) : std::string{ "none" },
 			a_evidence.dropped, a_evidence.lost, Verdict(a_evidence, a_order.broke > 0, a_order.groups > 0));
 	}

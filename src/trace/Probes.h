@@ -200,7 +200,8 @@ namespace Trace::Probes
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
-	//   inside JobList_MainStep on the main thread (`enginetrace between`).
+	//   inside JobList_MainStep on the main thread (`enginetrace between`). f4mp_dress, a stand-in we empty and dress
+	//   again (Equipment::Apply), whose frame an order of gives and equips leaves out (`enginetrace order ... except`).
 	inline constexpr std::array PROBES{
 		Entry("Actor_Reset3D", 2229913, 0xC742F0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset asked for (runs it or queues it)"),
 		Entry("Actor_Reset3DRun", 2230341, 0xCA2550, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset run (at once or from the task queue)"),
@@ -246,6 +247,7 @@ namespace Trace::Probes
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),
 		Mark("f4mp_drop3d_hold", MarkId::kDrop3DHold, true, "a 3D drop held by the plugin (reserved)"),
 		Mark("f4mp_drop3d_release", MarkId::kDrop3DRelease, true, "a held 3D drop let go (reserved)"),
+		Mark("f4mp_dress", MarkId::kDress, true, "a stand-in emptied and dressed again by the plugin"),
 	};
 
 	inline constexpr std::size_t COUNT = PROBES.size();

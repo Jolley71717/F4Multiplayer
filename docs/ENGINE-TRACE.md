@@ -42,8 +42,8 @@ actors): counted, not in the default ring, so a plan names them with `ring` and 
 `Actor_WeaponSubgraph_CB37A0`, `TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,
 `Budget_AddObject` +3903E0, `Budget_RemoveObject` +3905A0, `Actor_GetLevel_31939B`, `Actor_GetLevel_317960`, the
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, and the
-plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued` (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
-reserved for when the plugin holds 3D drops).
+plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued`, `f4mp_dress` (a stand-in emptied and dressed
+again), and `f4mp_drop3d_hold` and `f4mp_drop3d_release`, reserved for when the plugin holds 3D drops.
 
 ### How a probe runs
 
@@ -98,7 +98,7 @@ flight from before it can't land in the cleared ring.
 | `enginetrace list` | each probe: kind, +RVA, `on`/`idle`/`off`/`refused`, `ordered` |
 | `enginetrace only <formid>\|players\|all` | actor probes' calls for one actor, for the players (ours and the stand-ins'), or everyone's. Probes whose tag is no actor (quests, job lists) and the plugin's own marks are never filtered |
 | `enginetrace ring <probe,...\|all\|default\|none>` | which probes' calls become ring rows (`default`: the table's `ordered` ones). Busy probes (`JobList_Wait`, 39 callers, many a frame; `Actor_Update`; the movement probes) are counted only: named here, they fill the ring in seconds |
-| `enginetrace order <a> <b> [same]` | over the ring: in each frame (with `same`, each frame and actor) where both ran, whether a's first call came before b's: `order a<b groups= held= broke= onlyA= onlyB= firstBroke= dropped= lost= verdict=` |
+| `enginetrace order <a> <b> [same] [except <c>]` | over the ring: in each frame (with `same`, each frame and actor) where both ran, whether a's first call came before b's: `order a<b groups= held= broke= onlyA= onlyB= firstBroke= dropped= lost= verdict=`. With `except`, a frame (or frame and actor) where c ran too is left out and counted: `order a<b same except c skipped= groups= ...` (`f4mp_dress`: a stand-in's redress gives and equips many things at once) |
 | `enginetrace between <span> <probe,...>` | over the ring: the listed probes' rows on the main thread inside each of the span probe's main-thread spans, entered (extra 0) to returned (extra 1): `between span spans= inside= concurrent= split= open= stale= offMain= firstInside= firstProbe= dropped= lost= verdict=`. The span is a wrap probe (`JobList_MainStep`) or `f4mp_frame` |
 
 `verdict` is what a plan asserts:

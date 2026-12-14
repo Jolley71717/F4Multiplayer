@@ -642,7 +642,7 @@ namespace Trace
 
 		constexpr std::string_view USAGE =
 			"error: usage: enginetrace [status] | on [probe,...|all] | off | dump | clear | list | only <formid>|players|all | ring <probe,...|all|default|none> | "
-			"order <a> <b> [same] | between <span> <probe,...>";
+			"order <a> <b> [same] [except <c>] | between <span> <probe,...>";
 	}
 
 	void Init(Host& a_host, std::uint32_t a_mainThread)
@@ -761,16 +761,21 @@ namespace Trace
 			}
 			return Status();
 		}
-		if (verb == "order" && (words.size() == 3 || (words.size() == 4 && words[3] == "same"))) {
+		// order <a> <b> [same] [except <c>]
+		const bool orderSame = words.size() >= 4 && words[3] == "same";
+		const auto orderRest = orderSame ? 4u : 3u;
+		const bool orderExcept = words.size() == orderRest + 2 && words[orderRest] == "except";
+		if (verb == "order" && words.size() >= 3 && (words.size() == orderRest || orderExcept)) {
 			std::string error;
 			const auto  a = Index(words[1], error);
 			const auto  b = Index(words[2], error);
+			const auto  except = orderExcept ? std::optional{ Index(words[orderRest + 1], error) } : std::nullopt;
 			if (!error.empty()) {
 				return error;
 			}
 			const auto taken = recorder.Take();
-			const bool same = words.size() == 4;
-			return Trace::Describe(Order(taken.rows, a, b, same), words[1], words[2], same, taken.evidence);
+			return Trace::Describe(Order(taken.rows, a, b, orderSame, except), words[1], words[2], orderSame, taken.evidence,
+				orderExcept ? words[orderRest + 1] : std::string_view{});
 		}
 		if (verb == "between" && words.size() == 3) {
 			std::string error;

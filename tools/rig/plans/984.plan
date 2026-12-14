@@ -80,8 +80,8 @@ report vm 'EngineTrace: Actor_CalculateEssentialProtected on calls'
 # game's control map gives the pad's RB (0x0200), looks at the equipped item of slot 0x2B and queues a throw (action 0x76) only
 # when there is one; held past the hold time, it throws on the release. The `need` below checks the friend holds it first.
 step grenade
-dc host enginetrace on TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Actor_AddToFaction,Actor_RemoveFromFaction,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame
-dc host enginetrace ring TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame
+dc host enginetrace on TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Actor_AddToFaction,Actor_RemoveFromFaction,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame,f4mp_dress
+dc host enginetrace ring TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame,f4mp_dress
 dc host enginetrace only all
 dc host enginetrace clear
 dc vm god on -- the friend lives through their own grenade at their feet
@@ -105,8 +105,12 @@ expect vm has 'WeaponFire: our explosion [0-9A-F]{8} \(000E574F\) .*set off by 0
 expect host has 'EngineTrace: TESObjectREFR_AddInventoryItem on calls=[1-9]' -- the stand-in was given the grenade
 expect host has 'explosion \(damage [0-9]+\) passes by our copies of NPCs other games run, made ghosts: [0-9A-F]{8}' -- the scene: a friend's grenade reached our copies and made ghosts (without it the ghost checks below have nothing)
 expect host has 'EngineTrace: Actor_SetGhost on calls=[1-9][0-9]* main=[1-9]' -- ghosts set on the main thread
-dc host enginetrace order TESObjectREFR_AddInventoryItem ActorEquipManager_EquipObject same
-expect reply 'broke=0 .*dropped=0 lost=0 verdict=(pass|empty)' -- where the stand-in got and equipped the grenade in one frame, the give came first
+# The order is per frame and actor across every item, so a frame where the stand-in was emptied and dressed again (a jumpsuit,
+# the Pip-Boy and the grenade in at once, Equipment::Apply) is left out: an equip there ahead of the first give says nothing
+# of the grenade's give and equip (the rig of 2026-12-14: broke=1 of 9, that frame). The plugin marks it (f4mp_dress), and
+# the plugin's log checks the grenade's own equips all the same (no "held=false", below).
+dc host enginetrace order TESObjectREFR_AddInventoryItem ActorEquipManager_EquipObject same except f4mp_dress
+expect reply 'except f4mp_dress skipped=[0-9]+ .*broke=0 .*dropped=0 lost=0 verdict=(pass|empty)' -- where the stand-in got and equipped the grenade in one frame, the give came first (redresses left out)
 dc host enginetrace between f4mp_frame Actor_SetGhost
 expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- the ghosts set inside our frame work, not later in the console's walk
 expect host none 'Equipment: throwable 000EEBED on [0-9A-F]+ through the equip manager .*held=false' -- never an equip of a grenade the stand-in did not have yet
