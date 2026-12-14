@@ -71,7 +71,7 @@ waitfor vm 'Companions: dismissing 00002F1F' 30
 waitfor vm 'Companions: our aliases let go of 00002F1F' 30
 waitfor vm 'Companions: 00002F25 \(.*\) recruited again by Actor.SetCompanion: our recruit of 00002F1F' 20
 waitfor vm 'Companions: the VM ran Actor.SetCompanion for 00002F25' 20
-waitfor vm 'Companions: our aliases hold 00002F25' 20
+expect vm has 'Companions: our aliases hold 00002F25' -- the aliases may take him just before the VM's SetCompanion line (half a second apart on the rig), so looked for in the whole step, not after it
 waitfor vm 'Companions: 00002F25 \(.*\) is ours' 20
 dc vm companions
 expect reply 'Companion=00002F25 .*ours=true' -- the friend has Nick back
