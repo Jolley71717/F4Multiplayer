@@ -12,15 +12,20 @@
 // Swimming. The engine's graphs have no swim variable: the swim states (tread, forward, sprint, the dive) are a state
 // machine entered by the action ActionSwimStart, whose idles pick the event by the actor's graph and weapon (a person's
 // "g_SwimStart_MT" or "g_SwimStart", power armor's "..._PA", a dog's and a mirelurk king's "SwimStart"), and left by
-// ActionSwimStop ("SwimStop"). The engine performs them as its own actor goes in and out of deep water. A stand-in has
-// no AI and is put where its friend is: it got the friend's move mode (the swim bit with it) and the swim flag, and
-// nothing ever performed the action, so it walked, ran or stood in the water at swimming height. Now the stand-in, or
+// ActionSwimStop ("SwimStop"). The engine performs them as its own actor goes in and out of deep water (1.11.240: the
+// water step of the actor's update, +C648A0 ID 2229751, calls the swim setter +CA5F90 ID 2230399, which sets or clears
+// the move mode's bit 0x400 and, only when it changed, performs ActionSwimStart_DO or ActionSwimStop_DO with the action
+// data Actor::PerformAction, +CD6C60 ID 2231177, builds). A stand-in has no AI and is put where its friend is: it got the
+// friend's move mode (the swim bit with it, written straight into its state, so the setter never saw a change) and the
+// swim flag, and nothing ever performed the action, so it walked, ran or stood in the water at swimming height. Now the
+// stand-in, or
 // the copy of an NPC another game runs, is asked to start as its owner's state says it swims and to stop as it no
 // longer does.
 //
 // Drinking. Holding the activate key on water has the engine perform ActionActivateLoopingBegin (the idles pick
-// "g_drinkStart", or "swimDrinkStart" for a swimmer), and ActionActivateLoopingEnd ("drinkEnd") on release. Nothing
-// told the other games. Now the drinker's game says so (Protocol::ShotAction::kDrinkStart, again every RENEW while it
+// "g_drinkStart", or "swimDrinkStart" for a swimmer), and ActionActivateLoopingEnd ("drinkEnd") on release; each sip
+// between is the graph's "LoopingActivate" event, whose handler (+E00360, ID 2235378) has the player activate the water
+// again. Nothing told the other games. Now the drinker's game says so (Protocol::ShotAction::kDrinkStart, again every RENEW while it
 // lasts, and kDrinkStop), and the stand-in performs the same two actions. The say is not reliable (a shot's channel):
 // a stand-in drinks for HOLD after the last start it heard, so a lost stop ends by itself and a lost start is made up
 // by the next.
