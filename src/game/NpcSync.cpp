@@ -753,6 +753,114 @@ namespace NpcSync
 				a_actor->IsInCombat(), MovementBlocked(a_actor), static_cast<int>(a_actor->DoGetSitSleepState()));
 		}
 
+		// An actor's combat group and its target list, as 1.11.240 lays them out (CommonLibF4 only names the classes). Mirrored
+		// in tools/engine-audit/types/F4MPTypes.h. Read for the `mirror <ref>` readout only.
+		// - CombatGroup (0x128 bytes, allocated by +ED4A20, ID 2240029): its targets at +08 (a BSTArray: data +08, capacity +10,
+		//   size +18, entries of 0xD0 bytes; CombatGroup::AddTarget, +E922A0, ID 2238104, and the target selector's pick,
+		//   +EE8D00, ID 2240429, walk it), its members at +20 (data) and +30 (size), entries of 0x18 bytes with the member's
+		//   handle first (AddTarget walks them), and the lock AddTarget takes for writing at +120.
+		// - CombatTarget (one entry): the target's handle at +00 (AddTarget), and at +B4 the AI timer of its last attack on
+		//   the group (ID 2238154, +E95DE0, which the victim's reaction to a hit calls through its controller, ID 2216384,
+		//   +879F20; AddTarget starts it at a constant).
+		struct CombatTargetEntry
+		{
+			std::uint32_t handle;           // 00
+			std::byte     pad04[0xB0];
+			float         lastAttackedAt;   // B4
+			std::byte     padB8[0x18];
+		};
+		static_assert(offsetof(CombatTargetEntry, lastAttackedAt) == 0xB4);
+		static_assert(sizeof(CombatTargetEntry) == 0xD0);
+
+		struct CombatGroupMember
+		{
+			std::uint32_t handle;  // 00
+			std::byte     pad04[0x14];
+		};
+		static_assert(sizeof(CombatGroupMember) == 0x18);
+
+		struct CombatGroupLayout
+		{
+			std::byte             pad00[0x08];
+			CombatTargetEntry*    targets;       // 08
+			std::uint32_t         targetCapacity;  // 10
+			std::uint32_t         pad14;
+			std::uint32_t         targetCount;   // 18
+			std::uint32_t         pad1C;
+			CombatGroupMember*    members;       // 20
+			std::uint32_t         memberCapacity;  // 28
+			std::uint32_t         pad2C;
+			std::uint32_t         memberCount;   // 30
+			std::byte             pad34[0xEC];
+			RE::BSReadWriteLock   lock;          // 120
+		};
+		static_assert(offsetof(CombatGroupLayout, targets) == 0x08);
+		static_assert(offsetof(CombatGroupLayout, targetCount) == 0x18);
+		static_assert(offsetof(CombatGroupLayout, members) == 0x20);
+		static_assert(offsetof(CombatGroupLayout, memberCount) == 0x30);
+		static_assert(offsetof(CombatGroupLayout, lock) == 0x120);
+		static_assert(sizeof(CombatGroupLayout) == 0x128);
+
+		// How well a_detector detects a_target, by the engine's own read of its detection list (+C97060, ID 2230190: the
+		// higher of the entry's sight and sound levels, -1000 for no entry; kind 3 as the game's callers ask it).
+		int DetectionLevel(RE::Actor* a_detector, RE::Actor* a_target)
+		{
+			static REL::Relocation<std::int32_t (*)(RE::Actor*, RE::Actor*, std::int32_t)> level{ REL::ID(2230190) };
+			return level(a_detector, a_target, 3);
+		}
+
+		std::string NameOfTarget(RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref) {
+				return "none";
+			}
+			const auto actor = a_ref->As<RE::Actor>();
+			const auto player = actor && Puppets::IsPuppet(actor) ? RemotePlayers::PlayerIdFor(actor->GetFormID()) : 0;
+			return player != 0 ? std::format("{:08X}(player {}'s stand-in)", a_ref->GetFormID(), player)
+			                   : std::format("{:08X}{}", a_ref->GetFormID(), a_ref->IsPlayerRef() ? "(our player)" : "");
+		}
+
+		// Whom an NPC we run fights and could fight, for the `mirror <ref>` readout: every entry of its combat group's target
+		// list (with how long ago that target last attacked the group, "never" for none), and each friend's stand-in here
+		// (whether the NPC is hostile to it, how well it detects it, the stand-in's AI process level, where it stands and how
+		// far off). So a fight that leaves a friend's stand-in alone says why: never a target, never detected, or ranked
+		// below another.
+		std::string DescribeFight(RE::Actor* a_actor)
+		{
+			std::string out = "fight: targets=[";
+			const auto  now = RE::AITimer::fTimer();
+			if (const auto group = reinterpret_cast<CombatGroupLayout*>(a_actor->GetCombatGroup())) {
+				group->lock.lock_read();
+				const auto count = (std::min)(group->targetCount, 8u);
+				for (std::uint32_t i = 0; i < count; ++i) {
+					const auto& entry = group->targets[i];
+					const auto  ref = reinterpret_cast<const RE::ObjectRefHandle*>(&entry.handle)->get();
+					const float ago = now - entry.lastAttackedAt;
+					out += std::format("{}{} attacked={}", i ? " " : "", NameOfTarget(ref.get()),
+						entry.lastAttackedAt > 0.0f && ago >= 0.0f && ago < 1.0e6f ? std::format("{:.1f}s ago", ago) : std::string("never"));
+				}
+				if (group->targetCount > count) {
+					out += std::format(" +{} more", group->targetCount - count);
+				}
+				out += std::format("] members={}", group->memberCount);
+				group->lock.unlock_read();
+			} else {
+				out += "] no group";
+			}
+			for (const auto& info : RemotePlayers::List()) {
+				const auto standIn = info.actor;
+				if (!standIn || standIn->IsDeleted() || standIn->IsDisabled()) {
+					continue;
+				}
+				const auto& at = standIn->data.location;
+				const auto  process = standIn->currentProcess;
+				out += std::format(" standIn(player {})={:08X} hostile={} detects={} level={} at=({:.0f},{:.0f},{:.0f}) dist={:.0f}", info.id, standIn->GetFormID(),
+					a_actor->GetHostileToActor(standIn), DetectionLevel(a_actor, standIn), process ? static_cast<int>(process->processLevel) : -1, at.x, at.y, at.z,
+					at.GetDistance(a_actor->data.location));
+			}
+			return out;
+		}
+
 		// An NPC we run, as Scan sees it: one with its movement blocked is logged once (its AI can't walk it anywhere
 		// whatever we send of it), and one whose combat target is a friend's stand-in is counted (the stand-in can't be hurt
 		// or pushed aside, so that fight paths around something that never moves or dies: `net status`, fightStandIns=).
@@ -3538,7 +3646,7 @@ namespace NpcSync
 		}
 		if (it == mirrors.end()) {
 			if (actor) {
-				out += " " + DescribeAi(actor);
+				out += " " + DescribeAi(actor) + " " + DescribeFight(actor);
 			}
 			return out;
 		}
