@@ -1,0 +1,123 @@
+# 1006.plan: the rig recipe of the pull request "Crafting benches: say why an E at one gave no menu, and keep the catch-up
+# guard off a bench's own menu". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1006
+# What it shows: our player's E at a crafting bench opens its menu every time, in both games, at a bench the host built and at
+# one the friend built (GitHub #816: the player is shown in third person for a moment, then let go with no menu, sometimes).
+# Each E at a bench is watched by the plugin (BenchWatch) from the E to the menu, and every way in ends in one log line: "its menu
+# opened", or which engine path ended it, read in 1.11.240's code: TESFurniture::Activate (+44CA40, ID 2198054) gives the player
+# the sit package and the furniture camera; an activation while getting in takes them out (its other branch); the furniture step
+# (+D34950, ID 2232356) drops the sit if another actor is on the chosen marker, else starts the enter idle and calls
+# UIUtils::ShowCraftingMenu (+1086F30, ID 2249718), which opens nothing if marker 0 is someone else's. A failed way in is a WARN
+# with the sit states seen, each marker's user and the player's process state. The run is the evidence: a WARN names the cause.
+# Set-up by console, said so: Sanctuary made the host's (WorkshopScript.SetOwnedByPlayer, as 983.plan does), god mode on both
+# (Sanctuary's wildlife), a 10mm pistol (00004822) given to each player so a weapons bench has something to modify (with nothing
+# the engine refuses the use before any third person: "never got in"), and both turned to face north (player.setangle) before a
+# bench is placed and again after the swap, so each E is aimed at the bench 120 units ahead. The benches are placed by the dev
+# commands the shared workshop's plans use (wsreport place, then the engine's own finish steps with wsfinish for the host's; the
+# friend's goes to the host as a build request, as a build in its workshop mode does). Every other move is real: the walks and
+# the activate key (E, 0x45) and Tab (0x09) sent as key input to each game's window. The host never saves.
+# The weapons bench (workbenchWeaponsA, 0017B3A4) opens ExamineMenu, the menu the catch-up guard watches.
+# Not asserted: what the third person looks like (no screenshots); the power armor station (an E there needs a frame in it).
+
+title  Crafting benches open their menu at every E, in both games, at a bench either player built
+pr     1006
+cell   SanctuaryExt
+restore latest
+timeline both 'BenchWatch: |WorkshopSync: .*(0017B3A4)'
+
+# ---- 1. set-up: the host owns Sanctuary, both have a pistol and face north, the friend 300 units east of the host --------------
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+dc host god on
+dc vm god on
+dc host console 'player.additem 00004822 1' -- a 10mm pistol: something for a weapons bench to modify (set-up)
+dc vm console 'player.additem 00004822 1'
+walkrel vm host 300 90 150 soft -- the friend walks to 300 units east of the host
+dc host console 'player.setangle z 0' -- facing north (set-up)
+dc vm console 'player.setangle z 0'
+wait 2
+dc host benchwatch
+expect reply 'benchwatch watching=false opened=0 ' -- the watch is in the build, idle
+
+# ---- 2. each builds a weapons bench 120 units ahead ---------------------------------------------------------------------------
+step build
+set HB host 'wsreport place 0017B3A4 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $HB 000250FE -- the host's bench, by the engine's own finish steps
+dc vm wsreport place 0017B3A4 000250FE -- the friend's bench, asked of the host
+waitfor vm 'is the host.s piece now: adopted as our copy' 30 -- the host built it and the friend's game adopted its own as the copy
+log VB vm 'WorkshopSync: our ([0-9A-F]{8}) \(base 0017B3A4\) is the host.s piece now'
+log HV vm 'adopted as our copy of player [0-9]+.s ([0-9A-F]{8}) at workbench'
+wait 10
+set VH vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$HB'
+report both 'WorkshopSync: .*0017B3A4'
+
+# ---- 3. five Es each at the bench they built, both at once --------------------------------------------------------------------
+step own
+dc host focus
+dc vm focus
+repeat 5
+dc host key 0x45 150 -- E
+dc vm key 0x45 150
+wait 7 -- the walk to the marker, the enter idle, the menu
+dc host benchwatch
+dc vm benchwatch
+dc host key 0x09 150 -- Tab: out of the menu
+dc vm key 0x09 150
+wait 5 -- the exit idle
+endrepeat
+expect host count 'BenchWatch: our E at bench $HB .*: its menu opened \(' >= 4 -- the host's E at its own bench opened the menu (one miss allowed: an E that hit nothing leaves no line)
+expect vm count 'BenchWatch: our E at bench $VB .*: its menu opened \(' >= 4 -- the friend's E at its own bench opened the menu
+expect both none 'BenchWatch: our E at bench .*(no menu|closed it at once|closed at once)' -- no way in ended without its menu
+report both 'BenchWatch: '
+
+# ---- 4. swap: each walks to the other's bench, five Es each -------------------------------------------------------------------
+step swap
+walkrel vm vm 250 180 150 soft -- the friend steps south out of the host's way
+walkrel host host 300 90 120 soft -- the host walks to the friend's old spot, in front of the friend's bench
+walkrel vm host 300 270 120 soft -- the friend walks to the host's old spot, in front of the host's bench
+dc host console 'player.setangle z 0' -- facing north again (set-up)
+dc vm console 'player.setangle z 0'
+wait 2
+dc host focus
+dc vm focus
+repeat 5
+dc host key 0x45 150 -- E
+dc vm key 0x45 150
+wait 7
+dc host benchwatch
+dc vm benchwatch
+dc host key 0x09 150 -- Tab
+dc vm key 0x09 150
+wait 5
+endrepeat
+expect host count 'BenchWatch: our E at bench $HV .*: its menu opened \(' >= 4 -- the host's E at the friend's bench opened the menu
+expect vm count 'BenchWatch: our E at bench $VH .*a copy of a friend.s game.s piece.*: its menu opened \(' >= 4 -- the friend's E at its copy of the host's bench opened the menu
+expect both none 'BenchWatch: our E at bench .*(no menu|closed it at once|closed at once)' -- no way in ended without its menu
+report both 'BenchWatch: '
+
+# ---- 5. the same bench: the host presses E at its own bench while the friend is in it ----------------------------------------------
+step same
+walkto host $HB 1 140 60 soft -- the host walks up to its own bench, where the friend now stands
+wait 2
+dc host focus
+dc vm focus
+repeat 3
+dc vm key 0x45 150 -- the friend in first
+wait 7
+dc host key 0x45 150 -- the host's E at the same bench while the friend is in it (the host's game: the friend's stand-in is never seated in a bench, so this tells what the host's game shows)
+wait 7
+dc host benchwatch
+dc vm benchwatch
+dc host key 0x09 150
+dc vm key 0x09 150
+wait 5
+endrepeat
+report both 'BenchWatch: our E at bench' -- what each game made of a bench the other player is in (not asserted: the engine's answer is the evidence)
+
+final
+expect both none 'BenchWatch: our E at bench .*(closed it at once)' -- the catch-up guard never closed a bench's own menu
+report both 'BenchWatch: .*no menu'
+report both 'QuestSync: .*catch-up'
+dc host god off
+dc vm god off
