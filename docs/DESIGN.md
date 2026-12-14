@@ -2127,10 +2127,50 @@ aliases hold is logged with where it stands to our player, and each friend's com
 stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
 (Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
 oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
-`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
-limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
-previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
-packages there, so it wanders there until its owner comes back.
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it.
+
+**A refused recruit gives the previous companion back** (CompanionRules::Restore, Companions::Restore). The game's
+recruit dismisses the companion before it: FollowersScript.SetCompanion runs DismissDogmeatCompanion(True, False) and,
+with someone in the Companion alias who is not the recruit, DismissCompanion(them, True) (the dismiss message, and the
+settlement list if the player owns a workshop), which ends in ClearCompanion, before Companion.ForceRefTo(the recruit).
+SetDogmeatCompanion dismisses the Companion alias's the same way. So a recruit the server refused left the friend with
+nobody. Our game now notes the last companion the server said was ours that the aliases let go of. A recruit first held
+within CompanionRules::SWITCH_WINDOW (3 s) of that let-go took its place. Refused, and its own dismissal taken, the
+previous one is recruited again a second later, the game's own way and with nothing of ours packed as an actor: the
+Companion slot by Actor.SetCompanion(True, True) called on the companion's own bound script object (found, never made:
+the VM's FindBoundObject, +211A650 ID 2315153, matches a parent type, so asking for "Actor" finds its
+CompanionActorScript), which runs Followers.SetCompanion(Self), as TIF_COMPrestonGarvey_000B1BA1's
+akSpeaker.SetCompanion() does. The Dogmeat slot is given back by FollowersScript.SetDogmeatCompanion(None), as DogmeatQuest's stage 80
+calls it. It is made only with both aliases empty, so SetCompanion dismisses nobody and no message or list shows a
+second time, and only when the game is not stopped, the companion is loaded, up and not in a conversation. Dropped once
+the aliases hold anyone else, once the server says the previous one is another player's, or after RESTORE_WAIT (2 min),
+and tried once. It changes no affinity (CompanionActorScript's with-player timer starts again, as on any recruit), sets
+no COM stage (the game's own switch sets none either), and puts the follow distance back to medium. The switch's
+dismiss message, and a home picked in its settlement list, stay as they were. The restored companion is reported
+recruited as any recruit. If that is refused too (someone took it in between) it is dismissed, and nothing is given
+back after it. `companions: switches= restores=<due>/<called>/<dropped>` and `restoreCalls=<ran>/<cancelled>/<refused>`
+count them.
+
+**A companion told to wait stays its owner's** (CompanionRules::KeepsUnloaded and Standing, NpcSync's KeepWaiting).
+The game's wait (FollowersScript.FollowerWait) sets the companion's FollowerState actor value to iFollower_Com_Wait (2)
+and leaves it in the alias and CurrentCompanionFaction. FollowerState is an engine actor value made in code (+6F9400 ID
+2209707 registers it at index 0x88, +6FD1E0 ID 2209711 gives it the form id 700 past that, 0x344). Its 3D unloaded once
+its owner left the cell, the owner's game released it as any NPC no longer loaded, a friend's game near it claimed it as
+nobody's and ran its own AI, and it wandered off there. The owner's game now keeps one of its own companions that
+waits, alive and enabled, as its own to run while unloaded, and says it stands still where its last state had it,
+every second (STANDING_EVERY, under NpcPlace::LOST_AFTER), so the friends' copies stay mirrored there. Back in its
+3D, its states go as before; told to follow, dismissed, dead or taken over, it is let go as before. And a companion
+the owner's game already ran before the recruit (after a talk, a kUnowned or kInteract claim) is claimed once more as
+a companion (NpcClaims::Book::Offer): the server raises a runner's reason on its own claim, and refuses a friend's
+talk or hit (kInteract) a takeover from a companion's runner. `net status` has `waitingKept=` and `companionClaims=`.
+No wire change. The rig plan of this change shows both.
+
+Known limits: a friend's copy that their own world placed away from the waiting spot is not moved there (NpcPlace
+kOwnerAway, the owner's stand-in being elsewhere). While the owner's game is in a loading screen it sends no states, so
+a friend's copy can run its own AI for a moment and is put back after. A wait set through the AllFollowerState global
+rather than the actor value (no base companion's topic does that) is not seen. The owner leaving the session releases
+the companion as before. SetDogmeatCompanion(None) takes the game's DogmeatRef, so a mod's dog in the DogmeatCompanion
+alias would not be the one given back.
 
 ## Settlement attacks (src/game/SettlementAttacks.cpp, common/AttackBook.h)
 
