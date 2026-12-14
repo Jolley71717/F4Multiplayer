@@ -79,7 +79,7 @@ dc host benchwatch
 dc vm benchwatch
 dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
 dc vm pad unplug
-dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too; the menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
+dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too. The menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
 dc vm menu ExamineMenu hide -- set-up: the same in the friend's game
 wait 2
 dc host menus
@@ -113,7 +113,7 @@ dc host benchwatch
 dc vm benchwatch
 dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
 dc vm pad unplug
-dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too; the menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
+dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too. The menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
 dc vm menu ExamineMenu hide -- set-up: the same in the friend's game
 wait 2
 dc host menus
@@ -144,7 +144,7 @@ dc host benchwatch
 dc vm benchwatch
 dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
 dc vm pad unplug
-dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too; the menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
+dc host menu ExamineMenu hide -- set-up: the bench menu closed by its hide message (Tab did not close it reliably on the rig, on the shipped build too. The menu drops input while it is busy, +A60EA0, ID 2223016). Probed on both games: the menu goes, controls are the normal layers, and a real walk moves the player
 dc vm menu ExamineMenu hide -- set-up: the same in the friend's game
 wait 2
 dc host menus
