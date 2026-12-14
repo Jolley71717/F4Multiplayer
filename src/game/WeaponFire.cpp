@@ -406,6 +406,8 @@ namespace WeaponFire
 			}
 			if (const auto drink = ActionState::DrinkOf(tag); drink != ActionState::Drink::kNone) {
 				// Whether the activate key holds the water now: a sip after its release starts no drink (ActionState::Drinking).
+				// Read on the graph event sink's thread while the main thread's key handler writes it. It is a 32-bit handle read
+				// once, so it is the old value or the new one, and a sip racing the release is judged by either, as the rule allows.
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool looping = player && static_cast<bool>(player->loopingActivateRef);
 				auto       say = ActionState::Say::kNothing;
