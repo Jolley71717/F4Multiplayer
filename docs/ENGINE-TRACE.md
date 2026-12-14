@@ -8,6 +8,10 @@ ones that matter for ordering, and writes both out on demand, in lines a rig pla
 It is a developer's tool. Nothing is patched until the dev channel's `enginetrace on` (or the rig's `sEngineTrace` ini
 key, honoured only with `bDevChannel=1`) asks for probes by name, and a player's game never does either.
 
+The same trace is also its own mod for other mod authors, [Berry Mentats](https://github.com/Jolley71717/BerryMentats),
+on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580) too. It takes any probe by Address Library ID or name, turns
+on from the game's console and doesn't need F4Multiplayer.
+
 ## Probes
 
 The probes are compiled in (`src/trace/Probes.h`), never typed in: `enginetrace on` takes names from that table only.
@@ -33,13 +37,20 @@ the bytes it moves, and what its arguments are. The table's comment gives each o
 `JobList_MainStep` +BD7240 (wrap), `JobList_Wait` +16884A0, `Actor_Update` (slot 0xCF), `Actor_MoveStep` +C66910,
 `Actor_ApplyMovementDelta` +CAB070, `Actor_SetPosition` +C60B50, `Actor_Swim` +CA5F90, `Actor_Subgraph_CB3560`,
 `Actor_WeaponSubgraph_CB37A0`, `TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,
-`Budget_AddObject` +3903E0, `Budget_RemoveObject` +3905A0, `Actor_GetLevel_31939B`, `Actor_GetLevel_317960`, the
+`Sky_ForceWeather` +6BFCE0, `Sky_SetWeather` +6BFB60, `Regions_Pick_DA6DD0` +DA6DD0 (the regions over a position picked,
+the weather region among them: on the player's cell change), `Budget_AddObject` +3903E0, `Budget_RemoveObject` +3905A0, `Actor_GetLevel_31939B`, `Actor_GetLevel_317960`, the
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, the scene walk's
 probes `TESAnim_Queue` +BD5760 (its roots taken and walk jobs queued), `WalkJob_4C1A30` +4C1A30 (one walk run on a
 worker; counted only), the disable's `Actor_Disable` +C5D0D0 and `REFR_DisableRun` +515FC0, `Actor_Drop3D` (the call at
 +C58F81 in Actor::Set3D, reached only when an actor's 3D is dropped), and the
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued` (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
 reserved for when the plugin holds 3D drops).
+
+For a friend's loot put into our world at once (InventoryNow): `TESObjectREFR_RemoveItem` +500BA0 (ID 2200919: every
+reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TESObjectREFR_AddInventoryItem` +502C70
+(2200949, extra: the item) and `TemplateItems_CreateInstanceData` +2550F0 (2189244, an item's instance built from its
+template; tag: the item). The first two's tag is the reference, a container or an actor; none is filtered. All three are counted, not in the default
+ring (a cell's load fills many inventories): a plan names them with `ring`.
 
 ### How a probe runs
 

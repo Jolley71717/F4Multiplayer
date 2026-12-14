@@ -1357,3 +1357,31 @@ TEST("loot sync: two or three players taking and putting one item at one chest i
 	}
 	CHECK(chains < 30);  // under one run in ten
 }
+
+TEST("loot sync: a friend's take of the last and the emptying behind it in one batch: the emptying reads the chest after the take")
+{
+	// Our roll had more of it than Bob's. Bob puts three in and takes all eight: his take, then the emptying, in one batch.
+	// The emptying gives up what a friend took from it, but for what the session put and nobody took since (TryEmpty). It
+	// reads the chest after the take: through the console the take had not landed, the emptying read ten, took them all,
+	// and the session's two went with it, though it said they were kept.
+	for (const bool now : { true, false }) {
+		Fixture f;
+		Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+		alice.Join(f, "Alice");
+		bob.Join(f, "Bob");
+		alice.holders[CHEST] = { { STIMPAK, 7 } };
+		bob.holders[CHEST] = { { STIMPAK, 5 } };
+		bob.carried[STIMPAK] = 10;
+		alice.queueApply = !now;
+		bob.Put(f, CHEST, STIMPAK, 3);
+		alice.Receive(f);
+		alice.Land();
+		REQUIRE(alice.In(CHEST, STIMPAK) == 10);
+		bob.Take(f, CHEST, STIMPAK, 8);  // the take and the emptying, one frame
+		alice.Receive(f);
+		alice.Land();
+		CHECK(bob.In(CHEST, STIMPAK) == 0);
+		CHECK(alice.loot.Stats().emptiedKept == 2);
+		CHECK(alice.In(CHEST, STIMPAK) == (now ? 2 : 0));
+	}
+}

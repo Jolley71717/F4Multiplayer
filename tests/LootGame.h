@@ -716,8 +716,9 @@ namespace LootTest
 
 		bool QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) override { return questStacks.contains({ a_holder, a_item }); }
 
-		// The console's removeitem takes what is there; additem adds.
-		// queueApply: as the game's console does, a change lands a moment later (Land), not there and then.
+		// The game's (WorldSync's EngineWorld, InventoryNow): there and then; a take takes what is there.
+		// queueApply: as the console's queued removeitem and additem did before, a change lands a moment later (Land), not
+		// there and then (the tests that show what that cost).
 		void Apply(const Protocol::ContainerChange& a_change) override
 		{
 			if (queueApply) {
@@ -727,7 +728,7 @@ namespace LootTest
 			ApplyNow(a_change);
 		}
 
-		// The engine's own RemoveItem: there and then, queued console or not.
+		// There and then, queued console or not (it never went through the console).
 		void TakeOutNow(const Protocol::ContainerChange& a_change) override { ApplyNow(a_change); }
 
 		// What the console queued lands; a holder gone by then (RemoveCopy) takes none of it.

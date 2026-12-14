@@ -3328,6 +3328,121 @@ namespace DevCommands
 			return SettlementAttacks::List();
 		}
 
+		// scriptping [n] [ms] | status | stop: times the script VM's answer as a script sees it. Every ms (at least one
+		// frame) a call of Utility.GetCurrentRealTime is dispatched with a callback; the round trip from the dispatch to
+		// the callback (steady clock, on our side) is logged per ping with the copies of workshop pieces made by then, so
+		// a rig run lines the delay up with the copies coming in. Diagnostic only: nothing of the game's own paths.
+		struct ScriptPing
+		{
+			bool                                  active = false;
+			std::uint32_t                         left = 0;
+			std::chrono::milliseconds             every{ 250 };
+			std::chrono::steady_clock::time_point next{};
+			std::uint32_t                         seq = 0;
+			std::atomic<std::uint32_t>            answered{ 0 };
+			std::atomic<std::uint32_t>            cancelled{ 0 };
+			std::atomic<std::uint32_t>            maxMicros{ 0 };
+			std::atomic<std::uint64_t>            sumMicros{ 0 };
+		};
+		ScriptPing scriptPing;
+
+		class PingAnswer final :
+			public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			PingAnswer(std::uint32_t a_seq, std::uint32_t a_copies) :
+				seq(a_seq), copies(a_copies), sent(std::chrono::steady_clock::now())
+			{}
+
+			void CallQueued() override {}
+			void CallCanceled() override
+			{
+				if (!given.exchange(true)) {
+					++scriptPing.cancelled;
+					REX::INFO("DevCommands: scriptping {} (copies {} at the send) cancelled by the VM", seq, copies);
+				}
+			}
+			void StartMultiDispatch() override {}
+			void EndMultiDispatch() override {}
+			void operator()(RE::BSScript::Variable) override
+			{
+				if (given.exchange(true)) {
+					return;
+				}
+				const auto micros = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sent).count());
+				++scriptPing.answered;
+				scriptPing.sumMicros += micros;
+				auto seen = scriptPing.maxMicros.load();
+				while (micros > seen && !scriptPing.maxMicros.compare_exchange_weak(seen, micros)) {}
+				REX::INFO("DevCommands: scriptping {} (copies {} at the send) answered in {:.1f} ms", seq, copies, micros / 1000.0);
+			}
+
+		private:
+			std::uint32_t                         seq;
+			std::uint32_t                         copies;
+			std::chrono::steady_clock::time_point sent;
+			std::atomic<bool>                     given{ false };
+		};
+
+		bool ParseCount(std::string_view a_text, std::uint32_t& a_out)
+		{
+			const auto [end, ec] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out);
+			return ec == std::errc{} && end == a_text.data() + a_text.size();
+		}
+
+		void ScriptPingFrame()
+		{
+			auto& p = scriptPing;
+			if (!p.active || std::chrono::steady_clock::now() < p.next) {
+				return;
+			}
+			p.next = std::chrono::steady_clock::now() + p.every;
+			const auto seq = ++p.seq;
+			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> answer{ new PingAnswer(seq, WorkshopSync::CopiesMade()) };
+			if (!Papyrus::CallStatic("Utility", "GetCurrentRealTime", [](RE::BSScrapArray<RE::BSScript::Variable>&) {}, answer)) {
+				REX::WARN("DevCommands: scriptping {} not dispatched (no VM)", seq);
+			}
+			if (p.left != 0 && --p.left == 0) {
+				p.active = false;
+			}
+		}
+
+		std::string ScriptPingCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			auto& p = scriptPing;
+			const auto status = [&] {
+				const auto answered = p.answered.load();
+				return std::format("scriptping: active={} sent={} answered={} cancelled={} maxMs={:.1f} meanMs={:.1f} copies={}", p.active, p.seq, answered, p.cancelled.load(),
+					p.maxMicros.load() / 1000.0, answered ? p.sumMicros.load() / 1000.0 / answered : 0.0, WorkshopSync::CopiesMade());
+			};
+			if (!args.empty() && args[0] == "status") {
+				return status();
+			}
+			if (!args.empty() && args[0] == "stop") {
+				p.active = false;
+				return status();
+			}
+			std::uint32_t n = 240;
+			std::uint32_t ms = 250;
+			if (args.size() > 0 && !ParseCount(args[0], n)) {
+				return "error: usage: scriptping [n] [ms] | status | stop (n 0 = until stop)";
+			}
+			if (args.size() > 1 && (!ParseCount(args[1], ms) || ms == 0)) {
+				return "error: usage: scriptping [n] [ms] | status | stop (n 0 = until stop)";
+			}
+			p.seq = 0;
+			p.answered = 0;
+			p.cancelled = 0;
+			p.maxMicros = 0;
+			p.sumMicros = 0;
+			p.left = n;
+			p.every = std::chrono::milliseconds{ ms };
+			p.next = std::chrono::steady_clock::now();
+			p.active = true;
+			return std::format("scriptping: {} pings {} ms apart started", n == 0 ? std::string{ "endless" } : std::to_string(n), ms);
+		}
+
 		// papyrus <refHex> <Script> <Function> [bool...]: calls a Papyrus method with bool args.
 		std::string CallPapyrus(std::string_view a_args)
 		{
@@ -6002,6 +6117,7 @@ namespace DevCommands
 			Entry{ "lounger", Lounger },
 			Entry{ "pathto", PathTo },
 			Entry{ "papyrus", CallPapyrus },
+			Entry{ "scriptping", ScriptPingCommand },
 			Entry{ "companions", CompanionsCommand },
 			Entry{ "attacks", AttacksCommand },
 			Entry{ "flags", Flags },
@@ -6115,6 +6231,7 @@ namespace DevCommands
 		MouseFrame();
 		VirtualPad::Frame();
 		FriendBot::Frame();
+		ScriptPingFrame();
 		if (!turn.active) {
 			return;
 		}

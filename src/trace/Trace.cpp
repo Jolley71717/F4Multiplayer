@@ -51,15 +51,21 @@ namespace Trace
 			REL::ID{ 2207743 },  // +66B550 TESQuest::SetStage
 			REL::ID{ 2207732 },  // +66ACE0 TESQuest::SetCompleted
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260
+			REL::ID{ 2208861 },  // +6BFCE0 Sky::ForceWeather
+			REL::ID{ 2208859 },  // +6BFB60 Sky::SetWeather
+			REL::ID{ 2233969 },  // +DA6DD0 Regions_Pick_DA6DD0
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
 			REL::ID{ 2193273 },  // +319310, its call of Actor_GetLevel at offset 0x8B
 			REL::ID{ 2193259 },  // +317630 TESLeveledList::CalculateCurrentFormList, its call of Actor_GetLevel at offset 0x330
+			REL::ID{ 2200949 },  // +502C70 TESObjectREFR::AddInventoryItem
 			REL::ID{ 2228915 },  // +C336B0 Pump_C336B0
 			REL::ID{ 2228916 },  // +C33950 Pump_C33950
 			REL::ID{ 2228984 },  // +C3A010 Pump_C3A010
 			REL::ID{ 2228998 },  // +C3B030 Pump_C3B030
 			REL::ID{ 2229119 },  // +C42470 Pump_C42470
+			REL::ID{ 2200919 },  // +500BA0 TESObjectREFR::RemoveItem
+			REL::ID{ 2189244 },  // +2550F0 BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra
 			REL::ID{ 2227557 },  // +BD5760 TESAnim_Queue
 			REL::ID{ 2200155 },  // +4C1A30 WalkJob_4C1A30
 			REL::ID{ 2229661 },  // +C5D0D0 Actor_Disable

@@ -168,16 +168,43 @@ namespace Trace::Probes
 	//   sub rsp,30h.
 	// - QuestEvent_668260 +668260 (2207701): (uint kind, pointer): fills an event and sends it through +6807B0's source.
 	//   No direct caller in the decompile (a function-pointer table's). sub rsp,38h; mov [rsp+20h],ecx.
+	// - Sky_ForceWeather +6BFCE0 (2208861): (sky, weather, bool override): the weather at once; clears the player's weather
+	//   region pick (+30EB310's state + 0x48). Called by Sky_SetWeather with no current weather (+6BFBCA), by +835803 and
+	//   by the task queue's unpack (+C4ED1C, task 0x35), which the console's fw queues (+5D1430, 2204793). The console's
+	//   optional second parameter is override, so a bare `fw <weather>` sets the default weather, not a forced one.
+	//   Tag: the weather; extra: override. mov [rsp+8],rbx.
+	// - Sky_SetWeather +6BFB60 (2208859): (sky, weather, bool override, bool accelerate): with no current weather it is
+	//   ForceWeather; else forced (override) or the default weather, which also clears the region pick. Called by the
+	//   console's SetWeather (+5CFA5D), +D7657D and +118A9B0. Tag: the weather; extra: override. cmp qword [rcx+48h],0
+	//   (5 bytes; the je at +6BFB65 reads its flags after the stub's jump back, and nothing lands inside).
+	// - Regions_Pick_DA6DD0 +DA6DD0 (2233969): (cell, position*, region state*): the regions over a position in a cell,
+	//   the weather region among them; called by the player's region state on a cell change (+DA6A53) and a hot load
+	//   (+DA6B2C), and by the sky into a state of its own (+6C2515, from the cell loader's task +4A96E0, 2199857, only
+	//   while the sky has no weather). The cell change's pick runs on the thread that moves the player into the cell,
+	//   since PlayerCharacter::SetParentCell (+D5C4D0, 2232940) sends the event. On a walk over a cell's edge the rig
+	//   counted it off the main thread. Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
 	// - Actor_GetLevel +C633E0 (2229734) is 16 bytes (two movs and a jmp): not patched at its entry. Its two calls of the
 	//   leveled-list code are probed instead: +31939B (2193273 +0x8B) and +317960 (TESLeveledList::CalculateCurrentFormList,
 	//   2193259 +0x330), each with the player in rcx (read from +32DD370).
+	// - TESObjectREFR_AddInventoryItem +502C70 (2200949): (ref, object, extra, count, ...): an item put into a reference's
+	//   inventory, the console's additem's (+522E30) and 36 more callers (leveled lists, a workshop's scrap): counted, not
+	//   ordered. Tag: the reference (a container or an actor, never filtered); extra: the item's form ID. mov rax,rsp;
+	//   mov [rax+20h],r9d.
 	// - The engine's window-message pumps, counted only (a pump nested in a load, a menu or a video shows there):
 	//   +C336B0 (2228915) push rbp; push rbx; push rdi; lea rbp,[rsp-47h]. +C33950 (2228916) mov r11,rsp; sub rsp,68h.
 	//   +C3A010 (2228984) push rbx; sub rsp,60h. +C3B030 (2228998) sub rsp,68h; xor r9d,r9d. +C42470 (2229119) sub rsp,68h;
 	//   mov rax,[rip+disp32] (the global at +32DD150): the one moved instruction that reads rip-relative, its disp32 (at 7 of
 	//   the moved bytes) set again for the stub's place.
+	// - TESObjectREFR_RemoveItem +500BA0 (2200919): (ref, handle out, RemoveItemData*): TESObjectREFR's vtable slot 0x6D
+	//   (the projectiles', explosions' and hazards' too); Actor's own slot (+C9ACD0, 2230239) calls it first (+C9ACF2), so this
+	//   one entry sees every reference's removal, an actor's too, and +C9ACD0 is not probed besides. Counted, not ordered.
+	//   Tag: the reference (never filtered). mov [rsp+18h],r8.
+	// - TemplateItems_CreateInstanceData +2550F0 (2189244, BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra):
+	//   (object, extra list, filter, bool): an item's instance built from its template, called by the console's additem
+	//   step (+522F4A), inside AddInventoryItem (+502E60) and by three more: counted, not ordered. Tag: the object.
+	//   mov [rsp+20h],r9b.
 	// - TESAnim_Queue +BD5760 (2227557): PostAllRenderJobList's TESAnim step (its step table at +2F30F50). It hands +BD54F0 to
 	//   ActorUpdateJobList and +BD5720 to DynamicJobList, then +2D1B40 -> +4C4990 and +E41160 -> +E55E80 add each animated
 	//   root to the scene walk's list (+4C1F70: one reference each, released by +4C18D0 at +BD7240's start) and hand the walk
@@ -220,15 +247,24 @@ namespace Trace::Probes
 		Entry("TESQuest_SetStage", 2207743, 0x66B550, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_FORM, RDX_INT, false, true, "a quest's stage set (extra: the stage)"),
 		Entry("TESQuest_SetCompleted", 2207732, 0x66ACE0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30 }, RCX_FORM, RDX_INT, false, true, "a quest's completed flag set or cleared"),
 		Entry("QuestEvent_668260", 2207701, 0x668260, { 0x48, 0x83, 0xEC, 0x38, 0x89, 0x4C, 0x24, 0x20 }, RDX_PTR, RCX_INT, false, true, "a quest event sent (extra: its kind)"),
+		Entry("Sky_ForceWeather", 2208861, 0x6BFCE0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RDX_FORM, R8_INT, false, true, "the sky's weather set at once (tag: the weather; extra: forced)"),
+		Entry("Sky_SetWeather", 2208859, 0x6BFB60, { 0x48, 0x83, 0x79, 0x48, 0x00 }, RDX_FORM, R8_INT, false, true, "the sky's weather set or changed to (tag: the weather; extra: forced)"),
+		Entry("Regions_Pick_DA6DD0", 2233969, 0xDA6DD0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, false, true,
+			"the regions over a position picked, the weather region among them (tag: the cell)"),
 		Entry("Budget_AddObject", 2195107, 0x3903E0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object added"),
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
 		Call("Actor_GetLevel_31939B", 2193273, 0x8B, 0x31939B, 0xC633E0, RCX_FORM, true, "the player's level read by the leveled-list code at +31939B"),
 		Call("Actor_GetLevel_317960", 2193259, 0x330, 0x317960, 0xC633E0, RCX_FORM, true, "the player's level read by CalculateCurrentFormList at +317960"),
+		Entry("TESObjectREFR_AddInventoryItem", 2200949, 0x502C70, { 0x48, 0x8B, 0xC4, 0x44, 0x89, 0x48, 0x20 }, RCX_FORM, RDX_FORM, false, false,
+			"an item put into a reference's inventory (extra: the item)"),
 		Entry("Pump_C336B0", 2228915, 0xC336B0, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, NONE, NONE, false, false, "the engine pumps window messages (+C336B0)"),
 		Entry("Pump_C33950", 2228916, 0xC33950, { 0x4C, 0x8B, 0xDC, 0x48, 0x83, 0xEC, 0x68 }, NONE, NONE, false, false, "the engine pumps window messages (+C33950)"),
 		Entry("Pump_C3A010", 2228984, 0xC3A010, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x60 }, NONE, NONE, false, false, "the engine pumps window messages (+C3A010)"),
 		Entry("Pump_C3B030", 2228998, 0xC3B030, { 0x48, 0x83, 0xEC, 0x68, 0x45, 0x33, 0xC9 }, NONE, NONE, false, false, "the engine pumps window messages (+C3B030)"),
 		Entry("Pump_C42470", 2229119, 0xC42470, { 0x48, 0x83, 0xEC, 0x68, 0x48, 0x8B, 0x05, 0xD5, 0xAC, 0x69, 0x02 }, NONE, NONE, false, false, "the engine pumps window messages (+C42470)", 7),
+		Entry("TESObjectREFR_RemoveItem", 2200919, 0x500BA0, { 0x4C, 0x89, 0x44, 0x24, 0x18 }, RCX_FORM, NONE, false, false, "an item taken out of a reference's inventory"),
+		Entry("TemplateItems_CreateInstanceData", 2189244, 0x2550F0, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, RCX_FORM, NONE, false, false,
+			"an item's instance data built from its template (tag: the item)"),
 		Entry("TESAnim_Queue", 2227557, 0xBD5760, { 0x48, 0x83, 0xEC, 0x48, 0x8B, 0x05, 0x1E, 0xBB, 0x6C, 0x02 }, NONE, NONE, false, true, "TESAnim: the scene walk's roots taken and its jobs queued", 6),
 		Entry("WalkJob_4C1A30", 2200155, 0x4C1A30, { 0x4C, 0x8B, 0xDC, 0x55, 0x56 }, NONE, RCX_INT, false, false, "one root's scene walk run on a worker (extra: its entry)"),
 		Entry("Actor_Disable", 2229661, 0xC5D0D0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 }, RCX_FORM, NONE, true, true, "an actor's disable asked for (queues task 0x4A)"),

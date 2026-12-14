@@ -3,13 +3,15 @@
 # from start to end with nobody at the keyboard, and print a pass/fail summary of about 20 lines.
 #
 #   bash tools/rig/runplan.sh <plan> [--build] [--pr <n> | --run <id> | --release <version>] [--owner <name>]
-#                             [--restore <version>] [--out <dir>] [--held] [--fetch-only]
+#                             [--restore <version>] [--out <dir>] [--held] [--fetch-only] [--extra <owner/repo>#<pr>]
 #      --pr: the build of that PR in place of the plan's own: a batch PR that merges several fixes runs each fix's plan
 #      --run: that build.yml run's build; its commit must belong to one of the repository owner's own PRs (checked)
 #      --release: a release in releases.lock is the build tested, its zip checked as the restore's is (baseline.sh's base run)
 #      --out: the run folder, in place of $STAGE/checks/plan-<name>-<time>
 #      --held: the caller holds rig.lock already, as $F4MP_RIG_OWNER (checked): not taken and not freed here (baseline.sh)
 #      --fetch-only: the build and the release to put back checked and fetched (step 1), then exit 0; the rig is not touched
+#      --extra: a second F4SE plugin beside it, from a pull request of another repository of the same owner that
+#               $STAGE/extra-builds.conf names, under the same hash check (extra.sh); taken off both machines after
 #   bash tools/rig/runplan.sh --check <plan>...     read the plans and say what each would do; touches nothing
 #   bash tools/rig/runplan.sh selftest              the log checks on made-up logs; no game, no VM
 #
@@ -312,6 +314,16 @@ EOF
 		locked "$d/good.dll" && echo good; locked "$d/rel.dll" && echo rel; locked "$d/bad.dll" || echo bad-refused
 		_refuse_unlocked "$d/bad.dll" >/dev/null || echo install-refused; locked "$d/none.dll" || echo missing-refused )
 	tt "locked" "$(tr '\n' ' ' <<<"$f")" "good rel bad-refused install-refused missing-refused "
+	# --extra (extra.sh): the refusals that need no gh, on a made-up conf; each one dies (exit 2) with its reason
+	xf() { ( export VM_SSH=selftest-no-vm F4MP_STAGE="$d/xstage"; . "$RIG_DIR/env.sh" >/dev/null 2>&1; . "$RIG_DIR/rigops.sh"; . "$RIG_DIR/extra.sh"
+		extra_fetch "$1" ) 2>&1 | grep -cE "$2"; }
+	mkdir -p "$d/xstage"
+	tt "extra spec" "$(xf 'nope' 'wants <owner/repo>#<pr>')" 1
+	tt "extra no conf" "$(xf 'me/two#3' 'no .*extra-builds.conf')" 1
+	printf '# a comment\r\nme/one One\r\nme/bad F4Multiplayer\r\nme/odd a.b\r\n' > "$d/xstage/extra-builds.conf"
+	tt "extra not named" "$(xf 'me/two#3' 'me/two is not in')" 1
+	tt "extra F4MP's name" "$(xf 'me/bad#3' 'no usable plugin name')" 1
+	tt "extra bad name" "$(xf 'me/odd#3' 'no usable plugin name')" 1
 	# the tokenizer and the plans
 	tok "expect host has 'it''s here' -- a label"; [ "${#TOK[@]}" = 7 ] && [ "${TOK[3]}" = "it's here" ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: tok gave ${#TOK[@]} words: ${TOK[*]}"; }
 	tok "expect host has 'open"; [ $? = 1 ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: an open quote was taken"; }
@@ -361,15 +373,15 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0
+BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC=""
 while [ $# -gt 0 ]; do
-	case "$1" in --owner | --restore | --pr | --run | --release | --out) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in --owner | --restore | --pr | --run | --release | --out | --extra) [ $# -ge 2 ] || die "$1 wants a value";; esac
 	case "$1" in
 	--owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;;
 	--pr) [[ $2 =~ ^[0-9]+$ ]] || die "--pr wants a pull request number"; PR_OVER=$2; shift 2;;
 	--run) [[ $2 =~ ^[0-9]+$ ]] || die "--run wants a build.yml run id"; RUN_ID=$2; shift 2;;
 	--release) [[ $2 =~ ^v?[0-9]+(\.[0-9]+)+$ ]] || die "--release wants a version in releases.lock (0.29.10)"; TEST_REL=${2#v}; shift 2;;
-	--out) OUT_DIR=$2; shift 2;; --held) HELD=1; shift;; --fetch-only) FETCH_ONLY=1; shift;;
+	--out) OUT_DIR=$2; shift 2;; --held) HELD=1; shift;; --fetch-only) FETCH_ONLY=1; shift;; --extra) EXTRA_SPEC=$2; shift 2;;
 	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
 	*) die "unknown option $1";;
 	esac
@@ -393,6 +405,7 @@ n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL"; do [ -n "$x" ] && n=$((n + 1)); 
 . "$RIG_DIR/assert.sh"
 . "$RIG_DIR/crashlib.sh"
 . "$RIG_DIR/guard.sh"
+. "$RIG_DIR/extra.sh"
 . "$RIG_DIR/rigops.sh"
 [ "$HELD" = 1 ] || [ "$FETCH_ONLY" = 1 ] || [ -f "$STAGE/rigq.sh" ] || die "no rigq.sh in $STAGE: the rig can't be taken"
 
@@ -492,6 +505,7 @@ if [ -n "$TEST_REL" ]; then
 else
 	get_build
 fi
+[ -z "$EXTRA_SPEC" ] || { extra_fetch "$EXTRA_SPEC"; BUILD_SAID="$BUILD_SAID, with $EXTRA_SAID"; }
 if [ "$FETCH_ONLY" = 1 ]; then echo "runplan: fetched and checked: $BUILD_SAID, DLL sha256 $BUILD_SHA; the release put back after, $RESTORE, checked"; exit 0; fi
 
 # the rig ---------------------------------------------------------------------------------------------------------------------------------
@@ -504,7 +518,7 @@ else
 	export F4MP_RIG_OWNER=$OWNER
 	LOCKED=1
 fi
-STARTED=0; INSTALLED=0; BACKED=""; FINISHED=0; T_START=$SECONDS
+STARTED=0; INSTALLED=0; EXTRA_IN=0; BACKED=""; FINISHED=0; T_START=$SECONDS
 if [ -n "$OUT_DIR" ]; then mkdir -p "$OUT_DIR" || die "--out: $OUT_DIR could not be made"; A_OUT=$(cd "$OUT_DIR" && pwd); fi
 a_init "plan-$PLAN_NAME"
 trap 'record FAIL "run interrupted" "stopped by a signal before the end: the checks after it were not made"; exit 130' INT TERM
@@ -701,6 +715,10 @@ finish() {
 				if [ "$h" = "$wantp" ] && [ "$v" = "$wantp" ]; then pass "restore $RESTORE PDB" "${wantp:0:16} on both"; else fail_mod "restore $RESTORE PDB" "want $wantp host ${h:-none} vm ${v:-none}"; fi
 			else warn "restore $RESTORE PDB" "no F4Multiplayer-$RESTORE*.pdb in $REL_DIR: the tested build's PDB is left beside the release's DLL"; fi
 		else ops_stop > /dev/null 2>&1; fi
+		if [ "$EXTRA_IN" = 1 ]; then
+			ops_stop > /dev/null 2>&1
+			if x=$(extra_remove 2>&1); then pass "remove $EXTRA_NAME" "off both machines"; else fail_mod "remove $EXTRA_NAME" "$x"; fi
+		fi
 		if [ -n "$BACKED" ]; then
 			ops_stop > /dev/null 2>&1
 			(cd "$RIG_DIR" && bash backup.sh restore "$BACKED") > "$A_OUT/backup-restore.txt" 2>&1 && pass "backup restore" "$BACKED" || fail_mod "backup restore" "see backup-restore.txt"
@@ -774,6 +792,13 @@ install_release() {
 }
 if { if [ -n "$TEST_REL" ]; then install_release; else ops_install "$DLL" "$PDB"; fi; } > "$A_OUT/install.txt" 2>&1; then pass "install" "$(grep -c . "$A_OUT/install.txt") lines; ${BUILD_SHA:0:16} on both"
 else rig_fault setup "install" "$(grep -E 'MISMATCH|failed|no such' "$A_OUT/install.txt" | head -1)"; exit 3; fi
+if [ -n "$EXTRA_NAME" ]; then
+	# never over a copy already there: the put back would take that one off too
+	x=$(extra_absent) || { rig_fault setup "install $EXTRA_NAME" "$x before the run: not overwritten (take it out by hand first)"; exit 3; }
+	EXTRA_IN=1   # from here the put back takes it off again, even after a half install
+	if extra_install > "$A_OUT/install-extra.txt" 2>&1; then pass "install $EXTRA_NAME" "${EXTRA_SHA:0:16} on both"
+	else rig_fault setup "install $EXTRA_NAME" "$(tail -1 "$A_OUT/install-extra.txt")"; exit 3; fi
+fi
 ops_start > "$A_OUT/start.txt" 2>&1 || { rig_fault setup "start" "$(tail -1 "$A_OUT/start.txt")"; exit 3; }
 ops_join "$PLAN_CELL" > "$A_OUT/join.txt" 2>&1 || { rig_fault setup "join" "$(tail -1 "$A_OUT/join.txt")"; exit 3; }
 pass "start and join" "both in $PLAN_CELL, joined"

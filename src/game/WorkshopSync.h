@@ -255,6 +255,10 @@ namespace WorkshopSync
 
 	[[nodiscard]] std::string Describe();
 
+	// Copies of other games' pieces (and the host's pieces for a friend) made so far this game: the dev command scriptping
+	// logs it with each ping. Main thread.
+	[[nodiscard]] std::uint32_t CopiesMade();
+
 	// Dev: what the reference is to the workshop: its base's type, whether it is one of our copies or a workbench,
 	// its linked references, power links and wire (spline) data, and which extra data it carries.
 	[[nodiscard]] std::string DescribeRef(RE::TESObjectREFR* a_ref);
