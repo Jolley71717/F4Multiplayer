@@ -698,6 +698,24 @@
   `swim=<in> asks/taken/giveUps` per stand-in (a stop counts as asked, not taken). Each start and stop logs the
   stand-in's own swim bit and its graph's `iSyncSwimState` (`none` when the graph has no such variable, as no person's graph does), and the engine trace's
   `Anim_ReevaluateGraphState` counts the reevaluations. Nothing is asked of our own player.
+- Drinking from water (a sink, a fountain, open water; ActionState.h, WeaponFire.cpp). A drink is a looping activate,
+  whose idles hang under ActionActivateLoopingBegin (0002AE5D; the idles pick `g_drinkStart`, or
+  `swimDrinkStart` for a swimmer) and ActionActivateLoopingEnd (0002AE5C, `drinkEnd`) (default objects 375
+  and 376 of the game's table, "Action - Begin/End Looping Activate"). The activate key's handler performs them
+  (`ActivateHandler`'s button slot, +DDF390, ID 2234876, by `PlayerControls_DoAction` +DDA940, ID 2234796): the press
+  performs 375 and keeps the activator in `PlayerCharacter::loopingActivateRef` (+0xA5C), the release performs 376
+  and clears it. Each sip is the graph's `LoopingActivate` event, whose handler (`LoopingActivateHandler`, +E00360,
+  ID 2235378) has the player activate that ref again. The drinker's game hears the start from its own player's graph
+  and the end from that ref clearing (the graph never announces `drinkEnd` on the drinker's own game: a rig run showed
+  it), and says so on the action channel (`ShotAction::kDrinkStart` 10 and `kDrinkStop` 11, which arrive with the
+  0.30.0 minor release), and the stand-in performs the same two actions. The channel is
+  unreliable, so the start is said again every second while the drink lasts and a stand-in drinks for 2.5 s after
+  the last start it heard: a lost stop ends by itself, a lost start is made up by the next. A stand-in that walks or
+  is in the air stops at once. The drinker's game also says stop when its player walks, or when the graph has said
+  nothing for 30 s. The graph's `LoopingActivate` can come after the release (a rig run saw one 380 ms on, with the
+  ref already clear, and +D69AA0 then activates the furniture or the crosshair's pick instead), so a sip keeps a drink
+  going but starts one only while the ref is set. What the drink does (the water's spell, the radiation) stays the
+  drinker's game's alone.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 

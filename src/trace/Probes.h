@@ -43,6 +43,7 @@ namespace Trace::Probes
 		kInt,   // its low 32 bits (a stage, a bool)
 		kForm,  // a TESForm*: its form ID (0 for null)
 		kPtr,   // a pointer of another kind: its low 32 bits
+		kFormAt,  // a pointer to a TESForm* (a BGSObjectInstance, whose object comes first): that form's ID (0 for null)
 	};
 
 	struct Arg
@@ -50,6 +51,12 @@ namespace Trace::Probes
 		From from = From::kNone;
 		As   as = As::kInt;
 	};
+
+	// Whether the argument names a form (an item, a faction), so two probes' rows can be matched by it.
+	constexpr bool NamesForm(const Arg& a_arg)
+	{
+		return a_arg.from != From::kNone && (a_arg.as == As::kForm || a_arg.as == As::kFormAt);
+	}
 
 	inline constexpr std::size_t MAX_MOVED = 16;
 
@@ -79,6 +86,7 @@ namespace Trace::Probes
 	inline constexpr Arg RCX_INT{ From::kRcx, As::kInt };
 	inline constexpr Arg RDX_INT{ From::kRdx, As::kInt };
 	inline constexpr Arg R8_INT{ From::kR8, As::kInt };
+	inline constexpr Arg R8_FORM_AT{ From::kR8, As::kFormAt };
 	inline constexpr Arg RCX_PTR{ From::kRcx, As::kPtr };
 	inline constexpr Arg RDX_PTR{ From::kRdx, As::kPtr };
 
@@ -163,8 +171,12 @@ namespace Trace::Probes
 	//   graph and weapon subgraph steps (AIProcess_IsWeaponSubgraphFinishedLoading in the second). push rbp; push rbx;
 	//   push rdi; lea rbp,[rsp-47h].
 	// - Actor_PerformAction +CD6C60 (2231177): (actor, action, target): an action performed (TESActionData, priority 2, run
-	//   by +DC0250); Puppets performs the swim's on a stand-in by it. Tag: the actor; extra: the action's form
+	//   by +DC0250); Puppets performs the swim's and a drink's on a stand-in by it. Tag: the actor; extra: the action's form
 	//   ID. push rbx; sub rsp,90h.
+	// - LoopingActivate_Handle +E00360 (2235378): LoopingActivateHandler's handler (slot 1 of +2574920): the graph's
+	//   `LoopingActivate` event, each sip of a drink from water; for the player it activates the water again (+D69AA0).
+	//   Tag: the actor (rdx). sub rsp,28h; cmp rdx,[rip+..] (the disp32 at byte 7 set again for the stub; the jne at
+	//   +E0036B is past the moved bytes and nothing lands inside).
 	// - Anim_ReevaluateGraphState +E00390 (2235379): slot 1 of ReevaluateGraphStateHandler (vtable +2574938), the engine's
 	//   handler of the graph event "ReevaluateGraphState" (handler, actor, event). It performs ActionInitializeGraphToBaseState
 	//   (ActionInitializeToBaseState_DO) on the actor, whose idles put the graph in its base state, or back in the swim
@@ -177,6 +189,29 @@ namespace Trace::Probes
 	//   No direct caller in the decompile (a function-pointer table's). sub rsp,38h; mov [rsp+20h],ecx.
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
+	// - Console_RunQueuedCommands +1036880 (2248538): the console queue's walk, once a frame from Main::OnIdle's call at
+	//   +C34794 (ConsoleQueue hooks that call, not this entry). mov rax,rsp; sub rsp,478h (10 bytes; the rip-relative cmp
+	//   at +0xA stays where it is).
+	// - Script_CompileAndRun +5B2690 (2204287): (Script*, compiler, int compiler name, target ref): one console line run,
+	//   called by the walk (+1036983) and by +A73582, +A73CC9, +1038E7F. Tag: the Script's low bits. mov [rsp+10h],rbx.
+	// - Actor_SetGhost +C5D360 (2229669): (actor, bool): sets or clears the ghost flag in its extra data; the console's
+	//   SetGhost (+5CEE74) and 9 others call it. mov [rsp+18h],rbp.
+	// - Actor_AddToFaction +C8F9F0 (2230113): (actor, faction, rank), from the console's addtofaction (+5D36BC) and
+	//   +5EFACA. mov [rsp+8],rbx. Actor_RemoveFromFaction +C8FB70 (2230115): (actor, faction), from removefromfaction
+	//   (+5D3757) and one more. push rbx; sub rsp,20h.
+	// - Actor_KillImpl +CA00C0 (2230339): (actor, killer, damage, bool, bool): the kill itself, slot 0x117 of Actor's
+	//   vtable, and called from +D77B70 and +D78B7B; the console's kill (+5C03D0) reaches it through +C61800, whose task
+	//   (+C463C0) runs at once on the thread whose id is at +32FF800 and is queued from any other. It works the protection out again at +CA0297. Extra: the killer's form ID
+	//   (0: none). mov [rsp+20h],r9b.
+	// - Actor_CalculateEssentialProtected +C5B2B0 (2229621): (actor): kProtected and kEssential worked out again from the
+	//   reference's override, its base and its aliases; called by KillImpl (+CA0297), the player's update (+D58FDB, every
+	//   frame: counted, not ordered) and four more. push rbx; sub rsp,20h.
+	// - ActorEquipManager_EquipObject +CE5E20 (2231392): (manager, actor, instance&, ...): 54 callers, many at a cell's
+	//   load: counted, not ordered. Tag: the actor (rdx). Extra: the item's form ID, from the BGSObjectInstance r8 points
+	//   to (its object first, which the function reads before anything else), so an order of a give before an equip
+	//   matches the same item. Some callers run off the main thread, the task queue's equip among them: task 0x85, queued
+	//   by +C4CEC0 (2229317) for Papyrus's Actor.EquipItem (+10F8590, 2251583) and run by the drain (+C45150) on whichever
+	//   thread empties the queue, through +C4D320's call at +C50389 of +CA8240 (2230440). mov r11,rsp; mov [r11+20h],rsi.
 	// - Actor_GetLevel +C633E0 (2229734) is 16 bytes (two movs and a jmp): not patched at its entry. Its two calls of the
 	//   leveled-list code are probed instead: +31939B (2193273 +0x8B) and +317960 (TESLeveledList::CalculateCurrentFormList,
 	//   2193259 +0x330), each with the player in rcx (read from +32DD370).
@@ -258,6 +293,8 @@ namespace Trace::Probes
 		Entry("Actor_WeaponSubgraph_CB37A0", 2230558, 0xCB37A0, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's weapon subgraph step"),
 		Entry("Actor_PerformAction", 2231177, 0xCD6C60, { 0x40, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00 }, RCX_FORM, Arg{ From::kRdx, As::kForm }, true, true,
 			"an action performed by an actor (tag: the actor; extra: the action)"),
+		Entry("LoopingActivate_Handle", 2235378, 0xE00360, { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x3B, 0x15, 0xE5, 0xDA, 0x3E, 0x02 }, RDX_FORM, NONE, true, true,
+			"a sip of a looping activate (a drink from water) handled (tag: the actor)", 7),
 		Entry("Anim_ReevaluateGraphState", 2235379, 0xE00390, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RDX_FORM, NONE, true, true,
 			"an actor's graph reevaluated by the engine's handler (tag: the actor)"),
 		Entry("TESQuest_SetStage", 2207743, 0x66B550, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_FORM, RDX_INT, false, true, "a quest's stage set (extra: the stage)"),
@@ -265,6 +302,18 @@ namespace Trace::Probes
 		Entry("QuestEvent_668260", 2207701, 0x668260, { 0x48, 0x83, 0xEC, 0x38, 0x89, 0x4C, 0x24, 0x20 }, RDX_PTR, RCX_INT, false, true, "a quest event sent (extra: its kind)"),
 		Entry("Budget_AddObject", 2195107, 0x3903E0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object added"),
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
+		Entry("Console_RunQueuedCommands", 2248538, 0x1036880, { 0x48, 0x8B, 0xC4, 0x48, 0x81, 0xEC, 0x78, 0x04, 0x00, 0x00 }, NONE, NONE, false, true,
+			"the console queue's walk (once a frame, from Main::OnIdle)"),
+		Entry("Script_CompileAndRun", 2204287, 0x5B2690, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_PTR, R8_INT, false, true, "a console line compiled and run (extra: the compiler name)"),
+		Entry("Actor_SetGhost", 2229669, 0xC5D360, { 0x48, 0x89, 0x6C, 0x24, 0x18 }, RCX_FORM, RDX_INT, true, true, "an actor's ghost flag set or cleared (extra: on)"),
+		Entry("Actor_AddToFaction", 2230113, 0xC8F9F0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_FORM, true, true, "an actor put in a faction (extra: the faction)"),
+		Entry("Actor_RemoveFromFaction", 2230115, 0xC8FB70, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 }, RCX_FORM, RDX_FORM, true, true,
+			"an actor taken out of a faction (extra: the faction)"),
+		Entry("Actor_KillImpl", 2230339, 0xCA00C0, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, RCX_FORM, RDX_FORM, true, true, "an actor's kill (extra: the killer, 0 for none)"),
+		Entry("Actor_CalculateEssentialProtected", 2229621, 0xC5B2B0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 }, RCX_FORM, NONE, true, false,
+			"an actor's protection and essential flags worked out again"),
+		Entry("ActorEquipManager_EquipObject", 2231392, 0xCE5E20, { 0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x73, 0x20 }, RDX_FORM, R8_FORM_AT, true, false,
+			"an item equipped on an actor (extra: the item)"),
 		Call("Actor_GetLevel_31939B", 2193273, 0x8B, 0x31939B, 0xC633E0, RCX_FORM, true, "the player's level read by the leveled-list code at +31939B"),
 		Call("Actor_GetLevel_317960", 2193259, 0x330, 0x317960, 0xC633E0, RCX_FORM, true, "the player's level read by CalculateCurrentFormList at +317960"),
 		Entry("TESObjectREFR_AddInventoryItem", 2200949, 0x502C70, { 0x48, 0x8B, 0xC4, 0x44, 0x89, 0x48, 0x20 }, RCX_FORM, RDX_FORM, false, false,

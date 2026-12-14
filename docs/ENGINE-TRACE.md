@@ -30,12 +30,21 @@ the bytes it moves, and what its arguments are. The table's comment gives each o
   slot 0xCF; the player's own vtable has its own update and is not counted).
 - **mark**: nothing patched. A point in the plugin's own code, sent through `Trace::Mark` (below).
 
+For the console's timing (what the plugin queues as a console line against what it now asks of the engine at once):
+`Console_RunQueuedCommands` +1036880 (ID 2248538, the walk of the console queue, once a frame), `Script_CompileAndRun`
++5B2690 (2204287, each line the walk runs), `Actor_SetGhost` +C5D360 (2229669), `Actor_AddToFaction` +C8F9F0 (2230113),
+`Actor_RemoveFromFaction` +C8FB70 (2230115), `Actor_KillImpl` +CA00C0 (2230339, extra: the killer),
+`Actor_CalculateEssentialProtected` +C5B2B0 (2229621), `ActorEquipManager_EquipObject` +CE5E20 (2231392, extra: the item) and
+`TESObjectREFR_AddInventoryItem` +502C70 (2200949, extra: the item; its tag a container or an actor, never filtered). The
+last three are busy (the player's update works the protection out every frame; a cell's load equips and fills many
+actors): counted, not in the default ring, so a plan names them with `ring` and narrows the first two with `only`.
+
 `enginetrace list` shows them all, with their state. Today's table: `Actor_Reset3D` +C742F0, `Actor_Reset3DRun`
 +CA2550, `AIProcess_Update3dModel` +D02600, `ReleaseList_4C18D0` +4C18D0, `TaskQueue_Drain` +C45150,
 `JobList_MainStep` +BD7240 (wrap), `JobList_Wait` +16884A0, `Actor_Update` (slot 0xCF), `Actor_MoveStep` +C66910,
 `Actor_ApplyMovementDelta` +CAB070, `Actor_SetPosition` +C60B50, `Actor_Swim` +CA5F90, `Actor_Subgraph_CB3560`,
-`Actor_WeaponSubgraph_CB37A0`, `Actor_PerformAction` +CD6C60, `Anim_ReevaluateGraphState` +E00390,
-`TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,
+`Actor_WeaponSubgraph_CB37A0`, `Actor_PerformAction` +CD6C60, `LoopingActivate_Handle` +E00360 (a drink's sip),
+`Anim_ReevaluateGraphState` +E00390, `TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,
 `Budget_AddObject` +3903E0, `Budget_RemoveObject` +3905A0, `Actor_GetLevel_31939B`, `Actor_GetLevel_317960`, the
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, and the
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued` (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
@@ -130,7 +139,7 @@ flight from before it can't land in the cleared ring.
 | `enginetrace list` | each probe: kind, +RVA, `on`/`idle`/`off`/`refused`, `ordered` |
 | `enginetrace only <formid>\|players\|all` | actor probes' calls for one actor, for the players (ours and the stand-ins'), or everyone's. Probes whose tag is no actor (quests, job lists) and the plugin's own marks are never filtered |
 | `enginetrace ring <probe,...\|all\|default\|none>` | which probes' calls become ring rows (`default`: the table's `ordered` ones). Busy probes (`JobList_Wait`, 39 callers, many a frame; `Actor_Update`; the movement probes) are counted only: named here, they fill the ring in seconds |
-| `enginetrace order <a> <b> [same]` | over the ring: in each frame (with `same`, each frame and actor) where both ran, whether a's first call came before b's: `order a<b groups= held= broke= onlyA= onlyB= firstBroke= dropped= lost= verdict=` |
+| `enginetrace order <a> <b> [same]` | over the ring: in each frame (with `same`, each frame and actor, and each item too when both probes' extra is a form, as a give's and an equip's are) where both ran, whether a's first call came before b's: `order a<b groups= held= broke= onlyA= onlyB= firstBroke= dropped= lost= verdict=` |
 | `enginetrace between <span> <probe,...>` | over the ring: the listed probes' rows on the main thread inside each of the span probe's main-thread spans, entered (extra 0) to returned (extra 1): `between span spans= inside= concurrent= split= open= stale= offMain= firstInside= firstProbe= dropped= lost= verdict=`. The span is a wrap probe (`JobList_MainStep`) or `f4mp_frame` |
 
 `verdict` is what a plan asserts:

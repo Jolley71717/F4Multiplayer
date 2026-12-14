@@ -62,9 +62,10 @@ dc host enginetrace clear
 dc vm enginetrace on Actor_Swim
 dc vm enginetrace only 00000014
 dc vm enginetrace clear
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 2 -- the friend swims (the scene: deep enough water), read right after the walk, as its swim can end 5 to 6 s after the pad stops
 walk vm -66176 88320 1 200 240 soft
-wait 3
-need vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' -- the friend swims (the scene: deep enough water)
+wait 1
+enduntil
 dc host anim $P
 expect reply 'swim=true [1-9][0-9]*/[1-9][0-9]*/0 ' -- taken to be in the swim, asked and taken, none given up (read at once: the friend's swim can end 5 to 6 s after the pad stops)
 wait 1

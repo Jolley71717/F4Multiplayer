@@ -653,6 +653,40 @@ TEST("EngineTrace: order says in how many frames a's first call came before b's,
 	CHECK(Trace::Describe(byFrame, "A", "B", false, { .lost = 1 }).ends_with("dropped=0 lost=1 verdict=unproven"));
 }
 
+TEST("EngineTrace: order with same matches a give and an equip by their item too, so other items' equips in the frame are no break (rig plan 984)")
+{
+	using Trace::Probes::NamesForm;
+	using Trace::Probes::PROBES;
+	const auto give = Index("TESObjectREFR_AddInventoryItem");
+	const auto equip = Index("ActorEquipManager_EquipObject");
+	REQUIRE(NamesForm(PROBES[give].extra));
+	REQUIRE(NamesForm(PROBES[equip].extra));
+	CHECK(PROBES[equip].extra.as == Trace::Probes::As::kFormAt);  // through the BGSObjectInstance r8 points to
+	CHECK(!NamesForm(PROBES[Index("Actor_Reset3D")].extra));    // a flag: those pairs group by frame and actor alone
+	constexpr std::uint32_t STAND_IN = 0xFF0010A6, GRENADE = 0x000EEBED, SUIT = 0x0001EED7, GUN = 0x0000DF42;
+	std::vector<Trace::Row> rows;
+	std::uint64_t           seq = 0;
+	const auto add = [&](std::uint16_t a_probe, std::uint32_t a_frame, std::uint32_t a_item) { rows.push_back({ .seq = seq++, .frame = a_frame, .tag = STAND_IN, .extra = a_item, .probe = a_probe }); };
+	// The rig's frame 18660: a redress's console lines equip two other items, then the grenade is given and equipped.
+	add(equip, 18660, GUN);
+	add(equip, 18660, SUIT);
+	add(give, 18660, GRENADE);
+	add(equip, 18660, GRENADE);
+	// A frame where the grenade's equip came before its give: still a break.
+	add(equip, 18700, GRENADE);
+	add(give, 18700, GRENADE);
+	const auto byItem = Trace::Order(rows, give, equip, true);
+	CHECK(byItem.groups == 2);
+	CHECK(byItem.held == 1);
+	CHECK(byItem.broke == 1);
+	CHECK(byItem.firstBroke == std::optional<std::uint32_t>{ 18700 });
+	CHECK(byItem.onlyB == 2);  // the gun's and the suit's equips, given in no frame here
+	// Without the break, it passes; by frame alone the other items' equips would break it.
+	rows.resize(rows.size() - 2);
+	CHECK(Trace::Order(rows, give, equip, true).broke == 0);
+	CHECK(Trace::Order(rows, give, equip, false).broke == 1);
+}
+
 TEST("EngineTrace: between counts our marks on the main thread inside each JobList_MainStep, entered to returned")
 {
 	const auto step = Index("JobList_MainStep");

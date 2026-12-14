@@ -1,5 +1,6 @@
 #include "game/WeaponFire.h"
 
+#include "game/ActionState.h"
 #include "game/BlastShield.h"
 #include "game/ConsoleQueue.h"
 #include "game/GameClock.h"
@@ -25,6 +26,7 @@
 
 #include "game/ShotLoops.h"
 
+#include "MainThread.h"
 #include "Protocol.h"
 
 namespace WeaponFire
@@ -309,6 +311,13 @@ namespace WeaponFire
 		// Where our player aimed as each gunshot not yet taken left (TakeShots), oldest first, at most ShotAim::MAX_QUEUED.
 		std::vector<ShotAim::Sent> shotAims;
 		std::vector<std::uint8_t>  playerActions;
+		// Our player's drink from water, as its graph tells it (ActionState.h): said to the other games as it starts, again
+		// while it lasts and as it ends. Under actionLock.
+		ActionState::Drinking      drinking;
+		std::uint32_t              drinkRenewsSaid = 0;  // renewals queued: the first few are logged (every start and stop is)
+		constexpr std::uint32_t    DRINK_RENEWS_LOGGED = 12;
+		// Our player's legs play faster than this (units a second): they walk, and no drink goes on (MoveSync::START).
+		constexpr float            DRINK_WALK_SPEED = 25.0f;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> npcActions;
 		constexpr std::size_t      MAX_PENDING_ACTIONS = 64;
 
@@ -318,6 +327,26 @@ namespace WeaponFire
 			if (shotsToCheck.size() < MAX_SHOTS_TO_CHECK && std::ranges::find(shotsToCheck, a_shooter) == shotsToCheck.end()) {
 				shotsToCheck.push_back(a_shooter);
 			}
+		}
+
+		// Under actionLock: what ActionState says of our player's drink goes out with the other actions. Returns whether the
+		// caller logs it outside the lock: every start and stop, and only the first few renewals (they would hide the rest).
+		bool QueueDrink(ActionState::Say a_say)
+		{
+			if (a_say == ActionState::Say::kNothing || playerActions.size() >= MAX_PENDING_ACTIONS) {
+				return false;
+			}
+			playerActions.push_back(a_say == ActionState::Say::kStop ? Protocol::ShotAction::kDrinkStop : Protocol::ShotAction::kDrinkStart);
+			return a_say != ActionState::Say::kRenew || ++drinkRenewsSaid <= DRINK_RENEWS_LOGGED;
+		}
+
+		void LogDrink(bool a_log, ActionState::Say a_say, std::string_view a_why)
+		{
+			if (!a_log) {
+				return;
+			}
+			const auto what = a_say == ActionState::Say::kStart ? "drinks" : a_say == ActionState::Say::kRenew ? "still drinks" : "no longer drinks";
+			REX::INFO("WeaponFire: our player {} from water ({}): told to the other games", what, a_why);
 		}
 
 		std::atomic<bool>        logging{ false };
@@ -375,6 +404,21 @@ namespace WeaponFire
 				if (playerActions.size() < MAX_PENDING_ACTIONS) {
 					playerActions.push_back(*action);
 				}
+			}
+			if (const auto drink = ActionState::DrinkOf(tag); drink != ActionState::Drink::kNone) {
+				// Whether the activate key holds the water now: a sip after its release starts no drink (ActionState::Drinking).
+				// Read on the graph event sink's thread while the main thread's key handler writes it. It is a 32-bit handle read
+				// once, so it is the old value or the new one, and a sip racing the release is judged by either, as the rule allows.
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+				auto       say = ActionState::Say::kNothing;
+				bool       log = false;
+				{
+					std::scoped_lock l{ actionLock };
+					say = ActionState::Heard(drinking, drink, looping, std::chrono::steady_clock::now());
+					log = QueueDrink(say);
+				}
+				LogDrink(log, say, tag);
 			}
 			if (logging) {
 				std::scoped_lock l{ logLock };
@@ -621,8 +665,34 @@ namespace WeaponFire
 		void EndDueShields();
 	}
 
+	namespace
+	{
+		// Each frame: our player's drink is told again while it lasts, and ended as the activate key lets go of the water,
+		// as they walk, or when their graph has said nothing of it for long (ActionState::Tick). The graph never announces
+		// the end on the drinker's own game, so the key's handler's own state is read: loopingActivateRef (+0xA5C), kept
+		// by ActivateHandler's button slot (+DDF390, ID 2234876) from the press to the release (ActionState::Drinking).
+		void TickDrink()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+			const bool moving = middle && middle->animationSpeed > DRINK_WALK_SPEED;
+			const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+			auto       say = ActionState::Say::kNothing;
+			auto       why = ActionState::Ended::kNot;
+			bool       log = false;
+			{
+				std::scoped_lock l{ actionLock };
+				say = ActionState::Tick(drinking, moving, looping, std::chrono::steady_clock::now());
+				why = drinking.ended;
+				log = QueueDrink(say);
+			}
+			LogDrink(log, say, say == ActionState::Say::kStop ? ActionState::EndedName(why) : "it lasts");
+		}
+	}
+
 	void Frame()
 	{
+		TickDrink();
 		loopsEnded += static_cast<std::uint32_t>(loopingShots.EndDue(std::chrono::steady_clock::now(), [](RE::BSSoundHandle& a_handle) {
 			a_handle.FadeOutAndRelease(LOOP_FADE_MS);
 		}));
@@ -1868,8 +1938,8 @@ namespace WeaponFire
 			return *reinterpret_cast<const bool*>(reinterpret_cast<std::uintptr_t>(extra) + sizeof(RE::BSExtraData)) ? "on" : "off";
 		}
 
-		// Sets the ghost flag in the actor's extra data itself, which a save writes (the console's setghost takes a frame,
-		// and keeps its own count of the ghost: see AfterSave). Whether there was one to change.
+		// Sets the ghost flag in the actor's extra data itself, which a save writes (the engine's SetGhost keeps its own count
+		// of the ghost besides: see AfterSave). Whether there was one to change.
 		bool SetGhostData(RE::Actor* a_actor, bool a_on)
 		{
 			const auto extra = a_actor->extraList ? a_actor->extraList->GetByType(RE::EXTRA_DATA_TYPE::kGhost) : nullptr;
@@ -1899,24 +1969,28 @@ namespace WeaponFire
 			return a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
 		}
 
-		// What a copy's ghost reads a frame, and five, after we set it or took it off: whether the console's command
-		// takes at once or a frame later, and whether a ghost taken off stays off. For the log and the ghostsStuck count;
-		// a ghost still on is the ledger's to send setghost 0 again (TendLedger).
+		// What a copy's ghost reads a frame, and five, after we set it or took it off: whether it took (at once, made on the
+		// main thread; a frame later, through the console), and whether a ghost taken off stays off. For the log and the
+		// ghostsStuck count; a ghost still on is the ledger's to send setghost 0 again (TendLedger).
 		struct GhostReadback
 		{
 			std::uint32_t id = 0;  // the actor's form id
 			bool          on = false;
 			std::uint64_t frame = 0;
+			// A later setghost went out for the same copy, so this one's is no longer what the ghost is to read: a copy made a
+			// ghost against a friend's explosion and taken off again in the same frame, as its owner's death report or its
+			// mirror's end came (EndShield). Said, and not judged "not yet as set" (rig plan 984).
+			bool          replaced = false;
 		};
 
 		constexpr std::uint64_t    READBACK_LAST = 5;
 		std::vector<GhostReadback> ghostReadbacks;
 		std::uint32_t              readbacksLogged = 0;
 
-		// The console's command on the actor (a loaded one: the caller found it). A ghost set goes into the ledger first,
-		// and is not set at all when the ledger has no room for it (a ghost nothing writes down would be the stuck ghost
-		// of old: the copy takes the blast instead, as one nobody runs does); one taken off is booked as sent, for the
-		// ledger to read back and send again if it stays. Whether the command went.
+		// The engine's SetGhost on the actor (a loaded one: the caller found it), through the console off the main thread. A
+		// ghost set goes into the ledger first, and is not set at all when the ledger has no room for it (a ghost nothing
+		// writes down would be the stuck ghost of old: the copy takes the blast instead, as one nobody runs does); one taken
+		// off is booked as sent, for the ledger to read back and send again if it stays. Whether it was set or sent.
 		bool SendGhost(RE::Actor* a_actor, bool a_on)
 		{
 			const auto formId = a_actor->GetFormID();
@@ -1930,14 +2004,26 @@ namespace WeaponFire
 					ledger.Sent(formId, frames);
 				}
 			}
-			ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
+			if (MainThread::IsMain()) {
+				// The engine's Actor::SetGhost (+C5D360, ID 2229669), here and now: all the console's SetGhost (+5CEDF0, ID
+				// 2204733) does with an actor, in its call. The command, queued, ran in the walk of the console queue after this
+				// frame's work and the frame's game update (ConsoleQueue), and the friend's explosion placed right after
+				// ShieldNear is in that update.
+				static REL::Relocation<void (*)(RE::Actor*, bool)> setGhost{ REL::ID(2229669) };
+				setGhost(a_actor, a_on);
+			} else {
+				ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
+			}
 			NpcSync::CountCommands(1);
 			if (readbacksLogged < 120) {
 				++readbacksLogged;
 				REX::INFO("WeaponFire: {}.setghost {} sent, the ghost reads {} at once", NameOf(formId), a_on ? 1 : 0, CopyWatch::GhostState(a_actor));
 			}
+			for (auto& earlier : ghostReadbacks) {
+				earlier.replaced = earlier.replaced || earlier.id == formId;
+			}
 			if (ghostReadbacks.size() < BlastShield::MAX_SHIELDED) {
-				ghostReadbacks.push_back({ formId, a_on, frames });
+				ghostReadbacks.push_back({ .id = formId, .on = a_on, .frame = frames });
 			}
 			return true;
 		}
@@ -1954,14 +2040,14 @@ namespace WeaponFire
 					return after > READBACK_LAST;
 				}
 				const auto actor = ActorOf(a_readback.id);
-				const bool still = actor && a_readback.on != actor->GetGhost();
+				const bool still = actor && !a_readback.replaced && a_readback.on != actor->GetGhost();
 				if (after == READBACK_LAST && !a_readback.on && still) {
 					++ghostsStuck;  // the ledger sends setghost 0 again, as often as it takes
 				}
 				if (readbacksLogged < 120 || (after == READBACK_LAST && still && stillGhostLog.Take(Clock::now()))) {
 					++readbacksLogged;
 					REX::INFO("WeaponFire: {}, {} frame{} after setghost {}: the ghost reads {}{}", NameOf(a_readback.id), after, after == 1 ? "" : "s", a_readback.on ? 1 : 0,
-						CopyWatch::GhostState(actor), still ? ", not yet as set" : "");
+						CopyWatch::GhostState(actor), a_readback.replaced ? "; a later setghost replaced it" : still ? ", not yet as set" : "");
 				}
 				return after == READBACK_LAST;
 			});
@@ -2317,7 +2403,7 @@ namespace WeaponFire
 
 	void HideGhostsFromSave()
 	{
-		// The console's setghost 0 lands a frame after it is sent, and the save is written in this frame: the ghost went
+		// A setghost 0 through the console (SendGhost off the main thread) lands after the save is written: the ghost went
 		// into the save, and whoever loaded it (a player who died loads their last save) found those enemies ghosts for
 		// good, their shots passing through; as ghosts already, they were never ours to clear again. So the flag the save
 		// writes is turned off for every ghost of ours still written down and loaded (EndAllShields and

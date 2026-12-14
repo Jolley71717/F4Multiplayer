@@ -3853,6 +3853,75 @@ namespace WorldSync
 		return std::ranges::any_of(aliases->aliasArray, [](const RE::BGSRefAliasInstanceData& a_entry) { return a_entry.alias && a_entry.alias->flags.all(RE::BGSBaseAlias::FLAGS::kEssential); });
 	}
 
+	namespace
+	{
+		// ExtraEssentialProtected's override byte (KillNamingNoKiller), and Actor::CalculateEssentialProtected.
+		constexpr std::size_t PROTECTED_OVERRIDE = 0x19;
+
+		void CalculateProtection(RE::Actor* a_actor)
+		{
+			static REL::Relocation<void (*)(RE::Actor*)> calculate{ REL::ID(2229621) };  // Actor::CalculateEssentialProtected +C5B2B0
+			calculate(a_actor);
+		}
+
+		// Protections lifted for a kill and not yet put back: held until the kill lands (CopyKill::Lifts). Main thread only.
+		CopyKill::Lifts protectionLifts;
+
+		// The override put back as it was before the lift, and the flags worked out again from it.
+		void PutBackProtection(const CopyKill::Lifts::Due& a_due)
+		{
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_due.id);
+			const auto extra = actor ? actor->extraList.get() : nullptr;
+			if (!extra) {
+				return;
+			}
+			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
+				reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = a_due.before;
+			}
+			CalculateProtection(actor);
+			const auto lifeState = static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState);
+			switch (a_due.why) {
+			case CopyKill::PutBack::kLanded:
+				REX::INFO("WorldSync: {:08X}'s protection put back after its kill landed (life state {})", a_due.id, lifeState);
+				break;
+			case CopyKill::PutBack::kTimedOut:
+				REX::WARN("WorldSync: {:08X}'s protection put back {} s after its last kill, which never landed (life state {})", a_due.id,
+					std::chrono::duration_cast<std::chrono::seconds>(CopyKill::LIFT_HOLD).count(), lifeState);
+				break;
+			case CopyKill::PutBack::kNow:
+				REX::INFO("WorldSync: {:08X}'s protection put back before a save, a load or the session's end (life state {})", a_due.id, lifeState);
+				break;
+			}
+		}
+
+		// Each frame: the lifts whose kill has landed (our reference dying or dead), or that waited CopyKill::LIFT_HOLD.
+		void PutBackLandedProtections(Clock::time_point a_now)
+		{
+			if (protectionLifts.Size() == 0) {
+				return;
+			}
+			const auto due = protectionLifts.Take(a_now, [](std::uint32_t a_id) {
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
+				if (!actor || actor->IsDeleted()) {
+					return CopyKill::Landing::kGone;
+				}
+				const auto lifeState = static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState);
+				return lifeState == SessionDeaths::LIFE_DYING || lifeState == SessionDeaths::LIFE_DEAD ? CopyKill::Landing::kLanded : CopyKill::Landing::kStanding;
+			});
+			for (const auto& lift : due) {
+				PutBackProtection(lift);
+			}
+		}
+	}
+
+	void PutBackProtections()
+	{
+		MainThread::Assert("WorldSync::PutBackProtections");
+		for (const auto& lift : protectionLifts.TakeAll()) {
+			PutBackProtection(lift);
+		}
+	}
+
 	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift)
 	{
 		// The engine's own override of a reference's protection (ExtraEssentialProtected, extra data 0x17, as a script's
@@ -3861,32 +3930,29 @@ namespace WorldSync
 		// else its base's flag, else its aliases') before it asks whether the killer may kill it (CanKillMe +C5B410), so
 		// clearing Actor::boolFlags kProtected alone is undone there; the override is what that keeps.
 		static REL::Relocation<void (*)(RE::ExtraDataList*, bool)> overrideProtected{ REL::ID(2190654) };  // ExtraDataList::OverrideProtected +292AA0
-		static REL::Relocation<void (*)(RE::Actor*)>               calculate{ REL::ID(2229621) };          // Actor::CalculateEssentialProtected +C5B2B0
-		constexpr std::size_t                                      PROTECTED_OVERRIDE = 0x19;
 		if (KillBlasts::Refused(a_actor)) {
 			return false;  // the command would crash the game on this one and the hook that mends it is not in (KillBlast.h): it stands here
 		}
 		const auto                                                 extra = a_actor->extraList.get();
 		const bool lift = a_mayLift && extra && CopyKill::LiftsProtection(a_actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), IsEssential(a_actor));
-		std::uint8_t before = 0;  // none
+		const auto id = a_actor->GetFormID();
 		if (lift) {
+			// Held until the kill lands, then put back as it was (PutBackLandedProtections): a reference's override is kept in
+			// the save, and one brought back to life later (a death undone, a quest's resurrect) is protected as before. Not
+			// sooner: the console's kill reaches Actor::KillImpl through the task queue, emptied after the console's walk, and
+			// a put-back before it left the copy protected for the kill, every try (CopyKill::Lifts says where). A kill tried
+			// again while the lift waits keeps the first value read. The command stays the console's: its death path, with
+			// the blast KillBlasts mends, is the one the rest of the mod is built on.
+			std::uint8_t current = 0;  // none
 			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
-				before = reinterpret_cast<const std::uint8_t*>(data)[PROTECTED_OVERRIDE];
+				current = reinterpret_cast<const std::uint8_t*>(data)[PROTECTED_OVERRIDE];
 			}
+			protectionLifts.Lift(id, current, Clock::now());
 			overrideProtected(extra, false);
 		}
-		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
-		ConsoleQueue::Run(std::format("{:08X}.kill", a_actor->GetFormID()));
+		OurActs::Note(id, OurActs::By::kWorldSync, OurActs::Act::kKilled);
+		ConsoleQueue::Run(std::format("{:08X}.kill", id));
 		NpcSync::CountCommands(1);
-		if (lift) {
-			// Put back as it was at once (the kill is made in the console's call): a reference's override is kept in the
-			// save, and one brought back to life later (a death undone, a quest's resurrect) is protected as before. A kill
-			// the engine defers past this call finds it protected again and is refused; Spawns tries again (CopyKill::Book).
-			if (const auto data = extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected)) {
-				reinterpret_cast<std::uint8_t*>(data)[PROTECTED_OVERRIDE] = before;
-			}
-			calculate(a_actor);
-		}
 		return lift;
 	}
 
@@ -3989,6 +4055,7 @@ namespace WorldSync
 	void Frame(bool a_hosting)
 	{
 		MainThread::Assert("WorldSync::Frame");
+		PutBackLandedProtections(Clock::now());  // first: a kill the last frame's task queue landed
 		CopyWatch::Frame();
 		std::vector<std::uint32_t> newDeaths;
 		std::vector<std::pair<std::uint32_t, bool>> newLoads;
@@ -4346,6 +4413,13 @@ namespace WorldSync
 	void Reset()
 	{
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
+		// No lift waits past the session (KillNamingNoKiller). After a load (its thread) none is left: Session put them back
+		// before it, in the world they name.
+		if (MainThread::IsMain()) {
+			PutBackProtections();
+		} else {
+			(void)protectionLifts.TakeAll();
+		}
 		dead.Reset(Clock::now());
 		raises.Clear();
 		standUps.Clear();
