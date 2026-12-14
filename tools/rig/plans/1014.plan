@@ -1,0 +1,176 @@
+# 1014.plan: the rig recipe of the pull request "Built pieces: a friend's press on the host's switch reaches the host's
+# game". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1014
+# The host builds a generator, a switch wired between it and a light, a built door (a picket fence gate) and a bell at
+# Sanctuary. The friend (the VM) turns the switch off on its copy, opens the door's copy and rings the bell's copy, each
+# with a real press of the pad's A while facing it (turnto). Asserted: each press reaches the host's game (the switch and
+# the door set there, the bell pressed by the friend's stand-in), the host's light goes dark, and the friend's copies show
+# the host's state. Then the host turns the switch back on with a real press and the friend's copies follow. Last the
+# friend leaves and joins again, and its new copies show the switch on and the door open.
+# Set-up by console or the dev channel, said so: Sanctuary made the host's by console (WorkshopScript.SetOwnedByPlayer on
+# its workbench, as 983.plan does), each piece placed with the engine's own finish (wsreport place, wsfinish) and the two
+# wires strung by dev wswire, as steps.sh's shared workshop steps do. The host walks between placements (real movement) so
+# the pieces stand apart. Vanilla has no powered door (no built DOOR has WorkshopCanBePowered), so the door here is a
+# plain built door, the state case a powered door is too.
+# No movement is injected. The walks are real (walkto.sh, the pad).
+
+title  Built pieces: a press on a copy of the host switch, door or bell reaches the host game
+pr     1014
+cell   SanctuaryExt
+restore latest
+timeline both 'WorkshopSync: (our player pressed|player [0-9]+.s press on our)'
+
+# ---- 0. set-up: the host builds at Sanctuary -----------------------------------------------------------------------------------
+step build
+need vm 'net status' 'status=joined' rejoin
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+set G host 'wsreport place 00030386 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $G 000250FE
+expect reply '^finished' -- the generator is built
+walkrel host host 300 90
+set S host 'wsreport place 00138BF4 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $S 000250FE
+expect reply '^finished' -- the switch is built
+walkrel host host 300 90
+set L host 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $L 000250FE
+expect reply '^finished' -- the light is built
+walkrel host host 300 180
+set D host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $D 000250FE
+expect reply '^finished' -- the gate is built
+walkrel host host 300 270
+set B host 'wsreport place 000C01D0 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $B 000250FE
+expect reply '^finished' -- the bell is built
+dc host wswire $G $S
+expect reply '^wire' -- generator to switch
+dc host wswire $S $L
+expect reply '^wire' -- switch to light
+until host 'wsuse $L' 'powered=true' 10
+wait 2
+enduntil
+dc host wsuse $S
+expect reply 'use=state switch=true blocked=false open=no' -- the switch is a state piece, and on (closed)
+dc host wsuse $D
+expect reply 'use=state switch=false blocked=false open=no' -- the gate is a state piece, and shut
+dc host wsuse $B
+expect reply 'use=press' -- the bell is pressed again
+dc host wsuse $L
+expect reply 'use=none' -- a light is nothing to use
+
+# ---- 1. the friend turns the switch off ----------------------------------------------------------------------------------------
+step friend-switch
+until vm 'wsuse copy $S' 'copy=[0-9A-F]{8}' 10
+wait 2
+enduntil
+set SC vm 'wsuse copy $S' 'copy=([0-9A-F]{8})'
+set LC vm 'wsuse copy $L' 'copy=([0-9A-F]{8})'
+until vm 'wsuse $SC' 'open=no.* wantOpen=no' 10
+wait 2
+enduntil
+until vm 'wsuse $LC' 'wantPowered=yes' 10
+wait 2
+enduntil
+walkto vm $SC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $SC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's switch
+wait 2
+dc vm pad unplug
+until host 'wsuse $S' 'open=yes' 10
+wait 1
+enduntil
+expect vm has 'WorkshopSync: our player pressed $SC, a copy of [0-9A-F]{8}.s $S \(state, want 1\)' -- the friend's game sent the press, with the copy's state
+expect host has 'WorkshopSync: player [0-9]+.s press on our $S \(state\) set by' -- the host's game turned its switch off
+until host 'wsuse $L' 'powered=false' 10
+wait 2
+enduntil
+until vm 'wsuse $LC' 'wantPowered=no' 10
+wait 2
+enduntil
+dc vm wsuse $SC
+expect reply 'open=yes.* wantOpen=yes' -- the friend's copy stays off, as the host's game says
+
+# ---- 2. the friend opens the gate ----------------------------------------------------------------------------------------------
+step friend-door
+set DC vm 'wsuse copy $D' 'copy=([0-9A-F]{8})'
+walkto vm $DC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $DC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's gate
+wait 2
+dc vm pad unplug
+until host 'wsuse $D' 'open=yes' 10
+wait 1
+enduntil
+expect host has 'WorkshopSync: player [0-9]+.s press on our $D \(state\) set' -- the host's game opened its gate
+until vm 'wsuse $DC' 'open=yes.* wantOpen=yes' 10
+wait 1
+enduntil
+
+# ---- 3. the friend rings the bell: a press pressed again by the friend's stand-in -------------------------------------------------
+step friend-bell
+set BC vm 'wsuse copy $B' 'copy=([0-9A-F]{8})'
+walkto vm $BC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $BC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's bell
+wait 2
+dc vm pad unplug
+waitfor host 'WorkshopSync: player [0-9]+.s press on our $B \(press\) pressed by their stand-in' 15
+expect vm has 'WorkshopSync: our player pressed $BC, a copy of [0-9A-F]{8}.s $B \(press, want 0\)' -- the friend's game sent a plain press
+
+# ---- 4. the host turns the switch back on: the friend's copies follow -----------------------------------------------------------
+step host-switch
+walkto host $S 0.8 120 60
+dc host pad stick l 0 0 300
+wait 1
+dc host turnto $S 300
+wait 1
+dc host pad button a -- a real press on the host's own switch
+wait 2
+dc host pad unplug
+until host 'wsuse $S' 'open=no' 10
+wait 1
+enduntil
+until host 'wsuse $L' 'powered=true' 10
+wait 2
+enduntil
+until vm 'wsuse $SC' 'open=no.* wantOpen=no' 10
+wait 1
+enduntil
+until vm 'wsuse $LC' 'wantPowered=yes' 10
+wait 2
+enduntil
+
+# ---- 5. late: the friend leaves and joins again ----------------------------------------------------------------------------------
+step late
+dc vm net leave
+wait 6
+need vm 'net status' 'status=joined' rejoin
+until vm 'wsuse copy $S' 'copy=[0-9A-F]{8}' 15
+wait 2
+enduntil
+set SC2 vm 'wsuse copy $S' 'copy=([0-9A-F]{8})'
+set DC2 vm 'wsuse copy $D' 'copy=([0-9A-F]{8})'
+until vm 'wsuse $SC2' 'open=no.* wantOpen=no' 15
+wait 2
+enduntil
+until vm 'wsuse $DC2' 'open=yes.* wantOpen=yes' 15
+wait 2
+enduntil
+dc vm wsuse
+expect reply 'received=[1-9]' -- the host's game sent its states to the joiner
+
+final
+expect both none 'WorkshopSync: player [0-9]+.s press on our [0-9A-F]{8} refused' -- no press refused
+report host 'WorkshopSync: player [0-9]+.s press on our'
+report vm 'WorkshopSync: our player pressed'
