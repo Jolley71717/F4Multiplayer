@@ -2049,6 +2049,56 @@ aliases' contents and owners. Tested in tests/CompanionBookTests.cpp (the book, 
 CompanionRulesTests.cpp (the game's reports and dismissal retries) and ServerCompanionTests.cpp (against the server,
 with the claims); the rig's opt-in `companions` step drives both games.
 
+### The game's own companion paths, checked against ours (2026-12-14)
+
+Read from the game's scripts (FollowersScript, CompanionActorScript, the COM quests' fragments, AffinityEventsScript)
+and its code (the 1.11.240 decompile). What each game does for itself is left to it. The plugin adds only the book
+above, the AI claims and the copies.
+
+- **Recruit and dismissal.** A player recruits in their own game, through the companion's own quest. Each COM quest's
+  stage 80 (COMPiper, COMNick, COMCodsworth and the rest) calls FollowersScript.SetCompanion on its alias, and its 90
+  calls DismissCompanion. Those quests are each player's own and never shared (QuestRewards::COMPANION_QUESTS), so a
+  friend's recruit runs the whole script path in the friend's game (the alias, the ActiveCompanions collection, the
+  teammate flag, the CompanionChange event, the tutorial) and nothing of it in ours. Ours has only a copy of the NPC,
+  mirrored from the friend's game. A refused recruit is undone by ClearCompanion, which is what DismissCompanion(actor,
+  False, True) runs. It does not set the COM quest's 90 and leaves the NPC in ActiveCompanions, as the game's own
+  dismissal does.
+- **Who follows whom.** Each game's companion is claimed by that game (NpcClaims, Reason::kCompanion), so its follow
+  package runs there and targets that game's player. The other games mirror it. Two players with a companion each see
+  each companion follow its own player.
+- **Load doors.** The engine takes only the local player's followers through a door, a fast travel or a teleport.
+  GetPlayerFollowers (+1122B70, ID 2252439) reads the player's own follower list, each one checked by +C92E20 (ID
+  2230141), whose follow or escort package must target that player. A friend's companion is a copy with its AI off and
+  in none of our lists, so our door never takes it. When its owner's copy goes through a door, ours is left in the old
+  cell running its own AI (NpcPlace kElsewhere) until we come through too, and then it is mirrored or brought over
+  (BringIn). The follow check below says where each one stands after a door.
+- **Affinity.** FollowersScript registers its affinity events on the player alone (OnPlayerFireWeapon, the items
+  equipped, the workbench, swimming and the rest). Every companion near Game.GetPlayer() reacts. A friend's shots are
+  replayed from stand-ins, so they never reach our companions. CA_PossibleMurderScript counts a kill only when the
+  killer is our player, and a friend's kill reaches our game naming no killer, or the friend's copy, never our player.
+  The one mismatch is a plain shared stage whose fragment calls SendAffinityEvent. It runs in every game that sets the
+  stage, so a friend's choice moves the opinion of our companions nearby. The Minutemen's radiants are the main case
+  (MinRecruit01-09 and MinRadiantOwned01-11, WorkshopRE01 and 02, DN151: 90 for a refusal, 100 for help). COMEncWater,
+  RESceneCT03 and RESceneKMK06 have the same at 20, and MS07a, MS07b and MS07c at the stages that react to Nick's
+  case. Automatron's radiants hold their hand-out's affinity stage as the owner's (kEach). Doing the same for these
+  means EACH rows for each stage's other acts, so it is left for now.
+- **Death and down.** Every base companion is essential (the NPC_ record's flag) and so is the Companion alias, so a
+  copy can't be killed in a friend's game. A companion down in its owner's game is down in ours too (CopyDown). Only the
+  owner can use a stimpak on it, as the game gives that keyword in CompanionDataToggle, which runs in the owner's game.
+- **Inventory and trade.** A trade, a gift or a command runs in the owner's game, on the NPC the owner's game runs. Our
+  copy keeps what it rolled here.
+
+The follow check (CompanionRules::FollowWatch, Companions::FollowCheck) logs where each companion stands once our
+player has come to another space (an interior cell, or a worldspace). Five seconds after the move, each companion our
+aliases hold is logged with where it stands to our player, and each friend's companion loaded in our space with where it
+stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
+(Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
+oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
+limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
+previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
+packages there, so it wanders there until its owner comes back.
+
 ## Settlement attacks (src/game/SettlementAttacks.cpp, common/AttackBook.h)
 
 How the game runs one (read off the scripts): WorkshopScript.DailyUpdate rolls an attack on a settlement its player

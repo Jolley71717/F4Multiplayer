@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // What our game says and does about companions (protocol 65), kept free of the game so it can be tested
@@ -84,6 +85,87 @@ namespace CompanionRules
 		const float squared = dx * dx + dy * dy + dz * dz;
 		return squared >= 0.0f && squared <= OWNER_BESIDE_COPY * OWNER_BESIDE_COPY;  // NaN fails
 	}
+
+	// The follow check (Companions.cpp, for the log and `companions`). The engine takes a player's followers along through a
+	// load door, a fast travel or a teleport, and only the local player's: the follow list it reads is the player's own
+	// (GetPlayerFollowers, +1122B70 ID 2252439, reads it off the player's extra data, each one checked by +C92E20 ID
+	// 2230141, whose follow or escort package must target that player). A friend's companion here is a copy with its AI
+	// off (NpcSync mirrors it from the owner's game), in none of our lists, so our player's door never takes it. Whether
+	// each companion stands where it should once a player has come through one is what the check says: a short while
+	// after our player comes to another space (an interior cell, or a worldspace), each companion our aliases hold and each
+	// friend's companion loaded here is logged with where it stands to the player it follows.
+	constexpr auto FOLLOW_CHECK_AFTER = std::chrono::seconds(5);
+
+	// Where a companion stands to the player it follows.
+	enum class Along : std::uint8_t
+	{
+		kBeside,     // in the same space, within OWNER_BESIDE_COPY
+		kSameSpace,  // in the same space, further off
+		kElsewhere,  // in another space
+		kUnknown,    // either place unknown: the companion in no cell, or the player never heard from
+	};
+
+	[[nodiscard]] inline Along AlongWith(const std::optional<Place>& a_player, const std::optional<Place>& a_companion)
+	{
+		if (!a_player || !a_companion) {
+			return Along::kUnknown;
+		}
+		if (a_player->cell != a_companion->cell || a_player->worldspace != a_companion->worldspace) {
+			return Along::kElsewhere;
+		}
+		return OwnerBesideCopy(a_player, a_companion) ? Along::kBeside : Along::kSameSpace;
+	}
+
+	[[nodiscard]] constexpr std::string_view AlongText(Along a_along)
+	{
+		switch (a_along) {
+		case Along::kBeside:
+			return "beside";
+		case Along::kSameSpace:
+			return "far";  // one word: the dev channel's `companions` prints it as a field
+		case Along::kElsewhere:
+			return "elsewhere";
+		default:
+			return "unknown";
+		}
+	}
+
+	// When the follow check is due: once, FOLLOW_CHECK_AFTER after our player's space (cell for an interior, worldspace
+	// outdoors) last changed. The first space seen after a reset (a session start, a load) is only noted: a load puts the
+	// companions where the save had them, which says nothing of a door.
+	class FollowWatch
+	{
+	public:
+		using Space = std::pair<std::uint32_t, std::uint32_t>;  // cell, worldspace (one of them 0)
+
+		[[nodiscard]] bool Due(Space a_space, Clock::time_point a_now)
+		{
+			if (!known) {
+				known = true;
+				space = a_space;
+				return false;
+			}
+			if (a_space != space) {
+				space = a_space;
+				changedAt = a_now;
+				pending = true;
+				return false;
+			}
+			if (pending && a_now - changedAt >= FOLLOW_CHECK_AFTER) {
+				pending = false;
+				return true;
+			}
+			return false;
+		}
+
+		void Reset() { *this = {}; }
+
+	private:
+		bool              known = false;
+		bool              pending = false;
+		Space             space{};
+		Clock::time_point changedAt{};
+	};
 
 	// Which of the Followers quest's aliases holds the NPC: the script dismisses each its own way.
 	enum class Slot : std::uint8_t

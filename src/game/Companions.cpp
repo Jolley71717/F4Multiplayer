@@ -55,6 +55,16 @@ namespace Companions
 		std::uint32_t                   dismissalsWaiting = 0;    // refused copies that waited for their owner's stand-in to be beside them (OwnerBesideCopy), counted once each
 		std::unordered_set<std::uint32_t> waiting;                // those waiting now (each counted and logged once)
 
+		// The follow check (CompanionRules::FollowWatch): counted for `net status`, its lines capped in the log.
+		CompanionRules::FollowWatch followWatch;
+		std::uint32_t               followChecks = 0;
+		std::uint32_t               oursAlong = 0;        // our companion beside our player after the move
+		std::uint32_t               oursLeft = 0;         // ours anywhere else (left behind, or waiting where told)
+		std::uint32_t               friendsWithOwner = 0;  // a friend's companion here, beside its owner's stand-in
+		std::uint32_t               friendsApart = 0;      // a friend's companion here, its owner's stand-in elsewhere or far
+		std::uint32_t               followLines = 0;
+		constexpr std::uint32_t     FOLLOW_LINES = 80;
+
 		// What the VM said of a dismissal it was given, on one of its threads: it ran the function (returned), or cancelled
 		// the call. Frame logs each with what the alias holds then, so a dismissal that runs and still leaves the companion
 		// in the alias says so in the log, as one that never runs does by its missing answer (queued above the answers).
@@ -310,6 +320,61 @@ namespace Companions
 			const auto lifeState = static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState);
 			return !a_actor->IsDead(false) && lifeState != SessionDeaths::LIFE_DYING && lifeState != SessionDeaths::LIFE_DEAD && !SessionDeaths::GetsUp(lifeState, false);
 		}
+
+		std::string SpaceText(const std::optional<CompanionRules::Place>& a_place)
+		{
+			return !a_place          ? std::string{ "no cell" } :
+			       a_place->cell != 0 ? std::format("cell {:08X}", a_place->cell) :
+			                            std::format("worldspace {:08X}", a_place->worldspace);
+		}
+
+		// Whether the actor's AI runs a follow package now (Actor::IsFollowing, +C82660 ID 2230013: the current package's
+		// type is follow, or the process holds a follow target). A companion told to wait is not following; a copy whose AI
+		// is off holds whatever package it had.
+		bool FollowingNow(RE::Actor* a_actor)
+		{
+			return a_actor && a_actor->currentProcess && a_actor->IsFollowing();
+		}
+
+		// The follow check (CompanionRules::FollowWatch), a while after our player came to another space: where each
+		// companion our aliases hold stands to our player, and where each friend's companion loaded in our space stands to
+		// its owner's stand-in. A log line each (capped), counted for `net status`. Nothing is changed.
+		void FollowCheck(RE::TESQuest* a_quest, RE::PlayerCharacter* a_player)
+		{
+			++followChecks;
+			const auto us = PlaceOf(a_player);
+			const auto log = followLines < FOLLOW_LINES;
+			if (log) {
+				++followLines;
+				REX::INFO("Companions: follow check, our player in {}: {} in our aliases, {} friends' companions known", SpaceText(us), HeldNow(a_quest).size(), FriendsCompanions().size());
+			}
+			for (const auto& held : HeldNow(a_quest)) {
+				const auto actor = LoadedActor(held.id);
+				const auto along = CompanionRules::AlongWith(us, PlaceOf(actor));
+				++(along == CompanionRules::Along::kBeside ? oursAlong : oursLeft);
+				if (log) {
+					++followLines;
+					REX::INFO("Companions: follow check, our player in {}: our {} {:08X} ({}) is {} ({}), following={}, runs here={}", SpaceText(us), SlotName(held.slot), held.id,
+						NameOf(held.id), CompanionRules::AlongText(along), SpaceText(PlaceOf(actor)), FollowingNow(actor), NpcSync::RunsLocally(held.id));
+				}
+			}
+			for (const auto id : FriendsCompanions()) {
+				const auto actor = LoadedActor(id);
+				const auto place = PlaceOf(actor);
+				if (CompanionRules::AlongWith(us, place) == CompanionRules::Along::kElsewhere || !place) {
+					continue;  // not in our space: nothing of ours to say about it
+				}
+				const auto owner = book.OwnerOf(id).value_or(0);
+				const auto withOwner = CompanionRules::AlongWith(PlaceOfPlayer(owner), place);
+				++(withOwner == CompanionRules::Along::kBeside ? friendsWithOwner : friendsApart);
+				if (log) {
+					++followLines;
+					REX::INFO("Companions: follow check, our player in {}: player {}'s companion {:08X} ({}) is here, {} us; its owner's stand-in is {} it ({}), following={}, runs here={}",
+						SpaceText(us), owner, id, NameOf(id), CompanionRules::AlongText(CompanionRules::AlongWith(us, place)), CompanionRules::AlongText(withOwner),
+						SpaceText(PlaceOfPlayer(owner)), FollowingNow(actor), NpcSync::RunsLocally(id));
+				}
+			}
+		}
 	}
 
 	bool AliasesReadable()
@@ -339,6 +404,12 @@ namespace Companions
 			++unsettledLooks;
 			(void)book.Look({}, now, false);  // nothing is read, reported or changed; the next settled look says it all
 			return;
+		}
+		if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+			const auto us = PlaceOf(player);
+			if (us && followWatch.Due({ us->cell, us->worldspace }, now)) {
+				FollowCheck(quest, player);
+			}
 		}
 		for (const auto& answer : TakeAnswers()) {
 			const auto        held = Aliased(quest, answer.slot == Slot::kDogmeat ? aliasIds.dogmeat : aliasIds.companion);
@@ -435,6 +506,7 @@ namespace Companions
 	{
 		book.Reload();
 		waiting.clear();
+		followWatch.Reset();  // the save put each companion where it was: no door to check
 		(void)TakeAnswers();  // answers to calls made before the load: logged against the loaded save's aliases they would mislead
 		lastLook = {};
 	}
@@ -443,6 +515,7 @@ namespace Companions
 	{
 		book.Reset();
 		waiting.clear();
+		followWatch.Reset();
 		outgoing.clear();
 		(void)TakeAnswers();
 		lastLook = {};
@@ -472,8 +545,8 @@ namespace Companions
 
 	std::string Describe()
 	{
-		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={} dismissalsWaiting={}", dismissCallsQueued, dismissCallsRan, dismissCallsCancelled,
-			dismissCallsRefused, unsettledLooks, dismissalsWaiting);
+		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={} dismissalsWaiting={} followChecks={} oursAlong={} oursLeft={} friendsWithOwner={} friendsApart={}",
+			dismissCallsQueued, dismissCallsRan, dismissCallsCancelled, dismissCallsRefused, unsettledLooks, dismissalsWaiting, followChecks, oursAlong, oursLeft, friendsWithOwner, friendsApart);
 	}
 
 	std::string List()
@@ -492,6 +565,14 @@ namespace Companions
 		}
 		if (out.empty()) {
 			out = "aliases empty ";
+		}
+		// Each friend's companion our game has a copy of: where it stands to its owner's stand-in, whether its AI follows,
+		// and whether our game runs it (a copy mirrored from the owner's game does not).
+		for (const auto id : FriendsCompanions()) {
+			const auto actor = LoadedActor(id);
+			const auto owner = book.OwnerOf(id).value_or(0);
+			out += std::format("friends={:08X} '{}' owner={} withOwner={} following={} runsHere={} ", id, NameOf(id), owner,
+				CompanionRules::AlongText(CompanionRules::AlongWith(PlaceOfPlayer(owner), PlaceOf(actor))), FollowingNow(actor), NpcSync::RunsLocally(id));
 		}
 		const auto due = book.DueDismissal(Clock::now());
 		out += std::format("dismissDue={:08X} ", due ? due->id : 0);
