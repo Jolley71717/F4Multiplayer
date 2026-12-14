@@ -2,8 +2,8 @@
 # made at once, or work after landing". Run on the Intel PC:
 #     bash tools/rig/runplan.sh 984
 # The engine trace (docs/ENGINE-TRACE.md) proves the order where it can; the rest is read from the plugin's own lines.
-# Set-up by console, said so: the friend's frag grenades (additem, equipitem), their throw (dev `throw`, the engine's throw
-# action on cue), feral ghouls the friend's game makes (dev spawnenemies), and the host's kill of Scribe Haylen naming the
+# Set-up by console, said so: the friend's frag grenades (additem, equipitem), their throw is real input (the VM's virtual pad, RB held),
+# and feral ghouls the friend's game makes (dev spawnenemies), and the host's kill of Scribe Haylen naming the
 # host's player as the killer (console kill: a player's kill, which the game allows on a protected NPC). No movement is injected.
 # Not asserted with the trace:
 # - the faction calls (Rolls): no scene puts a friend's roll with vendor factions on an NPC on cue. Their counts are reported,
@@ -30,10 +30,11 @@ dc host enginetrace clear
 dc vm console player.additem 0000E56B 3
 dc vm console player.equipitem 0000E56B
 wait 5
-dc vm throw 14
+dc vm pad button rb 1000 -- the friend throws with the virtual pad (real input: RB held, the game's own grenade throw)
 wait 6
-dc vm throw 14
+dc vm pad button rb 1000 -- the friend throws with the virtual pad (real input: RB held, the game's own grenade throw)
 wait 8
+dc vm pad unplug
 dc host enginetrace off
 dc host enginetrace dump
 expect host none 'EngineTrace: .* refused' -- every probe went in
