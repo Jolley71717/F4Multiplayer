@@ -1,7 +1,7 @@
 {
- "release": "0.29.12",
+ "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T12:19:54+00:00",
+ "updated": "2026-12-14T13:19:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7613,8 +7613,8 @@
    "title": "Loot sync applies a friend's loot with queued console additem/removeitem: counts read later in the same batch miss changes still queued",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; ships in the next release.",
+   "stage": 7,
+   "note": "Shipped in 0.29.13",
    "pr": 987
   },
   {
@@ -7699,9 +7699,9 @@
    "title": "Drinking from sinks and open water isn't shown to the other player; swimming looks rough",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Swim merged; it ships in 0.29.13. Drink goes to 0.30.0 (#998)",
-   "pr": 542
+   "stage": 4,
+   "note": "Swimming shipped in 0.29.13; drinking is rig-tested in PR 998 and ships in 0.30.0",
+   "pr": 998
   },
   {
    "id": "zh8z",
