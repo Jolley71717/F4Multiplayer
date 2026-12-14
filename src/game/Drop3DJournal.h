@@ -47,7 +47,7 @@ namespace Drop3DJournal
 	}
 
 	constexpr std::size_t ENTRIES = 32;
-	constexpr std::size_t NODES = 160;  // a stand-in's skeleton, body, clothes and head: ~100-150 nodes
+	constexpr std::size_t NODES = 160;  // a stand-in's skeleton, body, clothes and head: 67 to 69 nodes in the logs
 	// A register this far past a node's address is said to point inside it (a NiNode is 0x140 bytes, a BSFadeNode 0x1C0).
 	constexpr std::uintptr_t INSIDE = 0x1C0;
 

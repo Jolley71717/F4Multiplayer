@@ -780,7 +780,7 @@ TEST("StandInDraw: a rebuild the engine would drop now waits, said once; asked o
 TEST("StandInDraw: a rebuild asked for a culled root shows the root as it is asked for, not when the rebuild is seen to come in")
 {
 	// culled: rebuilt, and the root is to be shown at once (the engine's rebuild keeps the root and its cull). Nothing waits
-	// for the rebuild to be seen: a tree past the walk's limit never gives that sign, and its root stayed culled for 37 s.
+	// for the rebuild to be seen: a plain stand-in's rebuild gives no sign the watch sees, and its root stayed culled for 37 s.
 	Track track;
 	Placed(track);
 	CHECK(Frame(track, Culled(), t0) == Then::kNothing);

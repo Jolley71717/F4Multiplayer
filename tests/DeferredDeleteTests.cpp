@@ -367,20 +367,6 @@ TEST("deferred delete: a walk stopped at its limit is never taken as the rebuild
 	CHECK(!atAsk.treeCapped);
 }
 
-TEST("deferred delete: a plain stand-in's tree past the crash journal's 160 nodes is within the tree watch's walk, and its rebuild is seen (rig)")
-{
-	// The rig's plain stand-in had more than 160 nodes: the walk stopped there and its rebuild was never seen. The watch walks
-	// TREE_NODES now, room for that tree and gear on it.
-	using DeferredDelete::TreeSaw;
-	CHECK(DeferredDelete::TREE_NODES >= 3 * 160);
-	const auto plain = TreeOf(OLD_ROOT, 0x1A7E9F00000, 240);
-	CHECK(plain.size() < DeferredDelete::TREE_NODES);
-	auto root = AskedOn(plain, r0);
-	CHECK(!root.treeCapped);
-	CHECK(DeferredDelete::SeeTree(root, With(RebuiltWithFace(plain, 60, NEW_FACE), NEW_FACE), r0 + 2s) == TreeSaw::kRebuildIn);
-	CHECK(!DeferredDelete::RebuildPending(root, r0 + 2s));
-}
-
 TEST("deferred delete: a rebuilt tree that changes again after standing a second is said, to measure staged rebuilds (review)")
 {
 	using DeferredDelete::TreeSaw;

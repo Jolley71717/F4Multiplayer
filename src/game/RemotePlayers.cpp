@@ -361,8 +361,8 @@ namespace RemotePlayers
 		// A stand-in's tree as this frame walks it (Drop3D::Nodes, main thread only), with its face node.
 		struct WalkedTree
 		{
-			std::array<std::uintptr_t, DeferredDelete::TREE_NODES> nodes{};
-			DeferredDelete::Tree                                   tree;
+			std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
+			DeferredDelete::Tree                             tree;
 
 			explicit WalkedTree(RE::TESObjectREFR* a_ref)
 			{
@@ -4033,7 +4033,7 @@ namespace RemotePlayers
 				REX::WARN("RemotePlayers: player {} is near us and not shown: {}; asked the engine to build its 3D again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
 				AskRebuild(a_remote, actor, a_now);
 				// Culled: the root is shown now, the same root object the rebuild keeps with its cull as it was (StandInDraw::
-				// ShowAtRebuild), not when the rebuild is seen to come in, a sign a tree past the walk's limit never gives. The
+				// ShowAtRebuild), not when the rebuild is seen to come in, a sign a plain stand-in's rebuild never gives. The
 				// dev's `standindraw hold` culls it again next frame, so its steps go on as before.
 				if (StandInDraw::ShowAtRebuild(facts) && actor) {
 					if (const auto root = actor->Get3D(); root && root->GetAppCulled()) {

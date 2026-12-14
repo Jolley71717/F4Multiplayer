@@ -330,8 +330,9 @@ namespace StandInDraw
 	// never takes the root away (Set3D(nullptr) through vtable slot 0x88, then TESObjectCELL::AttachReference3D), and on the
 	// root the reference already has (its Get3D) it clears only flag bit 30. Nothing on that path calls NiAVObject::SetAppCulled
 	// (+16C86C0, 2270107, flag bit 0). So the root is the same object before and after, and shown now it stays shown. It used to
-	// be shown when the rebuild was seen to come in, but that sign comes from a walk of the tree (DeferredDelete::SeeTree), and
-	// a tree past the walk's limit never gave it: a plain stand-in's root stayed culled for 37 s, until a fresh stand-in.
+	// be shown when the rebuild was seen to come in (DeferredDelete::SeeTree), but a plain stand-in's rebuild gives no sign the
+	// watch sees, though its tree (69 nodes on the rig) is well within the walk. Its root stayed culled for 37 s, until a fresh
+	// stand-in.
 	constexpr bool ShowAtRebuild(const Facts& a_facts)
 	{
 		return WhyNot(a_facts) == Why::kCulled;
