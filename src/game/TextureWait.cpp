@@ -3,6 +3,7 @@
 #include "HangWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/HookChain.h"
+#include "game/LoadStart.h"
 #include "game/TextureFlush.h"
 
 #include <array>
@@ -351,6 +352,13 @@ namespace TextureWait
 				HandOver();
 			} catch (...) {
 				REX::ERROR("Texture wait: the hand-over before a move failed");
+			}
+			// A move the engine makes now (a door, a fast travel, a coc) stops the main thread in runPump: the others are
+			// told first (LoadingNotice.h).
+			try {
+				LoadStart::BeforeMove();
+			} catch (...) {
+				REX::ERROR("Texture wait: telling the others of a move before it failed");
 			}
 			return runPump();
 		}

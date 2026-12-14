@@ -733,6 +733,33 @@
   A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
   with the first puppet of either kind.
 
+### A friend's load (src/game/LoadingNotice.h, LoadStart.cpp; 0.31.0)
+
+While a game loads (a load door, a fast travel, a coc, a save's load) its main thread is stopped and it sends nothing.
+Up to 0.30 a friend's game could not tell that from a game gone quiet: 3 s in, it ran the loader's NPCs on its own AI
+(`NpcPlace::LOST_AFTER`), and their stand-in stood frozen at the door until their next state. Now the loader's game says
+so first, and its next state says it is back:
+
+- The engine's moves of the player are queued in `PlayerCharacter::queuedTargetLoc` (a door's Activate, the fast travel,
+  the console's coc, a queued task's move all go through +D579C0, ID 2232913), and made in the job
+  `PlayerCharacter_HandlePositionPlayerRequest` (+D56330, ID 2232905) that `PositionPlayerJob::Run` (+C3B030, ID 2228998)
+  hands the engine's job threads from `Main::OnIdle` (+C339D0, ID 2228917), every frame; the main thread pumps window
+  messages until the job ends, and the loading screen comes up inside it. Right before that call, on the main thread
+  (TextureWait's hook), `LoadStart` reads the queue and, once per queued move the handler will make now (not one it
+  leaves queued under a message box, nor a marker's it drops from a cell with form flag 0x10: +D56330's first two
+  tests), tells the others (`kReportLoading`: what kind of load, and the number of our last state). A save's load is
+  told from `Session::OnBeforeLoad` (F4SE's kPreLoadGame). The message is only queued there: the network thread sends
+  it while the main thread is stopped.
+- The server passes it on to the others as the sender's (`kPlayerLoading`, reliable) and keeps nothing.
+- Each friend's game takes the loader's stand-in away at once (`they are loading (a load door)` in `net status`; the
+  next state places it where they arrive) and holds the NPCs the loader's game runs still, as for a menu that stops
+  their game ("Shared NPC AI"; `PauseHandOff::Stopped`), and hands none of its own to the loader meanwhile. One of their
+  states numbered after the notice's ends it; so does `LoadingNotice::LIMIT` (60 s, the hold's own limit) for a game
+  that hung or crashed in its load (a dropped connection ends it sooner: they leave). Counted in `net status`
+  (`friendLoads=` heard/back/ran out, `loadStandInsGone=`, `loadLongest=`, `loadsTold=`, `holdsForLoad=`).
+- A game from before 0.31.0 drops both message types unread (its dispatch has no case for them), and never joins a
+  0.31.0 session.
+
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
 - Every loaded, living NPC from a plugin file has one owner, whose game runs its AI. The server decides:
@@ -810,6 +837,11 @@
   go after 3 s of it: the dismissed companion's copy beside a friend whose game had never had the companion's first
   meeting started that meeting there, a conversation of the friend's own the friend could not leave (rig, 2026-11-20:
   Codsworth's). Held still for the list, the copy starts nothing.
+  A load holds the same way from 0.31.0: an owner whose game told it is loading (a load door, a fast travel, a coc, a
+  save's load: "A friend's load" below) counts as stopped until a state of theirs from after the load comes, so their
+  NPCs' copies are held still through the loading screen, not let go to their own AI 3 s into it (`holdsForLoad=`; the
+  log names the load). Before it, a waiting companion's copy walked off in the friend's game while its owner went
+  through a door (rig, 2026-12-13: all three NPCs the host's game ran, 3 s after the host's door press).
   Every change of hands restarts the NPC's AI in the game that takes it (from where that game's copy stood, a delay
   behind) and makes a copy of the game that had it, which jumps to the new runner's: `hands=` counts the changes and
   those within 10 s of the last (`NpcHands.h`, game-free and tested; a hit takes an NPC over, 5 s apart at most, and
@@ -1128,8 +1160,9 @@
   The owner can't tell which, so one strike costs nothing but the 30 s; two in a row (none where their game ran it
   in between) and it is handed off for that player neither this way nor the next for 5 min, then tried once more.
   Another player near it is still handed it. A return while that player's status names a menu that stops their game
-  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place; a game that is
-  loading says nothing the owner can read, which the two strikes are for. Up to 0.18 the owner waited 10 s and let
+  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place. Nor is a return
+  while their game is loading, from 0.31.0 (its notice: "A friend's load" below); a load the owner hears nothing of (a
+  queued move the engine makes some other way) is what the two strikes are for. Up to 0.18 the owner waited 10 s and let
   go of it again every 30 s, so an NPC a friend's game could not run stood still a third of the time; now it stands
   2 s twice, then 2 s every 5 min. The friend's side: their copy of such an NPC is kept
   for 4 s while nobody runs it (`SpawnBook::UNRUN_GRACE`, `Theirs::Unrun`), no longer deleted at the owner of 0 and
@@ -2094,10 +2127,50 @@ aliases hold is logged with where it stands to our player, and each friend's com
 stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
 (Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
 oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
-`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
-limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
-previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
-packages there, so it wanders there until its owner comes back.
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it.
+
+**A refused recruit gives the previous companion back** (CompanionRules::Restore, Companions::Restore). The game's
+recruit dismisses the companion before it: FollowersScript.SetCompanion runs DismissDogmeatCompanion(True, False) and,
+with someone in the Companion alias who is not the recruit, DismissCompanion(them, True) (the dismiss message, and the
+settlement list if the player owns a workshop), which ends in ClearCompanion, before Companion.ForceRefTo(the recruit).
+SetDogmeatCompanion dismisses the Companion alias's the same way. So a recruit the server refused left the friend with
+nobody. Our game now notes the last companion the server said was ours that the aliases let go of. A recruit first held
+within CompanionRules::SWITCH_WINDOW (3 s) of that let-go took its place. Refused, and its own dismissal taken, the
+previous one is recruited again a second later, the game's own way and with nothing of ours packed as an actor: the
+Companion slot by Actor.SetCompanion(True, True) called on the companion's own bound script object (found, never made:
+the VM's FindBoundObject, +211A650 ID 2315153, matches a parent type, so asking for "Actor" finds its
+CompanionActorScript), which runs Followers.SetCompanion(Self), as TIF_COMPrestonGarvey_000B1BA1's
+akSpeaker.SetCompanion() does. The Dogmeat slot is given back by FollowersScript.SetDogmeatCompanion(None), as DogmeatQuest's stage 80
+calls it. It is made only with both aliases empty, so SetCompanion dismisses nobody and no message or list shows a
+second time, and only when the game is not stopped, the companion is loaded, up and not in a conversation. Dropped once
+the aliases hold anyone else, once the server says the previous one is another player's, or after RESTORE_WAIT (2 min),
+and tried once. It changes no affinity (CompanionActorScript's with-player timer starts again, as on any recruit), sets
+no COM stage (the game's own switch sets none either), and puts the follow distance back to medium. The switch's
+dismiss message, and a home picked in its settlement list, stay as they were. The restored companion is reported
+recruited as any recruit. If that is refused too (someone took it in between) it is dismissed, and nothing is given
+back after it. `companions: switches= restores=<due>/<called>/<dropped>` and `restoreCalls=<ran>/<cancelled>/<refused>`
+count them.
+
+**A companion told to wait stays its owner's** (CompanionRules::KeepsUnloaded and Standing, NpcSync's KeepWaiting).
+The game's wait (FollowersScript.FollowerWait) sets the companion's FollowerState actor value to iFollower_Com_Wait (2)
+and leaves it in the alias and CurrentCompanionFaction. FollowerState is an engine actor value made in code (+6F9400 ID
+2209707 registers it at index 0x88, +6FD1E0 ID 2209711 gives it the form id 700 past that, 0x344). Its 3D unloaded once
+its owner left the cell, the owner's game released it as any NPC no longer loaded, a friend's game near it claimed it as
+nobody's and ran its own AI, and it wandered off there. The owner's game now keeps one of its own companions that
+waits, alive and enabled, as its own to run while unloaded, and says it stands still where its last state had it,
+every second (STANDING_EVERY, under NpcPlace::LOST_AFTER), so the friends' copies stay mirrored there. Back in its
+3D, its states go as before; told to follow, dismissed, dead or taken over, it is let go as before. And a companion
+the owner's game already ran before the recruit (after a talk, a kUnowned or kInteract claim) is claimed once more as
+a companion (NpcClaims::Book::Offer): the server raises a runner's reason on its own claim, and refuses a friend's
+talk or hit (kInteract) a takeover from a companion's runner. `net status` has `waitingKept=` and `companionClaims=`.
+No wire change. The rig plan of this change shows both.
+
+Known limits: a friend's copy that their own world placed away from the waiting spot is not moved there (NpcPlace
+kOwnerAway, the owner's stand-in being elsewhere). While the owner's game is in a loading screen it sends no states, so
+a friend's copy can run its own AI for a moment and is put back after. A wait set through the AllFollowerState global
+rather than the actor value (no base companion's topic does that) is not seen. The owner leaving the session releases
+the companion as before. SetDogmeatCompanion(None) takes the game's DogmeatRef, so a mod's dog in the DogmeatCompanion
+alias would not be the one given back.
 
 ## Settlement attacks (src/game/SettlementAttacks.cpp, common/AttackBook.h)
 

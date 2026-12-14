@@ -416,6 +416,9 @@ namespace FormTranslate
 		// Player ids, VATS and time multipliers.
 		case MessageType::kReportTimeScale:
 		case MessageType::kTimeScales:
+		// A player id, a kind of load and a state's number.
+		case MessageType::kReportLoading:
+		case MessageType::kPlayerLoading:
 			break;
 
 		case MessageType::kPlayerState:
