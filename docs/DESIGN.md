@@ -697,8 +697,8 @@
   and clears it. Each sip is the graph's `LoopingActivate` event, whose handler (`LoopingActivateHandler`, +E00360,
   ID 2235378) has the player activate that ref again. The drinker's game hears the start from its own player's graph
   and the end from that ref clearing (the graph never announces `drinkEnd` on the drinker's own game: a rig run showed
-  it), and says so on the action channel (`ShotAction::kDrinkStart` 10 and `kDrinkStop` 11, as `kThrow` was: a
-  server or a game from before drops them unread), and the stand-in performs the same two actions. The channel is
+  it), and says so on the action channel (`ShotAction::kDrinkStart` 10 and `kDrinkStop` 11, which arrive with the
+  0.30.0 minor release), and the stand-in performs the same two actions. The channel is
   unreliable, so the start is said again every second while the drink lasts and a stand-in drinks for 2.5 s after
   the last start it heard: a lost stop ends by itself, a lost start is made up by the next. A stand-in that walks or
   is in the air stops at once. The drinker's game also says stop when its player walks, or when the graph has said
