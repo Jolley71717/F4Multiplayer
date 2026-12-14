@@ -7,13 +7,14 @@
 # +C4C670, ID 2229308). The host's `mirror` then lists the stand-in among his combat group's targets, attacked lately.
 # And the friend's copy of that raider, hostile to the friend, shows his name alone, no "Talk" (dev activatetext reads the
 # prompt as the game builds it, hooks and all).
-# Set-up by console or the dev channel, said so: 10mm rounds given by console additem (from nothing, never sent), both games
+# Set-up by console or the dev channel, said so: 10mm rounds and a 10mm pistol each given by console additem and equipped by
+# console equipitem (from nothing, never sent), the guns drawn by dev draw, both games
 # taken to Corvega (console coc) for a placed raider (0007BCE9, as 987.plan and hits.sh use him: base LvlRaiderBoltAction, not
 # unique, protected or essential, in no quest alias), the host's game entering first so it runs him, both players in god mode
 # there (dev god: he is hostile and armed), his health raised in the host's game (console modav, the runner's: copies follow
 # its fraction) so he lives through the shots. The host's shots are injected (dev turnto and click), as the rules allow. The
-# friend walks up to him with real movement (walkto, the virtual pad) and fires real clicks (dev turnto and click). No
-# teleport.
+# friend put beside him by console moveto (the walk from the door stuck 1053 units off in the first run), then steps up to
+# him with real movement (walkto, the virtual pad), and fires real clicks (dev turnto and click).
 # Not asserted:
 # - that he turns his gun on the stand-in: the target selector weighs distance, detection and threat as well, and the host's
 #   player stands near him too. The readout says what the selector had to go on (targets, when each last attacked, whether
@@ -33,6 +34,16 @@ dc host god on -- the raider shoots
 dc vm god on
 dc host console player.additem 0001F276 400 -- 10mm rounds for the shots
 dc vm console player.additem 0001F276 400
+dc host console player.additem 00004822 1 -- a 10mm pistol each, in the hand (the smoke's combat recipe)
+dc vm console player.additem 00004822 1
+dc host console player.equipitem 00004822
+dc vm console player.equipitem 00004822
+until host 'equipped 00000014' '00004822' 5 -- the host's pistol in its hand
+wait 1
+enduntil
+until vm 'equipped 00000014' '00004822' 5 -- the friend's pistol in its hand
+wait 1
+enduntil
 coc host CorvegaAssemblyPlant01
 wait 20
 coc vm CorvegaAssemblyPlant01
@@ -45,13 +56,20 @@ dc host console 0007BCE9.modav health 1500 -- set-up: he lives through the shots
 
 # ---- 2. the friend walks up to the raider: his copy reads his name alone, no Talk -------------------------------------------------
 step no-talk
-walkto vm 0007BCE9 1 250 90 -- the friend walks up to him (real movement)
+dc vm console player.moveto 0007BCE9 -- set-up by console: the friend put beside him (the walk from the door stuck 1053 units off, at -736,1624,-255)
+wait 3
+walkto vm 0007BCE9 1 250 90 -- the friend steps up to him (real movement)
 need host 'refinfo 0007BCE9' 'owner=$HOST ' -- still the host's game's: the friend's game holds a copy
 dc vm activatetext 0007BCE9
 expect reply '^shown=true text=''Raider( [A-Za-z]+)?''$' -- the friend's hostile copy: his name, no Talk
 
 # ---- 3. both shoot him: the friend's blows reach the host's game, each with the engine's hit reaction ----------------------------
 step friends-blow
+dc host draw on -- both guns drawn before any shot
+dc vm draw on
+wait 2
+need host 'equipped 00000014' 'drawn=true' -- the host's gun is out
+need vm 'equipped 00000014' 'drawn=true' -- the friend's gun is out
 dc host enginetrace on f4mp_friends_blow,f4mp_frame
 dc host enginetrace ring f4mp_friends_blow,f4mp_frame
 dc host enginetrace clear
