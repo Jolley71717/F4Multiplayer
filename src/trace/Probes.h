@@ -232,10 +232,56 @@ namespace Trace::Probes
 	//   (object, extra list, filter, bool): an item's instance built from its template, called by the console's additem
 	//   step (+522F4A), inside AddInventoryItem (+502E60) and by three more: counted, not ordered. Tag: the object.
 	//   mov [rsp+20h],r9b.
+	// - The shared workshop's engine steps (docs/DESIGN.md, the shared workshop), each counted and ordered: a workshop change
+	//   happens in a game only through these, so a plan counts them in both games and checks each lands once, in the
+	//   right game. None is hooked at its entry by the plugin (its hooks are calls inside other functions: +3C1AC7, +3B825E,
+	//   +D734F3), so the moved bytes are the game's own.
+	//   Workshop_PlaceCurrentReference +398CB0 (2195155): (context): workshop mode's own placement of the held piece, called
+	//   by its menu's handler (+B2D370 and four more calls there) and by +397420 (+3975A7). A player's real placement only:
+	//   the plugin's finish of a friend's piece never calls it. mov rax,rsp; mov [rax+8],rcx.
+	//   Workshop_PutDown +397780 (2195152, a name of ours): (context, bool): the put-down of the held piece, new or moved: the menu's
+	//   Accept with a piece held calls it with 0 (+B2D667 for a moved one, +B2D6CF for a new one) and only then, in one mode,
+	//   PlaceCurrentReference (+B2D6E2), so a plain Enter on a new piece reaches this and not that (the rig counted 0
+	//   PlaceCurrentReference calls for three pieces put down). It ends in MakeReferenceStatic (+3982CD). The plugin never
+	//   calls it: the host's move of a friend's piece runs its second half's steps one by one (SharedMove.h). Extra: none (the
+	//   bool is read as a whole register here). mov [rsp+10h],dl; mov [rsp+8],rcx.
+	//   Workshop_MakeReferenceStatic +38C3B0 (2195055): (ref&): the last step of a placement and of a move's drop, called by
+	//   PlaceCurrentReference (+399564), +397780 (+3982CD), +39B9A0 (+39BAA2), +37DF60 (+37E11C), and by the plugin's
+	//   finish of a friend's piece, its wire and its move (WorkshopSync.cpp). Tag: the piece. push rsi; sub rsp,50h.
+	//   Workshop_ScrapReference +393F30 (2195125): (context, NiPointer&, rewards*): the engine's scrap of a piece, called by
+	//   the Scrap dialogue's accept (+3C1AC7, which the plugin's hook takes in a friend's game), +397780 (+3985B9), +39B470
+	//   (+39B604) and +3A7AD0 (+3A7BA0). The host's ScrapPiece calls it. It runs FinishDestroyItem (+394206). Tag: none
+	//   (a pointer to a pointer). mov rax,rsp; mov [rax+18h],r8.
+	//   Workshop_DestroyItem +393220 (2195122): (context, NiPointer&, bool store, bool only disconnect, bool quiet): the
+	//   engine's store, and the removal of a piece's wires. Called by the Store dialogue's accept (+3B825E, the plugin's
+	//   hook in a friend's game), FinishDestroyItem (+393C21, a piece's wires), +398B20, +39B470, +39B9A0, +39CB40,
+	//   CheckSnappedPowerConnections (+3A2BC1) and +3A7AD0. The host's StorePiece calls it. Extra: the store flag.
+	//   mov [rsp+20h],r9b.
+	//   Workshop_FinishDestroyItem +393660 (2195123): (context, NiPointer&, char): a removed piece's finish, the destroyed
+	//   event and the budget. Called by DestroyItem (+3933B9) and ScrapReference (+394206) only. Extra: its flag.
+	//   mov rax,rsp; mov [rax+10h],rdx.
+	//   PlayerCharacter_GiveCommand +D733A0 (2233152): (NiPointer& actor, NiPointer& target, uint command): the player's
+	//   command to an NPC (a settler's job is command 10, SettlerRequests::COMMAND_ASSIGN), called by
+	//   TESObjectREFR::ActivateRef (+514701), +5FABC0 (+5FAD0F), SetCommandState (+C746EE) and +D777D0 (+D7787C). Its call of
+	//   the event's sender at +D734F3 (+0x153) is the plugin's settler hook, far past the moved bytes. Extra: the command.
+	//   push rbp; push rbx; push rsi; push rdi.
+	//   SendCommandModeGiveCommand +52C310 (2201591): (NiPointer& actor, NiPointer& target, uint command): the event the
+	//   settlement's scripts take a job from, called by GiveCommand (+D734F3, through the plugin's hook) and +C7DB10 (+C7DEAC).
+	//   In a friend's game a job at the host's settlement never reaches it. Extra: the command. push rbx; sub rsp,40h.
+	//   Console_ShowMap +5C8770 (2204588): the console's ShowMap (ParseParameters, then the marker's MapMarkerData made
+	//   visible and, with a second argument of 1, travelable, and the reference's change recorded for the save). Reached only
+	//   through the console's command table, no direct call. What MapShare queues for a friend's discovery.
+	//   push rbx; sub rsp,170h.
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
-	//   inside JobList_MainStep on the main thread (`enginetrace between`).
+	//   inside JobList_MainStep on the main thread (`enginetrace between`). The sync's own steps, so a plan can tell a
+	//   change asked for from one carried out, and an echo from none: f4mp_ws_request (a workshop request sent to the
+	//   host's game, WorkshopSync's PushShared), f4mp_ws_serve (the host's game carrying one out: the finish of a friend's
+	//   build or wire, its scrap, its store, its settler job), f4mp_ws_adopt (our piece taken as our copy of the host's),
+	//   f4mp_ws_copy and f4mp_ws_copy_gone (a copy of another game's piece made, discarded), f4mp_loot_sent and
+	//   f4mp_loot_apply (a container change reported, a friend's put in here, WorldSync), f4mp_map_apply (a friend's map
+	//   discovery queued here, MapShare). None of their tags is an actor: never filtered.
 	inline constexpr std::array PROBES{
 		Entry("Actor_Reset3D", 2229913, 0xC742F0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset asked for (runs it or queues it)"),
 		Entry("Actor_Reset3DRun", 2230341, 0xCA2550, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, RCX_FORM, RDX_INT, true, true, "an actor's 3D reset run (at once or from the task queue)"),
@@ -286,12 +332,37 @@ namespace Trace::Probes
 		Entry("TESObjectREFR_RemoveItem", 2200919, 0x500BA0, { 0x4C, 0x89, 0x44, 0x24, 0x18 }, RCX_FORM, NONE, false, false, "an item taken out of a reference's inventory"),
 		Entry("TemplateItems_CreateInstanceData", 2189244, 0x2550F0, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, RCX_FORM, NONE, false, false,
 			"an item's instance data built from its template (tag: the item)"),
+		Entry("Workshop_PlaceCurrentReference", 2195155, 0x398CB0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x48, 0x08 }, NONE, NONE, false, true,
+			"workshop mode's own placement of the held piece (a player's)"),
+		Entry("Workshop_PutDown", 2195152, 0x397780, { 0x88, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08 }, NONE, NONE, false, true,
+			"workshop mode puts the held piece down (a player's Accept on a new or moved piece)"),
+		Entry("Workshop_MakeReferenceStatic", 2195055, 0x38C3B0, { 0x40, 0x56, 0x48, 0x83, 0xEC, 0x50 }, RCX_FORM, NONE, false, true,
+			"a placed or moved workshop piece made static (tag: the piece)"),
+		Entry("Workshop_ScrapReference", 2195125, 0x393F30, { 0x48, 0x8B, 0xC4, 0x4C, 0x89, 0x40, 0x18 }, NONE, NONE, false, true, "the engine's scrap of a workshop piece"),
+		Entry("Workshop_DestroyItem", 2195122, 0x393220, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, NONE, R8_INT, false, true,
+			"a workshop piece stored or its wires removed (extra: the store flag)"),
+		Entry("Workshop_FinishDestroyItem", 2195123, 0x393660, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x50, 0x10 }, NONE, R8_INT, false, true,
+			"a scrapped or stored piece's finish: its destroyed event and budget"),
+		Entry("PlayerCharacter_GiveCommand", 2233152, 0xD733A0, { 0x40, 0x55, 0x53, 0x56, 0x57 }, NONE, R8_INT, false, true,
+			"the player's command to an NPC (extra: the command, 10 a settler's job)"),
+		Entry("SendCommandModeGiveCommand", 2201591, 0x52C310, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x40 }, NONE, R8_INT, false, true,
+			"a command's event sent to the scripts (extra: the command)"),
+		Entry("Console_ShowMap", 2204588, 0x5C8770, { 0x40, 0x53, 0x48, 0x81, 0xEC, 0x70, 0x01, 0x00, 0x00 }, NONE, NONE, false, true,
+			"the console's ShowMap: a map marker made known (and travelable)"),
 		Mark("f4mp_frame", MarkId::kFrame, false, "the plugin's frame work on the main thread (extra 0: begins, 1: ends)"),
 		Mark("f4mp_disable", MarkId::kDisable, true, "a stand-in or a copy disabled by the plugin"),
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),
 		Mark("f4mp_drop3d_hold", MarkId::kDrop3DHold, true, "a 3D drop held by the plugin (reserved)"),
 		Mark("f4mp_drop3d_release", MarkId::kDrop3DRelease, true, "a held 3D drop let go (reserved)"),
 		Mark("f4mp_friends_blow", MarkId::kFriendsBlow, true, "a friend's blow on an NPC we run, given the hit reaction (extra 1) or not (0)"),
+		Mark("f4mp_ws_request", MarkId::kWsRequest, false, "a workshop request sent to the host's game (tag: its piece or base; extra: the op)"),
+		Mark("f4mp_ws_serve", MarkId::kWsServe, false, "a friend's workshop request carried out by the host's game (tag: the piece; extra: the op)"),
+		Mark("f4mp_ws_adopt", MarkId::kWsAdopt, false, "our piece taken as our copy of the host's (tag: our piece)"),
+		Mark("f4mp_ws_copy", MarkId::kWsCopy, false, "a copy of another game's workshop piece made (tag: the copy)"),
+		Mark("f4mp_ws_copy_gone", MarkId::kWsCopyGone, false, "a copy of another game's workshop piece discarded (tag: the copy)"),
+		Mark("f4mp_loot_sent", MarkId::kLootSent, false, "our container change reported (tag: the container; extra: the item)"),
+		Mark("f4mp_loot_apply", MarkId::kLootApply, false, "a friend's container change put in here (tag: the container; extra: the item)"),
+		Mark("f4mp_map_apply", MarkId::kMapApply, false, "a friend's map marker discovery queued here (tag: the marker)"),
 	};
 
 	inline constexpr std::size_t COUNT = PROBES.size();
@@ -318,6 +389,7 @@ namespace Trace::Probes
 		return COUNT;
 	}
 	static_assert(FindMark(static_cast<std::uint32_t>(MarkId::kFrame)) < COUNT && FindMark(static_cast<std::uint32_t>(MarkId::kDrop3DRelease)) < COUNT);
+	static_assert(FindMark(static_cast<std::uint32_t>(MarkId::kWsRequest)) < COUNT && FindMark(static_cast<std::uint32_t>(MarkId::kMapApply)) < COUNT);
 
 	constexpr std::string_view KindName(Kind a_kind)
 	{

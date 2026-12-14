@@ -64,6 +64,7 @@
 #include "game/WorkshopSync.h"
 #include "net/PlayerHitRules.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 namespace WorldSync
 {
@@ -2062,6 +2063,7 @@ namespace WorldSync
 					return;
 				}
 				const auto count = static_cast<std::int32_t>((std::min)(std::abs(static_cast<std::int64_t>(a_change.count)), std::int64_t{ Protocol::MAX_ITEM_COUNT }));
+				Trace::Mark(Trace::MarkId::kLootApply, a_change.container, a_change.item);  // the engine trace's ring, when it records
 				++applyingRemote;  // never our own change (ContainerWatcher)
 				if (a_change.count < 0) {
 					InventoryNow::Remove(ref, object, count);
@@ -2099,6 +2101,9 @@ namespace WorldSync
 				}
 			}
 			for (auto& packet : loot.Report(a_moves, engine)) {
+				if (const auto change = !packet.empty() && packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer) ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
+					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
+				}
 				Queue(std::move(packet));
 			}
 		}

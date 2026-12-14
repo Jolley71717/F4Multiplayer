@@ -5777,7 +5777,8 @@ namespace DevCommands
 				enable ? enable->cachedInputUserEventsFlags.underlying() : 0, ContextStack(), ::Dialogue::Describe());
 		}
 
-		// markers [text]: map markers (name from their data) with the first bytes of their data.
+		// markers [text|formid]: map markers (name from their data, or the one with that form ID) with the first bytes of their data
+		// (the first is the marker's flags, MapMarkerLayout: 01 seen, 02 can travel).
 		std::string Markers(std::string_view a_args)
 		{
 			std::string result;
@@ -5798,7 +5799,7 @@ namespace DevCommands
 				const auto marker = MapMarkerLayout::Of(extra->mapMarkerData);
 				const auto bytes = reinterpret_cast<const std::uint8_t*>(extra->mapMarkerData);  // for the hex dump below
 				const std::string_view markerName = marker->name.c_str() ? marker->name.c_str() : "";
-				if (!a_args.empty() && markerName.find(a_args) == std::string_view::npos) {
+				if (!a_args.empty() && markerName.find(a_args) == std::string_view::npos && std::format("{:08X}", id) != a_args) {
 					continue;
 				}
 				if (count >= 12) {

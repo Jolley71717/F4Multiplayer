@@ -57,6 +57,39 @@ reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TE
 template; tag: the item). The first two's tag is the reference, a container or an actor; none is filtered. All three are counted, not in the default
 ring (a cell's load fills many inventories): a plan names them with `ring`.
 
+For the shared workshop and the settlement's other syncs, each in the default ring, the engine's side:
+
+- `Workshop_PlaceCurrentReference` +398CB0 (ID 2195155). Workshop mode's own placement, so a player's real build and never
+  the plugin's finish of a friend's piece.
+- `Workshop_PutDown` +397780 (2195152). Workshop mode puts the held piece down, new or moved. The menu's Accept
+  reaches this one on a plain Enter, and PlaceCurrentReference only in one mode after it, so this is the one that counts a
+  player's builds. The plugin never calls it.
+- `Workshop_MakeReferenceStatic` +38C3B0 (2195055). The last step of a placement or a move's drop, and of the plugin's
+  finish too. Its tag is the piece.
+- `Workshop_ScrapReference` +393F30 (2195125). The engine's scrap.
+- `Workshop_DestroyItem` +393220 (2195122). The engine's store, and a piece's wires taken with it. Its extra is the store
+  flag.
+- `Workshop_FinishDestroyItem` +393660 (2195123). What a scrap and a store both end in, the destroyed event and the budget.
+- `PlayerCharacter_GiveCommand` +D733A0 (2233152). The player's command to an NPC. Its extra is the command, 10 for a
+  settler's job.
+- `SendCommandModeGiveCommand` +52C310 (2201591). That command's event to the scripts, which a friend's job at the host's
+  settlement never reaches.
+- `Console_ShowMap` +5C8770 (2204588). The console's ShowMap, which MapShare queues for a friend's discovery.
+
+The plugin's marks for the same syncs:
+
+- `f4mp_ws_request`, a workshop request sent to the host's game. Tag the host's piece or the base built, extra the op.
+- `f4mp_ws_serve`, the host's game carrying a friend's request out, just before the finish of a build, the wire made, the
+  scrap, the store or the settler's job queued. Tag the piece (for a wire its first end), extra the op.
+- `f4mp_ws_adopt`, our piece taken as our copy of the host's, just before it leaves our budget.
+- `f4mp_ws_copy` and `f4mp_ws_copy_gone`, a copy of another game's piece made or discarded.
+- `f4mp_loot_sent` and `f4mp_loot_apply`, our container change reported or a friend's put in here. Tag the container,
+  extra the item.
+- `f4mp_map_apply`, a friend's map discovery queued here. Tag the marker.
+
+`tools/rig/plans/` has a plan that counts them all in both games, so each change is seen to land once, in the right game,
+with no echo back.
+
 ### How a probe runs
 
 An entry, call or slot stub never wraps the engine's function. It saves every volatile register and the flags, calls
@@ -193,6 +226,7 @@ The trace is built to leave the plugin as a separate F4SE plugin with little wor
   `{ version = 1, mark (a MarkId), tag, extra }`. F4SE calls the receiver's listener at once on the sender's thread, so
   the thread and frame recorded are still the sender's; `Trace::OnMessage` already reads such a message. The sender's
   side changes from the call to `Dispatch`, nothing else. `MarkId` numbers are fixed (frame 1, disable 2, queued reset
-  3, drop hold 4, drop release 5); a new mark takes the next one.
+  3, drop hold 4, drop release 5, workshop request 6, serve 7, adopt 8, copy 9, copy gone 10, loot sent 11, loot applied
+  12, map applied 13); a new mark takes the next one.
 - Left to do then: a DLL target linking `F4MPTrace` with its own `F4SE_PLUGIN_LOAD` (a host, `Trace::Init`, a
-  messaging listener calling `Trace::OnMessage`, an ini), and the plugin's three mark sites sending messages.
+  messaging listener calling `Trace::OnMessage`, an ini), and the plugin's mark sites sending messages.
