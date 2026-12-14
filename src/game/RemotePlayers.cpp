@@ -1,5 +1,6 @@
 ﻿#include "game/RemotePlayers.h"
 #include "game/ArmorFrames.h"
+#include "trace/Mark.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/DeferredDelete.h"
@@ -16,6 +17,7 @@
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
+#include "game/InventoryStacks.h"
 #include "game/LogPace.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
@@ -269,6 +271,7 @@ namespace RemotePlayers
 			Release(a_grave, a_ref);
 			FriendBot::BeforeRefGoes(a_ref);  // first: the disable frees its AI process, which the player's package may still name
 			EffectTasks::Retire(a_ref);  // the disable frees its effects with its AI process: a refresh queued for one is skipped (EffectTask.h)
+			Trace::Mark(Trace::MarkId::kDisable, a_ref->GetFormID());  // the engine trace's ring, when it records
 			a_ref->Disable();
 			a_grave.disabledAt = a_now;
 		}
@@ -1190,7 +1193,7 @@ namespace RemotePlayers
 			// a suit nobody in the session ever had, and the copy the stand-in gets into would have had those pieces moved
 			// onto it. The friend's own pieces cannot go into a copy; it stands empty.
 			if (Equipment::MayChange(frame.get(), OwnGear::Change::kEmptyFrame)) {
-				ConsoleQueue::Run(std::format("{:08X}.removeallitems", frame->GetFormID()));
+				InventoryStacks::MoveAll(frame.get());  // now: the engine's RemoveAllItems, its list made from the base and cleared
 			}
 			++framesPlaced;
 			SaveGuard::Track(frame.get());

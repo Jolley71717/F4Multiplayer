@@ -18,8 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.29.11")
-add_defines('F4MP_VERSION="0.29.11"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.29.12")
+add_defines('F4MP_VERSION="0.29.12"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -115,6 +115,19 @@ target("F4MPCommon")
         end
     end
 
+-- the engine trace (src/trace, docs/ENGINE-TRACE.md): a library of its own that knows the game only through CommonLibF4,
+-- so it can one day be linked into a plugin of its own; today the plugin links it, through src/game/EngineTrace.cpp
+if is_plat("windows") then
+target("F4MPTrace")
+    set_kind("static")
+    add_deps("commonlibf4")
+    analyze()
+    add_files("src/trace/**.cpp")
+    add_headerfiles("src/trace/**.h")
+    add_includedirs("src")  -- its own headers as trace/X.h, as the plugin and the tests include them
+target_end()
+end
+
 -- client plugin, loaded into the game by F4SE (Windows and MSVC only: it needs CommonLibF4 and the game)
 if is_plat("windows") then
 target("F4Multiplayer")
@@ -125,11 +138,11 @@ target("F4Multiplayer")
         description = "Multiplayer for Fallout 4"
     })
 
-    add_deps("F4MPCommon")
+    add_deps("F4MPCommon", "F4MPTrace")
     analyze()
 
-    -- add src files
-    add_files("src/**.cpp")
+    -- add src files (the trace's are its own library's)
+    add_files("src/**.cpp|trace/**.cpp")
     add_headerfiles("src/**.h")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
