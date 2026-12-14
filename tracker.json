@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T06:44:08+00:00",
+ "updated": "2026-12-14T07:27:15+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -622,6 +622,14 @@
    "stage": 3,
    "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin",
    "pr": 970
+  },
+  {
+   "id": "2m1xb",
+   "title": "Berry Mentats: class-wide probes from RTTI",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "2mq2",
@@ -1877,6 +1885,14 @@
    "pr": 485
   },
   {
+   "id": "8l6hh",
+   "title": "Berry Mentats: 'what does mod X touch' (find every plugin's patches and probe them)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8lj9f",
    "title": "A protected NPC down in the game that runs it can pass to a friend's game while still down; the old runner's copy then stays down while it stands in the new runner's",
    "kind": "bug",
@@ -3129,6 +3145,14 @@
    "pr": 853
   },
   {
+   "id": "e76e4",
+   "title": "Berry Mentats: crash flight recorder (the last seconds written on a crash)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "e9yk",
    "title": "Radiant clear-out quests: enemies at an already-cleared location die the moment you enter",
    "kind": "bug",
@@ -3207,6 +3231,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 452
+  },
+  {
+   "id": "ejkw2",
+   "title": "Berry Mentats: 'what ran while I did that' (one-shot coverage of every game function)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ekhc",
@@ -3500,6 +3532,14 @@
    "stage": 7,
    "note": "Merged",
    "pr": 495
+  },
+  {
+   "id": "gf28c",
+   "title": "Berry Mentats: probes from the ini by Address Library ID or CommonLibF4 name, stacked on other plugins' hooks",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in Berry Mentats 0.1.0 (GitHub and Nexus, public 2026-12-14)"
   },
   {
    "id": "gfxoi",
@@ -4154,6 +4194,14 @@
    "title": "Hostile HUD line names the quest as if it were a faction when the faction has no name ('<quest> turned on your group')",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "izlig",
+   "title": "Berry Mentats: timeline export for Chrome/Perfetto trace viewers",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -7031,6 +7079,14 @@
    "stage": 7,
    "note": "Merged for the next release; in testing the takes were already in before the chest was opened.",
    "pr": 208
+  },
+  {
+   "id": "x3gl6",
+   "title": "Berry Mentats: Papyrus marks",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "x9d3",
