@@ -670,6 +670,34 @@
   0.6 to 2.8 s on the rig (2026-12-03), and the thigh read saw no swing on a skeleton the watcher's camera did not
   pose. Both are gone (tested in SneakMoveTests).
 - A set-off out of the weapon-drawn relaxed idle (the idle flavour's `RelaxedStateStart`, a couple of seconds after a stand-in stopped with its weapon out): the graph refuses `moveStart` yet acts on it (its `ExitOnMoveStart` enters the Run on its next update). Held to be standing, the stand-in was fed Speed 0 and no gait and its way was not told until the next resync's stop found it moving: a friend backing away showed a forward run for 0.2 to 0.45 s (issue #711). So a refused set-off is tested with a stop on every frame for `MoveSync::SET_OFF_CHECK` (250 ms) from the frame after it, once per set-off, then every RESYNC as before (`puppetlegs` setOffsFound=; the log's "set off on a start it refused").
+- Swimming (src/game/ActionState.h, `Puppets::DriveAnimation`). The graphs have no swim variable: the swim states
+  (tread, forward, sprint, the dive) are a state machine entered by the action ActionSwimStart (0014DB5D), whose idles
+  pick the event by the actor's graph and weapon (a person's `g_SwimStart_MT` or `g_SwimStart`, power armor's
+  `..._PA`, a dog's and a mirelurk king's `SwimStart`), and left by ActionSwimStop (0014DB5E, `SwimStop`). The engine
+  performs them as its own actor goes in and out of deep water: the water step of the actor's update (+C648A0, ID
+  2229751, Actor's update slot) calls the swim setter (+CA5F90, ID 2230399), which sets or clears the move mode's bit
+  0x400 (ActorState +0x08, the low 14 bits) and, only when the bit changed, performs `ActionSwimStart_DO` or
+  `ActionSwimStop_DO` (default objects at +32172A8 and +32172E0) with the same action data `Actor::PerformAction`
+  (+CD6C60, ID 2231177) builds. A stand-in has no AI and is put where its friend is; Puppets writes the friend's move
+  mode (the swim bit with it) straight into its state, so the setter never saw a change and nothing performed the
+  action: it walked, ran or stood in the water at swimming height. Now a stand-in, and the copy of an NPC another
+  game runs, performs the start (by `Actor::PerformAction`, in its update, where the engine performs its own)
+  as its owner's state says it swims (`kSwimming`, or the move mode's bit: an NPC's state has no flag) and the stop
+  as it no longer does. Since the copy has the owner's move mode, the idles' own IsSwimming conditions hold on it.
+  No graph says whether it swims, so what was asked is kept (`ActionState::Track`): a start the graph refuses (a draw,
+  a landing, a get-up in the way) is made again every 0.5 s, six times, then let be until the owner's state changes;
+  a graph built anew or put back in its base state is asked again; when the start is not taken at all its bare
+  event is sent. The stop is performed once, as the action alone, whatever the graph answers. No transition in the
+  game's behaviors takes `SwimStop` (MTBehavior.hkx and the power armor one, read for 0.29): the swim states'
+  modifiers catch it (`swimStop_ForceGraphReevaluate_Mod` with the weapon away, `swimStop_EDM` with it out) and send
+  `ReevaluateGraphState`, whose engine handler (+E00390, ID 2235379) performs ActionInitializeGraphToBaseState. Its
+  idles enter the base state, or the swim again at once while the condition IsSwimming (+5A0A80, the actor's own
+  move mode bit 0x400) holds. A graph answers only whether a transition took an event, so every stop is answered no,
+  the engine's own actors' too (a rig run read the stop's six refusals as a failure). The stand-in's bit is the
+  owner's by the time it is asked, so the reevaluation finds it out of the water. `puppet` shows
+  `swim=<in> asks/taken/giveUps` per stand-in (a stop counts as asked, not taken). Each start and stop logs the
+  stand-in's own swim bit and its graph's `iSyncSwimState` (`none` when the graph has no such variable, as no person's graph does), and the engine trace's
+  `Anim_ReevaluateGraphState` counts the reevaluations. Nothing is asked of our own player.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 
