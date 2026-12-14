@@ -49,8 +49,10 @@
 #include "Log.h"
 #include "MainThread.h"
 #include "Platform.h"
+#include "FrameDriver.h"
 #include "NestedPump.h"
 #include "Startup.h"
+#include "Runtime.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
 #include "game/SyncAnimMark.h"
@@ -930,8 +932,10 @@ namespace
 	// loop, Main::Run_WindowsMessageLoop (+C336B0), and Main::Run (+C314F0), which calls it.
 	NestedPump::Seen WhereDispatched()
 	{
-		static const NestedPump::Range pump = FunctionAt(REL::ID(2228998).address());
-		static const std::array<NestedPump::Range, 2> outer{ FunctionAt(REL::ID(2228915).address()), FunctionAt(REL::ID(4484191).address()) };
+		// A function this runtime has no address for is no range: the check then finds neither and puts no frame off.
+		const auto functionAt = [](const REL::ID& a_id) { return FunctionAt(Runtime::TryAddress(a_id).value_or(0)); };
+		static const NestedPump::Range pump = functionAt(REL::ID{ 0, 0, 2228998 });
+		static const std::array<NestedPump::Range, 2> outer{ functionAt(REL::ID{ 847266, 2228915, 2228915 }), functionAt(REL::ID{ 1125396, 2718225, 4484191 }) };
 		void*      frames[48];
 		const auto count = RtlCaptureStackBackTrace(1, static_cast<unsigned long>(std::size(frames)), frames, nullptr);
 		std::array<std::uintptr_t, std::size(frames)> addresses{};
@@ -1266,6 +1270,16 @@ namespace MainThread
 	}
 }
 
+namespace
+{
+	RuntimeSupport::Version ToSupport(const REL::Version& a_version)
+	{
+		return { a_version.major(), a_version.minor(), a_version.patch(), a_version.build() };
+	}
+
+	void OnFrame();  // the F4SE permanent task, above
+}
+
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
 	// A game the mod is not built for gets no further: it is told so in a log and a box of our own, and nothing touches
@@ -1303,6 +1317,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 
 	REX::INFO("F4Multiplayer loaded");
+	REX::INFO("Runtime: {} (F4SE {})", Runtime::Describe(), a_f4se->F4SEVersion());  // one DLL for every runtime (Runtime.h)
 	if constexpr (sizeof(F4MP_BUILD_LABEL) > 1) {
 		REX::INFO("F4Multiplayer build {}", F4MP_BUILD_LABEL);  // a release candidate names itself
 	}
@@ -1328,7 +1343,19 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 		return false;
 	}
 
-	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
+	// The frame's driver: F4SE's permanent task (F4SE 0.7, next-gen and the Anniversary update), or on old-gen's F4SE
+	// 0.6, which has none, a thread of ours (FrameDriver.h). Chosen by F4SE's version, never by the task interface's
+	// (RuntimeSupport::HasPermanentTasks): the thread never runs where the permanent task exists.
+	if (RuntimeSupport::HasPermanentTasks(ToSupport(a_f4se->F4SEVersion()))) {
+		const auto tasks = F4SE::GetTaskInterface();
+		if (!tasks) {
+			REX::ERROR("Frame: F4SE gave no task interface; multiplayer is off this run");
+			return false;
+		}
+		tasks->AddTaskPermanent(OnFrame);
+	} else if (!FrameDriver::Start(OnFrame, [] { return gameDataReady && Quitting(); })) {
+		return false;
+	}
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
 	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
