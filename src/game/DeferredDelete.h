@@ -62,6 +62,11 @@ namespace DeferredDelete
 	// A rebuild not seen this long after it was asked is taken as one that will not come (four caps; the rig's loads took
 	// 1-6.6 s): no longer waited for nor watched, so a stand-in rebuilt long before it goes is not held to the cap and said so.
 	constexpr auto STALE = 4 * MAX_WAIT;
+	// The most nodes the tree watch walks (RemotePlayers' WalkedTree). It once walked the crash journal's 160
+	// (Drop3DJournal::NODES), and a plain stand-in's tree passed that on the rig. Its rebuild was then never seen to come, and a
+	// stand-in buried after such a rebuild waits Settled's full cap, hidden. A stand-in has about 100 to 200 nodes, so this
+	// leaves room for gear and mods. It sits on the main thread's stack, 8 bytes a node.
+	constexpr std::size_t TREE_NODES = 512;
 
 	// A tree's nodes in one number: any change of them changes it (as near as matters).
 	constexpr std::uint64_t TreeSign(std::span<const std::uintptr_t> a_nodes)

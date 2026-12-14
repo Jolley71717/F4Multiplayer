@@ -361,8 +361,8 @@ namespace RemotePlayers
 		// A stand-in's tree as this frame walks it (Drop3D::Nodes, main thread only), with its face node.
 		struct WalkedTree
 		{
-			std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
-			DeferredDelete::Tree                             tree;
+			std::array<std::uintptr_t, DeferredDelete::TREE_NODES> nodes{};
+			DeferredDelete::Tree                                   tree;
 
 			explicit WalkedTree(RE::TESObjectREFR* a_ref)
 			{
@@ -4032,6 +4032,16 @@ namespace RemotePlayers
 				++unseenRebuilds;
 				REX::WARN("RemotePlayers: player {} is near us and not shown: {}; asked the engine to build its 3D again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
 				AskRebuild(a_remote, actor, a_now);
+				// Culled: the root is shown now, the same root object the rebuild keeps with its cull as it was (StandInDraw::
+				// ShowAtRebuild), not when the rebuild is seen to come in, a sign a tree past the walk's limit never gives. The
+				// dev's `standindraw hold` culls it again next frame, so its steps go on as before.
+				if (StandInDraw::ShowAtRebuild(facts) && actor) {
+					if (const auto root = actor->Get3D(); root && root->GetAppCulled()) {
+						root->SetAppCulled(false);
+						REX::INFO("RemotePlayers: player {} stand-in {:08X}'s root, culled when its rebuild was asked for, is shown: the rebuild keeps the root as it was",
+							a_remote.id, actor->GetFormID());
+					}
+				}
 				break;
 			case StandInDraw::Then::kRebuildHeld:
 				++unseenHeld;
@@ -4485,16 +4495,8 @@ namespace RemotePlayers
 				StandInDraw::Placed(remote.draw);
 				remote.root3D = {};
 			}
-			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in. One the watch
-			// asked for a culled root shows the root now: the engine's rebuild keeps the root and its cull (StandInDraw::Track::uncull),
-			// so only a fresh stand-in showed it, 5 s on. The dev's `standindraw hold` culls it again in the watch below.
-			if (See3D(remote.root3D, remote.id, actor, now, "") && StandInDraw::RebuildIn(remote.draw)) {
-				if (const auto root = actor->Get3D(); root && root->GetAppCulled()) {
-					root->SetAppCulled(false);
-					REX::INFO("RemotePlayers: player {} stand-in {:08X}'s root, culled when its rebuild was asked for, is shown: the rebuild keeps the root as it was", remote.id,
-						actor->GetFormID());
-				}
-			}
+			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
+			See3D(remote.root3D, remote.id, actor, now, "");
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a

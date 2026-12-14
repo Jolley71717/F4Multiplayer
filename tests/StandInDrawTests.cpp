@@ -777,61 +777,45 @@ TEST("StandInDraw: a rebuild the engine would drop now waits, said once; asked o
 	CHECK(Frame(stuck, held, t0 + DRAW_WAIT + REBUILD_HELD_MOST) == Then::kReplace);
 }
 
-TEST("StandInDraw: a rebuild asked for a culled root shows the root as it comes in (the engine's keeps the root and its cull), once")
+TEST("StandInDraw: a rebuild asked for a culled root shows the root as it is asked for, not when the rebuild is seen to come in")
 {
-	// culled: rebuilt, and as the rebuild comes in the root is to be shown; asked once
+	// culled: rebuilt, and the root is to be shown at once (the engine's rebuild keeps the root and its cull). Nothing waits
+	// for the rebuild to be seen: a tree past the walk's limit never gives that sign, and its root stayed culled for 37 s.
 	Track track;
 	Placed(track);
 	CHECK(Frame(track, Culled(), t0) == Then::kNothing);
 	CHECK(Frame(track, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
-	CHECK(RebuildIn(track));
-	CHECK(!RebuildIn(track));
-	// the rebuild came in with the root still culled, and it was shown: seen, so shown again, after the rebuild
-	CHECK(Frame(track, Seen(), t0 + DRAW_WAIT + 1s) == Then::kNothing);
-	CHECK(Frame(track, Seen(), t0 + DRAW_WAIT + 1s + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(ShowAtRebuild(Culled()));
+	// shown the next frame: seen, so shown again SEEN_HOLD on, after the rebuild
+	CHECK(Frame(track, Seen(), t0 + DRAW_WAIT + 100ms) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t0 + DRAW_WAIT + 100ms + SEEN_HOLD) == Then::kSeenAgain);
 
 	// held culled (the dev's hold culls it again each frame): shown once, culled again, and the steps go on as before
 	Track hold;
 	Placed(hold);
 	CHECK(Frame(hold, Culled(), t0) == Then::kNothing);
 	CHECK(Frame(hold, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
-	CHECK(RebuildIn(hold));
-	CHECK(Frame(hold, Culled(), t0 + DRAW_WAIT + 1s) == Then::kNothing);
+	CHECK(Frame(hold, Culled(), t0 + DRAW_WAIT + 100ms) == Then::kNothing);
 	CHECK(Frame(hold, Culled(), t0 + 2 * DRAW_WAIT) == Then::kReplace);
 
-	// any other way: a rebuild that comes in shows nothing (a root not culled, or a head the FaceWatch asked for)
-	for (auto way : { No3D(), Seen() }) {
-		if (way.has3D) {
-			way.parts = 0;  // a bare skeleton
-		}
-		Track other;
-		Placed(other);
-		CHECK(Frame(other, way, t0) == Then::kNothing);
-		CHECK(Frame(other, way, t0 + LOAD_WAIT) == Then::kRebuild);
-		CHECK(!RebuildIn(other));
+	// any other way: nothing to show (no 3D, a bare skeleton, faded, scaled to nothing, elsewhere, no cell drawn)
+	auto bare = Seen();
+	bare.parts = 0;
+	auto faded = Seen();
+	faded.fade = 0.0f;
+	auto tiny = Seen();
+	tiny.scale = 0.0f;
+	auto elsewhere = Seen();
+	elsewhere.off = ELSEWHERE + 1.0f;
+	auto noCell = Culled();
+	noCell.cellDrawn = false;
+	for (const auto& way : { No3D(), bare, faded, tiny, elsewhere, noCell, Seen(), NoneStanding() }) {
+		CHECK(!ShowAtRebuild(way));
 	}
-
-	// a fresh stand-in (a new root) or a spell over before it comes in: nothing left to show
-	Track placed;
-	Placed(placed);
-	CHECK(Frame(placed, Culled(), t0) == Then::kNothing);
-	CHECK(Frame(placed, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
-	Placed(placed);
-	CHECK(!RebuildIn(placed));
-	Track forgot;
-	Placed(forgot);
-	CHECK(Frame(forgot, Culled(), t0) == Then::kNothing);
-	CHECK(Frame(forgot, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
-	Forget(forgot);
-	CHECK(!RebuildIn(forgot));
-
-	// moved on with only that rebuild in the spell: the spell runs on, and so does the rebuild's showing
-	Track moved;
-	Placed(moved);
-	CHECK(Frame(moved, UnseenAt(SPOT_A), t0) == Then::kNothing);
-	CHECK(Frame(moved, UnseenAt(SPOT_A), t0 + DRAW_WAIT) == Then::kRebuild);
-	CHECK(Frame(moved, UnseenAt(Off(SPOT_A, 700.0f)), t0 + DRAW_WAIT + 1s) == Then::kNothing);
-	CHECK(RebuildIn(moved));
+	// culled and bare as well: the cull is the first way it is unseen, so the root is shown
+	auto culledBare = Culled();
+	culledBare.parts = 0;
+	CHECK(ShowAtRebuild(culledBare));
 }
 
 TEST("StandInDraw: a move on is said to a tenth rounded up, so it never reads as MOVED_ON itself")

@@ -45,8 +45,10 @@ namespace Drop3D
 		if (!a_root) {
 			return 0;
 		}
-		std::array<RE::NiAVObject*, 64> stack{};
-		std::size_t                     depth = 0;
+		// The nodes still to visit: a node's children all go on at once, so a wide tree needs more than its depth. Past it the
+		// walk is capped, as past a_out (the tree watch walks up to DeferredDelete::TREE_NODES).
+		std::array<RE::NiAVObject*, 256> stack{};
+		std::size_t                      depth = 0;
 		stack[depth++] = a_root;
 		while (depth > 0) {
 			const auto object = stack[--depth];

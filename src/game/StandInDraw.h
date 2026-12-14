@@ -281,14 +281,6 @@ namespace StandInDraw
 		// begins with one, and a friend pacing between fade spots would otherwise have one asked on every pass. Out of it,
 		// the step is skipped.
 		Budget rebuilds;
-		// The rebuild asked in this spell was for a culled root: when it comes in, the root is shown (RebuildIn). The engine
-		// rebuilds a stand-in's 3D under the same root and leaves the root's own cull as it was. Actor::Reset3D (+C742F0,
-		// ID 2229913) runs +CA2550 (2230341), which asks AIProcess::Update3dModel (+D02600, 2231882) for flags 0x17; bit 0x4
-		// sends +D27280 (2232144) to queue an AIProcess::PendingActorHeadData (vtable +256AAC0), and its finish (+D2E520,
-		// 2232247) runs +D27280 again (flags & 0x113) on the root the reference already has (its Get3D), whose flags it
-		// touches only to clear bit 30. Nothing on that path calls NiAVObject::SetAppCulled (+16C86C0, 2270107). So a root
-		// culled before a rebuild is culled after it (both games on the rig: only a fresh stand-in, a new root, was shown).
-		bool uncull = false;
 	};
 
 	// Fresh stand-ins placed by this watch in the FRESH_WINDOW up to a_now.
@@ -328,16 +320,21 @@ namespace StandInDraw
 		a_track.spotSet = false;
 		a_track.rebuilt = false;
 		a_track.heldSaid = false;
-		a_track.uncull = false;
 	}
 
-	// A rebuild we asked for came in (its root, or its tree and face node under the same root, built again): whether its root
-	// is to be shown now, because the rebuild was asked for a culled one (Track::uncull). Once per rebuild asked.
-	constexpr bool RebuildIn(Track& a_track)
+	// Whether the root is to be shown as the rebuild is asked for (Then::kRebuild): it is unseen because its root is culled. The
+	// engine rebuilds a stand-in's 3D under the same root object and leaves the root's own cull as it was. Face::Rebuild's
+	// Actor::Reset3D (+C742F0, ID 2229913) runs +CA2550 (2230341) at once, which asks AIProcess::Update3dModel (+D02600,
+	// 2231882) for flags 0x17. Bit 0x4 sends +D27280 (2232144) to queue an AIProcess::PendingActorHeadData (vtable +256AAC0)
+	// and return, the root untouched. Its finish (+D2E520, 2232247) runs +D27280 again with flags & 0x113. Without bit 0x20 it
+	// never takes the root away (Set3D(nullptr) through vtable slot 0x88, then TESObjectCELL::AttachReference3D), and on the
+	// root the reference already has (its Get3D) it clears only flag bit 30. Nothing on that path calls NiAVObject::SetAppCulled
+	// (+16C86C0, 2270107, flag bit 0). So the root is the same object before and after, and shown now it stays shown. It used to
+	// be shown when the rebuild was seen to come in, but that sign comes from a walk of the tree (DeferredDelete::SeeTree), and
+	// a tree past the walk's limit never gave it: a plain stand-in's root stayed culled for 37 s, until a fresh stand-in.
+	constexpr bool ShowAtRebuild(const Facts& a_facts)
 	{
-		const bool uncull = a_track.uncull;
-		a_track.uncull = false;
-		return uncull;
+		return WhyNot(a_facts) == Why::kCulled;
 	}
 
 	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD. One
@@ -348,7 +345,6 @@ namespace StandInDraw
 		a_track.unseen = false;
 		a_track.rebuilt = a_track.gaveUp;
 		a_track.heldSaid = false;
-		a_track.uncull = false;  // a new root
 		a_track.had3D = false;
 		a_track.hadCell = false;
 	}
@@ -398,13 +394,11 @@ namespace StandInDraw
 		if (a_facts.located && a_track.spotSet && Distance2(a_facts.at, a_track.spot) > MOVED_ON * MOVED_ON) {
 			const bool tried = a_track.replaces > 0 || a_track.gaveUp;
 			const bool rebuilt = a_track.rebuilt;
-			const bool uncull = a_track.uncull;
 			Forget(a_track);
 			if (tried) {
 				a_track.plain = false;
 			} else {
 				a_track.rebuilt = rebuilt;  // nothing but a rebuild in it: the spell runs on, its next step the fresh stand-in
-				a_track.uncull = uncull;    // ... and that rebuild, maybe still on its way, still shows a culled root
 			}
 			a_track.spotSet = true;
 			a_track.spot = a_facts.at;
@@ -489,7 +483,6 @@ namespace StandInDraw
 			a_track.rebuilt = true;
 			if (Spend(a_track.rebuilds, a_now)) {  // out of the rebuilds' budget: straight on to a fresh one
 				a_track.unseenSince = a_now;        // the rebuild gets its own wait (LOAD_WAIT while the new 3D loads)
-				a_track.uncull = WhyNot(a_facts) == Why::kCulled;
 				a_track.acted = true;
 				return Then::kRebuild;
 			}
