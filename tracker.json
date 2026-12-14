@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T11:15:38+00:00",
+ "updated": "2026-12-14T11:34:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -986,8 +986,8 @@
    "title": "Stand-in replaced 2 s before a coc never gets its disable: only a SaveGuard 'record dropped' line follows",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix in PR 917, in review",
+   "stage": 4,
+   "note": "Rig-tested: plan 917 passed",
    "pr": 917
   },
   {
@@ -3207,8 +3207,8 @@
    "title": "A rebuilt stand-in's new 3D is never detected, so every rebuild waits the 15 s cap and logs a WARN",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix in PR 917, in review",
+   "stage": 4,
+   "note": "Rig-tested: plan 917 passed",
    "pr": 917
   },
   {
@@ -3673,8 +3673,8 @@
    "title": "Stand-in rebuild: the engine rebuilds only part of the tree under the same root, so the rebuilt 3D is never detected",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix in PR 917, in review",
+   "stage": 4,
+   "note": "Rig-tested: plan 917 passed",
    "pr": 917
   },
   {
@@ -4948,8 +4948,8 @@
    "title": "Stand-in keeps the plain default look: a new unseen spell after 'moved on' starts with rebuilt=true and skips the rebuild",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix in PR 917, in review",
+   "stage": 4,
+   "note": "Rig-tested: plan 917 passed",
    "pr": 917
   },
   {
