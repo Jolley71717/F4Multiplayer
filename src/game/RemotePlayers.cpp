@@ -3944,7 +3944,7 @@ namespace RemotePlayers
 			const auto standInCell = a_standIn->GetParentCell();
 			const auto from = book.from;
 			std::erase_if(book.foes, [&](std::uint32_t a_id) {
-				const auto foe = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+				const auto foe = SaveGuard::LookUp<RE::Actor>(a_id);
 				StandInSilence::Foe facts;
 				facts.present = foe && !foe->IsDeleted() && !foe->IsDisabled() && foe->GetParentCell();
 				if (facts.present) {
