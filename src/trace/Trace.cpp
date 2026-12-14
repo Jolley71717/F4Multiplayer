@@ -51,6 +51,7 @@ namespace Trace
 			REL::ID{ 2230558 },  // +CB37A0 Actor_WeaponSubgraph_CB37A0
 			REL::ID{ 2207743 },  // +66B550 TESQuest::SetStage
 			REL::ID{ 2207732 },  // +66ACE0 TESQuest::SetCompleted
+			REL::ID{ 2190115 },  // +27AC00 ExtraDataList_SetOwner
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
