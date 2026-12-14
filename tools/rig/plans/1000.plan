@@ -63,13 +63,14 @@ dc host enginetrace off
 dc vm enginetrace off
 dc host enginetrace dump
 dc vm enginetrace dump
-expect host has 'EngineTrace: Workshop_PutDown on calls=3 ' -- the host's three Enters put three pieces down (the menu's Accept reaches the put-down +397780, not PlaceCurrentReference: the first run counted 0 of that for three pieces)
+expect host has 'EngineTrace: Workshop_(PlaceCurrentReference|PutDown) on calls=3 ' -- the host's three Enters placed three pieces (the first run's Accepts reached the put-down +397780 and the second's PlaceCurrentReference +398CB0, so either counts)
 expect host has 'EngineTrace: Budget_AddObject on calls=[3-9]' -- each counted in the host's budget
 expect host has 'EngineTrace: f4mp_ws_copy on calls=0 ' -- the host made no copy of its own pieces
 expect host has 'EngineTrace: f4mp_ws_request on calls=0 ' -- and asked nobody
 expect vm has 'EngineTrace: f4mp_ws_copy on calls=3 ' -- one copy in the friend's game for each piece, none made twice
 expect vm has 'EngineTrace: f4mp_ws_copy_gone on calls=0 ' -- and none thrown away and made again
 expect vm has 'EngineTrace: Workshop_PutDown on calls=0 ' -- the friend's workshop placed nothing
+expect vm has 'EngineTrace: Workshop_PlaceCurrentReference on calls=0 '
 expect vm has 'EngineTrace: f4mp_ws_request on calls=0 ' -- and the friend's game asked nothing back (no echo)
 
 # ---- 2. the friend's build: placed by the friend, made by the host's game once, taken back as the friend's copy ------------------------
@@ -88,7 +89,7 @@ dc host enginetrace off
 dc vm enginetrace off
 dc host enginetrace dump
 dc vm enginetrace dump
-expect vm has 'EngineTrace: Workshop_PutDown on calls=1 ' -- the friend's Enter put it down in the friend's game once
+expect vm has 'EngineTrace: Workshop_(PlaceCurrentReference|PutDown) on calls=1 ' -- the friend's Enter placed it in the friend's game once (by either path, as above)
 expect vm has 'EngineTrace: f4mp_ws_request on calls=1 ' -- and asked it of the host's game once
 expect vm has 'EngineTrace: f4mp_ws_adopt on calls=1 ' -- the friend's piece taken as its copy of the host's, once
 expect vm has 'EngineTrace: f4mp_ws_copy on calls=0 ' -- no second copy made of the host's piece beside it
@@ -96,6 +97,7 @@ expect vm has 'EngineTrace: Budget_RemoveObject on calls=[1-9]' -- the friend's 
 dc vm enginetrace order f4mp_ws_adopt Budget_RemoveObject same
 expect reply 'broke=0 .*dropped=0 lost=0 verdict=pass' -- the piece was taken as a copy before it left the budget, in one frame
 expect host has 'EngineTrace: Workshop_PutDown on calls=0 ' -- the host's workshop placed nothing of its own
+expect host has 'EngineTrace: Workshop_PlaceCurrentReference on calls=0 '
 expect host has 'EngineTrace: f4mp_ws_serve on calls=1 ' -- the host's game carried the request out once
 expect host has 'EngineTrace: Workshop_MakeReferenceStatic on calls=[1-9]' -- and finished its piece as workshop mode does
 expect host has 'EngineTrace: Budget_AddObject on calls=[1-9]' -- counted in the host's budget
@@ -167,7 +169,7 @@ dc host enginetrace off
 dc vm enginetrace off
 dc host enginetrace dump
 dc vm enginetrace dump
-expect vm has 'EngineTrace: PlayerCharacter_GiveCommand on calls=[1-9][0-9]* main=[1-9]' -- the friend's Accept gave the command in its own game
+expect vm has 'EngineTrace: PlayerCharacter_GiveCommand on calls=[1-9]' -- the friend's Accept gave the command in its own game (off the main thread, workshop mode's UI thread, as our own line says)
 expect vm has 'EngineTrace: SendCommandModeGiveCommand on calls=0 ' -- whose scripts never heard it (nothing assigned in the friend's game)
 expect vm has 'EngineTrace: f4mp_ws_request on calls=1 ' -- the job asked of the host's game once
 expect host has 'EngineTrace: f4mp_ws_serve on calls=1 ' -- the host's game queued the job for its workshop script once
