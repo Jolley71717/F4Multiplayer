@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T15:24:17+00:00",
+ "updated": "2026-12-14T15:25:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6045,6 +6045,14 @@
    "stage": 7,
    "note": "Shipped in 0.28.1",
    "pr": 788
+  },
+  {
+   "id": "ru5xn",
+   "title": "next-1.0: three hook sites (autosave, kill-move reward, stand-in move step) stay out when another plugin hooked the same place, instead of chaining",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": "Found in a review; being converted"
   },
   {
    "id": "ryg1e",
