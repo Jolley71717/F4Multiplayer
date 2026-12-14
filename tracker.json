@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T19:36:54+00:00",
+ "updated": "2026-12-14T19:41:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3096,8 +3096,8 @@
    "title": "Settlement power switches only work for the host: a friend can't turn a generator's circuit or an electric door on or off with a switch",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Built (0.31.0); review asked for changes",
+   "stage": 3,
+   "note": "Reviewed; waits for 0.31.0 and a rig run",
    "pr": 1014
   },
   {
@@ -4651,8 +4651,8 @@
    "title": "Concord (When Freedom Calls): the Deathclaw's manhole doesn't open in the joiner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Being looked into"
   },
   {
    "id": "kka49",
