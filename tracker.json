@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T16:09:05+00:00",
+ "updated": "2026-12-14T16:37:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -286,8 +286,9 @@
    "title": "A friend's game runs its own AI for the owner's NPCs during the owner's loading screen (3 s silence fallback), as no loading notice reaches it",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found on the rig"
+   "stage": 2,
+   "note": "Built: a loading game tells the others first (0.31.0); not tested in a game yet",
+   "pr": 1008
   },
   {
    "id": "12xr4",
@@ -1088,6 +1089,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 665
+  },
+  {
+   "id": "4l1lc",
+   "title": "A move the engine makes with no loading screen (the queue's no-load-screen flag) still sends a loading notice, so the stand-in vanishes for a moment",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a review"
   },
   {
    "id": "4l7pb",
@@ -2932,8 +2941,9 @@
    "title": "During a friend's loading screen their stand-in now stands frozen at the door for up to 10 s, as no loading notice reaches the other game",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found in a review; same cause as the loading-screen fallback"
+   "stage": 2,
+   "note": "Built: a loading game tells the others first (0.31.0); not tested in a game yet",
+   "pr": 1008
   },
   {
    "id": "d19d5",
@@ -3842,6 +3852,14 @@
    "priority": 1,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "hg1te",
+   "title": "A player moved within the same cell through the queue makes their stand-in flicker the same way",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a review"
   },
   {
    "id": "hi59",
