@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T16:45:45+00:00",
+ "updated": "2026-12-14T16:53:36+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -173,8 +173,9 @@
    "title": "Walking near a settlement as a joiner still moves every item from a host-built stash container into their inventory (0.29.10, after the 0.29.4 fix)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Merged into main (PR 929); ships with the next release"
+   "stage": 7,
+   "note": "Shipped in 0.29.13",
+   "pr": 929
   },
   {
    "id": "0my0",
@@ -637,8 +638,8 @@
    "title": "Crash in the main menu's load path (+B049BD) after the missing-content box, two loads 1.4 s apart",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "Filed: a crash in the main menu's load path on a save that needs a missing plugin",
+   "stage": 7,
+   "note": "Shipped in 0.29.13",
    "pr": 970
   },
   {
@@ -994,8 +995,8 @@
    "title": "A friend's stand-in looks worse when that friend plays in first person",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fix reviewed at 50c44882; rig before/after film next",
+   "stage": 7,
+   "note": "Shipped in 0.29.13",
    "pr": 697
   },
   {
@@ -1782,8 +1783,8 @@
    "title": "Crash on quitting the game: a BSFixedString released by an exit handler after the string pool is gone",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.29.13",
    "pr": 970
   },
   {
@@ -2872,8 +2873,8 @@
    "title": "Workshop copies: a copy's rescue moves items into the piece's current copy, not the player's pockets, when the session still has one",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "PR 933: a copy made again hands its contents to the new copy"
+   "stage": 7,
+   "note": "Shipped in 0.29.13"
   },
   {
    "id": "cqna4",
@@ -3742,8 +3743,8 @@
    "title": "A host settler's pack brahmin on a supply line is invisible in the joiner's game (GH #813)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Being looked into"
   },
   {
    "id": "gzjo8",
@@ -4478,8 +4479,8 @@
    "title": "A crash while hosting starts leaves bHost on: every launch hosts again and Steam joins are refused",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Being looked into",
+   "stage": 7,
+   "note": "Fixed in 0.29.3: hosting is remembered only once our game is in the session",
    "pr": 823
   },
   {
@@ -4520,8 +4521,8 @@
    "title": "A raider run by another game ignores the player standing next to it (and offers Talk in their game)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Merged: ships in 0.30.0",
+   "stage": 6,
+   "note": "In 0.30.0-rc1, in its playtest now",
    "pr": 999
   },
   {
@@ -4835,14 +4836,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Request: show if a friend is above or below you"
-  },
-  {
-   "id": "lc73c",
-   "title": "GitHub blocks pull_request_target by default since 2026-12-02: review-label and vet-label never start (needs an Actions policy, maintainer setting)",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "le0tm",
@@ -5709,8 +5702,8 @@
    "title": "Hooks: a hook of ours stays out (feature off, one WARN) when another mod already hooked the same place, instead of chaining to it",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged for 0.30.0",
+   "stage": 6,
+   "note": "In 0.30.0-rc1, in its playtest now",
    "pr": 1002
   },
   {
@@ -5860,8 +5853,8 @@
    "title": "Two copies of one base at one spot after a load: the report adopts the empty one and the stash copy is discarded as a leftover (pockets)",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "PR 933: the copy kept takes the leftover's stash"
+   "stage": 7,
+   "note": "Shipped in 0.29.13"
   },
   {
    "id": "qmst",
@@ -6168,8 +6161,8 @@
    "title": "Quests batch C: named misc quests (Fly Fishing, Skylanes, Join the Cult, Virgil, MS13 kill quests, Amoral Combat)",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "reviewed (2 fixes), queued for rig",
+   "stage": 7,
+   "note": "Shipped in 0.29.13",
    "pr": 676
   },
   {
@@ -7820,8 +7813,8 @@
    "title": "Drinking from sinks and open water isn't shown to the other player; swimming looks rough",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Swimming shipped in 0.29.13; drinking merged, ships in 0.30.0",
+   "stage": 6,
+   "note": "In 0.30.0-rc1, in its playtest now",
    "pr": 998
   },
   {
