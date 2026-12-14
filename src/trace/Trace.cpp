@@ -56,6 +56,14 @@ namespace Trace
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
+			REL::ID{ 2248538 },  // +1036880 Console_RunQueuedCommands
+			REL::ID{ 2204287 },  // +5B2690 Script_CompileAndRun
+			REL::ID{ 2229669 },  // +C5D360 Actor::SetGhost
+			REL::ID{ 2230113 },  // +C8F9F0 Actor::AddToFaction
+			REL::ID{ 2230115 },  // +C8FB70 Actor::RemoveFromFaction
+			REL::ID{ 2230339 },  // +CA00C0 Actor::KillImpl
+			REL::ID{ 2229621 },  // +C5B2B0 Actor::CalculateEssentialProtected
+			REL::ID{ 2231392 },  // +CE5E20 ActorEquipManager::EquipObject
 			REL::ID{ 2193273 },  // +319310, its call of Actor_GetLevel at offset 0x8B
 			REL::ID{ 2193259 },  // +317630 TESLeveledList::CalculateCurrentFormList, its call of Actor_GetLevel at offset 0x330
 			REL::ID{ 2200949 },  // +502C70 TESObjectREFR::AddInventoryItem
@@ -134,6 +142,21 @@ namespace Trace
 			}
 		}
 
+		// The form a pointer to a TESForm* names (a BGSObjectInstance's object), 0 for null. Under __try, as FormIdAt.
+		std::uint32_t FormIdThrough(std::uint64_t a_at)
+		{
+			if (a_at < 0x10000) {
+				return 0;
+			}
+			std::uint64_t form = 0;
+			__try {
+				form = *reinterpret_cast<const std::uint64_t*>(a_at);
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return 0;
+			}
+			return FormIdAt(form);
+		}
+
 		std::uint32_t Pick(Probes::Arg a_arg, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8)
 		{
 			std::uint64_t value = 0;
@@ -150,7 +173,14 @@ namespace Trace
 				value = a_r8;
 				break;
 			}
-			return a_arg.as == Probes::As::kForm ? FormIdAt(value) : static_cast<std::uint32_t>(value);
+			switch (a_arg.as) {
+			case Probes::As::kForm:
+				return FormIdAt(value);
+			case Probes::As::kFormAt:
+				return FormIdThrough(value);
+			default:
+				return static_cast<std::uint32_t>(value);
+			}
 		}
 
 		// What every stub calls (Stub.h), on whatever thread the engine ran the probed code. No lock, no allocation. A wrap's
