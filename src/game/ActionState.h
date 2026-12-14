@@ -18,16 +18,28 @@
 // stand-in, or the copy of an NPC another game runs, is asked to start as its owner's state says it swims and to stop
 // as it no longer does.
 //
-// The state cannot be read back from a graph, so what was asked is kept (Track): an ask the graph refuses (busy with
+// How the graph leaves the swim (read in the game's data and code, 1.11.240). No state machine transition takes
+// "SwimStop". In MTBehavior.hkx the swim states' modifiers catch it. In the weapon-away swim (MTSwimState, and power
+// armor's) a BSEventEveryNEventsModifier, swimStop_ForceGraphReevaluate_Mod, answers it with "ReevaluateGraphState". In
+// the weapon-out swim (WPNSwimState) an hkbEventDrivenModifier, swimStop_EDM, sends "weaponDraw" and
+// "ReevaluateGraphState" 0.01 s on. The engine's ReevaluateGraphStateHandler (+E00390 ID 2235379) then performs
+// ActionInitializeGraphToBaseState (default object ActionInitializeToBaseState_DO), whose idles enter the base state, or
+// the swim again at once (InitializeMTGraphInstantSwimming and the rest) when the condition IsSwimming holds. IsSwimming
+// (+5A0A80 ID 2203863) is the actor's own move mode bit 0x400, which a stand-in has from its friend's state. A graph
+// answers whether a transition took an event (+13213D0 ID 2256862 by way of +130EED0), so it answers "not taken" to
+// every SwimStop, the engine's own actors' included. The engine performs the stop once and asks nothing again, and so
+// does Track. A transition takes the start (g_SwimStart_MT and the rest, in MTBehavior), so its answer counts.
+//
+// The state cannot be read back from a graph, so what was asked is kept (Track). An enter the graph refuses (busy with
 // a draw, a landing, a get-up) is asked again every RETRY, MAX_TRIES times, and then let be until the wanted state
-// changes; a graph built anew or put back in its base state (Reset) is asked again whatever was asked before. Kept
-// free of the game so it can be tested.
+// changes. A leave is asked once. A graph built anew or put back in its base state (Reset) is asked again whatever was
+// asked before. Kept free of the game so it can be tested.
 namespace ActionState
 {
 	using Clock = std::chrono::steady_clock;
 	using namespace std::chrono_literals;
 
-	// ActorState's move mode bit the engine sets while an actor swims (ActorState::IsSwimming).
+	// ActorState's move mode bit the engine sets while an actor swims (ActorState::IsSwimming, and the condition IsSwimming).
 	inline constexpr std::uint16_t MOVE_SWIMMING = 0x400;
 
 	// Fallout4.esm's actions (AACT).
@@ -46,7 +58,7 @@ namespace ActionState
 
 	struct Track
 	{
-		bool              in = false;     // the graph is taken to be in the state: it took the enter, or the tries ran out
+		bool              in = false;     // the graph is taken to be in the state: it took the enter, or the tries ran out (a leave asked: out)
 		bool              fresh = true;   // nothing was asked of this graph yet
 		bool              want = false;   // what the tries are for
 		std::uint8_t      tries = 0;      // asks for it so far
@@ -74,8 +86,8 @@ namespace ActionState
 			if (a_want) {
 				a_track.in = false;  // entered anew
 			}
-			// Not wanted: left only if it was in before. A graph in its base state refuses that, which costs nothing; one
-			// that was never rebuilt (a hold released) leaves the state it still was in.
+			// Not wanted: left only if it was in before. A graph in its base state does nothing with the stop, which costs
+			// nothing, and one that was never rebuilt (a hold released) leaves the state it still was in.
 		} else if (a_track.want != a_want) {
 			// The gap to the last ask stays: an owner at the water's edge, in and out by the frame, asks twice a second.
 			a_track.want = a_want;
@@ -92,10 +104,16 @@ namespace ActionState
 		++a_track.tries;
 		++a_track.asks;
 		a_track.next = a_now + RETRY;
-		return a_want ? Ask::kEnter : Ask::kLeave;
+		if (!a_want) {
+			// Asked once, as the engine does. The graph's answer says nothing (the swim's modifiers take the stop, no
+			// transition does), so it is taken to be out now.
+			a_track.in = false;
+			return Ask::kLeave;
+		}
+		return Ask::kEnter;
 	}
 
-	// How the ask Next() returned went: whether the graph took it.
+	// How the ask Next() returned went: whether the graph took it. Only an enter's answer changes what is kept.
 	constexpr void Answer(Track& a_track, bool a_taken)
 	{
 		if (a_taken) {
@@ -124,5 +142,6 @@ namespace ActionState
 		return a_weaponOut ? "g_SwimStart" : "g_SwimStart_MT";
 	}
 
-	inline constexpr const char* SWIM_STOP_EVENT = "SwimStop";
+	// The stop is only ever performed as the action, never sent bare. The action's idle sends "SwimStop" itself, and a
+	// second one would have the swim's modifiers ask for a second reevaluation.
 }

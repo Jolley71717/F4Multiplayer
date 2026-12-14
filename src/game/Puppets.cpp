@@ -726,7 +726,11 @@ namespace Puppets
 		}
 
 		// Has the actor perform one of the game's actions, the way the engine does for its own actors: the action's idles
-		// pick the animation by the actor's graph and state. The bare event is sent when that finds none.
+		// pick the animation by the actor's graph and state. The bare event, if one is given, is sent when the graph did not
+		// take the action. Actor::PerformAction (+CD6C60 ID 2231177) builds the same action data at the same priority (2)
+		// as the swim setter (+CA5F90 ID 2230399) and hands it to the same performer (+DC0250 ID 2234273). It runs in the
+		// actor's update, where the engine performs its own actors' swim (the setter is called from Actor::Update, +C648A0
+		// ID 2229751, the slot Puppets' update stands in for), on whichever thread the engine updates that actor.
 		Performed PerformOrNotify(RE::Actor* a_actor, std::uint32_t a_action, const char* a_event)
 		{
 			// By form ID: the default object manager's lookup crashes the game (WeaponFire).
@@ -734,7 +738,23 @@ namespace Puppets
 			if (action && a_actor->PerformAction(action, nullptr)) {
 				return Performed::kAction;
 			}
+			if (!a_event) {
+				return Performed::kNo;
+			}
 			return static_cast<RE::IAnimationGraphManagerHolder*>(a_actor)->NotifyAnimationGraphImpl(VariableName(a_event)) ? Performed::kEvent : Performed::kNo;
+		}
+
+		// What the log says of the swim on a puppet as it is asked in or out (DriveAnimation), so a rig run can tell a graph
+		// that never entered from one that never left: the actor's own move mode's swim bit (what the idles' IsSwimming
+		// reads, +5A0A80 ID 2203863), and the graph's iSyncSwimState (the performer writes it for the swim's actions,
+		// +CEC720 ID 2231477, and "none" says the graph has no such variable, as no person's graph in the game does).
+		std::string SwimSeen(RE::Actor* a_actor)
+		{
+			static const RE::BSFixedString& syncSwimVar = *new RE::BSFixedString{ "iSyncSwimState" };
+			const bool    bit = (static_cast<const RE::ActorState&>(*a_actor).moveMode & ActionState::MOVE_SWIMMING) != 0;
+			std::int32_t  sync = 0;
+			const bool    has = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor)->GetGraphVariableImplInt(syncSwimVar, sync);
+			return std::format("its swim bit {}, iSyncSwimState {}", bit ? 1 : 0, has ? std::to_string(sync) : std::string{ "none" });
 		}
 
 		// With AI off nothing feeds the animation graph, so we do: Speed/Direction every frame,
@@ -914,8 +934,10 @@ namespace Puppets
 			const auto applied = static_cast<std::uint8_t>((motion.flags & ~Protocol::kInAir) | (airToldNow ? Protocol::kInAir : 0));
 
 			// Swimming (ActionState.h): a state its graph enters and leaves by an engine action, which nothing performed on an
-			// actor with no AI. Asked as its owner's state changes, and again while refused; not before it has a graph. A
-			// mirrored NPC swims by its move mode alone (its state has no swim flag).
+			// actor with no AI. The start is asked as its owner's state says it swims, and again while refused. The stop is
+			// asked once as it no longer does, as the action alone (the graph answers no to every stop, ActionState.h). Not before
+			// it has a graph. A mirrored NPC swims by its move mode alone (its state has no swim flag). Its own move mode is its
+			// owner's by now (written before the no-AI update), so the reevaluation the stop sets off finds IsSwimming false.
 			auto swim = a_puppet.swim;
 			if (kind.family != MirrorGait::Family::kNone) {
 				const bool swims = ActionState::Swims((motion.flags & Protocol::kSwimming) != 0, motion.moveMode);
@@ -923,11 +945,17 @@ namespace Puppets
 					const bool enter = ask == ActionState::Ask::kEnter;
 					const bool inArmor = Equipment::InPowerArmor(a_actor);
 					const auto how = PerformOrNotify(a_actor, enter ? ActionState::SWIM_START : ActionState::SWIM_STOP,
-						enter ? ActionState::SwimStartEvent(humanoid, inArmor, (motion.flags & Protocol::kWeaponDrawn) != 0) : ActionState::SWIM_STOP_EVENT);
+						enter ? ActionState::SwimStartEvent(humanoid, inArmor, (motion.flags & Protocol::kWeaponDrawn) != 0) : nullptr);
 					ActionState::Answer(swim, how != Performed::kNo);
-					if (ActionLoggable(how != Performed::kNo)) {
-						REX::INFO("Puppets: {:08X} asked to {} swimming, as its owner {}: {} (try {} of {}; moveMode={:04X})", a_actor->GetFormID(), enter ? "start" : "stop",
-							enter ? "swims" : "no longer does", PerformedName(how), swim.tries, ActionState::MAX_TRIES, motion.moveMode);
+					if (enter) {
+						if (ActionLoggable(how != Performed::kNo)) {
+							REX::INFO("Puppets: {:08X} asked to start swimming, as its owner swims: {} (try {} of {}; owner's flag={} moveMode={:04X}; {})", a_actor->GetFormID(),
+								PerformedName(how), swim.tries, ActionState::MAX_TRIES, (motion.flags & Protocol::kSwimming) != 0 ? 1 : 0, motion.moveMode, SwimSeen(a_actor));
+						}
+					} else if (ActionLoggable(true)) {
+						// The graph's answer is logged as it came: a swim state's modifier takes the stop and answers no.
+						REX::INFO("Puppets: {:08X} asked to stop swimming, as its owner no longer does: ActionSwimStop performed, once (the graph answered {}; owner's moveMode={:04X}; {})",
+							a_actor->GetFormID(), how == Performed::kAction ? "taken" : "no, as its swim's modifiers take the stop", motion.moveMode, SwimSeen(a_actor));
 					}
 				}
 			}
@@ -2753,7 +2781,7 @@ namespace Puppets
 					list.push_back(sent.second);
 				}
 			}
-			// The swim's bare events (ActionState.h, PerformOrNotify).
+			// The swim start's bare events (ActionState.h, PerformOrNotify). The stop is never sent bare.
 			for (const bool person : { false, true }) {
 				for (const bool armor : { false, true }) {
 					for (const bool weaponOut : { false, true }) {
@@ -2761,7 +2789,6 @@ namespace Puppets
 					}
 				}
 			}
-			list.push_back(ActionState::SWIM_STOP_EVENT);
 			std::vector<Entry> table;
 			for (const auto name : list) {
 				if (name) {

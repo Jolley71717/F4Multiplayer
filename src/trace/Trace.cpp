@@ -49,6 +49,7 @@ namespace Trace
 			REL::ID{ 2230557 },  // +CB3560 Actor_Subgraph_CB3560
 			REL::ID{ 2230558 },  // +CB37A0 Actor_WeaponSubgraph_CB37A0
 			REL::ID{ 2231177 },  // +CD6C60 Actor_PerformAction
+			REL::ID{ 2235379 },  // +E00390 ReevaluateGraphStateHandler, slot 1: Anim_ReevaluateGraphState
 			REL::ID{ 2207743 },  // +66B550 TESQuest::SetStage
 			REL::ID{ 2207732 },  // +66ACE0 TESQuest::SetCompleted
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260

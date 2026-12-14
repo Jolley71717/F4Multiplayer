@@ -684,10 +684,20 @@
   game runs, performs the start (by `Actor::PerformAction`, in its update, where the engine performs its own)
   as its owner's state says it swims (`kSwimming`, or the move mode's bit: an NPC's state has no flag) and the stop
   as it no longer does. Since the copy has the owner's move mode, the idles' own IsSwimming conditions hold on it.
-  No graph says whether it swims, so what was asked is kept (`ActionState::Track`): an ask the graph refuses (a draw,
+  No graph says whether it swims, so what was asked is kept (`ActionState::Track`): a start the graph refuses (a draw,
   a landing, a get-up in the way) is made again every 0.5 s, six times, then let be until the owner's state changes;
-  a graph built anew or put back in its base state is asked again; when the action is not taken at all the bare
-  event is sent. `puppet` shows `swim=<in> asks/taken/giveUps` per stand-in. Nothing is asked of our own player.
+  a graph built anew or put back in its base state is asked again; when the start is not taken at all its bare
+  event is sent. The stop is performed once, as the action alone, whatever the graph answers. No transition in the
+  game's behaviors takes `SwimStop` (MTBehavior.hkx and the power armor one, read for 0.29): the swim states'
+  modifiers catch it (`swimStop_ForceGraphReevaluate_Mod` with the weapon away, `swimStop_EDM` with it out) and send
+  `ReevaluateGraphState`, whose engine handler (+E00390, ID 2235379) performs ActionInitializeGraphToBaseState. Its
+  idles enter the base state, or the swim again at once while the condition IsSwimming (+5A0A80, the actor's own
+  move mode bit 0x400) holds. A graph answers only whether a transition took an event, so every stop is answered no,
+  the engine's own actors' too (a rig run read the stop's six refusals as a failure). The stand-in's bit is the
+  owner's by the time it is asked, so the reevaluation finds it out of the water. `puppet` shows
+  `swim=<in> asks/taken/giveUps` per stand-in (a stop counts as asked, not taken). Each start and stop logs the
+  stand-in's own swim bit and its graph's `iSyncSwimState` (`none` when the graph has no such variable, as no person's graph does), and the engine trace's
+  `Anim_ReevaluateGraphState` counts the reevaluations. Nothing is asked of our own player.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 
