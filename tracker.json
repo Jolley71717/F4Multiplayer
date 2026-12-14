@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T03:01:03+00:00",
+ "updated": "2026-12-14T03:32:01+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -785,8 +785,8 @@
    "title": "Crash: freed stand-in 3D walked by a worker thread after a faded stand-in is placed again (Fallout4.exe+0x4E5EBA)",
    "kind": "bug",
    "priority": 0,
-   "stage": 3,
-   "note": "Crash in a 3-player session; being looked into on the AMD PC",
+   "stage": 2,
+   "note": "Fix in progress on the AMD PC: no queued 3D work on a friend's character, plus a trace check on the rig",
    "pr": 917
   },
   {
@@ -1795,8 +1795,9 @@
    "title": "Host leaving a named building (load door to the exterior) takes over a minute to load (Nexus)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "Nothing of ours found waiting in a load; rig timing plan written"
+   "stage": 4,
+   "note": "Rig-tested (PR 986): every slow loading screen now says why in the log",
+   "pr": 986
   },
   {
    "id": "85dj5",
