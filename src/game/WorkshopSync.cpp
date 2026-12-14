@@ -53,7 +53,7 @@
 #include "game/Puppets.h"
 #include "game/Storage.h"
 #include "game/Story.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "MainThread.h"
 #include "Text.h"
 
@@ -8512,12 +8512,13 @@ namespace WorkshopSync
 			return;
 		}
 		// Every call as 1.11.240 has it, or none is patched: a bar with some figures the host's and some ours would lie.
-		const auto fill = BAR_FILL.address();
-		for (const auto& site : BAR_SITES) {
-			const auto                  where = fill + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-			if (TextureFlush::CallTarget(bytes, where) != site.target.address()) {
+		// Each call may hold the game's function or another plugin's hook of it, and ours then goes in front of it and calls it.
+		const auto                                     fill = BAR_FILL.address();
+		std::array<HookChain::Found, BAR_SITES.size()> found{};
+		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
+			const auto& site = BAR_SITES[i];
+			found[i] = HookChain::AtCall(fill + site.offset, site.target.address());
+			if (!found[i].Chains()) {
 				REX::WARN("WorkshopSync: the workshop bar doesn't ask for {} ({:X}+{:X}) where 1.11.240 does (another plugin's patch?); the bar is not patched: at the host's settlement it shows this game's own figures, and the host's are said in a line",
 					site.figure, fill, site.offset);
 				return;
@@ -8531,7 +8532,8 @@ namespace WorkshopSync
 		}
 		// Each call's own target is known (just checked): set before the patch, so a hook never finds none.
 		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
-			barOriginals[i] = reinterpret_cast<BarGetter>(BAR_SITES[i].target.address());
+			HookChain::Note(found[i], std::format("WorkshopSync: the workshop bar's {}", BAR_SITES[i].figure));
+			barOriginals[i] = reinterpret_cast<BarGetter>(found[i].target);
 		}
 		const auto hooks = BarHooks(std::make_index_sequence<WorkshopNumbers::BARS>{});
 		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
@@ -8646,11 +8648,17 @@ namespace WorkshopSync
 		} };
 		// Every site as 1.11.240 has it (a call to the function the plugin expects), or none is patched: the hooks only make
 		// sense together (a copy picked but not refused at the gates could be scrapped for free).
-		for (const auto& site : sites) {
-			const auto                  where = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-			if (TextureFlush::CallTarget(bytes, where) != site.target.address()) {
+		// A site may hold another plugin's hook of the call instead (ours then goes in front of it and calls it). Sites that
+		// keep one original between them must reach the same function, or that original would be wrong for one of them.
+		std::array<HookChain::Found, 11> found{};
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			const auto& site = sites[i];
+			found[i] = HookChain::AtCall(site.function.address() + site.offset, site.target.address());
+			bool shared = true;
+			for (std::size_t j = 0; j < i; ++j) {
+				shared = shared && (sites[j].original != site.original || found[j].function == found[i].function);
+			}
+			if (!found[i].Chains() || !shared) {
 				REX::WARN("WorkshopSync: {} ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); the shared workshop's picks are not patched, so the host's pieces can't be wired by friends",
 					site.what, site.function.address(), site.offset);
 				return;
@@ -8671,13 +8679,22 @@ namespace WorkshopSync
 			{ PICK_WIRE, PICK_SORT_CALL, PICK_SORT, reinterpret_cast<void*>(&PickSortHook), at(originalPickSort), "the wire pick's cast" },
 			{ PICK_WIRE, PICK_FILTER_CALL, WIRE_FILTER, reinterpret_cast<void*>(&WireFilterHook), at(originalWireFilter), "the wire filter" },
 		} };
+		// Each the game's call or another plugin's hook of it. The sites that keep one original between them (both casts, both
+		// hits) go in only where they reach the same function (HookChain::Pick, the game's where either still calls it).
+		std::array<HookChain::Found, 8> watchFound{};
+		for (std::size_t i = 0; i < watch.size(); ++i) {
+			watchFound[i] = HookChain::AtCall(watch[i].function.address() + watch[i].offset, watch[i].target.address());
+		}
 		std::array<bool, 8> watchable{};
 		for (std::size_t i = 0; i < watch.size(); ++i) {
-			const auto&                 site = watch[i];
-			const auto                  where = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-			watchable[i] = TextureFlush::CallTarget(bytes, where) == site.target.address();
+			const auto&                   site = watch[i];
+			std::vector<HookChain::Found> group;
+			for (std::size_t j = 0; j < watch.size(); ++j) {
+				if (watch[j].original == site.original) {
+					group.push_back(watchFound[j]);
+				}
+			}
+			watchable[i] = HookChain::Joins(watchFound[i], HookChain::Pick(group, site.target.address()));
 			if (!watchable[i]) {
 				REX::WARN("WorkshopSync: {} ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); not watched", site.what, site.function.address(), site.offset);
 			}
@@ -8688,7 +8705,9 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the shared workshop's hooks ({} bytes free); the host's pieces can't be wired by friends", trampoline.free_size());
 			return;
 		}
-		for (const auto& site : sites) {
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			const auto& site = sites[i];
+			HookChain::Note(found[i], std::format("WorkshopSync: {}", site.what));
 			const auto original = trampoline.write_call<5>(site.function.address() + site.offset, site.hook);
 			if (!*site.original) {
 				*site.original = reinterpret_cast<void*>(original);
@@ -8697,6 +8716,7 @@ namespace WorkshopSync
 		std::size_t watched = 0;
 		for (std::size_t i = 0; i < watch.size(); ++i) {
 			if (watchable[i]) {
+				HookChain::Note(watchFound[i], std::format("WorkshopSync: {}", watch[i].what));
 				const auto original = trampoline.write_call<5>(watch[i].function.address() + watch[i].offset, watch[i].hook);
 				if (!*watch[i].original) {
 					*watch[i].original = reinterpret_cast<void*>(original);
@@ -9988,10 +10008,12 @@ namespace WorkshopSync
 				{ CARAVAN_MENU_CALL.address() + CARAVAN_FILTER_CALL, CARAVAN_FILTER.address(), "the caravan menu's list calls its filter" },
 				{ CARAVAN_MENU_CALL.address() + CARAVAN_TRANSFER_CALL, SEND_TRANSFER_EVENT.address(), "the caravan menu's pick sends the transfer event" },
 			} };
-			for (const auto& site : sites) {
-				std::array<std::uint8_t, 5> bytes{};
-				std::memcpy(bytes.data(), reinterpret_cast<const void*>(site.at), bytes.size());
-				if (TextureFlush::CallTarget(bytes, site.at) != site.target) {
+			// Each the game's call or another plugin's hook of it (ours then goes in front of it and calls it).
+			std::array<HookChain::Found, 3> found{};
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				const auto& site = sites[i];
+				found[i] = HookChain::AtCall(site.at, site.target);
+				if (!found[i].Chains()) {
 					REX::WARN("WorkshopSync: {} ({:X}) isn't as 1.11.240 has it (another plugin's patch?); a friend's supply line or move at the host's settlement is not asked of the host",
 						site.what, site.at);
 					return;
@@ -10005,7 +10027,9 @@ namespace WorkshopSync
 			}
 			const auto slot = REF_VALUE_VTABLE.address() + sizeof(void*) * GET_VALUE_SLOT;
 			const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
-			if (current != REF_GET_VALUE.address()) {
+			// The game's, or another plugin's hook of the slot. Ours calls it and changes only its answer.
+			const auto value = HookChain::AtSlot(current, REF_GET_VALUE.address());
+			if (!value.Chains()) {
 				REX::WARN("WorkshopSync: a reference's GetActorValue (slot {} of {:X}) is {:X}, not 1.11.240's {:X}; a friend's supply line or move at the host's settlement is not asked of the host",
 					GET_VALUE_SLOT, REF_VALUE_VTABLE.address(), current, REF_GET_VALUE.address());
 				return;
@@ -10015,6 +10039,10 @@ namespace WorkshopSync
 				REX::WARN("WorkshopSync: no room for the supply lines' hooks ({} bytes free); a friend's supply line or move at the host's settlement is not asked of the host",
 					trampoline.free_size());
 				return;
+			}
+			HookChain::Note(value, "WorkshopSync: a reference's GetActorValue");
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				HookChain::Note(found[i], std::format("WorkshopSync: {}", sites[i].what));
 			}
 			originalRefGetValue = reinterpret_cast<GetValueFn>(current);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&RefGetValueHook));
@@ -10225,10 +10253,8 @@ namespace WorkshopSync
 		if (originalGiveCommand) {
 			return;
 		}
-		const auto                  where = GIVE_COMMAND.address() + GIVE_COMMAND_EVENT_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-		if (TextureFlush::CallTarget(bytes, where) != SEND_GIVE_COMMAND.address()) {
+		const auto where = GIVE_COMMAND.address() + GIVE_COMMAND_EVENT_CALL;
+		if (!HookChain::Note(HookChain::AtCall(where, SEND_GIVE_COMMAND.address()), "WorkshopSync: command mode's give-command event")) {
 			REX::WARN("WorkshopSync: the give-command's event ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); not patched, so a friend's job for one of the host's settlers is not asked of the host",
 				GIVE_COMMAND.address(), GIVE_COMMAND_EVENT_CALL);
 			return;
@@ -10248,11 +10274,15 @@ namespace WorkshopSync
 		const auto                  current = *reinterpret_cast<const std::uintptr_t*>(slot);
 		std::array<std::uint8_t, 4> adjust{};
 		std::memcpy(adjust.data(), reinterpret_cast<const void*>(REF_HAS_KEYWORD.address() + REF_HAS_KEYWORD_ADJUST), adjust.size());
-		if (current != REF_HAS_KEYWORD.address() || adjust != std::array<std::uint8_t, 4>{ 0x48, 0x83, 0xC1, 0xB0 }) {
+		// The slot may hold another plugin's hook instead of the game's thunk (ours then calls it). The offset the hook takes off
+		// is the thunk's own, read from the game's code either way.
+		const auto found = HookChain::AtSlot(current, REF_HAS_KEYWORD.address());
+		if (!found.Chains() || adjust != std::array<std::uint8_t, 4>{ 0x48, 0x83, 0xC1, 0xB0 }) {
 			REX::WARN("WorkshopSync: Actor's HasKeyword (slot {} of {:X}) is {:X}, not 1.11.240's {:X} as read (another plugin's hook?); Command is offered on our own save's settlers alone",
 				HAS_KEYWORD_SLOT, ACTOR_KEYWORD_VTABLE.address(), current, REF_HAS_KEYWORD.address());
 			return;
 		}
+		HookChain::Note(found, "WorkshopSync: Actor's HasKeyword");
 		originalActorHasKeyword = reinterpret_cast<HasKeywordFn>(current);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ActorHasKeywordHook));
 		REX::INFO("WorkshopSync: Actor's HasKeyword hooked (slot {} of {:X}): in workshop mode at a settlement the host's game runs, Command is offered on the settlers its game named there",
@@ -10765,10 +10795,8 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the light maker's hook ({} bytes free); a friend's light bulb glows but casts no light here", trampoline.free_size());
 			return;
 		}
-		const auto                  site = GENERATE_LIGHT.address() + GENERATE_LIGHT_IS_POWERED_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != IS_POWERED.address()) {
+		const auto site = GENERATE_LIGHT.address() + GENERATE_LIGHT_IS_POWERED_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, IS_POWERED.address()), "WorkshopSync: the light maker's IsPowered")) {
 			REX::WARN("WorkshopSync: the light maker doesn't ask Workshop::IsPowered where 1.11.240 does (another plugin's patch?); a friend's light bulb glows but casts no light here");
 			return;
 		}
@@ -10898,10 +10926,8 @@ namespace WorkshopSync
 		if (originalSendActivate) {
 			return;
 		}
-		const auto                  site = ACTIVATE_REF.address() + ACTIVATE_REF_EVENT_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != SEND_ACTIVATE.address()) {
+		const auto site = ACTIVATE_REF.address() + ACTIVATE_REF_EVENT_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, SEND_ACTIVATE.address()), "WorkshopSync: ActivateRef's activate event")) {
 			REX::WARN("WorkshopSync: ActivateRef ({:X}+{:X}) doesn't send the activate event where 1.11.240 does (another plugin's patch?); not patched, so a friend's E at a workbench of the host's settlement their game doesn't own is refused as in vanilla",
 				ACTIVATE_REF.address(), ACTIVATE_REF_EVENT_CALL);
 			return;
@@ -10917,8 +10943,7 @@ namespace WorkshopSync
 			ACTIVATE_REF.address(), ACTIVATE_REF_EVENT_CALL);
 
 		const auto keySite = FIND_NEARBY_WORKSHOP.address() + FIND_NEARBY_BLOCKED_CALL;
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(keySite), bytes.size());
-		if (TextureFlush::CallTarget(bytes, keySite) != IS_ACTIVATION_BLOCKED.address()) {
+		if (!HookChain::Note(HookChain::AtCall(keySite, IS_ACTIVATION_BLOCKED.address()), "WorkshopSync: the workshop key search's IsActivationBlocked")) {
 			REX::WARN("WorkshopSync: the workshop key's search ({:X}+{:X}) doesn't ask IsActivationBlocked where 1.11.240 does (another plugin's patch?); not patched, so the workshop key at the host's settlement is refused as in vanilla (E still opens it)",
 				FIND_NEARBY_WORKSHOP.address(), FIND_NEARBY_BLOCKED_CALL);
 			return;
@@ -10972,8 +10997,9 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: the console's ScrapAll not found; not watched, so in a session on a friend's game it would scrap the host's pieces there");
 			return;
 		}
+		// The game's execute, or another plugin's in its place (ours then calls it). A command table entry is called whole.
 		const auto current = reinterpret_cast<std::uintptr_t>(command->executeFunction);
-		if (current != SCRAP_ALL_EXECUTE.address()) {
+		if (!HookChain::Note(HookChain::AtSlot(current, SCRAP_ALL_EXECUTE.address()), "WorkshopSync: the console's ScrapAll")) {
 			REX::WARN("WorkshopSync: the console's ScrapAll runs {:X}, not 1.11.240's {:X} (another plugin's patch?); not watched, so in a session on a friend's game it would scrap the host's pieces there",
 				current, SCRAP_ALL_EXECUTE.address());
 			return;
@@ -10999,10 +11025,8 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the crafting menus' hook ({} bytes free); a friend's crafting station reads only our player's things", trampoline.free_size());
 			return;
 		}
-		const auto                  site = WORKBENCH_GATHER.address() + CraftingWorkshop::GET_WORKSHOP_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != GET_WORKSHOP.address()) {
+		const auto site = WORKBENCH_GATHER.address() + CraftingWorkshop::GET_WORKSHOP_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, GET_WORKSHOP.address()), "WorkshopSync: the crafting menus' GetWorkshop")) {
 			REX::WARN("WorkshopSync: the crafting menus' gather doesn't ask Workshop::GetWorkshop where 1.11.240 does (another plugin's patch?); a friend's crafting station reads only "
 					  "our player's things");
 			return;

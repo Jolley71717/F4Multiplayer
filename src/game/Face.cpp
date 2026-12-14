@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/EngineRefs.h"
+#include "game/HookChain.h"
 #include "trace/Mark.h"
 
 namespace Face
@@ -140,12 +141,21 @@ namespace Face
 			at[i] = SITES[i].function.address() + SITES[i].offset;
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
+		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
+		// front of it at each and calls it (the calls share one original).
+		std::array<HookChain::Found, std::tuple_size_v<decltype(at)>> found{};
+		for (std::size_t i = 0; i < found.size(); ++i) {
+			found[i] = HookChain::AtCall(at[i], target);
+		}
 		const auto sites = FaceHeads::Check(bytes, at, target);
-		if (!sites.All()) {
+		if (!HookChain::Common(found)) {
 			REX::WARN("Face: {} of the {} calls to the engine's prebuilt-head check are not where 1.11.240 has them (another plugin's patch?); none patched, so friends wear the settler's face", sites.total - sites.calling, sites.total);
 			return false;
 		}
 		auto& trampoline = REL::GetTrampoline();
+		for (const auto& one : found) {
+			HookChain::Note(one, "Face: a call of the prebuilt-head check");
+		}
 		for (const auto site : at) {
 			// The same function at each site: the first patch's answer is the original.
 			const auto original = trampoline.write_call<5>(site, &UsesPreprocessedHead);

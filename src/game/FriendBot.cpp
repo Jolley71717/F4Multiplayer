@@ -11,7 +11,7 @@
 #include "game/PadPlan.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/VirtualPad.h"
 
 #include <array>
@@ -272,6 +272,7 @@ namespace FriendBot
 
 		using UnderAIFn = bool (*)(RE::PlayerCharacter*);
 		UnderAIFn                  originalUnderAI = nullptr;
+		std::uintptr_t             underAIFunction = 0;  // what originalUnderAI reaches, which the other ask must reach too
 		std::uintptr_t             saveReturn = 0;  // where the save check's call returns to: the hook tells the two askers apart by it
 		bool                       installed = false;
 		std::atomic<std::uint32_t> askedOffMain{ 0 };  // FriendBotPlan::ASKED_* bits: asked off the main thread while driving, let go next frame
@@ -304,17 +305,23 @@ namespace FriendBot
 			return originalUnderAI(a_player);
 		}
 
+		// Both asks share the hook and so one original. Both must reach one function (HookChain::Pick), the game's while
+		// either still calls it, or another plugin's hook of it when that plugin has both (ours then calls it).
 		bool HookAsk(const REL::ID& a_function, std::size_t a_call, const char* a_what)
 		{
-			const auto                  site = a_function.address() + a_call;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			if (TextureFlush::CallTarget(bytes, site) != UNDER_AI_CONTROL.address()) {
+			const auto                            site = a_function.address() + a_call;
+			const auto                            found = HookChain::AtCall(site, UNDER_AI_CONTROL.address());
+			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(IS_SAVING_ALLOWED.address() + SAVE_ASKS, UNDER_AI_CONTROL.address()),
+				HookChain::AtCall(PIPBOY_KEY.address() + PIPBOY_ASKS, UNDER_AI_CONTROL.address()) };
+			const auto                            pick = originalUnderAI ? std::optional<std::uintptr_t>{ underAIFunction } : HookChain::Pick(both, UNDER_AI_CONTROL.address());
+			if (!HookChain::Joins(found, pick)) {
 				REX::WARN("FriendBot: {} does not ask GetUnderAIControl where 1.11.240 does (another plugin's patch?); left as it is", a_what);
 				return false;
 			}
+			HookChain::Note(found, std::format("FriendBot: {}", a_what));
 			const auto original = reinterpret_cast<UnderAIFn>(REL::GetTrampoline().write_call<5>(site, &UnderAIHook));
 			if (!originalUnderAI) {
+				underAIFunction = found.function;
 				originalUnderAI = original;
 			}
 			REX::INFO("FriendBot: {} (+{:X}+{:X}) lets the bot let go of the player first", a_what, a_function.offset(), a_call);

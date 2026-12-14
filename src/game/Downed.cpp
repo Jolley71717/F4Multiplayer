@@ -11,7 +11,7 @@
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
 #include "game/SneakKey.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/UiKeyNames.h"
 #include "game/WorldSync.h"
 #include "Text.h"
@@ -968,20 +968,28 @@ namespace Downed
 			REX::WARN("Downed: no room for the camera's push hook ({} bytes free); a down started in the camera's way back is undone after it", trampoline.free_size());
 			return false;
 		}
-		// Each call where 1.11.240 has it: one another plugin patched is left to it (the way back's net still undoes a
-		// loop), the rest are hooked. Each is whole on its own: the hook changes only what that call pushes.
-		const auto push = CAMERA_PUSH.address();
-		originalPush = reinterpret_cast<PushFn>(push);
+		// Each call where 1.11.240 has it is hooked. The calls share the hook and so one original (HookChain::Pick). It is
+		// the game's push while any call still has it, a call another plugin patched being left to it (the way back's net still
+		// undoes a loop), or else that plugin's hook when it has every call (ours then goes in front of it and calls it). Each
+		// call is whole on its own, as the hook changes only what that call pushes.
+		const auto                                    push = CAMERA_PUSH.address();
+		std::array<HookChain::Found, PUSH_SITES.size()> found{};
+		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
+			found[i] = HookChain::AtCall(PUSH_SITES[i].function.address() + PUSH_SITES[i].offset, push);
+		}
+		const auto pick = HookChain::Pick(found, push);
+		if (pick) {
+			originalPush = reinterpret_cast<PushFn>(*pick);  // set before the first patch, so the hook never finds none
+		}
 		std::uint32_t hooked = 0;
-		for (const auto& site : PUSH_SITES) {
-			const auto                  at = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
-			if (TextureFlush::CallTarget(bytes, at) != push) {
+		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
+			const auto& site = PUSH_SITES[i];
+			if (!HookChain::Joins(found[i], pick)) {
 				REX::WARN("Downed: the camera's push at +{:X} is not the call 1.11.240 has there (another plugin's patch?); left alone", site.function.offset() + site.offset);
 				continue;
 			}
-			trampoline.write_call<5>(at, &PushHook);
+			HookChain::Note(found[i], std::format("Downed: the camera's push at +{:X}", site.function.offset() + site.offset));
+			trampoline.write_call<5>(site.function.address() + site.offset, &PushHook);
 			++hooked;
 		}
 		pushSites = hooked;

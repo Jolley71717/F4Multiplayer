@@ -3,6 +3,7 @@
 #include "game/RemotePlayers.h"
 #include "Config.h"
 #include "game/GameStop.h"
+#include "game/HookChain.h"
 #include "game/Hud.h"
 #include "game/UiPanel.h"
 #include "game/MenuIcons.h"
@@ -342,6 +343,7 @@ namespace Compass
 			MainThread::Assert("Compass::HookArmorHud");
 			const auto vtable = RE::VTABLE::PowerArmorHUDMenu[0].address();
 			const auto slot = vtable + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Compass: the power armor HUD's update");
 			armorCompass.original = *reinterpret_cast<AdvanceFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ArmorHudAdvance));
 			REX::INFO("Compass: hooked the power armor HUD's update (vtable {:X})", vtable);
@@ -362,6 +364,7 @@ namespace Compass
 			}
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(menu.get());
 			const auto slot = vtable + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Compass: the HUD's update");
 			hudCompass.original = *reinterpret_cast<AdvanceFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&HudAdvance));
 			hookedHudVtable = vtable;

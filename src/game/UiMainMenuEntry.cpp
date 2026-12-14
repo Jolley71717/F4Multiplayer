@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "Text.h"
 #include "game/Hud.h"
+#include "game/HookChain.h"
 #include "game/UiMainMenuPlace.h"
 #include "game/UiPanel.h"
 
@@ -322,9 +323,11 @@ namespace UiMainMenuEntry
 		void Hook(Hooked& a_hooked, std::uintptr_t a_vtable, AdvanceFn a_advance, DestroyFn a_destroy)
 		{
 			const auto slot = a_vtable + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "UiMainMenuEntry: a start menu's update");
 			a_hooked.original = *reinterpret_cast<AdvanceFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(a_advance));
 			const auto destroySlot = a_vtable + sizeof(void*) * DESTROY_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(destroySlot), 0), "UiMainMenuEntry: a start menu's destructor");
 			a_hooked.originalDestroy = *reinterpret_cast<DestroyFn*>(destroySlot);
 			REL::WriteSafeData(destroySlot, reinterpret_cast<std::uintptr_t>(a_destroy));
 			REX::INFO("UiMainMenuEntry: hooked the {}'s update and destructor (vtable {:X})", a_hooked.menu, a_vtable);
