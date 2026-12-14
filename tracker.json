@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T16:53:36+00:00",
+ "updated": "2026-12-14T16:58:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -79,8 +79,8 @@
    "title": "NPCs spawned from the console (placeatme) aren't shared",
    "kind": "bug",
    "priority": 4,
-   "stage": 1,
-   "note": "Taken on 2026-11-21: moved ahead of other work at the maintainer's request"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "07ybc",
@@ -847,7 +847,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 1,
-   "note": "Parked 2026-11-21 for the player's sync bugs; notes kept",
+   "note": "Parked: player sync bugs first",
    "desc": "On the joiner's screen the host's Dogmeat squatted along instead of running. His copy was given a walk while the real dog moved at a run's pace. 0.9.0 makes the copy follow the real dog's speed. Walking looked right in testing; we still need to watch him follow a sprinting host."
   },
   {
@@ -1139,8 +1139,8 @@
    "title": "A kill with an energy weapon leaves an ash pile for one player and a body for the other",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on 2026-11-21"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "4re1",
@@ -1697,7 +1697,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": "Parked 2026-11-21 after its current run, for the player's sync bugs"
+   "note": "Parked: player sync bugs first"
   },
   {
    "id": "75zb",
@@ -1757,7 +1757,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
+   "note": "Part shipped in 0.19.0; the rest waits on a face comparison in a running game",
    "pr": 480,
    "partial": "0.19.0",
    "desc": "A player reported that other players' faces look a little narrower than in each player's own game. We checked that the face data reaches the friend's game complete. Our best guess is a head-shaping strength value that isn't sent along, but we could not confirm it without testing in the game."
@@ -1994,8 +1994,8 @@
    "title": "Shared Minutemen radiants in a friend's game: startsOwned and PrestonIntroOn never set (no OnStoryScript)",
    "kind": "bug",
    "priority": 3,
-   "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
+   "stage": 0,
+   "note": "The 0.19.0 fix doesn't hold on the rig (startsOwned read false after it was set); queued again",
    "pr": 490,
    "partial": "0.19.0"
   },
@@ -2031,7 +2031,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.9.0; the Junk Jet damage test in both directions is still to do.",
+   "note": "Shipped in 0.9.0; waits on the Junk Jet damage test in both directions",
    "desc": "Players asked that a broom or other loose object they pick up and move be seen moved by their friend. Since 0.9.0, objects you move by hand, drop or throw show up moved for your friend, and things you knock over land in the same place. 0.9.2 added objects knocked about by NPCs and explosions. We still want to test the Junk Jet's damage in both directions."
   },
   {
@@ -2716,8 +2716,8 @@
    "title": "Port-A-Diner and Pulowski Preservation Shelters aren't synced",
    "kind": "bug",
    "priority": 4,
-   "stage": 1,
-   "note": "Taken on 2026-11-21: moved ahead of other work at the maintainer's request"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "c8i6",
@@ -3649,8 +3649,8 @@
    "title": "A mine the host sets off is marked by the friend's mine-spotting perk only after it has gone off",
    "kind": "bug",
    "priority": 4,
-   "stage": 1,
-   "note": "Taken on 2026-11-21"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "giv0",
@@ -3824,7 +3824,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 1,
-   "note": "Not seen on the rig with spin-up or charge guns; fix parked until a game shows it.",
+   "note": "Not seen on the rig with spin-up or charge guns; parked",
    "pr": 785
   },
   {
@@ -3911,7 +3911,7 @@
    "kind": "bug",
    "priority": 1,
    "stage": 1,
-   "note": "Parked until after 1.0 (maintainer, 2026-11-29)",
+   "note": "Parked until after 1.0",
    "pr": 696
   },
   {
@@ -4399,7 +4399,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
+   "note": "Shipped in 0.19.0; waits on a rig read of whether the far camera flash is one frame or the step's count is wrong",
    "pr": 480,
    "partial": "0.19.0"
   },
@@ -4505,7 +4505,7 @@
    "kind": "bug",
    "priority": 1,
    "stage": 1,
-   "note": "Parked until after 1.0 (maintainer, 2026-11-29)",
+   "note": "Parked until after 1.0",
    "pr": 696
   },
   {
@@ -4993,8 +4993,8 @@
    "title": "Friend bot: let go on a save/load request, pass the friend's own keys through",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "Being fixed (save/load hook, keys)"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "m4da",
@@ -5143,7 +5143,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
+   "note": "Shipped in 0.19.0; later steps (legendary and held guns, aim height) wait for a rig pass",
    "pr": 468,
    "partial": "0.19.0"
   },
@@ -5272,8 +5272,8 @@
    "title": "Movement audit: measure a friend's stand-in across every kind of movement and fix what looks wrong",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "Taken on 2026-11-21"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "nbyd",
@@ -5819,8 +5819,8 @@
    "title": "Enemy turrets: one player sees turrets firing at the host, who takes no damage",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Being worked"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "qk5ja",
@@ -6400,7 +6400,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
+   "note": "Shipped in 0.19.0; waits on a rig check of a friend's E press on a lounger (memory lounger) and the water pump",
    "pr": 480,
    "partial": "0.19.0"
   },
@@ -7830,8 +7830,8 @@
    "title": "A respawn-like way back when playing alone in Survival (no friend has joined yet)",
    "kind": "feature",
    "priority": 4,
-   "stage": 1,
-   "note": "Taken on 2026-11-21"
+   "stage": 0,
+   "note": "Queued again: not being worked on now"
   },
   {
    "id": "zmxz",
