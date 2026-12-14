@@ -17,7 +17,7 @@
 # friend's goes to the host as a build request, as a build in its workshop mode does). The host opens Sanctuary's workshop once
 # first (workshop enter, then exit, as steps.sh's shared workshop steps do), as the host's game makes its workshop data then and
 # refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench (turnto, as 1004.plan's
-# door presses are), then the pad's A to use it, and Tab to leave the menu, its Exit key on the keyboard, pressed again until it is gone (neither the pad's B nor Esc closed it on the rig). The host never saves.
+# door presses are), then the pad's A to use it, the pad unplugged so the game takes the keyboard again, and Tab to leave the menu, its Exit key on the keyboard, pressed again until it is gone (neither the pad's B nor Esc closed it on the rig, nor Tab with the pad still plugged in). The host never saves.
 # The weapons bench (workbenchWeaponsA, 0017B3A4) opens ExamineMenu, the menu the catch-up guard watches.
 # Not asserted: what the third person looks like (no screenshots); the power armor station (an E there needs a frame in it).
 
@@ -77,7 +77,9 @@ dc vm pad button a
 wait 7 -- the walk to the marker, the enter idle, the menu
 dc host benchwatch
 dc vm benchwatch
-until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed only while the host's ExamineMenu is open
+dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
+dc vm pad unplug
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed again while the host's ExamineMenu is still open
 dc host focus
 dc host key 0x09 60
 wait 3 -- the menu's close before the next look, so a second Tab never opens the Pip-Boy
@@ -112,7 +114,9 @@ dc vm pad button a
 wait 7
 dc host benchwatch
 dc vm benchwatch
-until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed only while the host's ExamineMenu is open
+dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
+dc vm pad unplug
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed again while the host's ExamineMenu is still open
 dc host focus
 dc host key 0x09 60
 wait 3 -- the menu's close before the next look, so a second Tab never opens the Pip-Boy
@@ -144,7 +148,9 @@ dc host pad button a -- the host's E at the same bench while the friend is in it
 wait 7
 dc host benchwatch
 dc vm benchwatch
-until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed only while the host's ExamineMenu is open
+dc host pad unplug -- the virtual pad let go, so the game takes the keyboard again (a plugged pad keeps it in gamepad mode, where Tab does nothing)
+dc vm pad unplug
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- Tab leaves the workbench (its Exit key), pressed again while the host's ExamineMenu is still open
 dc host focus
 dc host key 0x09 60
 wait 3 -- the menu's close before the next look, so a second Tab never opens the Pip-Boy
