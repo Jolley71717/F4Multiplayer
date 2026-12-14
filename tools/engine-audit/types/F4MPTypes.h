@@ -154,4 +154,20 @@ namespace RE
 	static_assert(offsetof(ObjectBindPolicy_F4MP, attachedSentinel) == 0x38);
 	static_assert(offsetof(ObjectBindPolicy_F4MP, attachedEntries) == 0x48);
 	static_assert(sizeof(ObjectBindPolicy_F4MP) == 0x50);
+
+	// What PostAllRenderJobList's TESAnim step (+BD5760, ID 2227557) builds on its stack and hands each animated root's
+	// queueing (+4C1960, ID 2200154; +4C4990, ID 2200174 by way of +2D1B40): the frame's time, and the two job lists the
+	// root's jobs go on. No RTTI (a plain struct): a name of ours.
+	struct TESAnimJobs_F4MP
+	{
+		float          delta;          // 00 the frame's time (+32DD124), set by +BD5760
+		std::uint32_t  walkArg;        // 04 handed to +4C1F70 as its first argument by +4C1960 and +4C4990
+		std::uintptr_t actorUpdate;    // 08 ActorUpdateJobList's slot: +4DF1F0, the root's animation job, goes on it (+4C1960, +4C4990)
+		std::uintptr_t dynamic;        // 10 DynamicJobList's slot: +4C1A30 (ID 2200155), the root's scene walk, goes on it; +BD7240 waits on it
+	};
+	static_assert(offsetof(TESAnimJobs_F4MP, walkArg) == 0x04);
+	static_assert(offsetof(TESAnimJobs_F4MP, actorUpdate) == 0x08);
+	static_assert(offsetof(TESAnimJobs_F4MP, dynamic) == 0x10);
+	// The size: the four fields +BD5760 fills, and nothing past them read by +4C1960 or +4C4990.
+	static_assert(sizeof(TESAnimJobs_F4MP) == 0x18);
 }
