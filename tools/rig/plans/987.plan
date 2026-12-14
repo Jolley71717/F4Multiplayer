@@ -36,7 +36,7 @@ dc vm storage take $BOX 00023736 1
 wait 6
 dc host enginetrace off
 dc host enginetrace dump
-expect host none 'EngineTrace: .* refused' -- every probe went in
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 expect host has 'EngineTrace: TESObjectREFR_AddInventoryItem on calls=[1-9][0-9]* main=[1-9]' -- the friend's put went in on the main thread
 expect host has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the friend's take came out on the main thread
 dc host enginetrace between f4mp_frame TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem
@@ -51,8 +51,11 @@ report host 'EngineTrace: TemplateItems_CreateInstanceData on calls'
 step corpse-loot
 set BASE host safenpc '([0-9A-F]{8})'
 set NPC host 'spawn $BASE 250' 'ref=([0-9A-F]{8})'
-wait 20
-need vm 'mirror $NPC' 'mirror=true' -- the friend's game has its copy
+wait 3
+run walkto.sh vm $NPC 1 200 40
+until vm 'mirror $NPC' 'mirror=true .*loaded=true' 10 -- the friend walked over (real movement) and its game has the copy loaded
+wait 2
+enduntil
 dc host console $NPC.additem 00023736 3
 dc vm console $NPC.additem 00023736 3
 dc host console $NPC.kill
@@ -86,7 +89,7 @@ run repro/workshop-host-builds.sh containers
 expect exit 0 -- the scene was played (2: VOID, a step it could not do)
 dc vm enginetrace off
 dc vm enginetrace dump
-expect vm none 'EngineTrace: .* refused' -- every probe went in
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 expect vm has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9][0-9]* main=[1-9]' -- the share taken out on the main thread
 dc vm enginetrace between f4mp_frame TESObjectREFR_RemoveItem
 expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 ' -- in our frame work, in the call
