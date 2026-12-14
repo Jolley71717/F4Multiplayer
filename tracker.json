@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T15:30:05+00:00",
+ "updated": "2026-12-14T16:03:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2920,6 +2920,14 @@
    "note": ""
   },
   {
+   "id": "czj3b",
+   "title": "During a friend's loading screen their stand-in now stands frozen at the door for up to 10 s, as no loading notice reaches the other game",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a review; same cause as the loading-screen fallback"
+  },
+  {
    "id": "d19d5",
    "title": "An NPC taken over mid-fight regenerates out of combat in the new runner's game until its AI enters the fight (209 to 329 in 7 s)",
    "kind": "bug",
@@ -5684,8 +5692,9 @@
    "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Being looked into: keep a friend's stand-in through a short silence"
+   "stage": 2,
+   "note": "Built: kept through a short silence, foes turned on the next stand-in; not tested in a game yet",
+   "pr": 1007
   },
   {
    "id": "q0ka",
