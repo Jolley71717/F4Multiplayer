@@ -47,8 +47,9 @@ actors): counted, not in the default ring, so a plan names them with `ring` and 
 `Anim_ReevaluateGraphState` +E00390, `TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,
 `Budget_AddObject` +3903E0, `Budget_RemoveObject` +3905A0, `Actor_GetLevel_31939B`, `Actor_GetLevel_317960`, the
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, and the
-plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued` (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
-reserved for when the plugin holds 3D drops).
+plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued`, `f4mp_friends_blow` (a friend's blow on an NPC
+we run, tagged with the NPC, extra 1 when it got the engine's hit reaction) and the reserved `f4mp_drop3d_hold` and
+`f4mp_drop3d_release` (for when the plugin holds 3D drops).
 
 For a friend's loot put into our world at once (InventoryNow): `TESObjectREFR_RemoveItem` +500BA0 (ID 2200919: every
 reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TESObjectREFR_AddInventoryItem` +502C70

@@ -291,6 +291,7 @@ namespace Trace::Probes
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),
 		Mark("f4mp_drop3d_hold", MarkId::kDrop3DHold, true, "a 3D drop held by the plugin (reserved)"),
 		Mark("f4mp_drop3d_release", MarkId::kDrop3DRelease, true, "a held 3D drop let go (reserved)"),
+		Mark("f4mp_friends_blow", MarkId::kFriendsBlow, true, "a friend's blow on an NPC we run, given the hit reaction (extra 1) or not (0)"),
 	};
 
 	inline constexpr std::size_t COUNT = PROBES.size();

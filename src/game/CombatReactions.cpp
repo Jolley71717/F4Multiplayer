@@ -2,6 +2,7 @@
 
 #include "game/CombatReaction.h"
 #include "game/TextureFlush.h"
+#include "trace/Mark.h"
 
 #include <array>
 #include <atomic>
@@ -70,8 +71,57 @@ namespace CombatReactions
 		return true;
 	}
 
+	namespace
+	{
+		// The engine's own way to give an actor the reaction to an attacker (+C4C670, ID 2229308: the task queue, its
+		// victim, its attacker, the weapon's instance or none, a fourth word). On the main thread it runs the task's unpack
+		// at once (and so our guard above), off it the task is queued. The engine calls it so for a poisoned hit that does
+		// no damage (+E1D0D0, ID 2236512: no weapon, 0), as this does for a friend's blow.
+		constexpr REL::ID QUEUE_REACTION{ 2229308 };
+		// Whether an attacker's process says its hits get no reaction (+D3BA90, ID 2232497): DoHitMe (+CD2CA0) drops the
+		// attacker for one that does.
+		constexpr REL::ID HITS_IGNORED{ 2232497 };
+
+		std::uint32_t friendsBlowsReacted = 0;  // main thread
+		std::uint32_t friendsBlowsSkipped = 0;
+		std::uint32_t friendsBlowsLogged = 0;
+		constexpr std::uint32_t FRIENDS_BLOWS_LOGGED = 20;
+	}
+
+	void FriendsBlow(RE::Actor* a_victim, RE::Actor* a_attacker)
+	{
+		CombatReaction::Blow blow{ .attacker = a_attacker != nullptr };
+		if (a_attacker) {
+			blow.self = a_attacker == a_victim;
+			blow.attackerOff = a_attacker->IsDeleted() || a_attacker->IsDisabled();
+			blow.attackerProcess = a_attacker->currentProcess != nullptr;
+			if (blow.attackerProcess && !blow.attackerOff && !blow.self) {
+				static REL::Relocation<bool (*)(RE::AIProcess*)> hitsIgnored{ HITS_IGNORED };
+				blow.ignored = hitsIgnored(a_attacker->currentProcess);
+				blow.hostile = a_victim && a_victim->currentProcess && a_victim->GetHostileToActor(a_attacker);
+			}
+		}
+		const auto verdict = CombatReaction::JudgeBlow(FactsOf(a_victim), blow);
+		const bool react = verdict == CombatReaction::BlowVerdict::kReact;
+		Trace::Mark(Trace::MarkId::kFriendsBlow, a_victim ? a_victim->GetFormID() : 0, react ? 1 : 0);  // the engine trace's ring, when it records
+		if (react) {
+			static REL::Relocation<void (*)(RE::TaskQueueInterface*, RE::Actor*, RE::Actor*, const RE::BGSObjectInstance*, std::uintptr_t)> queue{ QUEUE_REACTION };
+			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
+				queue(tasks, a_victim, a_attacker, nullptr, 0);
+			}
+			++friendsBlowsReacted;
+		} else {
+			++friendsBlowsSkipped;
+		}
+		if (++friendsBlowsLogged <= FRIENDS_BLOWS_LOGGED) {
+			REX::INFO("CombatReactions: a friend's blow on {:08X}, which we run, by {:08X} here: {}{}", a_victim ? a_victim->GetFormID() : 0, a_attacker ? a_attacker->GetFormID() : 0,
+				CombatReaction::Name(verdict), friendsBlowsLogged == FRIENDS_BLOWS_LOGGED ? " (the last one logged; net status counts them)" : "");
+		}
+	}
+
 	std::string Describe()
 	{
-		return std::format("reactionGuard={} reactionsSkipped={}", installed ? "on" : "off", skipped.load(std::memory_order_relaxed));
+		return std::format("reactionGuard={} reactionsSkipped={} friendsBlowsReacted={} friendsBlowsSkipped={}", installed ? "on" : "off", skipped.load(std::memory_order_relaxed),
+			friendsBlowsReacted, friendsBlowsSkipped);
 	}
 }
