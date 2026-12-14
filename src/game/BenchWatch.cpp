@@ -144,7 +144,10 @@ namespace BenchWatch
 				secs, a_report.states.empty() ? "none" : a_report.states, users.text,
 				a_report.otherUser ? std::format("; {:08X} seen on a marker", a_report.otherUser) : "", a_report.marker0Other ? "; marker 0 someone else's while in it" : "",
 				a_report.activations ? std::format("; activated again {} time(s) while getting in", a_report.activations) : "");
-			if (BenchEnter::Failed(a_report.end)) {
+			// A quick back-out and a walk-off before the menu happen in plain play too. They get the same full line, as info.
+			if (a_report.end == BenchEnter::End::kClosedQuickly || a_report.end == BenchEnter::End::kLetGo) {
+				REX::INFO("BenchWatch: {}; {}", last, Equipment::DescribePlayerUse());
+			} else if (BenchEnter::Failed(a_report.end)) {
 				REX::WARN("BenchWatch: {}; {}", last, Equipment::DescribePlayerUse());
 			} else if (openedLogged < MAX_OPENED_LOGGED) {
 				++openedLogged;
