@@ -47,6 +47,9 @@ TEST("loading notice: a queued move's kind is the door's, the map marker's, or a
 	CHECK(LoadingNotice::KindOf(Travel()) == Kind::kFastTravel);
 	CHECK(LoadingNotice::KindOf({ .valid = true }) == Kind::kOther);  // a coc, a script's move
 	CHECK((LoadingNotice::KindOf({ .valid = true, .door = true, .marker = true }) == Kind::kDoor));
+	// A door's Activate that queued the move on its instant path, which leaves walkThroughDoor empty (Diamond City's door on
+	// the rig): a door's all the same.
+	CHECK((LoadingNotice::KindOf({ .valid = true, .byDoor = true }) == Kind::kDoor));
 }
 
 TEST("loading notice: a queued move is told once, in the frame the engine makes it")
