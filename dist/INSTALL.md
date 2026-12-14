@@ -155,7 +155,7 @@ you pick another.
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
 `iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
-`bSharedRolls`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
+`bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
 ### Host settings
 

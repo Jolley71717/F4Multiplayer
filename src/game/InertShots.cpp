@@ -1,6 +1,7 @@
 #include "game/InertShots.h"
 
 #include "game/Equipment.h"
+#include "game/HookChain.h"
 #include "game/InertImpact.h"
 #include "game/InertShot.h"
 #include "game/MuzzleFlash.h"
@@ -759,11 +760,20 @@ namespace InertShots
 				at[i] = REL::ID(InertImpact::SITES[i].id).address() + InertImpact::SITES[i].offset;
 				std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 			}
+			// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
+			// front of it at each and calls it (the calls share one original).
+			std::array<HookChain::Found, std::tuple_size_v<decltype(at)>> found{};
+			for (std::size_t i = 0; i < found.size(); ++i) {
+				found[i] = HookChain::AtCall(at[i], target);
+			}
 			const auto sites = InertImpact::Check(bytes, at, target);
-			if (!sites.All()) {
+			if (!HookChain::Common(found)) {
 				REX::WARN("InertShots: {} of the {} calls to Projectile::IsValidImpact are not where 1.11.240 has them (another plugin's patch?); none patched, so friends' harmless trails still hit whoever they reach (0 damage)",
 					sites.total - sites.calling, sites.total);
 				return;
+			}
+			for (const auto& one : found) {
+				HookChain::Note(one, "InertShots: a call of Projectile::IsValidImpact");
 			}
 			for (const auto site : at) {
 				// The same function at each site: the first patch's answer is the original.
@@ -786,6 +796,10 @@ namespace InertShots
 		const auto function = REL::ID(2236958).address();
 		std::array<std::uint8_t, InertShot::ENTRY_BYTES.size()> bytes{};
 		std::memcpy(bytes.data(), reinterpret_cast<const void*>(function), bytes.size());
+		// A hook on the function's entry replaces its first bytes and runs them again from a copy (the continuation), so it
+		// can't be put in front of another plugin's entry hook the way a call's can. That one's bytes are left alone with
+		// the warning below (docs/HOOKS.md). A plugin that hooks the entry after ours finds a plain jmp there, which the
+		// usual detour libraries carry over, so both run.
 		if (!InertShot::EntryMatches(bytes)) {
 			REX::WARN("InertShots: Projectile::Launch doesn't begin as 1.11.240 has it (another plugin's hook?); friends' missiles and shells stay held, not shown in flight");
 			return false;

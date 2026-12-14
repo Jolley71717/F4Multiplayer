@@ -12,6 +12,7 @@
 #include "game/FrameClock.h"
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
+#include "game/HookChain.h"
 #include "game/IdleRelease.h"
 #include "game/JumpTell.h"
 #include "game/MotionDrive.h"
@@ -2491,6 +2492,7 @@ namespace Puppets
 				return;
 			}
 			const auto slot = vtable + sizeof(void*) * POST_CHANNELS_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: the post-channel update");
 			originalPostChannels = *reinterpret_cast<PostChannelsFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PostChannelsHook));
 			hookedPostChannelsVtable = vtable;
@@ -2558,6 +2560,7 @@ namespace Puppets
 				return;
 			}
 			const auto slot = vtable + sizeof(void*) * ADD_TARGET_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: a magic target's AddTarget");
 			originalAddTarget = *reinterpret_cast<AddTargetFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AddTargetHook));
 			hookedMagicVtable = vtable;
@@ -2581,14 +2584,18 @@ namespace Puppets
 			}
 
 			const auto slot = vtable + sizeof(void*) * UPDATE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: an actor's update");
 			originalUpdate = *reinterpret_cast<UpdateFn*>(slot);
 			const auto hook = reinterpret_cast<std::uintptr_t>(&UpdateHook);
 			// The animation update's slot is read before either is written, so neither original is ever our own hook.
 			const auto animationSlot = vtable + sizeof(void*) * UPDATE_ANIMATION_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(animationSlot), 0), "Puppets: an actor's animation update");
 			originalUpdateAnimation = *reinterpret_cast<UpdateFn*>(animationSlot);
 			const auto combatSlot = vtable + sizeof(void*) * UPDATE_COMBAT_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(combatSlot), 0), "Puppets: an actor's combat update");
 			originalUpdateCombat = *reinterpret_cast<UpdateCombatFn*>(combatSlot);
 			const auto movementSlot = vtable + sizeof(void*) * APPLY_MOVEMENT_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(movementSlot), 0), "Puppets: an actor's ApplyMovementDelta");
 			originalApplyMovement = *reinterpret_cast<ApplyMovementFn*>(movementSlot);
 			REL::WriteSafeData(slot, hook);
 			REL::WriteSafeData(animationSlot, reinterpret_cast<std::uintptr_t>(&UpdateAnimationHook));
@@ -2751,7 +2758,9 @@ namespace Puppets
 
 			const auto activateSlot = vtable + sizeof(void*) * ACTIVATE_INDEX;
 			const auto textSlot = vtable + sizeof(void*) * ACTIVATE_TEXT_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(activateSlot), 0), "Puppets: a base form's Activate");
 			originalActivate = *reinterpret_cast<ActivateFn*>(activateSlot);
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(textSlot), 0), "Puppets: a base form's activate text");
 			originalActivateText = *reinterpret_cast<ActivateTextFn*>(textSlot);
 			REL::WriteSafeData(activateSlot, reinterpret_cast<std::uintptr_t>(&ActivateHook));
 			REL::WriteSafeData(textSlot, reinterpret_cast<std::uintptr_t>(&ActivateTextHook));

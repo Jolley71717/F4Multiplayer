@@ -12,6 +12,7 @@
 #include "game/FriendBlasts.h"
 #include "game/Equipment.h"
 #include "game/HandThrowable.h"
+#include "game/HookChain.h"
 #include "game/InertShots.h"
 #include "game/MuzzleFlash.h"
 #include "game/AttackKind.h"
@@ -524,6 +525,7 @@ namespace WeaponFire
 			return;
 		}
 		const auto slot = vtable + sizeof(void*) * PROCESS_EVENT_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "WeaponFire: an NPC's animation events");
 		originalActorEvent = *reinterpret_cast<ProcessEventFn*>(slot);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&OnActorAnimationEvent));
 		REX::INFO("WeaponFire: hooked NPC animation events (vtable {:X})", vtable);
@@ -933,6 +935,7 @@ namespace WeaponFire
 		}
 		const auto vtable = *reinterpret_cast<std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(player) + ANIM_SINK_OFFSET);
 		const auto slot = vtable + sizeof(void*) * PROCESS_EVENT_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "WeaponFire: the player's animation events");
 		originalPlayerEvent = *reinterpret_cast<ProcessEventFn*>(slot);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&OnPlayerAnimationEvent));
 		REX::INFO("WeaponFire: hooked player animation events (vtable {:X})", vtable);

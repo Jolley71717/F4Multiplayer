@@ -246,6 +246,8 @@ namespace Config
 				a_settings.putAwayWalkThrough = detail::ParseBool(value);
 			} else if (key == "bSharedRolls") {
 				a_settings.sharedRolls = detail::ParseBool(value);
+			} else if (key == "bChainHooks") {
+				a_settings.chainHooks = detail::ParseBool(value);
 			} else if (key == "bHideTutorials") {
 				a_settings.hideTutorials = detail::ParseBool(value);
 			} else if (key == "bShareMap") {

@@ -1,6 +1,7 @@
 #include "game/CreationsReply.h"
 
 #include "MainThread.h"
+#include "game/HookChain.h"
 #include "game/UiMainMenuEntry.h"
 
 #include <atomic>
@@ -57,7 +58,8 @@ namespace CreationsReply
 		const auto vtable = RE::VTABLE::std___Func_impl_no_alloc__lambda_b4c5b0b43adc9175cc4e5b0308e10dbd__void_BSPlatform__BNetResult_unsigned__int64_BSPlatform__BSExternalServerStatusInfoconst_[0].address();
 		const auto slot = vtable + sizeof(void*) * DO_CALL_INDEX;
 		const auto current = *reinterpret_cast<std::uintptr_t*>(slot);
-		if (current != ANSWER.address()) {
+		// The game's callback, or another plugin's hook of the slot, which ours then calls for every answer it lets through.
+		if (!HookChain::Note(HookChain::AtSlot(current, ANSWER.address()), "CreationsReply: the Creations server check's callback")) {
 			REX::WARN("CreationsReply: the Creations server check's callback is {:X}, not 1.11.240's {:X} (another plugin's hook?); left alone", current, ANSWER.address());
 			return;
 		}
