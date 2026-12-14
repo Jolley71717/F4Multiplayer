@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T11:41:37+00:00",
+ "updated": "2026-12-14T11:47:44+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4435,8 +4435,9 @@
    "title": "A raider run by another game ignores the player standing next to it (and offers Talk in their game)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "PR 999 reviewed; rig test next",
+   "pr": 999
   },
   {
    "id": "k3vb",
@@ -7698,8 +7699,8 @@
    "title": "Drinking from sinks and open water isn't shown to the other player; swimming looks rough",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Swim rig-tested: the engine resets the stand-in's graph after our stop; drink goes to 0.30.0 (#998)",
+   "stage": 5,
+   "note": "Swim merged; it ships in 0.29.13. Drink goes to 0.30.0 (#998)",
    "pr": 542
   },
   {
