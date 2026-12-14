@@ -1,7 +1,7 @@
 #include "game/EffectTasks.h"
 
 #include "game/EffectTask.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 
 #include <array>
 #include <atomic>
@@ -70,10 +70,8 @@ namespace EffectTasks
 			REX::WARN("EffectTasks: no room for the hook ({} bytes free); a hit-effect refresh queued for an actor disabled since can still crash the game", trampoline.free_size());
 			return false;
 		}
-		const auto                  site = TASK_UNPACK.address() + EffectTask::TASK_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != REFRESH.address()) {
+		const auto site = TASK_UNPACK.address() + EffectTask::TASK_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, REFRESH.address()), "EffectTasks: the task queue's hit-effect refresh")) {
 			REX::WARN("EffectTasks: the task queue doesn't call the hit-effect refresh where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;
 		}

@@ -3,7 +3,7 @@
 #include "Config.h"
 #include "game/ItemRoll.h"
 #include "game/RollHook.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/WorldClock.h"
 
 #include <array>
@@ -262,21 +262,24 @@ namespace ItemRollHook
 			return originalUseAllLevel(a_player);
 		}
 
-		// Every site of a group, where each calls a_target as 1.11.240 does; nothing if one doesn't.
+		// Every site of a group, where each calls a_target as 1.11.240 does, or each calls one other plugin's hook of it (the
+		// group shares one original, which ours then calls). Nothing if one doesn't.
 		template <std::size_t N>
 		std::optional<std::array<std::uintptr_t, N>> Sites(const std::array<Site, N>& a_sites, const REL::ID& a_target, const char* a_what)
 		{
-			std::array<std::uintptr_t, N> out{};
+			std::array<std::uintptr_t, N>   out{};
+			std::array<HookChain::Found, N> found{};
 			for (std::size_t i = 0; i < N; ++i) {
-				const auto                  at = REL::ID{ a_sites[i].id }.address() + a_sites[i].offset;
-				std::array<std::uint8_t, 5> bytes{};
-				std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
-				if (TextureFlush::CallTarget(bytes, at) != a_target.address()) {
+				out[i] = REL::ID{ a_sites[i].id }.address() + a_sites[i].offset;
+				found[i] = HookChain::AtCall(out[i], a_target.address());
+				if (!found[i].Chains() || found[i].function != found[0].function) {
 					REX::WARN("ItemRollHook: {} call {} ({}+{:X}) is not 1.11.240's (another plugin's patch?); every game rolls its own leveled items", a_what, i, a_sites[i].id,
 						a_sites[i].offset);
 					return std::nullopt;
 				}
-				out[i] = at;
+			}
+			for (std::size_t i = 0; i < N; ++i) {
+				HookChain::Note(found[i], std::format("ItemRollHook: {} call {}", a_what, i));
 			}
 			return out;
 		}

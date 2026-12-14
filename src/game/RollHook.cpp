@@ -9,7 +9,7 @@
 #include "game/RollPairing.h"
 #include "game/Rolls.h"
 #include "game/SharedRoll.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 
 #include <algorithm>
 #include <array>
@@ -618,12 +618,13 @@ namespace RollHook
 			}
 		}
 
-		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target)
+		// The call at a_function + a_offset, if it calls a_target as 1.11.240 has it, or another plugin's hook of a_target
+		// (ours then goes in front of it and calls it). The hook reads the resolver's frame from its own return address, which
+		// is still the resolver's call, as the game's call reaches ours first.
+		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target, std::string_view a_what)
 		{
-			const auto                  site = a_function.address() + a_offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			if (TextureFlush::CallTarget(bytes, site) != a_target.address()) {
+			const auto site = a_function.address() + a_offset;
+			if (!HookChain::Note(HookChain::AtCall(site, a_target.address()), a_what)) {
 				return std::nullopt;
 			}
 			return site;
@@ -667,12 +668,13 @@ namespace RollHook
 		}
 		const auto slot = RE::VTABLE::TESNPC[1].address() + sizeof(void*) * COPY_FROM_TEMPLATES_SLOT;
 		const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
-		if (current != COPY_FROM_TEMPLATES.address()) {
+		// The game's, or another plugin's hook of the slot (ours then calls it).
+		if (!HookChain::Note(HookChain::AtSlot(current, COPY_FROM_TEMPLATES.address()), "RollHook: TESNPC's CopyFromTemplateForms")) {
 			REX::WARN("RollHook: TESNPC's CopyFromTemplateForms is {:X}, not 1.11.240's {:X} (another plugin's hook?); every game rolls its own leveled NPCs", current,
 				COPY_FROM_TEMPLATES.address());
 			return;
 		}
-		const auto site = CallAt(RESOLVE, RESOLVED_CALL, IS_RESOLVED);
+		const auto site = CallAt(RESOLVE, RESOLVED_CALL, IS_RESOLVED, "RollHook: the leveled actor resolver's IsResolved");
 		if (!site) {
 			REX::WARN("RollHook: the leveled actor resolver doesn't ask whether it is resolved where 1.11.240 does (another plugin's patch?); every game rolls its own leveled NPCs");
 			return;

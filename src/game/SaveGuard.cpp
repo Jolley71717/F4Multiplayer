@@ -5,6 +5,7 @@
 #include "game/Equipment.h"
 #include "game/FrameLeftovers.h"
 #include "game/FrameLoans.h"
+#include "game/HookChain.h"
 #include "game/Hud.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
@@ -151,6 +152,7 @@ namespace SaveGuard
 				return false;
 			}
 			const auto slot = vtable + sizeof(void*) * ALLOW_PROMOTE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "SaveGuard: an actor's AllowPromoteToPersistent");
 			originalAllowPromote = *reinterpret_cast<AllowPromoteFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AllowPromoteHook));
 			promoteVtable = vtable;

@@ -2,7 +2,7 @@
 
 #include "MainThread.h"
 #include "game/ConsoleHold.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 
 #include <array>
 #include <atomic>
@@ -147,10 +147,8 @@ namespace ConsoleQueue
 				trampoline.free_size());
 			return false;
 		}
-		const auto                  site = ON_IDLE.address() + ConsoleHold::WALK_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != WALK.address()) {
+		const auto site = ON_IDLE.address() + ConsoleHold::WALK_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, WALK.address()), "ConsoleQueue: Main::OnIdle's console queue walk")) {
 			REX::WARN("ConsoleQueue: Main::OnIdle doesn't call the console queue's walk where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;
 		}
