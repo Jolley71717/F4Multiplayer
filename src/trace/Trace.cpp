@@ -82,6 +82,15 @@ namespace Trace
 			REL::ID{ 2229661 },  // +C5D0D0 Actor_Disable
 			REL::ID{ 2201151 },  // +515FC0 REFR_DisableRun
 			REL::ID{ 2229568 },  // +C58D50 Actor::Set3D, its call of +CE06C0 at offset 0x231: Actor_Drop3D
+			REL::ID{ 2195155 },  // +398CB0 Workshop::PlaceCurrentReference
+			REL::ID{ 2195152 },  // +397780 Workshop_PutDown (no name of its own; SharedMove.h: UpdateActiveEdit's second half)
+			REL::ID{ 2195055 },  // +38C3B0 Workshop::MakeReferenceStatic
+			REL::ID{ 2195125 },  // +393F30 Workshop::ScrapReference
+			REL::ID{ 2195122 },  // +393220 Workshop::DestroyItem
+			REL::ID{ 2195123 },  // +393660 Workshop_FinishDestroyItem
+			REL::ID{ 2233152 },  // +D733A0 PlayerCharacter_GiveCommand
+			REL::ID{ 2201591 },  // +52C310 SendCommandModeGiveCommand
+			REL::ID{ 2204588 },  // +5C8770 Console_ShowMap
 		};
 
 		consteval bool AddressesMatch()

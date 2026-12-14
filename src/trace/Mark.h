@@ -6,8 +6,8 @@
 #include <string_view>
 
 // The one way another part of the game process tells the trace about a point in its own code (docs/ENGINE-TRACE.md,
-// "Extracting it as its own mod"): the multiplayer plugin's frame and its queued teardowns, so the ring orders the
-// engine's calls against them.
+// "Extracting it as its own mod"): the multiplayer plugin's frame, its queued teardowns and its sync steps, so the ring
+// orders the engine's calls against them.
 //
 // Today the trace is part of the plugin and Mark is a plain call. As a plugin of its own it would take the same thing as
 // an F4SE message (F4SE::MessagingInterface::Dispatch to RECEIVER, type MARK_MESSAGE, a MarkMessage as the data): F4SE
@@ -24,6 +24,14 @@ namespace Trace
 		kDrop3DHold = 4,     // f4mp_drop3d_hold: a 3D drop held (reserved: sent once the plugin holds them)
 		kDrop3DRelease = 5,  // f4mp_drop3d_release: ... and let go (reserved likewise)
 		kFriendsBlow = 6,    // f4mp_friends_blow: a friend's blow on an NPC we run (tag: the NPC; extra 1: given the engine's hit reaction, 0: not)
+		kWsRequest = 7,      // f4mp_ws_request: our game asks the host's game for a workshop change (tag: the host's piece, or the base built; extra: the op)
+		kWsServe = 8,        // f4mp_ws_serve: the host's game carries a friend's request out (tag: its piece, for a wire its first end; extra: the op)
+		kWsAdopt = 9,        // f4mp_ws_adopt: our piece the host built for us becomes our copy of the host's (tag: our piece)
+		kWsCopy = 10,        // f4mp_ws_copy: a copy made of another game's piece (tag: the copy)
+		kWsCopyGone = 11,    // f4mp_ws_copy_gone: a copy discarded: scrapped, stored, made again, or the session ended (tag: the copy)
+		kLootSent = 12,      // f4mp_loot_sent: our player's container change reported (tag: the container; extra: the item)
+		kLootApply = 13,     // f4mp_loot_apply: a friend's container change put in here (tag: the container; extra: the item)
+		kMapApply = 14,      // f4mp_map_apply: a friend's map marker discovery queued here (tag: the marker; extra: its flags)
 	};
 
 	inline constexpr std::string_view RECEIVER = "F4MPTrace";  // the trace plugin's name, as F4SE's Dispatch takes it

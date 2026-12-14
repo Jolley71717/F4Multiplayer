@@ -57,6 +57,7 @@
 #include "game/HookChain.h"
 #include "MainThread.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 // A grid's links are kept in sets (BSTSet<PowerUtils::GridConnection>), which CommonLibF4 gives no equality: the same
 // connection to the same piece, through the same connector.
@@ -2220,7 +2221,14 @@ namespace WorkshopSync
 				}
 			}
 			WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item) { return WorkshopSync::CanPlace(a_item); }
-			std::optional<Copy>      Create(const Protocol::WorkshopItem& a_item) { return WorkshopSync::Create(a_item); }
+			std::optional<Copy>      Create(const Protocol::WorkshopItem& a_item)
+			{
+				auto made = WorkshopSync::Create(a_item);
+				if (made) {
+					Trace::Mark(Trace::MarkId::kWsCopy, made->id, a_item.refId);
+				}
+				return made;
+			}
 			// Destroys what the copy holds (its base's things: it was just made), as the workshop's own build does: there and
 			// then (EmptyNow), before the book's share of the piece goes in.
 			void Empty(const Copy& a_copy)
@@ -2233,6 +2241,7 @@ namespace WorkshopSync
 
 			void Discard(const Copy& a_copy)
 			{
+				Trace::Mark(Trace::MarkId::kWsCopyGone, a_copy.id);
 				ForgetCopy(a_copy);
 				auto copy = a_copy;
 				Remove(copy, "discarded: scrapped, moved, made again or the session ended");
@@ -2242,6 +2251,7 @@ namespace WorkshopSync
 			// now, or when the graveyard deletes it (Copy::heir, looked up again then).
 			void DiscardInto(const Copy& a_copy, const Copy& a_heir)
 			{
+				Trace::Mark(Trace::MarkId::kWsCopyGone, a_copy.id, a_heir.id);
 				ForgetCopy(a_copy);
 				auto copy = a_copy;
 				copy.heir = a_heir.id;
@@ -5515,6 +5525,7 @@ namespace WorkshopSync
 				}
 				return;
 			}
+			Trace::Mark(Trace::MarkId::kWsRequest, a_request.target != 0 ? a_request.target : a_request.base, a_request.op);  // the engine trace's ring, when it records
 			PushShared(Protocol::Encode(a_request, Protocol::MessageType::kReportWorkshopRequest));
 		}
 
@@ -5843,6 +5854,7 @@ namespace WorkshopSync
 				ReportRef(ref.get(), bench, Protocol::WorkshopOp::kScrapped);
 				keptOwnPieces.erase(a_piece);
 			}
+			Trace::Mark(Trace::MarkId::kWsAdopt, a_piece, a_key.second);
 			Unbuild(*ref, bench, true);  // the engine's placement counted it in the budget
 			if (bench) {
 				RecountBench(*bench);
@@ -7415,6 +7427,7 @@ namespace WorkshopSync
 				return;
 			}
 			const auto base = target->GetObjectReference();
+			Trace::Mark(Trace::MarkId::kWsServe, a_request.target, a_request.op);
 			const auto steps = IsWire(base) ? RemoveWire(*target, *bench) : ScrapPiece(*target, *bench);
 			const bool gone = target->IsDisabled() || target->IsDeleted();
 			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} scrapped for player {}'s request {}: {}{}", a_request.target, base ? base->GetFormID() : 0, a_request.workshop,
@@ -7497,6 +7510,7 @@ namespace WorkshopSync
 			destroyedHere = 0;
 			// A wire has no stored entry to make (nothing makes it, and nothing is yielded): a store of one is the engine's scrap of it,
 			// RemoveWire (its ends, the grids and the budget).
+			Trace::Mark(Trace::MarkId::kWsServe, a_request.target, a_request.op);
 			const auto steps = IsWire(base) ? RemoveWire(*target, *bench) : StorePiece(*target, *bench);
 			const auto after = StoredCount(*bench, baseId);
 			const bool gone = destroyedHere == a_request.target || target->IsDisabled() || target->IsDeleted();
@@ -8066,6 +8080,7 @@ namespace WorkshopSync
 						SayWireRefused(request, *why);
 						return true;
 					}
+					Trace::Mark(Trace::MarkId::kWsServe, request.wireFrom, request.op);
 					const auto made = MakeWire(*SaveGuard::LookUp<RE::TESObjectREFR>(request.wireFrom), *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireTo), *bench);
 					Answer(request, made ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, made ? made->GetFormID() : 0);
 					if (!made) {
@@ -8073,6 +8088,7 @@ namespace WorkshopSync
 					}
 					return true;
 				}
+				Trace::Mark(Trace::MarkId::kWsServe, ref->GetFormID(), request.op);
 				const auto steps = FinishPiece(*ref, *bench);
 				REX::INFO("WorkshopSync: {:08X} (base {:08X}) built for player {} at workbench {:08X}: {}", ref->GetFormID(), request.base, request.playerId, request.workshop, steps);
 				Answer(request, Protocol::WorkshopAnswer::Why::kApplied, ref->GetFormID());
@@ -11024,6 +11040,7 @@ namespace WorkshopSync
 				AnswerSettler(a_request, *why);
 				return;
 			}
+			Trace::Mark(Trace::MarkId::kWsServe, piece->GetFormID(), a_request.op);  // the job queued for the console's walk
 			ConsoleQueue::Run(SettlerRequests::AssignCommand(actor->GetFormID(), piece->GetFormID()));
 			NpcSync::OnLocalInteraction(a_request.settler);
 			AnswerSettler(a_request, Protocol::WorkshopAnswer::Why::kApplied);
