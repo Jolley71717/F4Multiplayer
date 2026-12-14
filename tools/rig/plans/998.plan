@@ -7,8 +7,10 @@
 # setter (Actor_Swim, +CA5F90, ID 2230399), which performs ActionSwimStart/Stop only when the move mode's swim bit changes. In
 # the VM's game the probe Actor_Swim counts the friend's own swim set and cleared; in the host's game Actor_PerformAction
 # (+CD6C60, ID 2231177) counts the actions performed on the stand-in (enginetrace only: the stand-in alone), and the plugin's
-# lines say which action it was and that the graph took it. A drink's sips are the graph's LoopingActivate event, counted in the
-# VM's game by LoopingActivate_Handle (+E00360, ID 2235378).
+# lines say which action it was and how the graph answered. The swim's stop is performed once and the graph answers it no (542.plan
+# says why), so the swim-out step looks for the engine's reevaluation of the stand-in's graph (Anim_ReevaluateGraphState, +E00390,
+# ID 2235379), as 542.plan does. A drink's sips are the graph's LoopingActivate event, counted in the VM's game by
+# LoopingActivate_Handle (+E00360, ID 2235378).
 # The drink's end: the activate key's handler (+DDF390, ID 2234876) clears PlayerCharacter::loopingActivateRef as A is let go.
 # The first run (of the combined build) showed the graph never says drinkEnd on the drinker's game, so the plugin reads that.
 # The scene is 542.plan's (read there): the Sanctuary creek in cell -17,21, 226 deep at (-66176, 88320) by Fallout4.esm's
@@ -51,7 +53,7 @@ dc host enginetrace clear
 dc vm enginetrace on Actor_Swim
 dc vm enginetrace only 00000014
 dc vm enginetrace clear
-walk vm -66176 88320 1 120 240 soft
+walk vm -66176 88320 1 200 240 soft
 wait 3
 need vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' -- the friend swims (the scene: deep enough water)
 wait 3
@@ -95,7 +97,11 @@ expect reply 'drink=false [1-9][0-9]*/[1-9][0-9]*/0 ' -- out of the drink again,
 
 # ---- 4. back to the bank: the swim ends, the stand-in is asked out of it -----------------------------------------------------------
 step swim-out
-dc host enginetrace on Actor_PerformAction
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 3 -- the friend still swims as the step starts (else walked back to the deep point)
+walk vm -66176 88320 1 200 240 soft
+wait 2
+enduntil
+dc host enginetrace on Actor_PerformAction,Anim_ReevaluateGraphState
 dc host enginetrace only $P
 dc host enginetrace clear
 dc vm enginetrace on Actor_Swim
@@ -107,14 +113,17 @@ need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- the friend is out of t
 dc vm enginetrace dump
 expect vm has 'EngineTrace: Actor_Swim on calls=[1-9]' -- its own game cleared its swim
 dc host enginetrace dump
-expect host has 'Puppets: $P asked to stop swimming, as its owner no longer does: the action was taken' -- the stand-in's graph took ActionSwimStop
+expect host has 'Puppets: $P asked to stop swimming, as its owner no longer does: ActionSwimStop performed, once' -- the stop performed (its answer is the graph's no, logged)
+expect host has 'Puppets: $P asked to stop swimming.*its swim bit 0' -- the stand-in's own move mode is out of the water as the stop is asked, so the reevaluation goes to the base state
 expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]'
+expect host has 'EngineTrace: Anim_ReevaluateGraphState on calls=[1-9]' -- the swim's modifiers took SwimStop and the engine reevaluated the stand-in's graph
+report host 'Puppets: $P asked to stop swimming'
 dc host anim $P
-expect reply 'swim=false [1-9][0-9]*/[1-9][0-9]*/0 ' -- out of the swim, none given up
+expect reply 'swim=false ([2-9]|[1-9][0-9]+)/[1-9][0-9]*/0 ' -- out of the swim: the start and the stop asked, the start taken, none given up
 dc host god off
 dc vm god off
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------------------
 final
-expect host none 'Puppets: [0-9A-F]{8} asked to (start|stop) (swimming|drinking).*neither the action nor its event was taken' -- every ask taken one way or the other
+expect host none 'Puppets: [0-9A-F]{8} asked to (start swimming|start drinking|stop drinking).*neither the action nor its event was taken' -- every swim start and drink ask taken one way or the other (a swim stop is answered no by every graph)
 report host 'Puppets: [0-9A-F]{8} asked to (start|stop) (swimming|drinking)'

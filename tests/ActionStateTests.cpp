@@ -68,10 +68,28 @@ TEST("action state: an ask the graph refuses is asked again a few times, half a 
 	CHECK(Next(spaced, true, START + 200ms) == Ask::kNothing);
 	CHECK(Next(spaced, true, START + ActionState::RETRY) == Ask::kEnter);
 	// Given up on, the owner leaving the water asks the stop (the graph may have taken a start we were told it refused),
-	// and the next swim gets its asks back.
-	CHECK(Asked(track, false, false, START + 2min, Ask::kLeave) == ActionState::MAX_TRIES);
+	// once, and the next swim gets its asks back.
+	CHECK(Asked(track, false, false, START + 2min, Ask::kLeave) == 1);
 	CHECK(Asked(track, true, true, START + 4min, Ask::kEnter) == 1);
 	CHECK(track.in);
+}
+
+TEST("action state: the stop is asked once, whatever the graph answers, as the engine performs it once")
+{
+	// The swim's modifiers take the stop and no transition does, so every graph answers no (ActionState.h).
+	Track track;
+	CHECK(Next(track, true, START) == Ask::kEnter);
+	Answer(track, true);
+	CHECK(Next(track, false, START + 1min) == Ask::kLeave);
+	CHECK(!track.in);  // out as it is asked, before the answer
+	Answer(track, false);
+	CHECK(!track.in);
+	CHECK(Asked(track, false, false, START + 1min + 16ms, Ask::kLeave) == 0);
+	CHECK(track.giveUps == 0);
+	CHECK(track.asks == 2);
+	CHECK(track.taken == 1);
+	// The next swim is asked as before.
+	CHECK(Next(track, true, START + 2min) == Ask::kEnter);
 }
 
 TEST("action state: an ask taken at a later try ends the tries")
@@ -104,8 +122,8 @@ TEST("action state: a graph put back in its base state is asked out only of a st
 	Answer(swam, true);
 	ActionState::Reset(swam);
 	CHECK(Next(swam, false, START + 10s) == Ask::kLeave);
-	Answer(swam, false);  // a graph in its base state refuses it
-	CHECK(Asked(swam, false, false, START + 11s, Ask::kLeave) == ActionState::MAX_TRIES - 1);
+	Answer(swam, false);  // a graph in its base state does nothing with it
+	CHECK(Asked(swam, false, false, START + 11s, Ask::kLeave) == 0);
 	CHECK(!swam.in);
 	// It never swam: nothing is asked of its new graph.
 	Track dry;
