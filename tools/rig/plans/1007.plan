@@ -60,7 +60,15 @@ enduntil
 
 # ---- 2. an 8 s silence: the same stand-in stays, frozen, and stays his target ----------------------------------------------
 step short-silence
-need host 'combat 0007BCF4' 'inCombat=true target=$P ' -- on the stand-in as the silence begins
+until host 'combat 0007BCF4' 'inCombat=true target=$P ' 3 -- on the stand-in as the silence begins (the first run found him out of combat 10 s after the set-up's start)
+dc host console 0007BCF4.stopcombat -- set-up: moved to the stand-in and told to fight it again (console), as the long silence's step does
+dc host console 0007BCF4.moveto $P
+wait 1
+dc host console 0007BCF4.startcombat $P
+wait 4
+enduntil
+dc host combat 0007BCF4 -- watched: what he was doing just before the stall
+expect reply '.' -- watched
 dc vm stall 8 -- the friend's game holds its main thread 8 s (dev stall): nothing sent for 8 s
 wait 3
 set P1 host 'net status' 'puppet=(FF[0-9A-F]{6})'
