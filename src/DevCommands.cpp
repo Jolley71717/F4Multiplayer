@@ -12,6 +12,7 @@
 
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "game/EngineTrace.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
 #include "game/Conversations.h"
@@ -5948,6 +5949,7 @@ namespace DevCommands
 			Entry{ "handthrowable", HandThrowableCommand },
 			Entry{ "trails", TrailsCommand },
 			Entry{ "launchlog", LaunchLogCommand },
+			Entry{ "enginetrace", EngineTrace::Command },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
 			Entry{ "openstate", OpenState },

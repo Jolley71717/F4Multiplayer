@@ -97,6 +97,12 @@ Every log check fails on an empty window. A check that read nothing never passes
 keeps the log lines that show why. The summary prints them for the first three failures; the rest are in `ctx/` in the run
 folder. A dev command that got no answer is the rig's (RIG), as everywhere in `assert.sh`.
 
+To prove which engine functions ran, how often and in what order, a plan turns the engine trace on, runs its scene, dumps
+it and checks its lines (`dc host enginetrace dump`, then `expect host has 'EngineTrace: <probe> on calls=[1-9]'`), or
+asks the order outright (`dc host enginetrace order <a> <b> same`, then `expect reply 'verdict=pass'`, which needs rows to judge and
+none dropped or lost: `clear` right before the scene, `off` before asking). The probes, the
+command and a whole example step are in [docs/ENGINE-TRACE.md](../../../docs/ENGINE-TRACE.md#in-a-rig-plan).
+
 Known traps:
 
 - Some `net status` counters print only once the friend has moved this session.

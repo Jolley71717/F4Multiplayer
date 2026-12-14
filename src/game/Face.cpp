@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/EngineRefs.h"
+#include "trace/Mark.h"
 
 namespace Face
 {
@@ -473,6 +474,7 @@ namespace Face
 		++rebuilds;
 		// Everything built again on the engine's next update of it (queued, not from inside our frame), head included:
 		// LooksMenu asks the same after editing an NPC's face.
+		Trace::Mark(Trace::MarkId::kReset3DQueued, a_actor->GetFormID());  // the engine trace's ring, when it records
 		a_actor->Reset3D(true, 0, true, 0);
 	}
 
@@ -502,6 +504,7 @@ namespace Face
 		++repairs;
 		REX::WARN("Face: our own player's head is still gone after the stand-in that took it went; asked the engine for it back");
 		constexpr auto head = static_cast<std::uint32_t>(std::to_underlying(RE::RESET_3D_FLAGS::kHead) | std::to_underlying(RE::RESET_3D_FLAGS::kFace));
+		Trace::Mark(Trace::MarkId::kReset3DQueued, player->GetFormID());
 		player->Reset3D(false, head, true, 0);
 	}
 
