@@ -60,3 +60,46 @@ TEST("combat reaction: the task queue's call, as 1.11.240 has it, is read as a c
 	constexpr std::array<std::uint8_t, 5> JUMP{ 0xE9, 0xA1, 0x6E, 0x08, 0x00 };
 	CHECK(!TextureFlush::CallTarget(JUMP, SITE));
 }
+
+TEST("friend's blow: a hostile victim we run reacts to the attacker our game has of it, as DoHitMe has every hit react")
+{
+	using CombatReaction::Blow;
+	using CombatReaction::BlowVerdict;
+	CHECK(CombatReaction::JudgeBlow(Victim{}, Blow{}) == BlowVerdict::kReact);
+}
+
+TEST("friend's blow: no reaction without an attacker loaded here, for the victim's own blow, or for one gone")
+{
+	using CombatReaction::Blow;
+	using CombatReaction::BlowVerdict;
+	CHECK(CombatReaction::JudgeBlow({}, { .attacker = false }) == BlowVerdict::kNoAttacker);
+	CHECK(CombatReaction::JudgeBlow({}, { .self = true }) == BlowVerdict::kSelf);
+	CHECK(CombatReaction::JudgeBlow({}, { .attackerOff = true }) == BlowVerdict::kAttackerOff);
+	CHECK(CombatReaction::JudgeBlow({}, { .attackerProcess = false }) == BlowVerdict::kAttackerNoProcess);  // the reaction reads it
+	CHECK(CombatReaction::JudgeBlow({}, { .ignored = true }) == BlowVerdict::kIgnored);
+}
+
+TEST("friend's blow: a companion or settler not hostile to the friend's stand-in is not turned on it")
+{
+	using CombatReaction::Blow;
+	using CombatReaction::BlowVerdict;
+	CHECK(CombatReaction::JudgeBlow({}, { .hostile = false }) == BlowVerdict::kNotHostile);
+}
+
+TEST("friend's blow: a victim that can't react at all (disabled, deleted, no process) is never handed to the reaction")
+{
+	using CombatReaction::Blow;
+	using CombatReaction::BlowVerdict;
+	CHECK(CombatReaction::JudgeBlow({ .disabled = true }, Blow{}) == BlowVerdict::kVictim);
+	CHECK(CombatReaction::JudgeBlow({ .process = false }, Blow{}) == BlowVerdict::kVictim);
+	CHECK(CombatReaction::JudgeBlow({ .present = false }, { .attacker = false }) == BlowVerdict::kVictim);  // the victim first
+}
+
+TEST("friend's blow: every verdict has a name for the log")
+{
+	using CombatReaction::BlowVerdict;
+	for (const auto verdict : { BlowVerdict::kReact, BlowVerdict::kVictim, BlowVerdict::kNoAttacker, BlowVerdict::kSelf, BlowVerdict::kAttackerOff, BlowVerdict::kAttackerNoProcess,
+			 BlowVerdict::kIgnored, BlowVerdict::kNotHostile }) {
+		CHECK(CombatReaction::Name(verdict) != "?");
+	}
+}

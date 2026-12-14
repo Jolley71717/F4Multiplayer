@@ -12,6 +12,7 @@
 #include "game/Dialogue.h"
 #include "game/DeathReports.h"
 #include "game/BlockerShare.h"
+#include "game/CombatReactions.h"
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
@@ -3175,6 +3176,19 @@ namespace WorldSync
 			}
 		}
 
+		// What our game has of whoever struck a friend's blow (Protocol::ActorHealth::byKind, by): their stand-in for their
+		// player's own blow, our copy of their NPC for an NPC's. Null when there is none here (a stand-in not placed, an NPC
+		// of a plugin we lack, one far off).
+		RE::Actor* AttackerHere(std::uint32_t a_from, Protocol::BlowBy a_byKind, std::uint32_t a_by)
+		{
+			if (a_byKind == Protocol::BlowBy::kPlayer) {
+				const auto standIn = RemotePlayers::ActorIdOf(a_from);
+				return standIn != 0 ? SaveGuard::LookUp<RE::Actor>(standIn) : nullptr;
+			}
+			const auto local = Protocol::IsSpawnRef(a_by) ? Spawns::LocalOf(a_by) : IsShareableRef(a_by) ? a_by : 0;
+			return local != 0 ? LoadedActor(local) : nullptr;
+		}
+
 		DamageHold::Decision TakeDamage(std::uint32_t a_refId, float a_damage, Clock::time_point a_now, bool a_retry, std::uint32_t a_seq, std::uint32_t a_from, const DamageFacts& a_of,
 			Protocol::BlowBy a_byKind = Protocol::BlowBy::kPlayer, std::uint32_t a_by = 0)
 		{
@@ -3224,6 +3238,11 @@ namespace WorldSync
 				// Before the health report that has it (ShareHealth, later this frame): the friend's copy learns the hit
 				// landed, then where the NPC stands.
 				AnswerDamage(a_refId, a_seq, a_from, Protocol::DamageAnswer::Why::kApplied, a_damage);
+				// The engine's reaction to a hit, with the attacker our game has of it, as Actor::DoHitMe gives every hit here:
+				// a raider we run fights back at the friend who shoots it, and its combat group's entry for that friend's
+				// stand-in is stamped with the attack, which its target selector weighs (CombatReaction::JudgeBlow says how,
+				// and when not). Before the kill below: the reaction returns at once for one dead already.
+				CombatReactions::FriendsBlow(actor, AttackerHere(a_from, a_byKind, a_by));
 				// The friend's killing blow: the kill is theirs, and our report of the death names them (ReportDeaths and the
 				// runtime reports: Protocol::ActorDeath::killerId). Only the blow that took the last of its health, by the
 				// health read before it: the engine marks the NPC dead at its next update, so a later hit of this frame

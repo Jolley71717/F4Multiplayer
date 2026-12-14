@@ -1989,6 +1989,20 @@ namespace DevCommands
 			return std::format("activated={}", done);
 		}
 
+		// activatetext <refHex>: the prompt the game would show over the reference, as its base's GetActivateText
+		// (TESBoundObject's slot 0x60) writes it, hooks and all. A hostile copy reads its name alone (Puppets).
+		std::string ActivateTextCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto base = ref ? ref->GetObjectReference() : nullptr;
+			if (!base) {
+				return "error: usage: activatetext <refHex>";
+			}
+			RE::BSString text;
+			const bool shown = base->GetActivateText(ref, text);
+			return std::format("shown={} text='{}'", shown, text.c_str() ? text.c_str() : "");
+		}
+
 		// handthrowable on|off|model: shows the grenade in the hand of a stand-in replaying a friend's throw, from its
 		// wind-up to its release, by drawing the engine's own culled WeaponLeft (HandThrowable.h, docs/GRENADE-IN-HAND.md).
 		// Each start follows bGrenadeInHand (on by default); off takes every one out at once. model also hangs the model
@@ -6059,6 +6073,7 @@ namespace DevCommands
 			Entry{ "deathdrops", DeathDropsCommand },
 			Entry{ "dropitem", DropItem },
 			Entry{ "activate", ActivateCommand },
+			Entry{ "activatetext", ActivateTextCommand },
 			Entry{ "itemmods", ItemModsCommand },
 			Entry{ "equipstack", EquipStack },
 			Entry{ "refresh3d", Refresh3D },

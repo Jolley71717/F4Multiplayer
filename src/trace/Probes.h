@@ -354,6 +354,7 @@ namespace Trace::Probes
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),
 		Mark("f4mp_drop3d_hold", MarkId::kDrop3DHold, true, "a 3D drop held by the plugin (reserved)"),
 		Mark("f4mp_drop3d_release", MarkId::kDrop3DRelease, true, "a held 3D drop let go (reserved)"),
+		Mark("f4mp_friends_blow", MarkId::kFriendsBlow, true, "a friend's blow on an NPC we run, given the hit reaction (extra 1) or not (0)"),
 		Mark("f4mp_ws_request", MarkId::kWsRequest, false, "a workshop request sent to the host's game (tag: its piece or base; extra: the op)"),
 		Mark("f4mp_ws_serve", MarkId::kWsServe, false, "a friend's workshop request carried out by the host's game (tag: the piece; extra: the op)"),
 		Mark("f4mp_ws_adopt", MarkId::kWsAdopt, false, "our piece taken as our copy of the host's (tag: our piece)"),

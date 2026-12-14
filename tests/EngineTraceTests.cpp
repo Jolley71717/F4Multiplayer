@@ -796,7 +796,8 @@ TEST("EngineTrace: a mark's F4SE message is read only at its type, length and ve
 	// The numbers are the senders': fixed.
 	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kFrame) == 1);
 	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kDrop3DRelease) == 5);
-	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kWsRequest) == 6);
-	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kMapApply) == 13);
+	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kFriendsBlow) == 6);
+	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kWsRequest) == 7);
+	static_assert(static_cast<std::uint32_t>(Trace::MarkId::kMapApply) == 14);
 	static_assert(Trace::MARK_MESSAGE == 0x4B4D5254);
 }
