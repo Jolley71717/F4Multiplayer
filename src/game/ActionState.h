@@ -179,15 +179,19 @@ namespace ActionState
 	{
 		kNone,
 		kBegin,  // the drink starts, or goes round again
+		kSip,    // the graph's LoopingActivate: it keeps a drink going, and starts one only while the key holds the water
 		kEnd,
 	};
 
 	constexpr Drink DrinkOf(std::string_view a_tag)
 	{
-		for (const std::string_view begin : { "g_drinkStart", "drinkStart", "swimDrinkStart", "g_drinkFountainStart", "LoopingActivate" }) {
+		for (const std::string_view begin : { "g_drinkStart", "drinkStart", "swimDrinkStart", "g_drinkFountainStart" }) {
 			if (a_tag == begin) {
 				return Drink::kBegin;
 			}
+		}
+		if (a_tag == "LoopingActivate") {
+			return Drink::kSip;
 		}
 		return a_tag == "drinkEnd" ? Drink::kEnd : Drink::kNone;
 	}
@@ -212,6 +216,14 @@ namespace ActionState
 	// +D65BD0 ID 2233029, puts back what the save held, and the constructor, +D52870 ID 2232883, clears it). Each sip
 	// (LoopingActivateHandler, +E00360 ID 2235378, by +D69AA0 ID 2233038) activates that handle's ref again. So a drink is
 	// over once the handle, seen set during it, is clear again.
+	//
+	// A late sip. The rig saw a LoopingActivate come 380 ms after the release, with the handle already clear, and a drink
+	// begun by it lasted until UNHEARD. The event is the graph's own. The release only performs 376 and clears the handle
+	// (nothing in the code stops the graph's sips), so the loop can still reach a sip as the graph leaves it. The engine's
+	// own handler expects a sip with no drink held: with the handle clear, +D69AA0 activates the furniture the player
+	// sits in (+CDD170, ID 2231240) or else what the crosshair picks (+9942B0, ID 2219544), not the water held. So a sip is
+	// no drink of its own. It keeps one going, and it starts one only while the handle is set. The begin tags start a
+	// drink as before: the press performs 375 before it keeps the handle, so the first of them may find it clear.
 	struct Drinking
 	{
 		bool              on = false;
@@ -237,19 +249,25 @@ namespace ActionState
 		return Say::kStop;
 	}
 
-	// A tag of our player's graph came.
-	constexpr Say Heard(Drinking& a_drinking, Drink a_tag, Clock::time_point a_now)
+	// A tag of our player's graph came. a_looping: PlayerCharacter::loopingActivateRef is set now (Tick).
+	constexpr Say Heard(Drinking& a_drinking, Drink a_tag, bool a_looping, Clock::time_point a_now)
 	{
 		switch (a_tag) {
+		case Drink::kSip:
+			if (!a_drinking.on && !a_looping) {
+				return Say::kNothing;  // a late sip, after the key let go: no drink (above)
+			}
+			[[fallthrough]];
 		case Drink::kBegin: {
 			const bool was = std::exchange(a_drinking.on, true);
 			a_drinking.heard = a_now;
 			if (!was) {
-				a_drinking.held = false;
+				a_drinking.held = a_looping;
 				a_drinking.ended = Ended::kNot;
 				a_drinking.sent = a_now;
 				return Say::kStart;
 			}
+			a_drinking.held = a_drinking.held || a_looping;
 			if (a_now - a_drinking.sent >= RENEW) {
 				a_drinking.sent = a_now;
 				return Say::kRenew;

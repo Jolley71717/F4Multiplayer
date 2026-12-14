@@ -712,7 +712,10 @@
   unreliable, so the start is said again every second while the drink lasts and a stand-in drinks for 2.5 s after
   the last start it heard: a lost stop ends by itself, a lost start is made up by the next. A stand-in that walks or
   is in the air stops at once. The drinker's game also says stop when its player walks, or when the graph has said
-  nothing for 30 s. What the drink does (the water's spell, the radiation) stays the drinker's game's alone.
+  nothing for 30 s. The graph's `LoopingActivate` can come after the release (a rig run saw one 380 ms on, with the
+  ref already clear, and +D69AA0 then activates the furniture or the crosshair's pick instead), so a sip keeps a drink
+  going but starts one only while the ref is set. What the drink does (the water's spell, the radiation) stays the
+  drinker's game's alone.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 

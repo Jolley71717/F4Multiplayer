@@ -13,6 +13,9 @@
 # LoopingActivate_Handle (+E00360, ID 2235378).
 # The drink's end: the activate key's handler (+DDF390, ID 2234876) clears PlayerCharacter::loopingActivateRef as A is let go.
 # The first run (of the combined build) showed the graph never says drinkEnd on the drinker's game, so the plugin reads that.
+# The second run showed the end 10 ms after the release, then one more sip 380 ms on, with the ref already clear. It began a drink
+# that lasted the 30 s the plugin waits for a quiet graph. Now a sip starts a drink only while the ref is set, and the drink step
+# counts one start and one end on the VM and one start on the stand-in.
 # The scene is 542.plan's (read there): the Sanctuary creek in cell -17,21, 226 deep at (-66176, 88320) by Fallout4.esm's
 # terrain, reached by an 840-unit walk from a dry bank at (-65855, 87544). Its game's move mode must show the swim there (a need:
 # if it does not, the scene is wrong, not the mod).
@@ -85,11 +88,14 @@ wait 2
 dc vm pad unplug
 expect vm has 'WeaponFire: our player drinks from water' -- the friend's game heard its own drink and told the others
 expect vm has 'WeaponFire: our player no longer drinks from water \(the activate key was let go\)' -- its end, from the key's handler letting go of the water (its graph never says drinkEnd here)
+expect vm count 'WeaponFire: our player drinks from water' == 1 -- one press, one drink: a sip after the release starts none (the last run had one 380 ms on)
+expect vm count 'WeaponFire: our player no longer drinks from water' == 1 -- and it ends once
 dc vm enginetrace dump
 expect vm has 'EngineTrace: LoopingActivate_Handle on calls=[1-9]' -- the friend's game drank (its graph's sips)
 dc host enginetrace dump
 expect host has 'Puppets: $P asked to start drinking, as its friend drinks: (the action was taken|the action was not taken, its event was)' -- the stand-in drank
 expect host has 'Puppets: $P asked to stop drinking, as its friend no longer does: (the action was taken|the action was not taken, its event was)' -- and stopped
+expect host count 'Puppets: $P asked to start drinking, as its friend drinks: (the action was taken|the action was not taken, its event was)' == 1 -- one drink only: no second one set off by a late sip
 expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]' -- by an engine action on the stand-in
 report host 'Puppets: $P asked to (start|stop) drinking'
 dc host anim $P
@@ -126,4 +132,5 @@ dc vm god off
 # ---- the whole run ---------------------------------------------------------------------------------------------------------------------
 final
 expect host none 'Puppets: [0-9A-F]{8} asked to (start swimming|start drinking|stop drinking).*neither the action nor its event was taken' -- every swim start and drink ask taken one way or the other (a swim stop is answered no by every graph)
+expect vm none 'WeaponFire: our player no longer drinks from water \(their graph went quiet\)' -- no drink lasted until its graph went quiet (a drink a late sip set off ended so)
 report host 'Puppets: [0-9A-F]{8} asked to (start|stop) (swimming|drinking)'

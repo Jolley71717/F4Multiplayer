@@ -405,11 +405,14 @@ namespace WeaponFire
 				}
 			}
 			if (const auto drink = ActionState::DrinkOf(tag); drink != ActionState::Drink::kNone) {
-				auto say = ActionState::Say::kNothing;
-				bool log = false;
+				// Whether the activate key holds the water now: a sip after its release starts no drink (ActionState::Drinking).
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+				auto       say = ActionState::Say::kNothing;
+				bool       log = false;
 				{
 					std::scoped_lock l{ actionLock };
-					say = ActionState::Heard(drinking, drink, std::chrono::steady_clock::now());
+					say = ActionState::Heard(drinking, drink, looping, std::chrono::steady_clock::now());
 					log = QueueDrink(say);
 				}
 				LogDrink(log, say, tag);
