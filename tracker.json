@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-14T21:11:25+00:00",
+ "updated": "2026-12-14T21:20:27+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -196,6 +196,14 @@
    "pr": 450
   },
   {
+   "id": "0r51f",
+   "title": "Items take a while to sync during a scene (a Nexus player's 'fashion scene', maybe a translation)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Queued"
+  },
+  {
    "id": "0razg",
    "title": "Weather follow: pick the weather region exactly as the engine does",
    "kind": "feature",
@@ -367,6 +375,14 @@
    "stage": 7,
    "note": "",
    "pr": 214
+  },
+  {
+   "id": "19npx",
+   "title": "Enemies from mods' own spawners (War of the Commonwealth, FCOM) shown to only one player, though the other can still damage them",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Queued"
   },
   {
    "id": "1ap3",
@@ -2514,6 +2530,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "b8uoy",
+   "title": "A crash after a quick move, likely a fast travel (Nexus, no log)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Queued"
   },
   {
    "id": "b971",
