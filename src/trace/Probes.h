@@ -166,14 +166,19 @@ namespace Trace::Probes
 	//   No direct caller in the decompile (a function-pointer table's). sub rsp,38h; mov [rsp+20h],ecx.
 	// - Sky_ForceWeather +6BFCE0 (2208861): (sky, weather, bool override): the weather at once; clears the player's weather
 	//   region pick (+30EB310's state + 0x48). Called by Sky_SetWeather with no current weather (+6BFBCA), by +835803 and
-	//   by the task queue's unpack (+C4ED1C, task 0x35). Tag: the weather; extra: override. mov [rsp+8],rbx.
+	//   by the task queue's unpack (+C4ED1C, task 0x35), which the console's fw queues (+5D1430, 2204793). The console's
+	//   optional second parameter is override, so a bare `fw <weather>` sets the default weather, not a forced one.
+	//   Tag: the weather; extra: override. mov [rsp+8],rbx.
 	// - Sky_SetWeather +6BFB60 (2208859): (sky, weather, bool override, bool accelerate): with no current weather it is
 	//   ForceWeather; else forced (override) or the default weather, which also clears the region pick. Called by the
 	//   console's SetWeather (+5CFA5D), +D7657D and +118A9B0. Tag: the weather; extra: override. cmp qword [rcx+48h],0
 	//   (5 bytes; the je at +6BFB65 reads its flags after the stub's jump back, and nothing lands inside).
 	// - Regions_Pick_DA6DD0 +DA6DD0 (2233969): (cell, position*, region state*): the regions over a position in a cell,
 	//   the weather region among them; called by the player's region state on a cell change (+DA6A53) and a hot load
-	//   (+DA6B2C), and by the sky into a state of its own (+6C2515). Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
+	//   (+DA6B2C), and by the sky into a state of its own (+6C2515, from the cell loader's task +4A96E0, 2199857, only
+	//   while the sky has no weather). The cell change's pick runs on the thread that moves the player into the cell,
+	//   since PlayerCharacter::SetParentCell (+D5C4D0, 2232940) sends the event. On a walk over a cell's edge the rig
+	//   counted it off the main thread. Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
 	// - Actor_GetLevel +C633E0 (2229734) is 16 bytes (two movs and a jmp): not patched at its entry. Its two calls of the

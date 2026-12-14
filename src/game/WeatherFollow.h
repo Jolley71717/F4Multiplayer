@@ -167,13 +167,20 @@ namespace WeatherFollow
 	}
 
 	// Our weather region from the game's stored pick. The game picks on entering a cell (at the position it entered at)
-	// and keeps that pick until the next cell, but a forced weather (Sky::ForceWeather, +6BFCE0, ID 2208861: our
-	// follower's snap) clears it. So the stored pick is remembered for the cell it was read in. Read first after a way in
-	// the game picks on (another exterior cell, out of an interior, a load: the cell-change sink +DA6930, ID 2233963, and
-	// the hot-load sink +DA6AD0, ID 2233964), it is the game's pick for this cell, none included: a cell entered from
-	// outside a region's area has no weather region, though the player walks into the area later in the cell. Only where
-	// no such way in was seen (a session's start, when a weather forced earlier may have cleared it) is a stored none
-	// taken as unknown, and the pick made at our position instead.
+	// and keeps that pick until the next cell. A forced weather clears it (Sky::ForceWeather, +6BFCE0, ID 2208861, as our
+	// follower's snap and the console's fw do), and so does a weather set without forcing it (Sky::SetWeather, +6BFB60,
+	// ID 2208859, as a script or the console's sw may). So the stored pick is remembered for the cell it was read in.
+	// Read first after a way in the game picks on (another exterior cell, out of an interior, a load, by the cell-change
+	// sink +DA6930, ID 2233963, and the hot-load sink +DA6AD0, ID 2233964), it is the game's pick for this cell, none
+	// included. A cell entered from outside a region's area has no weather region, though the player walks into the area
+	// later in the cell. Only where no such way in was seen (a session's start, when a weather forced earlier may have
+	// cleared it) is a stored none taken as unknown, and the pick made at our position instead.
+	//
+	// One gap is left. A weather set by someone else between the cell change and our first read of the new cell clears
+	// the pick before we see it. That first read is then none and is kept as this cell's pick, so we have no weather
+	// region until the next cell, and only the three-cell distance can put us with the host there. It takes a script's
+	// or the console's weather change in the moment after a cell change (our own first read comes at our next weather
+	// check), and it costs only that cell. `net status` shows it, with gameRegion= none while pickedRegion= names a region.
 	class RegionMemory
 	{
 	public:

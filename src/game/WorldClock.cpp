@@ -151,13 +151,33 @@ namespace WorldClock
 		static_assert(sizeof(PlayerRegionState) == 0x78);  // freed with this size: +DA7530, ID 2233976
 
 		// The game's stored weather region for the player, 0 when it holds none (none over the cell, or cleared by a weather
-		// forced since the player entered it, as our following does).
+		// set since the player entered it, such as our following's forced one or anyone's SetWeather that isn't forced).
+		//
+		// Read without the state's lock (+0x68), while the pick writes it on another thread. The cell-change sink (+DA6930,
+		// ID 2233963) takes that lock for writing and runs the pick on the thread that moves the player into the cell,
+		// because PlayerCharacter::SetParentCell (+D5C4D0, ID 2232940) sends BGSActorCellEvent (+D8A9C0, ID 2233656) right
+		// there. On a walk over a cell's edge the rig's engine trace counted the pick off the main thread. The read is still
+		// safe, for these reasons.
+		// - The field is one aligned pointer, written whole (x64), and a region is a form, never freed while a game is
+		//   loaded. So the read gets some region or none, never a torn or dead pointer.
+		// - The game itself reads and writes the field without the lock. The sky reads it (+6BC5E0, ID 2208848, and
+		//   +6C1F10, ID 2208876), and Sky::ForceWeather (+6BFCE0, ID 2208861) and Sky::SetWeather when not forced
+		//   (+6BFB60, ID 2208859) clear it.
+		// - A read in the middle of a pick can catch none or a region the pick replaces later, as the pick (+DA6DD0,
+		//   ID 2233969) clears the field first and then stores each better region it meets in turn. All of that happens
+		//   before SetParentCell stores the new cell (its base, +C5F0A0, ID 2229702, comes after the event), so such a read
+		//   still sees the old cell. A none read then changes nothing RegionMemory keeps. A region read then is kept for
+		//   the old cell only until the next read sees the new one, which is one weather check, and Range's EDGE_HOLD does
+		//   not act on one check.
+		// - Once the new cell is seen, the pick is whole. x64 keeps one thread's stores in their order and another's loads
+		//   in theirs, and the callers read the cell, then fence, then read this (the fence keeps the compiler from
+		//   swapping the two reads).
 		std::uint32_t StoredRegion()
 		{
 			// The game's pointer to the player's region state (+30EB310): 0 until the player is made.
 			static REL::Relocation<PlayerRegionState**> state{ REL::ID{ 4796421 } };
 			const auto regions = *state;
-			const auto region = regions ? regions->weatherRegion : nullptr;
+			const auto region = regions ? std::atomic_ref<RE::TESRegion*>{ regions->weatherRegion }.load(std::memory_order_acquire) : nullptr;
 			return region ? region->GetFormID() : 0;
 		}
 
@@ -228,6 +248,7 @@ namespace WorldClock
 				regionMemory.Forget(true);  // inside: the game picks again on the way out
 				return 0;
 			}
+			std::atomic_thread_fence(std::memory_order_acquire);  // the cell, then the pick (StoredRegion)
 			return regionMemory.Region(cell->GetFormID(), StoredRegion(), [&] { return PickedRegion(cell, player->data.location); });
 		}
 
@@ -240,6 +261,7 @@ namespace WorldClock
 			if (!cell || cell->IsInterior()) {
 				return { 0, 0 };
 			}
+			std::atomic_thread_fence(std::memory_order_acquire);  // the cell, then the pick (StoredRegion)
 			return { StoredRegion(), PickedRegion(cell, player->data.location) };
 		}
 
