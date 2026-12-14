@@ -8,9 +8,10 @@
 
 #include "Protocol.h"
 
-// What a player is told of the host's rules for being down (Protocol::SessionRules): only what differs from the defaults,
-// one part per rule, each a text key with its placeholders' values (the plugin's Text puts them in the player's language).
-// The defaults are what every session had before there were rules, so a session with them has nothing to tell.
+// What a player is told of the host's rules (Protocol::SessionRules): those for being down, and whether each player loots on
+// their own, only what differs from the defaults, one part per rule, each a text key with its placeholders' values (the
+// plugin's Text puts them in the player's language). The defaults are what every session had before there were rules, so a
+// session with them has nothing to tell.
 namespace RulesSummary
 {
 	struct Part
@@ -21,8 +22,9 @@ namespace RulesSummary
 		bool operator==(const Part&) const = default;
 	};
 
-	// Revive off is said alone: none of the other rules matter then. Real-time VATS is not a rule for being down.
-	inline std::vector<Part> Of(const Protocol::SessionRules& a_rules)
+	// The rules for being down that differ from the defaults, of a_rules clamped (as decoded rules are). Revive off is said
+	// alone: none of the others matter then. Real-time VATS is not a rule for being down.
+	inline std::vector<Part> DownParts(const Protocol::SessionRules& a_rules)
 	{
 		const auto                   rules = a_rules.Clamped();
 		const Protocol::SessionRules defaults;
@@ -56,6 +58,18 @@ namespace RulesSummary
 		}
 		if (rules.saveOnDown) {
 			parts.push_back({ "rules.save_on_down", {} });
+		}
+		return parts;
+	}
+
+	// Everything told: the rules for being down, then per-player loot (bPerPlayerLoot), whatever the others are. A joiner's
+	// own loot switch is never what their session plays by, so the host's is said.
+	inline std::vector<Part> Of(const Protocol::SessionRules& a_rules)
+	{
+		const auto rules = a_rules.Clamped();
+		auto       parts = DownParts(rules);
+		if (rules.perPlayerLoot) {
+			parts.push_back({ "rules.per_player_loot", {} });
 		}
 		return parts;
 	}

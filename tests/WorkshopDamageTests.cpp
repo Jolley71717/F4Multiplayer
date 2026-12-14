@@ -1,6 +1,7 @@
 #include "Test.h"
 #include "game/WorkshopDamage.h"
 
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <set>
@@ -738,4 +739,34 @@ TEST("workshop damage: a loose component taken and its spare put back is one cha
 	const auto payment = Pay({ Loose(LOOSE_STEEL, STEEL, 1), Fans(1) }, { { STEEL, 1 }, { GEAR, 2 } }, LOOSE);
 	REQUIRE(payment.has_value());
 	CHECK((payment->changes == Changes{ { FAN, -1 }, { LOOSE_STEEL, 1 } }));  // -1 taken, +2 put back
+}
+
+TEST("workshop damage: a repair the engine didn't make gives the payment back whole, the spare parts taken again first")
+{
+	// A fan broken for 3 gears: its 2 steel went back loose. The refund takes the loose steel again, then puts the gear
+	// and the fan back.
+	const auto payment = Pay({ Loose(LOOSE_GEAR, GEAR, 1), Fans(3) }, { { GEAR, 3 } }, LOOSE);
+	REQUIRE(payment.has_value());
+	const auto refund = Refund(*payment);
+	CHECK((refund.changes == Changes{ { LOOSE_STEEL, -2 }, { LOOSE_GEAR, 1 }, { FAN, 1 } }));
+	CHECK(refund.lost == 0);
+
+	// Paid and refunded, every item nets to nothing; parts lost with the junk come back with it.
+	const std::map<std::uint32_t, std::uint32_t> noGear{ { STEEL, LOOSE_STEEL }, { GEAR, 0 } };
+	for (const auto& paid : { Pay({ Fans(2) }, { { GEAR, 3 } }, LOOSE), Pay({ Typewriters(1) }, { { STEEL, 1 } }, noGear),
+			 Pay({ Loose(LOOSE_STEEL, STEEL, 1), Fans(1) }, { { STEEL, 1 }, { GEAR, 2 } }, LOOSE) }) {
+		REQUIRE(paid.has_value());
+		std::map<std::uint32_t, std::int64_t> net;
+		for (const auto& [item, count] : paid->changes) {
+			net[item] += count;
+		}
+		for (const auto& [item, count] : Refund(*paid).changes) {
+			net[item] += count;
+		}
+		CHECK(std::ranges::all_of(net, [](const auto& a_one) { return a_one.second == 0; }));
+		CHECK(Refund(*paid).lost == 0);
+	}
+
+	// Nothing paid, nothing given back.
+	CHECK(Refund({}).changes.empty());
 }

@@ -3,12 +3,18 @@
 #include "MainThread.h"
 #include "Protocol.h"
 #include "game/ClickWatch.h"
+#include "game/ConsoleQueue.h"
 #include "game/GearPlan.h"
 #include "game/GearReport.h"
 #include "game/Hud.h"
 #include "game/InventoryStacks.h"
+#include "game/ItemWork.h"
+#include "game/LeveledEntries.h"
+#include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
 #include "game/Puppets.h"
+#include "game/RolledGear.h"
+#include "game/SaveGuard.h"
 #include "game/StandInGear.h"
 #include "game/Gifts.h"
 #include "game/Storage.h"
@@ -19,7 +25,9 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 #include <mutex>
+#include <thread>
 #include <optional>
 #include <unordered_map>
 
@@ -47,6 +55,17 @@ namespace Equipment
 		// actor only once that task has run, a frame or more later.
 		constexpr REL::ID SWITCH_INTO_POWER_ARMOR{ 2219442 };
 		constexpr REL::ID GET_POWER_ARMOR_HANDLE{ 2190600 };  // ExtraDataList::GetPowerArmorHandle (+2908C0)
+		// The engine's exit from a frame (PowerArmor, 1.11.240; see MirrorFrames.h). The state is ExtraPowerArmor's.
+		constexpr REL::ID GET_POWER_ARMOR_STATE{ 2190605 };    // ExtraDataList::GetPowerArmorState (+2909C0): 7 with no ExtraPowerArmor
+		constexpr REL::ID BEGIN_POWER_ARMOR_EXIT{ 2219450 };   // (Actor*) (+98BE40): from state 2, frame put at the actor, state 3; done at once below middle-high
+		constexpr REL::ID POWER_ARMOR_EXIT_STEP{ 2219448 };    // (Actor*, level) (+98B580): from state 3 or 4, state 4 while the preload loads, else the transfer
+		constexpr REL::ID PRELOAD_PA_EXIT{ 474811 };           // bPreloadPAExit:GamePlay's value (+2F2AF68): the exit's preload is made only when set
+		constexpr REL::ID ANIM_GRAPH_PRELOAD_READY{ 2191466 }; // (ExtraAnimGraphPreload*) (+2B4C80): its graphs loaded (read only)
+		constexpr REL::ID GET_EXTRA_DATA{ 2190936 };           // ExtraDataList::GetExtraData(uchar) (+2A0350), under the list's lock
+		constexpr std::uint8_t EXTRA_ANIM_GRAPH_PRELOAD = 0xCE; // its graphs loaded on the background loader thread
+		constexpr REL::ID POWER_ARMOR_EXIT_FINISH{ 2219449 };  // (Actor*, level) (+98B8C0): above level 0, no exit animation; ExtraPowerArmor gone
+		constexpr REL::ID UPDATE_3D_MODEL{ 2231882 };          // AIProcess::Update3dModel(Actor*, bool) (+D02600)
+		constexpr REL::ID REMOVE_EXTRA{ 2190971 };             // ExtraDataList::RemoveExtra(uchar), as the switch-in removes its preload extra
 		constexpr REL::ID SET_OWNER{ 2202623 };               // TESObjectREFR::SetOwner(TESForm*) (+562380)
 		// What the engine asks before it lets our player into furniture (see FrameUse.h).
 		constexpr REL::ID GET_MARKER_ENABLED{ 2198041 };      // TESFurniture::GetMarkerEnabled(uint) (+44C590)
@@ -90,9 +109,16 @@ namespace Equipment
 		// Both start afresh with each session (OnSessionStart).
 		OwnGear::Tally     ownGear;
 		OwnGear::LogBudget ownGearLog;
+		// By actor: its 3D as last seen, behind a lock (ItemWork::Book): ReadyForGraph is asked on the engine's job threads too.
+		ItemWork::Book itemWork;   // ReadyForItems
+		ItemWork::Book graphWork;  // ReadyForGraph
 		// Our player's worn items already said in the log as left out of the gear report, or said in it without the mods
 		// made at runtime. Starts afresh with each session too.
 		GearReport::RuntimeWorn runtimeWorn;
+		// Give's warnings about a stand-in's copy, each said once for an item a session.
+		GearReport::RuntimeWorn recordEffectSaid;
+		GearReport::RuntimeWorn noInstanceSaid;
+		GearReport::RuntimeWorn sharedListSaid;
 
 		// Where a form comes from, for a log line: the plugin that made it and the last one to change it.
 		std::string SourceOf(const RE::TESForm& a_form)
@@ -232,6 +258,76 @@ namespace Equipment
 		return Count(a_ref, a_change, Judge(a_ref, a_change));
 	}
 
+	bool ReadyForItems(RE::Actor* a_actor, std::string_view a_what, bool a_waitQuiet)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		ItemWork::Facts facts;
+		facts.exists = !a_actor->IsDeleted();
+		facts.root = reinterpret_cast<std::uintptr_t>(a_actor->Get3D());
+		facts.hasProcess = a_actor->currentProcess != nullptr;
+		const auto cell = a_actor->GetParentCell();
+		facts.cellAttached = cell && cell->cellState == RE::TESObjectCELL::CELL_STATE::kAttached;
+		const auto id = a_actor->GetFormID();
+		const auto judged = itemWork.Judge(id, facts, ItemWork::Clock::now(), !a_waitQuiet);
+		if (judged.say) {
+			REX::INFO("Equipment: {} for {:08X} deferred: {} (item work waits for a loaded, settled actor; {} deferred so far)", a_what, id, ItemWork::Name(judged.verdict), judged.deferred);
+		}
+		return judged.ready;
+	}
+
+	bool ReadyForGraph(RE::Actor* a_actor, std::string_view a_what)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		ItemWork::Facts facts;
+		facts.exists = !a_actor->IsDeleted();
+		facts.root = reinterpret_cast<std::uintptr_t>(a_actor->Get3D());
+		facts.hasProcess = a_actor->currentProcess != nullptr;
+		const auto cell = a_actor->GetParentCell();
+		facts.cellAttached = cell && cell->cellState == RE::TESObjectCELL::CELL_STATE::kAttached;
+		const auto id = a_actor->GetFormID();
+		const auto judged = graphWork.Judge(id, facts, ItemWork::Clock::now(), true);
+		if (judged.say) {
+			REX::INFO("Equipment: {} for {:08X} deferred: {} (an action or graph event waits for a loaded, settled actor; {} deferred so far)", a_what, id,
+				ItemWork::Name(judged.verdict), judged.deferred);
+		}
+		return judged.ready;
+	}
+
+	std::uint32_t GraphDeferred()
+	{
+		return graphWork.Deferred();
+	}
+
+	namespace
+	{
+		// Item work on an actor done at the end of the change that made it (ItemWork::Worked): the next waits ItemWork::QUIET.
+		struct WorkMark
+		{
+			explicit WorkMark(const RE::Actor* a_actor) : id(a_actor ? a_actor->GetFormID() : 0) {}
+			~WorkMark()
+			{
+				if (id != 0) {
+					itemWork.Worked(id, ItemWork::Clock::now());
+				}
+			}
+			std::uint32_t id;
+		};
+	}
+
+	std::uint32_t ItemWorkDeferred()
+	{
+		return itemWork.Deferred();
+	}
+
+	void ItemWorkDone(RE::Actor* a_actor)
+	{
+		const WorkMark mark(a_actor);
+	}
+
 	bool MayMakeWay(RE::TESObjectREFR* a_ref, bool a_pickedUp)
 	{
 		auto target = Facts(a_ref);
@@ -239,11 +335,24 @@ namespace Equipment
 		return Count(a_ref, OwnGear::Change::kOwnDrop, OwnGear::Judge(OwnGear::Change::kOwnDrop, target));
 	}
 
+	namespace
+	{
+		void ClearReached();
+		void ClearLanding();
+	}
+
 	void OnSessionStart()
 	{
+		ClearReached();
+		ClearLanding();
+		itemWork.Clear();
+		graphWork.Clear();
 		ownGear = {};
 		ownGearLog = {};
 		runtimeWorn.Clear();
+		recordEffectSaid.Clear();
+		noInstanceSaid.Clear();
+		sharedListSaid.Clear();
 	}
 
 	std::string DescribeOwnGear()
@@ -530,12 +639,117 @@ namespace Equipment
 		}
 	}
 
+	namespace
+	{
+		// A stack of the item the actor holds (the first, or the first flagged equipped when a_worn): its number among the
+		// item's stacks and its instance data, what the equip manager is told so it puts on or takes off that copy.
+		struct StackOf
+		{
+			RE::TESBoundObject*                       object = nullptr;
+			std::uint32_t                             index = 0;
+			RE::BSTSmartPointer<RE::TBO_InstanceData> data;
+		};
+
+		std::optional<StackOf> FindStackOf(RE::Actor* a_actor, std::uint32_t a_item, bool a_worn)
+		{
+			const auto list = a_actor ? a_actor->inventoryList : nullptr;
+			if (!list) {
+				return std::nullopt;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || entry.object->GetFormID() != a_item || entry.GetCount() == 0) {
+					continue;
+				}
+				std::uint32_t index = 0;
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get(), ++index) {
+					if (a_worn && !stack->IsEquipped()) {
+						continue;
+					}
+					StackOf out{ entry.object, index, {} };
+					if (const auto extra = stack->extra ? stack->extra->GetByType<RE::ExtraInstanceData>() : nullptr) {
+						out.data = extra->data;
+					}
+					return out;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// A weapon's own slot (a grenade's, a gun's), read from the form; none for armor (its biped slots say where it goes).
+		const RE::BGSEquipSlot* EquipSlotOf(RE::TESBoundObject* a_object)
+		{
+			const auto weapon = a_object && a_object->GetFormType() == RE::ENUM_FORM_ID::kWEAP ? a_object->As<RE::TESObjectWEAP>() : nullptr;
+			return weapon ? (weapon->weaponData.equipSlot ? weapon->weaponData.equipSlot : weapon->equipSlot) : nullptr;
+		}
+
+		// Puts the item on a friend's NPC's copy through the engine's equip manager without its equip sound: a dressing is
+		// this game putting right what its own roll got wrong, not the NPC changing clothes, and the console's equipitem played
+		// the engine's sound for each piece: 15 copies dressed at once made 41 equips in 10 s in a friend's game (the rig,
+		// 2026-11-29), the clicking that makes players quit. Applied now when the engine takes it, else queued (still without
+		// its sound), landing a moment later (RolledGear::Landing). False when it holds none, or the engine refused both.
+		bool EquipQuietly(RE::Actor* a_actor, std::uint32_t a_item)
+		{
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto stack = manager ? FindStackOf(a_actor, a_item, false) : std::nullopt;
+			if (!stack) {
+				return false;
+			}
+			const RE::BGSObjectInstance instance{ stack->object, stack->data.get() };
+			const auto                  slot = EquipSlotOf(stack->object);
+			// queue, force, sounds, now, locked
+			if (manager->EquipObject(a_actor, instance, stack->index, 1, slot, false, false, false, true, false)) {
+				return true;
+			}
+			return manager->EquipObject(a_actor, instance, stack->index, 1, slot, true, false, false, false, false);
+		}
+
+		// Takes the item off the copy (its stack flagged equipped) without the engine's sound, there and then. False when it
+		// wears none, or the engine refused.
+		bool UnequipQuietly(RE::Actor* a_actor, std::uint32_t a_item)
+		{
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto stack = manager ? FindStackOf(a_actor, a_item, true) : std::nullopt;
+			if (!stack) {
+				return false;
+			}
+			const RE::BGSObjectInstance instance{ stack->object, stack->data.get() };
+			// number, slot, stack, queue, force, sounds, now, slot being replaced
+			return manager->UnequipObject(a_actor, &instance, 1, EquipSlotOf(stack->object), stack->index, false, false, false, true, nullptr);
+		}
+
+		// Put on quietly, else by the console as before (the engine's sound, counted by ClickWatch). Whether it went quietly.
+		bool EquipOnCopy(RE::Actor* a_actor, std::uint32_t a_item)
+		{
+			if (EquipQuietly(a_actor, a_item)) {
+				return true;
+			}
+			ClickWatch::Note(ClickRates::Source::kEquip);
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", a_actor->GetFormID(), a_item));
+			return false;
+		}
+
+		// Taken off quietly, else by the console as before (its sound, counted by ClickWatch). Whether it went quietly.
+		bool UnequipOnCopy(RE::Actor* a_actor, std::uint32_t a_item)
+		{
+			if (UnequipQuietly(a_actor, a_item)) {
+				return true;
+			}
+			ClickWatch::Note(ClickRates::Source::kEquip);
+			ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item));
+			return false;
+		}
+
+		std::uint32_t quietEquips = 0;  // dressings' equips and unequips the engine took without its sound
+		std::uint32_t loudEquips = 0;   // ... it refused, done by the console (its sound)
+	}
+
 	std::uint32_t Wear(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items)
 	{
-		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressCopy)) {
+		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressCopy) || !ReadyForItems(a_actor, "Wear")) {
 			return 0;
 		}
-		const auto id = a_actor->GetFormID();
+		const WorkMark done{ a_actor };
 		const auto has = [&](std::uint32_t a_item) {
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && Has(a_actor, a_item);
@@ -543,8 +757,8 @@ namespace Equipment
 		const auto piece = [](std::uint32_t a_item) { return IsPowerArmorPiece(RE::TESForm::GetFormByID(a_item)); };
 		const auto equip = GearPlan::Equip(Read(a_actor), a_items, InPowerArmor(a_actor), has, piece, SlotsOf);
 		for (const auto item : equip) {
-			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, item).c_str());
+			// Without the engine's sound where it takes it (EquipOnCopy): a copy put right is no NPC changing clothes.
+			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
 		}
 		// The one exception to "nothing is given": a replayed throw needs the grenade in the hand, and spends it.
 		if (!InPowerArmor(a_actor)) {
@@ -590,15 +804,108 @@ namespace Equipment
 			return RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod) != nullptr;
 		}
 
+		// One enchantment as StandInGear::Keeps weighs it.
+		StandInGear::Enchantment FactsOf(const RE::EnchantmentItem* a_enchantment)
+		{
+			if (!a_enchantment) {
+				return { .present = false };
+			}
+			StandInGear::Enchantment facts{ .castingType = a_enchantment->data.castingType.underlying(), .delivery = a_enchantment->data.delivery.underlying() };
+			for (const auto effect : a_enchantment->listOfEffects) {
+				facts.explodes |= effect && effect->effectSetting && effect->effectSetting->data.explosion;
+			}
+			return facts;
+		}
+
+		// The copy's enchantment list (where its instance data keeps it) and the base form's own, for an armor piece or a gun.
+		struct EffectLists
+		{
+			RE::BSTArray<RE::EnchantmentItem*>**      copy = nullptr;
+			const RE::BSTArray<RE::EnchantmentItem*>* base = nullptr;
+			bool                                      armor = false;
+		};
+
+		EffectLists ListsOf(RE::TESBoundObject& a_object, RE::TBO_InstanceData* a_data)
+		{
+			if (!a_data) {
+				return {};
+			}
+			// The instance data the engine made for an armor object is an armor's, a gun's a gun's (as MuzzleFlash reads one).
+			if (const auto armor = a_object.GetFormType() == RE::ENUM_FORM_ID::kARMO ? a_object.As<RE::TESObjectARMO>() : nullptr) {
+				return { &static_cast<RE::TESObjectARMO::InstanceData*>(a_data)->enchantments, armor->armorData.enchantments, true };
+			}
+			if (const auto weapon = a_object.GetFormType() == RE::ENUM_FORM_ID::kWEAP ? a_object.As<RE::TESObjectWEAP>() : nullptr) {
+				return { &static_cast<RE::TESObjectWEAP::InstanceData*>(a_data)->enchantments, weapon->weaponData.enchantments, false };
+			}
+			return {};
+		}
+
+		// The enchantments a stand-in's copy comes with that would act here (StandInGear::PlanEffects), left off before the copy
+		// is in its inventory: none of a friend's armor's effects runs here, and none of a gun's on its wielder. The base
+		// form's own list is never edited. Returns how many were left off; a_shared: some were to be, but the list is the
+		// base form's.
+		std::size_t LeaveOffEffects(RE::TESBoundObject& a_object, RE::TBO_InstanceData* a_data, bool& a_shared)
+		{
+			a_shared = false;
+			const auto lists = ListsOf(a_object, a_data);
+			const auto list = lists.copy ? *lists.copy : nullptr;
+			if (!list || list->empty()) {
+				return 0;
+			}
+			std::vector<StandInGear::Enchantment> facts;
+			for (const auto enchantment : *list) {
+				facts.push_back(FactsOf(enchantment));
+			}
+			const auto plan = StandInGear::PlanEffects(lists.armor, facts, list == lists.base);
+			switch (plan.what) {
+			case StandInGear::Effects::kKeep:
+				return 0;
+			case StandInGear::Effects::kErase:
+				for (const auto index : plan.off) {  // highest first, so the others keep their places
+					list->erase(list->begin() + static_cast<std::ptrdiff_t>(index));
+				}
+				return plan.off.size();
+			case StandInGear::Effects::kDetach:
+				*lists.copy = nullptr;
+				return plan.off.size();
+			case StandInGear::Effects::kShared:
+				a_shared = true;
+				return 0;
+			}
+			return 0;
+		}
+
+		// The item's record's own object effect (TESEnchantableForm: a record's EITM) when the stand-in would not keep it
+		// (StandInGear::Keeps), or null. No mod added it, so LeaveOffEffects does not reach it: where the engine applies it
+		// from on an equip is not read yet. Said in the log (Give) and shown by the equipped dev command.
+		const RE::EnchantmentItem* RecordEffectOf(const RE::TESBoundObject& a_object)
+		{
+			const RE::TESEnchantableForm* form = nullptr;
+			if (a_object.GetFormType() == RE::ENUM_FORM_ID::kARMO) {
+				form = a_object.As<RE::TESObjectARMO>();
+			} else if (a_object.GetFormType() == RE::ENUM_FORM_ID::kWEAP) {
+				form = a_object.As<RE::TESObjectWEAP>();
+			}
+			const auto enchantment = form ? form->formEnchanting : nullptr;
+			return enchantment && !StandInGear::Keeps(a_object.GetFormType() == RE::ENUM_FORM_ID::kARMO, FactsOf(enchantment)) ? enchantment : nullptr;
+		}
+
 		// Gives the actor one of the item built as their copy is: with the mods of theirs that are here
 		// (StandInGear::Buildable), or, none, with the item's default combination. The console's additem has the engine
 		// roll the item's object template for the actor's level (a stock 10mm showed up on a friend's stand-in with a
 		// long barrel). Here the instance extra is made first, as the engine's own instancing makes it (the mods, then the
 		// instance data they make), and the item goes in with it: a copy that comes with its instance extra keeps it, as
 		// an item handed to a companion keeps its mods. An item with neither mods nor templates is given by the console
-		// as before.
-		void Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods)
+		// as before, unless a_outfit: then it goes in with the mark of that outfit (ExtraOutfitItem, the outfit's ID, as the
+		// engine's ExtraDataList::SetOutfitItemExtra makes it), one of the actor's outfit's items to the engine
+		// (RolledGear.h: an actor with none of them has its outfit rolled again). a_direct: never by the console (it lands
+		// a moment later), always through AddInventoryItem. The stack's extra data it went in with when that stack is in the
+		// actor's inventory now (a take of the item can spare it), else nullptr. A friend's stand-in's copy goes without the
+		// effects that would act here (LeaveOffEffects); an NPC copy dressed as its owner's NPC (WearRolled) keeps its own, as
+		// that NPC is one of this game's.
+		const RE::ExtraDataList* Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, std::uint32_t a_outfit = 0, bool a_direct = false)
 		{
+			const bool standIn = Puppets::IsPuppet(a_actor);
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			RE::TESBoundObject* object = nullptr;
 			if (form && form->GetFormType() == RE::ENUM_FORM_ID::kWEAP) {
@@ -625,26 +932,78 @@ namespace Equipment
 					attached = 0;
 				}
 			}
-			if (!object || (!instance && object->objectTemplate.items.empty())) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), a_item).c_str());
-				return;
+			if (!object || (!instance && object->objectTemplate.items.empty() && a_outfit == 0 && !a_direct)) {
+				if (const auto record = object && standIn ? RecordEffectOf(*object) : nullptr; record && recordEffectSaid.Fresh(a_item)) {
+					REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} carries an effect of its own record ({:08X} '{}'), with no instance data on the copy: it may "
+							  "run here on the stand-in",
+						a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), record->GetFormID(), RE::TESFullName::GetFullName(*record));
+				}
+				ConsoleQueue::Run(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), a_item));
+				return nullptr;
 			}
 			RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
-			if (StandInGear::IsPlain(a_mods)) {
+			std::size_t                            effectsOff = 0;
+			bool                                   shared = false;
+			bool                                   hasData = false;
+			if (a_outfit != 0) {
+				extra->AddExtra(new RE::ExtraOutfitItem(a_outfit));  // the list owns it from here
+			}
+			if (StandInGear::IsPlain(a_mods) || (!instance && object->objectTemplate.items.empty())) {
 				// Theirs is a plain piece: given as it is, not with the default combination, which may be an armored one here.
+				// Or the item has no combinations at all (a raider's underwear, a hood): nothing to build.
 			} else if (instance) {
 				RE::BSTSmartPointer<RE::TBO_InstanceData> data;
 				instance->CreateBaseInstanceData(*object, data);
 				extra->AddExtra(instance.release());  // the list owns it from here
 				if (data) {
+					hasData = true;
+					effectsOff = standIn ? LeaveOffEffects(*object, data.get(), shared) : 0;
 					extra->AddExtra(new RE::ExtraInstanceData(object, data));
+				} else if (standIn && noInstanceSaid.Fresh(a_item)) {
+					// Built later by the engine, if at all, from the mods: with any effects they add, which this never saw.
+					REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} with {} of their mods, but the engine made no instance data for it: effects those mods add "
+							  "are not left off it",
+						a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), attached);
 				}
 			} else {
 				RE::BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra(*object, *extra, nullptr, true);
+				if (const auto made = extra->GetByType<RE::ExtraInstanceData>(); made && made->data) {
+					hasData = true;
+					effectsOff = standIn ? LeaveOffEffects(*object, made->data.get(), shared) : 0;
+				}
+			}
+			if (shared && sharedListSaid.Fresh(a_item)) {
+				REX::WARN("Equipment: {:08X} '{}' on stand-in {:08X}: its copy lists the base form's own effects, some of which would act here; left as they are (the "
+						  "base form's list is every copy's)",
+					a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID());
+			}
+			if (const auto record = standIn ? RecordEffectOf(*object) : nullptr; record && recordEffectSaid.Fresh(a_item)) {
+				REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} carries an effect of its own record ({:08X} '{}'), {}: it may run here on the stand-in (only the "
+						  "effects its copy's mods add are left off)",
+					a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), record->GetFormID(), RE::TESFullName::GetFullName(*record),
+					hasData ? "with instance data" : "with no instance data on the copy");
 			}
 			a_actor->AddInventoryItem(object, extra, 1, nullptr, nullptr, nullptr);
-			REX::INFO("Equipment: {:08X} given to {:08X} with {} ({} of {} found here)", a_item, a_actor->GetFormID(), attached ? "their mods" : "its default mods", attached,
-				a_mods ? a_mods->mods.size() : 0);
+			REX::INFO("Equipment: {:08X} given to {:08X} with {} ({} of {} found here){}{}", a_item, a_actor->GetFormID(), attached ? "their mods" : "its default mods", attached,
+				a_mods ? a_mods->mods.size() : 0, a_outfit != 0 ? std::format(", marked as its outfit {:08X}'s", a_outfit) : std::string{},
+				effectsOff ? std::format(", without {} effect(s) that would act here", effectsOff) : std::string{});
+			// Looked for while this function still holds the extra data, so the address can be no other's.
+			const auto list = a_actor->inventoryList;
+			if (!list) {
+				return nullptr;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (entry.object != object) {
+					continue;
+				}
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (stack->extra.get() == extra.get()) {
+						return extra.get();
+					}
+				}
+			}
+			return nullptr;
 		}
 
 		// Gives the actor its copy of one of their items as StandInGear::ChooseCopy says, and equips it, unless it wears a
@@ -691,16 +1050,681 @@ namespace Equipment
 				Give(a_actor, a_item, theirs);
 			}
 			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, a_item).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, a_item));
 			return false;
 		}
 	}
 
+	std::optional<std::vector<std::uint32_t>> ReadCarried(RE::Actor* a_actor)
+	{
+		const auto list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list) {
+			return std::nullopt;  // no inventory made yet: nothing to say of it
+		}
+		std::vector<std::uint32_t> items;
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				const auto object = item.object;
+				if (!object || !object->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) || item.GetCount() == 0 || GearReport::MadeAtRuntime(object->GetFormID())) {
+					continue;
+				}
+				bool worn = false;
+				for (auto stack = item.stackData.get(); stack && !worn; stack = stack->nextStack.get()) {
+					worn = stack->IsEquipped();
+				}
+				if (!worn) {
+					items.push_back(object->GetFormID());
+				}
+			}
+		}
+		std::ranges::sort(items);
+		items.erase(std::unique(items.begin(), items.end()), items.end());
+		if (items.size() > Protocol::MAX_EQUIPMENT) {
+			return std::nullopt;
+		}
+		return items;
+	}
+
+	namespace
+	{
+		// RolledGear::Walk's view of the game's forms: an NPC leads to its outfits, its inventory's entries and its templates;
+		// an outfit to its items; a leveled list (items or NPCs) to its entries, the script-added ones too; an armor piece or
+		// a weapon is a leaf.
+		RolledGear::Node LookGear(std::uint32_t a_id)
+		{
+			RolledGear::Node node;
+			const auto       form = RE::TESForm::GetFormByID(a_id);
+			if (!form) {
+				return node;
+			}
+			const auto add = [&](const RE::TESForm* a_next) {
+				if (a_next) {
+					node.next.push_back(a_next->GetFormID());
+				}
+			};
+			const auto entries = [&](const RE::TESLeveledList& a_list) {
+				LeveledEntries::Each(a_list.leveledLists, a_list.baseListCount, [&](const auto& a_entry) { add(a_entry.form); });
+				LeveledEntries::Each(a_list.scriptAddedLists, a_list.scriptListCount, [&](const auto a_entry) {
+					if (a_entry) {
+						add(a_entry->form);
+					}
+				});
+			};
+			switch (form->GetFormType()) {
+			case RE::ENUM_FORM_ID::kARMO:
+			case RE::ENUM_FORM_ID::kWEAP:
+				node.kind = RolledGear::Kind::kItem;
+				break;
+			case RE::ENUM_FORM_ID::kNPC_:
+				if (const auto npc = form->As<RE::TESNPC>()) {
+					node.kind = RolledGear::Kind::kNpc;
+					add(npc->defOutfit);
+					add(npc->sleepOutfit);
+					static_cast<const RE::TESContainer*>(npc)->ForEachContainerObject([&](RE::ContainerObject& a_entry) {
+						add(a_entry.obj);
+						return true;
+					});
+					add(npc->baseTemplateForm);
+					if (npc->templateForms) {
+						for (std::size_t i = 0; i < Protocol::IDENTITY_TEMPLATES; ++i) {
+							add(npc->templateForms[i]);
+						}
+					}
+				}
+				break;
+			case RE::ENUM_FORM_ID::kOTFT:
+				if (const auto outfit = form->As<RE::BGSOutfit>()) {
+					node.kind = RolledGear::Kind::kOutfit;
+					for (const auto item : outfit->outfitItems) {
+						add(item);
+					}
+				}
+				break;
+			case RE::ENUM_FORM_ID::kLVLI:
+				if (const auto list = form->As<RE::TESLevItem>()) {
+					node.kind = RolledGear::Kind::kLeveled;
+					entries(*list);
+				}
+				break;
+			case RE::ENUM_FORM_ID::kLVLN:
+				if (const auto list = form->As<RE::TESLevCharacter>()) {
+					node.kind = RolledGear::Kind::kLeveled;
+					entries(*list);
+				}
+				break;
+			default:
+				break;
+			}
+			return node;
+		}
+
+		// The outfits the engine knows the actor by (RolledGear::Outfits): its NPC's default and sleep outfits, and when its
+		// NPC has no default outfit and takes its inventory from a template, the first template's along the chain that has one
+		// (a leveled template is a roll this game made already: the actor's own NPC carries it).
+		RolledGear::Outfits OutfitsOf(RE::Actor* a_actor)
+		{
+			RolledGear::Outfits out;
+			const auto          base = a_actor ? a_actor->GetObjectReference() : nullptr;
+			const auto          npc = base && base->GetFormType() == RE::ENUM_FORM_ID::kNPC_ ? static_cast<RE::TESNPC*>(base) : nullptr;
+			if (!npc) {
+				return out;
+			}
+			out.def = npc->defOutfit ? npc->defOutfit->GetFormID() : 0;
+			out.sleep = npc->sleepOutfit ? npc->sleepOutfit->GetFormID() : 0;
+			constexpr std::size_t INVENTORY_TEMPLATE = 8;  // ACTOR_BASE_DATA::TEMPLATE_USE_FLAG::kInventory's bit
+			static_assert(INVENTORY_TEMPLATE < Protocol::IDENTITY_TEMPLATES);
+			constexpr int         MAX_DEPTH = 8;
+			const RE::TESNPC*     at = npc;
+			for (int depth = 0; out.def == 0 && out.templated == 0 && at && depth < MAX_DEPTH; ++depth) {
+				if (!at->actorData.templateUseFlags.all(RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG::kInventory)) {
+					break;
+				}
+				RE::TESForm* next = at->templateForms ? at->templateForms[INVENTORY_TEMPLATE] : nullptr;
+				if (!next) {
+					next = at->baseTemplateForm;
+				}
+				at = next ? next->As<RE::TESNPC>() : nullptr;
+				if (at && at->defOutfit) {
+					out.templated = at->defOutfit->GetFormID();
+				}
+			}
+			return out;
+		}
+
+		// The outfit IDs the marks on the actor's stacks carry (ExtraOutfitItem), each once.
+		std::vector<std::uint32_t> MarksOn(RE::Actor* a_actor)
+		{
+			std::vector<std::uint32_t> out;
+			const auto                 list = a_actor ? a_actor->inventoryList : nullptr;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					const auto mark = stack->extra ? stack->extra->GetByType<RE::ExtraOutfitItem>() : nullptr;
+					if (mark && mark->outfit != 0 && !std::ranges::contains(out, mark->outfit)) {
+						out.push_back(mark->outfit);
+					}
+				}
+			}
+			return out;
+		}
+
+		// The ID of the outfit whose mark the actor's items carry to the engine (RolledGear::MarkOutfit), or 0.
+		std::uint32_t OutfitOf(RE::Actor* a_actor)
+		{
+			return RolledGear::MarkOutfit(OutfitsOf(a_actor), MarksOn(a_actor));
+		}
+
+		// The outfit the stack's mark names (ExtraOutfitItem), 0 for none.
+		std::uint32_t MarkOf(const RE::BGSInventoryItem::Stack& a_stack)
+		{
+			const auto mark = a_stack.extra ? a_stack.extra->GetByType<RE::ExtraOutfitItem>() : nullptr;
+			return mark ? mark->outfit : 0;
+		}
+
+		// What the actor carries of armor and weapons, one entry an item (its stacks together). a_outfit: the outfit whose
+		// mark counts as its own (Held::outfit); any other outfit's is Held::otherMark.
+		std::vector<RolledGear::Held> HeldBy(RE::Actor* a_actor, std::uint32_t a_outfit)
+		{
+			std::vector<RolledGear::Held> out;
+			const auto                    list = a_actor ? a_actor->inventoryList : nullptr;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || !entry.object->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) || entry.GetCount() == 0) {
+					continue;
+				}
+				const auto id = entry.object->GetFormID();
+				auto       it = std::ranges::find(out, id, &RolledGear::Held::item);
+				if (it == out.end()) {
+					out.push_back({ .item = id, .count = 0 });
+					it = std::prev(out.end());
+				}
+				it->count += entry.GetCount();
+				const RE::BGSInventoryItem::Stack* copy = entry.stackData.get();
+				bool                               worn = false;
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (stack->IsEquipped() && !worn) {
+						copy = stack;
+						worn = true;
+					}
+					it->quest = it->quest || InventoryStacks::QuestItem(stack->extra.get());
+					const auto mark = MarkOf(*stack);
+					it->outfit = it->outfit || (mark != 0 && mark == a_outfit);
+					it->otherMark = it->otherMark || (mark != 0 && mark != a_outfit);
+				}
+				if (!it->mods || worn) {
+					const auto instance = copy ? InstanceOf(*copy) : nullptr;
+					it->mods = instance ? ModsOn(*instance) : std::vector<Protocol::ItemMod>{};
+				}
+				it->worn = it->worn || worn;
+			}
+			return out;
+		}
+
+		// How many of a_item the actor holds.
+		std::uint32_t CountOf(RE::Actor* a_actor, std::uint32_t a_item)
+		{
+			const auto list = a_actor ? a_actor->inventoryList : nullptr;
+			if (!list) {
+				return 0;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			std::uint32_t      count = 0;
+			for (auto& entry : list->data) {
+				if (entry.object && entry.object->GetFormID() == a_item) {
+					count += entry.GetCount();
+				}
+			}
+			return count;
+		}
+
+		std::string ListOf(const std::vector<std::uint32_t>& a_items)
+		{
+			std::string out;
+			for (const auto item : a_items) {
+				out += std::format("{}{:08X}", out.empty() ? "" : ",", item);
+			}
+			return out.empty() ? "-" : out;
+		}
+
+		// ", took N of X" for each throwable it held more of than the owner's NPC (RolledGear::Plan::trim), else nothing.
+		std::string TrimsOf(const RolledGear::Plan& a_plan)
+		{
+			std::string out;
+			for (const auto& trim : a_plan.trim) {
+				out += std::format(", took {} of {:08X}", trim.count, trim.item);
+			}
+			return out;
+		}
+
+		std::uint32_t rolledSaid = 0;  // dressings logged this run
+		constexpr std::uint32_t ROLLED_SAID_MAX = 64;
+
+		// The items a copy's own leveled sources can give (RolledGear::Walk), by our reference, kept while its NPC is the same:
+		// the walk looks at a few hundred forms, and a dressed copy is looked at again every few seconds (RolledCheck).
+		struct Reached
+		{
+			std::uint32_t     npc = 0;
+			RolledGear::Reach reach;
+		};
+		std::unordered_map<std::uint32_t, Reached> reached;
+		constexpr std::size_t                      REACHED_MAX = 512;
+
+		void ClearReached()
+		{
+			reached.clear();
+		}
+
+		// What the dressings put on each copy a moment ago (RolledGear::Landing): a queued equip lands later, and the next
+		// dressing (a gun's new copy 300 ms on) would put it on again.
+		RolledGear::Landing landing;
+
+		void ClearLanding()
+		{
+			landing.Clear();
+		}
+
+		RolledGear::Owner OwnerOf(const Protocol::NpcEquipment& a_report)
+		{
+			return { a_report.items, a_report.carried, a_report.mods, a_report.counts };
+		}
+
+		// Some of the item out, a_count at most, its quest stacks kept, with the engine's own RemoveItem. How many went.
+		std::uint32_t TakeSome(RE::Actor* a_actor, std::uint32_t a_item, std::uint32_t a_count)
+		{
+			std::uint32_t taken = 0;
+			for (int i = 0; i < InventoryStacks::MAX_STACKS && taken < a_count; ++i) {
+				auto found = InventoryStacks::FindStack(a_actor, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) {
+					return a_object->GetFormID() == a_item && !InventoryStacks::QuestItem(a_extra);
+				});
+				if (!found || found->count <= 0) {
+					break;
+				}
+				found->count = static_cast<std::int32_t>((std::min)(static_cast<std::uint32_t>(found->count), a_count - taken));
+				InventoryStacks::RemoveStack(a_actor, *found);
+				taken += static_cast<std::uint32_t>(found->count);
+			}
+			return taken;
+		}
+
+		// A copy of the reach (the cache may be cleared by the next walk).
+		RolledGear::Reach ReachOf(RE::Actor* a_actor)
+		{
+			const auto id = a_actor->GetFormID();
+			const auto base = a_actor->GetObjectReference();
+			const auto npc = base ? base->GetFormID() : 0;
+			if (const auto it = reached.find(id); it != reached.end() && it->second.npc == npc) {
+				return it->second.reach;
+			}
+			// What its own game could have rolled for it: its own NPC (a leveled one's is the roll its game made), and for a
+			// leveled one the NPC it was placed as and the roll's templates.
+			std::vector<RolledGear::Root> roots;
+			const auto                    leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+			if (npc != 0) {
+				roots.push_back({ npc, leveled != nullptr });
+			}
+			if (leveled) {
+				if (leveled->originalBase) {
+					roots.push_back({ leveled->originalBase->GetFormID(), false });
+				}
+				for (const auto slot : leveled->templates) {
+					if (slot) {
+						roots.push_back({ slot->GetFormID(), true });
+					}
+				}
+			}
+			if (reached.size() >= REACHED_MAX) {
+				reached.clear();  // copies come and go; the next look walks again
+			}
+			auto reach = RolledGear::Walk(roots, LookGear);
+			reached[id] = { npc, reach };
+			return reach;
+		}
+
+		// A dressing planned: what the copy holds, and what to do (RolledGear::Make).
+		struct Planned
+		{
+			std::vector<RolledGear::Held> held;
+			RolledGear::Plan              plan;
+			RolledGear::Unexplained       odd;  // what still differs with no rule to say why (RolledGear::Unexplain), for `gear`
+		};
+
+		// The dressing that makes a_actor match a_report (RolledGear::Make), from what it carries now. a_outfit: the outfit
+		// whose mark its items carry (OutfitOf). In a power armor frame only what goes in its hands is dressed
+		// (GearPlan::InHands): its armor is left as it is, and dressed once it is out (CheckRolled looks again).
+		Planned PlanRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given, const RolledGear::Reach& a_reach,
+			std::uint32_t a_outfit)
+		{
+			const bool inFrame = InPowerArmor(a_actor);
+			const auto owner = OwnerOf(a_report);
+			Planned    out{ HeldBy(a_actor, a_outfit), {}, {} };
+			for (auto& item : out.held) {
+				item.given = std::ranges::contains(a_given, item.item);
+				// A grenade, mine or molotov of its own lists: the gear an NPC spends (RolledGear::Held::spent).
+				item.spent = a_reach.Has(item.item) && IsThrowable(RE::TESForm::GetFormByID(item.item));
+			}
+			// What a dressing put on a moment ago reads as on (a queued equip lands later): not put on twice.
+			landing.Apply(a_actor->GetFormID(), out.held, RolledGear::Landing::Clock::now());
+			const auto wearable = [inFrame](std::uint32_t a_item) {
+				const auto form = RE::TESForm::GetFormByID(a_item);
+				return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form) &&
+				       (!inFrame || GearPlan::InHands(SlotsOf(a_item)));
+			};
+			// What an earlier dressing gave it, or found it holding of the owner's, is its own from then on (a_given,
+			// RolledGear::Rollable, RolledGear::Matched): left as it is, never given again.
+			const auto rolled = [&](std::uint32_t a_item) { return RolledGear::Rollable(a_reach, a_given, a_item); };
+			// An armor piece may carry its outfit's mark (an outfit holds armor and leveled lists of armor), when it has an outfit.
+			const auto outfitPiece = [&](std::uint32_t a_item) {
+				const auto form = a_outfit != 0 ? RE::TESForm::GetFormByID(a_item) : nullptr;
+				return form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO;
+			};
+			out.plan = RolledGear::Make(owner, out.held, rolled, wearable, SlotsOf, InHand, ModHere, outfitPiece);
+			out.odd = RolledGear::Unexplain(owner, out.held, rolled, [&](std::uint32_t a_item) { return a_reach.Has(a_item); }, wearable, SlotsOf);
+			return out;
+		}
+
+		// In a power armor frame too, in its hands (PlanRolled): a copy left alone there kept its own roll's gun for good, as
+		// its owner's NPC got in a frame before our copy's dressing, or our game placed it in one (specs/tla NpcGear).
+		bool MayDressRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
+		{
+			return a_actor && a_report.rolledRead && !a_actor->IsDead(false);
+		}
+
+		// Out there and then, every stack of a_item but a quest's (and a_spare, the stack this dressing just gave of it), with
+		// the engine's own RemoveItem (InventoryStacks), which unequips it: the console's removeitem lands a moment later. How
+		// many stacks went.
+		std::uint32_t TakeAll(RE::Actor* a_actor, std::uint32_t a_item, const RE::ExtraDataList* a_spare)
+		{
+			return InventoryStacks::RemoveAllBut(a_actor, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) {
+				return a_object->GetFormID() != a_item || InventoryStacks::QuestItem(a_extra) || (a_spare && a_extra == a_spare);
+			});
+		}
+	}
+
+	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given)
+	{
+		Rolled out;
+		if (!MayDressRolled(a_actor, a_report) || !MayChange(a_actor, OwnGear::Change::kDressCopy) || !ReadyForItems(a_actor, "WearRolled")) {
+			return out;
+		}
+		MainThread::Assert("Equipment::WearRolled");
+		out.ready = true;
+		const WorkMark done{ a_actor };
+		const auto     id = a_actor->GetFormID();
+		const auto     outfit = OutfitOf(a_actor);
+		const auto     reach = ReachOf(a_actor);
+		out.cut = reach.cut;
+		const auto planned = PlanRolled(a_actor, a_report, a_given, reach, outfit);
+		const auto& held = planned.held;
+		const auto& plan = planned.plan;
+		out.changed = plan.Changes();
+		out.later = plan.later;
+
+		// Gives first, the marked ones first (RolledGear::Order): the copy is never without one of its outfit's items in
+		// between, or the engine could roll the outfit again. A swapped item goes in through the engine's AddInventoryItem,
+		// so its take can spare the stack just given.
+		std::unordered_map<std::uint32_t, const RE::ExtraDataList*> fresh;
+		// Always through AddInventoryItem (a_direct): the console's additem lands a moment later, after the equip below has
+		// looked for the item.
+		const auto give = [&](std::uint32_t a_item, bool a_marked) {
+			if (const auto stack = Give(a_actor, a_item, StandInGear::ModsOf(a_report.mods, a_item), a_marked ? outfit : 0, true)) {
+				fresh[a_item] = stack;
+			}
+		};
+		const auto now = RolledGear::Landing::Clock::now();
+		for (const auto& move : RolledGear::Order(plan)) {
+			switch (move.kind) {
+			case RolledGear::Move::Kind::kGive:
+				give(move.item, move.marked);
+				if (!std::ranges::contains(a_given, move.item)) {
+					a_given.push_back(move.item);
+				}
+				++out.given;
+				break;
+			case RolledGear::Move::Kind::kTake:
+				{
+					if (move.count != 0) {
+						// More of a throwable than the owner's NPC holds (RolledGear::Plan::trim).
+						out.taken += TakeSome(a_actor, move.item, move.count) != 0 ? 1 : 0;
+						break;
+					}
+					// Off first, without the engine's sound (RemoveItem takes a worn one off as it goes, as the engine does).
+					if (!move.spare) {
+						UnequipQuietly(a_actor, move.item);
+					}
+					const auto spare = move.spare ? fresh.find(move.item) : fresh.end();
+					const auto taken = TakeAll(a_actor, move.item, spare != fresh.end() ? spare->second : nullptr);
+					out.taken += taken != 0 ? 1 : 0;
+					// The engine may have merged the new stack into another or copied its extra data: then the take went with
+					// it, and it is given again (unmarked moments are the lesser harm than a copy without the owner's piece).
+					if (const auto left = move.spare ? CountOf(a_actor, move.item) : 0; move.spare && left == 0) {
+						REX::WARN("Equipment: {:08X}'s new {:08X} went with its old one; given again", id, move.item);
+						Give(a_actor, move.item, StandInGear::ModsOf(a_report.mods, move.item), std::ranges::contains(plan.outfit, move.item) ? outfit : 0, true);
+					} else if (left > 1) {
+						// The new stack merged into an old one (the spared stack held both): the copy holds two.
+						REX::WARN("Equipment: {:08X} holds {} of {:08X} after its swap; its new one may have merged into an old stack", id, left, move.item);
+					}
+					break;
+				}
+			case RolledGear::Move::Kind::kUnequip:
+				++(UnequipOnCopy(a_actor, move.item) ? quietEquips : loudEquips);
+				++out.unequipped;
+				break;
+			case RolledGear::Move::Kind::kEquip:
+				// Without the engine's sound (EquipOnCopy), and read as on by the next dressing until it lands.
+				++(EquipOnCopy(a_actor, move.item) ? quietEquips : loudEquips);
+				landing.Note(id, move.item, now);
+				++out.equipped;
+				break;
+			}
+		}
+		if (!InPowerArmor(a_actor)) {
+			HoldThrowable(a_actor, a_report.items);  // as Wear: not in a frame
+		}
+		// What it holds of the owner's now is its own from here on (RolledGear::Matched): a pickpocket's take of it is never given back.
+		for (const auto item : RolledGear::Matched(OwnerOf(a_report), held, plan)) {
+			if (!std::ranges::contains(a_given, item)) {
+				a_given.push_back(item);
+			}
+		}
+		if (out.changed && rolledSaid < ROLLED_SAID_MAX) {
+			++rolledSaid;
+			REX::INFO("Equipment: {:08X} dressed as its owner's game rolled it (player {}): took {}, gave {} ({} of them as its outfit {:08X}'s), took off {}, put on {}{}{} (its own lists "
+					  "give {} items{})",
+				id, a_report.playerId, ListOf(plan.take), ListOf(plan.give), ListOf(plan.outfit), outfit, ListOf(plan.unequip), ListOf(plan.equip),
+				TrimsOf(plan), plan.later ? ", its gun's new copy given in a moment" : "", reach.items.size(), reach.cut ? ", the walk cut short" : "");
+		}
+		return out;
+	}
+
+	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given)
+	{
+		if (!MayDressRolled(a_actor, a_report) || !MayChange(a_actor, OwnGear::Change::kDressCopy) || !ReadyForItems(a_actor, "TakeRolledLeftovers")) {
+			return std::nullopt;
+		}
+		MainThread::Assert("Equipment::TakeRolledLeftovers");
+		const WorkMark done{ a_actor };
+		const auto     outfit = OutfitOf(a_actor);
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), outfit);
+		const auto& held = planned.held;
+		const auto& plan = planned.plan;
+		const auto    left = RolledGear::Leftovers(plan, OwnerOf(a_report), held);
+		std::uint32_t taken = 0;
+		for (const auto item : left.take) {
+			UnequipQuietly(a_actor, item);
+			taken += TakeAll(a_actor, item, nullptr) != 0 ? 1 : 0;
+		}
+		for (const auto& trim : left.trim) {
+			taken += TakeSome(a_actor, trim.item, trim.count) != 0 ? 1 : 0;
+		}
+		REX::INFO("Equipment: {:08X} given up on: took what its owner's has none of ({}), kept the rest as it is", a_actor->GetFormID(), ListOf(left.take));
+		return taken;
+	}
+
+	std::optional<std::string> RolledCheck(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given)
+	{
+		if (!MayDressRolled(a_actor, a_report) || !a_actor->Get3D()) {
+			return std::nullopt;
+		}
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), OutfitOf(a_actor));
+		const auto& plan = planned.plan;
+		if (plan.Empty()) {
+			return std::nullopt;
+		}
+		return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+	}
+
+	std::optional<std::string> RolledMatch(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given)
+	{
+		if (!MayDressRolled(a_actor, a_report) || !a_actor->Get3D()) {
+			return std::nullopt;
+		}
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), OutfitOf(a_actor));
+		const auto& plan = planned.plan;
+		if (!plan.Empty()) {
+			return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+		}
+		if (!planned.odd.Empty()) {
+			return std::format("it lacks {} and wears {} of its own, and a dressing would change nothing", ListOf(planned.odd.lacks), ListOf(planned.odd.extra));
+		}
+		return std::nullopt;
+	}
+
+	std::vector<std::uint32_t> RolledUnrolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
+	{
+		if (!a_actor || !a_report.rolledRead) {
+			return {};
+		}
+		const auto reach = ReachOf(a_actor);
+		return RolledGear::Unrolled(OwnerOf(a_report), HeldBy(a_actor, OutfitOf(a_actor)), [&](std::uint32_t a_item) { return reach.Has(a_item); });
+	}
+
+	std::pair<std::uint32_t, std::uint32_t> DressingEquips()
+	{
+		return { quietEquips, loudEquips };
+	}
+
+	std::vector<Protocol::ItemCount> ReadCounts(RE::Actor* a_actor)
+	{
+		std::vector<Protocol::ItemCount> out;
+		const auto                       list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list) {
+			return out;
+		}
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				const auto object = entry.object;
+				if (!object || !IsThrowable(object) || entry.GetCount() == 0 || GearReport::MadeAtRuntime(object->GetFormID())) {
+					continue;
+				}
+				const auto id = object->GetFormID();
+				auto       it = std::ranges::find(out, id, &Protocol::ItemCount::item);
+				if (it == out.end()) {
+					out.push_back({ id, 0 });
+					it = std::prev(out.end());
+				}
+				it->count = static_cast<std::uint16_t>((std::min)(static_cast<std::uint32_t>(it->count) + entry.GetCount(), std::uint32_t{ 0xFFFF }));
+			}
+		}
+		std::ranges::sort(out, {}, &Protocol::ItemCount::item);
+		if (out.size() > Protocol::MAX_EQUIPMENT) {
+			out.resize(Protocol::MAX_EQUIPMENT);
+		}
+		return out;
+	}
+
+	std::vector<std::uint32_t> ReadOutfitMarked(RE::Actor* a_actor)
+	{
+		std::vector<std::uint32_t> out;
+		const auto                 outfit = OutfitOf(a_actor);
+		const auto                 list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list || outfit == 0) {
+			return out;
+		}
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || entry.GetCount() == 0) {
+					continue;
+				}
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (MarkOf(*stack) == outfit) {
+						out.push_back(entry.object->GetFormID());
+						break;
+					}
+				}
+			}
+		}
+		std::ranges::sort(out);
+		out.erase(std::unique(out.begin(), out.end()), out.end());
+		return out;
+	}
+
+	std::uint32_t OutfitId(RE::Actor* a_actor)
+	{
+		return OutfitOf(a_actor);
+	}
+
+	std::string WornEffects(RE::Actor* a_actor)
+	{
+		std::string out;
+		const auto list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list) {
+			return out;
+		}
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				if (!item.object || !item.object->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP)) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (!stack->IsEquipped()) {
+						continue;
+					}
+					const auto extra = stack->extra ? stack->extra->GetByType<RE::ExtraInstanceData>() : nullptr;
+					const auto lists = ListsOf(*item.object, extra ? extra->data.get() : nullptr);
+					std::string count = "-";  // no instance data on the copy
+					if (lists.copy) {
+						count = std::to_string(*lists.copy ? (*lists.copy)->size() : 0);
+					}
+					const RE::TESEnchantableForm* form = item.object->GetFormType() == RE::ENUM_FORM_ID::kARMO ? static_cast<const RE::TESEnchantableForm*>(item.object->As<RE::TESObjectARMO>()) :
+					                                                                                              static_cast<const RE::TESEnchantableForm*>(item.object->As<RE::TESObjectWEAP>());
+					const auto record = form ? form->formEnchanting : nullptr;
+					out += std::format("{}{:08X}:{}{}", out.empty() ? "" : ",", item.object->GetFormID(), count, record ? std::format("+rec{:08X}", record->GetFormID()) : std::string{});
+					break;
+				}
+			}
+		}
+		// What the engine runs on the actor from an item it wears (an active effect whose source is armor or a gun):
+		// enchantment@item, whatever list it came from.
+		std::string active;
+		const auto effects = static_cast<RE::MagicTarget*>(a_actor)->GetActiveEffectList();
+		if (effects) {
+			for (const auto& effect : effects->data) {
+				const auto e = effect.get();
+				if (!e || !e->source || !e->source->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) || e->flags.any(RE::ActiveEffect::Flags::kDispelled)) {
+					continue;
+				}
+				active += std::format("{}{:08X}@{:08X}", active.empty() ? "" : ",", e->spell ? e->spell->GetFormID() : 0, e->source->GetFormID());
+			}
+		}
+		return out + " fromItems=" + active;
+	}
+
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
 	{
-		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn)) {
+		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_actor, "dressing")) {
 			return false;
 		}
+		const WorkMark done{ a_actor };
 		const auto id = a_actor->GetFormID();
 		const auto wearing = Read(a_actor);
 		bool       tookAway = false;
@@ -714,7 +1738,7 @@ namespace Equipment
 		// What it wears that they don't comes off, so the two look the same.
 		for (const auto worn : Read(a_actor)) {
 			if (!std::ranges::contains(a_items, worn)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", id, worn).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
 			}
 		}
 		HoldThrowable(a_actor, a_items);
@@ -831,16 +1855,18 @@ namespace Equipment
 
 	void PutOnForPick(RE::Actor* a_actor, std::uint32_t a_item)
 	{
-		if (a_actor && RE::TESForm::GetFormByID(a_item) && MayChange(a_actor, OwnGear::Change::kDressStandIn)) {
+		if (a_actor && RE::TESForm::GetFormByID(a_item) && MayChange(a_actor, OwnGear::Change::kDressStandIn) && ReadyForItems(a_actor, "PutOnForPick")) {
+			const WorkMark done{ a_actor };
 			PutOn(a_actor, a_item, {}, std::ranges::binary_search(Read(a_actor), a_item));
 		}
 	}
 
 	bool WearInArmor(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
 	{
-		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn)) {
+		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_actor, "dressing")) {
 			return false;
 		}
+		const WorkMark done{ a_actor };
 		const auto id = a_actor->GetFormID();
 		const auto pieceOrWeapon = [](const RE::TESForm* a_form) { return a_form && (a_form->Is(RE::ENUM_FORM_ID::kWEAP) || IsPowerArmorPiece(a_form)); };
 		// What it has on already is left alone, as in Wear: its gun is not equipped over again on a change that keeps it
@@ -855,7 +1881,7 @@ namespace Equipment
 		}
 		for (const auto worn : Read(a_actor)) {
 			if (pieceOrWeapon(RE::TESForm::GetFormByID(worn)) && !std::ranges::contains(a_items, worn)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", id, worn).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
 			}
 		}
 		HoldThrowable(a_actor, a_items);
@@ -875,31 +1901,46 @@ namespace Equipment
 		return handle.get();
 	}
 
-	bool SwitchIntoPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame)
+	std::uint8_t PowerArmorState(const RE::Actor* a_actor)
+	{
+		if (!a_actor || !a_actor->extraList) {
+			return 7;
+		}
+		static REL::Relocation<std::uint8_t (*)(RE::ExtraDataList*)> state{ GET_POWER_ARMOR_STATE };
+		return state(a_actor->extraList.get());
+	}
+
+	bool SwitchIntoPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, bool a_keepItems)
 	{
 		if (!a_actor || !a_frame || InPowerArmor(a_actor) || !IsPowerArmorFrame(a_frame->GetObjectReference())) {
 			return false;
 		}
-		// Only a stand-in, and only into a copy this game placed for it: the switch-in empties the frame and moves its
-		// items onto the actor.
-		if (!MayChange(a_actor, OwnGear::Change::kDressStandIn) || !MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
+		// Only a stand-in, or a mirror (MirrorFrames), and only into a copy this game placed for it: the switch-in moves the
+		// frame's items onto the actor.
+		const bool mirror = Puppets::IsRegistered(a_actor) && !Puppets::IsPuppet(a_actor);
+		if (!MayChange(a_actor, mirror ? OwnGear::Change::kDressCopy : OwnGear::Change::kDressStandIn) || !MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
 			return false;
+		}
+		if (a_keepItems && !mirror) {
+			return false;  // a stand-in's copy is always emptied: its pieces go on after (Outfit)
 		}
 		MainThread::Assert("Equipment::SwitchIntoPowerArmor");
 		// Empty, so that what goes on is only what the actor is told to wear: the switch-in below moves the frame's items
 		// onto the actor. Emptied here and now, stack by stack, with the engine's own RemoveItem (InventoryStacks), as
 		// FrameLoans empties a lent frame's copy: the console's removeallitems empties the reference a moment after it is
 		// called, by then the switch-in had moved whatever the frame held onto the actor. A quest's item stays.
-		if (a_frame->inventoryList) {
+		if (a_keepItems) {
+			// A mirror's copy, filled with its owner's pieces as it was placed (MirrorFrames): they go on with the switch-in.
+		} else if (a_frame->inventoryList) {
 			if (const auto emptied = InventoryStacks::RemoveAllBut(a_frame, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); }); emptied > 0) {
 				REX::INFO("Equipment: {} stacks taken out of frame copy {:08X} before {:08X} gets in", emptied, a_frame->GetFormID(), a_actor->GetFormID());
 			}
 		} else {
 			// Never looked into: there is nothing to take out stack by stack, and the switch-in fills it from its base's
-			// container (a loot frame's pieces) as the actor gets in. The copy was emptied with the console as it was placed
-			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the console's emptying as before.
-			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the console", a_frame->GetFormID(), a_actor->GetFormID());
-			RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_frame->GetFormID()).c_str());
+			// container (a loot frame's pieces) as the actor gets in. The copy was emptied as it was placed
+			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the engine's RemoveAllItems here.
+			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the engine's RemoveAllItems", a_frame->GetFormID(), a_actor->GetFormID());
+			InventoryStacks::MoveAll(a_frame);  // now, before the switch-in: its list made from the base and cleared
 		}
 		// The actor's own: the engine's switch-in sounds the steal alarm when the frame, or else its cell, has an owner the
 		// actor is not. It gives a frame to the NPC getting out of it in the same way.
@@ -912,20 +1953,114 @@ namespace Equipment
 		return PowerArmorFrameOf(a_actor).get() == a_frame;
 	}
 
+	bool PowerArmorPreloadPending(RE::Actor* a_actor)
+	{
+		if (!a_actor || !a_actor->extraList) {
+			return false;
+		}
+		static REL::Relocation<RE::BSExtraData* (*)(RE::ExtraDataList*, std::uint8_t)> getExtra{ GET_EXTRA_DATA };
+		static REL::Relocation<bool (*)(RE::BSExtraData*)>                              ready{ ANIM_GRAPH_PRELOAD_READY };
+		const auto preload = getExtra(a_actor->extraList.get(), EXTRA_ANIM_GRAPH_PRELOAD);
+		return preload && !ready(preload);
+	}
+
+	ExitResult SwitchOutOfPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, std::chrono::milliseconds a_wait)
+	{
+		if (!a_actor || !a_frame || !InPowerArmor(a_actor) || PowerArmorFrameOf(a_actor).get() != a_frame) {
+			return ExitResult::kRefused;
+		}
+		// Only a mirror, and only out of a copy this game placed for it.
+		if (!Puppets::IsRegistered(a_actor) || Puppets::IsPuppet(a_actor) || !MayChange(a_actor, OwnGear::Change::kDressCopy) ||
+			!MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
+			return ExitResult::kRefused;
+		}
+		// Never a body: the engine leaves a dead, dying or ragdolled actor in its frame (MirrorFrames::Down).
+		if (const auto& life = static_cast<RE::ActorState&>(*a_actor);
+			MirrorFrames::Down(a_actor->IsDead(false), static_cast<std::int32_t>(life.lifeState), static_cast<std::uint32_t>(life.knockState))) {
+			return ExitResult::kRefused;
+		}
+		const auto first = PowerArmorState(a_actor);
+		if (first < 2 || first > 5) {
+			return ExitResult::kRefused;  // getting in (an exit begins only from in), or not in one the engine has
+		}
+		// No process at all: nothing the engine's exit is ever run on (its cell unloaded leaves an actor a low one, the
+		// engine's own way out for an actor that is not high, run below as it runs it).
+		if (!a_actor->currentProcess) {
+			return ExitResult::kRefused;
+		}
+		MainThread::Assert("Equipment::SwitchOutOfPowerArmor");
+		// An anim graph preload of its (ExtraAnimGraphPreload) still loading on the background loader thread: nothing is begun
+		// or carried on over it. The transfer changes the race and the 3D that load reads, and the finish destroys the extra,
+		// which waits on the loader: run over a load still going they crashed the loader thread and hung the game (1.11.240,
+		// a mirror's exit at a session end). Waited on here for at most a_wait (a save, a load, the session's end), else
+		// tried again on a later frame.
+		if (PowerArmorPreloadPending(a_actor)) {
+			const auto until = std::chrono::steady_clock::now() + a_wait;
+			while (PowerArmorPreloadPending(a_actor) && std::chrono::steady_clock::now() < until) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			if (PowerArmorPreloadPending(a_actor)) {
+				return ExitResult::kWaiting;
+			}
+		}
+		static REL::Relocation<void (*)(RE::Actor*)>                       begin{ BEGIN_POWER_ARMOR_EXIT };
+		static REL::Relocation<void (*)(RE::Actor*, std::int32_t)>         step{ POWER_ARMOR_EXIT_STEP };
+		static REL::Relocation<void (*)(RE::Actor*, std::int32_t)>         finish{ POWER_ARMOR_EXIT_FINISH };
+		static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, bool)> update3d{ UPDATE_3D_MODEL };
+		static REL::Relocation<bool*>                                      preloadExit{ PRELOAD_PA_EXIT };
+		// The level the steps are run at: 1, middle-high, the engine's own for an actor near but not high (no exit animation,
+		// the actor set down where it stands); a lower process at its own, as the engine runs it.
+		const auto         process = a_actor->currentProcess;
+		const std::int32_t own = process ? static_cast<std::int32_t>(process->processLevel) : 3;
+		const std::int32_t level = own < 1 ? 1 : own;
+		const bool         hadBadPosition = a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition);
+		if (first == 2) {
+			// Begun without the preload of its own 3D the engine makes for a high actor's exit (bPreloadPAExit, the game's
+			// setting, off for this one call on the main thread and put back at once): with none, the step goes straight on to
+			// the transfer, the engine's own way for an actor that is not high, or with the setting off.
+			const bool was = *preloadExit;
+			*preloadExit = false;
+			begin(a_actor);  // state 3; below middle-high the engine takes it through the rest here (2219448 at its own level)
+			*preloadExit = was;
+		}
+		// The engine's step, as its update runs it each frame: from 3 (or 4) the transfer, or 4 while a preload loads (none was
+		// made above; one there already had loaded, waited on above). The transfer is never called over a load.
+		if (InPowerArmor(a_actor) && (PowerArmorState(a_actor) == 3 || PowerArmorState(a_actor) == 4)) {
+			step(a_actor, level);
+		}
+		if (InPowerArmor(a_actor) && PowerArmorState(a_actor) == 5) {
+			finish(a_actor, level);
+		}
+		// The finish marks the actor's place as one to be put right (ExtraBadPosition), for an actor set down in the frame's
+		// spot: a mirror's place is its owner's, set each frame.
+		if (!InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
+			static REL::Relocation<void (*)(RE::ExtraDataList*, std::uint8_t)> removeExtra{ REMOVE_EXTRA };
+			removeExtra(a_actor->extraList.get(), static_cast<std::uint8_t>(RE::EXTRA_DATA_TYPE::kBadPosition));
+		}
+		if (InPowerArmor(a_actor)) {
+			return PowerArmorState(a_actor) == 4 ? ExitResult::kWaiting : ExitResult::kFailed;
+		}
+		// Its own 3D back now, as the switch-in has the power armor one built (the transfer flagged it for rebuilding).
+		if (process && a_actor->Get3D()) {
+			update3d(process, a_actor, true);
+		}
+		return ExitResult::kOut;
+	}
+
 	bool HasPowerArmorSkeleton(RE::Actor* a_actor)
 	{
 		const auto root = a_actor ? a_actor->Get3D() : nullptr;
 		if (!root) {
 			return false;
 		}
-		static const RE::BSFixedString bone{ POWER_ARMOR_BONE };
+		static const RE::BSFixedString& bone = *new RE::BSFixedString{ POWER_ARMOR_BONE };
 		return root->GetObjectByName(bone) != nullptr;
 	}
 
 	bool LegRotation(RE::Actor* a_actor, float (&a_out)[9])
 	{
 		const auto root = a_actor ? a_actor->Get3D() : nullptr;
-		static const RE::BSFixedString bone{ LEG_BONE };
+		static const RE::BSFixedString& bone = *new RE::BSFixedString{ LEG_BONE };
 		const auto leg = root ? root->GetObjectByName(bone) : nullptr;
 		if (!leg) {
 			return false;
@@ -936,6 +2071,22 @@ namespace Equipment
 			a_out[row * 3 + 1] = rotate.entry[row].y;
 			a_out[row * 3 + 2] = rotate.entry[row].z;
 		}
+		return true;
+	}
+
+	bool FeetApart(RE::Actor* a_actor, float& a_out)
+	{
+		const auto root = a_actor ? a_actor->Get3D() : nullptr;
+		static const RE::BSFixedString& leftName = *new RE::BSFixedString{ "LLeg_Foot" };
+		static const RE::BSFixedString& rightName = *new RE::BSFixedString{ "RLeg_Foot" };
+		const auto left = root ? root->GetObjectByName(leftName) : nullptr;
+		const auto right = root ? root->GetObjectByName(rightName) : nullptr;
+		if (!left || !right) {
+			return false;
+		}
+		const auto& l = left->world.translate;
+		const auto& r = right->world.translate;
+		a_out = std::sqrt((l.x - r.x) * (l.x - r.x) + (l.y - r.y) * (l.y - r.y) + (l.z - r.z) * (l.z - r.z));
 		return true;
 	}
 
@@ -952,10 +2103,11 @@ namespace Equipment
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
 	{
 		// It empties the inventory first: a friend's stand-in only.
-		if (!a_puppet || !MayChange(a_puppet, OwnGear::Change::kDressStandIn)) {
+		if (!a_puppet || !MayChange(a_puppet, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_puppet, "Apply")) {
 			return false;
 		}
 		MainThread::Assert("Equipment::Apply");
+		const WorkMark done{ a_puppet };
 		const auto id = a_puppet->GetFormID();
 		const auto wearing = Read(a_puppet);
 		const bool inArmor = InPowerArmor(a_puppet);
@@ -986,7 +2138,7 @@ namespace Equipment
 			}
 			Give(a_puppet, item, StandInGear::ModsOf(a_mods, item));
 			ClickWatch::Note(ClickRates::Source::kEquip);
-			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, item).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, item));
 		}
 		HoldThrowable(a_puppet, a_items);
 		REX::INFO("Equipment: stand-in {:08X} emptied ({} stacks taken out{}) and dressed in {} items", id, emptied, hadList ? "" : ", no inventory list", a_items.size());
@@ -1074,7 +2226,7 @@ namespace Equipment
 		if (!a_actor || !a_actor->Get3D()) {
 			return false;
 		}
-		if (!MayChange(a_actor, Puppets::IsPuppet(a_actor) ? OwnGear::Change::kDressStandIn : OwnGear::Change::kDressCopy)) {
+		if (!MayChange(a_actor, Puppets::IsPuppet(a_actor) ? OwnGear::Change::kDressStandIn : OwnGear::Change::kDressCopy) || !ReadyForItems(a_actor, "HoldThrowable", false)) {  // a throw is replayed once: not held back by the dressing just before it
 			return false;
 		}
 		for (const auto item : a_items) {
@@ -1083,7 +2235,7 @@ namespace Equipment
 				continue;
 			}
 			if (!Has(a_actor, item)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), item).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), item));
 			}
 			if (const auto held = EngineHolds(a_actor, item)) {
 				LoadThrowable3D(a_actor, weapon, *held);
@@ -1402,7 +2554,7 @@ namespace Equipment
 		// A frame the use hook handed to the main thread by its form ID: null once it is gone.
 		RE::TESObjectREFR* FrameById(std::uint32_t a_local)
 		{
-			const auto ref = a_local ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_local) : nullptr;
+			const auto ref = a_local ? SaveGuard::LookUp<RE::TESObjectREFR>(a_local) : nullptr;
 			return ref && !ref->IsDeleted() ? ref : nullptr;
 		}
 	}
@@ -1595,6 +2747,42 @@ namespace Equipment
 			}
 		}
 
+		// The container menu, open on a container that is deleted or disabled under it (a friend scraps the piece our copy
+		// stands for, a copy made again, a body cleaned up): the game leaves the menu open on the gone reference, and what
+		// our player puts in it then is gone with it (a friend's 10mm stored into a scrapped copy, the rig, 2026-12-09). So
+		// the menu is watched every frame it is open, whoever removes its container and however, and closed the frame its
+		// container goes. Each show and hide of the menu is numbered (menuShows): the watch of an earlier one stops.
+		std::atomic<std::uint32_t> menuShows{ 0 };
+		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
+
+		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
+		{
+			if (menuShows.load() != a_show) {
+				return;  // the menu was hidden, or shown again for another container: a newer watch has it
+			}
+			// Until the menu is counted open (OpenMenus may lag its show by a frame or two), and for good once it is shut.
+			if (!OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+				if (a_frames < 60) {
+					MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames + 1); });
+				}
+				return;
+			}
+			const auto ref = a_target.get();
+			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
+				return;
+			}
+			if (!Hud::IsSettled()) {
+				MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames); });
+				return;
+			}
+			menuShows.fetch_add(1);  // closed once: this watch ends here
+			HideContainerMenu();
+			++menusClosedOnGone;
+			REX::INFO("Equipment: the container menu was open on {:08X}, which is {}: the menu is closed, so nothing is put into it and lost",
+				ref ? ref->GetFormID() : 0, !ref ? "gone" : ref->IsDeleted() ? "deleted" : "disabled");
+		}
+
 		// The container menu draws its two lists from the inventories when it opens and again after a transfer it makes
 		// itself (or as the player switches between them); an item put in or taken out from outside the menu (a gift's copy,
 		// a take granted or held back) is only drawn at the next of those. So the menu's own code draws both lists again
@@ -1671,6 +2859,17 @@ namespace Equipment
 			}
 			a_menu->UpdateList(true);
 			a_menu->UpdateList(false);
+			// UpdateList (+103EC30, ID 2248611) rebuilds only the lists' data; the list on screen is drawn from it only when the
+			// movie is told to. The engine does both, every time: the menu's show (ProcessMessage +103CB60, at +103CCD7), its
+			// own transfers (+103FAA0, at +103FD6A) and a category switch (ContainerMenuBase::Call +A54560, at +A549A9) all
+			// follow UpdateList with the movie's InvalidateLists, and the show and the transfer then with
+			// UpdateEncumbranceAndCaps (vtable slot 0x1E) for both sides, caps difference 0. Without it a gift put in after
+			// the show was in the data but not on screen until a category switch.
+			if (a_menu->menuObj.IsObject()) {
+				a_menu->menuObj.Invoke("InvalidateLists");
+			}
+			a_menu->UpdateEncumbranceAndCaps(false, 0);
+			a_menu->UpdateEncumbranceAndCaps(true, 0);
 			++containerRedraws;
 			++a_drawn;
 			const bool waited = redrawWaiting.exchange(false);
@@ -1698,6 +2897,9 @@ namespace Equipment
 				}
 				RedrawNow(static_cast<RE::ContainerMenu*>(a_menu), "message", redrawsOnMessage);
 			}
+			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide) {
+				menuShows.fetch_add(1);  // its container's watch (WatchMenuTarget) ends with it
+			}
 			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
 				// A redraw asked of a menu isn't owed to the next: a menu just shown draws its own lists, a hidden one is gone.
 				if (containerRedraw.exchange(false)) {
@@ -1718,12 +2920,74 @@ namespace Equipment
 				}
 				MainThread::Post([target, closed] { CheckTransfer(target, closed); });
 				if (!closed) {
+					const auto show = menuShows.fetch_add(1) + 1;
+					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
+				}
+				if (!closed) {
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
 					Gifts::OnMenuShown(target);    // the gifts lying in it shown in our copy
 				}
 			}
 			return result;
+		}
+
+		// A move into or out of the open menu's container once that container is deleted or disabled (a friend scrapped the
+		// piece our copy stands for, a copy made again): refused. Nothing in the engine watches the menu's target: each of
+		// its moves resolves containerRef (+0x428) by its handle, which a deleted reference not yet freed still answers, and
+		// moves the item into it, gone with it (the rig: a 10mm stored into a scrapped copy, 1 -> 0, no line in the log).
+		// Closing the menu is the main thread's watch (the menu's own show); this is for a move in the same frame as the
+		// scrap. All three of the menu's moves go through one function, ContainerMenu's item move (+103D910, ID 2248607):
+		// DoItemTransfer's (one item, +103EE80 at +103EF9E), the take-all's (+103F7F0 at +103FA1B) and the store-all-junk's
+		// (+103FAA0 at +103FC9C). It answers 0 when its lookup of the container (+103D977) finds none, and every caller then moves
+		// nothing more (the take-all and store-all loops stop at 0), so a refused move answers 0 as well. On the UI's
+		// thread, where the engine reads and changes the same container: only its flags are read here.
+		constexpr REL::ID     MOVE_ITEM{ 2248607 };         // ContainerMenu's item move (+103D910)
+		constexpr REL::ID     DO_ITEM_TRANSFER{ 2248612 };  // ContainerMenu::DoItemTransfer (+103EE80), vtable slot 0x15
+		constexpr REL::ID     TAKE_ALL{ 2248619 };          // ContainerMenu's take-all (+103F7F0)
+		constexpr REL::ID     STORE_ALL_JUNK{ 2248620 };    // ContainerMenu's store-all-junk (+103FAA0)
+		constexpr std::size_t DO_ITEM_TRANSFER_CALL = 0x11E;
+		constexpr std::size_t TAKE_ALL_CALL = 0x22B;
+		constexpr std::size_t STORE_ALL_JUNK_CALL = 0x1FC;
+		constexpr std::uint32_t TRANSFERS_REFUSED_LOGGED = 8;
+
+		using MoveItemFn = std::uint32_t (*)(RE::ContainerMenu*, const void*, std::uint32_t, bool);
+		MoveItemFn                 originalMoveItem = nullptr;
+		std::atomic<std::uint32_t> transfersRefusedOnGone{ 0 };  // moves refused: the menu's container deleted or disabled
+		std::uint32_t              moveSitesHooked = 0;
+
+		std::uint32_t MoveItemHook(RE::ContainerMenu* a_menu, const void* a_entry, std::uint32_t a_count, bool a_fromContainer)
+		{
+			const auto ref = a_menu ? a_menu->containerRef.get() : nullptr;
+			if (ref && (ref->IsDeleted() || ref->IsDisabled())) {
+				if (transfersRefusedOnGone.fetch_add(1) < TRANSFERS_REFUSED_LOGGED) {
+					REX::INFO("Equipment: a move {} the container menu's {:08X} refused: it is {} (nothing goes into it or comes out of it to be lost)",
+						a_fromContainer ? "out of" : "into", ref->GetFormID(), ref->IsDeleted() ? "deleted" : "disabled");
+				}
+				return 0;
+			}
+			return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+		}
+
+		void InstallMoveGuard()
+		{
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("Equipment: no room to guard the container menu's moves ({} bytes free); left as it is", trampoline.free_size());
+				return;
+			}
+			for (const auto& [function, offset] : { std::pair{ &DO_ITEM_TRANSFER, DO_ITEM_TRANSFER_CALL }, std::pair{ &TAKE_ALL, TAKE_ALL_CALL }, std::pair{ &STORE_ALL_JUNK, STORE_ALL_JUNK_CALL } }) {
+				if (const auto site = CallAt(*function, offset, MOVE_ITEM)) {
+					const auto original = reinterpret_cast<MoveItemFn>(trampoline.write_call<5>(*site, &MoveItemHook));
+					if (!originalMoveItem) {
+						originalMoveItem = original;
+					}
+					++moveSitesHooked;
+				}
+			}
+			if (moveSitesHooked < 3) {
+				REX::WARN("Equipment: {} of the container menu's 3 moves call its item move where 1.11.240 does (another plugin's patch?); the others are not guarded", moveSitesHooked);
+			}
 		}
 
 	}
@@ -1765,9 +3029,9 @@ namespace Equipment
 
 	std::string DescribeContainerRedraw()
 	{
-		return std::format("redraws={} redrawRequests={} redrawsOnFrame={} redrawsOnMessage={} redrawsHeld={} redrawsCleared={} requestsClosed={} menuFrames={} updateMessages={}",
+		return std::format("redraws={} redrawRequests={} redrawsOnFrame={} redrawsOnMessage={} redrawsHeld={} redrawsCleared={} requestsClosed={} menuFrames={} updateMessages={} transfersRefusedOnGone={}",
 			containerRedraws.load(), redrawRequests.load(), redrawsOnFrame.load(), redrawsOnMessage.load(), redrawsHeld.load(), redrawsCleared.load(), requestsClosed.load(),
-			containerFrames.load(), updateMessages.load());
+			containerFrames.load(), updateMessages.load(), transfersRefusedOnGone.load());
 	}
 
 	void InstallFrameGate()
@@ -1781,8 +3045,9 @@ namespace Equipment
 		const auto advance = RE::VTABLE::ContainerMenu[0].address() + sizeof(void*) * ADVANCE_MOVIE_INDEX;
 		originalContainerAdvance = *reinterpret_cast<AdvanceMovieFn*>(advance);
 		REL::WriteSafeData(advance, reinterpret_cast<std::uintptr_t>(&ContainerAdvanceHook));
-		REX::INFO("Equipment: the container menu watched (a friend's frame's Transfer; its lists drawn again on a gift's change): vtable {:X}, message slot {} and frame slot {} hooked",
-			RE::VTABLE::ContainerMenu[0].address(), PROCESS_MESSAGE_INDEX, ADVANCE_MOVIE_INDEX);
+		InstallMoveGuard();
+		REX::INFO("Equipment: the container menu watched (a friend's frame's Transfer; its lists drawn again on a gift's change): vtable {:X}, message slot {} and frame slot {} hooked; {} of 3 moves guarded",
+			RE::VTABLE::ContainerMenu[0].address(), PROCESS_MESSAGE_INDEX, ADVANCE_MOVIE_INDEX, moveSitesHooked);
 	}
 
 	void InstallFrameUse()
@@ -1821,7 +3086,7 @@ namespace Equipment
 
 	std::string DescribeFrameMends()
 	{
-		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={}", seatsFreed.load(), framesStoodUp.load(),
-			refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load());
+		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={} menusClosedOnGone={}", seatsFreed.load(),
+			framesStoodUp.load(), refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load(), menusClosedOnGone.load());
 	}
 }

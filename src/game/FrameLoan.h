@@ -143,6 +143,48 @@ namespace FrameLoan
 		return Step::kNone;
 	}
 
+	// ---- A worn loan's end with its owner still in the session ---------------------------------------------------
+
+	// A loan worn on past its end ("ownerless": the server ended it, or our session did) is meant for an owner who is
+	// gone: their spawn went with them, and nothing else of the frame is left to show. With them in the session it is not
+	// so: their game let the frame go (a load, or their player got into it as a late grant went out), or the link that
+	// failed was ours, or theirs and they are back. Their frame stands again in their game and a copy of it in every other,
+	// ours too, and they may use it or lend it again, while our player wears on a copy of it beside it: the frame shown
+	// twice, and two players in one frame. So our player is sent out of it (Actor.SwitchToPowerArmor with None, as after
+	// a load of a save made in it), again every SEND_OUT_EVERY while they are still in it, and the suit and the copies of
+	// the kit go as they get out, with no return (the owner keeps every original). The model: specs/tla/FrameLoan.tla,
+	// fix "sendout".
+	struct OwnerlessFacts
+	{
+		Stage stage = Stage::kNone;
+		bool  ownerless = false;  // the loan ended under our player
+		bool  ownerHere = false;  // its owner is in the session we are in (none while we are in none)
+		bool  in = false;         // our player is in our copy
+	};
+
+	constexpr auto SEND_OUT_EVERY = std::chrono::seconds(3);
+
+	// Whether our player is sent out of the ownerless suit now: a_sinceSent is the time since the last send-out (none
+	// before the first).
+	constexpr bool SendsOut(const OwnerlessFacts& a_facts, std::optional<Clock::duration> a_sinceSent)
+	{
+		if (a_facts.stage != Stage::kWorn || !a_facts.ownerless || !a_facts.ownerHere || !a_facts.in) {
+			return false;
+		}
+		return !a_sinceSent || *a_sinceSent >= SEND_OUT_EVERY;
+	}
+
+	// Whether our player is told that its owner left as the server ends a loan they wear (kFrameReturned, ended): only
+	// when they did. The server tells everyone a player left (kPlayerLeft) before it ends their loans, so an owner still
+	// in the session as the end comes did not leave: their game let the frame go. Then our player is sent out of it
+	// (SendsOut) and told the loan is over as they are. An end by our own session's end says nothing (FrameLoans::Reset):
+	// the session's own notice does, and its owner is most likely still there (a short link failure, and the rejoin that
+	// follows).
+	constexpr bool SaysOwnerLeft(bool a_ownerHere)
+	{
+		return !a_ownerHere;
+	}
+
 	// After a load of a save made in a borrowed frame, the clean-up gathers from the copy and buries it once our player
 	// has been out of it for EXIT_SETTLE (a_sinceOut; none while they are in it or in another frame): the engine's exit
 	// runs on after the frame reads as empty (re-enabled, its 3D rebuilt, the player's own pieces moved back into it).

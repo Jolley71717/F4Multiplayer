@@ -1,5 +1,6 @@
 #include "CrashWatch.h"
 
+#include "CallGuard.h"
 #include "Config.h"
 #include "HangWatch.h"
 #include "Log.h"
@@ -61,6 +62,11 @@ namespace CrashWatch
 		std::array<std::array<char, MODULE_NAME>, MAX_CALLERS + 1> names{};  // what the Wheres' module views point into
 		std::array<wchar_t, PATH>                                filePath{};
 		std::array<wchar_t, 4096>                                mappedPath{};  // a module's mapped path (Name); one report at a time
+		constexpr std::size_t                                    REGISTERS = 16;
+		std::array<CrashReport::Register, REGISTERS>             registers{};
+		std::array<std::array<char, MODULE_NAME>, REGISTERS>     registerNames{};
+		CrashReport::Text<256>                                   heapLine;
+		std::array<char, 2048>                                   guardText{};  // the call guard's lines (CallGuard::SummaryInto)
 
 		// An abort's report (OnAbort): what called abort, set by the terminate and pure-call handlers before it; empty for an
 		// exception's report. The handlers found at install, chained to.
@@ -71,6 +77,13 @@ namespace CrashWatch
 		_purecall_handler      previousPurecall = nullptr;
 		std::terminate_handler previousTerminate = nullptr;  // the main thread's, found at install (the runtime's abort when none)
 		std::atomic<bool>      terminating{ false };         // OnTerminate entered: a second time goes straight to abort
+		// The same three of the shared runtime (ucrtbase.dll and vcruntime140.dll), which the game and every plugin built with
+		// /MD use. The plugin links its own runtime in (xmake.lua), so std::signal and the rest reach only the plugin's own
+		// aborts; the game's (a pure virtual call in the game, DESIGN.md) go through the shared runtime's.
+		SignalHandler          sharedPreviousAbort = SIG_DFL;
+		_purecall_handler      sharedPreviousPurecall = nullptr;
+		std::terminate_handler sharedPreviousTerminate = nullptr;
+		bool                   sharedHooked = false;  // any of the three put into the shared runtime
 
 		// The loaded image a_address is in (its base), and whether that is executable code. System calls only.
 		struct Image
@@ -138,6 +151,69 @@ namespace CrashWatch
 			return found;
 		}
 
+		// A register's value as the report gives it (CrashReport::AppendRegister): what is at it, by system calls only.
+		CrashReport::Register Look(std::string_view a_name, std::uint64_t a_value, std::span<char> a_module)
+		{
+			CrashReport::Register look{ .name = a_name, .value = a_value };
+			if (a_value < 0x10000 || a_value > CrashReport::USER_MAX) {
+				return look;
+			}
+			MEMORY_BASIC_INFORMATION info{};
+			if (VirtualQuery(reinterpret_cast<void*>(a_value), &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT) {
+				return look;
+			}
+			look.held = CrashReport::Held::kMemory;
+			if (info.Type == MEM_IMAGE) {
+				look.where = Name(a_value, a_module);
+				if (!look.where.module.empty()) {
+					look.held = CrashReport::Held::kImage;
+				}
+			}
+			return look;
+		}
+
+		// The crashing thread's sixteen general registers, looked at into `registers`. How many.
+		std::size_t LookAtRegisters(const CONTEXT& a_context)
+		{
+			const std::array<std::pair<std::string_view, std::uint64_t>, REGISTERS> values{ {
+				{ "rax", a_context.Rax },
+				{ "rbx", a_context.Rbx },
+				{ "rcx", a_context.Rcx },
+				{ "rdx", a_context.Rdx },
+				{ "rsi", a_context.Rsi },
+				{ "rdi", a_context.Rdi },
+				{ "rbp", a_context.Rbp },
+				{ "rsp", a_context.Rsp },
+				{ "r8", a_context.R8 },
+				{ "r9", a_context.R9 },
+				{ "r10", a_context.R10 },
+				{ "r11", a_context.R11 },
+				{ "r12", a_context.R12 },
+				{ "r13", a_context.R13 },
+				{ "r14", a_context.R14 },
+				{ "r15", a_context.R15 },
+			} };
+			for (std::size_t i = 0; i < REGISTERS; ++i) {
+				registers[i] = Look(values[i].first, values[i].second, registerNames[i]);
+			}
+			return REGISTERS;
+		}
+
+		// The process heap's own check, for the end of the report. Not under a debugger (HeapValidate stops in one when it
+		// finds damage), and not with a crash logger loaded: it says more, and if a damaged heap ended the game here
+		// (Windows may end a process whose heap it finds damaged) the logger would never see the exception.
+		CrashReport::HeapCheck CheckHeap(bool a_loggerLoaded)
+		{
+			if (a_loggerLoaded || IsDebuggerPresent()) {
+				return CrashReport::HeapCheck::kSkipped;
+			}
+			__try {
+				return HeapValidate(GetProcessHeap(), 0, nullptr) ? CrashReport::HeapCheck::kWhole : CrashReport::HeapCheck::kDamaged;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return CrashReport::HeapCheck::kSkipped;
+			}
+		}
+
 		// The whole of a_text to the file at a_path. The Windows error, 0 when written. CreateFileW itself takes from the
 		// process heap (for the name it hands the kernel): with the heap the broken thing it faults or waits, and the
 		// fault ends under ReportGuarded's handler; this is why the files come last, after the text is built.
@@ -156,6 +232,51 @@ namespace CrashWatch
 			}
 			CloseHandle(file);
 			return error;
+		}
+
+		// The crash loggers the report knows, by their DLL's name.
+		constexpr std::array<const wchar_t*, 4> LOGGERS{ L"Buffout4.dll", L"AddictolCrashLogger.dll", L"Trainwreck.dll", L"CrashLogger.dll" };
+
+		bool SameName(const wchar_t* a_name, std::size_t a_length, const wchar_t* a_logger)
+		{
+			std::size_t i = 0;
+			for (; i < a_length && a_logger[i] != L'\0'; ++i) {
+				const auto lower = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c; };
+				if (lower(a_name[i]) != lower(a_logger[i])) {
+					return false;
+				}
+			}
+			return i == a_length && a_logger[i] == L'\0';
+		}
+
+		// A crash logger loaded after OnDataReady looked (or that it missed), found at the crash in the loader's list of
+		// modules, walked without the loader's lock (the crashing thread may hold it; GetModuleHandle takes it). Each read
+		// is under a handler: a module loading or going on another thread may change the list as it is read. Offsets are
+		// the x64 PEB_LDR_DATA's InLoadOrderModuleList (10h) and LDR_DATA_TABLE_ENTRY's BaseDllName (58h), the same in
+		// every Windows since XP.
+		const wchar_t* LoggerInModuleList()
+		{
+			__try {
+				const auto peb = reinterpret_cast<const std::uint8_t*>(__readgsqword(0x60));
+				const auto ldr = *reinterpret_cast<const std::uint8_t* const*>(peb + 0x18);
+				const auto head = reinterpret_cast<const LIST_ENTRY*>(ldr + 0x10);
+				int        walked = 0;
+				for (auto link = head->Flink; link != head && walked < 4096; link = link->Flink, ++walked) {
+					const auto entry = reinterpret_cast<const std::uint8_t*>(link);
+					const auto length = *reinterpret_cast<const USHORT*>(entry + 0x58) / sizeof(wchar_t);
+					const auto name = *reinterpret_cast<const wchar_t* const*>(entry + 0x60);
+					if (!name) {
+						continue;
+					}
+					for (const auto logger : LOGGERS) {
+						if (SameName(name, length, logger)) {
+							return logger;
+						}
+					}
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+			return nullptr;
 		}
 
 		void Report(const EXCEPTION_POINTERS* a_info)
@@ -178,7 +299,13 @@ namespace CrashWatch
 			facts.players = players.load(std::memory_order_relaxed);
 			facts.uptimeSeconds = (GetTickCount64() - loadedAt) / 1000;
 			facts.previous = { previousWhere.module, previousWhere.offset, previousWhere.address };  // the one HandOn picks first
+			if (!loggerName[0]) {
+				if (const auto logger = LoggerInModuleList()) {
+					CrashReport::ModuleNameInto(logger, loggerName);
+				}
+			}
 			facts.logger = std::string_view{ loggerName.data() };
+			facts.callGuard = std::string_view{ guardText.data(), CallGuard::SummaryInto(guardText) };
 			// Only OnAbort's report says abort: an exception after the terminate or pure-call handler set abortWhy (one of them
 			// faulting) is reported as that exception, and handed on.
 			facts.abort = abortReport ? abortWhy.View() : std::string_view{};
@@ -218,7 +345,10 @@ namespace CrashWatch
 			when.AppendDec(time.wSecond, 2);
 
 			text.Clear();
-			CrashReport::WriteReport(text, std::string_view{ version.data() }, when.View(), facts, where, std::span<const CrashReport::Where>{ callers.data(), found });
+			// An abort's registers are those of the handler that caught it: nothing to look at.
+			const std::size_t looked = facts.abort.empty() ? LookAtRegisters(context) : 0;
+			CrashReport::WriteReport(text, std::string_view{ version.data() }, when.View(), facts, where, std::span<const CrashReport::Where>{ callers.data(), found },
+				std::span<const CrashReport::Register>{ registers.data(), looked });
 
 			if (folder[0] != L'\0') {
 				CrashReport::Text<64> name;
@@ -240,6 +370,17 @@ namespace CrashWatch
 				// Appended through a handle of its own (the log's own writer may be the thread that crashed, with its lock
 				// held). The log's sink shares the file, and flushes every line, so the lines before the crash are there.
 				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, text.View());
+			}
+
+			// Last, the heap's check, after the report is out: it walks the whole heap (a second or so at worst), and a heap
+			// too far gone can fault in it, which ReportGuarded's handler ends.
+			heapLine.Clear();
+			CrashReport::AppendHeapCheck(heapLine, CheckHeap(!facts.logger.empty()));
+			if (folder[0] != L'\0') {
+				WriteWhole(filePath.data(), FILE_APPEND_DATA, OPEN_EXISTING, heapLine.View());
+			}
+			if (logPath[0] != L'\0') {
+				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, heapLine.View());
 			}
 		}
 
@@ -284,16 +425,21 @@ namespace CrashWatch
 			return verdict;
 		}
 
-		// abort(), from the runtime's raise(SIGABRT) on the thread that called it, before the fast fail that ends the process:
+		bool IsHandler(SignalHandler a_handler)
+		{
+			return a_handler != SIG_DFL && a_handler != SIG_IGN && a_handler != SIG_ERR && a_handler != nullptr;
+		}
+
+		// abort(), from a runtime's raise(SIGABRT) on the thread that called it, before the fast fail that ends the process:
 		// the report, as for an exception, from here (its callers are on the stack above this frame), then the handler
-		// that was there before, if any. The runtime set SIGABRT back to its default before calling this.
-		void __cdecl OnAbort(int a_signal)
+		// that was there before in that runtime, if any. The runtime set SIGABRT back to its default before calling this.
+		void Aborted(int a_signal, void* a_raisedFrom, SignalHandler a_previous)
 		{
 			CONTEXT context{};
 			RtlCaptureContext(&context);
 			EXCEPTION_RECORD record{};
 			record.ExceptionCode = 0xC0000409;  // what the fast fail after it is logged as
-			record.ExceptionAddress = _ReturnAddress();
+			record.ExceptionAddress = a_raisedFrom;
 			EXCEPTION_POINTERS info{ &record, &context };
 			if (abortWhy.View().empty()) {
 				abortWhy.Append("abort() itself: std::terminate off the main thread, a runtime check, or a direct call");
@@ -309,10 +455,14 @@ namespace CrashWatch
 					Sleep(50);
 				}
 			}
-			if (previousAbort != SIG_DFL && previousAbort != SIG_IGN && previousAbort != SIG_ERR && previousAbort != nullptr) {
-				previousAbort(a_signal);
+			if (IsHandler(a_previous)) {
+				a_previous(a_signal);
 			}
 		}
+
+		// The plugin's own runtime's abort, and the shared runtime's (the game's and /MD plugins').
+		void __cdecl OnAbort(int a_signal) { Aborted(a_signal, _ReturnAddress(), previousAbort); }
+		void __cdecl OnSharedAbort(int a_signal) { Aborted(a_signal, _ReturnAddress(), sharedPreviousAbort); }
 
 		// std::terminate on the main thread (each thread has its own handler; the plugin installs on the main thread): what
 		// was being thrown, for the report, then the terminate handler that was there before (the runtime's abort when none;
@@ -341,15 +491,61 @@ namespace CrashWatch
 			std::abort();
 		}
 
-		// A pure virtual call (a C++ object of a /MD module used while or after it was destroyed); the runtime calls abort
-		// after this returns.
-		void __cdecl OnPurecall()
+		// std::terminate on the main thread in the game or a /MD plugin (the shared runtime's handler): its exception is in
+		// the shared runtime's state, out of the plugin's reach, so only that is said. Then that runtime's previous handler
+		// and the plugin's own abort, whose OnAbort writes the report.
+		[[noreturn]] void __cdecl OnSharedTerminate()
+		{
+			if (terminating.exchange(true)) {
+				std::abort();
+			}
+			abortWhy.Clear();
+			abortWhy.Append("std::terminate on the main thread, in the game or a plugin built with the shared C++ runtime");
+			if (sharedPreviousTerminate && sharedPreviousTerminate != &OnSharedTerminate) {
+				sharedPreviousTerminate();
+			}
+			std::abort();
+		}
+
+		// A pure virtual call (a C++ object used while or after it was destroyed); the runtime calls abort after this
+		// returns.
+		void PureCalled(_purecall_handler a_previous)
 		{
 			abortWhy.Clear();
 			abortWhy.Append("a pure virtual call: a C++ object used while or after it was destroyed");
-			if (previousPurecall) {
-				previousPurecall();
+			if (a_previous) {
+				a_previous();
 			}
+		}
+
+		void __cdecl OnPurecall() { PureCalled(previousPurecall); }
+		void __cdecl OnSharedPurecall() { PureCalled(sharedPreviousPurecall); }
+
+		// The three handlers put into the shared runtime too, found by name in ucrtbase.dll (loaded with the game, which
+		// imports it). Only in a plugin with its own runtime: in a /MD build the calls in Install already reach it.
+		void HookSharedRuntime()
+		{
+#ifndef _DLL
+			const auto ucrt = GetModuleHandleW(L"ucrtbase.dll");
+			if (!ucrt) {
+				return;
+			}
+			using SignalFn = SignalHandler(__cdecl*)(int, SignalHandler);
+			using PurecallFn = _purecall_handler(__cdecl*)(_purecall_handler);
+			using TerminateFn = std::terminate_handler(__cdecl*)(std::terminate_handler);
+			if (const auto sharedSignal = reinterpret_cast<SignalFn>(GetProcAddress(ucrt, "signal"))) {
+				sharedPreviousAbort = sharedSignal(SIGABRT, &OnSharedAbort);
+				sharedHooked = true;
+			}
+			if (const auto sharedPurecall = reinterpret_cast<PurecallFn>(GetProcAddress(ucrt, "_set_purecall_handler"))) {
+				sharedPreviousPurecall = sharedPurecall(&OnSharedPurecall);
+				sharedHooked = true;
+			}
+			if (const auto sharedTerminate = reinterpret_cast<TerminateFn>(GetProcAddress(ucrt, "set_terminate"))) {
+				sharedPreviousTerminate = sharedTerminate(&OnSharedTerminate);
+				sharedHooked = true;
+			}
+#endif
 		}
 
 		// The filter the exception goes to first (HandOn: the displaced one, else the install-time one) named, into
@@ -438,14 +634,17 @@ namespace CrashWatch
 		NotePrevious();
 		REX::INFO("Crash report: a crash to desktop is written to F4Multiplayer-crash-<date>_<time>.txt next to this log (the newest {} are kept) and to this log{}, then {}",
 			CrashReport::KEEP_FILES, folder[0] == L'\0' ? " (no folder: to the log alone)" : "", PreviousText());
-		// abort() too (the shared runtime's: every /MD module's, ours among them): no filter sees its fast fail.
+		// abort() too, the plugin's own runtime's and the shared one's (the game's and every /MD plugin's): no filter sees
+		// its fast fail.
 		previousAbort = std::signal(SIGABRT, &OnAbort);
 		previousPurecall = _set_purecall_handler(&OnPurecall);
 		previousTerminate = std::set_terminate(&OnTerminate);
-		REX::INFO("Crash report: abort() (std::terminate, a pure virtual call) is reported the same way before its fast fail{}{}{}",
-			previousAbort != SIG_DFL && previousAbort != SIG_IGN && previousAbort != SIG_ERR && previousAbort != nullptr ? "; a SIGABRT handler found there is called after" : "",
-			previousPurecall ? "; so is a pure-call handler found there" : "",
-			previousTerminate && previousTerminate != &std::abort ? "; so is the main thread's terminate handler found there" : "");
+		HookSharedRuntime();
+		REX::INFO("Crash report: abort() (std::terminate, a pure virtual call) is reported the same way before its fast fail, the mod's own{}{}{}{}",
+			sharedHooked ? " and the game's (the shared runtime's)" : " (the shared runtime's not found: the game's aborts aren't)",
+			IsHandler(previousAbort) || IsHandler(sharedPreviousAbort) ? "; a SIGABRT handler found there is called after" : "",
+			previousPurecall || sharedPreviousPurecall ? "; so is a pure-call handler found there" : "",
+			(previousTerminate && previousTerminate != &std::abort) || sharedPreviousTerminate ? "; so is the main thread's terminate handler found there" : "");
 	}
 
 	void OnDataReady()
@@ -455,7 +654,7 @@ namespace CrashWatch
 		}
 		// Which crash logger is in (any of them may load before or after us). The module list is read here, at a quiet
 		// moment, never at the crash: GetModuleHandle takes the loader lock.
-		for (const wchar_t* dll : { L"Buffout4.dll", L"AddictolCrashLogger.dll", L"Trainwreck.dll", L"CrashLogger.dll" }) {
+		for (const wchar_t* dll : LOGGERS) {
 			if (GetModuleHandleW(dll)) {
 				CrashReport::ModuleNameInto(dll, loggerName);
 				break;

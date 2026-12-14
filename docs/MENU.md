@@ -37,9 +37,17 @@ depend on the state:
 | Hosting | Invite friends (Steam lobby open), Host controls, Stop hosting, Settings, Close (with More) |
 
 - *Host a session* starts the session server in your game, as `bHost = true` does at startup, with
-  the transport and settings from the ini, and connects your game to it. It also writes
-  `bHost = true` to the ini, so the next time the game starts it hosts again; *Stop hosting* writes
-  `bHost = false`. If the port can't be bound, the main page says so.
+  the transport and settings from the ini, and connects your game to it. Once your own game is
+  welcomed by that server it writes `bHost = true` to the ini, so the next time the game starts it
+  hosts again; never before, so a start that crashes doesn't host again at every launch
+  (`net/HostStart.h`). *Stop hosting* writes `bHost = false`. If the port can't be bound, the main
+  page says so.
+- A start (the menu's or `bHost`'s at world load) leaves `F4Multiplayer_hosting.txt` beside the
+  sessions until our game is welcomed or the start ends without a crash. A launch that finds it turns
+  `bHost` off and says so ("hosting didn't finish starting last time"); so does one after an older
+  version's crash with `bHost` on and nobody else in the session (its crash report says). A friend's
+  invite or Join Game refused while `bHost` is on names the way out: *Stop hosting* in the menu, or
+  `bHost = false`.
 - *Invite friends* opens the Steam overlay's invite dialog for your lobby (what the overlay's
   "Invite to Game" does).
 - *Stop hosting* disconnects everyone and closes the lobby.
@@ -77,6 +85,18 @@ password (as your ini has it) or that there is none, and how many players are ba
   under *Password* in the panel's settings. There's no typing with a gamepad, or in the message box: the box has only *New password*.
 - *Banned (N)*: the bans, newest first, by name while the server that banned them still runs, and
   by a short alias (`~3fa2c1`) and date after; pressing one lifts it, and *Unban everyone* lifts all.
+- *Allowed addresses: every address* or *Allowed addresses: N*: who may join by address (`sAllowedAddresses`,
+  `common/AddressAllowList.h`). Its page lists the entries masked (`203.0.113.x`, `198.51.100.x/24`), whole while
+  *Show the addresses (hold)* is held, as the join page's recent addresses are. *Add an address* opens a dialog like
+  the address one, taking digits, dots and one `/` (Ctrl+V pastes the clipboard's first line); a bad entry says so in
+  the dialog and nothing is saved. Choosing an entry takes it off; the last one, and *Let every address join*, ask
+  first, since an empty list lets every address in. Each change is written to the ini and handed to our own server in
+  the same process (`Server::SetAllowedAddresses`, no message on the network), which takes it on its next tick: a UDP
+  connection from an address off the list is dropped as it connects, before it has a player id or any packet of
+  its is read, and logged masked at most once a minute per address. This PC and Steam friends are never kept out;
+  players already in stay. The message box can't type, so there the page only takes entries off and turns the list
+  off. There is no "always allow this address" on a joiner's *Let in* page: the host's game never learns a joiner's
+  address, and while the list is on, only addresses on it get as far as asking.
 
 Each command goes to your own server (`kHostCommand`, protocol 42) and the page after it waits for
 its answer (`kHostInfo`), up to a second, so it shows what is true. The server takes these only
@@ -118,6 +138,19 @@ connects to it directly (the UDP/LAN case). With nobody to list, the page says h
 are online and how many are in Fallout 4, so you can tell where the list
 stops.
 
+**Join by address.** Below the friends, the *Join by address* row opens a page with *Type an address*, up to five
+recent addresses (newest first), *Show the addresses (hold)* and *Forget these addresses*. The typing dialog is the
+password's (`UiAddressEntry.h` says what may be typed): Ctrl+V pastes the clipboard's first line when it is an
+address, and *Join* checks the text before it connects. The address shows whole only in that box; the status line,
+the HUD, the recent rows and the log show it masked (`192.0.2.x:7779`, or `(name):7779` for a host name), and the
+show button reveals the recent rows while it is held (Enter or the left mouse button down; three seconds at least,
+so a tap shows them too). Only an address that was joined (the host's welcome came) is remembered: in
+`F4Multiplayer_recent.txt` beside the ini, never in it, and never with a password. Nothing is rejoined at the next
+start. When nothing answers in 8 seconds the status line and the HUD say so once ("No answer from that address..."),
+and a name that does not resolve says so; the game keeps trying every 5 seconds. A refusal for the password adds a
+*Type the host's password* row that retries at once. A gamepad cannot type; the message-box fallback lists the two
+most recent addresses.
+
 A host appears on this page only if the joiner's Steam shows them as playing Fallout 4: Steam
 shares rich presence and lobby membership for a friend only inside the game it sees them in. The
 check is the host's own Steam profile: it must say "In-Game: Fallout 4" while they host. Two things
@@ -141,6 +174,8 @@ toggled (only that line changes; comments and the rest of the file stay):
 | Compass markers | `bCompassMarkers` | at once |
 | Fast loading | `bFastLoading` | the next loading screen |
 | Lend power armor | `bLendPowerArmor` | the next time a friend asks |
+| VATS skips friends | `bVatsSkipsFriends` | the next time VATS looks for targets |
+| VATS skips friends' companions | `bVatsSkipsFriendsCompanions` | the next time VATS looks for targets |
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*.
 

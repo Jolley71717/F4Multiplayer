@@ -1,7 +1,9 @@
 #include "game/Traps.h"
 
+#include "game/BaseScripts.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
+#include "game/SaveGuard.h"
 #include "game/TrapRules.h"
 #include "game/WeaponFire.h"
 #include "MainThread.h"
@@ -122,11 +124,14 @@ namespace Traps
 			if (!base->Is(RE::ENUM_FORM_ID::kACTI)) {
 				return Kind::kNone;
 			}
-			// Each trap script looked up by name (FindBoundObject finds one that extends it too), not by walking the bound
-			// scripts (ForEachBoundObject): the walk showed only one script of a grenade bouquet a settlement can build,
-			// which has workshopobjectscript beside its trap script, and which one changed from one run to the next.
+			// Each trap script looked up by name, first in the base's data (BaseScripts: what the game binds to every reference
+			// of it, a type that extends the script included), then bound to the reference (FindBoundObject finds one that
+			// extends it too: a script on the reference itself, or a type the VM hadn't loaded when the data was read). Not by
+			// walking the bound scripts (ForEachBoundObject): the walk showed only one script of a grenade bouquet a settlement
+			// can build, which has workshopobjectscript beside its trap script, and which one changed from one run to the next.
+			// Fallout4.esm has no keyword that marks a trap (only TrapGunKeyword* on the gun traps): the scripts are the mark.
 			for (const auto& script : TrapRules::SCRIPTS) {
-				if (ScriptObject(a_ref, script.name)) {
+				if (BaseScripts::Has(base, script.name) || ScriptObject(a_ref, script.name)) {
 					return script.kind;
 				}
 			}
@@ -159,7 +164,7 @@ namespace Traps
 
 		Phase Read(std::uint32_t a_id, const Watch& a_watch)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (!ref || ref->IsDeleted() || ref->IsDisabled()) {
 				return Phase::kGone;
 			}
@@ -207,7 +212,7 @@ namespace Traps
 		// Does to our trap what was done to the friend's. True once it is done (or there is nothing to do).
 		bool Act(std::uint32_t a_id, const Watch& a_watch, Action a_action, std::uint32_t a_from)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (!ref) {
 				return true;
 			}
@@ -376,7 +381,10 @@ namespace Traps
 				const bool takenByUs = activatedByUs.contains(id);
 				const bool settled = settledWorld && TrapRules::Settled(watch.seenSince, *inWorldSince, a_now);
 				if (const auto state = settled ? TrapRules::Change(watch.kind, watch.last, phase, takenByUs, session) : std::nullopt) {
-					Protocol::TrapState report{ 0, id, *state, watch.interior, watch.worldspace, watch.at.x, watch.at.y, watch.at.z };
+					// A spot the engine hands us as no number is told as the world's origin: friends' games refuse the report
+					// with it, and what the trap did matters more (far from their copy, it is taken as a state, not replayed).
+					const bool                spot = Protocol::InWorld(watch.at.x) && Protocol::InWorld(watch.at.y) && Protocol::InWorld(watch.at.z);
+					const Protocol::TrapState report{ 0, id, *state, watch.interior, watch.worldspace, spot ? watch.at.x : 0.0f, spot ? watch.at.y : 0.0f, spot ? watch.at.z : 0.0f };
 					outgoing.push_back(Protocol::Encode(report));
 					TrapRules::Take(known, report, false, a_now);
 					known[id].applied = true;
@@ -447,7 +455,7 @@ namespace Traps
 				if (watch.kind != Kind::kMine) {
 					continue;
 				}
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				if (!ref || ref->IsDeleted() || ref->IsDisabled() || !ref->Is(RE::ENUM_FORM_ID::kPGRE)) {
 					continue;
 				}
@@ -481,7 +489,7 @@ namespace Traps
 				if (watch.kind != Kind::kMine) {
 					continue;
 				}
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				Probed     now;
 				float      timer = 0.0f, blink = 0.0f, age = 0.0f;
 				if (!ref || ref->IsDeleted() || ref->IsDisabled() || !ref->Is(RE::ENUM_FORM_ID::kPGRE)) {
@@ -658,7 +666,7 @@ namespace Traps
 
 	std::string Why(std::uint32_t a_ref)
 	{
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ref);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 		if (!ref) {
 			return std::format("{:08X}: no such reference", a_ref);
 		}

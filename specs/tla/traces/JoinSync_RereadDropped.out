@@ -1,0 +1,144 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 114 and seed 4400255632409901665 with 1 worker on 16 cores with 14546MB heap and 64MB offheap memory [pid: 116660] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-unwelcome\specs\tla\JoinSync.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module JoinSync
+Starting... (2026-12-03 13:47:18)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-03 13:47:18.
+Error: Invariant NoLossAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ unacked = (h :> {} @@ j :> {})
+/\ nMade = 0
+/\ has = (h :> <<0, 0, 0>> @@ j :> <<0, 0, 0>>)
+/\ log = <<>>
+/\ counted = {}
+/\ nDisc = 0
+/\ ahead = (h :> {} @@ j :> {})
+/\ nAsks = 0
+/\ restored = 0
+/\ runOf = (h :> 0 @@ j :> 0)
+/\ req = (h :> NoReq @@ j :> NoReq)
+/\ nRestarts = 0
+/\ owedFrom = (h :> 0 @@ j :> 0)
+/\ next = (h :> 0 @@ j :> 0)
+/\ maker = <<h, h, h>>
+/\ sIn = (h :> TRUE @@ j :> TRUE)
+/\ c2s = (h :> <<>> @@ j :> <<>>)
+/\ run = 0
+/\ cState = (h :> "in" @@ j :> "in")
+/\ s2c = (h :> <<>> @@ j :> <<>>)
+/\ saved = 0
+/\ crashLost = {}
+/\ owed = (h :> FALSE @@ j :> FALSE)
+
+State 2: <Make line 188, col 5 to line 196, col 101 of module JoinSync>
+/\ nMade = 1
+/\ has = (h :> <<1, 0, 0>> @@ j :> <<0, 0, 0>>)
+/\ c2s = (h :> <<[s |-> <<>>, t |-> "report", i |-> 0, c |-> 1, r |-> 0]>> @@ j :> <<>>)
+
+State 3: <SrvReport line 282, col 5 to line 291, col 92 of module JoinSync>
+/\ log = <<1>>
+/\ c2s = (h :> <<>> @@ j :> <<>>)
+/\ s2c = ( h :> <<[s |-> <<>>, t |-> "live", i |-> 0, c |-> 1, r |-> 0]>> @@
+  j :> <<[s |-> <<>>, t |-> "live", i |-> 0, c |-> 1, r |-> 0]>> )
+
+State 4: <RecvLive line 202, col 5 to line 209, col 60 of module JoinSync>
+/\ has = (h :> <<1, 0, 0>> @@ j :> <<1, 0, 0>>)
+/\ next = (h :> 0 @@ j :> 1)
+/\ s2c = (h :> <<[s |-> <<>>, t |-> "live", i |-> 0, c |-> 1, r |-> 0]>> @@ j :> <<>>)
+
+State 5: <SrvRestart line 363, col 5 to line 382, col 64 of module JoinSync>
+/\ has = (h :> <<0, 0, 0>> @@ j :> <<1, 0, 0>>)
+/\ log = <<>>
+/\ counted = {h}
+/\ runOf = (h :> 1 @@ j :> 0)
+/\ nRestarts = 1
+/\ sIn = (h :> TRUE @@ j :> FALSE)
+/\ run = 1
+/\ cState = (h :> "in" @@ j :> "out")
+/\ s2c = (h :> <<>> @@ j :> <<>>)
+/\ crashLost = {1}
+
+State 6: <Make line 188, col 5 to line 196, col 101 of module JoinSync>
+/\ nMade = 2
+/\ has = (h :> <<0, 1, 0>> @@ j :> <<1, 0, 0>>)
+/\ c2s = (h :> <<[s |-> <<>>, t |-> "report", i |-> 0, c |-> 2, r |-> 0]>> @@ j :> <<>>)
+
+State 7: <SrvReport line 282, col 5 to line 291, col 92 of module JoinSync>
+/\ log = <<2>>
+/\ c2s = (h :> <<>> @@ j :> <<>>)
+/\ s2c = (h :> <<[s |-> <<>>, t |-> "live", i |-> 0, c |-> 2, r |-> 1]>> @@ j :> <<>>)
+
+State 8: <RecvLive line 202, col 5 to line 209, col 60 of module JoinSync>
+/\ next = (h :> 1 @@ j :> 1)
+/\ s2c = (h :> <<>> @@ j :> <<>>)
+
+State 9: <Rejoin line 269, col 5 to line 273, col 74 of module JoinSync>
+/\ req = (h :> NoReq @@ j :> 1)
+/\ c2s = (h :> <<>> @@ j :> <<[s |-> <<>>, t |-> "hello", i |-> 1, c |-> 0, r |-> 0]>>)
+/\ cState = (h :> "in" @@ j :> "joining")
+
+State 10: <ClientDrop line 257, col 5 to line 265, col 109 of module JoinSync>
+/\ nDisc = 1
+/\ req = (h :> NoReq @@ j :> NoReq)
+/\ cState = (h :> "in" @@ j :> "out")
+
+State 11: <SrvHello line 311, col 5 to line 331, col 67 of module JoinSync>
+/\ counted = {h, j}
+/\ sIn = (h :> TRUE @@ j :> TRUE)
+/\ c2s = (h :> <<>> @@ j :> <<>>)
+
+State 12: <Rejoin line 269, col 5 to line 273, col 74 of module JoinSync>
+/\ req = (h :> NoReq @@ j :> 1)
+/\ c2s = (h :> <<>> @@ j :> <<[s |-> <<>>, t |-> "hello", i |-> 1, c |-> 0, r |-> 0]>>)
+/\ cState = (h :> "in" @@ j :> "joining")
+
+State 13: <SrvHello line 311, col 5 to line 331, col 67 of module JoinSync>
+/\ c2s = (h :> <<>> @@ j :> <<>>)
+/\ s2c = ( h :> <<>> @@
+  j :>
+      << [s |-> <<>>, t |-> "welcome", i |-> 0, c |-> 0, r |-> 0],
+         [s |-> << >>, t |-> "world", i |-> 1, c |-> 0, r |-> 1] >> )
+
+State 14: <RecvWelcome line 214, col 5 to line 219, col 79 of module JoinSync>
+/\ cState = (h :> "in" @@ j :> "in")
+/\ s2c = (h :> <<>> @@ j :> <<[s |-> << >>, t |-> "world", i |-> 1, c |-> 0, r |-> 1]>>)
+
+State 15: <RecvWorld line 227, col 5 to line 240, col 43 of module JoinSync>
+/\ unacked = (h :> {} @@ j :> {})
+/\ nMade = 2
+/\ has = (h :> <<0, 1, 0>> @@ j :> <<1, 0, 0>>)
+/\ log = <<2>>
+/\ counted = {h, j}
+/\ nDisc = 1
+/\ ahead = (h :> {} @@ j :> {})
+/\ nAsks = 0
+/\ restored = 0
+/\ runOf = (h :> 1 @@ j :> 1)
+/\ req = (h :> NoReq @@ j :> NoReq)
+/\ nRestarts = 1
+/\ owedFrom = (h :> 0 @@ j :> 0)
+/\ next = (h :> 1 @@ j :> 1)
+/\ maker = <<h, h, h>>
+/\ sIn = (h :> TRUE @@ j :> TRUE)
+/\ c2s = (h :> <<>> @@ j :> <<>>)
+/\ run = 1
+/\ cState = (h :> "in" @@ j :> "in")
+/\ s2c = (h :> <<>> @@ j :> <<>>)
+/\ saved = 0
+/\ crashLost = {1}
+/\ owed = (h :> FALSE @@ j :> FALSE)
+
+70269 states generated, 24722 distinct states found, 6227 states left on queue.
+The depth of the complete state graph search is 15.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 01s at (2026-12-03 13:47:19)

@@ -43,6 +43,14 @@ namespace NpcSync
 	// The NPC the player is talking to (0 = none).
 	[[nodiscard]] std::uint32_t TalkingTo();
 
+	// The NPC in our conversation when it is ours and the engine's own speaker (0: none): what our status tells friends
+	// (PlayerStatus::talkingTo). One conversation per NPC: whoever starts first owns it (TalkOwner).
+	[[nodiscard]] std::uint32_t TalkClaimed();
+
+	// A friend's status named the NPC they talk to (0: none), or the friend left.
+	void OnPeerTalk(std::uint32_t a_player, std::uint32_t a_talkingTo);
+	void OnPeerGone(std::uint32_t a_player);
+
 	// The NPC fired in its owner's world: play the firing animation on our copy, with the sound of the
 	// owner's copy's gun (Shot::sound).
 	void ApplyShot(std::uint32_t a_refId, std::uint32_t a_sound);
@@ -52,6 +60,11 @@ namespace NpcSync
 
 	// What an NPC wears and holds in its owner's world: dress our copy the same.
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment);
+
+	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
+	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
+	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
+	void OnRemoteDeath(std::uint32_t a_refId);
 
 	// What an NPC was rolled as in its owner's world (a leveled one's templates and level, a spawn's factions): our copy
 	// is made that roll while we mirror it (NpcRoll.h).
@@ -85,8 +98,9 @@ namespace NpcSync
 
 	std::vector<Outgoing> TakeOutgoing();
 
-	// Gives every mirrored NPC back to its own AI (before saving, and when leaving the session).
-	void ReleaseMirrors();
+	// Gives every mirrored NPC back to its own AI (before saving, and when leaving the session). Before a save (a_save), a
+	// copy of a friend's NPC kept in the world through it (SaveGuard::KeptThroughSave) stays mirrored.
+	void ReleaseMirrors(bool a_save = false);
 
 	// Lets go of one mirrored NPC (before Spawns deletes our copy of a friend's spawn); its owner's next state mirrors it
 	// again if it is still there.
@@ -101,6 +115,9 @@ namespace NpcSync
 	// Which player runs the NPC (0: nobody yet).
 	std::uint32_t Owner(std::uint32_t a_refId);
 
+	// Whether our game mirrors the NPC (by its session id) from its owner's now: its AI off, put where their game has it.
+	[[nodiscard]] bool Mirrored(std::uint32_t a_refId);
+
 	// The id the session (and every call above) knows one of our game's NPCs by: a plugin's reference is the same in
 	// every game; one made at runtime goes by its spawn id (Spawns: our own shared one, or our copy of a friend's).
 	// 0: never shared (the player, a stand-in, a runtime NPC of our game's own).
@@ -109,6 +126,11 @@ namespace NpcSync
 	// Our game's NPC under an id the session uses: the reference's own form id, or our runtime NPC's for a spawn id
 	// (0: none here).
 	[[nodiscard]] std::uint32_t LocalRef(std::uint32_t a_sessionId);
+
+	// Whether our game's copy of an NPC (by its session id) runs its own AI here, so its own blows hurt our player: we run
+	// it, nobody does, or it is let go while its runner is silent; or it became a puppet less than PlayerHits::ACTED_GRACE
+	// ago. One let go of only for a save (ReleaseMirrors) is still the puppet it was (PlayerHits::SavedPuppets). Main thread.
+	[[nodiscard]] bool ActsHere(std::uint32_t a_sessionId);
 
 	std::string Describe();
 
@@ -141,4 +163,10 @@ namespace NpcSync
 	// Dev: one mirror's owner, snapshots and distance from its owner's copy (why it is or isn't puppeted); for a power
 	// armor frame, who runs it and where ours stands.
 	std::string DescribeMirror(std::uint32_t a_refId);
+
+	// Dev (`gear <refHex>`): an NPC's armor and weapons as our game has them, for comparing two games' copies of one NPC:
+	// the session's id for it, what it wears and what else it carries of armor and weapons (sorted), the mods on what it
+	// wears, and the owner's last report (mirrored NPCs) and whether our copy was dressed to its roll. a_refId: a session's
+	// id (a spawn's, which names our copy here) or our own reference.
+	std::string DescribeGear(std::uint32_t a_refId);
 }

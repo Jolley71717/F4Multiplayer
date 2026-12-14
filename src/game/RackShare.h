@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/LootScope.h"
 
 #include <algorithm>
 #include <chrono>
@@ -23,6 +24,13 @@
 namespace RackShare
 {
 	using RackWeapon = Protocol::RackWeapon;
+
+	// What a rack shows, and so all a friend's list may name: a weapon (our own racks report only weapons). Anything else
+	// a list names (an NPC, a projectile, an explosion) comes only from a modified game, and is never made here.
+	constexpr bool Receivable(LootScope::Item a_kind)
+	{
+		return a_kind == LootScope::Item::kWeapon;
+	}
 
 	// A friend's rack weapon is shown while our player is this near its place (game units, across the ground), and its
 	// copy goes past REMOVE_RANGE (the gap keeps one at the edge from coming and going).

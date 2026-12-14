@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // The game-free half of giving items by dropping them (Drops): what may be given, when a dropped item has come to rest,
@@ -65,6 +66,14 @@ namespace DropBook
 			return Givable::kTooMany;
 		}
 		return Givable::kGive;
+	}
+
+	// A friend's drop, as our game reads its base: placed here only if it is what a drop gives (Judge: an inventory item
+	// everyone shares, not one each player collects). A report of anything else (an NPC, a projectile, an explosion, a
+	// key, a bobblehead) comes only from a modified game, and is never made here.
+	constexpr bool Receivable(LootScope::Item a_kind, bool a_featured)
+	{
+		return Judge(ItemFacts{ .kind = a_kind, .featured = a_featured, .count = 1 }) == Givable::kGive;
 	}
 
 	// ---- when it has come to rest ----------------------------------------------------------------------------
@@ -151,16 +160,24 @@ namespace DropBook
 
 	enum class TakeState : std::uint8_t
 	{
-		kTaken,    // our copy left the world and our player's count of its base rose by the drop's count
+		kTaken,    // our copy left the world in our player's own pickup, or left it and their count of its base rose by the drop's count
 		kWaiting,  // not yet (the engine's pickup may take a frame or two): checked again, then tried again
 	};
 
 	// Our player's take of a granted drop of a_count: a_before the count of its base when it began, a_now the count now,
-	// a_copyInWorld whether our copy still lies loose. Both must have happened: the count alone may rise for another reason
-	// (an item of that base looted meanwhile), and our copy may leave the world without coming to us (its cell unloaded).
-	constexpr TakeState JudgeTake(bool a_copyInWorld, std::uint32_t a_before, std::uint32_t a_now, std::int32_t a_count)
+	// a_copyInWorld whether our copy still lies loose, a_pickedUp whether it left the world inside our player's own pickup
+	// of it (Drops' Activate or PickUpObject: the engine's pickup runs there and then, so the copy went into their
+	// inventory). Picked up so, it is taken whatever the count says: items of that base may leave the inventory in the
+	// same frame (a friend's container take numbered first taking ours back out, a gift lost), and a take judged by the
+	// count alone was then given back while the item was in the inventory, in two places. Otherwise both must have
+	// happened: the count alone may rise for another reason (an item of that base looted meanwhile), and our copy may
+	// leave the world without coming to us (its cell unloaded).
+	constexpr TakeState JudgeTake(bool a_copyInWorld, bool a_pickedUp, std::uint32_t a_before, std::uint32_t a_now, std::int32_t a_count)
 	{
-		return !a_copyInWorld && a_count > 0 && std::int64_t{ a_now } - a_before >= a_count ? TakeState::kTaken : TakeState::kWaiting;
+		if (a_copyInWorld || a_count <= 0) {
+			return TakeState::kWaiting;
+		}
+		return a_pickedUp || std::int64_t{ a_now } - a_before >= a_count ? TakeState::kTaken : TakeState::kWaiting;
 	}
 
 	// ---- a press on a friend's stand-in ------------------------------------------------------------------------
@@ -501,6 +518,62 @@ namespace DropBook
 
 		std::vector<In>    added;
 		std::vector<Scrap> scraps;
+	};
+
+	// ---- grants waiting for the take at hand ---------------------------------------------------------------
+
+	// One take is finished at a time (Drops' `taking`): it is judged done by our player's count of its base, read against the
+	// count when it began, and a second take started in the same frame would leave the first unjudged, so never recorded (a
+	// dupe at the next welcome, when the server lays out again what our record lacks) or never tried again (a loss). Two
+	// grants reach our game in one frame when our player pressed Take on two copies in quick succession and the server
+	// answered both at once (a hitch of the server, or the network bunching them). A grant that comes while another take is
+	// being finished waits here, in the order the grants came, and its take starts once that one is done (recorded or given
+	// back). Each keeps the drop as it lay, which its take needs. Full (MAX), a grant is not kept: the caller gives it back.
+	class GrantsWaiting
+	{
+	public:
+		static constexpr std::size_t MAX = 16;
+
+		// Keeps a grant of a_dropId; false (nothing kept) when it waits already, or the queue is full.
+		bool Add(std::uint32_t a_dropId, std::optional<Protocol::DroppedItem> a_drop)
+		{
+			if (a_dropId == 0 || Has(a_dropId) || waiting.size() >= MAX) {
+				return false;
+			}
+			waiting.push_back({ a_dropId, std::move(a_drop) });
+			return true;
+		}
+
+		[[nodiscard]] bool Has(std::uint32_t a_dropId) const
+		{
+			return std::ranges::any_of(waiting, [&](const Grant& a_grant) { return a_grant.dropId == a_dropId; });
+		}
+
+		// The oldest grant waiting, taken off the queue.
+		struct Grant
+		{
+			std::uint32_t                         dropId = 0;
+			std::optional<Protocol::DroppedItem> drop;
+		};
+		std::optional<Grant> Next()
+		{
+			if (waiting.empty()) {
+				return std::nullopt;
+			}
+			auto grant = std::move(waiting.front());
+			waiting.erase(waiting.begin());
+			return grant;
+		}
+
+		// Every grant waiting, taken off the queue (a save, a load or a link lost settles them).
+		std::vector<Grant> TakeAll() { return std::exchange(waiting, {}); }
+
+		[[nodiscard]] std::size_t Size() const { return waiting.size(); }
+		[[nodiscard]] bool        Empty() const { return waiting.empty(); }
+		void                      Clear() { waiting.clear(); }
+
+	private:
+		std::vector<Grant> waiting;  // oldest first
 	};
 
 	// ---- our drops the server hasn't confirmed ---------------------------------------------------------------

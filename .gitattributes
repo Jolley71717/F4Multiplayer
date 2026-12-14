@@ -6,3 +6,5 @@ tools/crossovermac.sh text eol=lf
 tools/coverage.sh text eol=lf
 tools/testloop.sh text eol=lf
 tools/flash/*.sh text eol=lf
+tools/check-files.sh text eol=lf
+specs/tla/** text eol=lf

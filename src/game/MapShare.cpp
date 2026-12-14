@@ -1,10 +1,12 @@
 #include "game/MapShare.h"
 
+#include "game/ConsoleQueue.h"
 #include "game/MapMarkerLayout.h"
 
 #include "Config.h"
 #include "game/Hud.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/Story.h"
 #include "game/WorldSync.h"
 #include "Text.h"
@@ -35,7 +37,7 @@ namespace MapShare
 
 		const MapMarkerLayout::Mirror* MarkerData(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			const auto extra = ref && ref->extraList ? ref->extraList->GetByType<RE::ExtraMapMarker>() : nullptr;
 			return extra ? MapMarkerLayout::Of(extra->mapMarkerData) : nullptr;
 		}
@@ -105,7 +107,7 @@ namespace MapShare
 					continue;
 				}
 				// The console command records the change for the save (writing the flags wouldn't).
-				RE::Console::ExecuteCommand(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : "").c_str());
+				ConsoleQueue::Run(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : ""));
 				known[marker.refId] = Flags(marker.refId).value_or(want);  // not our discovery
 				++applied;
 				if ((want & CAN_TRAVEL) && !(*flags & CAN_TRAVEL)) {

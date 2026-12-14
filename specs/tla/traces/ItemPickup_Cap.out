@@ -1,0 +1,142 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 75 and seed -123013106850458038 with 2 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 128808] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-joiner-drops\specs\tla\ItemPickup.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module ItemPickup
+Starting... (2026-12-05 00:29:57)
+Computing initial states...
+Computed 2 initial states...
+Finished computing initial states: 4 states generated, with 3 of them distinct at 2026-12-05 00:29:58.
+Error: Invariant GivenAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ unconf = (p1 :> {} @@ p2 :> {})
+/\ lyingV = (p1 :> {} @@ p2 :> {})
+/\ made = (p1 :> {} @@ p2 :> {})
+/\ dOwner = <<NoP, NoP>>
+/\ picked = (p1 :> {} @@ p2 :> {})
+/\ nClaims = 0
+/\ nDisc = 0
+/\ pend = (p1 :> {} @@ p2 :> {})
+/\ limbo = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ copies = (p1 :> {} @@ p2 :> {})
+/\ claims = (p1 :> {} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ took = (p1 :> {} @@ p2 :> {})
+/\ inv = (p1 :> (i1 :> 1 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ takeSt = (p1 :> "none" @@ p2 :> "none")
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ nextD = 1
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+/\ dItem = <<NoItem, NoItem>>
+/\ taking = (p1 :> 0 @@ p2 :> 0)
+/\ sBook = <<"none", "none">>
+/\ sTaker = <<NoP, NoP>>
+
+State 2: <DropItem line 148, col 5 to line 160, col 132 of module ItemPickup>
+/\ dOwner = <<p1, NoP>>
+/\ pend = (p1 :> {1} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 1 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ inv = (p1 :> (i1 :> 0 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ nextD = 2
+/\ dItem = <<i1, NoItem>>
+
+State 3: <DropItem line 148, col 5 to line 160, col 132 of module ItemPickup>
+/\ dOwner = <<p1, p1>>
+/\ pend = (p1 :> {1, 2} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 1 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ inv = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ nextD = 3
+/\ dItem = <<i1, i2>>
+
+State 4: <ReportDrop line 164, col 5 to line 172, col 136 of module ItemPickup>
+/\ pendRep = (p1 :> {1} @@ p2 :> {})
+/\ c2s = ( p1 :> <<[t |-> "report", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+
+State 5: <SrvReport line 434, col 5 to line 462, col 62 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+/\ sBook = <<"offer", "none">>
+
+State 6: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ unconf = (p1 :> {1} @@ p2 :> {})
+/\ lyingV = (p1 :> {1} @@ p2 :> {})
+/\ made = (p1 :> {1} @@ p2 :> {})
+/\ pend = (p1 :> {2} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 0 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ c2s = ( p1 :> <<[t |-> "placed", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 7: <SrvPlaced line 466, col 5 to line 475, col 62 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+/\ sBook = <<"lying", "none">>
+
+State 8: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ unconf = (p1 :> {} @@ p2 :> {})
+/\ s2c = ( p1 :> <<>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+
+State 9: <ReportDrop line 164, col 5 to line 172, col 136 of module ItemPickup>
+/\ pendRep = (p1 :> {2} @@ p2 :> {})
+/\ c2s = ( p1 :> <<[t |-> "report", n |-> 2, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+
+State 10: <SrvReport line 434, col 5 to line 462, col 62 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "refused", n |-> 2, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+/\ sBook = <<"lying", "refused">>
+
+State 11: <RecvRefused line 321, col 5 to line 329, col 130 of module ItemPickup>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ pend = (p1 :> {} @@ p2 :> {})
+/\ s2c = ( p1 :> <<>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+
+State 12: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ unconf = (p1 :> {} @@ p2 :> {})
+/\ lyingV = (p1 :> {1} @@ p2 :> {1})
+/\ made = (p1 :> {1} @@ p2 :> {})
+/\ dOwner = <<p1, p1>>
+/\ picked = (p1 :> {} @@ p2 :> {})
+/\ nClaims = 0
+/\ nDisc = 0
+/\ pend = (p1 :> {} @@ p2 :> {})
+/\ limbo = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ copies = (p1 :> {} @@ p2 :> {})
+/\ claims = (p1 :> {} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 0 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ took = (p1 :> {} @@ p2 :> {})
+/\ inv = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ takeSt = (p1 :> "none" @@ p2 :> "none")
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ nextD = 3
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+/\ dItem = <<i1, i2>>
+/\ taking = (p1 :> 0 @@ p2 :> 0)
+/\ sBook = <<"lying", "refused">>
+/\ sTaker = <<NoP, NoP>>
+
+1140 states generated, 548 distinct states found, 191 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 01s at (2026-12-05 00:29:58)

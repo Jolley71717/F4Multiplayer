@@ -12,7 +12,7 @@
 # and on the world map the viewer sees the friend at that interior's way out (inside=true), our own way out by `friendmap doors`,
 # where the game shows the player. Leaving: with the host's map open the VM leaves the session (`net leave`): the host's mark must go.
 # Saves: each game saves by a real F5 the moment its Pip-Boy shuts on the map with the friend drawn (the game makes no save with the
-# Pip-Boy up); the VM's loaded solo, the host's in its own empty session: `saveguard strays` empty, `friendmap` drawing nothing, and
+# Pip-Boy up); each loaded by a real F9 (a quick load: the newest save); the VM's loaded solo, the host's in its own empty session: `saveguard strays` empty, `friendmap` drawing nothing, and
 # the host's file not holding the friend's name.
 # Keys: MAPKEY (the game's QuickMap key, M: the Pip-Boy opens on its map; a pad's shoulder buttons did not turn its pages on the rig),
 # LOCALKEY (the map page's world/local toggle, R). Run from tools/rig/repro with both games joined (rig.sh join).
@@ -63,6 +63,7 @@ inside() { grep -oE "(^| )inside[0-9]+=[a-z]+" <<<"$1" | head -1 | cut -d= -f2; 
 le2() { awk -v w="$1" 'BEGIN { exit !(w != "" && w + 0 <= 2.0) }'; }
 
 need_session
+on_end close_map host; on_end close_map vm   # a run ended early leaves no Pip-Boy open (real Tabs)
 say "host: $(dc host 'net status' | grep -oE 'status=[a-z]+ id=[0-9]+')  vm: $(dc vm 'net status' | grep -oE 'status=[a-z]+ id=[0-9]+')"
 
 # ---- each way, outside -----------------------------------------------------------------------------------------------------
@@ -105,10 +106,15 @@ done
 
 # ---- interiors (console placement: both players coc'd into $INTERIOR) --------------------------------------------------------
 hcell=$(field "$(dc host pos)" cell); vcell=$(field "$(dc vm pos)" cell)
+gods_off() { local w; for w in host vm; do dc $w "god off" >/dev/null; done; }
+on_end gods_off   # however the run ends (a VOID below, the time cap), nobody is left in god mode
 for who in vm host; do dc $who "god on" >/dev/null; dc $who "console coc $INTERIOR" >/dev/null; done
 say "both players coc'd into $INTERIOR (console placement, to reach an interior; god mode on while away from home)"
-sleep 15; wait_ingame host 60; wait_ingame vm 60; sleep 8
-[ "$(field "$(dc host pos)" cell)" = "$hcell" ] || [ "$(field "$(dc vm pos)" cell)" = "$vcell" ] && verdict VOID "a player did not reach $INTERIOR (still in the cell they were in)"
+sleep 15; wait_ingame host 60; wait_ingame vm 60
+# the interior checks mean nothing unless both players are inside: a cell that did not change is VOID, with both logs' last lines
+_both_inside() { [ "$(field "$(dc host pos)" cell)" != "$hcell" ] && [ "$(field "$(dc vm pos)" cell)" != "$vcell" ]; }
+scene_live "both players' cells changed after the coc to $INTERIOR" 30 _both_inside
+sleep 8
 for viewer in host vm; do
 	doors=$(dc $viewer "friendmap doors"); say "$viewer $doors"
 	way=$(grep -oE "byDoors=[^ ]+" <<<"$doors" | cut -d= -f2); [ "${way:-none}" = none ] && way=$(grep -oE "byLocation=[^ ]+" <<<"$doors" | cut -d= -f2)
@@ -173,7 +179,7 @@ close_map host
 # each save loaded: no strays, nothing of the friend's drawn on either map
 for who in vm host; do
 	[ -n "${SAVED[$who]}" ] || continue
-	dc $who "console load \"${SAVED[$who]%.fos}\"" >/dev/null; sleep 20; wait_ingame $who 90; sleep 8
+	rquickload $who || fail "$who: its quick load (a real F9) did not bring it back"; say "$who quick loaded (a real F9, its F5 save the newest): ${QUICK_LOADED:-no load line}"; sleep 8
 	st=$(dc $who 'net status'); sg=$(dc $who 'saveguard strays')
 	say "$who after loading its save: $(grep -oE 'status=[a-z]+ id=[0-9]+ hosting=[a-z]+' <<<"$st"), players: $(grep -oE 'players: \[[^]]*\]' <<<"$st" | grep -c "'"); saveguard: $sg"
 	[ $who = vm ] && { grep -q 'status=disconnected' <<<"$st" && pass "vm: its save loaded solo (no session)" || fail "vm: not solo after the load: $(cut -c1-80 <<<"$st")"; }

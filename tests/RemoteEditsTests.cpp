@@ -5,6 +5,7 @@
 #include "Test.h"
 
 #include "TokenBucket.h"
+#include "game/CopyHealth.h"
 #include "game/DeathReports.h"
 #include "game/RemoteEdits.h"
 
@@ -48,6 +49,21 @@ TEST("remote edits: an NPC off here that a friend's game switched on and killed 
 	CHECK(SwitchOnToKill(true, false, true, true, PRESTON));  // unless the story is shared
 }
 
+TEST("remote edits: an NPC off here that a quest of ours still has to start with alive waits for that start before it is killed (GitHub #865)")
+{
+	constexpr std::uint32_t CARAVAN_FLAGS = 0x280;  // DLC01MQ01Caravan's Ada, Porter and Hurtz: Allow Disabled, Allow Reserved
+	// Automatron's caravan never started in the joiner's game: Porter's kill waits, or the caravan (and Ada) never could
+	CHECK(KillWaitsForStart({ .flags = CARAVAN_FLAGS }));
+	// once it runs here (its start-up stage switched Porter on), or ran here once, the kill goes ahead
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS, .running = true }));
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS, .anyStageDone = true }));
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS, .completed = true }));
+	// an alias that takes the dead, or that the quest can start without, is no reason to wait
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS | ALIAS_ALLOW_DEAD }));
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS | ALIAS_OPTIONAL }));
+	CHECK(ALIAS_OPTIONAL == 0x2 && ALIAS_ALLOW_DEAD == 0x10);  // BGSBaseAlias::FLAGS kOptional, kAllowDead
+}
+
 TEST("remote edits: a friend's kill kills anyone but our own story's unique or essential characters, unless they saw it")
 {
 	CHECK(MayKill(false, RAIDER, false));
@@ -55,7 +71,11 @@ TEST("remote edits: a friend's kill kills anyone but our own story's unique or e
 	CHECK(!MayKill(false, JARED, false));
 	CHECK(!MayKill(false, PROTECTED, false));
 	CHECK(MayKill(false, JARED, true));   // the reporter stood beside him
-	CHECK(MayKill(true, PRESTON, false)); // a shared story: the host's story is everyone's
+	CHECK(MayKill(true, PRESTON, false)); // a shared story: the host's story is everyone's (a replay, or the host's own report)
+	CHECK(!MayKill(true, PRESTON, false, true));  // a friend's game just now, nowhere near: not even with a shared story
+	CHECK(MayKill(true, PRESTON, true, true));    // unless they were there
+	CHECK(MayKill(true, RAIDER, false, true));     // anyone else dies as ever
+	CHECK(!MayKill(false, JARED, false, true));
 }
 
 TEST("remote edits: a friend's companion is brought to us only beside its owner's stand-in")
@@ -399,7 +419,12 @@ TEST("death reports: a report is held against the player the server named, where
 	CHECK(book.Judge(false, killed, farJared, t0 + 1s) == Verdict::kKill);
 	heard[2] = { 0, 0x3C, 0.0f, 0.0f, 0.0f };
 	CHECK(book.Judge(false, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKeepAlive);
-	CHECK(book.Judge(true, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKill);  // a shared story
+	// A friend's game, nowhere near, is refused even with a shared story; the host's game speaks for the story.
+	CHECK(book.Judge(true, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKeepAlive);
+	book.Host(2);
+	CHECK(book.Judge(true, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKill);
+	CHECK(book.Judge(false, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKeepAlive);  // our own story: ours
+	book.Host(0);
 	CHECK(book.Judge(false, killed, { RAIDER, farJared.at }, t0 + DeathReports::CATCH_UP) == Verdict::kKill);
 
 	// Found dead, or died of something else: nobody's kill, and nobody's stand-in pushes it.
@@ -416,6 +441,7 @@ TEST("death reports: a report is held against the player the server named, where
 	const auto replay = DeathReports::Book::Replayed(t0);
 	CHECK(replay.reporter == 0);
 	CHECK(book.Judge(false, replay, jared, t0) == Verdict::kKeepAlive);
+	CHECK(book.Judge(true, replay, farJared, t0) == Verdict::kKill);  // a shared story's replay: the session has it dead
 	CHECK(book.Judge(false, book.Received({ .refId = 0x1F0B5, .playerId = 0, .x = 5.0f }, t0), jared, t0) == Verdict::kKeepAlive);  // a placed replay
 }
 
@@ -530,14 +556,166 @@ TEST("remote edits: a death blast is told by its explosion's base alone; every g
 	CHECK(DealtThere(Seen{ {}, 300.0f, Fate::kEachOwn, {} }));  // its blow on a copy is the NPC's own game's
 }
 
-TEST("remote edits: an explosion's hit on a friend's stand-in is passed on only when it goes off in our game alone")
+TEST("remote edits: a hit on a friend's stand-in is passed on only when their game doesn't deal it too")
 {
+	using CopyHealth::Blow;
+	using CopyHealth::PassedToStandIn;
 	const Seen reported{ {}, 300.0f, Fate::kShared, {} };  // an NPC's grenade at them: it goes off beside them there
 	const Seen trap{ {}, 300.0f, Fate::kEachOwn, {} };
 	const Seen ours{ {}, 300.0f, Fate::kOurs, {} };  // kept: too big, or past the budget
-	CHECK(!PassStandInHit(true, &reported));
-	CHECK(!PassStandInHit(true, &trap));
-	CHECK(PassStandInHit(true, &ours));
-	CHECK(PassStandInHit(true, nullptr));  // one we never saw: passed on, as before
-	CHECK(PassStandInHit(false, &reported));  // a bullet's
+	const auto blast = [](const Seen* a_seen) { return Blow{ .explosion = true, .blastThere = a_seen && DealtThere(*a_seen) }; };
+	CHECK(!PassedToStandIn(blast(&reported)));
+	CHECK(!PassedToStandIn(blast(&trap)));
+	CHECK(PassedToStandIn(blast(&ours)));
+	CHECK(PassedToStandIn(blast(nullptr)));  // one we never saw: passed on, as before
+	CHECK(PassedToStandIn(Blow{ .inHand = true }));  // a bullet's
+	CHECK(PassedToStandIn(Blow{ .inHand = true, .explosionsShared = true }));  // ... while our throw's watch is on
+	CHECK(PassedToStandIn(Blow{}));  // nothing read of it: a creature's bite
+	// The fire a shared throw left burns in their game too, from the report (with friendly fire on: our Molotov's beside
+	// their stand-in here, theirs beside ours there): passed on as well, it burned them twice.
+	CHECK(!PassedToStandIn(Blow{ .spellAlone = true, .explosionsShared = true }));
+	CHECK(!PassedToStandIn(Blow{ .spellAlone = true, .threwLately = true }));
+	CHECK(PassedToStandIn(Blow{ .spellAlone = true, .enchantment = true, .threwLately = true }));  // a legendary's burn rides on a shot
+	CHECK(PassedToStandIn(Blow{ .spellAlone = true }));  // a spell with no throw of the hitter's behind it
+}
+
+TEST("remote edits: an NPC's explosion goes off only near our copy of that NPC")
+{
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t NPC = 0x0001F00D;
+	const Spot at{ 0, COMMONWEALTH, 10000.0f, 10000.0f, 0.0f };
+	CHECK(SourceNear(0, std::nullopt, at));  // a player's own: judged by where they stand, not here
+	CHECK(SourceNear(NPC, Spot{ 0, COMMONWEALTH, 11500.0f, 10000.0f, 0.0f }, at));  // a grenade's throw
+	CHECK(SourceNear(NPC, Spot{ 0, COMMONWEALTH, 10000.0f + SOURCE_REACH, 10000.0f, 0.0f }, at));  // a missile's flight
+	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, 10000.0f + SOURCE_REACH + 100.0f, 10000.0f, 0.0f }, at));  // across the map from it
+	CHECK(!SourceNear(NPC, Spot{ 0x0001F8A6, 0, 10000.0f, 10000.0f, 0.0f }, at));  // our copy is in an interior
+	CHECK(!SourceNear(NPC, std::nullopt, at));  // our copy is in no cell
+	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, NaN, 10000.0f, 0.0f }, at));
+}
+
+TEST("remote edits: a settlement's own pieces are arranged here by the host's game, anyone where it isn't ours, and a friend who is there")
+{
+	constexpr auto kLiveAt = WorldEdit::kLiveAt;
+	constexpr auto kLiveAway = WorldEdit::kLiveAway;
+	constexpr auto kCatchUp = WorldEdit::kCatchUp;
+	// The host's game: always (its world is the session's), ours or not, however judged.
+	CHECK(WorldPieceEditApplies(true, true, kLiveAway, true));
+	CHECK(WorldPieceEditApplies(true, false, kCatchUp, false));
+	// Another player's, at a settlement our player doesn't own here: followed, as before, from anywhere.
+	CHECK(WorldPieceEditApplies(false, false, kLiveAway, false));
+	CHECK(WorldPieceEditApplies(false, false, kCatchUp, true));
+	// At one we own: a friend's live edit from the settlement itself, on a dedicated server (no host) as in a hosted
+	// session, with the shared workshop on or off.
+	CHECK(WorldPieceEditApplies(false, true, kLiveAt, false));
+	CHECK(WorldPieceEditApplies(false, true, kLiveAt, true));  // there now: an earlier refusal of it is no reason
+	// ...not one from far away.
+	CHECK(!WorldPieceEditApplies(false, true, kLiveAway, false));
+	// The session's catch-up (a join, a load): made, unless this game refused that very edit live this session.
+	CHECK(WorldPieceEditApplies(false, true, kCatchUp, false));
+	CHECK(!WorldPieceEditApplies(false, true, kCatchUp, true));
+}
+
+TEST("remote edits: a friend is at a settlement near its workbench, in its own cell or worldspace")
+{
+	const Spot bench{ 0, 0x3C, 1000.0f, 2000.0f, 0.0f };
+	CHECK(EditorNear({ 0, 0x3C, 1000.0f, 2000.0f + EDITOR_REACH - 1.0f, 0.0f }, bench));
+	CHECK(!EditorNear({ 0, 0x3C, 1000.0f, 2000.0f + EDITOR_REACH + 1.0f, 0.0f }, bench));
+	CHECK(!EditorNear({ 0, 0x3D, 1000.0f, 2000.0f, 0.0f }, bench));        // another worldspace, the same numbers
+	CHECK(!EditorNear({ 0x1234, 0, 1000.0f, 2000.0f, 0.0f }, bench));      // an interior
+	CHECK(!EditorNear({ 0, 0x3C, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 0.0f }, bench));
+	const Spot interiorBench{ 0x1234, 0, 0.0f, 0.0f, 0.0f };
+	CHECK(EditorNear({ 0x1234, 0, 500.0f, 0.0f, 0.0f }, interiorBench));
+	CHECK(!EditorNear({ 0x1235, 0, 500.0f, 0.0f, 0.0f }, interiorBench));
+}
+
+TEST("remote edits: where a friend has been is kept for the grace, a sample a second, for a bounded number of players")
+{
+	using namespace std::chrono_literals;
+	const auto t = std::chrono::steady_clock::time_point{} + 1000s;
+	const Spot sanctuary{ 0, 0x3C, 0.0f, 0.0f, 0.0f };
+	const Spot faraway{ 0, 0x3C, 90000.0f, 0.0f, 0.0f };
+	const auto atSanctuary = [&](const Spot& a_spot) { return EditorNear(a_spot, sanctuary); };
+
+	Trail trail;
+	CHECK(!trail.AnyAt(7, t, atSanctuary));  // never seen
+	trail.Note(7, t, sanctuary);
+	trail.Note(7, t + 10s, faraway);  // fast-travelled off
+	CHECK(trail.AnyAt(7, t + 10s, atSanctuary));
+	CHECK(trail.AnyAt(7, t + EDITOR_GRACE, atSanctuary));       // still within the grace
+	CHECK(!trail.AnyAt(7, t + EDITOR_GRACE + 1s, atSanctuary));  // past it
+	CHECK(!trail.AnyAt(8, t + 10s, atSanctuary));  // only their own trail
+
+	// Samples closer than a second in one space are one; a change of space is noted at once.
+	Trail quick;
+	quick.Note(1, t, faraway);
+	quick.Note(1, t + 100ms, sanctuary);  // the same worldspace, too soon: not noted
+	CHECK(!quick.AnyAt(1, t + 200ms, atSanctuary));
+	const Spot vault{ 0x1234, 0, 0.0f, 0.0f, 0.0f };
+	quick.Note(1, t + 300ms, vault);
+	CHECK(quick.AnyAt(1, t + 400ms, [&](const Spot& a_spot) { return SameSpace(a_spot, vault); }));
+
+	// Old samples are let go as new ones come.
+	Trail old;
+	old.Note(1, t - 1s, sanctuary);
+	for (int i = 0; i < 200; ++i) {
+		old.Note(1, t + std::chrono::seconds(i), faraway);
+	}
+	CHECK(!old.AnyAt(1, t + 199s, atSanctuary));
+
+	// At most EDITOR_PLAYERS players; one forgotten makes room.
+	Trail many;
+	for (std::uint32_t id = 1; id <= EDITOR_PLAYERS + 5; ++id) {
+		many.Note(id, t, sanctuary);
+	}
+	CHECK(many.Players() == EDITOR_PLAYERS);
+	CHECK(!many.AnyAt(EDITOR_PLAYERS + 1, t, atSanctuary));
+	many.Forget(1);
+	CHECK(!many.AnyAt(1, t, atSanctuary));
+	many.Note(EDITOR_PLAYERS + 1, t, sanctuary);
+	CHECK(many.AnyAt(EDITOR_PLAYERS + 1, t, atSanctuary));
+	many.Clear();
+	CHECK(many.Players() == 0);
+}
+
+// The receiving player is away from the settlement, so its workbench's cell isn't loaded and its place reads as none: a
+// friend's scrap made right at the workbench can't be judged then. It is made, never refused, and judged later by where the
+// friend was when it came, once the workbench's place can be read.
+TEST("remote edits: a friend's edit at a settlement whose workbench isn't loaded here is not refused for it")
+{
+	const Spot bench{ 0, 0x3C, 1000.0f, 2000.0f, 0.0f };
+	const Spot unread{ 0, 0, 1000.0f, 2000.0f, 0.0f };  // no cell, no worldspace: its cell isn't loaded here
+	const std::vector<Spot> atBench{ { 0, 0x3C, 1100.0f, 2000.0f, 0.0f } };
+	const std::vector<Spot> faraway{ { 0, 0x3C, 90000.0f, 2000.0f, 0.0f } };
+	const auto noArea = [](const Spot&) { return false; };
+
+	CHECK(!JudgeEditor(std::nullopt, atBench, noArea));
+	CHECK(!JudgeEditor(unread, atBench, noArea));
+	CHECK(!JudgeEditor(unread, faraway, noArea));  // not even from far: this game can't tell
+	CHECK(!JudgeEditor(unread, {}, noArea));
+	// Unjudged, it is made, whatever was refused before (no check ran to refuse it).
+	CHECK(WorldPieceEditApplies(false, true, WorldEdit::kUnjudged, false));
+	CHECK(WorldPieceEditApplies(false, true, WorldEdit::kUnjudged, true));
+
+	// Once the workbench's place is read, the places the friend was in when it came decide.
+	CHECK(JudgeEditor(bench, atBench, noArea) == WorldEdit::kLiveAt);
+	CHECK(JudgeEditor(bench, faraway, noArea) == WorldEdit::kLiveAway);
+	CHECK(JudgeEditor(bench, {}, noArea) == WorldEdit::kLiveAway);  // never said where they were
+	// The build area counts only in the workbench's own space.
+	const auto everywhere = [](const Spot&) { return true; };
+	CHECK(JudgeEditor(bench, faraway, everywhere) == WorldEdit::kLiveAt);
+	CHECK(JudgeEditor(bench, { { 0x1234, 0, 1000.0f, 2000.0f, 0.0f } }, everywhere) == WorldEdit::kLiveAway);
+
+	// What a Trail gives for an edit to be judged later: the grace's places, newest first, at most so many.
+	using namespace std::chrono_literals;
+	const auto t = std::chrono::steady_clock::time_point{} + 1000s;
+	Trail trail;
+	trail.Note(1, t, bench);
+	trail.Note(1, t + 5s, faraway[0]);
+	const auto recent = trail.Recent(1, t + 6s, EDITOR_SEEN);
+	REQUIRE(recent.size() == 2);
+	CHECK(recent[0].x == faraway[0].x);
+	CHECK(recent[1].x == bench.x);
+	CHECK(trail.Recent(1, t + 6s, 1).size() == 1);
+	CHECK(trail.Recent(1, t + EDITOR_GRACE + 1s, EDITOR_SEEN).size() == 1);  // the first is past the grace
+	CHECK(trail.Recent(2, t, EDITOR_SEEN).empty());
 }

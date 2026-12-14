@@ -1,6 +1,7 @@
 #include "game/LinkedTargets.h"
 
 #include "game/LinkedRefs.h"
+#include "game/SaveGuard.h"
 
 #include <optional>
 
@@ -27,7 +28,7 @@ namespace LinkedTargets
 
 		RE::TESObjectREFR* Lookup(std::uint32_t a_id)
 		{
-			return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			return SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 		}
 
 		std::uintptr_t Raw(const RE::ExtraLinkedRef::LinkedRef& a_link)

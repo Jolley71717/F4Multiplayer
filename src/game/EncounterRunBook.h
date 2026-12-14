@@ -4,6 +4,7 @@
 #include "game/Encounters.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +70,73 @@ namespace Encounters
 	{
 		return a_encounter && a_objectives > 0;
 	}
+
+	// Encounters with no objective whose stages move a quest the session shares by its stages, and the quest they move
+	// (both by StageRules::File and form ID there). Skylanes Flight 1981 (DN123, misc, QuestFilter::SAFE: the host's
+	// sQuests = safe shares it) is told by two of the game's random encounters, each game's own roll: Ness's pointer
+	// (RETravelSC01_DN123SkylanesPointer: she walks up to the player, starts DN123, and her pay is haggled in its 26-28,
+	// which DN123 61 reads to pay 50 to 200 caps; its 100 sets DN123 30, the job taken) and the assault at the crashed
+	// plane (REAssaultSC01_DN123SkylanesAssault: raiders made at runtime, Ness's mercenaries; its 50, 100, 110, 120 and
+	// 123 set DN123 40, 140, 50, 60 and 61, and DN123 110 sets its 150, Ness's theft scene). Shared by their actors alone,
+	// a friend's game ran no assault: its DN123 stayed at "Secure the Plane" with no fight to end it, nor the reward scene
+	// that pays, and its pay was 50 caps whatever the player haggled. So, while the session shares the quest they move
+	// (QuestSync::SharesHere), these are shared by their run as an encounter with an objective is: a friend's game near the
+	// owner's run starts the same encounter with its aliases on the owner's actors' copies and the same trigger and
+	// markers, and each stage of it set in one game is set in the other once (the assault's own scripts then set DN123's
+	// stages in each game, and the haggled pay is both players'). While the quest isn't shared (sQuests = story), they
+	// are shared by their actors alone, as before.
+	// end: the encounter's own clean-up stage (the pointer's 1000, the assault's 200): its trigger armed again
+	// (RETriggerScript.ReArmTrigger), and the pointer's the plane's trigger enabled again (its 10 disabled it while Ness
+	// walks up). A followed run our game stops before its owner's end reached it here (the session over, the owner gone or
+	// reloaded, a save's run with none of its actors) has it set first (EndFirst), so the trigger is not left off for
+	// good: else the plane's assault could never be rolled in this game again and DN123 would stay at "Secure the Plane".
+	struct Drives
+	{
+		std::uint8_t     file;       // StageRules::File: 0 Fallout4.esm
+		std::uint32_t    encounter;  // its form ID in that file
+		std::uint32_t    quest;      // the quest its stages move, in the same file
+		std::uint16_t    end;        // its own clean-up stage
+		std::string_view editorId;
+	};
+	inline constexpr std::array DRIVERS{
+		Drives{ 0, 0x047917, 0x0684D0, 200, "REAssaultSC01_DN123SkylanesAssault" },
+		Drives{ 0, 0x0684D1, 0x0684D0, 1000, "RETravelSC01_DN123SkylanesPointer" },
+	};
+
+	inline const Drives* DriverOf(std::uint8_t a_file, std::uint32_t a_encounter)
+	{
+		const auto it = std::ranges::find_if(DRIVERS, [&](const Drives& a_row) { return a_row.file == a_file && a_row.encounter == a_encounter; });
+		return it != DRIVERS.end() ? &*it : nullptr;
+	}
+
+	// Whether an encounter is one the run book watches: one with an objective, or one of DRIVERS (whose run is shared
+	// only while its quest is: SharesRunNow).
+	inline bool Watches(bool a_encounter, std::size_t a_objectives, const Drives* a_drives)
+	{
+		return SharesRun(a_encounter, a_objectives) || (a_encounter && a_drives != nullptr);
+	}
+
+	// Whether a watched encounter's run is shared now: one with an objective always (under the session's radiant sharing),
+	// one of DRIVERS while the session shares the quest it moves (a_questShared).
+	inline bool SharesRunNow(std::size_t a_objectives, const Drives* a_drives, bool a_questShared)
+	{
+		return a_objectives > 0 || (a_drives != nullptr && a_questShared);
+	}
+
+	// The stage to set before our game stops a run of an encounter itself (not by the run's own end): a DRIVERS row's
+	// clean-up stage when it isn't done here (a_endDone), so its trigger is armed again; nothing for another encounter
+	// (stopped as it is), or one whose end ran here already.
+	inline std::optional<std::uint16_t> EndFirst(const Drives* a_drives, bool a_endDone)
+	{
+		if (!a_drives || a_endDone) {
+			return std::nullopt;
+		}
+		return a_drives->end;
+	}
+
+	// How long a stop waits after that stage is set, so its fragment has read the TRIGGER alias before the stop clears it
+	// (as a Rogue Robot job's: RadiantRules::STOP_REARM_WAIT).
+	inline constexpr auto END_FIRST_WAIT = std::chrono::seconds(2);
 
 	// Whether our run stands, to be shared: Book::Stands when the book knows the run (its actors seen); a run with no
 	// live actor (a treasure hunt's corpse and note) is known only by its quest running, and stands once it has run for

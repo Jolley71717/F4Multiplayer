@@ -14,8 +14,8 @@ namespace Session
 	// Per-frame update: connection management, sending our state, applying remote states.
 	void Frame();
 
-	// Before a save is written or another save is loaded.
-	void OnBeforeSaveOrLoad();
+	// Before a save is written or another save is loaded (a_load).
+	void OnBeforeSaveOrLoad(bool a_load);
 
 	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding).
 	void OnBeforeLoad();
@@ -33,10 +33,25 @@ namespace Session
 
 	// The in-game menu: hosting and leaving while playing, and what to show.
 	// Starts the session server in this game (as bHost does once in the world) and connects to it. Returns
-	// what went wrong, or "" when it's up. Not in the opening.
-	[[nodiscard]] std::string StartHosting();
-	// Stops the hosted server; everyone in it is disconnected.
-	void StopHosting();
+	// what went wrong, or "" when it's up. Not in the opening. a_remember (the menu's Host a session): bHost = true is
+	// written to the ini once our own game is welcomed by the server, so the next launch hosts again; never before, so a
+	// start that crashes leaves bHost as it was (net/HostStart.h).
+	[[nodiscard]] std::string StartHosting(bool a_remember = false);
+	// Stops the hosted server; everyone in it is disconnected. a_byPlayer: the player's Stop hosting (a menu Host whose
+	// start hasn't worked yet is then never remembered); false: the game's own stop (another character), whose next start
+	// still remembers it.
+	void StopHosting(bool a_byPlayer = true);
+
+	// Turns "join by address" on or off for a host who uses Steam: while hosting, the UDP port is opened (or closed) on this
+	// PC's addresses beside the running session, so nobody in it is dropped but those who came in by address. Written to the
+	// ini (bDirectJoin) either way. Returns "" or why it failed (nothing changed). Without Steam the port is always open.
+	[[nodiscard]] std::string SetDirectJoin(bool a_on);
+	// The allowed addresses (sAllowedAddresses, common/AddressAllowList.h) as a_text, from the host controls: written to the ini,
+	// and while we host, our server takes them for every new connection at once (players already in stay).
+	void SetAllowedAddresses(std::string a_text);
+	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
+	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
+	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
 	// Leaves the session we joined (and its Steam lobby) and stops reconnecting.
 	void Leave();
 	// Dev only (`net drop`): as the link to the server dropping: the session ends here and the connection is tried again
@@ -67,10 +82,19 @@ namespace Session
 		Link          link = Link::kNone;
 		bool          hosting = false;
 		bool          steam = false;  // friends come through Steam (invites, Join Game)
+		bool          direct = false;  // hosting, and the UDP port is open to others (joins by address)
 		std::string   address;        // the server we're set to reach ("" = none)
 		std::string   rejectReason;   // why the last join was refused ("" = it wasn't)
 		bool          retrySoon = false;    // the next try comes in a few seconds (the host isn't in yet), not in a minute
 		bool          inWorld = false;      // a game is loaded: no connection is tried before that
+		// Why no connection came up yet, for an address typed in the menu: the name was not found, or nothing answered.
+		enum class Failure
+		{
+			kNone,
+			kBadName,
+			kNoAnswer
+		};
+		Failure failure = Failure::kNone;
 		bool          hostWaiting = false;  // bHost, but not hosting yet: it starts once we're in the world, out of Vault 111
 	};
 	[[nodiscard]] Status GetStatus();
@@ -97,6 +121,32 @@ namespace Session
 	// Test mode: shows a puppet that copies the local player's movement, offset to the side.
 	void SetEcho(bool a_enabled, float a_offsetX = 150.0f, float a_offsetY = 0.0f);
 
+	// Dev (the trace probe's sme rows): the heading (radians) and legs' Direction our last state carried, and whether
+	// they were shaped (game/BodyFacing.h: in first person, what a third-person body would do) rather than our own; none
+	// before the first state.
+	struct SentFacing
+	{
+		float heading = 0.0f;
+		float direction = 0.0f;
+		bool  shaped = false;
+	};
+	[[nodiscard]] std::optional<SentFacing> LastSentFacing();
+
+	// The menu's "join by address": leaves a Steam lobby or another session first, and joins the address (one
+	// UiAddressEntry::Valid took). It is remembered (Config::RememberAddress) once the host's welcome comes, not before.
+	enum class JoinError
+	{
+		kNone,
+		kHosting,   // our game hosts: it would be pointed away from its own server
+		kHostWaits  // bHost is on and hosting starts in the world
+	};
+	JoinError JoinAddress(std::string a_address);
+	// The next connection try comes now (after the password was typed), not when a refusal's wait ends.
+	void RetryNow();
+	// The password typed for the join by address under way ("Type the host's password"): kept in memory for that address only,
+	// never in the ini, and never used for hosting or another server. False (nothing kept) when the join under way isn't by
+	// address (a Steam friend's session answers with sPassword, as before) or we host.
+	bool SetJoinPassword(std::string a_password);
 	// Test: leaves the current session and connects to another address ("ip[:port]" or "steam:<id>").
 	void ConnectTo(std::string a_address);
 	// Test: handles these bytes as if the server had sent them (the dev "fuzz" command), in our own numbering: they are

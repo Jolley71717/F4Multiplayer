@@ -227,6 +227,7 @@ TEST("quest start: run-once handlers that act on this game's world are never sta
 	// The change-of-location handlers that start their place's quest and stop themselves.
 	CHECK(NotFromFriend(0, 0x0423D6));  // DN046_ChangeLocation
 	CHECK(NotFromFriend(0, 0x0684D2));  // DN123_ChangeLocation
+	CHECK(NotFromFriend(0, 0x0AEC4E));  // DN053_ChangeLocation
 	CHECK(NotFromFriend(0, 0x069813));  // DN080_ChangeLocation
 	CHECK(NotFromFriend(0, 0x11132E));  // DN070_ChangeLocation
 	CHECK(NotFromFriend(0, 0x112D0F));  // DN165_ChangeLocation

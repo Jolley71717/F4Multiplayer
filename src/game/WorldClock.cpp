@@ -30,6 +30,10 @@ namespace WorldClock
 		std::uint32_t                          hourSets = 0;
 		std::uint32_t                          weatherSets = 0;
 		std::uint32_t                          midnightSteps = 0;
+		// The host's day count as last reported, and when: HostDays.
+		constexpr auto                         HOST_DAYS_FRESH = 30s;
+		std::optional<double>                  hostDays;
+		Clock::time_point                      hostDaysAt{};
 
 		RE::Calendar* Calendar()
 		{
@@ -142,6 +146,9 @@ namespace WorldClock
 			return;
 		}
 		nextReport = now + REPORT_INTERVAL;
+		if (!Protocol::Finite(calendar->gameHour->value, calendar->gameDaysPassed->value)) {
+			return;  // a clock that is no number (a script's or the console's): friends' games would refuse it; the next will do
+		}
 		Protocol::WorldTime time;
 		time.gameHour = std::clamp(calendar->gameHour->value, 0.0f, 23.999f);
 		time.daysPassed = (std::max)(calendar->gameDaysPassed->value, 0.0f);
@@ -159,6 +166,10 @@ namespace WorldClock
 
 	void Apply(const Protocol::WorldTime& a_time)
 	{
+		if (Protocol::Finite(a_time.daysPassed)) {
+			hostDays = a_time.daysPassed;
+			hostDaysAt = Clock::now();
+		}
 		if (Config::Get().syncTime) {
 			target = a_time;
 		}
@@ -175,7 +186,25 @@ namespace WorldClock
 	{
 		outgoing.clear();
 		target.reset();
+		hostDays.reset();
 		Rebaseline();
+	}
+
+	std::optional<double> HostDays()
+	{
+		if (hostDays && Clock::now() - hostDaysAt <= HOST_DAYS_FRESH) {
+			return hostDays;
+		}
+		return std::nullopt;
+	}
+
+	std::optional<double> OwnDays()
+	{
+		const auto calendar = Calendar();
+		if (!calendar || !Protocol::Finite(calendar->gameDaysPassed->value)) {
+			return std::nullopt;
+		}
+		return static_cast<double>(calendar->gameDaysPassed->value);
 	}
 
 	std::string Describe()

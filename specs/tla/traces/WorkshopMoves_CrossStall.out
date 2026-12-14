@@ -1,0 +1,193 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 113 and seed -3944350497383805977 with 2 workers on 16 cores with 3641MB heap and 64MB offheap memory [pid: 124132] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-wsmoves\specs\tla\WorkshopMoves.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module WorkshopMoves
+Starting... (2026-12-04 04:07:09)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-04 04:07:10.
+Error: Invariant SameAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ cause = (h :> FALSE @@ a :> FALSE)
+/\ nScraps = 0
+/\ att = (h :> {1, 2} @@ a :> {1, 2})
+/\ loading = (h :> FALSE @@ a :> FALSE)
+/\ pos = (h :> [P |-> "o"] @@ a :> [P |-> "o"])
+/\ nDisc = 0
+/\ lostRep = ( h :> [s |-> "o", k |-> h, p |-> "P", op |-> "none", st |-> FALSE] @@
+  a :> [s |-> "o", k |-> h, p |-> "P", op |-> "none", st |-> FALSE] )
+/\ loop = FALSE
+/\ freq = ( h :>
+      [ on |-> FALSE,
+        from |-> "o",
+        to |-> "o",
+        moved |-> FALSE,
+        mine |-> FALSE ] @@
+  a :>
+      [ on |-> FALSE,
+        from |-> "o",
+        to |-> "o",
+        moved |-> FALSE,
+        mine |-> FALSE ] )
+/\ nAsks = 0
+/\ goneSince = (h :> FALSE @@ a :> FALSE)
+/\ nSettle = 0
+/\ grave = (h :> {} @@ a :> {})
+/\ queue = (h :> <<>> @@ a :> <<>>)
+/\ srvWord = [P |-> "o"]
+/\ sIn = (h :> TRUE @@ a :> TRUE)
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ bScraps = {}
+/\ waiting = (h :> {} @@ a :> {})
+/\ cState = (h :> "in" @@ a :> "in")
+/\ nQMoves = 0
+/\ nLoads = 0
+/\ s2c = (h :> <<>> @@ a :> <<>>)
+/\ nMoves = 0
+/\ watch = (h :> "off" @@ a :> "off")
+/\ nLoadings = 0
+/\ bMoves = {}
+
+State 2: <PlayerMove line 250, col 8 to line 259, col 31 of module WorkshopMoves>
+/\ pos = (h :> [P |-> "x"] @@ a :> [P |-> "o"])
+/\ c2s = ( h :>
+      << [ t |-> "rep",
+           it |-> [s |-> "x", k |-> h, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> @@
+  a :> <<>> )
+/\ nMoves = 1
+/\ watch = (h :> "x" @@ a :> "off")
+
+State 3: <PlayerMove line 250, col 8 to line 259, col 31 of module WorkshopMoves>
+/\ pos = (h :> [P |-> "x"] @@ a :> [P |-> "y"])
+/\ c2s = ( h :>
+      << [ t |-> "rep",
+           it |-> [s |-> "x", k |-> h, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> @@
+  a :>
+      << [ t |-> "rep",
+           it |-> [s |-> "y", k |-> a, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> )
+/\ nMoves = 2
+/\ watch = (h :> "x" @@ a :> "y")
+
+State 4: <WatchEnd line 452, col 5 to line 455, col 112 of module WorkshopMoves>
+/\ watch = (h :> "off" @@ a :> "y")
+
+State 5: <WatchEnd line 452, col 5 to line 455, col 112 of module WorkshopMoves>
+/\ watch = (h :> "off" @@ a :> "off")
+
+State 6: <SrvFrom line 524, col 5 to line 537, col 47 of module WorkshopMoves>
+/\ srvWord = [P |-> "x"]
+/\ c2s = ( h :> <<>> @@
+  a :>
+      << [ t |-> "rep",
+           it |-> [s |-> "y", k |-> a, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> )
+/\ s2c = ( h :> <<>> @@
+  a :>
+      << [ t |-> "item",
+           it |-> [s |-> "x", k |-> h, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> )
+/\ bMoves = {[s |-> "x", k |-> h, p |-> "P"]}
+
+State 7: <SrvFrom line 524, col 5 to line 537, col 47 of module WorkshopMoves>
+/\ srvWord = [P |-> "y"]
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ s2c = ( h :>
+      << [ t |-> "item",
+           it |-> [s |-> "y", k |-> a, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> @@
+  a :>
+      << [ t |-> "item",
+           it |-> [s |-> "x", k |-> h, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> )
+/\ bMoves = {[s |-> "y", k |-> a, p |-> "P"]}
+
+State 8: <RecvItem line 341, col 5 to line 346, col 116 of module WorkshopMoves>
+/\ queue = ( h :> <<[s |-> "y", k |-> a, p |-> "P", op |-> "move", st |-> FALSE]>> @@
+  a :> <<>> )
+/\ s2c = ( h :> <<>> @@
+  a :>
+      << [ t |-> "item",
+           it |-> [s |-> "x", k |-> h, p |-> "P", op |-> "move", st |-> FALSE],
+           f |-> h,
+           ok |-> FALSE,
+           items |-> <<>> ] >> )
+
+State 9: <ApplyHead line 412, col 5 to line 415, col 60 of module WorkshopMoves>
+/\ pos = (h :> [P |-> "y"] @@ a :> [P |-> "y"])
+/\ queue = (h :> <<>> @@ a :> <<>>)
+
+State 10: <RecvItem line 341, col 5 to line 346, col 116 of module WorkshopMoves>
+/\ queue = ( h :> <<>> @@
+  a :> <<[s |-> "x", k |-> h, p |-> "P", op |-> "move", st |-> FALSE]>> )
+/\ s2c = (h :> <<>> @@ a :> <<>>)
+
+State 11: <ApplyHead line 412, col 5 to line 415, col 60 of module WorkshopMoves>
+/\ cause = (h :> FALSE @@ a :> FALSE)
+/\ nScraps = 0
+/\ att = (h :> {1, 2} @@ a :> {1, 2})
+/\ loading = (h :> FALSE @@ a :> FALSE)
+/\ pos = (h :> [P |-> "y"] @@ a :> [P |-> "x"])
+/\ nDisc = 0
+/\ lostRep = ( h :> [s |-> "o", k |-> h, p |-> "P", op |-> "none", st |-> FALSE] @@
+  a :> [s |-> "o", k |-> h, p |-> "P", op |-> "none", st |-> FALSE] )
+/\ loop = FALSE
+/\ freq = ( h :>
+      [ on |-> FALSE,
+        from |-> "o",
+        to |-> "o",
+        moved |-> FALSE,
+        mine |-> FALSE ] @@
+  a :>
+      [ on |-> FALSE,
+        from |-> "o",
+        to |-> "o",
+        moved |-> FALSE,
+        mine |-> FALSE ] )
+/\ nAsks = 0
+/\ goneSince = (h :> FALSE @@ a :> FALSE)
+/\ nSettle = 0
+/\ grave = (h :> {} @@ a :> {})
+/\ queue = (h :> <<>> @@ a :> <<>>)
+/\ srvWord = [P |-> "y"]
+/\ sIn = (h :> TRUE @@ a :> TRUE)
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ bScraps = {}
+/\ waiting = (h :> {} @@ a :> {})
+/\ cState = (h :> "in" @@ a :> "in")
+/\ nQMoves = 0
+/\ nLoads = 0
+/\ s2c = (h :> <<>> @@ a :> <<>>)
+/\ nMoves = 2
+/\ watch = (h :> "off" @@ a :> "off")
+/\ nLoadings = 0
+/\ bMoves = {[s |-> "y", k |-> a, p |-> "P"]}
+
+1750 states generated, 769 distinct states found, 83 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 2).
+Finished in 01s at (2026-12-04 04:07:10)

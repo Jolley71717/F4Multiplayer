@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/ConnectionFailure.h"
+
 // A connection from this game to the session server, over ENet (NetClient) or Steam (SteamClient).
 // The network runs on a background thread so the connection stays alive through loading screens;
 // the game thread exchanges packets through queues.
@@ -13,6 +15,9 @@ public:
 		kConnected,  // transport is up; the server may still reject the Hello
 	};
 
+	// Why a connection ended before or after it was up (net/ConnectionFailure.h).
+	using Failure = ConnectionFailure;
+
 	struct Event
 	{
 		enum class Type
@@ -24,6 +29,7 @@ public:
 
 		Type                      type;
 		std::vector<std::uint8_t> data;
+		Failure                   failure = Failure::kNone;  // with kDisconnected: why the connection ended, when it was not by our own Disconnect
 	};
 
 	ClientConnection() = default;
@@ -101,10 +107,10 @@ protected:
 		inbox.push_back(std::move(a_event));
 	}
 
-	void Finish()
+	void Finish(Failure a_failure = Failure::kNone)
 	{
 		status = Status::kDisconnected;
-		Push({ Event::Type::kDisconnected, {} });
+		Push({ Event::Type::kDisconnected, {}, a_failure });
 	}
 
 	std::atomic<bool>   stopRequested{ false };

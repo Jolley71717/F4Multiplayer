@@ -1,8 +1,12 @@
 // Standalone dedicated server: F4MPServer.exe [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH]
-//                                              [--max-world-entries N] [--max-share N] [--loopback-only]
+//                                              [--max-world-entries N] [--max-share N] [--loopback-only] [--allowed-addresses LIST]
+// --allowed-addresses: the only addresses that may join, IPv4 addresses and ranges split by commas ("203.0.113.7,198.51.100.0/24";
+// quoted if it has spaces; given twice, the lists add up; common/AddressAllowList.h). Without it every address may. This machine
+// always may. The console changes it while the server runs (allow, disallow, allowed); the change lasts until it stops.
 // --max-world-entries: how much each of the session's tables may hold (at most the default, 60000).
 // --max-share: how much one player other than the host may add to each table this run (kills, pickups,
-// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given). Both are for trying
+// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given; of the building, 2 in 5
+// at one settlement, 4000 by default). Both are for trying
 // the limits (tools\soak.ps1 -Abuse).
 // The session's rules, as the game's ini sets them when it hosts (dist/F4Multiplayer.ini): --no-revive (bRevive = false),
 // --bleed-out (iBleedOutSeconds), --revive-seconds (fReviveSeconds), --revive-health (iReviveHealth), --max-revives
@@ -17,11 +21,12 @@
 // with no host game, host is the average), --safe-quests (sQuests = safe: with the story shared, more quests are shared,
 // src/game/QuestFilter.h SAFE), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
 // that much more kill XP per level behind, common/CatchUpXp.h; 10 unless given), --group-difficulty PERCENT
-// (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given).
+// (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given),
+// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own).
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
-// unban <n | ~alias | all>, password <text> (password - removes it), lock and unlock. The answers go to the output,
-// which names no player.
+// unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
+// disallow <n | address | range>. The answers go to the output, which names no player and masks addresses.
 
 #include "Protocol.h"
 #include "Server.h"
@@ -90,6 +95,9 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--password" && hasValue) {
 			options.password = argv[++i];
+		} else if (arg == "--allowed-addresses" && hasValue) {
+			// Given more than once, the lists add up.
+			options.allowedAddresses += (options.allowedAddresses.empty() ? "" : ",") + std::string{ argv[++i] };
 		} else if (arg == "--friendly-fire") {
 			options.friendlyFire = true;
 		} else if (arg == "--own-story") {
@@ -128,6 +136,8 @@ int main(int argc, char* argv[])
 			options.rules.containerGifts = true;
 		} else if (arg == "--save-on-down") {
 			options.rules.saveOnDown = true;
+		} else if (arg == "--per-player-loot") {
+			options.rules.perPlayerLoot = true;
 		} else if (const auto rule = hasValue ? SessionLevel::Parse(argv[i + 1]) : std::nullopt; arg == "--npc-level" && rule) {
 			options.rules.npcLevel = *rule;
 			++i;
@@ -153,13 +163,14 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (std::size_t share = 0; arg == "--max-share" && hasValue && ParseNumber(argv[i + 1], share)) {
 			options.maxWorldEntriesPerPlayer = options.maxContainerChangesPerPlayer = options.maxWorkshopItemsPerPlayer = options.maxObjectPlacesPerPlayer = share;
+			options.maxWorkshopItemsPerSettlement = Server::Options::SettlementShareOf(share);
 			++i;
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT]\n";
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n";
 			return 2;
 		}
 	}

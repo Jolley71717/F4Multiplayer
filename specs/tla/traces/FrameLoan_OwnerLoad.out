@@ -1,0 +1,225 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 18 and seed -8390683628316716494 with 1 worker on 16 cores with 2048MB heap and 64MB offheap memory [pid: 85820] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\F4MP-wt-frameloan\specs\tla\FrameLoan.tla
+Parsing file ~\AppData\Local\Temp\Integers.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module FrameLoan
+Starting... (2026-12-03 23:56:31)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-03 23:56:32.
+Error: Invariant FrameOnceAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ nDrops = 0
+/\ know = (O :> 0 @@ B1 :> 0)
+/\ oShare = 0
+/\ nextSid = 1
+/\ loading = (O :> FALSE @@ B1 :> FALSE)
+/\ loan = [st |-> "none", b |-> 0, s |-> 0]
+/\ stash = (O :> 0 @@ B1 :> 0)
+/\ stage = (O :> "none" @@ B1 :> "none")
+/\ kit = (O :> "none" @@ B1 :> "none")
+/\ ownerless = (O :> FALSE @@ B1 :> FALSE)
+/\ nAsks = 0
+/\ oLent = [st |-> "none", b |-> 0, s |-> 0]
+/\ spawn = 0
+/\ nSaves = 0
+/\ nUses = 0
+/\ cleanup = (O :> "none" @@ B1 :> "none")
+/\ oIn = FALSE
+/\ sIn = (O :> TRUE @@ B1 :> TRUE)
+/\ c2s = (O :> <<>> @@ B1 :> <<>>)
+/\ bSid = (O :> 0 @@ B1 :> 0)
+/\ cState = (O :> "in" @@ B1 :> "in")
+/\ nLoads = 0
+/\ s2c = (O :> <<>> @@ B1 :> <<>>)
+/\ held = (O :> FALSE @@ B1 :> FALSE)
+/\ nLoadings = 0
+/\ saved = ( O :>
+      [ kit |-> "none",
+        held |-> FALSE,
+        stash |-> 0,
+        forfeit |-> 0,
+        worn |-> FALSE ] @@
+  B1 :>
+      [ kit |-> "none",
+        held |-> FALSE,
+        stash |-> 0,
+        forfeit |-> 0,
+        worn |-> FALSE ] )
+/\ forfeit = (O :> 0 @@ B1 :> 0)
+/\ lentTo = (O :> [b |-> 0, s |-> 0] @@ B1 :> [b |-> 0, s |-> 0])
+/\ seen = (O :> (O :> 0 @@ B1 :> 0) @@ B1 :> (O :> 0 @@ B1 :> 0))
+
+State 2: <OwnerShare line 320, col 5 to line 325, col 38 of module FrameLoan>
+/\ oShare = -1
+/\ c2s = (O :> <<[t |-> "report"]>> @@ B1 :> <<>>)
+
+State 3: <SrvReport line 630, col 5 to line 636, col 30 of module FrameLoan>
+/\ nextSid = 2
+/\ spawn = 1
+/\ c2s = (O :> <<>> @@ B1 :> <<>>)
+/\ s2c = (O :> <<[s |-> 1, t |-> "grant"]>> @@ B1 :> <<[s |-> 1, t |-> "spawned"]>>)
+
+State 4: <RecvGrant line 390, col 5 to line 394, col 38 of module FrameLoan>
+/\ oShare = 1
+/\ s2c = (O :> <<>> @@ B1 :> <<[s |-> 1, t |-> "spawned"]>>)
+
+State 5: <RecvSpawned line 373, col 5 to line 377, col 30 of module FrameLoan>
+/\ know = (O :> 0 @@ B1 :> 1)
+/\ s2c = (O :> <<>> @@ B1 :> <<>>)
+
+State 6: <Press line 218, col 5 to line 228, col 68 of module FrameLoan>
+/\ stage = (O :> "none" @@ B1 :> "asked")
+/\ nAsks = 1
+/\ c2s = (O :> <<>> @@ B1 :> <<[s |-> 1, t |-> "borrow"]>>)
+/\ bSid = (O :> 0 @@ B1 :> 1)
+
+State 7: <SrvBorrow line 576, col 5 to line 590, col 46 of module FrameLoan>
+/\ loan = [st |-> "asked", b |-> B1, s |-> 1]
+/\ c2s = (O :> <<>> @@ B1 :> <<>>)
+/\ s2c = (O :> <<[b |-> B1, s |-> 1, t |-> "asked"]>> @@ B1 :> <<>>)
+
+State 8: <RecvAsked line 399, col 5 to line 406, col 38 of module FrameLoan>
+/\ oLent = [st |-> "offered", b |-> B1, s |-> 1]
+/\ c2s = (O :> <<[b |-> B1, s |-> 1, t |-> "lend", ok |-> TRUE]>> @@ B1 :> <<>>)
+/\ s2c = (O :> <<>> @@ B1 :> <<>>)
+
+State 9: <SrvLend line 595, col 5 to line 610, col 46 of module FrameLoan>
+/\ loan = [st |-> "granted", b |-> B1, s |-> 1]
+/\ c2s = (O :> <<>> @@ B1 :> <<>>)
+/\ s2c = ( O :> <<[b |-> B1, s |-> 1, t |-> "lent", ok |-> TRUE]>> @@
+  B1 :> <<[b |-> B1, s |-> 1, t |-> "lent", ok |-> TRUE]>> )
+
+State 10: <RecvLent line 441, col 5 to line 451, col 68 of module FrameLoan>
+/\ oLent = [st |-> "granted", b |-> B1, s |-> 1]
+/\ s2c = (O :> <<>> @@ B1 :> <<[b |-> B1, s |-> 1, t |-> "lent", ok |-> TRUE]>>)
+/\ lentTo = (O :> [b |-> B1, s |-> 1] @@ B1 :> [b |-> 0, s |-> 0])
+
+State 11: <RecvLent line 441, col 5 to line 451, col 68 of module FrameLoan>
+/\ stage = (O :> "none" @@ B1 :> "lent")
+/\ kit = (O :> "none" @@ B1 :> "copy")
+/\ s2c = (O :> <<>> @@ B1 :> <<>>)
+/\ lentTo = (O :> [b |-> B1, s |-> 1] @@ B1 :> [b |-> B1, s |-> 1])
+
+State 12: <GetIn line 247, col 5 to line 254, col 75 of module FrameLoan>
+/\ stage = (O :> "none" @@ B1 :> "worn")
+/\ kit = (O :> "none" @@ B1 :> "player")
+/\ held = (O :> FALSE @@ B1 :> TRUE)
+
+State 13: <Load line 527, col 5 to line 546, col 114 of module FrameLoan>
+/\ oShare = 0
+/\ oLent = [st |-> "none", b |-> 0, s |-> 0]
+/\ c2s = (O :> <<[s |-> 1, t |-> "release"]>> @@ B1 :> <<>>)
+/\ nLoads = 1
+
+State 14: <OwnerShare line 320, col 5 to line 325, col 38 of module FrameLoan>
+/\ oShare = -1
+/\ c2s = (O :> <<[s |-> 1, t |-> "release"], [t |-> "report"]>> @@ B1 :> <<>>)
+
+State 15: <SrvRelease line 641, col 5 to line 650, col 38 of module FrameLoan>
+/\ loan = [st |-> "none", b |-> 0, s |-> 0]
+/\ spawn = 0
+/\ c2s = (O :> <<[t |-> "report"]>> @@ B1 :> <<>>)
+/\ s2c = ( O :> <<[b |-> B1, s |-> 1, t |-> "returned", e |-> TRUE]>> @@
+  B1 :>
+      << [s |-> 1, t |-> "gone"],
+         [b |-> B1, s |-> 1, t |-> "returned", e |-> TRUE] >> )
+
+State 16: <RecvReturned line 458, col 5 to line 478, col 30 of module FrameLoan>
+/\ s2c = ( O :> <<>> @@
+  B1 :>
+      << [s |-> 1, t |-> "gone"],
+         [b |-> B1, s |-> 1, t |-> "returned", e |-> TRUE] >> )
+/\ lentTo = (O :> [b |-> 0, s |-> 0] @@ B1 :> [b |-> B1, s |-> 1])
+
+State 17: <SrvReport line 630, col 5 to line 636, col 30 of module FrameLoan>
+/\ nextSid = 3
+/\ spawn = 2
+/\ c2s = (O :> <<>> @@ B1 :> <<>>)
+/\ s2c = ( O :> <<[s |-> 2, t |-> "grant"]>> @@
+  B1 :>
+      << [s |-> 1, t |-> "gone"],
+         [b |-> B1, s |-> 1, t |-> "returned", e |-> TRUE],
+         [s |-> 2, t |-> "spawned"] >> )
+
+State 18: <RecvGrant line 390, col 5 to line 394, col 38 of module FrameLoan>
+/\ oShare = 2
+/\ s2c = ( O :> <<>> @@
+  B1 :>
+      << [s |-> 1, t |-> "gone"],
+         [b |-> B1, s |-> 1, t |-> "returned", e |-> TRUE],
+         [s |-> 2, t |-> "spawned"] >> )
+
+State 19: <RecvGone line 382, col 5 to line 386, col 30 of module FrameLoan>
+/\ know = (O :> 0 @@ B1 :> 0)
+/\ s2c = ( O :> <<>> @@
+  B1 :>
+      << [b |-> B1, s |-> 1, t |-> "returned", e |-> TRUE],
+         [s |-> 2, t |-> "spawned"] >> )
+
+State 20: <RecvReturned line 458, col 5 to line 478, col 30 of module FrameLoan>
+/\ ownerless = (O :> FALSE @@ B1 :> TRUE)
+/\ s2c = (O :> <<>> @@ B1 :> <<[s |-> 2, t |-> "spawned"]>>)
+/\ lentTo = (O :> [b |-> 0, s |-> 0] @@ B1 :> [b |-> 0, s |-> 0])
+
+State 21: <RecvSpawned line 373, col 5 to line 377, col 30 of module FrameLoan>
+/\ know = (O :> 0 @@ B1 :> 2)
+/\ s2c = (O :> <<>> @@ B1 :> <<>>)
+
+State 22: <Status line 490, col 5 to line 496, col 30 of module FrameLoan>
+/\ nDrops = 0
+/\ know = (O :> 0 @@ B1 :> 2)
+/\ oShare = 2
+/\ nextSid = 3
+/\ loading = (O :> FALSE @@ B1 :> FALSE)
+/\ loan = [st |-> "none", b |-> 0, s |-> 0]
+/\ stash = (O :> 0 @@ B1 :> 0)
+/\ stage = (O :> "none" @@ B1 :> "worn")
+/\ kit = (O :> "none" @@ B1 :> "player")
+/\ ownerless = (O :> FALSE @@ B1 :> TRUE)
+/\ nAsks = 1
+/\ oLent = [st |-> "none", b |-> 0, s |-> 0]
+/\ spawn = 2
+/\ nSaves = 0
+/\ nUses = 0
+/\ cleanup = (O :> "none" @@ B1 :> "none")
+/\ oIn = FALSE
+/\ sIn = (O :> TRUE @@ B1 :> TRUE)
+/\ c2s = (O :> <<>> @@ B1 :> <<>>)
+/\ bSid = (O :> 0 @@ B1 :> 1)
+/\ cState = (O :> "in" @@ B1 :> "in")
+/\ nLoads = 1
+/\ s2c = (O :> <<>> @@ B1 :> <<>>)
+/\ held = (O :> FALSE @@ B1 :> TRUE)
+/\ nLoadings = 0
+/\ saved = ( O :>
+      [ kit |-> "none",
+        held |-> FALSE,
+        stash |-> 0,
+        forfeit |-> 0,
+        worn |-> FALSE ] @@
+  B1 :>
+      [ kit |-> "none",
+        held |-> FALSE,
+        stash |-> 0,
+        forfeit |-> 0,
+        worn |-> FALSE ] )
+/\ forfeit = (O :> 0 @@ B1 :> 0)
+/\ lentTo = (O :> [b |-> 0, s |-> 0] @@ B1 :> [b |-> 0, s |-> 0])
+/\ seen = (O :> (O :> 0 @@ B1 :> -1) @@ B1 :> (O :> 0 @@ B1 :> 0))
+
+5114 states generated, 1632 distinct states found, 157 states left on queue.
+The depth of the complete state graph search is 22.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 02s at (2026-12-03 23:56:33)

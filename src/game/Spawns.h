@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -95,6 +96,20 @@ namespace Spawns
 	// running (a mirror of the host's attack whose own timer began it: its attackers are not the host's).
 	void StopQuestRun(std::uint32_t a_quest, bool a_actorsOnly = false);
 
+	// Whether a stop booked with StopQuestRun is carried out now: Frame runs it (called while welcomed in a session), in the
+	// world, with our player's id known. A session's end (Reset) and a load (Rebaseline) drop the stops booked. Main thread.
+	[[nodiscard]] bool StopsBooked();
+
+	// The actors a stop of the quest's run would remove now (StopQuestRun: its created aliases' and the loaded ones they
+	// made), by their handles: read while it runs, for a run that may stop without our stop and clear its aliases first
+	// (RadiantSync's TriggerStop: an assault's own 1000 completes it). Handles, not form IDs: the game hands a deleted
+	// actor's FF form ID to the next reference it makes, and a removal by that ID would take an actor of something else.
+	[[nodiscard]] std::vector<RE::ObjectRefHandle> RunActors(std::uint32_t a_quest);
+
+	// Those actors (RunActors, read earlier) removed from Frame as a stopped run's are: a friend's copy and our companion
+	// left alone, as StopQuestRun leaves them.
+	void RemoveRunActors(std::uint32_t a_quest, const std::vector<RE::ObjectRefHandle>& a_actors);
+
 	// Random encounters (Encounters.h), for their runs shared (EncounterRuns.h): whether a quest is an encounter in our
 	// game's files; whether our run of one stands for good (Encounters::Book::Stands; nothing when the book knows no run
 	// of it: none of its actors seen alive); whether ours is giving way (stopped lately, or within its window still);
@@ -112,6 +127,10 @@ namespace Spawns
 		bool          over = false;
 	};
 	[[nodiscard]] CopyHere CopyFor(std::uint32_t a_id);
+
+	// Whether a_id is a friend's settler spawn (SpawnKind::kSettler, the host's settlers: a beacon's recruit among them) we
+	// hold a copy of or wait for. Its gear is what a player gave it, never a roll to put right (NpcSync, RolledGear).
+	[[nodiscard]] bool IsSettlerCopy(std::uint32_t a_id);
 
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.
@@ -134,11 +153,26 @@ namespace Spawns
 	// Places and deletes copies. Every frame while in a session.
 	void Frame();
 
+	// Every frame out of a session: the hits on our player by our encounter actors are taken as they come (Frame does it
+	// in a session), so a run that hurt our player while the link was down stands as we come back.
+	void IdleFrame();
+
+	// A packet of the session came (Session, as it reads one): the hold after a rejoin ends only past one
+	// (Encounters::Book::Held).
+	void Heard(std::chrono::steady_clock::time_point a_at);
+
+	// We left for another server, or for none (Session::SwitchServer, after the session's end): no rejoin follows, and our
+	// encounter runs met as the next session's world comes up are settled, as at a session's start.
+	void OnServerChanged();
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
-	// Before a save or a load: our copies are deleted (never saved), and placed again afterwards while we stand near. A
-	// frame copy someone is being sent out of is kept as it is, saved with the frame they wear (RemotePlayers::SomeoneSentOutOf).
-	void DiscardCopies();
+	// Before a save or a load (a_load): our copies are deleted (no living copy is saved), and placed again afterwards while
+	// we stand near. A frame copy someone is being sent out of is kept as it is, saved with the frame they wear
+	// (RemotePlayers::SomeoneSentOutOf). Before a save, a copy that lies dead is not deleted: it is handed to our game as a
+	// corpse, with what is on it, and saved as our game's own are (a dead one is never placed again, so deleting it took
+	// what our player had not looted yet). A load takes the old world, corpses too.
+	void DiscardCopies(bool a_load);
 
 	// A loan of the frame a_id to our player is over (FrameLoans): our copy goes as any does, and is placed again where its
 	// owner's game has the frame. False when we have no copy of it placed (the session ended, say).
@@ -155,8 +189,9 @@ namespace Spawns
 	// A save was loaded: our NPCs' ids name the loaded game's now, and our copies went before it.
 	void OnGameLoaded();
 
-	// The session ended: copies deleted, both books cleared.
-	void Reset();
+	// The session ended (its link failed, or we left it), having last heard the server at a_lastHeard: copies deleted,
+	// both books cleared; our encounter runs are kept (Encounters::Book::LeftSession).
+	void Reset(std::chrono::steady_clock::time_point a_lastHeard);
 
 	std::string Describe();
 }

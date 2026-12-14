@@ -299,4 +299,68 @@ namespace FriendMapPlace
 		mutable std::unordered_map<std::uint32_t, std::optional<Spot>>        exits;
 		std::size_t                                                           count = 0;
 	};
+
+	// ---- our own arrow stays readable ---------------------------------------------------------------------------------------
+	//
+	// A friend's mark and name were drawn at 1.6 times the page's own markers, and put back on top of the layer whenever the
+	// page added markers, so with a friend beside us they covered our own arrow and which way we faced could not be told (a
+	// player's report on 0.24.0). The marks are now the page's markers' size times fFriendsOnMapScale (1 by default; 1.6 was
+	// the old size), and once ours are placed our own arrow, a marker of the page's own in the same layer, goes back on top.
+
+	// The marks' scale: the page's markers' (0: none sampled, taken as 1) times the setting, kept to MIN_SCALE..MAX_SCALE.
+	constexpr double MIN_SCALE = 0.25;
+	constexpr double MAX_SCALE = 3.0;
+	constexpr double OLD_SCALE = 1.6;  // up to 0.24.0
+
+	constexpr double MarkScale(double a_pageMarkers, double a_setting)
+	{
+		const double page = a_pageMarkers > 0.0 ? a_pageMarkers : 1.0;
+		const double setting = !(a_setting >= MIN_SCALE) ? MIN_SCALE : a_setting > MAX_SCALE ? MAX_SCALE : a_setting;  // NaN: the smallest
+		return page * setting;
+	}
+
+	// A child of the map's marker layer, as the update reads it.
+	struct LayerChild
+	{
+		bool   ours = false;  // one of our friends' marks
+		Point  at;            // where it is in the layer
+		double rotation = 0.0;
+	};
+
+	// How far from our own spot the page's arrow may be, in the layer's pixels: the page and we place by the same sums
+	// (a fit within TOLERANCE), from where the game and we last read the player.
+	constexpr double OWN_TOLERANCE = 4.0;
+
+	// Which of the layer's children is our own arrow: one of the page's (not ours) within OWN_TOLERANCE of our spot, the
+	// nearest; one that is turned (the arrow turns as we do, a place's marker never does) before one that is not. Nothing
+	// when none is that near (the page draws its arrow elsewhere: nothing is moved).
+	inline std::optional<std::size_t> OwnArrow(std::span<const LayerChild> a_children, Point a_ours)
+	{
+		std::optional<std::size_t> best;
+		bool                       bestTurned = false;
+		double                     bestDistance = 0.0;
+		for (std::size_t i = 0; i < a_children.size(); ++i) {
+			const auto& child = a_children[i];
+			if (child.ours || !std::isfinite(child.at.x) || !std::isfinite(child.at.y)) {
+				continue;
+			}
+			const double distance = std::hypot(child.at.x - a_ours.x, child.at.y - a_ours.y);
+			if (!(distance <= OWN_TOLERANCE)) {
+				continue;
+			}
+			const bool turned = std::isfinite(child.rotation) && std::abs(child.rotation) > 0.01;
+			if (!best || (turned && !bestTurned) || (turned == bestTurned && distance < bestDistance)) {
+				best = i;
+				bestTurned = turned;
+				bestDistance = distance;
+			}
+		}
+		return best;
+	}
+
+	// Whether the child a_index of a_count must be put back on top (it is not the last, which is drawn over the rest).
+	constexpr bool NeedsRaise(std::size_t a_index, std::size_t a_count)
+	{
+		return a_count > 0 && a_index + 1 < a_count;
+	}
 }

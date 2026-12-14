@@ -46,7 +46,7 @@ namespace DamageHold
 		std::uint32_t owner = 0;           // who the server says runs the NPC, as our game last heard (0: nobody, or not yet)
 		bool          letGo = false;       // ... and 0 because our game let it go lately (NpcSync::LetGoLately): the damage crossed our release
 		bool          loaded = false;      // loaded here with 3D, in a cell
-		bool          hasHealth = false;   // its maximum health is above 0
+		bool          hasHealth = false;   // its maximum health is a finite number above 0 (Protocol::SharableMaximum)
 	};
 
 	enum class Verdict : std::uint8_t
@@ -172,6 +172,8 @@ namespace DamageHold
 		Clock::time_point since{};                 // held since (restarted when the world comes back: BackInWorld)
 		std::uint32_t     seq = 0;                 // the hit's number (ActorHealth::seq; 0: unnumbered, nothing to answer)
 		std::uint32_t     from = 0;                // whose hit it is
+		Protocol::BlowBy  byKind = Protocol::BlowBy::kPlayer;  // ... their player's, or an NPC's their game runs (ActorHealth::byKind)
+		std::uint32_t     by = 0;                               // ... that NPC (session id; 0: their player's, or not named)
 	};
 
 	class Book

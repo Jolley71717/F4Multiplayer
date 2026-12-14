@@ -2,6 +2,7 @@
 
 #include "Background.h"
 #include "Config.h"
+#include "game/FastLoad.h"
 #include "game/GameClock.h"
 #include "game/GameStop.h"
 #include "game/HostRules.h"
@@ -54,7 +55,53 @@ namespace RealTime
 		RealTimeVats::Clock vatsClock;
 		std::uint64_t       vatsResets = 0;
 		std::uint64_t       groupSets = 0;
+		std::uint64_t       multiplierWrites = 0;
 		bool                vatsWasUp = false;
+
+		// The one writer of the game's time multiplier in the plugin: real time VATS and the group's slow motion both go
+		// through it, and it counts its writes for the log's time line (GitHub #723). `true`: at once, not eased toward.
+		void SetMultiplier(RE::BSTimer* a_timer, float a_value)
+		{
+			a_timer->SetGlobalTimeMultiplier(a_value, true);
+			++multiplierWrites;
+		}
+
+		// A line in the log every TIME_LINE_EVERY with the game's time multiplier and vsync, so a player's log shows a
+		// game that runs fast (its multiplier above 1, or vsync off and the frame rate uncapped) and since when.
+		constexpr auto                        TIME_LINE_EVERY = std::chrono::minutes(5);
+		std::chrono::steady_clock::time_point nextTimeLine{};
+		std::chrono::steady_clock::time_point lastTimeLine{};
+		std::uint32_t                         framesAtTimeLine = 0;
+
+		std::uint32_t FramesDrawn()
+		{
+			const auto state = RE::BSGraphics::State::GetSingleton();
+			return state ? state->frameCount : 0u;
+		}
+
+		void TimeLine(bool a_session)
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (now < nextTimeLine) {
+				return;
+			}
+			const auto  frames = FramesDrawn();
+			std::string fps = "-";
+			if (lastTimeLine != std::chrono::steady_clock::time_point{}) {
+				const double seconds = std::chrono::duration<double>(now - lastTimeLine).count();
+				if (seconds > 0.0) {
+					fps = std::format("{:.0f}", (frames - framesAtTimeLine) / seconds);
+				}
+			}
+			nextTimeLine = now + TIME_LINE_EVERY;
+			lastTimeLine = now;
+			framesAtTimeLine = frames;
+			const auto timer = RE::BSTimer::GetSingleton();
+			const auto vats = RE::VATS::GetSingleton();
+			REX::INFO("RealTime: time: mult={:.3f} target={:.3f} useTarget={} slowdown={:.3f} vats={} session={} fps={} {} multiplierWrites={}",
+				RE::BSTimer::QGlobalTimeMultiplier(), RE::BSTimer::QGlobalTimeMultiplierTarget(), timer ? timer->useGlobalTimeMultiplierTarget : false,
+				vats ? vats->magicTimeSlowdown : 0.0f, OpenMenus::Open(OpenMenus::Menu::kVats), a_session, fps, FastLoad::Describe(), multiplierWrites);
+		}
 
 		// VATS and time in the session (game/VatsTime.h).
 		VatsTime::Reporter                     reporter;
@@ -154,7 +201,7 @@ namespace RealTime
 					set > 0.0f ? std::format("set back to x{:.2f}", set) : std::format("already at x{:.2f}", multiplier));
 			}
 			if (set > 0.0f) {
-				timer->SetGlobalTimeMultiplier(set, true);
+				SetMultiplier(timer, set);
 				if (group > 0.0f) {
 					++groupSets;
 				} else if (realVats && vatsResets++ == 0) {
@@ -192,6 +239,7 @@ namespace RealTime
 	{
 		HideTutorials(a_session);
 		Vats();
+		TimeLine(a_session);
 	}
 
 	void OnTimeScales(const Protocol::TimeScales& a_table, std::uint32_t a_self)
@@ -247,8 +295,9 @@ namespace RealTime
 
 	std::string Status()
 	{
-		return std::format("vatsTime: own={}/x{:.2f} friendsInVats={} group={} groupSpeed={:.2f} reports={} groupSets={} ownPlayer={:.2f} friendsAtOwnPace={}", own.vats ? "vats" : "-", own.multiplier,
-			friends.InVats(), groupOn > 0.0f ? "on" : "off", friends.GroupSpeed(), reporter.Reports(), groupSets, own.Factor(), ownPace.size());
+		return std::format("vatsTime: own={}/x{:.2f} friendsInVats={} group={} groupSpeed={:.2f} reports={} groupSets={} ownPlayer={:.2f} friendsAtOwnPace={} multiplierWrites={} vsync={}",
+			own.vats ? "vats" : "-", own.multiplier, friends.InVats(), groupOn > 0.0f ? "on" : "off", friends.GroupSpeed(), reporter.Reports(), groupSets, own.Factor(), ownPace.size(),
+			multiplierWrites, FastLoad::PresentInterval());
 	}
 
 	std::string VatsTimeCommand(std::string_view a_args)
@@ -299,7 +348,7 @@ namespace RealTime
 		if (const auto setting = ShowTutorials()) {
 			text += std::format(" | showTutorials={}", setting->GetBinary());
 		}
-		text += std::format(" | session={} | {} | {}", HostRules::InSession(), Status(), GameClock::Describe());
+		text += std::format(" | session={} | {} | {} | fastLoad: {}", HostRules::InSession(), Status(), GameClock::Describe(), FastLoad::Describe());
 		return text;
 	}
 }

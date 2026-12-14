@@ -1,0 +1,2 @@
+Fixed: pressing E on a friend standing in front of a door now opens the door behind them, instead of needing two to four presses
+Fixed: a protected NPC knocked down in one game no longer switches over to another player's game while it is down, so it no longer stands and fights in one game while lying down in the other

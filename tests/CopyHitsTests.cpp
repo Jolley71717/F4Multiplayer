@@ -654,6 +654,51 @@ TEST("copy hits: a drop with a hit of our companion's around it is kept, one wit
 	CHECK(book.Check(RAIDER_2, 70.0f, t0 + FRAME + CopyHealth::JUDGE_AFTER) == 30.0f);
 }
 
+TEST("copy hits: a damage sent says who of ours struck its last hit: our player, our companion, or another NPC our game runs, and which")
+{
+	// The game that runs the NPC credits the blow that takes its last health to whoever struck it (Protocol::BlowBy): up to
+	// 0.28 every damage was our player's there, and a friend's NPC our settler or our ghoul killed was reported as our kill.
+	using CopyHealth::Hitter;
+	using CopyHealth::Striker;
+	using CopyHealth::StrikerOf;
+	constexpr std::uint32_t US = 2;
+	const CopyHealth::Cause ourNpc{ .actor = true, .shareable = true, .owner = US };
+	const CopyHealth::Cause ourCompanion{ .actor = true, .shareable = true, .owner = US, .ourCompanion = true };
+	const CopyHealth::Cause robot{ .actor = true, .ourCompanion = true };
+
+	CHECK((StrikerOf(Hitter::kOurPlayer, {}, 0) == Striker{}));
+	CHECK((StrikerOf(Hitter::kOurs, ourNpc, SETTLER) == Striker{ .player = false, .companion = false, .npc = SETTLER }));
+	CHECK((StrikerOf(Hitter::kOurs, ourCompanion, DOGMEAT) == Striker{ .player = false, .companion = true, .npc = DOGMEAT }));
+	CHECK((StrikerOf(Hitter::kOurs, robot, 0) == Striker{ .player = false, .companion = true, .npc = 0 }));  // a robot only our game has: not named
+	CHECK((StrikerOf(Hitter::kNotOurs, ourNpc, SETTLER) == Striker{}));
+
+	using std::chrono::milliseconds;
+	const CopyHealth::Clock::time_point t0{};
+	CopyHealth::Book book;
+	book.Set(RAIDER_1, 100.0f);
+	// Our player's shot, then our settler's blow: the damage holds both, and says the settler's, the last.
+	book.OurHit(RAIDER_1, t0, 20.0f);
+	book.OurHit(RAIDER_1, t0 + milliseconds{ 50 }, 10.0f, StrikerOf(Hitter::kOurs, ourNpc, SETTLER));
+	CHECK(book.Check(RAIDER_1, 70.0f, t0 + FRAME) == 0.0f);
+	auto sent = book.TakeOurs(RAIDER_1, t0 + FRAME);
+	REQUIRE(sent);
+	CHECK(sent->amount == 30.0f);
+	CHECK((sent->by == Striker{ .player = false, .npc = SETTLER }));
+	// Then our player's: their own.
+	book.OurHit(RAIDER_1, t0 + milliseconds{ 500 }, 10.0f);
+	CHECK(book.Check(RAIDER_1, 60.0f, t0 + milliseconds{ 500 } + FRAME) == 0.0f);
+	sent = book.TakeOurs(RAIDER_1, t0 + milliseconds{ 500 } + FRAME);
+	REQUIRE(sent);
+	CHECK((sent->by == Striker{}));
+	// Our companion's, then our player's shot aimed at it with no hit event (its drop is the shot's: SHOT_REACH): the player's.
+	book.OurHit(RAIDER_1, t0 + milliseconds{ 900 }, 5.0f, StrikerOf(Hitter::kOurs, ourCompanion, DOGMEAT));
+	book.OurShot(RAIDER_1, t0 + milliseconds{ 950 });
+	CHECK(book.Check(RAIDER_1, 50.0f, t0 + milliseconds{ 950 } + FRAME) == 0.0f);
+	sent = book.TakeOurs(RAIDER_1, t0 + milliseconds{ 950 } + FRAME);
+	REQUIRE(sent);
+	CHECK((sent->by == Striker{}));
+}
+
 TEST("copy hits: a legendary weapon's bleed or burn put on a copy by our hit stays ours for its ticks, which fire no hit event, and goes to the NPC's game")
 {
 	// Before, each tick after the first second was "a drop with no hit of ours" and was given back: a Wounding or

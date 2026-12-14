@@ -123,7 +123,8 @@ namespace SettlerRequests
 	// (the view was a frame old, or didn't name the settler), sends the engine's event itself, as the hook would have.
 
 	// The main thread's view for the hooks: whether requests are handed over, the workbench workshop mode was open at and
-	// whether the host's game runs it, and the runtime NPCs loaded there with the two facts the hooks need of a settler.
+	// whether the host's game runs it, the runtime NPCs loaded there with the two facts the hooks need of a settler, and the
+	// plugins' NPCs another player's game holds (SettlerTransfers::Picked::theirs), wherever our player is.
 	class HookView
 	{
 	public:
@@ -132,18 +133,21 @@ namespace SettlerRequests
 			std::uint32_t id = 0;
 			bool          shared = false;  // the session knows it (Given::settlerShared)
 			bool          copy = false;    // our copy of another player's runtime NPC (Given::settlerCopy)
+			bool          theirs = false;  // a plugin's NPC another player's game holds (SettlerTransfers::Picked::theirs)
 		};
 
-		void Set(bool a_handsOver, std::uint32_t a_bench, bool a_hostRuns, std::vector<Npc> a_runtime)
+		void Set(bool a_handsOver, std::uint32_t a_bench, bool a_hostRuns, std::vector<Npc> a_runtime, std::vector<std::uint32_t> a_theirs = {})
 		{
 			std::ranges::sort(a_runtime, {}, &Npc::id);
+			std::ranges::sort(a_theirs);
 			handsOver = a_handsOver;
 			bench = a_bench;
 			hostRuns = a_bench != 0 && a_hostRuns;
 			runtime = std::move(a_runtime);
+			theirs = std::move(a_theirs);
 		}
 
-		void Clear() { Set(false, 0, false, {}); }
+		void Clear() { Set(false, 0, false, {}, {}); }
 
 		[[nodiscard]] bool HandsOver() const { return handsOver; }
 
@@ -157,12 +161,14 @@ namespace SettlerRequests
 			return a_bench == bench ? std::optional<bool>{ hostRuns } : std::nullopt;
 		}
 
-		// The settler's two facts, if the view knows them. A plugin's reference by its id alone (the session names it under that
-		// id when it is an actor; only a runtime NPC is a copy of another player's). A runtime one only when the view names it.
+		// The settler's facts, if the view knows them. A plugin's reference by its id alone (the session names it under that
+		// id when it is an actor; only a runtime NPC is a copy of another player's), and whether another player's game holds
+		// it. A runtime one only when the view names it.
 		[[nodiscard]] std::optional<Npc> Settler(std::uint32_t a_id, bool a_actor) const
 		{
 			if (!Protocol::IsSpawnRef(a_id)) {
-				return Npc{ a_id, a_actor && Protocol::IsShareableRef(a_id), false };
+				const bool shared = a_actor && Protocol::IsShareableRef(a_id);
+				return Npc{ a_id, shared, false, shared && std::ranges::binary_search(theirs, a_id) };
 			}
 			if (!a_actor) {
 				return std::nullopt;
@@ -172,10 +178,11 @@ namespace SettlerRequests
 		}
 
 	private:
-		bool             handsOver = false;
-		std::uint32_t    bench = 0;
-		bool             hostRuns = false;
-		std::vector<Npc> runtime;  // ascending by id
+		bool                       handsOver = false;
+		std::uint32_t              bench = 0;
+		bool                       hostRuns = false;
+		std::vector<Npc>           runtime;  // ascending by id
+		std::vector<std::uint32_t> theirs;   // ascending
 	};
 
 	// Whether the give-command goes on to the engine at once, as the hook sees it. a_given's hostRuns is read only when

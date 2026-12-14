@@ -1,0 +1,121 @@
+# The bug report's scrub, line by line: what goes in, what comes out. Both scrubs run these cases, so they say the
+# same: the plugin's (common/ReportScrub.cpp, tests/ReportScrubTests.cpp) and the script's for a game that won't start
+# (dist/F4Multiplayer-report.ps1 -SelfTest, run by tools/check-files.sh).
+#
+#   path: <folder> => <label>   a folder the scrub knows (the user's profile, a Documents folder elsewhere)
+#   name: <name> => <label>     a name it knows (the Windows user, the computer, our Steam name, players, friends)
+#   in: / out:                  a line, and the line scrubbed; ~?????? in an out: line is any Steam id's alias
+#
+# Every name, id and address here is made up: 76561190000000000 is no account, 198.51.100.0/24 and 2001:db8:: are the
+# ranges kept for documentation.
+
+path: C:\Users\Wanda => %USERPROFILE%
+path: E:\Docs\ => %DOCUMENTS%
+name: Wanda => %USERNAME%
+name: WANDA-PC => %COMPUTERNAME%
+name: Alice => <you>
+name: Bob => <player A>
+name: Carol Jones => <player B>
+name: Al => <player C>
+name: Борис => <player D>
+name: Dave => <friend A>
+
+# The user's folder, with either slash, doubled backslashes (JSON, C strings) and any case.
+in: [2026-11-29 10:15:00.123] [info] Log: C:\Users\Wanda\Documents\My Games\Fallout4\F4SE\F4Multiplayer.log
+out: [2026-11-29 10:15:00.123] [info] Log: %USERPROFILE%\Documents\My Games\Fallout4\F4SE\F4Multiplayer.log
+in: crash: C:/Users/Wanda/AppData/Local/Temp/x.dll
+out: crash: %USERPROFILE%/AppData/Local/Temp/x.dll
+in: {"save": "C:\\Users\\Wanda\\Documents\\My Games\\Fallout4\\Saves"}
+out: {"save": "%USERPROFILE%\\Documents\\My Games\\Fallout4\\Saves"}
+in: mixed c:\users\WANDA/Documents
+out: mixed %USERPROFILE%/Documents
+in: Config: E:\Docs\My Games\Fallout4\F4SE\F4Multiplayer.log
+out: Config: %DOCUMENTS%\My Games\Fallout4\F4SE\F4Multiplayer.log
+
+# Another folder that begins the same is not the user's, but is a user's folder all the same.
+in: plugin C:\Users\Wanda2\Data and C:\Users\Wanda.Smith\Data
+out: plugin C:\Users\<user>\Data and C:\Users\<user>\Data
+
+# Any user's folder: other drives, Linux and Proton, old Windows; the shared ones stay.
+in: D:\Users\Zed\Games\Fallout 4\Data\F4SE\Plugins
+out: D:\Users\<user>\Games\Fallout 4\Data\F4SE\Plugins
+in: Proton: /home/zed/.local/share/Steam and Z:\home\zed\.steam
+out: Proton: /home/<user>/.local/share/Steam and Z:\home\<user>\.steam
+in: Proton prefix C:\users\steamuser\Documents and C:\Users\Public\Documents and C:\Users\%USERNAME%\x
+out: Proton prefix C:\users\<user>\Documents and C:\Users\Public\Documents and C:\Users\%USERNAME%\x
+in: Documents and Settings: C:\Documents and Settings\Zed\Desktop
+out: Documents and Settings: C:\Documents and Settings\<user>\Desktop
+in: not found: C:\Users\zed is missing
+out: not found: C:\Users\<user> is missing
+in: 	C:\Users\Zed\AppData\Local\Temp\x.dll
+out: 	C:\Users\<user>\AppData\Local\Temp\x.dll
+
+# Known names as whole words; three letters or more in any case, shorter ones only as written.
+in: Chat: Bob says hi to bob, not Bobby
+out: Chat: <player A> says hi to <player A>, not Bobby
+in: Carol Jones joined; Carol stays
+out: <player B> joined; Carol stays
+in: Al left. Also al and ALAN stay
+out: <player C> left. Also al and ALAN stay
+in: Steam: Alice (you) and friend Dave on WANDA-PC as wanda
+out: Steam: <you> (you) and friend <friend A> on %COMPUTERNAME% as %USERNAME%
+in: Wandering is not Wanda's
+out: Wandering is not %USERNAME%'s
+in: Борис left; Борисов stays
+out: <player D> left; Борисов stays
+
+# Steam ids in every form they are written in; a lobby id (18 digits) stays.
+in: Steam: lobby member 76561190000000000 and lobby 109775240000000000
+out: Steam: lobby member ~?????? and lobby 109775240000000000
+in: steamcommunity.com/profiles/76561190000000000/ and [U:1:4294967290] and STEAM_0:0:2147483645 and 0x01100001FFFFFFFA
+out: steamcommunity.com/profiles/~??????/ and [~??????] and ~?????? and ~??????
+in: profile https://steamcommunity.com/id/zedzed/ and STEAMCOMMUNITY.COM/id/Zed)
+out: profile https://steamcommunity.com/id/<vanity>/ and STEAMCOMMUNITY.COM/id/<vanity>)
+
+# Addresses: IPv4's last part, IPv6 past its first four groups; this machine's stay, and so do version numbers.
+in: connecting to 198.51.100.7:27015, local 127.0.0.1:7777, version 1.2.3.4.5
+out: connecting to 198.51.100.x:27015, local 127.0.0.1:7777, version 1.2.3.4.5
+in: share \\198.51.100.7\games
+out: share \\198.51.100.x\games
+in: host [2001:db8:85a3:8d3:1319:8a2e:370:7348]:27015 and 2001:db8::1 and ::1 and 2001:db8:85a3:8d3:x
+out: host [2001:db8:85a3:8d3:x]:27015 and 2001:db8:x and ::1 and 2001:db8:85a3:8d3:x
+in: mail zed.q@example.com. or ops@example.org, not a@b or user@localhost
+out: mail <email>. or <email>, not a@b or user@localhost
+
+# What looks a little like any of those stays: form ids, times, hashes, "player 2", versions, a crash logger's stack.
+in: form 0x0001A4B3 at 12:00:01, hash deadbeefdeadbeef, player 2 joined (v0.24.0)
+out: form 0x0001A4B3 at 12:00:01, hash deadbeefdeadbeef, player 2 joined (v0.24.0)
+in: 	[ 0] 0x7FF6A1B2C3D4 Fallout4.exe+0x1234567 mov rax, [rcx]
+out: 	[ 0] 0x7FF6A1B2C3D4 Fallout4.exe+0x1234567 mov rax, [rcx]
+
+# Lines older builds wrote with a name or an address in them, whoever it is (no known name needed).
+in: [2026-03-01 08:00:00.000] [info] Steam: ready as Some Body (76561190000000000)
+out: [2026-03-01 08:00:00.000] [info] Steam: ready as <you> (~??????)
+in: Steam: ready as Some Body (~1a2b3c)
+out: Steam: ready as <you> (~1a2b3c)
+in: Steam: friend Pal Name (76561190000000001) state=1 game=377160
+out: Steam: friend <friend> (~??????) state=1 game=377160
+in: RemotePlayers: spawned 0000FF01 for 'Some Body'
+out: RemotePlayers: spawned 0000FF01 for '<player>'
+in: RemotePlayers: 'Some Body's frame copy is 3 frames late
+out: RemotePlayers: '<player>'s frame copy is 3 frames late
+in: RemotePlayers: the player is in 'Some Body' stand-in
+out: RemotePlayers: the player is in '<player>' stand-in
+in: server: 'Some Body' joined as player 2
+out: server: '<player>' joined as player 2
+in: server: dropping the old connection of 'Some Body' (came back)
+out: server: dropping the old connection of '<player>' (came back)
+in: server: 'O'Brien' left
+out: server: '<player>' left
+in: NetClient: connecting to 'my.host.example:7777'
+out: NetClient: connecting to '<address>'
+in: NetClient: cannot resolve myhost.example
+out: NetClient: cannot resolve <address>
+in: NetClient: connecting to steam:~1a2b3c
+out: NetClient: connecting to steam:~1a2b3c
+in: NetClient: connecting to 127.0.0.1:7777
+out: NetClient: connecting to 127.0.0.1:7777
+in: Connection: connecting to 198.51.100.7:7777
+out: Connection: connecting to <address>
+in: SteamClient: can't connect to '76561190000000000'
+out: SteamClient: can't connect to '<address>'

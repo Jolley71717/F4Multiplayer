@@ -1,0 +1,16 @@
+[20:00:00.000] [100] [I] [tla] g load
+[20:00:01.000] [100] [I] [tla] g hello
+[20:00:01.010] [200] [I] [tla] s hello player=3 again=0
+[20:00:01.020] [100] [I] [tla] g welcome me=3 made=- took=-
+[20:00:01.030] [200] [I] [tla] s record player=3 session=1 made=- took=- list=1
+[20:00:01.040] [100] [I] [tla] g list drops=-
+[20:00:02.100] [200] [I] [tla] s hello player=7 again=0
+[20:00:02.300] [200] [I] [tla] s record player=7 session=1 made=- took=- list=1
+[20:00:05.000] [100] [I] [tla] g drop nonce=00000000A1B2C3D4 base=0001F4AA count=1
+[20:00:05.500] [100] [I] [tla] g report nonce=00000000A1B2C3D4
+[20:00:05.510] [200] [I] [tla] s report player=3 nonce=00000000A1B2C3D4 drop=12 gift=0 result=added
+[20:00:05.520] [100] [I] [tla] g placed drop=12 nonce=00000000A1B2C3D4 owner=3 result=swapped
+[20:00:05.530] [200] [I] [tla] s claim player=3 drop=12 op=placed result=laid
+[20:00:05.540] [100] [I] [tla] g placed drop=12 nonce=00000000A1B2C3D4 owner=3 result=lying
+[20:00:08.100] [200] [I] [tla] s claim player=7 drop=12 op=take result=granted
+[20:00:08.110] [100] [I] [tla] g gone drop=12 taker=7 claimed=0 taking=0

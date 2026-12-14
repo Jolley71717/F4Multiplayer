@@ -112,3 +112,94 @@ TEST("copy kill: the book holds MAX deaths at most")
 	book.Clear();
 	CHECK(book.Size() == 0);
 }
+
+TEST("copy kill: our own spawn whose friend's copy fell dies here only as the game lets it")
+{
+	using CopyKill::Protection;
+	using CopyKill::Whose;
+	// A protected one (RRR07's courser, protected by its alias in our game alone): only a player's kill there lifts it.
+	CHECK(CopyKill::ForOwnDeath(true, false, Whose::kOwnByPlayer) == Protection::kLift);
+	CHECK(CopyKill::ForOwnDeath(true, false, Whose::kOwnByNobody) == Protection::kKept);
+	// Essential: never, whoever killed their copy (the game only knocks it down).
+	CHECK(CopyKill::ForOwnDeath(false, true, Whose::kOwnByPlayer) == Protection::kKept);
+	CHECK(CopyKill::ForOwnDeath(true, true, Whose::kOwnByPlayer) == Protection::kKept);
+	CHECK(CopyKill::ForOwnDeath(false, true, Whose::kOwnByNobody) == Protection::kKept);
+	// Neither: killed as it is, whoever's kill it was.
+	CHECK(CopyKill::ForOwnDeath(false, false, Whose::kOwnByNobody) == Protection::kNone);
+	CHECK(CopyKill::ForOwnDeath(false, false, Whose::kOwnByPlayer) == Protection::kNone);
+	// Our copy of a friend's spawn stands in for their NPC, which is dead there: it dies here, lifted if protected.
+	CHECK(CopyKill::ForOwnDeath(true, false, Whose::kCopy) == Protection::kLift);
+	CHECK(CopyKill::ForOwnDeath(false, false, Whose::kCopy) == Protection::kNone);
+	CHECK(CopyKill::ForOwnDeath(true, true, Whose::kCopy) == Protection::kNone);
+}
+
+TEST("copy kill: a copy knocked down is not dead yet; an essential one down is as dead as it gets")
+{
+	CHECK(!CopyKill::LiesDead(true, true, false));  // protected, knocked down by our NPCs: killed for the report all the same
+	CHECK(CopyKill::LiesDead(true, false, false));  // dead
+	CHECK(CopyKill::LiesDead(true, true, true));    // essential and down: the kill can do no more
+	CHECK(!CopyKill::LiesDead(false, false, false));
+	CHECK(!CopyKill::LiesDead(false, true, true));  // essential, standing
+}
+
+TEST("copy kill: the book keeps whose death waits, and forgets one that is not to land")
+{
+	using CopyKill::Whose;
+	CopyKill::Book book;
+	const auto     t0 = Clock::now();
+	book.Add(COURSER_COPY, Whose::kOwnByNobody);
+	book.Add(RAIDER_COPY);
+	CHECK(book.WhoseOf(COURSER_COPY) == Whose::kOwnByNobody);
+	CHECK(book.WhoseOf(RAIDER_COPY) == Whose::kCopy);
+	CHECK(book.WhoseOf(0xFF00FFFF) == Whose::kCopy);  // none waits
+	book.Add(COURSER_COPY, Whose::kOwnByPlayer);       // told again: the first word stands
+	CHECK(book.WhoseOf(COURSER_COPY) == Whose::kOwnByNobody);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0) == Verdict::kKill);
+	book.Forget(COURSER_COPY);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0 + 5s) == Verdict::kNone);
+	CHECK(book.Size() == 1);
+}
+
+TEST("copy kill: a plugin NPC's reported death waits while our copy is a ghost of ours, CopyKill::GHOST_WAIT at most")
+{
+	// Drumlin Diner (rig, 2026-12-03): the owner's grenade killed Wolfgang (00106A07, protected by the scene's alias) in their
+	// game, which reported him dead as he began to fall, 84 ms later. Our copy was still the ghost the grenade's replay made it
+	// (BlastShield), the kill only knocked it down, and it got up alive while the session had him dead.
+	CHECK(CopyKill::WaitsForGhost(true, 84ms));
+	CHECK(CopyKill::WaitsForGhost(true, CopyKill::GHOST_WAIT - 1ms));
+	// A ghost the console never takes off holds no death for good: past the wait the kill goes, and is tried again.
+	CHECK(!CopyKill::WaitsForGhost(true, CopyKill::GHOST_WAIT));
+	CHECK(!CopyKill::WaitsForGhost(false, 0ms));  // no ghost of ours (a story's own ghost is not ours to wait for)
+}
+
+TEST("copy kill: a plugin NPC's kill that only knocked our copy down is made again once it stands, until it lies dead")
+{
+	// WorldSync::LandKill: Wolfgang's copy, knocked down by the first kill (it read dead to the engine's IsDead, down), got up
+	// 1.5 s later. Down is not dead (LiesDead), so the book holds the death; once RETRY_AFTER has passed it is killed again.
+	constexpr std::uint32_t WOLFGANG = 0x00106A07;
+	constexpr Facts         KNOCKED_DOWN{ .there = true, .deadHere = CopyKill::LiesDead(true, true, false), .inWorld = true, .loaded = true };
+	CopyKill::Book          book;
+	const auto              t0 = Clock::now();
+	book.Add(WOLFGANG);
+	CHECK(book.Judge(WOLFGANG, STANDING, t0) == Verdict::kKill);  // TryKill's own try
+	CHECK(book.Judge(WOLFGANG, KNOCKED_DOWN, t0 + 100ms) == Verdict::kWait);
+	CHECK(book.Judge(WOLFGANG, STANDING, t0 + 1500ms) == Verdict::kWait);  // up again, within RETRY_AFTER
+	CHECK(book.Judge(WOLFGANG, STANDING, t0 + CopyKill::RETRY_AFTER) == Verdict::kKill);
+	CHECK(book.Tries(WOLFGANG) == 2);
+	CHECK(book.Judge(WOLFGANG, DEAD, t0 + CopyKill::RETRY_AFTER + 50ms) == Verdict::kDone);
+	CHECK(book.Size() == 0);
+}
+
+TEST("copy kill: a retry waits while our copy is a ghost (counted as out of the world), and spends no try")
+{
+	// LandKill reads a ghost of ours as not in the world: a try made on it would not land.
+	constexpr std::uint32_t WOLFGANG = 0x00106A07;
+	constexpr Facts         GHOSTED{ .there = true, .deadHere = false, .inWorld = false, .loaded = true };
+	CopyKill::Book          book;
+	const auto              t0 = Clock::now();
+	book.Add(WOLFGANG);
+	CHECK(book.Judge(WOLFGANG, GHOSTED, t0) == Verdict::kWait);
+	CHECK(book.Tries(WOLFGANG) == 0);
+	CHECK(book.Judge(WOLFGANG, STANDING, t0 + 300ms) == Verdict::kKill);
+	CHECK(book.Tries(WOLFGANG) == 1);
+}

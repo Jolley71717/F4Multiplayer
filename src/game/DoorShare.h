@@ -17,7 +17,8 @@
 // has no script of its own (every loaded one is read, below). What a script or the game moves is left to them: an
 // elevator (its doors, its car, the call panel), a vault's gear door (ScriptDoors shares the stage that opens it), a
 // load elevator, a door that opens by itself. Forcing those open in a friend's game opened the elevator onto an empty
-// shaft, as its car was elsewhere (Vault 81, 2026-10-14). Locks are shared on everything that has one. Kept free of
+// shaft, as its car was elsewhere (Vault 81, 2026-10-14). Nor is a load door's open state (SharesOpen): each player
+// goes through their own. Locks are shared on everything that has one. Kept free of
 // the game so the rules can be tested.
 namespace DoorShare
 {
@@ -66,6 +67,8 @@ namespace DoorShare
 		std::uint32_t scripts = 0;        // the scripts bound to it (from its base, or of its own; a plain ObjectReference object is no script)
 		std::uint32_t quietScripts = 0;   // ... of them, ones on QUIET_SCRIPTS
 		bool          listedOut = false;  // it is in NEVER
+		bool          loadDoor = false;   // it leads to another cell (it has a teleport): an interior's door, a Vault's, a workshop's
+		bool          lock = false;       // it has a lock, locked or not
 	};
 
 	// Whether a script's name is on QUIET_SCRIPTS.
@@ -74,13 +77,35 @@ namespace DoorShare
 		return ScriptNames::Find(QUIET_SCRIPTS, a_script).has_value();
 	}
 
-	// Whether a reference's open state is a player's to share. An activator's open state is always a
-	// script's (an elevator, its car, a gear door, a two-state switch: the security gates among those, run by the
-	// game's standard two-state script, are shared through that script instead, SharedGates); so is a door's
-	// with a script on it other than the quiet ones, and an automatic door's is the game's.
-	constexpr bool SharesOpen(const Facts& a_facts)
+	// Whether a reference is a plain door: a door, not an automatic one, with no script on it but the quiet ones, and not
+	// the story's. Its open state is shared unless it is a load door (SharesOpen, below), its lock always.
+	constexpr bool Plain(const Facts& a_facts)
 	{
 		return a_facts.door && (a_facts.doorFlags & DOOR_AUTOMATIC) == 0 && a_facts.scripts == a_facts.quietScripts && !a_facts.listedOut;
+	}
+
+	// Whether every loaded copy of it is read (the poll, below), not only one the player used: a plain door, for its open
+	// state and its lock. A plain load door is read for its lock, so a quest stage or a trigger that unlocks the way
+	// into a building (the Boston Public Library's load doors) reaches a friend as a plain door's lock does; one with no
+	// lock has nothing to read.
+	constexpr bool Polled(const Facts& a_facts)
+	{
+		return Plain(a_facts) && (!a_facts.loadDoor || a_facts.lock);
+	}
+
+	// Whether a reference's open state is a player's to share: a plain door's that leads to no other cell. An
+	// activator's open state is always a script's (an elevator, its car, a gear door, a two-state switch: the security
+	// gates among those, run by the game's standard two-state script, are shared through that script instead,
+	// SharedGates); so is a door's with a script on it other than the quiet ones, and an automatic door's is the game's.
+	// A load door's is its user's going through: activated, it swings open as they leave for the other cell and shuts
+	// behind them. Shared, a friend's copy of the door played the same opening (and later the shutting) in the friend's
+	// game, and the game takes no activation of a door while it moves: the friend's "Enter" was greyed out until it had
+	// run, so players went through one at a time, seconds apart (five players: half a minute at a door). Not shared, any
+	// number of players go through it at once, each in their own game; and a friend's word on it (a world state that
+	// still holds one, from a game before this) is not applied, as this game reads no open state of it to change.
+	constexpr bool SharesOpen(const Facts& a_facts)
+	{
+		return Plain(a_facts) && !a_facts.loadDoor;
 	}
 
 	// An NPC opening a door, as our game sees it (TESActivateEvent names the NPC). An NPC another game runs is a copy
@@ -111,7 +136,7 @@ namespace DoorShare
 		return a_open.runsHere && a_open.sharesOpen && !a_open.loadDoor && a_open.playerDistance <= NPC_REACH;
 	}
 
-	// Every loaded door whose open state is a player's (SharesOpen) is read this often as well, whoever or whatever
+	// Every loaded plain door (Polled: its open state if a player's, SharesOpen, and its lock) is read this often as well, whoever or whatever
 	// changes it: a quest stage that unlocks the way (Fraternal Post 115's doors, the Boston Public Library's load
 	// doors), a trigger that unlocks a door as the player walks in, a script that shuts one behind them, an NPC's use
 	// no event named. Before, only a door the player had used (or a terminal they had used linked to) was watched, so
@@ -336,6 +361,14 @@ namespace DoorShare
 		return a_watch.near && !a_watch.paced ? Look::kSend : Look::kHold;
 	}
 
+	// Our player changed or used the door (reported now, or held for when we are near): our word of it is newer than a
+	// friend's report of it refused before, which isn't offered again (Refused::Settled). Offered again, it would be
+	// taken over ours here while the session has ours.
+	constexpr bool OursSupersedes(Look a_look)
+	{
+		return a_look == Look::kSend || a_look == Look::kHold;
+	}
+
 	// An entry with a change not yet sent outlives the door's 3D (its cell unloaded, a reset): its last-sent state is still
 	// the old baseline, so when the door is back the change reads as one and goes when we are near, or reads as gone
 	// back and clears. Forgotten, the door's unlocked state would be taken as a fresh baseline and never reported.
@@ -378,6 +411,19 @@ namespace DoorShare
 		return a_state.open != RefState::kUnknown || a_state.locked != RefState::kUnknown;
 	}
 
+	// The highest lock level a player can pick (REFR_LOCK::baseLevel: Novice 0 to Master 75, a leveled lock's own up to
+	// 100). Above it are the levels no pick opens: a key's, a terminal's, barred, chained, inaccessible.
+	inline constexpr std::uint8_t MAX_PICKABLE_LEVEL = 100;
+
+	// Whether another player's word that a lock is locked is taken here (live or in a catch-up): only for a lock our player
+	// can still open, by a pick (a_level, REFR_LOCK::baseLevel) or with its key in their pockets (a_haveKey). A lock no pick
+	// opens, locked from another game while we lack its key, could shut our player out of their own way on (a door a quest
+	// needs) for good: our own scripts lock what our story locks. An unlock is always taken.
+	constexpr bool TakesFriendsLock(std::uint8_t a_level, bool a_haveKey)
+	{
+		return a_haveKey || a_level <= MAX_PICKABLE_LEVEL;
+	}
+
 	// What the session last said of each reference, as far as this game knows: what it reported itself
 	// and what it took from the others. A world state repeats every door the session knows each time it
 	// is sent, which is more than once: a game that misses a container change asks again every minute and
@@ -409,5 +455,78 @@ namespace DoorShare
 
 	private:
 		std::unordered_map<std::uint32_t, RefState> known;
+	};
+
+	// A friend's live report of a door refused as it came: their stand-in wasn't near it (WorldSync::OfferRefState). The
+	// server kept it and told everyone, so nothing would ever bring it again but a world state (a gap's answer, a rejoin,
+	// a load): the door stayed shut here while open in the session. A stand-in is unplaced or behind right after a welcome
+	// and after its player's loading screen, which is when a player coming in through a load door opens the first door.
+	// So the latest refused report of each door is kept and offered again every RETRY, until it is taken (their stand-in
+	// came near), a later state of that door is taken (a world state, or another player's), or KEEP has passed since the
+	// first refusal (a report from across the map stays refused).
+	class Refused
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto        RETRY = std::chrono::milliseconds(500);
+		static constexpr auto        KEEP = std::chrono::seconds(60);
+		static constexpr std::size_t MAX_KEPT = 256;
+
+		// a_state was refused now. A door already kept keeps its first refusal's time: a report refused again as it is
+		// offered again doesn't wait longer.
+		void Keep(const RefState& a_state, Clock::time_point a_now)
+		{
+			if (const auto it = kept.find(a_state.refId); it != kept.end()) {
+				it->second.state = a_state;
+				return;
+			}
+			if (kept.size() >= MAX_KEPT) {
+				return;
+			}
+			kept.emplace(a_state.refId, Entry{ a_state, a_now });
+		}
+
+		// A state of this door was taken: what was kept of it is older.
+		void Settled(std::uint32_t a_refId) { kept.erase(a_refId); }
+
+		// The reports to offer again now (each then taken, or refused and kept again), those past KEEP dropped.
+		std::vector<RefState> Due(Clock::time_point a_now)
+		{
+			if (kept.empty() || a_now < nextTry) {
+				return {};
+			}
+			nextTry = a_now + RETRY;
+			std::vector<RefState> due;
+			for (auto it = kept.begin(); it != kept.end();) {
+				if (a_now - it->second.since >= KEEP) {
+					++expired;
+					it = kept.erase(it);
+					continue;
+				}
+				due.push_back(it->second.state);
+				++it;
+			}
+			return due;
+		}
+
+		void Clear()
+		{
+			kept.clear();
+			nextTry = {};
+		}
+
+		[[nodiscard]] std::size_t Size() const { return kept.size(); }
+		[[nodiscard]] std::uint32_t Expired() const { return expired; }
+
+	private:
+		struct Entry
+		{
+			RefState          state;
+			Clock::time_point since;
+		};
+
+		std::unordered_map<std::uint32_t, Entry> kept;
+		Clock::time_point                        nextTry{};
+		std::uint32_t                            expired = 0;
 	};
 }

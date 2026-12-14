@@ -2,7 +2,7 @@ F4Multiplayer is a multiplayer mod for Fallout 4, free under the GPL.
 
 It is in alpha: expect bugs, and keep backups of the saves you care about.
 
-Four players, or more if the host allows it, share one world over Steam or a LAN. Each player keeps their own save. Friends see each other with their own face, gear and name.
+Four players, or more if the host allows it, share one world over Steam, or by address on a LAN or VPN (with or without Steam). Each player keeps their own save. Friends see each other with their own face, gear and name.
 
 NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own.
 

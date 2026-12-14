@@ -1,0 +1,46 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 73 and seed 1374450123151126648 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3033] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/specs/tla/LoosePickup.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module LoosePickup
+Starting... (2026-12-02 05:06:08)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 05:06:08.
+Error: Invariant NoDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ has = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ picker = (i1 :> NoP @@ i2 :> NoP)
+/\ nDisc = 0
+/\ lies = (p1 :> (i1 :> TRUE @@ i2 :> TRUE) @@ p2 :> (i1 :> TRUE @@ i2 :> TRUE))
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 2: <Pick line 59, col 5 to line 64, col 52 of module LoosePickup>
+/\ has = (p1 :> (i1 :> 0 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ lies = (p1 :> (i1 :> TRUE @@ i2 :> FALSE) @@ p2 :> (i1 :> TRUE @@ i2 :> TRUE))
+/\ c2s = (p1 :> <<[i |-> i2, t |-> "report", s |-> {}]>> @@ p2 :> <<>>)
+
+State 3: <SrvReport line 69, col 5 to line 79, col 50 of module LoosePickup>
+/\ has = (p1 :> (i1 :> 0 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ picker = (i1 :> NoP @@ i2 :> NoP)
+/\ nDisc = 0
+/\ lies = (p1 :> (i1 :> TRUE @@ i2 :> FALSE) @@ p2 :> (i1 :> TRUE @@ i2 :> TRUE))
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+27 states generated, 23 distinct states found, 7 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-02 05:06:08)

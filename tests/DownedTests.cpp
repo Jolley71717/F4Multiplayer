@@ -1700,6 +1700,55 @@ TEST("downed rules: a downed friend's stand-in that will not get up is placed ag
 	CHECK(DownRules::StandInBroken(DownRules::LIFE_ESSENTIAL_DOWN, false, false));
 }
 
+TEST("downed rules: a stand-in knocked down here while its friend is up gets up, and is placed again only if it stays down")
+{
+	using Do = DownRules::StandInDown::Do;
+	DownRules::StandInDown down;
+	auto                   now = Start();
+	CHECK(down.Frame(false, true, false, now) == Do::kNone);
+	// A lethal blow here put the essential stand-in down: told to get up, and its down state is ours (not broken) meanwhile.
+	now += FRAME;
+	CHECK(down.KnockedDown(false, now) == Do::kGetUp);
+	CHECK(down.Laid());
+	CHECK(down.knockedDown == 1);
+	// Told once: asked again while it gets up, nothing.
+	CHECK(down.KnockedDown(false, now) == Do::kNone);
+	// Up the next frame: it is up, and a later blow is handled the same way.
+	now += FRAME;
+	CHECK(down.Frame(false, true, false, now) == Do::kNone);
+	CHECK(!down.Laid());
+	now += FRAME;
+	CHECK(down.KnockedDown(false, now) == Do::kGetUp);
+	CHECK(down.knockedDown == 2);
+	// This time it stays down: placed again GET_UP_LIMIT on, not before.
+	now += DownRules::StandInDown::GET_UP_LIMIT - FRAME;
+	CHECK(down.Frame(false, true, true, now) == Do::kNone);
+	now += FRAME;
+	CHECK(down.Frame(false, true, true, now) == Do::kReplace);
+	CHECK(!down.Laid());
+}
+
+TEST("downed rules: a stand-in knocked down here while its friend is down too lies on as theirs")
+{
+	using Do = DownRules::StandInDown::Do;
+	DownRules::StandInDown down;
+	auto                   now = Start();
+	CHECK(down.KnockedDown(true, now) == Do::kNone);
+	CHECK(!down.Laid());
+	CHECK(down.knockedDown == 0);
+	// The friend's down lays it down as theirs once it can.
+	CHECK(down.Frame(true, true, true, now) == Do::kLieDown);
+	CHECK(down.Lying());
+	// Laid down already: a knock is nothing.
+	now += FRAME;
+	CHECK(down.KnockedDown(false, now) == Do::kNone);
+	// Getting up for its friend: a knock is nothing too (its down state is still ours); the friend down again, it lies again.
+	CHECK(down.Frame(false, true, true, now) == Do::kGetUp);
+	CHECK(down.KnockedDown(false, now) == Do::kNone);
+	now += FRAME;
+	CHECK(down.Frame(true, true, true, now) == Do::kLieDown);
+}
+
 TEST("downed rules: a welcome back into the same session keeps the revives used and the cooldown; another session starts them over")
 {
 	constexpr std::uint64_t SESSION = 0x0000000100000000ull, OTHER = 0x0000000200000000ull;
@@ -3279,4 +3328,14 @@ TEST("downed: a 'not essential' is left alone while downed mode doesn't want the
 	CHECK(!left.Frame(true, EssentialOverride::kNotEssential, now + 7s));
 	CHECK(left.Frame(true, EssentialOverride::kNotEssential, now + 7200ms));
 	CHECK(left.cleared == 1);
+}
+
+TEST("downed: a help-up is taken only from a friend beside us, never from across the map or another space")
+{
+	CHECK(DownRules::HelpFromBeside(250.0f));                        // beside us, as their game helped
+	CHECK(DownRules::HelpFromBeside(DownRules::HELP_UP_REACH));      // their stand-in a moment behind them here
+	CHECK(!DownRules::HelpFromBeside(DownRules::HELP_UP_REACH + 1.0f));
+	CHECK(!DownRules::HelpFromBeside(40000.0f));                     // a modified game using up our revives
+	CHECK(!DownRules::HelpFromBeside(std::nullopt));                 // in another cell or worldspace
+	CHECK(!DownRules::HelpFromBeside(std::numeric_limits<float>::quiet_NaN()));
 }

@@ -1,6 +1,8 @@
 #include "steam/Steam.h"
 
+#include "BugReport.h"
 #include "Redact.h"
+#include "Text.h"
 
 namespace Steam
 {
@@ -179,12 +181,14 @@ namespace Steam
 			api->ClearRichPresence(api->friends);
 		}
 
-		// Our friends see "Join Game" for the lobby we're in.
+		// Our friends see "Join Game" for the lobby we're in, and a status line in our language (Steam shows it as we
+		// set it, whatever language the friend reads).
 		void AdvertiseLobby()
 		{
 			const auto connect = std::format("+f4mp_lobby {}", lobby);
 			api->SetRichPresence(api->friends, "connect", connect.c_str());
-			api->SetRichPresence(api->friends, "status", hosting ? "Hosting Fallout 4 co-op" : "Playing Fallout 4 co-op");
+			const auto status = Text::Get(hosting ? "steam.status_hosting" : "steam.status_playing");
+			api->SetRichPresence(api->friends, "status", status.c_str());
 		}
 
 		bool IsLobbyMember(SteamId a_user)
@@ -207,7 +211,7 @@ namespace Steam
 				return;
 			}
 			if (hosting) {
-				Note("can't join another game while hosting (set bHost = false to join friends)");
+				Note("can't join another game while hosting (Stop hosting first)");
 				refusedWhileHosting = true;  // the player is told (Session), not only the log
 				return;
 			}
@@ -430,6 +434,7 @@ namespace Steam
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
+			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of the bug report (old logs named it)
 			const auto overlay = Overlay();
 			REX::INFO("Steam: ready ({}); app {}, overlay {}{}", Redact::Alias(LocalId()), api->steamUtils ? api->GetAppID(api->steamUtils) : 0,
 				!overlay ? "unknown" : *overlay ? "in the game" : "not in the game yet",
@@ -618,6 +623,7 @@ namespace Steam
 			scan.inGame += a_friend.gameId == FALLOUT4_APP_ID;
 			if (a_friend.lobby != 0 && scan.hosting.size() < MAX_LISTED) {
 				scan.hosting.push_back({ a_friend.id, a_friend.lobby, a_friend.name });
+				BugReport::Note(a_friend.name, BugReport::Name::kFriend);  // shown on the join page: taken out of the bug report
 			}
 			// Online friends only, and only with sLogLevel = debug: the join page is the one place this runs.
 			// By alias, never by name, and not what else they play: inF4 is what the join page's advice is about.

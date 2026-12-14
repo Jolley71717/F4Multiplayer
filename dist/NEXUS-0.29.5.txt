@@ -1,0 +1,8 @@
+Security update. A player whose copy of the mod was changed to cheat or cause trouble can no longer do the things below in your session. Hosts and dedicated servers should update first, and anyone who joins sessions with people they don't know should update before their next one.
+Security: a changed game can no longer empty the ammo, aid and junk from the boxes at your settlements. A friend can only take back what was put in since your game last loaded, and if they take something that was there before that, your game keeps its own copy too.
+Security: a changed game can no longer give every player any items or a huge amount of XP through a made-up quest reward. Rewards are shared only for quest stages that player's game really reached, in normal amounts.
+Security: a changed game can no longer put any object into your world as a dropped item or a rack weapon. Drops and rack weapons have to be real items, and a drop has to come from near the player who dropped it.
+Security: a changed game can no longer hurt or kill you from anywhere on the map, help up someone who wasn't down, or kill NPCs nowhere near them.
+Security: a changed game can no longer flood the host's settlement with build and scrap requests or build at a settlement the friend isn't at.
+Security: a changed game can no longer turn a settler's store against you by giving it a raider faction.
+Until everyone in your session has updated, play only with people you trust.

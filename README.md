@@ -2,10 +2,27 @@
 
 Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/libxse/commonlibf4).
 
-**Status:** alpha. Four players (or more, if the host allows it) share one world, over Steam or a LAN. Each player keeps their own save. Friends see each other with their own face, gear and name. NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own. See [INSTALL](dist/INSTALL.md) to play and [DESIGN](docs/DESIGN.md) for how it works.
+**Status:** alpha. Four players (or more, if the host allows it) share one world, over Steam, or by a typed address on a LAN or VPN. Each player keeps their own save. Friends see each other with their own face, gear and name. NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own. See [INSTALL](dist/INSTALL.md) to play and [DESIGN](docs/DESIGN.md) for how it works.
+
+## How it's made
+
+AI writes most of the code. Claude Code, Anthropic's coding agent, does the programming, and I run it the way I'd run any software project after more than 10 years as a software engineer. I decide what gets built, review the work and play it.
+
+That doesn't mean it's thrown together. Every change goes through the same steps:
+
+- A bug gets reproduced first, in two real copies of Fallout 4 playing together on two PCs.
+- The fix goes on its own branch and pull request, and GitHub builds and tests it.
+- About 4,000 automated tests run on every build. They include the real server with simulated players, and the loot rules run against a simulated game.
+- Every pull request gets a separate code review before it merges, and any new commit means a new review.
+- The same in-game test runs again to prove the fix. The test players walk, fight and open doors with real inputs. Nobody gets teleported to make a test pass.
+- Releases go out as a test build first and have to pass a scripted run of the whole mod on both PCs, about 300 checks. Bigger releases also have to survive a 90-minute session.
+
+All of it is public here: the code, every change and its review in the pull requests, and a [design document](docs/DESIGN.md) that explains how each part syncs and why. Over 700 changes have gone through this so far. If something breaks, the [bug form](https://github.com/Jolley71717/F4Multiplayer/issues/new/choose) is the quickest way to get it fixed. The Nexus page carries the same section.
 
 ## Playing together
 
+- [What is shared](docs/SYNCED.md): a list, system by system, of what is the same in every player's game, what
+  each player keeps for themselves, and what isn't shared yet.
 - [How friends appear](dist/INSTALL.md#how-friends-appear): each friend is a stand-in in your game, with their own
   face and the gear from their own save. You can't loot, trade with or talk to a stand-in.
 - [How your stories can differ](dist/INSTALL.md#how-your-stories-can-differ): what every game shares, what stays
@@ -29,7 +46,7 @@ How far along each feature and fix for the next release is. Click the picture fo
 
 ## Requirements
 
-- Fallout 4 **1.11.240** (Steam)
+- Fallout 4 **1.11.240** (built and tested on the Steam version; without Steam you host and join by address, see [Playing without Steam](dist/INSTALL.md#playing-without-steam))
 - [F4SE](https://f4se.silverlock.org/) 0.7.9
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) (1.11.240 version)
 
@@ -72,8 +89,10 @@ build\windows\x64\releasedbg\F4MPTests.exe
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's settlement that isn't the host's (at the host's, friends build, wire, scrap and store the host's pieces), misc quests, and the radiant quests whose enemies or helpers are made on the spot (the Castle's defense, escorts and rescues). Random attacks on the host's settlements are the host's: a friend's game never runs its own there. Preston's defense jobs are shared from the host only: a friend's game that takes the host's job holds back an attack of its own, and a friend's own job stays theirs.
+See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's settlement that isn't the host's (at the host's, friends build, wire, scrap and store the host's pieces), and the radiant quests whose enemies are made on the spot (the Castle's defense, the refugees and High Ground). Misc quests are shared with the host's *More quests* switch, and escort, rescue and kill jobs are shared. Random attacks on the host's settlements are the host's: a friend's game never runs its own there. Preston's defense jobs are shared from the host only: a friend's game that takes the host's job holds back an attack of its own, and a friend's own job stays theirs.
 
 ## License
 
 GPL-3.0-or-later with the Modding and Linking exceptions; see [LICENSE](LICENSE) and [EXCEPTIONS](EXCEPTIONS).
+
+Fallout 4 is a trademark of Bethesda Softworks LLC. F4Multiplayer is a free fan-made mod, not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media.

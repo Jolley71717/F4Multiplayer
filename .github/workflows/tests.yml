@@ -23,7 +23,7 @@ run-name: Tests ${{ github.event_name == 'pull_request' && format('PR {0}', gith
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, next-1.0]
   push:
     # ci-tmp: snapshots that tools build by hand; vet-runner: main's commit, for vet.yml (as in build.yml)
     branches-ignore: ["ci-tmp/**", vet-runner]
@@ -85,10 +85,15 @@ jobs:
         with:
           xmake-version: '3.1.1'
 
-      - name: Install g++ 14 and gcovr (Ubuntu's packages)
+      - name: Install g++ 14, gcovr and gawk (Ubuntu's packages)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends g++-14 gcovr
+          sudo apt-get install -y -q --no-install-recommends g++-14 gcovr python3-yaml gawk
+
+      # Every config and script file must parse (YAML, JSON, TOML, shell, PowerShell; issue forms complete): GitHub
+      # hides an issue form that isn't valid YAML, with no error anywhere (the bug form was missing for a month).
+      - name: Config and script files parse
+        run: bash tools/check-files.sh
 
       - name: tools/coverage.sh
         timeout-minutes: 40

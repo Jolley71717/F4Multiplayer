@@ -620,7 +620,7 @@ _hang_list() {
 				if (at == "") why = "the hang watch logged no place for the main thread"
 				else if (at ~ /^0x/) why = "the main thread was outside every module (" at ")"
 				else if (k == 0) why = "no return address of its stack was logged"
-				else if (k >= cap) why = "the " k " return addresses logged are as many as the watch logs, so the mod could be further down the stack"
+				else if (k >= cap && !modnone) why = "the " k " return addresses logged are as many as the watch logs, so the mod could be further down the stack"
 				else if (unk) why = "a busy thread was at an unknown place"
 				else if (stk == "") why = "the hang watch did not say how much of the stack it read (a plugin from before it did), so the mod could be further down"
 				else if (!whole) why = "the hang watch did not read the stack to its base (" stk "), so the mod could be further down"
@@ -637,18 +637,21 @@ _hang_list() {
 		{ sub(/\r$/, "") }
 		!/\] Hang: / { next }
 		{ ts = substr($1, 2, 8) }
-		/\] \[W\] Hang: the game.s main thread .* for [0-9]+ s, / { out(); t = ts; n = $0; sub(/.* for /, "", n); ph = n; sub(/ s, .*/, "", n); sub(/^[0-9]+ s, /, "", ph); at = from = frame = ans = after = stk = bcut = badc = ""; mod = 0; k = 0; unk = 0; whole = 0; timed = 0; done = 0; next }
+		/\] \[W\] Hang: the game.s main thread .* for [0-9]+ s, / { out(); t = ts; n = $0; sub(/.* for /, "", n); ph = n; sub(/ s, .*/, "", n); sub(/^[0-9]+ s, /, "", ph); at = from = frame = ans = after = stk = bcut = badc = ""; mod = 0; modnone = 0; k = 0; unk = 0; whole = 0; timed = 0; done = 0; next }
 		t == "" { next }
 		/\] \[W\] Hang: it was at / {
-			s = $0; sub(/.*Hang: it was at /, "", s); at = s; sub(/;.*/, "", at)
+			s = $0; sub(/.*Hang: it was at /, "", s); ms = ""; if (match(s, /; mod frames?: .*$/)) { ms = substr(s, RSTART + 2); s = substr(s, 1, RSTART - 1) }; at = s; sub(/;.*/, "", at)
 			stk = stackread(s); whole = index(stk, "its stack read to its base (") == 1
 			c = s; if (!sub(/.*return addresses on its stack: /, "", c) || c == "none found") c = ""
 			k = split(c, a, ", "); from = (k >= 1 ? a[1] : "") (k >= 2 ? ", " a[2] : "") (k >= 3 ? ", " a[3] : "")
 			for (i = 1; i <= k; i++) if (badc == "" && a[i] !~ /^[^ ]+\+0x[0-9A-Fa-f]+$/) badc = a[i]
 			if (index(at, "F4Multiplayer.dll") == 1) { mod = 2; frame = at } else if ((fr = modframe(c)) != "") { if (mod < 1) mod = 1; frame = fr }
+			modnone = (ms ~ /^mod frames: none in /); if (mod < 1 && ms ~ /^mod frame: #/) { mod = 1; frame = "mod code further down (" ms ")" }
 			next }
 		/\] \[W\] Hang: thread [0-9]+ kept a processor / {
 			if (mod < 1 && (fr = modframe($0)) != "") { mod = 1; frame = fr " (where a busy thread was)" } if ($0 ~ /meanwhile, at an unknown place/) unk = 1
+			if (mod < 1 && match($0, /; mod frame: #[0-9]+ of [0-9]+$/)) { mod = 1; frame = "mod code (" substr($0, RSTART + 2) ", on a busy thread)" }
+			sub(/; mod frames?: .*$/, "")
 			s = $0; sub(/.* busy meanwhile, at /, "", s); bs = stackread(s); nb = $0; sub(/.*Hang: /, "", nb); sub(/ kept a processor.*/, "", nb)
 			if (bcut == "" && index(bs, "its stack read to its base (") != 1) bcut = nb ": " (bs == "" ? "not said" : bs)
 			timed = 1
@@ -1055,6 +1058,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	t "hang list: one fewer and nothing of the mod: the stack is known" "$(_hang_list "$d/hang-15.txt" | cut -f6,7)" "$(printf '0\t-')"
 	hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: ${c16%, *}, F4Multiplayer.dll+0x99" 113 > "$d/hang-16mod.txt"
 	t "hang list: the mod's frame the 16th of 16: among the callers" "$(_hang_list "$d/hang-16mod.txt" | cut -f6,7)" "$(printf '1\tF4Multiplayer.dll+0x99')"
+	# the watch's own scan of the whole copied stack ("mod frames: none in N ..." / "mod frame: #D of N", appended to the line)
+	hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: $c16; mod frames: none in 40 return addresses (whole stack)" 113 > "$d/hang-16none.txt"
+	t "hang list: 16 return addresses, the whole stack scanned, none of the mod: the stack is known" "$(_hang_list "$d/hang-16none.txt" | cut -f4,5,6,7)" "$(printf 'win32u.dll+0x8C44\tFallout4.exe+0xC33001, Fallout4.exe+0xC33002, Fallout4.exe+0xC33003\t0\t-')"
+	HL_STACK='only the top 64 KB of its 130 KB stack read' hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: $c16; mod frames: none in 40 return addresses (top of the stack only)" 113 > "$d/hang-16top.txt"
+	t "hang list: ... a stack read in part stays one that can't be said" "$(_hang_list "$d/hang-16top.txt" | cut -f6,7)" "$(printf '3\tthe hang watch did not read the stack to its base (only the top 64 KB of its 130 KB stack read), so the mod could be further down')"
+	hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: $c16; mod frame: #20 of 40" 113 > "$d/hang-16deep.txt"
+	t "hang list: the mod's frame past the 16 logged: the mod's, never set aside" "$(_hang_list "$d/hang-16deep.txt" | cut -f4,6,7)" "$(printf 'win32u.dll+0x8C44\t1\tmod code further down (mod frame: #20 of 40)')"
+	{ hang_head 100 18; hl 100 W "it was at win32u.dll+0x8C44; its stack read to its base (9 KB); return addresses on its stack: Fallout4.exe+0x1; mod frames: none in 3 return addresses (whole stack)"; hl 100 W "thread 12 kept a processor 97% busy meanwhile, at Fallout4.exe+0x5; its stack read to its base (20 KB); return addresses on its stack: Fallout4.exe+0x2; mod frame: #30 of 50"; hl 113 I "the game answers again, after about 31 s"; } > "$d/hang-busydeep.txt"
+	t "hang list: the mod's frame deep on a busy thread: the mod's" "$(_hang_list "$d/hang-busydeep.txt" | cut -f6,7)" "$(printf '1\tmod code (mod frame: #30 of 50, on a busy thread)')"
 	hang_log 100 18 'win32u.dll+0x8C44; return addresses on its stack: none found' 113 > "$d/hang-nocallers.txt"
 	t "hang list: no return address logged: can't be said" "$(_hang_list "$d/hang-nocallers.txt" | cut -f6,7)" "$(printf '3\tno return address of its stack was logged')"
 	hang_log 100 18 '0x7FF612345678; return addresses on its stack: Fallout4.exe+0x1' 113 > "$d/hang-0x.txt"
@@ -1184,6 +1196,65 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	hasnt "reach: a heal before the start is not" "$o" "an old heal"
 	t "reach: recorded once" "$(grep -c "reached again (15:14:40)" <<<"$o")" 1   # the summary's line (the subshell's own was not shown)
 	has "reach: the verdict is a PASS" "$o" "VERDICT: PASS"; t "reach: exit 0" "$r" 0
+	# the trails step's plain guns and its bar (steps.sh _tr_plain, _tr_need): a copy is the plain gun only with the plain mods,
+	# in any order; every shot of a burst but T_TRAIL_LOST
+	eval "$(sed -n '/^_gs_stack() /p;/^_tr_plain() /p;/^_tr_need() /p;/^_tr_stack1() /p' "$RIG/steps.sh")"
+	T_TRAIL_LOST=1; pm=000231AB,0004F21D,00091FC2,00091FC4,00100E27,00148409
+	im1="00004822: stacks=1; stack x1 tpl=2 mods=00091FC4,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Pistol'"
+	im4="00004822: stacks=1; stack x1 tpl=4 mods=00100E2E,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Auto Pistol'"
+	im5="00004822: stacks=1; stack x1 tpl=5 mods=00043220,001601D5,0015FA2B,001601D6,001564FE,0004321E,000EA8FD,0004321F,00091FC1,00043222,0004F21D,000E34D8, name='Ported Rapid 10mm Pistol'"
+	_tr_plain "$im1" "$pm"; t "trails: the '10mm Pistol' (tpl 2) is the plain gun" "$?" 0
+	_tr_plain "$im4" "$pm"; t "trails: the '10mm Auto Pistol' (tpl 4) is not" "$?" 1
+	_tr_plain "$im5" "$pm"; t "trails: a random tpl 5 roll is not" "$?" 1
+	_tr_plain "00004822: stacks=0" "$pm"; t "trails: no copy is not" "$?" 1
+	_tr_plain "$im1" ""; t "trails: no mods asked: never the plain gun" "$?" 1
+	_tr_plain "$im1" "0004F21D,00148409,00091FC4,000231AB,00091FC2,00100E27"; t "trails: the mods in another order match" "$?" 0
+	lm=0004F21D,0009983D,00099836,0012ECED,001877FA
+	_tr_plain "0009983B: stacks=1; stack x1 tpl=1 mods=0012ECED,0009983D,00099836,001877FA,0004F21D, name='Laser Gun'" "$lm"; t "trails: the plain laser pistol is the plain laser" "$?" 0
+	_tr_plain "0009983B: stacks=1; stack x1 tpl=4 mods=0012ECED,000997C9,00099836,001877FA,0004F21D, name='Automatic Laser Gun'" "$lm"; t "trails: the spinning (automatic) barrel is not" "$?" 1
+	_tr_plain "0009983B: stacks=1; stack x1 tpl=6 mods=0012ECED,0009983D,00091FB7,001877FA,00020BD1, name='Scattered Laser Gun'" "$lm"; t "trails: the beam splitter is not" "$?" 1
+	t "trails: the stack printed" "$(_tr_stack1 "$im4")" "stack x1 tpl=4 mods=00100E2E,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Auto Pistol'"
+	t "trails: 6 shots, 5 to launch or hold" "$(_tr_need 6)" 5
+	t "trails: 1 shot, still 1" "$(_tr_need 1)" 1
+	expect_ge a 4 "$(_tr_need 5)" >/dev/null; t "trails: 4 of 5 passes" "$(last)" PASS
+	expect_ge a 3 "$(_tr_need 5)" >/dev/null; t "trails: 3 of 5 fails" "$(last)" FAIL
+	# the plain 10mm of every step that shoots it (steps.sh _plain_10mm), against a stand-in dev channel: an inventory of 10mm
+	# copies ($P10_INV, one stack a line) and the templates the next `additem`s roll ($P10_ROLLS: p plain, a automatic)
+	eval "$(sed -n '/^_tr_strip() {/,/^}/p;/^_tr_has_stack() /p;/^_tr_roll() {/,/^}/p;/^_gun_in_hand() /p;/^_plain_10mm() {/,/^}/p;/^wait_for() /p' "$RIG/steps.sh")"
+	TRAIL_PISTOL=00004822; TRAIL_PISTOL_AMMO=0001F276; TRAIL_PISTOL_MODS=$pm; TRAIL_ROLLS=64
+	P10_INV=$(mktemp); P10_ROLLS=$(mktemp); P10_LOG=$(mktemp)
+	p10_stack() { case "$1" in p) echo "tpl=2 mods=00091FC4,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Pistol'";; *) echo "tpl=4 mods=00100E2E,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Auto Pistol'";; esac; }
+	p10_stub() {  # p10_stub <stacks held> <rolls>: e.g. "a p" "a a p"
+		local s; : > "$P10_INV"; : > "$P10_LOG"; for s in $1; do p10_stack "$s" >> "$P10_INV"; done; tr ' ' '\n' <<<"$2" | grep . > "$P10_ROLLS"
+		sleep() { :; }
+		dc() {
+			echo "$2" >> "$P10_LOG"
+			case "$2" in
+				"count 00000014 00004822") grep -c . "$P10_INV" ;;
+				"itemmods 00004822") printf '00004822: stacks=%s' "$(grep -c . "$P10_INV")"; while read -r l; do printf '; stack x1 %s' "$l"; done < "$P10_INV"; echo ;;
+				"console player.removeitem 00004822 99") : > "$P10_INV"; echo ok ;;
+				"console player.additem 00004822 1") p10_stack "$(head -1 "$P10_ROLLS")" >> "$P10_INV"; sed -i 1d "$P10_ROLLS"; echo ok ;;
+				"equipped 00000014") if grep -q 'equipitem 00004822' "$P10_LOG"; then echo "drawn=false weaponState=0 00004822 '10mm'"; else echo "drawn=false weaponState=0"; fi ;;
+				"proj 00000014") echo "weapon=00004822 enchantedOnHit=false" ;;
+				*) echo ok ;;
+			esac
+		}
+	}
+	o=$(brk 'p10_stub "p" ""; _plain_10mm host hits 400; echo "rc=$?"')
+	has "plain 10mm: one plain copy held is kept" "$o" "the plain gun is held already, kept: stack x1 tpl=2"
+	t "plain 10mm: ... with no roll and nothing taken out" "$(grep -cE 'additem 00004822|removeitem' "$P10_LOG")" 0
+	t "plain 10mm: ... and it is put in the hand" "$(grep -c 'equipitem 00004822' "$P10_LOG")" 1
+	has "plain 10mm: ... and the step goes on" "$o" "rc=0"
+	o=$(brk 'p10_stub "p p" "a p"; _plain_10mm host hits 400; echo "rc=$?"')
+	has "plain 10mm: two copies held, both taken out, rolled until the plain gun" "$o" "host: 00004822: roll 2 is the plain gun"
+	has "plain 10mm: ... the other roll printed" "$o" "roll 1 is not the plain gun (stack x1 tpl=4"
+	t "plain 10mm: ... one copy left, the plain one" "$(cat "$P10_INV")" "$(p10_stack p)"
+	hasnt "plain 10mm: ... no rig fault" "$o" "rig fault"
+	o=$(brk 'p10_stub "a" "a a a"; TRAIL_ROLLS=3 _plain_10mm vm encounter-fight; echo "rc=$?"')
+	has "plain 10mm: no plain roll: a rig fault named for the step" "$o" $'encounter-fight: set-up: the vm\'s plain 00004822'
+	has "plain 10mm: ... and 1" "$o" "rc=1"
+	hasnt "plain 10mm: ... and not a FAIL of the mod" "$o" "VERDICT: FAIL"
+	rm -f "$P10_INV" "$P10_ROLLS" "$P10_LOG"
 	[ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"
 	rm -rf "$d" "$F4MP_CHECKS"; exit $bad
 fi

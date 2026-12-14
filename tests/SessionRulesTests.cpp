@@ -34,6 +34,7 @@ TEST("session rules: an ini with none of the keys hosts with the defaults, which
 	CHECK(!rules.saveOnDown);        // no autosave on going down, as in 0.9.2
 	CHECK(rules.sharedWorkshop);     // a friend's build at the host's settlement is the host's piece (0.17.0), unless the host turns it off
 	CHECK(rules.sharedWorkshopEdit); // ...and friends may scrap the host's pieces there, unless the host turns that off
+	CHECK(!rules.perPlayerLoot);     // the loot is the session's, as before bPerPlayerLoot
 }
 
 TEST("session rules: the host's bSharedWorkshopEdit is on by default and off by its key, and the welcome carries it")
@@ -289,4 +290,45 @@ TEST("session rules: the host's sQuests = safe is the session's quest rule; the 
 	CHECK(rules.quests == Protocol::QuestRule::kSafe);
 	CHECK(HostRules::Describe(rules).find("quests=safe") != std::string::npos);
 	CHECK(!(rules == Protocol::SessionRules{}));
+}
+
+TEST("session rules: bPerPlayerLoot is the host's rule: the host's ini sets it, the welcome carries it, and a joiner's own value never does")
+{
+	Config::Settings host;
+	CHECK(!host.perPlayerLoot);  // off unless the host says
+	CHECK(HostRules::Describe(HostRules::FromSettings(host)).find("perPlayerLoot=false") != std::string::npos);
+	host.perPlayerLoot = true;
+	const auto rules = HostRules::FromSettings(host);
+	CHECK(rules.perPlayerLoot);
+	CHECK(HostRules::Describe(rules).find("perPlayerLoot=true") != std::string::npos);
+	// Only it moves: every other rule is still the default.
+	auto others = rules;
+	others.perPlayerLoot = false;
+	CHECK(others == Protocol::SessionRules{});
+
+	// What every game in the session plays by is the welcome's (WorldSync::OnWelcome takes it from there), built from the
+	// host's ini alone: a joiner's own ini has no part in it (tests/LootScopeTests.cpp plays both ways through a server).
+	for (const bool hostOn : { false, true }) {
+		Config::Settings hostIni;
+		hostIni.perPlayerLoot = hostOn;
+		const auto welcome = Protocol::DecodeWelcome(Protocol::Encode(Protocol::Welcome{ 2, 7, false, true, HostRules::FromSettings(hostIni), 1 }));
+		REQUIRE(welcome);
+		CHECK(welcome->rules.perPlayerLoot == hostOn);
+	}
+}
+
+TEST("session rules: per-player loot is told to a joiner after the rules for being down, revive off or not")
+{
+	Text::Use("en", {});
+	Protocol::SessionRules rules;
+	rules.perPlayerLoot = true;
+	const std::vector<RulesSummary::Part> loot{ { "rules.per_player_loot", {} } };
+	CHECK(RulesSummary::Of(rules) == loot);
+	CHECK(HostRules::Summary(rules) == "Host's rules: each player finds their own loot");
+	rules.maxRevives = 2;
+	CHECK(HostRules::Summary(rules) == "Host's rules: revive limit 2 per fight, each player finds their own loot");
+	rules.revive = false;
+	CHECK(HostRules::Summary(rules) == "Host's rules: no revives, a lethal hit kills, each player finds their own loot");
+	const std::vector<RulesSummary::Part> down{ { "rules.revive_off", {} } };
+	CHECK(RulesSummary::DownParts(rules) == down);
 }

@@ -1,0 +1,179 @@
+#include "game/QuestWatch.h"
+
+#include "game/EnableParents.h"
+#include "game/NpcSync.h"
+#include "game/OurActs.h"
+#include "game/QuestActors.h"
+#include "game/SaveGuard.h"
+#include "game/WorldSync.h"
+
+#include <format>
+#include <string>
+#include <vector>
+
+namespace QuestWatch
+{
+	namespace
+	{
+		// A watched quest as our game has it (its add-on loaded).
+		struct Row
+		{
+			const Watched*                    watched = nullptr;
+			std::uint32_t                     quest = 0;  // its form ID in our game
+			std::array<std::uint32_t, EXTRAS> extras{};   // the extras' form IDs in our game (0: none)
+		};
+
+		std::vector<Row>  rows;
+		bool              resolved = false;
+		Book              book;
+		Clock::time_point nextLook{};
+
+		void Resolve()
+		{
+			if (resolved) {
+				return;
+			}
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return;
+			}
+			resolved = true;
+			for (const auto& watched : WATCHED) {
+				const auto quest = handler->LookupFormID(watched.quest, watched.file);
+				if (!quest) {
+					continue;  // its add-on isn't loaded
+				}
+				Row row{ .watched = &watched, .quest = quest };
+				for (std::size_t i = 0; i < EXTRAS; ++i) {
+					if (watched.extras[i].id != 0) {
+						row.extras[i] = handler->LookupFormID(watched.extras[i].id, watched.file);
+					}
+				}
+				rows.push_back(row);
+			}
+			REX::INFO("QuestWatch: {} of {} watched quests are in this game (a quest's actors missing in one game are logged as they change, GitHub #865)", rows.size(), WATCHED.size());
+		}
+
+		// Who runs the NPC in a session: nobody (out of one, or not given yet), us, or a friend; and whether our game mirrors
+		// it from theirs (its AI off, put where their game has it).
+		std::string RunnerOf(std::uint32_t a_form)
+		{
+			const auto  session = NpcSync::SessionId(a_form);
+			const auto  owner = session != 0 ? NpcSync::Owner(session) : 0;
+			std::string out = owner == 0 ? "nobody" : owner == NpcSync::LocalPlayer() ? "us" : std::format("player {}", owner);
+			if (session != 0 && NpcSync::Mirrored(session)) {
+				out += ", mirrored here";
+			}
+			return out;
+		}
+
+		// What the line says of a reference that is there: its enable parent, cell and place, dead or not, its runner, and
+		// what our mod last did to it.
+		std::string Details(RE::TESObjectREFR* a_ref, Clock::time_point a_now)
+		{
+			const auto id = a_ref->GetFormID();
+			std::string parentText = "none";
+			if (!a_ref->IsDeleted()) {
+				bool       opposite = false;
+				const auto parent = EnableParents::ParentOf(a_ref, opposite);
+				if (parent) {
+					parentText = std::format("{:08X} {}{}", parent->GetFormID(), parent->IsDisabled() ? "off" : "on", opposite ? " (opposite)" : "");
+				}
+			}
+			const auto cell = a_ref->GetParentCell();
+			const auto actor = a_ref->As<RE::Actor>();
+			return std::format("parent={} cell={:08X}{} at ({:.0f},{:.0f},{:.0f}) dead={} runner={}; ours: {}", parentText, cell ? cell->GetFormID() : 0,
+				cell && cell->IsAttached() ? " (loaded)" : "", a_ref->data.location.x, a_ref->data.location.y, a_ref->data.location.z, actor && actor->IsDead(false), RunnerOf(id), OurActs::DescribeLast(id, a_now));
+		}
+
+		void Write(Say a_say, State a_state, const std::string& a_line)
+		{
+			const auto last = a_say == Say::kLogLast ? " (its last line until the next load)" : "";
+			if (Missing(a_state)) {
+				REX::WARN("{}{}", a_line, last);
+			} else {
+				REX::INFO("{}{}", a_line, last);
+			}
+		}
+
+		// One alias's (or extra's) look: a_ref what it holds (null: nothing), a_what how the slot is named in the line.
+		void LookAt(const Row& a_row, std::uint32_t a_slot, const std::string& a_what, RE::TESObjectREFR* a_ref, std::uint32_t a_absent, Clock::time_point a_now)
+		{
+			State state = State::kAway;
+			if (a_ref) {
+				const auto cell = a_ref->GetParentCell();
+				state = Judge({ .filled = true, .deleted = a_ref->IsDeleted(), .disabled = a_ref->IsDisabled(), .has3D = a_ref->Get3D() != nullptr,
+					.cellAttached = cell && cell->IsAttached() });
+			} else if (a_absent == 0) {
+				state = State::kEmpty;  // an alias that holds nothing (an extra not in memory is only not loaded)
+			}
+			const auto ref = a_ref ? a_ref->GetFormID() : a_absent;
+			const auto say = book.Look(KeyOf(a_row.quest, a_slot), ReadingOf(state, ref), a_now);
+			if (say == Say::kNothing) {
+				return;
+			}
+			auto line = std::format("QuestWatch: {} {:08X} {}: ", a_row.watched->edid, a_row.quest, a_what);
+			if (a_ref) {
+				line += std::format("{:08X} {}; {}", ref, Name(state), Details(a_ref, a_now));
+			} else if (state == State::kEmpty) {
+				line += std::format("empty; the quest: {}", OurActs::DescribeLast(a_row.quest, a_now));
+			} else {
+				line += std::format("{:08X} not loaded (not in memory); ours: {}", ref, OurActs::DescribeLast(ref, a_now));
+			}
+			Write(say, state, line);
+		}
+
+		void LookAt(const Row& a_row, Clock::time_point a_now)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_row.quest);
+			if (!quest) {
+				return;
+			}
+			const bool running = (quest->data.flags & QuestActors::QUEST_RUNNING) != 0;
+			const auto stage = static_cast<std::uint32_t>(quest->currentStage);
+			if (const auto say = book.Look(KeyOf(a_row.quest, QUEST_SLOT), QuestReading(running, stage), a_now); say != Say::kNothing) {
+				Write(say, State::kFine, std::format("QuestWatch: {} {:08X} {}, stage {}; ours: {}", a_row.watched->edid, a_row.quest, running ? "runs" : "does not run", stage,
+										   OurActs::DescribeLast(a_row.quest, a_now)));
+			}
+			if (!running) {
+				return;
+			}
+			for (const auto alias : quest->aliases) {
+				const char* type = alias ? alias->QType().c_str() : nullptr;
+				if (!type || QuestActors::KindOf(type) != QuestActors::AliasKind::kRef) {
+					continue;  // a location, or a collection (not read here)
+				}
+				const auto held = quest->GetAliasedRef(alias->aliasID).get();
+				if (held && held->IsPlayerRef()) {
+					continue;
+				}
+				const char* aliasText = alias->aliasName.c_str();
+				LookAt(a_row, alias->aliasID, std::format("alias {} '{}'", alias->aliasID, aliasText ? aliasText : ""), held.get(), 0, a_now);
+			}
+			for (std::size_t i = 0; i < EXTRAS; ++i) {
+				if (const auto id = a_row.extras[i]) {
+					LookAt(a_row, EXTRA_SLOT + static_cast<std::uint32_t>(i), std::format("ref '{}'", a_row.watched->extras[i].label), SaveGuard::LookUp(id), id, a_now);
+				}
+			}
+		}
+	}
+
+	void Frame()
+	{
+		const auto now = Clock::now();
+		if (now < nextLook || !WorldSync::InWorld()) {
+			return;
+		}
+		nextLook = now + SCAN_EVERY;
+		Resolve();
+		for (const auto& row : rows) {
+			LookAt(row, now);
+		}
+	}
+
+	void OnGameLoaded()
+	{
+		book.Forget();
+		nextLook = {};
+	}
+}

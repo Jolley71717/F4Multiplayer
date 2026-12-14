@@ -258,3 +258,59 @@ TEST("friend map: interiors that lead only into each other have no way out, and 
 	CHECK(chain.ExteriorOf(18));
 	CHECK(!chain.ExteriorOf(1));
 }
+
+TEST("friend map: friends' marks are the page's markers' size times the setting, smaller than before by default")
+{
+	using FriendMapPlace::MarkScale;
+	// The default: the page's own markers' size, where 0.24.0 drew them 1.6 times as large over our arrow.
+	CHECK(MarkScale(0.5, 1.0) == 0.5);
+	CHECK(MarkScale(0.5, 1.0) < MarkScale(0.5, FriendMapPlace::OLD_SCALE));
+	CHECK(MarkScale(0.5, FriendMapPlace::OLD_SCALE) == 0.5 * 1.6);
+	// No marker sampled: taken at 1.
+	CHECK(MarkScale(0.0, 1.0) == 1.0);
+	CHECK(MarkScale(-1.0, 0.75) == 0.75);
+	// The setting kept to its range, a value that is no number at its smallest.
+	CHECK(MarkScale(1.0, 0.01) == FriendMapPlace::MIN_SCALE);
+	CHECK(MarkScale(1.0, 50.0) == FriendMapPlace::MAX_SCALE);
+	CHECK(MarkScale(1.0, std::nan("")) == FriendMapPlace::MIN_SCALE);
+}
+
+TEST("friend map: our own arrow is the page's marker at our spot, a turned one first, never a friend's mark")
+{
+	using FriendMapPlace::LayerChild;
+	using FriendMapPlace::OwnArrow;
+	const Point ours{ 400.0, 300.0 };
+	// The page's markers (places), our friend's mark right over our spot, and the page's arrow for us, turned our way.
+	const std::vector<LayerChild> layer{
+		{ false, { 120.0, 80.0 }, 0.0 },    // a place far off
+		{ false, { 401.0, 301.0 }, 0.0 },   // a place we stand at
+		{ false, { 400.5, 299.5 }, 87.0 },  // our arrow, facing east
+		{ true, { 400.0, 300.0 }, 0.0 },    // the friend beside us: ours, never the arrow
+	};
+	CHECK(OwnArrow(layer, ours) == std::optional<std::size_t>{ 2 });
+	// Facing due north (no turn): the nearest of the page's markers at our spot.
+	const std::vector<LayerChild> north{ { false, { 402.0, 300.0 }, 0.0 }, { false, { 400.2, 300.1 }, 0.0 }, { true, { 400.0, 300.0 }, 0.0 } };
+	CHECK(OwnArrow(north, ours) == std::optional<std::size_t>{ 1 });
+	// Nothing of the page's near our spot (it draws the arrow elsewhere): nothing is moved.
+	const std::vector<LayerChild> elsewhere{ { false, { 410.0, 300.0 }, 45.0 }, { true, { 400.0, 300.0 }, 10.0 } };
+	CHECK(!OwnArrow(elsewhere, ours));
+	CHECK(!OwnArrow(std::span<const LayerChild>{}, ours));
+	// A child whose spot could not be read is never it.
+	const std::vector<LayerChild> unread{ { false, { std::nan(""), std::nan("") }, 30.0 } };
+	CHECK(!OwnArrow(unread, ours));
+	// Just within the tolerance, and just past it.
+	const std::vector<LayerChild> edge{ { false, { 400.0 + FriendMapPlace::OWN_TOLERANCE - 0.1, 300.0 }, 5.0 } };
+	CHECK(OwnArrow(edge, ours) == std::optional<std::size_t>{ 0 });
+	const std::vector<LayerChild> past{ { false, { 400.0 + FriendMapPlace::OWN_TOLERANCE + 0.1, 300.0 }, 5.0 } };
+	CHECK(!OwnArrow(past, ours));
+}
+
+TEST("friend map: our arrow goes back on top only when something is drawn over it")
+{
+	using FriendMapPlace::NeedsRaise;
+	CHECK(!NeedsRaise(4, 5));  // the last child: on top already
+	CHECK(NeedsRaise(2, 5));   // a friend's mark added after it
+	CHECK(NeedsRaise(0, 2));
+	CHECK(!NeedsRaise(0, 1));
+	CHECK(!NeedsRaise(0, 0));
+}

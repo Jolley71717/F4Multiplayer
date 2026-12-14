@@ -1,7 +1,10 @@
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 
 // A hit on our stand-in in a friend's game comes as kPlayerDamaged (Session::ApplyDamageToPlayer): an NPC their game
 // runs struck it there, so our player takes the damage here. Our copy of that NPC never hurts us itself: a copy another
@@ -17,11 +20,31 @@
 // So a hit whose attacker isn't to be seen here is taken all the same when the friend who reported it is near us: the NPC
 // stands within weapon range of our stand-in in their game, and their game runs only NPCs loaded around their player, so
 // their player is within REPORTER_RANGE of us. A hit from a friend nowhere near is still ignored: their game has an NPC
-// of theirs fighting a stand-in that stands nowhere near our player. Pure, so it can be tested without the game.
+// of theirs fighting a stand-in that stands nowhere near our player.
+//
+// An NPC hurts each player once, from one game's copy of it (specs/tla/NpcAttack.tla). A copy acts (its own AI, its blows
+// real) where its game runs it, where nobody runs it, and where its runner's states have been silent for a while (NpcSync
+// lets it go to its own AI); everywhere else it is a puppet that hurts nobody. Up to 0.29 every acting copy's blow on a
+// friend's stand-in was passed on as well: while nobody ran an NPC (it had just loaded, or was being handed over), while a
+// takeover's news crossed, and while a bad connection left our copy on its own AI, our player took its blows here and the
+// same NPC's blows there, twice. Now a game passes on only the blows of an NPC it runs (Forward), the server only those
+// from the NPC's runner, and a game whose own copy acts ignores the friend's (kActsHere), and for ACTED_GRACE after it
+// stopped: those were made while it hurt us itself (a stalled link's backlog comes in a burst as the states come back).
+//
+// And no hit at all is taken from a friend we can see is farther than HIT_REACH, in our cell or worldspace: not their own
+// shot, nor one by an NPC of ours that stands beside us (a modified game naming whatever NPC is near us). Nothing their
+// game has loaded reaches us from there. One whose place we don't know (another cell, a door between us) is judged as
+// before; the server judges it too (Server.cpp handlePlayerHit). Pure, so it can be tested without the game.
 namespace PlayerHits
 {
+	// How long after our copy of an NPC became a puppet again its friends' blows on our stand-in are still ignored: longer
+	// than such a blow's trip here, made while ours acted.
+	constexpr std::chrono::steady_clock::duration ACTED_GRACE = std::chrono::seconds{ 1 };
+
 	constexpr float RANGE = 10000.0f;           // about 140 m: a sniper rifle's reach
 	constexpr float REPORTER_RANGE = 20000.0f;  // the NPC within RANGE of our stand-in there, their player within RANGE of the NPC
+	// Past the farthest a game loads around its player (uGridsToLoad raised to 7 included): no hit from a friend farther.
+	constexpr float HIT_REACH = 32768.0f;
 
 	// Our copy of the NPC that hit our stand-in.
 	enum class Attacker : std::uint8_t
@@ -32,11 +55,99 @@ namespace PlayerHits
 		kElsewhere,  // in another cell or worldspace
 		kFar,        // farther than RANGE
 		kHere,       // loaded, alive, in our cell or worldspace, within RANGE
+		kActsHere,   // ... and it runs its own AI here (ours, nobody's, or let go): its own blows reach our player here
 	};
+
+	// Whether our copy of an NPC acts here: not a puppet, or a puppet for less than ACTED_GRACE (a_sincePuppet: since it
+	// was registered; none known: long since).
+	constexpr bool ActsHere(bool a_puppet, std::optional<std::chrono::steady_clock::duration> a_sincePuppet)
+	{
+		return !a_puppet || (a_sincePuppet && *a_sincePuppet < ACTED_GRACE);
+	}
+
+	// Our copies of friends' NPCs let go of for a save only (NpcSync::ReleaseMirrors: no save holds one mirrored). The game
+	// stood still for the save, so none of them acted, while the friends' games ran on: the blows their NPCs struck on our
+	// stand-in meanwhile come in a burst after it, before ours are mirrored again, and then ACTED_GRACE would follow. Read
+	// as acting here, every save in a fight dropped those blows, and a second more: the NPC hurt us zero times. So such a
+	// copy is still the puppet it was, for as long as it was one, until it is mirrored again (Again: no grace starts), let
+	// go of for a reason of its own (Forget: its runner changed, it went silent or far, it talks to us), its runner is no
+	// longer the one it had (Held), or SAVE_HOLD passed. Pure, so it can be tested without the game.
+	class SavedPuppets
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		static constexpr Clock::duration SAVE_HOLD = std::chrono::seconds{ 10 };  // longer than a save and the first states after it
+		static constexpr std::size_t     MAX_KEPT = 1024;                         // a guard
+
+		// The copy of a_id (its runner a_owner, a puppet since a_puppetSince) was let go of for a save at a_now.
+		void Released(std::uint32_t a_id, std::uint32_t a_owner, Clock::time_point a_puppetSince, Clock::time_point a_now)
+		{
+			Expire(a_now);
+			if (entries.size() < MAX_KEPT || entries.contains(a_id)) {
+				entries[a_id] = Entry{ .owner = a_owner, .puppetSince = a_puppetSince, .at = a_now };
+			}
+		}
+
+		// Not mirrored now: since when it counts as a puppet still, if it was let go of only for a save (a_owner: its runner
+		// now, as our table has it; 0 or another than before: it acts).
+		[[nodiscard]] std::optional<Clock::time_point> Held(std::uint32_t a_id, std::uint32_t a_owner, Clock::time_point a_now) const
+		{
+			const auto it = entries.find(a_id);
+			if (it == entries.end() || a_owner == 0 || a_owner != it->second.owner || a_now - it->second.at >= SAVE_HOLD) {
+				return std::nullopt;
+			}
+			return it->second.puppetSince;
+		}
+
+		// Mirrored again (by a_owner): since when it is a puppet, if it was let go of only for a save; else none (it acted: now).
+		std::optional<Clock::time_point> Again(std::uint32_t a_id, std::uint32_t a_owner, Clock::time_point a_now)
+		{
+			const auto held = Held(a_id, a_owner, a_now);
+			entries.erase(a_id);
+			return held;
+		}
+
+		void Forget(std::uint32_t a_id) { entries.erase(a_id); }
+
+		void Expire(Clock::time_point a_now)
+		{
+			std::erase_if(entries, [&](const auto& a_entry) { return a_now - a_entry.second.at >= SAVE_HOLD; });
+		}
+
+		void Clear() { entries.clear(); }
+
+		[[nodiscard]] std::size_t Size() const { return entries.size(); }
+
+	private:
+		struct Entry
+		{
+			std::uint32_t     owner = 0;
+			Clock::time_point puppetSince{};
+			Clock::time_point at{};
+		};
+
+		std::unordered_map<std::uint32_t, Entry> entries;
+	};
+
+	// Whether a blow on a friend's stand-in in our world is passed on to them: our own (friendly fire), or one by an NPC our
+	// game runs (a_owner the player whose game runs it as our table has it, a_local ours), or by a spawn of our own (only
+	// its owner's game has the real one). An NPC another game runs, or nobody does, hurts them in their own game.
+	constexpr bool Forward(bool a_byPlayer, bool a_ownSpawn, std::uint32_t a_owner, std::uint32_t a_local)
+	{
+		return a_byPlayer || a_ownSpawn || (a_local != 0 && a_owner == a_local);
+	}
+
+	// Whether the server passes a friend's report of a blow on a stand-in on: by its player, by a spawn of theirs (checked
+	// apart), or by an NPC the reporter runs on the server's record (a_runner: 0 when nobody does).
+	constexpr bool FromRunner(bool a_byPlayer, std::uint32_t a_runner, std::uint32_t a_reporter)
+	{
+		return a_byPlayer || (a_runner != 0 && a_runner == a_reporter);
+	}
 
 	struct Facts
 	{
-		bool                 byPlayer = false;  // the friend hit us themselves (friendly fire): always taken
+		bool                 byPlayer = false;  // the friend hit us themselves (friendly fire): taken unless they are farther than HIT_REACH
 		Attacker             attacker = Attacker::kNotHere;
 		std::optional<float> reporterApart;  // how far the reporting friend's stand-in is from our player, if in our cell or worldspace
 	};
@@ -45,13 +156,20 @@ namespace PlayerHits
 	{
 		kTake,
 		kTakeUnseen,  // taken, though the attacker isn't to be seen here: the reporter is near
-		kIgnore,
+		kIgnore,   // the attacker isn't here and the reporter isn't near
+		kFarOff,   // the reporter is farther than HIT_REACH: nothing of theirs reaches us
 	};
 
 	constexpr Verdict Judge(const Facts& a_facts)
 	{
+		if (a_facts.reporterApart && !(*a_facts.reporterApart <= HIT_REACH)) {
+			return Verdict::kFarOff;  // NaN too
+		}
 		if (a_facts.byPlayer || a_facts.attacker == Attacker::kHere) {
 			return Verdict::kTake;
+		}
+		if (a_facts.attacker == Attacker::kActsHere) {
+			return Verdict::kIgnore;
 		}
 		if (a_facts.reporterApart && *a_facts.reporterApart < REPORTER_RANGE) {
 			return Verdict::kTakeUnseen;
@@ -74,6 +192,8 @@ namespace PlayerHits
 			return "too far";
 		case Attacker::kHere:
 			return "here";
+		case Attacker::kActsHere:
+			return "here on its own AI (it hurts us itself)";
 		}
 		return "?";
 	}

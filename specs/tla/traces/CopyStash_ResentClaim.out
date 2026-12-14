@@ -1,0 +1,68 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 4 and seed -7712142810426706163 with 1 worker on 16 cores with 14546MB heap and 64MB offheap memory [pid: 932] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-sleep-stash\specs\tla\CopyStash.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module CopyStash
+Starting... (2026-12-05 20:11:58)
+Computing initial states...
+Finished computing initial states: 2 distinct states generated at 2026-12-05 20:11:58.
+Error: Invariant StashStays is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ trigger = "resent"
+/\ cellSeen = FALSE
+/\ missed = FALSE
+/\ has3D = FALSE
+/\ handle = FALSE
+/\ quiet = FALSE
+/\ cell = "away"
+/\ copyIn = "kept"
+/\ newCopy = FALSE
+/\ stash = "copy"
+/\ report = "pending"
+/\ scrapped = FALSE
+
+State 2: <Attach line 91, col 5 to line 94, col 102 of module CopyStash>
+/\ missed = TRUE
+/\ cell = "attached"
+
+State 3: <Load3D line 97, col 5 to line 99, col 109 of module CopyStash>
+/\ has3D = TRUE
+
+State 4: <CellLook line 122, col 5 to line 125, col 98 of module CopyStash>
+/\ cellSeen = TRUE
+/\ report = "queued"
+
+State 5: <Drain line 133, col 5 to line 152, col 83 of module CopyStash>
+/\ copyIn = "grave"
+/\ newCopy = TRUE
+/\ report = "applied"
+
+State 6: <ThrottleEnds line 103, col 5 to line 105, col 108 of module CopyStash>
+/\ missed = FALSE
+
+State 7: <GraveSweep line 175, col 5 to line 179, col 101 of module CopyStash>
+/\ trigger = "resent"
+/\ cellSeen = TRUE
+/\ missed = FALSE
+/\ has3D = TRUE
+/\ handle = FALSE
+/\ quiet = FALSE
+/\ cell = "attached"
+/\ copyIn = "none"
+/\ newCopy = TRUE
+/\ stash = "pockets"
+/\ report = "applied"
+/\ scrapped = FALSE
+
+104 states generated, 47 distinct states found, 5 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 00s at (2026-12-05 20:11:58)

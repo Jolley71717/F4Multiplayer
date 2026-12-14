@@ -78,6 +78,66 @@ TEST("workshop store: a piece of the world moved and then scrapped is kept as sc
 	CHECK(store.Scraps().begin()->second.op == Protocol::WorkshopOp::kScrapped);
 }
 
+TEST("workshop store: a piece of the world moved by one player and then another is kept where the last put it, for everyone")
+{
+	WorkshopStore store{ 10, 10 };
+	CHECK(store.Report(Item(ALICE, 0x001A0CAD, Protocol::WorkshopOp::kPlaced, 20.0f)).relay);
+	CHECK(store.Report(Item(BOB, 0x001A0CAD, Protocol::WorkshopOp::kPlaced, 30.0f)).relay);
+	// One move kept, Bob's: Alice's earlier one would send a joiner (Bob himself, at his next join) back to her spot.
+	REQUIRE(store.Built().size() == 1);
+	CHECK(store.Built().begin()->first == WorkshopStore::Key(BOB, 0x001A0CAD));
+	CHECK(store.Built().begin()->second.position[0] == 30.0f);
+	CHECK(store.Report(Item(ALICE, 0x001A0CAD, Protocol::WorkshopOp::kPlaced, 40.0f)).relay);
+	REQUIRE(store.Built().size() == 1);
+	CHECK(store.Built().begin()->first == WorkshopStore::Key(ALICE, 0x001A0CAD));
+	CHECK(store.Built().begin()->second.position[0] == 40.0f);
+
+	// Another piece of the world, and what players built, are each their own.
+	store.Report(Item(BOB, 0x001AB6B9, Protocol::WorkshopOp::kPlaced, 50.0f));
+	store.Report(Item(ALICE, 0xFF000001));
+	store.Report(Item(BOB, 0xFF000001));
+	CHECK(store.Built().size() == 4);
+
+	// Scrapped by someone who never moved it: no move of it is kept, the scrap is.
+	CHECK(store.Report(Scrap(BOB, 0x001A0CAD)).relay);
+	CHECK(!store.Built().contains({ ALICE, 0x001A0CAD }));
+	CHECK(store.Built().size() == 3);
+	CHECK(store.Scraps().contains({ BOB, 0x001A0CAD }));
+}
+
+TEST("workshop store: a move of a piece of the world someone else moved takes their move's place: no more kept, not past the cap, and says whose it took")
+{
+	WorkshopStore store{ 2, 10 };
+	store.Report(Item(ALICE, 0x001A0CAD, Protocol::WorkshopOp::kPlaced, 20.0f));
+	store.Report(Item(ALICE, 0xFF000001));
+	CHECK(store.Built().size() == 2);  // the cap
+
+	// Bob's move of the piece Alice moved: kept in place of hers, though the store is full.
+	const auto bob = Item(BOB, 0x001A0CAD, Protocol::WorkshopOp::kPlaced, 30.0f);
+	CHECK(!store.Adds(bob));
+	auto outcome = store.Report(bob);
+	CHECK(outcome.relay);
+	CHECK(!outcome.full);
+	CHECK(outcome.replaced == std::vector<std::uint32_t>{ ALICE });
+	CHECK(store.Built().size() == 2);
+	CHECK(store.Built().at({ BOB, 0x001A0CAD }).position[0] == 30.0f);
+
+	// Bob again: his own move, nobody else's taken.
+	outcome = store.Report(Item(BOB, 0x001A0CAD, Protocol::WorkshopOp::kPlaced, 40.0f));
+	CHECK(outcome.replaced.empty());
+	// A new piece of the world past the cap is still refused, as before.
+	CHECK(store.Adds(Item(BOB, 0x001A0CAE)));
+	CHECK(store.Report(Item(BOB, 0x001A0CAE)).full);
+
+	// Alice's scrap of the piece Bob moved: takes his move's place too, and adds nothing to what is kept.
+	const auto scrap = Scrap(ALICE, 0x001A0CAD);
+	CHECK(!store.Adds(scrap));
+	outcome = store.Report(scrap);
+	CHECK(outcome.relay);
+	CHECK(outcome.replaced == std::vector<std::uint32_t>{ BOB });
+	CHECK(store.Size() == 2);
+}
+
 TEST("workshop store: scraps of the world have their own cap, and leave the room for what's built")
 {
 	WorkshopStore store{ 2, 3 };

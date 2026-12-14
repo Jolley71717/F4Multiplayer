@@ -1,0 +1,95 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 80 and seed -3600152770944573336 with 2 workers on 16 cores with 2048MB heap and 64MB offheap memory [pid: 111336] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-damage\specs\tla\NpcAttack.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module NpcAttack
+Starting... (2026-12-05 08:56:48)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-05 08:56:48.
+Error: Invariant NoDoubleHit is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ stalls = {}
+/\ stalled = (a :> FALSE @@ b :> FALSE)
+/\ made = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 0))
+/\ silent = (a :> FALSE @@ b :> FALSE)
+/\ struck = {}
+/\ sOwner = a
+/\ view = (a :> a @@ b :> a)
+/\ released = {}
+/\ tick = 0
+/\ taken = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 0))
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ changed = {}
+/\ claimed = {}
+
+State 2: <Strike line 106, col 5 to line 117, col 100 of module NpcAttack>
+/\ made = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 0))
+/\ struck = {<<a, a>>}
+/\ taken = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 0))
+
+State 3: <Claim line 130, col 5 to line 134, col 112 of module NpcAttack>
+/\ up = (a :> <<>> @@ b :> <<[type |-> "claim"]>>)
+/\ claimed = {b}
+
+State 4: <SrvRecv line 151, col 5 to line 172, col 107 of module NpcAttack>
+/\ sOwner = b
+/\ down = ( a :> <<[type |-> "owners", owner |-> b]>> @@
+  b :> <<[type |-> "owners", owner |-> b]>> )
+/\ up = (a :> <<>> @@ b :> <<>>)
+
+State 5: <RecvOwners line 179, col 5 to line 191, col 100 of module NpcAttack>
+/\ view = (a :> a @@ b :> b)
+/\ down = (a :> <<[type |-> "owners", owner |-> b]>> @@ b :> <<>>)
+/\ changed = {0}
+
+State 6: <NextTick line 120, col 5 to line 123, col 111 of module NpcAttack>
+/\ struck = {}
+/\ tick = 1
+
+State 7: <Strike line 106, col 5 to line 117, col 100 of module NpcAttack>
+/\ made = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 1))
+/\ struck = {<<a, b>>}
+/\ up = ( a :> <<[type |-> "hit", victim |-> b, t |-> 1, graced |-> FALSE]>> @@
+  b :> <<>> )
+
+State 8: <Strike line 106, col 5 to line 117, col 100 of module NpcAttack>
+/\ made = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 2))
+/\ struck = {<<a, b>>, <<b, b>>}
+/\ taken = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 1))
+
+State 9: <SrvRecv line 151, col 5 to line 172, col 107 of module NpcAttack>
+/\ down = ( a :> <<[type |-> "owners", owner |-> b]>> @@
+  b :> <<[type |-> "damaged", t |-> 1, graced |-> FALSE, from |-> a]>> )
+/\ up = (a :> <<>> @@ b :> <<>>)
+
+State 10: <RecvDamaged line 197, col 5 to line 205, col 112 of module NpcAttack>
+/\ stalls = {}
+/\ stalled = (a :> FALSE @@ b :> FALSE)
+/\ made = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 2))
+/\ silent = (a :> FALSE @@ b :> FALSE)
+/\ struck = {<<a, b>>, <<b, b>>}
+/\ sOwner = b
+/\ view = (a :> a @@ b :> b)
+/\ released = {}
+/\ tick = 1
+/\ taken = (a :> (0 :> 1 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 2))
+/\ down = (a :> <<[type |-> "owners", owner |-> b]>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ changed = {0}
+/\ claimed = {b}
+
+2632 states generated, 1294 distinct states found, 532 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 00s at (2026-12-05 08:56:48)

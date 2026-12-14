@@ -240,6 +240,7 @@ namespace QuestStartRules
 		{ 0, 0x0684D2 },  // DN123_ChangeLocation: the same for DN123
 		{ 0, 0x069813 },  // DN080_ChangeLocation: a change-of-location handler (its 10 has no fragment)
 		{ 0, 0x08651F },  // MinVsInstCleanUp: moves Enrico and Wallace, stops MinVsInst
+		{ 0, 0x0AEC4E },  // DN053_ChangeLocation: starts DN053 (Virgil's lab) if it isn't running, at the lab's first entry
 		{ 0, 0x11132E },  // DN070_ChangeLocation: starts DN070 if it isn't running, stops itself
 		{ 0, 0x112D0F },  // DN165_ChangeLocation: the same for DN165
 		{ 0, 0x143AFF },  // BoSM01PostquestCL: stops BoSM01, starts BoSM01Postquest, stops itself

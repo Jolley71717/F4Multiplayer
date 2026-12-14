@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "game/QuestFilter.h"
+#include "game/RadiantRules.h"
 #include "game/SharedRoll.h"
 #include "game/StageRules.h"
 
@@ -369,6 +370,10 @@ TEST("stage rules: a developer's quickstart stage 0 (kDebug) is never set from a
 	CHECK(FlagsOf(0x145722, 0) == kDebug);  // BoSM04Postquest: MoveTo BoS301IngramGantryMarker (its 0 sets the repeatable DN053)
 	CHECK(FlagsOf(0x0254B7, 0) == kDebug);  // DN154: MoveTo DN154_QuickstartMarker
 	CHECK(FlagsOf(0x16854F, 0) == kDebug);  // MS05BTapes (SILENT): MoveTo pPlayerTestMarker
+	// DN053's 0 (Virgil's lab: MoveTo MQ204VirgilInteriorMarkerRef, Virgil and the player) is a quickstart by hand: the
+	// scan can't rule out that CustomItemQuest's struct sets it, so SafeScan.QuickStart leaves it out.
+	CHECK(FlagsOf(0x0ADCE7, 0) == kDebug);
+	CHECK(Find(File::kFallout4, 0x0ADCE7, 0)->wait == 0);
 	// MS07's later stages start it with their own rules: its 50 waits 1 s, judged alone (no move).
 	const auto ms07 = Starting(Find(0x0229FC, 0), Find(0x0229FC, 50));
 	REQUIRE(ms07);
@@ -433,11 +438,12 @@ TEST("stage rules: Kellogg's memory is the lounger's player's alone (SOLO): a fr
 	CHECK(std::ranges::adjacent_find(SOLO, {}, proj) == std::end(SOLO));
 	for (const auto& row : SOLO) {
 		// Every row is a move the scan found (kMoves), shared as any other but for this table: no quickstart, payment or
-		// bridge. A memory's own stage that moves nobody (the Memory Den's 45, which gives back 30's controls) has a row of
-		// no flag, for Judge to find it by.
+		// bridge. A memory's own stage that moves nobody (the Memory Den's 45, which gives back 30's controls; MQ203 100 and
+		// 120, the first memory's paused look) has a row of no flag, for Judge to find it by.
 		const auto rule = StageRules::Find(static_cast<File>(row.file), row.quest, row.stage);
 		REQUIRE(rule);
-		CHECK(rule->flags == (row.own && row.stage == 45 ? 0 : kMoves));
+		const bool movesNobody = row.own && ((row.quest == 0x108EC0 && row.stage == 45) || (row.quest == 0x0229EA && (row.stage == 100 || row.stage == 120)));
+		CHECK(rule->flags == (movesNobody ? 0 : kMoves));
 		CHECK(FindSolo(rule) == &row);
 		CHECK(std::string_view{ WhySkipped(rule) }.find("SOLO") != std::string_view::npos);
 		// A way out names a way in of the same table, and a door that is one too; a way in or a memory's own names neither.
@@ -527,6 +533,105 @@ TEST("stage rules: Kellogg's memory is the lounger's player's alone (SOLO): a fr
 
 	CHECK(!FindSolo(Find(0x0229EA, 0)));  // MQ203's quickstart: kDebug, skipped as one
 	CHECK(!FindSolo(Find(0x0229E9, 300, File::kCoast)));
+}
+
+TEST("stage rules: Kellogg's memory's paused look (MQ203 100 and 120) is never put on a friend's screen, which no way out would clear")
+{
+	using namespace StageRules;
+	// tools/questscan.ps1 -Imods: MQ203 100 starts Amari's voice-over scene, which sets 120, whose IntroDone calls
+	// MQ203Script.PauseMemoryScenes(MemoryA, true, true): Apply PausedImod. Only the memory's walk (StartMemory unpauses
+	// with the look off) and its way out (1000, FinishQuest: remove PausedImod) take it off, and neither ever runs in a
+	// friend's game (1000 is skipped where the player isn't inside). Shared, the friend's screen stayed blurred for good
+	// (Nexus, 2026-12). Both are the memory's own (SOLO), skipped in every situation, near the lounger or far, live or
+	// caught up, offered, inside or not.
+	for (const std::uint16_t stage : { 100, 120 }) {
+		const auto rule = Find(0x0229EA, stage);
+		REQUIRE(rule);
+		CHECK(rule->flags == 0);
+		const auto row = FindSolo(rule);
+		REQUIRE(row);
+		CHECK(row->own);
+		CHECK(row->insideQuest == 0);
+		CHECK(std::string_view{ WhySkipped(rule) }.find("part of a memory") != std::string_view::npos);
+		CHECK(Judge(rule, { .sharedStory = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true, .followable = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true, .nearFriend = true, .followable = true, .offered = 5s }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .inside = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .inMemory = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = false, .live = true, .nearFriend = true }) == Verdict::kSkip);
+	}
+	// The rest of the memory still reaches the friend, as before: 20 (which starts MQ203 there now that 100 is skipped, and
+	// sets MQ202 310), 140 (InitializeAllScenes: pauses the other memories with no look) and the walk's exits.
+	for (const std::uint16_t stage : { 20, 140, 200, 220, 900, 920, 1100 }) {
+		CHECK(!FindSolo(Find(0x0229EA, stage)));
+		CHECK(Judge(Find(0x0229EA, stage), { .sharedStory = true }) == Verdict::kSet);
+	}
+
+	// Every shared stage the scan found putting an image-space effect on the screen, by its fragment or what it reaches
+	// (-Imods, in its order: file, quest, stage), and what keeps it off a screen that would keep it. A memory's (Kellogg's,
+	// the Memory Den's, DiMA's) is SOLO or a quickstart: its effect is taken off only by that memory's own walk or way out,
+	// which runs only in its player's game. DiMA's way out (DLC03MQ04_05 350) is the one memory stage that is neither: its
+	// EnterVR(false) applies the exit's effect only where that memory's VRActive (the player is in it) and is a kMoves row
+	// that waits while the player is in a memory (kMemoryWaits). The rest are timed effects that fade by themselves, set
+	// only beside the friend who did them (kMoves): the Pip-Boy's (MQ102 4), the ending's fade (MQ302 850) and the
+	// opening's cryo wake (MQ101 0, which MQ101TVStation and MQ101SanctuaryHills would start again).
+	struct Effect
+	{
+		File          file;
+		std::uint32_t quest;
+		std::uint16_t stage;
+		bool          memory;  // a memory's: its effect stays until the memory's own walk or way out takes it off
+	};
+	constexpr Effect EFFECTS[] = {
+		{ File::kFallout4, 0x01CC2A, 4, false },  // MQ102: PipboyAnimInImod
+		{ File::kFallout4, 0x0229E9, 170, true },  // MQ202: (the lounger scene, MQ203 10) MemoryLoungerEnterImod
+		{ File::kFallout4, 0x0229E9, 200, true },
+		{ File::kFallout4, 0x0229E9, 300, true },
+		{ File::kFallout4, 0x0229EA, 0, true },  // MQ203: (10) MemoryLoungerEnterImod, then PausedImod and the memory HUD
+		{ File::kFallout4, 0x0229EA, 1, true },
+		{ File::kFallout4, 0x0229EA, 2, true },
+		{ File::kFallout4, 0x0229EA, 3, true },
+		{ File::kFallout4, 0x0229EA, 4, true },
+		{ File::kFallout4, 0x0229EA, 5, true },
+		{ File::kFallout4, 0x0229EA, 6, true },
+		{ File::kFallout4, 0x0229EA, 7, true },
+		{ File::kFallout4, 0x0229EA, 8, true },
+		{ File::kFallout4, 0x0229EA, 10, true },
+		{ File::kFallout4, 0x0229EA, 100, true },  // (the voice-over scene, 120) PausedImod
+		{ File::kFallout4, 0x0229EA, 120, true },  // IntroDone: PausedImod
+		{ File::kFallout4, 0x0229EA, 1000, true },  // FinishQuest: MemoryLoungerEnterImod
+		{ File::kFallout4, 0x0229EE, 850, false },  // MQ302: FadetoBlackImod
+		{ File::kFallout4, 0x06B500, 0, true },  // MQ204: (MQ203 1000) MemoryLoungerEnterImod
+		{ File::kFallout4, 0x0BA4F2, 100, false },  // MQ101TVStation: (MQ101 0) pCryoWakeImod
+		{ File::kFallout4, 0x0BA4F2, 150, false },
+		{ File::kFallout4, 0x0BA4F2, 200, false },
+		{ File::kFallout4, 0x0C3309, 91, false },  // MQ101SanctuaryHills: (MQ101 0) pCryoWakeImod
+		{ File::kFallout4, 0x0C3309, 500, false },
+		{ File::kFallout4, 0x108EC0, 30, true },  // FFGoodneighbor01: (MemorySequence 10) MemoryLoungerEnterImod, the memory HUD
+		{ File::kFallout4, 0x108EC0, 40, true },
+		{ File::kCoast, 0x01CBFA, 1, true },  // DLC03MQ04_01: EnterVR(true), DLC03VRWorldEnter
+		{ File::kCoast, 0x01E3FE, 350, true },  // DLC03MQ04_05: EnterVR(false), DLC03VRWorldExit where VRActive
+	};
+	for (const auto& effect : EFFECTS) {
+		const auto rule = Find(effect.quest, effect.stage, effect.file);
+		REQUIRE(rule);
+		const auto solo = FindSolo(rule);
+		if (effect.memory && !(effect.file == File::kCoast && effect.quest == 0x01E3FE)) {
+			CHECK((solo || (rule->flags & kDebug)));
+			CHECK(Judge(rule, { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);  // not even beside the friend
+			CHECK(Judge(rule, { .sharedStory = true }) == Verdict::kSkip);
+			if (solo && solo->insideQuest) {
+				CHECK(Judge(rule, { .sharedStory = true, .inside = true }) == Verdict::kSet);  // a way out: only where its player is in
+			}
+		} else {
+			// A move: set beside the friend who did it (or a bridge, warned), and never while the player is in a memory; a
+			// payment besides, never.
+			CHECK((rule->flags & kMoves));
+			CHECK(Judge(rule, { .sharedStory = true, .live = true, .inMemory = true }) == ((rule->flags & kPays) ? Verdict::kSkip : Verdict::kMemoryWaits));
+		}
+	}
 }
 
 TEST("stage rules: the Memory Den's own memory and DiMA's are their player's alone (SOLO): a friend beside them is never taken in, and nothing of theirs ends a memory under a player in it")
@@ -1035,11 +1140,11 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 				return a_row.byFile == rule.file && a_row.byQuest == rule.quest && a_row.byStage == rule.stage;
 			});
 			// All but MQ00's three that only turn a faction ("Simulate the player getting kicked out of ..."), and the ones that
-			// only move the player: DLC04Grandchester 0, the Combat Zone's 1, MS05BTapes 0, MS07c 219 and 263, MS16 149,
+			// only move the player: DLC04Grandchester 0, the Combat Zone's 1, MS05BTapes 0, DN053 0, MS07c 219 and 263, MS16 149,
 			// BoS100Fight 0, the Nucleus's 1 and DLC04MS02 0. No stage set.
 			const bool setsNothing = (rule.file == 0 && rule.quest == 0x0C9B0B && (rule.stage == 10 || rule.stage == 30 || rule.stage == 40)) ||
 			                         (rule.file == 3 && rule.quest == 0x000808 && rule.stage == 0) || (rule.file == 0 && rule.quest == 0x02074B && rule.stage == 1) ||
-			                         (rule.file == 0 && rule.quest == 0x16854F && rule.stage == 0) ||
+			                         (rule.file == 0 && rule.quest == 0x16854F && rule.stage == 0) || (rule.file == 0 && rule.quest == 0x0ADCE7 && rule.stage == 0) ||
 			                         (rule.file == 0 && rule.quest == 0x0229FE && (rule.stage == 219 || rule.stage == 263)) ||
 			                         (rule.file == 0 && rule.quest == 0x022A07 && rule.stage == 149) || (rule.file == 0 && rule.quest == 0x068D7B && rule.stage == 0) ||
 			                         (rule.file == 1 && rule.quest == 0x004C8E && rule.stage == 1) || (rule.file == 3 && rule.quest == 0x000807 && rule.stage == 0);
@@ -1054,8 +1159,8 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 	// DLC01Lair 3 to 9 and DLC04MQ05 0 to 3: 179; MQ105 0 ("TESTING ONLY"), left out
 	// once for QuestSync's RepairStory: 180; the developers' stages that only move the player (MS07c 219 and 263, MS16
 	// 149, BoSM01 2 to 9, the Nucleus's 1, the stage 0s of BoS100Fight, BoSM01Postquest, DLC01MQ01, DLC04MS02, DLC01Lair
-	// and DLC03MQ02Fight and the last two's 1): 200 in the scan's DEBUG list; and SafeScan.QuickStart's four stage 0s: 204.
-	CHECK(quickstarts == 204);
+	// and DLC03MQ02Fight and the last two's 1): 200 in the scan's DEBUG list; SafeScan.QuickStart's four stage 0s; and DN053 0, by hand (Virgil's lab is SAFE's, and the scan can't rule out that CustomItemQuest's struct sets it): 205.
+	CHECK(quickstarts == 205);
 }
 
 namespace
@@ -1073,7 +1178,7 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 	const auto key = [](const GoBack& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.from, a_row.to, a_row.next }; };
 	CHECK(std::ranges::is_sorted(GOES_BACK, {}, key));
 	CHECK(std::ranges::adjacent_find(GOES_BACK, {}, key) == std::end(GOES_BACK));
-	CHECK(std::size(GOES_BACK) == 48);
+	CHECK(std::size(GOES_BACK) == 54);
 	for (const auto& row : GOES_BACK) {
 		CHECK(row.to < row.next);  // what follows lies between the two stages, never one of them
 		CHECK(row.next < row.from);
@@ -1100,6 +1205,20 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 	CHECK(!WentBackWith(ms07, 5, { 99 }));   // what it goes back to: 99's own script set it here
 	CHECK(!WentBackWith(ms07, 99, { 99 }));  // the higher stage itself, and what is past it, in order as ever
 	CHECK(!WentBackWith(ms07, 100, { 99 }));
+
+	// Skylanes Flight 1981 (shared with sQuests = safe): the raiders dead (140) shows "Investigate Crash Site" (20) again,
+	// then Ness's reward (50, 60, 61: her pay) or the compartment opened (110) follow. The job taken (30) and the plane
+	// secured (40) came before 140. Ness dead (150): the compartment and the raiders' end, never her pay.
+	const std::uint32_t dn123 = 0x0684D0;
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 50, 60, 61, 110 }) {
+		CHECK(WentBackWith(dn123, stage, { 140 }));
+		CHECK(!WentBackWith(dn123, stage, { 40 }));
+	}
+	CHECK(!WentBackWith(dn123, 30, { 140 }));
+	CHECK(!WentBackWith(dn123, 40, { 140 }));
+	CHECK(WentBackWith(dn123, 110, { 150 }));
+	CHECK(WentBackWith(dn123, 140, { 150 }));
+	CHECK(!WentBackWith(dn123, 61, { 150 }));
 
 	// Here There Be Monsters: 710 ("Spoke to Captain") sets 300 ("Go get warhead"); 305 and 310 follow. The dampening
 	// rods' 500 and 700 came before 710.
@@ -1181,9 +1300,9 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 
 namespace
 {
-	bool SetAfterWith(std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_done, File a_file = File::kFallout4)
+	bool SetAfterWith(std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_done, File a_file = File::kFallout4, bool a_running = true)
 	{
-		return StageRules::SetAfterHigher(a_file, a_quest, a_stage, [&](std::uint16_t a_other) { return std::ranges::find(a_done, a_other) != a_done.end(); });
+		return StageRules::SetAfterHigher(a_file, a_quest, a_stage, a_running, [&](std::uint16_t a_other) { return std::ranges::find(a_done, a_other) != a_done.end(); });
 	}
 }
 
@@ -1219,9 +1338,41 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	CHECK(!SetAfterWith(mq204, 10, { 10 }));       // only the row's stage
 	CHECK(!SetAfterWith(mq204, 15, { 10 }));
 	CHECK(!SetAfterWith(mq204, 5, { 10 }, File::kCoast));  // the row is Fallout4.esm's
+	CHECK(!SetAfterWith(mq204, 5, { 10 }, File::kFallout4, false));  // MQ204 doesn't run here: never started by the row
 	// Another quest: none.
 	CHECK(!SetAfterWith(0x0229EA, 5, { 10 }));
 	CHECK(!SetAfterWith(0x0229FC, 5, { 99 }));     // MS07's 5 is set by 99's own script (GOES_BACK's follow, not 5)
+
+	// Automatron's Rogue Robot assaults: a friend's game whose player is near the box begins the assault (30) before the
+	// owner's hand-out (20) is set there; the 20 is still taken (objective shown, DLC01PlayerOnRadiant 1), until the job's
+	// 200. Every assault of the family; the scenes and the travellers (no 30) have no row.
+	for (const std::uint32_t assault : { 0x003E8Au, 0x00AF4Cu, 0x00AF4Du, 0x00AF50u }) {
+		CHECK(SetAfterWith(assault, 20, { 10, 30 }, File::kRobot));
+		CHECK(SetAfterWith(assault, 20, { 10, 30, 35, 40 }, File::kRobot));  // the held 40 marked done too
+		CHECK(!SetAfterWith(assault, 20, { 10 }, File::kRobot));             // not begun: in order, judged as before
+		CHECK(!SetAfterWith(assault, 20, { 10, 30, 40, 200 }, File::kRobot)); // the job done: a 20 now would leave the global at 1
+		CHECK(!SetAfterWith(assault, 30, { 10, 30 }, File::kRobot));
+		CHECK(!SetAfterWith(assault, 20, { 10, 30 }));                       // the rows are DLCRobot.esm's
+		// Stopped here (the run stopped while the owner's 20 waited in the queue: its 1000 done, no 200): passed, so the 20
+		// never starts the quest again as an empty job holding DLC01PlayerOnRadiant at 1.
+		CHECK(!SetAfterWith(assault, 20, { 10, 30, 1000 }, File::kRobot, false));
+		CHECK(!SetAfterWith(assault, 20, { 10, 30 }, File::kRobot, false));
+	}
+	for (const std::uint32_t other : { 0x003E8Fu, 0x003E90u, 0x008508u, 0x00D5FCu }) {  // Scene01, Travel01, Travel02, Scene02
+		CHECK(!SetAfterWith(other, 20, { 10, 30 }, File::kRobot));
+	}
+
+	// Join the Cult: the leader's answer in the office scene (500 hostile, 600 everything given) comes after the door's 720,
+	// whichever way the door was opened, and is taken where 720 is done; never ended by a stage.
+	const std::uint32_t cult = 0x0C5093;
+	for (const std::uint16_t answer : { 500, 600 }) {
+		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 700, 720 }));
+		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 710, 720, 730 }));
+		CHECK(!SetAfterWith(cult, answer, { 10, 100 }));  // the door not opened here: in order, judged as before
+		CHECK(!SetAfterWith(cult, answer, { 10, 100, 400, 720 }, File::kFallout4, false));  // not running here
+	}
+	CHECK(!SetAfterWith(cult, 400, { 10, 100, 720 }));  // 720's own script sets 400 here
+	CHECK(!SetAfterWith(cult, 700, { 10, 100, 720 }));  // the payment is the payer's (kPays)
 }
 
 TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")
@@ -2345,10 +2496,15 @@ TEST("stage rules: a companion's quest's stages that are its owner's (kEach) are
 	static_assert((kEach & (kMoves | kBridge | kPays | kStory | kFree | kHostile | (1 << 6))) == 0);
 	// The table is sorted (a stage's acts kept in their order), every row's stage is kEach, and only the companions'
 	// quests have kEach stages: those shared as the companions' (COMPANION_QUESTS), Nick's and Cait's shared by their
-	// type, and Nick's misc quest after the Memory Den shared as SAFE's.
+	// type, and Nick's misc quest after the Memory Den shared as SAFE's; and Automatron's Rogue Robot jobs, whose run's
+	// owner sends the companion's affinity event and owns the rescued settlers; and a SAFE quest with no companion and
+	// no driver (DriverOf: every other game mirrors it), whose scene and strip run in the chooser's game alone: the cult
+	// (DN019JoinCult).
 	const auto companions = [](std::uint8_t a_file, std::uint32_t a_quest) {
 		return QuestFilter::IsCompanionQuest(a_file, a_quest) ||
-		       (a_file == 0 && (a_quest == 0x0229FE || a_quest == 0x1666C5 || a_quest == 0x0FAC86));  // MS07c, COMCaitQuest, MQ202NickPostSurgery
+		       (a_file == 0 && (a_quest == 0x0229FE || a_quest == 0x1666C5 || a_quest == 0x0FAC86)) ||  // MS07c, COMCaitQuest, MQ202NickPostSurgery
+		       (a_file == 0 && a_quest == 0x0C5093) ||                                                    // DN019JoinCult
+		       RadiantRules::IsTriggered(a_file, a_quest);
 	};
 	for (auto it = std::next(std::begin(EACH)); it != std::end(EACH); ++it) {
 		const auto& before = *std::prev(it);
@@ -2511,7 +2667,8 @@ TEST("stage rules: Curie's new body in a friend's game: the globals her base rea
 	const auto curie = DriverOf(File::kFallout4, 0x16454E);
 	CHECK(curie && curie->metQuest == 0x022A0A && curie->metStage == 750);  // MS19 750: her room opened, CaptiveFaction left
 
-	// Nothing of a kEach stage's acts gives XP but the quest's own reward.
+	// Nothing of a kEach stage's acts gives XP but the quest's own reward (Curie's end; Virgil's cure, DN053 55, is plain,
+	// its XP each game's own fragment's).
 	for (const auto& each : EACH) {
 		if (each.act == Act::kXp) {
 			CHECK(each.quest == 0x16454E && each.stage == 600 && each.form == 0x0AEF8B);
@@ -3510,4 +3667,101 @@ TEST("stage rules: a friend left alone at Curie's 200 gets her 300 a game day la
 		CHECK(timer.sets > timer.after);
 		CHECK(timer.days > 0.0f);
 	}
+}
+
+TEST("stage rules: Automatron's Rogue Robot jobs: the hand-out and the rescue are the run's owner's (kEach), the job's count is a plain stage set once in each game")
+{
+	using namespace StageRules;
+	constexpr std::array<std::uint32_t, 4> SPOKEN{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
+	constexpr std::array<std::uint32_t, 4> ASSAULTS{ 0x003E8A, 0x00AF4C, 0x00AF4D, 0x00AF50 };  // 40 thanks the rescued and watches them join a settlement
+	for (const auto quest : RadiantRules::TRIGGERED) {
+		const bool spoken = std::ranges::contains(SPOKEN, quest);
+		CHECK(spoken != std::ranges::contains(ASSAULTS, quest));
+		// The 200 that counts the job (CompleteRadiantQuest: DLC01MQ03Count + 1) runs its script in every game: once each,
+		// as each game takes each stage of a run once. Its 500, 1000 and the assault begun (30) likewise.
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 30, 35, 50, 200, 500, 1000 }) {
+			CHECK(!IsEach(File::kRobot, quest, stage));
+			CHECK(!Find(File::kRobot, quest, stage));
+		}
+		CHECK(IsEach(File::kRobot, quest, spoken ? 20 : 40));
+		CHECK(!IsEach(File::kRobot, quest, spoken ? 40 : 20));
+		const auto acts = EachOf(File::kRobot, quest, 20);
+		if (spoken) {
+			// The job shown and the player marked on one, as the script does; the affinity event left out.
+			CHECK(acts.size() == 2);
+			CHECK(std::ranges::any_of(acts, [](const Each& a_each) { return a_each.act == Act::kShow && a_each.value == 100; }));
+			CHECK(std::ranges::any_of(acts, [](const Each& a_each) {
+				return a_each.act == Act::kGlobal && a_each.form == RadiantRules::ON_RADIANT_GLOBAL && a_each.value == 1;
+			}));
+		} else {
+			CHECK(acts.empty());
+			CHECK(EachOf(File::kRobot, quest, 40).empty());  // the rescued settlers are the owner's: nothing of 40 in a friend's game
+		}
+	}
+	// No act of theirs gives XP or completes the quest: the 200 does that, in each game.
+	for (const auto& each : EACH) {
+		if (each.file == static_cast<std::uint8_t>(File::kRobot)) {
+			CHECK(RadiantRules::IsTriggered(each.file, each.quest));
+			CHECK(each.act != Act::kXp && each.act != Act::kCompleteQuest);
+		}
+	}
+	// No driver: the run's owner drives it (RadiantSync::FollowsActors), not a companion's first recruiter.
+	for (const auto quest : RadiantRules::TRIGGERED) {
+		CHECK(!DriverOf(File::kRobot, quest));
+	}
+}
+
+TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's game runs is marked done in a friend's, and no friend is stripped or charged")
+{
+	using namespace StageRules;
+	constexpr std::uint32_t CULT = 0x0C5093;    // DN019JoinCult, Join the Cult (Charles View Amphitheater)
+	constexpr std::uint32_t VIRGIL = 0x0ADCE7;  // DN053, Virgil's Lab act III
+	// Neither has a companion or a driver: every game but the chooser's mirrors the cult's kEach stages (marked done,
+	// their EACH acts alone), and the chooser's runs them with their scripts as its own play set them. Virgil's lab has
+	// none.
+	CHECK(!DriverOf(File::kFallout4, CULT));
+	CHECK(!DriverOf(File::kFallout4, VIRGIL));
+	// The cult: 600 gives everything the player carries to the leader (RemoveAllItems): never its script in a friend's
+	// game. 700 pays Thomas 500 caps: the payer's, skipped whole. The office scene (400, 500, 600; 720 sets 400, 710 sets
+	// 720) plays in the chooser's game alone; 500 completes objective 10 in both, and turns the cult on the player in both
+	// (HOSTILE, held until none of them is near; a mirror makes the call itself).
+	CHECK(FlagsOf(CULT, 600) == kEach);
+	CHECK(EachOf(File::kFallout4, CULT, 600).empty());
+	CHECK(FlagsOf(CULT, 700) == kPays);
+	CHECK(Judge(Find(CULT, 700), { .live = true, .nearFriend = true }) == Verdict::kSkip);
+	for (const std::uint16_t stage : { 400, 500, 710, 720 }) {
+		CHECK(FlagsOf(CULT, stage) == kEach);
+	}
+	const auto hostile = EachOf(File::kFallout4, CULT, 500);
+	REQUIRE(hostile.size() == 1);
+	CHECK(hostile[0].act == Act::kComplete);
+	CHECK(hostile[0].value == 10);
+	CHECK(!HostileOf(File::kFallout4, CULT, 500).empty());
+	// The rest are the world's and the story's, set as any shared stage: the leader met (100, DN019 20), MS09's 700 (650),
+	// the door unlocked (730).
+	for (const std::uint16_t stage : { 90, 100, 650, 730 }) {
+		CHECK(!Find(CULT, stage));
+	}
+	CHECK(!Find(0x0BDB0E, 100));  // DN019 100 (ResetLocation): DN019 is not shared, its 100 each game's own
+	// Virgil's lab: its 0 is a developer's quickstart (never shared, by hand). The cure (55) is plain: every game runs its
+	// own 72-hour timer, so a friend's Virgil is cured even when the chooser has left; the first game's 60 (his bodies
+	// swapped) is every game's, and a later timer's SetStage 60 does nothing. A kEach 55 would leave the friend's cure to
+	// the chooser's timer alone.
+	CHECK(FlagsOf(VIRGIL, 0) == kDebug);
+	CHECK(!Find(VIRGIL, 55));
+	CHECK(EachOf(File::kFallout4, VIRGIL, 55).empty());
+	// The serum handed over (34: taken from the player who holds it, the XP each player's), the suicide and the kill
+	// (40-49), the cure (55, 60) and BoSM04's steps (63, 64, 80) are plain; 90 turns Virgil on the player (HOSTILE).
+	for (const std::uint16_t stage : { 34, 40, 45, 49, 55, 60, 63, 64, 80, 90, 100 }) {
+		CHECK(FlagsOf(VIRGIL, stage) == 0);
+	}
+	CHECK(!HostileOf(File::kFallout4, VIRGIL, 90).empty());
+	// The stages that set another shared quest's wait for it (SETS_ANOTHER): the cult's 650 (MS09 700), Virgil's 63, 64
+	// (BoSM04Postquest), 80 and 100 (BoSM04); his 55 and 60 set only his own.
+	CHECK(SetsAnother(File::kFallout4, CULT, 650));
+	for (const std::uint16_t stage : { 63, 64, 80, 100 }) {
+		CHECK(SetsAnother(File::kFallout4, VIRGIL, stage));
+	}
+	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));
+	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 60));
 }

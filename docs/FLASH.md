@@ -98,7 +98,7 @@ PAUSE MENU  … · [Multiplayer] · Settings · …
   that character. It has the same mod compare step as the main menu's route.
 - **Settings** are personal and can be changed in any state. **Session options** are host rules, passed to the server
   when hosting starts: chosen before hosting, and read-only while hosting unless a rule is confirmed to apply live.
-  Today Session options is a row of Settings (`UiSettingsRows`), changeable in any state, and its rules apply from the next
+  Today Session options is a row of Settings (`UiSettingsRows`, four pages of rules), changeable in any state, and its rules apply from the next
   session hosted; the step before hosting is still to build.
 - **A Steam invite** accepted in the world asks first, as for a menu join. While hosting, it also says accepting stops
   the session.
@@ -132,8 +132,10 @@ PAUSE MENU  … · [Multiplayer] · Settings · …
 
 Where this differs from the code today:
 
-- **Host lasts this launch only.** `Menu::Host` writes `bHost = true`, so the next launch hosts again. `bHost` becomes
-  only the ini's opt-in.
+- **Host lasts this launch only.** `Menu::Host` writes `bHost = true` once our own game is welcomed by its server
+  (never before: a start that crashed used to leave it on, and every launch hosted again), so the next launch hosts
+  again. `bHost` becomes only the ini's opt-in. A launch after a start that never got going (its marker,
+  `net/HostStart.h`) turns `bHost` off today.
 - **Another character goes dormant.** With `bHost` set, hosting restarts under the new character today.
 - **Quitting to the main menu clears a menu Host.** Otherwise the next load would silently start hosting.
 

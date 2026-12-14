@@ -2,7 +2,9 @@
 
 #include "Test.h"
 
+#include "game/HostRules.h"
 #include "game/LootScope.h"
+#include "game/LootSync.h"
 
 #include <array>
 
@@ -717,7 +719,8 @@ TEST("loot sync: a friend's stash in the same home container stays when the othe
 	CHECK(alice.loot.Stats().sent == 1);
 	CHECK(alice.loot.Stats().emptiedSent == 0);  // hers is bare, but it keeps things: Bob's may hold his stash
 	bob.Receive(f);
-	CHECK(bob.In(HOME_CHEST, STEEL) == 1);  // the one she took
+	CHECK(bob.In(HOME_CHEST, STEEL) == 2);  // his own stash: she took hers, which his copy never held (no session put)
+	CHECK(bob.loot.Stats().stashKept == 1);
 	CHECK(bob.In(HOME_CHEST, CAPS) == 50);
 	CHECK(bob.In(HOME_CHEST, AMMO_38) == 30);
 
@@ -732,9 +735,52 @@ TEST("loot sync: a friend's stash in the same home container stays when the othe
 	bob.Receive(f);
 	CHECK(bob.In(HOME_CHEST, CAPS) == 50);
 	CHECK(bob.In(HOME_CHEST, AMMO_38) == 30);
-	CHECK(bob.In(HOME_CHEST, STEEL) == 1);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 2);  // his own, all of it
 	CHECK(bob.LeftOut() == leftOut + 1);
 	CHECK(bob.loot.Stats().emptiedApplied == 0);
+}
+
+// A friend's take at what is our player's storage takes only what the session put there: whatever else is in our copy is our
+// own stash, which their copy never held. So a modified game's take of a million rounds from anywhere leaves it, and an honest
+// friend still takes back out what the session put in (ours or theirs), in both games.
+TEST("loot sync: a friend's take at our home's container takes only what the session put there; our own stash stays")
+{
+	constexpr std::uint32_t HOME_CHEST = 0x0002C003;
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	for (auto* game : { &alice, &bob }) {
+		Describe(*game);
+		game->Join(f, "P");
+	}
+	bob.holderFacts[HOME_CHEST] = { .kind = Holder::kContainer, .storage = true };  // his home
+	bob.holders[HOME_CHEST] = { { AMMO_38, 300 }, { STEEL, 40 } };                  // his stash, from his save
+
+	// A modified game takes it all, and more, without ever being there.
+	alice.SendRaw(f, HOME_CHEST, AMMO_38, -1000000);
+	alice.SendRaw(f, HOME_CHEST, STEEL, -40);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 300);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 40);
+	CHECK(bob.loot.Stats().stashKept == 1000040);
+
+	// Honest: he puts 20 rounds in, she takes them out of her copy, and they leave his too; his stash stays.
+	bob.carried[AMMO_38] = 20;
+	bob.Put(f, HOME_CHEST, AMMO_38, 20);
+	alice.Receive(f);
+	REQUIRE(alice.In(HOME_CHEST, AMMO_38) == 20);
+	alice.Take(f, HOME_CHEST, AMMO_38, 20);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 300);
+	CHECK(alice.Carried(AMMO_38) == 20);
+	CHECK(bob.Carried(AMMO_38) == 0);
+	// ...and the same from her side: what she puts in, she can take out again.
+	alice.Put(f, HOME_CHEST, AMMO_38, 5);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 305);
+	alice.Take(f, HOME_CHEST, AMMO_38, 5);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 300);
+	CHECK(bob.loot.Stats().stashKept == 1000040);
 }
 
 TEST("loot sync: what a friend puts in a chest just as another player takes it bare stays in both games, whichever the server orders first")
@@ -931,4 +977,320 @@ TEST("loot scope: a workbench shared storage keeps (the host's) shares its junk,
 	CHECK(Every(SHARED_BENCH, ItemFacts{ .kind = Item::kArmor }, Scope::kWeaponArmor));
 	CHECK(Every(SHARED_BENCH, ItemFacts{ .kind = Item::kKey }, Scope::kPersonal));
 	CHECK(!LootScope::Rolled(SHARED_BENCH));  // never emptied by a friend's word
+}
+
+// ---- per-player loot: the host's rule (bPerPlayerLoot, Protocol::SessionRules::perPlayerLoot) -----------------------
+
+namespace
+{
+	// The server a host with a_on in its ini starts (Session: HostRules::FromSettings), every game welcomed with its rule.
+	Server::Options HostedWith(bool a_on, std::string a_sessionFile = {})
+	{
+		Config::Settings host;
+		host.perPlayerLoot = a_on;
+		Server::Options options;
+		options.rules = HostRules::FromSettings(host);
+		options.sessionFile = std::move(a_sessionFile);
+		return options;
+	}
+
+	// Two players in a session, the chest's own roll the same in both games.
+	void TwoAtTheChest(Fixture& a_f, Game& a_alice, Game& a_bob)
+	{
+		for (auto* game : { &a_alice, &a_bob }) {
+			Describe(*game);
+			game->Join(a_f, "P");
+			game->holders[CHEST_REF][AMMO_38] = 50;
+			game->holders[CHEST_REF][STEEL] = 4;
+		}
+	}
+}
+
+TEST("loot sync: with the host's per-player loot every game keeps its moves at a chest and leaves friends' moves and emptyings out")
+{
+	Fixture f{ HostedWith(true) };
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	TwoAtTheChest(f, alice, bob);
+	// The welcome carried the host's rule to both games, the joiner's too.
+	CHECK(alice.PerPlayerLoot());
+	CHECK(bob.PerPlayerLoot());
+
+	// Alice's take stays hers: nothing is sent, and Bob's chest is as it was.
+	alice.Take(f, CHEST_REF, AMMO_38, 20);
+	CHECK(alice.loot.Stats().sent == 0);
+	bob.Receive(f);
+	CHECK(bob.In(CHEST_REF, AMMO_38) == 50);
+
+	// Bob's game plays by the same rule: his take of everything goes nowhere either.
+	bob.Take(f, CHEST_REF, AMMO_38, 50);
+	bob.Take(f, CHEST_REF, STEEL, 4);
+	CHECK(bob.loot.Stats().sent == 0);
+	CHECK(bob.loot.Stats().emptiedSent == 0);
+	alice.Receive(f);
+	CHECK(alice.In(CHEST_REF, AMMO_38) == 30);
+	CHECK(alice.In(CHEST_REF, STEEL) == 4);
+
+	// A put stays in the putter's game too: shared, Alice could take back what reached Bob's copy unseen by it, and the ammo
+	// would be had twice.
+	alice.carried[AMMO_38] += 5;
+	alice.Put(f, CHEST_REF, AMMO_38, 5);
+	CHECK(alice.loot.Stats().sent == 0);
+	bob.Receive(f);
+	CHECK(bob.In(CHEST_REF, AMMO_38) == 0);
+
+	// A take and an emptying a game reports all the same (a build that ignores the rule) are left out where the rule holds.
+	bob.SendRaw(f, CHEST_REF, AMMO_38, -10);
+	bob.SendRaw(f, CHEST_REF, Protocol::CONTAINER_EMPTIED, -1);
+	alice.Receive(f);
+	CHECK(alice.In(CHEST_REF, AMMO_38) == 35);
+	CHECK(alice.In(CHEST_REF, STEEL) == 4);
+	CHECK(alice.loot.Stats().keptApplied[static_cast<std::size_t>(Scope::kPerPlayer)] >= 2);
+	CHECK(alice.loot.Stats().emptiedApplied == 0);
+}
+
+// The friend's own bPerPlayerLoot is never what the session plays by: with the host's off, the loot is the session's.
+TEST("loot sync: with the host's per-player loot off the chest is shared, whatever a joiner's own ini says")
+{
+	Fixture f{ HostedWith(false) };
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	TwoAtTheChest(f, alice, bob);
+	CHECK(!alice.PerPlayerLoot());
+	CHECK(!bob.PerPlayerLoot());
+
+	bob.Take(f, CHEST_REF, AMMO_38, 20);
+	CHECK(bob.loot.Stats().sent >= 1);
+	alice.Receive(f);
+	CHECK(alice.In(CHEST_REF, AMMO_38) == 30);
+
+	alice.Take(f, CHEST_REF, AMMO_38, 30);
+	alice.Take(f, CHEST_REF, STEEL, 4);
+	bob.Receive(f);
+	CHECK(bob.In(CHEST_REF, AMMO_38) == 0);
+	CHECK(bob.In(CHEST_REF, STEEL) == 0);
+	CHECK(bob.LeftOut() == 0);
+}
+
+// The games of a session don't agree on what is storage (IsStorage reads each game's own save: a home bought, a settlement
+// owned), so under the rule nothing of it decides: a home's container one game owns and the other doesn't is each
+// player's own in both, with shared storage off. Judged by each game's own facts, the owner's put would go out and be
+// left out by the other game, and the other's take would stay while the owner's game applied a friend's.
+TEST("loot sync: with the host's per-player loot and shared storage off, a home's container one game owns and the other doesn't is each player's own in both")
+{
+	constexpr std::uint32_t HOME_CHEST = 0x0002C003;
+	Fixture f{ HostedWith(true) };
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	for (auto* game : { &alice, &bob }) {
+		Describe(*game);
+		game->Join(f, "P");
+		game->holders[HOME_CHEST][AMMO_38] = 6;
+	}
+	alice.holderFacts[HOME_CHEST] = { .kind = Holder::kContainer, .storage = true };  // her home, bought in her save
+	bob.holderFacts[HOME_CHEST] = { .kind = Holder::kContainer };                     // a roll of loot in his
+	CHECK(LootSync::PerPlayerHolder(alice, HOME_CHEST, false));
+	CHECK(LootSync::PerPlayerHolder(bob, HOME_CHEST, false));
+
+	alice.carried[AMMO_38] = 10;
+	alice.Put(f, HOME_CHEST, AMMO_38, 10);
+	bob.Take(f, HOME_CHEST, AMMO_38, 6);
+	CHECK(alice.loot.Stats().sent == 0);
+	CHECK(bob.loot.Stats().sent == 0);
+	CHECK(bob.loot.Stats().emptiedSent == 0);
+	alice.Receive(f);
+	bob.Receive(f);
+	CHECK(alice.In(HOME_CHEST, AMMO_38) == 16);  // her stash and her roll, as she left them
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 0);     // his roll, taken
+	CHECK(alice.Carried(AMMO_38) + alice.In(HOME_CHEST, AMMO_38) == 16);  // nothing lost, nothing had twice in either game
+	CHECK(bob.Carried(AMMO_38) + bob.In(HOME_CHEST, AMMO_38) == 6);
+
+	// What a build reports anyway is left out in both games alike.
+	alice.SendRaw(f, HOME_CHEST, AMMO_38, 5);
+	bob.SendRaw(f, HOME_CHEST, AMMO_38, -6);
+	alice.Receive(f);
+	bob.Receive(f);
+	CHECK(alice.In(HOME_CHEST, AMMO_38) == 16);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 0);
+}
+
+// A session played without the rule and hosted again with it (the session file, a save from before): what the session holds
+// of the chest from before is left out of a joiner's game, and the new session's moves are each player's own. And back:
+// turned off again, what was left out isn't brought back (done, not held), and the chest is shared from there on.
+TEST("loot sync: a session saved without per-player loot and hosted again with it: its old chest moves are left out, and none come back after")
+{
+	const TestServer::TempSessionFile file;
+	Game                  alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	{
+		Fixture f{ HostedWith(false, file.path.string()) };
+		TwoAtTheChest(f, alice, bob);
+		bob.Take(f, CHEST_REF, AMMO_38, 30);
+		alice.Receive(f);
+		CHECK(alice.In(CHEST_REF, AMMO_38) == 20);  // shared, as before the rule
+	}  // stopping saves the session
+
+	// A third player, new to the session, joins it hosted with per-player loot: the old take is in the world state, left out.
+	Game carol{ 3, 0xCA401 };
+	Describe(carol);
+	carol.holders[CHEST_REF][AMMO_38] = 50;
+	{
+		Fixture f{ HostedWith(true, file.path.string()) };
+		carol.Join(f, "P");
+		CHECK(carol.PerPlayerLoot());
+		carol.Receive(f);
+		CHECK(carol.In(CHEST_REF, AMMO_38) == 50);
+		CHECK(carol.LeftOut() >= 1);
+		carol.Take(f, CHEST_REF, AMMO_38, 5);
+		CHECK(carol.loot.Stats().sent == 0);
+		carol.Disconnect(f);
+	}
+
+	// Hosted again without it: the chest is shared again, and nothing carol's game left out comes back into it.
+	{
+		Fixture f{ HostedWith(false, file.path.string()) };
+		carol.Join(f, "P");
+		CHECK(!carol.PerPlayerLoot());
+		carol.Receive(f);
+		CHECK(carol.In(CHEST_REF, AMMO_38) == 45);
+	}
+}
+
+namespace
+{
+	// One game's facts about a holder, as the classification may meet them, and how many of its own facts it was asked.
+	struct OneHolder final : LootSync::World
+	{
+		LootScope::HolderFacts facts;
+		StorageView::Keeper    keeper = StorageView::Keeper::kNone;
+		bool                   rule = true;
+		int                    reads = 0;
+
+		bool                   Loaded(std::uint32_t) override { return true; }
+		LootScope::HolderFacts Holder(std::uint32_t) override
+		{
+			++reads;
+			return facts;
+		}
+		LootScope::ItemFacts Item(std::uint32_t) override { return { .kind = Item::kAmmo }; }
+		bool                 QuestAlias(std::uint32_t, std::uint32_t) override { return false; }
+		void                 Apply(const Protocol::ContainerChange&) override {}
+		StorageView::Keeper  Keeper(std::uint32_t) override { return keeper; }
+		bool                 PerPlayerLoot() override { return rule; }
+	};
+}
+
+// The one judge both ends use (LootSync::PerPlayerHolder): a container whose own facts differ between two games of a session
+// (owned in one save only, a settlement claimed in one, the host's scan listing it or not yet) is judged the same in both,
+// by what the session tells every game alike: who keeps it, and whether a player built it.
+TEST("loot sync: under per-player loot, two games whose own facts of a container differ judge it the same, by what the session says of it")
+{
+	using StorageView::Keeper;
+	// What one game reads of its save and the other of its own: the first is storage (owned, or in a settlement its
+	// player owns), the second a roll of loot; a corpse in one and a chest in the other (another mod's form); alive in one.
+	const std::array<std::pair<HolderFacts, HolderFacts>, 4> differing{ {
+		{ { .kind = Holder::kContainer, .storage = true }, { .kind = Holder::kContainer } },
+		{ { .kind = Holder::kContainer, .workshop = true }, { .kind = Holder::kContainer, .storage = true } },
+		{ { .kind = Holder::kActor, .alive = false }, { .kind = Holder::kContainer, .storage = true } },
+		{ { .kind = Holder::kActor, .alive = true }, { .kind = Holder::kActor, .alive = false, .knownDead = true } },
+	} };
+	// What the session says, as each game hears it: nobody keeps it (in both), or the keeper's game keeps it and the other
+	// views it.
+	const std::array<std::pair<Keeper, Keeper>, 3> keepers{ { { Keeper::kNone, Keeper::kNone }, { Keeper::kUs, Keeper::kFriend }, { Keeper::kFriend, Keeper::kUs } } };
+	for (const auto& [here, there] : differing) {
+		for (const auto& [keptHere, keptThere] : keepers) {
+			for (const bool built : { false, true }) {
+				OneHolder one, other;
+				one.facts = here;
+				other.facts = there;
+				one.keeper = keptHere;
+				other.keeper = keptThere;
+				const bool judged = LootSync::PerPlayerHolder(one, CHEST_REF, built);
+				CHECK(judged == LootSync::PerPlayerHolder(other, CHEST_REF, built));
+				CHECK(judged == (keptHere == Keeper::kNone && !built));  // each player's own unless kept or built
+				CHECK(one.reads == 0);  // nothing a game reads of its own save
+				CHECK(other.reads == 0);
+			}
+		}
+	}
+	// With the rule off nothing is each player's own, and nothing is read for it.
+	OneHolder off;
+	off.rule = false;
+	CHECK(!LootSync::PerPlayerHolder(off, CHEST_REF, false));
+	CHECK(off.reads == 0);
+}
+
+// A friend's change is judged only once the holder is here and ready for it: until then it waits, unread and not left out,
+// rule on or off (judged while its cell isn't here, it would be dropped for good by what our game can't read yet).
+TEST("loot sync: a friend's change at a chest not here waits unjudged, nothing read of it, with per-player loot on or off")
+{
+	for (const bool on : { false, true }) {
+		Fixture f{ HostedWith(on) };
+		Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+		TwoAtTheChest(f, alice, bob);
+		alice.away.insert(CHEST_REF);
+		const auto reads = alice.holderReads;
+		bob.SendRaw(f, CHEST_REF, AMMO_38, -10);
+		alice.Receive(f);
+		alice.Wait(f, std::chrono::seconds{ 1 });
+		CHECK(alice.loot.Waiting().size() == 1);
+		CHECK(alice.holderReads == reads);  // nothing read of a holder that isn't here
+		CHECK(alice.LeftOut() == 0);
+
+		// Here, but not ready for item work (an actor the engine is still making): it waits on.
+		alice.away.erase(CHEST_REF);
+		alice.busy.insert(CHEST_REF);
+		alice.Wait(f, std::chrono::seconds{ 1 });
+		CHECK(alice.loot.Waiting().size() == 1);
+		CHECK(alice.loot.Stats().notReady >= 1);
+		CHECK(alice.holderReads == reads);
+		CHECK(alice.LeftOut() == 0);
+
+		// Ready: judged now. With the rule on it is left out; off, it goes in.
+		alice.busy.erase(CHEST_REF);
+		alice.Wait(f, std::chrono::seconds{ 1 });
+		CHECK(alice.loot.Waiting().empty());
+		CHECK(alice.In(CHEST_REF, AMMO_38) == (on ? 50 : 40));
+		CHECK(alice.loot.KeptApplied(Scope::kPerPlayer) == (on ? 1u : 0u));
+		CHECK((alice.holderReads == reads) == on);  // under the rule the chest's own facts are never asked
+	}
+}
+
+// The rule is the session's: kept while a moment disconnected, gone once our game leaves the session. A move made while
+// loading into another host's session, before its welcome, is not judged by the old one's rule.
+TEST("loot sync: the session's per-player loot holds through a moment disconnected, and ends as our game leaves the session")
+{
+	LootSync::SessionRule rule;
+	CHECK(!rule.PerPlayerLoot());
+	rule.OnWelcome(true);
+	CHECK(rule.PerPlayerLoot());
+	rule.OnSessionLeft();
+	CHECK(!rule.PerPlayerLoot());
+	rule.OnWelcome(true);
+	rule.OnWelcome(false);  // the next session's welcome says
+	CHECK(!rule.PerPlayerLoot());
+
+	Fixture f{ HostedWith(true) };
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	TwoAtTheChest(f, alice, bob);
+	alice.Disconnect(f);  // a moment disconnected: still the session's rule
+	CHECK(alice.PerPlayerLoot());
+	const std::array<LootSync::Move, 1> before{ { { CHEST_REF, AMMO_38, -5 } } };
+	CHECK(alice.loot.Report(before, alice).empty());
+	CHECK(alice.loot.KeptSent(Scope::kPerPlayer) == 1);
+
+	alice.Join(f, "P");  // back in the session
+	CHECK(alice.PerPlayerLoot());
+	alice.LeaveSession(f);  // she left: on her way to another host's session
+	CHECK(!alice.PerPlayerLoot());
+	const std::array<LootSync::Move, 1> after{ { { CHEST_REF, AMMO_38, -5 } } };
+	CHECK(!alice.loot.Report(after, alice).empty());  // loot as out of any rule, not kept by the old session's
+	CHECK(alice.loot.KeptSent(Scope::kPerPlayer) == 1);
+}
+
+TEST("loot scope: a catch-up's pickups take loose loot out of our world, but not a weapon or armor")
+{
+	CHECK(!CatchUpTakes(Item::kWeapon));
+	CHECK(!CatchUpTakes(Item::kArmor));
+	for (const auto kind : { Item::kMisc, Item::kAmmo, Item::kAid, Item::kIngredient, Item::kComponent }) {
+		CHECK(CatchUpTakes(kind));
+		CHECK(OfPickup(ItemFacts{ .kind = kind }) == Scope::kShared);  // still shared, live and in a catch-up
+	}
+	CHECK(OfPickup(ItemFacts{ .kind = Item::kArmor }) == Scope::kShared);  // a live pickup still takes it
 }

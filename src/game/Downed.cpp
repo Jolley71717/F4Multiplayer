@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/ConsoleQueue.h"
 #include "game/DownRules.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
@@ -18,6 +19,8 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <format>
+#include <string>
 
 namespace Downed
 {
@@ -33,6 +36,7 @@ namespace Downed
 		DownRules::Self   self;
 		DownRules::Helper helper;
 		std::set<std::uint32_t> farDownTold;  // friends down whose stand-in was logged out of help range, this down (HelpFriends)
+		std::set<std::uint32_t> farHelpLogged;  // friends a help-up from far away was ignored from (ApplyRevive), logged once each
 		Clock::time_point giveUpHeldSince{};
 		bool              giveUpHeld = false;
 		bool              hadFriends = false;       // whether the last frame had friends to help (Frame)
@@ -625,7 +629,7 @@ namespace Downed
 		// stance and the graph's iIsInSneak), and the graph told the sneak stop an NPC's takes, should it be crouched anyway.
 		void Unsneak(RE::PlayerCharacter* a_player)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			a_player->SetSneaking(false);
 			static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			REX::INFO("Downed: up again and sneaking; standing us (sneaking now {})", a_player->IsSneaking());
@@ -635,7 +639,7 @@ namespace Downed
 		// sneak, where the sneak key's start is refused until a load. The graph is told its sneak stop; taken, it was in sneak.
 		void GraphSneakStop(RE::PlayerCharacter* a_player, bool a_settled)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			const bool taken = static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			if (taken) {
 				REX::WARN("Downed: up again ({}), went down sneaking, standing, but the graph was still in its sneak; told it to stop", a_settled ? "settled" : "getting up");
@@ -790,7 +794,7 @@ namespace Downed
 					REX::INFO("Downed: bled out; the game loads the newest save (the \"Save: loading\" line names it)");
 				}
 				AutoSave::OnDying();  // no autosave the game still holds is made of the dead player
-				RE::Console::ExecuteCommand("player.kill");
+				ConsoleQueue::Run("player.kill");
 			}
 		}
 
@@ -1115,8 +1119,20 @@ namespace Downed
 	{
 		const auto player = Player();
 		const auto now = Clock::now();
+		if (!player) {
+			return;
+		}
+		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives.
+		const auto helper = RemotePlayers::PositionOf(a_revive.playerId);
+		if (!DownRules::HelpFromBeside(helper ? std::optional{ helper->GetDistance(player->data.location) } : std::nullopt)) {
+			if (farHelpLogged.insert(a_revive.playerId).second) {
+				REX::WARN("Downed: a help-up from player {} ignored: they are {} (said once a player)", a_revive.playerId,
+					helper ? std::format("{:.0f} units away", helper->GetDistance(player->data.location)) : std::string{ "not in our cell" });
+			}
+			return;
+		}
 		// Stood up by the next Frame (DownRules::Self's standUp), once a knock-down is over.
-		if (!player || !self.Revive(now)) {
+		if (!self.Revive(now)) {
 			return;
 		}
 		const auto name = RemotePlayers::NameOf(a_revive.playerId);

@@ -1,0 +1,71 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 99 and seed -3654800199317423154 with 2 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 24136] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-gear-sync\specs\tla\NpcGear.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module NpcGear
+Starting... (2026-12-05 08:46:10)
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Finished computing initial states: 8 states generated, with 2 of them distinct at 2026-12-05 08:46:10.
+Error: Invariant SameAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ moves = 0
+/\ a = (c1 :> None)
+/\ w = (c1 :> None)
+/\ watched = (c1 :> FALSE)
+/\ pending = (c1 :> FALSE)
+/\ net = (c1 :> <<>>)
+/\ frame = (c1 :> "none")
+/\ ownA = suit
+/\ ownW = rifle
+/\ sent = None
+/\ ownIn = TRUE
+/\ known = (c1 :> None)
+/\ loaded = (c1 :> FALSE)
+/\ nLoads = (c1 :> 0)
+
+State 2: <OwnerSend line 106, col 5 to line 109, col 99 of module NpcGear>
+/\ net = (c1 :> <<[w |-> rifle, a |-> suit, frame |-> TRUE]>>)
+/\ sent = [w |-> rifle, a |-> suit, frame |-> TRUE]
+
+State 3: <Recv line 115, col 5 to line 133, col 67 of module NpcGear>
+/\ net = (c1 :> <<>>)
+/\ known = (c1 :> [w |-> rifle, a |-> suit, frame |-> TRUE])
+
+State 4: <Load line 138, col 5 to line 159, col 63 of module NpcGear>
+/\ a = (c1 :> suit)
+/\ w = (c1 :> shotgun)
+/\ pending = (c1 :> TRUE)
+/\ frame = (c1 :> "copy")
+/\ loaded = (c1 :> TRUE)
+/\ nLoads = (c1 :> 1)
+
+State 5: <Retry line 179, col 5 to line 185, col 86 of module NpcGear>
+/\ moves = 0
+/\ a = (c1 :> suit)
+/\ w = (c1 :> shotgun)
+/\ watched = (c1 :> FALSE)
+/\ pending = (c1 :> FALSE)
+/\ net = (c1 :> <<>>)
+/\ frame = (c1 :> "copy")
+/\ ownA = suit
+/\ ownW = rifle
+/\ sent = [w |-> rifle, a |-> suit, frame |-> TRUE]
+/\ ownIn = TRUE
+/\ known = (c1 :> [w |-> rifle, a |-> suit, frame |-> TRUE])
+/\ loaded = (c1 :> TRUE)
+/\ nLoads = (c1 :> 1)
+
+410 states generated, 190 distinct states found, 92 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 7 and the 95th percentile is 6).
+Finished in 00s at (2026-12-05 08:46:10)

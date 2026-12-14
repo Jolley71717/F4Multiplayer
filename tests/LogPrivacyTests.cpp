@@ -5,6 +5,8 @@
 
 #include "ServerFixture.h"
 
+#include "JoinGuard.h"
+#include "JoinProof.h"
 #include "Net.h"
 #include "Redact.h"
 #include "SourceTree.h"
@@ -375,6 +377,29 @@ namespace
 	}
 }
 
+// Another game on this machine (or a tunnel that delivers joiners here) is a joiner by address: it proves the password
+// (common/JoinProof.h, Windows CNG), so this runs on Windows only.
+#ifdef _WIN32
+namespace
+{
+	// Says a_hello, and answers the password challenge that comes back with a_password. The server's answer after that.
+	std::optional<std::vector<std::uint8_t>> HelloAnswering(UdpPlayer& a_player, Protocol::Hello a_hello, std::string_view a_password, MT a_expect)
+	{
+		a_player.Send(Protocol::Encode(a_hello));
+		const auto packet = a_player.WaitFor(Type(MT::kChallenge));
+		REQUIRE(packet);
+		const auto challenge = Protocol::DecodeChallenge(*packet);
+		REQUIRE(challenge);
+		const auto key = JoinProof::DeriveKey(a_password, challenge->salt);
+		REQUIRE(key);
+		const auto answer = JoinProof::Answer(*key, challenge->nonce);
+		REQUIRE(answer);
+		a_hello.proof.assign(answer->begin(), answer->end());
+		a_player.Send(Protocol::Encode(a_hello));
+		return a_player.WaitFor(Type(a_expect));
+	}
+}
+
 TEST("log privacy: over the real UDP transport, a wrong password, a join and a quit are logged by address and player number, never by name")
 {
 	Server::Options options;
@@ -382,23 +407,22 @@ TEST("log privacy: over the real UDP transport, a wrong password, a join and a q
 	Fixture f{ options };
 	REQUIRE(f.udpPort != 0);
 
-	// Someone on this machine guesses the password and is turned away.
+	// Someone on this machine guesses the password and is turned away. Their password as typed is not taken from a
+	// connection that isn't the host's own game: they are asked to prove it.
 	{
 		UdpPlayer guesser{ f.udpPort };
 		REQUIRE(guesser.Connect());
 		auto guess = Fixture::MakeHello("Mallory");
 		guess.password = "letmein";
-		guesser.Send(Protocol::Encode(guess));
-		REQUIRE(guesser.WaitFor(Type(MT::kReject)));
+		REQUIRE(HelloAnswering(guesser, guess, "letmein", MT::kReject));
 	}
+	// The wrong password makes this machine's joiners wait a second (common/JoinGuard.h).
+	std::this_thread::sleep_for(JoinGuard::FIRST_WAIT + 200ms);
 
 	// Alice's game joins and quits.
 	UdpPlayer alice{ f.udpPort };
 	REQUIRE(alice.Connect());
-	auto hello = Fixture::MakeHello("Alice", 0xA11CE);
-	hello.password = "hunter2";
-	alice.Send(Protocol::Encode(hello));
-	const auto packet = alice.WaitFor(Type(MT::kWelcome));
+	const auto packet = HelloAnswering(alice, Fixture::MakeHello("Alice", 0xA11CE), "hunter2", MT::kWelcome);
 	REQUIRE(packet);
 	const auto welcome = Protocol::DecodeWelcome(*packet);
 	REQUIRE(welcome);
@@ -413,6 +437,7 @@ TEST("log privacy: over the real UDP transport, a wrong password, a join and a q
 		CHECK(NowhereInLog(f, secret));
 	}
 }
+#endif
 
 // The game's own log (F4Multiplayer.log) can't be played in a test: its lines are written where the game runs. So
 // the guard is on the source. A line that names a friend by what they call themselves (their Steam name, by

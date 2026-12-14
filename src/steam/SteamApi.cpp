@@ -1,5 +1,7 @@
 #include "steam/SteamApi.h"
 
+#include "CallGuard.h"
+
 namespace SteamApi
 {
 	namespace
@@ -23,7 +25,9 @@ namespace SteamApi
 		template <class T>
 		bool Resolve(REX::W32::HMODULE a_module, const char* a_name, T& a_out)
 		{
-			a_out = reinterpret_cast<T>(REX::W32::GetProcAddress(a_module, a_name));
+			// Through the call guard (CallGuard.h), as the mod's calls into Windows' network functions are: Steam's
+			// networking runs on the connection's thread too.
+			a_out = reinterpret_cast<T>(CallGuard::Wrap(reinterpret_cast<void*>(REX::W32::GetProcAddress(a_module, a_name)), std::format("steam_api64.dll!{}", a_name)));
 			if (!a_out && !reportedMissing) {
 				REX::WARN("Steam: steam_api64.dll has no {}", a_name);
 			}

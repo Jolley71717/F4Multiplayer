@@ -121,11 +121,52 @@ camera and a working Pip-Boy. The bench step needs `bSharedStorage = true` in th
 ini and the session files up with `backup.sh` first: the containers of a settlement the host owns stay its storage in
 the session file); without it, it fails saying so. The questactors step (a shared quest's created creatures paired
 across games: Gun Run's mirelurks at Salem, then a silent quest's, both scenes reached by console placement and walked
-into) needs `sQuests = safe` there too, and fails saying so without it. `tools/rig/hits.sh` is the health check: both players shoot the
+into) needs `sQuests = safe` there too, and fails saying so without it. The deathdrop step, once a run after the loop,
+kills up to two of Diamond City's guards with the console in the game that runs them, for the rest of the run. `tools/rig/hits.sh` is the health check: both players shoot the
 same NPCs, and the two games' health must agree, never rise, and survive a pause menu. Both need the rig held
 (`tools/rig/guard.sh`) and leave no test-placed workshop pieces in the save (`tools/rig/cleanup.sh`).
 `tools/rig/backup.sh` saves and restores the ini and session files on both machines. Nothing about a person or a
 machine is in the repository: the rig's own folder holds `rig.conf` (see `tools/rig/env.sh`).
+
+A rig run lost a VM save twice in a week: a fast-travel autosave, then the game's timed autosave (made when the Pip-Boy
+opens once `fAutosaveEveryXMins` has passed), took the Autosave slot of an older save, and no copy existed. So
+`backup.sh save` also copies the slots the game writes on its own, every `Autosave*` and `Quicksave*` (.fos and .f4se)
+in each machine's Saves folder (`HOST_SAVES`, `VM_SAVES` in `env.sh`), with a hash list, and lists every save there by
+name, size and time (all of them, since a slot's rotation deletes the oldest). `backup.sh check` names each save that is
+new, changed or missing against that list; a changed or missing save is a failure the run reports. `backup.sh restore`
+puts back the VM's missing or changed slot files and moves any new VM autosave into `C:\F4MP\rig-<name>-saves` on the
+VM; it never deletes a save. The host's Saves folder is the user's own: the rig only copies from it and reports what
+differs there, and never writes, moves or deletes anything in it. `bash tools/rig/backup.sh selftest` checks the
+comparison with no game.
+
+Every run also turns the game's own autosaves off in both games' memory, right after each game is up and before any
+menu opens: `fAutosaveEveryXMins:SaveGame` to 99999 and `bSaveOnTravel`, `bSaveOnWait`, `bSaveOnRest` and
+`bSaveOnPause` (`[MAIN]`) to 0, by console `setini` (`rig_autosave_off` in `env.sh`; each is sent by its bare name
+too, since the game's Prefs collection keys `bSaveOnTravel` with no section). Nothing is written to an ini file. The
+start helpers do it, so no script has to remember: `rig_start` (`guard.sh`) at the start of `smoke.sh`, `hits.sh`,
+`trace.sh run` and `cleanup.sh run`; `repro/lib.sh` as a repro script sources it (`repro_autosave_off`); and
+`steps.sh` after each restart or `rig.sh join` (`_autosave_off_after`). A setting the dev channel refuses stops the
+run (a set-up fault inside a step, VOID for a repro). The dev channel reads no ini setting back; the plugin logs the
+`bSaveOnTravel` it reads at each teleport ("Save: the game's travel autosave setting is ..."), and `backup.sh check`
+is the proof. That line matters: the plugin itself asks for an autosave after a teleport, a console `coc` included,
+while it reads that setting as on (`src/game/AutoSave.cpp`). Fast travel and load-door steps stay off the rig until a run proves that no save changes: a console
+`setini` of `bSaveOnTravel:MAIN` did not stop the fast-travel autosave on the VM.
+
+The bug repros in `tools/rig/repro` (one script a bug, ending in `REPRO: YES`, `NO` or `VOID`) share
+`tools/rig/repro/lib.sh`, which ends a run that is testing nothing as VOID (never a pass, exit 2) instead of letting it
+hold the rig for minutes. `scene_live <label> <seconds> <check...>` is the scene gate: the run names what must happen
+early for it to mean anything (an NPC in combat with the friend's stand-in, the friend hit, the player's cell changed
+after a door), and when the check has not succeeded in time the run ends at once, saying which precondition failed,
+with the last 20 lines of both games' plugin logs. `idle_watch <regex> <seconds>` is an opt-in watchdog: when no line
+matching the regex comes into either game's plugin log for that long, the run ends as VOID (stalled), with the same
+tails (`idle_watch off` before a stretch that is meant to be quiet). Every run has a time cap (`run_cap <seconds>`,
+an hour by default; a script that runs longer sets its own, about twice its longest good run; an exported
+`REPRO_CAP` wins over both), VOID past it. `on_end <command...>` names an end step (god mode off, a log level
+back, a spawned NPC removed); end steps run once however the run ends, a walk left going is stopped, and rig.lock is
+never touched, so its holder frees it as after any run. A script uses `on_end` rather than a trap of its own. Examples:
+`friend-map.sh` (the interior's cell change), `standin-settler-lines.sh` (the raider fighting the stand-in) and
+`nuka-ant-swarm.sh` (the idle watch). `bash tools/rig/repro/watch-selftest.sh` tests all of it against fake logs,
+with no game and no VM.
 
 Before the rig run, `tools/addrcheck.ps1` (Windows PowerShell, read-only, the game is not started) resolves every
 Address Library ID the plugin names against the installed `version-1-11-240-0.bin` and checks the game code the
@@ -135,13 +176,27 @@ Library changed, or an ID in `src/` is wrong: look at it before going further.
 
 ## Promotion to the release
 
-The release is the rc that held, not a new build. The soak of the rc's zip is a 90-minute run after the gate passes:
+The release is the rc that held, not a new build. How long the rc is tested depends on the release:
+
+- A **patch release** (`X.Y.Z` with Z above 0: fixes only, the same protocol and session layout as the release before
+  it) is promoted on its gate alone. The gate already runs the end steps (the VM's restart and rejoin, fuzz, the
+  cleanup and the end checks), so a passing gate on the rc's zip is its verdict, written as below with `run=gate`.
+  The 90-minute soak has caught real bugs only in releases with new features or a new protocol (0.8.8, 0.10.0,
+  0.14.0); since it became rounds of the gate it found nothing in a release that the gate had not already found.
+- A **minor or major release** (new features, a new protocol or session layout) gets the soak as well.
+- Which number to raise: a change to the wire protocol or to the session file's layout is always a **minor** (or
+  major) version. Players join each other when their major.minor is the same, whatever the patch, so a patch release
+  must never change either: if `main` holds such a change, the next release is X.Y.0 (a fix that can't wait
+  goes out from a short-lived branch off the last tag). The release bumps `set_version` and `F4MP_VERSION` in `xmake.lua` together (a test checks they
+  match); there is no protocol number to raise.
+
+The soak of the rc's zip is a 90-minute run after the gate passes:
 `SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 90`. It runs the whole standing set's loop
 (movement through the cell churn, every step with its checks, both directions where a step has two) round after round,
 25 to 30 minutes a round (three in 90 minutes), until the 90 minutes are up, then the end steps once: the VM's
 game is restarted and rejoins, fuzz, the cleanup of test pieces, and the end checks of the crash logs, the plugin logs'
-new errors and the privacy scan. A failure names its round. The working set's growth from the first combat to each
-churn's end is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
+new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
+churn's end (the host's working set, the VM game's private bytes: Windows trims the VM's working set) is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
 that asserted only that both games were alive); looping the set exercises what players do over the same time. When it
 exits 0 with no crash on either machine and no report against the rc points at a regression, the soak's verdict goes
 in `dist/out/soak-verdict.txt`:
@@ -160,8 +215,9 @@ verdict=PASS
    without the dedicated server) holding the rc's files byte for byte, but for the About page's notes
    (`release-notes.md`, the rc's own in the rc), which become `dist/RELEASE-X.Y.Z.md`: write those notes
    first, it refuses without them. Then their manifest and the
-   `.pdb` under the release's name. Only `promote.ps1` makes a release zip; skipping the soak means
-   publishing by hand, as a deliberate and visible choice.
+   `.pdb` under the release's name. Only `promote.ps1` makes a release zip; skipping the test that the
+   release's kind needs (the gate for a patch, the gate and the soak otherwise) means publishing by hand, as a
+   deliberate and visible choice.
 2. Run the commands it prints: tag the rc's commit `vX.Y.Z`, push the tag, and create the GitHub
    release with `dist/RELEASE-X.Y.Z.md` as the notes (say there that the build is identical to rcN:
    its log still names `rcN`). Both zips go on the release. Commit those notes to the branch afterwards,
@@ -175,6 +231,42 @@ verdict=PASS
    `Nexus-Mods/upload-action`: the old version archived, the mod's version set to match. It needs the
    repository secret `NEXUSMODS_API_KEY`, the maintainer's personal API key from
    https://www.nexusmods.com/settings/api-keys. Nexus still scans the upload before it can be downloaded.
+
+## Closing shipped issues
+
+A GitHub issue closes when its fix has shipped in a final release (`vX.Y.Z`, never an rc), not when the fix
+merges. `tools/close-shipped-issues.ps1 -Tag vX.Y.Z` does it (a dry run; `-Apply` comments and closes):
+
+- A fix PR is a merged PR whose title or body says "Fix for", "Fixes", "Fixed", "Closes" or "Resolves" and then
+  `#N`. A bare mention is not a fix.
+- An open issue is closed when a fix PR's merge commit is an ancestor of the tag and no fix PR for it is still
+  open. A PR merged into another branch counts once main, and so the tag, holds it. An issue whose fix shipped in an
+  earlier final tag but is still open is closed too, naming the first final tag that holds it.
+- The comment names the version ("Fixed in X.Y.Z (GitHub and Nexus). Please update, and reopen this or file a new
+  report if it still happens.") and the issue closes as completed. The text is `$CommentTemplate` at the top of the
+  script. The run ends with a summary of what it closed and what it skipped, and why.
+
+`tools/promote.ps1` runs it with `-Apply` at its end, but only once the GitHub release exists; it prints the commands
+that publish the release, so run `tools\close-shipped-issues.ps1 -Tag vX.Y.Z -Apply` after them if promote warned that
+the release was not published yet. `-NoIssueClose` skips the step; a failure in it only warns.
+
+So PRs should link their issue with "Fix for #N". GitHub does not auto-close on that wording, so the issue stays open
+until the release ships. "Fixes #N" (and "Closes", "Resolves") closes the issue at the merge into main, which is too
+early.
+
+## The 1.0 branch
+
+Until 1.0 ships, two lines of work run side by side.
+
+- `main` holds what can go out in the next 0.29.x patch: bug fixes that change neither the protocol
+  (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
+- `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
+  target `next-1.0` and get the same review and rig test as those for `main`.
+
+`next-1.0` is kept in step with `main`. After every merge to `main`, and at the latest after each patch release,
+`main` is merged into `next-1.0` (`git merge --no-ff origin/main`, then push) and any conflict is fixed there.
+Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `next-1.0` like any minor release
+(rc, gate, soak) and then becomes `main`.
 
 ## Notes for testers (put in every rc's notes)
 

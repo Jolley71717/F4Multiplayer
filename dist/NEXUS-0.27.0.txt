@@ -1,0 +1,11 @@
+Fixed: chests, bodies and NPCs roll the same random loot in every game
+Fixed: a killed NPC's weapon stays in its body in every game, without extra ammo
+Fixed: a friend's copy of an NPC wears and carries the same gear as in the owner's game
+Fixed: a friend's wire to a pylon in a shared settlement powers the lights in its range
+Fixed: no short forward run when a friend backs away after standing still
+Fixed: fast loading only turns back on the vsync it turned off itself
+Fixed: an NPC standing in a friend's Molotov fire no longer slowly loses health in one game only
+New: every player setting is in F1 > Settings, no ini editing needed
+New: the log notes game speed and vsync every 5 minutes, and says whether a freeze involved the mod
+Known: a host's game speeding up over a long session is still being looked into
+0.27 can't play with 0.26.x; any 0.27 can play with any other 0.27

@@ -1,0 +1,4 @@
+Fixed: a friend's legs follow how they move: strafing steps sideways, backing up backpedals (run, walk, sneak, jump), slow walking walks, in first person too
+Fixed: a friend no longer vanishes for a moment whenever you save, in power armor too; their dropped items and nearby enemies stay as well
+Known: a friend's NPC in power armor, a few quest characters and a seated friend still blink at a save
+0.26 can't play with 0.25.x; any 0.26 can play with any other 0.26

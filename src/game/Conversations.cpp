@@ -11,9 +11,11 @@
 #include "game/NpcSync.h"
 #include "game/QuestActors.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/SubtitleTime.h"
 #include "game/VoicePath.h"
+#include "Text.h"
 
 #include <bit>
 
@@ -85,7 +87,7 @@ namespace Conversations
 		CopyState CopyOf(std::uint32_t a_spawn)
 		{
 			const auto local = Spawns::LocalOf(a_spawn);
-			const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			return { local != 0, actor && actor->Get3D() };
 		}
 
@@ -360,12 +362,12 @@ namespace Conversations
 			}
 			// A spawn id names our copy of the friend's NPC (Spawns); a plugin's reference is the same here.
 			const auto local = Protocol::IsSpawnRef(a_line.speaker) ? Spawns::LocalOf(a_line.speaker) : a_line.speaker;
-			const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			if (!actor || !actor->Get3D() || actor->IsDead(false)) {
 				return { nullptr, {} };
 			}
 			const char* name = actor->GetDisplayFullName();
-			return { actor, name && *name ? name : "Someone" };
+			return { actor, name && *name ? std::string{ name } : Text::Get("conversation.someone") };
 		}
 
 		bool Throttled(std::uint64_t a_key, const std::string& a_text, Clock::time_point a_now)
@@ -848,7 +850,7 @@ namespace Conversations
 				unsaid("their stand-in is not here");
 			} else {
 				const auto local = Protocol::IsSpawnRef(a_line.speaker) ? Spawns::LocalOf(a_line.speaker) : a_line.speaker;
-				const auto here = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+				const auto here = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 				unsaid(!here ? "no copy of the speaker here" : here->IsDead(false) ? "the speaker is dead here" : "the speaker's copy has no 3D");
 			}
 			return;
@@ -896,7 +898,7 @@ namespace Conversations
 		if (blank) {  // nothing to read: the game would drop the subtitle, and a notice would be just a name
 			return;
 		}
-		auto notice = std::format("{}: {}", name, a_line.text);
+		auto notice = Text::Format("conversation.line", { { "speaker", name }, { "line", a_line.text } });
 		if (subtitleArea) {
 			if (ShowSubtitle(actor, a_line.text, key, notice, SubtitleTime::ShowFor(seconds, a_line.text))) {
 				++subtitled;

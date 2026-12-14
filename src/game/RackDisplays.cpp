@@ -1,5 +1,6 @@
 #include "game/RackDisplays.h"
 
+#include "game/BaseScripts.h"
 #include "game/Collisions.h"
 #include "game/EngineRefs.h"
 #include "game/Equipment.h"
@@ -90,6 +91,7 @@ namespace RackDisplays
 		std::map<std::uint32_t, std::vector<RackWeapon>> lists;  // by player
 		std::unordered_map<std::uint64_t, Copy>          copies;  // by RackShare::CopyKey
 		std::unordered_set<std::uint64_t>                unplaceable;
+		std::unordered_set<std::uint32_t>                refusedPlayers;  // players whose list named something no rack shows (said once each)
 		std::unordered_map<std::uint64_t, Clock::time_point> noRackUntil;  // no rack of ours there, or placing failed: not shown until then
 		std::unordered_set<std::uint64_t>                lateSaid;     // copies placed again for a late block, said once each
 		Clock::time_point                                nextPlace{};
@@ -125,8 +127,12 @@ namespace RackDisplays
 			return a_ref && !a_ref->IsDeleted() && a_ref->GetParentCell() != nullptr;
 		}
 
-		// Whether a_ref is a weapon rack (it has the rack script): a yes kept for the load, a no asked again a little later
-		// (its script may not be bound yet: RackShare::RackBook). Never made (a_create false), only found.
+		// Whether a_ref is a weapon rack: its base carries the rack script in its data (BaseScripts: what the game binds to
+		// every reference of it, whether this one has its scripts started or not), or, for a rack whose script is on the
+		// reference itself, the script is bound to it. DLC05 marks its racks only so: no keyword (its armor racks have one,
+		// DLC05ArmorRackKeyword; the weapon racks, DLC05WorkshopWeaponRack* and DLC05WorkshopPistolRack*, none), and another
+		// mod's rack that extends the script is one too. A yes kept for the load, a no asked again a little later (a
+		// reference's own script may not be bound yet: RackShare::RackBook). Never made (a_create false), only found.
 		bool IsRack(RE::TESObjectREFR* a_ref)
 		{
 			const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
@@ -138,7 +144,7 @@ namespace RackDisplays
 			if (const auto known = racks.Find(key, now)) {
 				return *known;
 			}
-			const bool isRack = Papyrus::BoundObject(a_ref, RACK_SCRIPT, false) != nullptr;
+			const bool isRack = BaseScripts::Has(base, RACK_SCRIPT) || Papyrus::BoundObject(a_ref, RACK_SCRIPT, false) != nullptr;
 			if (racks.Set(key, isRack, now) && Log()) {
 				REX::INFO("RackDisplays: rack {} found", RefTag::Of(a_ref));
 			}
@@ -180,6 +186,12 @@ namespace RackDisplays
 			const auto spot = SpotOf(a_ref);
 			const auto rackSpot = SpotOf(rack);
 			if ((spot.cell == 0 && spot.worldspace == 0) || !RackShare::SameSpace(spot, rackSpot)) {
+				return std::nullopt;
+			}
+			// A place or angle the engine hands us as no finite number: friends' games refuse the whole list for it, and as such
+			// a value never equals itself, the list would be found changed and sent again at every scan.
+			if (!Protocol::InWorld(spot.x) || !Protocol::InWorld(spot.y) || !Protocol::InWorld(spot.z) || !Protocol::Finite(rackSpot.x, rackSpot.y, rackSpot.z) ||
+				!Protocol::Finite(a_ref->data.angle.x, a_ref->data.angle.y, a_ref->data.angle.z)) {
 				return std::nullopt;
 			}
 			RackWeapon entry;
@@ -278,8 +290,7 @@ namespace RackDisplays
 
 		RE::ObjectRefHandle PlaceCopy(const RackWeapon& a_entry, RE::TESObjectCELL* a_cell, std::uint32_t a_serial)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_entry.item.base);
-			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+			const auto object = ItemCopies::InventoryObject(a_entry.item.base);
 			if (!object) {
 				return {};
 			}
@@ -354,7 +365,13 @@ namespace RackDisplays
 				return true;
 			}
 			++pickedUp;
-			if (from && Equipment::MayChange(from, OwnGear::Change::kRackCopy) && ItemCopies::TakeOut(from, a_copy.entry.item, 1)) {
+			// An NPC's inventory is worked on only once the engine has the NPC ready and quiet (Equipment::ReadyForItems).
+			const auto holder = from ? from->As<RE::Actor>() : nullptr;
+			const bool ready = !holder || holder->IsPlayerRef() || Equipment::ReadyForItems(holder, "rack copy take-back");
+			if (from && ready && Equipment::MayChange(from, OwnGear::Change::kRackCopy) && ItemCopies::TakeOut(from, a_copy.entry.item, 1)) {
+				if (holder) {
+					Equipment::ItemWorkDone(holder);
+				}
 				++takenBack;
 				REX::WARN("RackDisplays: copy {:08X} of a friend's rack weapon {:08X} was picked up past its block; taken back out of {:08X}", a_copy.refId,
 					a_copy.entry.item.base, from->GetFormID());
@@ -611,6 +628,14 @@ namespace RackDisplays
 						++hidden;
 						continue;
 					}
+					if (const auto form = RE::TESForm::GetFormByID(entry.item.base); form && !RackShare::Receivable(ItemCopies::KindOf(form))) {
+						unplaceable.insert(key);
+						if (refusedPlayers.insert(playerId).second) {
+							REX::WARN("RackDisplays: player {}'s rack list names {:08X}, form type {}, which is no weapon; not shown (said once per player)", playerId, entry.item.base,
+								static_cast<int>(form->GetFormType()));
+						}
+						continue;
+					}
 					if (!ItemCopies::Placeable(entry.item)) {
 						unplaceable.insert(key);
 						++missing;
@@ -711,12 +736,23 @@ namespace RackDisplays
 		}
 	}
 
-	void DiscardCopies()
+	void DiscardCopies(bool a_save)
 	{
 		const auto now = Clock::now();
+		std::uint32_t kept = 0;
 		for (auto it = copies.begin(); it != copies.end();) {
 			const auto gone = it++;
+			// Before a save, a copy on its rack stays there, kept out of the save all the same (SaveGuard::KeepThroughSave),
+			// instead of vanishing for a moment at every save.
+			if (const auto ref = gone->second.ref.get(); a_save && ref && Loose(ref.get()) && RemotePlayers::KeepCopyThroughSave(ref.get())) {
+				++kept;
+				continue;
+			}
 			RemoveCopy(gone, now);
+		}
+		if (kept > 0) {
+			REX::INFO("RackDisplays: {} copy(ies) of friends' rack weapons stay on their racks through the save, kept out of it", kept);
+			return;  // an answer still to come for a copy kept is its own (each is matched by reference and serial)
 		}
 		std::scoped_lock l{ inboxLock };
 		blockedInbox.clear();

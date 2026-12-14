@@ -30,8 +30,9 @@ namespace RackDisplays
 	void OnPlayerJoined();
 	void OnPlayerLeft(std::uint32_t a_playerId);
 
-	// Before every save and load: no copy is saved.
-	void DiscardCopies();
+	// Before every save and load: no copy is saved. Before a save (a_save), one on its rack stays there, kept out of the save
+	// all the same (SaveGuard::KeepThroughSave).
+	void DiscardCopies(bool a_save = false);
 
 	// A game was loaded: our racks are read anew (the list we keep of places out of sight was another world's).
 	void OnGameLoaded();

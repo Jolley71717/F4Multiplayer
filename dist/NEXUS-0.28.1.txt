@@ -1,0 +1,10 @@
+Fixed: the plugin loads on PCs without a recent Visual C++ runtime installed (F4SE said it couldn't load the plugin); it carries its own runtime now
+Fixed: an NPC killed by a grenade or other explosion now dies for every player
+Fixed: moving a piece a settlement comes with (the Chemistry Bench at Sanctuary) into the next cell now shows for every player
+Fixed: a friend's build at the host's settlement no longer goes missing or stands twice when the connection drops
+Fixed: items picked up or moved while your connection is down are no longer duplicated in a friend's game
+Fixed: a door a friend opens right after joining or loading in now opens in your game too
+Fixed: an item picked up from a friend's drop is no longer given back to the ground
+Fixed: a friend who holsters or draws while sneak-walking no longer slides along in one pose
+Fixed: a friend's shots no longer land on people in your game when the game runs out of room for stand-in copies
+0.28.1 plays with 0.28.0; any 0.28 can play with any other 0.28

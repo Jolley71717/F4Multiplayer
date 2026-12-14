@@ -350,6 +350,16 @@ namespace CopyHealth
 		return (a_blow.throwable && a_blow.explosionsShared) || (a_blow.spellAlone && (a_blow.explosionsShared || a_blow.threwLately));
 	}
 
+	// Whether a hit on a friend's stand-in is passed on to them (a PlayerHit): not one their own game deals them, by the
+	// rule a copy's goes by (OwnersToDeal): an explosion that goes off there too (one reported, a trap's, a death blast:
+	// blastThere), or the fire a shared throw left (theirs burns in their game, set off from the report). Passed on as
+	// well, it hurt them twice: an NPC's grenade or missile at them, and with friendly fire on our Molotov's fire, or
+	// their own fire on our stand-in in their game. A gun's, a blade's, a fist's hit is passed on, as before.
+	constexpr bool PassedToStandIn(const Blow& a_blow)
+	{
+		return !OwnersToDeal(a_blow);
+	}
+
 	// a_ownersToDeal: the blow is one OwnersToDeal says the NPC's own game deals; on a copy it is reported never, and
 	// claims the NPC only if it killed it here (so the server believes a kill no other blow told it of).
 	constexpr AfterHit After(Hitter a_hitter, std::uint32_t a_owner, std::uint32_t a_local, bool a_killed, bool a_ownersToDeal = false)
@@ -376,11 +386,35 @@ namespace CopyHealth
 		return hitter == Hitter::kOurPlayer || (hitter == Hitter::kOurs && a_cause.ourCompanion);
 	}
 
+	// Who of ours struck a hit on a copy (Judge): our player, or an actor our game runs, which our game credits to our player
+	// when it is our companion (Credited), and its session id (npc: 0 for one the session can't name, as a robot companion
+	// only our game has). A damage sent says the last one's (Protocol::ActorHealth::byKind and by): the game that runs the
+	// NPC credits a blow that takes the last of its health to whoever struck it, as ours would (WorldSync's TakeDamage). Up
+	// to 0.28 every damage was our player's there: a friend's NPC our companion or our settler killed was reported as our kill.
+	struct Striker
+	{
+		bool          player = true;
+		bool          companion = false;  // ... not our player: our companion (its kill is our player's: Credited)
+		std::uint32_t npc = 0;            // ... not our player: the actor's session id (0: none to name)
+
+		bool operator==(const Striker&) const = default;
+	};
+
+	// Who struck a hit a_hitter judged ours (Judge, Credited) on a copy: a_npc the actor's session id, if it can be named.
+	[[nodiscard]] constexpr Striker StrikerOf(Hitter a_hitter, const Cause& a_cause, std::uint32_t a_npc)
+	{
+		if (a_hitter != Hitter::kOurs) {
+			return {};
+		}
+		return { .player = false, .companion = a_cause.ourCompanion, .npc = a_npc };
+	}
+
 	// A damage of ours sent to the NPC's game, until it is answered.
 	struct Sent
 	{
 		std::uint32_t seq = 0;
 		float         amount = 0.0f;  // health, as the copy reads it
+		Striker       by;             // who of ours struck the last hit it holds (a shot no hit event came for: our player)
 	};
 
 	// What became of a hit of ours, as its answer says (Protocol::DamageAnswer::Why, kept apart so this stays pure).
@@ -415,7 +449,8 @@ namespace CopyHealth
 	{
 	public:
 		// A hit of ours (Judge) on the copy now, that took a_damage as its event says (none: the event had no figure).
-		void OurHit(std::uint32_t a_id, Clock::time_point a_now, std::optional<float> a_damage = std::nullopt)
+		// a_by: who of ours struck it (StrikerOf): the next damage sent says the last hit's.
+		void OurHit(std::uint32_t a_id, Clock::time_point a_now, std::optional<float> a_damage = std::nullopt, const Striker& a_by = {})
 		{
 			auto it = entries.find(a_id);
 			if (it == entries.end()) {
@@ -425,6 +460,7 @@ namespace CopyHealth
 				it = entries.emplace(a_id, Entry{}).first;
 			}
 			auto& entry = it->second;
+			entry.by = a_by;
 			if (!entry.ourHit || *entry.ourHit + OURS_GRACE < a_now) {
 				entry.dealt = 0.0f;
 				entry.unknown = false;
@@ -468,6 +504,7 @@ namespace CopyHealth
 			if (auto it = entries.find(a_id); it != entries.end()) {
 				// The later of two (a shot's, and the blast of an earlier one of ours booked a frame apart).
 				it->second.ourShot = it->second.ourShot ? (std::max)(*it->second.ourShot, a_now) : a_now;
+				it->second.by = {};  // our player's: a drop that follows alone is the shot's (SHOT_REACH)
 			} else if (entries.size() < MAX_COPIES) {
 				entries[a_id] = Entry{ .ourShot = a_now };
 			}
@@ -596,8 +633,12 @@ namespace CopyHealth
 				return to - a_health;
 			}
 			entry.raiseSince.reset();
+			// Less than rounding below where it stands: nothing yet, and where it stands is kept. Before, it followed each such
+			// sliver down, so a burn that takes a little every frame (a friend's Molotov's fire set off here, at 140 frames a
+			// second) wore a copy down a few hundredths a frame with nothing given back: on the rig a raider's copy stood at
+			// 27 while the raider kept its 30 in the game that ran it. Measured from where it stands, the slivers add up to a
+			// drop, judged as any other.
 			if (a_health >= *entry.health - SLACK) {
-				entry.health = (std::min)(*entry.health, a_health);
 				entry.dropSince.reset();
 				return 0.0f;
 			}
@@ -795,7 +836,7 @@ namespace CopyHealth
 				return std::nullopt;
 			}
 			auto&      entry = it->second;
-			const Sent sent{ ++lastSeq, std::exchange(entry.ours, 0.0f) };
+			const Sent sent{ ++lastSeq, std::exchange(entry.ours, 0.0f), entry.by };
 			if (entry.inFlight.size() >= MAX_IN_FLIGHT) {
 				entry.lost += entry.inFlight.front().amount;  // the oldest is given up on (TakeLost)
 				entry.inFlight.erase(entry.inFlight.begin());
@@ -944,6 +985,7 @@ namespace CopyHealth
 			std::optional<Clock::time_point> dropSince;
 			float                            trough = 0.0f;  // ... and the least it has read since then
 			float                            ours = 0.0f;  // taken by hits of ours, not yet sent (TakeOurs)
+			Striker                          by;           // who of ours struck its last hit (OurHit), or shot at it last (OurShot)
 			std::optional<Clock::time_point> ownersBlow;   // the last blow of ours left to the NPC's own game
 			float                            dealt = 0.0f;     // what our hits since ourHit's grace began said they took, not yet booked
 			bool                             unknown = false;  // ... and one of them said nothing

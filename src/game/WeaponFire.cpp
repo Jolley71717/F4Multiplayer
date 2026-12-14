@@ -2,12 +2,14 @@
 
 #include "game/ActionState.h"
 #include "game/BlastShield.h"
+#include "game/ConsoleQueue.h"
 #include "game/GameClock.h"
 #include "game/ClickWatch.h"
 #include "game/CopyWatch.h"
 #include "game/GhostLedger.h"
 #include "game/Destructibles.h"
 #include "game/EngineRefs.h"
+#include "game/FriendBlasts.h"
 #include "game/Equipment.h"
 #include "game/HandThrowable.h"
 #include "game/InertShots.h"
@@ -18,6 +20,7 @@
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/RollingLog.h"
+#include "game/SaveGuard.h"
 #include "game/ThrowReplays.h"
 #include "game/Traps.h"
 
@@ -218,7 +221,7 @@ namespace WeaponFire
 
 		bool ReleaseAnimationDriven(RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString animationDriven{ "bAnimationDriven" };
+			static const RE::BSFixedString& animationDriven = *new RE::BSFixedString{ "bAnimationDriven" };
 			if (Puppets::InFurniture(a_actor) || Equipment::InPowerArmor(a_actor)) {
 				return false;
 			}
@@ -348,6 +351,7 @@ namespace WeaponFire
 		std::uint32_t            explosionsForOurs = 0;   // ... of those, far from our player, beside an NPC our game runs
 		std::uint32_t            explosionRefusedRadius = 0;  // ... not set off: no throw makes one that big (or it has no radius)
 		std::uint32_t            explosionsNoSource = 0;      // ... not set off: an NPC's we have no copy of
+		std::uint32_t            explosionsFarFromSource = 0; // ... not set off: an NPC's, too far from our copy of it (RemoteEdits::SourceNear)
 		std::uint32_t            copiesShielded = 0;  // our copies of NPCs other games run made ghosts against a friend's explosion (BlastShield)
 		std::uint32_t            shieldsEnded = 0;    // ... and no ghosts again
 		std::uint32_t            shieldsHurt = 0;     // ... that lost health meanwhile all the same
@@ -743,9 +747,12 @@ namespace WeaponFire
 
 	void PlayShot(RE::Actor* a_actor, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
 	{
-		static const RE::BSFixedString attackStart{ "attackStart" };
+		static const RE::BSFixedString& attackStart = *new RE::BSFixedString{ "attackStart" };
 		++replayed;
 		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
+			return;
+		}
+		if (!Equipment::ReadyForGraph(a_actor, "replayed shot or action")) {
 			return;
 		}
 		// A gun put away (the stand-in draws it again after it is dressed) still sounds: only the firing animation
@@ -855,14 +862,17 @@ namespace WeaponFire
 
 	void PlayAction(RE::Actor* a_actor, std::uint8_t a_action)
 	{
-		static const RE::BSFixedString reloadStart{ "reloadStart" };
+		static const RE::BSFixedString& reloadStart = *new RE::BSFixedString{ "reloadStart" };
 		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
+			return;
+		}
+		if (!Equipment::ReadyForGraph(a_actor, "replayed shot or action")) {
 			return;
 		}
 		// Emotes: an idle, played the way the console does (the stand-in takes it while standing still).
 		if (const auto idle = EmoteIdle(a_action)) {
 			ClickWatch::Note(ClickRates::Source::kEmote);
-			RE::Console::ExecuteCommand(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle));
 			++actionsPlayed;
 			return;
 		}
@@ -945,7 +955,7 @@ namespace WeaponFire
 		std::vector<std::uint32_t> out;
 		out.reserve(attacks.size());
 		for (const auto& attack : attacks) {
-			const auto actor = attack.event == AttackKind::Event::kSwing ? RE::TESForm::GetFormByID<RE::Actor>(attack.id) : nullptr;
+			const auto actor = attack.event == AttackKind::Event::kSwing ? SaveGuard::LookUp<RE::Actor>(attack.id) : nullptr;
 			if (AttackKind::ReportsAsShot(attack.event, actor && HoldsGun(actor))) {
 				out.push_back(attack.id);
 			} else {
@@ -1202,8 +1212,12 @@ namespace WeaponFire
 				++deathBlasts;
 			} else if (by ? OursSetItOff(by) : watched) {
 				seen.ours = true;  // kept here alone, its blows on copies are ours (CopyWatch, with no hit events to say so)
-				// The gate's budget refills on the wall clock, as the server's does, so the two match at any game speed.
-				if (reportGate.Pass(NearestPlayer(a_ref->data.location, a_player), seen.radius, std::chrono::steady_clock::now())) {
+				// The gate's budget refills on the wall clock, as the server's does, so the two match at any game speed. One
+				// whose spot is no finite number is kept: no friend's game could set it off anywhere.
+				if (!Protocol::Finite(seen.at.x, seen.at.y, seen.at.z)) {
+					++explosionsKept;
+					what = "ours, kept: its spot is no number";
+				} else if (reportGate.Pass(NearestPlayer(a_ref->data.location, a_player), seen.radius, std::chrono::steady_clock::now())) {
 					seen.fate = RemoteEdits::Fate::kShared;
 					what = "reported";
 					// The NPC that set it off, for a game with no copy of it to leave it be (Protocol::Explosion).
@@ -1226,8 +1240,13 @@ namespace WeaponFire
 				++explosionsNotShared;
 			}
 			blasts.Note(seen);
-			if (reportsLogged < 30) {
-				++reportsLogged;
+			// A player's own blasts are always logged: they are rare, and the rig's grenade check reads them after a fight's
+			// destructible blasts have used up the cap.
+			const bool byPlayer = by && by->IsPlayerRef();
+			if (byPlayer || reportsLogged < 30) {
+				if (!byPlayer) {
+					++reportsLogged;
+				}
 				REX::INFO("WeaponFire: our explosion {:08X} ({:08X}) at ({:.0f},{:.0f},{:.0f}) radius {:.0f}, set off by {:08X}: {}", a_ref->GetFormID(), base->GetFormID(), seen.at.x,
 					seen.at.y, seen.at.z, seen.radius, by ? by->GetFormID() : 0, what);
 			}
@@ -1265,7 +1284,7 @@ namespace WeaponFire
 			}
 			for (const auto id : shooters) {
 				++shotsChecked;
-				const auto actor = id == Protocol::PLAYER_REF_ID ? RE::PlayerCharacter::GetSingleton() : RE::TESForm::GetFormByID<RE::Actor>(id);
+				const auto actor = id == Protocol::PLAYER_REF_ID ? RE::PlayerCharacter::GetSingleton() : SaveGuard::LookUp<RE::Actor>(id);
 				if (actor && ShotGoesOff(actor)) {
 					++shotsWatched;
 					ArmShotWatch();
@@ -1378,8 +1397,8 @@ namespace WeaponFire
 
 	std::string DescribeBlasts()
 	{
-		return std::format("blasts={} areaWatches={} explosionsNotShared={} standInExplosions={} othersExplosions={} explosionsKept={} explosionsForOurs={} explosionsNoSource={} blastsNamed={}/{}/{} shotsWatched={}/{} nearFriends={} deathBlasts={}", blasts.Size(),
-			areaWatches.Size(), explosionsNotShared, explosionsOfStandIns, explosionsOfOthers, explosionsKept, explosionsForOurs, explosionsNoSource, blastsNamed, blastsNearest, blastsAmbiguous, shotsWatched,
+		return std::format("blasts={} areaWatches={} explosionsNotShared={} standInExplosions={} othersExplosions={} explosionsKept={} explosionsForOurs={} explosionsNoSource={} explosionsFarFromSource={} blastsNamed={}/{}/{} shotsWatched={}/{} nearFriends={} deathBlasts={}", blasts.Size(),
+			areaWatches.Size(), explosionsNotShared, explosionsOfStandIns, explosionsOfOthers, explosionsKept, explosionsForOurs, explosionsNoSource, explosionsFarFromSource, blastsNamed, blastsNearest, blastsAmbiguous, shotsWatched,
 			shotsChecked, explosionsNearFriends, deathBlasts);
 	}
 
@@ -1422,7 +1441,7 @@ namespace WeaponFire
 			return;
 		}
 		for (auto& [actorId, watch] : ghostWatch) {
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(actorId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(actorId);
 			if (!actor || !actor->Get3D()) {
 				continue;
 			}
@@ -1544,7 +1563,7 @@ namespace WeaponFire
 				std::scoped_lock l{ replayLock };
 				seen.replayed = throwReplays.Unreleased(a_actorId);
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_actorId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_actorId);
 			const auto root = actor && !actor->IsDead(false) ? actor->Get3D() : nullptr;
 			seen.loaded = root != nullptr;
 			const auto hand = Equipment::ChildNode(root, HandThrowable::HAND);
@@ -1797,7 +1816,7 @@ namespace WeaponFire
 				continue;
 			}
 			auto& held = it->second;
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(actorId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(actorId);
 			HandThrowable::WhileHeld seen;
 			seen.enabled = HandThrowables();
 			seen.loaded = actor && !actor->IsDead(false) && actor->Get3D() == held.root.get();
@@ -1863,14 +1882,14 @@ namespace WeaponFire
 		RE::Actor* CopyOf(std::uint32_t a_id)
 		{
 			const auto local = NpcSync::LocalRef(a_id);
-			const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			return actor && !actor->IsDeleted() ? actor : nullptr;
 		}
 
 		// The actor under its own form id (nullptr: none, or gone).
 		RE::Actor* ActorOf(std::uint32_t a_formId)
 		{
-			const auto actor = a_formId != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_formId) : nullptr;
+			const auto actor = a_formId != 0 ? SaveGuard::LookUp<RE::Actor>(a_formId) : nullptr;
 			return actor && !actor->IsDeleted() ? actor : nullptr;
 		}
 
@@ -1967,7 +1986,7 @@ namespace WeaponFire
 					ledger.Sent(formId, frames);
 				}
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
 			NpcSync::CountCommands(1);
 			if (readbacksLogged < 120) {
 				++readbacksLogged;
@@ -2340,6 +2359,11 @@ namespace WeaponFire
 		}
 	}
 
+	bool GhostOfOurs(RE::Actor* a_actor)
+	{
+		return a_actor && OurGhost(a_actor);
+	}
+
 	void EndAllShields()
 	{
 		for (const auto id : shields.EndAll()) {
@@ -2395,6 +2419,7 @@ namespace WeaponFire
 	{
 		// No setghost 0 goes out: it would land after the load, on a form id that may name another actor by then.
 		ForgetGhosts();
+		FriendBlasts::Clear();  // the friends' blasts and fires written down are the world's that goes
 	}
 
 	void OnGameLoaded()
@@ -2529,7 +2554,7 @@ namespace WeaponFire
 		}
 	}
 
-	void ApplyExplosion(const Protocol::Explosion& a_explosion)
+	void ApplyExplosion(const Protocol::Explosion& a_explosion, bool a_reported)
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto cell = player ? player->GetParentCell() : nullptr;
@@ -2542,6 +2567,22 @@ namespace WeaponFire
 		if (!RemoteEdits::SourceHere(a_explosion.source, a_explosion.source ? NpcSync::LocalRef(a_explosion.source) : 0)) {
 			++explosionsNoSource;
 			return;
+		}
+		// An NPC's blast goes off only near our copy of that NPC (RemoteEdits::SourceNear): where it went off is the
+		// reporter's word, where the NPC stands here is ours.
+		if (a_explosion.source != 0) {
+			const auto copy = SaveGuard::LookUp<RE::Actor>(NpcSync::LocalRef(a_explosion.source));
+			const auto copyCell = copy && !copy->IsDeleted() && !copy->IsDisabled() ? copy->GetParentCell() : nullptr;
+			std::optional<RemoteEdits::Spot> copySpot;
+			if (copyCell) {
+				const auto& at = copy->data.location;
+				copySpot = copyCell->IsInterior() ? RemoteEdits::Spot{ copyCell->GetFormID(), 0, at.x, at.y, at.z } :
+				                                    RemoteEdits::Spot{ 0, copyCell->worldSpace ? copyCell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+			}
+			if (!RemoteEdits::SourceNear(a_explosion.source, copySpot, RemoteEdits::SpotOf(a_explosion))) {
+				++explosionsFarFromSource;
+				return;
+			}
 		}
 		const auto&             us = player->data.location;
 		const RemoteEdits::Spot here = cell->IsInterior() ? RemoteEdits::Spot{ cell->GetFormID(), 0, us.x, us.y, us.z } :
@@ -2591,6 +2632,10 @@ namespace WeaponFire
 			// was reported back as ours, and went off a second time for everyone. Kept with the player who reported
 			// it: their game says where what it throws about comes to rest (MovedObjects).
 			setOffExplosions.Add(ref.get(), a_explosion.playerId);
+			// One their player set off (their report, not an NPC's: an NPC's blast hurts everyone, as a destructible's stage
+			// and a trap's do) passes our player and our companions by with friendly fire off, with what it leaves (GitHub #675).
+			// The rest are written down as nobody's: an NPC's Molotov landing beside a friend's grenade still burns us.
+			FriendBlasts::OnSetOff(ref.get(), a_reported && a_explosion.source == 0 ? a_explosion.playerId : 0u, radius);
 		}
 		++explosionsSetOff;
 	}
@@ -2612,6 +2657,7 @@ namespace WeaponFire
 		const auto handle = EngineRefs::CreateReferenceAtLocation(data);
 		if (const auto ref = handle.get()) {
 			setOffExplosions.Add(ref.get());
+			FriendBlasts::OnSetOff(ref.get(), 0, a_explosion->data.outerRadius);  // a trap's: nobody's (what it leaves hurts everyone)
 		}
 		++explosionsSetOff;
 	}

@@ -14,10 +14,45 @@ namespace ItemCopies
 		return RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod) != nullptr;
 	}
 
+	LootScope::Item KindOf(const RE::TESForm* a_form)
+	{
+		using Item = LootScope::Item;
+		using Type = RE::ENUM_FORM_ID;
+		switch (a_form ? a_form->GetFormType() : Type::kNONE) {
+		case Type::kKEYM:
+			return Item::kKey;
+		case Type::kNOTE:
+			return Item::kNote;
+		case Type::kBOOK:
+			return Item::kBook;
+		case Type::kWEAP:
+			return Item::kWeapon;
+		case Type::kARMO:
+			return Item::kArmor;
+		case Type::kMISC:
+			return Item::kMisc;
+		case Type::kAMMO:
+			return Item::kAmmo;
+		case Type::kALCH:
+			return Item::kAid;
+		case Type::kINGR:
+			return Item::kIngredient;
+		case Type::kCMPO:
+			return Item::kComponent;
+		default:
+			return Item::kOther;
+		}
+	}
+
+	RE::TESBoundObject* InventoryObject(std::uint32_t a_formId)
+	{
+		const auto form = RE::TESForm::GetFormByID(a_formId);
+		return form && LootScope::IsInventory(KindOf(form)) ? form->As<RE::TESBoundObject>() : nullptr;
+	}
+
 	bool Placeable(const Protocol::DroppedItem& a_item)
 	{
-		const auto form = RE::TESForm::GetFormByID(a_item.base);
-		return form && form->As<RE::TESBoundObject>() && std::ranges::all_of(a_item.mods, [](const Protocol::ItemMod& a_mod) { return ModHere(a_mod.mod); });
+		return InventoryObject(a_item.base) && std::ranges::all_of(a_item.mods, [](const Protocol::ItemMod& a_mod) { return ModHere(a_mod.mod); });
 	}
 
 	RE::BSTSmartPointer<RE::ExtraDataList> ExtraFor(const Protocol::DroppedItem& a_item, RE::TESBoundObject* a_object)

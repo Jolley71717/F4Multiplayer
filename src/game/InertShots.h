@@ -103,6 +103,11 @@ namespace InertShots
 	// (sentRecordsLeft=: an id that names no projectile record of this game's, no bullet, missile or beam, or no room
 	// for its copy), the copies made for records friends' shots named and the room for them (sentCopies=n/64), and the
 	// shots left so for want of that room (sentCopiesFull=); and a trail's impacts on an actor refused, so it flew on
-	// through the body (trailPassThrough=, InertImpact.h; "unhooked" when the four calls were not where 1.11.240 has them).
+	// through the body (trailPassThrough=, InertImpact.h; "unhooked" when the four calls were not where 1.11.240 has them);
+	// the engine launches flown with their blast and damage taken off for want of an inert copy (neutralLaunched=: the
+	// copies' room or the live list full, or nothing made from the copy), the stand-ins' plain bullets and beams among
+	// them and any other of theirs made from no trail's copy, put on the list that has them pass through bodies too
+	// (neutralListed=, InertImpact::Flying; neutralListFull= those still flying when a newer one took their slot), and
+	// their impacts on an actor refused (neutralPassThrough=).
 	[[nodiscard]] std::string Describe();
 }

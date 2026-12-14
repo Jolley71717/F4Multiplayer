@@ -13,6 +13,8 @@
 // 2026-11-12: a game gone with nothing but Windows' Application log entry, ucrtbase.dll 0xc0000409). So a SIGABRT
 // handler writes the same report first, saying what called abort: std::terminate on the main thread (with the
 // exception's message), a pure virtual call, or abort itself (std::terminate on another thread, a runtime check).
+// The plugin links its C++ runtime in (xmake.lua), so these handlers go into two runtimes: the plugin's own, and the
+// shared one (ucrtbase.dll) the game and /MD plugins abort through.
 namespace CrashWatch
 {
 	// At plugin load, after the log is open and the ini read (bCrashReport): puts the filter in front of the one there

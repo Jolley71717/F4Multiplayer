@@ -89,8 +89,9 @@ namespace Drops
 	// A save loaded while we stay in the session: our world is the save's, and its record goes to the server.
 	void SendRecord();
 
-	// Before a save or a load: our copies go (never saved).
-	void DiscardCopies();
+	// Before a save or a load: our copies go (never saved). Before a save (a_save), one lying in a cell stays where it is
+	// instead, kept out of the save all the same (SaveGuard::KeepThroughSave).
+	void DiscardCopies(bool a_save = false);
 
 	// A save was loaded (or a new game started): what we knew of our world described the one before it.
 	void OnGameLoaded();

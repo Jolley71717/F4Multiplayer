@@ -157,3 +157,48 @@ function Read-KeyValues([string]$Path) {
 	}
 	$values
 }
+
+# The DLLs a PE file (.exe, .dll) imports, from its import directory and its delay-load one, read from the file itself
+# (no dumpbin needed).
+function Get-PeImports([string]$Path) {
+	$b = [IO.File]::ReadAllBytes($Path)
+	$pe = [BitConverter]::ToInt32($b, 0x3C)
+	if ([BitConverter]::ToUInt32($b, $pe) -ne 0x4550) { throw "$Path is no PE file" }
+	$sectionCount = [BitConverter]::ToUInt16($b, $pe + 6)
+	$optional = $pe + 24
+	$directories = $optional + $(if ([BitConverter]::ToUInt16($b, $optional) -eq 0x20B) { 112 } else { 96 })
+	$sectionTable = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
+	$toOffset = {
+		param([uint32]$Rva)
+		for ($i = 0; $i -lt $sectionCount; $i++) {
+			$s = $sectionTable + 40 * $i
+			$va = [BitConverter]::ToUInt32($b, $s + 12)
+			$size = [Math]::Max([BitConverter]::ToUInt32($b, $s + 8), [BitConverter]::ToUInt32($b, $s + 16))
+			if ($Rva -ge $va -and $Rva -lt $va + $size) { return [int]($Rva - $va + [BitConverter]::ToUInt32($b, $s + 20)) }
+		}
+		throw "$Path has an address outside its sections"
+	}
+	$readName = {
+		param([uint32]$Rva)
+		$at = & $toOffset $Rva
+		$end = [Array]::IndexOf($b, [byte]0, $at)
+		[Text.Encoding]::ASCII.GetString($b, $at, $end - $at)
+	}
+	# directory 1: imports (20-byte entries, the name at +12); 13: delay-load imports (32-byte entries, the name at +4)
+	foreach ($directory in @(@(1, 20, 12), @(13, 32, 4))) {
+		$rva = [BitConverter]::ToUInt32($b, $directories + 8 * $directory[0])
+		if ($rva -eq 0) { continue }
+		$entry = & $toOffset $rva
+		while ($true) {
+			$name = [BitConverter]::ToUInt32($b, $entry + $directory[2])
+			if ($name -eq 0) { break }
+			& $readName $name
+			$entry += $directory[1]
+		}
+	}
+}
+
+# The Visual C++ runtime DLLs among a binary's imports: none for one that links the runtime in (xmake.lua).
+function Get-RuntimeImports([string]$Path) {
+	@(Get-PeImports $Path | Where-Object { $_ -match '^(msvcp|vcruntime|concrt|vcomp|vccorlib|ucrtbase)[0-9d_]*\.dll$|^api-ms-win-crt-' })
+}

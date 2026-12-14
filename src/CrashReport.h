@@ -146,6 +146,9 @@ namespace CrashReport
 		// exception: what called it, said in place of the exception's name; "" for an exception. The process then ends
 		// with a fast fail that no exception filter or crash logger sees, so nothing is handed on.
 		std::string_view abort;
+		// The call guard's lines (CallGuard::SummaryInto): the calls out of the mod that came back with a register
+		// changed, and the hooks found on the functions it guards. "" when it has none.
+		std::string_view callGuard;
 	};
 
 	constexpr std::string_view ExceptionName(std::uint32_t a_code)
@@ -217,10 +220,99 @@ namespace CrashReport
 		a_text.AppendHex(a_where.offset);
 	}
 
-	// The report. a_time is "2026-11-04 07:04:37" (local, as the log's), a_version the plugin's; a_callers the return
-	// addresses found on the thread's stack, nearest first, already named.
+	// A register of the crashing thread, and what its value is in the process (the Windows side looks, with system calls
+	// only). Which pointer was bad, and whether it is one at all, is what a crash in another library's code (ENet's, the
+	// game's) needs most: the faulting instruction's base register against the others.
+	enum class Held : std::uint8_t
+	{
+		kImage,     // in a loaded image, its code or its data (where says which)
+		kMemory,    // committed memory the process holds (heap, stack, a mapping)
+		kUnmapped,  // a user-mode address nothing is at, or no address at all
+	};
+
+	struct Register
+	{
+		std::string_view name;  // "rax"
+		std::uint64_t    value = 0;
+		Held             held = Held::kUnmapped;
+		Where            where{};  // named when held is kImage
+	};
+
+	// The highest user-mode address on x64 Windows; above it, a value is a kernel address or no address at all (a value
+	// whose top bits are not all equal faults as a general protection fault, which Windows reports as reading
+	// 0xFFFFFFFFFFFFFFFF).
+	constexpr std::uint64_t USER_MAX = 0x00007FFFFFFFFFFF;
+
+	// One register as the report gives it. A pointer into code or into memory the process holds says nothing of the
+	// player, so it is given; a small number (a count, a flag, a port) too. Any other value could be a few characters of
+	// a name or a path, or an IP address, so only what it is not is said: the report stays safe to post.
 	template <std::size_t N>
-	void WriteReport(Text<N>& a_text, std::string_view a_version, std::string_view a_time, const Facts& a_facts, const Where& a_where, std::span<const Where> a_callers)
+	void AppendRegister(Text<N>& a_text, const Register& a_register)
+	{
+		a_text.Append(a_register.name);
+		a_text.Append("=");
+		if (a_register.held == Held::kImage && !a_register.where.module.empty()) {
+			AppendWhere(a_text, a_register.where);
+		} else if (a_register.value < 0x10000) {
+			a_text.AppendHex(a_register.value);
+		} else if (a_register.value > USER_MAX) {
+			a_text.Append("(not an address)");
+		} else if (a_register.held == Held::kUnmapped) {
+			a_text.Append("(unmapped)");
+		} else if (a_register.value < 0x100000000) {
+			a_text.Append("(memory below 4 GB)");  // as small as an IPv4 address: not given
+		} else {
+			a_text.AppendHex(a_register.value);
+		}
+	}
+
+	template <std::size_t N>
+	void AppendRegisters(Text<N>& a_text, std::span<const Register> a_registers)
+	{
+		if (a_registers.empty()) {
+			return;
+		}
+		a_text.Append("Registers (a value that is no pointer and no small number is only said to be one of those):\n ");
+		for (std::size_t i = 0; i < a_registers.size(); ++i) {
+			a_text.Append(" ");
+			AppendRegister(a_text, a_registers[i]);
+			if (i + 1 < a_registers.size() && (i + 1) % 4 == 0) {
+				a_text.Append("\n ");
+			}
+		}
+		a_text.Append("\n");
+	}
+
+	// The process heap's own check (HeapValidate), made after the report is written: a damaged heap means memory was written
+	// where it should not have been, so the crash may be the victim of an earlier write elsewhere, not where it happened.
+	enum class HeapCheck : std::uint8_t
+	{
+		kSkipped,  // a crash logger or a debugger is there (CrashWatch::CheckHeap), or the check itself faulted
+		kWhole,
+		kDamaged,
+	};
+
+	template <std::size_t N>
+	void AppendHeapCheck(Text<N>& a_text, HeapCheck a_check)
+	{
+		switch (a_check) {
+		case HeapCheck::kWhole:
+			a_text.Append("The process heap checks whole (HeapValidate).\n");
+			break;
+		case HeapCheck::kDamaged:
+			a_text.Append("The process heap is damaged (HeapValidate): something wrote where it should not have, maybe well before the crash and not where it happened.\n");
+			break;
+		default:
+			a_text.Append("The process heap was not checked (a crash logger or a debugger is there, or the check itself failed).\n");
+			break;
+		}
+	}
+
+	// The report. a_time is "2026-11-04 07:04:37" (local, as the log's), a_version the plugin's; a_callers the return
+	// addresses found on the thread's stack, nearest first, already named; a_registers the thread's, already looked at.
+	template <std::size_t N>
+	void WriteReport(Text<N>& a_text, std::string_view a_version, std::string_view a_time, const Facts& a_facts, const Where& a_where, std::span<const Where> a_callers,
+		std::span<const Register> a_registers = {})
 	{
 		a_text.Append("F4Multiplayer ");
 		a_text.Append(a_version);
@@ -274,6 +366,7 @@ namespace CrashReport
 				a_text.Append("\n");
 			}
 		}
+		AppendRegisters(a_text, a_registers);
 		a_text.Append("Modules are named, never their paths: this report is safe to post with a bug report.\n");
 		if (!a_facts.abort.empty()) {
 			// abort() ends the process with a fast fail (STATUS_STACK_BUFFER_OVERRUN, FAST_FAIL_FATAL_APP_EXIT): no exception
@@ -297,6 +390,7 @@ namespace CrashReport
 		} else {
 			a_text.Append("No crash logger (Buffout 4, Addictol) is loaded; one would say more.\n");
 		}
+		a_text.Append(a_facts.callGuard);
 	}
 
 	// What std::terminate found being thrown, for an abort's report: the exception's message on one line, cut at

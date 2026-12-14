@@ -9,7 +9,7 @@ and ask.
 ### Changes and merges
 
 - Work on a branch, open a pull request against `main`, never push to `main` directly. A PR that is reviewed (below)
-  and tested may be merged without asking the maintainer: keep things moving. Releases still follow the rc-and-soak
+  and tested may be merged without asking the maintainer: keep things moving. Releases still follow the rc-and-test
   rule below.
 - Every PR gets a code review at its current head before it merges: a PR comment starting "Code review at <sha>" and
   the `reviewed` label. New commits remove the label (`.github/workflows/review-label.yml`); review again.
@@ -27,12 +27,14 @@ and ask.
 
 ### Releases (docs/RELEASING.md)
 
-- A GitHub pre-release `vX.Y.Z-rcN` first, then the gate and the soak docs/RELEASING.md sets for that
-  rc's zip (the zip's DLL, not a rebuild), then `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't soaked.
+- A GitHub pre-release `vX.Y.Z-rcN` first, then the test docs/RELEASING.md sets for that rc's zip (the zip's DLL, not
+  a rebuild): the gate for a patch release, the gate and the 90-minute soak for a minor or major one. Then
+  `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't passed that test.
 - Release notes go to the maintainer before anything is published. Notes are for players: no issue-tracker ids or
   internal tooling.
-- Nexus uploads only through `gh workflow run nexus-upload.yml -f tag=vX.Y.Z`, never by hand, and only when the
-  maintainer says so. The Nexus zip never holds `F4MPServer.exe`.
+- Every release whose rc passed its test goes to GitHub and Nexus both, without waiting for the maintainer's go. Nexus
+  uploads only through `gh workflow run nexus-upload.yml -f tag=vX.Y.Z`, never by hand, right after the GitHub
+  release. The Nexus zip never holds `F4MPServer.exe`.
 
 ### Secrets, privacy and other people
 
@@ -48,12 +50,25 @@ and ask.
 
 ### The test rig (host PC and the Hyper-V VM)
 
+- Only a DLL this repository's own GitHub builds made goes on the rig. That means a `build.yml` build of one of the
+  maintainer's own pull requests, or a release in `tools/rig/releases.lock`. Never a file from anywhere else: not one
+  uploaded or attached by someone, not a local build, not a DLL from an outside PR, even a vetted one. To test an outside
+  PR on the rig, the maintainer opens it as a pull request of their own first. `tools/rig/runplan.sh` and `rigops.sh`
+  check each DLL's sha256 against the hashes its build printed or `releases.lock`, and refuse any other.
 - One user at a time: take and free `rig.lock`. Back up the ini and session files first and restore them byte for
   byte after; put main's build back on both machines.
 - Exercise real movement. Never teleport or inject movement to make a test pass. Console placement to reach a scene
   is fine if the report says so; injecting the host's gunfire or grenades for combat tests is fine.
 - Don't steer the game by screenshots (too slow and unreliable); script input and read the plugin log.
 - Never run two traces or soaks at once on the same machines.
+
+### Engine work
+
+- Read what the game does in its own code before writing or changing a hook, an engine call, a struct offset or a
+  workaround, and cite `+RVA` and the Address Library ID in comments and PRs (tools/engine-audit/README.md says how to get
+  the decompiled text; it never goes in the repo or anywhere public).
+- A fix that maps a game structure CommonLibF4 lacks also adds it to `tools/engine-audit/types/F4MPTypes.h` (rules in
+  its header), so the typed decompile grows where the plugin works.
 
 ### Cost and scale
 

@@ -1,0 +1,6 @@
+Fixed: crashes with gun mods like WARS, and two rare crashes in combat and when a friend joins
+Containers you build in a shared settlement hold the same loot for both players
+Fixed: scrapped pieces left behind after the friend loads an older save in a session
+The Castle's siege is fought once, together; synth infiltrator attacks happen once
+The Minutemen's refugees job is shared
+Any 0.24 can play with any other 0.24 (only the first two numbers must match); it can't play with 0.23.x

@@ -1,6 +1,8 @@
 #include "game/Party.h"
 #include "game/ArmorFrames.h"
 
+#include "game/ConsoleQueue.h"
+#include "game/SaveGuard.h"
 #include "game/WeaponFire.h"
 
 #include "CatchUpXp.h"
@@ -239,7 +241,7 @@ namespace Party
 			} else if (a_ping.kind == Protocol::PingKind::kItem && Protocol::IsShareableRef(a_ping.target)) {
 				id = a_ping.target;
 			}
-			const auto ref = id ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) : nullptr;
+			const auto ref = id ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
 			return ref && ref->GetParentCell() && !ref->IsDeleted() && !ref->IsDisabled() ? ref : nullptr;
 		}
 
@@ -628,6 +630,7 @@ namespace Party
 			status.legendaryMult = difficulty.legendaryMult;
 			status.downed = Downed::WaitsForHelp();
 			status.opening = Story::InOpening();
+			status.talkingTo = NpcSync::TalkClaimed();  // only a conversation that is ours (NpcSync, TalkOwner)
 			status.light = player->IsPipboyLightOn();
 			// The kind of menu we are in (the Pip-Boy, paused, a container...), never what it shows: friends' stand-ins of us
 			// raise their Pip-Boy, and show an icon over the head (MenuIcons).
@@ -888,7 +891,7 @@ namespace Party
 							++catchUpWithheld;
 							decision = std::format("a menu that earns XP was open in the window: no top-up ({} withheld)", catchUpWithheld);
 						} else if (!player->IsDead(false) && !Story::InOpening() && WorldSync::InWorld()) {
-							RE::Console::ExecuteCommand(std::format("player.modav experience {}", bonus).c_str());
+							ConsoleQueue::Run(std::format("player.modav experience {}", bonus));
 							xpCredit += static_cast<float>(bonus);
 							catchUpGiven += static_cast<float>(bonus);
 							if (catchUpNotice < 1.0f) {
@@ -1099,7 +1102,7 @@ namespace Party
 			}
 			WeaponFire::QueueAction(a_action);
 			if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
-				RE::Console::ExecuteCommand(std::format("player.playidle {}", idle).c_str());
+				ConsoleQueue::Run(std::format("player.playidle {}", idle));
 			}
 		}
 
@@ -1184,6 +1187,7 @@ namespace Party
 				Hud::Notify(Text::Format("party.friend_back_up", { { "player", name } }));
 			}
 		}
+		NpcSync::OnPeerTalk(a_status.playerId, a_status.talkingTo);
 		entry.status = a_status;
 		entry.hasStatus = true;
 		RemotePlayers::SetLight(a_status.playerId, a_status.light);
@@ -1224,7 +1228,7 @@ namespace Party
 			return;
 		}
 		const auto amount = std::lround(share);
-		RE::Console::ExecuteCommand(std::format("player.modav experience {}", amount).c_str());
+		ConsoleQueue::Run(std::format("player.modav experience {}", amount));
 		xpCredit += static_cast<float>(amount);
 		xpShared += static_cast<float>(amount);
 		if (++xpShares <= XP_LOGGED) {
@@ -1242,7 +1246,7 @@ namespace Party
 		if (!player || a_xp == 0) {
 			return;
 		}
-		RE::Console::ExecuteCommand(std::format("player.modav experience {}", a_xp).c_str());
+		ConsoleQueue::Run(std::format("player.modav experience {}", a_xp));
 		xpCredit += static_cast<float>(a_xp);  // ours to give, not a kill of ours
 	}
 
@@ -1276,7 +1280,7 @@ namespace Party
 		if (by == 0) {
 			return;
 		}
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_death.refId);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_death.refId);
 		const auto base = ref ? ref->GetObjectReference() : nullptr;
 		const auto victim = base ? std::string{ RE::TESFullName::GetFullName(*base) } : std::string{};
 		const auto killer = RemotePlayers::NameOf(by);  // none for our own player: no line for our own kills
@@ -1304,6 +1308,7 @@ namespace Party
 	void OnPlayerLeft(std::uint32_t a_id)
 	{
 		known.erase(a_id);
+		NpcSync::OnPeerGone(a_id);
 		Downed::OnPlayerLeft(a_id);
 		pings.Forget(a_id);
 		if (teleportTarget == a_id) {
@@ -1473,7 +1478,7 @@ namespace Party
 			}
 			FadeWatch::Arm("teleported the player to a friend");
 			RemotePlayers::DespawnAll();
-			RE::Console::ExecuteCommand(std::format("coc {}", editorId).c_str());
+			ConsoleQueue::Run(std::format("coc {}", editorId));
 		} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(state.worldspace)) {
 			const std::string editorId = world->GetFormEditorID();
 			if (editorId.empty()) {
@@ -1486,7 +1491,7 @@ namespace Party
 			}
 			FadeWatch::Arm("teleported the player to a friend");
 			RemotePlayers::DespawnAll();
-			RE::Console::ExecuteCommand(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)).c_str());
+			ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)));
 		} else {
 			REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", target->id, state.cell, state.worldspace);
 			Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", target->name } }));
@@ -1550,6 +1555,9 @@ namespace Party
 			return;  // a second press within PingRules::MIN_GAP: the last ping stands
 		}
 		auto ping = AimedPing(player);
+		if (!Protocol::InWorld(ping.x) || !Protocol::InWorld(ping.y) || !Protocol::InWorld(ping.z)) {
+			return;  // a spot the engine handed us as no number: friends' games would refuse it, and the next press may do
+		}
 		outgoing.push_back(Protocol::Encode(ping, Protocol::MessageType::kPing));
 		++pingsSent;
 		ping.playerId = localId;

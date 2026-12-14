@@ -1,10 +1,14 @@
 #include "game/PlacedScenes.h"
+#include "game/ConsoleQueue.h"
+#include "game/OurActs.h"
+#include "game/EffectTasks.h"
 
 #include "Config.h"
 #include "game/PlacedSceneRules.h"
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/StageRules.h"
 
 #include <array>
@@ -147,6 +151,7 @@ namespace PlacedScenes
 			std::uint32_t count = 0;
 			for (const auto stage : StagesOf(a_quest)) {
 				if (stage != a_run.event->shutdown && QuestStageLayout::MarkDone(a_quest, stage)) {
+					OurActs::Note(a_quest->GetFormID(), OurActs::By::kPlacedScenes, OurActs::Act::kStageMarked, stage);
 					++count;
 				}
 			}
@@ -158,9 +163,11 @@ namespace PlacedScenes
 		{
 			std::uint32_t count = 0;
 			for (const auto id : a_run.actors) {
-				const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(id) : nullptr;
+				const auto actor = id ? SaveGuard::LookUp<RE::Actor>(id) : nullptr;
 				if (actor && !actor->IsDisabled() && !actor->IsDeleted()) {
+					EffectTasks::Retire(actor);  // its effects go with its AI process (EffectTask.h)
 					actor->Disable();
+					OurActs::Note(id, OurActs::By::kPlacedScenes, OurActs::Act::kDisabled);
 					++count;
 				}
 			}
@@ -217,6 +224,7 @@ namespace PlacedScenes
 				break;
 			case Act::kMark:
 				if (a_stage.stage != run->event->shutdown && QuestStageLayout::MarkDone(quest, a_stage.stage)) {
+					OurActs::Note(quest->GetFormID(), OurActs::By::kPlacedScenes, OurActs::Act::kStageMarked, a_stage.stage);
 					++marked;
 				}
 				break;
@@ -284,7 +292,8 @@ namespace PlacedScenes
 			if (run.stopDue) {
 				run.stopDue = false;
 				if (run.facts.running) {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
+					OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStopped);
+					ConsoleQueue::Run(std::format("stopquest {:08X}", run.quest));
 					++stopped;
 				}
 			}
@@ -312,7 +321,8 @@ namespace PlacedScenes
 				++claimsForFriends;
 				REX::INFO("PlacedScenes: {:08X} ({}): a friend's stand-in stands in the trigger's area for stage {}: set here, as the trigger would for our player",
 					run.quest, run.event->title, *claim);
-				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", run.quest, *claim).c_str());
+				OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStageSet, *claim);
+				ConsoleQueue::Run(std::format("setstage {:08X} {}", run.quest, *claim));
 			}
 		}
 	}
@@ -364,7 +374,8 @@ namespace PlacedScenes
 		for (auto& run : runs) {
 			Refresh(run);
 			if (run.role == Role::kYielded && run.facts.running) {
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
+				OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStopped);
+				ConsoleQueue::Run(std::format("stopquest {:08X}", run.quest));
 				++stopped;
 				REX::INFO("PlacedScenes: {:08X} ({}): the session ended: our run that yielded stops", run.quest, run.event->title);
 			} else if (run.role == Role::kFollower) {

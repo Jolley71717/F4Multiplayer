@@ -1,0 +1,9 @@
+Security: A friend running a modified copy of the mod can no longer hand out huge amounts of XP, complete quests or pick terminal options for everyone else, or push a dedicated server's clock far ahead. Hosts should update first.
+Security: A friend running a modified copy can no longer flood a settlement with copies of their building, or scrap and move a settlement's own pieces from the other side of the map.
+Security: A friend running a modified copy can no longer duplicate items by taking them from a container someone else built.
+Security: A friend running a modified copy can no longer set off explosions, open locks or remove weapons and armor in your game from wherever they are.
+Security: Another player can no longer take your companion away from you.
+A friend's character no longer stutters and lurches at ledges and edges, and no longer slides around with its arms out after a jump or while running.
+Sending a settler with the settlement menu no longer moves an NPC that belongs to another player's game.
+Friends now share XP only from kills that everyone's game counts as shared.
+A friend's own building at one settlement is shared up to 4000 pieces, and dedicated server hosts can raise it with --max-share.

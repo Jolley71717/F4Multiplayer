@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/EngineRefs.h"
+#include "trace/Mark.h"
 
 namespace Face
 {
@@ -180,19 +181,24 @@ namespace Face
 			face.facialHairColor = IdOf(head->facialHairColor);
 			face.faceDetails = IdOf(head->faceDetails);
 		}
-		face.weight[0] = a_npc->morphWeight.x;
-		face.weight[1] = a_npc->morphWeight.y;
-		face.weight[2] = a_npc->morphWeight.z;
+		// A value that is no finite number (a broken save, a mod's slider) is sent as none (0), or its morph or bone left
+		// out: friends' games refuse a whole face for one, and as no such value equals itself, every check found the face
+		// changed and sent it again.
+		face.weight[0] = Protocol::FiniteOr(a_npc->morphWeight.x, 0.0f);
+		face.weight[1] = Protocol::FiniteOr(a_npc->morphWeight.y, 0.0f);
+		face.weight[2] = Protocol::FiniteOr(a_npc->morphWeight.z, 0.0f);
 		if (const auto sliders = a_npc->morphRegionSliderValues) {
 			for (const float v : *sliders) {
 				if (face.sliders.size() < Protocol::MAX_FACE_SLIDERS) {
-					face.sliders.push_back(v);
+					face.sliders.push_back(Protocol::FiniteOr(v, 0.0f));
 				}
 			}
 		}
 		if (const auto morphs = a_npc->morphSliderValues) {
 			for (const auto& [id, v] : *morphs) {
-				face.morphs.push_back({ id, v });
+				if (Protocol::Finite(v)) {
+					face.morphs.push_back({ id, v });
+				}
 			}
 			// In one order whatever the map's: the face is compared each check, and a differing one goes out again.
 			// Sorted before the cut, so a face over the limit loses the same (highest) ids each time.
@@ -213,7 +219,9 @@ namespace Face
 				b.position[0] = t.position.x, b.position[1] = t.position.y, b.position[2] = t.position.z;
 				b.rotation[0] = t.rotation.x, b.rotation[1] = t.rotation.y, b.rotation[2] = t.rotation.z;
 				b.scale[0] = t.scale.x, b.scale[1] = t.scale.y, b.scale[2] = t.scale.z;
-				face.bones.push_back(b);
+				if (Protocol::Finite(b.position) && Protocol::Finite(b.rotation) && Protocol::Finite(b.scale)) {
+					face.bones.push_back(b);
+				}
 			}
 			static std::size_t bonesLeftOut = 0;
 			const auto         left = FaceHeads::SortAndCap(face.bones, Protocol::MAX_FACE_BONES, &Protocol::FaceBone::region);
@@ -292,6 +300,14 @@ namespace Face
 			++rejected;
 			return nullptr;
 		}
+		// No outfit of its own: a stand-in wears what its friend wears and nothing else (Equipment::Apply empties it first).
+		// The duplicate came with the settler's default outfit (Wastelander01 on both default settlers), and the engine rolls
+		// an actor's outfit again whenever it holds none of that outfit's items (RolledGear.h): a friend in armor pieces with
+		// nothing on the body was shown in the settler's clothes in every other game, while their own game showed them
+		// without. Only this runtime copy loses it; the settler and every reference placed from it keep theirs.
+		const auto outfit = npc->defOutfit;
+		npc->defOutfit = nullptr;
+		npc->sleepOutfit = nullptr;
 		// Marked before the look goes on: its head is the engine's to build at runtime (FaceHeads.h), from what follows.
 		if (OwnHead(a_parts) && patched && !copies.Add(reinterpret_cast<std::uintptr_t>(npc), npc->GetFormID())) {
 			++full;
@@ -437,10 +453,11 @@ namespace Face
 			npc->actorData.templateUseFlags.reset(RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG::kTraits);
 		}
 		++made;
-		REX::INFO("Face: made base {:08X} from {:08X} with parts {:02X}: {} head parts, {} sliders, {} morphs, {} bones, {} tints{}{}{}", npc->GetFormID(), a_base->GetFormID(), a_parts,
+		REX::INFO("Face: made base {:08X} from {:08X} with parts {:02X}: {} head parts, {} sliders, {} morphs, {} bones, {} tints{}{}{}{}", npc->GetFormID(), a_base->GetFormID(), a_parts,
 			(a_parts & kHeadParts) ? headParts.size() : 0, sliderCount, (a_parts & kSliders) ? a_face.morphs.size() : 0,
 			(a_parts & kBones) ? a_face.bones.size() : 0, tintCount, skin ? std::format(", skin {:08X}", a_face.skin) : std::string{},
-			OwnHead(a_parts) ? " (its own head)" : " (the settler's head)", strength);
+			OwnHead(a_parts) ? " (its own head)" : " (the settler's head)", strength,
+			outfit ? std::format(", without the settler's outfit {:08X}", outfit->GetFormID()) : std::string{});
 		return npc;
 	}
 
@@ -457,6 +474,7 @@ namespace Face
 		++rebuilds;
 		// Everything built again on the engine's next update of it (queued, not from inside our frame), head included:
 		// LooksMenu asks the same after editing an NPC's face.
+		Trace::Mark(Trace::MarkId::kReset3DQueued, a_actor->GetFormID());  // the engine trace's ring, when it records
 		a_actor->Reset3D(true, 0, true, 0);
 	}
 
@@ -486,6 +504,7 @@ namespace Face
 		++repairs;
 		REX::WARN("Face: our own player's head is still gone after the stand-in that took it went; asked the engine for it back");
 		constexpr auto head = static_cast<std::uint32_t>(std::to_underlying(RE::RESET_3D_FLAGS::kHead) | std::to_underlying(RE::RESET_3D_FLAGS::kFace));
+		Trace::Mark(Trace::MarkId::kReset3DQueued, player->GetFormID());
 		player->Reset3D(false, head, true, 0);
 	}
 

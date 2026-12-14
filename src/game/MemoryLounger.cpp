@@ -4,6 +4,7 @@
 #include "game/Hud.h"
 #include "game/LoungerRescue.h"
 #include "game/Papyrus.h"
+#include "game/Party.h"
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 
@@ -18,6 +19,33 @@ namespace MemoryLounger
 
 		std::array<LoungerRescue::Guard, LoungerRescue::DOORS.size()> guards;
 		Clock::time_point                                             nextLook{};
+
+		// The paused look's check (LoungerRescue::PAUSED_LOOK): due once after each game's start, PAUSED_LOOK_GRACE after
+		// our player is first in the world, so the load's own scripts have run.
+		constexpr auto                   PAUSED_LOOK_GRACE = std::chrono::seconds(2);
+		bool                             pausedLookDue = false;
+		std::optional<Clock::time_point> pausedLookInWorld;
+
+		void CheckPausedLook()
+		{
+			const auto& look = LoungerRescue::PAUSED_LOOK;
+			const auto  imod = RE::TESForm::GetFormByID<RE::TESImageSpaceModifier>(look.imod);  // Fallout4.esm's
+			const auto  quest = RE::TESForm::GetFormByID<RE::TESQuest>(look.quest);
+			if (!imod || !quest) {
+				return;
+			}
+			const bool inMemory = Party::InMemory();
+			const bool wayIn = QuestStageLayout::IsStageDone(quest, look.wayIn);
+			const bool wayOut = QuestStageLayout::IsStageDone(quest, look.wayOut);
+			if (!LoungerRescue::TakesOffPausedLook(inMemory, wayIn, wayOut)) {
+				REX::INFO("MemoryLounger: Kellogg's memory's paused look left as it is (in a memory's place: {}, {:08X} stage {} done: {}, stage {} done: {})", inMemory, look.quest,
+					look.wayIn, wayIn, look.wayOut, wayOut);
+				return;
+			}
+			RE::ImageSpaceModifierInstanceForm::Stop(imod);
+			REX::INFO("MemoryLounger: Kellogg's memory's paused look ({:08X}) taken off, if it was on: our player is in no memory (stage {} done: {}, stage {} done: {})", look.imod,
+				look.wayIn, wayIn, look.wayOut, wayOut);
+		}
 
 		RE::TESQuest* QuestOf(const Door& a_door)
 		{
@@ -157,6 +185,8 @@ namespace MemoryLounger
 		for (auto& guard : guards) {
 			guard.Arm();
 		}
+		pausedLookDue = true;
+		pausedLookInWorld.reset();
 	}
 
 	void Frame()
@@ -171,6 +201,16 @@ namespace MemoryLounger
 			return;
 		}
 		const bool inWorld = player->GetParentCell() && player->Get3D() && !Hud::LoadingScreenUp() && !GameStop::Now();
+		if (pausedLookDue) {
+			if (!inWorld) {
+				pausedLookInWorld.reset();
+			} else if (!pausedLookInWorld) {
+				pausedLookInWorld = now;
+			} else if (now - *pausedLookInWorld >= PAUSED_LOOK_GRACE) {
+				pausedLookDue = false;
+				CheckPausedLook();
+			}
+		}
 		for (std::size_t i = 0; i < LoungerRescue::DOORS.size(); ++i) {
 			const auto& door = LoungerRescue::DOORS[i];
 			const auto  quest = QuestOf(door);

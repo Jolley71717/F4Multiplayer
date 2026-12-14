@@ -1,0 +1,9 @@
+[20:00:00.500] [300] [I] [tla] g load
+[20:00:02.000] [300] [I] [tla] g hello
+[20:00:02.200] [300] [I] [tla] g welcome me=7 made=- took=-
+[20:00:02.400] [300] [I] [tla] g list drops=-
+[20:00:05.700] [300] [I] [tla] g placed drop=12 nonce=00000000A1B2C3D4 owner=3 result=lying
+[20:00:08.000] [300] [I] [tla] g press drop=12 unblocked=0 claim=1
+[20:00:08.200] [300] [I] [tla] g gone drop=12 taker=7 claimed=1 taking=0
+[20:00:08.201] [300] [I] [tla] g take drop=12 result=started replaced=0
+[20:00:08.600] [300] [I] [tla] g took drop=12

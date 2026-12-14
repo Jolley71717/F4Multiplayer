@@ -1,5 +1,6 @@
 #include "game/WorkshopResources.h"
 
+#include "game/SaveGuard.h"
 #include "game/WorkshopSync.h"
 
 #include <algorithm>
@@ -255,7 +256,7 @@ namespace WorkshopResources
 
 	bool AddToBench(std::uint32_t a_bench, ResourceMirror::Kind a_kind, float a_delta)
 	{
-		const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
+		const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
 		const auto av = ValueOf(a_kind);
 		if (!bench || bench->IsDeleted() || !WorkshopSync::IsWorkbenchAnchor(bench) || !av) {
 			return false;
@@ -266,7 +267,7 @@ namespace WorkshopResources
 
 	std::optional<float> TemporaryOf(std::uint32_t a_bench, ResourceMirror::Kind a_kind)
 	{
-		const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
+		const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
 		const auto av = ValueOf(a_kind);
 		if (!bench || bench->IsDeleted() || !WorkshopSync::IsWorkbenchAnchor(bench) || !av) {
 			return std::nullopt;

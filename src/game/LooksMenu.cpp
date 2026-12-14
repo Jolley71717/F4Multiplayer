@@ -6,6 +6,7 @@
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 
 #include <mutex>
 
@@ -531,7 +532,7 @@ namespace LooksMenu
 			}
 			lastScrub = a_now;
 			for (const auto id : standIns.Scrubbable()) {
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
 				if (!actor || actor->IsDeleted() || Puppets::IsPuppet(actor) || RemotePlayers::PlayerIdFor(id) != 0 || RemotePlayers::OnItsWayOut(actor)) {
 					continue;
 				}

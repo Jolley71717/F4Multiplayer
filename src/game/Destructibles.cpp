@@ -1,6 +1,7 @@
 #include "game/Destructibles.h"
 
 #include "game/DestructionRules.h"
+#include "game/SaveGuard.h"
 #include "game/Story.h"
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
@@ -161,7 +162,7 @@ namespace Destructibles
 
 		RE::TESObjectREFR* Lookup(std::uint32_t a_id)
 		{
-			return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			return SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 		}
 
 		// The farthest an explosion of the object's stages reaches (or what one places: a car's nuke places the shove that
@@ -266,7 +267,11 @@ namespace Destructibles
 			if (!report) {
 				return;
 			}
-			// Where it stands, for the server to hold against where we are.
+			// Where it stands, for the server to hold against where we are. Not while that is no finite number: the server
+			// refuses a whole report for one such entry, every other object's in it with it. Looked at again next time.
+			if (!Protocol::Finite(a_ref->data.location.x, a_ref->data.location.y, a_ref->data.location.z)) {
+				return;
+			}
 			const auto [cell, worldspace] = SpaceOf(a_ref);
 			report->cell = cell, report->worldspace = worldspace;
 			report->x = a_ref->data.location.x, report->y = a_ref->data.location.y, report->z = a_ref->data.location.z;

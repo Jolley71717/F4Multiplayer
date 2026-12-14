@@ -463,6 +463,8 @@ TEST("spawns: what an owner's game says of its spawn reaches the others, and nob
 	Fixture    f;
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
+	StandAt(f, 1, 0, 0x3C, 0.0f, 0.0f, 0.0f);  // both in the world, together: a hit is judged by where they are
+	StandAt(f, 2, 0, 0x3C, 500.0f, 0.0f, 0.0f);
 	f.fake->Deliver(1, Report(Raider(SPAWN)));
 	Clear(f, { 1, 2 });
 
@@ -923,6 +925,99 @@ TEST("spawns: a copy that died here while its owner's states keep coming is rais
 		CHECK(theirs.DiedHere(SPAWN, T0) == 0);
 		theirs.Moved(SPAWN, At(1100.0f), 0.0f, T0 + 1s);
 		CHECK(!theirs.HeardAliveAfterDeath(SPAWN));
+	}
+}
+
+TEST("spawns: a copy that lies dead of a death the session has stays as a corpse when we let go of it; a living one, or one dead here alone, does not")
+{
+	// A player's report: armor looted from dead Brotherhood soldiers was gone. A friend's enemy is a copy in our game, and
+	// every copy was deleted before each save, as its cell unloaded, KEEP_RANGE behind us and at the session's end; a
+	// dead one is never placed again (Decide: kForget), so the corpse went with what our player had not taken yet.
+	// Spawns hands a copy to our game instead (LeaveCorpse) when this says it leaves a corpse.
+	constexpr std::uint32_t US = 2;
+	constexpr std::uint32_t OWNER = 1;
+	constexpr std::uint32_t COPY = 0xFF000902;
+	const auto booked = [&](SpawnBook::Theirs& a_theirs) {
+		auto spawn = Raider(SPAWN);
+		spawn.playerId = OWNER;
+		REQUIRE(a_theirs.Add(spawn, US));
+	};
+	const auto placed = [&](SpawnBook::Theirs& a_theirs) {
+		booked(a_theirs);
+		a_theirs.Placed(SPAWN, COPY, T0);
+		a_theirs.Moved(SPAWN, At(1100.0f), 0.0f, T0);
+	};
+
+	// Alive, unknown, or with no copy placed: nothing to leave.
+	{
+		SpawnBook::Theirs theirs;
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		booked(theirs);
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.Died(SPAWN) == 0);  // dead in its owner's game before we placed one: never placed (kForget)
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.Decide(SPAWN, Near(), T0) == Act::kForget);
+	}
+	{
+		SpawnBook::Theirs theirs;
+		placed(theirs);
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		theirs.Gone(SPAWN);  // let go of alive: the copy is deleted, as before
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.Decide(SPAWN, Placed(1100.0f), T0 + 1s) == Act::kDiscard);
+	}
+
+	// Its owner's game sent the death: a corpse, whatever came before or comes after, and where the book says our copy
+	// goes (our player KEEP_RANGE away, its cell unloaded) Spawns leaves it.
+	{
+		SpawnBook::Theirs theirs;
+		placed(theirs);
+		CHECK(theirs.Died(SPAWN) == COPY);
+		CHECK(theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.Decide(SPAWN, Placed(1100.0f), T0 + 1s) == Act::kNone);  // it lies where it fell while we are near
+		CHECK(theirs.Decide(SPAWN, Placed(1100.0f, 1100.0f + SpawnBook::KEEP_RANGE + 100.0f), T0 + 1s) == Act::kDiscard);
+		CHECK(theirs.LeavesCorpse(SPAWN));
+		theirs.Gone(SPAWN);  // the spawn ended (the server ends a dead one)
+		CHECK(theirs.LeavesCorpse(SPAWN));
+		theirs.Forget(SPAWN);  // as Spawns does once it is handed over
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.IdOf(COPY) == 0);  // no copy of ours any more: our game's own corpse
+	}
+
+	// Dead here first (our player's kill, reported): ours alone until the session has it. Its owner's game may still run
+	// it alive (the copy is raised then), so it is no corpse to hand over yet.
+	{
+		SpawnBook::Theirs theirs;
+		placed(theirs);
+		CHECK(theirs.DiedHere(SPAWN, T0 + 1s) == COPY);
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.Died(SPAWN) == 0);  // its owner's game sent the death too
+		CHECK(theirs.LeavesCorpse(SPAWN));
+	}
+	{
+		SpawnBook::Theirs theirs;
+		placed(theirs);
+		CHECK(theirs.DiedHere(SPAWN, T0 + 1s) == COPY);
+		theirs.Gone(SPAWN);  // the session took our death: the server ended the spawn
+		CHECK(theirs.LeavesCorpse(SPAWN));
+	}
+	{
+		SpawnBook::Theirs theirs;
+		placed(theirs);
+		CHECK(theirs.DiedHere(SPAWN, T0 + 1s) == COPY);
+		theirs.Raised(SPAWN);  // it lived there: alive here again
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+	}
+
+	// One nobody runs for the moment (Unrun) waits for its grace to end either way.
+	{
+		SpawnBook::Theirs theirs;
+		placed(theirs);
+		CHECK(theirs.Died(SPAWN) == COPY);
+		theirs.Unrun(SPAWN, T0 + 2s);
+		CHECK(!theirs.LeavesCorpse(SPAWN));
+		CHECK(theirs.EndGraces(T0 + 2s + SpawnBook::UNRUN_GRACE) == 1);
+		CHECK(theirs.LeavesCorpse(SPAWN));
 	}
 }
 
@@ -1619,4 +1714,30 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	deliver(2, bobOurs, bobTheirs, bob);
 	CHECK(bobTheirs.Decide(*aliceId, ours, T0) == Act::kForget);
 	CHECK(bobOurs.IdOf(BOB_RAIDER) == *bobId);
+}
+
+TEST("spawns: a spawn's death covers its killer's kill XP, its owner's own or a friend's its owner's game names")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Report(Raider(SPAWN)));
+	f.fake->Deliver(1, Report(Raider(SPAWN2)));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ActorHealth{ SPAWN2, 0.5f }, MT::kReportDamage));  // Bob fights the second
+	Clear(f, { 1, 2, 3 });
+	const auto xp = [](float a_xp) { return Protocol::Encode(Protocol::XpGain{ 0, a_xp }, MT::kReportXp); };
+
+	// Alice's own kill of the first, then its XP.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = SPAWN, .playerId = 999, .killed = true, .x = 1000.0f, .y = 2000.0f, .z = 100.0f }, MT::kReportDeath));
+	f.fake->Deliver(1, xp(60.0f));
+	// Bob's XP for the second comes before Alice's game reports his blow killed it: it waits for the death.
+	f.fake->Deliver(2, xp(90.0f));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = SPAWN2, .playerId = 999, .x = 1000.0f, .y = 2000.0f, .z = 100.0f, .killerId = bob }, MT::kReportDeath));
+	const auto toCarol = Decoded(Received(f, 3), MT::kPartyXp, [](auto a_data) { return Protocol::DecodeXpGain(a_data); });
+	REQUIRE(toCarol.size() == 2);
+	CHECK(toCarol[0].playerId == alice);
+	CHECK(toCarol[0].xp == 60.0f);
+	CHECK(toCarol[1].playerId == bob);
+	CHECK(toCarol[1].xp == 90.0f);
 }

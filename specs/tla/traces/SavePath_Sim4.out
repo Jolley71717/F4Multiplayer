@@ -1,0 +1,18 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running Random Simulation with seed 1 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3857] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64).
+Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/SavePath.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SavePath
+Starting... (2026-12-05 07:34:13)
+Computed 1 initial states...
+Progress: 3176701 states checked.
+Progress: 6390020 states checked.
+Progress: 7405229 states checked.
+Finished in 02min 19s at (2026-12-05 07:36:32)
