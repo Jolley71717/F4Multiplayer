@@ -14,8 +14,10 @@
 # the engine refuses the use before any third person: "never got in"), and both turned to face north (player.setangle) before a
 # bench is placed and again after the swap, so each E is aimed at the bench 120 units ahead. The benches are placed by the dev
 # commands the shared workshop's plans use (wsreport place, then the engine's own finish steps with wsfinish for the host's; the
-# friend's goes to the host as a build request, as a build in its workshop mode does). Every other move is real: the walks and
-# the activate key (E, 0x45) and Tab (0x09) sent as key input to each game's window. The host never saves.
+# friend's goes to the host as a build request, as a build in its workshop mode does). The host opens Sanctuary's workshop once
+# first (workshop enter, then exit, as steps.sh's shared workshop steps do), as the host's game makes its workshop data then and
+# refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench (turnto, as 1004.plan's
+# door presses are), then the pad's A to use it and the pad's B to leave the menu. The host never saves.
 # The weapons bench (workbenchWeaponsA, 0017B3A4) opens ExamineMenu, the menu the catch-up guard watches.
 # Not asserted: what the third person looks like (no screenshots); the power armor station (an E there needs a frame in it).
 
@@ -31,6 +33,17 @@ need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
 dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
 dc host god on
 dc vm god on
+dc host workshop enter 000250FE -- the host opens Sanctuary's workshop once: its workshop data is made then (set-up)
+expect reply 'entering at 000250FE'
+until host 'workshop' 'menu=true' 25 -- the host is in workshop mode
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- a first-time workshop message, if one is up
+dc host workshop exit
+until host 'workshop' 'menu=false' 15 -- and out of it
+wait 1
+enduntil
 dc host console 'player.additem 00004822 1' -- a 10mm pistol: something for a weapons bench to modify (set-up)
 dc vm console 'player.additem 00004822 1'
 walkrel vm host 300 90 150 soft -- the friend walks to 300 units east of the host
@@ -57,13 +70,15 @@ step own
 dc host focus
 dc vm focus
 repeat 5
-dc host key 0x45 150 -- E
-dc vm key 0x45 150
+dc host turnto $HB 300 -- each faces the bench it built
+dc vm turnto $VB 300
+dc host pad button a -- a real press of activate
+dc vm pad button a
 wait 7 -- the walk to the marker, the enter idle, the menu
 dc host benchwatch
 dc vm benchwatch
-dc host key 0x09 150 -- Tab: out of the menu
-dc vm key 0x09 150
+dc host pad button b -- out of the menu
+dc vm pad button b
 wait 5 -- the exit idle
 endrepeat
 expect host count 'BenchWatch: our E at bench $HB .*: its menu opened \(' >= 4 -- the host's E at its own bench opened the menu (one miss allowed: an E that hit nothing leaves no line)
@@ -82,13 +97,15 @@ wait 2
 dc host focus
 dc vm focus
 repeat 5
-dc host key 0x45 150 -- E
-dc vm key 0x45 150
+dc host turnto $HV 300 -- each faces the other's bench
+dc vm turnto $VH 300
+dc host pad button a
+dc vm pad button a
 wait 7
 dc host benchwatch
 dc vm benchwatch
-dc host key 0x09 150 -- Tab
-dc vm key 0x09 150
+dc host pad button b
+dc vm pad button b
 wait 5
 endrepeat
 expect host count 'BenchWatch: our E at bench $HV .*: its menu opened \(' >= 4 -- the host's E at the friend's bench opened the menu
@@ -103,14 +120,16 @@ wait 2
 dc host focus
 dc vm focus
 repeat 3
-dc vm key 0x45 150 -- the friend in first
+dc vm turnto $VH 300 -- the friend faces its copy of the host's bench
+dc vm pad button a -- the friend in first
 wait 7
-dc host key 0x45 150 -- the host's E at the same bench while the friend is in it (the host's game: the friend's stand-in is never seated in a bench, so this tells what the host's game shows)
+dc host turnto $HB 300
+dc host pad button a -- the host's E at the same bench while the friend is in it (the host's game: the friend's stand-in is never seated in a bench, so this tells what the host's game shows)
 wait 7
 dc host benchwatch
 dc vm benchwatch
-dc host key 0x09 150
-dc vm key 0x09 150
+dc host pad button b
+dc vm pad button b
 wait 5
 endrepeat
 report both 'BenchWatch: our E at bench' -- what each game made of a bench the other player is in (not asserted: the engine's answer is the evidence)
