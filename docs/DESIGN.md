@@ -3148,6 +3148,33 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   DLC04_UpstairsHallCollisionRef, a quest each game runs for itself (not shared with sQuests = story), so the friend's
   door was open in the host's game with its wall still up. A live report is judged against the thing's own cell (the
   sender in that cell, within 1500), not only our player's (`RemotePlayers::PositionIn`), and a refusal says why.
+- ambush furniture, the hole a creature lies in (src/game/AmbushShare.h), such as the manhole the Concord Deathclaw
+  bursts out of in When Freedom Calls, a mirelurk's mound or a mole rat's burrow. The creature sits in a FURN with its own
+  behavior graph (closed, then open), and nothing of the opening is a script's. Its ambush package seats it, and its
+  own ambush exit, played by the AI of the game that runs it, sends the furniture's graph from closed to open. In every
+  other game the creature is a copy with no AI that never plays the exit (Puppets stands it up at once), so the hole
+  stayed shut there (a Nexus report on 0.29.3). The class is read from the game's data, a FURN with the engine's
+  IsSleepFurniture and DetectWhileSleepingKeyword (sleep furniture whose user still watches for the player) and a graph
+  once loaded, whatever plugin placed it. The game that runs the creature looks at the seats of its NPCs four times a
+  second (NpcSync's `WatchSeats`, `AmbushShare::Watch`). One that sat in ambush furniture and is out of it, alive, has
+  come out (`open = yes`). One that has lain 5 s in ambush furniture the session has open lies in wait again, its cell
+  reset (`open = no`). It rides the reference state (no new message, the server's table and a joiner's world state as
+  a door's). A friend's game plays it on the furniture's graph once that is loaded and has been for 2 s
+  (`AmbushShare::Decide`), "Open" or "Reset", or the generic ambush graph's "open" and "reset" when the first spelling
+  is refused. A graph that takes neither is left as it is and logged. A live report counts from up to 16384 units off
+  (`AmbushShare::REACH`, as the creature is loaded in the reporter's game and so within its loaded cells, and the
+  player is on the museum's roof when the Deathclaw comes out). A game of an older build reads a furniture's open state as
+  nothing it shares and ignores it. `ambush=` counts opens and closes said, opens and resets played, graphs that refused. The
+  graph keeps its state in the game's own save (a reference's graph is saved under change flag 0x10000000, TESObjectREFR's
+  save +4F5AC0 ID 2200754), so a reload keeps the hole open.
+Opened by a script or by its user and still each game's own, with no shared state yet, are a script's `PlayAnimation` or
+`PlayGamebryoAnimation` on an object when that script runs in one game only (MasterAmbushActorScript, on some ambush
+creatures, activates the lids linked to its creature as it comes out, in the game that runs the creature, or a trigger
+only one player walked into whose quest stage is each game's own), furniture whose graph moves with its user's own
+events rather than an "Open" (a protectron's pod, which has the ambush keywords and a graph and refuses both spellings),
+and an enable or disable a script does outside a shared stage (a stage that is shared is played in each game with its
+enables, and EnableChain switches on what a runner's NPC needs). A destructible object's stages are shared
+(Destructibles), and so are the doors, gates and walls above.
 Not shared: elevators and their cars, load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
 a stage), blocks activation or opens the door itself, the Mechanist's lair doors (their controls' state is each
 game's), the track system's doors, Pulowski shelters, and the story's (Vault 111, Mass Fusion).

@@ -60,6 +60,14 @@ namespace WorldSync
 	// was there to see it (DeathReports).
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death);
 
+	// Ambush furniture (AmbushShare, the hole a creature lies in, with a graph of its own that opens as it comes out).
+	// Whether a loaded reference is one, its graph loaded. What the session last said of it (true for open, none if
+	// nothing). And, from the game that runs the creature, that it came out of one (a_open) or lies in one again, said
+	// to the others, whose games play it on the furniture's graph. Main thread.
+	[[nodiscard]] bool                IsAmbushFurniture(RE::TESObjectREFR* a_ref);
+	[[nodiscard]] std::optional<bool> AmbushSaid(std::uint32_t a_furniture);
+	void                              ReportAmbush(std::uint32_t a_furniture, bool a_open);
+
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);
 	// A quest of the game's own that has never run here and names the actor in an alias that needs it alive to start (a unique
