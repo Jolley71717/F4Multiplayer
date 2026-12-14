@@ -10,8 +10,8 @@
 #      the host's and mirrored, and never runs its own AI. The friend talks to him and then punches him (real press and
 #      clicks), and he stays the host's (whether the punches hurt him is watched, not judged). Then the host tells him to follow
 #      from outside: let go.
-# Set-up by console or the dev channel, said so: both players in god mode (dev god), Nick (00002F25, placed in that
-# office) enabled in both games, Piper (00002F1F) enabled and moved to each player by console (moveto) in both games,
+# Set-up by console or the dev channel, said so: both players in god mode (dev god), Nick (00002F25) and
+# Piper (00002F1F) enabled and moved to each player by console (moveto) in both games,
 # as npc-power-armor-hold.sh does. The recruits, the wait, the follow and the dismissals are the console's calls of the
 # game's own FollowersScript functions (SetCompanion, FollowerWait, FollowerFollow, DismissCompanion), the ones their
 # replies run: the rig's dialogue replies are not reliable to script (1004.plan). The recruit of Piper in step 1 is
@@ -40,7 +40,13 @@ dc vm console '00002F1F.enable'
 wait 2
 dc host console '00002F1F.moveto player' -- Piper brought to each player (set-up)
 dc vm console '00002F1F.moveto player'
+dc host console '00002F25.moveto player' -- and Nick: his placed ref is not in the office (1004.plan's first run found him elsewhere)
+dc vm console '00002F25.moveto player'
 wait 3
+set VCELL vm status 'cell=([0-9A-F]{8}) '
+need vm 'refinfo 00002F25' 'cell=$VCELL 3d=true deleted=false disabled=false' -- set-up: Nick stands loaded in the friend's own cell
+set HCELL host status 'cell=([0-9A-F]{8}) '
+need host 'refinfo 00002F25' 'cell=$HCELL 3d=true deleted=false disabled=false' -- and in the host's
 
 # ---- 1. the friend's refused recruit gives Nick back ----------------------------------------------------------------------------
 step restore
