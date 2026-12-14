@@ -48,25 +48,26 @@ expect reply '^$BEFORE$' -- the box holds what it held: the take took the stimpa
 report host 'EngineTrace: TemplateItems_CreateInstanceData on calls'
 
 # ---- 2. a friend's corpse loot: the take lands in the host's body at once ------------------------------------------------------------
+# The friend's game names its copy of the host's spawn by its own id: the spawn id from the host's log, then the copy's from the
+# friend's (as steps.sh's _copy_named). $NPC is the host's reference, $COPY the friend's.
 step corpse-loot
 set BASE host safenpc '([0-9A-F]{8})'
 set NPC host 'spawn $BASE 250' 'ref=([0-9A-F]{8})'
-wait 3
-run walkto.sh vm $NPC 1 200 40
-until vm 'mirror $NPC' 'mirror=true .*loaded=true' 10 -- the friend walked over (real movement) and its game has the copy loaded
-wait 2
-enduntil
+waitfor host 'Spawns: sharing $NPC \(base [0-9A-F]{8}\) as [0-9A-F]{8}' 30
+log SPAWN host 'Spawns: sharing $NPC \(base [0-9A-F]{8}\) as ([0-9A-F]{8})'
+waitfor vm 'our copy [0-9A-F]{8} \(spawn $SPAWN\)|Spawns: [0-9A-F]{8}, our copy of spawn $SPAWN, came back' 30
+log COPY vm 'our copy ([0-9A-F]{8}) \(spawn $SPAWN\)'
 dc host console $NPC.additem 00023736 3
-dc vm console $NPC.additem 00023736 3
+dc vm console $COPY.additem 00023736 3
 dc host console $NPC.kill
 wait 10
 need host 'count $NPC 00023736' '^3$' -- the host's body holds the 3
-need vm 'flags $NPC' 'dead=true' -- the friend's copy lies dead
-need vm 'count $NPC 00023736' '^3$'
+need vm 'flags $COPY' 'dead=true' -- the friend's copy lies dead
+need vm 'count $COPY 00023736' '^3$'
 dc host enginetrace on TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
 dc host enginetrace ring TESObjectREFR_AddInventoryItem,TESObjectREFR_RemoveItem,f4mp_frame
 dc host enginetrace clear
-dc vm storage take $NPC 00023736 2
+dc vm storage take $COPY 00023736 2
 wait 6
 dc host enginetrace off
 dc host enginetrace dump
