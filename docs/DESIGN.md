@@ -2057,7 +2057,7 @@ aliases hold is logged with where it stands to our player, and each friend's com
 stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
 (Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
 oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
-`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/<pr>.plan reads it. Known
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
 limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
 previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
 packages there, so it wanders there until its owner comes back.
