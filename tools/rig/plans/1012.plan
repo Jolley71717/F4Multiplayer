@@ -13,7 +13,7 @@
 # stand where they loaded, near each other, so Codsworth stays the host's to run and in both games' sight. His walk is
 # the game's own caravan package (WorkshopCaravanPackage, 00026F6C: travel to the destination's workbench, wait 30 s, then
 # back, with no schedule), which the plan has his AI look at again (evp) once the friend's copy stands. Moved beside the
-# host's player he greets them, and that talk held him on DefaultStayAtSelfScene for a whole run, so Tab leaves it first.
+# host's player he greets them, and that talk held him on DefaultStayAtSelfScene for a whole run. It takes neither Tab nor Esc, so `dialogue reset` ends it first, said as set-up.
 # Not asserted: the packs on the copy (placed from WorkshopCaravanBrahmin once the host's roll arrives within 2 s, else
 # from its template): watched with rolls show. Nor a hand-off of Codsworth to the friend.
 
@@ -31,12 +31,10 @@ dc host console '0006F5C5.cf "WorkshopScript.SetOwnedByPlayer" 1' -- set-up: Abe
 wait 2
 dc host console '0001CA7D.moveto player' -- set-up: Codsworth to the host's player
 wait 3
-until host 'menus' 'open=([^D ]|D[^i ])*( |$)' 3 -- he greets the player he is put beside, and that talk (DefaultStayAtSelfScene, 00019AA2, while he is in a scene) held him for a whole run. Tab leaves it, as a player would
-dc host key 0x09 60
+dc host dialogue reset -- set-up: he greets the player he is put beside, and that talk (DefaultStayAtSelfScene, 00019AA2, while he is in a scene) held him for a whole run. A settler's greeting takes neither Tab nor Esc (state.sh, which ends it the same way), so the plugin's forced ending ends it
 wait 2
-enduntil
 dc host menus
-expect reply 'open=([^D ]|D[^i ])*( |$)' -- no dialogue open before his supply line is set
+expect reply 'open=([^DP ]|D[^i ]|P[^i ])*( |$)' -- no dialogue (nor a Pip-Boy) open before his supply line is set
 dc host console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" 0001CA7D 000250FE 0' -- set-up: Codsworth Sanctuary's (the settlement menu's own call)
 wait 2
 dc host console 'cqf WorkshopParent "WorkshopParentScript.AssignCaravanActorPUBLIC" 0001CA7D 0006B4D0' -- set-up: his supply line to Abernathy Farm (the menu's own call)
@@ -90,7 +88,7 @@ set HY host 'gap 0001CA7D $B' 'at=\(-?[0-9]+,(-?[0-9]+),'
 # ---- 2. Codsworth walks the line: the brahmin goes with him, and its copy with the friend's Codsworth ---------------------------
 step walks
 dc host menus
-expect reply 'open=([^D ]|D[^i ])*( |$)' -- still no dialogue (a talk puts him on DefaultStayAtSelfScene, which outranks the caravan's package)
+expect reply 'open=([^DP ]|D[^i ]|P[^i ])*( |$)' -- still no dialogue (a talk puts him on DefaultStayAtSelfScene, which outranks the caravan's package)
 dc host console '0001CA7D.evp' -- set-up: Codsworth's AI looked at again, as AssignCaravanActorPUBLIC calls no EvaluatePackage
 until host 'gap 0001CA7D $HX $HY' 'gap=([3-9][0-9]{2}|[0-9]{4,})\.' 9 -- his walk under way, looked at every 10 s
 wait 10
