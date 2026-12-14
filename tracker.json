@@ -1,7 +1,7 @@
 {
  "release": "0.29.12",
  "known_issues": [],
- "updated": "2026-12-14T08:19:27+00:00",
+ "updated": "2026-12-14T08:22:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7612,8 +7612,8 @@
    "title": "Loot sync applies a friend's loot with queued console additem/removeitem: counts read later in the same batch miss changes still queued",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Rig-tested: the plan passed.",
+   "stage": 5,
+   "note": "Merged; ships in the next release.",
    "pr": 987
   },
   {
