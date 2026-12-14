@@ -22,13 +22,14 @@
 // as it no longer does.
 //
 // Drinking. A drink from water is a looping activate: its idles hang under ActionActivateLoopingBegin ("g_drinkStart",
-// or "swimDrinkStart" for a swimmer) and ActionActivateLoopingEnd ("drinkEnd"), the game's default objects 375 and 376
-// (the code that performs them was not found in 1.11.240). Each sip is the graph's "LoopingActivate" event, whose
-// handler (+E00360, ID 2235378) has the player activate the water again. Nothing told the other games. Now the
-// drinker's game hears the drink from its own graph's tags (DrinkOf) and says so (Protocol::ShotAction::kDrinkStart,
-// again every RENEW while it lasts, and kDrinkStop), and the stand-in performs the same two actions. The say is not
-// reliable (a shot's channel): a stand-in drinks for HOLD after the last start it heard, so a lost stop ends by itself
-// and a lost start is made up by the next.
+// or "swimDrinkStart" for a swimmer) and ActionActivateLoopingEnd ("drinkEnd"), the game's default objects 375 and 376,
+// which the activate key's handler performs as the key goes down and up (Drinking, below). Each sip is the graph's
+// "LoopingActivate" event, whose handler (+E00360, ID 2235378) has the player activate the water again. Nothing told
+// the other games. Now the drinker's game hears the drink start from its own graph's tags (DrinkOf), and its end from
+// the key's handler letting go of the activator (Tick). It says so (Protocol::ShotAction::kDrinkStart, again every RENEW
+// while it lasts, and kDrinkStop), and the stand-in performs the same two actions. The say is not reliable (a shot's
+// channel): a stand-in drinks for HOLD after the last start it heard, so a lost stop ends by itself and a lost start is
+// made up by the next.
 //
 // Neither state can be read back from a graph, so what was asked is kept (Track): an ask the graph refuses (busy with
 // a draw, a landing, a get-up) is asked again every RETRY, MAX_TRIES times, and then let be until the wanted state
@@ -172,20 +173,50 @@ namespace ActionState
 		return a_tag == "drinkEnd" ? Drink::kEnd : Drink::kNone;
 	}
 
-	// Our own player's drink, as its graph told it.
+	// Why our player's drink was taken to be over.
+	enum class Ended : std::uint8_t
+	{
+		kNot,
+		kLetGo,   // the activate key was let go: the looping activate's ref was cleared (below)
+		kWalked,  // they walk
+		kQuiet,   // its graph said nothing of it for UNHEARD
+		kTag,     // its graph said drinkEnd
+	};
+
+	// Our own player's drink, as its graph told it, and as the activate key holds it.
+	//
+	// The end. The rig found that the graph never announces "drinkEnd" on the drinker's own game: a stand-in drank on until
+	// UNHEARD ran out. The key's own handler ends it (1.11.240: ActivateHandler's button slot, +DDF390 ID 2234876). On a
+	// press at a looping activator it performs default object 375 (ActionActivateLoopingBegin) by PlayerControls_DoAction
+	// (+DDA940, ID 2234796) and keeps the activator's handle in PlayerCharacter::loopingActivateRef (+0xA5C). On the
+	// release it performs 376 (ActionActivateLoopingEnd) and clears the handle. In play nothing else writes it (a load,
+	// +D65BD0 ID 2233029, puts back what the save held, and the constructor, +D52870 ID 2232883, clears it). Each sip
+	// (LoopingActivateHandler, +E00360 ID 2235378, by +D69AA0 ID 2233038) activates that handle's ref again. So a drink is
+	// over once the handle, seen set during it, is clear again.
 	struct Drinking
 	{
 		bool              on = false;
-		Clock::time_point heard{};  // when its graph last said it drinks
-		Clock::time_point sent{};   // when the start was last sent
+		bool              held = false;  // the looping activate's ref was seen set during this drink
+		Ended             ended = Ended::kNot;
+		Clock::time_point heard{};       // when its graph last said it drinks
+		Clock::time_point sent{};        // when the start was last sent
 	};
 
 	enum class Say : std::uint8_t
 	{
 		kNothing,
-		kStart,
-		kStop,
+		kStart,  // the drink starts
+		kRenew,  // it lasts: the start is said again
+		kStop,   // it is over (Drinking::ended says why)
 	};
+
+	constexpr Say Stop(Drinking& a_drinking, Ended a_why)
+	{
+		a_drinking.on = false;
+		a_drinking.held = false;
+		a_drinking.ended = a_why;
+		return Say::kStop;
+	}
 
 	// A tag of our player's graph came.
 	constexpr Say Heard(Drinking& a_drinking, Drink a_tag, Clock::time_point a_now)
@@ -194,34 +225,66 @@ namespace ActionState
 		case Drink::kBegin: {
 			const bool was = std::exchange(a_drinking.on, true);
 			a_drinking.heard = a_now;
-			if (!was || a_now - a_drinking.sent >= RENEW) {
+			if (!was) {
+				a_drinking.held = false;
+				a_drinking.ended = Ended::kNot;
 				a_drinking.sent = a_now;
 				return Say::kStart;
+			}
+			if (a_now - a_drinking.sent >= RENEW) {
+				a_drinking.sent = a_now;
+				return Say::kRenew;
 			}
 			return Say::kNothing;
 		}
 		case Drink::kEnd:
-			return std::exchange(a_drinking.on, false) ? Say::kStop : Say::kNothing;
+			return a_drinking.on ? Stop(a_drinking, Ended::kTag) : Say::kNothing;
 		default:
 			return Say::kNothing;
 		}
 	}
 
-	// Each frame. a_moving: our player walks, which no drink survives (an end its graph never announced).
-	constexpr Say Tick(Drinking& a_drinking, bool a_moving, Clock::time_point a_now)
+	// Each frame. a_moving: our player walks, which no drink survives. a_looping: PlayerCharacter::loopingActivateRef is
+	// set, the activate key held on a looping activator. Its clearing ends the drink only once it was seen set in it: the
+	// graph's first tag may come before the handler keeps the handle.
+	constexpr Say Tick(Drinking& a_drinking, bool a_moving, bool a_looping, Clock::time_point a_now)
 	{
 		if (!a_drinking.on) {
 			return Say::kNothing;
 		}
-		if (a_moving || a_now - a_drinking.heard >= UNHEARD) {
-			a_drinking.on = false;
-			return Say::kStop;
+		if (a_looping) {
+			a_drinking.held = true;
+		}
+		if (a_drinking.held && !a_looping) {
+			return Stop(a_drinking, Ended::kLetGo);
+		}
+		if (a_moving) {
+			return Stop(a_drinking, Ended::kWalked);
+		}
+		if (a_now - a_drinking.heard >= UNHEARD) {
+			return Stop(a_drinking, Ended::kQuiet);
 		}
 		if (a_now - a_drinking.sent >= RENEW) {
 			a_drinking.sent = a_now;
-			return Say::kStart;
+			return Say::kRenew;
 		}
 		return Say::kNothing;
+	}
+
+	constexpr const char* EndedName(Ended a_why)
+	{
+		switch (a_why) {
+		case Ended::kLetGo:
+			return "the activate key was let go";
+		case Ended::kWalked:
+			return "they walk";
+		case Ended::kQuiet:
+			return "their graph went quiet";
+		case Ended::kTag:
+			return "their graph said drinkEnd";
+		default:
+			return "";
+		}
 	}
 
 	// --- Drinking, on the stand-in's side ------------------------------------------------------------------------------

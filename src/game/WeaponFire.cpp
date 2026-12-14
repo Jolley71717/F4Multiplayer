@@ -313,7 +313,8 @@ namespace WeaponFire
 		// Our player's drink from water, as its graph tells it (ActionState.h): said to the other games as it starts, again
 		// while it lasts and as it ends. Under actionLock.
 		ActionState::Drinking      drinking;
-		std::uint32_t              drinksSaid = 0;  // starts and stops queued: the first few are logged
+		std::uint32_t              drinkRenewsSaid = 0;  // renewals queued: the first few are logged (every start and stop is)
+		constexpr std::uint32_t    DRINK_RENEWS_LOGGED = 12;
 		// Our player's legs play faster than this (units a second): they walk, and no drink goes on (MoveSync::START).
 		constexpr float            DRINK_WALK_SPEED = 25.0f;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> npcActions;
@@ -327,22 +328,24 @@ namespace WeaponFire
 			}
 		}
 
-		// Under actionLock: what ActionState says of our player's drink goes out with the other actions. Returns which say
-		// this was (0: nothing was queued), for the caller to log the first few outside the lock.
-		std::uint32_t QueueDrink(ActionState::Say a_say)
+		// Under actionLock: what ActionState says of our player's drink goes out with the other actions. Returns whether the
+		// caller logs it outside the lock: every start and stop, and only the first few renewals (they would hide the rest).
+		bool QueueDrink(ActionState::Say a_say)
 		{
 			if (a_say == ActionState::Say::kNothing || playerActions.size() >= MAX_PENDING_ACTIONS) {
-				return 0;
+				return false;
 			}
-			playerActions.push_back(a_say == ActionState::Say::kStart ? Protocol::ShotAction::kDrinkStart : Protocol::ShotAction::kDrinkStop);
-			return ++drinksSaid;
+			playerActions.push_back(a_say == ActionState::Say::kStop ? Protocol::ShotAction::kDrinkStop : Protocol::ShotAction::kDrinkStart);
+			return a_say != ActionState::Say::kRenew || ++drinkRenewsSaid <= DRINK_RENEWS_LOGGED;
 		}
 
-		void LogDrink(std::uint32_t a_said, ActionState::Say a_say, std::string_view a_why)
+		void LogDrink(bool a_log, ActionState::Say a_say, std::string_view a_why)
 		{
-			if (a_said != 0 && a_said <= 12) {
-				REX::INFO("WeaponFire: our player {} from water ({}): told to the other games", a_say == ActionState::Say::kStart ? "drinks" : "no longer drinks", a_why);
+			if (!a_log) {
+				return;
 			}
+			const auto what = a_say == ActionState::Say::kStart ? "drinks" : a_say == ActionState::Say::kRenew ? "still drinks" : "no longer drinks";
+			REX::INFO("WeaponFire: our player {} from water ({}): told to the other games", what, a_why);
 		}
 
 		std::atomic<bool>        logging{ false };
@@ -402,14 +405,14 @@ namespace WeaponFire
 				}
 			}
 			if (const auto drink = ActionState::DrinkOf(tag); drink != ActionState::Drink::kNone) {
-				auto          say = ActionState::Say::kNothing;
-				std::uint32_t said = 0;
+				auto say = ActionState::Say::kNothing;
+				bool log = false;
 				{
 					std::scoped_lock l{ actionLock };
 					say = ActionState::Heard(drinking, drink, std::chrono::steady_clock::now());
-					said = QueueDrink(say);
+					log = QueueDrink(say);
 				}
-				LogDrink(said, say, tag);
+				LogDrink(log, say, tag);
 			}
 			if (logging) {
 				std::scoped_lock l{ logLock };
@@ -658,21 +661,26 @@ namespace WeaponFire
 
 	namespace
 	{
-		// Each frame: our player's drink is told again while it lasts, and ended when they walk or their graph has said
-		// nothing of it for long (ActionState::Tick): an end the graph never announced leaves no stand-in drinking.
+		// Each frame: our player's drink is told again while it lasts, and ended as the activate key lets go of the water,
+		// as they walk, or when their graph has said nothing of it for long (ActionState::Tick). The graph never announces
+		// the end on the drinker's own game, so the key's handler's own state is read: loopingActivateRef (+0xA5C), kept
+		// by ActivateHandler's button slot (+DDF390, ID 2234876) from the press to the release (ActionState::Drinking).
 		void TickDrink()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
 			const bool moving = middle && middle->animationSpeed > DRINK_WALK_SPEED;
-			auto          say = ActionState::Say::kNothing;
-			std::uint32_t said = 0;
+			const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+			auto       say = ActionState::Say::kNothing;
+			auto       why = ActionState::Ended::kNot;
+			bool       log = false;
 			{
 				std::scoped_lock l{ actionLock };
-				say = ActionState::Tick(drinking, moving, std::chrono::steady_clock::now());
-				said = QueueDrink(say);
+				say = ActionState::Tick(drinking, moving, looping, std::chrono::steady_clock::now());
+				why = drinking.ended;
+				log = QueueDrink(say);
 			}
-			LogDrink(said, say, say == ActionState::Say::kStart ? "it lasts" : moving ? "they walk" : "their graph went quiet");
+			LogDrink(log, say, say == ActionState::Say::kStop ? ActionState::EndedName(why) : "it lasts");
 		}
 	}
 

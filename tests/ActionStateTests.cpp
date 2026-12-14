@@ -169,11 +169,11 @@ TEST("action state: a drink is said as it starts, again every second while it la
 	CHECK(ActionState::Heard(drinking, Drink::kBegin, START) == Say::kStart);
 	int starts = 0;
 	for (int ms = 16; ms < 5000; ms += 16) {
-		starts += ActionState::Tick(drinking, false, START + std::chrono::milliseconds(ms)) == Say::kStart;
+		starts += ActionState::Tick(drinking, false, true, START + std::chrono::milliseconds(ms)) == Say::kRenew;
 	}
 	CHECK(starts == 4);  // at 1, 2, 3 and 4 s
 	CHECK(ActionState::Heard(drinking, Drink::kEnd, START + 5s) == Say::kStop);
-	CHECK(ActionState::Tick(drinking, false, START + 6s) == Say::kNothing);
+	CHECK(ActionState::Tick(drinking, false, false, START + 6s) == Say::kNothing);
 	CHECK(ActionState::Heard(drinking, Drink::kEnd, START + 7s) == Say::kNothing);  // an end with no drink
 }
 
@@ -182,8 +182,8 @@ TEST("action state: a drink's tags that come by the loop say it no more often th
 	Drinking drinking;
 	int      starts = 0;
 	for (int ms = 0; ms < 5000; ms += 100) {
-		starts += ActionState::Heard(drinking, Drink::kBegin, START + std::chrono::milliseconds(ms)) == Say::kStart;
-		starts += ActionState::Tick(drinking, false, START + std::chrono::milliseconds(ms + 50)) == Say::kStart;
+		starts += ActionState::Heard(drinking, Drink::kBegin, START + std::chrono::milliseconds(ms)) != Say::kNothing;
+		starts += ActionState::Tick(drinking, false, true, START + std::chrono::milliseconds(ms + 50)) == Say::kRenew;
 	}
 	CHECK(starts == 5);
 }
@@ -192,8 +192,8 @@ TEST("action state: a drink whose end the graph never announced ends as the play
 {
 	Drinking walked;
 	CHECK(ActionState::Heard(walked, Drink::kBegin, START) == Say::kStart);
-	CHECK(ActionState::Tick(walked, true, START + 300ms) == Say::kStop);
-	CHECK(ActionState::Tick(walked, true, START + 316ms) == Say::kNothing);
+	CHECK(ActionState::Tick(walked, true, true, START + 300ms) == Say::kStop);
+	CHECK(ActionState::Tick(walked, true, true, START + 316ms) == Say::kNothing);
 	CHECK(!walked.on);
 
 	Drinking quiet;
@@ -201,7 +201,7 @@ TEST("action state: a drink whose end the graph never announced ends as the play
 	int  stops = 0;
 	auto stoppedAt = START;
 	for (int ms = 16; ms < 60000; ms += 16) {
-		if (ActionState::Tick(quiet, false, START + std::chrono::milliseconds(ms)) == Say::kStop) {
+		if (ActionState::Tick(quiet, false, false, START + std::chrono::milliseconds(ms)) == Say::kStop) {
 			++stops;
 			stoppedAt = START + std::chrono::milliseconds(ms);
 		}
@@ -209,6 +209,48 @@ TEST("action state: a drink whose end the graph never announced ends as the play
 	CHECK(stops == 1);
 	CHECK(stoppedAt - START >= ActionState::UNHEARD);
 	CHECK(stoppedAt - START < ActionState::UNHEARD + 100ms);
+	CHECK(quiet.ended == ActionState::Ended::kQuiet);
+	CHECK(walked.ended == ActionState::Ended::kWalked);
+}
+
+TEST("action state: a drink ends the frame the activate key lets go of the water, with no drinkEnd from the graph")
+{
+	// As on the rig: sips go on while the key is held, the graph never says drinkEnd, and the key's handler clears
+	// PlayerCharacter::loopingActivateRef on the release.
+	Drinking drinking;
+	CHECK(ActionState::Heard(drinking, Drink::kBegin, START) == Say::kStart);
+	CHECK(ActionState::Tick(drinking, false, false, START + 1ms) == Say::kNothing);  // the tag came before the handle was kept
+	int renewals = 0;
+	for (int ms = 16; ms < 6000; ms += 16) {
+		const auto now = START + std::chrono::milliseconds(ms);
+		if (ms % 800 == 0) {
+			renewals += ActionState::Heard(drinking, Drink::kBegin, now) == Say::kRenew;  // a sip
+		}
+		renewals += ActionState::Tick(drinking, false, true, now) == Say::kRenew;
+	}
+	CHECK(renewals == 5);
+	CHECK(drinking.on);
+	CHECK(ActionState::Tick(drinking, false, false, START + 6s) == Say::kStop);
+	CHECK(drinking.ended == ActionState::Ended::kLetGo);
+	CHECK(ActionState::Tick(drinking, false, false, START + 6s + 16ms) == Say::kNothing);
+	// The next drink starts afresh: it needs the handle seen again before a clear one ends it.
+	CHECK(ActionState::Heard(drinking, Drink::kBegin, START + 10s) == Say::kStart);
+	CHECK(drinking.ended == ActionState::Ended::kNot);
+	CHECK(ActionState::Tick(drinking, false, false, START + 10s + 16ms) == Say::kNothing);
+	CHECK(ActionState::Tick(drinking, false, true, START + 10s + 32ms) == Say::kNothing);
+	CHECK(ActionState::Tick(drinking, false, false, START + 10s + 48ms) == Say::kStop);
+}
+
+TEST("action state: only a drink's renewals are counted apart from its start and stop, which are always said")
+{
+	Drinking drinking;
+	CHECK(ActionState::Heard(drinking, Drink::kBegin, START) == Say::kStart);
+	CHECK(ActionState::Heard(drinking, Drink::kBegin, START + 500ms) == Say::kNothing);
+	CHECK(ActionState::Heard(drinking, Drink::kBegin, START + 1s) == Say::kRenew);
+	CHECK(ActionState::Tick(drinking, false, true, START + 2s) == Say::kRenew);
+	CHECK(ActionState::Heard(drinking, Drink::kEnd, START + 2500ms) == Say::kStop);
+	CHECK(drinking.ended == ActionState::Ended::kTag);
+	CHECK(std::string_view{ ActionState::EndedName(ActionState::Ended::kLetGo) } == "the activate key was let go");
 }
 
 TEST("action state: a stand-in drinks a moment past the last start it heard, so a lost stop ends and a lost start is made up")
