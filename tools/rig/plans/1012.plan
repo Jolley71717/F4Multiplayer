@@ -11,7 +11,7 @@
 # provisioner loads (WorkshopNPCScript.OnLoad) or is turned on, so the plan calls that function by console too (its own
 # PlaceAtMe of WorkshopCaravanBrahmin, SetActorRefOwner, alias and WorkshopLinkFollow link). No walk by the players: both
 # stand where they loaded, near each other, so Codsworth stays the host's to run and in both games' sight. His walk is
-# the game's own caravan package.
+# the game's own caravan package, which the plan has his AI look at again (evp) once the friend's copy stands.
 # Not asserted: the packs on the copy (placed from WorkshopCaravanBrahmin once the host's roll arrives within 2 s, else
 # from its template): watched with rolls show. Nor a hand-off of Codsworth to the friend.
 
@@ -62,7 +62,6 @@ log S host 'Spawns: sharing $B \(base [0-9A-F]{8}\) as (FF[0-9A-F]{6}), walking 
 expect host counter ledShared >= 1
 
 # ---- 1. the friend's game places a copy beside its Codsworth -------------------------------------------------------------------
-step copy
 until vm 'gap $S 0001CA7D' 'sameSpace=true' 10 -- the friend's game has a copy of it
 wait 3
 enduntil
@@ -82,7 +81,10 @@ set HY host 'gap 0001CA7D $B' 'at=\(-?[0-9]+,(-?[0-9]+),'
 
 # ---- 2. Codsworth walks the line: the brahmin goes with him, and its copy with the friend's Codsworth ---------------------------
 step walks
-wait 40
+dc host console '0001CA7D.evp' -- set-up: Codsworth's AI looked at again. AssignCaravanActorPUBLIC calls no EvaluatePackage, so the caravan alias's package waited for the game's next look (he stood still 40 s on the rig)
+until host 'gap 0001CA7D $HX $HY' 'gap=([3-9][0-9]{2}|[0-9]{4,})\.' 9 -- his walk under way, looked at every 10 s
+wait 10
+enduntil
 dc host gap 0001CA7D $HX $HY
 expect reply 'gap=([3-9][0-9]{2}|[0-9]{4,})\.' -- Codsworth walked his line (300 units or more)
 dc host gap $B 0001CA7D
