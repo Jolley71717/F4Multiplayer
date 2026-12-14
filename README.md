@@ -19,7 +19,7 @@ That doesn't mean it's thrown together. Every change goes through the same steps
 
 All of it is public here: the code, every change and its review in the pull requests, and a [design document](docs/DESIGN.md) that explains how each part syncs and why. Over 700 changes have gone through this so far. If something breaks, the [bug form](https://github.com/Jolley71717/F4Multiplayer/issues/new/choose) is the quickest way to get it fixed. The Nexus page carries the same section.
 
-**Berry Mentats.** The engine trace our in-game tests use to see what Fallout 4 itself runs is also its own mod now: [Berry Mentats](https://github.com/Jolley71717/BerryMentats), an F4SE plugin for mod authors that counts the game's own function calls and puts them in order while it runs. It is free on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580). You don't need it to play F4Multiplayer.
+**Berry Mentats.** Boost your Intelligence and see what's really alive inside your game. [Berry Mentats](https://github.com/Jolley71717/BerryMentats) is an F4SE plugin for mod authors that lets you watch the game's own code run and see what it's really doing. It grew out of the engine trace our in-game tests use, and it's free on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580). You don't need it to play F4Multiplayer.
 
 ## Playing together
 
