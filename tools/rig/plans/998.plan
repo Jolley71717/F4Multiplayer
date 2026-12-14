@@ -59,7 +59,9 @@ dc vm enginetrace clear
 walk vm -66176 88320 1 200 240 soft
 wait 3
 need vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' -- the friend swims (the scene: deep enough water)
-wait 3
+dc host anim $P
+expect reply 'swim=true [1-9][0-9]*/[1-9][0-9]*/0 ' -- taken to be in the swim, asked and taken, none given up (read at once: the friend's swim can end 5 to 6 s after the pad stops)
+wait 1
 dc vm enginetrace dump
 expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 expect vm has 'EngineTrace: Actor_Swim on calls=[1-9]' -- the friend's own game set its swim (the engine's water step)
@@ -68,8 +70,6 @@ expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 expect host has 'Puppets: $P asked to start swimming, as its owner swims: the action was taken' -- the stand-in's graph took ActionSwimStart
 expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]' -- an engine action performed on the stand-in
 report host 'EngineTrace: Actor_Swim on calls=' -- whether the host's own water step also ran the stand-in's swim setter (its move mode is written by the plugin first, so it should find no change)
-dc host anim $P
-expect reply 'swim=true [1-9][0-9]*/[1-9][0-9]*/0 ' -- taken to be in the swim, asked and taken, none given up
 
 # ---- 3. a drink while swimming: the friend looks down and holds A -------------------------------------------------------------------
 step drink
@@ -103,16 +103,18 @@ expect reply 'drink=false [1-9][0-9]*/[1-9][0-9]*/0 ' -- out of the drink again,
 
 # ---- 4. back to the bank: the swim ends, the stand-in is asked out of it -----------------------------------------------------------
 step swim-out
-until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 3 -- the friend still swims as the step starts (else walked back to the deep point)
-walk vm -66176 88320 1 200 240 soft
-wait 2
-enduntil
+# The probes go in before the friend is walked back to the deep point. Its swim can end 5 to 6 s after the pad stops, as it
+# floats up, so the stand-in's stop can come before a later clear.
 dc host enginetrace on Actor_PerformAction,Anim_ReevaluateGraphState
 dc host enginetrace only $P
 dc host enginetrace clear
 dc vm enginetrace on Actor_Swim
 dc vm enginetrace only 00000014
 dc vm enginetrace clear
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 3 -- the friend still swims as the step starts (else walked back to the deep point)
+walk vm -66176 88320 1 200 240 soft
+wait 2
+enduntil
 walk vm -65855 87544 1 120 240 soft
 wait 3
 need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- the friend is out of the water
