@@ -4,6 +4,7 @@
 
 #include "game/ActorTemplates.h"
 #include "game/BaseScripts.h"
+#include "game/BuiltUse.h"
 #include "game/BuiltWalk.h"
 #include "game/BuriedPieces.h"
 #include "game/ClickWatch.h"
@@ -11848,12 +11849,387 @@ namespace WorkshopSync
 			CraftingWorkshop::GET_WORKSHOP_CALL);
 	}
 
+	// ---- Using what someone built (BuiltUse.h) --------------------------------------------------------------------------
+	//
+	// Our player's E on a copy reaches the copy's builder's game, which presses its own piece, and our own switches' and
+	// built doors' open state reaches the others' copies. The game's own functions, read in 1.11.240's code:
+	namespace
+	{
+		// The switch test (+45B320): the base is an ACTI or a FURN whose keywords hold the form of the default object
+		// ActivatorIsSwitch (the default object at +30FA9A0, ID 4797868; its form at +20, ID 4797869). The grid's own
+		// readers ask it (+38D300 "breaks power", the propagation +3A6050, the event sink +37CE00).
+		constexpr REL::ID IS_SWITCH{ 2198378 };
+		// The open-close forms' activation handler (+304B40), what TESObjectACTI::Activate (+45B600, ID 2198384) calls
+		// after its sound. With no 3D, or one without the Open/Close sequences, it toggles the open flag (the extra flag
+		// bit 4) and, for a workshop item, sends TESOpenCloseEvent (+52DA30, ID 2201671) with the workbench's sink
+		// (+37CE00, ID 2194871) recomputing the grid for a switch (task +C4C280, ID 2229304). With them, it plays them and
+		// toggles the flag the same. Called with no activator, it runs no actor's part and no script's OnActivate.
+		constexpr REL::ID OPEN_CLOSE_ACTIVATE{ 2192791 };
+		// A press is taken from a friend standing at the piece (WorldSync's ACTIVATION_REACH): a report naming a piece far
+		// away would use it on their say-so.
+		constexpr float   PRESS_REACH = 1500.0f;
+		constexpr std::size_t MAX_PRESSES_QUEUED = 64;
+		constexpr auto    USE_TRACK_EVERY = std::chrono::seconds(5);
+		constexpr std::uint32_t USE_LOG_MAX = 40;
+
+		BuiltUse::Reporter usedReporter;  // our switches and built doors, their open state sent
+		BuiltUse::Mirror   usedMirror;    // friends' ones, their copies set as their games have them
+		std::mutex                 pressLock;
+		std::vector<std::uint32_t> pressInbox;  // our player's activations of runtime references, from the event's thread (under pressLock)
+		Clock::time_point          nextUseTrack{};
+		std::uint32_t              pressesSent = 0;      // presses on copies sent to their builder's game
+		std::uint32_t              pressesLocal = 0;     // presses on a copy whose use is each player's own (a seat, a terminal) or shared elsewhere
+		std::uint32_t              pressesUnread = 0;    // presses on a state piece's copy whose state couldn't be read: not sent
+		std::uint32_t              replaysPressed = 0;   // friends' presses on our pieces pressed by their stand-in
+		std::uint32_t              replaysToggled = 0;   // ...set to what their copy showed (through the game's handler)
+		std::uint32_t              replaysAlready = 0;   // ...that stood so already
+		std::uint32_t              replaysRefused = 0;   // ...refused (no piece of ours, a use that isn't shared, too far, no stand-in)
+		std::uint32_t              usedStatesSent = 0;
+		std::uint32_t              usedStatesReceived = 0;
+		std::uint32_t              usedLogged = 0;
+
+		class UseWatcher :
+			public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent& a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				const auto& target = a_event.objectActivated;
+				const auto& by = a_event.actionRef;
+				// The event is sent for every activation, before the game reads whether it's blocked (ActivateRef +5144B0 at
+				// +0x42B, ID 2201147): FactsOf reads that.
+				if (target && by && by->IsPlayerRef() && Protocol::IsRuntimeRef(target->GetFormID())) {
+					std::scoped_lock l{ pressLock };
+					if (pressInbox.size() < MAX_PRESSES_QUEUED) {
+						pressInbox.push_back(target->GetFormID());
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		UseWatcher useWatcher;
+
+		BuiltUse::Form FormOf(const RE::TESForm& a_base)
+		{
+			switch (a_base.GetFormType()) {
+			case RE::ENUM_FORM_ID::kACTI:
+				return BuiltUse::Form::kActivator;
+			case RE::ENUM_FORM_ID::kDOOR:
+				return BuiltUse::Form::kDoor;
+			case RE::ENUM_FORM_ID::kFURN:
+				return BuiltUse::Form::kFurniture;
+			case RE::ENUM_FORM_ID::kTERM:
+				return BuiltUse::Form::kTerminal;
+			case RE::ENUM_FORM_ID::kCONT:
+				return BuiltUse::Form::kContainer;
+			case RE::ENUM_FORM_ID::kLIGH:
+				return BuiltUse::Form::kLight;
+			case RE::ENUM_FORM_ID::kFLOR:
+				return BuiltUse::Form::kFlora;
+			case RE::ENUM_FORM_ID::kNPC_:
+				return BuiltUse::Form::kActor;
+			default:
+				return BuiltUse::Form::kOther;
+			}
+		}
+
+		bool IsSwitchBase(const RE::TESForm* a_base)
+		{
+			using is_switch_t = bool (*)(const RE::TESForm*);
+			static REL::Relocation<is_switch_t> isSwitch{ IS_SWITCH };
+			return a_base && isSwitch(a_base);
+		}
+
+		// What the game's data says of a reference (a copy's base is its piece's).
+		BuiltUse::Facts FactsOf(RE::TESObjectREFR& a_ref)
+		{
+			BuiltUse::Facts facts;
+			const auto      base = a_ref.GetObjectReference();
+			if (!base) {
+				return facts;
+			}
+			facts.form = FormOf(*base);
+			facts.isSwitch = IsSwitchBase(base);
+			facts.blocked = ActivationBlocked(&a_ref);
+			facts.workbench = IsWorkbenchAnchor(&a_ref);
+			return facts;
+		}
+
+		std::optional<bool> OpenOf(const RE::TESObjectREFR& a_ref)
+		{
+			return BuiltUse::IsOpen(static_cast<std::uint32_t>(std::to_underlying(RE::BGSOpenCloseForm::GetOpenState(&a_ref))));
+		}
+
+		void OpenCloseActivate(RE::TESObjectREFR& a_ref)
+		{
+			using activate_t = void (*)(RE::TESObjectREFR*, RE::TESObjectREFR*);
+			static REL::Relocation<activate_t> activate{ OPEN_CLOSE_ACTIVATE };
+			activate(&a_ref, nullptr);
+		}
+
+		bool UseLogDue()
+		{
+			if (usedLogged >= USE_LOG_MAX) {
+				return false;
+			}
+			++usedLogged;
+			return true;
+		}
+
+		// Our player's presses on copies, sent to their builder's game.
+		void SendPresses(Clock::time_point a_now)
+		{
+			std::vector<std::uint32_t> presses;
+			{
+				std::scoped_lock l{ pressLock };
+				presses.swap(pressInbox);
+			}
+			for (const auto id : presses) {
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
+				if (!ref) {
+					continue;
+				}
+				const auto key = KeyOfCopy(id);
+				const auto facts = FactsOf(*ref);
+				if (!key) {
+					// One of ours (our own game uses it), or nobody's: a state piece of ours is told to the others at the next poll.
+					if (BuiltUse::ReportsState(facts) && OwnPiece(*ref)) {
+						usedReporter.Track(id);
+					}
+					continue;
+				}
+				const auto use = BuiltUse::UseOf(facts);
+				const auto want = BuiltUse::WantOf(use, OpenOf(*ref));
+				if (!want) {
+					++(use == BuiltUse::Use::kState ? pressesUnread : pressesLocal);
+					continue;
+				}
+				const Protocol::Activation press{ 0, key->second, key->first, *want };
+				{
+					std::scoped_lock l{ outLock };
+					if (!outgoing.Push({ Protocol::Encode(press, Protocol::MessageType::kReportActivation), 0 })) {
+						continue;
+					}
+				}
+				if (use == BuiltUse::Use::kState) {
+					usedMirror.Pressed(*key, a_now);
+				}
+				++pressesSent;
+				if (UseLogDue()) {
+					REX::INFO("WorkshopSync: our player pressed {:08X}, a copy of {:08X}'s {:08X} ({}, want {}): sent to its builder's game", id, key->first, key->second,
+						BuiltUse::NameOf(use), static_cast<int>(*want));
+				}
+			}
+		}
+
+		// Our switches and built doors, from the workshop items each workbench lists.
+		void TrackOwnUsed()
+		{
+			for (const auto bench : PowerBenches()) {
+				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				if (!children) {
+					continue;
+				}
+				std::vector<std::uint32_t> ids;
+				for (const auto& child : children->linkedChildren) {
+					const auto ref = child.REFR.get();
+					if (ref && child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD && Protocol::IsRuntimeRef(ref->GetFormID()) && !usedReporter.Tracks(ref->GetFormID())) {
+						ids.push_back(ref->GetFormID());
+					}
+				}
+				for (const auto id : ids) {
+					if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) }; ref && OwnPiece(*ref) && BuiltUse::ReportsState(FactsOf(*ref))) {
+						usedReporter.Track(id);
+					}
+				}
+			}
+		}
+
+		struct UsedReporterEngine
+		{
+			std::optional<bool> Open(std::uint32_t a_id)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				if (!ref || !OwnPiece(*ref) || !BuiltUse::ReportsState(FactsOf(*ref))) {
+					return std::nullopt;
+				}
+				return OpenOf(*ref);
+			}
+		};
+
+		struct UsedMirrorEngine
+		{
+			RE::NiPointer<RE::TESObjectREFR> CopyOf(const BuiltUse::Key& a_key)
+			{
+				const auto it = copies.find(a_key);
+				auto       ref = it != copies.end() ? Live(it->second) : RE::NiPointer<RE::TESObjectREFR>{};
+				if (!ref || !IsCopy(ref.get()) || ref->IsDisabled() || !ref->Get3D() || !ref->GetParentCell() || !ref->GetParentCell()->IsAttached()) {
+					return {};
+				}
+				return ref;
+			}
+
+			std::optional<bool> Open(const BuiltUse::Key& a_key)
+			{
+				const auto ref = CopyOf(a_key);
+				return ref ? OpenOf(*ref) : std::nullopt;
+			}
+
+			// Plays its animation and sets its flag, and sends no event: no grid moves (+305A90, ID 2192798).
+			bool SetOpen(const BuiltUse::Key& a_key, bool a_open)
+			{
+				const auto ref = CopyOf(a_key);
+				if (!ref) {
+					return false;
+				}
+				RE::BGSOpenCloseForm::SetOpenState(ref.get(), a_open, false);
+				return true;
+			}
+		};
+
+		void BuiltUseFrame(Clock::time_point a_now)
+		{
+			SendPresses(a_now);
+			if (a_now >= nextUseTrack) {
+				nextUseTrack = a_now + USE_TRACK_EVERY;
+				TrackOwnUsed();
+			}
+			UsedReporterEngine reporterEngine;
+			for (auto& chunk : BuiltUse::Chunks(usedReporter.Poll(reporterEngine, a_now))) {
+				const auto count = chunk.size();
+				std::scoped_lock l{ outLock };
+				if (outgoing.Push({ Protocol::Encode(Protocol::BuiltStates{ 0, std::move(chunk) }, Protocol::MessageType::kReportBuiltStates), 0 })) {
+					usedStatesSent += static_cast<std::uint32_t>(count);
+				}
+			}
+			UsedMirrorEngine mirrorEngine;
+			usedMirror.Refresh(mirrorEngine, a_now);
+		}
+	}
+
+	void ApplyBuiltPress(const Protocol::Activation& a_press)
+	{
+		MainThread::Assert("WorkshopSync::ApplyBuiltPress");
+		const auto refuse = [&](std::string_view a_why) {
+			++replaysRefused;
+			if (UseLogDue()) {
+				REX::INFO("WorkshopSync: player {}'s press on our {:08X} refused: {}", a_press.playerId, a_press.refId, a_why);
+			}
+		};
+		const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_press.refId) };
+		if (a_press.builder == Protocol::BUILT_ELSEWHERE || !ref || !OwnPiece(*ref)) {
+			refuse("no piece we built at a workbench");
+			return;
+		}
+		const auto facts = FactsOf(*ref);
+		const auto use = BuiltUse::UseOf(facts);
+		const auto open = OpenOf(*ref);
+		const auto replay = BuiltUse::Decide(use, a_press.want, open);
+		if (BuiltUse::ReportsState(facts)) {
+			// Whatever comes of it, the presser's copy hears how ours stands at the next poll.
+			usedReporter.Track(a_press.refId);
+			usedReporter.Resend(a_press.refId);
+		}
+		if (replay == BuiltUse::Replay::kRefuse) {
+			refuse(std::format("its use is {} and the press asks for {}", BuiltUse::NameOf(use), static_cast<int>(a_press.want)));
+			return;
+		}
+		if (replay == BuiltUse::Replay::kAlready) {
+			++replaysAlready;
+			return;
+		}
+		const auto senderAt = RemotePlayers::PositionIn(a_press.playerId, ref->GetParentCell());
+		if (!senderAt || senderAt->GetDistance(ref->data.location) > PRESS_REACH) {
+			refuse("the presser isn't at it");
+			return;
+		}
+		// Their stand-in presses it, never our player: a script acts on whoever pressed it.
+		const RE::NiPointer<RE::Actor> standIn{ SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(a_press.playerId)) };
+		const bool standInHere = standIn && !standIn->IsDeleted() && standIn->Get3D() && standIn->GetParentCell() && ref->Get3D();
+		if (replay == BuiltUse::Replay::kPress) {
+			if (!standInHere) {
+				refuse("no stand-in of theirs at it");
+				return;
+			}
+			ref->ActivateRef(standIn.get(), nullptr, 0, false, false, false);
+			++replaysPressed;
+		} else {
+			// A state piece: the stand-in's press where it stands at it (the game's whole activation), else the game's own
+			// handler alone, which needs no 3D and runs no script. Either toggles it, and the grid follows.
+			if (standInHere) {
+				ref->ActivateRef(standIn.get(), nullptr, 0, false, false, false);
+			} else {
+				OpenCloseActivate(*ref);
+			}
+			++replaysToggled;
+		}
+		if (UseLogDue()) {
+			const auto after = OpenOf(*ref);
+			REX::INFO("WorkshopSync: player {}'s press on our {:08X} ({}) {} ({}), open {} -> {}", a_press.playerId, a_press.refId, BuiltUse::NameOf(use),
+				replay == BuiltUse::Replay::kPress ? "pressed by their stand-in" : "set", standInHere ? "by their stand-in" : "by the game's handler",
+				open ? (*open ? "yes" : "no") : "?", after ? (*after ? "yes" : "no") : "?");
+		}
+	}
+
+	void ApplyBuiltStates(const Protocol::BuiltStates& a_states)
+	{
+		for (const auto& entry : a_states.entries) {
+			usedMirror.Set(a_states.playerId, entry);
+		}
+		usedStatesReceived += static_cast<std::uint32_t>(a_states.entries.size());
+	}
+
+	std::string DescribeBuiltUse()
+	{
+		return std::format("builtUse: presses sent={} local={} unread={} | friends' presses pressed={} set={} already={} refused={} | states tracked={} sent={} received={} "
+						   "mirrored={} set={} dropped={}",
+			pressesSent, pressesLocal, pressesUnread, replaysPressed, replaysToggled, replaysAlready, replaysRefused, usedReporter.Size(), usedStatesSent, usedStatesReceived,
+			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped());
+	}
+
+	std::string DescribeBuiltUseOf(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref) {
+			return "error: no such reference";
+		}
+		const auto facts = FactsOf(*a_ref);
+		const auto open = OpenOf(*a_ref);
+		auto       out = std::format("{:08X}: use={} switch={} blocked={} open={}", a_ref->GetFormID(), BuiltUse::NameOf(BuiltUse::UseOf(facts)), facts.isSwitch,
+				  facts.blocked, open ? (*open ? "yes" : "no") : "none");
+		if (const auto key = KeyOfCopy(a_ref->GetFormID())) {
+			const auto want = usedMirror.WantOf(*key);
+			const auto power = mirror.Wanted(*key);
+			out += std::format(" copy of {:08X}'s {:08X} wantOpen={} wantPowered={}", key->first, key->second, want ? (*want ? "yes" : "no") : "none",
+				power ? (*power ? "yes" : "no") : "none");
+		} else if (OwnPiece(*a_ref)) {
+			using powered_t = bool (*)(RE::TESObjectREFR&);
+			static REL::Relocation<powered_t> isPowered{ IS_POWERED };
+			out += std::format(" ours tracked={} powered={}", usedReporter.Tracks(a_ref->GetFormID()), isPowered(*a_ref));
+		}
+		return out;
+	}
+
+	// Our copy of a piece of anyone's (its builder's reference ID), for the rig: the friend's game presses it.
+	std::string FindCopyForDev(std::uint32_t a_theirRef)
+	{
+		for (const auto& [key, copy] : copies) {
+			if (key.second == a_theirRef) {
+				return std::format("copy={:08X} builder={:08X}", copy.id, key.first);
+			}
+		}
+		return "error: no copy of that piece here";
+	}
+
 	void Install()
 	{
 		if (installed) {
 			return;
 		}
 		installed = true;
+		if (const auto source = RE::TESActivateEvent::GetEventSource()) {
+			source->RegisterSink(&useWatcher);
+		}
 		RE::Workshop::RegisterForItemPlaced(&placedSink);
 		RE::Workshop::RegisterForItemMoved(&movedSink);
 		RE::Workshop::RegisterForItemDestroyed(&destroyedSink);
@@ -11919,6 +12295,7 @@ namespace WorkshopSync
 		PutAwayFrame(now);
 		SettlersAwayFrame(now);
 		PowerFrame(now);
+		BuiltUseFrame(now);
 		DamageFrame(now);
 		ResourceFrame(now);
 		AuditFrame(now);
@@ -12106,6 +12483,12 @@ namespace WorkshopSync
 		refusedLive.clear();
 		reporter.Clear();
 		mirror.Clear();
+		usedReporter.Clear();
+		usedMirror.Clear();
+		{
+			std::scoped_lock l{ pressLock };
+			pressInbox.clear();
+		}
 		// The host's settlement figures were the session's: our workshop bar shows our own world's again.
 		numbersReporter.Forget();
 		numbersAnnouncer = {};
@@ -12222,6 +12605,8 @@ namespace WorkshopSync
 		// found or made after the load. The workbenches are looked for again.
 		reporter.SendAll();
 		mirror.Invalidate();
+		usedReporter.SendAll();
+		usedMirror.Invalidate();
 		damageReporter.SendAll();
 		damageMirror.Invalidate();
 		copiesLost.clear();
@@ -12268,6 +12653,8 @@ namespace WorkshopSync
 		reporter.Clear();
 		mirror.Invalidate();
 		damageReporter.Clear();
+		usedReporter.Clear();
+		usedMirror.Invalidate();
 		damageMirror.Invalidate();
 		copiesLost.clear();
 		graphsTold.Clear();  // the copies' graphs are made anew, and an address may come back for another
@@ -12395,6 +12782,7 @@ namespace WorkshopSync
 		reporter.SendAll();
 		damageReporter.SendAll();
 		resources.SendAll();
+		usedReporter.SendAll();
 	}
 
 	void OnPlayerLeft(std::uint32_t a_playerId)
