@@ -568,3 +568,35 @@ TEST("companion rules: an owner is beside our copy only in the same space and wi
 	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f }, std::nullopt));  // our copy is in no cell
 	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 100.0f }, copy));
 }
+
+TEST("companion rules: the follow check says where a companion stands to its player, and comes once after a new space")
+{
+	using CompanionRules::Along;
+	using CompanionRules::AlongWith;
+	using CompanionRules::FollowWatch;
+	using CompanionRules::Place;
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t VAULT = 0x0001F8A6;
+	const Place outside{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f };
+	CHECK(AlongWith(outside, Place{ 0, COMMONWEALTH, 1200.0f, 2000.0f, 100.0f }) == Along::kBeside);
+	CHECK(AlongWith(outside, Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY + 10.0f, 2000.0f, 100.0f }) == Along::kSameSpace);
+	CHECK(AlongWith(outside, Place{ VAULT, 0, 1000.0f, 2000.0f, 100.0f }) == Along::kElsewhere);  // left outside the door
+	CHECK(AlongWith(std::nullopt, outside) == Along::kUnknown);
+	CHECK(AlongWith(outside, std::nullopt) == Along::kUnknown);
+
+	FollowWatch watch;
+	const FollowWatch::Space street{ 0, COMMONWEALTH };
+	const FollowWatch::Space vault{ VAULT, 0 };
+	CHECK(!watch.Due(street, T0));  // the first space after a reset is only noted
+	CHECK(!watch.Due(street, T0 + 1min));
+	CHECK(!watch.Due(vault, T0 + 2min));  // through a door: due a while later
+	CHECK(!watch.Due(vault, T0 + 2min + CompanionRules::FOLLOW_CHECK_AFTER - 1s));
+	CHECK(watch.Due(vault, T0 + 2min + CompanionRules::FOLLOW_CHECK_AFTER));
+	CHECK(!watch.Due(vault, T0 + 3min));  // once
+	CHECK(!watch.Due(street, T0 + 4min));
+	CHECK(!watch.Due(vault, T0 + 4min + 1s));  // straight back in: the wait starts again
+	CHECK(watch.Due(vault, T0 + 4min + 1s + CompanionRules::FOLLOW_CHECK_AFTER));
+	watch.Reset();
+	CHECK(!watch.Due(street, T0 + 10min));  // a load: noted, not checked
+	CHECK(!watch.Due(street, T0 + 20min));
+}
