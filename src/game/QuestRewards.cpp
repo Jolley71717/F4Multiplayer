@@ -251,31 +251,27 @@ namespace QuestRewards
 			return &found->second;
 		}
 
-		// Our player's conversation: the line they or who they talk to say, if it gives a reward of a quest the session shares.
+		// Our player's conversation: the line they say, if it gives a reward of a quest the session shares.
+		//
+		// Who they talk to was meant to be watched too, through RE::MenuTopicManager::GetSingleton(). The CommonLibF4 of
+		// then read MenuControls' singleton there (game/Dialogue.cpp), so no speaker was ever seen; the Dear-Modding one
+		// reads the right one. Watching the speaker's lines has never run in a game: a change of its own, with a test of
+		// its own, not one a library switch brings in.
 		void WatchLines(Clock::time_point a_now)
 		{
 			if (lines.empty()) {
 				return;
 			}
-			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto topics = RE::MenuTopicManager::GetSingleton();
-			RE::NiPointer<RE::TESObjectREFR> speakerRef;
-			if (topics && topics->menuOpen) {
-				speakerRef = topics->speaker.get();
+			std::uint32_t info = 0;
+			const auto    line = Saying(RE::PlayerCharacter::GetSingleton(), info);
+			if (!line) {
+				return;
 			}
-			const auto speaker = speakerRef ? speakerRef->As<RE::Actor>() : nullptr;
-			for (RE::Actor* actor : { static_cast<RE::Actor*>(player), speaker }) {
-				std::uint32_t info = 0;
-				const auto    line = Saying(actor, info);
-				if (!line) {
-					continue;
-				}
-				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(line->quest);
-				if (!quest || !QuestSync::SharesHere(quest)) {
-					continue;
-				}
-				capture.Line(line->quest, info, line->wants, a_now);
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(line->quest);
+			if (!quest || !QuestSync::SharesHere(quest)) {
+				return;
 			}
+			capture.Line(line->quest, info, line->wants, a_now);
 		}
 
 		void Report(const RewardBook::Claimed& a_claimed, Clock::time_point a_now)

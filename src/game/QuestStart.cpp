@@ -12,12 +12,13 @@ namespace QuestStart
 	namespace
 	{
 		// 1.11.240, by Address Library ID (QuestStartRules.h: how each was read).
+		// The numbers are written out here for tools/addrcheck.ps1, which reads them from the source.
 		constexpr REL::ID ENSURE_STARTED{ 2207742 };  // TESQuest::EnsureQuestStarted(bool& a_starting, bool a_now) (+66B440)
 		constexpr REL::ID FILL_ALIASES{ 2207786 };    // TESQuest::FillAliases (+66EE80): called by it at +0x4F, with no event
 		constexpr REL::ID BEGIN_START_UP{ 2214209 };  // BGSStoryTeller::BeginStartUpQuest (+7FF280): called by it at +0x62
-		static_assert(ENSURE_STARTED.id() == QuestStartRules::ENSURE_STARTED);
-		static_assert(FILL_ALIASES.id() == QuestStartRules::FILL_ALIASES);
-		static_assert(BEGIN_START_UP.id() == QuestStartRules::BEGIN_START_UP);
+		static_assert(QuestStartRules::ENSURE_STARTED == 2207742);
+		static_assert(QuestStartRules::FILL_ALIASES == 2207786);
+		static_assert(QuestStartRules::BEGIN_START_UP == 2214209);
 
 		std::optional<bool> asRead;  // checked at the first start
 		std::uint32_t       asked = 0;
