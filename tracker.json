@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T13:19:34+00:00",
+ "updated": "2026-12-14T13:34:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1874,6 +1874,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Shipped in 0.16.1."
+  },
+  {
+   "id": "8h8br",
+   "title": "A companion told to wait and left behind can be taken over by another player's game nearby, where it wanders until its owner returns",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the companion audit; queued"
   },
   {
    "id": "8i16",
@@ -4440,6 +4448,14 @@
    "pr": 999
   },
   {
+   "id": "k3mpe",
+   "title": "If the server refuses a friend's recruit, the friend ends up with no companion: the game already dismissed their previous one",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the companion audit; queued"
+  },
+  {
    "id": "k3vb",
    "title": "Pre-rc review fixes: power armor loans and frames",
    "kind": "bug",
@@ -5480,6 +5496,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Found in a game test"
+  },
+  {
+   "id": "p4f8g",
+   "title": "A friend's choice in a shared quest stage that sends an affinity event changes the other player's nearby companions' opinion",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the companion audit; queued"
   },
   {
    "id": "p5n9",
@@ -7699,8 +7723,8 @@
    "title": "Drinking from sinks and open water isn't shown to the other player; swimming looks rough",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Swimming shipped in 0.29.13; drinking is rig-tested in PR 998 and ships in 0.30.0",
+   "stage": 5,
+   "note": "Swimming shipped in 0.29.13; drinking merged, ships in 0.30.0",
    "pr": 998
   },
   {
