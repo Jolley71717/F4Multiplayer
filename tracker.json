@@ -1,7 +1,7 @@
 {
  "release": "0.29.13",
  "known_issues": [],
- "updated": "2026-12-14T14:53:21+00:00",
+ "updated": "2026-12-14T15:04:58+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -139,8 +139,9 @@
    "title": "Crafting benches are hit or miss: pressing E shows the player in third person briefly, then lets go of the bench (GH #816)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Looked into: a watch for why a bench gave no menu, and one gap fixed",
+   "pr": 1006
   },
   {
    "id": "0jc5k",
@@ -1490,6 +1491,15 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 462
+  },
+  {
+   "id": "6k2ms",
+   "title": "The catch-up guard can hide a weapons or armor bench's menu after a long walk within 30 s of a friend's quest stage",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 3,
+   "note": "Found in an audit; fix reviewed",
+   "pr": 1006
   },
   {
    "id": "6khx",
