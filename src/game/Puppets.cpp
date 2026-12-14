@@ -1,5 +1,6 @@
 ﻿#include "game/Puppets.h"
 
+#include "game/ActionState.h"
 #include "game/AimPoint.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
@@ -228,6 +229,7 @@ namespace Puppets
 			std::chrono::steady_clock::time_point gaitAt{};
 			std::uint8_t                          appliedFlags = 0;  // flags whose animation events were sent (kInAir: a jump or fall told, not landed)
 			JumpTell::Air                         jumpAir;           // its friend's time off the ground by their states (JumpTell.h)
+			ActionState::Track                    swim;              // its graph asked into and out of the swim as its owner's state says (DriveAnimation)
 			std::chrono::steady_clock::time_point aiUntil{};        // the engine's own update (with AI) runs until then: furniture use (power armor) needs it
 			std::chrono::steady_clock::time_point nextIdleRefresh{};
 			std::chrono::steady_clock::time_point nextDrawAttempt{};
@@ -621,6 +623,7 @@ namespace Puppets
 						// before: DriveAnimation sends the sneak event again next frame if its owner's copy
 						// sneaks, and tests its start at once.
 						entry->appliedFlags = 0;
+						ActionState::Reset(entry->swim);
 						entry->nextResync = {};
 						entry->setOffCheck = {};
 					}
@@ -755,6 +758,72 @@ namespace Puppets
 		// Player stand-ins whose graph was found moving while they should stand, or the other way round, and
 		// put back (see DriveAnimation): for the dev status line.
 		std::atomic<std::uint64_t> standInResyncs{ 0 };
+
+		// Enters and leaves of the swim the graph refused (DriveAnimation), for the log's first lines.
+		std::atomic<std::uint32_t> actionAsks{ 0 };
+		// Asks the graph took: the first 50, then every 50th (a few for each swim); refused ones as MoveSync::Loggable.
+		std::atomic<std::uint32_t> actionsTaken{ 0 };
+
+		bool ActionLoggable(bool a_taken)
+		{
+			if (a_taken) {
+				const auto n = actionsTaken.fetch_add(1, std::memory_order_relaxed) + 1;
+				return n <= 50 || n % 50 == 0;
+			}
+			return MoveSync::Loggable(actionAsks.fetch_add(1, std::memory_order_relaxed) + 1);
+		}
+
+		// How an engine action asked of a puppet went.
+		enum class Performed : std::uint8_t
+		{
+			kNo,
+			kAction,  // the action's idles found an animation for its graph and state, and the graph took it
+			kEvent,   // not so, but the graph took the bare event
+		};
+
+		const char* PerformedName(Performed a_how)
+		{
+			switch (a_how) {
+			case Performed::kAction:
+				return "the action was taken";
+			case Performed::kEvent:
+				return "the action was not taken, its event was";
+			default:
+				return "neither the action nor its event was taken";
+			}
+		}
+
+		// Has the actor perform one of the game's actions, the way the engine does for its own actors: the action's idles
+		// pick the animation by the actor's graph and state. The bare event, if one is given, is sent when the graph did not
+		// take the action. Actor::PerformAction (+CD6C60 ID 2231177) builds the same action data at the same priority (2)
+		// as the swim setter (+CA5F90 ID 2230399) and hands it to the same performer (+DC0250 ID 2234273). It runs in the
+		// actor's update, where the engine performs its own actors' swim (the setter is called from Actor::Update, +C648A0
+		// ID 2229751, the slot Puppets' update stands in for), on whichever thread the engine updates that actor.
+		Performed PerformOrNotify(RE::Actor* a_actor, std::uint32_t a_action, const char* a_event)
+		{
+			// By form ID: the default object manager's lookup crashes the game (WeaponFire).
+			const auto action = RE::TESForm::GetFormByID<RE::BGSAction>(a_action);
+			if (action && a_actor->PerformAction(action, nullptr)) {
+				return Performed::kAction;
+			}
+			if (!a_event) {
+				return Performed::kNo;
+			}
+			return static_cast<RE::IAnimationGraphManagerHolder*>(a_actor)->NotifyAnimationGraphImpl(VariableName(a_event)) ? Performed::kEvent : Performed::kNo;
+		}
+
+		// What the log says of the swim on a puppet as it is asked in or out (DriveAnimation), so a rig run can tell a graph
+		// that never entered from one that never left: the actor's own move mode's swim bit (what the idles' IsSwimming
+		// reads, +5A0A80 ID 2203863), and the graph's iSyncSwimState (the performer writes it for the swim's actions,
+		// +CEC720 ID 2231477, and "none" says the graph has no such variable, as no person's graph in the game does).
+		std::string SwimSeen(RE::Actor* a_actor)
+		{
+			static const RE::BSFixedString& syncSwimVar = *new RE::BSFixedString{ "iSyncSwimState" };
+			const bool    bit = (static_cast<const RE::ActorState&>(*a_actor).moveMode & ActionState::MOVE_SWIMMING) != 0;
+			std::int32_t  sync = 0;
+			const bool    has = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor)->GetGraphVariableImplInt(syncSwimVar, sync);
+			return std::format("its swim bit {}, iSyncSwimState {}", bit ? 1 : 0, has ? std::to_string(sync) : std::string{ "none" });
+		}
 
 		// With AI off nothing feeds the animation graph, so we do: Speed/Direction every frame,
 		// moveStart/moveStop when the remote player starts or stops, and jump events when they
@@ -932,6 +1001,33 @@ namespace Puppets
 			const bool airToldNow = tell == JumpTell::Tell::kStart || tell == JumpTell::Tell::kFall || (airTold && tell != JumpTell::Tell::kLand);
 			const auto applied = static_cast<std::uint8_t>((motion.flags & ~Protocol::kInAir) | (airToldNow ? Protocol::kInAir : 0));
 
+			// Swimming (ActionState.h): a state its graph enters and leaves by an engine action, which nothing performed on an
+			// actor with no AI. The start is asked as its owner's state says it swims, and again while refused. The stop is
+			// asked once as it no longer does, as the action alone (the graph answers no to every stop, ActionState.h). Not before
+			// it has a graph. A mirrored NPC swims by its move mode alone (its state has no swim flag). Its own move mode is its
+			// owner's by now (written before the no-AI update), so the reevaluation the stop sets off finds IsSwimming false.
+			auto swim = a_puppet.swim;
+			if (kind.family != MirrorGait::Family::kNone) {
+				const bool swims = ActionState::Swims((motion.flags & Protocol::kSwimming) != 0, motion.moveMode);
+				if (const auto ask = ActionState::Next(swim, swims, now); ask != ActionState::Ask::kNothing) {
+					const bool enter = ask == ActionState::Ask::kEnter;
+					const bool inArmor = Equipment::InPowerArmor(a_actor);
+					const auto how = PerformOrNotify(a_actor, enter ? ActionState::SWIM_START : ActionState::SWIM_STOP,
+						enter ? ActionState::SwimStartEvent(humanoid, inArmor, (motion.flags & Protocol::kWeaponDrawn) != 0) : nullptr);
+					ActionState::Answer(swim, how != Performed::kNo);
+					if (enter) {
+						if (ActionLoggable(how != Performed::kNo)) {
+							REX::INFO("Puppets: {:08X} asked to start swimming, as its owner swims: {} (try {} of {}; owner's flag={} moveMode={:04X}; {})", a_actor->GetFormID(),
+								PerformedName(how), swim.tries, ActionState::MAX_TRIES, (motion.flags & Protocol::kSwimming) != 0 ? 1 : 0, motion.moveMode, SwimSeen(a_actor));
+						}
+					} else if (ActionLoggable(true)) {
+						// The graph's answer is logged as it came: a swim state's modifier takes the stop and answers no.
+						REX::INFO("Puppets: {:08X} asked to stop swimming, as its owner no longer does: ActionSwimStop performed, once (the graph answered {}; owner's moveMode={:04X}; {})",
+							a_actor->GetFormID(), how == Performed::kAction ? "taken" : "no, as its swim's modifiers take the stop", motion.moveMode, SwimSeen(a_actor));
+					}
+				}
+			}
+
 			// The animation runs at the speed the owner reported (the speed their own legs play), and only while the
 			// graph is in its moving state; it goes the way they go. Crouched with the weapon away, at the Speed the owner's
 			// own graph plays at that pace (Gait::GraphSpeed): the reported speed is far under it there, and slowed that
@@ -973,6 +1069,7 @@ namespace Puppets
 						entry->wayBackward = backward;
 						entry->wayRetell = wayRetell;
 						entry->sneakWeaponAway = sneakAway;
+						entry->swim = swim;
 						if (retellSneak) {
 							entry->sneakRetell = {};
 						}
@@ -1121,6 +1218,7 @@ namespace Puppets
 			// The graph is in its base state now, whatever it was told before (as for GraphRebuilt).
 			a_puppet.moving = false;
 			a_puppet.appliedFlags = 0;
+			ActionState::Reset(a_puppet.swim);
 			a_puppet.nextResync = {};
 			a_puppet.setOffCheck = {};
 			a_puppet.idleRelease = {};
@@ -1132,6 +1230,7 @@ namespace Puppets
 				if (const auto entry = Find(a_actor)) {
 					entry->moving = false;
 					entry->appliedFlags = 0;
+					ActionState::Reset(entry->swim);
 					entry->nextResync = {};
 					entry->setOffCheck = {};
 					entry->idleRelease = {};
@@ -2825,6 +2924,7 @@ namespace Puppets
 				// Its graph is in its base state again, or still standing where it was held: what DriveAnimation sent before
 				// is sent again (the sneak) and tested (the start) as it follows its target once more.
 				entry->appliedFlags = 0;
+				ActionState::Reset(entry->swim);
 				entry->nextResync = {};
 				entry->setOffCheck = {};
 				Restart(*entry);  // it glides on from where it was left standing
@@ -2881,6 +2981,7 @@ namespace Puppets
 				// for one a blow here put down (not laid down by us: RemotePlayers' KnockedDown), whose graph played the same pose.
 				entry->moving = false;
 				entry->appliedFlags = 0;
+				ActionState::Reset(entry->swim);
 				entry->nextResync = {};
 				entry->setOffCheck = {};
 				entry->idleRelease = {};
@@ -3042,6 +3143,7 @@ namespace Puppets
 			// half a second on (0.8.7-rc1 soak: moving=true, Speed=312, legs still).
 			entry->moving = false;
 			entry->appliedFlags = 0;
+			ActionState::Reset(entry->swim);
 			entry->nextResync = {};
 			entry->setOffCheck = {};
 			entry->idleRelease = {};
@@ -3187,6 +3289,14 @@ namespace Puppets
 					list.push_back(sent.second);
 				}
 			}
+			// The swim start's bare events (ActionState.h, PerformOrNotify). The stop is never sent bare.
+			for (const bool person : { false, true }) {
+				for (const bool armor : { false, true }) {
+					for (const bool weaponOut : { false, true }) {
+						list.push_back(ActionState::SwimStartEvent(person, armor, weaponOut));
+					}
+				}
+			}
 			std::vector<Entry> table;
 			for (const auto name : list) {
 				if (name) {
@@ -3288,6 +3398,8 @@ namespace Puppets
 		// put on its path rather than glided, and the Direction its legs were last given from the way it went (-1 none).
 		out += std::format(" drive={} gliding={} driveErr={:.1f} placements={} legs={:.2f}", GetDrive() == Drive::kGlide ? "glide" : "place", puppet.drive.started,
 			puppet.driveError, puppet.placements, puppet.legs.direction.value_or(-1.0f));
+		// The swim its graph was asked into (ActionState.h): whether it is taken to be in, then asks/taken/given up.
+		out += std::format(" swim={} {}/{}/{}", puppet.swim.in, puppet.swim.asks, puppet.swim.taken, puppet.swim.giveUps);
 		return out + " " + DescribeAim(a_actor);
 	}
 
