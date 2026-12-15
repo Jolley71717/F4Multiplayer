@@ -1,7 +1,7 @@
 {
- "release": "0.30.1",
+ "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-15T20:13:26+00:00",
+ "updated": "2026-12-15T23:24:29+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1389,8 +1389,8 @@
    "title": "Sync limits that mods can pass (tints, body sliders, overlays, head parts, settlers, settlements, supply lines)",
    "kind": "feature",
    "priority": 2,
-   "stage": 6,
-   "note": "In 0.31.0-rc1, gate and long playtest next",
+   "stage": 7,
+   "note": "Shipped in 0.31.0",
    "pr": 1025
   },
   {
@@ -5440,6 +5440,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Found in passing: one unit test takes about a minute on every PC"
+  },
+  {
+   "id": "n9zi9",
+   "title": "Dedicated server: shared settlements, power, stores and workshop storage (GitHub 1024)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "nbeo",
