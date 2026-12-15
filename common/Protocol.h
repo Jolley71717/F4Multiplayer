@@ -1251,7 +1251,7 @@ namespace Protocol
 	// sends one as it lists the workbench and whenever its supply lines change; the server keeps the latest per workbench
 	// from its keeper alone and tells the others (a joiner, all of them after the owner table). None: no supply lines there.
 	// A settlement's supply-line network: never more than the other settlements, some fifty in the base game and its DLC and
-	// more with settlement mods. 64 up to 0.30, 256 from 1.0 (as many as MAX_HOST_SETTLEMENTS).
+	// more with settlement mods. 64 up to 0.30, 256 from 0.31.0 (as many as MAX_HOST_SETTLEMENTS).
 	inline constexpr std::size_t MAX_BENCH_LINKS = 256;
 
 	struct BenchLinks
@@ -1588,21 +1588,21 @@ namespace Protocol
 	// parts (hair, eyes, beard, scars, ...), the complexion, sculpting sliders (by region and by
 	// morph), bone sculpting, make-up and skin tints, and the body shape triangle. The others build
 	// their stand-in's look from it.
-	// Head parts: a vanilla face has about a dozen, and hair, scar and face-extra mods add more. 24 up to 0.30, 64 from 1.0.
+	// Head parts: a vanilla face has about a dozen, and hair, scar and face-extra mods add more. 24 up to 0.30, 64 from 0.31.0.
 	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 64;
 	inline constexpr std::size_t MAX_FACE_SLIDERS = 256;
 	inline constexpr std::size_t MAX_FACE_MORPHS = 256;
 	inline constexpr std::size_t MAX_FACE_BONES = 256;
 	// A face's tint layers (makeup, skin details). A makeup mod (LooksMenu Customization Compendium) gives a race hundreds
 	// of templates, and a face edited with it holds a layer for many of them. Up to 0.30 the count was one byte and the
-	// limit 96, which cut such a face's makeup off. From 1.0 the count is two bytes and the limit
+	// limit 96, which cut such a face's makeup off. From 0.31.0 the count is two bytes and the limit
 	// 512 (twelve bytes a layer, 6 KB at most). A game from before it never joins one that sends them.
 	inline constexpr std::size_t MAX_FACE_TINTS = 512;
 	// LooksMenu's body sliders (F4EE body morphs), for players who have it: a morph's name as BodySlide
 	// built it into the body's meshes, and its strength. Only that many, with names that long, travel; a
 	// value is brought into the range below (LooksMenu's own sliders stay well inside it), so a modified
 	// game cannot stretch a friend's stand-in out of shape in every game. CBBE alone has some 120 sliders and outfit mods add
-	// their own, so up to 0.30's 128 (a one-byte count) a heavily edited body lost the last ones by name. From 1.0
+	// their own, so up to 0.30's 128 (a one-byte count) a heavily edited body lost the last ones by name. From 0.31.0
 	// the count is two bytes and the limit 512 (about 35 KB at most).
 	inline constexpr std::size_t MAX_BODY_MORPHS = 512;
 	inline constexpr std::size_t MAX_BODY_MORPH_NAME = 64;
@@ -1610,7 +1610,7 @@ namespace Protocol
 	// LooksMenu's overlays (tattoos, face and body paint: F4EE overlays), for players who have it: a template's ID as an
 	// overlay mod's json names it, laid over the skin at a priority with a tint and a placement. Only that many, with IDs
 	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it). 64 with
-	// a one-byte count up to 0.30, 256 with a two-byte count from 1.0 (about 45 KB at most).
+	// a one-byte count up to 0.30, 256 with a two-byte count from 0.31.0 (about 45 KB at most).
 	inline constexpr std::size_t MAX_OVERLAYS = 256;
 	inline constexpr std::size_t MAX_OVERLAY_TEMPLATE = 128;
 	inline constexpr float       MAX_OVERLAY_UV = 10.0f;
@@ -6343,7 +6343,7 @@ namespace Protocol
 	// the others each change and a joiner all of them, and forgets them all when the host's game leaves or loads (bench 0).
 	// A friend's game offers workshop mode's Command on those at that settlement (a job for one is a request the host's
 	// game judges: SettlerRequests.h), not only on the settlers its own save holds.
-	// A settlement holds about twenty in the base game, and population mods raise that past a hundred. 64 up to 0.30, 512 from 1.0
+	// A settlement holds about twenty in the base game, and population mods raise that past a hundred. 64 up to 0.30, 512 from 0.31.0
 	// (2 KB at most). More is cut, in the host's order.
 	inline constexpr std::size_t MAX_BENCH_SETTLERS = 512;
 
@@ -6399,7 +6399,7 @@ namespace Protocol
 	// shows those settlements in the caravan menu (a supply line's or a move's list), and the host's rank where workshop mode
 	// asks for its player's (a supply line needs Local Leader): the host's game does the work, so its player's perk counts.
 	// The base game and its DLC have about fifty, and settlement mods add their own. 128 with a one-byte count up to 0.30,
-	// 256 with a two-byte count from 1.0 (as many as the server's tables keep, SettlerRoster::MAX_BENCHES).
+	// 256 with a two-byte count from 0.31.0 (as many as the server's tables keep, SettlerRoster::MAX_BENCHES).
 	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 256;
 
 	struct HostSettlements

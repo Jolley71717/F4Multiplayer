@@ -205,7 +205,7 @@ TEST("protocol: a face carries at most MAX_OVERLAYS overlays, and none with a te
 	CHECK(decoded->overlays.front().templateId == "Tattoo000");
 	CHECK(bytes.size() < 64 * 1024);  // bounded, whatever a modified game reports
 
-	// A count past the limit, as a modified game might send, refuses the face. The count is two bytes (from 1.0).
+	// A count past the limit, as a modified game might send, refuses the face. The count is two bytes (from 0.31.0).
 	auto over = Protocol::Encode(PlainFace(), MT::kReportFace);
 	REQUIRE(over[over.size() - 2] == 0);  // the overlay count is last
 	REQUIRE(over.back() == 0);

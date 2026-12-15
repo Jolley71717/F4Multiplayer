@@ -218,7 +218,7 @@ TEST("protocol: a face carries at most MAX_BODY_MORPHS sliders, and none with a 
 	CHECK(decoded->bodyMorphs.front().name == "Slider000");
 	CHECK(bytes.size() < 64 * 1024);  // bounded, whatever a modified game reports
 
-	// A count past the limit, as a modified game might send, refuses the face. The count is two bytes (from 1.0).
+	// A count past the limit, as a modified game might send, refuses the face. The count is two bytes (from 0.31.0).
 	auto over = Protocol::Encode(PlainFace(), MT::kReportFace);
 	over.resize(over.size() - 6);  // the skin and the overlay count follow the sliders
 	REQUIRE(over[over.size() - 2] == 0);
