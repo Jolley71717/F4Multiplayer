@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T10:19:15+00:00",
+ "updated": "2026-12-15T11:03:06+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1389,9 +1389,9 @@
    "title": "Sync limits that mods can pass (tints, body sliders, overlays, head parts, settlers, settlements, supply lines)",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "The raised limits move to their own PR for the 1.0 branch",
-   "pr": 1020
+   "stage": 3,
+   "note": "Raised limits reviewed, for the 1.0 branch",
+   "pr": 1021
   },
   {
    "id": "5q4bm",
