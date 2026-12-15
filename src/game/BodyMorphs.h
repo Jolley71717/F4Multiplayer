@@ -30,8 +30,9 @@ namespace BodyMorphs
 	// A read or a stand-in's sets the VM has not answered by then (the scripts lagging, or BodyGen missing) are given up.
 	constexpr auto ANSWER_TIMEOUT = std::chrono::seconds(5);
 	// At most this many slider names are asked about in one read: BodyGen also lists morphs other mods set under their
-	// own keywords, and each name is a call.
-	constexpr std::size_t MAX_NAMES_ASKED = 2 * Protocol::MAX_BODY_MORPHS;
+	// own keywords, and each name is a Papyrus call that must answer within ANSWER_TIMEOUT. 256, as when the wire carried
+	// 128 sliders. It does not grow with Protocol::MAX_BODY_MORPHS, so a read never waits on a thousand calls.
+	constexpr std::size_t MAX_NAMES_ASKED = 256;
 
 	// Whether a slider name can travel: whole (it is a morph in the body's meshes, so a cut name would be another
 	// morph or none), and plain text.
