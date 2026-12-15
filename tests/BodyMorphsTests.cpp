@@ -65,6 +65,11 @@ TEST("body morphs: a read keeps at most as many sliders as the wire carries")
 	const auto collected = BodyMorphs::Collect(read);
 	REQUIRE(collected.size() == Protocol::MAX_BODY_MORPHS);
 	CHECK(collected.front().name == "Slider000");
+	std::size_t cut = 0;
+	BodyMorphs::Collect(read, &cut);
+	CHECK(cut == 40);
+	BodyMorphs::Collect(Morphs{ { "Arms", 0.5f } }, &cut);
+	CHECK(cut == 0);
 }
 
 // ---- when reads go -------------------------------------------------------------------

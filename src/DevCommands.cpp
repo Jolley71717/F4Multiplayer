@@ -372,8 +372,23 @@ namespace DevCommands
 		// them. It lists each layer with a value above 0 (its template id, kind, value, and colour and swatch for a palette
 		// layer) and counts all of them. Read on a friend's own player and on their stand-in here, it shows whether their
 		// makeup reached the stand-in's face.
+		//
+		// tints pad <n>. Puts n blank layers (strength 0, on our race's templates our face does not use) ahead of our own
+		// in the face we send, as a makeup mod's face holds them, so our real makeup sits past position n. Our own
+		// character is not changed. `tints pad 0` turns it off. The next face check sends the padded face.
 		std::string Tints(std::string_view a_args)
 		{
+			if (a_args.starts_with("pad")) {
+				std::uint32_t count = 0;
+				const auto    number = a_args.substr(3);
+				const auto    begin = number.data() + number.find_first_not_of(' ');
+				if (number.find_first_not_of(' ') == std::string_view::npos ||
+					std::from_chars(begin, number.data() + number.size(), count).ec != std::errc{}) {
+					return "error: usage: tints pad <n>";
+				}
+				const auto added = Face::SetDevTintPad(count);
+				return count == 0 ? "tints pad: off" : std::format("tints pad: {} blank layers go ahead of our own (asked {})", added, count);
+			}
 			const auto ref = LookupRef(a_args);
 			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 			const auto npc = actor ? actor->GetNPC() : nullptr;

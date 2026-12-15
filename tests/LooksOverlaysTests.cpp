@@ -100,6 +100,9 @@ TEST("overlays: a read keeps at most as many as the wire carries, the lowest pri
 	const auto collected = LooksOverlays::Collect(read);
 	REQUIRE(collected.size() == Protocol::MAX_OVERLAYS);
 	CHECK(collected.front().priority == static_cast<std::int32_t>(100 - (Protocol::MAX_OVERLAYS + 19)));
+	std::size_t cut = 0;
+	LooksOverlays::Collect(read, &cut);
+	CHECK(cut == 20);
 }
 
 TEST("overlays: a friend's overlay goes to Overlays.Add with the tint it was read with")
