@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:46:41+00:00",
+ "updated": "2026-12-15T05:54:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5832,6 +5832,14 @@
    "stage": 7,
    "note": "Much closer now; small leftovers tracked separately",
    "pr": 213
+  },
+  {
+   "id": "q9z3k",
+   "title": "Joiner sees distant ground as a flat blurred white plane and whiter fog than the host",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0; cause not known yet"
   },
   {
    "id": "qbtl",
