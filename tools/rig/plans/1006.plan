@@ -16,7 +16,7 @@
 # commands the shared workshop's plans use (wsreport place, then the engine's own finish steps with wsfinish for the host's; the
 # friend's goes to the host as a build request, as a build in its workshop mode does). The host opens Sanctuary's workshop once
 # first (workshop enter, then exit, as steps.sh's shared workshop steps do), as the host's game makes its workshop data then and
-# refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench from about 230 units out (turnto at its origin,
+# refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench from about 130 units out (turnto at its origin,
 # repeated until `controls` says the crosshair is on the bench and the HUD offers it, so a press made off the bench is a
 # set-up fault and never counts against the bench. Aimed at its origin from its foot, the crosshair landed on the floor),
 # then the pad's A to use it (the pad stays plugged in. Unplugged, the next A came before the game took the pad back, and was lost). The menu is closed by its hide message, said as set-up: neither the pad's B, Esc nor Tab closed it reliably on the rig, on the shipped 0.30.0 build too, and a probe showed the hide leaves both games with normal controls and a player who walks. The host never saves.
@@ -72,14 +72,14 @@ step own
 dc host focus
 dc vm focus
 repeat 5
-walkto host $HB 1 230 30 soft -- each press from about 230 units out, where a look at the bench's origin is about 27 degrees down and reaches it (rig: from 370 units out it looked over, from the foot onto the floor). A player further out walks up to it here
-walkto vm $VB 1 230 30 soft
+walkto host $HB 1 130 30 soft -- each press from about 130 units out, where a look at the bench's origin is about 26 degrees down and reaches it (rig: from 180 units out or more it looked over, from the foot onto the floor). A player further out walks up to it here
+walkto vm $VB 1 130 30 soft
 until host 'controls' 'pick=$HB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it (each faces the bench it built)
-dc host turnto $HB 300 -- a look at the bench's origin, from about 230 units out about 27 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
+dc host turnto $HB 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
 enduntil
 until vm 'controls' 'pick=$VB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
-dc vm turnto $VB 300 -- a look at the bench's origin, from about 230 units out about 27 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
+dc vm turnto $VB 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
 enduntil
 dc host pad button a -- a real press of activate
@@ -95,7 +95,7 @@ expect reply 'open=([^E ]|E[^x ])*( |$)' -- the host's bench menu is closed
 dc vm menus
 expect reply 'open=([^E ]|E[^x ])*( |$)' -- and the friend's
 wait 5 -- the exit idle
-walkrel host host 110 180 20 soft -- back out from the bench. The exit leaves a player at the bench's foot, where a look at its origin is about 44 degrees down and the crosshair lands on the floor. About 230 units out it is about 27 degrees, and the press reaches the bench (rig probe 7)
+walkrel host host 110 180 20 soft -- back out from the bench. The exit leaves a player at the bench's foot, where a look at its origin is about 44 degrees down and the crosshair lands on the floor. The walk up at the next press brings the player back in to about 130 units
 walkrel vm vm 110 180 20 soft
 endrepeat
 expect host count 'BenchWatch: our E at bench $HB .*: its menu opened \(' >= 4 -- the host's E at its own bench opened the menu (one miss allowed: an E that hit nothing leaves no line)
@@ -114,14 +114,14 @@ wait 2
 dc host focus
 dc vm focus
 repeat 5
-walkto host $HV 1 230 30 soft -- each press from about 230 units out, where a look at the bench's origin is about 27 degrees down and reaches it (rig: from 370 units out it looked over, from the foot onto the floor). A player further out walks up to it here
-walkto vm $VH 1 230 30 soft
+walkto host $HV 1 130 30 soft -- each press from about 130 units out, where a look at the bench's origin is about 26 degrees down and reaches it (rig: from 180 units out or more it looked over, from the foot onto the floor). A player further out walks up to it here
+walkto vm $VH 1 130 30 soft
 until host 'controls' 'pick=$HV qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it (each faces the other's bench)
-dc host turnto $HV 300 -- a look at the bench's origin, from about 230 units out about 27 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
+dc host turnto $HV 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
 enduntil
 until vm 'controls' 'pick=$VH qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
-dc vm turnto $VH 300 -- a look at the bench's origin, from about 230 units out about 27 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
+dc vm turnto $VH 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
 enduntil
 dc host pad button a
@@ -137,7 +137,7 @@ expect reply 'open=([^E ]|E[^x ])*( |$)' -- the host's bench menu is closed
 dc vm menus
 expect reply 'open=([^E ]|E[^x ])*( |$)' -- and the friend's
 wait 5
-walkrel host host 110 180 20 soft -- back out from the bench. The exit leaves a player at the bench's foot, where a look at its origin is about 44 degrees down and the crosshair lands on the floor. About 230 units out it is about 27 degrees, and the press reaches the bench (rig probe 7)
+walkrel host host 110 180 20 soft -- back out from the bench. The exit leaves a player at the bench's foot, where a look at its origin is about 44 degrees down and the crosshair lands on the floor. The walk up at the next press brings the player back in to about 130 units
 walkrel vm vm 110 180 20 soft
 endrepeat
 expect host count 'BenchWatch: our E at bench $HV .*: its menu opened \(' >= 4 -- the host's E at the friend's bench opened the menu
@@ -147,21 +147,21 @@ report both 'BenchWatch: '
 
 # ---- 5. the same bench: the host presses E at its own bench while the friend is in it ----------------------------------------------
 step same
-walkto host $HB 1 230 60 soft -- the host walks up to its own bench, where the friend now stands, to about 230 units out, where a look at the bench reaches it
+walkto host $HB 1 130 60 soft -- the host walks up to its own bench, where the friend now stands, to about 130 units out, where a look at the bench reaches it
 wait 2
 dc host focus
 dc vm focus
 repeat 3
-walkto host $HB 1 230 30 soft -- each press from about 230 units out, where a look at the bench's origin is about 27 degrees down and reaches it (rig: from 370 units out it looked over, from the foot onto the floor). A player further out walks up to it here
-walkto vm $VH 1 230 30 soft
+walkto host $HB 1 130 30 soft -- each press from about 130 units out, where a look at the bench's origin is about 26 degrees down and reaches it (rig: from 180 units out or more it looked over, from the foot onto the floor). A player further out walks up to it here
+walkto vm $VH 1 130 30 soft
 until vm 'controls' 'pick=$VH qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it (the friend faces its copy of the host's bench)
-dc vm turnto $VH 300 -- a look at the bench's origin, from about 230 units out about 27 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
+dc vm turnto $VH 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
 enduntil
 dc vm pad button a -- the friend in first
 wait 7
 until host 'controls' 'pick=$HB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
-dc host turnto $HB 300 -- a look at the bench's origin, from about 230 units out about 27 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
+dc host turnto $HB 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
 enduntil
 dc host pad button a -- the host's E at the same bench while the friend is in it (the host's game: the friend's stand-in is never seated in a bench, so this tells what the host's game shows)
@@ -176,7 +176,7 @@ expect reply 'open=([^E ]|E[^x ])*( |$)' -- the host's bench menu is closed
 dc vm menus
 expect reply 'open=([^E ]|E[^x ])*( |$)' -- and the friend's
 wait 5
-walkrel host host 110 180 20 soft -- back out from the bench. The exit leaves a player at the bench's foot, where a look at its origin is about 44 degrees down and the crosshair lands on the floor. About 230 units out it is about 27 degrees, and the press reaches the bench (rig probe 7)
+walkrel host host 110 180 20 soft -- back out from the bench. The exit leaves a player at the bench's foot, where a look at its origin is about 44 degrees down and the crosshair lands on the floor. The walk up at the next press brings the player back in to about 130 units
 walkrel vm vm 110 180 20 soft
 endrepeat
 report both 'BenchWatch: our E at bench' -- what each game made of a bench the other player is in (not asserted: the engine's answer is the evidence)
