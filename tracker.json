@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T08:22:45+00:00",
+ "updated": "2026-12-15T08:28:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2788,8 +2788,9 @@
    "title": "High Heels framework (Nexus mod 39850): a friend's heel height isn't shown on their stand-in",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Cause found: HHS reads the stand-in's biped before its clothes are in; fix being written"
+   "stage": 3,
+   "note": "PR 1019 reviewed; rig test next",
+   "pr": 1019
   },
   {
    "id": "c8i6",
