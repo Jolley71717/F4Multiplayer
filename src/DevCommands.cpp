@@ -10,6 +10,8 @@
 
 #include <random>
 
+#include "game/ActivateWatch.h"
+#include "game/BenchWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "game/EngineTrace.h"
@@ -3333,6 +3335,13 @@ namespace DevCommands
 			return MemoryLounger::Describe();
 		}
 
+		// benchwatch: our player's ways into crafting benches since the game started, by how each ended (the menu, or why
+		// none came), and the last one (BenchWatch).
+		std::string BenchWatchCommand(std::string_view)
+		{
+			return BenchWatch::Describe();
+		}
+
 		// pathto <actorHex> <refHex> [speed 0-1]: the actor walks (0) or runs (1, the default) to the reference on its own AI,
 		// by Papyrus Actor.PathToReference (latent: the VM runs it until the actor arrives or gives up). For the rig: a
 		// companion recruited by console never follows its player, so a run of theirs is asked for this way.
@@ -5570,9 +5579,19 @@ namespace DevCommands
 					off += std::format("{}{}", off.empty() ? "" : ",", name);
 				}
 			}
+			// The activate handler's own state (0x38 bytes, made in PlayerControls' constructor +DDCCB0, ID 2234820; mirrored in
+			// tools/engine-audit/types/F4MPTypes.h as ActivateHandler_F4MP). Its button handler (+DDF390, ID 2234876, then
+			// +DE0E40, ID 2234894) activates on the release only if it saw the press begin (pressSeen, +30), and it notes the
+			// begin only while inQuickContainer (+18) is clear. A tap lost after a crafting bench is read here.
+			std::string activate = "?";
+			if (const auto handler = reinterpret_cast<const std::byte*>(controls->activateHandler)) {
+				const auto byteAt = [&](std::size_t a_offset) { return static_cast<int>(std::to_integer<std::uint8_t>(handler[a_offset])); };
+				activate = std::format("pick={} qc={} pressSeen={} holdDone={} exitHoldDone={} holdActed={} grabHeld={} disableLayer={}", ActivateWatch::CrosshairRef(), byteAt(0x18), byteAt(0x30), byteAt(0x31),
+					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
+			}
 			const auto& d = controls->data;
-			return std::format("player: polling={} held={} block={} handlersOff={} move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
-				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
+			return std::format("player: polling={} held={} block={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
+				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
 		}
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
@@ -5623,6 +5642,13 @@ namespace DevCommands
 			const auto map = RE::ControlMap::GetSingleton();
 			if (!map) {
 				return "error: no control map";
+			}
+			// controls watch [seconds]: each press and release of the next seconds (10 by default) logged with what the player's
+			// input gate and activate handler made of it (ActivateWatch.h), for a tap lost after a crafting bench.
+			if (a_args.starts_with("watch")) {
+				const auto rest = a_args.substr(5);
+				const int  seconds = rest.empty() ? 10 : std::atoi(std::string{ rest }.c_str());
+				return ActivateWatch::Arm(seconds);
 			}
 			auto out = std::format("stack={}", ContextStack());
 			if (a_args == "workshop") {
@@ -6163,6 +6189,7 @@ namespace DevCommands
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
+			Entry{ "benchwatch", BenchWatchCommand },
 			Entry{ "pathto", PathTo },
 			Entry{ "papyrus", CallPapyrus },
 			Entry{ "scriptping", ScriptPingCommand },

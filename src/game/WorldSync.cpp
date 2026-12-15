@@ -11,6 +11,7 @@
 #include "game/DamageHold.h"
 #include "game/Dialogue.h"
 #include "game/DeathReports.h"
+#include "game/BenchWatch.h"
 #include "game/AmbushShare.h"
 #include "game/BlockerShare.h"
 #include "game/CombatReactions.h"
@@ -1622,6 +1623,7 @@ namespace WorldSync
 				const auto& by = a_event.actionRef;
 				if (by && by->IsPlayerRef()) {
 					QuestSync::OnPlayerActivated();  // a menu it opens (a workbench, a bobblehead's inspection) is our player's (CatchUpMenus)
+					BenchWatch::OnPlayerActivated(target.get());  // an E at a crafting bench is watched until its menu opens (GitHub #816)
 					// With the dev channel on, every activation of our player's is said: what a rig's E landed on (a door, a friend's
 					// stand-in in front of it, an NPC) tells a press the game took from one at something else. A press at nothing
 					// raises no event.

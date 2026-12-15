@@ -155,6 +155,31 @@ namespace RE
 	static_assert(offsetof(ObjectBindPolicy_F4MP, attachedEntries) == 0x48);
 	static_assert(sizeof(ObjectBindPolicy_F4MP) == 0x50);
 
+	// ActivateHandler's own fields past PlayerInputHandler (CommonLibF4 declares the class with none). Allocated at 0x38 bytes
+	// and zeroed field by field in PlayerControls' constructor (+DDCCB0, ID 2234820). An overlay for reading: the plugin's
+	// `controls` readout (DevCommands.cpp) reads the same offsets.
+	struct ActivateHandler_F4MP
+	{
+		std::byte pad00[0x18];       // 00 PlayerInputHandler (vtable, BSInputEventUser's enable flag, data)
+		bool      inQuickContainer;  // 18 ShouldHandleEvent (+DE24C0, ID 2234913) takes QCTakeItem only while set, and +DE0E40 (ID 2234894) notes no press begin while set
+		std::byte pad19[0xF];        // 19
+		void*     disableLayer;      // 28 the "Activation Handler Disable" input layer, made and released by +DDF390 (ID 2234876)
+		bool      pressSeen;         // 30 set at a press's begin by +DE0E40, which activates (+DDF000) on the release only while set
+		bool      holdDone;          // 31 the hold past the hold time was acted on in this press (+DE0E40)
+		bool      exitHoldDone;      // 32 the power armor exit hold was looked at in this press (+DE0E40)
+		bool      holdActed;         // 33 a hold acted in this press, so the release activates nothing (+DE0E40)
+		bool      grabHeld;          // 34 the held-object branch of +DDF390 is under way
+		std::byte pad35[0x3];        // 35
+	};
+	static_assert(offsetof(ActivateHandler_F4MP, inQuickContainer) == 0x18);
+	static_assert(offsetof(ActivateHandler_F4MP, disableLayer) == 0x28);
+	static_assert(offsetof(ActivateHandler_F4MP, pressSeen) == 0x30);
+	static_assert(offsetof(ActivateHandler_F4MP, holdDone) == 0x31);
+	static_assert(offsetof(ActivateHandler_F4MP, exitHoldDone) == 0x32);
+	static_assert(offsetof(ActivateHandler_F4MP, holdActed) == 0x33);
+	static_assert(offsetof(ActivateHandler_F4MP, grabHeld) == 0x34);
+	static_assert(sizeof(ActivateHandler_F4MP) == 0x38);
+
 	// One entry of a combat group's target list (no RTTI name; the engine's own name for it is CombatTarget). Entries are
 	// 0xD0 bytes apart: CombatGroup::AddTarget (+E922A0, ID 2238104) grows the list by that and the target selector's pick
 	// (+EE8D00, ID 2240429) steps by it. Plugin: src/game/NpcSync.cpp (CombatTargetEntry).
