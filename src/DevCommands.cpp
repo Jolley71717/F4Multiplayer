@@ -367,6 +367,42 @@ namespace DevCommands
 			return out;
 		}
 
+		// tints <refHex>. The tint layers (face makeup, dirt, freckles) on the actor's base NPC, read only, as Face sends
+		// them. It lists each layer with a value above 0 (its template id, kind, value, and colour and swatch for a palette
+		// layer) and counts all of them. Read on a friend's own player and on their stand-in here, it shows whether their
+		// makeup reached the stand-in's face.
+		std::string Tints(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			const auto npc = actor ? actor->GetNPC() : nullptr;
+			if (!npc) {
+				return "error: usage: tints <actorRefHex>";
+			}
+			const auto data = npc->tintingData;
+			if (!data) {
+				return std::format("{:08X} base {:08X}: no tint layers", ref->GetFormID(), npc->GetFormID());
+			}
+			std::size_t all = 0;
+			std::string shown;
+			for (const auto entry : data->entriesA) {
+				if (!entry) {
+					continue;
+				}
+				++all;
+				if (entry->tintingValue == 0) {
+					continue;
+				}
+				const auto kind = static_cast<int>(entry->GetType());
+				shown += std::format(" {}:k{}:v{}", entry->idLink, kind, entry->tintingValue);
+				if (kind == 1) {
+					const auto p = static_cast<RE::BGSCharacterTint::PaletteEntry*>(entry);
+					shown += std::format(":c{:08X}:s{}", p->tintingColor, p->swatchID);
+				}
+			}
+			return std::format("{:08X} base {:08X}: {} tint layers, shown with a value:{}", ref->GetFormID(), npc->GetFormID(), all, shown.empty() ? " none" : shown);
+		}
+
 		// node <refHex> <name>. One named node of the reference's 3D, read only. It gives the node's local translate (where
 		// it sits in its parent's frame), local scale and world translate. High Heels System lifts a character by
 		// COM_Override's local z, so `node <ref> COM_Override` reads 0 with no lift. Read on a stand-in and on its friend's
@@ -6134,6 +6170,7 @@ namespace DevCommands
 			Entry{ "turnto", TurnTo },
 			Entry{ "nodes", Nodes },
 			Entry{ "node", Node },
+			Entry{ "tints", Tints },
 			Entry{ "gunparts", GunParts },
 			Entry{ "key", KeyPress },
 			Entry{ "focus", Focus },

@@ -4440,7 +4440,14 @@ namespace RemotePlayers
 			// Told to the game as loaded again once dressed (StandInLoaded.h). Mods that change a character's look (High Heels
 			// System's lift) look at it at its load event, when it was still naked.
 			if (dressing.put != StandInGear::Put::kNone) {
-				StandInLoaded::Dressed(remote.loadTold, now);
+				std::vector<std::uint32_t> armor;
+				for (const auto item : Outfit(remote, dress)) {
+					if (const auto form = RE::TESForm::GetFormByID(item); form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO) {
+						armor.push_back(item);
+					}
+				}
+				std::ranges::sort(armor);
+				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), dressing.put == StandInGear::Put::kApply);
 			}
 			if (StandInLoaded::Pending(remote.loadTold) &&
 				StandInLoaded::Due(remote.loadTold, actor->Get3D() != nullptr, Equipment::BipedHolds(actor, Outfit(remote, dress)), now)) {

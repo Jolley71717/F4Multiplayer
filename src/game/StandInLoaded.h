@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
 // When a friend's stand-in is told to the game as loaded again, once it is dressed (RemotePlayers). The send is the
 // engine's own, the call the game makes as a reference's 3D comes in (Equipment::SendLoaded, +52D9A0, ID 2201668).
@@ -33,11 +35,18 @@ namespace StandInLoaded
 		std::uint64_t                    dressings = 0;  // dressings put on the stand-in
 		std::uint64_t                    told = 0;       // the dressing the last event was sent for
 		std::optional<Clock::time_point> dressedAt;      // when the last dressing was put on
+		std::vector<std::uint32_t>       armor;          // the armor of the last dressing, sorted
 	};
 
-	// A dressing was put on the stand-in now (its clothes given and equipped, or changed while it was dressed).
-	inline void Dressed(State& a_state, Clock::time_point a_now)
+	// A dressing was put on the stand-in now, a_armor being the armor in it (sorted). A fresh one (its clothes given to an
+	// emptied stand-in) always counts. A change put on over what it wears counts only when its armor differs from the last
+	// dressing's, so a gun or a grenade changed alone sends nothing.
+	inline void Dressed(State& a_state, Clock::time_point a_now, std::vector<std::uint32_t> a_armor, bool a_fresh)
 	{
+		if (!a_fresh && a_armor == a_state.armor) {
+			return;
+		}
+		a_state.armor = std::move(a_armor);
 		++a_state.dressings;
 		a_state.dressedAt = a_now;
 	}
