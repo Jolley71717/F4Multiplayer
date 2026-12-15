@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T06:28:56+00:00",
+ "updated": "2026-12-15T06:30:10+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5724,11 +5724,11 @@
   },
   {
    "id": "phspd",
-   "title": "A friend hears the station a player's Pip-Boy radio is playing, from their stand-in",
+   "title": "A friend hears what a player's Pip-Boy plays: radio stations and audio holotapes, from their stand-in",
    "kind": "feature",
    "priority": 3,
    "stage": 0,
-   "note": "Requested in live play on 0.30.0"
+   "note": "Requested in live play on 0.30.0: radio and holotapes"
   },
   {
    "id": "pjlk",
