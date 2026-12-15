@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <format>
 
 namespace ActivateWatch
@@ -35,6 +36,24 @@ namespace ActivateWatch
 			return std::format("qc={} seen={} hold={} exitHold={} acted={} on={}", b(0x18), b(0x30), b(0x31), b(0x32), b(0x33), b(0x08));
 		}
 
+		// What the crosshair is on: the pick data (+30F9FF8, ID 4797738) read by its accessor (+9942B0, ID 2219544), which the
+		// activate handler (+DDF390, +DE0E40) reads to choose what a press activates. "none" with the bench ahead is aim.
+		std::string Pick()
+		{
+			static REL::Relocation<void**>                                           pickData{ REL::ID(4797738) };
+			static REL::Relocation<std::uint32_t* (*)(void*, std::uint32_t*)> getPick{ REL::ID(2219544) };
+			if (!*pickData) {
+				return "nodata";
+			}
+			std::uint32_t raw = 0;
+			getPick(*pickData, &raw);
+			RE::ObjectRefHandle handle;
+			static_assert(sizeof(handle) == sizeof(raw));
+			std::memcpy(&handle, &raw, sizeof(raw));
+			const auto ref = handle.get();
+			return ref ? std::format("{:08X}", ref->GetFormID()) : "none";
+		}
+
 		std::string Gate()
 		{
 			const auto controls = RE::PlayerControls::GetSingleton();
@@ -43,7 +62,7 @@ namespace ActivateWatch
 			// +DDBE50 reads the player's +130 & 0x1E0000 (the sit state) as one of its conditions
 			const auto sit = player ? (*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::byte*>(player) + 0x130) & 0x1E0000) >> 17 : 99u;
 			const auto menus = GameStop::MenuMode();
-			return std::format("menus={} block={} pipboy={}{}{} sit={}", menus ? *menus : 99u, controls ? controls->blockPlayerInput : false,
+			return std::format("pick={} menus={} block={} pipboy={}{}{} sit={}", Pick(), menus ? *menus : 99u, controls ? controls->blockPlayerInput : false,
 				pipboy && pipboy->pipboyOpening ? "o" : "-", pipboy && pipboy->pipboyClosing ? "c" : "-",
 				pipboy ? static_cast<int>(pipboy->loweringReason.underlying()) : 99, sit);
 		}
@@ -112,5 +131,13 @@ namespace ActivateWatch
 		lines = 0;
 		until = (Clock::now() + std::chrono::seconds(seconds)).time_since_epoch().count();
 		return std::format("watching presses and releases for {} s (at most {} lines, ActivateWatch: in the plugin log)", seconds, MAX_LINES);
+	}
+}
+
+namespace ActivateWatch
+{
+	std::string CrosshairRef()
+	{
+		return Pick();
 	}
 }

@@ -5514,7 +5514,7 @@ namespace DevCommands
 			std::string activate = "?";
 			if (const auto handler = reinterpret_cast<const std::byte*>(controls->activateHandler)) {
 				const auto byteAt = [&](std::size_t a_offset) { return static_cast<int>(std::to_integer<std::uint8_t>(handler[a_offset])); };
-				activate = std::format("qc={} pressSeen={} holdDone={} exitHoldDone={} holdActed={} grabHeld={} disableLayer={}", byteAt(0x18), byteAt(0x30), byteAt(0x31),
+				activate = std::format("pick={} qc={} pressSeen={} holdDone={} exitHoldDone={} holdActed={} grabHeld={} disableLayer={}", ActivateWatch::CrosshairRef(), byteAt(0x18), byteAt(0x30), byteAt(0x31),
 					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
 			}
 			const auto& d = controls->data;

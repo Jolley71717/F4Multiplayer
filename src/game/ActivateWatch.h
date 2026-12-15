@@ -22,6 +22,9 @@ namespace ActivateWatch
 	// At plugin load, with the dev channel on only. False when the slot doesn't hold 1.11.240's function.
 	bool Install();
 
+	// What the crosshair is on, as the activate handler reads it: a form id, "none", or "nodata" before a game is loaded.
+	std::string CrosshairRef();
+
 	// Dev channel: log for a_seconds (1 to 60), at most 400 lines. Returns what it did.
 	std::string Arm(int a_seconds);
 }
