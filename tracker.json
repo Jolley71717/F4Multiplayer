@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T08:37:12+00:00",
+ "updated": "2026-12-15T08:56:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6566,6 +6566,14 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "t75zn",
+   "title": "A stand-in's face shape may read different from the friend's own",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Filed from the 2026-12-15 play session; check by reading face values on both sides"
   },
   {
    "id": "t7ak",
