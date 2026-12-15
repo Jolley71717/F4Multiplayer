@@ -44,9 +44,10 @@ class DropStore
 public:
 	struct Limits
 	{
-		std::size_t lying = 1024;                           // items lying in the session at once
+		std::size_t lying = 4096;                           // items lying in the session at once (1024 up to 0.30)
 		std::size_t taken = Protocol::MAX_DROP_RECORD;      // takes remembered (for a taker's reload); the oldest go first
-		std::size_t perOwner = 256;                         // items one player's game may have lying at once
+		std::size_t perOwner = 1024;                        // items one player's game may have lying at once (256 up to 0.30, which
+		                                                    // a player reached, and their oldest drops then vanished)
 	};
 
 	enum class Outcome : std::uint8_t
