@@ -160,6 +160,8 @@ wait 1
 enduntil
 dc vm pad button a -- the friend in first
 wait 7
+walkrel host vm 300 47 60 soft -- the host goes round to the bench's side. The friend in the bench stands at its front, between it and a player coming from the front (rig, run j: from yaw 317 the crosshair landed on the friend's stand-in every time), so the bench faces about 137 degrees and its side is about 47
+walkto host $HB 1 130 30 soft -- and walks up from that side to about 130 units out, where a look at the bench passes the friend by
 until host 'controls' 'pick=$HB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
 dc host turnto $HB 300 -- a look at the bench's origin, from about 130 units out about 26 degrees down, which put the crosshair on the bench every time on the rig. turnto's aim at the bound's centre looked nearly level, over it
 wait 1
