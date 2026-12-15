@@ -16,8 +16,8 @@
 # commands the shared workshop's plans use (wsreport place, then the engine's own finish steps with wsfinish for the host's; the
 # friend's goes to the host as a build request, as a build in its workshop mode does). The host opens Sanctuary's workshop once
 # first (workshop enter, then exit, as steps.sh's shared workshop steps do), as the host's game makes its workshop data then and
-# refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench (turnto at a level 20 degrees
-# down, repeated until `controls` says the crosshair is on the bench and the HUD offers it, so a press made off the bench is a
+# refuses a friend's build before it. Every other move is real: the walks, each player turned to the bench (turnto aimed at the middle of its 3D,
+# repeated until `controls` says the crosshair is on the bench and the HUD offers it, so a press made off the bench is a
 # set-up fault and never counts against the bench. Aimed at its origin from its foot, the crosshair landed on the floor),
 # then the pad's A to use it (the pad stays plugged in. Unplugged, the next A came before the game took the pad back, and was lost). The menu is closed by its hide message, said as set-up: neither the pad's B, Esc nor Tab closed it reliably on the rig, on the shipped 0.30.0 build too, and a probe showed the hide leaves both games with normal controls and a player who walks. The host never saves.
 # The weapons bench (workbenchWeaponsA, 0017B3A4) opens ExamineMenu, the menu the catch-up guard watches.
@@ -73,11 +73,11 @@ dc host focus
 dc vm focus
 repeat 5
 until host 'controls' 'pick=$HB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it (each faces the bench it built)
-dc host turnto $HB 300 20 -- a level look, 20 degrees down. Aimed at the bench's origin from its foot, turnto pitches about 44 degrees and puts the crosshair on the floor. On the rig every press made that way opened nothing, and every press with the crosshair on the bench opened it, short or long
+dc host turnto $HB 300 aim -- the camera pointed at the middle of the bench's 3D (its world bound's centre), from any distance. A fixed pitch can't do that: from the start spot 20 degrees looked over the bench, and from its foot the bench's origin, 44 degrees down, put the crosshair on the floor
 wait 1
 enduntil
 until vm 'controls' 'pick=$VB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
-dc vm turnto $VB 300 20 -- a level look, 20 degrees down. Aimed at the bench's origin from its foot, turnto pitches about 44 degrees and puts the crosshair on the floor. On the rig every press made that way opened nothing, and every press with the crosshair on the bench opened it, short or long
+dc vm turnto $VB 300 aim -- the camera pointed at the middle of the bench's 3D (its world bound's centre), from any distance. A fixed pitch can't do that: from the start spot 20 degrees looked over the bench, and from its foot the bench's origin, 44 degrees down, put the crosshair on the floor
 wait 1
 enduntil
 dc host pad button a -- a real press of activate
@@ -111,11 +111,11 @@ dc host focus
 dc vm focus
 repeat 5
 until host 'controls' 'pick=$HV qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it (each faces the other's bench)
-dc host turnto $HV 300 20 -- a level look, 20 degrees down. Aimed at the bench's origin from its foot, turnto pitches about 44 degrees and puts the crosshair on the floor. On the rig every press made that way opened nothing, and every press with the crosshair on the bench opened it, short or long
+dc host turnto $HV 300 aim -- the camera pointed at the middle of the bench's 3D (its world bound's centre), from any distance. A fixed pitch can't do that: from the start spot 20 degrees looked over the bench, and from its foot the bench's origin, 44 degrees down, put the crosshair on the floor
 wait 1
 enduntil
 until vm 'controls' 'pick=$VH qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
-dc vm turnto $VH 300 20 -- a level look, 20 degrees down. Aimed at the bench's origin from its foot, turnto pitches about 44 degrees and puts the crosshair on the floor. On the rig every press made that way opened nothing, and every press with the crosshair on the bench opened it, short or long
+dc vm turnto $VH 300 aim -- the camera pointed at the middle of the bench's 3D (its world bound's centre), from any distance. A fixed pitch can't do that: from the start spot 20 degrees looked over the bench, and from its foot the bench's origin, 44 degrees down, put the crosshair on the floor
 wait 1
 enduntil
 dc host pad button a
@@ -145,13 +145,13 @@ dc host focus
 dc vm focus
 repeat 3
 until vm 'controls' 'pick=$VH qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it (the friend faces its copy of the host's bench)
-dc vm turnto $VH 300 20 -- a level look, 20 degrees down. Aimed at the bench's origin from its foot, turnto pitches about 44 degrees and puts the crosshair on the floor. On the rig every press made that way opened nothing, and every press with the crosshair on the bench opened it, short or long
+dc vm turnto $VH 300 aim -- the camera pointed at the middle of the bench's 3D (its world bound's centre), from any distance. A fixed pitch can't do that: from the start spot 20 degrees looked over the bench, and from its foot the bench's origin, 44 degrees down, put the crosshair on the floor
 wait 1
 enduntil
 dc vm pad button a -- the friend in first
 wait 7
 until host 'controls' 'pick=$HB qc=1' 10 -- set-up check: the crosshair is on the bench and the HUD offers it
-dc host turnto $HB 300 20 -- a level look, 20 degrees down. Aimed at the bench's origin from its foot, turnto pitches about 44 degrees and puts the crosshair on the floor. On the rig every press made that way opened nothing, and every press with the crosshair on the bench opened it, short or long
+dc host turnto $HB 300 aim -- the camera pointed at the middle of the bench's 3D (its world bound's centre), from any distance. A fixed pitch can't do that: from the start spot 20 degrees looked over the bench, and from its foot the bench's origin, 44 degrees down, put the crosshair on the floor
 wait 1
 enduntil
 dc host pad button a -- the host's E at the same bench while the friend is in it (the host's game: the friend's stand-in is never seated in a bench, so this tells what the host's game shows)
