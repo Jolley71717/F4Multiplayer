@@ -1,7 +1,7 @@
 {
  "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-15T23:27:43+00:00",
+ "updated": "2026-12-15T23:48:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -621,6 +621,14 @@
    "stage": 7,
    "note": "",
    "pr": 763
+  },
+  {
+   "id": "2eoo4",
+   "title": "A settler the host dresses shows its own roll's gear in a friend's game",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "2gx2",
@@ -3207,6 +3215,14 @@
    "note": "Fixed and shipped."
   },
   {
+   "id": "dvnd5",
+   "title": "Settlements share at most 32 run-time settlers with friends (the 512 limit raised in 0.31.0 is never reached)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "dy667",
    "title": "A large black shape covered part of the host's view at the Vault 111 platform (0.25.0 session; cause unknown, maybe not the mod)",
    "kind": "bug",
@@ -4911,8 +4927,9 @@
    "title": "Armor and clothes a player puts on their companion don't show on the companion in a friend's game (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Looking into it: a friend's copy of a companion is never given the owner's gear, by an old rule. Reproducing it on the test PCs."
+   "stage": 2,
+   "note": "Reproduced on 0.31.0: the friend's copy never shows gear handed to a companion. The fix is in review, changes asked for.",
+   "pr": 1028
   },
   {
    "id": "kxpzg",
