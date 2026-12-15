@@ -1,7 +1,7 @@
 {
- "release": "0.30.0",
+ "release": "0.30.1",
  "known_issues": [],
- "updated": "2026-12-15T11:43:29+00:00",
+ "updated": "2026-12-15T12:44:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -139,8 +139,8 @@
    "title": "Crafting benches are hit or miss: pressing E shows the player in third person briefly, then lets go of the bench (GH #816)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged into main (d8901c2f01) for 0.30.1",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1006
   },
   {
@@ -748,8 +748,8 @@
    "title": "Settlements: the host's builds don't show for the other player when building together (Nexus, 0.17.0)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; ships in 0.30.1",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1000
   },
   {
@@ -1580,8 +1580,8 @@
    "title": "The catch-up guard can hide a weapons or armor bench's menu after a long walk within 30 s of a friend's quest stage",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged into main (d8901c2f01) for 0.30.1",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1006
   },
   {
@@ -2797,8 +2797,8 @@
    "title": "Look mods that act as a character loads (High Heels lift) miss a friend's stand-in, which only gets its clothes a moment later",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged; the High Heels lift shows on a friend's stand-in in both directions (tested in a game)",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1019
   },
   {
@@ -3181,6 +3181,14 @@
    "stage": 3,
    "note": "Reviewed; waits for 0.31.0 and a rig run",
    "pr": 1014
+  },
+  {
+   "id": "dsy7h",
+   "title": "A friend's stand-in spawned right after a long move got no 3D for 15 s until the watchdog rebuilt it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "dta6",
@@ -3874,8 +3882,8 @@
    "title": "A host settler's pack brahmin on a supply line is invisible in the joiner's game (GH #813)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged: a supply line's pack brahmin is shared walking beside its provisioner (0.30.1)",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1012
   },
   {
@@ -4773,8 +4781,8 @@
    "title": "Concord (When Freedom Calls): the Deathclaw's manhole doesn't open in the joiner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; ships in 0.30.1",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1017
   },
   {
@@ -5869,8 +5877,8 @@
    "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; ships in 0.30.1",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1007
   },
   {
@@ -7010,8 +7018,8 @@
    "title": "LooksMenu Compendium makeup doesn't show on a friend's character (GitHub #751)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: the makeup goes out in the next 0.30 patch",
+   "stage": 7,
+   "note": "Shipped in 0.30.1",
    "pr": 1020
   },
   {
