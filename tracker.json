@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:38:29+00:00",
+ "updated": "2026-12-15T05:46:41+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5997,9 +5997,9 @@
    "id": "qy2x",
    "title": "Stand-in shows a forward run for 0.2-0.45 s at the start of a back move after standing up",
    "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reopened from live play on 0.30.0: a friend's strafe shows as a forward or backward run, in or out of power armor",
    "pr": 728
   },
   {
