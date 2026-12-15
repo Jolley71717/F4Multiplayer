@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T06:23:17+00:00",
+ "updated": "2026-12-15T06:28:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5721,6 +5721,14 @@
    "stage": 7,
    "note": "Fixed in 0.7.3 and 0.9.0",
    "desc": "A player reported crashes when picking up from some containers and when using terminals such as the Red Rocket one, with no crash log. This was one bug in builds before 0.7.3 that affected containers with linked objects and terminals alike. We fixed it in 0.7.3 and hardened it further in 0.9.0, and could not make a current build crash. If it still happens, please update and send a crash log from Buffout 4 or Addictol."
+  },
+  {
+   "id": "phspd",
+   "title": "A friend hears the station a player's Pip-Boy radio is playing, from their stand-in",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Requested in live play on 0.30.0"
   },
   {
    "id": "pjlk",
