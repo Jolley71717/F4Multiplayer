@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T06:31:39+00:00",
+ "updated": "2026-12-15T06:33:57+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1522,6 +1522,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "6bkeg",
+   "title": "Workshop menu greys out or warns on pieces from plugins the host lacks; the join says plainly when DLC differ",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Requested in live play on 0.30.0"
   },
   {
    "id": "6dko",
@@ -4502,6 +4510,14 @@
    "note": "Built for the next release, experimental and off by default (bDownedCrawl); the crawl itself is untested.",
    "pr": 165,
    "desc": "Players asked to be able to crawl while downed, to reach a friend or cover. The next release adds an experimental host setting, bDownedCrawl, off by default. With it on, a downed player crawls slowly with the movement keys; a wall, ledge, railing or lack of ground stops it, and so does being within helping range of a friend. We could only test that the setting reaches every game, not the crawling itself."
+  },
+  {
+   "id": "jh4kk",
+   "title": "A request naming a form the other game lacks gets 15 s of silence, not a refusal with a reason",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0"
   },
   {
    "id": "jhorh",
