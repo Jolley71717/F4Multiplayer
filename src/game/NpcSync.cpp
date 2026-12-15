@@ -269,6 +269,13 @@ namespace NpcSync
 		std::uint32_t                                                 rolledGiven = 0;
 		std::uint32_t                                                 rolledOwn = 0;  // copies left to their own gear: a companion's, a settler's
 		std::unordered_set<std::uint32_t>                             rolledOwnSaid;
+		// What our copies of friends' companions are lent (CompanionGear.h), by wire ID: given back as we stop mirroring each
+		// (StopMirroring), so before every save and load, at the session's end and when it stops being a friend's companion.
+		std::unordered_map<std::uint32_t, CompanionGear::Loan>        loans;
+		std::uint32_t                                                 loanLends = 0;       // items lent
+		std::uint32_t                                                 loanGivenBack = 0;   // items given back
+		std::uint32_t                                                 loanPutAway = 0;     // items of the copies' own put away
+		std::uint32_t                                                 loansLost = 0;       // loans whose copy was gone when it ended (warned)
 		// The copies dressed to their owner's roll, looked at again every ROLLED_CHECK while loaded (CheckRolled): the engine
 		// undoes a dressing on its own (it rolls the outfit again when a copy holds none of its outfit's items, and puts the
 		// outfit's items back on: RolledGear.h), and one that no longer matches is dressed again. undone: found so in a row;
@@ -575,7 +582,14 @@ namespace NpcSync
 			// MirrorFrames::LeaveAll took every mirror out of its copy just before. (One silent in its copy is held a while
 			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
+			const auto loan = loans.find(a_id);
 			if (SaveGuard::LookUp<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
+				// What a friend's companion was lent goes back while it is still a mirror, and what it put away of its own goes on
+				// again (CompanionGear.h): no save holds the friend's gear on it.
+				if (loan != loans.end()) {
+					loanGivenBack += Equipment::GiveBackCompanionGear(a_mirror.registered, loan->second);
+					loans.erase(loan);
+				}
 				// Lying down for its runner's (CopyDown): up first, as its own AI won't be kept down by us (before a save too: no
 				// save holds our hold of it). The next state that says down lays it down again. Not when its runner changed (ours
 				// to run now, or nobody's): it stays down as it is, and ReleaseNpc ends our hold of it (its own essential override
@@ -598,6 +612,14 @@ namespace NpcSync
 				meter.Released();  // and its evp
 			} else {
 				Puppets::Unregister(a_mirror.registered, a_mirror.registeredId);  // the actor is gone; just forget it
+				if (loan != loans.end()) {
+					if (!loan->second.Empty()) {
+						++loansLost;
+						REX::WARN("NpcSync: our copy {:08X} of {:08X}, a friend's companion, was gone before its loan was given back ({} lent, {} put away): {}",
+							a_mirror.registeredId, a_id, loan->second.lent.size(), loan->second.putAway.size(), a_why);
+					}
+					loans.erase(loan);
+				}
 			}
 			a_mirror.registered = nullptr;
 			a_mirror.registeredId = 0;
@@ -1478,7 +1500,7 @@ namespace NpcSync
 			if (!RolledDressable(a_actor, a_id)) {
 				if (rolledOwnSaid.insert(a_id).second) {
 					++rolledOwn;
-					REX::INFO("NpcSync: {:08X} keeps its own gear here (a companion's or a settler's: what a player gave it); it wears what it carries of its owner's", a_id);
+					REX::INFO("NpcSync: {:08X} is not dressed to its owner's roll here (a companion's or a settler's: what a player gave it); a friend's companion is lent its gear, any other wears what it carries of its owner's", a_id);
 				}
 				return std::nullopt;
 			}
@@ -1508,6 +1530,27 @@ namespace NpcSync
 			return done.equipped;
 		}
 
+		// Our copy of a friend's companion lent what their companion wears and ours lacks (CompanionGear.h: their Piper wore her
+		// own coat here whatever they gave her), before Wear puts it on. Its loan given back when it is a friend's companion no
+		// longer (dismissed, or ours now) or dead (a corpse here holds no more than theirs).
+		void LendOrGiveBack(RE::Actor* a_actor, std::uint32_t a_id, const std::vector<std::uint32_t>& a_items)
+		{
+			const bool friends = Companions::FollowsFriend(a_id) && !IsOurCompanion(a_actor);
+			if (!friends || a_actor->IsDead(false)) {
+				if (const auto loan = loans.find(a_id); loan != loans.end()) {
+					loanGivenBack += Equipment::GiveBackCompanionGear(a_actor, loan->second);
+					loans.erase(loan);
+				}
+				return;
+			}
+			static const std::vector<Protocol::ItemMods> noMods;
+			const auto known = knownRolled.find(a_id);
+			const auto lent = Equipment::LendCompanionGear(a_actor, loans[a_id], a_items, known != knownRolled.end() ? known->second.mods : noMods);
+			loanLends += lent.lent;
+			loanGivenBack += lent.givenBack;
+			loanPutAway += lent.putAway;
+		}
+
 		// A mirrored NPC dressed like its owner's copy, once the engine has it ready for item work (Equipment::ReadyForItems): not
 		// at once when its 3D is new or its process not made, a moment later (RetryWears). How many equip commands it issued.
 		std::uint32_t WearOrLater(RE::Actor* a_actor, std::uint32_t a_id, const std::vector<std::uint32_t>& a_items)
@@ -1520,6 +1563,7 @@ namespace NpcSync
 			if (const auto rolled = DressRolled(a_actor, a_id)) {
 				return *rolled;
 			}
+			LendOrGiveBack(a_actor, a_id, a_items);
 			return Equipment::Wear(a_actor, a_items);
 		}
 
@@ -3489,6 +3533,7 @@ namespace NpcSync
 		rolledBook.Clear();
 		givenBook.Clear();
 		rolledOwnSaid.clear();
+		loans.clear();  // ReleaseMirrors above gave each back
 		rolledWatch.clear();
 		knownFrame.clear();
 		MirrorFrames::Forget();  // LeaveAll above left none in a copy
@@ -3639,9 +3684,17 @@ namespace NpcSync
 			const auto given = givenBook.Of(sid, actor->GetFormID());
 			// match: a dressing would change nothing on it now and it wears what its owner's does but where a rule says otherwise
 			// (Equipment::RolledMatch), else what differs; unloaded: it has no 3D, so it is not dressed (the rig's
-			// tools/rig/gearcmp.sh says so rather than read it as a match).
-			const auto differs = Equipment::RolledMatch(actor, report->second, given);
-			const auto match = !actor->Get3D() ? std::string("unloaded") : differs ? std::format("no ({})", *differs) : std::string("yes");
+			// tools/rig/gearcmp.sh says so rather than read it as a match). A friend's companion is matched as it is lent its gear
+			// (Equipment::CompanionMatch); any other copy not dressed to its owner's roll keeps its own (a settler, our companion),
+			// and RolledMatch would call it a match it never is, so it says "own".
+			const bool friendsCompanion = Companions::FollowsFriend(sid) && !IsOurCompanion(actor);
+			const auto loan = loans.find(sid);
+			const auto differs = friendsCompanion ? Equipment::CompanionMatch(actor, loan != loans.end() ? &loan->second : nullptr, report->second.items) :
+			                                        Equipment::RolledMatch(actor, report->second, given);
+			const auto match = !actor->Get3D()                                       ? std::string("unloaded") :
+			                   !friendsCompanion && !RolledDressable(actor, sid)    ? std::string("own") :
+			                   differs                                               ? std::format("no ({})", *differs) :
+			                                                                           std::string("yes");
 			// unrolled: the owner's items the copy's lists can't give (picked up or given in play there), never given here.
 			std::string counts;
 			for (const auto& entry : report->second.counts) {
@@ -3770,7 +3823,8 @@ namespace NpcSync
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
-				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept);
+		       // companionGear: items lent to copies of friends' companions/given back/of their own put away/loans now/loans whose copy was gone (CompanionGear.h).
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} companionGear={}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
+				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, loanLends, loanGivenBack, loanPutAway, loans.size(), loansLost);
 	}
 }
