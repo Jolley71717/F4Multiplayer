@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T07:54:04+00:00",
+ "updated": "2026-12-15T08:09:30+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7994,6 +7994,14 @@
    "stage": 7,
    "note": "Fix reviewed at 50c44882; rig before/after film next",
    "pr": 697
+  },
+  {
+   "id": "zdnys",
+   "title": "Stand-in stance: weapon drawn syncs but sneak/aim do not (upright, lowered pistol shows crouched and aiming)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Filed from play 2026-12-15"
   },
   {
    "id": "zdzqc",
