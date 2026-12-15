@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:33:06+00:00",
+ "updated": "2026-12-15T05:35:05+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6907,6 +6907,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.8",
    "pr": 869
+  },
+  {
+   "id": "vh0tu",
+   "title": "Sturges skips his lines and goes straight to a yes/no choice after a quest catch-up",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0"
   },
   {
    "id": "vhhm",
