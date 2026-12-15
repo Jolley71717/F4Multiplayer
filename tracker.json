@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T08:30:32+00:00",
+ "updated": "2026-12-15T08:32:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2785,7 +2785,7 @@
   },
   {
    "id": "c7ng6",
-   "title": "Mods that change a character's look (High Heels, overlays) don't see a friend's stand-in dressed",
+   "title": "Look mods that act as a character loads (High Heels lift) miss a friend's stand-in, which only gets its clothes a moment later",
    "kind": "bug",
    "priority": 3,
    "stage": 3,
