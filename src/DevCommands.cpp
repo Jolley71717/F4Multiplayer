@@ -10,6 +10,7 @@
 
 #include <random>
 
+#include "game/ActivateWatch.h"
 #include "game/BenchWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -5569,6 +5570,13 @@ namespace DevCommands
 			const auto map = RE::ControlMap::GetSingleton();
 			if (!map) {
 				return "error: no control map";
+			}
+			// controls watch [seconds]: each press and release of the next seconds (10 by default) logged with what the player's
+			// input gate and activate handler made of it (ActivateWatch.h), for a tap lost after a crafting bench.
+			if (a_args.starts_with("watch")) {
+				const auto rest = a_args.substr(5);
+				const int  seconds = rest.empty() ? 10 : std::atoi(std::string{ rest }.c_str());
+				return ActivateWatch::Arm(seconds);
 			}
 			auto out = std::format("stack={}", ContextStack());
 			if (a_args == "workshop") {
