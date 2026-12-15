@@ -258,8 +258,11 @@ early.
 
 Until 1.0 ships, two lines of work run side by side.
 
-- `main` holds what can go out in the next 0.29.x patch: bug fixes that change neither the protocol
+- `main` holds what can go out in the next patch: bug fixes that change neither the protocol
   (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
+  The exception is a change the maintainer picks for a minor release from `main` before 1.0, such as 0.31.0's
+  raised sync limits (mods passed the old ones, and each cut lost something silently). It gets a minor version, so
+  games of the old minor version never join, and it goes through the rc, gate and soak like any minor release.
 - `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
   target `next-1.0` and get the same review and rig test as those for `main`.
 

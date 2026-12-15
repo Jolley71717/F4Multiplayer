@@ -58,6 +58,31 @@ TEST("protocol: face rejects bad data")
 	CHECK(!Protocol::DecodeFace(std::span(bytes).first(bytes.size() - 1)));
 }
 
+TEST("protocol: a face with a makeup mod's hundreds of tint layers travels whole, up to the limit")
+{
+	// LooksMenu Customization Compendium: a layer for many templates, the makeup late in the list. Before 0.31.0 only 96 went.
+	auto face = SampleFace();
+	face.playerId = 4;
+	face.tints.clear();
+	for (std::uint16_t i = 0; i < 300; ++i) {
+		face.tints.push_back({ static_cast<std::uint16_t>(2000 + i), 0, static_cast<std::uint8_t>(i % 101), 0, 0 });
+	}
+	const auto decoded = Protocol::DecodeFace(Protocol::Encode(face, MT::kPlayerFace));
+	REQUIRE(decoded);
+	CHECK(decoded->tints.size() == 300);
+	CHECK(*decoded == face);
+
+	// More than the limit: the first MAX_FACE_TINTS are sent (the game side puts the layers that draw first).
+	face.tints.clear();
+	for (std::uint16_t i = 0; i < Protocol::MAX_FACE_TINTS + 40; ++i) {
+		face.tints.push_back({ static_cast<std::uint16_t>(i), 0, 50, 0, 0 });
+	}
+	const auto capped = Protocol::DecodeFace(Protocol::Encode(face, MT::kPlayerFace));
+	REQUIRE(capped);
+	CHECK(capped->tints.size() == Protocol::MAX_FACE_TINTS);
+	CHECK(capped->tints.back().templateId == Protocol::MAX_FACE_TINTS - 1);
+}
+
 // Body weight is the one part of a face every receiver applies to the stand-in's base form: a modified
 // game's weight of 7 would deform it in every game.
 TEST("protocol: a face's body weight outside the game's range is brought back into it")

@@ -203,12 +203,15 @@ TEST("protocol: a face carries at most MAX_OVERLAYS overlays, and none with a te
 	REQUIRE(decoded);
 	REQUIRE(decoded->overlays.size() == Protocol::MAX_OVERLAYS);
 	CHECK(decoded->overlays.front().templateId == "Tattoo000");
-	CHECK(bytes.size() < 16 * 1024);  // bounded, whatever a modified game reports
+	CHECK(bytes.size() < 64 * 1024);  // bounded, whatever a modified game reports
 
-	// A count past the limit, as a modified game might send, refuses the face.
+	// A count past the limit, as a modified game might send, refuses the face. The count is two bytes (from 0.31.0).
 	auto over = Protocol::Encode(PlainFace(), MT::kReportFace);
-	REQUIRE(over.back() == 0);  // the overlay count is last
-	over.back() = static_cast<std::uint8_t>(Protocol::MAX_OVERLAYS + 1);
+	REQUIRE(over[over.size() - 2] == 0);  // the overlay count is last
+	REQUIRE(over.back() == 0);
+	const auto overlayCount = static_cast<std::uint16_t>(Protocol::MAX_OVERLAYS + 1);
+	over[over.size() - 2] = static_cast<std::uint8_t>(overlayCount & 0xFF);
+	over.back() = static_cast<std::uint8_t>(overlayCount >> 8);
 	for (std::size_t i = 0; i <= Protocol::MAX_OVERLAYS; ++i) {
 		over.insert(over.end(), { 1, 'a', 0, 0, 0, 0, 0, 0, 0, 0 });
 		over.insert(over.end(), 16, 0);

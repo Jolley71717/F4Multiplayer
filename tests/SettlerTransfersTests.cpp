@@ -495,4 +495,6 @@ TEST("settler transfers: the wire: requests name a settler and a plugin's locati
 	const auto cut = Protocol::DecodeHostSettlements(Protocol::Encode(many));
 	REQUIRE(cut);
 	CHECK(cut->benches.size() == Protocol::MAX_HOST_SETTLEMENTS);
+	CHECK(Protocol::MAX_HOST_SETTLEMENTS > 255);  // past a one-byte count: every entry still decodes
+	CHECK(cut->benches.back() == 0x00010000 + Protocol::MAX_HOST_SETTLEMENTS - 1);
 }
