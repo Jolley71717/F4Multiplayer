@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T06:58:54+00:00",
+ "updated": "2026-12-15T07:54:04+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3722,6 +3722,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Shipped (in 0.23.2 or earlier)"
+  },
+  {
+   "id": "gbctw",
+   "title": "Join list: a host whose Steam game details are private never shows, with no reason given",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Filed from play 2026-12-15"
   },
   {
    "id": "gbfh",
