@@ -443,9 +443,15 @@ namespace LooksMenu
 						++reads;
 						if (reading.Morphs() != before) {
 							REX::INFO("LooksMenu: our body has {} sliders set", reading.Morphs().size());
+							if (reading.MorphsCut()) {
+								REX::WARN("LooksMenu: {} more sliders over the limit of {} are not sent", reading.MorphsCut(), Protocol::MAX_BODY_MORPHS);
+							}
 						}
 						if (reading.Overlays() != overlaysBefore) {
 							REX::INFO("LooksMenu: we wear {} overlays", reading.Overlays().size());
+							if (reading.OverlaysCut()) {
+								REX::WARN("LooksMenu: {} more overlays over the limit of {} are not sent", reading.OverlaysCut(), Protocol::MAX_OVERLAYS);
+							}
 						}
 					}
 					read.reset();
