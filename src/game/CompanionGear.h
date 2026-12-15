@@ -17,21 +17,28 @@
 // Now our copy is lent what the friend's companion wears and it lacks, built with the friend's mods, and puts away (takes
 // off, keeps in its pockets) what it wears of its own that the friend's does not. It is all given back while our copy is
 // still a mirror: whenever we stop mirroring it (NpcSync::StopMirroring), which is before every save and every load, at
-// the session's end, when its cell unloads and when its runner changes. The lent items are taken out and what it put away
-// is put on again, so no save of ours holds the friend's gear on it, and the companion is dressed as our game had it.
+// the session's end, when its cell unloads and when its runner changes, and as soon as it is a friend's companion no
+// longer or dies (NpcSync::CheckLoans). The lent items are taken out and what it put away is put on again, so no save of
+// ours holds the friend's gear on it, and the companion is dressed as our game had it.
 // A lent item the friend's companion stops wearing is given back at once. One gone from our copy (a pickpocket's take) is
-// never lent again while the loan lasts.
+// never lent again in the session, through every give-back and lend after: a take and a save would otherwise bring a fresh
+// one to take again.
+// Only a whole report (NpcEquipment::rolledRead: everything it wears said, each item known here) gives back or strips. A
+// report that is not whole (over the wire's bounds, an item with no ID here, an inventory its game hasn't filled yet) only
+// lends what it names and puts away what is in that item's way.
 namespace CompanionGear
 {
 	using GearPlan::Slots;
 
-	// What we did to one copy, kept till it is given back.
+	// What we did to one copy, kept till it is given back. taken outlives the give-back, for the session.
 	struct Loan
 	{
 		std::uint32_t              copy = 0;  // our copy's form ID: a loan for another copy of the same NPC is not this one's
 		std::vector<std::uint32_t> lent;      // items we gave it, one each
 		std::vector<std::uint32_t> putAway;   // items of its own we took off
+		std::vector<std::uint32_t> taken;     // lent items gone from our copy that we didn't take out: never lent again
 
+		// Nothing of ours on it and nothing of its own off: a give-back has nothing to do.
 		[[nodiscard]] bool Empty() const { return lent.empty() && putAway.empty(); }
 	};
 
@@ -41,6 +48,7 @@ namespace CompanionGear
 		std::vector<std::uint32_t> giveBack;  // lent items the owner's companion no longer wears: taken out
 		std::vector<std::uint32_t> lend;      // what it wears that our copy lacks: given
 		std::vector<std::uint32_t> putAway;   // what our copy wears of its own that the owner's does not: taken off
+		std::vector<std::uint32_t> lost;      // lent items our copy holds no more (taken from it): written off, never lent again
 
 		[[nodiscard]] bool Changes() const { return !giveBack.empty() || !lend.empty() || !putAway.empty(); }
 	};
@@ -52,27 +60,32 @@ namespace CompanionGear
 		return a_slots != 0 && (a_slots & GearPlan::THROWABLE_SLOT) == 0;
 	}
 
-	// The pass for our copy. a_worn is what it wears now, a_wanted what the friend's companion wears. a_has(item) says our copy
-	// carries one, a_lendable(item) that it is an armor piece or a gun of this game and no power armor piece, a_known(item) that this
-	// game has the item. a_slots(item) is GearPlan::Slots.
-	// - Lent: what the friend's wears, is lendable and our copy carries none of, unless lent already. In a power armor frame
-	//   only what goes in the hands (the frame's pieces are MirrorFrames').
+	// The pass for our copy. a_worn is what it wears now, a_wanted what the friend's companion wears, a_whole that the report
+	// says all of it (rolledRead). a_has(item) says our copy carries one, a_lendable(item) that it is an armor piece or a gun
+	// of this game and no power armor piece, a_known(item) that this game has the item. a_slots(item) is GearPlan::Slots.
+	// - Lost: lent items our copy carries no more. They are written off and are never lent again (Loan::taken).
+	// - Lent: what the friend's wears, is lendable and our copy carries none of, unless lent already or taken. In a power armor
+	//   frame only what goes in the hands (the frame's pieces are MirrorFrames').
+	//   One taken from it is not shown again, and counts as an item this game lacks for what is put away.
 	// - Put away: what it wears that the friend's does not, of its own (not lent). When an item the friend's wears is not in
-	//   this game (a plugin we lack), only what is in the way of one that goes on: our copy is not stripped of what fills a
-	//   slot the friend's fills with something we can't show.
-	// - Given back: lent items the friend's no longer wears.
+	//   this game (a plugin we lack), or the report is not whole, only what is in the way of one that goes on: our copy is not
+	//   stripped of what fills a slot the friend's fills with something we can't show or weren't told.
+	// - Given back: lent items the friend's no longer wears, from a whole report only.
 	template <class Has, class Lendable, class Known, class SlotsOf>
-	Plan Make(const Loan& a_loan, const std::vector<std::uint32_t>& a_worn, const std::vector<std::uint32_t>& a_wanted, bool a_inFrame, Has a_has, Lendable a_lendable,
-		Known a_known, SlotsOf a_slots)
+	Plan Make(const Loan& a_loan, const std::vector<std::uint32_t>& a_worn, const std::vector<std::uint32_t>& a_wanted, bool a_whole, bool a_inFrame, Has a_has,
+		Lendable a_lendable, Known a_known, SlotsOf a_slots)
 	{
 		Plan plan;
 		for (const auto item : a_loan.lent) {
-			if (!std::ranges::contains(a_wanted, item)) {
+			if (!a_has(item)) {
+				plan.lost.push_back(item);
+			} else if (a_whole && !std::ranges::contains(a_wanted, item)) {
 				plan.giveBack.push_back(item);
 			}
 		}
-		bool  allKnown = true;
-		Slots goingOn = 0;  // the slots of what the friend's wears that ours will wear
+		const auto onLoan = [&](std::uint32_t a_item) { return std::ranges::contains(a_loan.lent, a_item) && !std::ranges::contains(plan.lost, a_item); };
+		bool       allKnown = a_whole;
+		Slots      goingOn = 0;  // the slots of what the friend's wears that ours will wear
 		for (const auto item : a_wanted) {
 			if (!a_known(item)) {
 				allKnown = false;
@@ -82,8 +95,12 @@ namespace CompanionGear
 			if (!Dressing(slots) || (a_inFrame && !GearPlan::InHands(slots))) {
 				continue;
 			}
-			if (a_has(item) || std::ranges::contains(a_loan.lent, item)) {
+			if (a_has(item) || onLoan(item)) {
 				goingOn |= slots;
+				continue;
+			}
+			if (std::ranges::contains(a_loan.taken, item) || std::ranges::contains(plan.lost, item)) {
+				allKnown = false;  // taken from her, so shown no more, like one this game lacks
 				continue;
 			}
 			if (a_lendable(item) && !std::ranges::contains(plan.lend, item)) {
@@ -104,10 +121,16 @@ namespace CompanionGear
 		return plan;
 	}
 
-	// What a pass did, written into the loan: the plan's gives back and take-offs, and a_lent, the items that went in (a give can fail).
+	// What a pass did, written into the loan: the plan's gives back, losses and take-offs, and a_lent, the items that went in
+	// (a give can fail).
 	inline void Record(Loan& a_loan, const Plan& a_plan, const std::vector<std::uint32_t>& a_lent)
 	{
-		std::erase_if(a_loan.lent, [&](std::uint32_t a_item) { return std::ranges::contains(a_plan.giveBack, a_item); });
+		std::erase_if(a_loan.lent, [&](std::uint32_t a_item) { return std::ranges::contains(a_plan.giveBack, a_item) || std::ranges::contains(a_plan.lost, a_item); });
+		for (const auto item : a_plan.lost) {
+			if (!std::ranges::contains(a_loan.taken, item)) {
+				a_loan.taken.push_back(item);
+			}
+		}
 		for (const auto item : a_lent) {
 			if (!std::ranges::contains(a_loan.lent, item)) {
 				a_loan.lent.push_back(item);
@@ -120,23 +143,39 @@ namespace CompanionGear
 		}
 	}
 
-	// The loan given back: every lent item out, and what it put away of its own that it still carries and doesn't wear put on
-	// again, in the order it was taken off.
+	// The loan given back: every lent item it still holds out, and what it put away of its own that it still carries and
+	// doesn't wear put on again, in the order it was taken off. taken: the lent items it holds no more.
 	struct Return
 	{
 		std::vector<std::uint32_t> takeOut;
 		std::vector<std::uint32_t> putOn;
+		std::vector<std::uint32_t> taken;
 	};
 
 	template <class Has>
 	Return GiveBack(const Loan& a_loan, const std::vector<std::uint32_t>& a_worn, Has a_has)
 	{
-		Return back{ .takeOut = a_loan.lent };
+		Return back;
+		for (const auto item : a_loan.lent) {
+			(a_has(item) ? back.takeOut : back.taken).push_back(item);
+		}
 		for (const auto item : a_loan.putAway) {
 			if (a_has(item) && !std::ranges::contains(a_worn, item) && !std::ranges::contains(a_loan.lent, item)) {
 				back.putOn.push_back(item);
 			}
 		}
 		return back;
+	}
+
+	// The loan once given back: nothing lent or put away, and what was taken from it remembered (Loan::taken).
+	inline void Returned(Loan& a_loan, const Return& a_back)
+	{
+		a_loan.lent.clear();
+		a_loan.putAway.clear();
+		for (const auto item : a_back.taken) {
+			if (!std::ranges::contains(a_loan.taken, item)) {
+				a_loan.taken.push_back(item);
+			}
+		}
 	}
 }

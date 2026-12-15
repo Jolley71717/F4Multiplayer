@@ -84,10 +84,10 @@ namespace
 		}
 
 		// NpcSync's pass: the plan, then Equipment::Wear's equips (GearPlan).
-		CompanionGear::Plan Dress(const List& a_wanted)
+		CompanionGear::Plan Dress(const List& a_wanted, bool a_whole = true)
 		{
 			const auto has = [&](std::uint32_t a_item) { return Has(a_item); };
-			const auto plan = CompanionGear::Make(loan, worn, a_wanted, inFrame, has, Lendable, Known, SlotsOf);
+			const auto plan = CompanionGear::Make(loan, worn, a_wanted, a_whole, inFrame, has, Lendable, Known, SlotsOf);
 			for (const auto item : plan.giveBack) {
 				Take(item);
 			}
@@ -115,7 +115,7 @@ namespace
 			for (const auto item : back.putOn) {
 				Equip(item);
 			}
-			loan = { .copy = PIPER };
+			CompanionGear::Returned(loan, back);
 		}
 	};
 
@@ -218,4 +218,50 @@ TEST("companion gear: no grenade, mine or power armor piece is ever lent, and in
 	REQUIRE((plan.lend == List{ COMBAT_RIFLE }));
 	REQUIRE((plan.putAway == List{ PIPE_PISTOL }));  // the frame's body is MirrorFrames'
 	REQUIRE(framed.Wears(RED_COAT));
+}
+
+TEST("companion gear: what was taken from her is never lent again in the session, through a save and a take again")
+{
+	auto piper = OurPiper();
+	piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE });
+	piper.Take(COMBAT_RIFLE);  // a pickpocket's take
+	piper.GiveBack();          // the save
+	REQUIRE((piper.loan.taken == List{ COMBAT_RIFLE }));
+	REQUIRE(piper.loan.Empty());
+	const auto plan = piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE });  // mirrored again after it
+	REQUIRE((plan.lend == List{ COMBAT_SUIT }));
+	REQUIRE(!piper.Has(COMBAT_RIFLE));
+	REQUIRE(piper.Wears(PIPE_PISTOL));  // her own gun, since the friend's was taken from her here
+}
+
+TEST("companion gear: a take between reports is written off at the next pass, not only at a give-back")
+{
+	auto piper = OurPiper();
+	piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE });
+	piper.Take(COMBAT_RIFLE);
+	const auto plan = piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE });
+	REQUIRE((plan.lost == List{ COMBAT_RIFLE }));
+	REQUIRE((piper.loan.lent == List{ COMBAT_SUIT }));
+	REQUIRE((piper.loan.taken == List{ COMBAT_RIFLE }));
+}
+
+TEST("companion gear: a report that is not whole never strips her or gives back, it only lends what it names")
+{
+	auto piper = OurPiper();
+	auto plan = piper.Dress({}, false);  // an inventory its game hasn't filled yet
+	REQUIRE(!plan.Changes());
+	REQUIRE(piper.Wears(RED_COAT));
+	REQUIRE(piper.Wears(NEWSBOY_CAP));
+	REQUIRE(piper.Wears(PIPE_PISTOL));
+
+	piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE });
+	plan = piper.Dress({ COMBAT_SUIT }, false);  // the rifle not said this time
+	REQUIRE(plan.giveBack.empty());
+	REQUIRE(piper.Has(COMBAT_RIFLE));
+
+	auto other = OurPiper();
+	plan = other.Dress({ COMBAT_SUIT }, false);
+	REQUIRE((plan.lend == List{ COMBAT_SUIT }));
+	REQUIRE((plan.putAway == List{ RED_COAT }));  // in the suit's way, so put away
+	REQUIRE(other.Wears(NEWSBOY_CAP));             // not in its way, so kept on
 }

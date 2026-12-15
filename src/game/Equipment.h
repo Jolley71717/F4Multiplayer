@@ -144,14 +144,16 @@ namespace Equipment
 	// Our copy of a friend's companion lent what their companion wears and ours lacks, built with their mods, and what it
 	// wears of its own that theirs does not put away (CompanionGear.h). a_loan is what is on loan to it, kept by the caller
 	// and given back with GiveBackCompanionGear before we stop mirroring it. Wear's equips put the lent items on after.
-	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+	// a_whole: the report says all it wears (NpcEquipment::rolledRead). Without it nothing is given back or stripped.
+	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole, const std::vector<Protocol::ItemMods>& a_mods);
 
 	// Whether our copy of a friend's companion wears what theirs does as far as this game can show it: nullopt when a pass would
 	// change nothing and it wears each of their items it carries, else what differs (the gear dev command's match).
-	[[nodiscard]] std::optional<std::string> CompanionMatch(RE::Actor* a_actor, const CompanionGear::Loan* a_loan, const std::vector<std::uint32_t>& a_items);
+	[[nodiscard]] std::optional<std::string> CompanionMatch(RE::Actor* a_actor, const CompanionGear::Loan* a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole);
 
-	// The loan given back: every lent item taken out, and what it put away of its own put on again. How many lent items went.
-	std::uint32_t GiveBackCompanionGear(RE::Actor* a_actor, const CompanionGear::Loan& a_loan);
+	// The loan given back: every lent item it still holds taken out, and what it put away of its own put on again. The loan
+	// keeps only what was taken from it (CompanionGear::Returned). How many lent items went.
+	std::uint32_t GiveBackCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan);
 
 	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, no
 	// 3D; in a frame only its hands are compared), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
