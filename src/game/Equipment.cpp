@@ -41,6 +41,10 @@ namespace Equipment
 		constexpr REL::ID POWER_ARMOR_FRAME_KEYWORD{ 2194744 };      // PowerArmor::GetFrameKeyword (+374890)
 		constexpr REL::ID POWER_ARMOR_DEFAULT_FRAME{ 2194757 };      // PowerArmor::GetDefaultFrame (+374AB0)
 		constexpr REL::ID POWER_ARMOR_RACE{ 2194755 };               // PowerArmor::GetPowerArmorRace (+374A70)
+		// The engine's send of the load event (+52D9A0). It puts (formID, loaded) in a TESObjectLoadedEvent and sends it
+		// through the event's source (+5324D0, ID 2201853). TESObjectREFR::MoveRefToNewSpace (+514F80, ID 2201149) calls
+		// it with 1 as a reference comes into an attached cell, and the actor's unload (+C5DB60, ID 2229679) with 0.
+		constexpr REL::ID SEND_OBJECT_LOADED{ 2201668 };
 		// PowerArmor's frame pick (+987EF0): the frame item the switch-in puts on the actor (see ArmorFrames::ChoosePick).
 		// With true it always picks afresh from what the actor has on, touching nothing.
 		constexpr REL::ID POWER_ARMOR_FRAME_PICK{ 2219424 };
@@ -1719,6 +1723,36 @@ namespace Equipment
 			}
 		}
 		return out + " fromItems=" + active;
+	}
+
+	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items)
+	{
+		const auto biped = a_actor ? a_actor->biped.get() : nullptr;
+		if (!biped) {
+			return false;
+		}
+		for (const auto item : a_items) {
+			const auto form = RE::TESForm::GetFormByID(item);
+			if (!form || form->GetFormType() != RE::ENUM_FORM_ID::kARMO) {
+				continue;
+			}
+			const bool held = std::ranges::any_of(biped->object, [&](const RE::BIPOBJECT& a_slot) { return a_slot.parent.object == form && a_slot.part != nullptr; });
+			if (!held) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void SendLoaded(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return;
+		}
+		MainThread::Assert("Equipment::SendLoaded");
+		static REL::Relocation<void (*)(std::uint32_t, bool)> send{ SEND_OBJECT_LOADED };
+		send(a_actor->GetFormID(), true);
+		REX::INFO("Equipment: stand-in {:08X} dressed; the game's load event sent for it again (mods that change a character's look see it dressed)", a_actor->GetFormID());
 	}
 
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)

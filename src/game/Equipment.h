@@ -165,6 +165,15 @@ namespace Equipment
 	// given by a later call (StandInGear::TookAway).
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
 
+	// Whether the actor's biped holds every piece of armor in a_items with its model (BIPOBJECT::part, the model the
+	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it
+	// wearing. Weapons and other items are not looked at. False with no biped.
+	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
+
+	// Sends the game's load event (TESObjectLoadedEvent, loaded) for the actor, through the engine's own send
+	// (+52D9A0, ID 2201668), as the engine sends it when a reference comes into an attached cell. See StandInLoaded.h.
+	void SendLoaded(RE::Actor* a_actor);
+
 	// Whether the engine has the actor in power armor: the ExtraPowerArmor it puts on an actor as the actor gets
 	// into a frame and takes off as it gets out. (The engine's own PlayerInPowerArmor said false on a player
 	// visibly in a frame, 1.11.240.)

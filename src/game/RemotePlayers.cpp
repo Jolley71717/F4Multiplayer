@@ -37,6 +37,7 @@
 #include "game/StandInSilence.h"
 #include "game/StandInSpace.h"
 #include "game/StandInPass.h"
+#include "game/StandInLoaded.h"
 #include "game/StateBuffer.h"
 
 #include "game/Face.h"
@@ -114,6 +115,7 @@ namespace RemotePlayers
 			bool                 spawnFailed = false;   // placing a stand-in for them failed since one last stood
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
+			StandInLoaded::State loadTold;  // its dressings, and the last one the game's load event was sent again for
 			StateBuffer::Buffer  states;  // what they sent lately, and how far in the past it is drawn
 			FriendPlace::Track   place;   // their latest state named a place our game lacks: `states` is where they were, not where they are
 			RE::ObjectRefHandle  actor;
@@ -696,6 +698,7 @@ namespace RemotePlayers
 		std::uint32_t   originalsHidden = 0; // our copies of pre-placed frames hidden while a friend wore theirs (once a wear)
 		std::uint32_t                         equipmentFixesTotal = 0;
 		std::uint32_t                         gearChanges = 0;  // reported changes put on over what a stand-in wore
+		std::uint32_t                         loadsTold = 0;    // load events sent again for dressed stand-ins (StandInLoaded.h)
 		std::uint32_t                         redraws = 0;      // stand-ins that put their gun away and drew it again for their gear
 		std::uint32_t                         calmed = 0;       // stand-ins' fights with us or another stand-in ended (see KeepCalm)
 		StandInCalm::Ours                     ours;             // and the combat they left us in (see KeepUsCalm)
@@ -4797,6 +4800,23 @@ namespace RemotePlayers
 			case StandInGear::Put::kNone:
 				break;
 			}
+			// Told to the game as loaded again once dressed (StandInLoaded.h). Mods that change a character's look (High Heels
+			// System's lift) look at it at its load event, when it was still naked.
+			if (dressing.put != StandInGear::Put::kNone) {
+				std::vector<std::uint32_t> armor;
+				for (const auto item : Outfit(remote, dress)) {
+					if (const auto form = RE::TESForm::GetFormByID(item); form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO) {
+						armor.push_back(item);
+					}
+				}
+				std::ranges::sort(armor);
+				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), dressing.put == StandInGear::Put::kApply);
+			}
+			if (StandInLoaded::Pending(remote.loadTold) &&
+				StandInLoaded::Due(remote.loadTold, actor->Get3D() != nullptr, Equipment::BipedHolds(actor, Outfit(remote, dress)), now)) {
+				Equipment::SendLoaded(actor);
+				++loadsTold;
+			}
 			gearChanges += dressing.change;
 			// Gear put on or taken off, a gun drawn again: what its tree becomes is not a rebuild of ours coming in (a swap of
 			// outfit can replace as many nodes as one), so the tree watch takes it in (DeferredDelete::GearChanged).
@@ -5002,6 +5022,9 @@ namespace RemotePlayers
 		}
 		if (gearChanges || redraws) {
 			out += std::format(" gearChanges={} redraws={}", gearChanges, redraws);
+		}
+		if (loadsTold) {
+			out += std::format(" loadsTold={}", loadsTold);
 		}
 		if (calmed || ours.clears) {
 			out += std::format(" calmed={} oursCalmed={}", calmed, ours.clears);

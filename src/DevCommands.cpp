@@ -368,6 +368,67 @@ namespace DevCommands
 			return out;
 		}
 
+		// tints <refHex>. The tint layers (face makeup, dirt, freckles) on the actor's base NPC, read only, as Face sends
+		// them. It lists each layer with a value above 0 (its template id, kind, value, and colour and swatch for a palette
+		// layer) and counts all of them. Read on a friend's own player and on their stand-in here, it shows whether their
+		// makeup reached the stand-in's face.
+		std::string Tints(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			const auto npc = actor ? actor->GetNPC() : nullptr;
+			if (!npc) {
+				return "error: usage: tints <actorRefHex>";
+			}
+			const auto data = npc->tintingData;
+			if (!data) {
+				return std::format("{:08X} base {:08X}: no tint layers", ref->GetFormID(), npc->GetFormID());
+			}
+			std::size_t all = 0;
+			std::string shown;
+			for (const auto entry : data->entriesA) {
+				if (!entry) {
+					continue;
+				}
+				++all;
+				if (entry->tintingValue == 0) {
+					continue;
+				}
+				const auto kind = static_cast<int>(entry->GetType());
+				shown += std::format(" {}:k{}:v{}", entry->idLink, kind, entry->tintingValue);
+				if (kind == 1) {
+					const auto p = static_cast<RE::BGSCharacterTint::PaletteEntry*>(entry);
+					shown += std::format(":c{:08X}:s{}", p->tintingColor, p->swatchID);
+				}
+			}
+			return std::format("{:08X} base {:08X}: {} tint layers, shown with a value:{}", ref->GetFormID(), npc->GetFormID(), all, shown.empty() ? " none" : shown);
+		}
+
+		// node <refHex> <name>. One named node of the reference's 3D, read only. It gives the node's local translate (where
+		// it sits in its parent's frame), local scale and world translate. High Heels System lifts a character by
+		// COM_Override's local z, so `node <ref> COM_Override` reads 0 with no lift. Read on a stand-in and on its friend's
+		// own player, it says whether the lift reached the stand-in (StandInLoaded.h).
+		std::string Node(std::string_view a_args)
+		{
+			const auto space = a_args.find(' ');
+			const auto name = space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1);
+			const auto ref = space == std::string_view::npos ? nullptr : LookupRef(a_args.substr(0, space));
+			if (!ref || name.empty()) {
+				return "error: usage: node <refHex> <name>";
+			}
+			const auto root = ref->Get3D();
+			if (!root) {
+				return std::format("{:08X}: no 3D", ref->GetFormID());
+			}
+			const auto node = root->GetObjectByName(RE::BSFixedString{ std::string{ name } });
+			if (!node) {
+				return std::format("{:08X}: no node '{}'", ref->GetFormID(), name);
+			}
+			const auto& l = node->local.translate;
+			const auto& w = node->world.translate;
+			return std::format("{:08X} '{}' local=({:.2f}, {:.2f}, {:.2f}) scale={:.3f} world=({:.0f}, {:.0f}, {:.0f})", ref->GetFormID(), name, l.x, l.y, l.z, node->local.scale, w.x, w.y, w.z);
+		}
+
 		// gunparts <actorHex>: the gun on the actor as its 3D is put together, read only. Under the skeleton's Weapon node
 		// (third person, our player's too), every node and shape with where it sits in the Weapon node's own frame: the
 		// local transforms composed down from there, so neither where the actor stands, which way it faces, nor its size
@@ -6135,6 +6196,8 @@ namespace DevCommands
 			Entry{ "console", Console },
 			Entry{ "turnto", TurnTo },
 			Entry{ "nodes", Nodes },
+			Entry{ "node", Node },
+			Entry{ "tints", Tints },
 			Entry{ "gunparts", GunParts },
 			Entry{ "key", KeyPress },
 			Entry{ "focus", Focus },
