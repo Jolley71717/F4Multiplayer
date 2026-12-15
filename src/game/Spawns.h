@@ -193,5 +193,10 @@ namespace Spawns
 	// both books cleared; our encounter runs are kept (Encounters::Book::LeftSession).
 	void Reset(std::chrono::steady_clock::time_point a_lastHeard);
 
+	// For the dev channel (sharewhy <ref>): which of Share's returns our runtime NPC takes now (gate=, "offered" when none), whether
+	// it is in high process (the scan offers only those), and every fact the rules read (led: LedCreatures.h, ledFails= the
+	// first fact that keeps it from being led, "none" when it is). Changes nothing.
+	std::string DescribeShare(std::uint32_t a_ref);
+
 	std::string Describe();
 }
