@@ -63,6 +63,7 @@ namespace Face
 		}
 
 		std::atomic<std::uint32_t> tintsMisfit{ 0 };  // friends' tint layers left out: not of their template's class (the first logged)
+		std::atomic<std::uint32_t> tintsUnknown{ 0 };  // friends' tint layers that draw left out: their template is not in our race (a mod we lack; the first logged)
 
 		std::uint32_t IdOf(const RE::TESForm* a_form)
 		{
@@ -181,9 +182,22 @@ namespace Face
 		}
 		face.female = a_npc->IsFemale();
 		face.race = IdOf(a_npc->GetFormRace());
+		std::size_t partsLeft = 0;
 		for (const auto part : a_npc->GetHeadParts(true)) {
-			if (part && face.headParts.size() < Protocol::MAX_FACE_HEAD_PARTS) {
+			if (!part) {
+				continue;
+			}
+			if (face.headParts.size() < Protocol::MAX_FACE_HEAD_PARTS) {
 				face.headParts.push_back(part->GetFormID());
+			} else {
+				++partsLeft;
+			}
+		}
+		static std::size_t partsLeftOut = 0;
+		if (partsLeft != partsLeftOut) {
+			partsLeftOut = partsLeft;
+			if (partsLeft) {
+				REX::WARN("Face: {} head parts over the limit of {} are not sent", partsLeft, Protocol::MAX_FACE_HEAD_PARTS);
 			}
 		}
 		if (const auto head = a_npc->headRelatedData) {
@@ -244,7 +258,7 @@ namespace Face
 		}
 		if (const auto tints = a_npc->tintingData) {
 			for (const auto entry : tints->entriesA) {
-				if (!entry || face.tints.size() >= Protocol::MAX_FACE_TINTS) {
+				if (!entry) {
 					continue;
 				}
 				Protocol::FaceTint t;
@@ -258,6 +272,17 @@ namespace Face
 				}
 				if (t.type <= 2) {
 					face.tints.push_back(t);
+				}
+			}
+			// The layers that draw go first (FaceHeads::DrawnFirstAndCap): cut in the game's order, a makeup mod's layers
+			// past the first MAX_FACE_TINTS never reached a friend.
+			static std::size_t tintsLeftOut = 0;
+			const auto         all = face.tints.size();
+			const auto left = FaceHeads::DrawnFirstAndCap(face.tints, Protocol::MAX_FACE_TINTS, [](const Protocol::FaceTint& a_tint) { return a_tint.value > 0; });
+			if (left != tintsLeftOut) {
+				tintsLeftOut = left;
+				if (left) {
+					REX::WARN("Face: {} tint layers, {} of those that draw over the limit of {} are not sent", all, left, Protocol::MAX_FACE_TINTS);
 				}
 			}
 		}
@@ -428,7 +453,11 @@ namespace Face
 			for (const auto& t : a_face.tints) {
 				const auto templ = FindTemplate(race, a_face.female, t.templateId);
 				if (!templ) {
-					continue;  // a template from a mod the receiver doesn't have
+					// A template from a mod our game lacks (a makeup mod only they have): left out, and said when it draws.
+					if (t.value > 0 && tintsUnknown++ < 10) {
+						REX::WARN("Face: a friend's tint layer names template {} (strength {}), which our race does not have (a mod they have and we lack?); left out", t.templateId, t.value);
+					}
+					continue;
 				}
 				if (const auto kind = ClassOf(templ); !FaceHeads::TintFits(t.type, kind)) {
 					// Its class isn't the template's (another mod's race here, a bad client): made on it, the head build

@@ -43,8 +43,8 @@ namespace BodyMorphs
 
 	// What a read found, made fit to send: each name once, sorted by name so that two reads of the same body compare
 	// equal (a face that differs goes out again and remakes every friend's stand-in), with no slider at zero (LooksMenu
-	// drops those itself) and every value in the range the wire carries; at most MAX_BODY_MORPHS.
-	inline std::vector<Protocol::BodyMorph> Collect(std::vector<Protocol::BodyMorph> a_read)
+	// drops those itself) and every value in the range the wire carries; at most MAX_BODY_MORPHS (a_cut: how many more there were).
+	inline std::vector<Protocol::BodyMorph> Collect(std::vector<Protocol::BodyMorph> a_read, std::size_t* a_cut = nullptr)
 	{
 		std::erase_if(a_read, [](const Protocol::BodyMorph& a_morph) {
 			return !Sendable(a_morph.name) || !std::isfinite(a_morph.value) || a_morph.value == 0.0f;
@@ -55,6 +55,9 @@ namespace BodyMorphs
 		std::ranges::stable_sort(a_read, {}, &Protocol::BodyMorph::name);
 		const auto repeats = std::ranges::unique(a_read, {}, &Protocol::BodyMorph::name);
 		a_read.erase(repeats.begin(), repeats.end());
+		if (a_cut) {
+			*a_cut = a_read.size() > Protocol::MAX_BODY_MORPHS ? a_read.size() - Protocol::MAX_BODY_MORPHS : 0;
+		}
 		if (a_read.size() > Protocol::MAX_BODY_MORPHS) {
 			a_read.resize(Protocol::MAX_BODY_MORPHS);
 		}
@@ -98,9 +101,9 @@ namespace BodyMorphs
 			if (!pending || a_generation != generation) {
 				return false;
 			}
-			morphs = Collect(std::move(a_found));
+			morphs = Collect(std::move(a_found), &morphsCut);
 			if (a_overlays) {
-				overlays = LooksOverlays::Collect(*a_overlays);
+				overlays = LooksOverlays::Collect(*a_overlays, &overlaysCut);
 			}
 			pending = false;
 			lastDone = a_now;
@@ -134,6 +137,9 @@ namespace BodyMorphs
 
 		[[nodiscard]] const std::vector<Protocol::BodyMorph>& Morphs() const { return morphs; }
 		[[nodiscard]] const std::vector<Protocol::Overlay>& Overlays() const { return overlays; }
+		// How many sliders and overlays the last read found past the limits the wire carries (not sent).
+		[[nodiscard]] std::size_t MorphsCut() const { return morphsCut; }
+		[[nodiscard]] std::size_t OverlaysCut() const { return overlaysCut; }
 
 		// A save was loaded: it may be another character, read afresh (a read under way answers for the old world).
 		void Reset()
@@ -142,6 +148,8 @@ namespace BodyMorphs
 			lastDone.reset();
 			morphs.clear();
 			overlays.clear();
+			morphsCut = 0;
+			overlaysCut = 0;
 			++generation;
 		}
 
@@ -152,6 +160,8 @@ namespace BodyMorphs
 		std::uint32_t                     generation = 0;
 		std::vector<Protocol::BodyMorph>  morphs;
 		std::vector<Protocol::Overlay>    overlays;
+		std::size_t                       morphsCut = 0;
+		std::size_t                       overlaysCut = 0;
 	};
 
 	// Whether our face may go out: at once without LooksMenu, else once the first read is done (see Reading::Settled).

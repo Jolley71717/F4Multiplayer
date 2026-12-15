@@ -49,8 +49,8 @@ namespace LooksOverlays
 	// What a read found, made fit to send: sorted by priority so that two reads of the same character compare equal (a
 	// face that differs goes out again and remakes every friend's stand-in), one overlay per priority (LooksMenu lays one
 	// at each), none with a template that cannot travel or a placement that is not a number, the tint in bytes and the
-	// placement in the range the wire carries; at most MAX_OVERLAYS.
-	inline std::vector<Protocol::Overlay> Collect(const std::vector<Entry>& a_read)
+	// placement in the range the wire carries; at most MAX_OVERLAYS (a_cut: how many more there were).
+	inline std::vector<Protocol::Overlay> Collect(const std::vector<Entry>& a_read, std::size_t* a_cut = nullptr)
 	{
 		std::vector<Protocol::Overlay> out;
 		for (const auto& entry : a_read) {
@@ -73,6 +73,9 @@ namespace LooksOverlays
 		std::ranges::stable_sort(out, {}, &Protocol::Overlay::priority);
 		const auto repeats = std::ranges::unique(out, {}, &Protocol::Overlay::priority);
 		out.erase(repeats.begin(), repeats.end());
+		if (a_cut) {
+			*a_cut = out.size() > Protocol::MAX_OVERLAYS ? out.size() - Protocol::MAX_OVERLAYS : 0;
+		}
 		if (out.size() > Protocol::MAX_OVERLAYS) {
 			out.resize(Protocol::MAX_OVERLAYS);
 		}
