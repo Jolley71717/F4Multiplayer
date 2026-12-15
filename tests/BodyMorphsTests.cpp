@@ -216,17 +216,20 @@ TEST("protocol: a face carries at most MAX_BODY_MORPHS sliders, and none with a 
 	REQUIRE(decoded);
 	REQUIRE(decoded->bodyMorphs.size() == Protocol::MAX_BODY_MORPHS);
 	CHECK(decoded->bodyMorphs.front().name == "Slider000");
-	CHECK(bytes.size() < 16 * 1024);  // bounded, whatever a modified game reports
+	CHECK(bytes.size() < 64 * 1024);  // bounded, whatever a modified game reports
 
-	// A count past the limit, as a modified game might send, refuses the face.
+	// A count past the limit, as a modified game might send, refuses the face. The count is two bytes (from 1.0).
 	auto over = Protocol::Encode(PlainFace(), MT::kReportFace);
-	over.resize(over.size() - 5);  // the skin and the overlay count follow the sliders
+	over.resize(over.size() - 6);  // the skin and the overlay count follow the sliders
+	REQUIRE(over[over.size() - 2] == 0);
 	REQUIRE(over.back() == 0);
-	over.back() = static_cast<std::uint8_t>(Protocol::MAX_BODY_MORPHS + 1);
+	const auto morphCount = static_cast<std::uint16_t>(Protocol::MAX_BODY_MORPHS + 1);
+	over[over.size() - 2] = static_cast<std::uint8_t>(morphCount & 0xFF);
+	over.back() = static_cast<std::uint8_t>(morphCount >> 8);
 	for (std::size_t i = 0; i <= Protocol::MAX_BODY_MORPHS; ++i) {
 		over.insert(over.end(), { 1, 'a', 0, 0, 0, 0x3F });
 	}
-	over.insert(over.end(), { 0, 0, 0, 0, 0 });
+	over.insert(over.end(), { 0, 0, 0, 0, 0, 0 });
 	CHECK(!Protocol::DecodeFace(over));
 }
 

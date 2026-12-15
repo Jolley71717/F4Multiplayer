@@ -9201,6 +9201,8 @@ namespace WorkshopSync
 		SettlerRoster::Book                roster;      // a friend's game: the host's settlers, as the server told them (main thread)
 		SettlerRoster::Reporter            rosterSent;  // the host's game: what it told of its settlements (main thread)
 		Clock::time_point                  nextRosterRound{};
+		std::size_t                        settlementsCutWarned = 0;  // the owned count last warned as over MAX_HOST_SETTLEMENTS
+		std::unordered_set<std::uint32_t>  settlersCutWarned;         // workbenches warned as over MAX_BENCH_SETTLERS (once each)
 		Clock::time_point                  nextOffer{};
 		std::vector<std::uint32_t>         offeredHere;  // the main thread's copy of `offered`
 		// What the slot's hook reads, on whatever thread the engine asks: the keyword (null while nothing is offered) and the
@@ -9418,6 +9420,10 @@ namespace WorkshopSync
 				if (OwnBench(bench.get())) {
 					owned.push_back(bench->GetFormID());
 				}
+			}
+			if (owned.size() > Protocol::MAX_HOST_SETTLEMENTS && owned.size() != settlementsCutWarned) {
+				settlementsCutWarned = owned.size();
+				REX::WARN("WorkshopSync: we own {} settlements, {} over the limit of {} are not told to friends", owned.size(), owned.size() - Protocol::MAX_HOST_SETTLEMENTS, Protocol::MAX_HOST_SETTLEMENTS);
 			}
 			if (const auto told = settlementsSent.Round(std::move(owned), OurLocalLeader())) {
 				REX::INFO("WorkshopSync: our settlements told to friends: {} (Local Leader {})", told->benches.size(), told->localLeader);
@@ -10355,7 +10361,13 @@ namespace WorkshopSync
 				SettlementsRound(a_now);
 				if (a_now >= nextRosterRound) {
 					nextRosterRound = a_now + ROSTER_EVERY;
-					for (auto& list : rosterSent.Round(OurSettlers(), a_now)) {
+					auto ours = OurSettlers();
+					for (const auto& [bench, settlers] : ours) {
+						if (settlers.size() > Protocol::MAX_BENCH_SETTLERS && settlersCutWarned.insert(bench).second) {
+							REX::WARN("WorkshopSync: workbench {:08X} has {} settlers, {} over the limit of {} are not named to friends", bench, settlers.size(), settlers.size() - Protocol::MAX_BENCH_SETTLERS, Protocol::MAX_BENCH_SETTLERS);
+						}
+					}
+					for (auto& list : rosterSent.Round(std::move(ours), a_now)) {
 						REX::INFO("WorkshopSync: our settlers at workbench {:08X} told to friends: {}", list.bench, list.settlers.size());
 						PushShared(Protocol::Encode(list, Protocol::MessageType::kReportSettlers));
 					}
