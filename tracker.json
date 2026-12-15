@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:37:05+00:00",
+ "updated": "2026-12-15T05:38:29+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -298,6 +298,14 @@
    "stage": 2,
    "note": "Built: a loading game tells the others first (0.31.0); not tested in a game yet",
    "pr": 1008
+  },
+  {
+   "id": "10v4o",
+   "title": "Show a friend the piece a player is placing in workshop mode",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Requested in live play on 0.30.0"
   },
   {
    "id": "12xr4",
