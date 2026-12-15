@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T00:08:48+00:00",
+ "updated": "2026-12-15T05:33:06+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7438,6 +7438,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.10",
    "pr": 885
+  },
+  {
+   "id": "xsiq9",
+   "title": "Copied NPC (Preston) pushes a friend's power-armor stand-in around",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0"
   },
   {
    "id": "xtbql",
