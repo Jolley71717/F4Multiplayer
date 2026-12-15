@@ -1,7 +1,7 @@
 {
  "release": "0.30.1",
  "known_issues": [],
- "updated": "2026-12-15T12:44:52+00:00",
+ "updated": "2026-12-15T20:02:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1389,9 +1389,9 @@
    "title": "Sync limits that mods can pass (tints, body sliders, overlays, head parts, settlers, settlements, supply lines)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged into the 1.0 branch",
-   "pr": 1021
+   "stage": 3,
+   "note": "Reviewed for 0.31.0, rig test running",
+   "pr": 1025
   },
   {
    "id": "5q4bm",
@@ -2555,6 +2555,14 @@
    "stage": 7,
    "note": "Merged for the next release; tested in two games.",
    "pr": 210
+  },
+  {
+   "id": "b5vqh",
+   "title": "A friend arriving at a big pile of dropped items sees the oldest first, 4 a second: 1024 items take about 4 minutes",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "b5z5r",
@@ -3951,6 +3959,14 @@
    "desc": "A downed player was sometimes stood up by the game, for example when downed in a pile of objects or around a save. 0.9.0 puts them down again, and they keep waiting for help."
   },
   {
+   "id": "h8vaz",
+   "title": "Fallout Commander-in-Chief (FCOMIC): army changes reach a friend's game late, usually only after a cell change (Nexus)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "h9cz",
    "title": "A melee NPC hit made real on the victim picks its own limb, not the stand-in's",
    "kind": "bug",
@@ -4891,6 +4907,14 @@
    "note": "Fixed and shipped."
   },
   {
+   "id": "kwpvd",
+   "title": "Armor and clothes a player puts on their companion don't show on the companion in a friend's game (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "kxpzg",
    "title": "Shared storage: a save/load between a shortfall and its refusal keeps the item (dupe)",
    "kind": "bug",
@@ -5692,6 +5716,14 @@
    "stage": 7,
    "note": "",
    "pr": 261
+  },
+  {
+   "id": "ou13c",
+   "title": "Fusion Vehicles compatibility: the vehicle is invisible to its driver once inside, and to friends (Nexus)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "oxbc",
