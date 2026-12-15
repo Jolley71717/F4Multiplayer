@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T11:03:06+00:00",
+ "updated": "2026-12-15T11:06:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7010,8 +7010,8 @@
    "title": "LooksMenu Compendium makeup doesn't show on a friend's character (GitHub #751)",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fix reviewed (the makeup layers go first, so they fit); a game test with its build is next",
+   "stage": 4,
+   "note": "Tested in two games: with a face past the old limit, the makeup still reaches the friend's game",
    "pr": 1020
   },
   {
