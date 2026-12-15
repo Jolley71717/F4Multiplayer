@@ -102,8 +102,8 @@ namespace FaceHeads
 	// A face's tint layers, in the order the game keeps them, cut to a_max with the ones that draw something kept
 	// first. A face edited in LooksMenu with a makeup mod (LooksMenu Customization Compendium) holds a layer for many
 	// templates at strength 0, which draw nothing, and the makeup it wears sits late in the list. Cut in the game's
-	// order, the first a_max went and the makeup was left out (a friend's makeup missing on their stand-in, when the
-	// limit was 96 up to 0.30, Protocol::MAX_FACE_TINTS). Now the drawn layers go first, in their own order, then the rest while
+	// order, the first a_max went and the makeup was left out (a friend's makeup missing on their stand-in, with all
+	// Protocol::MAX_FACE_TINTS layers sent). Now the drawn layers go first, in their own order, then the rest while
 	// there is room, so a face within the limit is sent exactly as before. Returns how many drawn layers were still
 	// left out (a face with more than a_max layers that draw).
 	template <class T, class Draws>

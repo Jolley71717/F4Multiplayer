@@ -64,6 +64,7 @@ namespace Face
 
 		std::atomic<std::uint32_t> tintsMisfit{ 0 };  // friends' tint layers left out: not of their template's class (the first logged)
 		std::atomic<std::uint32_t> tintsUnknown{ 0 };  // friends' tint layers that draw left out: their template is not in our race (a mod we lack; the first logged)
+		std::atomic<std::uint32_t> devTintPad{ 0 };  // dev: blank layers put ahead of our own (SetDevTintPad)
 
 		std::uint32_t IdOf(const RE::TESForm* a_form)
 		{
@@ -105,6 +106,37 @@ namespace Face
 				return FaceHeads::TintClass::kTextureSet;
 			}
 			return FaceHeads::TintClass::kOther;
+		}
+
+		// Dev (SetDevTintPad): up to a_count blank layers ahead of a_tints, one on each of our race's templates (of the
+		// three classes a layer travels as) that a_tints does not use, in the race's own order.
+		std::uint32_t PadTints(RE::TESNPC* a_npc, std::vector<Protocol::FaceTint>& a_tints, std::uint32_t a_count)
+		{
+			const auto race = a_npc ? a_npc->GetFormRace() : nullptr;
+			const auto data = race ? race->faceRelatedData[a_npc->IsFemale() ? 1 : 0] : nullptr;
+			const auto groups = data && data->tintingTemplate ? &data->tintingTemplate->groups : nullptr;
+			if (!groups) {
+				return 0;
+			}
+			std::vector<Protocol::FaceTint> pad;
+			for (const auto group : *groups) {
+				if (!group) {
+					continue;
+				}
+				for (const auto entry : group->entries) {
+					if (pad.size() >= a_count) {
+						break;
+					}
+					const auto kind = entry ? ClassOf(entry) : FaceHeads::TintClass::kOther;
+					const auto used = [&](const Protocol::FaceTint& a_tint) { return a_tint.templateId == entry->uniqueID; };
+					if (kind == FaceHeads::TintClass::kOther || std::ranges::any_of(a_tints, used) || std::ranges::any_of(pad, used)) {
+						continue;
+					}
+					pad.push_back({ entry->uniqueID, static_cast<std::uint8_t>(kind), 0, 0, 0 });
+				}
+			}
+			a_tints.insert(a_tints.begin(), pad.begin(), pad.end());
+			return static_cast<std::uint32_t>(pad.size());
 		}
 
 		// A tint layer as the game would make it: the right class (by vtable), pointing at its template.
@@ -274,6 +306,9 @@ namespace Face
 					face.tints.push_back(t);
 				}
 			}
+			if (const auto pad = devTintPad.load(); pad > 0) {
+				PadTints(a_npc, face.tints, pad);
+			}
 			// The layers that draw go first (FaceHeads::DrawnFirstAndCap): cut in the game's order, a makeup mod's layers
 			// past the first MAX_FACE_TINTS never reached a friend.
 			static std::size_t tintsLeftOut = 0;
@@ -321,6 +356,20 @@ namespace Face
 	void SetParts(std::uint32_t a_mask)
 	{
 		parts = a_mask;
+	}
+
+	std::uint32_t SetDevTintPad(std::uint32_t a_count)
+	{
+		devTintPad = 0;
+		if (a_count == 0) {
+			return 0;
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto npc = player ? player->GetNPC() : nullptr;
+		auto       tints = Read(npc).tints;
+		const auto added = PadTints(npc, tints, a_count);
+		devTintPad = added;
+		return added;
 	}
 
 	RE::TESNPC* MakeBase(RE::TESNPC* a_base, const Protocol::Face& a_face, std::uint32_t& a_parts)
