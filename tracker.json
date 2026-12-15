@@ -1,7 +1,7 @@
 {
  "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-15T23:24:29+00:00",
+ "updated": "2026-12-15T23:27:43+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4911,8 +4911,8 @@
    "title": "Armor and clothes a player puts on their companion don't show on the companion in a friend's game (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Looking into it: a friend's copy of a companion is never given the owner's gear, by an old rule. Reproducing it on the test PCs."
   },
   {
    "id": "kxpzg",
