@@ -1250,7 +1250,9 @@ namespace Protocol
 	// settlement reachable by supply lines, not the bench itself). Only those of settlements the keeper owns. The host's game
 	// sends one as it lists the workbench and whenever its supply lines change; the server keeps the latest per workbench
 	// from its keeper alone and tells the others (a joiner, all of them after the owner table). None: no supply lines there.
-	inline constexpr std::size_t MAX_BENCH_LINKS = 64;  // a settlement's supply-line network (the game has some 40 settlements)
+	// A settlement's supply-line network: never more than the other settlements, some fifty in the base game and its DLC and
+	// more with settlement mods. 64 up to 0.30, 256 from 1.0 (as many as MAX_HOST_SETTLEMENTS).
+	inline constexpr std::size_t MAX_BENCH_LINKS = 256;
 
 	struct BenchLinks
 	{
@@ -1586,22 +1588,30 @@ namespace Protocol
 	// parts (hair, eyes, beard, scars, ...), the complexion, sculpting sliders (by region and by
 	// morph), bone sculpting, make-up and skin tints, and the body shape triangle. The others build
 	// their stand-in's look from it.
-	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 24;
+	// Head parts: a vanilla face has about a dozen, and hair, scar and face-extra mods add more. 24 up to 0.30, 64 from 1.0.
+	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 64;
 	inline constexpr std::size_t MAX_FACE_SLIDERS = 256;
 	inline constexpr std::size_t MAX_FACE_MORPHS = 256;
 	inline constexpr std::size_t MAX_FACE_BONES = 256;
-	inline constexpr std::size_t MAX_FACE_TINTS = 96;
+	// A face's tint layers (makeup, skin details). A makeup mod (LooksMenu Customization Compendium) gives a race hundreds
+	// of templates, and a face edited with it holds a layer for many of them. Up to 0.30 the count was one byte and the
+	// limit 96, which cut such a face's makeup off. From 1.0 the count is two bytes and the limit
+	// 512 (twelve bytes a layer, 6 KB at most). A game from before it never joins one that sends them.
+	inline constexpr std::size_t MAX_FACE_TINTS = 512;
 	// LooksMenu's body sliders (F4EE body morphs), for players who have it: a morph's name as BodySlide
 	// built it into the body's meshes, and its strength. Only that many, with names that long, travel; a
 	// value is brought into the range below (LooksMenu's own sliders stay well inside it), so a modified
-	// game cannot stretch a friend's stand-in out of shape in every game.
-	inline constexpr std::size_t MAX_BODY_MORPHS = 128;
+	// game cannot stretch a friend's stand-in out of shape in every game. CBBE alone has some 120 sliders and outfit mods add
+	// their own, so up to 0.30's 128 (a one-byte count) a heavily edited body lost the last ones by name. From 1.0
+	// the count is two bytes and the limit 512 (about 35 KB at most).
+	inline constexpr std::size_t MAX_BODY_MORPHS = 512;
 	inline constexpr std::size_t MAX_BODY_MORPH_NAME = 64;
 	inline constexpr float       MAX_BODY_MORPH_VALUE = 2.0f;
 	// LooksMenu's overlays (tattoos, face and body paint: F4EE overlays), for players who have it: a template's ID as an
 	// overlay mod's json names it, laid over the skin at a priority with a tint and a placement. Only that many, with IDs
-	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it).
-	inline constexpr std::size_t MAX_OVERLAYS = 64;
+	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it). 64 with
+	// a one-byte count up to 0.30, 256 with a two-byte count from 1.0 (about 45 KB at most).
+	inline constexpr std::size_t MAX_OVERLAYS = 256;
 	inline constexpr std::size_t MAX_OVERLAY_TEMPLATE = 128;
 	inline constexpr float       MAX_OVERLAY_UV = 10.0f;
 
@@ -4443,7 +4453,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.links.size(), MAX_BENCH_LINKS);
 		w.U32(a_msg.bench);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.links[i]);
 		}
@@ -4457,12 +4467,12 @@ namespace Protocol
 		r.U8();
 		BenchLinks msg;
 		msg.bench = r.U32();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || !IsShareableRef(msg.bench) || count > MAX_BENCH_LINKS) {
 			return std::nullopt;
 		}
 		msg.links.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto link = r.U32();
 			if (!r.Ok() || !IsShareableRef(link) || link == msg.bench || std::ranges::find(msg.links, link) != msg.links.end()) {
 				return std::nullopt;
@@ -5428,7 +5438,7 @@ namespace Protocol
 			}
 		}
 		const auto tints = (std::min)(a_msg.tints.size(), MAX_FACE_TINTS);
-		w.U8(static_cast<std::uint8_t>(tints));
+		w.U16(static_cast<std::uint16_t>(tints));
 		for (std::size_t i = 0; i < tints; ++i) {
 			const auto& t = a_msg.tints[i];
 			w.U16(t.templateId);
@@ -5447,7 +5457,7 @@ namespace Protocol
 				morphs.push_back(&m);
 			}
 		}
-		w.U8(static_cast<std::uint8_t>(morphs.size()));
+		w.U16(static_cast<std::uint16_t>(morphs.size()));
 		for (const auto m : morphs) {
 			w.Str(m->name, MAX_BODY_MORPH_NAME);
 			w.F32(m->value);
@@ -5460,7 +5470,7 @@ namespace Protocol
 				overlays.push_back(&o);
 			}
 		}
-		w.U8(static_cast<std::uint8_t>(overlays.size()));
+		w.U16(static_cast<std::uint16_t>(overlays.size()));
 		for (const auto o : overlays) {
 			w.Str(o->templateId, MAX_OVERLAY_TEMPLATE);
 			w.U32(static_cast<std::uint32_t>(o->priority));
@@ -5533,11 +5543,11 @@ namespace Protocol
 			}
 			msg.bones.push_back(b);
 		}
-		const auto tints = r.U8();
+		const auto tints = r.U16();
 		if (tints > MAX_FACE_TINTS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < tints && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < tints && r.Ok(); ++i) {
 			FaceTint t;
 			t.templateId = r.U16();
 			t.type = r.U8();
@@ -5552,11 +5562,11 @@ namespace Protocol
 		for (auto& v : msg.bodyTint) {
 			v = r.U8();
 		}
-		const auto morphs = r.U8();
+		const auto morphs = r.U16();
 		if (morphs > MAX_BODY_MORPHS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < morphs && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < morphs && r.Ok(); ++i) {
 			BodyMorph m;
 			m.name = r.Str(MAX_BODY_MORPH_NAME);
 			m.value = r.F32();
@@ -5567,11 +5577,11 @@ namespace Protocol
 			msg.bodyMorphs.push_back(std::move(m));
 		}
 		msg.skin = r.U32();
-		const auto overlays = r.U8();
+		const auto overlays = r.U16();
 		if (overlays > MAX_OVERLAYS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < overlays && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < overlays && r.Ok(); ++i) {
 			Overlay o;
 			o.templateId = r.Str(MAX_OVERLAY_TEMPLATE);
 			o.priority = static_cast<std::int32_t>(r.U32());
@@ -6333,7 +6343,9 @@ namespace Protocol
 	// the others each change and a joiner all of them, and forgets them all when the host's game leaves or loads (bench 0).
 	// A friend's game offers workshop mode's Command on those at that settlement (a job for one is a request the host's
 	// game judges: SettlerRequests.h), not only on the settlers its own save holds.
-	inline constexpr std::size_t MAX_BENCH_SETTLERS = 64;  // a settlement holds about twenty; more is cut (in the host's order)
+	// A settlement holds about twenty in the base game, and population mods raise that past a hundred. 64 up to 0.30, 512 from 1.0
+	// (2 KB at most). More is cut, in the host's order.
+	inline constexpr std::size_t MAX_BENCH_SETTLERS = 512;
 
 	struct BenchSettlers
 	{
@@ -6348,7 +6360,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.settlers.size(), MAX_BENCH_SETTLERS);
 		w.U32(a_msg.bench);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.settlers[i]);
 		}
@@ -6363,12 +6375,12 @@ namespace Protocol
 		r.U8();
 		BenchSettlers msg;
 		msg.bench = r.U32();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || count > MAX_BENCH_SETTLERS || (msg.bench != 0 && !IsShareableRef(msg.bench)) || (msg.bench == 0 && count != 0)) {
 			return std::nullopt;
 		}
 		msg.settlers.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto settler = r.U32();
 			if (!r.Ok() || !IsActorRef(settler) || settler == msg.bench || std::ranges::find(msg.settlers, settler) != msg.settlers.end()) {
 				return std::nullopt;
@@ -6386,7 +6398,9 @@ namespace Protocol
 	// joiner, and has them forget it (none) when the host's game leaves. A friend's game at a settlement the host's game runs
 	// shows those settlements in the caravan menu (a supply line's or a move's list), and the host's rank where workshop mode
 	// asks for its player's (a supply line needs Local Leader): the host's game does the work, so its player's perk counts.
-	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 128;  // the base game and its DLC have about fifty
+	// The base game and its DLC have about fifty, and settlement mods add their own. 128 with a one-byte count up to 0.30,
+	// 256 with a two-byte count from 1.0 (as many as the server's tables keep, SettlerRoster::MAX_BENCHES).
+	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 256;
 
 	struct HostSettlements
 	{
@@ -6401,7 +6415,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.benches.size(), MAX_HOST_SETTLEMENTS);
 		w.U8(a_msg.localLeader);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.benches[i]);
 		}
@@ -6415,12 +6429,12 @@ namespace Protocol
 		r.U8();
 		HostSettlements msg;
 		msg.localLeader = r.U8();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
 			return std::nullopt;
 		}
 		msg.benches.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto bench = r.U32();
 			if (!r.Ok() || !IsShareableRef(bench) || (!msg.benches.empty() && bench <= msg.benches.back())) {
 				return std::nullopt;
