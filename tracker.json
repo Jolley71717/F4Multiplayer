@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:58:01+00:00",
+ "updated": "2026-12-15T06:04:30+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4966,7 +4966,7 @@
    "id": "loum",
    "title": "A friend watching a conversation sees two statues: no lip movement, talk gestures or head turn on the NPC or the talking stand-in",
    "kind": "bug",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
    "note": "Queued"
   },
