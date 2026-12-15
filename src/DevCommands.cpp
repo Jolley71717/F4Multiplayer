@@ -367,6 +367,31 @@ namespace DevCommands
 			return out;
 		}
 
+		// node <refHex> <name>. One named node of the reference's 3D, read only. It gives the node's local translate (where
+		// it sits in its parent's frame), local scale and world translate. High Heels System lifts a character by
+		// COM_Override's local z, so `node <ref> COM_Override` reads 0 with no lift. Read on a stand-in and on its friend's
+		// own player, it says whether the lift reached the stand-in (StandInLoaded.h).
+		std::string Node(std::string_view a_args)
+		{
+			const auto space = a_args.find(' ');
+			const auto name = space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1);
+			const auto ref = space == std::string_view::npos ? nullptr : LookupRef(a_args.substr(0, space));
+			if (!ref || name.empty()) {
+				return "error: usage: node <refHex> <name>";
+			}
+			const auto root = ref->Get3D();
+			if (!root) {
+				return std::format("{:08X}: no 3D", ref->GetFormID());
+			}
+			const auto node = root->GetObjectByName(RE::BSFixedString{ std::string{ name } });
+			if (!node) {
+				return std::format("{:08X}: no node '{}'", ref->GetFormID(), name);
+			}
+			const auto& l = node->local.translate;
+			const auto& w = node->world.translate;
+			return std::format("{:08X} '{}' local=({:.2f}, {:.2f}, {:.2f}) scale={:.3f} world=({:.0f}, {:.0f}, {:.0f})", ref->GetFormID(), name, l.x, l.y, l.z, node->local.scale, w.x, w.y, w.z);
+		}
+
 		// gunparts <actorHex>: the gun on the actor as its 3D is put together, read only. Under the skeleton's Weapon node
 		// (third person, our player's too), every node and shape with where it sits in the Weapon node's own frame: the
 		// local transforms composed down from there, so neither where the actor stands, which way it faces, nor its size
@@ -6108,6 +6133,7 @@ namespace DevCommands
 			Entry{ "console", Console },
 			Entry{ "turnto", TurnTo },
 			Entry{ "nodes", Nodes },
+			Entry{ "node", Node },
 			Entry{ "gunparts", GunParts },
 			Entry{ "key", KeyPress },
 			Entry{ "focus", Focus },
