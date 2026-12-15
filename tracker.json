@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:54:23+00:00",
+ "updated": "2026-12-15T05:56:07+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1254,6 +1254,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 447
+  },
+  {
+   "id": "558ts",
+   "title": "Host's power armor exit doesn't show right on the joiner",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0"
   },
   {
    "id": "55yw",
@@ -3336,6 +3344,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "ef1bw",
+   "title": "Power armor switch-in deferral retries every frame all session",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0"
   },
   {
    "id": "ef57",
