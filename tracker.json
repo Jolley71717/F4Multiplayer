@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T05:56:07+00:00",
+ "updated": "2026-12-15T05:58:01+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1257,11 +1257,11 @@
   },
   {
    "id": "558ts",
-   "title": "Host's power armor exit doesn't show right on the joiner",
-   "kind": "bug",
-   "priority": 2,
+   "title": "A friend's stand-in climbs out of power armor without the exit animation",
+   "kind": "feature",
+   "priority": 3,
    "stage": 0,
-   "note": "Filed from live play on 0.30.0"
+   "note": "Known shortcut (DESIGN.md): exit steps run at once; an exit animation is an improvement"
   },
   {
    "id": "55yw",
@@ -7410,6 +7410,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "xijuy",
+   "title": "A frame one player left and the other entered stays standing as a copy in the entrant's game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Filed from live play on 0.30.0"
   },
   {
    "id": "xl7e",
