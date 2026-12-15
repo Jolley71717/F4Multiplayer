@@ -60,7 +60,7 @@ TEST("protocol: face rejects bad data")
 
 TEST("protocol: a face with a makeup mod's hundreds of tint layers travels whole, up to the limit")
 {
-	// LooksMenu Customization Compendium: a layer for many templates, the makeup late in the list. Before 1.0 only 96 went.
+	// LooksMenu Customization Compendium: a layer for many templates, the makeup late in the list. Before 0.31.0 only 96 went.
 	auto face = SampleFace();
 	face.playerId = 4;
 	face.tints.clear();

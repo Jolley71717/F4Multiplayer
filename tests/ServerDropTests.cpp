@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 
+#include "DropStore.h"
 #include "SessionFile.h"
 
 using namespace TestServer;
@@ -285,15 +286,15 @@ TEST("server drops: a drop past the session's share is refused to its dropper on
 	JoinAs(f, 2, "Bob", 0xB);
 	Clear(f, { 1, 2 });
 	StandBy(f, 1, Gun(1));
-	for (std::uint64_t n = 1; n <= 256; ++n) {
+	for (std::uint64_t n = 1; n <= DropStore::Limits{}.perOwner; ++n) {
 		f.fake->Deliver(1, Protocol::Encode(Gun(n), MT::kReportDrop));
 	}
 	Clear(f, { 1, 2 });
-	f.fake->Deliver(1, Protocol::Encode(Gun(999), MT::kReportDrop));
+	f.fake->Deliver(1, Protocol::Encode(Gun(50000), MT::kReportDrop));
 	const auto refused = Placed(Received(f, 1));
 	REQUIRE(refused.size() == 1);
 	CHECK(refused[0].dropId == 0);
-	CHECK(refused[0].nonce == 999);
+	CHECK(refused[0].nonce == 50000);
 	CHECK(Placed(Received(f, 2)).empty());
 }
 
