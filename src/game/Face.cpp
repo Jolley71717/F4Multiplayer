@@ -132,7 +132,20 @@ namespace Face
 					if (kind == FaceHeads::TintClass::kOther || std::ranges::any_of(a_tints, used) || std::ranges::any_of(pad, used)) {
 						continue;
 					}
-					pad.push_back({ entry->uniqueID, static_cast<std::uint8_t>(kind), 0, 0, 0 });
+					Protocol::FaceTint blank{ entry->uniqueID, static_cast<std::uint8_t>(kind), 0, 0, 0 };
+					if (kind == FaceHeads::TintClass::kPalette) {
+						// A palette layer names one of its template's own swatches (its default, as the face editor
+						// starts it), so the friend's game never looks up a swatch the template lacks. None: skipped.
+						const auto& swatches = static_cast<const Tint::Template::Palette*>(entry)->colorValues;
+						if (swatches.empty()) {
+							continue;
+						}
+						const auto  index = static_cast<const Tint::Template::Palette*>(entry)->defaultIndex;
+						const auto& swatch = swatches[index < swatches.size() ? index : 0];
+						blank.swatch = swatch.swatchID;
+						blank.color = swatch.color ? swatch.color->color : 0;
+					}
+					pad.push_back(blank);
 				}
 			}
 			a_tints.insert(a_tints.begin(), pad.begin(), pad.end());
