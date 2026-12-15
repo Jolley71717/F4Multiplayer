@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T08:32:51+00:00",
+ "updated": "2026-12-15T08:37:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2788,8 +2788,8 @@
    "title": "Look mods that act as a character loads (High Heels lift) miss a friend's stand-in, which only gets its clothes a moment later",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "PR 1019 reviewed; rig test next",
+   "stage": 4,
+   "note": "PR 1019 tested in a game (AMD side): the stand-in is lifted; rig run with the CI build next",
    "pr": 1019
   },
   {
