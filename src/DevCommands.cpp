@@ -70,6 +70,7 @@
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/Spawns.h"
 #include "game/EnableParents.h"
 #include "game/Story.h"
 #include "game/SharedGates.h"
@@ -1991,6 +1992,20 @@ namespace DevCommands
 			return std::format("activated={}", done);
 		}
 
+		// activatetext <refHex>: the prompt the game would show over the reference, as its base's GetActivateText
+		// (TESBoundObject's slot 0x60) writes it, hooks and all. A hostile copy reads its name alone (Puppets).
+		std::string ActivateTextCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto base = ref ? ref->GetObjectReference() : nullptr;
+			if (!base) {
+				return "error: usage: activatetext <refHex>";
+			}
+			RE::BSString text;
+			const bool shown = base->GetActivateText(ref, text);
+			return std::format("shown={} text='{}'", shown, text.c_str() ? text.c_str() : "");
+		}
+
 		// handthrowable on|off|model: shows the grenade in the hand of a stand-in replaying a friend's throw, from its
 		// wind-up to its release, by drawing the engine's own culled WeaponLeft (HandThrowable.h, docs/GRENADE-IN-HAND.md).
 		// Each start follows bGrenadeInHand (on by default); off takes every one out at once. model also hangs the model
@@ -2667,6 +2682,63 @@ namespace DevCommands
 					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
 			}
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
+		}
+
+		// A reference by its id here, or by a spawn id the session knows: our own spawn, or our copy of a friend's
+		// (Spawns::LocalOf). A copy's own id is the game's; a rig plan knows the owner's spawn id from the owner's log.
+		RE::TESObjectREFR* LookupRefOrSpawn(std::string_view a_hex)
+		{
+			const auto id = ParseHex(a_hex);
+			if (!id) {
+				return nullptr;
+			}
+			const auto local = Protocol::IsSpawnRef(*id) ? Spawns::LocalOf(*id) : 0u;
+			return SaveGuard::LookUp<RE::TESObjectREFR>(local != 0 ? local : *id);
+		}
+
+		// The cell (interior) or worldspace a reference is in, 0 for none.
+		std::uint32_t SpaceOf(const RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref->GetParentCell();
+			if (!cell) {
+				return 0;
+			}
+			return cell->IsInterior() ? cell->GetFormID() : (cell->worldSpace ? cell->worldSpace->GetFormID() : 0);
+		}
+
+		// sharewhy <refHex>: why our runtime NPC is or isn't shared as a spawn (Spawns::DescribeShare).
+		std::string ShareWhy(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
+		}
+
+		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
+		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
+		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
+		// it follows, and whether either moved from where it stood.
+		std::string Gap(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto a = args.size() == 2 || args.size() == 3 ? LookupRefOrSpawn(args[0]) : nullptr;
+			if (!a) {
+				return "error: usage: gap <refHex|spawnHex> <refHex|spawnHex> | gap <refHex|spawnHex> <x> <y> (no such reference)";
+			}
+			const auto& at = a->data.location;
+			if (args.size() == 3) {
+				const auto x = ParseFloat(args[1]);
+				const auto y = ParseFloat(args[2]);
+				if (!x || !y) {
+					return "error: usage: gap <refHex|spawnHex> <x> <y>";
+				}
+				return std::format("gap={:.1f} sameSpace=true a={:08X} at=({:.0f},{:.0f},{:.0f}) b=({:.0f},{:.0f})", std::hypot(at.x - *x, at.y - *y), a->GetFormID(), at.x, at.y, at.z, *x, *y);
+			}
+			const auto b = LookupRefOrSpawn(args[1]);
+			if (!b) {
+				return "error: usage: gap <refHex|spawnHex> <refHex|spawnHex> (no such reference)";
+			}
+			const auto space = SpaceOf(a);
+			return std::format("gap={:.1f} sameSpace={} a={:08X} at=({:.0f},{:.0f},{:.0f}) b={:08X}", at.GetDistance(b->data.location), space != 0 && space == SpaceOf(b), a->GetFormID(), at.x, at.y, at.z, b->GetFormID());
 		}
 
 		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
@@ -5789,7 +5861,8 @@ namespace DevCommands
 				enable ? enable->cachedInputUserEventsFlags.underlying() : 0, ContextStack(), ::Dialogue::Describe());
 		}
 
-		// markers [text]: map markers (name from their data) with the first bytes of their data.
+		// markers [text|formid]: map markers (name from their data, or the one with that form ID) with the first bytes of their data
+		// (the first is the marker's flags, MapMarkerLayout: 01 seen, 02 can travel).
 		std::string Markers(std::string_view a_args)
 		{
 			std::string result;
@@ -5810,7 +5883,7 @@ namespace DevCommands
 				const auto marker = MapMarkerLayout::Of(extra->mapMarkerData);
 				const auto bytes = reinterpret_cast<const std::uint8_t*>(extra->mapMarkerData);  // for the hex dump below
 				const std::string_view markerName = marker->name.c_str() ? marker->name.c_str() : "";
-				if (!a_args.empty() && markerName.find(a_args) == std::string_view::npos) {
+				if (!a_args.empty() && markerName.find(a_args) == std::string_view::npos && std::format("{:08X}", id) != a_args) {
 					continue;
 				}
 				if (count >= 12) {
@@ -6084,6 +6157,7 @@ namespace DevCommands
 			Entry{ "deathdrops", DeathDropsCommand },
 			Entry{ "dropitem", DropItem },
 			Entry{ "activate", ActivateCommand },
+			Entry{ "activatetext", ActivateTextCommand },
 			Entry{ "itemmods", ItemModsCommand },
 			Entry{ "equipstack", EquipStack },
 			Entry{ "refresh3d", Refresh3D },
@@ -6093,6 +6167,8 @@ namespace DevCommands
 			Entry{ "enginetrace", EngineTrace::Command },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
+			Entry{ "gap", Gap },
+			Entry{ "sharewhy", ShareWhy },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },

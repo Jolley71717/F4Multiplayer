@@ -438,13 +438,35 @@
   `standinpass [on|off]` switches it, and says each friend's state). Before every load,
   all puppets are deleted so they never end up in a save file; before a save, one standing in a cell stays drawn and is kept
   out of the save all the same (see "Kept through a save" below), and the others are deleted as at a load.
+  A friend whose states stop (their game hitched or saved slowly, a Steam relay route dropped) keeps the stand-in that stands
+  for them for up to `HOLD_LIMIT` (10 s), frozen where their newest state put it, standing (the state buffer's hold, as in the
+  first moments of any late state), and still the target of whoever fights it (`src/game/StandInSilence.h`, game-free, tested).
+  It used to go once the newest state was `STALE_AFTER` (5 s) old, without a word in the log, and come back with a new form ID
+  when their states did. The NPCs fighting it then stood with no combat target for over a minute (0.29.3 on the rig, an 8 s
+  stall of the friend's game). A new stand-in is still never placed from a state older than `STALE_AFTER`. The frozen one fires
+  nothing (its shots are replays of theirs, and none come) and cannot die (it is essential, and gets up if knocked down). The
+  hits it takes past `STALE_AFTER` are not passed on to them, as a paused game takes none (`net status` `standInHitsSilent=`).
+  Passed on, every blow of the silence reached them at once as their game came back. Past `HOLD_LIMIT` it goes, and with the
+  friend still in the session their next stand-in is placed when their states come again. Whoever of ours fought the one that
+  went (an actor whose `currentCombatTarget` it was, in our high and middle-high process lists, not a stand-in, not one
+  mirrored from another game) is kept for `FOE_KEEP` (30 s). Once the next one stands with its 3D and AI process, each of them
+  still alive, hostile to it, near (`FOE_REACH`, 8192 units, in its space), not talking and fighting nobody else is turned on it with the
+  engine's own start of combat, as Papyrus' `Actor.StartCombat` makes it (+10FBD30, ID 2251663, which calls the task queue's
+  +C46B90, ID 2229207, here with no preferred target, and the unpack +C4D320, ID 2229323, hands task 0x61 to
+  `AIProcess::EnterCombat`, +D00F80, ID 2231840). That holds for a stand-in replaced for any other reason too (out of sight,
+  left behind, a new look, a save). Every stand-in Update takes away is logged with its reason (`RemotePlayers: player N
+  stand-in X taken away`, then why), the silences it was kept through are logged as they begin and end, and `net status`
+  counts `silentHolds=`, `silentOutlasted=`, `silentTakenAway=`, `foesKept=`, `foesTurned=` and `foesDropped=`. The pause menu
+  does not silence a friend (their frame work runs under it). Their loading screen does, and nothing they send says one is up.
+  So the stand-in stands frozen at the door until their first state from the other side names another space, or until
+  `HOLD_LIMIT` passes. Saying so would take a protocol change.
   A friend who is near us and not shown (`src/game/StandInDraw.h`, game-free, tested). A player's report (0.20.1): a friend on
   the compass and acting on the world, not drawn, three times in 25-30 h; a disconnect and a reload did not bring them back, a
   restart did. The cause was not found in the code, so the whole class is watched instead of one way
   into it. The compass goes by a friend's newest state, so the watch does too, in a pass of its own after the stand-ins' pass
   (none of that pass's ways out can keep a friend from being looked at): whenever the newest state has them in our space within
   `NEAR` (2500 units) of us, no load on, and their states still come (one taken, or one that came and was refused as no newer
-  than the newest held, within the 5 s after which a stand-in is taken away; a friend whose states have stopped, on their own
+  than the newest held, within the 5 s after which no stand-in is placed from their states; a friend whose states have stopped, on their own
   loading screen after travelling away or with their game stopped, is only where they were, and is not looked at), they should
   be seen, and each way they can fail to be is named: no stand-in stands for them (with why: no state to draw from, the drawn
   state in another space or out of sight, the last one never drawn, placing failed; and with what their states were doing: how
@@ -554,6 +576,15 @@
   hands the victim's to `AIProcess::EnterCombat` unchecked, and `TESObjectREFR::Disable` deletes an actor's process at once:
   a stand-in replaced in a fight crashed the game there. `CombatReactions` (src/game/CombatReaction.h) hooks the task's call
   and skips a victim that is disabled, deleted or has no process (`reactionsSkipped=` in `net status`).
+  A friend's blow on an NPC our game runs arrives as a number taken off its health (`kReportDamage`), so no hit is
+  handled here and nothing told the NPC who struck it. A raider shot by a friend's stand-in standing next to it kept to
+  whoever hit it in its own game. Since then the blow, once applied, gets the same reaction the engine gives every hit
+  (`Actor::DoHitMe` ends with it), queued the engine's way (`TaskQueueInterface`, +C4C670, ID 2229308, as a poisoned
+  hit with no damage queues it) with the attacker our game has of it. That is the friend's stand-in for their player's
+  blow and our copy of their NPC for their NPC's. The NPC enters combat with it and its combat group stamps that
+  target's entry with the attack, which the target selector weighs. Only for a victim hostile to that attacker already,
+  so a companion or a settler a friend grazes is not turned on their stand-in (`CombatReaction::JudgeBlow`,
+  `friendsBlowsReacted=` and `friendsBlowsSkipped=` in `net status`).
 - An effect with hit-effect art refreshes it through the task queue's message 0x0F (2229195, +C46060, queued by 2226031),
   which keeps the effect as a bare pointer and takes no reference (the queue's other messages that keep an object take
   one). An actor's effects live in its AI process, which `TESObjectREFR::Disable` deletes at once: a refresh queued before
@@ -717,7 +748,12 @@
   going but starts one only while the ref is set. What the drink does (the water's spell, the radiation) stays the
   drinker's game's alone.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
-  the HUD shows the name when you look at them (pressing E still does nothing).
+  the HUD shows the name when you look at them (pressing E still does nothing). A living copy of a friend's NPC that is
+  hostile to our player shows its name alone too, and E on it starts nothing. The game's own prompt over an NPC
+  (`TESNPC::GetActivateText`, +656D60, ID 2207443) reads no hostility, and only stand-ins were covered, so our copy of a
+  raider the other game ran read "Talk" while it fought there. Hostility is the engine's (`Actor::GetHostileToActor`).
+  A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
+  with the first puppet of either kind.
 
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
@@ -802,7 +838,12 @@
   two players shooting one traded it every 5 s until the runner's own hits kept it), with the quick ones logged. `ownedBlocked=` is NPCs we run found with
   their movement blocked (a script's doing, or a copy's flag left on one; logged once each), `fightStandIns=` how many
   of ours fight a friend's stand-in, which can't be hurt or pushed aside. `mirror <ref>` ends with the engine's AI
-  facts for any NPC (`ai:` process level, current package and its type, combat target, movement blocked, sit state).
+  facts for any NPC (`ai:` process level, current package and its type, combat target, movement blocked, sit state),
+  and for one not mirrored whom it fights and could fight (`fight:`). That lists each entry of its combat group's
+  target list with how long ago that target last attacked the group, and each friend's stand-in here with whether the
+  NPC is hostile to it, how well it detects it (the engine's detection level, -1000 for none), the stand-in's AI process
+  level, place and distance. A fight that leaves a friend's stand-in alone then says why, whether never a target, never
+  detected, or ranked below another.
 - When the owner unloads the NPC (or leaves), it is released and the next player who has it loaded
   claims it. One that dies is kept until its death is reported (up to 15 s, `NpcHold`), and one our player hit
   in the last 10 s is not handed to a nearer friend. Mirrored NPCs are handed back to their own AI before saving.
@@ -1463,6 +1504,29 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   keyTakenPlain=`. Rig: `tools/rig/repro/quest-collection-raiders.sh` (Special Delivery's reinforcements: doubled on
   0.21.1, paired with the fix, a hit either way reaching the other game) and `tools/rig/repro/script-placed-raiders.sh
   [after|together]` (a raider placed at one marker in each game, in turn or at once).
+- *Creatures that walk with an NPC (src/game/LedCreatures.h, no new wire).* A supply line's pack brahmin is a reference the
+  host's game makes at run time: `WorkshopParentScript.CaravanActorBrahminCheck` (run from the provisioner's
+  `WorkshopNPCScript.OnLoad`, and from `TurnOnCaravanActor`) places one of its `CaravanBrahmin` property
+  (WorkshopCaravanBrahmin, 00114A66 in Fallout4.esm) at the provisioner with `PlaceAtMe`, makes the provisioner its owner,
+  puts it in WorkshopParent's `CaravanBrahminAliases` collection and links it to the provisioner with `SetLinkedRef`
+  (keyword WorkshopLinkFollow), which its follow package walks after. It is calm, no encounter's alias holds it, it is linked
+  to no workbench and carries no command keyword, so none of the rules above shared it, while the provisioner (a plugin's
+  NPC, or a host's recruit shared as a settler) was: a friend saw the provisioner walk the line alone (GitHub #813, 0.28.1).
+  Now our runtime creature (its live race allows no PC dialogue, as QuestActors reads it; never a vertibird), calm, one of
+  whose linked references (`ExtraLinkedRef`, written by `TESObjectREFR::SetLinkedRef`, +5648D0, ID 2202684) is a living
+  actor our game runs for the session (a plugin's NPC NpcSync names us the runner of, or one of our own spawns) in its
+  space within `LEAD_RANGE` (2048), is shared as a plain spawn: the friend's game places a copy (from the NPC it was placed
+  as once our roll of it came, as for any spawn: WorkshopCaravanBrahmin with its packs) and our states move it beside their
+  copy of the leader. Any keyword counts, so a mod's caravan, or a pet that follows its owner the same way, is shared too.
+  The game that runs the leader shares it, so a creature goes with whoever moves the NPC it follows; one shared already
+  stays shared, as any spawn, until it unloads or dies. At most `LedCreatures::MAX_SHARED` (8) at once, of the game's 32
+  plain places; past them one waits (said once, `ledHeld=`). One that fights is a fight's spawn as before. A person
+  linked to an NPC is left alone: each game's quests make their own people. Log: `Spawns: sharing <ref> (base <base>) as
+  <id>, walking with our NPC <leader> (calm)`, and one linked to a living actor and calm but not led says the fact that
+  failed, once. `net status`: spawns `led: ledOurs= ledShared= ledHeld=`. Dev `sharewhy <ref>`: which return of the rules
+  it takes, whether the scan sees it, and every fact. Rig plan:
+  tools/rig/plans/1012.plan (Codsworth made Sanctuary's provisioner to Abernathy Farm and his brahmin made by console, the
+  scripts' own calls). Not run in a game.
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,
   and its actors are shared as spawns from the moment they stand, calm or not: a man held at gunpoint and called a
   synth (RESceneLC01, whose accusor only aims), travellers, a trader, a settler asking for help. Up to 0.13.2 a
@@ -2029,6 +2093,56 @@ built at a workbench is a runtime reference of its builder's game alone, and is 
 aliases' contents and owners. Tested in tests/CompanionBookTests.cpp (the book, with a random five-player model),
 CompanionRulesTests.cpp (the game's reports and dismissal retries) and ServerCompanionTests.cpp (against the server,
 with the claims); the rig's opt-in `companions` step drives both games.
+
+### The game's own companion paths, checked against ours (2026-12-14)
+
+Read from the game's scripts (FollowersScript, CompanionActorScript, the COM quests' fragments, AffinityEventsScript)
+and its code (the 1.11.240 decompile). What each game does for itself is left to it. The plugin adds only the book
+above, the AI claims and the copies.
+
+- **Recruit and dismissal.** A player recruits in their own game, through the companion's own quest. Each COM quest's
+  stage 80 (COMPiper, COMNick, COMCodsworth and the rest) calls FollowersScript.SetCompanion on its alias, and its 90
+  calls DismissCompanion. Those quests are each player's own and never shared (QuestRewards::COMPANION_QUESTS), so a
+  friend's recruit runs the whole script path in the friend's game (the alias, the ActiveCompanions collection, the
+  teammate flag, the CompanionChange event, the tutorial) and nothing of it in ours. Ours has only a copy of the NPC,
+  mirrored from the friend's game. A refused recruit is undone by ClearCompanion, which is what DismissCompanion(actor,
+  False, True) runs. It does not set the COM quest's 90 and leaves the NPC in ActiveCompanions, as the game's own
+  dismissal does.
+- **Who follows whom.** Each game's companion is claimed by that game (NpcClaims, Reason::kCompanion), so its follow
+  package runs there and targets that game's player. The other games mirror it. Two players with a companion each see
+  each companion follow its own player.
+- **Load doors.** The engine takes only the local player's followers through a door, a fast travel or a teleport.
+  GetPlayerFollowers (+1122B70, ID 2252439) reads the player's own follower list, each one checked by +C92E20 (ID
+  2230141), whose follow or escort package must target that player. A friend's companion is a copy with its AI off and
+  in none of our lists, so our door never takes it. When its owner's copy goes through a door, ours is left in the old
+  cell running its own AI (NpcPlace kElsewhere) until we come through too, and then it is mirrored or brought over
+  (BringIn). The follow check below says where each one stands after a door.
+- **Affinity.** FollowersScript registers its affinity events on the player alone (OnPlayerFireWeapon, the items
+  equipped, the workbench, swimming and the rest). Every companion near Game.GetPlayer() reacts. A friend's shots are
+  replayed from stand-ins, so they never reach our companions. CA_PossibleMurderScript counts a kill only when the
+  killer is our player, and a friend's kill reaches our game naming no killer, or the friend's copy, never our player.
+  The one mismatch is a plain shared stage whose fragment calls SendAffinityEvent. It runs in every game that sets the
+  stage, so a friend's choice moves the opinion of our companions nearby. The Minutemen's radiants are the main case
+  (MinRecruit01-09 and MinRadiantOwned01-11, WorkshopRE01 and 02, DN151: 90 for a refusal, 100 for help). COMEncWater,
+  RESceneCT03 and RESceneKMK06 have the same at 20, and MS07a, MS07b and MS07c at the stages that react to Nick's
+  case. Automatron's radiants hold their hand-out's affinity stage as the owner's (kEach). Doing the same for these
+  means EACH rows for each stage's other acts, so it is left for now.
+- **Death and down.** Every base companion is essential (the NPC_ record's flag) and so is the Companion alias, so a
+  copy can't be killed in a friend's game. A companion down in its owner's game is down in ours too (CopyDown). Only the
+  owner can use a stimpak on it, as the game gives that keyword in CompanionDataToggle, which runs in the owner's game.
+- **Inventory and trade.** A trade, a gift or a command runs in the owner's game, on the NPC the owner's game runs. Our
+  copy keeps what it rolled here.
+
+The follow check (CompanionRules::FollowWatch, Companions::FollowCheck) logs where each companion stands once our
+player has come to another space (an interior cell, or a worldspace). Five seconds after the move, each companion our
+aliases hold is logged with where it stands to our player, and each friend's companion loaded in our space with where it
+stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
+(Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
+oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
+limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
+previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
+packages there, so it wanders there until its owner comes back.
 
 ## Settlement attacks (src/game/SettlementAttacks.cpp, common/AttackBook.h)
 
@@ -3091,6 +3205,33 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   DLC04_UpstairsHallCollisionRef, a quest each game runs for itself (not shared with sQuests = story), so the friend's
   door was open in the host's game with its wall still up. A live report is judged against the thing's own cell (the
   sender in that cell, within 1500), not only our player's (`RemotePlayers::PositionIn`), and a refusal says why.
+- ambush furniture, the hole a creature lies in (src/game/AmbushShare.h), such as the manhole the Concord Deathclaw
+  bursts out of in When Freedom Calls, a mirelurk's mound or a mole rat's burrow. The creature sits in a FURN with its own
+  behavior graph (closed, then open), and nothing of the opening is a script's. Its ambush package seats it, and its
+  own ambush exit, played by the AI of the game that runs it, sends the furniture's graph from closed to open. In every
+  other game the creature is a copy with no AI that never plays the exit (Puppets stands it up at once), so the hole
+  stayed shut there (a Nexus report on 0.29.3). The class is read from the game's data, a FURN with the engine's
+  IsSleepFurniture and DetectWhileSleepingKeyword (sleep furniture whose user still watches for the player) and a graph
+  once loaded, whatever plugin placed it. The game that runs the creature looks at the seats of its NPCs four times a
+  second (NpcSync's `WatchSeats`, `AmbushShare::Watch`). One that sat in ambush furniture and is out of it, alive, has
+  come out (`open = yes`). One that has lain 5 s in ambush furniture the session has open lies in wait again, its cell
+  reset (`open = no`). It rides the reference state (no new message, the server's table and a joiner's world state as
+  a door's). A friend's game plays it on the furniture's graph once that is loaded and has been for 2 s
+  (`AmbushShare::Decide`), "Open" or "Reset", or the generic ambush graph's "open" and "reset" when the first spelling
+  is refused. A graph that takes neither is left as it is and logged. A live report counts from up to 16384 units off
+  (`AmbushShare::REACH`, as the creature is loaded in the reporter's game and so within its loaded cells, and the
+  player is on the museum's roof when the Deathclaw comes out). A game of an older build reads a furniture's open state as
+  nothing it shares and ignores it. `ambush=` counts opens and closes said, opens and resets played, graphs that refused. The
+  graph keeps its state in the game's own save (a reference's graph is saved under change flag 0x10000000, TESObjectREFR's
+  save +4F5AC0 ID 2200754), so a reload keeps the hole open.
+Opened by a script or by its user and still each game's own, with no shared state yet, are a script's `PlayAnimation` or
+`PlayGamebryoAnimation` on an object when that script runs in one game only (MasterAmbushActorScript, on some ambush
+creatures, activates the lids linked to its creature as it comes out, in the game that runs the creature, or a trigger
+only one player walked into whose quest stage is each game's own), furniture whose graph moves with its user's own
+events rather than an "Open" (a protectron's pod, which has the ambush keywords and a graph and refuses both spellings),
+and an enable or disable a script does outside a shared stage (a stage that is shared is played in each game with its
+enables, and EnableChain switches on what a runner's NPC needs). A destructible object's stages are shared
+(Destructibles), and so are the doors, gates and walls above.
 Not shared: elevators and their cars, load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
 a stage), blocks activation or opens the door itself, the Mechanist's lair doors (their controls' state is each
 game's), the track system's doors, Pulowski shelters, and the story's (Vault 111, Mass Fusion).

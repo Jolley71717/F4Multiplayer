@@ -12,7 +12,9 @@
 #include "game/Dialogue.h"
 #include "game/DeathReports.h"
 #include "game/BenchWatch.h"
+#include "game/AmbushShare.h"
 #include "game/BlockerShare.h"
+#include "game/CombatReactions.h"
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
@@ -64,6 +66,7 @@
 #include "game/WorkshopSync.h"
 #include "net/PlayerHitRules.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 namespace WorldSync
 {
@@ -278,6 +281,10 @@ namespace WorldSync
 		std::unordered_map<std::uint32_t, bool>              gates;         // per loaded activator: whether it is a shared gate
 		std::unordered_map<std::uint32_t, std::string_view>  gateScripts;   // per shared gate: the script it runs by (SharedGates::RunningScript)
 		std::unordered_map<std::uint32_t, Clock::time_point> gateLoads;     // activators the game loaded in the last moments (SharedGates::LOAD_SETTLE)
+		std::unordered_map<std::uint32_t, Clock::time_point> ambushLoads;   // ambush furniture the game loaded in the last moments (AmbushShare::LOAD_SETTLE)
+		// Ambush furniture (AmbushShare). What our game said when an NPC it runs came out of one (or lay in one again), what
+		// it played of a friend's (opened, reset), and how many graphs refused both spellings of the event.
+		std::uint32_t                                        ambushOpensSent = 0, ambushClosesSent = 0, ambushOpened = 0, ambushReset = 0, ambushRefused = 0;
 		SharedGates::Applied                                 gatesApplied;  // gates we set from another player's state, until they get there
 		std::unordered_set<std::uint32_t>                    gateBasesOut, gateRefsOut;  // SharedGates::NOT_A_WAY and NEVER, by this game's IDs
 		Clock::time_point                                    applyingSince{};            // since when remote changes could be applied, without a break
@@ -1358,6 +1365,7 @@ namespace WorldSync
 		std::atomic<std::uint32_t> hitsByPuppets{ 0 };      // hits on any actor (our player, a settler, a companion, an NPC) by a friend's stand-in
 		std::uint32_t              standInBlowsThere = 0;  // explosions' hits on stand-ins not passed on: they go off in that game too
 		std::uint32_t              standInHitsNotOurs = 0;  // hits on stand-ins by NPCs our game doesn't run, not passed on (PlayerHits::Forward)
+		std::uint32_t              standInHitsSilent = 0;   // hits on stand-ins kept through their friend's silence, not passed on (RemotePlayers::Silent)
 
 		class HitWatcher :
 			public RE::BSTEventSink<RE::TESHitEvent>
@@ -2063,6 +2071,7 @@ namespace WorldSync
 					return;
 				}
 				const auto count = static_cast<std::int32_t>((std::min)(std::abs(static_cast<std::int64_t>(a_change.count)), std::int64_t{ Protocol::MAX_ITEM_COUNT }));
+				Trace::Mark(Trace::MarkId::kLootApply, a_change.container, a_change.item);  // the engine trace's ring, when it records
 				++applyingRemote;  // never our own change (ContainerWatcher)
 				if (a_change.count < 0) {
 					InventoryNow::Remove(ref, object, count);
@@ -2100,6 +2109,9 @@ namespace WorldSync
 				}
 			}
 			for (auto& packet : loot.Report(a_moves, engine)) {
+				if (const auto change = !packet.empty() && packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer) ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
+					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
+				}
 				Queue(std::move(packet));
 			}
 		}
@@ -2525,6 +2537,67 @@ namespace WorldSync
 			return base && BlockerShare::IsBlockerBase(base->GetFormID()) && IsShareableRef(a_ref->GetFormID());
 		}
 
+		// What AmbushShare reads of a reference's base, an ambush furniture's keywords.
+		AmbushShare::Facts AmbushFactsOf(const RE::TESObjectREFR* a_ref)
+		{
+			AmbushShare::Facts facts;
+			const auto         base = a_ref ? a_ref->GetObjectReference() : nullptr;
+			if (!base || !base->Is(RE::ENUM_FORM_ID::kFURN)) {
+				return facts;
+			}
+			facts.furniture = true;
+			if (const auto keywords = base->As<RE::BGSKeywordForm>()) {
+				facts.sleeps = keywords->HasKeywordID(AmbushShare::IS_SLEEP_FURNITURE);
+				facts.detects = keywords->HasKeywordID(AmbushShare::DETECT_WHILE_SLEEPING);
+			}
+			return facts;
+		}
+
+		bool IsAmbush(const RE::TESObjectREFR* a_ref)
+		{
+			return a_ref && AmbushShare::IsAmbush(AmbushFactsOf(a_ref)) && IsShareableRef(a_ref->GetFormID());
+		}
+
+		// Whether a loaded reference has a behavior graph of its own (its model names one, and the game built it).
+		bool HasOwnGraph(const RE::TESObjectREFR* a_ref)
+		{
+			RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
+			return a_ref && a_ref->Get3D() && a_ref->GetAnimationGraphManagerImpl(manager) && manager && manager->graph.size() > 0;
+		}
+
+		// A friend's state of an ambush furniture, played on its graph (AmbushShare::Decide). False to try again later.
+		bool TryApplyAmbush(RE::TESObjectREFR* a_ref, const Protocol::RefState& a_state)
+		{
+			const auto now = Clock::now();
+			const auto loadedAt = ambushLoads.find(a_state.refId);
+			const auto apply = AmbushShare::Decide(a_state, a_ref->Get3D() != nullptr && !a_ref->IsDisabled(),
+				AmbushShare::Settled(loadedAt != ambushLoads.end() ? std::optional{ loadedAt->second } : std::nullopt, applyingSince, now), HasOwnGraph(a_ref));
+			switch (apply) {
+			case AmbushShare::Apply::kWait:
+				return a_ref->IsDeleted();  // dropped if gone for good
+			case AmbushShare::Apply::kDrop:
+				return true;
+			default:
+				break;
+			}
+			// The furniture's graph takes the event as its user's ambush exit sends it in the game that runs the creature.
+			const auto events = AmbushShare::EventsFor(apply);
+			auto&      holder = static_cast<RE::IAnimationGraphManagerHolder&>(*a_ref);
+			const bool taken = holder.NotifyAnimationGraphImpl(RE::BSFixedString{ events.first }) || holder.NotifyAnimationGraphImpl(RE::BSFixedString{ events.second });
+			const auto base = a_ref->GetObjectReference();
+			if (!taken) {
+				++ambushRefused;
+				REX::INFO("WorldSync: ambush furniture {:08X} (base {:08X}) {} in another player's world, but its graph took neither \"{}\" nor \"{}\" and it is left as it is", a_state.refId,
+					base ? base->GetFormID() : 0, apply == AmbushShare::Apply::kOpen ? "opened" : "closed again", events.first, events.second);
+				return true;
+			}
+			++(apply == AmbushShare::Apply::kOpen ? ambushOpened : ambushReset);
+			++refStatesApplied;
+			REX::INFO("WorldSync: ambush furniture {:08X} (base {:08X}) {} (its creature {} in another player's world)", a_state.refId, base ? base->GetFormID() : 0,
+				apply == AmbushShare::Apply::kOpen ? "opened" : "reset", apply == AmbushShare::Apply::kOpen ? "came out of it" : "lies in it again");
+			return true;
+		}
+
 		// The shared open/lock state of a loaded reference (see DoorShare::Shared; either part may be
 		// unknown), or nullopt if it isn't loaded. A shared gate's open state is where its script is taking it. a_log: as OpensShared's.
 		std::optional<Protocol::RefState> ReadRefState(RE::TESObjectREFR* a_ref, bool a_log = true)
@@ -2589,6 +2662,10 @@ namespace WorldSync
 			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId);
 			if (ref && ref->As<RE::Actor>()) {
 				return true;
+			}
+			// Ambush furniture, whose graph plays what the creature's exit played in the game that runs it (AmbushShare).
+			if (ref && IsAmbush(ref)) {
+				return TryApplyAmbush(ref, a_state);
 			}
 			const auto current = ReadRefState(ref);
 			if (!current) {
@@ -3172,6 +3249,19 @@ namespace WorldSync
 			}
 		}
 
+		// What our game has of whoever struck a friend's blow (Protocol::ActorHealth::byKind, by): their stand-in for their
+		// player's own blow, our copy of their NPC for an NPC's. Null when there is none here (a stand-in not placed, an NPC
+		// of a plugin we lack, one far off).
+		RE::Actor* AttackerHere(std::uint32_t a_from, Protocol::BlowBy a_byKind, std::uint32_t a_by)
+		{
+			if (a_byKind == Protocol::BlowBy::kPlayer) {
+				const auto standIn = RemotePlayers::ActorIdOf(a_from);
+				return standIn != 0 ? SaveGuard::LookUp<RE::Actor>(standIn) : nullptr;
+			}
+			const auto local = Protocol::IsSpawnRef(a_by) ? Spawns::LocalOf(a_by) : IsShareableRef(a_by) ? a_by : 0;
+			return local != 0 ? LoadedActor(local) : nullptr;
+		}
+
 		DamageHold::Decision TakeDamage(std::uint32_t a_refId, float a_damage, Clock::time_point a_now, bool a_retry, std::uint32_t a_seq, std::uint32_t a_from, const DamageFacts& a_of,
 			Protocol::BlowBy a_byKind = Protocol::BlowBy::kPlayer, std::uint32_t a_by = 0)
 		{
@@ -3221,6 +3311,11 @@ namespace WorldSync
 				// Before the health report that has it (ShareHealth, later this frame): the friend's copy learns the hit
 				// landed, then where the NPC stands.
 				AnswerDamage(a_refId, a_seq, a_from, Protocol::DamageAnswer::Why::kApplied, a_damage);
+				// The engine's reaction to a hit, with the attacker our game has of it, as Actor::DoHitMe gives every hit here:
+				// a raider we run fights back at the friend who shoots it, and its combat group's entry for that friend's
+				// stand-in is stamped with the attack, which its target selector weighs (CombatReaction::JudgeBlow says how,
+				// and when not). Before the kill below: the reaction returns at once for one dead already.
+				CombatReactions::FriendsBlow(actor, AttackerHere(a_from, a_byKind, a_by));
 				// The friend's killing blow: the kill is theirs, and our report of the death names them (ReportDeaths and the
 				// runtime reports: Protocol::ActorDeath::killerId). Only the blow that took the last of its health, by the
 				// health read before it: the engine marks the NPC dead at its next update, so a later hit of this frame
@@ -3597,7 +3692,9 @@ namespace WorldSync
 					std::string why;
 					const auto  thingCell = ref->GetParentCell();
 					const auto  senderAt = thingCell ? RemotePlayers::PositionIn(a_state.playerId, thingCell, &why) : RemotePlayers::PositionOf(a_state.playerId);
-					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : ACTIVATION_REACH;  // a gate's terminal can be down the corridor
+					// A gate's terminal can be down the corridor. An ambush's creature runs in their game wherever they stand
+					// in its loaded cells (AmbushShare::REACH).
+					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : IsAmbush(ref) ? AmbushShare::REACH : ACTIVATION_REACH;
 					if (!senderAt || senderAt->GetDistance(ref->data.location) > reach) {
 						refusedStates.Keep(a_state, Clock::now());
 						if (!a_retry) {
@@ -3633,6 +3730,39 @@ namespace WorldSync
 				pendingRefStates[a_state.refId] = a_state;
 			}
 		}
+	}
+
+	bool IsAmbushFurniture(RE::TESObjectREFR* a_ref)
+	{
+		return a_ref && !a_ref->IsDeleted() && IsAmbush(a_ref) && HasOwnGraph(a_ref);
+	}
+
+	std::optional<bool> AmbushSaid(std::uint32_t a_furniture)
+	{
+		const auto known = refBook.Known(a_furniture);
+		if (!known || known->open == Protocol::RefState::kUnknown) {
+			return std::nullopt;
+		}
+		return known->open == Protocol::RefState::kYes;
+	}
+
+	void ReportAmbush(std::uint32_t a_furniture, bool a_open)
+	{
+		if (!IsShareableRef(a_furniture)) {
+			return;
+		}
+		AmbushShare::Said said{ a_open ? AmbushShare::Say::kOpened : AmbushShare::Say::kClosed, a_furniture };
+		const auto        state = AmbushShare::Report(said);
+		// What the session hears back (its world state) is then no news here, and a friend's later word is.
+		refBook.Sent(state);
+		pendingRefStates.erase(a_furniture);
+		refusedStates.Settled(a_furniture);
+		Queue(Protocol::Encode(state, Protocol::MessageType::kReportRefState));
+		++(a_open ? ambushOpensSent : ambushClosesSent);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_furniture);
+		const auto base = ref ? ref->GetObjectReference() : nullptr;
+		REX::INFO("WorldSync: ambush furniture {:08X} (base {:08X}) {} here and said to the others", a_furniture, base ? base->GetFormID() : 0,
+			a_open ? "opened (the creature our game runs came out of it)" : "closed again (a creature our game runs lies in it)");
 	}
 
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death)
@@ -4221,6 +4351,13 @@ namespace WorldSync
 				continue;
 			}
 			if (const auto playerId = RemotePlayers::PlayerIdFor(hit.actor)) {
+				// Their game has sent nothing past STALE_AFTER and the stand-in is kept frozen through it (StandInSilence): the hit
+				// is not passed on, as their game takes none while paused (Session's ApplyDamageToPlayer). Passed on, every blow of
+				// the silence reached them at once as their game came back.
+				if (RemotePlayers::Silent(playerId)) {
+					++standInHitsSilent;
+					continue;
+				}
 				// Our own hit on their stand-in comes to the hit event before the shooter's difficulty multipliers (the
 				// ones group difficulty divides, GroupHits): sent as it is, friendly fire is as the game makes it
 				// whatever the rule (seen on the rig, 2026-11-10: a back-multiplier here made it three times stronger).
@@ -4278,11 +4415,16 @@ namespace WorldSync
 		}
 		wasApplying = inWorld;
 		std::erase_if(gateLoads, [&](const auto& a_entry) { return now - a_entry.second > SharedGates::LOAD_SETTLE; });
+		std::erase_if(ambushLoads, [&](const auto& a_entry) { return now - a_entry.second > AmbushShare::LOAD_SETTLE; });
 		for (const auto id : newRefLoads) {
 			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			if (base && base->Is(RE::ENUM_FORM_ID::kACTI)) {
 				gateLoads[id] = now;
+			} else if (base && base->Is(RE::ENUM_FORM_ID::kFURN)) {
+				if (IsAmbush(ref)) {
+					ambushLoads[id] = now;
+				}
 			} else if (base && (base->Is(RE::ENUM_FORM_ID::kDOOR) || (BlockerShare::IsBlockerBase(base->GetFormID()) && IsBlocker(ref) && !ref->IsDisabled()))) {
 				// Read while it stays loaded (PollDoor), from DoorShare::LOAD_SETTLE on. Loaded again (its cell came back, a
 				// reset relocked it), it is where it stands once more: the poll's look at it starts afresh.
@@ -4551,7 +4693,8 @@ namespace WorldSync
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu()) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
-		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
+		       std::format(" ambush={}/{}/{}/{}/{}", ambushOpensSent, ambushClosesSent, ambushOpened, ambushReset, ambushRefused) +
+		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} standInHitsSilent={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, standInHitsSilent, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,

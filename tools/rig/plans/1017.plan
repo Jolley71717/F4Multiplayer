@@ -1,0 +1,78 @@
+# 1017.plan: the rig recipe of the pull request "Ambush furniture opens in every game (Concord's Deathclaw manhole)". Run on
+# the Intel PC:
+#     bash tools/rig/runplan.sh 1017
+# When Freedom Calls' Deathclaw lies in wait in a manhole under Concord's street (REFR 0001F50A, FURN DeathclawRoadAIntYAmbush01
+# 0002A34A) and bursts out of it. The manhole's own behavior graph opens as the creature's ambush exit plays, which only the game
+# that runs the creature plays. So the hole stayed shut in a friend's game. With the fix the game that runs it says so
+# (NpcSync's WatchSeats) and every other game plays "Open" on the manhole's graph, a friend who joins later too.
+# Set-up by console, said so. Both games are taken to Concord by the plan's cell (coc ConcordExt) and are in god mode (the
+# rig's load turns it on), as raiders and the Deathclaw fight. The host's console sets DN092 (The Museum of Freedom 0001D806) to
+# stage 75 (its raider waves and their boss enabled), the stage the Deathclaw's trigger needs done first. The trigger
+# (DN092ForceSpawnDeathclawTrigger 0009A144, DefaultSetStageTriggerPlayerOnly, StageToSet 77, preReqStage 75, TurnOffStage
+# 100, a 2400-unit box around -60776 74184) is tripped by the host walking into it, never by a teleport or a setstage 77. The
+# friend's own DN092 is left as the rig's save has it (DN092 is each game's own unless the session shares quests). The friend
+# saves its game once (a throwaway save on the VM, never on the host) before the scene, and loads it after to join again as a
+# friend who comes later, with the manhole shut in that save.
+# Not asserted:
+# - the manhole's look. No dev command reads a graph's state, so the checks read the plugin's own lines for the event it played
+#   and the graph's answer (a graph that takes neither spelling is logged "took neither").
+
+title  Ambush furniture: the Concord Deathclaw manhole opens for the friend, live and on a later join
+pr     1017
+cell   ConcordExt
+restore latest
+timeline both 'ambush furniture|0001F50A|0001F15B'
+
+# ---- 1. set-up: the scene not played yet in the rig's save, the friend's save from before it ----------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+need host 'stages 0001D806' 'stage=([0-9]|[1-6][0-9]|7[0-6]) ' -- the host's DN092 is not past the Deathclaw's stage in the rig's save
+need host 'refinfo 0001F15B' 'disabled=true' -- the Deathclaw (DN092 stage 77 enables it) is not out yet
+need host 'refinfo 0001F50A' '3d=true' -- the manhole is loaded in the host's game
+need vm 'refinfo 0001F50A' '3d=true' -- and in the friend's
+dc vm console save F4MPRigAmbushBefore -- the friend's throwaway save, the manhole shut
+wait 8
+dc host console setstage DN092 75 -- console set-up: the stage the trigger needs done first
+wait 5
+need host 'stages 0001D806' 'done\([0-9]+\)=([0-9]+,)*75(,| )' -- stage 75 done in the host's game
+
+# ---- 2. the host walks into the trigger: the Deathclaw comes out, the manhole opens in both games ----------------------------------
+step scene
+walk host -59700 72900 1 150 120 -- toward the manhole, along the road into Concord
+walk host -60200 73600 1 150 120 -- into the trigger's box (stage 77 enables the Deathclaw)
+waitfor host 'NpcSync: 0001F15B \(ours\) came out of ambush furniture 0001F50A' 120
+waitfor host 'WorldSync: ambush furniture 0001F50A \(base 0002A34A\) opened .*here and said to the others' 10
+waitfor vm 'WorldSync: ambush furniture 0001F50A \(base 0002A34A\) opened \(its creature came out of it' 20
+need host 'mirror 0001F15B' 'owned=true' -- the host's game runs the Deathclaw
+need vm 'mirror 0001F15B' 'mirror=true .*loaded=true' -- the friend's game shows the host's Deathclaw, the one there is
+expect host count 'WorldSync: ambush furniture 0001F50A .*here and said to the others' == 1 -- said once
+expect vm count 'WorldSync: ambush furniture 0001F50A \(base 0002A34A\) opened' == 1 -- played once in the friend's game
+expect vm none 'ambush furniture 0001F50A .*took neither' -- the manhole's graph took "Open"
+expect host none 'WorldSync: ambush furniture 0001F50A \(base 0002A34A\) opened \(its creature' -- the host's own game opened it itself, nothing played on top
+expect host counter ambush/1 >= 1
+dc vm net status
+expect reply ' ambush=0/0/[1-9][0-9]*/0/0 ' -- the friend's game played an open, no reset, no refusal
+wait 20
+expect host none 'ambush furniture 0001F50A .*closed again' -- nothing in the hole after the Deathclaw left it
+
+# ---- 3. a friend who joins later: the save from before the scene, the manhole opened by the session's world state ----------------
+step late-friend
+dc vm net leave
+wait 6
+dc vm console load F4MPRigAmbushBefore
+wait 15
+until vm status 'ingame=true' 20
+wait 3
+enduntil
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins again, its game from before the scene
+waitfor vm 'WorldSync: ambush furniture 0001F50A \(base 0002A34A\) opened \(its creature came out of it' 60
+expect vm none 'ambush furniture 0001F50A .*took neither'
+need vm 'mirror 0001F15B' 'mirror=true' -- one Deathclaw, the host's, after the rejoin too
+dc vm net status
+expect reply ' ambush=0/0/[1-9][0-9]*/0/0 ' -- an open played, no reset, no refusal
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'ambush furniture [0-9A-F]{8} .*took neither' -- no ambush furniture's graph refused the event
+expect host count 'NpcSync: 0001F15B \(ours\) came out of ambush furniture 0001F50A' == 1 -- the Deathclaw came out once

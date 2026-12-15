@@ -1,7 +1,7 @@
 #include "game/KillBlasts.h"
 
 #include "game/KillBlast.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 
 #include <array>
 #include <atomic>
@@ -21,6 +21,7 @@ namespace KillBlasts
 
 		using TestFn = bool (*)(RE::Actor*);
 		TestFn originalTest = nullptr;
+		std::uintptr_t testFunction = 0;  // the function originalTest reaches (through another plugin's stub), which the other site must reach too
 
 		// Console commands run on the main thread; the counts are read from the dev channel's.
 		std::atomic<bool>          installed{ false };        // the console's kill
@@ -66,19 +67,24 @@ namespace KillBlasts
 
 	namespace
 	{
-		// One call of the AI-process test, checked to be 1.11.240's, through the hook. Both sites call the same test, so
-		// the original kept from either is the other's too.
+		// One call of the AI-process test, checked to be 1.11.240's, through the hook. Both sites share the hook, so the
+		// original kept from either is the other's too. Both must reach one function (HookChain::Pick), the game's test while
+		// either still calls it, or another plugin's hook of it when that plugin has both (ours then calls it).
 		bool HookSite(const REL::ID& a_function, std::size_t a_call, const char* a_what)
 		{
-			const auto                  site = a_function.address() + a_call;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			if (TextureFlush::CallTarget(bytes, site) != PROCESS_TEST.address()) {
+			const auto                            site = a_function.address() + a_call;
+			const auto                            found = HookChain::AtCall(site, PROCESS_TEST.address());
+			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(KILL_COMMAND.address() + KillBlast::TEST_CALL, PROCESS_TEST.address()),
+				HookChain::AtCall(SCRIPT_KILL.address() + KillBlast::SCRIPT_TEST_CALL, PROCESS_TEST.address()) };
+			const auto                            pick = originalTest ? std::optional<std::uintptr_t>{ testFunction } : HookChain::Pick(both, PROCESS_TEST.address());
+			if (!HookChain::Joins(found, pick)) {
 				REX::WARN("KillBlasts: {} doesn't call its test before the blast where 1.11.240 does (another plugin's patch?); left as it is", a_what);
 				return false;
 			}
+			HookChain::Note(found, std::format("KillBlasts: {}'s test", a_what));
 			const auto original = reinterpret_cast<TestFn>(REL::GetTrampoline().write_call<5>(site, &TestHook));
 			if (!originalTest) {
+				testFunction = found.function;
 				originalTest = original;
 			}
 			REX::INFO("KillBlasts: {} (+{:X}+{:X}) leaves out the blast of a torso with no limb value", a_what, a_function.offset(), a_call);

@@ -18,7 +18,7 @@
 #include "game/StandInGear.h"
 #include "game/Gifts.h"
 #include "game/Storage.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
@@ -2684,13 +2684,12 @@ namespace Equipment
 			originalMessage(a_text, a_sound, a_throttle, a_warning);
 		}
 
-		// The call at a_function + a_offset, if it calls a_target as 1.11.240 has it.
-		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target)
+		// The call at a_function + a_offset, if it calls a_target as 1.11.240 has it, or another plugin's hook of a_target
+		// (ours then goes in front of it and calls it).
+		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target, std::string_view a_what)
 		{
-			const auto                  site = a_function.address() + a_offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			if (TextureFlush::CallTarget(bytes, site) != a_target.address()) {
+			const auto site = a_function.address() + a_offset;
+			if (!HookChain::Note(HookChain::AtCall(site, a_target.address()), a_what)) {
 				return std::nullopt;
 			}
 			return site;
@@ -2979,9 +2978,19 @@ namespace Equipment
 				REX::WARN("Equipment: no room to guard the container menu's moves ({} bytes free); left as it is", trampoline.free_size());
 				return;
 			}
-			for (const auto& [function, offset] : { std::pair{ &DO_ITEM_TRANSFER, DO_ITEM_TRANSFER_CALL }, std::pair{ &TAKE_ALL, TAKE_ALL_CALL }, std::pair{ &STORE_ALL_JUNK, STORE_ALL_JUNK_CALL } }) {
-				if (const auto site = CallAt(*function, offset, MOVE_ITEM)) {
-					const auto original = reinterpret_cast<MoveItemFn>(trampoline.write_call<5>(*site, &MoveItemHook));
+			// The three moves share the hook and so one original (HookChain::Pick). It is the game's item move while any still
+			// calls it (a move another plugin patched is left to it), or else the one plugin hook all three reach (ours then calls it).
+			const std::array<std::uintptr_t, 3> sites{ DO_ITEM_TRANSFER.address() + DO_ITEM_TRANSFER_CALL, TAKE_ALL.address() + TAKE_ALL_CALL,
+				STORE_ALL_JUNK.address() + STORE_ALL_JUNK_CALL };
+			std::array<HookChain::Found, 3> found{};
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				found[i] = HookChain::AtCall(sites[i], MOVE_ITEM.address());
+			}
+			const auto pick = HookChain::Pick(found, MOVE_ITEM.address());
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				if (HookChain::Joins(found[i], pick)) {
+					HookChain::Note(found[i], "Equipment: the container menu's item move");
+					const auto original = reinterpret_cast<MoveItemFn>(trampoline.write_call<5>(sites[i], &MoveItemHook));
 					if (!originalMoveItem) {
 						originalMoveItem = original;
 					}
@@ -3043,9 +3052,11 @@ namespace Equipment
 			return;
 		}
 		const auto slot = RE::VTABLE::ContainerMenu[0].address() + sizeof(void*) * PROCESS_MESSAGE_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Equipment: the container menu's messages");
 		originalContainerMessage = *reinterpret_cast<ProcessMessageFn*>(slot);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ContainerMessageHook));
 		const auto advance = RE::VTABLE::ContainerMenu[0].address() + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(advance), 0), "Equipment: the container menu's update");
 		originalContainerAdvance = *reinterpret_cast<AdvanceMovieFn*>(advance);
 		REL::WriteSafeData(advance, reinterpret_cast<std::uintptr_t>(&ContainerAdvanceHook));
 		InstallMoveGuard();
@@ -3063,12 +3074,12 @@ namespace Equipment
 			REX::WARN("Equipment: no room to watch power armor entry ({} bytes free); left as it is", trampoline.free_size());
 			return;
 		}
-		if (const auto site = CallAt(FURNITURE_ACTIVATE, FrameUse::USE_CALL, PLAYER_USE_FURNITURE)) {
+		if (const auto site = CallAt(FURNITURE_ACTIVATE, FrameUse::USE_CALL, PLAYER_USE_FURNITURE, "Equipment: TESFurniture::Activate's furniture use")) {
 			originalUse = reinterpret_cast<UseFn>(trampoline.write_call<5>(*site, &UseHook));
 		} else {
 			REX::WARN("Equipment: TESFurniture::Activate doesn't call the player's furniture use where 1.11.240 does (another plugin's patch?); frames are not mended");
 		}
-		if (const auto site = CallAt(PLAYER_ENTER_FURNITURE, FrameUse::ENTER_MESSAGE_CALL, SHOW_HUD_MESSAGE)) {
+		if (const auto site = CallAt(PLAYER_ENTER_FURNITURE, FrameUse::ENTER_MESSAGE_CALL, SHOW_HUD_MESSAGE, "Equipment: the furniture enter's message")) {
 			originalMessage = reinterpret_cast<MessageFn>(trampoline.write_call<5>(*site, &EnterMessageHook));
 		} else {
 			REX::WARN("Equipment: the player's furniture enter doesn't show its message where 1.11.240 does; its refusals are not logged");

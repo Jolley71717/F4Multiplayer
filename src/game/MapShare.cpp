@@ -11,6 +11,7 @@
 #include "game/Story.h"
 #include "game/WorldSync.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 namespace MapShare
 {
@@ -113,6 +114,7 @@ namespace MapShare
 					continue;
 				}
 				// The console command records the change for the save (writing the flags wouldn't).
+				Trace::Mark(Trace::MarkId::kMapApply, marker.refId, want);  // the engine trace's ring, when it records
 				ConsoleQueue::Run(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : ""));
 				// Not our discovery. The command is queued (it runs in the walk of the console queue, after this frame's work:
 				// ConsoleQueue), so the marker reads its old flags until then: what it will leave is written down, for Poll.

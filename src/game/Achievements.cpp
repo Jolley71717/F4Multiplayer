@@ -81,6 +81,15 @@ namespace Achievements
 			return a_string.c_str() ? std::string_view{ a_string.c_str() } : std::string_view{};
 		}
 
+		// What the shared vtable's dispatch slot holds now. Another plugin that hooks that slot after the copy was made is
+		// still called for Game.AddAchievement, as it is for every other native of its kind. The copy's other slots stay as
+		// they were read, which only matters to a plugin that hooks one of them later.
+		Dispatch Original()
+		{
+			const auto now = *reinterpret_cast<const volatile std::uintptr_t*>(&originalVtable[DISPATCH_SLOT]);  // one aligned read
+			return now ? reinterpret_cast<Dispatch>(now) : original;
+		}
+
 		// Slot DISPATCH_SLOT of the hooked object: the game's call, unless it was made from the stage fragment of a
 		// caught-up stage. On the VM's thread when the native is tasklet-callable, else the main thread; only reads
 		// the frames of the stack that is running this call. The achievement's id (the call's one argument) is not
@@ -123,7 +132,7 @@ namespace Achievements
 			++passed;
 			REX::INFO("Achievements: Game.AddAchievement from {}: {}", caller.empty() ? "no script frame" : caller,
 				key ? "a live stage's, the game's call runs" : "not a quest stage's fragment, the game's call runs");
-			return original(a_self, a_this, a_vm, a_stackId, a_ret, a_frame);
+			return Original()(a_self, a_this, a_vm, a_stackId, a_ret, a_frame);
 		}
 
 		// The "Game" type's AddAchievement function object, once the type is loaded and linked, else null with why.

@@ -11,6 +11,7 @@
 #include "game/FrameClock.h"
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
+#include "game/HookChain.h"
 #include "game/IdleRelease.h"
 #include "game/JumpTell.h"
 #include "game/MotionDrive.h"
@@ -1991,6 +1992,7 @@ namespace Puppets
 				return;
 			}
 			const auto slot = vtable + sizeof(void*) * POST_CHANNELS_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: the post-channel update");
 			originalPostChannels = *reinterpret_cast<PostChannelsFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PostChannelsHook));
 			hookedPostChannelsVtable = vtable;
@@ -2058,6 +2060,7 @@ namespace Puppets
 				return;
 			}
 			const auto slot = vtable + sizeof(void*) * ADD_TARGET_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: a magic target's AddTarget");
 			originalAddTarget = *reinterpret_cast<AddTargetFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AddTargetHook));
 			hookedMagicVtable = vtable;
@@ -2081,14 +2084,18 @@ namespace Puppets
 			}
 
 			const auto slot = vtable + sizeof(void*) * UPDATE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: an actor's update");
 			originalUpdate = *reinterpret_cast<UpdateFn*>(slot);
 			const auto hook = reinterpret_cast<std::uintptr_t>(&UpdateHook);
 			// The animation update's slot is read before either is written, so neither original is ever our own hook.
 			const auto animationSlot = vtable + sizeof(void*) * UPDATE_ANIMATION_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(animationSlot), 0), "Puppets: an actor's animation update");
 			originalUpdateAnimation = *reinterpret_cast<UpdateFn*>(animationSlot);
 			const auto combatSlot = vtable + sizeof(void*) * UPDATE_COMBAT_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(combatSlot), 0), "Puppets: an actor's combat update");
 			originalUpdateCombat = *reinterpret_cast<UpdateCombatFn*>(combatSlot);
 			const auto movementSlot = vtable + sizeof(void*) * APPLY_MOVEMENT_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(movementSlot), 0), "Puppets: an actor's ApplyMovementDelta");
 			originalApplyMovement = *reinterpret_cast<ApplyMovementFn*>(movementSlot);
 			REL::WriteSafeData(slot, hook);
 			REL::WriteSafeData(animationSlot, reinterpret_cast<std::uintptr_t>(&UpdateAnimationHook));
@@ -2116,6 +2123,31 @@ namespace Puppets
 		{
 			const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
 			return actor && IsPuppet(actor);
+		}
+
+		// A living copy of a friend's NPC (a mirrored one: its AI off here, its owner's game runs it) that is hostile to our
+		// player. The game's prompt over an NPC (TESNPC::GetActivateText, +656D60, ID 2207443) reads no hostility: past the
+		// dead body's Search, a command's Attack and a sneak's Pickpocket or Steal, it offers Talk to any NPC that may talk
+		// (+C72960, ID 2229888: ExtraCanTalkToPlayer, else a flag of its base). Only stand-ins had the hook's name alone
+		// (IsPuppet is theirs), so our copy of a raider the other game runs read "Talk" while it fought there (seen in
+		// play). Hostility as the engine works it out (Actor::GetHostileToActor, +C7BBA0, ID 2229968: its aggression and
+		// its factions' reactions to our player). Dead, it is left to the game (Search). One let go to its own AI here is
+		// no puppet then, and the game's own.
+		bool IsHostileCopyRef(RE::TESObjectREFR* a_ref)
+		{
+			const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+			if (!actor) {
+				return false;
+			}
+			{
+				std::scoped_lock l{ lock };
+				const auto entry = Find(actor);
+				if (!entry || entry->kind != Kind::kNpc) {
+					return false;
+				}
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return player && !actor->IsDead(false) && actor->GetHostileToActor(player);
 		}
 
 		// Our E on a friend's stand-in goes on to the door the look meant behind it (PressPast.h). On by default; the dev
@@ -2190,12 +2222,17 @@ namespace Puppets
 				}
 				return false;
 			}
+			// A hostile copy of a friend's NPC: no conversation with one that fights us (IsHostileCopyRef).
+			if (a_actionRef && a_actionRef->IsPlayerRef() && IsHostileCopyRef(a_itemActivated)) {
+				return false;
+			}
 			return originalActivate(a_this, a_itemActivated, a_actionRef, a_objectToGet, a_count);
 		}
 
 		bool ActivateTextHook(RE::TESBoundObject* a_this, RE::TESObjectREFR* a_itemActivated, RE::BSString& a_result)
 		{
-			if (IsPuppetRef(a_itemActivated)) {
+			// A stand-in, and a hostile copy of a friend's NPC: its name, and no verb to press E for.
+			if (IsPuppetRef(a_itemActivated) || IsHostileCopyRef(a_itemActivated)) {
 				const char* name = a_itemActivated->GetDisplayFullName();
 				name = name ? name : "";
 				a_result.Set(name, std::strlen(name));
@@ -2221,7 +2258,9 @@ namespace Puppets
 
 			const auto activateSlot = vtable + sizeof(void*) * ACTIVATE_INDEX;
 			const auto textSlot = vtable + sizeof(void*) * ACTIVATE_TEXT_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(activateSlot), 0), "Puppets: a base form's Activate");
 			originalActivate = *reinterpret_cast<ActivateFn*>(activateSlot);
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(textSlot), 0), "Puppets: a base form's activate text");
 			originalActivateText = *reinterpret_cast<ActivateTextFn*>(textSlot);
 			REL::WriteSafeData(activateSlot, reinterpret_cast<std::uintptr_t>(&ActivateHook));
 			REL::WriteSafeData(textSlot, reinterpret_cast<std::uintptr_t>(&ActivateTextHook));
@@ -2262,9 +2301,8 @@ namespace Puppets
 			return;
 		}
 		InstallHook(a_actor);
-		if (a_kind == Kind::kPlayer) {
-			InstallActivationHooks(a_actor);
-		}
+		// For a copy of a friend's NPC too: one hostile to us shows no Talk (IsHostileCopyRef), even before any stand-in is placed.
+		InstallActivationHooks(a_actor);
 		const auto originalFlags = a_actor->boolFlags.underlying() & SUPPRESSED_BEHAVIOR;
 		SuppressBehavior(a_actor, a_kind);
 		if (a_kind == Kind::kPlayer) {
