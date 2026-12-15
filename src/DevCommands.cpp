@@ -5506,9 +5506,19 @@ namespace DevCommands
 					off += std::format("{}{}", off.empty() ? "" : ",", name);
 				}
 			}
+			// The activate handler's own state (0x38 bytes, made in PlayerControls' constructor +DDCCB0, ID 2234820; mirrored in
+			// tools/engine-audit/types/F4MPTypes.h as ActivateHandler_F4MP). Its button handler (+DDF390, ID 2234876, then
+			// +DE0E40, ID 2234894) activates on the release only if it saw the press begin (pressSeen, +30), and it notes the
+			// begin only while inQuickContainer (+18) is clear. A tap lost after a crafting bench is read here.
+			std::string activate = "?";
+			if (const auto handler = reinterpret_cast<const std::byte*>(controls->activateHandler)) {
+				const auto byteAt = [&](std::size_t a_offset) { return static_cast<int>(std::to_integer<std::uint8_t>(handler[a_offset])); };
+				activate = std::format("qc={} pressSeen={} holdDone={} exitHoldDone={} holdActed={} grabHeld={} disableLayer={}", byteAt(0x18), byteAt(0x30), byteAt(0x31),
+					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
+			}
 			const auto& d = controls->data;
-			return std::format("player: polling={} held={} block={} handlersOff={} move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
-				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
+			return std::format("player: polling={} held={} block={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
+				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
 		}
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
