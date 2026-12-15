@@ -1,7 +1,7 @@
 {
  "release": "0.30.0",
  "known_issues": [],
- "updated": "2026-12-15T09:07:03+00:00",
+ "updated": "2026-12-15T09:52:39+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1383,6 +1383,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "5lxpj",
+   "title": "Sync limits that mods can pass (tints, body sliders, overlays, head parts, settlers, settlements, supply lines)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 2,
+   "note": "Every sync limit a modded game can reach, raised in PR 1020 (a wire change)",
+   "pr": 1020
   },
   {
    "id": "5q4bm",
@@ -7001,8 +7010,9 @@
    "title": "LooksMenu Compendium makeup doesn't show on a friend's character (GitHub #751)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Cause found in the reporters' logs (the 96-layer limit cut the makeup); fix in PR 1020, review asks to split it",
+   "pr": 1020
   },
   {
    "id": "vg0bo",
