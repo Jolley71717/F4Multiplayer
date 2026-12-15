@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "RewardBook.h"
 #include "game/Achievements.h"
+#include "game/BenchWatch.h"
 #include "game/BodySave.h"
 #include "game/CatchUpMenus.h"
 #include "game/Companions.h"
@@ -2216,6 +2217,13 @@ namespace QuestSync
 			if (OpenMenus::AnyOpen({ kDialogue, kWorkshop, kPipboy, kContainer, kBarter, kTerminal, kCooking, kPowerArmorMod, kConsole, kPause })) {
 				menuGuard.PlayerActed(a_now);
 			}
+			// On the way into a crafting bench from an E, or in one: its menu (a weapons or armor bench's is an ExamineMenu)
+			// is theirs however long the walk took. The engine opens it only as the enter idle starts, after the walk to the
+			// marker (the furniture step +D34950, ID 2232356, calls UIUtils::ShowCraftingMenu +1086F30, ID 2249718), not on
+			// the spot as a pickup's inspection opens: the E alone can be more than PLAYER_QUIET before it.
+			if (BenchWatch::AtBench()) {
+				menuGuard.PlayerActed(a_now);
+			}
 			if (const auto activated = playerActivatedAt.load(); activated != playerActivatedSeen) {
 				playerActivatedSeen = activated;
 				menuGuard.PlayerActed(Clock::time_point{ Clock::duration{ activated } });
@@ -4283,6 +4291,11 @@ namespace QuestSync
 	void OnPlayerActivated()
 	{
 		playerActivatedAt = Clock::now().time_since_epoch().count();
+	}
+
+	std::uint32_t MenusClosed()
+	{
+		return menuGuard.sent;
 	}
 
 	std::vector<std::uint8_t> SaveBodyRecord()
