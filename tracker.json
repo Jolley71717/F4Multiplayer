@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T06:50:52+00:00",
+ "updated": "2026-12-16T07:23:14+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2899,8 +2899,9 @@
    "title": "A friend's companion never shows up when our own story has her in a scene (Piper at the Diamond City gate)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Cause found on the test rig: the friend's game thinks Piper is busy in the Diamond City gate scene, so it never brings her in."
+   "stage": 3,
+   "note": "Fixed and reviewed: a scene far away from your friend no longer keeps Piper from being brought to them. Not tested in a game yet.",
+   "pr": 1037
   },
   {
    "id": "cjn5v",
