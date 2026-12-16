@@ -15,7 +15,7 @@
 # the body really went, and whether its graph itself entered a Backward state when the state asked it to go back (our own
 # writes are not read, since they read back right under a forward clip). The mover's id comes from their `net status`. A
 # take whose camera or weapon was not the one its name says is reported and left out of the verdict.
-# REPRO: YES when any judged take has facing OFF, legs OFF or way MISSED; NO when at least 12 takes of each mover were judged
+# REPRO: YES when any judged take has facing OFF or TURNED, legs OFF or way MISSED; NO when at least 12 takes of each mover were judged
 # and none did; VOID otherwise (the two not near, no stand-in, the pad not hooked). The numbers per take are in report.txt.
 # Start with both players in one session on open, flat ground, within 1500 units, each with 300 units clear around them.
 # Nothing is teleported and no console placement is used.
@@ -112,6 +112,6 @@ for M in $MOVERS; do
 	[ "$n" -ge 12 ] || verdict VOID "only $n takes of the $M's were judged (want 12): see report.txt"
 done
 
-bad=$(grep -v "LEFT OUT" "$REPORT" | grep -E "facing=OFF|legs=OFF|way=MISSED" | awk '{ print $1 }' | tr '\n' ' ')
+bad=$(grep -v "LEFT OUT" "$REPORT" | grep -E "facing=OFF|facing=TURNED|legs=OFF|way=MISSED" | awk '{ print $1 }' | tr '\n' ' ')
 [ -n "$bad" ] && verdict YES "takes drawn otherwise than their friend's game draws them:$( [ ${#bad} -gt 300 ] && echo " ${bad:0:300}..." || echo " $bad")"
 verdict NO "every judged take faced, stepped and went back as the friend's state asked (judged:$JUDGED)"

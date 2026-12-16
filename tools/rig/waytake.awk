@@ -2,7 +2,7 @@
 # One take of tools/rig/repro/standin-strafe-back.sh: how the mover's own game drew them, against how the watcher's game drew
 # their stand-in, over the rows where they moved (faster than MOVING u/s). One line:
 #   <take> me: first=<0|1> drawn=<0|1> legs=<dir> off=<dir> sent=<dir> shaped=<0|1> back=<0|1> | standin: legs=<dir> off=<dir> back=<0|1> fed=<dir>
-#     | facing=<ok|OFF> legs=<ok|OFF> way=<ok|MISSED|EXTRA> | me: <events> | standin: <events>
+#     | facing=<ok|OFF|TURNED> legs=<ok|OFF> way=<ok|MISSED|EXTRA> | me: <events> | standin: <events>
 # All directions are turns against the body's own heading (0 ahead, 0.25 right, 0.5 behind, 0.75 left), circular means:
 #   me legs      the mover's own graph's Direction (sme column dirGraph): the way their own legs play
 #   me off       the way the mover really went against their own heading (sme dirReal): 0 when the body turns to face the move
@@ -18,6 +18,10 @@
 # Judged:
 #   facing  OFF when the stand-in's off is more than 45 degrees from what its friend's state asked (me sent): it faced
 #           another way than the body its friend's game drew (a strafe drawn as a sideways run facing the move, or the reverse)
+#           TURNED when the weapon is out and the state asked for another way (me sent) than the mover went against their own
+#           heading (me off), by more than 45 degrees: their body strafed (its weapon-out graph has the strafes) and the stand-in is
+#           turned to face the move instead. Weapon away the graph has only forward clips, and the game's own holstered body turns
+#           too, so the line only says "turned (the game's own holstered body)" and it isn't counted
 #   legs    OFF when the stand-in's legs are more than 45 degrees from the way it really went (standin off): a forward clip
 #           sliding back or sideways (the moonwalk), or a backpedal going forward
 #   way     MISSED when the state asked for going back (me sent within 0.2 of 0.5) and the stand-in's graph never went into a
@@ -72,10 +76,13 @@ END {
 		exit
 	}
 	facing = meSent >= 0 && siOff >= 0 && apart(meSent, siOff) > 0.125 ? "OFF" : "ok"
+	meOff = mean("meOff"); weaponOut = drawn * 2 > smeRows
+	turned = meSent >= 0 && meOff >= 0 && apart(meSent, meOff) > 0.125
+	if (turned && weaponOut && facing == "ok") facing = "TURNED"
 	legs = siLegs >= 0 && siOff >= 0 && apart(siLegs, siOff) > 0.125 ? "OFF" : "ok"
 	wantBack = meSent >= 0 && apart(meSent, 0.5) < 0.2
 	way = wantBack && !back["si"] ? "MISSED" : (!wantBack && back["si"] ? "EXTRA" : "ok")
-	printf "%s me: first=%d drawn=%d legs=%s off=%s sent=%s shaped=%d back=%d | standin: legs=%s off=%s back=%d fed=%s | facing=%s legs=%s way=%s | me: %s | standin: %s\n",
-		TAKE, (first * 2 > smeRows), (drawn * 2 > smeRows), fmt(mean("meLegs")), fmt(mean("meOff")), fmt(meSent), (shaped * 2 > smeRows), back["me"] + 0,
-		fmt(siLegs), fmt(siOff), back["si"] + 0, fmt(mean("siFed")), facing, legs, way, ev["me"], ev["si"]
+	printf "%s me: first=%d drawn=%d legs=%s off=%s sent=%s shaped=%d back=%d | standin: legs=%s off=%s back=%d fed=%s | facing=%s legs=%s way=%s%s | me: %s | standin: %s\n",
+		TAKE, (first * 2 > smeRows), weaponOut, fmt(mean("meLegs")), fmt(meOff), fmt(meSent), (shaped * 2 > smeRows), back["me"] + 0,
+		fmt(siLegs), fmt(siOff), back["si"] + 0, fmt(mean("siFed")), facing, legs, way, (turned && !weaponOut ? " turned (the game's own holstered body)" : ""), ev["me"], ev["si"]
 }
