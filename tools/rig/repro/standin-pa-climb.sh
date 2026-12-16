@@ -26,7 +26,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/crashlib.sh"
-ROUNDS=${1:-2}; PIPER=00002F1F; FRAME_BASE=0004A9C1
+ROUNDS=${1:-2}; AI_MODE=${2:-alternate}; PIPER=00002F1F; FRAME_BASE=0004A9C1  # AI_MODE: alternate (even rounds `ai`), all or none
 for w in host vm; do
 	dc $w 'net status' | grep -q 'puppet=FF' && verdict VOID "$w's game is in a session (it has a stand-in): run this out of any session"
 done
@@ -58,7 +58,7 @@ for W in host vm; do
 	loc=$(dc $W status | grep -oE "location=[0-9A-F]+ '[^']*'")
 	case "$loc" in *"Sanctuary"*) ;; *) say "set-up: $W is not at Sanctuary ($loc): console coc SanctuaryExt"; dc $W focus >/dev/null; dc $W "console coc SanctuaryExt" >/dev/null; sleep 5; wait_ingame $W 60;; esac
 	for round in $(seq 1 "$ROUNDS"); do
-		AI=""; [ $((round % 2)) -eq 0 ] && AI=ai
+		case "$AI_MODE" in all) AI=ai;; none) AI="";; *) AI=""; [ $((round % 2)) -eq 0 ] && AI=ai;; esac
 		say "$W round $round${AI:+ (ai)}: set-up: Piper enabled and brought to the player (console moveto), made a puppet, a frame placed at her (console placeatme)"
 		dc $W "puppet $PIPER 0" >/dev/null
 		dc $W "console $PIPER.enable" >/dev/null; sleep 1

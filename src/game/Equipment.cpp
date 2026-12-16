@@ -3457,10 +3457,12 @@ namespace Equipment
 			// The way in got as far as the sit machine (sit state 1 or 2 seen): a sit state of 0 again before state 2 is a way in
 			// broken off (rig run 5: 1 in 8, sit 2 to 0 and state 7 after 4 s, on the front side of the frame).
 			bool sat = false;
+			std::chrono::steady_clock::time_point nextWhere{};  // the next "where" line on the way in
 		};
 		ClimbWatch climbWatch;
 		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
 		constexpr auto CLIMB_GETUP_WAIT = std::chrono::milliseconds(5000);
+		constexpr auto CLIMB_WHERE_EVERY = std::chrono::milliseconds(250);
 		// ActionInteractionExit (AACT 0002248D in Fallout4.esm, default object 0x8B): the action that plays a furniture's exit.
 		constexpr std::uint32_t INTERACTION_EXIT = 0x0002248D;
 
@@ -3644,10 +3646,24 @@ namespace Equipment
 			climbWatch = {};
 			return;
 		}
-		auto now = ClimbStates(actor);
+		// On the way in, held, its package with its states (the two ways in that broke off in rig run 6 had a created package of
+		// type 0x24 by then, which the furniture procedure's marker step +714A20 gives through +C6AE10, ID 2229815, as it gives
+		// up), so a good climb and a broken one compare line by line.
+		const bool wayIn = climbWatch.held && !climbWatch.exitBegun;
+		auto       now = wayIn ? std::format("{}; {}", ClimbStates(actor), PackageNow(actor)) : ClimbStates(actor);
 		if (now != climbWatch.last) {
 			REX::INFO("Equipment: climb {:08X}: {}", climbWatch.actor, now);
 			climbWatch.last = std::move(now);
+		}
+		// ... and where it is against the frame every CLIMB_WHERE_EVERY.
+		if (wayIn && std::chrono::steady_clock::now() >= climbWatch.nextWhere) {
+			climbWatch.nextWhere = std::chrono::steady_clock::now() + CLIMB_WHERE_EVERY;
+			if (const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame)) {
+				const auto& at = actor->data.location;
+				const auto& frameAt = frame->data.location;
+				REX::INFO("Equipment: climb {:08X}: where: {:.0f} units from the frame, {:+.0f} up, heading {:.1f} against its {:.1f}", climbWatch.actor,
+					std::hypot(at.x - frameAt.x, at.y - frameAt.y), at.z - frameAt.z, actor->data.angle.z * 57.2958f, frame->data.angle.z * 57.2958f);
+			}
 		}
 		// A way in broken off: seen in the sit machine, now standing (sit 0) and not in power armor. What was going on is said
 		// (where it and the frame are, its package, whether its AI ran), it is let go where it stands, and it is put in the
