@@ -69,7 +69,7 @@ TEST("dev hud: none of the numbers yet, no session and no hitches")
 {
 	const auto text = UiDevHudText::Format({}).text;
 	CHECK(text.find("DORMANT (ping -) ") == 0);
-	CHECK(text.find("F4MP v? p0\n- 00000000 (0, 0)\n[") != std::string::npos);
+	CHECK(text.find("F4MP v?\n- 00000000 (0, 0)\n[") != std::string::npos);
 	CHECK(text.find("0 hitches \xE2\x80\x93") != std::string::npos);
 	CHECK(text.find("ago") == std::string::npos);
 }
