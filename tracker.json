@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T08:18:26+00:00",
+ "updated": "2026-12-16T08:37:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5088,6 +5088,15 @@
    "stage": 7,
    "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
    "pr": 634
+  },
+  {
+   "id": "lv5jl",
+   "title": "The menu's bug report box and About page look rough",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 2,
+   "note": "A fix is built and waits for a look in the game",
+   "pr": 1041
   },
   {
    "id": "lvem",
