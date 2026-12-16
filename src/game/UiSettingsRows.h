@@ -238,14 +238,14 @@ namespace UiSettingsRows
 
 	// Settings the menu sets on pages of their own rather than as rows: the hotkeys (Keybinds), the password (Settings ›
 	// Password), hosting (Host a session / Stop hosting), and joins by address and the allowed addresses while hosting (Host
-	// controls).
+	// controls), and the developer HUD (a row of About, by Write a bug report, as a tool for testing and not for play).
 	struct Keybind
 	{
 		const char*                        name;  // the key of its name
 		std::uint32_t Config::Settings::*value;
 		const char*                        key;
 	};
-	inline constexpr std::array<Keybind, 9> KEYBINDS{ {
+	inline constexpr std::array<Keybind, 10> KEYBINDS{ {
 		{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
 		{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
 		{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
@@ -255,8 +255,9 @@ namespace UiSettingsRows
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
+		{ "menu.developer_hud", &Config::Settings::keyDevHud, "iKeyDevHud" },  // the About row's name
 	} };
-	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
+	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "bDeveloperHud" };
 
 	// Settings left to the ini, each for its reason:
 	inline constexpr std::array<std::string_view, 19> INI_ONLY{
