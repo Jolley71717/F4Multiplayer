@@ -51,8 +51,8 @@ row_now() {
 	dc host "gfx ContainerMenu root.FilterHolder_mc.Menu_mc.ContainerList_mc 4" >/dev/null
 	rlog host 200 | grep -E "ContainerList_mc\.[^ ]*textField .*text='.*' color=000000" | tail -1 | sed -E "s/.*text='(.*)' color=000000.*/\1/"
 }
-# The game rolls mods on an added item, which go in its name (Heavy Combat Armor Right Arm)
-declare -A NAMES=([$DRESS]='.*Red Dress.*' [$HELMET]='.*Combat Armor.* Helmet.*' [$ARM]='.*Combat Armor.* Right Arm.*' [$GUN]='.*Combat Shotgun.*' [$LEATHERS]='.*Road Leathers.*')
+# The game rolls mods on an added item, which go in its name (Heavy Combat Armor Right Arm); the list cuts a long one off ("Tactical Hardened Piercing Automatic Co...": the gun's)
+declare -A NAMES=([$DRESS]='.*Red Dress.*' [$HELMET]='.*Combat Armor.* Helmet.*' [$ARM]='.*Combat Armor.* Right Arm.*' [$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$LEATHERS]='.*Road Leathers.*')
 # equip_in_window <item...>: on her side of the window, each item's row found by its name, then Y on it
 equip_in_window() {
 	local want n key; pad "trigger r 1 150"
