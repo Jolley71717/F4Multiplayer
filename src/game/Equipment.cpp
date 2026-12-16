@@ -1523,6 +1523,7 @@ namespace Equipment
 			}
 		}
 		CompanionGear::Record(a_loan, plan, lent);
+		out.lent = static_cast<std::uint32_t>(lent.size());
 		const auto has = [&](std::uint32_t a_item) {
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && Has(a_actor, a_item);

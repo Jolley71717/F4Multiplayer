@@ -276,6 +276,8 @@ namespace NpcSync
 		std::uint32_t                                                 loanGivenBack = 0;   // items given back
 		std::uint32_t                                                 loanPutAway = 0;     // items of the copies' own put away
 		std::uint32_t                                                 loansLost = 0;       // loans whose copy was gone when it ended (warned)
+		std::unordered_map<std::uint32_t, int>                        loanRedresses;       // lent copies dressed again since their last report or mirroring (CheckLoans)
+		std::uint32_t                                                 loansRedressed = 0;
 		// A loan once given back: kept only to remember what was taken from the copy (CompanionGear::Loan::taken), for the session.
 		void KeepTakenOnly(std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
 		{
@@ -590,6 +592,7 @@ namespace NpcSync
 			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
 			const auto loan = loans.find(a_id);
+			loanRedresses.erase(a_id);  // mirrored again, it may be dressed again afresh
 			if (SaveGuard::LookUp<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				// What a friend's companion was lent goes back while it is still a mirror, and what it put away of its own goes on
 				// again (CompanionGear.h): no save holds the friend's gear on it.
@@ -1600,9 +1603,12 @@ namespace NpcSync
 			return Dress(a_actor, a_id, a_items);
 		}
 
-		// The loans looked at once a second (CheckLoans): one whose copy is a friend's companion no longer or dead is given back
-		// then, though no gear report comes (a dismissal changes none of what it wears).
+		// The loans looked at once a second (CheckLoans). One whose copy is a friend's companion no longer or dead is given back
+		// then, though no gear report comes (a dismissal changes none of what it wears). One whose copy no longer wears what
+		// the friend's does is dressed again (the engine can undo a dressing on its own, as a load after one did with a lent
+		// gun), at most LOAN_REDRESSES times for each report, as CheckRolled does for a rolled copy.
 		constexpr auto    LOAN_CHECK = 1s;
+		constexpr int     LOAN_REDRESSES = 3;
 		Clock::time_point loansCheckedAt{};
 
 		void CheckLoans(Clock::time_point a_now)
@@ -1616,10 +1622,24 @@ namespace NpcSync
 				const auto id = it->first;
 				const auto actor = it->second.Empty() ? nullptr : LoadedActor(id);
 				const auto mirror = mirrors.find(id);
-				// Only our mirror's. One we mirror no more was given back as we stopped (StopMirroring).
-				if (actor && mirror != mirrors.end() && mirror->second.registered == actor && LoanEnds(actor, id) && Equipment::ReadyForItems(actor, "CheckLoans")) {
+				// Only our mirror's. One we mirror no more was given back as we stopped (StopMirroring). One with a dressing on
+				// its way waits for it.
+				if (!actor || mirror == mirrors.end() || mirror->second.registered != actor || wearLater.contains(id) || dressAgainAt.contains(id) ||
+					!actor->Get3D() || !Equipment::ReadyForItems(actor, "CheckLoans")) {
+					it = next;
+					continue;
+				}
+				if (LoanEnds(actor, id)) {
 					REX::INFO("NpcSync: {:08X} is a friend's companion no longer, or dead, so what it was lent goes back", id);
 					GiveLoanBack(actor, id, it);
+				} else if (const auto gear = knownGear.find(id); gear != knownGear.end() && loanRedresses[id] < LOAN_REDRESSES) {
+					if (const auto differs = Equipment::CompanionMatch(actor, &it->second, gear->second, knownRolled.contains(id))) {
+						const auto tries = ++loanRedresses[id];
+						++loansRedressed;
+						REX::INFO("NpcSync: {:08X}, a friend's companion, no longer wears what theirs does ({}), so it is dressed again ({} of {})", id, *differs, tries,
+							LOAN_REDRESSES);
+						dressAgainAt[id] = a_now;
+					}
 				}
 				it = next;
 			}
@@ -3463,6 +3483,7 @@ namespace NpcSync
 			return;
 		}
 		knownGear[a_equipment.refId] = a_equipment.items;
+		loanRedresses.erase(a_equipment.refId);  // a new report, so a lent copy may be dressed again afresh (CheckLoans)
 		knownFrame[a_equipment.refId] = a_equipment.frame;
 		// Its rolled gear (RolledGear.h): a new report dresses our copy afresh, a copy given up on included. One that doesn't say
 		// it (an item our game lacks) leaves our copy dressed from its own inventory.
@@ -3595,6 +3616,7 @@ namespace NpcSync
 		givenBook.Clear();
 		rolledOwnSaid.clear();
 		loans.clear();  // ReleaseMirrors above gave each back
+		loanRedresses.clear();
 		rolledWatch.clear();
 		knownFrame.clear();
 		MirrorFrames::Forget();  // LeaveAll above left none in a copy
@@ -3885,10 +3907,11 @@ namespace NpcSync
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
 		       // companionGear: items lent to copies of friends' companions/given back/of their own put away/loans now/loans whose copy was gone/lent items taken
-		       // from our copies, never lent again (CompanionGear.h).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} companionGear={}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
+		       // from our copies, never lent again/lent copies dressed again (CompanionGear.h, CheckLoans).
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} companionGear={}/{}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
 				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, loanLends, loanGivenBack, loanPutAway,
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
-				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }));
+				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
+				   loansRedressed);
 	}
 }
