@@ -1055,7 +1055,7 @@ namespace Party
 					UiPages::OpenFromKey();
 					continue;
 				}
-				// The developer HUD is for testing a game alone too. Written to the ini as the Settings row does.
+				// The developer HUD is for testing a game alone too. Written to the ini as the About row does.
 				if (action == Hotkeys::Action::kDevHud) {
 					auto&      settings = Config::Mutable();
 					const bool on = !settings.developerHud;

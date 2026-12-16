@@ -176,10 +176,9 @@ toggled (only that line changes; comments and the rest of the file stay):
 | Lend power armor | `bLendPowerArmor` | the next time a friend asks |
 | VATS skips friends | `bVatsSkipsFriends` | the next time VATS looks for targets |
 | VATS skips friends' companions | `bVatsSkipsFriendsCompanions` | the next time VATS looks for targets |
-| Developer HUD | `bDeveloperHud` | at once |
 
-Then, in the panel, *Password* (for hosting or joining), and *Session options*. Developer HUD is the last
-row of the Game page, since it is a tool for testing, not for play.
+Then, in the panel, *Password* (for hosting or joining), and *Session options*. The developer HUD (`bDeveloperHud`) is a
+row of About, by *Write a bug report*, since it is a tool for testing, not for play.
 
 **Session options**, a row of Settings: the rules of a session you host, which everyone in it plays
 by. They are kept apart from your own switches because they do nothing in someone else's session:

@@ -1069,6 +1069,16 @@ namespace UiPages
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
 			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
+			// The developer HUD, a tool for testing and bug reports rather than for play, so here and not in Settings. F11
+			// flips it too.
+			const bool hud = Config::Get().developerHud;
+			rows.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.developer_hud") }, { "state", OnOff(hud) } }), [hud] {
+								Config::Mutable().developerHud = !hud;
+								Config::Write("bDeveloperHud", !hud ? "true" : "false");
+								nextPage.keepRow = true;
+								ShowAbout();
+							},
+				Text::Get("menu.developer_hud_what") });
 			Show(body, std::move(rows));
 		}
 

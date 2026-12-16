@@ -32,7 +32,7 @@ function, `Show(body, buttons)`. That function gets a second output, the Flash p
 
 ## Developer HUD
 
-`bDeveloperHud`, a row in the menu's settings, and `iKeyDevHud` (F11; F12 is Steam's screenshot key): live numbers in the top right corner while a game is loaded, for testing and bug reports. `ui/DevHud` and `src/game/UiDevHud.cpp` are the second movie: a menu of the game's UI that doesn't pause, take input or show a cursor. The main thread gathers the text four times a second and the menu writes it in its own update. It is drawn in the HUD color it is told, not through the game's renderer, in `$DebugTextFont` (Consolas in every language's font config, where the terminals' font changes in Chinese and Japanese) so its columns line up.
+`bDeveloperHud`, a row of the menu's About page, and `iKeyDevHud` (F11; F12 is Steam's screenshot key): live numbers in the top right corner while a game is loaded, for testing and bug reports. `ui/DevHud` and `src/game/UiDevHud.cpp` are the second movie: a menu of the game's UI that doesn't pause, take input or show a cursor. The main thread gathers the text four times a second and the menu writes it in its own update. It is drawn in the HUD color it is told, not through the game's renderer, in `$DebugTextFont` (Consolas in every language's font config, where the terminals' font changes in Chinese and Japanese) so its columns line up.
 
 ```
 JOINED 127.0.0.1:7779 (ping 9ms) – F4MP v0.20.0 p84

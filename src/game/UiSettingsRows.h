@@ -151,7 +151,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 56> ROWS{ {
+	inline constexpr std::array<Row, 55> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -188,8 +188,6 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.language; } },
-		// A tool for testing and bug reports, not for play, so last on its page.
-		{ "menu.developer_hud", "menu.developer_hud_what", "bDeveloperHud", Page::kGame, Applies::kNow, ON_OFF },
 
 		// --- Session options: the rules of a session the player hosts ---
 		{ "menu.max_players", "menu.max_players_what", "iMaxPlayers", Page::kRulesSession, Applies::kNextHosted, MAX_PLAYERS, nullptr, 1,
@@ -240,7 +238,7 @@ namespace UiSettingsRows
 
 	// Settings the menu sets on pages of their own rather than as rows: the hotkeys (Keybinds), the password (Settings ›
 	// Password), hosting (Host a session / Stop hosting), and joins by address and the allowed addresses while hosting (Host
-	// controls).
+	// controls), and the developer HUD (a row of About, by Write a bug report, as a tool for testing and not for play).
 	struct Keybind
 	{
 		const char*                        name;  // the key of its name
@@ -257,9 +255,9 @@ namespace UiSettingsRows
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
-		{ "menu.developer_hud", &Config::Settings::keyDevHud, "iKeyDevHud" },  // the Settings row's name
+		{ "menu.developer_hud", &Config::Settings::keyDevHud, "iKeyDevHud" },  // the About row's name
 	} };
-	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
+	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "bDeveloperHud" };
 
 	// Settings left to the ini, each for its reason:
 	inline constexpr std::array<std::string_view, 19> INI_ONLY{
