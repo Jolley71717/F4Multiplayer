@@ -3446,13 +3446,34 @@ namespace Equipment
 			// The exit begun (ClimbOutBegin) and when: its step waits for the frame's 3D, at most CLIMB_STEP_WAIT.
 			std::optional<std::chrono::steady_clock::time_point> exitBegun;
 			// Sitting in the frame at state 6 since (the finish seats an actor at level 0 in its frame, +98B8C0 calling Actor vfunc
-			// 0xCD, +C62820): the get-up the AI plays then, let run, asked for (InitiateGetUpPackage) and at last forced, each said.
+			// 0xCD, +C62820): the get-up asked for (InitiateGetUpPackage), then the interaction exit action, then forced, each said.
 			std::optional<std::chrono::steady_clock::time_point> seated;
-			int                                                  getUpStep = 0;  // 0 none, 1 AI let run, 2 get-up asked, 3 quick stop
+			int                                                  getUpStep = 0;  // 0 none, 1 get-up asked, 2 exit action, 3 quick stop
+			std::string                                          packageSeen;    // its package as last logged while seated
 		};
 		ClimbWatch climbWatch;
 		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
-		constexpr auto CLIMB_GETUP_WAIT = std::chrono::milliseconds(6000);
+		constexpr auto CLIMB_GETUP_WAIT = std::chrono::milliseconds(5000);
+		// ActionInteractionExit (AACT 0002248D in Fallout4.esm, default object 0x8B): the action that plays a furniture's exit.
+		constexpr std::uint32_t INTERACTION_EXIT = 0x0002248D;
+
+		// What runs an actor's AI now, for the climb's log: its run-once package (MiddleHighProcessData +0x68, read by
+		// +D34600, ID 2232343, which +CF1770, ID 2231587, prefers) or else its current package (AIProcess +0x20), with the
+		// package's type (PACKAGE_DATA +4: 0x1A is the get-up) and procedure, and its process level.
+		std::string PackageNow(RE::Actor* a_actor)
+		{
+			const auto process = a_actor->currentProcess;
+			if (!process) {
+				return "no process";
+			}
+			const auto runOnce = process->middleHigh ? *reinterpret_cast<RE::TESPackage* const*>(reinterpret_cast<std::uintptr_t>(process->middleHigh) + 0x68) : nullptr;
+			const auto package = runOnce ? runOnce : process->currentPackage.package;
+			if (!package) {
+				return std::format("level={} no package", process->processLevel);
+			}
+			return std::format("level={} package={:08X} {} type={:X} procedure={}", process->processLevel, package->GetFormID(), runOnce ? "run-once" : "current", static_cast<int>(package->data.packType),
+				static_cast<int>(package->procedureType.underlying()));
+		}
 
 		RE::MiddleHighProcessData* MiddleHigh(RE::Actor* a_actor)
 		{
@@ -3635,9 +3656,12 @@ namespace Equipment
 		// State 6: the exit's finish (+98B8C0, run by the engine's own update from state 5) left an actor at level 0 seated in
 		// its frame (sit 3, interacting): ExtraPowerArmor (0xBB) goes, state 7, only once it stands up out of that furniture.
 		// An NPC's get-up is a package (InitiateGetUpPackage, Actor vfunc 0xF9 at +C81A00, ID 2230001: a created package of
-		// type 0x1A at the furniture) and a package runs only in the AI update, which a puppet's UpdateNoAI skips. So, each
-		// step said, CLIMB_GETUP_WAIT apart: the AI let run alone (does it stand up on its own?), then the get-up asked with the
-		// AI let run, then StopInteractingQuick (+CDBFA0, ID 2231227: no animation, ExtraPowerArmor taken off).
+		// type 0x1A at the furniture, which PutCreatedPackage, vfunc 0xFA at +C81C00, sets as its run-once package; the player's
+		// own get-up, vfunc 0xF9 at +D5DA90, calls the same) and a package runs only with the AI let run. Rig run 2 asked for it
+		// with the AI let run and nothing moved in 6 s, so this run says whether the package was taken and stays (PackageNow,
+		// logged as it changes), and tries the furniture's exit action too. Each step said, CLIMB_GETUP_WAIT apart: the get-up
+		// asked with the AI let run, then ActionInteractionExit performed, then StopInteractingQuick (+CDBFA0, ID 2231227: no
+		// animation, ExtraPowerArmor taken off).
 		if (climbWatch.exitBegun && PowerArmorState(actor) == 6 && actor->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting) {
 			const auto clock = std::chrono::steady_clock::now();
 			if (!climbWatch.seated) {
@@ -3646,17 +3670,29 @@ namespace Equipment
 			const auto since = clock - *climbWatch.seated;
 			if (climbWatch.getUpStep == 0) {
 				climbWatch.getUpStep = 1;
-				Puppets::AllowAI(actor, CLIMB_GETUP_WAIT);
-				REX::INFO("Equipment: climb {:08X}: seated in the frame at state 6: the AI let run {} s", climbWatch.actor, CLIMB_GETUP_WAIT.count() / 1000);
+				Puppets::AllowAI(actor, 2 * CLIMB_GETUP_WAIT);
+				// The get-up's own gates (+C81A00): the player's +0xB6C (D54B90, ID 2232886) not set, level 0, not dead or dying.
+				const auto before = PackageNow(actor);
+				actor->InitiateGetUpPackage();
+				climbWatch.packageSeen = PackageNow(actor);
+				REX::INFO("Equipment: climb {:08X}: seated in the frame at state 6: get-up package asked, the AI let run {} s: before {}; after {}; dead={}", climbWatch.actor,
+					2 * CLIMB_GETUP_WAIT.count() / 1000, before, climbWatch.packageSeen, actor->IsDead(false));
 			} else if (climbWatch.getUpStep == 1 && since > CLIMB_GETUP_WAIT) {
 				climbWatch.getUpStep = 2;
-				Puppets::AllowAI(actor, CLIMB_GETUP_WAIT);
-				actor->InitiateGetUpPackage();
-				REX::INFO("Equipment: climb {:08X}: still seated: get-up package asked, the AI let run {} s: {}", climbWatch.actor, CLIMB_GETUP_WAIT.count() / 1000, ClimbStates(actor));
+				const auto action = RE::TESForm::GetFormByID<RE::BGSAction>(INTERACTION_EXIT);
+				const bool taken = action && actor->PerformAction(action, nullptr);
+				REX::INFO("Equipment: climb {:08X}: still seated: the interaction exit action {}: {}; {}", climbWatch.actor, !action ? "not found" : taken ? "taken" : "not taken",
+					ClimbStates(actor), PackageNow(actor));
 			} else if (climbWatch.getUpStep == 2 && since > 2 * CLIMB_GETUP_WAIT) {
 				climbWatch.getUpStep = 3;
 				actor->StopInteractingQuick(true, false, true);
 				REX::INFO("Equipment: climb {:08X}: still seated: stopped at once (StopInteractingQuick): {}", climbWatch.actor, ClimbStates(actor));
+			}
+			if (climbWatch.getUpStep < 3) {
+				if (auto package = PackageNow(actor); package != climbWatch.packageSeen) {
+					REX::INFO("Equipment: climb {:08X}: seated, its package now: {}", climbWatch.actor, package);
+					climbWatch.packageSeen = std::move(package);
+				}
 			}
 		}
 	}

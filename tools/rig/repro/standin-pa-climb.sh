@@ -12,8 +12,9 @@
 #      (in), switched in by the entry's own graph event (ChairEnterHandler). Round 2 runs it with `ai` (the engine's AI update
 #      let run 6 s, as a stand-in's climb into power armor is given today); round 1 without.
 #   4. After 3 s in: paclimb out (begun; stepped once the frame shows, and the engine finishes it at once from state 5 to 6,
-#      seated in the frame; paclimb finish only if it stays at 5). Seated at 6, the plugin (Equipment::ClimbFrame) lets the AI
-#      run 6 s, then asks the get-up package with the AI run 6 s, then stops it at once (StopInteractingQuick), each logged.
+#      seated in the frame; paclimb finish only if it stays at 5). Seated at 6, the plugin (Equipment::ClimbFrame) asks the
+#      get-up package with the AI let run (its package logged as it changes), 5 s later performs the interaction exit action,
+#      5 s after that stops it at once (StopInteractingQuick), each logged.
 #      Up to 22 s for power armor state 7 (ExtraPowerArmor gone).
 #   5. Piper let go (puppet 0), the frame disabled and marked for delete.
 # Every change of her states is in the plugin log ("Equipment: climb"), kept with the dev channel's answers.
@@ -115,7 +116,7 @@ for W in host vm; do
 			done
 			[ -n "$fin" ] || say "$W round $round: finish refused 10 times: $(cut -c1-200 <<<"$r")"
 		fi
-		# seated at 6: ClimbFrame lets the AI run 6 s, then asks the get-up package with the AI run 6 s, then stops it at once
+		# seated at 6: ClimbFrame asks the get-up package, 5 s later the interaction exit action, 5 s after that stops it at once
 		if wait_for 22 pa_is 7; then
 			say "$W round $round: out after $((SECONDS - t1)) s: $(st | cut -c1-200)"
 		else
@@ -125,7 +126,7 @@ for W in host vm; do
 		dc $W "anim $PIPER" | cut -c1-300 | sed "s/^/$(date +%T) $W anim out: /" >> "$REPRO_OUT/run.log"
 		dc $W "trace stop" >/dev/null
 		rsince $W climb | grep -E "Equipment: climb|ChairEnter|power armor" > "$REPRO_OUT/climb-$W-$round.log"
-		how=$(grep -oE "seated in the frame at state 6|get-up package asked|stopped at once" "$REPRO_OUT/climb-$W-$round.log" | tail -1)
+		how=$(grep -oE "get-up package asked|interaction exit action [a-z ]*|stopped at once" "$REPRO_OUT/climb-$W-$round.log" | tail -1)
 		say "$W round $round: $(grep -c 'Equipment: climb' "$REPRO_OUT/climb-$W-$round.log") state changes logged (climb-$W-$round.log); last get-up step: ${how:-none}"
 		grep -q "stopped at once" "$REPRO_OUT/climb-$W-$round.log" && fail out-quick "stood up only by StopInteractingQuick (no get-up animation)"
 		RAN=$((RAN + 1))
