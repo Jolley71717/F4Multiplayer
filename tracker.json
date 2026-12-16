@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T08:37:28+00:00",
+ "updated": "2026-12-16T09:22:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -732,6 +732,15 @@
    "stage": 7,
    "note": "Shown in the friend's hand since 0.9.0; we are still checking it looks right in real play.",
    "desc": "A cosmetic problem: when a friend wound up a throw, their hand looked empty, though the throw and the explosion were right. 0.9.0 shows the grenade in their hand during the throw, controlled by the setting bGrenadeInHand. It was only tried with a frag grenade, so other throwables still need checking."
+  },
+  {
+   "id": "2tj12",
+   "title": "A friend's strafing and walking backwards look wrong",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 2,
+   "note": "A test that measures it from both games is written; the fix comes after",
+   "pr": 1042
   },
   {
    "id": "2u71",
