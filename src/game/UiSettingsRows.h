@@ -151,7 +151,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 55> ROWS{ {
+	inline constexpr std::array<Row, 56> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -188,6 +188,8 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.language; } },
+		// A tool for testing and bug reports, not for play, so last on its page.
+		{ "menu.developer_hud", "menu.developer_hud_what", "bDeveloperHud", Page::kGame, Applies::kNow, ON_OFF },
 
 		// --- Session options: the rules of a session the player hosts ---
 		{ "menu.max_players", "menu.max_players_what", "iMaxPlayers", Page::kRulesSession, Applies::kNextHosted, MAX_PLAYERS, nullptr, 1,
@@ -245,7 +247,7 @@ namespace UiSettingsRows
 		std::uint32_t Config::Settings::*value;
 		const char*                        key;
 	};
-	inline constexpr std::array<Keybind, 9> KEYBINDS{ {
+	inline constexpr std::array<Keybind, 10> KEYBINDS{ {
 		{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
 		{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
 		{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
@@ -255,6 +257,7 @@ namespace UiSettingsRows
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
+		{ "menu.developer_hud", &Config::Settings::keyDevHud, "iKeyDevHud" },  // the Settings row's name
 	} };
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 

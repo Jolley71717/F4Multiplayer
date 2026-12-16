@@ -268,6 +268,8 @@ namespace Config
 				a_settings.runInBackground = detail::ParseBool(value);
 			} else if (key == "bCompassMarkers") {
 				a_settings.compassMarkers = detail::ParseBool(value);
+			} else if (key == "bDeveloperHud") {
+				a_settings.developerHud = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
 				a_settings.menuIcons = detail::ParseBool(value);
 			} else if (key == "bMenuBadges") {
@@ -324,6 +326,8 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyPing, 16);
 			} else if (key == "iKeyWhere") {
 				detail::ParseInt(value, a_settings.keyWhere, 16);
+			} else if (key == "iKeyDevHud") {
+				detail::ParseInt(value, a_settings.keyDevHud, 16);
 			} else if (key == "iKeyEmotePoint") {
 				detail::ParseInt(value, a_settings.keyEmotePoint, 16);
 			} else if (key == "iKeyEmoteCheer") {
