@@ -30,7 +30,7 @@ TEST("session rules: an ini with none of the keys hosts with the defaults, which
 	CHECK(rules.realTimeVats);
 	CHECK(!rules.shareGuestBuilds);  // a guest's earlier building stays in their own game
 	CHECK(!rules.sharedStorage);     // each game keeps its own copy of storage, as in 0.9.2
-	CHECK(!rules.containerGifts);    // a weapon put in a chest stays its player's own, as in 0.9.2
+	CHECK(rules.containerGifts);     // a weapon put in a chest (one built too) is given to whoever takes it first (0.30.0)
 	CHECK(!rules.saveOnDown);        // no autosave on going down, as in 0.9.2
 	CHECK(rules.sharedWorkshop);     // a friend's build at the host's settlement is the host's piece (0.17.0), unless the host turns it off
 	CHECK(rules.sharedWorkshopEdit); // ...and friends may scrap the host's pieces there, unless the host turns that off
@@ -127,6 +127,7 @@ TEST("session rules: the host's keys each set their rule, within the limits")
 	// The defaults: catch-up on, modestly; group difficulty off.
 	CHECK(HostRules::FromSettings(Config::Settings{}).catchUpXp == 10);
 	CHECK(HostRules::FromSettings(Config::Settings{}).groupDifficulty == 0);
+	CHECK(HostRules::FromSettings(Config::Settings{}).containerGifts);  // on by default since 0.30.0
 	CHECK(rules.bleedOutSeconds == 120);
 	CHECK(rules.helpTenths == 35);
 	CHECK(rules.reviveHealth == 50);

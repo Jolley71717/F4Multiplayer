@@ -363,7 +363,7 @@ namespace Protocol
 		kReportDeath = 3,  // an actor died in the sender's world
 		kReportHealth = 4,  // the sender damaged an actor; this is its health now
 		kReportContainer = 5,  // the sender took items from / put items into a container (one a player built: by its piece's key, ContainerChange::builder)
-		kReportPickup = 6,     // the sender picked up an item lying in the world
+		kReportPickup = 6,     // the sender picked up an item lying in the world (RefPickedUp: where it lay)
 		kReportRefState = 7,   // a door/container the sender used is now open/closed, locked/unlocked
 		kEquipment = 8,        // what the sender is wearing and holding
 		kClaimActors = 9,      // the sender has these NPCs loaded and offers to run their AI
@@ -430,6 +430,7 @@ namespace Protocol
 		kReportHostSettlements = 196,  // the host's game: every settlement its player owns, and its Local Leader rank, when they change (HostSettlements; none: forget them)
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
+		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 
 		// server -> client
@@ -444,7 +445,7 @@ namespace Protocol
 		kWorldState = 107,    // sent on join: everything that already happened this session
 		kActorHealth = 108,   // an actor's health changed in another player's world
 		kContainerChanged = 109,  // a player changed a container's contents (also echoed to that player; a built one's key as it is to the receiver)
-		kRefPickedUp = 110,       // another player picked up this world item
+		kRefPickedUp = 110,       // another player picked up this world item (RefPickedUp, the picker named by the server)
 		kRefStateChanged = 111,   // a door/container's open or lock state changed in another player's world
 		kPlayerEquipment = 112,   // what another player is wearing and holding
 		kActorOwners = 113,       // who runs these NPCs' AI (0 = nobody)
@@ -515,6 +516,7 @@ namespace Protocol
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
+		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -712,9 +714,10 @@ namespace Protocol
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
-		// takes it first (bContainerGifts; experimental, off by default). Welcome flag bit 64, as sharedStorage: off, the
-		// server refuses a gift's report, and the item stays in its player's own copy of the container, as in 0.9.2.
-		bool containerGifts = false;
+		// takes it first (bContainerGifts; on by default since 0.30.0, which also gives through the containers players built).
+		// Welcome flag bit 64, as sharedStorage: off, the server refuses a gift's report, and the item stays in its player's own
+		// copy of the container, as in 0.9.2.
+		bool containerGifts = true;
 
 		// Saves (src/game/AutoSaveRules.h): a player's game makes an autosave as they go down, so a bleed-out loads the
 		// moment they went down instead of whatever save was newest (bSaveOnDown; off by default). Welcome flag bit 128, as
@@ -1342,9 +1345,22 @@ namespace Protocol
 		bool operator==(const StorageRefusal&) const = default;
 	};
 
+	// A pickup of an item lying in the world (kReportPickup, kRefPickedUp; a plant picked too). playerId is the picker: the
+	// server sets it to the sender's id when it passes the pickup on, and ignores whatever a sender put there. With
+	// `placed`, where the item lay as it was picked up in the picker's game: cell and worldspace as a PlayerState's (an
+	// interior cell and worldspace 0, or cell 0 and the worldspace outside) and its position. A receiving game judges a
+	// live pickup by how near the picker's stand-in is to the item (WorldSync::ApplyRemotePickup); a world state's list names
+	// pickups with no picker and no place.
 	struct RefPickedUp
 	{
-		std::uint32_t refId = 0;
+		std::uint32_t        refId = 0;
+		std::uint32_t        playerId = 0;
+		bool                 placed = false;
+		std::uint32_t        cell = 0;
+		std::uint32_t        worldspace = 0;
+		std::array<float, 3> position{};
+
+		bool operator==(const RefPickedUp&) const = default;
 	};
 
 	// Open and lock state of a door (or anything else that opens) or a lockable container.
@@ -1439,10 +1455,17 @@ namespace Protocol
 		std::uint32_t        worldspace = 0;     // worldspace form ID, or 0 when inside
 		float                x = 0, y = 0, z = 0;
 		std::uint32_t        takerId = 0;
-		// The container it was put in, a plugin's reference every game has (a gift: src/game/GiftBook.h); 0: it lies loose
-		// in the world. A gift's place is its container's. The server takes a gift's report only under the host's
+		// The container it was put in (a gift: src/game/GiftBook.h); 0: it lies loose in the world. A plugin's reference every
+		// game has, or a container a player built (a built holder: its builder's own reference ID, in the runtime range, with
+		// holderBuilder). A gift's place is its container's. The server takes a gift's report only under the host's
 		// bContainerGifts (SessionRules::containerGifts).
 		std::uint32_t        holder = 0;
+		// A built holder's builder, as a ContainerChange's builder names it (the piece's key: the builder and the builder's
+		// own reference ID for it); 0 for a plugin's reference. The sender names its own piece with its own player id; the
+		// server keeps the key the piece is kept under and tells each game the key as it is to them
+		// (WorkshopStore::BuilderFor). On the wire it follows the holder only when the holder is in the runtime range
+		// (WriteDrop), so a gift in a plugin's container is the bytes it always was. 0.30.0.
+		std::uint32_t        holderBuilder = 0;
 		// The character whose world it left and the one whose world took it in (DropRecord::character), set only in the
 		// server's own book and its session file, like takerId (never sent): a record of another character's world neither
 		// takes it back nor lays it down again. 0: not known (an older build's record or file), which any character matches.
@@ -2472,6 +2495,19 @@ namespace Protocol
 		std::uint32_t projectile = 0;
 	};
 
+	// A paired kill move began (a melee or gun-bash kill animation that plays on two actors at once): the game that runs
+	// the attacker saw the engine start it (SyncAnimProbe's hook on the two-actor start; src/game/KillMoves.h). attacker 0 =
+	// the sender's player, otherwise an NPC the sender runs; victim the NPC it is played on; idle the paired idle (a
+	// TESIdleForm from a plugin file) the attacker plays. The others play the same idle on their copies of the two, and
+	// hold the victim's death until it ends. playerId is ignored client -> server.
+	struct KillMove
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t attacker = 0;
+		std::uint32_t victim = 0;
+		std::uint32_t idle = 0;
+	};
+
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
 	// not one a game made at runtime (0xFF......), whose id names whatever that game made at that number.
 	[[nodiscard]] constexpr bool IsDataFileForm(std::uint32_t a_id)
@@ -2674,6 +2710,17 @@ namespace Protocol
 		float         daysPassed = 0.0f;  // GameDaysPassed: tells a long sleep from a short one
 		std::uint32_t worldspace = 0;     // where the weather applies (0 = inside)
 		std::uint32_t weather = 0;        // TESWeather form ID, or 0
+		// The weather change under way in the sender's sky (Sky::lastWeather, currentWeatherPct): from `outgoing` to
+		// `weather`, `transition` of the way there. Outgoing 0 and transition 1: none. Not in the session file
+		// (EncodeKeptWorldTime): a saved session starts with none.
+		std::uint32_t outgoing = 0;
+		float         transition = 1.0f;  // 0..1
+		// Where the weather applies within the worldspace: the weather region of the sender's cell (TESRegion form ID, 0 =
+		// none could be read) and where it stands (x, y), for a follower to tell whether its own weather region is the
+		// sender's (WeatherFollow::Range). Not in the session file either.
+		std::uint32_t region = 0;
+		float         x = 0.0f;
+		float         y = 0.0f;
 	};
 
 	// What a ping points at (Ping::kind).
@@ -2742,6 +2789,10 @@ namespace Protocol
 	inline constexpr std::size_t MAX_VOICE_BYTES = 4000;
 	inline constexpr std::size_t MAX_MARKERS_PER_PACKET = 200;
 	inline constexpr std::size_t MAX_SESSION_MARKERS = 8192;
+	// New places one joiner's game may add to the session in a server's run, kept across rejoins (the host's game has no
+	// limit): more than any load order's places, a quarter of the session's room, so one player can't fill it for the
+	// others.
+	inline constexpr std::size_t MAX_MARKERS_PER_PLAYER = MAX_SESSION_MARKERS / 4;
 
 	struct MapMarker
 	{
@@ -4617,6 +4668,15 @@ namespace Protocol
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.refId);
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.placed ? 1 : 0);
+		if (a_msg.placed) {
+			w.U32(a_msg.cell);
+			w.U32(a_msg.worldspace);
+			for (const auto v : a_msg.position) {
+				w.F32(v);
+			}
+		}
 		return w.Data();
 	}
 
@@ -4626,7 +4686,22 @@ namespace Protocol
 		r.U8();
 		RefPickedUp msg;
 		msg.refId = r.U32();
-		if (!r.Ok() || !r.AtEnd()) {
+		msg.playerId = r.U32();
+		const auto placed = r.U8();
+		if (placed > 1) {
+			return std::nullopt;
+		}
+		msg.placed = placed == 1;
+		if (msg.placed) {
+			msg.cell = r.U32();
+			msg.worldspace = r.U32();
+			for (auto& v : msg.position) {
+				v = r.F32();
+			}
+		}
+		// A place is an interior cell or a worldspace, never both or neither, at a position the world can hold.
+		if (!r.Ok() || !r.AtEnd() ||
+			(msg.placed && ((msg.cell == 0) == (msg.worldspace == 0) || !std::ranges::all_of(msg.position, [](float a_v) { return InWorld(a_v); })))) {
 			return std::nullopt;
 		}
 		return msg;
@@ -5588,15 +5663,15 @@ namespace Protocol
 				w.U32(item);
 			}
 			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
-			std::vector<const ItemMods*> mods;
+			std::vector<const ItemMods*> worn;
 			for (const auto& entry : a_msg.mods) {
-				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
-					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-					mods.push_back(&entry);
+				if (worn.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(worn, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					worn.push_back(&entry);
 				}
 			}
-			w.U8(static_cast<std::uint8_t>(mods.size()));
-			for (const auto entry : mods) {
+			w.U8(static_cast<std::uint8_t>(worn.size()));
+			for (const auto entry : worn) {
 				w.U32(entry->item);
 				w.U16(entry->templateIndex);
 				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
@@ -6713,6 +6788,34 @@ namespace Protocol
 		return msg;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const KillMove& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.attacker);
+		w.U32(a_msg.victim);
+		w.U32(a_msg.idle);
+		return w.Data();
+	}
+
+	inline std::optional<KillMove> DecodeKillMove(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		KillMove msg;
+		msg.playerId = r.U32();
+		msg.attacker = r.U32();
+		msg.victim = r.U32();
+		msg.idle = r.U32();
+		// The attacker is the sender's player (0) or an NPC; the victim always an NPC, never the attacker; the idle a
+		// plugin file's record (a game's runtime forms name something else in every other game).
+		if (!r.Ok() || !r.AtEnd() || (msg.attacker != 0 && !IsActorRef(msg.attacker)) || !IsActorRef(msg.victim) || msg.victim == msg.attacker ||
+			!IsDataFileForm(msg.idle)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const PlayerStatus& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -6806,32 +6909,74 @@ namespace Protocol
 		return msg;
 	}
 
+	namespace detail
+	{
+		// a_change: with the weather change under way (outgoing, transition), as on the wire; without, as the session file
+		// has kept it since before there was one.
+		inline std::vector<std::uint8_t> EncodeWorldTime(const WorldTime& a_msg, MessageType a_type, bool a_change)
+		{
+			Writer w{ a_type };
+			w.U32(a_msg.playerId);
+			w.F32(a_msg.gameHour);
+			w.F32(a_msg.daysPassed);
+			w.U32(a_msg.worldspace);
+			w.U32(a_msg.weather);
+			if (a_change) {
+				w.U32(a_msg.outgoing);
+				w.F32(a_msg.transition);
+				w.U32(a_msg.region);
+				w.F32(a_msg.x);
+				w.F32(a_msg.y);
+			}
+			return w.Data();
+		}
+
+		inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data, bool a_change)
+		{
+			Reader r{ a_data };
+			r.U8();
+			WorldTime msg;
+			msg.playerId = r.U32();
+			msg.gameHour = r.F32();
+			msg.daysPassed = r.F32();
+			msg.worldspace = r.U32();
+			msg.weather = r.U32();
+			if (a_change) {
+				msg.outgoing = r.U32();
+				msg.transition = r.F32();
+				msg.region = r.U32();
+				msg.x = r.F32();
+				msg.y = r.F32();
+			}
+			if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
+				!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f || !std::isfinite(msg.transition) ||
+				msg.transition < 0.0f || msg.transition > 1.0f || !std::isfinite(msg.x) || !std::isfinite(msg.y)) {
+				return std::nullopt;
+			}
+			return msg;
+		}
+	}
+
 	inline std::vector<std::uint8_t> Encode(const WorldTime& a_msg, MessageType a_type)
 	{
-		Writer w{ a_type };
-		w.U32(a_msg.playerId);
-		w.F32(a_msg.gameHour);
-		w.F32(a_msg.daysPassed);
-		w.U32(a_msg.worldspace);
-		w.U32(a_msg.weather);
-		return w.Data();
+		return detail::EncodeWorldTime(a_msg, a_type, true);
 	}
 
 	inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data)
 	{
-		Reader r{ a_data };
-		r.U8();
-		WorldTime msg;
-		msg.playerId = r.U32();
-		msg.gameHour = r.F32();
-		msg.daysPassed = r.F32();
-		msg.worldspace = r.U32();
-		msg.weather = r.U32();
-		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
-			!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f) {
-			return std::nullopt;
-		}
-		return msg;
+		return detail::DecodeWorldTime(a_data, true);
+	}
+
+	// The server's session file's kWorldTime: without the weather change under way (it would be long over when the file is
+	// read), so the file's layout stays as it was. Reads as none under way.
+	inline std::vector<std::uint8_t> EncodeKeptWorldTime(const WorldTime& a_msg)
+	{
+		return detail::EncodeWorldTime(a_msg, MessageType::kWorldTime, false);
+	}
+
+	inline std::optional<WorldTime> DecodeKeptWorldTime(std::span<const std::uint8_t> a_data)
+	{
+		return detail::DecodeWorldTime(a_data, false);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Ping& a_msg, MessageType a_type)
@@ -7098,6 +7243,9 @@ namespace Protocol
 			w.U32(a_drop.takerId);
 			if (a_holders) {
 				w.U32(a_drop.holder);
+				if ((a_drop.holder >> 24) == 0xFF) {
+					w.U32(a_drop.holderBuilder);  // a built holder's (DroppedItem::holderBuilder)
+				}
 			}
 			if (a_holders && a_characters) {
 				w.U64(a_drop.ownerCharacter);
@@ -7107,7 +7255,8 @@ namespace Protocol
 
 		// An item every game has, a count a dropped reference can hold, mods from plugin files, a condition in 0..1 (or
 		// none), and one place: an interior or a worldspace, at a coordinate the world holds. A gift's holder is a plugin's
-		// reference, and a gift is one item (each item put in is given on its own).
+		// reference with no builder, or a built holder (a runtime reference) with one, and a gift is one item (each item put in
+		// is given on its own).
 		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false)
 		{
 			DroppedItem drop;
@@ -7140,12 +7289,17 @@ namespace Protocol
 			drop.z = r.F32();
 			drop.takerId = r.U32();
 			drop.holder = a_holders ? r.U32() : 0;
+			if ((drop.holder >> 24) == 0xFF) {
+				drop.holderBuilder = r.U32();
+			}
 			if (a_holders && a_characters) {
 				drop.ownerCharacter = r.U64();
 				drop.takerCharacter = r.U64();
 			}
 			const bool healthOk = drop.health == -1.0f || (std::isfinite(drop.health) && drop.health >= 0.0f && drop.health <= 1.0f);
-			const bool holderOk = drop.holder == 0 || (IsShareableRef(drop.holder) && drop.count == 1);
+			const bool holderOk = drop.holder == 0          ? drop.holderBuilder == 0 :
+			                      IsShareableRef(drop.holder) ? drop.count == 1 :
+			                                                    IsBuiltHolderRef(drop.holder) && drop.holderBuilder != 0 && drop.count == 1;
 			if (!r.Ok() || !IsShareableRef(drop.base) || drop.count < 1 || drop.count > MAX_DROP_COUNT || !healthOk || (drop.cell == 0) == (drop.worldspace == 0) ||
 				!InWorld(drop.x) || !InWorld(drop.y) || !InWorld(drop.z) || !holderOk) {
 				return std::nullopt;

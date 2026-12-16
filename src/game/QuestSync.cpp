@@ -3341,8 +3341,8 @@ namespace QuestSync
 			}
 			// The cheap tests first, every poll: 5 done (every game that played the memory through), or MQ204 never reached.
 			const bool running = (mq204->data.flags & QUEST_RUNNING) != 0;
-			const bool completed = (mq204->data.flags & QUEST_COMPLETED) != 0;
-			if (QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_ENABLES_VIRGIL) || (!running && !completed && !QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_END))) {
+			const bool isCompleted = (mq204->data.flags & QUEST_COMPLETED) != 0;
+			if (QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_ENABLES_VIRGIL) || (!running && !isCompleted && !QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_END))) {
 				return;
 			}
 			const auto virgil = SaveGuard::LookUp<RE::TESObjectREFR>(VIRGIL_REF);
@@ -3350,7 +3350,7 @@ namespace QuestSync
 			const auto dn053 = RE::TESForm::GetFormByID<RE::TESQuest>(DN053);
 			StageRules::VirgilState state;
 			state.running = running;
-			state.completed = completed;
+			state.completed = isCompleted;
 			state.stage = mq204->currentStage;
 			state.disabled = actor && actor->IsDisabled();
 			state.dead = actor && actor->IsDead(false);

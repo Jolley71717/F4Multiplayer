@@ -213,6 +213,7 @@ namespace ProtocolSamples
 		s.push_back({ "IndexedContainerChange", Encode(IndexedContainerChange{ 17, 2, { REF_A, 0x0000000F, 5 } }), D(DecodeIndexedContainerChange) });
 		for (const auto type : { MT::kReportPickup, MT::kRefPickedUp }) {
 			s.push_back({ "RefPickedUp", Encode(RefPickedUp{ REF_B }, type), D(DecodeRefPickedUp) });
+			s.push_back({ "RefPickedUp placed", Encode(RefPickedUp{ REF_B, 3, true, 0, 0x0000003C, { 1024.5f, -2048.0f, 64.0f } }, type), D(DecodeRefPickedUp) });
 		}
 		for (const auto type : { MT::kReportRefState, MT::kRefStateChanged }) {
 			s.push_back({ "RefState", Encode(RefState{ REF_A, RefState::kYes, RefState::kUnknown }, type), D(DecodeRefState) });
@@ -236,6 +237,10 @@ namespace ProtocolSamples
 			s.push_back({ "Shot(sound)", Encode(Shot{ 3, 0, ShotAction::kShot, 0x0012A3B4 }, type), D(DecodeShot) });
 			s.push_back({ "Shot(aim)", Encode(Shot{ 3, 0, ShotAction::kShot, 0x0012A3B4, 1.5f, -12, 0x0001F00D }, type), D(DecodeShot) });
 		}
+		for (const auto type : { MT::kReportKillMove, MT::kKillMove }) {
+			s.push_back({ "KillMove(player)", Encode(KillMove{ 3, 0, REF_A, 0x001EF20D }, type), D(DecodeKillMove) });
+			s.push_back({ "KillMove(npc)", Encode(KillMove{ 3, REF_A, REF_B, 0x00047FBE }, type), D(DecodeKillMove) });
+		}
 		for (const auto type : { MT::kReportStatus, MT::kPlayerStatus }) {
 			s.push_back({ "PlayerStatus", Encode(PlayerStatus{ 3, 0x0001D5E0, 0x0001A2B3, 87, 42, true, true, false, false, 0 }, type), D(DecodePlayerStatus) });
 			s.push_back({ "PlayerStatus(armor)", Encode(PlayerStatus{ 3, 0x0001D5E0, 0, 87, 42, false, false, false, true, 0x0017F6E4, REF_A }, type), D(DecodePlayerStatus) });
@@ -251,7 +256,7 @@ namespace ProtocolSamples
 			s.push_back({ "PlayerStatus(talking)", Encode(talking, type), D(DecodePlayerStatus) });
 		}
 		for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3 }, type), D(DecodeWorldTime) });
+			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, -4096.5f, 8192.25f }, type), D(DecodeWorldTime) });
 		}
 		for (const auto type : { MT::kPing, MT::kPinged }) {
 			s.push_back({ "Ping", Encode(Ping{ 1, 0, 0x3C, 100.0f, -200.0f, 300.5f }, type), D(DecodePing) });
@@ -389,6 +394,10 @@ namespace ProtocolSamples
 			auto gift = MakeDrop();
 			gift.holder = 0x0001D9F6;  // a chest: a gift (bContainerGifts)
 			s.push_back({ "Drop(gift)", Encode(gift, type), D(DecodeDroppedItem) });
+			auto built = MakeDrop();
+			built.holder = 0xFF000A21;  // a chest player 2 built: a gift in a built holder (0.30.0)
+			built.holderBuilder = 2;
+			s.push_back({ "Drop(built gift)", Encode(built, type), D(DecodeDroppedItem) });
 		}
 		s.push_back({ "ClaimDrop", Encode(ClaimDrop{ 4, DropClaim::kGiveBack }), D(DecodeClaimDrop) });
 		// The dropper's game swapped its item for a copy: drop 1, the first a fresh server numbers (the Drop above, from a
@@ -516,6 +525,7 @@ namespace ProtocolSamples
 		case MT::kReportQuestStage:
 		case MT::kRequestWorldState:
 		case MT::kReportShot:
+		case MT::kReportKillMove:
 		case MT::kReportStatus:
 		case MT::kReportTime:
 		case MT::kPing:
@@ -582,6 +592,7 @@ namespace ProtocolSamples
 		case MT::kPlayerDamaged:
 		case MT::kQuestStage:
 		case MT::kShotFired:
+		case MT::kKillMove:
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:

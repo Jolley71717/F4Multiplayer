@@ -338,6 +338,10 @@ else
 	missing_tool .github/scripts/link_guard.py "python 3.11+"
 fi
 
+# The rig's save checker (tools/rig/savescheck.sh; specs/tla/README.md, "RigSaves: checking a real run") on made-up backups.
+out=$(bash tools/rig/savescheck.sh selftest 2>&1)
+grep -qE '^selftest: [0-9]+ cases, 0 failed$' <<<"$out" || fail tools/rig/savescheck.sh "the save checker's self-test failed: ${out//$'\n'/ | }"
+
 # The TLA+ models' manifest (specs/tla/models.txt, run by tla.yml): every model there and only those, each line
 # "<config.cfg> <Spec> <minutes> pass" or "... violates <Invariant>" with the spec and the invariant real (the invariant
 # among the model's INVARIANTS and defined in the spec), each spec's time limits fitting in one job (tla.yml runs one per

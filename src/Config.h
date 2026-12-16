@@ -209,8 +209,9 @@ namespace Config
 		// host's to place again free), as any player does in the vanilla game. Not wires. Off: friends build and wire there,
 		// nothing more.
 		bool sharedWorkshopEdit = true;
-		// A weapon or armor put in a container is given: any friend can take it from their copy of it, once (GiftBook.h).
-		bool containerGifts = false;
+		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
+		// copy of it, once (GiftBook.h). On by default since 0.30.0.
+		bool containerGifts = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;
 		// Which level every game rolls a leveled NPC at (sNpcLevel, Protocol::NpcLevelRule): 3 average (of the players
@@ -287,6 +288,17 @@ namespace Config
 		// alias) and the lines characters say. HUD messages name players and are never logged. Applied by
 		// Load.
 		std::string logLevel = "info";
+
+		// [beta] New movement for other players (bEngineMovement, the menu's Friends you see page): a friend's stand-in and
+		// the NPCs mirrored from their game are moved by the engine's own movement step with our step, not put on their path
+		// every frame (game/EngineDrive.h; Puppets::SetEngineDriven, what the dev command puppetdrive move on|off sets). Only
+		// how this game draws others: nothing is sent, so friends need not match. Applied at once; off by default.
+		bool engineMovement = false;
+
+		// The quest classifier in shadow mode (QuestClassifierGame.h, bQuestClassifierShadow): at the first game loaded it judges
+		// the other plugins' shared quests and logs each stage's verdict, applying none. Off by default; the menu's [beta] Quest
+		// classifier row (the Game page) turns it on, from the next game loaded (it runs once a start of the game).
+		bool questClassifierShadow = false;
 
 		// Developer control channel (see DevChannel.h). Off unless explicitly enabled.
 		bool          devChannel = false;

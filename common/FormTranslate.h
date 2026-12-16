@@ -267,6 +267,29 @@ namespace FormTranslate
 			return true;
 		}
 
+		// A pickup's place, or none when its cell or worldspace has no ID on the other side: the pickup still goes, judged
+		// by the receiver's own copy of the item (RemoteEdits::PickupNear).
+		inline bool MapPickupPlace(Context& a_ctx, Protocol::RefPickedUp& a_msg)
+		{
+			if (!a_msg.placed) {
+				return true;
+			}
+			auto cell = a_msg.cell;
+			auto worldspace = a_msg.worldspace;
+			if (a_ctx.Place(cell, worldspace)) {
+				a_msg.cell = cell;
+				a_msg.worldspace = worldspace;
+			} else {
+				a_msg.placed = false;
+				a_msg.cell = 0;
+				a_msg.worldspace = 0;
+				a_msg.position = {};
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			}
+			return true;
+		}
+
 		// A ping: its place, or not at all. For an NPC or an item, the target and its base are details (a ping of one the
 		// other game can't name shows as its name at the spot); a friend's target is a player id, no form.
 		inline bool MapPing(Context& a_ctx, Protocol::Ping& a_msg)
@@ -462,7 +485,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportPickup:
 		case MessageType::kRefPickedUp:
-			Apply<RefPickedUp>(a_packet, ctx, DecodeRefPickedUp, [&](RefPickedUp& m) { return ctx.Key(m.refId); }, typed);
+			Apply<RefPickedUp>(a_packet, ctx, DecodeRefPickedUp, [&](RefPickedUp& m) { return ctx.Key(m.refId) && detail::MapPickupPlace(ctx, m); }, typed);
 			break;
 		case MessageType::kReportRefState:
 		case MessageType::kRefStateChanged:
@@ -585,6 +608,11 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportKillMove:
+		case MessageType::kKillMove:
+			// Each a key: an NPC or an idle the other side can't name leaves nothing to play (the attacker 0 is the player).
+			Apply<KillMove>(a_packet, ctx, DecodeKillMove, [&](KillMove& m) { return ctx.Key(m.attacker) && ctx.Key(m.victim) && ctx.Key(m.idle); }, typed);
+			break;
 		case MessageType::kReportStatus:
 		case MessageType::kPlayerStatus:
 			Apply<PlayerStatus>(a_packet, ctx, DecodePlayerStatus, [&](PlayerStatus& m) { return detail::MapStatus(ctx, m); }, typed);
@@ -594,6 +622,8 @@ namespace FormTranslate
 			Apply<WorldTime>(a_packet, ctx, DecodeWorldTime, [&](WorldTime& m) {
 				ctx.Detail(m.worldspace);
 				ctx.Detail(m.weather);
+				ctx.Detail(m.outgoing);
+				ctx.Detail(m.region);
 				return true;
 			}, typed);
 			break;

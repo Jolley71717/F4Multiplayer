@@ -14,8 +14,9 @@
 // (bReviveOutOfCombat), --downed-crawl (bDownedCrawl), --slow-vats (bRealTimeVats = false), --group-vats SPEED
 // (bGroupVatsSlowdown with fGroupVatsSpeed: while anyone is in VATS, every game runs at SPEED, 0.05 to under 1; off
 // unless given), --share-guest-builds
-// (bShareGuestBuilds; with no host game, every player is a guest), --container-gifts
-// (bContainerGifts: a weapon or armor put in a container is given to whoever takes it first), --save-on-down (bSaveOnDown),
+// (bShareGuestBuilds; with no host game, every player is a guest), --no-container-gifts (bContainerGifts = false: a weapon
+// or armor put in a container stays in its player's own copy of it; on unless given, and --container-gifts still says
+// so), --save-on-down (bSaveOnDown),
 // --npc-level average|highest|host|own (sNpcLevel: the level every game rolls leveled NPCs at, docs/SHARED-ROLLS.md),
 // --legendary-difficulty average|host|own (sLegendaryDifficulty: whose difficulty's legendary chance they roll with;
 // with no host game, host is the average), --safe-quests (sQuests = safe: with the story shared, more quests are shared,
@@ -133,7 +134,9 @@ int main(int argc, char* argv[])
 		} else if (arg == "--share-guest-builds") {
 			options.rules.shareGuestBuilds = true;
 		} else if (arg == "--container-gifts") {
-			options.rules.containerGifts = true;
+			options.rules.containerGifts = true;  // the default since 0.30.0
+		} else if (arg == "--no-container-gifts") {
+			options.rules.containerGifts = false;
 		} else if (arg == "--save-on-down") {
 			options.rules.saveOnDown = true;
 		} else if (arg == "--per-player-loot") {
@@ -149,8 +152,8 @@ int main(int argc, char* argv[])
 		} else if (unsigned percent = 0; arg == "--catch-up-xp" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_CATCH_UP_XP) {
 			options.rules.catchUpXp = static_cast<std::uint8_t>(percent);
 			++i;
-		} else if (unsigned percent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
-			options.rules.groupDifficulty = static_cast<std::uint8_t>(percent);
+		} else if (unsigned groupPercent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], groupPercent) && groupPercent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
+			options.rules.groupDifficulty = static_cast<std::uint8_t>(groupPercent);
 			++i;
 		} else if (arg == "--ban-file" && hasValue) {
 			options.banFile = argv[++i];
