@@ -3443,8 +3443,11 @@ namespace Equipment
 			std::uint32_t actor = 0;
 			std::uint32_t frame = 0;
 			std::string   last;  // the states as last logged
+			// The exit begun (ClimbOutBegin) and when: its step waits for the frame's 3D, at most CLIMB_STEP_WAIT.
+			std::optional<std::chrono::steady_clock::time_point> exitBegun;
 		};
 		ClimbWatch climbWatch;
+		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
 
 		RE::MiddleHighProcessData* MiddleHigh(RE::Actor* a_actor)
 		{
@@ -3546,16 +3549,15 @@ namespace Equipment
 		static REL::Relocation<void (*)(RE::Actor*)>               begin{ BEGIN_POWER_ARMOR_EXIT };
 		static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
 		static REL::Relocation<bool*>                              preloadExit{ PRELOAD_PA_EXIT };
-		climbWatch = ClimbWatch{ .actor = a_actor->GetFormID(), .frame = frame->GetFormID() };
+		climbWatch = ClimbWatch{ .actor = a_actor->GetFormID(), .frame = frame->GetFormID(), .exitBegun = std::chrono::steady_clock::now() };
 		const bool was = *preloadExit;
 		*preloadExit = false;
 		begin(a_actor);
 		*preloadExit = was;
-		// Its step at its own level (4, as the engine's update calls it: +98CF80), the transfer with no preload made: state 5.
-		if (InPowerArmor(a_actor) && (PowerArmorState(a_actor) == 3 || PowerArmorState(a_actor) == 4)) {
-			step(a_actor, 4);
-		}
-		return ClimbStates(a_actor);
+		// Its step is ClimbFrame's, once the frame's 3D is back (the begin enabled the frame at the actor), as the engine's update
+		// waits for it in state 3 (+98CF80).
+		ClimbFrame();
+		return std::format("{} frame3d={}", ClimbStates(a_actor), frame->Get3D() ? 1 : 0);
 	}
 
 	std::string ClimbGetUp(RE::Actor* a_actor)
@@ -3611,6 +3613,19 @@ namespace Equipment
 		if (const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame); frame && PowerArmorState(actor) == 2 && PowerArmorFrameOf(actor).get() == frame && frame->Get3D()) {
 			frame->Set3D(nullptr, false);
 			REX::INFO("Equipment: climb {:08X}: in frame {:08X}, its 3D dropped", climbWatch.actor, climbWatch.frame);
+		}
+		// The exit's step from state 3 (or 4), the transfer, as the engine's update runs it (+98CF80): once the frame the begin
+		// enabled at the actor has its 3D again, at the actor's own level (4), never over a preload still loading. A frame whose
+		// 3D is not back in CLIMB_STEP_WAIT is stepped anyway (said), as a mirror's exit is.
+		if (climbWatch.exitBegun && InPowerArmor(actor) && (PowerArmorState(actor) == 3 || PowerArmorState(actor) == 4) && !PowerArmorPreloadPending(actor)) {
+			const auto frame = PowerArmorFrameOf(actor);
+			const bool shown = frame && frame->Get3D();
+			const bool late = std::chrono::steady_clock::now() - *climbWatch.exitBegun > CLIMB_STEP_WAIT;
+			if (shown || late) {
+				static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
+				step(actor, 4);
+				REX::INFO("Equipment: climb {:08X}: exit stepped ({}): {}", climbWatch.actor, shown ? "the frame shown" : "the frame's 3D not back in time", ClimbStates(actor));
+			}
 		}
 	}
 }

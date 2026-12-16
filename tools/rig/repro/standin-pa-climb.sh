@@ -11,7 +11,8 @@
 #   3. paclimb start, asked again every 0.25 s for up to 10 s until her sit state leaves 0; then up to 15 s for power armor state 2
 #      (in), switched in by the entry's own graph event (ChairEnterHandler). Round 2 runs it with `ai` (the engine's AI update
 #      let run 6 s, as a stand-in's climb into power armor is given today); round 1 without.
-#   4. After 3 s in: paclimb out (state 5, human again, still sitting). If the get-up has not begun 4 s later, paclimb getup. Up to
+#   4. After 3 s in: paclimb out (begun; stepped to state 5 once the frame shows, human again, still sitting). If the get-up is
+#      not done 4 s after state 5, paclimb getup. Up to
 #      12 s for interactingState 0, then paclimb finish (tried every 0.5 s for 5 s), then up to 10 s for power armor state 7.
 #   5. Piper let go (puppet 0), the frame disabled and marked for delete.
 # Every change of her states is in the plugin log ("Equipment: climb"), kept with the dev channel's answers.
@@ -99,6 +100,10 @@ for W in host vm; do
 		t1=$SECONDS
 		say "$W round $round: out: $(climb out | cut -c1-200)"
 		alive_or_yes "$W round $round out"
+		# the step waits for the frame's 3D (at most 5 s, Equipment::ClimbFrame): state 5, human again
+		if wait_for 8 pa_is 5; then say "$W round $round: state 5 after $((SECONDS - t1)) s: $(st | cut -c1-200)"
+		else say "$W round $round: not at state 5 after 8 s: $(st | cut -c1-200)"; fi
+		alive_or_yes "$W round $round step"
 		sleep 4
 		if ! interacting_is 0; then
 			say "$W round $round: get-up not done 4 s after the begin: getup: $(climb getup | cut -c1-200)"
