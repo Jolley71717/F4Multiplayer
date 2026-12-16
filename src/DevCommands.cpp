@@ -1416,6 +1416,15 @@ namespace DevCommands
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
 		//          (moveMode: our ActorState::moveMode bits, hex; dirGraph: the Direction our graph has, which we send in third person;
 		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
+		//          graphs active footDy footSame tpFeet (added 2026-12-16, after the nine above): graphs, active: how many graphs
+		//          our animation graph manager holds and which one is active (in first person the first-person one; the
+		//          third-person one's variables are not readable then: every variable read goes through the manager's cache of
+		//          the active graph, MiddleHighProcessData +0x260 = manager +0x88, set at +D32740, ID 2232317); footDy: how far
+		//          the lower foot of our THIRD-PERSON body (Get3D(false), drawn or not) moved ahead in that body's own frame since
+		//          the last sample, units, when footSame is 1 (the same foot lower both times; 0 else, footDy 0): a planted foot
+		//          slides back under a body that walks forward (footDy below 0) and ahead under one that walks backward (above 0),
+		//          whatever graph drives it, so it says which way the third-person body's clip goes even in first person; about 0
+		//          while that body is not animated; tpFeet: how far apart its feet are, -1 none)
 		// tools/rig/jitter.awk reads them.
 		// The rows are stamped with the system clock as it read at `trace start`, run on by the steady clock: a step of the
 		// system clock during a trace (a time service setting it; 2026-11-07 the VM's was set 1.9 s ahead and back within
@@ -1426,6 +1435,7 @@ namespace DevCommands
 			bool                                  active = false;
 			bool                                  probe = false;  // Puppets' probe rows, and our player's (sme)
 			std::optional<RE::NiPoint3>           lastMe;         // our player's place at the last sample (sme's dirReal)
+			std::optional<std::pair<bool, float>> lastFoot;       // our third-person body's lower foot then: left?, how far ahead (sme's footDy)
 			std::chrono::milliseconds             gap{ 50 };
 			std::chrono::steady_clock::time_point next{};
 			std::chrono::steady_clock::time_point steady0{};
@@ -1636,10 +1646,53 @@ namespace DevCommands
 				const float speed = process && process->middleHigh ? process->middleHigh->animationSpeed : 0.0f;
 				// What our last state carried (Session::LastSentFacing): the body friends are shown, in first person not our own.
 				const auto  sent = Session::LastSentFacing();
-				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X},{:.2f},{:.4f},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
+				// Our graphs (which one is active) and our third-person body's feet, drawn or not (see the columns above).
+				std::size_t   graphs = 0;
+				std::uint32_t active = 0;
+				{
+					RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
+					if (static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetAnimationGraphManagerImpl(manager) && manager) {
+						graphs = manager->graph.size();
+						active = manager->activeGraph;
+					}
+				}
+				float footDy = 0.0f;
+				bool  footSame = false;
+				float tpFeet = -1.0f;
+				static const RE::BSFixedString& leftName = *new RE::BSFixedString{ "LLeg_Foot" };
+				static const RE::BSFixedString& rightName = *new RE::BSFixedString{ "RLeg_Foot" };
+				const auto body = player->Get3D(false);
+				const auto left = body ? body->GetObjectByName(leftName) : nullptr;
+				const auto right = body ? body->GetObjectByName(rightName) : nullptr;
+				if (left && right) {
+					// A foot in the body's own frame (+y ahead, z up): the body root's world transform taken off.
+					const auto local = [&](const RE::NiPoint3& a_at) {
+						const auto& r = body->world.rotate.entry;
+						const float dx = a_at.x - body->world.translate.x;
+						const float dy = a_at.y - body->world.translate.y;
+						const float dz = a_at.z - body->world.translate.z;
+						return RE::NiPoint3{ r[0].x * dx + r[1].x * dy + r[2].x * dz, r[0].y * dx + r[1].y * dy + r[2].y * dz, r[0].z * dx + r[1].z * dy + r[2].z * dz };
+					};
+					const auto l = local(left->world.translate);
+					const auto rt = local(right->world.translate);
+					const auto& lw = left->world.translate;
+					const auto& rw = right->world.translate;
+					tpFeet = std::sqrt((lw.x - rw.x) * (lw.x - rw.x) + (lw.y - rw.y) * (lw.y - rw.y) + (lw.z - rw.z) * (lw.z - rw.z));
+					const bool  leftLower = l.z <= rt.z;
+					const float ahead = leftLower ? l.y : rt.y;
+					if (trace.lastFoot && trace.lastFoot->first == leftLower) {
+						footSame = true;
+						footDy = ahead - trace.lastFoot->second;
+					}
+					trace.lastFoot = std::pair{ leftLower, ahead };
+				} else {
+					trace.lastFoot.reset();
+				}
+				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X},{:.2f},{:.4f},{},{},{},{:.2f},{},{:.1f}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
 					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0,
 					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode),
-					sent ? sent->heading * 57.29578f : -1000.0f, sent ? sent->direction : -1.0f, sent && sent->shaped ? 1 : 0));
+					sent ? sent->heading * 57.29578f : -1000.0f, sent ? sent->direction : -1.0f, sent && sent->shaped ? 1 : 0,
+					graphs, active, footDy, footSame ? 1 : 0, tpFeet));
 			}
 			// Stamps from the steady clock on the trace's own clock, to a fraction of a millisecond (the whole one the rows above
 			// are stamped with is 5% of a frame at 48 fps).
