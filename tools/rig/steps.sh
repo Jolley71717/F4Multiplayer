@@ -6402,7 +6402,9 @@ _e_log() { win_read encf "$1"; }   # the game's log since the step's mark
 _e_runs() { sed -nE "s/.*Spawns: sharing [0-9A-F]{8} .* as [0-9A-F]{8}, our encounter ([0-9A-F]{8}) .*/\1/p" "$(_e_log "$1")" | sort -u; }
 _e_stopped() { sed -nE "s/.*Encounters: our ([0-9A-F]{8}) '[^']*' is stopped.*/\1/p" "$(_e_log "$1")" | sort -u; }
 _e_hurt() { grep -cE "Encounters: our [0-9A-F]{8} '[^']*' hurt our player" "$(_e_log "$1")"; }
-_e_standing() { comm -23 <(_e_runs "$1") <(_e_stopped "$1"); }   # rolled and not stopped
+# _e_standing <who>: rolled and not stopped. One read after the other: both write the same windelta file, and read at once (comm on two
+# process substitutions) one of them could find it empty (2026-12-16: a standing run read as none).
+_e_standing() { local r s; r=$(_e_runs "$1"); s=$(_e_stopped "$1"); comm -23 <(echo "$r") <(echo "$s") | sed "/^$/d"; }
 _e_any_run() { [ -n "$(_e_runs host)$(_e_runs vm)" ]; }
 # _e_actors <owner> <quest>: "local spawn" of each actor of the owner's run it shared
 _e_actors() { sed -nE "s/.*Spawns: sharing ([0-9A-F]{8}) .* as ([0-9A-F]{8}), our encounter $2 .*/\1 \2/p" "$(_e_log "$1")" | sort -u; }
