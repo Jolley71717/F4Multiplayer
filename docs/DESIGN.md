@@ -337,8 +337,9 @@
   look was not the way. The sender now sends, in first person (aiming down the sights too), what a third-person body
   would do: weapon out, or an object held with the grab key (a box, a body), it faces the aim exactly, as a third-person
   body with its weapon out does; weapon away, it turns
-  (eased, at no more than 450 a second) to run forward where it goes, except going back (more than 120 degrees off the
-  look, until under 100), where it faces the look and backpedals; a sprint runs where it goes; standing with the weapon
+  (eased, at no more than 450 a second) to run forward where it goes, going back too, as the game's own third-person body
+  does with its weapon away (its graph has no backward clip, and a backpedal sent there was drawn as a forward run
+  sliding back); a sprint runs where it goes; standing with the weapon
   away it keeps its facing until the look is 45 degrees off, then turns to it. The legs' Direction is the way the
   friend goes over the ground (smoothed over 0.1 s; below 60 u/s from their graph's Direction) against the heading sent,
   continuous. Leaving first person with the weapon away and empty hands, the heading turns to the engine's at no more than
