@@ -613,6 +613,18 @@
   without the hook the session's kill of such an actor is not run (`killsRefused=`). Papyrus's `Actor.Kill` and
   `KillSilent` (2251955, +1108D30) are the same code with the same unchecked read; their call of the test (+0xE4) goes
   through the same hook (`killBlastGuard=on+script`). The engine's other readers of a part's limb value test it first.
+- Crippling a limb (2230438, +CA7DA0) throws debris and then an effect in the actor's cell, and neither asks whether the
+  cell is loaded. Both hang on child 4 of the cell's 3D, which a cell that isn't loaded doesn't have, and
+  `TaskQueueInterface::QueueNodeAttach` (2229188, +C45970) takes a reference on that null node: an access violation at
+  +C459CC, vanilla too. RobCo Battlezone's stage 11 cripples a sentry bot in the arena, so a game whose player was far
+  away crashed when the session ran the stage there, and crashed again at every load that caught the save up with it.
+  `CellEffects` (src/game/CellEffect.h) leaves both out where the cell has no such node: the two calls of the debris's
+  constructor (the debris spawn's and a weapon's shell casing's) name no cell, which the constructor already has a way
+  out for, and the effect's attach (2212112 at +0x1C9) is skipped. A part that bursts also places an explosion there (a
+  sentry bot's leg), and two passes of an Explosion's update read the cell's physics world with no test: the strike
+  (2236666, crashed at +E288A6) and the reach (2236677, at +E2AFC6). Both calls are skipped while the cell has no world;
+  the explosion still ages and ends. The limb is crippled all the same (`cellEffectGuard=`, `blastGuard=`,
+  `debrisLeftOut=`, `effectsLeftOut=`, `blastsLeftOut=` in `net status`).
 - Quitting from workshop mode crashed at the end of `Main::Shutdown`, vanilla too (once past the music check `ExitMusic`
   mends): `HandleManager::KillSDM` destroys the references still alive, among them the workshop menu's cell-less display
   copy of the workbench (CONT 000C1AEB), and `~BGSInventoryList` (2194154, at +0x87) calls
