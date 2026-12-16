@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T07:40:37+00:00",
+ "updated": "2026-12-16T07:54:00+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2899,8 +2899,8 @@
    "title": "A friend's companion never shows up when our own story has her in a scene (Piper at the Diamond City gate)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed and reviewed: a scene far away from your friend no longer keeps Piper from being brought to them. Not tested in a game yet.",
+   "stage": 5,
+   "note": "Tested on two PCs: the friend's game now shows the host's companion; merged",
    "pr": 1037
   },
   {
@@ -6327,6 +6327,14 @@
    "pr": 226
   },
   {
+   "id": "rj4xc",
+   "title": "Guard QueueNodeAttach's own entry against a null node (covers its 16 other callers)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "rk49",
    "title": "Menu check on 0.16.1-rc1: W doesn't move the player after the F1 panel closes (0-7 u), and a death doesn't reload, on both games",
    "kind": "bug",
@@ -6571,6 +6579,14 @@
   {
    "id": "squio",
    "title": "Drops: an unblocked pickup is forgotten at a reset or load (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "srt8t",
+   "title": "A friend's companion wanders off in our game during the host's long pause when a far scene holds it",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
