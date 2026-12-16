@@ -47,8 +47,7 @@ namespace UiDevHudText
 		bool          dedicated = false;  // in a session whose server has no host player
 		std::string   linkDetail;         // where to, and how it's going (masked: this goes on screen)
 		std::uint32_t roundTripMs = 0;    // 0: not measured yet
-		std::string   version;            // "0.20.0"
-		std::uint32_t protocol = 0;
+		std::string   version;            // "0.20.0", which names the protocol too (common/VersionCheck.h)
 
 		std::string   location;
 		std::uint32_t cell = 0;
@@ -149,9 +148,9 @@ namespace UiDevHudText
 		Shown out;
 		auto& text = out.text;
 		const auto ping = a_facts.roundTripMs ? std::format("{}ms", a_facts.roundTripMs) : std::string("-");
-		text += std::format("{}{}{}{} (ping {}){}F4MP v{} p{}\n", LinkName(a_facts.link), a_facts.steam ? " steam" : "",
+		text += std::format("{}{}{}{} (ping {}){}F4MP v{}\n", LinkName(a_facts.link), a_facts.steam ? " steam" : "",
 			a_facts.linkDetail.empty() ? "" : " " + a_facts.linkDetail, a_facts.dedicated ? " dedicated" : "", ping, SEPARATOR,
-			a_facts.version.empty() ? "?" : a_facts.version, a_facts.protocol);
+			a_facts.version.empty() ? "?" : a_facts.version);
 		text += std::format("{} {:08X} ({:.0f}, {:.0f})\n", a_facts.location.empty() ? "-" : a_facts.location, a_facts.cell, a_facts.x, a_facts.y);
 
 		std::size_t line = 2;

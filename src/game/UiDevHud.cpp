@@ -228,7 +228,6 @@ namespace UiDevHud
 			facts.dedicated = a_status.localId != 0 && a_status.hostId == 0;
 			facts.roundTripMs = Party::RoundTripMs();
 			facts.version = UiDevHudText::ShortVersion(std::format("{}", F4SE::GetPluginVersion()));
-			facts.protocol = Protocol::VERSION;
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto cell = player ? player->GetParentCell() : nullptr;
 			const auto location = player ? player->currentLocation : nullptr;
