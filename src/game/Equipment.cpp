@@ -3445,9 +3445,14 @@ namespace Equipment
 			std::string   last;  // the states as last logged
 			// The exit begun (ClimbOutBegin) and when: its step waits for the frame's 3D, at most CLIMB_STEP_WAIT.
 			std::optional<std::chrono::steady_clock::time_point> exitBegun;
+			// Sitting in the frame at state 6 since (the finish seats an actor at level 0 in its frame, +98B8C0 calling Actor vfunc
+			// 0xCD, +C62820): the get-up the AI plays then, let run, asked for (InitiateGetUpPackage) and at last forced, each said.
+			std::optional<std::chrono::steady_clock::time_point> seated;
+			int                                                  getUpStep = 0;  // 0 none, 1 AI let run, 2 get-up asked, 3 quick stop
 		};
 		ClimbWatch climbWatch;
 		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
+		constexpr auto CLIMB_GETUP_WAIT = std::chrono::milliseconds(6000);
 
 		RE::MiddleHighProcessData* MiddleHigh(RE::Actor* a_actor)
 		{
@@ -3625,6 +3630,33 @@ namespace Equipment
 				static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
 				step(actor, 4);
 				REX::INFO("Equipment: climb {:08X}: exit stepped ({}): {}", climbWatch.actor, shown ? "the frame shown" : "the frame's 3D not back in time", ClimbStates(actor));
+			}
+		}
+		// State 6: the exit's finish (+98B8C0, run by the engine's own update from state 5) left an actor at level 0 seated in
+		// its frame (sit 3, interacting): ExtraPowerArmor (0xBB) goes, state 7, only once it stands up out of that furniture.
+		// An NPC's get-up is a package (InitiateGetUpPackage, Actor vfunc 0xF9 at +C81A00, ID 2230001: a created package of
+		// type 0x1A at the furniture) and a package runs only in the AI update, which a puppet's UpdateNoAI skips. So, each
+		// step said, CLIMB_GETUP_WAIT apart: the AI let run alone (does it stand up on its own?), then the get-up asked with the
+		// AI let run, then StopInteractingQuick (+CDBFA0, ID 2231227: no animation, ExtraPowerArmor taken off).
+		if (climbWatch.exitBegun && PowerArmorState(actor) == 6 && actor->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting) {
+			const auto clock = std::chrono::steady_clock::now();
+			if (!climbWatch.seated) {
+				climbWatch.seated = clock;
+			}
+			const auto since = clock - *climbWatch.seated;
+			if (climbWatch.getUpStep == 0) {
+				climbWatch.getUpStep = 1;
+				Puppets::AllowAI(actor, CLIMB_GETUP_WAIT);
+				REX::INFO("Equipment: climb {:08X}: seated in the frame at state 6: the AI let run {} s", climbWatch.actor, CLIMB_GETUP_WAIT.count() / 1000);
+			} else if (climbWatch.getUpStep == 1 && since > CLIMB_GETUP_WAIT) {
+				climbWatch.getUpStep = 2;
+				Puppets::AllowAI(actor, CLIMB_GETUP_WAIT);
+				actor->InitiateGetUpPackage();
+				REX::INFO("Equipment: climb {:08X}: still seated: get-up package asked, the AI let run {} s: {}", climbWatch.actor, CLIMB_GETUP_WAIT.count() / 1000, ClimbStates(actor));
+			} else if (climbWatch.getUpStep == 2 && since > 2 * CLIMB_GETUP_WAIT) {
+				climbWatch.getUpStep = 3;
+				actor->StopInteractingQuick(true, false, true);
+				REX::INFO("Equipment: climb {:08X}: still seated: stopped at once (StopInteractingQuick): {}", climbWatch.actor, ClimbStates(actor));
 			}
 		}
 	}

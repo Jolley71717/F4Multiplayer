@@ -11,13 +11,14 @@
 #   3. paclimb start, asked again every 0.25 s for up to 10 s until her sit state leaves 0; then up to 15 s for power armor state 2
 #      (in), switched in by the entry's own graph event (ChairEnterHandler). Round 2 runs it with `ai` (the engine's AI update
 #      let run 6 s, as a stand-in's climb into power armor is given today); round 1 without.
-#   4. After 3 s in: paclimb out (begun; stepped to state 5 once the frame shows, human again, still sitting). If the get-up is
-#      not done 4 s after state 5, paclimb getup. Up to
-#      12 s for interactingState 0, then paclimb finish (tried every 0.5 s for 5 s), then up to 10 s for power armor state 7.
+#   4. After 3 s in: paclimb out (begun; stepped once the frame shows, and the engine finishes it at once from state 5 to 6,
+#      seated in the frame; paclimb finish only if it stays at 5). Seated at 6, the plugin (Equipment::ClimbFrame) lets the AI
+#      run 6 s, then asks the get-up package with the AI run 6 s, then stops it at once (StopInteractingQuick), each logged.
+#      Up to 22 s for power armor state 7 (ExtraPowerArmor gone).
 #   5. Piper let go (puppet 0), the frame disabled and marked for delete.
 # Every change of her states is in the plugin log ("Equipment: climb"), kept with the dev channel's answers.
-# REPRO: NO when every round in both games got in through the sit machine (sit state 1 or 2 seen, then in) and out through state 5
-# to 7 with no crash: the engine's climb runs on a puppet. YES when a round never left sit state 0, never got in, or never got out,
+# REPRO: NO when every round in both games got in through the sit machine (sit state 1 or 2 seen, then in) and out through state 6
+# to 7 by an animated get-up (not the quick stop) with no crash: the engine's climb runs on a puppet. YES when a round never left sit state 0, never got in, or never got out,
 # or a game crashed or stopped answering (the steps and states said). VOID when the set-up failed (no Piper, no frame) or a game is
 # in a session.
 cd "$(dirname "$0")" || exit 2
@@ -46,6 +47,7 @@ climb() { dc $W "paclimb $PIPER $*"; }
 st() { climb status; }
 pa_is() { [ "$(field "$(st)" pa)" = "$1" ]; }
 interacting_is() { [ "$(field "$(st)" interacting)" = "$1" ]; }
+pa_past() { local p; p=$(field "$(st)" pa); [ -n "$p" ] && [ "$p" -ge "$1" ]; }
 
 FAILED=""; RAN=0
 fail() { FAILED="$FAILED $W/$1"; say "$W round $round: FAIL: $2"; }
@@ -100,31 +102,32 @@ for W in host vm; do
 		t1=$SECONDS
 		say "$W round $round: out: $(climb out | cut -c1-200)"
 		alive_or_yes "$W round $round out"
-		# the step waits for the frame's 3D (at most 5 s, Equipment::ClimbFrame): state 5, human again
-		if wait_for 8 pa_is 5; then say "$W round $round: state 5 after $((SECONDS - t1)) s: $(st | cut -c1-200)"
+		# the step waits for the frame's 3D (at most 5 s, Equipment::ClimbFrame); the engine's own update then finishes it from
+		# state 5 to 6, seated in the frame (the run of 2026-12-16: 5 lasted 0.1 s), so 5 or past it
+		if wait_for 8 pa_past 5; then say "$W round $round: state $(field "$(st)" pa) after $((SECONDS - t1)) s: $(st | cut -c1-200)"
 		else say "$W round $round: not at state 5 after 8 s: $(st | cut -c1-200)"; fi
 		alive_or_yes "$W round $round step"
-		sleep 4
-		if ! interacting_is 0; then
-			say "$W round $round: get-up not done 4 s after the begin: getup: $(climb getup | cut -c1-200)"
+		if pa_is 5; then
+			fin=""
+			for i in $(seq 1 10); do
+				r=$(climb finish); grep -q '^error' <<<"$r" || { fin=1; say "$W round $round: finish: $(cut -c1-200 <<<"$r")"; break; }
+				sleep 0.5
+			done
+			[ -n "$fin" ] || say "$W round $round: finish refused 10 times: $(cut -c1-200 <<<"$r")"
 		fi
-		wait_for 12 interacting_is 0 || say "$W round $round: interactingState still not 0 after 12 s: $(st | cut -c1-200)"
-		fin=""
-		for i in $(seq 1 10); do
-			r=$(climb finish); grep -q '^error' <<<"$r" || { fin=1; say "$W round $round: finish: $(cut -c1-200 <<<"$r")"; break; }
-			sleep 0.5
-		done
-		[ -n "$fin" ] || say "$W round $round: finish refused 10 times: $(cut -c1-200 <<<"$r")"
-		if wait_for 10 pa_is 7; then
+		# seated at 6: ClimbFrame lets the AI run 6 s, then asks the get-up package with the AI run 6 s, then stops it at once
+		if wait_for 22 pa_is 7; then
 			say "$W round $round: out after $((SECONDS - t1)) s: $(st | cut -c1-200)"
 		else
-			fail out "not out 10 s after the finish: $(st | cut -c1-200)"
+			fail out "not out 22 s after state 6: $(st | cut -c1-200)"
 		fi
 		alive_or_yes "$W round $round finish"
 		dc $W "anim $PIPER" | cut -c1-300 | sed "s/^/$(date +%T) $W anim out: /" >> "$REPRO_OUT/run.log"
 		dc $W "trace stop" >/dev/null
 		rsince $W climb | grep -E "Equipment: climb|ChairEnter|power armor" > "$REPRO_OUT/climb-$W-$round.log"
-		say "$W round $round: $(grep -c 'Equipment: climb' "$REPRO_OUT/climb-$W-$round.log") state changes logged (climb-$W-$round.log)"
+		how=$(grep -oE "seated in the frame at state 6|get-up package asked|stopped at once" "$REPRO_OUT/climb-$W-$round.log" | tail -1)
+		say "$W round $round: $(grep -c 'Equipment: climb' "$REPRO_OUT/climb-$W-$round.log") state changes logged (climb-$W-$round.log); last get-up step: ${how:-none}"
+		grep -q "stopped at once" "$REPRO_OUT/climb-$W-$round.log" && fail out-quick "stood up only by StopInteractingQuick (no get-up animation)"
 		RAN=$((RAN + 1))
 		let_go; sleep 2
 	done
