@@ -12,6 +12,7 @@
 
 #include <map>
 #include <set>
+#include <string_view>
 #include <thread>
 
 using namespace TestServer;
@@ -313,6 +314,25 @@ TEST("npc place: a copy the joiner's own game is using is left where it is: in a
 	CHECK(joiner.why[JUN] == Why::kBusy);
 }
 
+TEST("npc place: a friend's companion that a shared stage put in a scene here, in a cell the joiner hasn't loaded, is still brought over beside the friend")
+{
+	// The host recruited Piper. The session holds stage 1 of the Diamond City quest, which starts the gate scene with Piper
+	// in it in the joiner's game too, at a gate the joiner hasn't loaded: the scene never plays on there and never ends.
+	constexpr std::uint32_t PIPER = 0x00002F1F;
+	Session s;
+	auto&   joiner = s.joiner;
+	joiner.player = Off(SANCTUARY, 800.0f);
+	joiner.npcs[PIPER] = NpcPlace::Ours{ .exists = true, .at = Off(SANCTUARY, 60000.0f), .inScene = true };
+	s.HostStands(SANCTUARY);
+	s.HostRuns({ PIPER });
+
+	const std::vector<std::pair<std::uint32_t, Spot>> beside{ { PIPER, Off(SANCTUARY, 200.0f) } };
+	s.HostReports(beside, 20);
+	CHECK(joiner.moves == 1);
+	CHECK(joiner.mirrored[PIPER]);
+	CheckAt(joiner.npcs[PIPER], Off(SANCTUARY, 200.0f));
+}
+
 TEST("npc place: a story mod's NPC another game runs is not mirrored here while its scene holds our player (no weapons or Pip-Boy until it ends), and is once the scene lets go")
 {
 	// A story mod's character (a load order of the mod's: 09000004), in its opening scene with our player. A friend
@@ -495,7 +515,18 @@ TEST("npc place: each reason ours stays or moves, and when it is mirrored")
 		auto ours = museum;
 		ours.*change = true;
 		CHECK(NpcPlace::Decide(theirs, ours, us, true) == Why::kBusy);
+		CHECK(std::string_view(NpcPlace::BusyWhy(ours)) != "nothing");
 	}
+	CHECK(std::string_view(NpcPlace::BusyWhy(museum)) == "nothing");
+	// A scene holds ours in a cell we have not loaded (a shared stage started it here, and it never plays on): not our
+	// story's to keep, so it is moved. Loaded, the scene plays near us and ours stays.
+	NpcPlace::Ours sceneAway{ .exists = true, .at = IN_THE_MUSEUM, .inScene = true };
+	CHECK(!NpcPlace::InOurScene(sceneAway));
+	CHECK(NpcPlace::Decide(theirs, sceneAway, us, true) == Why::kMove);
+	sceneAway.loaded = true;
+	CHECK(NpcPlace::InOurScene(sceneAway));
+	CHECK(NpcPlace::Decide(theirs, sceneAway, us, true) == Why::kBusy);
+	CHECK(std::string_view(NpcPlace::BusyWhy(sceneAway)) == "in a scene here");
 	// Ours keeps its own AI, whoever runs it elsewhere, while it follows us or holds us; in a scene of its own (one our
 	// player isn't in) or fighting us, it is mirrored.
 	CHECK(!NpcPlace::StaysWithUs(museum));
