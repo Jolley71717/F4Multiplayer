@@ -1,7 +1,7 @@
 {
  "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-16T02:28:06+00:00",
+ "updated": "2026-12-16T03:51:57+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5003,8 +5003,9 @@
    "title": "Gifts in a container aren't listed when its menu opens; they appear only after a category switch",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "Fixed and merged. Your friend's list now shows every gift as the container opens.",
+   "pr": 1031
   },
   {
    "id": "l7oc",
