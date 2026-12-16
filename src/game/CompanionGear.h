@@ -67,7 +67,8 @@ namespace CompanionGear
 	// - Lost: lent items our copy carries no more. They are written off and are never lent again (Loan::taken).
 	// - Lent: what the friend's wears, is lendable and our copy carries none of, unless lent already or taken. In a power armor
 	//   frame only what goes in the hands (the frame's pieces are MirrorFrames').
-	//   One taken from it is not shown again, and counts as an item this game lacks for what is put away.
+	//   One taken from it is not shown again, and counts as an item this game lacks for what is put away. So does one that is
+	//   not lendable (a power armor piece the friend's wears outside a frame).
 	// - Put away: what it wears that the friend's does not, of its own (not lent). When an item the friend's wears is not in
 	//   this game (a plugin we lack), or the report is not whole, only what is in the way of one that goes on: our copy is not
 	//   stripped of what fills a slot the friend's fills with something we can't show or weren't told.
@@ -104,10 +105,14 @@ namespace CompanionGear
 				allKnown = false;  // taken from her, so shown no more, like one this game lacks
 				continue;
 			}
-			if (a_lendable(item) && !std::ranges::contains(plan.lend, item)) {
-				plan.lend.push_back(item);
-				goingOn |= slots;
+			if (!a_lendable(item)) {
+				allKnown = false;  // never lent here (a power armor piece outside a frame), so shown no more either
+				continue;
 			}
+			if (!std::ranges::contains(plan.lend, item)) {
+				plan.lend.push_back(item);
+			}
+			goingOn |= slots;
 		}
 		for (const auto item : a_worn) {
 			const auto slots = a_slots(item);

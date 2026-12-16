@@ -27,6 +27,7 @@ namespace
 	constexpr std::uint32_t MOD_HELMET = 0x00011007;    // head: from a plugin our game lacks
 	constexpr std::uint32_t FRAG_GRENADE = 0x00011008;  // the grenade slot
 	constexpr std::uint32_t T45_TORSO = 0x00011009;     // a power armor piece
+	constexpr std::uint32_t T45_HELMET = 0x0001100A;    // head: a power armor piece
 
 	Slots SlotsOf(std::uint32_t a_item)
 	{
@@ -36,6 +37,7 @@ namespace
 			return Slots{ 1 } << 3;
 		case NEWSBOY_CAP:
 		case MOD_HELMET:
+		case T45_HELMET:
 			return Slots{ 1 } << 0;
 		case SUNGLASSES:
 			return Slots{ 1 } << 17;
@@ -52,7 +54,7 @@ namespace
 	}
 
 	bool Known(std::uint32_t a_item) { return a_item != MOD_HELMET; }
-	bool Lendable(std::uint32_t a_item) { return Known(a_item) && a_item != T45_TORSO && a_item != FRAG_GRENADE; }
+	bool Lendable(std::uint32_t a_item) { return Known(a_item) && a_item != T45_TORSO && a_item != T45_HELMET && a_item != FRAG_GRENADE; }
 
 	// Our game's copy of the companion, as the engine treats it: equipping takes off what fills the same slots, an item it
 	// doesn't carry can't go on, and a take unequips.
@@ -105,7 +107,7 @@ namespace
 			for (const auto item : CompanionGear::ToTakeOff(plan, a_wanted, inFrame, has, SlotsOf)) {
 				std::erase(worn, item);
 			}
-			const auto piece = [](std::uint32_t a_item) { return a_item == T45_TORSO; };
+			const auto piece = [](std::uint32_t a_item) { return a_item == T45_TORSO || a_item == T45_HELMET; };
 			for (const auto item : GearPlan::Equip(worn, a_wanted, inFrame, has, piece, SlotsOf)) {
 				Equip(item);
 			}
@@ -226,6 +228,17 @@ TEST("companion gear: no grenade, mine or power armor piece is ever lent, and in
 	REQUIRE((plan.lend == List{ COMBAT_RIFLE }));
 	REQUIRE((plan.putAway == List{ PIPE_PISTOL }));  // the frame's body is MirrorFrames'
 	REQUIRE(framed.Wears(RED_COAT));
+}
+
+TEST("companion gear: a power armor piece the friend's wears outside a frame leaves her own in its slot on, and the next look matches")
+{
+	auto piper = OurPiper();
+	auto plan = piper.Dress({ COMBAT_SUIT, T45_HELMET });
+	REQUIRE((plan.lend == List{ COMBAT_SUIT }));
+	REQUIRE((plan.putAway == List{ RED_COAT }));  // never her cap, under a helmet that is never lent here
+	REQUIRE(piper.Wears(NEWSBOY_CAP));
+	REQUIRE(piper.Wears(COMBAT_SUIT));
+	REQUIRE(!piper.Dress({ COMBAT_SUIT, T45_HELMET }).Changes());  // nothing planned that never happens, so no re-dress
 }
 
 TEST("companion gear: what was taken from her is never lent again in the session, through a save and a take again")

@@ -345,6 +345,12 @@ namespace Equipment
 		void ClearLanding();
 	}
 
+	void BeforeLoad()
+	{
+		itemWork.Forget();
+		graphWork.Forget();
+	}
+
 	void OnSessionStart()
 	{
 		ClearReached();

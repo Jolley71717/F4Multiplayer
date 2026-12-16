@@ -49,6 +49,9 @@ namespace Equipment
 	// tell.
 	[[nodiscard]] bool MayMakeWay(RE::TESObjectREFR* a_ref, bool a_pickedUp);
 
+	// A save is about to load. Every actor waits for its 3D to settle again before item work (ItemWork::Book::Forget).
+	void BeforeLoad();
+
 	// A session starts (its welcome): the refusals' counts and log budgets start again.
 	void OnSessionStart();
 
