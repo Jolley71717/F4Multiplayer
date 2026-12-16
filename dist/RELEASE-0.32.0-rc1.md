@@ -34,6 +34,7 @@ Companions and NPCs
 - A spawned NPC that died in your friend's game no longer stays standing in yours when your game runs slowly.
 - Friends' voice lines play even when one of your mods changes that line.
 - A friend lands where they really are after a fast travel or a door, instead of standing somewhere else on your screen.
+- A friend who walks backwards in first person with their weapon away now turns round and walks on your screen. Their legs used to run forward while they slid back.
 
 Saves and being down
 - You can't save while you're down or dead, so a save can't be used to get up for free or load you back in dead. The host's `bSaveOnDown` autosave still works.
