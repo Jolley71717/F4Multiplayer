@@ -267,23 +267,26 @@ else
 	missing_tool tools/rig/setoff.awk gawk
 fi
 
-# The take judge (tools/rig/waytake.awk: tools/rig/repro/standin-strafe-back.sh) on made-up trace and legsprobe rows: a friend
-# whose state asks to go back (sentDir 0.5) and whose stand-in goes back with its legs played back and its graph in a Backward
-# state is all ok; the same stand-in playing a forward clip (dirRead 0) with no Backward state is legs OFF and way MISSED (the
-# moonwalk); one that went the way it was asked but faced it (dirReal 0 against sentDir 0.25, a strafe drawn as a run facing
-# the move) is facing OFF.
+# The take judge (tools/rig/waytake.awk: tools/rig/repro/standin-strafe-back.sh) on made-up trace and legsprobe rows. A friend
+# whose state asks to go back (sentDir 0.5), whose stand-in goes back on a backward clip (engWay 0.5) and whose graph enters a
+# Backward state of its own is all ok. In the moonwalk our own writes all say back (iSyncDirection 1, runbackstart taken, dirRead
+# 0.5) while the clip is a forward one (engWay 0) and the graph enters no Backward state, legs OFF and way MISSED. A stand-in
+# that went the way it was asked but faced it (dirReal 0 against sentDir 0.25, a strafe drawn as a run facing the move) is
+# facing OFF. A stand-in with no engWay is not judged.
 if command -v gawk >/dev/null 2>&1; then
 	wt=$(mktemp -d)
-	for c in "0.50 0.50 0.50 1 facing=ok_legs=ok_way=ok" "0.50 0.50 0.00 0 legs=OFF_way=MISSED" "0.25 0.00 0.00 0 facing=OFF"; do
+	for c in "0.50 0.50 0.50 1 facing=ok_legs=ok_way=ok" "0.50 0.50 0.00 0 legs=OFF_way=MISSED" "0.25 0.00 0.00 0 facing=OFF" "0.50 0.50 -1 0 not_judged"; do
 		set -- $c
 		gawk -v d="$1" 'BEGIN { print "ms,sme,x,y,z,rz,speed,dirGraph,dirReal,first,drawn,sneak,moveMode,sentHeading,sentDir,shaped"
 			for (i = 1; i <= 6; i++) printf "%d,sme,0,0,0,0,200,%s,%s,1,0,0,4,0,%s,1\n", i, d, d, d }' > "$wt/m.csv"
-		gawk -v real="$2" -v read="$3" 'BEGIN { for (i = 1; i <= 6; i++) { printf "%d,ep1", i; for (c = 3; c <= 29; c++) printf ",%s", c == 7 ? 200 : c == 24 ? read : c == 29 ? real : 0; print "" } }' > "$wt/w.csv"
+		gawk -v d="$1" -v real="$2" -v eng="$3" 'BEGIN { for (i = 1; i <= 6; i++) { printf "%d,ep1", i
+			for (c = 3; c <= 56; c++) printf ",%s", c == 7 ? 200 : c == 24 || c == 27 ? d : c == 29 ? real : c == 56 ? eng : 0; print "" } }' > "$wt/w.csv"
 		printf 'ms,who,kind,name,value,taken,thread\n' > "$wt/ml.csv"
-		{ printf 'ms,who,kind,name,value,taken,thread\n'; [ "$4" = 1 ] && printf '1,p1,var,iSyncDirection,1,,1\n'; } > "$wt/wl.csv"
+		{ printf 'ms,who,kind,name,value,taken,thread\n1,p1,var,iSyncDirection,1,,1\n2,p1,sent,runbackstart,,1,1\n'
+			[ "$4" = 1 ] && printf '3,p1,out,CBTTransitionInRunBack,,,1\n'; } > "$wt/wl.csv"
 		out=$(gawk -f tools/rig/waytake.awk -v ID=1 -v TAKE=t "$wt/m.csv" "$wt/w.csv" "$wt/ml.csv" "$wt/wl.csv")
-		for want in ${5//_/ }; do
-			grep -qF "$want" <<<"$out" || fail tools/rig/waytake.awk "the take judge's self-test ($c) should read $want, got: ${out:-nothing}"
+		for want in $5; do
+			grep -qF "${want//_/ }" <<<"$out" || fail tools/rig/waytake.awk "the take judge's self-test ($c) should read ${want//_/ }, got: ${out:-nothing}"
 		done
 	done
 	rm -rf "$wt"

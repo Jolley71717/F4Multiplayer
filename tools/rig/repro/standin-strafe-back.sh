@@ -11,8 +11,10 @@
 # WALK, run: full) and way (left, right, back) one take of TAKE_MS, then the stick the other way to come back (not judged).
 # Each take is traced in both games (dev `trace start 60 probe`: the mover's sme rows, the stand-in's ep rows) and probed
 # (dev `legsprobe`: the mover's own graph, me, and the stand-in's, p<id>), and tools/rig/waytake.awk judges it: whether the
-# stand-in faced the way its friend's state asked, whether its legs played the way it really went, and whether it went into
-# a Backward state when the state asked it to go back.
+# stand-in faced the way its friend's state asked, whether the clip its legs played (its root motion, engWay) went the way
+# the body really went, and whether its graph itself entered a Backward state when the state asked it to go back (our own
+# writes are not read, since they read back right under a forward clip). The mover's id comes from their `net status`. A
+# take whose camera or weapon was not the one its name says is reported and left out of the verdict.
 # REPRO: YES when any judged take has facing OFF, legs OFF or way MISSED; NO when at least 12 takes of each mover were judged
 # and none did; VOID otherwise (the two not near, no stand-in, the pad not hooked). The numbers per take are in report.txt.
 # Start with both players in one session on open, flat ground, within 1500 units, each with 300 units clear around them.
@@ -59,7 +61,8 @@ for M in $MOVERS; do
 	is_int "$d" && [ "$d" -le 1500 ] || verdict VOID "the two players are not within 1500 units of each other (${d:-other spaces})"
 	SI=$(dc "$W" 'net status' | grep -oE "puppet=FF[0-9A-F]+" | head -1 | cut -d= -f2)
 	[ -n "$SI" ] || verdict VOID "no stand-in of the $M's player in the $W's game ('net status' names no puppet)"
-	ID=$([ "$M" = vm ] && echo 2 || echo 1)   # the mover's id, as the watcher's rows name it (ep<id>, p<id>)
+	ID=$(field "$(dc "$M" 'net status')" id)   # the mover's id, as the watcher's rows name it (ep<id>, p<id>), which a rejoin changes
+	is_int "$ID" && [ "$ID" -gt 0 ] || verdict VOID "the $M's player id was not read from 'net status' ($ID)"
 	say "== the $M moves (player $ID), the $W watches its stand-in $SI; $(dc "$W" puppetlegs)"
 	echo "== the $M moves, the $W watches" >> "$REPORT"
 	pad=$(dc "$M" "pad stick l 0 0 100")
@@ -85,7 +88,15 @@ for M in $MOVERS; do
 					fetch "$M" F4Multiplayer_legs.csv "$B-mover-legs.csv"; fetch "$W" F4Multiplayer_legs.csv "$B-watcher-legs.csv"
 					line=$(gawk -f "$RIG/waytake.awk" -v ID="$ID" -v TAKE="$M-$T" "$B-mover-trace.csv" "$B-watcher-trace.csv" "$B-mover-legs.csv" "$B-watcher-legs.csv")
 					echo "$line" | tee -a "$REPORT" | sed 's/^/  /'
-					grep -q "not judged" <<<"$line" || n=$((n + 1))
+					# Judged only when the take ran as named: the camera and weapon the mover's game had are in the line.
+					wantFirst=$([ "$v" = first ] && echo 1 || echo 0); wantDrawn=$([ "$w" = on ] && echo 1 || echo 0)
+					if ! grep -q "facing=" <<<"$line"; then
+						:
+					elif [ "$(field "$line" first)" != "$wantFirst" ] || [ "$(field "$line" drawn)" != "$wantDrawn" ]; then
+						sed -i '$ s/$/ (LEFT OUT: not the camera or weapon its name says)/' "$REPORT"
+					else
+						n=$((n + 1))
+					fi
 					# back to where they were, the other way (not judged)
 					stick "$M" "$(awk -v a="$x" 'BEGIN { print -a }')" "$(awk -v a="$y" 'BEGIN { print -a }')" "$TAKE_MS"
 					sleep "$(awk -v m="$TAKE_MS" 'BEGIN { printf "%.1f", m / 1000 + 0.6 }')"
@@ -98,6 +109,6 @@ for M in $MOVERS; do
 	[ "$n" -ge 12 ] || verdict VOID "only $n takes of the $M's were judged (want 12): see report.txt"
 done
 
-bad=$(grep -E "facing=OFF|legs=OFF|way=MISSED" "$REPORT" | awk '{ print $1 }' | tr '\n' ' ')
+bad=$(grep -v "LEFT OUT" "$REPORT" | grep -E "facing=OFF|legs=OFF|way=MISSED" | awk '{ print $1 }' | tr '\n' ' ')
 [ -n "$bad" ] && verdict YES "takes drawn otherwise than their friend's game draws them:$( [ ${#bad} -gt 300 ] && echo " ${bad:0:300}..." || echo " $bad")"
 verdict NO "every judged take faced, stepped and went back as the friend's state asked (judged:$JUDGED)"
