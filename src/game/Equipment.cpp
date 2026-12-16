@@ -3501,6 +3501,39 @@ namespace Equipment
 			return originalSetSit(a_this, a_state);
 		}
 
+		// The game's warp after failed paths, off for a climbing actor. Rig run 9 named what broke off the ways in: SetSitHook
+		// saw the sit cleared by StopInteractingQuick (+CDC2F9) from the actor's move (+C61100, ID 2229712, which ends a
+		// furniture interaction when the actor is in one), called by the handler of MovementMessageWarpToLocation (+C9E0A0, ID
+		// 2230320, registered for that message by +CBA7A0, ID 2230665) as the actor's queued movement messages ran (+DC9150, ID
+		// 2234395). The message comes from the movement planner's warp agent (MovementPlannerAgentWarp): its IMovementSetWarp
+		// part counts path failures in a row (+DD68B0, ID 2234690, against iWarpMaxPathFailureCount:Pathfinding) and warps the
+		// actor to its goal, unless its byte +0xA1 is set. The engine sets that byte (the agent's +0xC1) from the
+		// NoPathFailureWarping_DO keyword as the agent is attached (+DD5E30, ID 2234683, through +C5BBD0, ID 2229636). A stand-in
+		// is placed by us, never warped by the engine, so the byte is set here on the actor's own agent, found as the engine
+		// finds it (+C9DFE0, ID 2230317): the movement controller's interface query, slot 3, for IMovementSetWarp's id (ID
+		// 2699124, +330C5B8, named by +150CE0). Not put back: a rebuilt controller makes a new agent from the keyword again.
+		constexpr REL::ID        MOVEMENT_SET_WARP{ 2699124 };
+		constexpr std::size_t    QUERY_INTERFACE_INDEX = 3;
+		constexpr std::ptrdiff_t SET_WARP_NO_FAILURE_WARP = 0xA1;  // IMovementSetWarp part's byte: no warp after failed paths
+
+		std::string NoPathFailureWarp(RE::Actor* a_actor)
+		{
+			const auto controller = a_actor->movementController.get();
+			if (!controller) {
+				return "no movement controller";
+			}
+			using QueryFn = void* (*)(void*, const void*);
+			const auto vtable = *reinterpret_cast<const std::uintptr_t*>(controller);
+			const auto query = *reinterpret_cast<const QueryFn*>(vtable + sizeof(void*) * QUERY_INTERFACE_INDEX);
+			const auto warp = static_cast<std::uint8_t*>(query(controller, reinterpret_cast<const void*>(MOVEMENT_SET_WARP.address())));
+			if (!warp) {
+				return "no warp agent";
+			}
+			const bool was = warp[SET_WARP_NO_FAILURE_WARP] != 0;
+			warp[SET_WARP_NO_FAILURE_WARP] = 1;
+			return was ? "already off" : "off";
+		}
+
 		// Hooks the sit setter once, if the actor's ActorState vtable is Actor's; and watches this actor (or none, null).
 		void WatchSit(RE::Actor* a_actor)
 		{
@@ -3626,6 +3659,7 @@ namespace Equipment
 		*preloadEnter = false;
 		if (climbWatch.actor == a_actor->GetFormID()) {
 			WatchSit(a_actor);  // from before the start, which sets the first sit state
+			REX::INFO("Equipment: climb {:08X}: the warp after failed paths: {}", climbWatch.actor, NoPathFailureWarp(a_actor));
 		}
 		start(a_actor->currentProcess, a_actor);
 		*preloadEnter = was;
@@ -3656,6 +3690,7 @@ namespace Equipment
 		climbWatch.held = true;
 		Puppets::Hold(a_actor, true);
 		WatchSit(a_actor);
+		REX::INFO("Equipment: climb {:08X}: the warp after failed paths: {}", climbWatch.actor, NoPathFailureWarp(a_actor));
 		const bool was = *preloadExit;
 		*preloadExit = false;
 		begin(a_actor);
