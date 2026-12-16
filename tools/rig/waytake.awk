@@ -24,8 +24,10 @@
 #           too, so the line only says "turned (the game's own holstered body)" and it isn't counted
 #   legs    OFF when the stand-in's legs are more than 45 degrees from the way it really went (standin off): a forward clip
 #           sliding back or sideways (the moonwalk), or a backpedal going forward
-#   way     MISSED when the state asked for going back (me sent within 0.2 of 0.5) and the stand-in's graph never went into a
-#           Backward state; EXTRA when it did and the state did not
+#   way     MISSED when the state asked for going back (me sent within 0.2 of 0.5) and the mover's own graph went into a Backward
+#           state but the stand-in's never did; EXTRA when the stand-in's did and the state did not ask. With a pistol out the
+#           game's own body backs up on a backward clip with no such event (moveBackward is refused, 2026-12-16), so there the
+#           stand-in's owes none either, and legs tells a moonwalk
 # A take with too few moving rows on either side says so and is not judged.
 BEGIN {
 	FS = ","; MOVING = 25; TWO_PI = 6.283185307
@@ -81,7 +83,7 @@ END {
 	if (turned && weaponOut && facing == "ok") facing = "TURNED"
 	legs = siLegs >= 0 && siOff >= 0 && apart(siLegs, siOff) > 0.125 ? "OFF" : "ok"
 	wantBack = meSent >= 0 && apart(meSent, 0.5) < 0.2
-	way = wantBack && !back["si"] ? "MISSED" : (!wantBack && back["si"] ? "EXTRA" : "ok")
+	way = wantBack && back["me"] && !back["si"] ? "MISSED" : (!wantBack && back["si"] ? "EXTRA" : "ok")
 	printf "%s me: first=%d drawn=%d legs=%s off=%s sent=%s shaped=%d back=%d | standin: legs=%s off=%s back=%d fed=%s | facing=%s legs=%s way=%s%s | me: %s | standin: %s\n",
 		TAKE, (first * 2 > smeRows), weaponOut, fmt(mean("meLegs")), fmt(meOff), fmt(meSent), (shaped * 2 > smeRows), back["me"] + 0,
 		fmt(siLegs), fmt(siOff), back["si"] + 0, fmt(mean("siFed")), facing, legs, way, (turned && !weaponOut ? " turned (the game's own holstered body)" : ""), ev["me"], ev["si"]
