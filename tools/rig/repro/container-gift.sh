@@ -11,8 +11,8 @@
 #               right and left), which says they are only drawn late
 #        tabs   after another category and back each is in the list once, not twice
 #        take   A on each row takes it: in the taker's pockets, and no longer in the giver's box
-#        box    the looker's quantity box is up (A on a stack of 20 shells, put in their own box by console) while the giver puts both
-#               in: the confirm moves shells and nothing else, and both gifts are in the list after it
+#        box    the looker's quantity box is up (A on a stack of 20 purified waters, put in their own box by console) while the giver puts both
+#               in: the confirm moves water and nothing else, and both gifts are in the list after it
 #        all    Take All (X) takes both, and they no longer lie in the giver's box
 #   3. The same the other way round (GIVERS, in this order).
 # REPRO: YES when a look fails (each one said), NO when all pass, VOID when the scene couldn't be made.
@@ -21,8 +21,8 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 BOX=${BOX:-000A8826}; BOX_NAME=${BOX_NAME-Mailbox}; CELL=${CELL:-SanctuaryExt}
-GUN=0014831C; DRESS=000FD9A8; SHELLS=0001F673; ITEMS="$GUN $DRESS"; OPEN_SEE=${OPEN_SEE:-5}; GIVERS=${GIVERS:-host vm}
-declare -A NAMES=([$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$DRESS]='.*Red Dress.*' [$SHELLS]='Shotgun Shell.*')   # the game rolls mods on an added item, which go in its name; a long one is cut off with ...
+GUN=0014831C; DRESS=000FD9A8; WATER=000366C0; ITEMS="$GUN $DRESS"; OPEN_SEE=${OPEN_SEE:-5}; GIVERS=${GIVERS:-host vm}
+declare -A NAMES=([$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$DRESS]='.*Red Dress.*' [$WATER]='Purified Water.*')   # the game rolls mods on an added item, which go in its name; a long one is cut off with ...
 LIST=root.FilterHolder_mc.Menu_mc.ContainerList_mc                        # the box's side
 MINE=root.FilterHolder_mc.Menu_mc.PlayerInventory_mc.PlayerList_mc       # the player's side
 run_cap 1800
@@ -33,17 +33,10 @@ pad() { dc "$1" "pad $2" >/dev/null; sleep 1.2; }
 count() { dc "$1" "gifts count $BOX $2"; }                            # "<box> holds N of <item>; our player M"
 in_box() { count "$1" "$2" | grep -oE 'holds [0-9]+' | cut -d' ' -f2; }
 in_pockets() { count "$1" "$2" | grep -oE 'our player [0-9]+' | cut -d' ' -f3; }
-# drawn <who>: the rows the box's list draws now, one a line. Only the log's lines since this read was asked for: an earlier read's
-# rows among them once passed for a list that showed both. "Item": a row of the movie not in use.
-drawn() {
-	rmark "$1" drawn; dc "$1" "gfx ContainerMenu $LIST 4" >/dev/null
-	rsince "$1" drawn | grep -F "gfx: $LIST." | grep -E "textField .*visible=true .*text='" | sed -E "s/.*text='(.*)' color=.*/\1/" | grep -vx Item
-}
-# row_now <who> [list]: the selected row's name on that side (the box's by default)
-row_now() {
-	rmark "$1" row; dc "$1" "gfx ContainerMenu ${2:-$LIST} 4" >/dev/null
-	rsince "$1" row | grep -F "gfx: ${2:-$LIST}." | grep -E "textField .*text='.*' color=000000" | tail -1 | sed -E "s/.*text='(.*)' color=000000.*/\1/"
-}
+# drawn <who>: the rows the box's list draws now, one a line; row_now <who> [list]: the selected row's name on that side (the box's
+# by default)
+drawn() { rrows "$1" ContainerMenu "$LIST" | cut -d' ' -f2-; }
+row_now() { rrows "$1" ContainerMenu "${2:-$LIST}" | sed -n 's/^000000 //p' | head -1; }
 shows_all() { local i d; d=$(drawn "$1"); for i in $ITEMS; do grep -qxE "${NAMES[$i]}" <<<"$d" || return 1; done; }
 to_row() {   # to_row <who> <item> [list]: the item's row on that side selected, found by its name
 	local n key
@@ -107,16 +100,16 @@ for FROM in $GIVERS; do
 	for i in $ITEMS; do [ "$(in_box "$FROM" "$i")" = 0 ] || bad "take($FROM)" "$i still lies in $FROM's box ($(count "$FROM" "$i"))"; done
 
 	gear_up "$FROM"; for i in $ITEMS; do HAD[$i]=$(in_pockets "$TO" "$i"); done
-	dc "$TO" "console $BOX.additem $SHELLS 20" >/dev/null; sleep 1; HAD[$SHELLS]=$(in_pockets "$TO" "$SHELLS")
-	open_box "$TO"; pad "$TO" "trigger r 1 150"; to_row "$TO" "$SHELLS" || verdict VOID "no row of shells on the box's side for $TO"
-	pad "$TO" "button a 120"; wait_for 4 quantity_up "$TO" || verdict VOID "no quantity box came up for $TO's 20 shells"
+	dc "$TO" "console $BOX.additem $WATER 20" >/dev/null; sleep 1; HAD[$WATER]=$(in_pockets "$TO" "$WATER")
+	open_box "$TO"; pad "$TO" "trigger r 1 150"; to_row "$TO" "$WATER" || verdict VOID "no row of water on the box's side for $TO"
+	pad "$TO" "button a 120"; wait_for 4 quantity_up "$TO" || verdict VOID "no quantity box came up for $TO's 20 waters"
 	put_in "$FROM"; wait_for 15 told || bad "box($FROM)" "$TO's game does not know both gifts"
 	sleep 2; say "behind the quantity box $TO's menu draws '$(drawn "$TO" | paste -sd, -)'"; quantity_up "$TO" || bad "box($FROM)" "the quantity box went as the gifts came"
 	pad "$TO" "button a 120"; sleep 2
-	say "after the confirm: shells $(count "$TO" "$SHELLS"); gun $(count "$TO" "$GUN"); dress $(count "$TO" "$DRESS")"
-	[ "$(in_pockets "$TO" "$SHELLS")" -gt "${HAD[$SHELLS]}" ] || bad "box($FROM)" "the confirm moved no shells"
-	for i in $ITEMS; do [ "$(in_pockets "$TO" "$i")" = "${HAD[$i]}" ] || bad "box($FROM)" "the confirm moved $i, not only shells"; done
-	if wait_for 5 shows_all "$TO"; then say "look box: shells moved, and both gifts are drawn after it: $(drawn "$TO" | paste -sd, -)"; else bad "box($FROM)" "after the quantity box the menu draws '$(drawn "$TO" | paste -sd, -)'"; fi
+	say "after the confirm: water $(count "$TO" "$WATER"); gun $(count "$TO" "$GUN"); dress $(count "$TO" "$DRESS")"
+	[ "$(in_pockets "$TO" "$WATER")" -gt "${HAD[$WATER]}" ] || bad "box($FROM)" "the confirm moved no water"
+	for i in $ITEMS; do [ "$(in_pockets "$TO" "$i")" = "${HAD[$i]}" ] || bad "box($FROM)" "the confirm moved $i, not only water"; done
+	if wait_for 5 shows_all "$TO"; then say "look box: water moved, and both gifts are drawn after it: $(drawn "$TO" | paste -sd, -)"; else bad "box($FROM)" "after the quantity box the menu draws '$(drawn "$TO" | paste -sd, -)'"; fi
 	pad "$TO" "button x 120"; sleep 4; F=$FAILED
 	for i in $ITEMS; do
 		[ "$(in_pockets "$TO" "$i")" -gt "${HAD[$i]}" ] || bad "all($FROM)" "Take All did not bring $i ($(count "$TO" "$i"))"

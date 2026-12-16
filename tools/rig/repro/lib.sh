@@ -65,6 +65,18 @@ rsince() {
 rkeep() { rlog "$1" > "$REPRO_OUT/$2-$1.log"; }
 
 # ---- what the player sees (read from the menus' display objects: dev `gfx`, which writes them to the plugin log) ---------------
+# rrows <who> <menu> <path of a list>: the rows that list draws now, one a line as "<text color> <name>" (color=000000: the selected
+# one). Only this read's own log lines, and no row whose clip is hidden: a list that got shorter keeps its old rows' texts in hidden
+# clips, which still say visible=true themselves ("Item": a row never used).
+rrows() {
+	rmark "$1" rrows; dc "$1" "gfx $2 $3 4" >/dev/null
+	rsince "$1" rrows | tr -d '\r' | awk -v L="gfx: $3." '
+		{ i = index($0, L); if (!i) next; s = substr($0, i + 5); p = s; sub(/ .*/, "", p) }
+		s ~ /^[^ ]* x=.* visible=false/ { hid[p] = 1; next }
+		p !~ /textField$/ || !match(s, / text=\047.*\047 color=[0-9A-Fa-f]+/) { next }
+		{ q = p; while (sub(/\.[^.]*$/, "", q)) if (q in hid) next
+		  t = substr(s, RSTART + 7, RLENGTH - 7); c = t; sub(/.*\047 color=/, "", c); sub(/\047 color=[0-9A-Fa-f]+$/, "", t); if (t != "Item") print c, t }'
+}
 # rgfx_text <who> <menu> <path> <depth> <regex on the object's path>: the texts of the matching display objects, one a line
 rgfx_text() {
 	dc "$1" "gfx $2 $3 $4" >/dev/null

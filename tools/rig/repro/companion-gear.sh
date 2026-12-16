@@ -47,10 +47,7 @@ pad() { dc host "pad $1" >/dev/null; sleep 1.2; }
 trade_open() { dc host "console $PIPER.cf \"Actor.OpenInventory\" 1" >/dev/null; wait_for 10 menu_open host ContainerMenu || verdict VOID "Piper's trade window did not open"; sleep 2; }
 trade_close() { pad "button b 120"; wait_for 5 eval '! menu_open host ContainerMenu' || verdict VOID "the trade window did not close"; dc host "pad unplug" >/dev/null; }
 # row_now: the name on the row the window has selected (drawn in black, the others in white)
-row_now() {
-	rmark host row; dc host "gfx ContainerMenu root.FilterHolder_mc.Menu_mc.ContainerList_mc 4" >/dev/null
-	rsince host row | grep -E "ContainerList_mc\.[^ ]*textField .*text='.*' color=000000" | tail -1 | sed -E "s/.*text='(.*)' color=000000.*/\1/"
-}
+row_now() { rrows host ContainerMenu root.FilterHolder_mc.Menu_mc.ContainerList_mc | sed -n 's/^000000 //p' | head -1; }
 # The game rolls mods on an added item, which go in its name (Heavy Combat Armor Right Arm); the list cuts a long one off ("Tactical Hardened Piercing Automatic Co...": the gun's)
 declare -A NAMES=([$DRESS]='.*Red Dress.*' [$HELMET]='.*Combat Armor.* Helmet.*' [$ARM]='.*Combat Armor.* Right Arm.*' [$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$LEATHERS]='.*Road Leathers.*')
 # equip_in_window <item...>: on her side of the window, each item's row found by its name, then Y on it
