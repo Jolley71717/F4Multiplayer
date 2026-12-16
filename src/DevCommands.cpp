@@ -1665,13 +1665,15 @@ namespace DevCommands
 				const auto left = body ? body->GetObjectByName(leftName) : nullptr;
 				const auto right = body ? body->GetObjectByName(rightName) : nullptr;
 				if (left && right) {
-					// A foot in the body's own frame (+y ahead, z up): the body root's world transform taken off.
+					// A foot in the body's own frame (+y ahead, z up): the body root's world transform taken off. The ROWS of a 3D's
+					// world rotation are its own axes in the world (row 1 where it faces, measured in the game: ObjectShare.h), so
+					// each local coordinate is a row dotted with the offset.
 					const auto local = [&](const RE::NiPoint3& a_at) {
 						const auto& r = body->world.rotate.entry;
 						const float dx = a_at.x - body->world.translate.x;
 						const float dy = a_at.y - body->world.translate.y;
 						const float dz = a_at.z - body->world.translate.z;
-						return RE::NiPoint3{ r[0].x * dx + r[1].x * dy + r[2].x * dz, r[0].y * dx + r[1].y * dy + r[2].y * dz, r[0].z * dx + r[1].z * dy + r[2].z * dz };
+						return RE::NiPoint3{ r[0].x * dx + r[0].y * dy + r[0].z * dz, r[1].x * dx + r[1].y * dy + r[1].z * dz, r[2].x * dx + r[2].y * dy + r[2].z * dz };
 					};
 					const auto l = local(left->world.translate);
 					const auto rt = local(right->world.translate);
