@@ -3162,6 +3162,16 @@ namespace Equipment
 			if (!containerRedraw.exchange(false)) {
 				return;
 			}
+			// Each side is built afresh from what its holder really holds. UpdateList (+103EC30, ID 2248611) builds a side
+			// in full (+A566D0, ID 2222869: every stack of the holder's inventory list, under its lock) only when the side's
+			// partial list is empty. Otherwise it builds only the items on that list, which the engine's own inventory
+			// messages fill (kInventoryUpdate with an item, ProcessMessage +103CB60), and empties it. Two gifts put in at
+			// once ask for one redraw, and the second's message could come after it: that redraw drew the first gift only,
+			// and the second showed at the player's next category switch (a rig, 0.31.0, a gun and a dress in a mailbox, 4
+			// of 4 opens). Both lists are only touched on the UI's thread, where this runs. An item a message names later
+			// is built again, as a changed one, at the next UpdateList.
+			a_menu->partialContainerUpdateList.clear();
+			a_menu->partialPlayerUpdateList.clear();
 			a_menu->UpdateList(true);
 			a_menu->UpdateList(false);
 			// UpdateList (+103EC30, ID 2248611) rebuilds only the lists' data; the list on screen is drawn from it only when the
