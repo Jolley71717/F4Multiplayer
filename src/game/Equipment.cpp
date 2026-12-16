@@ -23,6 +23,11 @@
 #include "game/HookChain.h"
 #include "game/WorldSync.h"
 
+// kernel32: who set a climbing actor's sit state (Equipment::SetSitHook).
+extern "C" {
+__declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long a_skip, unsigned long a_count, void** a_frames, unsigned long* a_hash);
+}
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -3466,6 +3471,60 @@ namespace Equipment
 		// ActionInteractionExit (AACT 0002248D in Fallout4.esm, default object 0x8B): the action that plays a furniture's exit.
 		constexpr std::uint32_t INTERACTION_EXIT = 0x0002248D;
 
+		// Who sets a climbing actor's sit state (rig runs 5 to 7: about 1 way in of 15 ends 4.1 s in, sit 2 to 0 and its furniture
+		// gone, with no line of ours between). Every change goes through ActorState's SetSitSleepState, slot 35 of Actor's
+		// ActorState vtable (+2568F78): +CB12B0 (ID 2230495), whose case 0 clears interactingState (0C:18, as CommonLibF4 has
+		// it), from which DoGetSitSleepState (slot 36, +CB13F0, ID 2230496) makes the sit state with the occupied furniture. Hooked there for the climb only (Actor's vtable: a stand-in's
+		// class; PlayerCharacter's has the same function and is left alone). Each call for the watched actor logs the
+		// state asked for and the return addresses above it, as game RVAs, so the caller is named.
+		constexpr std::size_t    SET_SIT_INDEX = 35;
+		constexpr std::uintptr_t ACTOR_STATE_VTABLE = 0x2568F78;  // Actor's ActorState vtable, by RVA (1.11.240)
+		using SetSitFn = std::uint64_t (*)(RE::ActorState*, std::int32_t);
+		SetSitFn                      originalSetSit = nullptr;
+		std::atomic<RE::ActorState*>  sitWatched{ nullptr };  // only compared, never read through
+		std::atomic<std::uint32_t>    sitWatchedId{ 0 };
+
+		std::uint64_t SetSitHook(RE::ActorState* a_this, std::int32_t a_state)
+		{
+			if (a_this && a_this == sitWatched.load(std::memory_order_relaxed)) {
+				void*      frames[10]{};
+				const auto seen = RtlCaptureStackBackTrace(1, 10, frames, nullptr);
+				const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+				std::string from;
+				for (unsigned short i = 0; i < seen; ++i) {
+					const auto at = reinterpret_cast<std::uintptr_t>(frames[i]);
+					from += at > base && at - base < 0x4000000 ? std::format(" +{:X}", at - base) : std::string(" (not the game's)");
+				}
+				REX::INFO("Equipment: climb {:08X}: sit state set to {} on thread {}, from{}", sitWatchedId.load(std::memory_order_relaxed), a_state,
+					REX::W32::GetCurrentThreadId(), from);
+			}
+			return originalSetSit(a_this, a_state);
+		}
+
+		// Hooks the sit setter once, if the actor's ActorState vtable is Actor's; and watches this actor (or none, null).
+		void WatchSit(RE::Actor* a_actor)
+		{
+			if (!a_actor) {
+				sitWatched.store(nullptr, std::memory_order_relaxed);
+				return;
+			}
+			const auto state = static_cast<RE::ActorState*>(a_actor);
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(state);
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			if (vtable - base != ACTOR_STATE_VTABLE) {
+				REX::WARN("Equipment: climb {:08X}: its ActorState vtable is +{:X}, not Actor's: its sit state isn't watched", a_actor->GetFormID(), vtable - base);
+				return;
+			}
+			if (!originalSetSit) {
+				const auto slot = vtable + sizeof(void*) * SET_SIT_INDEX;
+				HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Equipment: an actor's sit state set (the climb's watch)");
+				originalSetSit = *reinterpret_cast<SetSitFn*>(slot);
+				REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&SetSitHook));
+			}
+			sitWatchedId.store(a_actor->GetFormID(), std::memory_order_relaxed);
+			sitWatched.store(state, std::memory_order_relaxed);
+		}
+
 		// What runs an actor's AI now, for the climb's log: its run-once package (MiddleHighProcessData +0x68, read by
 		// +D34600, ID 2232343, which +CF1770, ID 2231587, prefers) or else its current package (AIProcess +0x20), with the
 		// package's type (PACKAGE_DATA +4: 0x1A is the get-up) and procedure, and its process level.
@@ -3565,6 +3624,9 @@ namespace Equipment
 		// once), as the exit is begun without its own (RunPowerArmorExit): a preload on the loader thread crashed it before.
 		const bool was = *preloadEnter;
 		*preloadEnter = false;
+		if (climbWatch.actor == a_actor->GetFormID()) {
+			WatchSit(a_actor);  // from before the start, which sets the first sit state
+		}
 		start(a_actor->currentProcess, a_actor);
 		*preloadEnter = was;
 		if (climbWatch.actor == a_actor->GetFormID() && !climbWatch.held) {
@@ -3593,6 +3655,7 @@ namespace Equipment
 		// Held, as on the way in: the exit's clips carry it out of the frame (ClimbFrame lets go at state 7).
 		climbWatch.held = true;
 		Puppets::Hold(a_actor, true);
+		WatchSit(a_actor);
 		const bool was = *preloadExit;
 		*preloadExit = false;
 		begin(a_actor);
@@ -3674,6 +3737,7 @@ namespace Equipment
 		}
 		if (climbWatch.held && !climbWatch.exitBegun && climbWatch.sat && sit == RE::SIT_SLEEP_STATE::kNormal && !InPowerArmor(actor)) {
 			climbWatch.held = false;
+			WatchSit(nullptr);
 			climbWatch.sat = false;
 			const auto  frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame);
 			const auto& at = actor->data.location;
@@ -3691,6 +3755,7 @@ namespace Equipment
 		// frame's own place, the way out behind it).
 		if (climbWatch.held && actor->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal && ((!climbWatch.exitBegun && PowerArmorState(actor) == 2) || (climbWatch.exitBegun && PowerArmorState(actor) == 7))) {
 			climbWatch.held = false;
+			WatchSit(nullptr);
 			Puppets::SetTarget(actor, Puppets::Motion{ .position = actor->data.location, .heading = actor->data.angle.z });
 			Puppets::Hold(actor, false);
 			const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame);

@@ -138,7 +138,8 @@ for W in host vm; do
 		if grep -q "the way in broke off" "$REPRO_OUT/climb-$W-$round.log"; then
 			say "$W round $round: $(grep -oE "the way in broke off.*" "$REPRO_OUT/climb-$W-$round.log" | head -1 | cut -c1-400)"
 			say "$W round $round: $(grep -oE "put in the frame at once instead: [a-z]+" "$REPRO_OUT/climb-$W-$round.log" | head -1)"
-			fail in-abort "the way in broke off (the line above)"
+			say "$W round $round: who set her sit state: $(grep -oE "sit state set to .*" "$REPRO_OUT/climb-$W-$round.log" | tail -3 | tr '\n' '|' | cut -c1-600)"
+			fail in-abort "the way in broke off (the lines above)"
 		else
 			{ [ -n "$in_at" ] && [ "$in_at" -ge 0 ] && [ "$in_at" -le 40 ]; } || fail in-place "not let go inside the frame (in at ${in_at:-never} units)"
 		fi
