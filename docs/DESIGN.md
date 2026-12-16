@@ -7233,6 +7233,10 @@ server's spawn budget for a fight (a burst of 32, then two a second) is unchange
 recruits loading as raiders attack it never spend the attackers' tokens. A settlement of twenty is shared within its burst, and
 a refusal for want of a place takes no token.
 
+Measured with 93 settlers at Sanctuary, two games over Steam (`tools/rig/repro/settlers-many.sh`): a settler costs each friend about
+0.9 KB/s, so 93 of them are about 0.7 Mbit/s of the host's upload per friend. Our part of the friend's frame goes from 0.2 to
+0.8 ms (p50; p99 3 to 4 ms), with no frame over 100 ms. The friend has all of them again within 2 s of a rejoin.
+
 **Whose word.** Only the host's own game runs a settlement, so the server takes a settler only from the host's own game
 (`Player::local`) with the rule on; anyone else's report of one, and every report on a dedicated server, is passed on as a
 plain spawn with a plain spawn's share. A friend's game checks the workbench again (`Spawns::Add`).
