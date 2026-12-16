@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T07:54:00+00:00",
+ "updated": "2026-12-16T08:05:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -84,7 +84,7 @@
   },
   {
    "id": "07ybc",
-   "title": "A kill by a friend's NPC (their ghoul, settler, companion) is reported as the friend's player's kill",
+   "title": "A kill by a friend's companion or settler counted as the friend's own kill",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -309,7 +309,7 @@
   },
   {
    "id": "12xr4",
-   "title": "A container's menu stays open on a copy deleted by the friend's scrap, and an item stored there is lost",
+   "title": "A container's menu stays open after a friend scraps it, and an item stored there is lost",
    "kind": "bug",
    "priority": 2,
    "stage": 2,
@@ -532,7 +532,7 @@
   },
   {
    "id": "1yxy",
-   "title": "1.0: full co-op playthrough, Vault 111 to the ending, two players",
+   "title": "A full co-op playthrough with two players, from Vault 111 to the ending",
    "kind": "feature",
    "priority": 1,
    "stage": 0,
@@ -624,7 +624,7 @@
   },
   {
    "id": "2eoo4",
-   "title": "A settler the host dresses shows its own roll's gear in a friend's game",
+   "title": "A settler the host dresses can wear different clothes in a friend's game",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -632,7 +632,7 @@
   },
   {
    "id": "2gx2",
-   "title": "A friend's stand-in sometimes stands with still legs for ~2 s while the friend walks (self-heals by re-setting its graph)",
+   "title": "A friend's character sometimes slides along with still legs for a couple of seconds",
    "kind": "bug",
    "priority": 3,
    "stage": 7,
@@ -700,7 +700,7 @@
   },
   {
    "id": "2oct",
-   "title": "A console-spawned leveled raider (base 00047162, shared spawn) has different clothes, accessories and weapon in the two games",
+   "title": "A raider could have different clothes and weapons in each player's game",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -762,7 +762,7 @@
   },
   {
    "id": "322q",
-   "title": "Host crash in the gate's quest actors step (000BACBC part): Actor::GetCombatStyle null under CombatController::FiredProjectile, no plugin frame",
+   "title": "A one-off host crash during a fight at a quest",
    "kind": "bug",
    "priority": 2,
    "stage": 1,
@@ -899,14 +899,6 @@
    "note": ""
   },
   {
-   "id": "3r4eg",
-   "title": "Engine trace: the TaskQueue_Drain probe is always refused (another plugin already detours +C45150 with a 6-byte jmp)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "3sqbe",
    "title": "Encounters: a run past its window when its game's link fails, and a friend's roll at the same spot while it is out, both stay",
    "kind": "bug",
@@ -1023,14 +1015,6 @@
    "note": "Found in an audit"
   },
   {
-   "id": "45w2g",
-   "title": "Engine trace: JobList_MainStep runs on one job thread, not main, so 'between' spans on it are always empty",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "4660",
    "title": "A friend's stand-in looks worse when that friend plays in first person",
    "kind": "bug",
@@ -1049,7 +1033,7 @@
   },
   {
    "id": "498v",
-   "title": "Crash on join in the host's game: behavior graph (hkbStateMachine::getStateIndex) from Actor::PerformAction",
+   "title": "The host's game crashed when a friend joined",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -1141,11 +1125,11 @@
   },
   {
    "id": "4l7pb",
-   "title": "Settlements: copies of a few pieces leave furniture markers in the friend's save every session",
+   "title": "Copies of a few settlement pieces leave furniture markers in the friend's save",
    "kind": "bug",
    "priority": 3,
    "stage": 3,
-   "note": "Fix in PR 989: a copy's markers are removed with it",
+   "note": "Fixed and reviewed",
    "pr": 989
   },
   {
@@ -1198,14 +1182,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 835
-  },
-  {
-   "id": "4ug2q",
-   "title": "Use the f4decomp decompilation as a reverse-engineering reference once its source is published",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "4vhn",
@@ -1281,7 +1257,7 @@
   },
   {
    "id": "55yw",
-   "title": "Update CommonLibF4 (28 commits behind, pinned 2026-09-22) and fix our leveled-list loops (int8 index/count: lists of 128+ entries skipped)",
+   "title": "Enemies and loot picked from very long lists could come out wrong",
    "kind": "feature",
    "priority": 1,
    "stage": 7,
@@ -1361,7 +1337,7 @@
   },
   {
    "id": "5gasf",
-   "title": "Save: sweep can call into a ref the main thread frees, when the save thread runs our pre-save work",
+   "title": "A rare crash while saving",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -1507,11 +1483,11 @@
   },
   {
    "id": "65xx1",
-   "title": "NPC takeover undoes the old runner's unshared blows (grenade then shot, or runner through a door)",
+   "title": "When another player's game takes over an NPC, the last hits on it can be undone",
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "note": "Fixed and reviewed; its test in the game is next",
    "pr": 908
   },
   {
@@ -1690,7 +1666,7 @@
   },
   {
    "id": "6sfv",
-   "title": "Friend's game hangs for good going through a load door right after the host (our thread spins at 100% during the load)",
+   "title": "A friend's game hangs going through a door right after the host",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -1800,7 +1776,7 @@
   },
   {
    "id": "79dj",
-   "title": "Shadow of Steel: the second player's vertibird never takes off (shared stage 45 beats their own boarding)",
+   "title": "Shadow of Steel: the second player's vertibird never takes off",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -1837,7 +1813,7 @@
   },
   {
    "id": "7q5o",
-   "title": "0.17.1: friend's game crashed saving inside Kellogg's memory after being pulled in (OutputInfoStream::Seek)",
+   "title": "A friend's game crashed while saving inside Kellogg's memories",
    "kind": "bug",
    "priority": 3,
    "stage": 1,
@@ -1906,7 +1882,7 @@
   },
   {
    "id": "81jf",
-   "title": "rc1 gate: VM stuck in Codsworth's greeting (DialogueMenu won't close)",
+   "title": "The joining player could get stuck in Codsworth's greeting",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -1933,11 +1909,11 @@
   },
   {
    "id": "85ayv",
-   "title": "Host leaving a named building (load door to the exterior) takes over a minute to load (Nexus)",
+   "title": "The host can take over a minute to load when leaving a named building",
    "kind": "bug",
    "priority": 1,
    "stage": 4,
-   "note": "Rig-tested (PR 986): every slow loading screen now says why in the log",
+   "note": "Tested on two PCs: the log now says why a loading screen was slow",
    "pr": 986
   },
   {
@@ -2047,7 +2023,7 @@
   },
   {
    "id": "8mpo",
-   "title": "Version-mismatch reject names protocol numbers, not mod versions",
+   "title": "The message about mismatched versions names the mod's version, not an internal number",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -2162,15 +2138,6 @@
    "stage": 7,
    "note": "shipped in 0.21.2",
    "pr": 563
-  },
-  {
-   "id": "94j8",
-   "title": "Rig/shared workshop: sharedws-power fails on 0.21.3 too: the host's unwired light in a VM-wired pylon's range is not powered in 20 s, and the VM's copy shows no power",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 7,
-   "note": "Fixed and reviewed; waits for the rig",
-   "pr": 670
   },
   {
    "id": "957u",
@@ -2332,7 +2299,7 @@
   },
   {
    "id": "9vxtc",
-   "title": "A friend's copy of a spawned NPC can stay standing after it died in its owner's game (4 kills tried, given up) when the friend's game runs slow",
+   "title": "A killed NPC can stay standing in a friend's game when that game runs slowly",
    "kind": "bug",
    "priority": 2,
    "stage": 5,
@@ -2363,7 +2330,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 2,
-   "note": "PR 913: moved onto the 1.0 branch, and a riding stand-in is held still",
+   "note": "Being moved onto the 1.0 branch; a riding friend is now held still",
    "pr": 913
   },
   {
@@ -2398,7 +2365,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 5,
-   "note": "Rig-tested (scrap while open, reverse, move, store) and merged into next-1.0",
+   "note": "Tested on two PCs and merged for 1.0",
    "pr": 827
   },
   {
@@ -2548,7 +2515,7 @@
   },
   {
    "id": "b4t64",
-   "title": "Hit on an unrun NPC is undone when another game's offer to run it wins",
+   "title": "A hit on an NPC could be undone when another player's game took over running it",
    "kind": "bug",
    "priority": 3,
    "stage": 7,
@@ -2590,7 +2557,7 @@
   },
   {
    "id": "b72ik",
-   "title": "Random loot that a friend's own game spawned in a copy of a built container goes to their pockets when the copy goes",
+   "title": "Random loot from a copy of a built container goes to the friend's pockets when the copy goes",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -2646,15 +2613,6 @@
    "note": "Being worked"
   },
   {
-   "id": "bd27",
-   "title": "VM game's working set grows 1237 MB from the first combat to the end of the churn (soft limit 1000; was +1033 in 0.22.1's soak)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped (in 0.23.2 or earlier)",
-   "pr": 612
-  },
-  {
    "id": "bd5v",
    "title": "Pre-rc review fixes: items and shared storage",
    "kind": "bug",
@@ -2671,14 +2629,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 835
-  },
-  {
-   "id": "bj4jf",
-   "title": "GitHub: the review-label and vet-label workflows fail to start (startup_failure) on every PR event since about 2026-12-02 22:00",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 7,
-   "note": "Fixed: the label workflows run again"
   },
   {
    "id": "blbnw",
@@ -2761,11 +2711,11 @@
   },
   {
    "id": "by5xl",
-   "title": "Automatron: robot companions built at the robot workbench are invisible in the other players' games (Nexus, 0.29.10)",
+   "title": "Automatron: robot companions built at the workbench are invisible to the other players",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
-   "note": "Nexus report on 0.29.10; needs a rig repro"
+   "note": "Reported by a player on 0.29.10; not reproduced here yet"
   },
   {
    "id": "bymn",
@@ -2977,7 +2927,7 @@
   },
   {
    "id": "cqba4",
-   "title": "Workshop copies: a copy's rescue moves items into the piece's current copy, not the player's pockets, when the session still has one",
+   "title": "Items in a replaced settlement container could go into the copy, not back to their owner",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -3030,11 +2980,11 @@
   },
   {
    "id": "cww4z",
-   "title": "Join by address: the too-many-wrong-passwords message says 'a few minutes' even when the wait is short",
+   "title": "Join by address: the message about too many wrong passwords says \"a few minutes\" even when the wait is short",
    "kind": "bug",
    "priority": 4,
    "stage": 0,
-   "note": "Queued for next-1.0 (message text is in the protocol)"
+   "note": "Planned for 1.0"
   },
   {
    "id": "cxvh",
@@ -3055,11 +3005,11 @@
   },
   {
    "id": "d19d5",
-   "title": "An NPC taken over mid-fight regenerates out of combat in the new runner's game until its AI enters the fight (209 to 329 in 7 s)",
+   "title": "An NPC can regain health mid-fight when another player's game takes over running it",
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": "Cause found: the engine's out-of-combat regen in the new runner's game, not our health reports"
+   "note": "Cause found: the game's own healing out of combat, in the game that takes over"
   },
   {
    "id": "d5ix",
@@ -3149,7 +3099,7 @@
   },
   {
    "id": "deh5x",
-   "title": "A stocked container placed by a script or mod keeps its base's loot, which goes to the friend's pockets when scrapped",
+   "title": "Scrapping a container that a mod or script placed also hands out the loot it came with",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
@@ -3233,7 +3183,7 @@
   },
   {
    "id": "dvnd5",
-   "title": "Settlements share at most 32 run-time settlers with friends (the 512 limit raised in 0.31.0 is never reached)",
+   "title": "Settlements shared at most 32 recruited settlers with friends",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -3322,7 +3272,7 @@
   },
   {
    "id": "e5a6f",
-   "title": "Host crash after a save in a session (fast-travel autosave, exit save then load): spawn copies kept through the save freed with their cell, then used",
+   "title": "The host's game crashed after a save made during a session",
    "kind": "bug",
    "priority": 0,
    "stage": 7,
@@ -3654,7 +3604,7 @@
   },
   {
    "id": "fh6x",
-   "title": "Client game crashed joining the host's session during quest catch-up (null function call in a game task queue, QueueInventoryItemStackUpdated -> AttachEnchantmentVisuals), main 8754e7e, rig 2026-11-25 19:57",
+   "title": "The joining player's game crashed while catching up on quests",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -3681,7 +3631,7 @@
   },
   {
    "id": "fo9s",
-   "title": "Crash on join is back on 0.23.1, now in the host's game: null call in QueueInventoryItemStackUpdated -> AttachEnchantmentVisuals",
+   "title": "The host's game crashed when a friend joined, again in 0.23.1",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -3715,7 +3665,7 @@
   },
   {
    "id": "fxbiw",
-   "title": "Host crashes on every save load with the mod on (Fallout4.exe+0xC459CC, worker thread), right after catch-up sets RobCo Battlezone stage 11",
+   "title": "The host's game crashes when a robot is crippled somewhere they aren't (RobCo Battlezone)",
    "kind": "bug",
    "priority": 0,
    "stage": 2,
@@ -3939,7 +3889,7 @@
   },
   {
    "id": "gzjo8",
-   "title": "Stand-in rebuild: the engine rebuilds only part of the tree under the same root, so the rebuilt 3D is never detected",
+   "title": "A friend's character can stay half loaded after the game rebuilds it",
    "kind": "bug",
    "priority": 2,
    "stage": 5,
@@ -4115,7 +4065,7 @@
   },
   {
    "id": "hn9jd",
-   "title": "Settlements: a friend could assign a settler to pieces the game keeps off-limits; Wasteland Workshop attacks weren't mirrored",
+   "title": "Settlements: a friend could assign a settler to pieces the game keeps off-limits, and Wasteland Workshop attacks were not shared",
    "kind": "bug",
    "priority": 2,
    "stage": 3,
@@ -4251,7 +4201,7 @@
   },
   {
    "id": "i6wea",
-   "title": "A friend's own stocked container at the host's settlement keeps its base's loot, which goes to the friend's pockets when it is scrapped",
+   "title": "Scrapping a friend's container at the host's settlement also hands out the loot it came with",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
@@ -4880,7 +4830,7 @@
   },
   {
    "id": "kr94",
-   "title": "Menu: all player-facing settings in F1 › Settings (about 50 are ini-only)",
+   "title": "Every player setting can be changed in the F1 menu",
    "kind": "feature",
    "priority": 2,
    "stage": 7,
@@ -4968,7 +4918,7 @@
   },
   {
    "id": "kyxg",
-   "title": "Quest NPC re-runs the host's just-finished conversation with the friend (no forced start); left waiting, it blocks the quest for both",
+   "title": "A quest NPC repeats the host's finished conversation with the friend, which can block the quest",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -5111,7 +5061,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 1,
-   "note": "Planning batches B, C and the quest runner",
+   "note": "Done step by step, the safe ones first",
    "pr": 326
   },
   {
@@ -5201,19 +5151,11 @@
   },
   {
    "id": "m0jqk",
-   "title": "Share Nuka-World's raids (WipeOut, ChaseOff, Subdue, Coerce) by their run, settlement outcome behind a host setting",
+   "title": "Share Nuka-World's raids on settlements, with a host setting for what happens to the settlement",
    "kind": "feature",
    "priority": 2,
    "stage": 1,
-   "note": "Cache jobs went first (PR 915); the raids get their own PR next"
-  },
-  {
-   "id": "m0y6",
-   "title": "Friend bot: let go on a save/load request, pass the friend's own keys through",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": "Queued again: not being worked on now"
+   "note": "Comes after the supply cache jobs"
   },
   {
    "id": "m4da",
@@ -5385,7 +5327,7 @@
   },
   {
    "id": "mr658",
-   "title": "Corvega combat: NPC health differs 27/30 after the VM's shots in 0.27.0-rc1 soak round 2 (new since Nov)",
+   "title": "NPC health could differ between the two games after a fight",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -5443,7 +5385,7 @@
   },
   {
    "id": "n0e9",
-   "title": "1.0 release: full soak, fresh install guide, protocol freeze for 1.0.x",
+   "title": "1.0 release: a long playtest and a fresh install guide",
    "kind": "feature",
    "priority": 2,
    "stage": 0,
@@ -6074,7 +6016,7 @@
   },
   {
    "id": "qh4z3",
-   "title": "When a container copy goes, the stash moved by the console command can land after the copy is deleted, losing items (0.29.11)",
+   "title": "Items could be lost when a friend's copy of a container was removed",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -6103,7 +6045,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 1,
-   "note": "Looked into: likely not encounters on 0.29.4+; separate cause filed; waiting for logs"
+   "note": "Looked into; waiting for logs from the players"
   },
   {
    "id": "qliu",
@@ -6257,7 +6199,7 @@
   },
   {
    "id": "rbofu",
-   "title": "The engine may save a dead player while the mod's autosave is held",
+   "title": "The game could save while a player is dead",
    "kind": "bug",
    "priority": 1,
    "stage": 5,
@@ -6402,7 +6344,7 @@
   },
   {
    "id": "ryg1e",
-   "title": "Settlements a friend owns don't share their runtime settlers: the host never sees the friend's recruits there",
+   "title": "The host doesn't see the settlers a friend recruits at the friend's own settlements",
    "kind": "feature",
    "priority": 3,
    "stage": 0,
@@ -6465,7 +6407,7 @@
   },
   {
    "id": "saow",
-   "title": "Quests batch C: named misc quests (Fly Fishing, Skylanes, Join the Cult, Virgil, MS13 kill quests, Amoral Combat)",
+   "title": "More quests shared: Fly Fishing, Skylanes, Join the Cult, Virgil and others",
    "kind": "feature",
    "priority": 2,
    "stage": 7,
@@ -6508,15 +6450,6 @@
    "pr": 623
   },
   {
-   "id": "sgas",
-   "title": "Event tap: see every hit (and other events) before other plugins' sinks can stop them, read-only",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
-   "pr": 626
-  },
-  {
    "id": "sh2c",
    "title": "A perk's hit effect on an NPC another game runs (a crippled limb, a paralysing palm, a disarm, a knockdown, a stagger) shows only in the hitter's game",
    "kind": "bug",
@@ -6526,7 +6459,7 @@
   },
   {
    "id": "smoy",
-   "title": "Host crash in the combat AI job on a runtime actor (BSFixedString::operator= under CombatBehaviorTree, pipe gun), 2026-11-10 12:32, no plugin frame, untracked",
+   "title": "A one-off host crash during combat",
    "kind": "bug",
    "priority": 3,
    "stage": 7,
@@ -6682,7 +6615,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 5,
-   "note": "Merged into next-1.0 with refusal logging; the guest still doesn't see the wire, waiting on the beacon-wire bug",
+   "note": "Merged for 1.0; the friend still doesn't see the wire, which is tracked on its own",
    "pr": 905
   },
   {
@@ -6791,7 +6724,7 @@
   },
   {
    "id": "tebch",
-   "title": "Dropped power armor (re-drop shows) never appears in the friend's game; gifts in containers not working (Nexus, 0.27.0)",
+   "title": "Dropped power armor never appears in the friend's game until it is dropped again",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
@@ -6845,7 +6778,7 @@
   },
   {
    "id": "tokm",
-   "title": "Rescued settler's copy in the friend's game offers to join the friend's settlement (REDialogueRescued set on copies by the roll faction sync)",
+   "title": "A rescued settler offers to join the friend's settlement in the friend's game too",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -7174,16 +7107,16 @@
   },
   {
    "id": "vjfsj",
-   "title": "Share Nuka-World's cache gang jobs (StealCache, DefendCache) by their run",
+   "title": "Share Nuka-World's jobs to steal or defend a supply cache",
    "kind": "feature",
    "priority": 2,
    "stage": 2,
-   "note": "PR open: cache jobs shared by their run",
+   "note": "Written and waiting for review",
    "pr": 915
   },
   {
    "id": "vkshm",
-   "title": "A wire to a recruitment beacon strung outside workshop mode gets no geometry in the host's game, so it is never sent to the guest",
+   "title": "A wire to a recruitment beacon doesn't reach the friend's game when it was strung outside workshop mode",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -7197,14 +7130,6 @@
    "stage": 7,
    "note": "Shipped in 0.28.1",
    "pr": 787
-  },
-  {
-   "id": "vl54k",
-   "title": "Security: fuzz the wire decoders and the server's message handling; review the join handshake for address joins and the dedicated server",
-   "kind": "feature",
-   "priority": 0,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "vl9s",
@@ -7241,7 +7166,7 @@
   },
   {
    "id": "vocgo",
-   "title": "A drop right before a fast travel is never shared (the item is reported only once it comes to rest)",
+   "title": "An item dropped right before a fast travel is never shared",
    "kind": "bug",
    "priority": 2,
    "stage": 5,
@@ -7276,11 +7201,11 @@
   },
   {
    "id": "vumuo",
-   "title": "Stand-in jump height drawn further off the friend's real height with glide + engine air (V metric worse than place/let)",
+   "title": "A friend's jump is drawn a little higher or lower than it really was",
    "kind": "bug",
    "priority": 2,
    "stage": 2,
-   "note": "Rig: not better yet; the engine moves the body between our updates",
+   "note": "Tested in the game and not better yet",
    "pr": 911
   },
   {
@@ -7452,7 +7377,7 @@
   },
   {
    "id": "wehe8",
-   "title": "Security: the one sPassword goes to any server you join (clear over Steam, a crackable answer over UDP)",
+   "title": "Security: your session password was sent to any server you joined",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -7528,7 +7453,7 @@
   },
   {
    "id": "wxfud",
-   "title": "A stand-in on a rim can start its own fall animation from its local controller (move-finish/state sink)",
+   "title": "A friend's character can play its own falling animation while standing on an edge",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -7536,7 +7461,7 @@
   },
   {
    "id": "wyzqe",
-   "title": "Check: two players make opposite story choices at the same moment (e.g. each turns on a different faction); one outcome must win in both games",
+   "title": "Two players making opposite story choices at the same moment must end up with the same result",
    "kind": "feature",
    "priority": 3,
    "stage": 0,
@@ -7570,7 +7495,7 @@
   },
   {
    "id": "xcyj",
-   "title": "Protocol number = the mod's major.minor: patch versions always join each other",
+   "title": "Patch versions can always play together",
    "kind": "feature",
    "priority": 2,
    "stage": 7,
@@ -7588,7 +7513,7 @@
   },
   {
    "id": "xej9z",
-   "title": "A copy of a friend's NPC is dressed to its owner's roll 6 times in a row and still differs (NpcSync gives up)",
+   "title": "A friend's NPC can keep the wrong clothes in your game",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -7604,11 +7529,11 @@
   },
   {
    "id": "xex8j",
-   "title": "A quest reward from a line an NPC speaks is never shared with friends (QuestRewards reads the wrong topic manager)",
+   "title": "A quest reward given in an NPC's conversation is never shared with friends",
    "kind": "bug",
    "priority": 2,
    "stage": 5,
-   "note": "Rig-tested near and far; merged into next-1.0",
+   "note": "Tested on two PCs and merged for 1.0",
    "pr": 906
   },
   {
@@ -7637,7 +7562,7 @@
   },
   {
    "id": "xlqq",
-   "title": "Quests batch B: Automatron Rogue Robot radiants and Eyebot resource targets shared by run",
+   "title": "More quests shared: Automatron's rogue robots and eyebot searches",
    "kind": "feature",
    "priority": 2,
    "stage": 7,
@@ -7670,11 +7595,11 @@
   },
   {
    "id": "xpmu",
-   "title": "Friend stuck in Vault 81's intercom conversation after arriving by coc",
+   "title": "A friend can get stuck in Vault 81's intercom conversation",
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "reviewed; rig session running",
+   "note": "Fix reviewed; its test in the game is next",
    "pr": 671
   },
   {
@@ -7721,7 +7646,7 @@
   },
   {
    "id": "xund",
-   "title": "Killed NPC's weapon stays in one game's body only (dupe risk)",
+   "title": "A killed NPC's weapon stays on the body in one player's game",
    "kind": "bug",
    "priority": 1,
    "stage": 7,
@@ -7832,7 +7757,7 @@
   },
   {
    "id": "ye3y0",
-   "title": "A friend's own runtime turrets, robots and brahmin still stand at the host's settlements beside the host's",
+   "title": "A friend's own turrets, robots and brahmin still stand at the host's settlements beside the host's",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -8088,7 +8013,7 @@
   },
   {
    "id": "zaf8j",
-   "title": "Loot sync applies a friend's loot with queued console additem/removeitem: counts read later in the same batch miss changes still queued",
+   "title": "Taking loot at the same time as a friend could leave the wrong item counts",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
@@ -8157,7 +8082,7 @@
   },
   {
    "id": "zdzqc",
-   "title": "Joiner's activate on Codsworth was granted (holding the NPC as runner 2) but no dialogue menu opened",
+   "title": "Talking to Codsworth as the joining player sometimes opens no dialogue",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -8235,7 +8160,7 @@
   },
   {
    "id": "zt8a",
-   "title": "Quests batch A: host-owned settlement events shared (Castle siege, its attackers and vertibird drops, synth infiltrators, refugees job)",
+   "title": "Settlement events at the host's settlements shared: the Castle's siege, synth infiltrators, refugees",
    "kind": "feature",
    "priority": 2,
    "stage": 7,
