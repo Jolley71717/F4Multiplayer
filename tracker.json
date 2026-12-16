@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-16T16:02:32+00:00",
+ "updated": "2026-12-16T20:18:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -765,9 +765,8 @@
    "title": "Settlements: the host's builds don't show for the other player when building together (Nexus, 0.17.0)",
    "kind": "bug",
    "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.30.1",
-   "pr": 1000
+   "stage": 1,
+   "note": "Looked into; not reproduced on the test PCs. Waiting for logs from a game where it happens"
   },
   {
    "id": "322q",
@@ -1261,8 +1260,9 @@
    "title": "A friend's stand-in gets into and out of power armor without the climb animations",
    "kind": "feature",
    "priority": 3,
-   "stage": 3,
-   "note": "Engine read (entry and exit both run the furniture sit machine). Dev experiment PR 1047 reviewed, waiting on its rig run"
+   "stage": 4,
+   "note": "The climb in and out plays on test characters; getting in still breaks off now and then. Not on friends' characters yet",
+   "pr": 1047
   },
   {
    "id": "55yw",
@@ -6032,7 +6032,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 7,
-   "note": "Shipped (in 0.23.2 or earlier)"
+   "note": "A safety net shipped in 0.21.1. Never reproduced, so not a proven fix"
   },
   {
    "id": "qdzv",
