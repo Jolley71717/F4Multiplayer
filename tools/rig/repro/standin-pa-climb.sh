@@ -134,7 +134,14 @@ for W in host vm; do
 		in_at=$(grep -oE "let go in, [0-9-]+ units" "$REPRO_OUT/climb-$W-$round.log" | grep -oE "[0-9-]+" | tail -1)
 		out_at=$(grep -oE "let go out, [0-9-]+ units" "$REPRO_OUT/climb-$W-$round.log" | grep -oE "[0-9-]+" | tail -1)
 		say "$W round $round: let go in ${in_at:-never} units from the frame, out ${out_at:-never}"
-		{ [ -n "$in_at" ] && [ "$in_at" -ge 0 ] && [ "$in_at" -le 40 ]; } || fail in-place "not let go inside the frame (in at ${in_at:-never} units)"
+		# a way in broken off: let go where she stood and put in at once instead (Equipment::ClimbFrame), said and failed
+		if grep -q "the way in broke off" "$REPRO_OUT/climb-$W-$round.log"; then
+			say "$W round $round: $(grep -oE "the way in broke off.*" "$REPRO_OUT/climb-$W-$round.log" | head -1 | cut -c1-400)"
+			say "$W round $round: $(grep -oE "put in the frame at once instead: [a-z]+" "$REPRO_OUT/climb-$W-$round.log" | head -1)"
+			fail in-abort "the way in broke off (the line above)"
+		else
+			{ [ -n "$in_at" ] && [ "$in_at" -ge 0 ] && [ "$in_at" -le 40 ]; } || fail in-place "not let go inside the frame (in at ${in_at:-never} units)"
+		fi
 		RAN=$((RAN + 1))
 		let_go; sleep 2
 	done

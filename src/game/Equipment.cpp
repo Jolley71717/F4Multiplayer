@@ -3454,6 +3454,9 @@ namespace Equipment
 			// update neither puts it at its target nor keeps the enter or exit clip's own movement from it, so the clip carries
 			// it into the frame and back out (rig run 4: put at the entry point every frame, it climbed at thin air).
 			bool held = false;
+			// The way in got as far as the sit machine (sit state 1 or 2 seen): a sit state of 0 again before state 2 is a way in
+			// broken off (rig run 5: 1 in 8, sit 2 to 0 and state 7 after 4 s, on the front side of the frame).
+			bool sat = false;
 		};
 		ClimbWatch climbWatch;
 		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
@@ -3645,6 +3648,27 @@ namespace Equipment
 		if (now != climbWatch.last) {
 			REX::INFO("Equipment: climb {:08X}: {}", climbWatch.actor, now);
 			climbWatch.last = std::move(now);
+		}
+		// A way in broken off: seen in the sit machine, now standing (sit 0) and not in power armor. What was going on is said
+		// (where it and the frame are, its package, whether its AI ran), it is let go where it stands, and it is put in the
+		// frame at once instead (SwitchIntoPowerArmor, as a stand-in was before the animated climb).
+		const auto sit = actor->DoGetSitSleepState();
+		if (!climbWatch.exitBegun && sit != RE::SIT_SLEEP_STATE::kNormal) {
+			climbWatch.sat = true;
+		}
+		if (climbWatch.held && !climbWatch.exitBegun && climbWatch.sat && sit == RE::SIT_SLEEP_STATE::kNormal && !InPowerArmor(actor)) {
+			climbWatch.held = false;
+			climbWatch.sat = false;
+			const auto  frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame);
+			const auto& at = actor->data.location;
+			const auto  frameAt = frame ? frame->data.location : RE::NiPoint3{};
+			REX::INFO("Equipment: climb {:08X}: the way in broke off: at {:.0f},{:.0f},{:.0f} heading {:.1f}, frame at {:.0f},{:.0f},{:.0f} heading {:.1f} ({:.0f} units), AI {}; {}; {}",
+				climbWatch.actor, at.x, at.y, at.z, actor->data.angle.z * 57.2958f, frameAt.x, frameAt.y, frameAt.z, frame ? frame->data.angle.z * 57.2958f : 0.0f,
+				frame ? std::hypot(at.x - frameAt.x, at.y - frameAt.y) : -1.0f, Puppets::AIAllowed(actor) ? "let run" : "not run", PackageNow(actor), ClimbStates(actor));
+			Puppets::SetTarget(actor, Puppets::Motion{ .position = at, .heading = actor->data.angle.z });
+			Puppets::Hold(actor, false);
+			const bool switched = frame && SwitchIntoPowerArmor(actor, frame, false);
+			REX::INFO("Equipment: climb {:08X}: let go where it stands; put in the frame at once instead: {}", climbWatch.actor, switched ? "done" : "refused");
 		}
 		// Let go once in (state 2, standing) or out (state 7, standing), where the clip left it: its target is put there too,
 		// so it does not glide back to where it was set up. How far it is from the frame is said (the way in ends at the
