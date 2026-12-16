@@ -7688,21 +7688,24 @@ that reference is no workbench, takes the spawn as a plain one (`SettlerSpawns::
 fight's. No new message and no welcome bytes: the settler travels in `kReportSpawn` / `kSpawned` and in the welcome's spawns.
 
 **The limit, and why places of their own.** A game shares at most `MAX_SPAWNS_PER_PLAYER` (32) spawns, a fight's worth, and a
-large settlement has twenty-odd settlers. Three ways out were weighed. A raised shared limit (64) lets a fight take a
+large settlement has twenty settlers or more. Three ways out were weighed. A raised shared limit (64) lets a fight take a
 settlement's places and the other way round, and every fight-size rule (the calm encounters' half, the frames' share, the
 server's session count) is written against 32. A second book makes every reader of the book (`IdOf`, `LocalOf`, `Holds`,
 `Answered`, NpcSync's session ids) look in two. So the kind has places of its own in the one book:
-`MAX_SETTLER_SPAWNS_PER_PLAYER` (32) beside the 32, each entry of `SpawnBook::Ours` flagged and each kind counted against its
-own maximum (`HasRoom`, `Settlers`). The server counts the same way per player and holds 32 settlers in the session beside its
-128 others (`SettlerSpawns::Room`, `MAX_IN_SESSION`: one game runs the settlements), and a friend's book holds 160
-(`SpawnBook::Theirs::MAX`). A full settlement takes none of a fight's places and a fight none of a settlement's.
+`MAX_SETTLER_SPAWNS_PER_PLAYER` (128) beside the 32, each entry of `SpawnBook::Ours` flagged and each kind counted against its
+own maximum (`HasRoom`, `Settlers`). The server counts the same way per player and holds 128 settlers in the session beside its
+128 others (`SettlerSpawns::Room`, `MAX_IN_SESSION`: one game runs the settlements), and a friend's book holds 256
+(`SpawnBook::Theirs::MAX`). The settlers' places were 32 at first, which a settlement grown by its beacon and recruits soon
+filled, and the rest of its settlers stayed unshared while calm. They are 128 since. A friend on an older patch holds 160, and
+an older dedicated server takes 32. Each refuses the rest as it refuses any spawn past a full share. A full settlement takes
+none of a fight's places and a fight none of a settlement's.
 With every settler's place taken, a further settler is not shared while calm (said once in the log, counted `settlersHeld`)
 and is shared as a plain fight's spawn while it fights, as before the rule (`SettlerSpawns::OfferAs`).
 
-**The cost.** One `Spawn` (about 45 bytes) per settler when it is first shared and in each welcome: at most about 1.5 KB more
+**The cost.** One `Spawn` (about 45 bytes) per settler when it is first shared and in each welcome: at most about 6 KB more
 in a welcome. The settler's states at the NPC stream's rate while the host's game has it loaded, as for a plugin's settler. Up
-to 32 more actors in a friend's game at a full settlement. The server's spawn budget for a fight (a burst of 32, then two a second) is
-unchanged, and settlers have one of their own beside it (`SettlerSpawns::SPAWN_BURST`, 32, then two a second): a settlement's
+to 128 more actors in a friend's game near the host's loaded settlements, placed two a frame (`Spawns::PLACE_PER_FRAME`). The
+server's spawn budget for a fight (a burst of 32, then two a second) is unchanged, and settlers have one of their own beside it (`SettlerSpawns::SPAWN_BURST`, 128, then two a second): a settlement's
 recruits loading as raiders attack it never spend the attackers' tokens. A settlement of twenty is shared within its burst, and
 a refusal for want of a place takes no token.
 

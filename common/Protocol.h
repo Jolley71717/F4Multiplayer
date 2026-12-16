@@ -330,8 +330,11 @@ namespace Protocol
 	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 32;
 	// ...and beside them, the settlers the host's game made at run time and shares calm (SpawnKind::kSettler,
 	// src/game/SettlerSpawns.h): places of their own, so a full settlement takes none of a fight's and a fight none of a
-	// settlement's. A large settlement has twenty-odd settlers.
-	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 32;
+	// settlement's. A settlement grows well past twenty with its beacon and the player's recruits, and a game can have
+	// several loaded, so 128. A friend on an older patch holds 160 friends' spawns (SpawnBook::Theirs::MAX, then 128 + 32),
+	// so 128 settlers and a fight still fit there, and an older dedicated server stops at 32 and refuses the rest gracefully,
+	// as it refuses any spawn past a full share.
+	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 128;
 
 	// Largest item count a single container change may move.
 	inline constexpr std::int32_t MAX_ITEM_COUNT = 1'000'000;
