@@ -1,7 +1,7 @@
 {
  "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-16T00:44:54+00:00",
+ "updated": "2026-12-16T01:28:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3110,6 +3110,14 @@
    "stage": 7,
    "note": "Fixed and shipped.",
    "pr": 414
+  },
+  {
+   "id": "db1gw",
+   "title": "A weapon or armor put in a container never shows in the friend's game with container gifts on (Nexus, 0.31.0)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "dbb5d",
