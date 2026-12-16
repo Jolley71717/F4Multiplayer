@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "Protocol.h"
+#include "game/CompanionGear.h"
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
 
@@ -47,6 +48,9 @@ namespace Equipment
 	// the reference is a plugin's that our player picked up this session and dropped (Drops' note), which the engine can't
 	// tell.
 	[[nodiscard]] bool MayMakeWay(RE::TESObjectREFR* a_ref, bool a_pickedUp);
+
+	// A save is about to load. Every actor waits for its 3D to settle again before item work (ItemWork::Book::Forget).
+	void BeforeLoad();
 
 	// A session starts (its welcome): the refusals' counts and log budgets start again.
 	void OnSessionStart();
@@ -130,6 +134,31 @@ namespace Equipment
 	// taken out, all but its last item marked as its outfit's (RolledGear::Leftovers), so its corpse holds no more than the
 	// owner's. nullopt: it could not be done now (dead, its items not ready: try again later); else how many items went.
 	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
+	// What one LendCompanionGear did.
+	struct Lent
+	{
+		bool          ready = false;  // the actor could be dressed now (else nothing was done: try again later)
+		std::uint32_t lent = 0;
+		std::uint32_t givenBack = 0;
+		std::uint32_t putAway = 0;
+		std::uint32_t equipped = 0;  // equips of the owner's items it issued
+	};
+
+	// Our copy of a friend's companion lent what their companion wears and ours lacks, built with their mods, and what it
+	// wears of its own that theirs does not put away (CompanionGear.h). a_loan is what is on loan to it, kept by the caller
+	// and given back with GiveBackCompanionGear before we stop mirroring it. It puts the owner's items on too (what Wear does),
+	// all in one item work: a copy dressed so needs no Wear after.
+	// a_whole: the report says all it wears (NpcEquipment::rolledRead). Without it nothing is given back or stripped.
+	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// Whether our copy of a friend's companion wears what theirs does as far as this game can show it: nullopt when a pass would
+	// change nothing and it wears each of their items it carries, else what differs (the gear dev command's match).
+	[[nodiscard]] std::optional<std::string> CompanionMatch(RE::Actor* a_actor, const CompanionGear::Loan* a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole);
+
+	// The loan given back: every lent item it still holds taken out, and what it put away of its own put on again. The loan
+	// keeps only what was taken from it (CompanionGear::Returned). How many lent items went.
+	std::uint32_t GiveBackCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan);
 
 	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, no
 	// 3D; in a frame only its hands are compared), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
