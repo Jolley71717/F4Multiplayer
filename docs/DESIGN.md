@@ -821,8 +821,9 @@
   body's length or more when mirrored again (`snapBacks=`, `snapMax=`), with the first few and every 50th in the log.
   Silent while the owner's status names such a menu (the Pip-Boy, the pause menu, a container, a terminal, or the
   settlement list a companion's dismissal opens, Workshop_CaravanMenu, sent as paused: their world stands still), a
-  mirrored copy is instead held still where their last state put it, mirrored as before, for up
-  to 60 s of silence (`NpcPlace::WhileSilent`, game-free and tested; `holds=` held/let go after all, `holdMax=`), and
+  mirrored copy is instead held still where their last state put it, mirrored as before, for as long as their
+  statuses keep coming, every 2 s even in a menu, and until none has come for 8 s (`STATUS_STALE`, a game that hung)
+  (`NpcPlace::WhileSilent`, game-free and tested; `holds=` held/let go after all, `holdMax=`), and
   walks on from there when their states come back: no walk of its own, no jump. The hold outlasts the menu by up to
   2 s (`RESUME_GRACE`), since the status saying it closed can land before the first state. Not one in a fight here (our player
   hit it lately, it fights our player, or the engine has it in combat): a held copy can't fight back, so that one runs
@@ -6040,7 +6041,7 @@ be one. The log, the dev channel's replies and the dedicated server stay English
 for people debugging, and a notice's log line is written from the English text (`Text::FormatEnglish`). The
 server sends its refusals in English on the wire (any server version, and a dedicated one, sends the same text);
 `Text::Reject` shows the ones this client knows in the player's language, sentence by sentence for the load order
-refusal, and anything else as it came. Arabic is not shipped (the reviewed file waits in a pull request): the game ships no Arabic font and its Scaleform text
+refusal, and anything else as it came. Arabic is not shipped (the reviewed file is on the closed pull request's branch, fix/lang-ar): the game ships no Arabic font and its Scaleform text
 fields do not shape right-to-left text. A translation's first header line says what it is: a first machine translation
 (most of them), or one reviewed against the game's own terminology in that language, with the date (German, Polish, Brazilian Portuguese; Ukrainian is a player's translation, reviewed the same way).
 

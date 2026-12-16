@@ -187,7 +187,7 @@ namespace NpcSync
 		float                                                snapBackMax = 0.0f;
 		constexpr float                                      SNAP_BACK = 64.0f;
 		// Copies held still while their owner's game was stopped by a menu instead of let go (NpcPlace::WhileSilent):
-		// how many holds, how many ran out (HELD_FOR passed, or a fight began: let go after all), and the longest.
+		// how many holds, how many ran out (their statuses stopped coming, or a fight began, so let go after all), and the longest.
 		std::uint32_t                                        holds = 0;
 		std::uint32_t                                        holdsRanOut = 0;
 		float                                                holdMax = 0.0f;
@@ -2722,17 +2722,22 @@ namespace NpcSync
 			return false;
 		}
 
-		// The friends whose status names such a menu, read once a frame for every copy gone silent (RemotePlayers::List
-		// copies the list).
-		std::vector<std::uint32_t> StoppedOwners()
+		// Each friend's menu as their status names it, and when their latest status came, read once a frame for every copy
+		// gone silent (RemotePlayers::List copies the list).
+		struct OwnerMenu
 		{
-			std::vector<std::uint32_t> stopped;
+			std::uint32_t     id = 0;
+			bool              stopped = false;  // the menu stops their game (PauseHandOff::Stopped)
+			Clock::time_point statusAt{};
+		};
+
+		std::vector<OwnerMenu> OwnerMenus()
+		{
+			std::vector<OwnerMenu> menus;
 			for (const auto& info : RemotePlayers::List()) {
-				if (PauseHandOff::Stopped(info.menu)) {
-					stopped.push_back(info.id);
-				}
+				menus.push_back({ info.id, PauseHandOff::Stopped(info.menu), info.statusAt });
 			}
-			return stopped;
+			return menus;
 		}
 
 		// Whether a copy is in a fight here (NpcPlace::WhileSilent's a_inFight): our player hit it lately (NpcHold), it
@@ -2756,7 +2761,7 @@ namespace NpcSync
 			}
 		}
 
-		// The hold ended: their states came back (a_ranOut false), or it ran out, HELD_FOR passed or a fight began here,
+		// The hold ended: their states came back (a_ranOut false), or it ran out, their statuses stopped or a fight began here,
 		// and the copy is let go to its own AI after all.
 		void EndHold(std::uint32_t a_id, std::uint32_t a_owner, Mirror& a_mirror, Clock::time_point a_now, bool a_ranOut)
 		{
@@ -2807,7 +2812,7 @@ namespace NpcSync
 
 		void UpdateMirrors(Clock::time_point a_now)
 		{
-			std::optional<std::vector<std::uint32_t>> stoppedOwners;  // read once, for the first copy gone silent
+			std::optional<std::vector<OwnerMenu>> ownerMenus;  // read once, for the first copy gone silent
 			for (auto it = mirrors.begin(); it != mirrors.end();) {
 				const auto id = it->first;
 				auto&      mirror = it->second;
@@ -2870,21 +2875,24 @@ namespace NpcSync
 				const auto lost = !latest ? NpcPlace::Lost::kSilent : NpcPlace::LostWhy(SpotOf(actor), RemoteEdits::SpotOf(latest->state), a_now - latest->received);
 				if (lost != NpcPlace::Lost::kNo) {
 					// Silent because their game is stopped by a menu: a mirrored copy is held still at their last state (Sample
-					// gives it with no speed past STALE_AFTER) rather than let go, out of a fight and for a while
-					// (NpcPlace::WhileSilent). Those a friend's game can take on are handed over by theirs meanwhile
+					// gives it with no speed past STALE_AFTER) rather than let go, out of a fight and for as long as the menu
+					// stays open (NpcPlace::WhileSilent). Those a friend's game can take on are handed over by theirs meanwhile
 					// (PauseHandOff), which ends the mirror (ApplyOwners).
 					if (lost == NpcPlace::Lost::kSilent && latest && mirror.registered == actor) {
-						if (!stoppedOwners) {
-							stoppedOwners = StoppedOwners();
+						if (!ownerMenus) {
+							ownerMenus = OwnerMenus();
 						}
 						// Held and their status no longer names the menu: their states are on their way (the status can land
 						// first), so it stays held for NpcPlace::RESUME_GRACE after it last did.
-						const bool ownerStopped = std::ranges::contains(*stoppedOwners, owner);
+						const auto menu = std::ranges::find(*ownerMenus, owner, &OwnerMenu::id);
+						const bool ownerStopped = menu != ownerMenus->end() && menu->stopped;
+						// Held while their statuses keep coming, however long the menu stays open (NpcPlace::STATUS_STALE).
+						const auto statusAge = menu != ownerMenus->end() ? a_now - menu->statusAt : Clock::duration::max();
 						std::optional<Clock::duration> sinceStopped;
 						if (mirror.heldAt && mirror.stoppedSeenAt) {
 							sinceStopped = a_now - *mirror.stoppedSeenAt;
 						}
-						if (NpcPlace::WhileSilent(ownerStopped, sinceStopped, InFight(actor, id, a_now), a_now - latest->received) == NpcPlace::Silent::kHold) {
+						if (NpcPlace::WhileSilent(ownerStopped, sinceStopped, InFight(actor, id, a_now), statusAge) == NpcPlace::Silent::kHold) {
 							NoteHold(id, owner, mirror, a_now);
 							if (ownerStopped) {
 								mirror.stoppedSeenAt = a_now;
