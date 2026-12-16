@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-16T15:50:31+00:00",
+ "updated": "2026-12-16T16:02:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2209,6 +2209,15 @@
    "stage": 7,
    "note": "",
    "pr": 282
+  },
+  {
+   "id": "9iieb",
+   "title": "Map markers sent by a friend's game are checked before everyone gets them",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.32.0",
+   "pr": 902
   },
   {
    "id": "9lw0t",
@@ -5575,6 +5584,15 @@
    "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
+   "id": "nvzi2",
+   "title": "A pickup says who took the item and where, so a far one isn't believed",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.32.0",
+   "pr": 904
+  },
+  {
    "id": "nw2s8",
    "title": "Join by address: allow list of source addresses",
    "kind": "feature",
@@ -7340,6 +7358,15 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "w51xj",
+   "title": "A friend's game can't take over an NPC that is far away from them",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.32.0",
+   "pr": 903
   },
   {
    "id": "w7kbn",
