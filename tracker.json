@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T10:05:34+00:00",
+ "updated": "2026-12-16T10:37:59+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -738,8 +738,8 @@
    "title": "A friend's strafing and walking backwards look wrong",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "A test that measures it from both games is written; the fix comes after",
+   "stage": 1,
+   "note": "Measured in a game: walking backwards in first person with the weapon away is drawn wrong. The fix is next",
    "pr": 1042
   },
   {
