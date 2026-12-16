@@ -25,6 +25,8 @@
 // - The debris's constructor already has a way out when the cell is none (it returns an effect with no model that nothing
 //   updates). Both calls of it (the debris's spawn, and a weapon's shell casing) go through a hook that names no cell when
 //   the cell has no effects node.
+//   An effect made that way is never listed, and the debris's spawn lets go of it without freeing it: 0x48 bytes and a
+//   reference on the model for each piece left out, the engine's own loss whenever it makes debris with no cell.
 // - The effect's attach is skipped when it has no node. The rest of what it does is to its own model, and its update ends it.
 // The limb is crippled all the same, and where the cell is loaded the engine does everything, as before.
 // Kept free of the game so it can be tested; CellEffects.cpp reads the cell and patches the engine.
