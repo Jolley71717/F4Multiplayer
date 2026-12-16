@@ -190,6 +190,7 @@ namespace RemotePlayers
 			bool                 seatHeld = false;       // the stand-in is held for it (Puppets::Hold)
 			bool                 seatLogged = false;     // whether it got in, or did not, was logged for this seat
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
+			Clock::time_point    statusAt{};             // when their latest status came (one comes every 2 s while their game runs, a menu open or not)
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
 			bool                 silent = false;         // their stand-in is kept, frozen, through a silence past STALE_AFTER (StandInSilence::Silent)
@@ -2858,6 +2859,7 @@ namespace RemotePlayers
 				info.state = remote.place.Where(std::optional{ remote.states.snapshots.back().state });
 			}
 			info.unreachable = remote.place.beyond;
+			info.statusAt = remote.statusAt;
 			out.push_back(std::move(info));
 		}
 		return out;
@@ -3792,6 +3794,7 @@ namespace RemotePlayers
 	{
 		if (const auto it = players.find(a_id); it != players.end()) {
 			it->second.menu = a_menu;  // Update() raises their Pip-Boy, and the tag follows (NameTag differs from shownName)
+			it->second.statusAt = Clock::now();
 		}
 	}
 

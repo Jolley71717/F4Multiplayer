@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <chrono>
+
 #include "game/Equipment.h"
 #include "game/NetSim.h"
 #include "game/RemoteEdits.h"
@@ -41,7 +43,8 @@ namespace RemotePlayers
 	// Their Pip-Boy light is on (from their status): a light follows their stand-in.
 	void SetLight(std::uint32_t a_id, bool a_on);
 	// The kind of menu they are in (Protocol::MenuKind, from their status): in the Pip-Boy their stand-in raises its own
-	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons).
+	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons). Called for each status,
+	// so it also notes when their latest came (Info::statusAt).
 	void SetMenu(std::uint32_t a_id, std::uint8_t a_menu);
 	// Their power armor state, the base form of the frame they are in and, when every game has that frame (a
 	// pre-placed one), its reference (else 0); out of it, the frame they got out of last, where it stands in their world
@@ -68,6 +71,7 @@ namespace RemotePlayers
 		RE::Actor*                           actor = nullptr;  // their stand-in, if spawned
 		std::uint8_t                         menu = 0;         // the menu they are in (Protocol::MenuKind), from their status
 		bool                                 unreachable = false;  // their latest state names a place our game does not have (NoteUnplaced)
+		std::chrono::steady_clock::time_point statusAt{};  // when their latest status came (SetMenu, called for each); none yet: the epoch
 	};
 
 	[[nodiscard]] std::vector<Info> List();
