@@ -1,7 +1,7 @@
 {
- "release": "0.31.0",
+ "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T04:54:49+00:00",
+ "updated": "2026-12-16T06:23:00+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3235,8 +3235,8 @@
    "title": "Settlements share at most 32 run-time settlers with friends (the 512 limit raised in 0.31.0 is never reached)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged. A friend now sees and can command up to 128 of your recruited settlers, tested with 93. Ships in the next patch.",
+   "stage": 7,
+   "note": "Shipped in 0.31.1.",
    "pr": 1032
   },
   {
@@ -4944,8 +4944,8 @@
    "title": "Armor and clothes a player puts on their companion don't show on the companion in a friend's game (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed, tested in game and merged. Ships in the next patch.",
+   "stage": 7,
+   "note": "Shipped in 0.31.1.",
    "pr": 1028
   },
   {
@@ -5004,8 +5004,8 @@
    "title": "Gifts in a container aren't listed when its menu opens; they appear only after a category switch",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed and merged. Your friend's list now shows every gift as the container opens.",
+   "stage": 7,
+   "note": "Shipped in 0.31.1.",
    "pr": 1031
   },
   {
