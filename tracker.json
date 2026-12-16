@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T09:48:28+00:00",
+ "updated": "2026-12-16T09:56:02+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6540,8 +6540,8 @@
    "title": "A friend's companion walks off while the friend sits in the pause menu for more than a minute",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed and reviewed; its test in the game is next",
+   "stage": 5,
+   "note": "Fixed and tested on both PCs: with the host paused for almost 2 minutes, Piper stayed put. Ships in the next release",
    "pr": 1039
   },
   {
