@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T08:05:37+00:00",
+ "updated": "2026-12-16T08:18:26+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6519,11 +6519,12 @@
   },
   {
    "id": "srt8t",
-   "title": "A friend's companion wanders off in our game during the host's long pause when a far scene holds it",
+   "title": "A friend's companion walks off while the friend sits in the pause menu for more than a minute",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "Fixed and reviewed; its test in the game is next",
+   "pr": 1039
   },
   {
    "id": "st04",
