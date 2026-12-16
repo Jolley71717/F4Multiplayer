@@ -1,7 +1,7 @@
 {
  "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-15T23:48:37+00:00",
+ "updated": "2026-12-16T00:44:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2895,6 +2895,14 @@
    "pr": 915
   },
   {
+   "id": "cjbac",
+   "title": "A friend's companion never shows up when our own story has her in a scene (Piper at the Diamond City gate)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "cjn5v",
    "title": "Joiner soft-lock: stuck in a dialogue with Codsworth (no input) after his ownership flips back and forth",
    "kind": "bug",
@@ -4928,7 +4936,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 2,
-   "note": "Reproduced on 0.31.0: the friend's copy never shows gear handed to a companion. The fix is in review, changes asked for.",
+   "note": "The first fix failed its game test: the gear arrived but was never put on. Being reworked.",
    "pr": 1028
   },
   {
@@ -5746,6 +5754,14 @@
    "id": "ou13c",
    "title": "Fusion Vehicles compatibility: the vehicle is invisible to its driver once inside, and to friends (Nexus)",
    "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "ow981",
+   "title": "A companion's gun or armor re-modded by its player keeps the old mods on the friend's copy",
+   "kind": "bug",
    "priority": 3,
    "stage": 0,
    "note": ""
