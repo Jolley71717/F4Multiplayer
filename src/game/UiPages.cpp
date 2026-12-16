@@ -1052,7 +1052,8 @@ namespace UiPages
 				nextPage.keepRow = true;
 				ShowAbout();
 			};
-			ShowDialog(Text::Get("menu.bug_report"), result.written ? Text::Format("report.written", { { "file", result.file } }) : Text::Get("report.failed"),
+			ShowDialog(Text::Get(result.written ? "menu.report_written" : "menu.bug_report"),
+				result.written ? Text::Format("menu.report_written_text", { { "file", result.file } }) : Text::Get("menu.report_failed_text"),
 				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
 		}
 
