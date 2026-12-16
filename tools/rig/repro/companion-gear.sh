@@ -21,7 +21,9 @@
 # The quick save stays on the VM, as the game keeps its quick saves. Piper stays dismissed, with the gear, in the host's world.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-PIPER=00002F1F; CELL=${CELL:-SanctuaryExt}; AWAY=${AWAY:-DiamondCityExt}  # far enough that her cell unloads (an interior keeps the cells outside it)
+PIPER=00002F1F; CELL=${CELL:-SanctuaryExt}; AWAY=${AWAY:-SunshineTidingsExt}
+# AWAY: far enough that her cell unloads (an interior keeps the cells outside it). Not Diamond City: her scene at its gate starts in
+# the friend's game, the session keeps that quest's stages, and from the next join on her copy there is in that scene and never comes
 WAIT=${WAIT:-20}; LATE=${LATE:-60}; SETTLE=${SETTLE:-45}
 LOOKS=${LOOKS:-equip shared settle save cell load off farm dismiss}
 DRESS=000FD9A8; HELMET=0011E2C8; ARM=0011D3C6; GUN=0014831C; LEATHERS=000AF0E2  # Red Dress, Combat Armor Helmet and Right Arm, Combat Shotgun; Road Leathers: hers
