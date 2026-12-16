@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T12:18:31+00:00",
+ "updated": "2026-12-16T13:45:09+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1258,11 +1258,11 @@
   },
   {
    "id": "558ts",
-   "title": "A friend's stand-in climbs out of power armor without the exit animation",
+   "title": "A friend's stand-in gets into and out of power armor without the climb animations",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": "Known shortcut (DESIGN.md): exit steps run at once; an exit animation is an improvement"
+   "stage": 3,
+   "note": "Engine read (entry and exit both run the furniture sit machine). Dev experiment PR 1047 reviewed, waiting on its rig run"
   },
   {
    "id": "55yw",
