@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T10:37:59+00:00",
+ "updated": "2026-12-16T10:40:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4838,6 +4838,14 @@
    "note": "Shipped in 0.15.1"
   },
   {
+   "id": "kqagd",
+   "title": "Fallout34 (Fallout 3 and New Vegas in Fallout 4): friends see the dialogue choice made, and its quests are shared (GH #855)",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": "Asked for on GitHub"
+  },
+  {
    "id": "kr94",
    "title": "Every player setting can be changed in the F1 menu",
    "kind": "feature",
@@ -7570,6 +7578,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Filed from live play on 0.30.0"
+  },
+  {
+   "id": "xl3ab",
+   "title": "Radio stations play the same song at the same time for everyone in the session (GH #964)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Asked for on GitHub"
   },
   {
    "id": "xl7e",
