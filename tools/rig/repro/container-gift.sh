@@ -29,12 +29,11 @@ pad() { dc "$1" "pad $2" >/dev/null; sleep 1.2; }
 count() { dc "$1" "gifts count $BOX $2"; }                            # "<box> holds N of <item>; our player M"
 in_box() { count "$1" "$2" | grep -oE 'holds [0-9]+' | cut -d' ' -f2; }
 in_pockets() { count "$1" "$2" | grep -oE 'our player [0-9]+' | cut -d' ' -f3; }
-# drawn <who>: the rows the box's list draws now, one a line. Only this read's own lines of the log (from where its objects come
-# round again): an earlier read's rows among them once passed for a list that showed both. "Item": a row of the movie not in use.
+# drawn <who>: the rows the box's list draws now, one a line. Only the log's lines since this read was asked for: an earlier read's
+# rows among them once passed for a list that showed both. "Item": a row of the movie not in use.
 drawn() {
-	dc "$1" "gfx ContainerMenu $LIST 4" >/dev/null
-	rlog "$1" 400 | grep -F "gfx: $LIST." | awk '{ o = $0; sub(/^.*gfx: /, "", o); sub(/ .*/, "", o); if (seen[o] == g + 1) { g++; n = 0 } seen[o] = g + 1; row[n++] = $0 } END { for (i = 0; i < n; i++) print row[i] }' |
-		grep -E "textField .*visible=true .*text='" | sed -E "s/.*text='(.*)' color=.*/\1/" | grep -vx Item
+	rmark "$1" drawn; dc "$1" "gfx ContainerMenu $LIST 4" >/dev/null
+	rsince "$1" drawn | grep -F "gfx: $LIST." | grep -E "textField .*visible=true .*text='" | sed -E "s/.*text='(.*)' color=.*/\1/" | grep -vx Item
 }
 # row_now <who> [list]: the selected row's name on that side (the box's by default)
 row_now() { dc "$1" "gfx ContainerMenu ${2:-$LIST} 4" >/dev/null; rlog "$1" 400 | grep -E "${2:-$LIST}\.[^ ]*textField .*text='.*' color=000000" | tail -1 | sed -E "s/.*text='(.*)' color=000000.*/\1/"; }
