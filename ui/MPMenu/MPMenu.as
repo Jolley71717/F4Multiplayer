@@ -302,7 +302,9 @@ package
 			var left:Number = a_bottom - a_top;
 			var room:Number = a_rows > 0 ? Math.max(a_height * BODY_SHARE, left - (a_rows + 0.5) * ROW_PITCH * scale) : left;
 			// The rows scroll and a hint can't, so the body scrolls instead and the longest hint fits above the panel's foot.
-			room = Math.max(ROW_PITCH * scale, Math.min(room, left - a_hintsNeed - ROW_PITCH * scale * 0.5));
+			if (a_hintsNeed > 0) {
+				room = Math.max(ROW_PITCH * scale, Math.min(room, left - a_hintsNeed - ROW_PITCH * scale * 0.5));
+			}
 			if (body.height > room) {
 				body = BodyField(a_body, bodyWidth - SCROLL_ROOM * scale, a_markdown);
 				body.autoSize = TextFieldAutoSize.NONE;
