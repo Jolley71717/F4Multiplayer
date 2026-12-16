@@ -83,7 +83,10 @@ namespace
 			}
 		}
 
-		// NpcSync's pass: the plan, then Equipment::Wear's equips (GearPlan).
+		std::set<std::uint32_t> refused;  // gives that fail here (AddInventoryItem took none)
+
+		// Equipment::LendCompanionGear's one item work: give back, lend, take off what is in the way and can be replaced, then
+		// put the owner's items on (GearPlan).
 		CompanionGear::Plan Dress(const List& a_wanted, bool a_whole = true)
 		{
 			const auto has = [&](std::uint32_t a_item) { return Has(a_item); };
@@ -91,19 +94,24 @@ namespace
 			for (const auto item : plan.giveBack) {
 				Take(item);
 			}
+			List lent;
 			for (const auto item : plan.lend) {
-				carried.insert(item);
+				if (!refused.contains(item)) {
+					carried.insert(item);
+					lent.push_back(item);
+				}
 			}
-			for (const auto item : plan.putAway) {
+			CompanionGear::Record(loan, plan, lent);
+			for (const auto item : CompanionGear::ToTakeOff(plan, a_wanted, inFrame, has, SlotsOf)) {
 				std::erase(worn, item);
 			}
-			CompanionGear::Record(loan, plan, plan.lend);
 			const auto piece = [](std::uint32_t a_item) { return a_item == T45_TORSO; };
 			for (const auto item : GearPlan::Equip(worn, a_wanted, inFrame, has, piece, SlotsOf)) {
 				Equip(item);
 			}
 			return plan;
 		}
+
 
 		// StopMirroring's give-back.
 		void GiveBack()
@@ -264,4 +272,23 @@ TEST("companion gear: a report that is not whole never strips her or gives back,
 	REQUIRE((plan.lend == List{ COMBAT_SUIT }));
 	REQUIRE((plan.putAway == List{ RED_COAT }));  // in the suit's way, so put away
 	REQUIRE(other.Wears(NEWSBOY_CAP));             // not in its way, so kept on
+}
+
+TEST("companion gear: her own coat stays on when the suit that goes in its place could not be lent, and her cap still comes off")
+{
+	auto piper = OurPiper();
+	piper.refused.insert(COMBAT_SUIT);
+	piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE });
+	REQUIRE(piper.Wears(RED_COAT));      // never bare
+	REQUIRE(!piper.Wears(NEWSBOY_CAP));  // nothing of theirs goes on her head
+	REQUIRE(piper.Wears(COMBAT_RIFLE));  // put on in the same pass as the lend
+	REQUIRE(!piper.Wears(PIPE_PISTOL));
+	REQUIRE((piper.loan.lent == List{ COMBAT_RIFLE }));
+}
+
+TEST("companion gear: the friend's items go on in the same pass that lends them, so she is never left bare")
+{
+	auto piper = OurPiper();
+	piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE, SUNGLASSES });
+	REQUIRE((std::ranges::is_permutation(piper.worn, List{ COMBAT_SUIT, COMBAT_RIFLE, SUNGLASSES })));
 }

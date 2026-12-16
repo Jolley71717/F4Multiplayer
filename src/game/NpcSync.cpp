@@ -1546,41 +1546,45 @@ namespace NpcSync
 			return !Companions::FollowsFriend(a_id) || IsOurCompanion(a_actor) || a_actor->IsDead(false);
 		}
 
-		void GiveLoanBack(RE::Actor* a_actor, std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
+		// The loan given back (its own put on again, the friend's taken out), and the copy dressed again from what it carries
+		// a frame later (dressAgainAt, then RetryWears through the wait for item work). The give-back was item work, so a Wear
+		// now would wait ItemWork::QUIET and be lost.
+		void GiveLoanBack(RE::Actor* a_actor, std::uint32_t a_id, std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
 		{
+			const bool had = !a_loan->second.Empty();
 			loanGivenBack += Equipment::GiveBackCompanionGear(a_actor, a_loan->second);
 			KeepTakenOnly(a_loan);
-		}
-
-		// Our copy of a friend's companion lent what their companion wears and ours lacks (CompanionGear.h: their Piper wore her
-		// own coat here whatever they gave her), before Wear puts it on, or its loan given back once it ends (LoanEnds). Only a
-		// whole report (one RolledGear keeps, knownRolled: NpcEquipment::rolledRead) gives back or strips: one that is not whole
-		// may lack what it wears (an inventory its game hasn't filled, an item with no ID here).
-		void LendOrGiveBack(RE::Actor* a_actor, std::uint32_t a_id, const std::vector<std::uint32_t>& a_items)
-		{
-			if (LoanEnds(a_actor, a_id)) {
-				if (const auto loan = loans.find(a_id); loan != loans.end()) {
-					GiveLoanBack(a_actor, loan);
-				}
-				return;
+			if (had) {
+				dressAgainAt[a_id] = Clock::now();
 			}
-			static const std::vector<Protocol::ItemMods> noMods;
-			const auto known = knownRolled.find(a_id);
-			const bool whole = known != knownRolled.end();
-			const auto lent = Equipment::LendCompanionGear(a_actor, loans[a_id], a_items, whole, whole ? known->second.mods : noMods);
-			loanLends += lent.lent;
-			loanGivenBack += lent.givenBack;
-			loanPutAway += lent.putAway;
 		}
 
-		// A mirrored NPC ready for item work dressed: to its owner's roll (DressRolled), else from what it carries (Wear), a
-		// friend's companion first lent what it lacks. How many equip commands it issued.
+		// A mirrored NPC ready for item work dressed: to its owner's roll (DressRolled), else from what it carries (Wear). Our copy
+		// of a friend's companion is lent what their companion wears and ours lacks and dressed in the same item work
+		// (Equipment::LendCompanionGear, CompanionGear.h: their Piper wore her own coat here whatever they gave her), and its
+		// loan is given back once it ends (LoanEnds). Only a whole report (one RolledGear keeps, knownRolled:
+		// NpcEquipment::rolledRead) gives back or strips, since one that is not whole may lack what it wears (an inventory its
+		// game hasn't filled, an item with no ID here). How many equip commands it issued.
 		std::uint32_t Dress(RE::Actor* a_actor, std::uint32_t a_id, const std::vector<std::uint32_t>& a_items)
 		{
 			if (const auto rolled = DressRolled(a_actor, a_id)) {
 				return *rolled;
 			}
-			LendOrGiveBack(a_actor, a_id, a_items);
+			const auto loan = loans.find(a_id);
+			if (!LoanEnds(a_actor, a_id)) {
+				static const std::vector<Protocol::ItemMods> noMods;
+				const auto known = knownRolled.find(a_id);
+				const bool whole = known != knownRolled.end();
+				const auto lent = Equipment::LendCompanionGear(a_actor, loans[a_id], a_items, whole, whole ? known->second.mods : noMods);
+				loanLends += lent.lent;
+				loanGivenBack += lent.givenBack;
+				loanPutAway += lent.putAway;
+				return lent.equipped;
+			}
+			if (loan != loans.end() && !loan->second.Empty()) {
+				GiveLoanBack(a_actor, a_id, loan);
+				return 0;
+			}
 			return Equipment::Wear(a_actor, a_items);
 		}
 
@@ -1615,7 +1619,7 @@ namespace NpcSync
 				// Only our mirror's. One we mirror no more was given back as we stopped (StopMirroring).
 				if (actor && mirror != mirrors.end() && mirror->second.registered == actor && LoanEnds(actor, id) && Equipment::ReadyForItems(actor, "CheckLoans")) {
 					REX::INFO("NpcSync: {:08X} is a friend's companion no longer, or dead, so what it was lent goes back", id);
-					GiveLoanBack(actor, it);
+					GiveLoanBack(actor, id, it);
 				}
 				it = next;
 			}
@@ -1649,9 +1653,12 @@ namespace NpcSync
 					continue;
 				}
 				it = wearLater.erase(it);
-				meter.Count(Dress(actor, id, gear->second));
+				const auto equips = Dress(actor, id, gear->second);
+				meter.Count(equips);
 				++gearApplied;
-				REX::INFO("NpcSync: {:08X}'s gear put on now that the engine has it ready", id);
+				if (equips != 0) {
+					REX::INFO("NpcSync: {:08X} dressed now that the engine has it ready ({} put on)", id, equips);
+				}
 			}
 		}
 

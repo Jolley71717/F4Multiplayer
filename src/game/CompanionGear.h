@@ -42,7 +42,8 @@ namespace CompanionGear
 		[[nodiscard]] bool Empty() const { return lent.empty() && putAway.empty(); }
 	};
 
-	// One pass gives back, lends and takes off. GearPlan's equips (Equipment::Wear) then put the owner's items on.
+	// One pass, in one item work (Equipment::LendCompanionGear): gives back, lends, takes off what is in the way and can be
+	// replaced (ToTakeOff), then puts the owner's items on (GearPlan::Equip).
 	struct Plan
 	{
 		std::vector<std::uint32_t> giveBack;  // lent items the owner's companion no longer wears: taken out
@@ -120,6 +121,31 @@ namespace CompanionGear
 		}
 		return plan;
 	}
+
+	// What of the plan's put-aways to take off now, after the lend and before the owner's items go on (GearPlan::Equip puts
+	// nothing over a piece of its own, so what is in the way comes off first). Never one in the slots of an item the owner's
+	// wears that our copy doesn't hold after the lend (a give that failed, one taken from her): her own pieces stay on until
+	// what goes on in their place can. a_has(item) says our copy carries one now.
+	template <class Has, class SlotsOf>
+	std::vector<std::uint32_t> ToTakeOff(const Plan& a_plan, const std::vector<std::uint32_t>& a_wanted, bool a_inFrame, Has a_has, SlotsOf a_slots)
+	{
+		Slots missing = 0;  // what the owner's fills that ours can't yet
+		for (const auto item : a_wanted) {
+			const auto slots = a_slots(item);
+			if (Dressing(slots) && !(a_inFrame && !GearPlan::InHands(slots)) && !a_has(item)) {
+				missing |= slots;
+			}
+		}
+		std::vector<std::uint32_t> out;
+		for (const auto item : a_plan.putAway) {
+			if ((a_slots(item) & missing) == 0) {
+				out.push_back(item);
+			}
+		}
+		return out;
+	}
+
+
 
 	// What a pass did, written into the loan: the plan's gives back, losses and take-offs, and a_lent, the items that went in
 	// (a give can fail).

@@ -139,11 +139,13 @@ namespace Equipment
 		std::uint32_t lent = 0;
 		std::uint32_t givenBack = 0;
 		std::uint32_t putAway = 0;
+		std::uint32_t equipped = 0;  // equips of the owner's items it issued
 	};
 
 	// Our copy of a friend's companion lent what their companion wears and ours lacks, built with their mods, and what it
 	// wears of its own that theirs does not put away (CompanionGear.h). a_loan is what is on loan to it, kept by the caller
-	// and given back with GiveBackCompanionGear before we stop mirroring it. Wear's equips put the lent items on after.
+	// and given back with GiveBackCompanionGear before we stop mirroring it. It puts the owner's items on too (what Wear does),
+	// all in one item work: a copy dressed so needs no Wear after.
 	// a_whole: the report says all it wears (NpcEquipment::rolledRead). Without it nothing is given back or stripped.
 	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole, const std::vector<Protocol::ItemMods>& a_mods);
 
