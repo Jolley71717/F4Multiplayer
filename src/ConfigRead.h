@@ -268,6 +268,8 @@ namespace Config
 				a_settings.runInBackground = detail::ParseBool(value);
 			} else if (key == "bCompassMarkers") {
 				a_settings.compassMarkers = detail::ParseBool(value);
+			} else if (key == "bTalkHud") {
+				a_settings.talkHud = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
 				a_settings.menuIcons = detail::ParseBool(value);
 			} else if (key == "bMenuBadges") {
@@ -308,6 +310,11 @@ namespace Config
 				a_settings.voiceOpenMic = detail::ParseBool(value);
 			} else if (key == "iKeyVoice") {
 				detail::ParseInt(value, a_settings.keyVoice, 16);
+			} else if (key == "iVoiceVolume") {
+				detail::ParseInt(value, a_settings.voiceVolume);
+				a_settings.voiceVolume = std::clamp<std::uint32_t>(a_settings.voiceVolume, 0, 200);
+			} else if (key == "sVoiceOutput") {
+				a_settings.voiceOutput = std::string(value);
 			} else if (key == "fVoiceRange") {
 				float range = a_settings.voiceRange;
 				const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), range);
