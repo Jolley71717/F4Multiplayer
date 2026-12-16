@@ -11,6 +11,7 @@ namespace
 	using CellEffect::Cell;
 	using CellEffect::HasNode;
 	using CellEffect::LeavesOut;
+	using CellEffect::SkipsBlast;
 
 	constexpr std::uintptr_t BASE = 0x140000000;
 }
@@ -47,6 +48,29 @@ TEST("cell effect: with no cell at all the engine's own way out is used, and not
 	CHECK(!LeavesOut(Cell{}));
 }
 
+TEST("cell effect: an explosion strikes nothing only where its cell has no physics world")
+{
+	CHECK(SkipsBlast(true, false));   // a sentry bot's leg bursting in the arena, seen from Sanctuary
+	CHECK(!SkipsBlast(true, true));   // a loaded cell: the engine's own
+	CHECK(!SkipsBlast(false, false));  // no cell: the engine skips the pass itself
+}
+
+TEST("cell effect: an explosion whose passes are skipped at every update counts once")
+{
+	CellEffect::Blasts blasts;
+	// Three legs burst together, and each explosion updates many times.
+	for (int update = 0; update < 100; ++update) {
+		for (const std::uint32_t id : { 0xFF00109Fu, 0xFF0010A0u, 0xFF0010A1u }) {
+			CHECK(blasts.New(id) == (update == 0));
+		}
+	}
+	// Many at once only push the oldest out.
+	for (std::uint32_t id = 0xFF002000; id < 0xFF002000 + 16; ++id) {
+		CHECK(blasts.New(id));
+	}
+	CHECK(blasts.New(0xFF00109F));
+}
+
 TEST("cell effect: the engine's calls, as 1.11.240 has them, are read as calls of what the guard hooks")
 {
 	// +42D6C7: E8 C4 EC 33 00, the debris's spawn calls the constructor (+76C390).
@@ -61,4 +85,12 @@ TEST("cell effect: the engine's calls, as 1.11.240 has them, are read as calls o
 	static_assert(0x771440 + CellEffect::PARTICLE_SITE.offset == 0x771609);
 	constexpr std::array<std::uint8_t, 5> ATTACH{ 0xE8, 0x62, 0x43, 0x4D, 0x00 };
 	CHECK(HookChain::CallTarget(ATTACH, BASE + 0x771609) == BASE + 0xC45970);
+	// +E267DB: E8 F0 1F 00 00, an explosion's update calls the pass that strikes (+E287D0).
+	static_assert(0xE265D0 + CellEffect::STRIKE_SITE.offset == 0xE267DB);
+	constexpr std::array<std::uint8_t, 5> STRIKE{ 0xE8, 0xF0, 0x1F, 0x00, 0x00 };
+	CHECK(HookChain::CallTarget(STRIKE, BASE + 0xE267DB) == BASE + 0xE287D0);
+	// +E2B7F7: E8 64 F1 FF FF, its first step calls the pass that looks for what it reaches (+E2A960).
+	static_assert(0xE2B7A0 + CellEffect::REACH_SITE.offset == 0xE2B7F7);
+	constexpr std::array<std::uint8_t, 5> REACH{ 0xE8, 0x64, 0xF1, 0xFF, 0xFF };
+	CHECK(HookChain::CallTarget(REACH, BASE + 0xE2B7F7) == BASE + 0xE2A960);
 }

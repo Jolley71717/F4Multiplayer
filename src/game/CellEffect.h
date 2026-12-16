@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -22,12 +23,21 @@
 // too. The game's own quests hold dozens of stages that do so, and the session runs stages in games that aren't there.
 //
 // What the guard does: nobody can see debris or an effect in a cell that isn't loaded, so neither is hung anywhere.
-// - The debris's constructor already has a way out when the cell is none (it returns an effect with no model that nothing
+// - The debris's constructor already has a way out when the cell is none (it returns an effect that is neither hung nor listed, which nothing
 //   updates). Both calls of it (the debris's spawn, and a weapon's shell casing) go through a hook that names no cell when
 //   the cell has no effects node.
 //   An effect made that way is never listed, and the debris's spawn lets go of it without freeing it: 0x48 bytes and a
 //   reference on the model for each piece left out, the engine's own loss whenever it makes debris with no cell.
 // - The effect's attach is skipped when it has no node. The rest of what it does is to its own model, and its update ends it.
+//
+// Some parts burst with an explosion too (a sentry bot's leg), placed in the same cell. It crashed the rig's host a moment
+// after the debris was mended: an Explosion's update (2236648, +E265D0) has two passes over the cell's physics world, and
+// a cell that isn't loaded has none (TESObjectCELL::GetbhkWorld is null), which neither tests before it reads +0x60 of it:
+// - the pass that strikes what stands in the blast (2236666, +E287D0: the read at +E288A6, where it crashed; the pass it
+//   calls first, 2236665, reads it unchecked too);
+// - the pass that looks for what the blast reaches (2236677, +E2A960: the read at +E2AFC6).
+// The engine's other explosion code tests the world. Both calls are skipped while the cell has no world: there is nothing
+// in it to strike. The explosion still ages and ends, so the game takes it away as it does any other.
 // The limb is crippled all the same, and where the cell is loaded the engine does everything, as before.
 // Kept free of the game so it can be tested; CellEffects.cpp reads the cell and patches the engine.
 namespace CellEffect
@@ -49,6 +59,12 @@ namespace CellEffect
 	} };
 	// The effect's attach, once its model is read (BSTempEffectParticle, +771440): +771609.
 	inline constexpr Site PARTICLE_SITE{ 2212112, 0x1C9 };
+
+	// An explosion's two passes over the cell's physics world, and the one call of each.
+	inline constexpr std::uint64_t BLAST_STRIKE = 2236666;         // what stands in the blast is struck (+E287D0)
+	inline constexpr std::uint64_t BLAST_REACH = 2236677;          // what the blast reaches is looked for (+E2A960)
+	inline constexpr Site          STRIKE_SITE{ 2236648, 0x20B };  // Explosion's update (+E265D0): +E267DB
+	inline constexpr Site          REACH_SITE{ 2236681, 0x57 };    // its first step (+E2B7A0): +E2B7F7
 
 	// The cell's 3D (a NiNode), as the effects read it for their node.
 	inline constexpr std::size_t   CHILDREN = 0x128;     // the children's array
@@ -79,4 +95,31 @@ namespace CellEffect
 	{
 		return a_cell.present && !HasNode(a_cell);
 	}
+
+	// Whether an explosion's pass is skipped: its cell has no physics world, which the pass would read through null. With no
+	// cell the engine skips the pass itself.
+	constexpr bool SkipsBlast(bool a_cell, bool a_world)
+	{
+		return a_cell && !a_world;
+	}
+
+	// The explosions already counted: a pass is skipped at every update of an explosion, and each counts once.
+	class Blasts
+	{
+	public:
+		// Whether this one is new. The last few are remembered; their ids are the game's own for things made in play.
+		constexpr bool New(std::uint32_t a_id)
+		{
+			if (std::ranges::find(ids, a_id) != ids.end()) {
+				return false;
+			}
+			ids[next] = a_id;
+			next = (next + 1) % ids.size();
+			return true;
+		}
+
+	private:
+		std::array<std::uint32_t, 16> ids{};
+		std::size_t                   next = 0;
+	};
 }

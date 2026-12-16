@@ -620,8 +620,11 @@
   away crashed when the session ran the stage there, and crashed again at every load that caught the save up with it.
   `CellEffects` (src/game/CellEffect.h) leaves both out where the cell has no such node: the two calls of the debris's
   constructor (the debris spawn's and a weapon's shell casing's) name no cell, which the constructor already has a way
-  out for, and the effect's attach (2212112 at +0x1C9) is skipped. The limb is crippled all the same
-  (`cellEffectGuard=`, `debrisLeftOut=`, `effectsLeftOut=` in `net status`).
+  out for, and the effect's attach (2212112 at +0x1C9) is skipped. A part that bursts also places an explosion there (a
+  sentry bot's leg), and two passes of an Explosion's update read the cell's physics world with no test: the strike
+  (2236666, crashed at +E288A6) and the reach (2236677, at +E2AFC6). Both calls are skipped while the cell has no world;
+  the explosion still ages and ends. The limb is crippled all the same (`cellEffectGuard=`, `blastGuard=`,
+  `debrisLeftOut=`, `effectsLeftOut=`, `blastsLeftOut=` in `net status`).
 - Quitting from workshop mode crashed at the end of `Main::Shutdown`, vanilla too (once past the music check `ExitMusic`
   mends): `HandleManager::KillSDM` destroys the references still alive, among them the workshop menu's cell-less display
   copy of the workbench (CONT 000C1AEB), and `~BGSInventoryList` (2194154, at +0x87) calls
