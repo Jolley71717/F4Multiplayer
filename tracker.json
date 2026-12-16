@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T09:22:56+00:00",
+ "updated": "2026-12-16T09:48:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3677,8 +3677,8 @@
    "title": "The host's game crashes when a robot is crippled somewhere they aren't (RobCo Battlezone)",
    "kind": "bug",
    "priority": 0,
-   "stage": 2,
-   "note": "Reproduced and the cause found; a fix is built and waits for its test in the game",
+   "stage": 5,
+   "note": "Fixed and tested on both PCs: the old version crashed 5 times out of 5, the fixed one never did. Ships in the next release",
    "pr": 1038
   },
   {
