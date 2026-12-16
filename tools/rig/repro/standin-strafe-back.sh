@@ -30,16 +30,19 @@ REPORT=$REPRO_OUT/report.txt
 : > "$REPORT"
 
 # view <who> first|third: that player's camera, by the mouse wheel until `controls` says camera=0 for first person (no key sent
-# through the dev channel switched the view on the rig, 2026-11-29: tools/rig/repro/standin-jitter.sh)
+# through the dev channel switched the view on the rig, 2026-11-29: tools/rig/repro/standin-jitter.sh). The pad is unplugged for it:
+# with a pad in, the game takes no wheel, and the third person takes ran in first person (2026-12-16).
 view() {
-	local who=$1 want=$2 i c
+	local who=$1 want=$2 i c said=1
+	dc "$who" "pad unplug" >/dev/null; sleep 1
 	for i in 1 2 3; do
 		c=$(field "$(dc "$who" controls)" camera)
-		{ [ "$want" = first ] && [ "$c" = 0 ]; } || { [ "$want" = third ] && is_int "$c" && [ "$c" != 0 ]; } && return 0
+		{ [ "$want" = first ] && [ "$c" = 0 ]; } || { [ "$want" = third ] && is_int "$c" && [ "$c" != 0 ]; } && { said=0; break; }
 		dc "$who" focus >/dev/null; dc "$who" "mouse wheel $([ "$want" = third ] && echo -120 || echo 480)" >/dev/null; sleep 1.2
 	done
-	say "[$who] could not put the camera in $want person (camera=$c): those takes run as it is"
-	return 1
+	[ $said = 0 ] || say "[$who] could not put the camera in $want person (camera=$c): those takes run as it is"
+	dc "$who" "pad stick l 0 0 100" >/dev/null; sleep 1   # the pad back in before the takes
+	return $said
 }
 weapon() { dc "$1" "draw $2" >/dev/null; sleep 1.5; }
 # stick <who> <x> <y> <ms>: the pad's left stick held that long (returns at once)
