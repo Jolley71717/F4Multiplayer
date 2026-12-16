@@ -210,7 +210,7 @@ namespace Config
 		// nothing more.
 		bool sharedWorkshopEdit = true;
 		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
-		// copy of it, once (GiftBook.h). On by default since 0.30.0.
+		// copy of it, once (GiftBook.h). On by default since 0.32.0.
 		bool containerGifts = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;

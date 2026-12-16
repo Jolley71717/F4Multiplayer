@@ -3054,7 +3054,7 @@ copy is brought to the book again; at its own piece, a take goes back in and a p
 now or as the piece next loads. `builtRefused=` counts them, `builtRefusedOld=` the answers for a move a load has since
 undone. Past the refusals' own budget a move gets no answer and stays done in that game alone. A refused take of things
 the player has used since is taken back only as far as they still have them. Shared storage keeps plugin references only: a built container is never anybody's true copy. Container
-gifts (`bContainerGifts`) go through built containers too since 0.30.0, the gift's container named by the piece's key as
+gifts (`bContainerGifts`) go through built containers too since 0.32.0, the gift's container named by the piece's key as
 here (Giving through a container, "Built containers"). Weapons, armor and personal items stay per player as anywhere
 else.
 
@@ -3835,7 +3835,7 @@ counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missin
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
 
-### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.30.0; welcome flag bit 64)
+### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.32.0; welcome flag bit 64)
 
 (src/game/GiftBook.h, src/game/Gifts.cpp; the server's side is the drops' own, common/DropStore.h.) With the host's
 `bContainerGifts` on, a weapon or armor a player puts in a container is given, as a dropped item is: it is a drop whose
