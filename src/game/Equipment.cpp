@@ -78,6 +78,11 @@ namespace Equipment
 		constexpr REL::ID GET_MARKER_USER{ 2202566 };         // TESObjectREFR::GetMarkerUser(ActorHandle&, uint, bool) (+55EA40)
 		constexpr REL::ID HAS_FREE_MARKER{ 2202569 };         // TESObjectREFR::HasFreeMarker(bool) (+55F0B0)
 		constexpr REL::ID HAS_USERS_OTHER_THAN{ 2202574 };    // TESObjectREFR::HasUsersOtherThan(Actor*, bool) (+55F5A0)
+		// The engine's own climb into a frame and out of it, for an actor whose AI runs (1.11.240, read in its code; see BeginClimbIn).
+		constexpr REL::ID SET_CURRENT_FURNITURE{ 2232440 };   // AIProcess::SetCurrentFurniture(Actor*, ObjectRefHandle&) (+D3A110): middleHigh->currentFurniture
+		constexpr REL::ID FURNITURE_MARKER_DATA{ 2232418 };   // (AIProcess*, Actor*, bool) (+D37400): the current furniture's marker, its entry point, angle, idle and subgraph
+		constexpr REL::ID FURNITURE_START{ 2232357 };         // (AIProcess*, Actor*) (+D34EB0, which calls +D34950): want to sit, the furniture subgraph, the entry idle
+		constexpr REL::ID PRELOAD_PA_ENTER{ 1398770 };        // bPreloadPAEnter:GamePlay's value (+2F2AF50): the entry's preload of the power armor graph (+989C00 -> +993130)
 		constexpr REL::ID UPRIGHT_ANGLE_COSINE{ 4796566 };    // InteractionUtils::QUprightAngleCosine's value (+30EC270)
 		constexpr std::uint32_t FURNITURE_MARKERS = 22;       // the markers a piece of furniture can have (its loops' bound)
 		// A bone the power armor skeleton has and the human one has not (Meshes\Actors\PowerArmor\CharacterAssets\
@@ -2081,6 +2086,37 @@ namespace Equipment
 		return state(a_actor->extraList.get());
 	}
 
+	namespace
+	{
+		// A frame copy made ready for a_actor to get into (SwitchIntoPowerArmor, BeginClimbIn): emptied, and given to the actor's base.
+		void PrepareFrameCopy(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, bool a_keepItems)
+		{
+			// Empty, so that what goes on is only what the actor is told to wear: the switch-in below moves the frame's items
+			// onto the actor. Emptied here and now, stack by stack, with the engine's own RemoveItem (InventoryStacks), as
+			// FrameLoans empties a lent frame's copy: the console's removeallitems empties the reference a moment after it is
+			// called, by then the switch-in had moved whatever the frame held onto the actor. A quest's item stays.
+			if (a_keepItems) {
+				// A mirror's copy, filled with its owner's pieces as it was placed (MirrorFrames): they go on with the switch-in.
+			} else if (a_frame->inventoryList) {
+				if (const auto emptied = InventoryStacks::RemoveAllBut(a_frame, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); }); emptied > 0) {
+					REX::INFO("Equipment: {} stacks taken out of frame copy {:08X} before {:08X} gets in", emptied, a_frame->GetFormID(), a_actor->GetFormID());
+				}
+			} else {
+				// Never looked into: there is nothing to take out stack by stack, and the switch-in fills it from its base's
+				// container (a loot frame's pieces) as the actor gets in. The copy was emptied as it was placed
+				// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the engine's RemoveAllItems here.
+				REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the engine's RemoveAllItems", a_frame->GetFormID(), a_actor->GetFormID());
+				InventoryStacks::MoveAll(a_frame);  // now, before the switch-in: its list made from the base and cleared
+			}
+			// The actor's own: the engine's switch-in sounds the steal alarm when the frame, or else its cell, has an owner the
+			// actor is not. It gives a frame to the NPC getting out of it in the same way.
+			static REL::Relocation<void (*)(RE::TESObjectREFR*, RE::TESForm*)> setOwner{ SET_OWNER };
+			if (const auto owner = OriginalBase(a_actor)) {
+				setOwner(a_frame, owner);
+			}
+		}
+	}
+
 	bool SwitchIntoPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, bool a_keepItems)
 	{
 		if (!a_actor || !a_frame || InPowerArmor(a_actor) || !IsPowerArmorFrame(a_frame->GetObjectReference())) {
@@ -2096,29 +2132,7 @@ namespace Equipment
 			return false;  // a stand-in's copy is always emptied: its pieces go on after (Outfit)
 		}
 		MainThread::Assert("Equipment::SwitchIntoPowerArmor");
-		// Empty, so that what goes on is only what the actor is told to wear: the switch-in below moves the frame's items
-		// onto the actor. Emptied here and now, stack by stack, with the engine's own RemoveItem (InventoryStacks), as
-		// FrameLoans empties a lent frame's copy: the console's removeallitems empties the reference a moment after it is
-		// called, by then the switch-in had moved whatever the frame held onto the actor. A quest's item stays.
-		if (a_keepItems) {
-			// A mirror's copy, filled with its owner's pieces as it was placed (MirrorFrames): they go on with the switch-in.
-		} else if (a_frame->inventoryList) {
-			if (const auto emptied = InventoryStacks::RemoveAllBut(a_frame, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); }); emptied > 0) {
-				REX::INFO("Equipment: {} stacks taken out of frame copy {:08X} before {:08X} gets in", emptied, a_frame->GetFormID(), a_actor->GetFormID());
-			}
-		} else {
-			// Never looked into: there is nothing to take out stack by stack, and the switch-in fills it from its base's
-			// container (a loot frame's pieces) as the actor gets in. The copy was emptied as it was placed
-			// (RemotePlayers' PlaceCopy), which makes its list; one without a list yet gets the engine's RemoveAllItems here.
-			REX::INFO("Equipment: frame copy {:08X} has no inventory list yet as {:08X} gets in; emptied with the engine's RemoveAllItems", a_frame->GetFormID(), a_actor->GetFormID());
-			InventoryStacks::MoveAll(a_frame);  // now, before the switch-in: its list made from the base and cleared
-		}
-		// The actor's own: the engine's switch-in sounds the steal alarm when the frame, or else its cell, has an owner the
-		// actor is not. It gives a frame to the NPC getting out of it in the same way.
-		static REL::Relocation<void (*)(RE::TESObjectREFR*, RE::TESForm*)> setOwner{ SET_OWNER };
-		if (const auto owner = OriginalBase(a_actor)) {
-			setOwner(a_frame, owner);
-		}
+		PrepareFrameCopy(a_actor, a_frame, a_keepItems);
 		// The switch-in queues the actor's model update and the frame's disable for the engine's task drain: both 3Ds held
 		// through it (Drop3D::Hold).
 		Drop3D::Hold(a_actor);
@@ -3415,5 +3429,188 @@ namespace Equipment
 	{
 		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={} menusClosedOnGone={}", seatsFreed.load(),
 			framesStoodUp.load(), refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load(), menusClosedOnGone.load());
+	}
+}
+
+// The engine's animated climb into a frame and out of it, run step by step on a puppet (the dev channel's paclimb). See
+// Equipment.h, ClimbSetUp.
+namespace Equipment
+{
+	namespace
+	{
+		struct ClimbWatch
+		{
+			std::uint32_t actor = 0;
+			std::uint32_t frame = 0;
+			std::string   last;  // the states as last logged
+		};
+		ClimbWatch climbWatch;
+
+		RE::MiddleHighProcessData* MiddleHigh(RE::Actor* a_actor)
+		{
+			return a_actor && a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+		}
+
+		// What a climb is read by, short enough to log each time it changes.
+		std::string ClimbStates(RE::Actor* a_actor)
+		{
+			const auto& state = static_cast<const RE::ActorState&>(*a_actor);
+			const auto  middle = MiddleHigh(a_actor);
+			const auto  furniture = middle ? middle->currentFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			const auto  occupied = middle ? middle->occupiedFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			return std::format("pa={} sit={} interacting={} furniture={:08X} occupied={:08X} marker={} preload={} 3d={} level={}", PowerArmorState(a_actor),
+				static_cast<int>(a_actor->DoGetSitSleepState()), static_cast<int>(state.interactingState), furniture ? furniture->GetFormID() : 0,
+				occupied ? occupied->GetFormID() : 0, middle ? static_cast<std::int32_t>(middle->currentFurnitureMarkerID) : -2, PowerArmorPreloadPending(a_actor) ? 1 : 0,
+				a_actor->Get3D() ? 1 : 0, a_actor->currentProcess ? static_cast<int>(a_actor->currentProcess->processLevel) : -1);
+		}
+
+		// The puppet a climb is run on, or an error.
+		RE::Actor* ClimbActor(RE::Actor* a_actor, std::string& a_error)
+		{
+			if (!a_actor || !Puppets::IsPuppet(a_actor)) {
+				a_error = "error: not a puppet (dev puppet <ref> first)";
+				return nullptr;
+			}
+			if (!MiddleHigh(a_actor) || !a_actor->Get3D()) {
+				a_error = "error: no middle-high process or no 3D (it must be loaded near)";
+				return nullptr;
+			}
+			return a_actor;
+		}
+	}
+
+	std::string ClimbSetUp(RE::Actor* a_actor, RE::TESObjectREFR* a_frame)
+	{
+		std::string error;
+		if (!ClimbActor(a_actor, error)) {
+			return error;
+		}
+		if (!a_frame || !IsPowerArmorFrame(a_frame->GetObjectReference()) || InPowerArmor(a_actor)) {
+			return "error: not a power armor frame, or already in one";
+		}
+		MainThread::Assert("Equipment::ClimbSetUp");
+		PrepareFrameCopy(a_actor, a_frame, false);
+		// The switch-in the climb ends in queues the actor's model update and the frame's disable for the task drain.
+		Drop3D::Hold(a_actor);
+		Drop3D::Hold(a_frame);
+		static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, RE::ObjectRefHandle*)> setFurniture{ SET_CURRENT_FURNITURE };
+		static REL::Relocation<bool (*)(RE::AIProcess*, RE::Actor*, bool)>                 markerData{ FURNITURE_MARKER_DATA };
+		auto handle = a_frame->GetHandle();
+		setFurniture(a_actor->currentProcess, a_actor, &handle);
+		// The nearest free marker of the frame's and its entry point, angle, idle and subgraph, as a furniture package picks
+		// them (+714A20 with its own flag; false takes any entry point).
+		const bool picked = markerData(a_actor->currentProcess, a_actor, false);
+		const auto middle = MiddleHigh(a_actor);
+		climbWatch = ClimbWatch{ .actor = a_actor->GetFormID(), .frame = a_frame->GetFormID() };
+		if (!picked) {
+			return std::format("error: no marker picked; {}", ClimbStates(a_actor));
+		}
+		// The puppet put at the entry point, facing as the marker has it: the package walks it there.
+		const auto point = middle->furniturePathPoint;
+		Puppets::SetTarget(a_actor, Puppets::Motion{ .position = point, .heading = middle->furnitureAngle });
+		REX::INFO("Equipment: climb set up for {:08X} into {:08X}: entry {:.0f},{:.0f},{:.0f} angle {:.1f} idle {:08X} ({})", a_actor->GetFormID(), a_frame->GetFormID(),
+			point.x, point.y, point.z, middle->furnitureAngle * 57.2958f, middle->furnitureIdle ? middle->furnitureIdle->GetFormID() : 0, ClimbStates(a_actor));
+		return std::format("entry={:.1f},{:.1f},{:.1f} angle={:.1f} idle={:08X} {}", point.x, point.y, point.z, middle->furnitureAngle * 57.2958f,
+			middle->furnitureIdle ? middle->furnitureIdle->GetFormID() : 0, ClimbStates(a_actor));
+	}
+
+	std::string ClimbStart(RE::Actor* a_actor)
+	{
+		std::string error;
+		if (!ClimbActor(a_actor, error)) {
+			return error;
+		}
+		MainThread::Assert("Equipment::ClimbStart");
+		static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*)> start{ FURNITURE_START };
+		static REL::Relocation<bool*>                                preloadEnter{ PRELOAD_PA_ENTER };
+		// Without the begin-enter's preload of the power armor graph (bPreloadPAEnter, off for this one call and put back at
+		// once), as the exit is begun without its own (RunPowerArmorExit): a preload on the loader thread crashed it before.
+		const bool was = *preloadEnter;
+		*preloadEnter = false;
+		start(a_actor->currentProcess, a_actor);
+		*preloadEnter = was;
+		return ClimbStates(a_actor);
+	}
+
+	std::string ClimbOutBegin(RE::Actor* a_actor)
+	{
+		std::string error;
+		if (!ClimbActor(a_actor, error)) {
+			return error;
+		}
+		const auto frame = PowerArmorFrameOf(a_actor);
+		if (!frame || PowerArmorState(a_actor) != 2 || PowerArmorPreloadPending(a_actor)) {
+			return std::format("error: not in a frame (state 2), or a preload loads; {}", ClimbStates(a_actor));
+		}
+		MainThread::Assert("Equipment::ClimbOutBegin");
+		static REL::Relocation<void (*)(RE::Actor*)>               begin{ BEGIN_POWER_ARMOR_EXIT };
+		static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
+		static REL::Relocation<bool*>                              preloadExit{ PRELOAD_PA_EXIT };
+		climbWatch = ClimbWatch{ .actor = a_actor->GetFormID(), .frame = frame->GetFormID() };
+		const bool was = *preloadExit;
+		*preloadExit = false;
+		begin(a_actor);
+		*preloadExit = was;
+		// Its step at its own level (4, as the engine's update calls it: +98CF80), the transfer with no preload made: state 5.
+		if (InPowerArmor(a_actor) && (PowerArmorState(a_actor) == 3 || PowerArmorState(a_actor) == 4)) {
+			step(a_actor, 4);
+		}
+		return ClimbStates(a_actor);
+	}
+
+	std::string ClimbGetUp(RE::Actor* a_actor)
+	{
+		std::string error;
+		if (!ClimbActor(a_actor, error)) {
+			return error;
+		}
+		MainThread::Assert("Equipment::ClimbGetUp");
+		a_actor->InitiateGetUpPackage();
+		return ClimbStates(a_actor);
+	}
+
+	std::string ClimbOutFinish(RE::Actor* a_actor)
+	{
+		std::string error;
+		if (!ClimbActor(a_actor, error)) {
+			return error;
+		}
+		const auto& state = static_cast<const RE::ActorState&>(*a_actor);
+		if (!InPowerArmor(a_actor) || PowerArmorState(a_actor) != 5 || static_cast<int>(state.interactingState) != 0 || PowerArmorPreloadPending(a_actor)) {
+			return std::format("error: not at state 5 with the get-up done; {}", ClimbStates(a_actor));
+		}
+		MainThread::Assert("Equipment::ClimbOutFinish");
+		static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> finish{ POWER_ARMOR_EXIT_FINISH };
+		finish(a_actor, 4);
+		Puppets::GraphRebuilt(a_actor);
+		return ClimbStates(a_actor);
+	}
+
+	std::string ClimbStatus(RE::Actor* a_actor)
+	{
+		return a_actor ? ClimbStates(a_actor) : "error: no actor";
+	}
+
+	void ClimbFrame()
+	{
+		if (!climbWatch.actor) {
+			return;
+		}
+		const auto actor = SaveGuard::LookUp<RE::Actor>(climbWatch.actor);
+		if (!actor || actor->IsDeleted() || !Puppets::IsPuppet(actor)) {
+			climbWatch = {};
+			return;
+		}
+		auto now = ClimbStates(actor);
+		if (now != climbWatch.last) {
+			REX::INFO("Equipment: climb {:08X}: {}", climbWatch.actor, now);
+			climbWatch.last = std::move(now);
+		}
+		// Switched in by the entry's graph event: the frame's 3D dropped now, in our frame, as SwitchIntoPowerArmor drops it
+		// (the switch-in queued the frame's disable for the task drain).
+		if (const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame); frame && PowerArmorState(actor) == 2 && PowerArmorFrameOf(actor).get() == frame && frame->Get3D()) {
+			frame->Set3D(nullptr, false);
+			REX::INFO("Equipment: climb {:08X}: in frame {:08X}, its 3D dropped", climbWatch.actor, climbWatch.frame);
+		}
 	}
 }

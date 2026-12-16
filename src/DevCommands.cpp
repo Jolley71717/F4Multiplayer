@@ -3395,6 +3395,45 @@ namespace DevCommands
 			return out;
 		}
 
+		// paclimb <puppetHex> setup <frameHex> | start [ai] | out | getup | finish | [status] [ai]: the engine's own animated climb into a
+		// power armor frame and out of it, a step at a time, on a puppet (`puppet` makes one; a friend's own stand-in is driven by
+		// their status each frame): Equipment::ClimbSetUp and the rest say what each step is. setup: the frame as its current
+		// furniture, its marker picked and the puppet put at the entry point. start: the furniture start, asked again until the
+		// sit state leaves 0. out: the exit begun and stepped to state 5. getup: InitiateGetUpPackage. finish: the exit's finish,
+		// once the get-up is done. With `ai` the engine's own update, AI and all, runs on it for 6 s (Puppets::AllowAI). Each
+		// answers with the states; the log has every change of them (Equipment::ClimbFrame).
+		std::string PaClimb(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || actor->IsPlayerRef()) {
+				return "error: usage: paclimb <puppetHex> setup <frameHex> | start | out | getup | finish | status [ai]";
+			}
+			const std::string_view what = args.size() > 1 ? std::string_view{ args[1] } : std::string_view{ "status" };
+			const bool             ai = std::find(args.begin(), args.end(), "ai") != args.end();
+			if (ai) {
+				Puppets::AllowAI(actor, std::chrono::milliseconds(6000));
+			}
+			if (what == "setup") {
+				const auto frame = args.size() > 2 ? LookupRef(args[2]) : nullptr;
+				return frame ? Equipment::ClimbSetUp(actor, frame) : "error: usage: paclimb <puppetHex> setup <frameHex>";
+			}
+			if (what == "start") {
+				return Equipment::ClimbStart(actor);
+			}
+			if (what == "out") {
+				return Equipment::ClimbOutBegin(actor);
+			}
+			if (what == "getup") {
+				return Equipment::ClimbGetUp(actor);
+			}
+			if (what == "finish") {
+				return Equipment::ClimbOutFinish(actor);
+			}
+			return Equipment::ClimbStatus(actor);
+		}
+
 		// seat <actorHex> <furnitureHex> [snap|activate] [ai] | seat <actorHex> stand|hold|free: sends a puppet (a stand-in, or an
 		// actor `puppet` made one) into furniture the way a friend's stand-in is sent (Puppets::Enter), stands it up
 		// (Puppets::StandUp), or holds or frees it by hand; then what the puppet's furniture state is. A friend's own stand-in
@@ -6282,6 +6321,7 @@ namespace DevCommands
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
 			Entry{ "setpos", SetPos },
+			Entry{ "paclimb", PaClimb },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },

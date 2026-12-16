@@ -2314,6 +2314,7 @@ namespace Session
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
 			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+			Equipment::ClimbFrame(); // dev channel only: a paclimb's states logged as they change
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();
