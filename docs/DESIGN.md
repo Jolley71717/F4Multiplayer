@@ -901,7 +901,13 @@
   Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
-  linked). The copy is dressed when it is mirrored (placed before the report came, loaded again after its cell unloaded)
+  linked). A friend's companion is lent what theirs wears instead (`CompanionGear.h`, `Equipment::LendCompanionGear`): what
+  they handed it is on no list of its own, and our copy had worn its own coat whatever they gave it. Ours is given what
+  theirs wears and ours lacks, built with their mods, and puts away (keeps in its pockets) what it wears of its own that
+  theirs does not. All of it goes back while it is still a mirror, as we stop mirroring it (before every save and load, at
+  the session's end, when its runner changes), and as it is their companion no longer or dies, so no save holds their gear.
+  A lent item taken from our copy (a pickpocket's take) is never lent again in the session, so a take and a save can't
+  bring a fresh one to take again. Only a whole report (`rolledRead`) gives anything back or strips it. The copy is dressed when it is mirrored (placed before the report came, loaded again after its cell unloaded)
   and when a new report comes. In a power armor frame too, in its hands only (`GearPlan::InHands`: its armor is the
   frame's, left as it is, and dressed once it is out, as the 2 s look sees it differ): a copy in a frame was left alone
   once, and kept its own roll's gun for good when it was in its frame before its dressing (an Atom Cat our game

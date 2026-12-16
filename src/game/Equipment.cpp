@@ -345,6 +345,12 @@ namespace Equipment
 		void ClearLanding();
 	}
 
+	void BeforeLoad()
+	{
+		itemWork.Forget();
+		graphWork.Forget();
+	}
+
 	void OnSessionStart()
 	{
 		ClearReached();
@@ -1449,6 +1455,135 @@ namespace Equipment
 				return a_object->GetFormID() != a_item || InventoryStacks::QuestItem(a_extra) || (a_spare && a_extra == a_spare);
 			});
 		}
+	}
+
+	namespace
+	{
+		// CompanionGear::Make for our copy as it is now: what it wears, carries and may be lent here.
+		CompanionGear::Plan CompanionPlan(RE::Actor* a_actor, const CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole)
+		{
+			const auto has = [&](std::uint32_t a_item) { return Has(a_actor, a_item); };
+			const auto lendable = [](std::uint32_t a_item) {
+				const auto form = RE::TESForm::GetFormByID(a_item);
+				return form && (form->GetFormType() == RE::ENUM_FORM_ID::kARMO || form->GetFormType() == RE::ENUM_FORM_ID::kWEAP) && !IsThrowable(form) && !IsPowerArmorPiece(form);
+			};
+			const auto known = [](std::uint32_t a_item) { return RE::TESForm::GetFormByID(a_item) != nullptr; };
+			return CompanionGear::Make(a_loan, Read(a_actor), a_items, a_whole, InPowerArmor(a_actor), has, lendable, known, SlotsOf);
+		}
+	}
+
+	std::optional<std::string> CompanionMatch(RE::Actor* a_actor, const CompanionGear::Loan* a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole)
+	{
+		if (!a_actor) {
+			return std::string("no copy");
+		}
+		const CompanionGear::Loan none{ .copy = a_actor->GetFormID() };
+		const auto&               loan = a_loan && a_loan->copy == a_actor->GetFormID() ? *a_loan : none;
+		const auto                plan = CompanionPlan(a_actor, loan, a_items, a_whole);
+		const auto                worn = Read(a_actor);
+		std::vector<std::uint32_t> off;  // the owner's that it carries and doesn't wear
+		for (const auto item : a_items) {
+			const auto slots = SlotsOf(item);
+			if (CompanionGear::Dressing(slots) && !std::ranges::contains(loan.taken, item) && Has(a_actor, item) && !std::ranges::contains(worn, item) && !(InPowerArmor(a_actor) && !GearPlan::InHands(slots))) {
+				off.push_back(item);
+			}
+		}
+		if (!plan.Changes() && off.empty()) {
+			return std::nullopt;
+		}
+		const auto list = [](const std::vector<std::uint32_t>& a_list) {
+			std::string out;
+			for (const auto item : a_list) {
+				out += std::format("{}{:08X}", out.empty() ? "" : ",", item);
+			}
+			return out.empty() ? std::string("-") : out;
+		};
+		return std::format("lend {}, give back {}, put away {}, not worn {}", list(plan.lend), list(plan.giveBack), list(plan.putAway), list(off));
+	}
+
+	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		Lent out;
+		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressCopy) || !ReadyForItems(a_actor, "LendCompanionGear")) {
+			return out;
+		}
+		out.ready = true;
+		if (a_loan.copy != a_actor->GetFormID()) {
+			a_loan = { .copy = a_actor->GetFormID(), .taken = std::move(a_loan.taken) };  // another copy, so nothing of ours is on it
+		}
+		const auto plan = CompanionPlan(a_actor, a_loan, a_items, a_whole);
+		// The whole dressing is one item work, marked once at its end and only when it did something (ItemWorkDone): a second
+		// item work in the same frame waits ItemWork::QUIET, and a pass that marks with nothing done holds the next one back.
+		// Given back first. A lent item the friend's companion stopped wearing is out before anything else goes on (RemoveItem
+		// unequips it, InventoryStacks).
+		for (const auto item : plan.giveBack) {
+			out.givenBack += TakeSome(a_actor, item, 1);
+		}
+		// Lent there and then (a_direct, AddInventoryItem, never the console's additem a moment later), built with the friend's
+		// mods (Give), so the equips below find it in its inventory.
+		std::vector<std::uint32_t> lent;
+		for (const auto item : plan.lend) {
+			Give(a_actor, item, StandInGear::ModsOf(a_mods, item), 0, true);
+			if (Has(a_actor, item)) {
+				lent.push_back(item);
+			}
+		}
+		CompanionGear::Record(a_loan, plan, lent);
+		out.lent = static_cast<std::uint32_t>(lent.size());
+		const auto has = [&](std::uint32_t a_item) {
+			const auto form = RE::TESForm::GetFormByID(a_item);
+			return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && Has(a_actor, a_item);
+		};
+		const bool inFrame = InPowerArmor(a_actor);
+		// What is in the way taken off, kept in its pockets (its own, in this game's saves), but only once what goes on in its
+		// place is held (ToTakeOff), so a give that failed never leaves it bare. GearPlan::Equip puts nothing over a piece of
+		// its own, so this comes before the equips.
+		const auto off = CompanionGear::ToTakeOff(plan, a_items, inFrame, has, SlotsOf);
+		auto       worn = Read(a_actor);
+		for (const auto item : off) {
+			++(UnequipOnCopy(a_actor, item) ? quietEquips : loudEquips);
+			std::erase(worn, item);  // planned on what we did, not on a read the engine may not have caught up with
+		}
+		out.putAway = static_cast<std::uint32_t>(off.size());
+		// The owner's items put on, as Wear does (GearPlan::Equip), without the engine's sound where it takes it (EquipOnCopy).
+		const auto piece = [](std::uint32_t a_item) { return IsPowerArmorPiece(RE::TESForm::GetFormByID(a_item)); };
+		const auto equip = GearPlan::Equip(worn, a_items, inFrame, has, piece, SlotsOf);
+		for (const auto item : equip) {
+			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
+		}
+		out.equipped = static_cast<std::uint32_t>(equip.size());
+		// A replayed throw's grenade, as Wear holds it.
+		const bool threw = !inFrame && HoldThrowable(a_actor, a_items);
+		if (out.givenBack != 0 || !lent.empty() || !equip.empty() || !off.empty() || threw) {
+			ItemWorkDone(a_actor);
+		}
+		if (plan.Changes() || !plan.lost.empty()) {
+			REX::INFO("Equipment: {:08X}, a friend's companion, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
+					  "{} of its own taken off ({} in the way, the rest kept on till what replaces it is held), and on loan now are {} lent and {} put away",
+				a_actor->GetFormID(), out.lent, plan.lend.size() - lent.size(), out.givenBack, plan.lost.size(), out.equipped, out.putAway, plan.putAway.size(), a_loan.lent.size(),
+				a_loan.putAway.size());
+		}
+		return out;
+	}
+
+	std::uint32_t GiveBackCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan)
+	{
+		if (!a_actor || a_loan.Empty() || a_loan.copy != a_actor->GetFormID()) {
+			return 0;
+		}
+		const WorkMark done{ a_actor };
+		const auto     back = CompanionGear::GiveBack(a_loan, Read(a_actor), [&](std::uint32_t a_item) { return Has(a_actor, a_item); });
+		std::uint32_t  out = 0;
+		for (const auto item : back.takeOut) {
+			out += TakeSome(a_actor, item, 1);
+		}
+		for (const auto item : back.putOn) {
+			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
+		}
+		REX::INFO("Equipment: {:08X}, a friend's companion, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
+			back.putOn.size());
+		CompanionGear::Returned(a_loan, back);
+		return out;
 	}
 
 	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given)
