@@ -1,7 +1,7 @@
 {
  "release": "0.31.0",
  "known_issues": [],
- "updated": "2026-12-16T03:51:57+00:00",
+ "updated": "2026-12-16T04:54:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3235,8 +3235,9 @@
    "title": "Settlements share at most 32 run-time settlers with friends (the 512 limit raised in 0.31.0 is never reached)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "Merged. A friend now sees and can command up to 128 of your recruited settlers, tested with 93. Ships in the next patch.",
+   "pr": 1032
   },
   {
    "id": "dy667",
