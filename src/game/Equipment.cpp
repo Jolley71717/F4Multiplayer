@@ -3446,9 +3446,9 @@ namespace Equipment
 			// The exit begun (ClimbOutBegin) and when: its step waits for the frame's 3D, at most CLIMB_STEP_WAIT.
 			std::optional<std::chrono::steady_clock::time_point> exitBegun;
 			// Sitting in the frame at state 6 since (the finish seats an actor at level 0 in its frame, +98B8C0 calling Actor vfunc
-			// 0xCD, +C62820): the get-up asked for (InitiateGetUpPackage), then the interaction exit action, then forced, each said.
+			// 0xCD, +C62820): the interaction exit action performed at once, then forced if still seated, each said.
 			std::optional<std::chrono::steady_clock::time_point> seated;
-			int                                                  getUpStep = 0;  // 0 none, 1 get-up asked, 2 exit action, 3 quick stop
+			int                                                  getUpStep = 0;  // 0 none, 2 exit action, 3 quick stop
 			std::string                                          packageSeen;    // its package as last logged while seated
 		};
 		ClimbWatch climbWatch;
@@ -3657,11 +3657,10 @@ namespace Equipment
 		// its frame (sit 3, interacting): ExtraPowerArmor (0xBB) goes, state 7, only once it stands up out of that furniture.
 		// An NPC's get-up is a package (InitiateGetUpPackage, Actor vfunc 0xF9 at +C81A00, ID 2230001: a created package of
 		// type 0x1A at the furniture, which PutCreatedPackage, vfunc 0xFA at +C81C00, sets as its run-once package; the player's
-		// own get-up, vfunc 0xF9 at +D5DA90, calls the same) and a package runs only with the AI let run. Rig run 2 asked for it
-		// with the AI let run and nothing moved in 6 s, so this run says whether the package was taken and stays (PackageNow,
-		// logged as it changes), and tries the furniture's exit action too. Each step said, CLIMB_GETUP_WAIT apart: the get-up
-		// asked with the AI let run, then ActionInteractionExit performed, then StopInteractingQuick (+CDBFA0, ID 2231227: no
-		// animation, ExtraPowerArmor taken off).
+		// own get-up, vfunc 0xF9 at +D5DA90, calls the same). Rig run 3: she had that package already and it moved nothing,
+		// while the furniture's exit action (ActionInteractionExit) got her out every round. So, once seated: that action at
+		// once with the AI let run (her package logged as it changes, PackageNow), and if she is still seated 2 * CLIMB_GETUP_WAIT
+		// later, StopInteractingQuick (+CDBFA0, ID 2231227: no animation, ExtraPowerArmor taken off).
 		if (climbWatch.exitBegun && PowerArmorState(actor) == 6 && actor->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting) {
 			const auto clock = std::chrono::steady_clock::now();
 			if (!climbWatch.seated) {
@@ -3669,20 +3668,16 @@ namespace Equipment
 			}
 			const auto since = clock - *climbWatch.seated;
 			if (climbWatch.getUpStep == 0) {
-				climbWatch.getUpStep = 1;
-				Puppets::AllowAI(actor, 2 * CLIMB_GETUP_WAIT);
-				// The get-up's own gates (+C81A00): the player's +0xB6C (D54B90, ID 2232886) not set, level 0, not dead or dying.
-				const auto before = PackageNow(actor);
-				actor->InitiateGetUpPackage();
-				climbWatch.packageSeen = PackageNow(actor);
-				REX::INFO("Equipment: climb {:08X}: seated in the frame at state 6: get-up package asked, the AI let run {} s: before {}; after {}; dead={}", climbWatch.actor,
-					2 * CLIMB_GETUP_WAIT.count() / 1000, before, climbWatch.packageSeen, actor->IsDead(false));
-			} else if (climbWatch.getUpStep == 1 && since > CLIMB_GETUP_WAIT) {
+				// At once: the get-up package is already hers then (run 3: FINISH's seat left a type 1A run-once package, which
+				// did nothing in 5 s), and the furniture's exit action got her out every round, 3.4 s later, with no quick stop.
+				// The AI is let run all the while, as it was then.
 				climbWatch.getUpStep = 2;
+				Puppets::AllowAI(actor, 2 * CLIMB_GETUP_WAIT);
+				climbWatch.packageSeen = PackageNow(actor);
 				const auto action = RE::TESForm::GetFormByID<RE::BGSAction>(INTERACTION_EXIT);
 				const bool taken = action && actor->PerformAction(action, nullptr);
-				REX::INFO("Equipment: climb {:08X}: still seated: the interaction exit action {}: {}; {}", climbWatch.actor, !action ? "not found" : taken ? "taken" : "not taken",
-					ClimbStates(actor), PackageNow(actor));
+				REX::INFO("Equipment: climb {:08X}: seated in the frame at state 6: the interaction exit action {}, the AI let run {} s: {}; {}", climbWatch.actor,
+					!action ? "not found" : taken ? "taken" : "not taken", 2 * CLIMB_GETUP_WAIT.count() / 1000, ClimbStates(actor), climbWatch.packageSeen);
 			} else if (climbWatch.getUpStep == 2 && since > 2 * CLIMB_GETUP_WAIT) {
 				climbWatch.getUpStep = 3;
 				actor->StopInteractingQuick(true, false, true);
