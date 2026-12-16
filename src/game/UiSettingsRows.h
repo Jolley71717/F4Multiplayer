@@ -25,8 +25,8 @@ namespace UiSettingsRows
 	// The pages. The first five are the player's own (Settings), the rest the rules of a session hosted (Session options).
 	enum class Page : std::uint8_t
 	{
+		kVoice,     // first, as the one players change most while they play
 		kSeeing,    // what the player sees of friends
-		kVoice,
 		kTogether,  // how the player's game treats friends
 		kSharing,   // what the player's game shares (each game's own switch)
 		kGame,
@@ -35,7 +35,7 @@ namespace UiSettingsRows
 		kRulesDown,
 		kRulesLoot,
 	};
-	inline constexpr std::array<Page, 5> OWN_PAGES{ Page::kSeeing, Page::kVoice, Page::kTogether, Page::kSharing, Page::kGame };
+	inline constexpr std::array<Page, 5> OWN_PAGES{ Page::kVoice, Page::kSeeing, Page::kTogether, Page::kSharing, Page::kGame };
 	inline constexpr std::array<Page, 4> HOST_PAGES{ Page::kRulesSession, Page::kRulesCombat, Page::kRulesDown, Page::kRulesLoot };
 
 	[[nodiscard]] constexpr bool IsHost(Page a_page)
