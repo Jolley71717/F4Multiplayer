@@ -1,7 +1,7 @@
 {
  "release": "0.31.1",
  "known_issues": [],
- "updated": "2026-12-16T09:56:02+00:00",
+ "updated": "2026-12-16T10:05:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5103,8 +5103,8 @@
    "title": "The menu's bug report box and About page look rough",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "A fix is built and waits for a look in the game",
+   "stage": 5,
+   "note": "Checked in a game: the bug report and Join by address boxes are easy to read. Ships in the next release",
    "pr": 1041
   },
   {
