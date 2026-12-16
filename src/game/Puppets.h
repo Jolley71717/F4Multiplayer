@@ -89,6 +89,17 @@ namespace Puppets
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
+	// The actor's movement step hooked at its one call (+C66160 -> +C66910), after its bytes are checked; at load, before
+	// any actor job runs. Without it puppetdrive move stays off.
+	void InstallMoveStep();
+	// Whether a live puppet is moved by the engine's own movement step with our step (EngineDrive.h) instead of put on its
+	// path every frame, its swim started and stopped by the engine's own call. Off by default. False: not hooked, refused.
+	// Dev: puppetdrive move on|off. Any thread.
+	bool SetEngineDriven(bool a_on);
+	[[nodiscard]] bool GetEngineDriven();
+	// Its counts for the status line and puppetdrive: frames moved by the engine, corrected, snaps (stall/far/up), placed for
+	// the air and for the graph, the worst error, swim starts and stops. Empty while off and nothing was moved, unless a_always.
+	[[nodiscard]] std::string DescribeEngineDriven(bool a_always);
 	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kEvents by default). Dev: puppetlegs.
 	// Any thread.
 	void SetLegs(GraphChannels::Legs a_legs);
@@ -237,6 +248,10 @@ namespace Puppets
 		float         channelSpeed = -1.0f;
 		std::uint32_t actionsQueued = 0;
 		float         engineWay = -1.0f;
+		// Moved by the engine (mode 3), the body's real step since the update before in its own frame (+x right, +y ahead),
+		// units: against engine.askedX/askedY, what was asked of the movement call. 0 on any other row.
+		float         realX = 0.0f;
+		float         realY = 0.0f;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();
@@ -338,6 +353,8 @@ namespace Puppets
 	// animates it, and one waiting to get in, or left beside it, stands where it is. Nor is its do-nothing package renewed
 	// meanwhile (a new package can make the engine walk an actor out of its furniture). Its target is still kept.
 	void Hold(RE::Actor* a_actor, bool a_hold);
+	// Whether a puppet is held now (Hold): by its furniture, or by a kill move played on it (KillMoveSync). Main thread.
+	[[nodiscard]] bool IsHeld(const RE::Actor* a_actor);
 
 	// The ways a puppet is sent into furniture, tried in this order, in rounds (StandInSeat::SnapNext, MAX_TRIES).
 	enum class Entry

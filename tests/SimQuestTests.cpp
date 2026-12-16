@@ -1304,7 +1304,7 @@ TEST("sim quests: Kellogg's memory shows no objective, and its stages still reac
 	CHECK(host.Quests().moved == 5);  // 160, 170, 200, 300 and MQ203 10: in the host's own game
 	// Bob isn't pulled in: no stage of the way in is set in his game (SOLO), live, beside the host or not.
 	CHECK(bob.Quests().moved == 0);
-	for (const std::uint16_t stage : { 160, 170, 200, 300 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 160, 170, 200, 300 }) {
 		CHECK(!bob.Quests().Has(MQ202, stage));
 	}
 	CHECK(!bob.Quests().Has(MQ203, 10));

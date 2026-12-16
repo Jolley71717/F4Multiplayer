@@ -1,0 +1,183 @@
+#pragma once
+
+#include "PexReader.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// What a quest is made of, as the quest classifier (QuestClassifier.h) reads it: the quests (type, flags, start-up
+// stages, the forms their scripts' properties hold), their stage fragments, the scripts (what each extends, its
+// variables' types) and their functions' code, the scenes a script starts, the scripts attached to one quest only, and
+// the factions by editor ID. Game-free: in the game it is filled from the loaded forms and the scripts' .pex
+// (src/game/QuestClassifierGame.cpp); the tests fill it from text in the format below.
+//
+// Three kinds of text use it. The full facts, which tools/questscan.ps1 -Facts records from the game's own files with its
+// verdicts on them: they hold the game's script code as the walk reads it, so they stay on the machine that has the game
+// (the tests record them into the build folder) and never go in the repository. The committed verdicts
+// (tests/data/QuestVerdicts.txt, questscan -Facts -Verdicts): quest lines and verdict blocks only, each with the calls its
+// stage reaches, unordered. And made-up quests the tests write. One fact a line:
+//   facts 1
+//   quest <form> <editor ID> <type> <flags hex> <start-up stages, or ->
+//   prop <quest form> <name> <forms, or ->
+//   script-quest <script> <quest form>        the one quest a script is attached to
+//   faction <form> <editor ID>
+//   scene <form> <editor ID> <quest form or -> <fragment script or -> <stages its phases set, or ->
+//   script <name> <parent or ->               followed by its type and function lines
+//   type <variable> <type>
+//   function <state or -> <name>              followed by its param, local and i lines
+//   param <name> <type> / local <name> <type> / i <op> <args...>   (Reduce: what the walk reads of an instruction)
+//   fragment <quest form> <stage> <script> <state or -> <function>
+//   verdict <file> <form ID> <stage> ... end  what questscan says of the stage:
+//     call <call> <forms, or -> / moves <chain> / wait <tenths> / hostile-chain <chain> / hostile <faction form> <call> <how>
+// A form is 8 hex digits, the file in the top byte (StageRules::File for the four masters). '#' starts a comment line.
+namespace QuestFacts
+{
+	using Form = std::uint32_t;
+
+	// ASCII, case ignored: Papyrus names are
+	struct CaseLess
+	{
+		using is_transparent = void;
+		bool operator()(std::string_view a_left, std::string_view a_right) const;
+	};
+	bool Same(std::string_view a_left, std::string_view a_right);
+
+	template <class T>
+	using ByName = std::map<std::string, T, CaseLess>;
+
+	// An instruction as the walk reads it: Pex::Instr with its arguments held, not viewed.
+	struct Instr
+	{
+		std::uint8_t             op = 0;
+		std::vector<std::string> args;
+	};
+
+	struct Function
+	{
+		std::string              script;
+		std::string              state;
+		std::string              name;
+		std::vector<std::string> params;
+		ByName<std::string>      types;  // its parameters' and locals'
+		std::vector<Instr>       code;
+	};
+
+	struct Script
+	{
+		std::string                  name;
+		std::string                  parent;  // "" none
+		ByName<std::string>          types;   // its variables' and properties'
+		std::vector<const Function*> functions;  // in every state, in the .pex's order
+		ByName<const Function*>      first;      // by name, the first of each: what a call finds
+	};
+
+	struct Quest
+	{
+		Form                                         form = 0;
+		std::string                                  editorId;
+		int                                          type = -1;
+		std::uint16_t                                flags = 0;
+		std::vector<int>                             startup;
+		ByName<std::vector<Form>>                    properties;
+		std::map<int, std::vector<const Function*>> fragments;  // by stage
+		// the scripts bound to it, by name: the game's facts only (a fixture's fragments come with their quest); one of them in
+		// World::unread makes a verdict that reaches the quest unknown, as its fragments may be in it
+		std::vector<std::string> scripts;
+	};
+
+	struct Scene
+	{
+		Form             form = 0;
+		std::string      editorId;
+		Form             quest = 0;  // 0 none
+		std::string      script;     // its fragments' script, "" none
+		std::vector<int> stages;     // of its quest, that its phases set
+	};
+
+	struct World
+	{
+		World() = default;
+		World(World&&) = default;
+		World& operator=(World&&) = default;
+		World(const World&) = delete;  // its scripts and quests point into its functions
+		World& operator=(const World&) = delete;
+
+		std::deque<Function>  functions;  // owns them
+		std::map<Form, Quest> quests;
+		ByName<Script>        scripts;
+		ByName<Form>          scriptQuests;
+		std::map<Form, Scene> scenes;
+		ByName<Form>          factions;
+		ByName<Form>          questsByEditorId;  // the first quest of each editor ID (Index fills it)
+		ByName<Form>          scenesByEditorId;
+		std::set<Form>        factionForms;
+		// scripts the game named that could not be read (no file, or not a .pex): a call into one is not followed, so a verdict
+		// that meets one is unknown
+		std::set<std::string, CaseLess> unread;
+		// whether the scenes are here with their fragments and the stages their phases set (the fixtures); false for the game's
+		// facts, which have none yet: a scene a stage starts then makes its verdict unknown
+		bool scenesRead = true;
+		// whether the quests' scripts are known (the fixtures read them from the plugins); false for the game's facts gathered
+		// before the engine bound any: every stage a verdict reaches is then unknown
+		bool scriptsBound = true;
+
+		const Quest*  QuestOf(Form a_form) const;
+		const Quest*  QuestByEditorId(std::string_view a_editorId) const;
+		const Script* ScriptOf(std::string_view a_name) const;
+		const Scene*  SceneOf(Form a_form) const;
+		const Scene*  SceneByEditorId(std::string_view a_editorId) const;
+
+		// questsByEditorId and scenesByEditorId from the quests and scenes (Parse calls it; the game's facts too)
+		void Index();
+	};
+
+	// What questscan said of a stage (the fixture's verdict lines).
+	struct Recorded
+	{
+		Form                       quest = 0;
+		int                        stage = 0;
+		std::optional<std::string> moves;
+		int                        wait = 0;
+		std::optional<std::string> hostileChain;
+		std::vector<std::string>   hostile;  // "<faction form> <call> <how>"
+		std::vector<std::string>   calls;    // "<call> <forms, or ->": what the stage reaches (the committed verdicts only)
+	};
+
+	struct Fixture
+	{
+		World                 world;
+		std::vector<Recorded> verdicts;  // in the order questscan judged them
+	};
+
+	// The most bytes AddScript holds for each byte of a script's file (plus 64 KB): an argument of three bytes in the file is
+	// a string held (its object and its text), so the base game's scripts hold at most 12 times their files (the local parity
+	// test prints it); one made to name a long string over and over would hold thousands of times it.
+	inline constexpr std::size_t kHeldPerByte = 48;
+
+	// a_script's objects into a_world as script lines would put them, each with its functions as function lines (each
+	// object of the file as a script); false, and nothing added (a_error says why), for a file with two objects of one name
+	// or whose objects and functions, held, would take more than kHeldPerByte times its size (or a_most bytes, if fewer). a_held:
+	// the bytes it counted.
+	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held = nullptr,
+		std::size_t a_most = static_cast<std::size_t>(-1));
+
+	// The fixture in a_text, or nothing (a_error says which line is wrong). a_scripts: scripts read from .pex files, put in
+	// the world by AddScript before the lines are read; a_text names their functions in its fragment lines.
+	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error, std::span<const Pex::Script> a_scripts = {});
+
+	// An instruction as the fixture keeps it (questscan's FactScan.Instr): every argument of the ops the walk reads (not,
+	// assign, cast, cmp_eq, the jumps, the calls, return, propget), only the first of any other; a string as "#<hash>".
+	Instr Reduce(const Pex::Instr& a_instr);
+	Instr Reduce(const Instr& a_instr);
+
+	// A string literal's hash as the fixture writes it: FNV-1a of its lower-cased ASCII, "\"#xxxxxxxx\"".
+	std::string HashString(std::string_view a_quoted);
+}

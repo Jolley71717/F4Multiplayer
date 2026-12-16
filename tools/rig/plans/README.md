@@ -50,7 +50,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | line | meaning |
 |---|---|
 | `title <text>` | what the plan tests |
-| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
+| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes); `--run <id>` on a `build.yml` run's build, `--release <version>` on a locked release (the regression gate). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
 | `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
 | `restore <version>` | the release put back afterwards: `latest` (the default) is the newest release in `releases.lock` |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
@@ -108,6 +108,91 @@ Known traps:
 - Some `net status` counters print only once the friend has moved this session.
 - A repro script's own `REPRO:` verdict can disagree with its lines. Check the lines, not the verdict.
 - The host's Saves folder is the player's own: a plan never saves on the host.
+
+## The regression gate
+
+`tools/rig/baseline.sh` runs one plan twice on the rig: once on the last good release, then once on a candidate build. It
+compares the two result tables check by check and blocks on regressions. Running and judging it needs no person and no AI.
+
+```bash
+bash tools/rig/baseline.sh run 971                  # PR 971's build against the newest release in releases.lock
+bash tools/rig/baseline.sh run run:12345678901      # a build.yml run's build (a bare number of 7 digits or more is a run id)
+bash tools/rig/baseline.sh run pr:971 --base v0.29.10 --plan baseline   # another base release, another plan
+bash tools/rig/baseline.sh compare <dir>/base <dir>/cand   # the diff again, offline, from two saved runs: no rig, no game
+```
+
+Like `runplan.sh`, it runs on the PC that hosts the rig. A run:
+
+1. fetches and checks both builds before it takes the rig (`runplan.sh --fetch-only`). The base release's zip is checked
+   against `releases.lock` and GitHub's digest. The candidate's files are checked against the hashes its `build.yml` run
+   printed, and only the repository owner's own PRs are accepted;
+2. takes the rig once for both runs (`rigq.sh take baseline-<candidate>`) and frees it at the end, whatever happens;
+3. runs the plan (default `plans/baseline.plan`) with the base release (`runplan.sh --release`), then with the candidate
+   (`--run` or `--pr`). Both runs use `--held` and their own folder. Each run backs up and restores the inis, sessions and
+   saves and puts the release back, as every `runplan.sh` run does. Both runs use the same plan, cell, placements, walks,
+   fuzz seed and repro time cap (`REPRO_CAP=1200`). If the base run's put back fails, the gate stops there;
+4. gathers both result tables: `runplan.sh`'s own, and those of the scripts its steps ran (`smoke.sh`'s folders, a repro
+   script's `REPRO:` line). It diffs them with `baseline.awk`;
+5. runs each plan step with an INCONCLUSIVE check once more on both builds, in a plan of only those steps, and judges those
+   checks again from the rerun;
+6. writes `$STAGE/baseline/<date>-<candidate>/report.md` and prints the verdict as its last line:
+   `GATE: PASS|FAIL <n> regressions, <n> fixed, <n> inconclusive`. The exit code is 0 for PASS and 1 for anything else,
+   including a gate that could not run (the GATE line says why).
+
+The folder holds `base/` and `cand/`, each with these files:
+
+- `run/`: the `runplan.sh` folder;
+- `sub/`: the gathered script results;
+- `checks.tsv` and `metrics.tsv`;
+- `run.txt` and `runplan.rc`;
+- `rerun/`, when there was a rerun.
+
+Next to them are `diff.tsv` (every check and metric with its verdict), `rerun.plan` and `report.md`.
+
+### What each verdict means
+
+A check is one name in a step. A name recorded more than once counts as one check: FAIL if any row failed; RIG if no row
+passed or warned; otherwise WARN or PASS. 8-hex-digit reference ids in a name are ignored. HEAL and VOID rows are left out, and so
+are the install and put back sections.
+
+| base → candidate | verdict | counts |
+|---|---|---|
+| PASS → FAIL, PASS → WARN, WARN → FAIL | REGRESSION | blocks the gate |
+| not in the base → FAIL | REGRESSION | blocks the gate |
+| FAIL → PASS, FAIL → WARN | FIXED | said in the verdict |
+| RIG on either side, or not made by the candidate | INCONCLUSIVE | rerun once, then counted |
+| FAIL → FAIL | STILL-FAILING | said, not counted |
+| WARN → PASS | BETTER | said, not counted |
+| not in the base → PASS, WARN or RIG | NEW | said, not counted |
+| the same | SAME | listed in diff.tsv |
+
+The metrics come from what the checks print. `baseline.tol` gives each metric's tolerance:
+`<metric> <worse: up|down> <abs> <rel %>`. A candidate worse than the base by more than the larger of `abs` and `rel %` of
+the base's value is a REGRESSION. A candidate exactly at the tolerance is SAME. A candidate better by more than it is
+IMPROVED, which is said but not counted. A metric on one side only is MISSING, and one with no line in `baseline.tol` is
+UNCHECKED.
+
+| metric | where it comes from | tolerance |
+|---|---|---|
+| `lag_ms` | smoke's movement trace, each way (`movement ...: lag`) | 60 ms or 25 % |
+| `jitter_p95_pct` | `standin-jitter.sh`'s drawn stand-in, step speed off its average, p95, per leg | 10 or 30 % |
+| `snapBacks` | the snaps: `net status` `snapBacks=` of each game, at the end (`baseline.sh counters`) | 2 or 50 % |
+| `graphResyncs` | graph out of step: `net status` `graphResyncs=` of each game, at the end | 3 or 50 % |
+| `warn_per_min` | `[W]` lines of the steps' log checks, both games, per minute of steps | 2 or 50 % |
+| `crash_count` | the new crash logs `runplan.sh`'s end check names | 0 |
+| `frame_p50_ms`, `frame_p99_ms` | smoke's `perf after <step>` rows (frame time), each game | 0.15 / 0.5 ms or 50 % |
+
+The gate is FAIL on any regression. It is also FAIL when no check was made on both sides, and when more than
+`inconclusive_max` checks (3) are still INCONCLUSIVE after the rerun. Otherwise it is PASS. An INCONCLUSIVE check was not
+compared, so read the report's list before trusting a PASS that has some. The tolerances are loose on purpose: tighten one
+once a few reports show how much it moves between two runs of the same build.
+
+`plans/baseline.plan` is the gate's default plan: join, the movement trace, the stand-in jitter course, combat, workshop,
+quests, fuzz, and the VM's quick save and load. A whole run should take about 25 minutes per build; that is an estimate, not
+yet timed on the rig. A plan without a `pr` line runs only with `--pr`, `--run` or `--release`.
+
+`bash tools/rig/assert.sh selftest` tests the gathering and the diff on made-up result files, with no game and no VM. It
+covers every transition, each tolerance edge, the rerun and the gate's reasons.
 
 ## What goes on the rig
 

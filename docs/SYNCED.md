@@ -29,7 +29,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Getting hit by enemies | Partly | An enemy that a friend's game runs hurts you through their game. You lose the health (scaled by your own difficulty), but your perks and legendary armor effects don't count against that hit, and it does no limb damage, radiation or stagger. |
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. |
-| Dying | Your own | Dying loads your own last save. The host can have everyone autosave as they go down (`bSaveOnDown`). |
+| Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
 | Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
@@ -115,7 +115,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Buttons, switches, levers | Synced | A friend's press is made in your game by their stand-in. |
 | Time of day | Synced | Everyone follows the host's clock. |
 | Sleeping and waiting | Partly | The host's sleep or wait moves everyone's clock on. A friend who sleeps or waits is brought back to the host's time of day. |
-| Weather | Synced | The host's, while you're outside in the same land as the host. |
+| Weather | Synced | The host's, while you're outside in the same weather region as the host (the Glowing Sea, the Commonwealth, the coast's fog; where none can be read, within about 3 cells of the host): it changes when the host's does, as slowly (a radiation storm too), and your own game doesn't start other weather meanwhile. Elsewhere your own region's weather, and walking into the host's region your sky changes to its weather. |
 | Cars, barrels, fuel tanks, gas pumps | Synced | Blow up once and stay wrecked in every game. Wrecks from before the session stay as each save has them. Gas canisters aren't shared yet. |
 | Traps | Synced | Mines, tripwires, gun, grenade, flame, arc and radiation traps, IEDs, Far Harbor's bear traps: set off, disarmed or taken for everyone. The XP for disarming is the disarmer's. |
 | Mines | Synced | A mine already in the world that a friend sets off beeps the whole countdown in every game. A mine picked up is gone for everyone. |
@@ -161,7 +161,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Giving an item | Synced | Drop it from your Pip-Boy near a friend: it moves from your game to theirs with its mods, legendary effect and name, and only one of you can take it. |
 | What can't be given | Not yet | Keys, notes, holotapes, books, bobbleheads, magazines, quest items, items a mod made while playing, and an item you found lying in the world and picked up before the session (or before your last load). Things you looted, bought or crafted can be given whenever you got them. |
-| Giving through a container | Partly | Weapons and armor put in a container stay in your game, unless the host turns on `bContainerGifts` (experimental, off by default). Ammo, aid and junk in a container are shared loot anyway. |
+| Giving through a container | Yes | Weapons and armor put in a container (one a player built too) are given to whoever takes them first, with the host's `bContainerGifts` (on by default). A built container scrapped while it holds one leaves it on the ground. Ammo, aid and junk in a container are shared loot anyway. |
 | Caps | Partly | Put them in a container for a friend (caps can't be dropped). |
 | Trading with a friend | Not yet | You can't talk to, trade with or hand things to a friend's stand-in. |
 | Weapon racks (Contraptions) | Partly | Friends see the weapons on your racks where their game has the same rack, but can't take them. |

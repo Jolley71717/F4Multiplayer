@@ -91,12 +91,14 @@ namespace MotionDrive
 	};
 
 	// How an update moved a puppet (the dev probe's mode column): put on its path by placing (the place drive, or a stand-in
-	// switching frames), glided, or put on its path while gliding (its first frame, a stall, far off, a new space).
+	// switching frames), glided, put on its path while gliding (its first frame, a stall, far off, a new space), or moved by
+	// the engine with our step (puppetdrive move on).
 	enum class Moved : std::uint8_t
 	{
 		kPlaced = 0,
 		kGlided = 1,
 		kGlidePlaced = 2,
+		kEngine = 3,  // moved by the engine's own movement step with our step (EngineDrive.h, puppetdrive move on)
 	};
 
 	inline Moved MovedBy(bool a_glide, const Step& a_step)

@@ -392,23 +392,6 @@ namespace Conversations
 			return RE::BSResource::GetOrCreateStream(a_path.c_str(), stream) == RE::BSResource::ErrorCode::kNone && stream;
 		}
 
-		// The voice file of a response of an info, said in a voice ("" if its plugin or the voice has no usable name).
-		std::string FileOf(const RE::TESTopicInfo* a_info, const RE::BGSVoiceType* a_voice, std::uint8_t a_response, std::string_view a_extension = "fuz")
-		{
-			const auto file = a_info->GetFile(0);  // the plugin that made the info: its recordings are under that plugin's name
-			const char* voice = a_voice->formEditorID.c_str();
-			if (!file || !voice) {
-				return {};
-			}
-			return VoicePath::Build(file->GetFilename(), voice, VoicePath::LocalId(a_info->GetFormID(), file->IsLight()), a_response, a_extension);
-		}
-
-		struct Resolved
-		{
-			const RE::TESTopicInfo* info = nullptr;  // the info whose recording it is (the line's own, or the one it shares)
-			std::string             path;            // its voice file, "" if the game has none
-		};
-
 		// The plugin a form id belongs to, by its load index (a light plugin's by its FE index), or null when none loaded
 		// here has it.
 		const RE::TESFile* FileOfId(std::uint32_t a_formId)
@@ -423,6 +406,32 @@ namespace Conversations
 			return handler->LookupLoadedModByIndex(static_cast<std::uint8_t>(a_formId >> 24));
 		}
 
+		// Whether the plugin that made the form of this id is the game's own. By the id, not by the form's files: a quest's
+		// dialogue is read in as the quest needs it, and an info a mod changes then names that mod as its first file (GetFile(0)
+		// the mod), so the game's own line with its recording in the game's archive was refused (the rig, 2026-12-09: the
+		// host's StartMeUp.esp, Codsworth's MQ102 lines and the friend's own lines to him silent in the host's game).
+		bool OfficialById(std::uint32_t a_formId)
+		{
+			return (a_formId >> 24) != 0xFF && Official::IsOfficialFile(FileOfId(a_formId));
+		}
+
+		// The voice file of a response of an info, said in a voice ("" if its plugin or the voice has no usable name).
+		std::string FileOf(const RE::TESTopicInfo* a_info, const RE::BGSVoiceType* a_voice, std::uint8_t a_response, std::string_view a_extension = "fuz")
+		{
+			const auto file = FileOfId(a_info->GetFormID());  // the plugin that made the info (its id's): its recordings are under its name
+			const char* voice = a_voice->formEditorID.c_str();
+			if (!file || !voice) {
+				return {};
+			}
+			return VoicePath::Build(file->GetFilename(), voice, VoicePath::LocalId(a_info->GetFormID(), file->IsLight()), a_response, a_extension);
+		}
+
+		struct Resolved
+		{
+			const RE::TESTopicInfo* info = nullptr;  // the info whose recording it is (the line's own, or the one it shares)
+			std::string             path;            // its voice file, "" if the game has none
+		};
+
 		// The voice file of a friend's line, resolved by us from what the line names: only the game's
 		// own infos and voice types (Official.h), as for everything said or set from a friend's game.
 		// The recording is named by the info's id and its plugin, so it is found even when the engine
@@ -434,12 +443,12 @@ namespace Conversations
 		{
 			const auto info = RE::TESForm::GetFormByID<RE::TESTopicInfo>(a_line.info);
 			const auto voice = RE::TESForm::GetFormByID<RE::BGSVoiceType>(a_line.voiceType);
-			if (!voice || !Official::IsOfficialForm(voice) || (info && !Official::IsOfficialForm(info))) {
+			if (!voice || !OfficialById(a_line.voiceType) || !OfficialById(a_line.info)) {
 				return {};
 			}
 			if (info) {
 				for (const RE::TESTopicInfo* candidate : { info, info->dataInfo }) {
-					if (candidate && Official::IsOfficialForm(candidate)) {
+					if (candidate && OfficialById(candidate->GetFormID())) {
 						if (auto path = FileOf(candidate, voice, a_line.response); !path.empty() && Exists(path)) {
 							return { candidate, std::move(path) };
 						}
@@ -952,8 +961,8 @@ namespace Conversations
 		const auto file = Resolve(Protocol::Line{ 0, 0, "-", a_info, a_response, a_voiceType });
 		if (file.path.empty()) {
 			return std::format("no file (info {:08X} official={}, voice type {:08X} official={})", a_info,
-				Official::IsOfficialForm(RE::TESForm::GetFormByID<RE::TESTopicInfo>(a_info)), a_voiceType,
-				Official::IsOfficialForm(RE::TESForm::GetFormByID<RE::BGSVoiceType>(a_voiceType)));
+				OfficialById(a_info), a_voiceType,
+				OfficialById(a_voiceType));
 		}
 		const bool played = Play(a_actor, file.path, (static_cast<std::uint64_t>(DEV_PLAYER) << 32) | a_actor->GetFormID(), VoiceSecondsOf(file.path), a_flags, a_priority);
 		return std::format("file='{}' played={}", file.path, played);

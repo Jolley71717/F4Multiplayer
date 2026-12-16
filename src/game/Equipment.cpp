@@ -1,4 +1,5 @@
 #include "game/Equipment.h"
+#include "game/Drop3D.h"
 
 #include "MainThread.h"
 #include "Protocol.h"
@@ -12,6 +13,7 @@
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
+#include "game/SneakKey.h"
 #include "game/Puppets.h"
 #include "game/RolledGear.h"
 #include "game/SaveGuard.h"
@@ -2117,9 +2119,23 @@ namespace Equipment
 		if (const auto owner = OriginalBase(a_actor)) {
 			setOwner(a_frame, owner);
 		}
+		// The switch-in queues the actor's model update and the frame's disable for the engine's task drain: both 3Ds held
+		// through it (Drop3D::Hold).
+		Drop3D::Hold(a_actor);
+		Drop3D::Hold(a_frame);
 		static REL::Relocation<void (*)(RE::Actor&, RE::TESObjectREFR*, bool)> switchIn{ SWITCH_INTO_POWER_ARMOR };
 		switchIn(*a_actor, a_frame, false);
-		return PowerArmorFrameOf(a_actor).get() == a_frame;
+		const bool inside = PowerArmorFrameOf(a_actor).get() == a_frame;
+		// The frame's 3D dropped here, in our frame (as RemotePlayers drops a disabled stand-in's): the switch-in (+989D90,
+		// ID 2219442) queues the frame's disable as task 0x4A (+C4A5F0, 2229272), whose 3D drop (+515FC0 -> +C48390) would
+		// run in the engine's task drain while the scene walk may still read it. Set3D(nullptr, false) detaches and lets go of
+		// it now, queuing nothing; the disable then finds none. The actor's own model update stays the engine's (+D02600
+		// asked to queue it, task 0x4D through +C469D0): running it here as well would build the model twice, the second
+		// in the drain. Its old 3D stays held (above).
+		if (inside && a_frame->Get3D()) {
+			a_frame->Set3D(nullptr, false);
+		}
+		return inside;
 	}
 
 	bool PowerArmorPreloadPending(RE::Actor* a_actor)
@@ -2133,6 +2149,14 @@ namespace Equipment
 		return preload && !ready(preload);
 	}
 
+	namespace
+	{
+		// The engine's own exit run to its end at once (SwitchOutOfPowerArmor, ForceOutOfPowerArmor): the steps its update runs
+		// for an actor whose process is not high, from wherever the exit stands. a_placeIsOwners: a mirror's place is its
+		// owner's, set each frame, so the finish's mark to put it right goes again.
+		ExitResult RunPowerArmorExit(RE::Actor* a_actor, std::chrono::milliseconds a_wait, bool a_placeIsOwners);
+	}
+
 	ExitResult SwitchOutOfPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, std::chrono::milliseconds a_wait)
 	{
 		if (!a_actor || !a_frame || !InPowerArmor(a_actor) || PowerArmorFrameOf(a_actor).get() != a_frame) {
@@ -2143,6 +2167,26 @@ namespace Equipment
 			!MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
 			return ExitResult::kRefused;
 		}
+		return RunPowerArmorExit(a_actor, a_wait, true);
+	}
+
+	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame)
+	{
+		if (!a_player || !a_frame || !InPowerArmor(a_player) || PowerArmorFrameOf(a_player).get() != a_frame) {
+			return ExitResult::kRefused;
+		}
+		// The engine's transfer moves what our player wears of the frame back into it, as their own exit does: a loan's (the
+		// copies of the lent pieces among it) is gathered from there as they get out (FrameLoans).
+		if (!MayChange(a_player, OwnGear::Change::kLoan)) {
+			return ExitResult::kRefused;
+		}
+		return RunPowerArmorExit(a_player, std::chrono::milliseconds(0), false);
+	}
+
+	namespace
+	{
+	ExitResult RunPowerArmorExit(RE::Actor* a_actor, std::chrono::milliseconds a_wait, bool a_placeIsOwners)
+	{
 		// Never a body: the engine leaves a dead, dying or ragdolled actor in its frame (MirrorFrames::Down).
 		if (const auto& life = static_cast<RE::ActorState&>(*a_actor);
 			MirrorFrames::Down(a_actor->IsDead(false), static_cast<std::int32_t>(life.lifeState), static_cast<std::uint32_t>(life.knockState))) {
@@ -2201,19 +2245,89 @@ namespace Equipment
 			finish(a_actor, level);
 		}
 		// The finish marks the actor's place as one to be put right (ExtraBadPosition), for an actor set down in the frame's
-		// spot: a mirror's place is its owner's, set each frame.
-		if (!InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
+		// spot: a mirror's place is its owner's, set each frame. Our player's is left to the engine to put right: set down
+		// in the frame's spot, it steps them clear of it.
+		if (a_placeIsOwners && !InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
 			static REL::Relocation<void (*)(RE::ExtraDataList*, std::uint8_t)> removeExtra{ REMOVE_EXTRA };
 			removeExtra(a_actor->extraList.get(), static_cast<std::uint8_t>(RE::EXTRA_DATA_TYPE::kBadPosition));
 		}
 		if (InPowerArmor(a_actor)) {
 			return PowerArmorState(a_actor) == 4 ? ExitResult::kWaiting : ExitResult::kFailed;
 		}
-		// Its own 3D back now, as the switch-in has the power armor one built (the transfer flagged it for rebuilding).
+		// Its own 3D back, as the switch-in has the power armor one built (the transfer flagged it for rebuilding). A mirror's
+		// is rebuilt here, in our frame: Update3dModel (+D02600) asked not to queue runs the rebuild (+D27280, 2232144) at
+		// once, as a 3D reset run at once does (+CA2550 calls it so), dropping the old 3D with Set3D(nullptr, false); asked to
+		// queue, it is task 0x4D (+C469D0, 2229205), run in the engine's task drain while the scene walk TESAnim queued may
+		// still read the 3D it frees. Our player's is left to the drain as before. Held either way (Drop3D::Hold).
 		if (process && a_actor->Get3D()) {
-			update3d(process, a_actor, true);
+			Drop3D::Hold(a_actor);
+			update3d(process, a_actor, !a_placeIsOwners);
 		}
 		return ExitResult::kOut;
+	}
+	}
+
+	namespace
+	{
+		// The debug name the engine's power armor exit gives its input layer ("SwitchFromPowerArmor on (<frame>)").
+		constexpr std::string_view EXIT_LAYER{ "SwitchFromPowerArmor" };
+		constexpr std::string_view POWER_ARMOR_HUD{ "PowerArmorHUDMenu" };
+
+		// That layer's slot while something besides the manager holds it (SneakKey::LayerCounts), or none. Read under the
+		// lock the engine grows the layers with (see LayersWithActivateOff), and let go of before anything is asked of it.
+		std::optional<std::uint32_t> HeldExitLayer()
+		{
+			const auto enable = RE::BSInputEnableManager::GetSingleton();
+			if (!enable) {
+				return std::nullopt;
+			}
+			RE::BSAutoLock l{ enable->layerLock };
+			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
+				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
+				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
+				if (name && std::string_view{ name }.starts_with(EXIT_LAYER) && holder && SneakKey::LayerCounts(holder->refCount)) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		}
+	}
+
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame)
+	{
+		std::string done;
+		if (!a_player || InPowerArmor(a_player)) {
+			return done;
+		}
+		MainThread::Assert("Equipment::MendAfterForcedExit");
+		if (const auto held = HeldExitLayer()) {
+			// The layer the exit's begin put on the frame's reference, taken off it and let go, as the engine's exit does
+			// (the reference's layer release, +4FE860).
+			static REL::Relocation<void (*)(RE::TESObjectREFR*)> release{ REL::ID{ 2200873 } };
+			if (a_frame) {
+				release(a_frame);
+			}
+			if (const auto still = HeldExitLayer()) {
+				// Held some other way (no frame, or another's): every event on it turned back on, so it holds nothing back.
+				const auto enable = RE::BSInputEnableManager::GetSingleton();
+				const bool user = enable && enable->EnableUserEvent(*still, RE::UserEvents::USER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
+				const bool other = enable && enable->EnableOtherEvent(*still, RE::OtherInputEvents::OTHER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
+				done = std::format("the exit's input layer {} was still held after {}: every event on it turned back on (user {}, other {})", *still,
+					a_frame ? std::format("the frame {:08X}'s was let go of", a_frame->GetFormID()) : std::string{ "no frame to let it go from" }, user, other);
+			} else {
+				// (let go of meanwhile some other way when there was no frame to let it go from: a_frame may be none here)
+				done = std::format("the exit's input layer {} let go of {}, as the engine's exit does", *held,
+					a_frame ? std::format("from the frame {:08X}", a_frame->GetFormID()) : std::string{ "with no frame to let it go from" });
+			}
+			// The power armor HUD was left open out of the suit with it (the rig): asked to close, as the exit's end closes it.
+			// Not looked up first (OpenMenus keeps no HUD menu, as a menu up would hold the loans' forced exit back while worn):
+			// a hide of a menu not open does nothing.
+			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
+				queue->AddMessage(RE::BSFixedString{ POWER_ARMOR_HUD }, RE::UI_MESSAGE_TYPE::kHide);
+				done += "; the power armor HUD asked to close";
+			}
+		}
+		return done;
 	}
 
 	bool HasPowerArmorSkeleton(RE::Actor* a_actor)
@@ -2267,6 +2381,26 @@ namespace Equipment
 		if (a_frame && manager && race) {
 			manager->DemoteReference(a_frame, race, false);
 		}
+	}
+
+	bool HoldFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
+		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;
+		return manager && base && IsPowerArmorFrame(base) && manager->PromoteReference(a_frame, base);
+	}
+
+	bool LetGoOfFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
+		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;
+		return manager && base && manager->DemoteReference(a_frame, base, false);
+	}
+
+	bool IsPersistent(const RE::TESObjectREFR* a_ref)
+	{
+		constexpr std::uint32_t PERSISTENT_FLAG = 1u << 10;
+		return a_ref && (a_ref->GetFormFlags() & PERSISTENT_FLAG) != 0;
 	}
 
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
