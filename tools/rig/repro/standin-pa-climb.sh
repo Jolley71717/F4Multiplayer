@@ -10,7 +10,8 @@
 #   2. paclimb setup: the frame as her current furniture, its marker picked and the puppet put at the entry point.
 #   3. paclimb start, asked again every 0.25 s for up to 10 s until her sit state leaves 0; then up to 15 s for power armor state 2
 #      (in), switched in by the entry's own graph event (ChairEnterHandler). Round 2 runs it with `ai` (the engine's AI update
-#      let run 6 s, as a stand-in's climb into power armor is given today); round 1 without.
+#      let run 6 s, as a stand-in's climb into power armor is given today); round 1 without. From the first start she is held for the
+#      furniture (Puppets::Hold) until in or out, so the clips carry her; let go, the log says how far she is from the frame.
 #   4. After 3 s in: paclimb out (begun; stepped once the frame shows, and the engine finishes it at once from state 5 to 6,
 #      seated in the frame; paclimb finish only if it stays at 5). Seated at 6, the plugin (Equipment::ClimbFrame) performs the
 #      interaction exit action at once with the AI let run (its package logged as it changes), and 10 s later, if still
@@ -19,7 +20,7 @@
 #   5. Piper let go (puppet 0), the frame disabled and marked for delete.
 # Every change of her states is in the plugin log ("Equipment: climb"), kept with the dev channel's answers.
 # REPRO: NO when every round in both games got in through the sit machine (sit state 1 or 2 seen, then in) and out through state 6
-# to 7 by an animated get-up (not the quick stop) with no crash: the engine's climb runs on a puppet. YES when a round never left sit state 0, never got in, or never got out,
+# to 7 by an animated get-up (not the quick stop), let go in within 40 units of the frame, with no crash: the engine's climb runs on a puppet. YES when a round never left sit state 0, never got in, was let go in away from the frame, or never got out,
 # or a game crashed or stopped answering (the steps and states said). VOID when the set-up failed (no Piper, no frame) or a game is
 # in a session.
 cd "$(dirname "$0")" || exit 2
@@ -129,6 +130,11 @@ for W in host vm; do
 		how=$(grep -oE "interaction exit action [a-z ]*|stopped at once" "$REPRO_OUT/climb-$W-$round.log" | tail -1)
 		say "$W round $round: $(grep -c 'Equipment: climb' "$REPRO_OUT/climb-$W-$round.log") state changes logged (climb-$W-$round.log); last get-up step: ${how:-none}"
 		grep -q "stopped at once" "$REPRO_OUT/climb-$W-$round.log" && fail out-quick "stood up only by StopInteractingQuick (no get-up animation)"
+		# held for the furniture on the way in, the enter clip carries her into the frame: let go in at the frame's place
+		in_at=$(grep -oE "let go in, [0-9-]+ units" "$REPRO_OUT/climb-$W-$round.log" | grep -oE "[0-9-]+" | tail -1)
+		out_at=$(grep -oE "let go out, [0-9-]+ units" "$REPRO_OUT/climb-$W-$round.log" | grep -oE "[0-9-]+" | tail -1)
+		say "$W round $round: let go in ${in_at:-never} units from the frame, out ${out_at:-never}"
+		{ [ -n "$in_at" ] && [ "$in_at" -ge 0 ] && [ "$in_at" -le 40 ]; } || fail in-place "not let go inside the frame (in at ${in_at:-never} units)"
 		RAN=$((RAN + 1))
 		let_go; sleep 2
 	done

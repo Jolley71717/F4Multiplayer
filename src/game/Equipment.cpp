@@ -3450,6 +3450,10 @@ namespace Equipment
 			std::optional<std::chrono::steady_clock::time_point> seated;
 			int                                                  getUpStep = 0;  // 0 none, 2 exit action, 3 quick stop
 			std::string                                          packageSeen;    // its package as last logged while seated
+			// Held for the furniture (Puppets::Hold) from the start of the way in until it is in (state 2) or out (state 7): our
+			// update neither puts it at its target nor keeps the enter or exit clip's own movement from it, so the clip carries
+			// it into the frame and back out (rig run 4: put at the entry point every frame, it climbed at thin air).
+			bool held = false;
 		};
 		ClimbWatch climbWatch;
 		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
@@ -3558,6 +3562,11 @@ namespace Equipment
 		*preloadEnter = false;
 		start(a_actor->currentProcess, a_actor);
 		*preloadEnter = was;
+		if (climbWatch.actor == a_actor->GetFormID() && !climbWatch.held) {
+			climbWatch.held = true;
+			Puppets::Hold(a_actor, true);
+			REX::INFO("Equipment: climb {:08X}: held for the furniture (the way in moves it)", climbWatch.actor);
+		}
 		return ClimbStates(a_actor);
 	}
 
@@ -3576,6 +3585,9 @@ namespace Equipment
 		static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
 		static REL::Relocation<bool*>                              preloadExit{ PRELOAD_PA_EXIT };
 		climbWatch = ClimbWatch{ .actor = a_actor->GetFormID(), .frame = frame->GetFormID(), .exitBegun = std::chrono::steady_clock::now() };
+		// Held, as on the way in: the exit's clips carry it out of the frame (ClimbFrame lets go at state 7).
+		climbWatch.held = true;
+		Puppets::Hold(a_actor, true);
 		const bool was = *preloadExit;
 		*preloadExit = false;
 		begin(a_actor);
@@ -3633,6 +3645,17 @@ namespace Equipment
 		if (now != climbWatch.last) {
 			REX::INFO("Equipment: climb {:08X}: {}", climbWatch.actor, now);
 			climbWatch.last = std::move(now);
+		}
+		// Let go once in (state 2, standing) or out (state 7, standing), where the clip left it: its target is put there too,
+		// so it does not glide back to where it was set up. How far it is from the frame is said (the way in ends at the
+		// frame's own place, the way out behind it).
+		if (climbWatch.held && actor->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal && ((!climbWatch.exitBegun && PowerArmorState(actor) == 2) || (climbWatch.exitBegun && PowerArmorState(actor) == 7))) {
+			climbWatch.held = false;
+			Puppets::SetTarget(actor, Puppets::Motion{ .position = actor->data.location, .heading = actor->data.angle.z });
+			Puppets::Hold(actor, false);
+			const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(climbWatch.frame);
+			const float away = frame ? std::hypot(actor->data.location.x - frame->data.location.x, actor->data.location.y - frame->data.location.y) : -1.0f;
+			REX::INFO("Equipment: climb {:08X}: let go {}, {:.0f} units from the frame", climbWatch.actor, climbWatch.exitBegun ? "out" : "in", away);
 		}
 		// Switched in by the entry's graph event: the frame's 3D dropped now, in our frame, as SwitchIntoPowerArmor drops it
 		// (the switch-in queued the frame's disable for the task drain).
