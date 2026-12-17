@@ -14,6 +14,7 @@ namespace
 		facts.phase = a_phase;
 		facts.since = a_since;
 		facts.able = true;
+		facts.settled = true;
 		facts.on = true;
 		facts.frame = true;
 		facts.pieces = true;
@@ -66,6 +67,9 @@ TEST("stand-in climb: the way in, step by step")
 	CHECK(Next(facts) == Do::kNothing);  // its 3D is on its way
 	facts.loaded = true;
 	CHECK(Next(facts) == Do::kSetUp);
+	facts.settled = false;  // dressed a moment ago: it waits, never gives the climb up for it
+	CHECK(Next(facts) == Do::kNothing);
+	facts.settled = true;
 	facts.friendAt = AT_FRAME + 1.0f;  // they are still walking up to it
 	CHECK(Next(facts) == Do::kNothing);
 	facts.since = WALK_UP;
@@ -155,6 +159,9 @@ TEST("stand-in climb: the way out begins as they begin theirs, from a settled fr
 	facts.able = false;
 	CHECK(Next(facts) == Do::kNothing);
 	facts.able = true;
+	facts.settled = false;
+	CHECK(Next(facts) == Do::kNothing);
+	facts.settled = true;
 	facts.on = false;  // out already: the switch at once (LeaveArmor)
 	CHECK(Next(facts) == Do::kNothing);
 
@@ -194,11 +201,12 @@ TEST("stand-in climb: our own frame stays drawn until the one it climbs into is,
 
 TEST("stand-in climb: our copy of their shared frame is covered once the one it climbs into is drawn")
 {
-	CHECK(!CoversShared(Phase::kWanted));
-	CHECK(!CoversShared(Phase::kFrame));
-	CHECK(CoversShared(Phase::kEntry));
-	CHECK(CoversShared(Phase::kIn));
-	CHECK(!CoversShared(Phase::kOut));
+	CHECK(!CoversShared(Phase::kWanted, true));
+	CHECK(!CoversShared(Phase::kFrame, false));
+	CHECK(CoversShared(Phase::kFrame, true));
+	CHECK(CoversShared(Phase::kEntry, true));
+	CHECK(CoversShared(Phase::kIn, true));
+	CHECK(!CoversShared(Phase::kOut, true));
 }
 
 TEST("stand-in climb: climbed in, it keeps the frame's pieces on until their gear tells what they wear")

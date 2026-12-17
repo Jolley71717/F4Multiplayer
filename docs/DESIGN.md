@@ -5519,7 +5519,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   they left parked with the pieces they wore last, else our own reference of it or our copy of one their game made, with what
   that holds. The stand-in is put at its entry point once they are by it, and held for the furniture, so the clips move it.
   Their game tells the pieces with their gear as they begin to get in, and shares a frame it made itself then too, so a first climb has both.
-  Our copy of that shared frame is hidden while the stand-in climbs into the one in its spot, and the pieces stay on it until their gear names what they wear.
+  Our copy of that shared frame is hidden from the moment the one in its spot has its 3D, which is drawn in full at once (a new model
+  otherwise fades in, +217CEE0, and no suit stood there meanwhile), and the pieces stay on it until their gear names what they wear.
+  A stand-in dressed a moment before is waited for: a change of clothes told as they begin to get in no longer costs the climb.
   Getting out it climbs out of the copy under it, and is out from then on whatever the status still says; that copy, pieces and all, becomes our copy of the frame their game shares again. Meanwhile
   nothing else dresses it, moves it, gives it a target or seats it. It is switched at once instead when the frame isn't known here
   within two seconds, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;

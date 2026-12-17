@@ -7,7 +7,8 @@
 #      placement to reach the scene, said). God mode is left as it is.
 #   2. new: a frame placed by the driver's console (placeatme 0004A9C1), into it by a real E (steps.sh pa_get_in).
 #   3. A short real walk in the suit (W), after which the stand-in must have followed.
-#   4. out: the real E held (state.sh pa_climb_out).
+#   4. out: the real E held (state.sh pa_climb_out). In even rounds the watcher is first put to the driver's side (console placement):
+#      from the front the suit hides the one who climbed out of it, and whether they have their gun in hand.
 #   5. again: the driver gets into the same frame, by a real E, and out again. This is the frame they left parked, with the pieces they wore.
 # What the watcher's own plugin log says decides each climb, with how long it took. The watcher's window is left in front during the
 # climbs only when the driver is the VM (the host's screen is the film's then); film each watcher's game from outside this script.
@@ -64,7 +65,14 @@ crashed() {
 }
 # pa_state: the watcher's stand-in as its net status tells it (in the suit, and on its skeleton)
 pa_state() { dc "$W" 'net status' | grep -oE 'pa=[a-z]+/[a-z]+' | head -1; }
+# side_view: the watcher about 450 units to the driver's side, facing them
+side_view() {
+	local p; p=$(dc "$DRIVER" pos)
+	place "$W" "$(awk -v v="$(field "$p" x)" 'BEGIN{printf "%d", v+320}')" "$(awk -v v="$(field "$p" y)" 'BEGIN{printf "%d", v-320}')" "$(awk -v v="$(field "$p" z)" 'BEGIN{printf "%d", v+40}')" 315
+	say "$W is put to $DRIVER's side (console)"; sleep 3
+}
 climb_out() {   # <tag>
+	[ $((round % 2)) -eq 0 ] && side_view
 	rmark "$W" "$1"; say "$DRIVER climbs out ($1, the real E held)"
 	if ! pa_climb_out "$DRIVER" 3; then say "  not out by a player's key:$PA_DIAG"; pa_force_out "$DRIVER"; say "  taken out by the console: this climb is not judged"; return 1; fi
 	say "  out by $PA_HOW"; judge "$1" out

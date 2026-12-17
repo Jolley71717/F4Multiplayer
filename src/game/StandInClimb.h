@@ -68,7 +68,7 @@ namespace StandInClimb
 	// What a climb needs of the stand-in, either way.
 	struct Able
 	{
-		bool  standing = false;  // its 3D in, its process high, not dead, not down, nothing held on the loader (ReadyForItems)
+		bool  standing = false;  // its 3D in, its process high, not dead, not down, not held in a talk
 		bool  seated = false;    // in furniture, or held for it
 		bool  downed = false;    // they are down
 		bool  other = false;     // another stand-in climbs: one is watched at a time (Equipment's ClimbWatch)
@@ -85,6 +85,8 @@ namespace StandInClimb
 		Phase    phase = Phase::kNone;
 		Duration since{};              // in this phase
 		bool     able = false;         // Can
+		bool     settled = false;      // kNone, kFrame: no item work on it just now (Equipment::ReadyForItems), which is waited for: a change of
+		                               // clothes that came with the news that they get in is over in a moment
 		bool     on = false;           // they are in power armor, by their status
 		bool     leaving = false;      // they climb out of it now, by their status
 		float    apart = 0.0f;         // the stand-in from where they are
@@ -119,7 +121,7 @@ namespace StandInClimb
 		const bool gone = a_facts.apart > GONE;
 		switch (a_facts.phase) {
 		case Phase::kNone:
-			return a_facts.on && a_facts.leaving && a_facts.in && a_facts.ready && a_facts.able && !gone ? Do::kBeginOut : Do::kNothing;
+			return a_facts.on && a_facts.leaving && a_facts.in && a_facts.ready && a_facts.able && a_facts.settled && !gone ? Do::kBeginOut : Do::kNothing;
 		case Phase::kWanted:
 			if (!a_facts.on || a_facts.leaving || !a_facts.able || a_facts.in || gone || a_facts.since > WANTED_LIMIT) {
 				return Do::kDrop;
@@ -129,7 +131,7 @@ namespace StandInClimb
 			if (!a_facts.on || a_facts.leaving || !a_facts.able || a_facts.in || gone || !a_facts.frame || a_facts.since > FRAME_LIMIT) {
 				return Do::kDrop;
 			}
-			return a_facts.loaded && (a_facts.friendAt <= AT_FRAME || a_facts.since >= WALK_UP) ? Do::kSetUp : Do::kNothing;
+			return a_facts.loaded && a_facts.settled && (a_facts.friendAt <= AT_FRAME || a_facts.since >= WALK_UP) ? Do::kSetUp : Do::kNothing;
 		case Phase::kEntry:
 			if (a_facts.sits || a_facts.in) {
 				return Do::kClimbing;
@@ -167,11 +169,11 @@ namespace StandInClimb
 	}
 
 	// Our copy of the frame they climb into, one their game made (Spawns), stands in the same spot as the one the stand-in
-	// climbs into until their game takes it back, as they are in: hidden from the moment the other is drawn, or two suits
-	// stand in one, the closed one's plates through the open one's.
-	constexpr bool CoversShared(Phase a_phase)
+	// climbs into until their game takes it back, as they are in: hidden from the moment the other is drawn (a_drawn, its 3D
+	// in), or two suits stand in one, the closed one's plates through the open one's.
+	constexpr bool CoversShared(Phase a_phase, bool a_drawn)
 	{
-		return a_phase == Phase::kEntry || a_phase == Phase::kIn;
+		return a_phase == Phase::kEntry || a_phase == Phase::kIn || (a_phase == Phase::kFrame && a_drawn);
 	}
 
 	// Whether what a stand-in that climbed in wears is left alone for now (DRESS_WAIT). a_told: their gear names the frame

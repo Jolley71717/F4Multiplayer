@@ -986,6 +986,20 @@ namespace RemotePlayers
 			}
 		}
 
+		// A model is drawn from nothing to full over a moment when its 3D is new (+217CEE0, ID 2316458, starts it at 0). Drawn in
+		// full now, as the engine itself does for one not drawn lately (+217D760, ID 2316462): for a copy that takes the place of
+		// one already seen there.
+		void DrawInFull(RE::NiAVObject* a_root)
+		{
+			constexpr std::uint64_t FADED_IN = 1ull << 37;  // NiAVObject's flags, +108
+			if (const auto fade = a_root ? a_root->IsFadeNode() : nullptr) {
+				fade->previousMaxA = 1.0f;
+				fade->currentDecalFade = 1.0f;
+				fade->currentFade = 1.0f;
+				fade->flags.flags |= FADED_IN;
+			}
+		}
+
 		// Our own player is in this frame (getting in, or wearing it), or left it last: their own suit, wherever it stands.
 		bool OurFrame(RE::TESObjectREFR* a_frame)
 		{
@@ -2187,7 +2201,7 @@ namespace RemotePlayers
 				return;
 			}
 			const auto shared = climb.covered.get();
-			const bool hide = a_player.powerArmorOn && !climb.leaving && (StandInClimb::CoversShared(climb.phase) || climb.phase == StandInClimb::Phase::kNone);
+			const bool hide = a_player.powerArmorOn && !climb.leaving && (StandInClimb::CoversShared(climb.phase, true) || climb.phase == StandInClimb::Phase::kNone);
 			if (shared && !shared->IsDeleted()) {
 				SetShown(shared.get(), !hide);
 			}
@@ -2476,7 +2490,7 @@ namespace RemotePlayers
 				const auto process = a_actor->currentProcess;
 				StandInClimb::Able able;
 				able.standing = a_actor->Get3D() && process && process->processLevel <= 1 && process->middleHigh && !a_actor->IsDead(false) && !a_player.standInDown.Laid() &&
-				                !Dialogue::Holds(a_actor) && Equipment::ReadyForItems(a_actor, "power armor climb");
+				                !Dialogue::Holds(a_actor);
 				able.seated = a_player.seatHeld || (seat && seat.get() != frame.get());
 				able.downed = a_player.downed;
 				able.other = Equipment::ClimbHoldsAnother(a_actor) || std::ranges::any_of(players, [&](const auto& a_entry) {
@@ -2484,6 +2498,7 @@ namespace RemotePlayers
 				});
 				able.seenFrom = a_us ? a_us->data.location.GetDistance(a_actor->data.location) : StandInClimb::SEEN + 1.0f;
 				facts.able = StandInClimb::Can(able);
+				facts.settled = (climb.phase == Phase::kNone || climb.phase == Phase::kFrame) && Equipment::ReadyForItems(a_actor, "power armor climb");
 			}
 			std::optional<ClimbFrom> from;
 			switch (climb.phase) {
@@ -2499,6 +2514,11 @@ namespace RemotePlayers
 			case Phase::kEntry:
 				facts.frame = frame && !frame->IsDeleted() && !frame->IsDisabled() && !OurFrame(frame.get()) && !FrameInUse(frame.get(), a_actor);
 				facts.loaded = frame && frame->Get3D();
+				// Drawn in full from its first frame, our copy of the shared one put away with it: fading in, it left no suit there.
+				if (climb.phase == Phase::kFrame && facts.frame && facts.loaded) {
+					DrawInFull(frame->Get3D());
+					CoverShared(a_player, frame.get());
+				}
 				facts.friendAt = frame ? frame->data.location.GetDistance(them) : 0.0f;
 				if (const auto entry = Equipment::ClimbEntry(a_actor)) {
 					facts.entryAway = a_actor->data.location.GetDistance(entry->position);
@@ -2535,7 +2555,6 @@ namespace RemotePlayers
 					break;
 				}
 				SetClimb(a_player, Phase::kEntry, a_played);
-				CoverShared(a_player, frame.get());
 				a_player.originalCheckAt = {};  // ours is put away now that the copy is drawn in its place
 				break;
 			case StandInClimb::Do::kStart:
