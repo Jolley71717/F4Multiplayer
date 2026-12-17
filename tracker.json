@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T04:23:37+00:00",
+ "updated": "2026-12-17T04:43:09+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7579,8 +7579,9 @@
    "title": "Crash report says no crash logger is loaded while AddictolCrashLogger.dll is",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Fixed in 0.29.4",
+   "pr": 839
   },
   {
    "id": "xex8j",
