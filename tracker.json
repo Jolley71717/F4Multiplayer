@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T06:47:30+00:00",
+ "updated": "2026-12-17T06:56:58+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3128,8 +3128,9 @@
    "title": "Weapons put on a weapon rack or display aren't shown while container gifts are on",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Reproduced: the gun leaves the rack as its menu closes"
+   "stage": 2,
+   "note": "Fixed in PR 1052: a container whose own script handles what is put in it keeps it. Waiting for a game test.",
+   "pr": 1052
   },
   {
    "id": "deh5x",
