@@ -7,8 +7,10 @@
 #      placement to reach the scene, said). God mode is left as it is.
 #   2. new: a frame placed by the driver's console (placeatme 0004A9C1), into it by a real E (steps.sh pa_get_in).
 #   3. A short real walk in the suit (W), after which the stand-in must have followed.
-#   4. out: the real E held (state.sh pa_climb_out). In even rounds the watcher is first put to the driver's side (console placement):
+#   4. out: the real E held (state.sh pa_climb_out). In even rounds the watcher is first put to the driver's right (console placement):
 #      from the front the suit hides the one who climbed out of it, and whether they have their gun in hand.
+#      The driver has the plain 10mm in hand before each climb in. Once they are out, the stand-in must hold it or have it away as
+#      they do in their own game, then again once the driver has drawn it (the dev channel draws it, said).
 #   5. again: the driver gets into the same frame, by a real E, and out again. This is the frame they left parked, with the pieces they wore.
 # What the watcher's own plugin log says decides each climb, with how long it took. The watcher's window is left in front during the
 # climbs only when the driver is the VM (the host's screen is the film's then); film each watcher's game from outside this script.
@@ -57,6 +59,14 @@ judge() {
 	grep -oE "the way in broke off.*|stopped at once.*" "$f" | head -2 | while read -r l; do say "  ${l:0:300}"; done
 	crashed
 }
+# gun_of <who> <ref>: that actor's drawn state there, and whether the 10mm is what they have on: "true 10mm"
+gun_of() { local e; e=$(dc "$1" "equipped $2"); echo "$(field "$e" drawn) $(grep -q " $TRAIL_PISTOL " <<<"$e" && echo 10mm || echo other)"; }
+gun_same() { GUN_D=$(gun_of "$DRIVER" 00000014); GUN_S=$(gun_of "$W" "$(standin_of "$W")"); [ "${GUN_D%% *}" != "" ] && [ "$GUN_D" = "$GUN_S" ]; }
+# gun_check <tag> <when>: the stand-in's gun as its friend's, within 6 s
+gun_check() {
+	if wait_for 6 gun_same; then say "  gun $2: drawn=$GUN_D in both games"
+	else fail "$1-gun" "$2 the driver has drawn=$GUN_D, the stand-in drawn=$GUN_S"; fi
+}
 crashed() {
 	local nh nv w c
 	nh=$(crash_new "$CH0" "$(crash_list_host)"); nv=$(crash_new "$CV0" "$(crash_list_vm)"); c="${nh:+host crash log $nh; }${nv:+vm crash log $nv; }"
@@ -65,10 +75,10 @@ crashed() {
 }
 # pa_state: the watcher's stand-in as its net status tells it (in the suit, and on its skeleton)
 pa_state() { dc "$W" 'net status' | grep -oE 'pa=[a-z]+/[a-z]+' | head -1; }
-# side_view: the watcher about 450 units to the driver's side, facing them
+# side_view: the watcher about 450 units to the driver's right, facing them (their gun hand's side)
 side_view() {
 	local p; p=$(dc "$DRIVER" pos)
-	place "$W" "$(awk -v v="$(field "$p" x)" 'BEGIN{printf "%d", v+320}')" "$(awk -v v="$(field "$p" y)" 'BEGIN{printf "%d", v-320}')" "$(awk -v v="$(field "$p" z)" 'BEGIN{printf "%d", v+40}')" 315
+	place "$W" "$(awk -v v="$(field "$p" x)" 'BEGIN{printf "%d", v-320}')" "$(awk -v v="$(field "$p" y)" 'BEGIN{printf "%d", v+320}')" "$(awk -v v="$(field "$p" z)" 'BEGIN{printf "%d", v+40}')" 135
 	say "$W is put to $DRIVER's side (console)"; sleep 3
 }
 climb_out() {   # <tag>
@@ -77,6 +87,8 @@ climb_out() {   # <tag>
 	if ! pa_climb_out "$DRIVER" 3; then say "  not out by a player's key:$PA_DIAG"; pa_force_out "$DRIVER"; say "  taken out by the console: this climb is not judged"; return 1; fi
 	say "  out by $PA_HOW"; judge "$1" out
 	[ "$(pa_state)" = "pa=false/false" ] || fail "$1-suit" "the stand-in is still in the suit: $(pa_state)"
+	gun_check "$1" "after the climb out"
+	dc "$DRIVER" "draw on" >/dev/null; sleep 2; gun_check "$1-drawn" "once drawn"; sleep 2
 }
 
 for round in $(seq 1 "$ROUNDS"); do
@@ -88,6 +100,8 @@ for round in $(seq 1 "$ROUNDS"); do
 		else place vm -80560 89240 7790 45; place host -80240 89560 7790 225; fi   # the same spots: a bush hides the legs elsewhere
 		sleep 4
 		[ -n "$(standin_of "$W")" ] || { say "no stand-in of $DRIVER in $W's game"; continue; }
+		_plain_10mm "$DRIVER" climb 50 || say "  the plain 10mm did not get into $DRIVER's hand"
+		dc "$DRIVER" "draw on" >/dev/null; sleep 2
 		rmark "$W" new-in
 		say "$DRIVER gets into a new frame (placed by the console, a real E)"
 		if ! pa_get_in "$DRIVER"; then say "  no E got them in:$PA_WHY"; _pa_frames_off "$DRIVER"; continue; fi
