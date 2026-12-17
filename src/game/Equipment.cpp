@@ -3764,9 +3764,10 @@ namespace Equipment
 			}
 		}
 		// Held, the warp kept off: a new movement controller (getting into the armor makes one: the byte set on the way in is
-		// 0 again on the way out) builds a new agent that reads the keyword again. Said when it had to be set again.
+		// 0 again on the way out) builds a new agent that reads the keyword again. Said only when it had to be set again (not
+		// each frame while a controller or its agent is missing, as when one is swapped).
 		if (climbWatch.held) {
-			if (const auto warp = NoPathFailureWarp(actor); warp != "already off") {
+			if (const auto warp = NoPathFailureWarp(actor); warp == "off") {
 				REX::INFO("Equipment: climb {:08X}: the warp after failed paths was on again: {}; {}", climbWatch.actor, warp, ClimbStates(actor));
 			}
 		}
