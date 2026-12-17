@@ -642,6 +642,9 @@ namespace Party
 			// The engine's PlayerInPowerArmor said false on a player visibly in a frame (1.11.240); the
 			// ExtraPowerArmor on the actor and the furniture it occupies are what the game itself keeps.
 			status.powerArmor = Equipment::InPowerArmor(player);
+			// The exit's states, 3 as it begins to 6 (its update, +98CF80, ID 2219457; 2 is in it, 7 out).
+			const auto armorState = status.powerArmor ? Equipment::PowerArmorState(player) : std::uint8_t{ 7 };
+			status.leavingArmor = armorState >= 3 && armorState <= 6;
 			// The frame is the furniture occupied when the armor went on, or the engine's worn frame when the game was loaded
 			// in it, remembered for as long as it stays on (see ArmorFrames::OwnWear and WornSeat).
 			const auto wear = ownWear.Update(
