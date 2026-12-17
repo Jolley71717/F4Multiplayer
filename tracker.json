@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T04:43:09+00:00",
+ "updated": "2026-12-17T05:51:14+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2132,6 +2132,14 @@
    "pr": 449
   },
   {
+   "id": "8yo7j",
+   "title": "Weapons and armor shared in a chest don't show in the quick list when you look at it, only after opening it",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus"
+  },
+  {
    "id": "8zfby",
    "title": "Power armor return: a piece could come back in better condition when a return waits and a new loan request comes the frame the inventory loads",
    "kind": "bug",
@@ -3085,8 +3093,8 @@
    "title": "A weapon or armor put in a container never shows in the friend's game with container gifts on (Nexus, 0.31.0)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "The player confirmed it works now"
   },
   {
    "id": "dbb5d",
@@ -3114,6 +3122,14 @@
    "stage": 4,
    "note": "Fixed and rig-tested; waits for the next minor release (protocol change)",
    "pr": 540
+  },
+  {
+   "id": "ddkws",
+   "title": "Weapons put on a weapon rack or display aren't shown while container gifts are on",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not reproduced yet"
   },
   {
    "id": "deh5x",
@@ -3287,6 +3303,14 @@
    "stage": 0,
    "note": "Proven from the code by the spec; nothing lost, the log is wrong",
    "pr": 916
+  },
+  {
+   "id": "e4uup",
+   "title": "Weapons and armor shared in a chest can't be reached with multiplayer off",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus"
   },
   {
    "id": "e5a6f",
