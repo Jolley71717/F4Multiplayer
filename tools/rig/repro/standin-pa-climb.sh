@@ -98,6 +98,9 @@ for W in host vm; do
 			alive_or_yes "$W round $round in"; let_go; continue
 		fi
 		alive_or_yes "$W round $round in"
+		# the frame's pieces go on her with the switch-in (Equipment::ClimbSetUp keeps them in the frame)
+		worn_in=$(dc $W "equipped $PIPER")
+		say "$W round $round: worn in the frame: $(cut -c1-300 <<<"$worn_in")"
 		dc $W "anim $PIPER" | cut -c1-300 | sed "s/^/$(date +%T) $W anim in: /" >> "$REPRO_OUT/run.log"
 		sleep 3
 		# 4. out
@@ -124,6 +127,12 @@ for W in host vm; do
 			fail out "not out 22 s after state 6: $(st | cut -c1-200)"
 		fi
 		alive_or_yes "$W round $round finish"
+		# and back into the frame with the way out: an armored frame went in, an armored frame is left (a run-6 video showed
+		# the pieces gone from both once she was in, the frame emptied at set-up)
+		left=$(dc $W "contents $FRAME")
+		pieces=$(grep -oE " [0-9A-F]{8}x[0-9]+" <<<"$left" | wc -l)
+		say "$W round $round: left in the frame after the way out: $pieces stacks: $(cut -c1-300 <<<"$left")"
+		[ "$pieces" -gt 0 ] || fail pieces-lost "the frame holds no pieces after the way out (worn in it: $(cut -c1-200 <<<"$worn_in"))"
 		dc $W "anim $PIPER" | cut -c1-300 | sed "s/^/$(date +%T) $W anim out: /" >> "$REPRO_OUT/run.log"
 		dc $W "trace stop" >/dev/null
 		rsince $W climb | grep -E "Equipment: climb|ChairEnter|power armor" > "$REPRO_OUT/climb-$W-$round.log"

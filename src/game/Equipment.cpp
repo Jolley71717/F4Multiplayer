@@ -2120,6 +2120,28 @@ namespace Equipment
 				setOwner(a_frame, owner);
 			}
 		}
+
+		// The engine's switch-in into a frame made ready (PrepareFrameCopy): its items go onto the actor. Whether it got in.
+		bool SwitchIn(RE::Actor* a_actor, RE::TESObjectREFR* a_frame)
+		{
+			// The switch-in queues the actor's model update and the frame's disable for the engine's task drain: both 3Ds held
+			// through it (Drop3D::Hold).
+			Drop3D::Hold(a_actor);
+			Drop3D::Hold(a_frame);
+			static REL::Relocation<void (*)(RE::Actor&, RE::TESObjectREFR*, bool)> switchIn{ SWITCH_INTO_POWER_ARMOR };
+			switchIn(*a_actor, a_frame, false);
+			const bool inside = PowerArmorFrameOf(a_actor).get() == a_frame;
+			// The frame's 3D dropped here, in our frame (as RemotePlayers drops a disabled stand-in's): the switch-in (+989D90,
+			// ID 2219442) queues the frame's disable as task 0x4A (+C4A5F0, 2229272), whose 3D drop (+515FC0 -> +C48390) would
+			// run in the engine's task drain while the scene walk may still read it. Set3D(nullptr, false) detaches and lets go
+			// of it now, queuing nothing; the disable then finds none. The actor's own model update stays the engine's (+D02600
+			// asked to queue it, task 0x4D through +C469D0): running it here as well would build the model twice, the second
+			// in the drain. Its old 3D stays held (above).
+			if (inside && a_frame->Get3D()) {
+				a_frame->Set3D(nullptr, false);
+			}
+			return inside;
+		}
 	}
 
 	bool SwitchIntoPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, bool a_keepItems)
@@ -2138,23 +2160,7 @@ namespace Equipment
 		}
 		MainThread::Assert("Equipment::SwitchIntoPowerArmor");
 		PrepareFrameCopy(a_actor, a_frame, a_keepItems);
-		// The switch-in queues the actor's model update and the frame's disable for the engine's task drain: both 3Ds held
-		// through it (Drop3D::Hold).
-		Drop3D::Hold(a_actor);
-		Drop3D::Hold(a_frame);
-		static REL::Relocation<void (*)(RE::Actor&, RE::TESObjectREFR*, bool)> switchIn{ SWITCH_INTO_POWER_ARMOR };
-		switchIn(*a_actor, a_frame, false);
-		const bool inside = PowerArmorFrameOf(a_actor).get() == a_frame;
-		// The frame's 3D dropped here, in our frame (as RemotePlayers drops a disabled stand-in's): the switch-in (+989D90,
-		// ID 2219442) queues the frame's disable as task 0x4A (+C4A5F0, 2229272), whose 3D drop (+515FC0 -> +C48390) would
-		// run in the engine's task drain while the scene walk may still read it. Set3D(nullptr, false) detaches and lets go of
-		// it now, queuing nothing; the disable then finds none. The actor's own model update stays the engine's (+D02600
-		// asked to queue it, task 0x4D through +C469D0): running it here as well would build the model twice, the second
-		// in the drain. Its old 3D stays held (above).
-		if (inside && a_frame->Get3D()) {
-			a_frame->Set3D(nullptr, false);
-		}
-		return inside;
+		return SwitchIn(a_actor, a_frame);
 	}
 
 	bool PowerArmorPreloadPending(RE::Actor* a_actor)
@@ -3619,7 +3625,10 @@ namespace Equipment
 			return "error: not a power armor frame, or already in one";
 		}
 		MainThread::Assert("Equipment::ClimbSetUp");
-		PrepareFrameCopy(a_actor, a_frame, false);
+		// The frame keeps its pieces: the climb's switch-in puts them on the actor and the exit puts them back in the frame, so
+		// what is seen going in comes back out. Emptied here, the frame still showed them (its 3D is not rebuilt) until the
+		// actor was in, then they were gone from both, frame and actor (the second PC's video of the climb).
+		PrepareFrameCopy(a_actor, a_frame, true);
 		// The switch-in the climb ends in queues the actor's model update and the frame's disable for the task drain.
 		Drop3D::Hold(a_actor);
 		Drop3D::Hold(a_frame);
@@ -3773,7 +3782,7 @@ namespace Equipment
 		}
 		// A way in broken off: seen in the sit machine, now standing (sit 0) and not in power armor. What was going on is said
 		// (where it and the frame are, its package, whether its AI ran), it is let go where it stands, and it is put in the
-		// frame at once instead (SwitchIntoPowerArmor, as a stand-in was before the animated climb).
+		// frame at once instead (the switch-in, as a stand-in was before the animated climb).
 		const auto sit = actor->DoGetSitSleepState();
 		if (!climbWatch.exitBegun && sit != RE::SIT_SLEEP_STATE::kNormal) {
 			climbWatch.sat = true;
@@ -3790,7 +3799,7 @@ namespace Equipment
 				frame ? std::hypot(at.x - frameAt.x, at.y - frameAt.y) : -1.0f, Puppets::AIAllowed(actor) ? "let run" : "not run", PackageNow(actor), ClimbStates(actor));
 			Puppets::SetTarget(actor, Puppets::Motion{ .position = at, .heading = actor->data.angle.z });
 			Puppets::Hold(actor, false);
-			const bool switched = frame && SwitchIntoPowerArmor(actor, frame, false);
+			const bool switched = frame && SwitchIn(actor, frame);  // made ready by ClimbSetUp, its pieces kept
 			REX::INFO("Equipment: climb {:08X}: let go where it stands; put in the frame at once instead: {}", climbWatch.actor, switched ? "done" : "refused");
 		}
 		// Let go once in (state 2, standing) or out (state 7, standing), where the clip left it: its target is put there too,
