@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T06:56:58+00:00",
+ "updated": "2026-12-17T07:50:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1260,7 +1260,7 @@
    "title": "A friend's stand-in gets into and out of power armor without the climb animations",
    "kind": "feature",
    "priority": 3,
-   "stage": 4,
+   "stage": 3,
    "note": "The stand-in now climbs in and out with its friend, built and reviewed. Next is the two-PC run, seen from the host and from the joiner",
    "pr": 1047
   },
@@ -3128,8 +3128,8 @@
    "title": "Weapons put on a weapon rack or display aren't shown while container gifts are on",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fixed in PR 1052: a container whose own script handles what is put in it keeps it. Waiting for a game test.",
+   "stage": 5,
+   "note": "Fixed and tested on two PCs, short and long racks. In the next release",
    "pr": 1052
   },
   {
