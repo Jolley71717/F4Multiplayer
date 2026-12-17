@@ -3763,6 +3763,13 @@ namespace Equipment
 					std::hypot(at.x - frameAt.x, at.y - frameAt.y), at.z - frameAt.z, actor->data.angle.z * 57.2958f, frame->data.angle.z * 57.2958f);
 			}
 		}
+		// Held, the warp kept off: a new movement controller (getting into the armor makes one: the byte set on the way in is
+		// 0 again on the way out) builds a new agent that reads the keyword again. Said when it had to be set again.
+		if (climbWatch.held) {
+			if (const auto warp = NoPathFailureWarp(actor); warp != "already off") {
+				REX::INFO("Equipment: climb {:08X}: the warp after failed paths was on again: {}; {}", climbWatch.actor, warp, ClimbStates(actor));
+			}
+		}
 		// A way in broken off: seen in the sit machine, now standing (sit 0) and not in power armor. What was going on is said
 		// (where it and the frame are, its package, whether its AI ran), it is let go where it stands, and it is put in the
 		// frame at once instead (SwitchIntoPowerArmor, as a stand-in was before the animated climb).

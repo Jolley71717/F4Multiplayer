@@ -1770,7 +1770,8 @@ namespace DevCommands
 		}
 
 		// refs <typeNumber> [radius] [text]: nearby references of a form type (27 = activator, 32 = door), with the
-		// base name, for finding a real button or lever to test with (console-spawned refs are never shared).
+		// base name, for finding a real button or lever to test with (console-spawned refs are never shared). Disabled
+		// and deleted ones are left out: a plan that places and disables one a round would otherwise fill the 40.
 		std::string Refs(std::string_view a_args)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -1793,7 +1794,7 @@ namespace DevCommands
 			// TES-level: the loaded area including persistent refs (doors, buttons), not just the cell array.
 			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, radius, [&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
-				if (!base || static_cast<int>(base->GetFormType()) != type || count >= 40) {
+				if (!base || static_cast<int>(base->GetFormType()) != type || count >= 40 || a_ref->IsDisabled() || a_ref->IsDeleted()) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const std::string_view editorId = base->GetFormEditorID();
