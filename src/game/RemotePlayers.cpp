@@ -19,6 +19,7 @@
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
 #include "game/InventoryStacks.h"
+#include "game/ItemCopies.h"
 #include "game/LogPace.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
@@ -27,6 +28,7 @@
 #include "game/ThroughSave.h"
 #include "game/SaveStrays.h"
 #include "game/StandInCalm.h"
+#include "game/StandInClimb.h"
 #include "game/StandInDraw.h"
 #include "game/StandInFade.h"
 #include "game/StandInGear.h"
@@ -97,6 +99,23 @@ namespace RemotePlayers
 			[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> get() const { return handle.get(); }
 		};
 
+		// A friend's stand-in climbing into its frame or out of it with them (StandInClimb).
+		struct Climb
+		{
+			StandInClimb::Phase   phase = StandInClimb::Phase::kNone;
+			ArmorFrames::PlayTime since{};           // in that phase
+			ArmorFrames::PlayTime startedAt{};       // kEntry: the furniture start was last asked
+			bool                  heardOut = false;  // a status said they were out of power armor
+			bool                  leaving = false;   // their latest says they climb out of it
+			bool                  named = false;     // one since they got in named their frame (the first names none)
+			bool                  out = false;       // the stand-in is out ahead of their status (StandInClimb::StillOut)
+			bool                  refusedSaid = false;  // the way out was refused: said once
+			std::optional<Protocol::ParkedFrame> from;  // the frame they had left parked as they got in: likely this one
+			// The power armor pieces they wore last, for the frame they left: their gear names them only once they are in.
+			std::vector<std::uint32_t>      pieces;
+			std::vector<Protocol::ItemMods> pieceMods;
+		};
+
 		struct RemotePlayer
 		{
 			std::uint32_t        id = 0;  // their player ID: what the log calls them (never by name)
@@ -136,6 +155,7 @@ namespace RemotePlayers
 			std::uint32_t        powerArmorFrame = 0;    // the base form of their frame
 			std::uint32_t        powerArmorFrameRef = 0; // their frame itself when every game has it (a pre-placed one), its spawn id when lent to them (FrameLoans), else 0
 			bool                 inPowerArmor = false;   // they are in a frame here: the stand-in goes into its copy as soon as it can (see ArmorFrames)
+			Climb                climb;                  // the stand-in climbs into it, or out of it, with them
 			HeldFrame            frame;                  // the frame we placed for it: the stand-in's to get into, the engine's while it is in, or where they got out
 			Clock::time_point    framePlacedAt{};
 			ArmorFrames::PlayTime framePlacedPlayed{};    // the same, in the time the game ran (see ArmorFrames::PlayClock)
@@ -1431,6 +1451,9 @@ namespace RemotePlayers
 		// (ArmorFrames::ChooseWornBase). Their frameUnknown is updated each frame (Update) before anything here asks.
 		RE::TESFurniture* WornFrame(const RemotePlayer& a_player)
 		{
+			if (!StandInClimb::Worn(a_player.powerArmorOn, a_player.climb.out)) {
+				return nullptr;  // it has climbed out of its frame, their own exit not yet over
+			}
 			const auto told = ToldFrame(a_player);
 			const auto standIn = RE::TESForm::GetFormByID<RE::TESFurniture>(ArmorFrames::STAND_IN_FRAME);
 			switch (ArmorFrames::ChooseWornBase(a_player.powerArmorOn, a_player.powerArmorFrame != 0, told != nullptr, a_player.frameUnknown.Overdue(Clock::now()),
@@ -2067,6 +2090,78 @@ namespace RemotePlayers
 			return false;
 		}
 
+		void SetClimb(RemotePlayer& a_player, StandInClimb::Phase a_phase, ArmorFrames::PlayTime a_now)
+		{
+			a_player.climb.phase = a_phase;
+			a_player.climb.since = a_now;
+			a_player.climb.startedAt = {};
+		}
+
+		// The climb is over, or given up: the stand-in (none: it is gone) is let go of.
+		void EndClimb(RemotePlayer& a_player, RE::Actor* a_actor)
+		{
+			if (StandInClimb::Busy(a_player.climb.phase)) {
+				Equipment::ClimbStop(a_actor);
+				a_player.climb.phase = StandInClimb::Phase::kNone;
+			}
+		}
+
+		// Where the frame they are getting into stands, and the pieces in it.
+		struct ClimbFrom
+		{
+			RE::TESFurniture*               base = nullptr;
+			RE::NiPoint3                    at;
+			float                           heading = 0.0f;
+			std::vector<std::uint32_t>      pieces;
+			std::vector<Protocol::ItemMods> mods;
+		};
+
+		// The frame they left parked last, when it is of the kind they told and right by them: where their game had it, with
+		// the pieces they wore last. Else our own reference of theirs (a pre-placed one, or one lent to them), or our
+		// copy of one made in their game (Spawns), with the pieces ours holds. None: the frame isn't known here, or not yet.
+		std::optional<ClimbFrom> FindClimbFrame(const RemotePlayer& a_player, const Protocol::PlayerState& a_state)
+		{
+			const auto base = a_player.climb.named ? ToldFrame(a_player) : nullptr;
+			if (!base) {
+				return std::nullopt;
+			}
+			const RE::NiPoint3 them{ a_state.x, a_state.y, a_state.z };
+			if (const auto& from = a_player.climb.from; from && from->base == base->GetFormID() && from->cell == a_state.cell && (from->cell || from->worldspace == a_state.worldspace)) {
+				const RE::NiPoint3 at{ from->x, from->y, from->z };
+				if (at.GetDistance(them) <= StandInClimb::NEAR_FRAME) {
+					return ClimbFrom{ base, at, from->heading, a_player.climb.pieces, a_player.climb.pieceMods };
+				}
+			}
+			const auto named = a_player.powerArmorFrameRef;
+			const auto here = Protocol::IsSpawnRef(named) ? Spawns::LocalOf(named) : named;
+			// One made in their game has no reference of every game's: our copy of it that stands by them, if it is shared.
+			const auto made = here ? RE::NiPointer<RE::TESObjectREFR>{} :
+			                         Spawns::FrameCopyOf(a_player.id, { .base = base->GetFormID(), .cell = a_state.cell, .worldspace = a_state.worldspace, .x = them.x, .y = them.y, .z = them.z },
+										 StandInClimb::NEAR_FRAME);
+			const auto standing = here ? SaveGuard::LookUp<RE::TESObjectREFR>(here) : made.get();
+			if (!standing || standing->IsDeleted() || standing->IsDisabled() || standing->GetObjectReference() != base || OurFrame(standing) || FrameInUse(standing)) {
+				return std::nullopt;
+			}
+			const auto away = DistanceFrom(standing, Spot{ a_state.cell, a_state.worldspace, them });
+			if (!away || *away > StandInClimb::NEAR_FRAME) {
+				return std::nullopt;
+			}
+			ClimbFrom out{ base, standing->data.location, standing->data.angle.z, {}, {} };
+			if (const auto list = standing->inventoryList) {
+				RE::BSAutoReadLock l{ list->rwLock };
+				for (auto& entry : list->data) {
+					if (!entry.object || !Equipment::IsPowerArmorPiece(entry.object) || Equipment::IsFrameItem(entry.object) || !entry.stackData) {
+						continue;
+					}
+					out.pieces.push_back(entry.object->GetFormID());
+					if (const auto item = ItemCopies::ItemOf(entry.object, entry.stackData->extra.get()); item && !item->mods.empty()) {
+						out.mods.push_back({ .item = item->base, .templateIndex = item->templateIndex, .mods = item->mods });
+					}
+				}
+			}
+			return out;
+		}
+
 		// A stand-in in its frame is about to go (never to get out of it): that frame goes with it, let go of by the engine
 		// first (BuryFrame). It is the copy we hold for it (DeleteFrame buries that, stand-in or no stand-in), unless
 		// something else happened; any other one made in this game is buried here.
@@ -2106,6 +2201,7 @@ namespace RemotePlayers
 		{
 			DeleteLight(a_player);
 			const auto actor = GetActor(a_player);
+			EndClimb(a_player, actor);
 			// Whoever fights it as it goes is turned on the next one for this friend (StandInSilence::Book, TurnFoes): left
 			// alone, they stood with no combat target for over a minute (0.29.3 on the rig).
 			if (actor) {
@@ -2317,6 +2413,156 @@ namespace RemotePlayers
 			}
 			if (Equipment::IsPowerArmorFrame(base) && PlaceFrame(a_player, base, a_cell, at, heading, a_now, a_played)) {
 				a_player.frameActionAt = a_played;
+			}
+		}
+
+		// The stand-in climbs into its frame, or out of it, as they do (StandInClimb::Next), one step a frame. a_actor is null
+		// afterwards when the stand-in was stopped halfway and went: one is placed afresh, and switched at once.
+		void UpdateClimb(RemotePlayer& a_player, RE::Actor*& a_actor, RE::TESObjectCELL* a_cell, const Protocol::PlayerState& a_state, const RE::Actor* a_us, Clock::time_point a_now, ArmorFrames::PlayTime a_played)
+		{
+			using Phase = StandInClimb::Phase;
+			auto& climb = a_player.climb;
+			if (!a_actor || (climb.phase == Phase::kNone && !(a_player.powerArmorOn && climb.leaving && !climb.out))) {
+				return;
+			}
+			const RE::NiPoint3 them{ a_state.x, a_state.y, a_state.z };
+			const auto         frame = a_player.frame.get();
+			const bool         starting = climb.phase != Phase::kIn && climb.phase != Phase::kOut;
+			StandInClimb::Facts facts;
+			facts.phase = climb.phase;
+			facts.since = a_played - climb.since;
+			facts.on = a_player.powerArmorOn;
+			facts.leaving = climb.leaving;
+			facts.in = Equipment::InPowerArmor(a_actor);
+			facts.apart = a_actor->data.location.GetDistance(them);
+			facts.running = Equipment::ClimbHolds(a_actor);
+			facts.sits = a_actor->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+			if (starting) {
+				const auto seat = Puppets::FurnitureOf(a_actor);
+				const auto process = a_actor->currentProcess;
+				StandInClimb::Able able;
+				able.standing = a_actor->Get3D() && process && process->processLevel <= 1 && process->middleHigh && !a_actor->IsDead(false) && !a_player.standInDown.Laid() &&
+				                !Dialogue::Holds(a_actor) && Equipment::ReadyForItems(a_actor, "power armor climb");
+				able.seated = a_player.seatHeld || (seat && seat.get() != frame.get());
+				able.downed = a_player.downed;
+				able.other = Equipment::ClimbHoldsAnother(a_actor) || std::ranges::any_of(players, [&](const auto& a_entry) {
+					return a_entry.second.id != a_player.id && StandInClimb::Busy(a_entry.second.climb.phase);
+				});
+				able.seenFrom = a_us ? a_us->data.location.GetDistance(a_actor->data.location) : StandInClimb::SEEN + 1.0f;
+				facts.able = StandInClimb::Can(able);
+			}
+			std::optional<ClimbFrom> from;
+			switch (climb.phase) {
+			case Phase::kNone:
+				facts.ready = facts.in && OnArmorSkeleton(a_player, a_actor, a_played) && frame && Equipment::PowerArmorFrameOf(a_actor).get() == frame.get();
+				break;
+			case Phase::kWanted:
+				from = facts.able ? FindClimbFrame(a_player, a_state) : std::nullopt;
+				facts.frame = from.has_value();
+				break;
+			case Phase::kFrame:
+			case Phase::kEntry:
+				facts.frame = frame && !frame->IsDeleted() && !frame->IsDisabled() && !OurFrame(frame.get()) && !FrameInUse(frame.get(), a_actor);
+				facts.loaded = frame && frame->Get3D();
+				facts.friendAt = frame ? frame->data.location.GetDistance(them) : 0.0f;
+				if (const auto entry = Equipment::ClimbEntry(a_actor)) {
+					facts.entryAway = a_actor->data.location.GetDistance(entry->position);
+				}
+				break;
+			case Phase::kIn:
+				break;
+			case Phase::kOut:
+				facts.ownSkeleton = a_actor->Get3D() && !Equipment::HasPowerArmorSkeleton(a_actor);
+				break;
+			}
+			const auto drop = [&](std::string_view a_why) {
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} doesn't climb into its frame ({}, {} ms on): switched at once", a_player.id, a_actor->GetFormID(), a_why,
+					std::chrono::duration_cast<std::chrono::milliseconds>(facts.since).count());
+				EndClimb(a_player, a_actor);
+			};
+			switch (StandInClimb::Next(facts)) {
+			case StandInClimb::Do::kNothing:
+				break;
+			case StandInClimb::Do::kPickFrame:
+				DeleteFrame(a_player, a_actor);  // one left where the stand-in got out last
+				if (!PlaceFrame(a_player, from->base, a_cell, from->at, from->heading, a_now, a_played)) {
+					drop("no frame copy could be placed");
+					break;
+				}
+				Equipment::FillFrameCopy(a_player.frame.get().get(), from->pieces, from->mods);  // before its 3D, which shows them
+				SetClimb(a_player, Phase::kFrame, a_played);
+				REX::INFO("RemotePlayers: player {} gets into frame {:08X} (base {:08X}): stand-in {:08X} climbs into a copy of it with {} piece(s)", a_player.id, a_player.powerArmorFrameRef,
+					a_player.powerArmorFrame, a_actor->GetFormID(), from->pieces.size());
+				break;
+			case StandInClimb::Do::kSetUp:
+				if (const auto said = Equipment::ClimbSetUp(a_actor, frame.get()); Equipment::ClimbRefused(said)) {
+					drop(said);
+					break;
+				}
+				SetClimb(a_player, Phase::kEntry, a_played);
+				a_player.originalCheckAt = {};  // ours is put away now that the copy is drawn in its place
+				break;
+			case StandInClimb::Do::kStart:
+				if (a_played - climb.startedAt >= StandInClimb::START_EVERY) {
+					climb.startedAt = a_played;
+					Equipment::ClimbStart(a_actor);
+				}
+				break;
+			case StandInClimb::Do::kClimbing:
+				SetClimb(a_player, Phase::kIn, a_played);
+				break;
+			case StandInClimb::Do::kBeginOut:
+				if (const auto said = Equipment::ClimbOutBegin(a_actor); Equipment::ClimbRefused(said)) {
+					if (!climb.refusedSaid) {
+						climb.refusedSaid = true;
+						REX::INFO("RemotePlayers: player {} climbs out; stand-in {:08X} can't yet ({})", a_player.id, a_actor->GetFormID(), said);
+					}
+					break;
+				}
+				SetClimb(a_player, Phase::kOut, a_played);
+				REX::INFO("RemotePlayers: player {} climbs out of their power armor: stand-in {:08X} climbs out of its frame", a_player.id, a_actor->GetFormID());
+				break;
+			case StandInClimb::Do::kDoneIn:
+				// As after a switch-in (SwitchIn): its pieces are looked at once its power armor skeleton is seen.
+				EndClimb(a_player, a_actor);
+				a_player.frameCollisionOff = nullptr;
+				a_player.switchedAt = a_played;
+				a_player.armorSkeleton = nullptr;
+				a_player.stride = {};
+				++switchesIn;
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} climbed into its frame", a_player.id, a_actor->GetFormID());
+				break;
+			case StandInClimb::Do::kDoneOut:
+				EndClimb(a_player, a_actor);
+				// Its pieces are still drawn on the frame it left, and nobody here can take a copy of them.
+				Equipment::EmptyFrameCopy(frame.get());
+				Puppets::GraphRebuilt(a_actor);
+				climb.out = a_player.powerArmorOn && climb.leaving;
+				a_player.frameCollisionOff = nullptr;
+				a_player.frameActionAt = a_played;
+				a_player.armorSkeleton = nullptr;
+				a_player.stride = {};
+				++switchesOut;
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} climbed out of its frame{}", a_player.id, a_actor->GetFormID(), climb.out ? ", ahead of their status" : "");
+				break;
+			case StandInClimb::Do::kDrop:
+				drop(!facts.able && starting && climb.phase != Phase::kEntry ? "it can't now, or is too far to be seen" : climb.phase == Phase::kWanted ? "no frame of theirs known here" : "it took too long, or they went on");
+				break;
+			case StandInClimb::Do::kReplace:
+				{
+					const bool out = climb.phase == Phase::kOut;
+					REX::WARN("RemotePlayers: player {} stand-in {:08X} was stopped climbing {} its frame after {} ms, {:.0f} units from them ({}); placed again", a_player.id, a_actor->GetFormID(), out ? "out of" : "into",
+						std::chrono::duration_cast<std::chrono::milliseconds>(facts.since).count(), facts.apart, Equipment::ClimbStatus(a_actor));
+					climb.out = out && a_player.powerArmorOn && climb.leaving;
+					EndClimb(a_player, a_actor);
+					if (out) {
+						LeaveArmor(a_player, a_actor, a_cell, a_now, a_played);
+					} else {
+						DeleteActor(a_player);
+					}
+					a_actor = nullptr;
+				}
+				break;
 			}
 		}
 
@@ -2846,7 +3092,15 @@ namespace RemotePlayers
 			return;
 		}
 		// What they have on already changes nothing; a change is put on over what the stand-in wears (see Update).
-		StandInGear::Report(it->second.gear, std::move(a_items), std::move(a_mods));
+		auto& player = it->second;
+		StandInGear::Report(player.gear, std::move(a_items), std::move(a_mods));
+		// The pieces they wore last, for the frame they leave them in (FindClimbFrame).
+		if (std::ranges::any_of(player.gear.items, PowerArmorPiece)) {
+			player.climb.pieces.clear();
+			player.climb.pieceMods.clear();
+			std::ranges::copy_if(player.gear.items, std::back_inserter(player.climb.pieces), PowerArmorPiece);
+			std::ranges::copy_if(player.gear.mods, std::back_inserter(player.climb.pieceMods), PowerArmorPiece, &Protocol::ItemMods::item);
+		}
 	}
 
 	std::vector<Info> List()
@@ -3805,10 +4059,25 @@ namespace RemotePlayers
 		return actor ? actor->GetFormID() : 0;
 	}
 
-	void SetPowerArmor(std::uint32_t a_id, bool a_on, std::uint32_t a_frameBase, std::uint32_t a_frameRef, const std::optional<Protocol::ParkedFrame>& a_parked)
+	void SetPowerArmor(std::uint32_t a_id, bool a_on, bool a_leaving, std::uint32_t a_frameBase, std::uint32_t a_frameRef, const std::optional<Protocol::ParkedFrame>& a_parked)
 	{
 		if (const auto it = players.find(a_id); it != players.end()) {
 			auto& player = it->second;
+			// They have just begun to get in: the stand-in climbs in too, if it can (UpdateClimb). Not while it still climbs out.
+			auto& climb = player.climb;
+			if (StandInClimb::Began(climb.heardOut, player.powerArmorOn, a_on)) {
+				climb.named = false;
+				climb.refusedSaid = false;
+				climb.from = player.parked;
+				if (!StandInClimb::Busy(climb.phase)) {
+					SetClimb(player, StandInClimb::Phase::kWanted, played.Now());
+				}
+			}
+			const bool outAlready = climb.out;
+			climb.heardOut = climb.heardOut || !a_on;
+			climb.named = climb.named || (a_on && a_frameBase != 0);
+			climb.leaving = a_on && a_leaving;
+			climb.out = StandInClimb::StillOut(climb.out, a_on, a_leaving);
 			// A pre-placed frame they have just got into: where they are now is where they got in (their status names the
 			// frame as they climb in), and ours is looked at afresh for this wear (see ArmorFrames::ChooseOriginal). Where
 			// they are is their newest state if it came just now, else the next one. Ours hidden while theirs stood parked
@@ -3836,7 +4105,9 @@ namespace RemotePlayers
 				player.parkedTaken.reset();
 			}
 			if (a_on != player.powerArmorOn) {
-				StandInGear::Redress(player.gear);  // dressed again (see Outfit)
+				if (a_on || !outAlready) {
+					StandInGear::Redress(player.gear);  // dressed again (see Outfit); one that climbed out was already
+				}
 				player.switchTries = 0;             // a new wear: the stand-in is tried afresh
 				player.switchGaveUp = false;
 				player.stillKept = false;
@@ -4057,7 +4328,7 @@ namespace RemotePlayers
 					} else if (root && drawTest == DrawTest::kFade) {
 						root->fadeAmount = 0.0f;
 					}
-					facts.busy = Equipment::InPowerArmor(actor) || a_remote.inPowerArmor;
+					facts.busy = Equipment::InPowerArmor(actor) || a_remote.inPowerArmor || StandInClimb::Busy(a_remote.climb.phase);
 					facts.rebuildHeld = RebuildHeld(actor);
 					facts.cellDrawn = cell && cell->IsAttached();
 					facts.has3D = root != nullptr;
@@ -4468,8 +4739,13 @@ namespace RemotePlayers
 
 			// Before the stand-in is looked at: a friend out of sight can still be wearing our copy of a frame, or have left
 			// their frame parked where we are.
-			UpdateOriginal(remote, now);
-			UpdateParked(remote, GetActor(remote), localCell, player, loading, now);
+			if (!GetActor(remote)) {
+				remote.climb.phase = StandInClimb::Phase::kNone;  // nobody to climb
+			}
+			if (!StandInClimb::KeepsOthers(remote.climb.phase)) {
+				UpdateOriginal(remote, now);
+				UpdateParked(remote, GetActor(remote), localCell, player, loading, now);
+			}
 
 			auto actor = GetActor(remote);
 			// A loading screen (a door, a coc, a fast travel): a stand-in in furniture gets up while its cell is still there
@@ -4564,12 +4840,15 @@ namespace RemotePlayers
 				actor = nullptr;
 			}
 
+			// It climbs into its frame or out of it with them; meanwhile nothing below dresses it, switches it or moves it.
+			UpdateClimb(remote, actor, localCell, *state, player, now, playedNow);
+
 			// Out of their armor while the stand-in is still in its frame: it goes, and a fresh one is placed just below. So
 			// does one the engine has in its frame but never gave the power armor skeleton (the rebuild the switch-in queued
 			// did not come): the fresh one is tried afresh, and the tries of this wear add up (ArmorFrames::MAX_SWITCH_TRIES).
 			// So does one in its frame on the power armor skeleton whose legs stay still while they walk in our sight: its
 			// graph plays nothing (ArmorFrames::STILL_LIMIT).
-			if (actor) {
+			if (actor && !StandInClimb::Busy(remote.climb.phase)) {
 				UpdateStride(remote, actor, *state, player, playedNow);
 				switch (ArmorFrames::ChooseSwitch(SwitchFactsOf(remote, actor, now, playedNow))) {
 				case ArmorFrames::Switch::kOut:
@@ -4693,7 +4972,7 @@ namespace RemotePlayers
 				// engine (RebuildHeld), so the watch waits as for a load.
 				facts.has3D = actor->Get3D() != nullptr && !RebuildHeld(actor);
 				facts.hasFace = facts.has3D && Face::HasHead(actor);
-				facts.busy = Equipment::InPowerArmor(actor) || remote.inPowerArmor;
+				facts.busy = Equipment::InPowerArmor(actor) || remote.inPowerArmor || StandInClimb::Busy(remote.climb.phase);
 				facts.oursGone = oursGone;
 				const auto outcome = FaceWatch::Frame(remote.faceWatch, facts, now);
 				switch (outcome.then) {
@@ -4721,9 +5000,12 @@ namespace RemotePlayers
 			}
 
 			UpdateLight(remote, actor, localCell, now);
-			UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
-			// Held for their furniture, it is not where its target is: no hold to check.
-			if (UpdateSeat(remote, actor, spot, now, playedNow)) {
+			const bool climbing = StandInClimb::Busy(remote.climb.phase);
+			if (!climbing) {
+				UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
+			}
+			// Held for their furniture, or climbing, it is not where its target is: no hold to check.
+			if (climbing || UpdateSeat(remote, actor, spot, now, playedNow)) {
 				remote.lastTarget.reset();
 			} else {
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
@@ -4736,7 +5018,7 @@ namespace RemotePlayers
 			// (DownRules::StandInDown). Not while its frame switch is still under way (it would lie down beside the empty
 			// frame, then be switched in lying), nor in furniture.
 			{
-				const bool ready = actor->Get3D() != nullptr && !switching && !remote.seatHeld && !Puppets::FurnitureOf(actor);
+				const bool ready = actor->Get3D() != nullptr && !switching && !climbing && !remote.seatHeld && !Puppets::FurnitureOf(actor);
 				const bool lying = DownRules::IsDownState(LifeState(actor));
 				const auto& down = remote.standInDown;
 				const auto  stoodUp = down.stoodUp;
@@ -4782,7 +5064,7 @@ namespace RemotePlayers
 			const bool inArmor = Equipment::InPowerArmor(actor);
 			const auto dress = ArmorFrames::ChooseDress(inArmor, inArmor && OnArmorSkeleton(remote, actor, playedNow));
 			const auto shown = [&] { return dress == ArmorFrames::Dress::kArmor ? Kept(Equipment::Read(actor), dress) : Equipment::Read(actor); };
-			const auto dressing = StandInGear::Dress(remote.gear, dress, actor->Get3D() != nullptr && Equipment::ReadyForItems(actor, "stand-in dressing"), now, HandWeapon,
+			const auto dressing = StandInGear::Dress(remote.gear, dress, !climbing && actor->Get3D() != nullptr && Equipment::ReadyForItems(actor, "stand-in dressing"), now, HandWeapon,
 				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Kept(a_worn, dress)), HandWeapon); });
 			switch (dressing.put) {
 			case StandInGear::Put::kApply:
@@ -4845,7 +5127,7 @@ namespace RemotePlayers
 			StandInPipboy::Facts pipboyFacts;
 			pipboyFacts.inPipboy = remote.menu == Protocol::MenuKind::kPipboy;
 			pipboyFacts.standIn = actor->GetFormID();
-			pipboyFacts.ready = actor->Get3D() && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
+			pipboyFacts.ready = actor->Get3D() && !climbing && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
 			                    remote.health > 0 && state->speed < 1.0f;
 			const auto pipboyDo = StandInPipboy::Frame(remote.pipboy, pipboyFacts, now);
 			if (pipboyDo != StandInPipboy::Do::kNothing) {
@@ -4877,8 +5159,13 @@ namespace RemotePlayers
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
 			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
 			// place it themselves).
-			if (!actor->Get3D() && !actor->IsDeleted() && !remote.seat && !remote.seatHeld && !switching) {
+			if (!actor->Get3D() && !actor->IsDeleted() && !remote.seat && !remote.seatHeld && !switching && !climbing) {
 				actor->SetPosition(spot, true);
+			}
+
+			// From its set-up on, the climb has it: at the frame's entry point, then wherever the clips take it.
+			if (climbing && remote.climb.phase != StandInClimb::Phase::kWanted && remote.climb.phase != StandInClimb::Phase::kFrame) {
+				continue;
 			}
 
 			// Pushed off our own spot (StandInSpace): its path, which the engine's update goes by, is moved as far.
@@ -4942,6 +5229,9 @@ namespace RemotePlayers
 				armor = std::format(" in={} skel={} tries={} pieces={}/{} copy={} stillMs={}", in, Equipment::HasPowerArmorSkeleton(actor), remote.switchTries, pieces(Equipment::Read(actor)), pieces(remote.gear.items),
 					!frame ? "none" : engaged ? "worn" : !root ? "loading" : root->GetAppCulled() ? "hidden" : "shown",
 					std::chrono::duration_cast<std::chrono::milliseconds>(remote.stride.Still()).count());
+			}
+			if (StandInClimb::Busy(remote.climb.phase)) {
+				armor += std::format(" climb={}", static_cast<int>(remote.climb.phase));
 			}
 			// Their frame when every game has it, and whether ours is hidden while they wear theirs.
 			if (remote.powerArmorFrameRef || remote.original) {

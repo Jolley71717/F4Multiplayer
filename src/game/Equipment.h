@@ -8,6 +8,7 @@
 #include "game/CompanionGear.h"
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
+#include "game/Puppets.h"
 
 // Equipped armor and weapons: read from the local player, copied onto puppets. Main thread only.
 namespace Equipment
@@ -312,6 +313,18 @@ namespace Equipment
 	std::string ClimbGetUp(RE::Actor* a_actor);                               // Actor::InitiateGetUpPackage (vfunc 0xF9)
 	std::string ClimbOutFinish(RE::Actor* a_actor);                           // the finish, once the get-up is done
 	std::string ClimbStatus(RE::Actor* a_actor);
+	[[nodiscard]] bool ClimbRefused(std::string_view a_answer);              // one of the above said "error: ..."
+	// What a friend's stand-in climbs by (StandInClimb). One climb is watched at a time.
+	[[nodiscard]] std::optional<Puppets::Motion> ClimbEntry(const RE::Actor* a_actor);  // the entry point it was set up for
+	[[nodiscard]] bool ClimbHolds(const RE::Actor* a_actor);                  // started and not yet let go, in or out
+	[[nodiscard]] bool ClimbHoldsAnother(const RE::Actor* a_actor);           // another actor's climb runs
+	void               ClimbStop(RE::Actor* a_actor);                        // over, or given up: let go where it stands, no longer watched
+
+	// The frame copy a stand-in climbs into, given these power armor pieces, built as a stand-in's are (their mods, without
+	// the effects that would act here), in place of what it held. A frame's 3D shows what it held as it loaded: filled as it
+	// is placed, it is drawn with them. Emptied again later, it is still drawn with them. Only a copy of ours. Main thread.
+	void FillFrameCopy(RE::TESObjectREFR* a_frame, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+	void EmptyFrameCopy(RE::TESObjectREFR* a_frame);
 	// Each frame: the watched climb's states logged as they change, and the frame's 3D dropped once the actor is switched
 	// in (as SwitchIntoPowerArmor does). Nothing when no climb is watched.
 	void ClimbFrame();

@@ -5510,7 +5510,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`ArmorFrames::Remedy`): its graph set up afresh whatever the engine says of its subgraphs, then the
   engine's own update for 1 s. Only then is it replaced (a try); with no try left it is kept in its frame,
   never shown out of its armor for it. The log says at each step whether the engine had the setup queued
-  and the subgraphs loaded. Out of power armor, the status also carries the frame they got out of last
+  and the subgraphs loaded. The switch is at once, so it is the fallback: while a friend climbs in or out, their stand-in climbs
+  too, with the game's own animations (`StandInClimb.h`, the rules; `RemotePlayers::UpdateClimb`; `Equipment::Climb...`,
+  the engine's furniture entry and exit run a step at a time). The status says they are in power armor from the moment
+  they begin to climb in, and its leaving-armor flag says they have begun to climb out (off only once they are out; an older
+  version neither sends nor reads it, and its friends are switched as before). Getting in, the copy is placed where the frame
+  they get into stands, solid and drawn, holding its pieces before its 3D loads (the 3D shows what it held then): the frame
+  they left parked with the pieces they wore last, else our own reference of it or our copy of one their game made, with what
+  that holds. The stand-in is put at its entry point once they are by it, and held for the furniture, so the clips move it.
+  Getting out it climbs out of the copy under it, and is out from then on whatever the status still says. Meanwhile
+  nothing else dresses it, moves it, gives it a target or seats it. It is switched at once instead when the frame isn't known here
+  within a second, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;
+  one stopped half way is taken out and placed again. Out of power armor, the status also carries the frame they got out of last
   (`lastUsedPowerArmor`, once the engine has it enabled in the world again; protocol 30): its base,
   its reference when every game has it, its cell or worldspace, position (to the unit) and heading.
   A pre-placed frame is shared as an NPC is besides (see Shared NPC AI): the receiver's own reference

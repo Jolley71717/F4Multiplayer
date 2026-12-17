@@ -925,9 +925,10 @@ namespace Equipment
 		// actor's inventory now (a take of the item can spare it), else nullptr. A friend's stand-in's copy goes without the
 		// effects that would act here (LeaveOffEffects); an NPC copy dressed as its owner's NPC (WearRolled) keeps its own, as
 		// that NPC is one of this game's.
-		const RE::ExtraDataList* Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, std::uint32_t a_outfit = 0, bool a_direct = false)
+		// a_standIn: it goes on a stand-in, or into the frame copy one climbs into (FillFrameCopy).
+		const RE::ExtraDataList* Give(RE::TESObjectREFR* a_actor, bool a_standIn, std::uint32_t a_item, const Protocol::ItemMods* a_mods, std::uint32_t a_outfit, bool a_direct)
 		{
-			const bool standIn = Puppets::IsPuppet(a_actor);
+			const bool standIn = a_standIn;
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			RE::TESBoundObject* object = nullptr;
 			if (form && form->GetFormType() == RE::ENUM_FORM_ID::kWEAP) {
@@ -1026,6 +1027,11 @@ namespace Equipment
 				}
 			}
 			return nullptr;
+		}
+
+		const RE::ExtraDataList* Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, std::uint32_t a_outfit = 0, bool a_direct = false)
+		{
+			return Give(a_actor, Puppets::IsPuppet(a_actor), a_item, a_mods, a_outfit, a_direct);
 		}
 
 		// Gives the actor its copy of one of their items as StandInGear::ChooseCopy says, and equips it, unless it wears a
@@ -2161,6 +2167,27 @@ namespace Equipment
 		MainThread::Assert("Equipment::SwitchIntoPowerArmor");
 		PrepareFrameCopy(a_actor, a_frame, a_keepItems);
 		return SwitchIn(a_actor, a_frame);
+	}
+
+	void FillFrameCopy(RE::TESObjectREFR* a_frame, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		if (!a_frame || !IsPowerArmorFrame(a_frame->GetObjectReference()) || !MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
+			return;
+		}
+		MainThread::Assert("Equipment::FillFrameCopy");
+		EmptyFrameCopy(a_frame);
+		for (const auto item : a_items) {
+			if (const auto form = RE::TESForm::GetFormByID(item); IsPowerArmorPiece(form) && !IsFrameItem(form)) {
+				Give(a_frame, true, item, StandInGear::ModsOf(a_mods, item), 0, true);
+			}
+		}
+	}
+
+	void EmptyFrameCopy(RE::TESObjectREFR* a_frame)
+	{
+		if (a_frame && IsPowerArmorFrame(a_frame->GetObjectReference()) && MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
+			InventoryStacks::MoveAll(a_frame);
+		}
 	}
 
 	bool PowerArmorPreloadPending(RE::Actor* a_actor)
@@ -3469,6 +3496,8 @@ namespace Equipment
 			// broken off (rig run 5: 1 in 8, sit 2 to 0 and state 7 after 4 s, on the front side of the frame).
 			bool sat = false;
 			std::chrono::steady_clock::time_point nextWhere{};  // the next "where" line on the way in
+			// The entry point the marker gave (ClimbSetUp).
+			std::optional<Puppets::Motion> entry;
 		};
 		ClimbWatch climbWatch;
 		constexpr auto CLIMB_STEP_WAIT = std::chrono::seconds(5);
@@ -3646,7 +3675,8 @@ namespace Equipment
 		}
 		// The puppet put at the entry point, facing as the marker has it: the package walks it there.
 		const auto point = middle->furniturePathPoint;
-		Puppets::SetTarget(a_actor, Puppets::Motion{ .position = point, .heading = middle->furnitureAngle });
+		climbWatch.entry = Puppets::Motion{ .position = point, .heading = middle->furnitureAngle };
+		Puppets::SetTarget(a_actor, *climbWatch.entry);
 		REX::INFO("Equipment: climb set up for {:08X} into {:08X}: entry {:.0f},{:.0f},{:.0f} angle {:.1f} idle {:08X} ({})", a_actor->GetFormID(), a_frame->GetFormID(),
 			point.x, point.y, point.z, middle->furnitureAngle * 57.2958f, middle->furnitureIdle ? middle->furnitureIdle->GetFormID() : 0, ClimbStates(a_actor));
 		return std::format("entry={:.1f},{:.1f},{:.1f} angle={:.1f} idle={:08X} {}", point.x, point.y, point.z, middle->furnitureAngle * 57.2958f,
@@ -3736,6 +3766,45 @@ namespace Equipment
 		finish(a_actor, 4);
 		Puppets::GraphRebuilt(a_actor);
 		return ClimbStates(a_actor);
+	}
+
+	bool ClimbRefused(std::string_view a_answer)
+	{
+		return a_answer.starts_with("error");
+	}
+
+	std::optional<Puppets::Motion> ClimbEntry(const RE::Actor* a_actor)
+	{
+		return a_actor && climbWatch.actor == a_actor->GetFormID() ? climbWatch.entry : std::nullopt;
+	}
+
+	bool ClimbHolds(const RE::Actor* a_actor)
+	{
+		return a_actor && climbWatch.held && climbWatch.actor == a_actor->GetFormID();
+	}
+
+	bool ClimbHoldsAnother(const RE::Actor* a_actor)
+	{
+		return climbWatch.held && (!a_actor || climbWatch.actor != a_actor->GetFormID());
+	}
+
+	void ClimbStop(RE::Actor* a_actor)
+	{
+		if (!a_actor || climbWatch.actor != a_actor->GetFormID()) {
+			return;
+		}
+		MainThread::Assert("Equipment::ClimbStop");
+		REX::INFO("Equipment: climb {:08X}: no longer watched ({})", climbWatch.actor, ClimbStates(a_actor));
+		WatchSit(nullptr);
+		if (climbWatch.held) {
+			// Still seated in the frame, stopped halfway: out of the furniture first, as ClimbFrame's own last resort does. It is
+			// replaced next, and one deleted while in furniture crashed the game (RemotePlayers' DeleteActor).
+			if (a_actor->currentProcess && a_actor->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+				a_actor->StopInteractingQuick(true, false, true);
+			}
+			Puppets::Hold(a_actor, false);
+		}
+		climbWatch = {};
 	}
 
 	std::string ClimbStatus(RE::Actor* a_actor)
