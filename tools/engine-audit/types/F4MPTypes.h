@@ -328,4 +328,17 @@ namespace RE
 	static_assert(offsetof(CombatController_F4MP, group) == 0x40);
 	static_assert(offsetof(CombatController_F4MP, attacker) == 0x68);
 	static_assert(sizeof(CombatController_F4MP) == 0x190);
+
+	// Overlays BSScript::ObjectTypeInfo::NamedStateInfo, a script type's named state: CommonLibF4 cuts the offset of its
+	// functions to 9 bits, and the game's lookup (+20EEDE0, ID 2314534; +20EEC90, ID 2314533) takes the whole rest of the
+	// word. Plugin: src/game/BaseScripts.cpp.
+	struct NamedStateInfo_F4MP
+	{
+		void*         name;                  // 00 BSFixedString (+20F45E0, ID 2314582: the states are sorted by it, case ignored)
+		std::uint32_t functionCount: 9;      // 08
+		std::uint32_t functionOffset: 23;    // 08:09 bytes from this state to its functions (an IFunction* each)
+		std::uint32_t pad0C;                 // 0C
+	};
+	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
+	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
 }

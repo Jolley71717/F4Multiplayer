@@ -22,4 +22,8 @@ namespace BaseScripts
 
 	// Whether a_base carries a_script, or a script that extends it (the VM's linked types).
 	[[nodiscard]] bool Has(const RE::TESForm* a_base, std::string_view a_script);
+
+	// Whether a script of a_ref's acts on a_event itself (BaseScriptRules::Handles): one bound to it now, or one its base
+	// carries. A weapon rack's script handles OnItemAdded, whichever plugin it comes from.
+	[[nodiscard]] bool Handles(const RE::TESObjectREFR& a_ref, std::string_view a_event);
 }
