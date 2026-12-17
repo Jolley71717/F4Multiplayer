@@ -3847,7 +3847,13 @@ container's menu open, and only then.
 
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference, or a
   container a player built: below): not a settlement's workbench (each player's own), a merchant's chest or a
-  companion, an actor or a power armor frame.
+  companion, an actor or a power armor frame. Nor is a put given where the container's own script acts on what is put
+  in it (`GiftBook::GivesWhatIsPut`): one of its scripts, or a parent of it below the native `ObjectReference`, has an
+  `OnItemAdded` of its own (`BaseScripts::Handles`, read from the VM's linked types, so any plugin's). A weapon rack's
+  script takes the gun out again as the menu closes and hangs it up; given, the gun had left the rack by then and nothing
+  hung there (0.32.0, the first version with the rule on by default). The magazine, bobblehead and bottle stands, the
+  workshop's hoppers and sorters and the fireworks mortars are the game's others. A gift an older version laid in one is
+  still shown there, to be taken.
   Only weapons and armor, each given on its own, and never a quest item or one with a mod made at runtime
   (`DropBook::Judge`, with the drops' other refusals), nor one with more mods than the wire carries: those stay in
   the giver's copy of the container, said once a session (`gifts.not_given`). Items of one class (base, mods sorted,
