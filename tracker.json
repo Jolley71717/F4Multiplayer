@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T08:48:48+00:00",
+ "updated": "2026-12-17T16:05:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1261,7 +1261,7 @@
    "kind": "feature",
    "priority": 3,
    "stage": 3,
-   "note": "The stand-in now climbs in and out with its friend, built and reviewed. Next is the two-PC run, seen from the host and from the joiner",
+   "note": "Pinned by the maintainer 2026-12-17, picked up again after the Skyrim tests",
    "pr": 1047
   },
   {
@@ -2739,9 +2739,9 @@
    "id": "by5xl",
    "title": "Automatron: robot companions built at the workbench are invisible to the other players",
    "kind": "bug",
-   "priority": 2,
+   "priority": 1,
    "stage": 1,
-   "note": "Being checked in two games: a robot built at the Automatron workbench, seen from the friend's side"
+   "note": "Fix written, game test planned for the night of 2026-12-18"
   },
   {
    "id": "bymn",
@@ -6360,6 +6360,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "rn2mn",
+   "title": "Settlements: half of what a friend builds is missing for the host, and benches the friend moved stay put (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Two players reported it on Nexus, waiting for details and a test"
   },
   {
    "id": "rnae",
