@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-16T20:18:53+00:00",
+ "updated": "2026-12-17T04:23:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -8064,6 +8064,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 549
+  },
+  {
+   "id": "z5g7p",
+   "title": "With group VATS slowdown on, the host misses most VATS shots shown at 95%",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not reproduced yet"
   },
   {
    "id": "z93u",
