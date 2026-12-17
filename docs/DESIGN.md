@@ -1767,6 +1767,24 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   it takes, whether the scan sees it, and every fact. Rig plan:
   tools/rig/plans/1012.plan (Codsworth made Sanctuary's provisioner to Abernathy Farm and his brahmin made by console, the
   scripts' own calls). Not run in a game.
+- *Companions made at run time (src/game/MadeCompanions.h, no new wire).* Automatron's robot workbench makes its robot (recipe
+  01001156, NPC 01001EED in DLCRobot.esm) as a new reference, which no friend's game has. The Companions' own handling
+  (who owns whom) takes a plugin's reference only, and `OursToShare` refuses our companion, so a built robot stood in its
+  builder's game alone (GitHub #927; on 0.32.0 the rig saw it seen only when a fight had shared it before it was
+  recruited). Now our runtime NPC that is our companion (CurrentCompanionFaction, 00023C01), has been one
+  (HasBeenCompanionFaction, 000A1B85), or can be one by its record (its base, what it was placed as or what that rolled
+  lists 00023C01: rank -1 in every companion's and workbench robot's record) is shared as a plain spawn, calm or not. In
+  Fallout4.esm and the three story add-ons only the named companions and Automatron's robots list that faction. The rules
+  above come first (an encounter's actor, a radiant's, a settler, a led creature). At most `MadeCompanions::MAX_SHARED` (8)
+  calm ones at once, and past them one waits (said once); the one that follows our player, or fights, never waits. One shared keeps its id through
+  recruiting and dismissing, so a friend never has two. Two players' robots built at one workbench are two robots: ours
+  never stands for a friend's (`OwnMadeNpcAt`). A friend's living copy has its activation blocked
+  (`ObjectReference.BlockActivation`, `KeepCompanionCopies`): talked to, it would come with the wrong player, and our game
+  would stop mirroring it. A dead one can be searched. VATS leaves the copy out as any friend's companion
+  (`bVatsSkipsFriendsCompanions`). Not carried: a name given at the workbench (no field on the wire), and a mod's runtime
+  companion whose record is unique (`BaseOk` places no second of a named character). Log: `Spawns: sharing <ref> (base
+  <base>) as <id>, our companion (calm)`. `net status`: spawns `made: madeOurs= madeShared= madeHeld= madeTheirs=
+  madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,
   and its actors are shared as spawns from the moment they stand, calm or not: a man held at gunpoint and called a
   synth (RESceneLC01, whose accusor only aims), travellers, a trader, a settler asking for help. Up to 0.13.2 a

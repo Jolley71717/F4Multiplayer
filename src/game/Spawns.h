@@ -132,6 +132,9 @@ namespace Spawns
 	// hold a copy of or wait for. Its gear is what a player gave it, never a roll to put right (NpcSync, RolledGear).
 	[[nodiscard]] bool IsSettlerCopy(std::uint32_t a_id);
 
+	// Our copies of friends' companions made at run time (MadeCompanions.h: a built robot), by their ids here. Main thread.
+	[[nodiscard]] std::vector<std::uint32_t> CompanionCopies();
+
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.
 	void OnPlayerHitBy(std::uint32_t a_local);
