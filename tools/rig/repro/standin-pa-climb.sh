@@ -73,6 +73,7 @@ for W in host vm; do
 			FRAME=$r; break
 		done
 		[ -n "$FRAME" ] || verdict VOID "$W round $round: no new frame listed after placeatme"
+		worn_before=$(dc $W "equipped $PIPER" | grep -oE "[0-9A-F]{8} '" | cut -c1-8 | sort -u)
 		rmark $W climb
 		dc $W "trace start 30" >/dev/null
 		say "$W round $round: setup: $(climb setup $FRAME | cut -c1-260)"
@@ -100,6 +101,9 @@ for W in host vm; do
 		alive_or_yes "$W round $round in"
 		# the frame's pieces go on her with the switch-in (Equipment::ClimbSetUp keeps them in the frame)
 		worn_in=$(dc $W "equipped $PIPER")
+		from_frame=$(grep -oE "[0-9A-F]{8} '" <<<"$worn_in" | cut -c1-8 | sort -u | comm -23 - <(echo "$worn_before"))
+		say "$W round $round: put on from the frame: $(echo $from_frame)"
+		[ -n "$from_frame" ] || fail pieces-not-worn "nothing worn in the frame that she did not wear before"
 		say "$W round $round: worn in the frame: $(cut -c1-300 <<<"$worn_in")"
 		dc $W "anim $PIPER" | cut -c1-300 | sed "s/^/$(date +%T) $W anim in: /" >> "$REPRO_OUT/run.log"
 		sleep 3
@@ -130,9 +134,10 @@ for W in host vm; do
 		# and back into the frame with the way out: an armored frame went in, an armored frame is left (a run-6 video showed
 		# the pieces gone from both once she was in, the frame emptied at set-up)
 		left=$(dc $W "contents $FRAME")
-		pieces=$(grep -oE " [0-9A-F]{8}x[0-9]+" <<<"$left" | wc -l)
-		say "$W round $round: left in the frame after the way out: $pieces stacks: $(cut -c1-300 <<<"$left")"
-		[ "$pieces" -gt 0 ] || fail pieces-lost "the frame holds no pieces after the way out (worn in it: $(cut -c1-200 <<<"$worn_in"))"
+		missing=""
+		for p in $from_frame; do grep -q " $p"x <<<"$left" || missing="$missing $p"; done
+		say "$W round $round: left in the frame after the way out: $(cut -c1-300 <<<"$left")"
+		[ -z "$missing" ] || fail pieces-lost "put on from the frame but not back in it after the way out:$missing"
 		dc $W "anim $PIPER" | cut -c1-300 | sed "s/^/$(date +%T) $W anim out: /" >> "$REPRO_OUT/run.log"
 		dc $W "trace stop" >/dev/null
 		rsince $W climb | grep -E "Equipment: climb|ChairEnter|power armor" > "$REPRO_OUT/climb-$W-$round.log"
