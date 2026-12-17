@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T08:22:55+00:00",
+ "updated": "2026-12-17T08:48:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2740,8 +2740,8 @@
    "title": "Automatron: robot companions built at the workbench are invisible to the other players",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Reported by a player on 0.29.10; not reproduced here yet"
+   "stage": 1,
+   "note": "Being checked in two games: a robot built at the Automatron workbench, seen from the friend's side"
   },
   {
    "id": "bymn",
