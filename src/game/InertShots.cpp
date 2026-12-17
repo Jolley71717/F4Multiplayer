@@ -596,6 +596,31 @@ namespace InertShots
 				a_3d->world.scale, a_3d->world.translate.x, a_3d->world.translate.y, a_3d->world.translate.z);
 		}
 
+		// What the projectile struck, from its own impact list (Projectile::impacts, CommonLibF4): the reference (and its base and
+		// name), the collision layer, where, and the material, at most 4. A beam that stops short shows here what stopped it. The
+		// engine marks each one processed as it handles it (Projectile::ProcessImpacts, +E44930, ID 2236980) and keeps it in the list.
+		std::string DescribeImpacts(RE::Projectile* a_projectile)
+		{
+			const auto& impacts = a_projectile->impacts;
+			if (impacts.empty()) {
+				return " impacts=none";
+			}
+			std::string out = std::format(" impacts={}:", impacts.size());
+			std::size_t shown = 0;
+			for (const auto& impact : impacts) {
+				if (shown++ == 4) {
+					out += " ...";
+					break;
+				}
+				const auto ref = impact.collidee.get();
+				const auto base = ref ? ref->GetObjectReference() : nullptr;
+				out += std::format(" [{:08X} base={} '{}' layer={} at=({:.0f},{:.0f},{:.0f}) material={} processed={}]", ref ? ref->GetFormID() : 0, FormId(base),
+					base ? RE::TESFullName::GetFullName(*base) : std::string_view{}, std::to_underlying(impact.collisionLayer), impact.location.x, impact.location.y, impact.location.z,
+					FormId(impact.materialType), impact.processed);
+			}
+			return out;
+		}
+
 		std::string DescribeProjectile(RE::Projectile* a_projectile, bool a_with3D = true)
 		{
 			if (!a_projectile) {
@@ -612,7 +637,7 @@ namespace InertShots
 				a_projectile->GetFormID(), std::to_underlying(type), a_projectile->flags, (a_projectile->flags & InertShot::PROJECTILE_TRACER) != 0, FormId(a_projectile->GetObjectReference()),
 				a_projectile->data.location.x, a_projectile->data.location.y, a_projectile->data.location.z, a_projectile->damage, a_projectile->power, a_projectile->range, a_projectile->speedMult,
 				a_projectile->scale, a_projectile->alpha, a_projectile->age, a_projectile->distanceMoved, FormId(a_projectile->weaponSource.object), FormId(a_projectile->ammoSource), FormId(a_projectile->explosion),
-				a_projectile->light ? "set" : "null", a_projectile->muzzleFlashArt ? "set" : "null", a_projectile->IsDisabled(), a_projectile->IsDeleted(), a_with3D ? Describe3D(a_projectile->Get3D()) : std::string("3d=(read next frame)"), beam);
+				a_projectile->light ? "set" : "null", a_projectile->muzzleFlashArt ? "set" : "null", a_projectile->IsDisabled(), a_projectile->IsDeleted(), a_with3D ? Describe3D(a_projectile->Get3D()) : std::string("3d=(read next frame)"), beam) + DescribeImpacts(a_projectile);
 		}
 
 		// A stand-in's trail's launch data, as its caller filled it: what InertShots::Launch fills by hand, for an engine launch
