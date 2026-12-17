@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T05:51:14+00:00",
+ "updated": "2026-12-17T06:47:30+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1261,7 +1261,7 @@
    "kind": "feature",
    "priority": 3,
    "stage": 4,
-   "note": "The climb in and out plays on test characters; getting in still breaks off now and then. Not on friends' characters yet",
+   "note": "The stand-in now climbs in and out with its friend, built and reviewed. Next is the two-PC run, seen from the host and from the joiner",
    "pr": 1047
   },
   {
@@ -3128,8 +3128,8 @@
    "title": "Weapons put on a weapon rack or display aren't shown while container gifts are on",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Reported on Nexus, not reproduced yet"
+   "stage": 1,
+   "note": "Reproduced: the gun leaves the rack as its menu closes"
   },
   {
    "id": "deh5x",
@@ -8096,7 +8096,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 0,
-   "note": "Reported on Nexus, not reproduced yet"
+   "note": "Tested on two PCs, 172 of 174 shots that should hit did. Not reproduced, waiting on details from the reporter"
   },
   {
    "id": "z93u",
