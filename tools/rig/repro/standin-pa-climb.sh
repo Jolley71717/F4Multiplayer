@@ -74,6 +74,7 @@ for W in host vm; do
 		done
 		[ -n "$FRAME" ] || verdict VOID "$W round $round: no new frame listed after placeatme"
 		worn_before=$(dc $W "equipped $PIPER" | grep -oE "[0-9A-F]{8} '" | cut -c1-8 | sort -u)
+		in_frame_before=$(dc $W "contents $FRAME" | grep -oE " [0-9A-F]{8}x" | cut -c2-9 | sort -u)
 		rmark $W climb
 		dc $W "trace start 30" >/dev/null
 		say "$W round $round: setup: $(climb setup $FRAME | cut -c1-260)"
@@ -101,7 +102,9 @@ for W in host vm; do
 		alive_or_yes "$W round $round in"
 		# the frame's pieces go on her with the switch-in (Equipment::ClimbSetUp keeps them in the frame)
 		worn_in=$(dc $W "equipped $PIPER")
+		# what she put on that was in the frame before (the engine's own frame skin, worn in any frame, is in neither)
 		from_frame=$(grep -oE "[0-9A-F]{8} '" <<<"$worn_in" | cut -c1-8 | sort -u | comm -23 - <(echo "$worn_before"))
+		from_frame=$(comm -12 <(echo "$from_frame") <(echo "$in_frame_before") | grep .)
 		say "$W round $round: put on from the frame: $(echo $from_frame)"
 		[ -n "$from_frame" ] || fail pieces-not-worn "nothing worn in the frame that she did not wear before"
 		say "$W round $round: worn in the frame: $(cut -c1-300 <<<"$worn_in")"
