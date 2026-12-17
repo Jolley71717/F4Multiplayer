@@ -2,6 +2,7 @@
 
 #include "MainThread.h"
 #include "Text.h"
+#include "game/BaseScripts.h"
 #include "game/Drops.h"
 #include "game/Equipment.h"
 #include "game/FrameLoans.h"
@@ -193,7 +194,14 @@ namespace Gifts
 				return added;
 			}
 
-			LootScope::HolderFacts Holder(std::uint32_t a_ref) override { return WorldSync::HolderFactsOf(a_ref); }
+			LootScope::HolderFacts Holder(std::uint32_t a_ref) override
+			{
+				auto facts = WorldSync::HolderFactsOf(a_ref);
+				if (const auto ref = GiftBook::GiftPlace(facts) ? Ref(a_ref) : nullptr) {
+					facts.ownPuts = BaseScripts::Handles(*ref, "OnItemAdded");
+				}
+				return facts;
+			}
 
 			// A container a player built: our own piece, or our copy of a friend's (WorkshopSync's copy book).
 			std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltKey(std::uint32_t a_ref) override
@@ -452,10 +460,10 @@ namespace Gifts
 	{
 		const auto& s = client.Counters();
 		const auto  viewing = client.Viewing();
-		return std::format("gifts={} viewing={} copies={} claims={} puts={} lying={} views={} put={} notGiven={} overflow={} reported={} refused={} given={} kept={} "
+		return std::format("gifts={} viewing={} copies={} claims={} puts={} lying={} views={} ownPuts={} put={} notGiven={} overflow={} reported={} refused={} given={} kept={} "
 						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
 						   "dupRisk={} loosened={} inboxDropped={} ownRefused={} {}",
-			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}", *viewing) : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views,
+			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}", *viewing) : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views, s.ownPuts,
 			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken,
 			s.unsignaled, s.unheld, s.received,
 			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());

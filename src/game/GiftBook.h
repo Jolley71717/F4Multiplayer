@@ -75,6 +75,14 @@ namespace GiftBook
 		return a_holder.kind == LootScope::Holder::kContainer && !a_holder.workshop && !a_holder.vendorChest && !a_holder.companion;
 	}
 
+	// What our player puts there is given. Not where the container's own script acts on what is put in it: a weapon rack
+	// takes the gun out of itself as the menu closes and hangs it up, and a gift, gone from it by then, left it nothing to
+	// hang. A gift an older version laid in one is still shown there, to be taken.
+	constexpr bool GivesWhatIsPut(const LootScope::HolderFacts& a_holder)
+	{
+		return GiftPlace(a_holder) && !a_holder.ownPuts;
+	}
+
 	constexpr bool GiftKind(LootScope::Item a_kind)
 	{
 		return a_kind == LootScope::Item::kWeapon || a_kind == LootScope::Item::kArmor;
@@ -286,6 +294,7 @@ namespace GiftBook
 	struct Stats
 	{
 		std::uint32_t views = 0;        // container menus watched
+		std::uint32_t ownPuts = 0;      // container menus whose own script has what is put in them (a weapon rack): nothing given
 		std::uint32_t puts = 0;         // weapons and armor our player put in one
 		std::uint32_t notGiven = 0;     // of those, not to be given (DropBook::Judge, or no place)
 		std::uint32_t overflow = 0;     // not given: MAX_PUTS waited for their offers
@@ -401,7 +410,7 @@ namespace GiftBook
 		}
 
 		// A weapon or armor our player puts in a_ref is given (the host's rule on, and a gift's place the session can name).
-		[[nodiscard]] bool Gives(std::uint32_t a_ref) const { return Rule() && SessionHolder(a_ref) && GiftPlace(engine.Holder(a_ref)); }
+		[[nodiscard]] bool Gives(std::uint32_t a_ref) const { return Rule() && SessionHolder(a_ref) && GivesWhatIsPut(engine.Holder(a_ref)); }
 
 		// ---- the engine's events --------------------------------------------------------------------------------
 
@@ -427,18 +436,24 @@ namespace GiftBook
 			if (!at) {
 				return;
 			}
-			// The host's rule off, a container no gift lies in isn't watched: nothing put in it is given (it costs nothing).
-			if (!Rule() && std::ranges::none_of(lying, [&](const auto& a_entry) { return In(a_entry.second, *at); })) {
+			// The host's rule off, or a container whose script acts on what is put in it: nothing put in it is given, so one no
+			// gift lies in isn't watched (it costs nothing).
+			const auto facts = engine.Holder(a_holder);
+			const bool gives = Rule() && GivesWhatIsPut(facts);
+			if (Rule() && GiftPlace(facts) && facts.ownPuts) {
+				++stats.ownPuts;
+			}
+			if (!gives && std::ranges::none_of(lying, [&](const auto& a_entry) { return In(a_entry.second, *at); })) {
 				return;
 			}
-			if (!GiftPlace(engine.Holder(a_holder))) {
+			if (!GiftPlace(facts)) {
 				return;
 			}
 			const auto stacks = engine.Stacks(a_holder, 0);
 			if (!stacks) {
 				return;
 			}
-			view = View{ .holder = a_holder, .at = *at, .real = Count(*stacks) };
+			view = View{ .holder = a_holder, .at = *at, .gives = gives, .real = Count(*stacks) };
 			++stats.views;
 			ShowCopies();
 			NoteCarried();
@@ -639,6 +654,7 @@ namespace GiftBook
 		{
 			std::uint32_t                   holder = 0;  // our game's reference
 			Holder                          at;          // the session's name for it (the gifts lying in it are In it)
+			bool                            gives = false;  // what our player puts in it is given (GivesWhatIsPut, as it was opened)
 			Counts                          real;    // what the container holds that isn't our copy of a gift
 			std::map<std::uint32_t, Class>  copies;  // drop ID -> the class of our copy of it in the container
 			std::map<std::uint32_t, Signal> signals;  // by base: our player's moves not yet seen in the container
@@ -858,8 +874,8 @@ namespace GiftBook
 		void NewGift(const Stack& a_stack, const Class& a_class, Clock::time_point a_now)
 		{
 			++stats.puts;
-			if (!Rule()) {
-				return;  // the host's rule is off: it stays in our copy of the container, as in 0.9.x
+			if (!Rule() || !view->gives) {
+				return;  // the host's rule is off, or the container's script has it: it stays in our copy of the container
 			}
 			const auto place = engine.PlaceOf(view->holder);
 			if (!Givable(a_stack) || !place) {

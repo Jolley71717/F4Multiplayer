@@ -19,6 +19,7 @@
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
+#include "game/BaseScripts.h"
 #include "game/EventTap.h"
 #include "game/Encounters.h"
 #include "game/Drops.h"
@@ -2225,15 +2226,23 @@ namespace WorldSync
 			return done;
 		}
 
+		// Whether a_holder's own script acts on what is put in it.
+		bool OwnPuts(std::uint32_t a_holder)
+		{
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
+			return ref && BaseScripts::Handles(*ref, "OnItemAdded");
+		}
+
 		// The player's own moves: those that are the session's are reported.
 		void ReportMoves(const std::vector<Move>& a_moves)
 		{
 			for (const auto& move : a_moves) {
 				// A weapon or armor put in a container: a friend's game would get a plain copy, so it isn't shared there.
 				// Our player is told once a session how to give it instead. (With the host's bContainerGifts, one put in a gift's place
-				// is given: Gifts.)
+				// is given: Gifts.) Nor said of a container whose own script has what is put in it (a weapon rack shows it: RackDisplays).
 				if (move.count > 0 && !Gifts::GivesIn(move.holder) && LootScope::Of(ReadHolderFacts(move.holder), ReadItemFacts(RE::TESForm::GetFormByID(move.item)), LootScope::Direction::kPut) ==
-										  LootScope::Scope::kWeaponArmor) {
+										  LootScope::Scope::kWeaponArmor &&
+					!OwnPuts(move.holder)) {
 					Drops::OnKeptInContainer();
 				}
 			}
