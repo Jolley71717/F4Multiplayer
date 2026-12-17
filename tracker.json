@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-17T07:50:18+00:00",
+ "updated": "2026-12-17T08:22:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2135,7 +2135,7 @@
    "id": "8yo7j",
    "title": "Weapons and armor shared in a chest don't show in the quick list when you look at it, only after opening it",
    "kind": "bug",
-   "priority": 2,
+   "priority": 1,
    "stage": 0,
    "note": "Reported on Nexus"
   },
