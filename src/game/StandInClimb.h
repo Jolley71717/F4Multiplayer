@@ -29,9 +29,16 @@ namespace StandInClimb
 		kOut,     // climbing out
 	};
 
-	// How long each may take. The frame they climb into is told within a status or two (Party's STATUS_MIN_GAP); later than
-	// WANTED_LIMIT they are all but in, and the switch at once shows them so sooner.
-	constexpr auto WANTED_LIMIT = std::chrono::milliseconds(1000);
+	// How long each may take. The frame they climb into is told within a status or two (Party's STATUS_MIN_GAP), and one
+	// their game made is shared as they begin to get in (FrameShare::SharesMade): the scan, the server's grant and our copy
+	// of it take the better part of a second. Their own climb takes about eight; later than this it is hardly worth one.
+	constexpr auto WANTED_LIMIT = std::chrono::milliseconds(2000);
+	// With the frame there but none of its pieces known, they are waited for this long: their gear names them as they begin
+	// to get in (Equipment::AddEnteredPieces). Never told (a bare frame, an older version), it climbs into it as it is.
+	constexpr auto PIECES_WAIT = std::chrono::milliseconds(500);
+	// Climbed in, what the stand-in has on (the pieces of the frame) is left alone until their gear tells what they wear in
+	// theirs, for at most this long: told a moment late, it was stripped to the bare frame for a second (DressWaits).
+	constexpr auto DRESS_WAIT = std::chrono::milliseconds(3000);
 	constexpr auto FRAME_LIMIT = std::chrono::milliseconds(2000);
 	constexpr auto ENTRY_LIMIT = std::chrono::milliseconds(2500);
 	constexpr auto IN_LIMIT = std::chrono::seconds(12);
@@ -82,6 +89,7 @@ namespace StandInClimb
 		bool     leaving = false;      // they climb out of it now, by their status
 		float    apart = 0.0f;         // the stand-in from where they are
 		bool     frame = false;        // kWanted: a frame it can climb into stands where they are; kFrame, kEntry: still there
+		bool     pieces = false;       // kWanted: the pieces in it are known
 		bool     loaded = false;       // its 3D is in
 		float    friendAt = 0.0f;      // they are this far from it
 		float    entryAway = 0.0f;     // kEntry: the stand-in from the entry point
@@ -116,7 +124,7 @@ namespace StandInClimb
 			if (!a_facts.on || a_facts.leaving || !a_facts.able || a_facts.in || gone || a_facts.since > WANTED_LIMIT) {
 				return Do::kDrop;
 			}
-			return a_facts.frame ? Do::kPickFrame : Do::kNothing;
+			return a_facts.frame && (a_facts.pieces || a_facts.since >= PIECES_WAIT) ? Do::kPickFrame : Do::kNothing;
 		case Phase::kFrame:
 			if (!a_facts.on || a_facts.leaving || !a_facts.able || a_facts.in || gone || !a_facts.frame || a_facts.since > FRAME_LIMIT) {
 				return Do::kDrop;
@@ -156,6 +164,21 @@ namespace StandInClimb
 	constexpr bool KeepsOthers(Phase a_phase)
 	{
 		return a_phase == Phase::kWanted || a_phase == Phase::kFrame || a_phase == Phase::kOut;
+	}
+
+	// Our copy of the frame they climb into, one their game made (Spawns), stands in the same spot as the one the stand-in
+	// climbs into until their game takes it back, as they are in: hidden from the moment the other is drawn, or two suits
+	// stand in one, the closed one's plates through the open one's.
+	constexpr bool CoversShared(Phase a_phase)
+	{
+		return a_phase == Phase::kEntry || a_phase == Phase::kIn;
+	}
+
+	// Whether what a stand-in that climbed in wears is left alone for now (DRESS_WAIT). a_told: their gear names the frame
+	// item, which the engine puts on them only once they are in theirs, with the pieces.
+	constexpr bool DressWaits(bool a_climbedIn, bool a_told, Duration a_since)
+	{
+		return a_climbedIn && !a_told && a_since < DRESS_WAIT;
 	}
 
 	// Whether the stand-in should be in a frame, once it has climbed out (a_out) ahead of their status: they are still "in

@@ -16,6 +16,7 @@ namespace
 		facts.able = true;
 		facts.on = true;
 		facts.frame = true;
+		facts.pieces = true;
 		facts.friendAt = 60.0f;
 		return facts;
 	}
@@ -56,6 +57,10 @@ TEST("stand-in climb: the way in, step by step")
 	CHECK(Next(facts) == Do::kNothing);  // their first status names no frame
 	facts.frame = true;
 	CHECK(Next(facts) == Do::kPickFrame);
+	facts.pieces = false;
+	CHECK(Next(facts) == Do::kNothing);  // the pieces in it come with their gear
+	facts.since = PIECES_WAIT;
+	CHECK(Next(facts) == Do::kPickFrame);  // a bare frame, or an older version that does not tell them
 
 	facts = At(Phase::kFrame);
 	CHECK(Next(facts) == Do::kNothing);  // its 3D is on its way
@@ -185,4 +190,21 @@ TEST("stand-in climb: our own frame stays drawn until the one it climbs into is,
 	CHECK(!KeepsOthers(Phase::kNone));
 	CHECK(!Busy(Phase::kNone));
 	CHECK(Busy(Phase::kWanted));
+}
+
+TEST("stand-in climb: our copy of their shared frame is covered once the one it climbs into is drawn")
+{
+	CHECK(!CoversShared(Phase::kWanted));
+	CHECK(!CoversShared(Phase::kFrame));
+	CHECK(CoversShared(Phase::kEntry));
+	CHECK(CoversShared(Phase::kIn));
+	CHECK(!CoversShared(Phase::kOut));
+}
+
+TEST("stand-in climb: climbed in, it keeps the frame's pieces on until their gear tells what they wear")
+{
+	CHECK(DressWaits(true, false, 0ms));
+	CHECK(!DressWaits(true, true, 0ms));
+	CHECK(!DressWaits(true, false, DRESS_WAIT));
+	CHECK(!DressWaits(false, false, 0ms));  // switched in at once: nothing is on it yet
 }

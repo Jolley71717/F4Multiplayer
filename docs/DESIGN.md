@@ -5518,9 +5518,11 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   they get into stands, solid and drawn, holding its pieces before its 3D loads (the 3D shows what it held then): the frame
   they left parked with the pieces they wore last, else our own reference of it or our copy of one their game made, with what
   that holds. The stand-in is put at its entry point once they are by it, and held for the furniture, so the clips move it.
-  Getting out it climbs out of the copy under it, and is out from then on whatever the status still says. Meanwhile
+  Their game tells the pieces with their gear as they begin to get in, and shares a frame it made itself then too, so a first climb has both.
+  Our copy of that shared frame is hidden while the stand-in climbs into the one in its spot, and the pieces stay on it until their gear names what they wear.
+  Getting out it climbs out of the copy under it, and is out from then on whatever the status still says; that copy, pieces and all, becomes our copy of the frame their game shares again. Meanwhile
   nothing else dresses it, moves it, gives it a target or seats it. It is switched at once instead when the frame isn't known here
-  within a second, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;
+  within two seconds, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;
   one stopped half way is taken out and placed again. Out of power armor, the status also carries the frame they got out of last
   (`lastUsedPowerArmor`, once the engine has it enabled in the world again; protocol 30): its base,
   its reference when every game has it, its cell or worldspace, position (to the unit) and heading.

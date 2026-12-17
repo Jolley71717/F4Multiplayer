@@ -77,7 +77,7 @@ for round in $(seq 1 "$ROUNDS"); do
 		say "round $round: $DRIVER drives, $W watches. Set-up: both to Sanctuary and to their spots (console)"
 		enter_both SanctuaryExt 16
 		if [ "$DRIVER" = vm ]; then place host -80560 89240 7790 45; place vm -80240 89560 7790 225
-		else place vm -80270 88930 7790 45; place host -79950 89250 7790 225; fi
+		else place vm -80560 89240 7790 45; place host -80240 89560 7790 225; fi   # the same spots: a bush hides the legs elsewhere
 		sleep 4
 		[ -n "$(standin_of "$W")" ] || { say "no stand-in of $DRIVER in $W's game"; continue; }
 		rmark "$W" new-in

@@ -2001,7 +2001,7 @@ namespace Spawns
 			switch (theirs.DecideFrame(a_id, facts, a_now)) {
 			case SpawnBook::Act::kPlace:
 				{
-					if (a_placedNow >= PLACE_PER_FRAME) {
+					if (a_placedNow >= PLACE_PER_FRAME || RemotePlayers::ClimbsOutAt(playerId, base, at)) {
 						break;
 					}
 					++a_placedNow;

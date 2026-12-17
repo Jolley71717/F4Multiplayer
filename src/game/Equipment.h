@@ -261,6 +261,20 @@ namespace Equipment
 	// The actor's power armor state as the engine has it (ExtraPowerArmor: 1 getting in, 2 in, 3 to 6 getting out), 7 with none.
 	[[nodiscard]] std::uint8_t PowerArmorState(const RE::Actor* a_actor);
 
+	// The frame the actor is getting into: the furniture it occupies, until the engine has it in (then PowerArmorFrameOf).
+	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> FrameEntered(const RE::Actor* a_actor);
+	// The power armor pieces in a frame, and the mods on them, as ReadMods says a worn one's (a frame item, and a form made
+	// at runtime, left out).
+	struct FramePieces
+	{
+		std::vector<std::uint32_t>      items;
+		std::vector<Protocol::ItemMods> mods;
+	};
+	[[nodiscard]] FramePieces PiecesIn(const RE::TESObjectREFR* a_frame);
+	// Our player's gear with the pieces in the frame they are getting into: a friend's stand-in climbs into a copy that
+	// shows them. The engine puts them on our player only seconds later, as the climb ends.
+	void AddEnteredPieces(const RE::Actor* a_actor, Protocol::Equipment& a_gear);
+
 	// Whether an anim graph preload of the actor's (ExtraAnimGraphPreload) is still loading on the background loader thread.
 	[[nodiscard]] bool PowerArmorPreloadPending(RE::Actor* a_actor);
 

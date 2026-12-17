@@ -150,7 +150,11 @@ namespace RemotePlayers
 	// The copy we show of the frame a_owner left parked (see ArmorFrames::ChoosePark), handed over when it is of a_base,
 	// stands within ArmorFrames::ORIGINAL_RADIUS of a_spot and nobody is in it: Spawns' copy of the same frame, once
 	// their game shares it, takes it over rather than standing a second suit in the same spot. None otherwise.
+	// The copy their stand-in left as it got out counts too.
 	RE::ObjectRefHandle TakeParkedCopy(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot);
+	// Whether a_owner's stand-in is still climbing out of its frame there, one of a_base: Spawns waits to place its copy of
+	// the frame, and takes over the one left (TakeParkedCopy) once the stand-in is out.
+	[[nodiscard]] bool ClimbsOutAt(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot);
 	// Our player asks to get into this frame or opens its inventory (Equipment's frame gate), or someone else here (a_by: a
 	// companion ordered into it) is found in it: whether they are kept out of it, a copy the session placed of a friend's
 	// frame (see FriendFrame). The HUD tells our player whose it is. Someone else is sent out of it again (each frame:

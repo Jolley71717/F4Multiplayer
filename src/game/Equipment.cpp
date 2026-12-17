@@ -2097,6 +2097,59 @@ namespace Equipment
 		return state(a_actor->extraList.get());
 	}
 
+	RE::NiPointer<RE::TESObjectREFR> FrameEntered(const RE::Actor* a_actor)
+	{
+		const auto middle = a_actor && a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+		auto       seat = middle ? middle->occupiedFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+		// 2 is in it, 3 to 6 on the way out (PowerArmorState).
+		if (!seat || seat->IsDeleted() || !IsPowerArmorFrame(seat->GetObjectReference()) || (InPowerArmor(a_actor) && PowerArmorState(a_actor) >= 2)) {
+			return {};
+		}
+		return seat;
+	}
+
+	FramePieces PiecesIn(const RE::TESObjectREFR* a_frame)
+	{
+		FramePieces out;
+		const auto  list = a_frame ? a_frame->inventoryList : nullptr;
+		if (!list) {
+			return out;
+		}
+		RE::BSAutoReadLock l{ list->rwLock };
+		for (auto& entry : list->data) {
+			if (!entry.object || !entry.stackData || !IsPowerArmorPiece(entry.object) || IsFrameItem(entry.object) || GearReport::MadeAtRuntime(entry.object->GetFormID()) ||
+				std::ranges::contains(out.items, entry.object->GetFormID())) {
+				continue;
+			}
+			out.items.push_back(entry.object->GetFormID());
+			if (const auto instance = InstanceOf(*entry.stackData); instance && instance->values) {
+				out.mods.push_back({ entry.object->GetFormID(), instance->itemIndex, ModsOn(*instance) });
+			} else if (const auto armor = entry.object->As<RE::TESObjectARMO>(); armor && !armor->objectTemplate.items.empty()) {
+				out.mods.push_back({ entry.object->GetFormID(), StandInGear::NO_TEMPLATE, {} });  // said plain, as ReadMods says it
+			}
+		}
+		return out;
+	}
+
+	void AddEnteredPieces(const RE::Actor* a_actor, Protocol::Equipment& a_gear)
+	{
+		const auto frame = FrameEntered(a_actor);
+		if (!frame) {
+			return;
+		}
+		const auto pieces = PiecesIn(frame.get());
+		for (const auto item : pieces.items) {
+			if (a_gear.items.size() >= Protocol::MAX_EQUIPMENT || std::ranges::contains(a_gear.items, item)) {
+				continue;
+			}
+			a_gear.items.push_back(item);
+			if (const auto mods = StandInGear::ModsOf(pieces.mods, item); mods && !StandInGear::ModsOf(a_gear.mods, item)) {
+				a_gear.mods.push_back(*mods);
+			}
+		}
+		std::ranges::sort(a_gear.items);
+	}
+
 	namespace
 	{
 		// A frame copy made ready for a_actor to get into (SwitchIntoPowerArmor, BeginClimbIn): emptied, and given to the actor's base.
