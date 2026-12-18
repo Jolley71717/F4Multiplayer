@@ -1,7 +1,7 @@
 {
- "release": "0.32.0",
+ "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-18T05:25:51+00:00",
+ "updated": "2026-12-18T09:26:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2756,8 +2756,8 @@
    "title": "Automatron: robot companions built at the workbench are invisible to the other players",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Merged to main (PR 1053), ships in the next release",
+   "stage": 7,
+   "note": "Shipped in 0.32.1 (2026-12-18)",
    "pr": 1053
   },
   {
@@ -3145,8 +3145,8 @@
    "title": "Weapons put on a weapon rack or display aren't shown while container gifts are on",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed and tested on two PCs, short and long racks. In the next release",
+   "stage": 7,
+   "note": "Shipped in 0.32.1 (2026-12-18)",
    "pr": 1052
   },
   {
