@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-18T09:26:38+00:00",
+ "updated": "2026-12-18T16:30:24+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -7067,6 +7067,62 @@
    "title": "Giving items: quest items, keys, notes, holotapes, bobbleheads and magazines can't be given; players drop them instead (GH #925)",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2",
+   "title": "SkyrimCoop showcase: in-game videos of passing checks, and a 3-player tour of iconic places",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2.1",
+   "title": "Showcase: set up the AMD PC as a third SkyrimCoop game",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2.2",
+   "title": "Showcase: 3-player gate before the tour (3 players never tested)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2.3",
+   "title": "Showcase: recording pipeline (video from each game, tied to rig checks)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2.4",
+   "title": "Showcase: clips of passing checks (talk + quest moves on, combat, shouts, world)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2.5",
+   "title": "Showcase: 3-player tour of iconic Skyrim locations",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "us8a2.6",
+   "title": "Showcase: review and publish (only with the user's OK)",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
