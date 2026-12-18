@@ -1778,13 +1778,15 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   above come first (an encounter's actor, a radiant's, a settler, a led creature). At most `MadeCompanions::MAX_SHARED` (8)
   calm ones at once, and past them one waits (said once); the one that follows our player, or fights, never waits. One shared keeps its id through
   recruiting and dismissing, so a friend never has two. Two players' robots built at one workbench are two robots: ours
-  never stands for a friend's (`OwnMadeNpcAt`). A friend's living copy has its activation blocked
+  never stands for a friend's (`OwnMadeNpcAt`), nor pairs with one as its twin (`CandidateFor` skips it; the rig had a friend's robot built beside ours taken as a spot twin, so it was never shared). A friend's living copy has its activation blocked
   (`ObjectReference.BlockActivation`, `KeepCompanionCopies`): talked to, it would come with the wrong player, and our game
   would stop mirroring it. A dead one can be searched. VATS leaves the copy out as any friend's companion
   (`bVatsSkipsFriendsCompanions`). Not carried: a name given at the workbench (no field on the wire), and a mod's runtime
   companion whose record is unique (`BaseOk` places no second of a named character). Log: `Spawns: sharing <ref> (base
   <base>) as <id>, our companion (calm)`. `net status`: spawns `made: madeOurs= madeShared= madeHeld= madeTheirs=
   madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
+  A copy's parts (NpcSync `ApplyActorMods`) wait out a fight read as a hit on it lately or its weapon out, not the engine's
+  combat flag: a puppet's combat update is never run, so a hit leaves IsInCombat set for good and its parts never came.
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,
   and its actors are shared as spawns from the moment they stand, calm or not: a man held at gunpoint and called a
   synth (RESceneLC01, whose accusor only aims), travellers, a trader, a settler asking for help. Up to 0.13.2 a
