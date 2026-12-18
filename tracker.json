@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-18T01:52:33+00:00",
+ "updated": "2026-12-18T02:10:40+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -30,6 +30,14 @@
    "stage": 7,
    "note": "Shipped in 0.14.0 (2026-11-08, GitHub + Nexus)",
    "pr": 333
+  },
+  {
+   "id": "00vek",
+   "title": "Plugin blocked at start: F4SE couldn't load plugin (000011C7), Windows Smart App Control (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": "Looked into: Windows blocks the unsigned plugin, reply drafted"
   },
   {
    "id": "01r7t",
@@ -5367,6 +5375,14 @@
    "note": "Shipped in 0.19.0; later steps (legendary and held guns, aim height) wait for a rig pass",
    "pr": 468,
    "partial": "0.19.0"
+  },
+  {
+   "id": "mo330",
+   "title": "Stuck on Connecting both ways between two friends (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, waiting for logs"
   },
   {
    "id": "mo3d",
