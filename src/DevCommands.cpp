@@ -1317,7 +1317,7 @@ namespace DevCommands
 			return count ? result : "no matches";
 		}
 
-		// actors [radius]: lists loaded actors near the player.
+		// actors [radius]: lists loaded actors near the player, 200 at most (off=true: switched off or deleted, a copy on its way out).
 		std::string Actors(std::string_view a_args)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -1330,9 +1330,10 @@ namespace DevCommands
 			int         count = 0;
 			cell->ForEachReferenceInRange(player->data.location, radius, [&](RE::TESObjectREFR* a_ref) {
 				const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
-				if (actor && !actor->IsPlayerRef() && count < 30) {
+				if (actor && !actor->IsPlayerRef() && count < 200) {
 					const auto base = actor->GetObjectReference();
-					out += std::format("{}{:08X} '{}' dead={}", count ? "; " : "", actor->GetFormID(), base ? RE::TESFullName::GetFullName(*base) : ""sv, actor->IsDead(false));
+					out += std::format("{}{:08X} '{}' dead={} off={}", count ? "; " : "", actor->GetFormID(), base ? RE::TESFullName::GetFullName(*base) : ""sv, actor->IsDead(false),
+						actor->IsDisabled() || actor->IsDeleted());
 					++count;
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
