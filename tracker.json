@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-18T02:11:35+00:00",
+ "updated": "2026-12-18T05:25:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2756,8 +2756,9 @@
    "title": "Automatron: robot companions built at the workbench are invisible to the other players",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "Game test 2026-12-17: works both ways for one or two robots; copies double after leaving and rejoining, being fixed"
+   "stage": 5,
+   "note": "Merged to main (PR 1053), ships in the next release",
+   "pr": 1053
   },
   {
    "id": "bymn",
