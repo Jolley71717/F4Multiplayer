@@ -108,6 +108,9 @@ dc "$O" "console coc DiamondCityExt" >/dev/null; sleep 12; wait_ingame "$O" 60; 
 say "  while away: $W has $(count "$W") ($(new "$W" | paste -sd' ')); $O $(made "$O")"
 dc "$O" "console coc SanctuaryExt" >/dev/null; sleep 12; wait_ingame "$O" 60; sleep 5
 for w in host vm; do place $w $([ $w = host ] && echo -80560 89240 7790 45 || echo -80240 89560 7790 225); done; sleep 15
+# coc brings no follower along: the recruited one walks back from Diamond City, so give it up to 90 s
+both3() { [ "$(count "$O")" = 3 ] && [ "$(count "$W")" = 3 ]; }
+wait_for 90 both3
 a=$(count "$O"); b=$(count "$W"); say "  back: $O has $a ($(new "$O" | paste -sd' ')), $W has $b ($(new "$W" | paste -sd' ')); $O $(made "$O"); $W $(made "$W")"
 [ "$a" = 3 ] && [ "$b" = 3 ] && ok "11 away and back: three in both" || bad "11 away and back: $O $a, $W $b, not three"
 
