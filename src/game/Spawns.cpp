@@ -1639,6 +1639,11 @@ namespace Spawns
 				if (copyOf != 0 && !pairedHere) {
 					continue;  // our copy of another friend's spawn
 				}
+				if (MadeCompanions::Is(MadeFactsOf(actor, nullptr))) {
+					// A companion made at run time (MadeCompanions.h) is its player's own: a friend's robot of the same build is
+					// another robot, never its twin (the rig, 2026-12-17: a robot built beside a friend's paired with it).
+					continue;
+				}
 				if (pairedHere && copyOf == a_id) {
 					return out;  // paired with this one already (UpdatePaired)
 				}

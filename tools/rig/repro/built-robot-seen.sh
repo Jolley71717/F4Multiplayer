@@ -17,7 +17,7 @@ O=${1:?host or vm}; W=$(other_game "$O"); BOT=${BOT:-01001EED}; OMODS=${OMODS:-"
 PISTOL=00004822; AMMO=0001F276; FAILS=""
 run_cap 2600; need_session
 on_end dc host "pad unplug"; on_end dc vm "pad unplug"
-ids() { dc "$1" "actors 4000" | tr ';' '\n' | grep -E "'(Automatron|${BOTNAME:-Automatron})'" | grep -oE '[0-9A-F]{8} ' | tr -d ' ' | sort -u; }
+ids() { dc "$1" "actors 4000" | tr ';' '\n' | grep -v 'off=true' | grep -E "'(Automatron|${BOTNAME:-Automatron})'" | grep -oE '[0-9A-F]{8} ' | tr -d ' ' | sort -u; }
 new() { ids "$1" | comm -13 "$REPRO_OUT/before-$1" -; }
 count() { new "$1" | wc -l; }
 ok() { say "PASS $*"; }

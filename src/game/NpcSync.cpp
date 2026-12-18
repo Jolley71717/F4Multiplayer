@@ -1775,7 +1775,11 @@ namespace NpcSync
 				const auto actor = LoadedActor(id);
 				const auto mirror = mirrors.find(id);
 				const bool mirrored = actor && mirror != mirrors.end() && mirror->second.registered == actor;
-				if (!mirrored || IsOurCompanion(actor) || !ActorMods::Ready(work, true, actor->Get3D() != nullptr, actor->IsDead(false), actor->IsInCombat(), false)) {
+				// A copy's fight is its owner's game's: the engine never runs a puppet's combat update (Puppets), so IsInCombat set by a hit
+				// stays set for good (a robot shot at by a friend took no part for two minutes on the rig, 2026-12-17). A hit lately
+				// here or its weapon out (mirrored from its owner's) is the fight.
+				const bool fighting = actor && (hold.FoughtLately(id, a_now) || actor->GetWeaponMagicDrawn());
+				if (!mirrored || IsOurCompanion(actor) || !ActorMods::Ready(work, true, actor->Get3D() != nullptr, actor->IsDead(false), fighting, false)) {
 					continue;
 				}
 				const auto have = Equipment::ReadActorMods(actor);
