@@ -1,7 +1,7 @@
 {
  "release": "0.32.0",
  "known_issues": [],
- "updated": "2026-12-18T02:10:40+00:00",
+ "updated": "2026-12-18T02:11:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2612,6 +2612,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "b9x3y",
+   "title": "Contraptions ammo manufacturer: off for friends, output not shown, input still there for friends lets materials be duplicated (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Reported on Nexus: the ammo machine is not shared, and it can duplicate materials"
   },
   {
    "id": "ba9x",
@@ -5692,6 +5700,14 @@
    "stage": 7,
    "note": "Shipped in 0.22.1 (2026-11-25)",
    "pr": 580
+  },
+  {
+   "id": "o410e",
+   "title": "Dropped items fall through the floor to the level below in places like the Prydwen (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus"
   },
   {
    "id": "o88mh",
