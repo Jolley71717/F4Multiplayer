@@ -15,7 +15,7 @@
 # Each try: the raider is the host's game's again (the host's shot, injected, then 6 s with no host claim before the friend's
 # shot: a friend's hit takes an NPC over only when its runner made no hit claim in the last 5 s), his health restored in the
 # runner's game (restoreav), the VM's player beside him (console moveto) and looking at him (dev turnto). The VM's player throws
-# a frag (the virtual pad, RB held 1 s: the game's own throw) and, D s after the pad command, fires (the virtual pad's right trigger: once the pad is plugged in for the throw the mouse's click never fired the pistol, rig 2026-12-19;
+# a frag (the virtual pad, RB held 1 s: the game's own throw) and, D s after the pad command, fires (dev click, the left button, with the pad unplugged again after the throw: while it was plugged in neither the click nor its trigger fired, rig 2026-12-19;
 # real input). D sweeps round the fuse measured first (a throw with no shot: from the pad command to the VM's log of its own
 # explosion, as fast as the log can be read, so coarse), in DSTEP steps, up to TRIES tries.
 #
@@ -87,7 +87,8 @@ give_back() {
 	dc vm "console player.moveto $RAIDER" >/dev/null; sleep 1.5
 	dc vm "turnto $RAIDER 250 aim" >/dev/null; sleep 0.4
 }
-throw() { dc vm 'pad button rb 1000' >/dev/null; }   # aimed by give_back's turnto: the raider stands beside the VM's player
+throw() { dc vm 'pad button rb 1000' >/dev/null; sleep 1.3; dc vm 'pad unplug' >/dev/null; }   # aimed by give_back's turnto; the pad unplugged once RB is let go (1 s): while it is plugged in the mouse's click fires nothing, and its trigger fired nothing either (rig 2026-12-19, runs 2 and 3)
+shoot() { say "  before the shot: $(dc vm equipped | cut -c1-200)"; dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'click 120' >/dev/null; }   # the left button, real input, as 999.plan's shots that landed
 
 # ---- the fuse, measured once: a throw with no shot ------------------------------------------------------------------------------
 give_back || verdict VOID "the raider could not be given back to the host's game"
@@ -104,10 +105,11 @@ awk -v a="$H0" -v b="$H1" 'BEGIN { exit !(a - b > 5) }' || say "note: the blast 
 # ---- the shot alone takes him over (no grenade): else no try can mean anything --------------------------------------------------
 TAKES=0
 dc vm 'draw on' >/dev/null; sleep 1.5
+say "before the shot-alone check: $(dc vm equipped | cut -c1-200)"
 dc vm equipped | grep -q 'drawn=true' || verdict VOID "the VM's pistol is not drawn (dev equipped: $(dc vm equipped | cut -c1-160))"
 for k in 1 2 3; do
 	give_back || verdict VOID "the raider could not be given back to the host's game before the shot-alone check"
-	dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'pad trigger r 1 150' >/dev/null; sleep 3
+	dc vm 'pad unplug' >/dev/null; sleep 0.5; shoot; sleep 3
 	OV=$(owner_of vm); say "shot alone $k: owner host=$(owner_of host) vm=$OV  hp host=$(hp_of host) vm=$(hp_of vm)  focus: $(dc vm focus | cut -c1-160)"
 	[ "$OV" = "$FRIEND" ] && { TAKES=1; break; }
 done
@@ -119,7 +121,7 @@ D=$DLO; GOT=0; FIXED=0; LOST=0
 for t in $(seq 1 "$TRIES"); do
 	give_back || { say "try $t: the raider could not be given back to the host's game"; continue; }
 	HS=$(hp_of host); rmark host t$t; rmark vm t$t
-	throw; sleep "$D"; dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'pad trigger r 1 150' >/dev/null   # aimed again at the shot: the raider moves in the fight
+	throw; sleep "$(awk -v d="$D" 'BEGIN { printf "%.2f", d - 1.3 }')"; shoot   # D counts from the pad command, as the fuse does: throw() took 1.3 s of it
 	sleep 3
 	OH=$(owner_of host); OV=$(owner_of vm); HH=$(hp_of host); HV=$(hp_of vm)
 	SRV=$(rsince host t$t | grep -E "server: health of $RAIDER from player $HOST, who ran it until it was taken over, sent to player $FRIEND alone" | head -1)
