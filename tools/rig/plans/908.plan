@@ -1,0 +1,22 @@
+# 908.plan: the rig recipe of the pull request "NPC hand-off: what the old runner dealt since its last share is not lost".
+# The takeover half: the friend's frag at a raider the host's game runs, then their shot as it goes off, so the shot takes him
+# over while the old runner's health share (with the blast) is still held back. repro/takeover-blows.sh builds the scene (set-up
+# by console, said there: coc to Corvega host first, god mode, the host in the raiders' faction, other NPCs restrained, frags and
+# a pistol by additem, the friend put beside the raider by moveto between tries; the host's shot between tries is injected, to
+# give the raider back), measures the fuse, and sweeps the shot's delay round it. The throw (the virtual pad's RB) and the
+# friend's shot (dev click) are real input.
+# The release half of the recipe (the host walks through a door as the blast goes off) is not scripted here.
+title  NPC hand-off: the friend's grenade, then their shot that takes the raider over: the old runner's word reaches them
+pr     908
+cell   SanctuaryExt
+restore latest
+timeline both '0007BCF4|until it was taken over|until our hit took it over'
+
+step takeover
+run repro/takeover-blows.sh
+expect exit 0 -- the scene was reached and a try hit the timing (2: VOID, see the run's output)
+expect host has 'server: health of 0007BCF4 from player [0-9]+, who ran it until it was taken over, sent to player [0-9]+ alone' -- the server sent the old runner's report to the new runner
+expect vm has 'WorldSync: player [0-9]+''s game, which ran 0007BCF4 until our hit took it over, has it at' -- the friend's game took the word
+report vm 'which ran 0007BCF4 until our hit took it over'
+report host 'who ran it until it was taken over'
+report vm 'WeaponFire: our explosion [0-9A-F]{8} \(000E574F\)'
