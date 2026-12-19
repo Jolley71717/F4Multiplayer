@@ -150,6 +150,7 @@ namespace Session
 		// Equipment is checked once a second and sent when it changes (and after joining).
 		constexpr auto                            EQUIPMENT_INTERVAL = 1s;
 		Clock::time_point                         nextEquipmentCheck{};
+		bool                                      enteringFrame = false;  // our player was getting into a power armor frame last frame
 		std::optional<Protocol::Equipment>        sentEquipment;  // with its mods
 		std::optional<Protocol::Face>             sentFace;
 		Clock::time_point nextConnectAttempt{};
@@ -2085,6 +2086,13 @@ namespace Session
 		}
 
 		PERF_NEXT(perf, "OurLook");
+		// Getting into a power armor frame is told at once, not at the next check: friends' stand-ins climb in with them.
+		if (const bool entering = (welcomed || echo) && InGame() && Equipment::FrameEntered(RE::PlayerCharacter::GetSingleton()); entering != enteringFrame) {
+			enteringFrame = entering;
+			if (entering) {
+				nextEquipmentCheck = now;
+			}
+		}
 		if ((welcomed || echo) && now >= nextEquipmentCheck && InGame()) {
 			nextEquipmentCheck = now + EQUIPMENT_INTERVAL;
 			// Our look, once per session (and again after a plastic surgeon: it's compared each time).
@@ -2105,6 +2113,7 @@ namespace Session
 			// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			Protocol::Equipment equipment{ 0, Equipment::Read(player), Equipment::ReadMods(player) };
+			Equipment::AddEnteredPieces(player, equipment);
 			if (!sentEquipment || *sentEquipment != equipment) {
 				if (welcomed) {
 					SendOut(Protocol::Encode(equipment, Protocol::MessageType::kEquipment), true);
@@ -2315,6 +2324,7 @@ namespace Session
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
 			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+			Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();

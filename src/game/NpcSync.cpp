@@ -2331,6 +2331,14 @@ namespace NpcSync
 				}
 			}
 			wornFrame = wornId;
+			// One our game made is shared as our player begins to get into it, not only once they are out: friends' games need a
+			// copy of it standing there for the stand-in to climb into.
+			if (const auto entered = Equipment::FrameEntered(player)) {
+				const auto made = MadeFrameRef(entered->GetFormID());
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(made->GetFormID()).second) {
+					REX::INFO("NpcSync: our player gets into frame {:08X}, made in our game; it is shared as a spawn until they are in", made->GetFormID());
+				}
+			}
 			ShareMade(a_loaded);
 
 			std::unordered_set<std::uint32_t> candidates = standingFrames;

@@ -2001,7 +2001,7 @@ namespace Spawns
 			switch (theirs.DecideFrame(a_id, facts, a_now)) {
 			case SpawnBook::Act::kPlace:
 				{
-					if (a_placedNow >= PLACE_PER_FRAME) {
+					if (a_placedNow >= PLACE_PER_FRAME || RemotePlayers::ClimbsOutAt(playerId, base, at)) {
 						break;
 					}
 					++a_placedNow;
@@ -2624,12 +2624,17 @@ namespace Spawns
 		return 0;  // not until the server grants it
 	}
 
-	bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
+	RE::NiPointer<RE::TESObjectREFR> FrameCopyOf(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
 	{
 		const auto id = theirs.FrameAt(a_owner, a_parked.base, { a_parked.cell, a_parked.worldspace, a_parked.x, a_parked.y, a_parked.z }, a_radius);
 		const auto it = id != 0 ? placed.find(id) : placed.end();
 		const auto ref = it != placed.end() ? it->second.handle.get() : RE::NiPointer<RE::TESObjectREFR>{};
-		return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->GetParentCell();
+		return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->GetParentCell() ? ref : nullptr;
+	}
+
+	bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
+	{
+		return FrameCopyOf(a_owner, a_parked, a_radius) != nullptr;
 	}
 
 	std::uint32_t FrameCopyOwnerOf(std::uint32_t a_local)
