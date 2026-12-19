@@ -30,6 +30,17 @@ step build
 need vm 'net status' 'status=joined' rejoin
 dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
 wait 3
+dc host workshop enter 000250FE -- the host opens Sanctuary's workshop once: its workshop data is made then, and a finished piece is linked to the bench only with it (rig 2026-12-19: every finish said addItem(no workshop data)) (set-up)
+expect reply 'entering at 000250FE'
+until host 'workshop' 'menu=true' 25 -- the host is in workshop mode
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- a first-time workshop message, if one is up
+dc host workshop exit
+until host 'workshop' 'menu=false' 15 -- and out of it
+wait 1
+enduntil
 set G host 'wsreport place 00030386 000250FE quiet' '([0-9A-F]{8})'
 dc host wsfinish $G 000250FE
 expect reply '^finished' -- the generator is built
