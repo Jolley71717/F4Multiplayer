@@ -43,9 +43,9 @@ TEST("attack book: the attacks are the game's and the add-ons' random settlement
 	std::map<std::string_view, int>                      perFile;
 	for (const auto& attack : ATTACKS) {
 		CHECK(attack.quest != 0 && (attack.quest >> 24) == 0);
-		CHECK(attack.file == FALLOUT4 || attack.file == FAR_HARBOR || attack.file == AUTOMATRON || attack.file == NUKA_WORLD);
+		CHECK(attack.file == FALLOUT4 || attack.file == FAR_HARBOR || attack.file == AUTOMATRON || attack.file == NUKA_WORLD || attack.file == WASTELAND_WORKSHOP);
 		// Fallout4.esm's are Workshop*Attack* (or the synth infiltrators, WorkshopSynthAttackScript); an add-on's carry its
-		// prefix (DLC01, DLC03, DLC04) before the same.
+		// prefix (DLC01, DLC02, DLC03, DLC04) before the same.
 		CHECK(attack.editorId.find("Workshop") != std::string_view::npos &&
 		      (attack.editorId.find("Attack") != std::string_view::npos || attack.editorId.starts_with("WorkshopSynthInfiltrator")));
 		CHECK((attack.file == FALLOUT4) == attack.editorId.starts_with("Workshop"));
@@ -68,6 +68,7 @@ TEST("attack book: the attacks are the game's and the add-ons' random settlement
 	CHECK(perFile[FAR_HARBOR] == 1);
 	CHECK(perFile[AUTOMATRON] == 4);
 	CHECK(perFile[NUKA_WORLD] == 6);
+	CHECK(perFile[WASTELAND_WORKSHOP] == 11);
 	CHECK(Find(FALLOUT4, RAIDERS)->editorId == "WorkshopRaiderAttack01");
 	CHECK(Find(FAR_HARBOR, 0x0004B651)->editorId == "DLC03WorkshopTrapperAttack01");
 	CHECK(Find(AUTOMATRON, 0x0000FD1B)->editorId == "DLC01WorkshopBotRaiderAttack02");
@@ -78,6 +79,11 @@ TEST("attack book: the attacks are the game's and the add-ons' random settlement
 	CHECK(!Find(AUTOMATRON, RAIDERS));
 	CHECK(!Find(FALLOUT4, 0x0000FD1B));
 	CHECK(!Find("DLCworkshop03.esm", 0x0004B651));
+	// Wasteland Workshop's, rolled where cages lure their kind, are the same attacks; its tutorial and absorber quests aren't.
+	CHECK(Find(WASTELAND_WORKSHOP, 0x00000CEE)->editorId == "DLC02WorkshopRaiderAttack01");
+	CHECK(Find("DLCWorkshop01.esm", 0x01000CFB)->editorId == "DLC02WorkshopFeralGhoulAttack01");
+	CHECK(!Find(WASTELAND_WORKSHOP, 0x00000822));  // DLC02WorkshopAttackStarter
+	CHECK(!Find(WASTELAND_WORKSHOP, 0x0000089A));  // DLC02WorkshopForcedAttackAbsorber
 	// Preston's "Defend X" job is no random attack here (each player's own for now), nor is any other quest, nor the Creation
 	// Club VR workshop's wave (no settlement, no WorkshopAttackScript).
 	CHECK(!Find(FALLOUT4, 0x000A1412));  // MinRadiantOwned01
