@@ -62,6 +62,8 @@
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
 #include "game/NpcSync.h"
+#include "game/SpawnNames.h"
+#include "game/Spawns.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
@@ -217,7 +219,7 @@ namespace DevCommands
 			const auto npc = base ? base->As<RE::TESNPC>() : nullptr;
 			return std::format(" base={:08X} female={} template={}", base ? base->GetFormID() : 0, npc && npc->IsFemale(), npc && npc->UsesTemplate()) +
 			       std::format(" hp={:.0f} dead={}", health, actor->IsDead(false)) +
-			       std::format(" owner={} companion={}", NpcSync::Owner(actor->GetFormID()), [&] {
+			       std::format(" owner={} companion={}", NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())), [&] {
 				       const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(0x00023C01);  // CurrentCompanionFaction
 				       return faction && actor->IsInFaction(faction);
 			       }()) +
@@ -2758,7 +2760,7 @@ namespace DevCommands
 			}
 			const auto actor = ref->As<RE::Actor>();
 			// An actor's health: now, its maximum as the session's fractions take it (permanent), its base, and the three
-			// modifiers; and who runs it.
+			// modifiers; and who runs it (NpcSync keys owners by session id: a spawn's is its spawn id, not our reference).
 			std::string health;
 			if (const auto values = RE::ActorValue::GetSingleton(); actor && values && values->health) {
 				const auto& owner = static_cast<RE::ActorValueOwner&>(*actor);
@@ -2766,7 +2768,7 @@ namespace DevCommands
 				health = std::format(" hp={:.1f} permHp={:.1f} baseHp={:.1f} modPerm={:.1f} modTemp={:.1f} modDamage={:.1f} owner={} dead={}", owner.GetActorValue(info),
 					owner.GetPermanentActorValue(info), owner.GetBaseActorValue(info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, info),
 					owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, info),
-					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
+					NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())), actor->IsDead(false));
 			}
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
 		}
@@ -4145,6 +4147,24 @@ namespace DevCommands
 		{
 			const auto id = ParseHex(a_args);
 			return id ? NpcSync::DescribeGear(*id) : "error: usage: gear <refHex>";
+		}
+
+		// What our game knows of a spawn (SpawnNames.h): our reference under it, ours or a copy, and who runs it.
+		SpawnNames::Known KnownSpawn(std::uint32_t a_spawn, std::uint32_t a_ref)
+		{
+			return { .spawn = a_spawn, .ref = a_ref, .own = a_ref != 0 && Spawns::OwnIdOf(a_ref) == a_spawn, .owner = a_spawn ? NpcSync::Owner(a_spawn) : 0 };
+		}
+
+		// copyof <spawnIdHex>: our reference under a spawn id (our copy of a friend's spawn, or our own), and who runs it.
+		std::string CopyOf(std::string_view a_args)
+		{
+			return SpawnNames::CopyOfReply(a_args, [](std::uint32_t a_spawn) { return KnownSpawn(a_spawn, Spawns::LocalOf(a_spawn)); });
+		}
+
+		// spawnof <refHex>: the spawn id one of our runtime NPCs goes by in the session, and who runs it.
+		std::string SpawnOf(std::string_view a_args)
+		{
+			return SpawnNames::SpawnOfReply(a_args, [](std::uint32_t a_ref) { return KnownSpawn(Spawns::IdOf(a_ref), a_ref); });
 		}
 
 		// mirror <refHex>: why an NPC is or isn't mirrored here.
@@ -6363,6 +6383,8 @@ namespace DevCommands
 			Entry{ "motion", MotionInfo },
 			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
+			Entry{ "copyof", CopyOf },
+			Entry{ "spawnof", SpawnOf },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },
 			Entry{ "wsreport", WsReport },
