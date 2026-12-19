@@ -5296,6 +5296,22 @@ void Server::Run()
 		}
 	};
 
+	// A player's game starts a load (Protocol::Loading): passed on to the others as theirs, reliably, and kept nowhere. The
+	// kind and the state's number are the sender's own business (a wrong one holds only that sender's NPCs still, for
+	// LoadingNotice::LIMIT at most): not checked against the states this server has had, since the last state before the
+	// load can still be on its way here when the notice comes (states are unreliable, the notice is not).
+	const auto handleLoading = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto loading = Protocol::DecodeLoading(a_data);
+		if (!loading) {
+			return;
+		}
+		loading->playerId = a_player.id;
+		broadcast(Protocol::Encode(*loading, Protocol::MessageType::kPlayerLoading), true, a_player.key);
+	};
+
 	// The session's clock is the host's: the host's own game, else the player here longest.
 	const auto handleTime = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
@@ -6630,6 +6646,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportStatus:
 			handleStatus(a_player, a_data);
+			break;
+		case MessageType::kReportLoading:
+			handleLoading(a_player, a_data);
 			break;
 		case MessageType::kReportTime:
 			handleTime(a_player, a_data);
