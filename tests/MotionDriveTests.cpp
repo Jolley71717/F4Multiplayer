@@ -583,3 +583,27 @@ TEST("motion drive: a jump's height is the friend's when taken from the path, an
 	CHECK(downWhileRising == 0);
 	CHECK(worstGlided > worstPath);     // glided, the average rounds the take-off and the landing
 }
+
+TEST("motion drive: the path's vertical speed is read around the moment, the way it goes there and not the way it will")
+{
+	// A friend's states every 100 ms: level, up at 300 u/s from 1 s, level at the top from 1.2 s, down at 300 u/s from 1.4 s.
+	const auto height = [](float a_t) {
+		return a_t < 1.0f ? 0.0f : a_t < 1.2f ? 300.0f * (a_t - 1.0f) : a_t < 1.4f ? 60.0f : (std::max)(60.0f - 300.0f * (a_t - 1.4f), 0.0f);
+	};
+	MotionPath::Path path;
+	for (int i = 0; i < 10; ++i) {
+		const float t = 0.8f + 0.1f * static_cast<float>(i);
+		CHECK(path.Add({ At(t), 0.0f, 0.0f, height(t), 0.0f }));
+	}
+	const auto speed = [&](float a_t) { return MotionDrive::VerticalSpeed(path, At(a_t), 0.05f); };
+	CHECK(Near(speed(0.85f), 0.0f, 0.01f));     // level
+	CHECK(Near(speed(1.1f), 300.0f, 5.0f));     // going up
+	CHECK(Near(speed(1.3f), 0.0f, 0.01f));      // at the top: level, not the way down ahead (PathVelocity's look-ahead)
+	CHECK(Near(speed(1.55f), -300.0f, 5.0f));   // coming down
+	CHECK(Near(speed(1.0f), 150.0f, 5.0f));     // the take-off's corner: half its way, around it
+	CHECK(MotionDrive::VerticalSpeed(path, At(1.1f), 0.0f) == 0.0f);                // no window
+	CHECK(MotionDrive::VerticalSpeed(MotionPath::Path{}, At(1.1f), 0.05f) == 0.0f);  // nothing to read
+	// Before the path starts and after it ends it stands at its ends: level.
+	CHECK(MotionDrive::VerticalSpeed(path, At(0.2f), 0.05f) == 0.0f);
+	CHECK(MotionDrive::VerticalSpeed(path, At(3.0f), 0.05f) == 0.0f);
+}
