@@ -1,0 +1,32 @@
+# 929.plan: the rig test of "A friend's stash in the host's locker stays there after a load". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 929
+# repro/stash-host-container.sh does the scene: the host builds a container at Sanctuary (dev placement), the friend walks up
+# and puts 5 stimpaks, 4 RadAway and 2 pipe pistols in (dev storage put, the menu's transfer), goes 3 cells east (a walk,
+# console setpos for the rest past the river), saves and loads that save in the session, and walks back. --strict exits 1 when
+# anything came into the friend's pockets, left the container or was doubled in either game. Each run ends with the host
+# scrapping its container, which is the one discard a step should have.
+# The pistols never reach the host's game (weapons are gifts, off by default): the script compares each game with itself.
+
+title  A friend's stash in the host's locker stays there after a load
+pr     929
+cell   SanctuaryExt
+restore 0.29.10
+timeline vm 'WorkshopSync|WorldSync: copy'
+
+step footlocker-load
+need vm 'net status' 'status=joined' rejoin
+run repro/stash-host-container.sh --strict --base 00175500 host
+expect exit 0 -- the stash stayed in the stocked container, nothing doubled
+expect vm count 'copy FF[0-9A-F]{6} \(base 00175500, cell [0-9A-F]+\) goes \(discarded' <= 1 -- only the end scrap discards it
+report vm 'adopted|comes with things in it'
+report vm 'goes \(discarded'
+
+step crate-load
+need vm 'net status' 'status=joined' rejoin
+run repro/stash-host-container.sh --strict --base 002381BA host
+expect exit 0 -- the stash stayed in the plain crate, nothing doubled
+expect vm count 'copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(discarded' <= 1 -- only the end scrap discards it
+report vm 'adopted'
+
+final
+expect both none 'ANOTHER THREAD'
