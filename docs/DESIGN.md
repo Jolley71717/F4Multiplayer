@@ -343,7 +343,7 @@
   between updates. The rig measured the second version the same as the first and as none (8.1-8.5% back-steps), with the
   write kept on all but 4 rows and 4 in 5 back-steps between our updates. So what is drawn is moved apart from our put by
   something other than that write, which moves only the actor's place, not its 3D. To find it, the probe follows the 3D's
-  root from the put to what is drawn (`Puppets::Seen3D`, columns 68-77): as our update ends, as each step end's write is
+  root from the put to what is drawn (`Puppets::Seen3D`, columns 72-81): as our update ends, as each step end's write is
   done, and around the engine's animation step. jitter.awk's W line names the first point where the height went back.
   Every actor's controller step and movement call goes through these hooks while any puppet exists, so they first ask a
   lock-free filter (`src/game/ActorFilter.h`, tested: a 4096-bit set of the puppets' hashed addresses, rebuilt as one is
