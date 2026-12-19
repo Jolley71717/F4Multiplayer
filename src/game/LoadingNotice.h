@@ -46,7 +46,7 @@ namespace LoadingNotice
 	using Clock = std::chrono::steady_clock;
 
 	// A notice no state of theirs ended in this long is let go: their game hung or crashed in the load (a connection
-	// that drops ends it sooner, as they leave). As long as NpcPlace::HELD_FOR, which bounds the hold anyway.
+	// that drops ends it sooner, as they leave). A loading owner's copies are held while it lasts (NpcSync), so it bounds that hold.
 	constexpr Clock::duration LIMIT = std::chrono::seconds{ 60 };
 
 	// The kind of a load, for logs and for why a stand-in is missing (RemotePlayers' noStandIn). A kind a later version

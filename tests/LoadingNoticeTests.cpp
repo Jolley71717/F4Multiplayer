@@ -135,7 +135,9 @@ TEST("loading notice: a load no state ends runs out after LIMIT, said once")
 	CHECK(ranOut->kind == Kind::kSaveLoad);
 	CHECK(!track.RanOut(T0 + LoadingNotice::LIMIT + 2s));
 	CHECK(!track.OnState(8));  // it ended there
-	CHECK(LoadingNotice::LIMIT == NpcPlace::HELD_FOR);  // the hold never outlasts the notice, nor the notice the hold
+	// A loading owner's copies are held while the notice lasts (NpcSync counts a loading owner's status as fresh), so
+	// the hold ends with the notice: once it has run out, their last status is older than NpcPlace::STATUS_STALE.
+	CHECK(LoadingNotice::LIMIT > NpcPlace::STATUS_STALE);
 }
 
 TEST("loading notice: a new notice replaces the one before it")
@@ -185,15 +187,16 @@ TEST("loading notice: a loading friend's game is stopped as a menu's is, and not
 TEST("loading notice: a silent copy whose owner is loading is held still, and for the grace after they are back")
 {
 	using NpcPlace::Silent;
-	// 3 s into the door (NpcPlace::LOST_AFTER passed): held, where it used to be let go to its own AI.
+	// 3 s into the door (NpcPlace::LOST_AFTER passed): held, where it used to be let go to its own AI. The last argument is the age of
+	// their latest status, which NpcSync counts as none while they are loading.
 	CHECK(NpcPlace::WhileSilent(true, std::nullopt, false, 4s) == Silent::kHold);
 	CHECK(NpcPlace::WhileSilent(false, std::nullopt, false, 4s) == Silent::kRelease);
-	// Back (their first state ended the notice), its NPC states not yet: held for the grace, then let go.
-	CHECK(NpcPlace::WhileSilent(false, 1s, false, 9s) == Silent::kHold);
-	CHECK(NpcPlace::WhileSilent(false, NpcPlace::RESUME_GRACE + 1ms, false, 10s) == Silent::kRelease);
-	// A fight here, or a load as long as the hold's limit: let go as before.
+	// Back (their first state ended the notice), its NPC states not yet: their status fresh again, held for the grace, then let go.
+	CHECK(NpcPlace::WhileSilent(false, 1s, false, 0s) == Silent::kHold);
+	CHECK(NpcPlace::WhileSilent(false, NpcPlace::RESUME_GRACE + 1ms, false, 0s) == Silent::kRelease);
+	// A fight here, or a load whose notice ran out (their last status stale): let go as before.
 	CHECK(NpcPlace::WhileSilent(true, std::nullopt, true, 4s) == Silent::kRelease);
-	CHECK(NpcPlace::WhileSilent(true, std::nullopt, false, NpcPlace::HELD_FOR + 1ms) == Silent::kRelease);
+	CHECK(NpcPlace::WhileSilent(true, std::nullopt, false, NpcPlace::STATUS_STALE + 1ms) == Silent::kRelease);
 }
 
 // ---- the wire ----------------------------------------------------------------------------
