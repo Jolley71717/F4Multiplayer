@@ -35,6 +35,9 @@ namespace Dialogue
 	// dialogue menu, when the plugin itself took that speaker out of the world (Removed): a friend's
 	// stand-in. One the game left open, and a quest's scene, are left to the game. Call every frame;
 	// out of dialogue it only checks that.
+	// Also ends a conversation (and the scene it holds our player in) whose speaker, or whose scene's people when no speaker
+	// resolves, another game runs, once it has held our player for HeldTalk::RELEASE_AFTER: our copy of that NPC runs no AI
+	// and says nothing, so the conversation can't go on here (HeldTalk.h).
 	void Frame();
 
 	// Ends the conversation the engine has open with a speaker, as a player ends one that lets them go: a_forced false asks
@@ -42,8 +45,9 @@ namespace Dialogue
 	// ourselves with the reset every conversation ends with, for one that took no cancel (a greeting that can't be skipped).
 	// For a conversation our game must not have (NpcSync, TalkOwner). The forced ending hides the menu only after the reset:
 	// a hide while the conversation still held the speaker crashed the game (MenuMessages). Empty when it went, else why not.
-	// Main thread.
-	std::string End(bool a_forced);
+	// Main thread. a_stopScene false (forced only): the scene the speaker plays with our player is left running (the session's
+	// scene, which only a friend's stages end here: SceneHold).
+	std::string End(bool a_forced, bool a_stopScene = true);
 
 	// Test (dev `dialogue reset`): ends the conversation as End(true) does (the reset every conversation ends with, which lets go of
 	// its input layer and clears menuOpen, then the menu hidden: it stays up after the reset alone), and with
