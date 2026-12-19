@@ -1787,6 +1787,54 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
   A copy's parts (NpcSync `ApplyActorMods`) wait out a fight read as a hit on it lately or its weapon out, not the engine's
   combat flag: a puppet's combat update is never run, so a hit leaves IsInCombat set for good and its parts never came.
+- *A fight that was won stays won (src/game/QuestAliasDeaths.h, kQuestAliasDeaths 205, 0.31.0, GitHub #771).* A
+  created alias makes its creature as its quest starts. The alias fill's created case (+675D60, ID 2207851, called for
+  each alias from FillAliases +66EE80, ID 2207786) makes a temporary reference of the alias's leveled actor at its linked
+  marker. A game that restarts after the fight, or joins after it, starts the quest again from the catch-up (the
+  session's stages in order), and that start makes each alias's creature anew, alive. After DN119Fight was won at Rotten
+  Landfill, the joiner's restart made four new molerats. As a player came near they were shared as new spawns, the host's
+  game placed copies, and the fight was on in both games again (0.28.0). A spawn's death ends the spawn and is kept
+  nowhere, so nothing said those molerats were the session's dead. Now the server keeps the quest aliases whose creature
+  died as a kQuestActor spawn (`QuestAliasDeaths::List`, at most 512 with the oldest dropped, saved in session layout 49).
+  A death puts the alias on the list, and a new spawn of that alias granted takes it off (a respawn of a fight still
+  going, DN119's own among them, or a new run). Every game hears the list as it changes and in each world state,
+  ahead of its quest stages. A game's own creature from a single created alias on the list (`Match::kAlias`), not shared
+  yet, is killed there as a dead spawn's copy is and never shared, calm or fighting. The kill is the console's with no
+  killer, so no XP (the kill rewards experience only to a killer that is the player, +CA00C0, ID 2230339), its protection
+  is lifted, and an essential one is left standing. Its quest's own death events run as for any death, so a quest that
+  counts its dead goes on. A creature whose alias's creature died in this game's own world since its last load is left
+  alone (`DiedHere`, our own or ours paired with a friend's and killed for its death there). That is the script's respawn
+  of a live fight (DN119's `DN119AliasRespawnScript` places a new one into the alias as the last dies), shared and
+  paired as before. After a welcome or a load a single alias's creature waits, not shared, until the list has come
+  (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
+  owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
+  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited=`.
+
+  Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`
+  0x100). Its start (+66E340, ID 2207784) sets `TESQuest::alreadyRun` (+0x2B6), EnsureQuestStarted (+66B440, ID 2207742)
+  will not start a run-once quest that has run, the save keeps the flag (+66C490 and +66CA40, IDs 2207766 and 2207767),
+  and Quest.Reset (+1185E50, ID 2254376) leaves it. So a run-once quest's alias makes a second creature only in a world
+  from before its run, a game that joined or restarted with an older save, or the host's loading one. DN119Fight is run
+  once, and so is Gun Run (DN083_Barney). A quest that runs again (a radiant, a bounty, one a script stops and starts, one
+  that starts with the game) makes a new fight with each run, so its creatures are never held and never wait. Its alias
+  may sit on the server's list, which knows no quest's flags, and holds nothing.
+
+  The host's game loading a save from before the fight follows the session's dead NPCs (`hostDeaths`). The session's
+  quest stages are kept and sent to it again after the load, as to any game, and so is the list, but without the deaths
+  that are the host's world's own. A death the host's game reported with no friend near (`friendNear`) is kept on the list
+  for every other game and left out of the host's (`List::For`, saved in layout 49 as `hostQuestAliasDeaths`). Its save is
+  the truth about that fight. From before it, the quest makes the creature alive, the host's game shares it, and the grant
+  takes the alias off the list for everyone, so a host who died fighting alone finds its enemies alive after the load. A
+  death a friend may have seen stays a shared event, as a friend's copy of it lies dead. The host's game hears it, and its
+  new creature of that alias is held as in any other game. An alias stays the host's own only while every death of it on
+  the list was.
+
+  Not covered are a collection's members and a script's placings (neither names one creature by its alias), a spawn let
+  go of before it died (its death is no spawn's), a joiner's own fight seen by nobody before it loads an older save (only
+  the host's world is the truth about its own fights, as for NPCs), and Quest.Reset on a run-once quest that starts
+  enabled, which starts it again (+1185E50 calls BeginStartUpQuest +7FF280, ID 2214209, with no run-once check). The
+  game's scripts that reset their own quest reset ones that run again (MS04MemoryDenSceneHandler, the Institute's InstR
+  quests).
 - *Random encounters shared calm (src/game/Encounters.h, protocol 63).* The game that rolled a random encounter owns it,
   and its actors are shared as spawns from the moment they stand, calm or not: a man held at gunpoint and called a
   synth (RESceneLC01, whose accusor only aims), travellers, a trader, a settler asking for help. Up to 0.13.2 a
@@ -2251,9 +2299,10 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   only the owner can take part in the encounter's dialogue (the friend sees and hears it; talking to a copy gives
   the NPC's plain greeting); XP and karma are the owner's. Diamond City's accusation (FFDiamondCity12) is a scene
   of placed actors, not an encounter: see "A town's scene over placed NPCs" below.
-- Not yet (a quest alias's creatures): a death while the two aren't paired is not carried. If the owner kills theirs
-  while ours is unloaded or past KEEP_RANGE, ours lives on, is shared back once hostile, and the owner's game (its own
-  dead) places a live copy of it: that fight is fought again. Paired, ours takes the owner's roll and factions until it
+- Not yet (a quest alias's creatures): a death while the two aren't paired is carried only for a single created alias
+  (QuestAliasDeaths.h, 0.31.0, where ours is killed as it loads and not shared). A collection's member the owner kills while ours
+  is unloaded or past KEEP_RANGE lives on in our game, is shared back once hostile, and the owner's game (its own dead)
+  places a live copy of it: that fight is fought again. Paired, ours takes the owner's roll and factions until it
   is unpaired; a save made while paired is made after the unpairing (DiscardCopies), so it holds ours.
 - Not yet: copies are not shielded from a friend's explosion (BlastShield) or watched by CopyWatch, a copy
   carries what its own game gives it until the owner's gear report dresses it, a roll's new abilities (its spells

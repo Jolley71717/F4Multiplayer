@@ -82,7 +82,13 @@ namespace SessionFile
 	// 48 adds to 47 the gifts put in a container a player built (Protocol::DroppedItem::holderBuilder, written after the
 	// holder when the holder is a runtime reference, inside the kDropList packets, as on the wire). A session with none is
 	// written as before (47 or older); a file before 48 never holds one, and its drops read as they always did.
-	inline constexpr std::uint16_t FORMAT = 48;
+	// 49 adds to 48 the quest aliases whose creature died in the session (Snapshot::questAliasDeaths, as one
+	// kQuestAliasDeaths packet after the rolls; src/game/QuestAliasDeaths.h), so a game that starts such a quest again
+	// after a restart kills its new creature rather than fighting it anew (GitHub #771), and those of them that are the host's
+	// world's own (Snapshot::hostQuestAliasDeaths, a count and each quest and alias after hostDeaths), never told to the
+	// host's game. A session with none is written as before (48 or older); a file before 49 reads as one with none.
+	inline constexpr std::uint16_t FORMAT = 49;
+	inline constexpr std::uint16_t QUEST_ALIAS_DEATHS = 49;
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 quest alias deaths. The next free one is 50.
@@ -109,7 +115,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 49 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 50 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -132,16 +138,20 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasStorageReleased(std::uint16_t a_format) { return a_format >= STORAGE_RELEASED; }
 	[[nodiscard]] constexpr bool HasBuiltHolders(std::uint16_t a_format) { return a_format >= BUILT_HOLDERS; }
 	[[nodiscard]] constexpr bool HasBuiltGifts(std::uint16_t a_format) { return a_format >= BUILT_GIFTS; }
+	[[nodiscard]] constexpr bool HasQuestAliasDeaths(std::uint16_t a_format) { return a_format >= QUEST_ALIAS_DEATHS; }
 
-	// The layout a snapshot is written in: the oldest that holds it, so a session without a storage container given back
+	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
+	// (a_questAliasDeaths), a storage container given back
 	// (a_storageReleased), a stage that carries globals (a_stageGlobals), deaths the host's game reported (a_hostDeaths),
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
 	// containers (a_builtGifts), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads.
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
-		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false)
+		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false,
+		bool a_questAliasDeaths = false)
 	{
-		return a_builtGifts       ? BUILT_GIFTS :
+		return a_questAliasDeaths ? QUEST_ALIAS_DEATHS :
+		       a_builtGifts       ? BUILT_GIFTS :
 		       a_builtHolders     ? BUILT_HOLDERS :
 		       a_storageReleased ? STORAGE_RELEASED :
 		       a_stageGlobals ? STAGE_GLOBALS :
@@ -211,12 +221,17 @@ namespace SessionFile
 		std::uint16_t                                       npcLevel = 0;
 		std::uint16_t                                       legendaryMult = 0;  // the session's legendary chance multiplier, thousandths (SessionWorld)
 		std::vector<Protocol::RollLife>                     rollLives;          // how many times each plugin's NPC died (a roll's seed takes it)
+		// The quest aliases whose creature died in the session, oldest first (src/game/QuestAliasDeaths.h), and those of them
+		// that are the host's world's own (a death its game reported with no friend near: never told to the host's game, as
+		// hostDeaths). Layout 49.
+		std::vector<Protocol::QuestAliasKey>                questAliasDeaths;
+		std::vector<Protocol::QuestAliasKey>                hostQuestAliasDeaths;
 
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
 			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
-			       rollLives.empty();
+			       rollLives.empty() && questAliasDeaths.empty();
 		}
 	};
 
@@ -247,7 +262,8 @@ namespace SessionFile
 			!a_snapshot.hostDeaths.empty(), stageGlobals,
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
 			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
-			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }));
+			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
+			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -265,6 +281,14 @@ namespace SessionFile
 			put(static_cast<std::uint32_t>(a_snapshot.hostDeaths.size()));
 			for (const auto id : a_snapshot.hostDeaths) {
 				put(id);
+			}
+		}
+		if (HasQuestAliasDeaths(layout)) {
+			const auto count = (std::min<std::size_t>)(a_snapshot.hostQuestAliasDeaths.size(), Protocol::MAX_QUEST_ALIAS_DEATHS);
+			put(static_cast<std::uint32_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				put(a_snapshot.hostQuestAliasDeaths[i].quest);
+				put(a_snapshot.hostQuestAliasDeaths[i].alias);
 			}
 		}
 
@@ -337,6 +361,9 @@ namespace SessionFile
 				packet(Protocol::Encode(std::vector<Protocol::RollLife>{ a_first, a_last }));
 			});
 		}
+		if (HasQuestAliasDeaths(layout)) {
+			packet(Protocol::Encode(Protocol::QuestAliasDeaths{ a_snapshot.questAliasDeaths }));  // at most MAX_QUEST_ALIAS_DEATHS: the server keeps no more
+		}
 		return out;
 	}
 
@@ -386,6 +413,18 @@ namespace SessionFile
 			snapshot.hostDeaths.resize(hostDeathCount);
 			for (auto& id : snapshot.hostDeaths) {
 				take(id);
+			}
+		}
+		if (HasQuestAliasDeaths(version)) {
+			std::uint32_t hostAliasCount = 0;
+			if (!take(hostAliasCount) || hostAliasCount > Protocol::MAX_QUEST_ALIAS_DEATHS) {
+				return std::nullopt;
+			}
+			snapshot.hostQuestAliasDeaths.resize(hostAliasCount);
+			for (auto& key : snapshot.hostQuestAliasDeaths) {
+				if (!take(key.quest) || !take(key.alias)) {
+					return std::nullopt;
+				}
 			}
 		}
 		while (offset < a_data.size()) {
@@ -532,6 +571,14 @@ namespace SessionFile
 					return std::nullopt;
 				}
 				snapshot.rollLives.insert(snapshot.rollLives.end(), lives->begin(), lives->end());
+				break;
+			}
+			case Protocol::MessageType::kQuestAliasDeaths: {
+				const auto list = HasQuestAliasDeaths(version) ? Protocol::DecodeQuestAliasDeaths(packet) : std::nullopt;
+				if (!list || snapshot.questAliasDeaths.size() + list->aliases.size() > Protocol::MAX_QUEST_ALIAS_DEATHS) {
+					return std::nullopt;
+				}
+				snapshot.questAliasDeaths.insert(snapshot.questAliasDeaths.end(), list->aliases.begin(), list->aliases.end());
 				break;
 			}
 			default:
