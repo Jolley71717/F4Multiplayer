@@ -11,6 +11,7 @@
 #include "game/CreatureGait.h"
 #include "game/EffectHold.h"
 #include "game/EffectWatch.h"
+#include "game/CompanionRules.h"
 #include "game/Companions.h"
 #include "game/Dialogue.h"
 #include "game/EnableParents.h"
@@ -143,9 +144,15 @@ namespace NpcSync
 			Puppets::GaitGraph graph;  // which locomotion graph it has (Puppets::GaitGraphOf), asked again while it had none
 			Clock::time_point  ranSince{};  // when the server gave it to us (FriendlyHandOff::SETTLED)
 			AmbushShare::Seat  seat;        // the ambush furniture it lay in at the last look (WatchSeats)
+			// Our companion waiting where our player left it, its 3D unloaded here: kept, and said standing at its last state
+			// (CompanionRules::KeepsUnloaded, Standing).
+			std::optional<Protocol::ActorState> lastState;  // the last state sent while it was loaded
+			bool                                leftWaiting = false;
+			Clock::time_point                   standingSentAt{};
 		};
 
 		std::uint32_t localId = 0;
+		std::uint32_t waitingKept = 0;  // our companions kept, waiting, after their 3D unloaded here (KeepWaiting)
 
 		std::unordered_map<std::uint32_t, std::uint32_t>     owners;     // NPC -> player (absent = nobody)
 		NpcClaims::Book                                      claimBook;  // claims awaiting an answer, companion claims refused, and what our hits asked for
@@ -496,6 +503,38 @@ namespace NpcSync
 			}
 			const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 			return actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D() && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor) ? actor : nullptr;
+		}
+
+		// The game's wait for a companion (FollowersScript.FollowerWait, read off the game's scripts): its FollowerState
+		// actor value set to the global iFollower_Com_Wait. FollowerState is one of the engine's own actor values, made in
+		// code (+6F9400 ID 2209707 registers it at index 0x88; the ActorValueInfo it makes, +6FD1E0 ID 2209711, takes the
+		// form id 700 past its index), so its id is the same in every game; the global is Fallout4.esm's, read as it is.
+		constexpr std::uint32_t FOLLOWER_STATE_AV = 0x00000344;
+		constexpr std::uint32_t FOLLOWER_WAIT_GLOBAL = 0x0002A107;  // iFollower_Com_Wait
+
+		// Our companion, told to wait, whose 3D unloaded here as our player walked off (CompanionRules::KeepsUnloaded): kept
+		// ours to run rather than released, said standing where its last state had it (SendOwnedStates), so a friend's game
+		// near it neither claims it as nobody's nor lets its copy run its own AI, and it stays put there too. The NPC itself
+		// is read (not its 3D): an unloaded persistent reference keeps its actor values and factions, and the Actor's
+		// GetActorValue (+CC93D0 ID 2230980) reads the stored value whether or not it has a process (it uses the process's
+		// cache only when there is one).
+		bool KeepWaiting(std::uint32_t a_id, Owned& a_track)
+		{
+			static const auto followerState = RE::TESForm::GetFormByID<RE::ActorValueInfo>(FOLLOWER_STATE_AV);
+			static const auto waitGlobal = RE::TESForm::GetFormByID<RE::TESGlobal>(FOLLOWER_WAIT_GLOBAL);
+			const auto        local = LocalId(a_id);
+			const auto        actor = local != 0 && !Protocol::IsSpawnRef(a_id) ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+			const bool        usable = actor && !actor->IsDeleted() && !actor->IsDisabled() && !actor->IsDead(false) && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor);
+			const float       state = usable && followerState ? static_cast<RE::ActorValueOwner*>(actor)->GetActorValue(*followerState) : -1.0f;
+			const bool        keep = usable && waitGlobal && CompanionRules::KeepsUnloaded(IsOurCompanion(actor), state, waitGlobal->value, true, a_track.lastState.has_value());
+			if (keep && !a_track.leftWaiting) {
+				++waitingKept;
+				REX::INFO("NpcSync: our companion {:08X} waits where our player left it, its 3D unloaded here: still ours to run, said standing there ({} such so far)", a_id, waitingKept);
+			} else if (!keep && a_track.leftWaiting) {
+				REX::INFO("NpcSync: our companion {:08X}, kept waiting while unloaded, no longer waits here (told to follow, dismissed, or gone): let go", a_id);
+			}
+			a_track.leftWaiting = keep;
+			return keep;
 		}
 
 		// NPCs we can share: loaded, alive, from a plugin file, and not a player or a stand-in.
@@ -1026,6 +1065,15 @@ namespace NpcSync
 							friendlyOff.push_back({ id, beside });
 						} else if (!offers && PauseHandOff::Decide(stoppedFor, PauseFactsOf(actor, id, a_now), friends) == PauseHandOff::Why::kRelease) {
 							pausedOff.push_back(id);
+						} else if (offers) {
+							// Our companion now, run here already for another reason (talked to before the recruit): claimed again
+							// as a companion, once, so no friend's talk or hit takes it over (NpcClaims::Book::Offer).
+							const bool essential = WorldSync::IsEssential(actor);
+							if (const auto reason = claimBook.Offer(id, owner, localId, IsOurCompanion(actor), WorldSync::MayClaim(id, essential), a_now)) {
+								claims.push_back({ id, *reason, essential });
+								REX::INFO("NpcSync: {:08X}, which our game runs, is our companion now: claimed as one, so a friend's talk or hit can't take it over ({} such so far)", id,
+									claimBook.CompanionUpgrades());
+							}
 						}
 						continue;
 					}
@@ -1098,6 +1146,10 @@ namespace NpcSync
 				if (!loaded.contains(it->first)) {
 					const auto actor = LoadedActor(it->first);
 					if (hold.Keep(it->first, actor && actor->IsDead(false), a_now)) {
+						++it;
+						continue;
+					}
+					if (KeepWaiting(it->first, it->second)) {
 						++it;
 						continue;
 					}
@@ -1242,6 +1294,14 @@ namespace NpcSync
 					// A power armor frame we run: its state goes among the NPCs' when it is due (FrameShare::Due).
 					if (auto state = FrameState(id, a_now)) {
 						states.push_back(*state);
+					} else if ((track.leftWaiting || KeepWaiting(id, track)) && track.lastState && a_now - track.standingSentAt >= CompanionRules::STANDING_EVERY) {
+						// Asked here too, the moment its 3D goes: the claim pass asks only once it leaves the high process list (`loaded`),
+						// which can be seconds later, and a friend's copy left NpcPlace::LOST_AFTER (3 s) without a state runs its own AI
+						// (rig 2026-12-19: 7.7 s from the last state to the first standing one).
+						// Our companion waiting where our player left it (KeepWaiting): standing there, said often enough that
+						// the friends' copies never go a NpcPlace::LOST_AFTER without a state.
+						track.standingSentAt = a_now;
+						states.push_back(CompanionRules::Standing(*track.lastState, Protocol::SentMs(FrameClock::StampAt(a_now))));
 					}
 					continue;
 				}
@@ -1317,6 +1377,8 @@ namespace NpcSync
 				// left out of this send: friends' games refuse a whole list for one such state, every NPC's in it with it.
 				if (state.IsFinite()) {
 					states.push_back(state);
+					track.lastState = state;
+					track.leftWaiting = false;  // loaded here again: its own states go
 				}
 			}
 			fastNpcs = fast;
@@ -3946,10 +4008,13 @@ namespace NpcSync
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
+		       // waitingKept: our companions kept, told to wait, once unloaded here (KeepWaiting); companionClaims: companions we ran
+		       // already, claimed again as companions (NpcClaims::Book::Offer).
 		       // companionGear: items lent to copies of friends' companions/given back/of their own put away/loans now/loans whose copy was gone/lent items taken
 		       // from our copies, never lent again/lent copies dressed again (CompanionGear.h, CheckLoans).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} companionGear={}/{}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
-				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, loanLends, loanGivenBack, loanPutAway,
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} waitingKept={} companionClaims={} companionGear={}/{}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn,
+				   rolledBook.GaveUp(), rolledUndone, Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, waitingKept, claimBook.CompanionUpgrades(),
+				   loanLends, loanGivenBack, loanPutAway,
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
 				   loansRedressed);
