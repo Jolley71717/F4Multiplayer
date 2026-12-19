@@ -738,6 +738,23 @@ server stops.
 - If you load a save while in a session, a piece a friend moved or scrapped between that save and now stays where your save had it until the next session (the rest of their building comes back as it is now).
 - Each NPC is run by one player's game. One run by the other player's game walks with it but doesn't play its work, sitting or idle animations or greet you (talking to it works); a friendly NPC passes to your game when you stand next to it and the other player is well away. Settlers you recruit run separately in each game, except at the host's settlements with `bSharedWorkshop`, where friends see the host's.
 
+## Uninstalling
+
+Back up your saves first. Once the mod is gone, F4SE leaves the mod's part of the `.f4se` file beside each save unread.
+
+- **With a mod manager.** Remove the mod in Vortex or Mod Organizer 2.
+- **By hand.** Delete these from `Fallout 4\Data`.
+  - `F4SE\Plugins\F4Multiplayer.dll`
+  - the `F4SE\Plugins\F4Multiplayer` folder (texts, About page, release notes)
+  - the `Interface\F4Multiplayer` folder (the multiplayer menu)
+  - the `F4Multiplayer` folder (this guide, the bug report script and the dedicated server), if you extracted it there
+- **Files the mod wrote (optional).** In `Fallout 4\Data\F4SE\Plugins`, delete `F4Multiplayer.ini` (your settings),
+  `F4Multiplayer_recent.txt` (addresses you joined) and `F4Multiplayer_hosting.txt`, if there. In
+  `Documents\My Games\Fallout4\F4SE`, delete the `F4Multiplayer*` logs, crash reports and bug reports. A mod manager may
+  have put the first three in its overwrite folder instead.
+
+The mod changes no Windows settings and installs nothing outside these folders.
+
 ## Problems
 
 - "Connection to the host is unstable": nothing has come back from the host for 4 seconds. It

@@ -93,6 +93,32 @@ build\windows\x64\releasedbg\F4MPTests.exe
 
 See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's settlement that isn't the host's (at the host's, friends build, wire, scrap and store the host's pieces), and the radiant quests whose enemies are made on the spot (the Castle's defense, the refugees and High Ground). Misc quests are shared with the host's *More quests* switch, and escort, rescue and kill jobs are shared. Random attacks on the host's settlements are the host's: a friend's game never runs its own there. Preston's defense jobs are shared from the host only: a friend's game that takes the host's job holds back an attack of its own, and a friend's own job stays theirs.
 
+## Privacy
+
+The mod sends nothing to us or to anyone you don't play with. While you play together, your game sends the other
+players in your session what they need to see you. That covers your character (its name, looks and gear, and what it
+does in the world), your Steam display name, and your voice while you talk. It goes to them through Steam's
+networking, or to the host's address or a server you chose when you join by address. Steam's own privacy policy covers
+Steam's part.
+
+The mod keeps its settings, logs and crash reports on your PC (see [INSTALL.md](dist/INSTALL.md), "Problems"). A bug
+report is a file you attach yourself, and the mod takes names, Steam IDs, addresses and your Windows user name out of it
+first.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+The Windows files in a release (`F4Multiplayer.dll`, and `F4MPServer.exe` in the GitHub zip) are built by this
+repository's GitHub Actions from the tagged source, and only those builds are signed. Signing starts with the first
+release after SignPath accepts the project.
+
+- Committers and reviewers: [Jolley71717](https://github.com/Jolley71717). Every change, from anyone, goes through a
+  reviewed pull request, and an outside pull request is also vetted before it is built.
+- Approvers: [Jolley71717](https://github.com/Jolley71717). Each signing request is approved by hand.
+
+Privacy: see [Privacy](#privacy). Uninstalling: see [INSTALL.md](dist/INSTALL.md#uninstalling).
+
 ## License
 
 GPL-3.0-or-later with the Modding and Linking exceptions; see [LICENSE](LICENSE) and [EXCEPTIONS](EXCEPTIONS).

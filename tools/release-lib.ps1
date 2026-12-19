@@ -106,6 +106,13 @@ function Get-NewerReleaseNotes([string]$Dir, [string]$Version) {
 	}
 }
 
+# Every release page links the code signing policy (SignPath Foundation's terms name the download page). The notes file
+# is the page, so packaging an rc and promoting a release both refuse notes without this line.
+$CodeSigningPolicyLink = '[Code signing policy](https://github.com/Jolley71717/F4Multiplayer#code-signing-policy)'
+function Test-CodeSigningPolicyLink([string]$Path) {
+	(Test-Path -LiteralPath $Path) -and (Get-Content -LiteralPath $Path -Raw).Contains($CodeSigningPolicyLink)
+}
+
 # Where the Visual Studio in $Versions (vswhere's range: '[17.0,18.0)' is 2022) with the x64 C++ tools
 # is installed, the Build Tools included, or $null. xmake can't say: with --vs naming one that isn't
 # installed, xmake config succeeds with whichever is, and the build then fails on its packages.
