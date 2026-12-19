@@ -10,7 +10,11 @@ A version is first published as a GitHub pre-release tagged `vX.Y.Z-rcN`. Player
 early can run it and say whether it holds. In this order:
 
 1. Write `dist/RELEASE-X.Y.Z-rcN.md` and commit it: the rc's commit carries its notes. For a new
-   version's first rc, `set_version` in `xmake.lua` is bumped to X.Y.Z in the same commit.
+   version's first rc, `set_version` in `xmake.lua` is bumped to X.Y.Z in the same commit. The notes
+   become the release page, so they end with the line
+   `[Code signing policy](https://github.com/Jolley71717/F4Multiplayer#code-signing-policy)` (SignPath
+   Foundation's terms). `tools/package.ps1` refuses an rc whose notes lack it, and `tools/promote.ps1`
+   refuses a release's `dist/RELEASE-X.Y.Z.md` without it.
 2. Package that commit on GitHub, with the Package workflow (`.github/workflows/package.yml`, owner only):
    `gh workflow run package.yml -f ref=<commit> -f label=rcN` (or Actions > Package > Run workflow; it runs
    only from main, the default). The ref must be on `main`; a tag `vX.Y.Z-rcN` works too, and must then match
@@ -272,6 +276,8 @@ Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `ne
 (rc, gate, soak) and then becomes `main`.
 
 ## Notes for testers (put in every rc's notes)
+
+(After these, every rc's and release's notes end with the code signing policy line, step 1 above.)
 
 - Install a crash logger (Buffout 4 or Addictol) before testing, or a crash leaves nothing to read.
 - Report with the plugin log (`Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`, or
