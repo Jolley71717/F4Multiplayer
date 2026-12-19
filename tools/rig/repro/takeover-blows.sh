@@ -74,16 +74,16 @@ say "set-up: raider $RAIDER +$RAIDER_HP health in both games (modav), his throwa
 # give_back: the raider the host's game's again, his health whole in it, the VM's player beside him and looking at him
 give_back() {
 	local k
-	for k in 1 2 3 4; do
+	for k in 1 2 3 4 5; do
 		[ "$(owner_of host)" = "$HOST" ] && [ "$(owner_of vm)" = "$HOST" ] && break
-		sleep 6   # past the VM's last claim (5 s)
+		sleep 9   # past the VM's hold: its game claims again for NpcHold::FOUGHT (10 s) after its hit, and the server refuses a takeover for takeoverCooldown (5 s) after the last claim
 		dc host "console player.moveto $RAIDER" >/dev/null; sleep 1
 		dc host "turnto $RAIDER 300 aim" >/dev/null; dc host 'click 80' >/dev/null; sleep 2
 	done
 	[ "$(owner_of host)" = "$HOST" ] || return 1
 	dc host "console $RAIDER.restoreav health 5000" >/dev/null
 	dc host "console $RAIDER.startcombat $(dc host 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)" >/dev/null
-	sleep 7   # the host's own claim (if it shot) runs out, and its share reaches the VM's copy
+	sleep 17  # the host's game holds the raider NpcHold::FOUGHT (10 s) after its shot, claiming it again (kInteract refreshes the server's since), and takeoverCooldown (5 s) on top: a friend's hit before that only deals damage
 	dc vm "console player.moveto $RAIDER" >/dev/null; sleep 1.5
 	dc vm "turnto $RAIDER 250 aim" >/dev/null; sleep 0.4
 }
@@ -101,13 +101,23 @@ sleep 3; H1=$(hp_of host)
 say "fuse: the VM's explosion read $FUSE s after the pad command (coarse: as fast as its log reads); the raider's health in the host's game $H0 -> $H1"
 awk -v a="$H0" -v b="$H1" 'BEGIN { exit !(a - b > 5) }' || say "note: the blast barely hurt the raider in the runner's game ($H0 -> $H1): the throw may land off him"
 
+# ---- the shot alone takes him over (no grenade): else no try can mean anything --------------------------------------------------
+TAKES=0
+for k in 1 2 3; do
+	give_back || verdict VOID "the raider could not be given back to the host's game before the shot-alone check"
+	dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'click 120' >/dev/null; sleep 3
+	OV=$(owner_of vm); say "shot alone $k: owner host=$(owner_of host) vm=$OV  hp host=$(hp_of host) vm=$(hp_of vm)  focus: $(dc vm focus | cut -c1-160)"
+	[ "$OV" = "$FRIEND" ] && { TAKES=1; break; }
+done
+[ $TAKES = 1 ] || verdict VOID "the VM's shot alone never took raider $RAIDER over (3 tries): a miss, a dropped click (focus above) or a claim refused (the host's log: 'takeover of $RAIDER refused')"
+
 # ---- the tries ------------------------------------------------------------------------------------------------------------------
 read -r DLO DHI < <(awk -v f="$FUSE" 'BEGIN { lo = f - 1.4; if (lo < 1.2) lo = 1.2; printf "%.2f %.2f", lo, f + 0.4 }')
 D=$DLO; GOT=0; FIXED=0; LOST=0
 for t in $(seq 1 "$TRIES"); do
 	give_back || { say "try $t: the raider could not be given back to the host's game"; continue; }
 	HS=$(hp_of host); rmark host t$t; rmark vm t$t
-	throw; sleep "$D"; dc vm 'click 120' >/dev/null
+	throw; sleep "$D"; dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'click 120' >/dev/null   # aimed again at the shot: the raider moves in the fight
 	sleep 3
 	OH=$(owner_of host); OV=$(owner_of vm); HH=$(hp_of host); HV=$(hp_of vm)
 	SRV=$(rsince host t$t | grep -E "server: health of $RAIDER from player $HOST, who ran it until it was taken over, sent to player $FRIEND alone" | head -1)
