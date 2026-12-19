@@ -8805,7 +8805,7 @@ step_sharedws_numbers() {
 }
 
 
-# ---- stand-in checks (opt-in: smoke.sh --only throwables, sneak_holster, slowed_friend, bump, pipboy_hold, seats, faces) ---------------------------------------
+# ---- stand-in checks (opt-in: smoke.sh --only throwables, sneak_holster, slowed_friend, engine_glide, bump, pipboy_hold, seats, faces) ---------------------------------------
 # A friend's stand-in and the NPC copies around it, each way. Console placement to reach the scene (said so); the walks are the
 # virtual pad's (walkto.sh), the sneak and the draw the dev channel's `sneak` and `draw` (the game's own Actor calls, as the keys
 # make), the Pip-Boy the pad's B.
@@ -9170,6 +9170,215 @@ step_slowed_friend() {
 	enter_both SanctuaryExt 14
 	local who mode
 	for mode in $SF_MODES; do for who in host vm; do _sf_one "$who" "$mode"; done; done
+}
+
+# engine_glide: with the engine-driven mode on (dev `puppetdrive move on`, EngineDrive.h: a friend's stand-in and the mirrored
+# NPCs moved by the engine's own movement step), a body that moves steps. On 2026-12-13, with the mode on, stand-ins and NPC
+# copies in a joiner's game glided with their legs still; no rig run had ever turned the mode on. The step reads each game's
+# mode (`puppetdrive` move=), turns it on in both, and puts each back as it was at the end (a mode that was off is turned off).
+# The host stands off sneak_holster's line watching along it and the VM's player starts on it (console placement, said so); a
+# mirrored NPC copy in the VM's game is picked (mirror=true, alive, within EG_NPC_RADIUS u of its player: the one that moved most
+# in EG_NPC_LOOK_S s; a WARN when none walked, and none at all leaves only the stand-in judged). `legsprobe` watches the VM's
+# player's stand-in in the host's game and that copy in the VM's. The VM's player walks the line at stick EG_WALK_STICK, then
+# runs back at EG_RUN_STICK (walkto.sh, the virtual pad: real movement, no teleport and no injected movement). All the way the
+# rig reads each watched body's place (`refinfo`) and marks it in that game's probe at once with the place of that game's player
+# (`legsprobe mark glide pos <x> <y> <px> <py>`), so its places and its foot events are on one clock (tools/rig/glide.awk).
+# Only what a body does within EG_NEAR u of that player is judged (EG_NPC_NEAR for the NPC copy): the engine may not animate a
+# body far off. Judged:
+# - the stand-in, each leg: every stretch of EG_SPAN_MS or more that it moves at EG_PACE u/s or faster (a slow walk; Gait's
+#   WALK_PACE, 150, is the walk's top) has a foot event, and no time in it without one is longer than EG_GAP_MS; else it glides
+#   (FAIL). A leg in which it never moved that long is a FAIL too (precondition: it follows its friend);
+# - the NPC copy, both legs together, the same, as a WARN: it can be behind the VM's player, out of its sight, where the engine
+#   may not run its graph (sneak_holster found a skeleton out of sight not posed); one that never moved that long is a WARN too;
+# - the engine's movement step moved the stand-in at all (`puppetdrive`'s moved= for it): else the mode never drove it;
+# - in each game, the snaps (the mode put a body back on its path: `puppetdrive`'s snaps= and jumps= added, and the log's
+#   "(N snaps so far)", the larger) at most EG_SNAPS_PER_MIN a minute of the step, and the graphs found out of step and told
+#   again (the log's "graph was out of step ... sent <event> again", each body's count over the window, and `anim`'s resyncs=
+#   of the body watched there, the larger) at most EG_RESYNCS_PER_MIN a minute (tools/rig/snaps.awk). Each allowance is
+#   rounded up, over a minute at least.
+EG_PACE=${EG_PACE:-60}; EG_SPAN_MS=${EG_SPAN_MS:-1000}; EG_GAP_MS=${EG_GAP_MS:-1500}
+EG_BREAK_MS=${EG_BREAK_MS:-2000}   # two place reads further apart than this (the reads stalled) are never judged
+EG_NEAR=${EG_NEAR:-2500}; EG_NPC_NEAR=${EG_NPC_NEAR:-2000}   # u from the player watching; the line's far end is about 3600 u from the host
+EG_WALK_STICK=${EG_WALK_STICK:-0.4}; EG_RUN_STICK=${EG_RUN_STICK:-1}   # slowed_friend's walk upright; a full stick's run
+EG_RUN_PACE=${EG_RUN_PACE:-175}   # Gait::RUN_PACE: a run leg whose stand-in never went this fast is a WARN (it did not run)
+EG_SETTLE_S=${EG_SETTLE_S:-1.5}   # from a leg's walk asked to its window: the set-off
+EG_READ_GAP_S=${EG_READ_GAP_S:-0.2}   # between two rounds of place reads
+EG_SNAPS_PER_MIN=${EG_SNAPS_PER_MIN:-3}; EG_RESYNCS_PER_MIN=${EG_RESYNCS_PER_MIN:-3}
+EG_NPC_RADIUS=${EG_NPC_RADIUS:-3000}; EG_NPC_LOOK_S=${EG_NPC_LOOK_S:-3}; EG_NPC_MOVED=${EG_NPC_MOVED:-60}; EG_NPC_MAX=${EG_NPC_MAX:-12}
+declare -A EG_WAS
+_eg_mode() { field "$(dc "$1" puppetdrive)" move; }   # that game's engine-driven mode: on, off or unhooked
+_eg_sum() { [[ $1 =~ ^[0-9]+(/[0-9]+)*$ ]] && awk -v s="$1" 'BEGIN{n = split(s, p, "/"); for (i = 1; i <= n; i++) t += p[i]; print t + 0}' || echo -; }   # 1/2/3 -> 6
+# _eg_counts <puppetdrive's reply> [<id>]: "snaps jumps moved" since the last move on or off, of all puppets or of the one (its
+# " | <id> ..." part; a puppet the mode never touched has none: 0 0 0); "- - -" for a reply that is not the mode's
+_eg_counts() {
+	local r=$1 s
+	case "$r" in *move=*) ;; *) echo "- - -"; return ;; esac
+	if [ -n "${2:-}" ]; then r=$(tr '|' '\n' <<<"$r" | grep -E "^ *$2 " | head -1); [ -n "$r" ] || { echo "0 0 0"; return; }
+	else r=${r%%|*}; fi
+	s=$(field "$r" moved); echo "$(_eg_sum "$(field "$r" snaps)") $(_eg_sum "$(field "$r" jumps)") ${s:--}"
+}
+# _eg_npc: "<id> <u moved>" of a mirrored NPC copy alive near the VM's player, the one that moved most in EG_NPC_LOOK_S s;
+# nothing when there is none
+_eg_npc() {
+	local id r best="" bestd=-1 d
+	local -A p0=()
+	for id in $(dc vm "actors $EG_NPC_RADIUS" | tr ';' '\n' | grep 'dead=false' | grep -oE "[0-9A-F]{8} '" | cut -c1-8 | head -n "$EG_NPC_MAX"); do
+		[ "$(dcf vm "mirror $id" mirror)" = true ] || continue
+		r=$(dc vm "refinfo $id"); p0[$id]="$(field "$r" x) $(field "$r" y)"
+	done
+	[ ${#p0[@]} -gt 0 ] || return 0
+	sleep "$EG_NPC_LOOK_S"
+	for id in "${!p0[@]}"; do
+		r=$(dc vm "refinfo $id"); d=$(_dist_xy "${p0[$id]}" "$(field "$r" x) $(field "$r" y)")
+		is_int "$d" && [ "$d" -gt "$bestd" ] && { best=$id; bestd=$d; }
+	done
+	[ -n "$best" ] && echo "$best $bestd"
+}
+# _eg_mark <who> <ref> <"x y" of that game's player>: the body's place now, and the player's, marked in that game's probe at once
+# (glide.awk's place marks; a player's place that is not two numbers is left out, and the mark is never left out for it)
+_eg_mark() {
+	local r x y p
+	r=$(dc "$1" "refinfo $2"); x=$(field "$r" x); y=$(field "$r" y)
+	is_num "$x" && is_num "$y" || return 0
+	p=$3; [[ $p =~ ^-?[0-9.]+\ -?[0-9.]+$ ]] || p=""
+	dc "$1" "legsprobe mark glide pos $x $y${p:+ $p}" >/dev/null
+}
+# _eg_leg <name> <stick> <x> <y>: the VM's player goes there at that stick (walkto.sh), the watched bodies' places marked all the
+# way, the leg's window from EG_SETTLE_S s after the walk was asked to its end. A walk that did not arrive is the rig's (walk);
+# what it walked is judged all the same.
+_eg_leg() {
+	local name=$1 wp n=0 g
+	bash "$RIG/walkto.sh" vm "$3" "$4" "$2" 120 120 > "$A_OUT/engineglide-$name.log" 2>&1 & wp=$!
+	sleep "$EG_SETTLE_S"
+	dc host "legsprobe mark glide leg $name" >/dev/null; [ -n "$EG_NPC" ] && dc vm "legsprobe mark glide leg $name" >/dev/null
+	while kill -0 "$wp" 2>/dev/null; do
+		_eg_mark host "$EG_STANDIN" "$EG_HOST_XY"; [ -n "$EG_NPC" ] && _eg_mark vm "$EG_NPC" "$(_xy_of vm)"
+		n=$((n + 1)); sleep "$EG_READ_GAP_S"
+	done
+	for g in host ${EG_NPC:+vm}; do dc "$g" "legsprobe mark glide end" >/dev/null; done
+	wait "$wp" || rig_fault walk "engine_glide: the VM's player's $name leg arrived (real movement)" "$(tail -1 "$A_OUT/engineglide-$name.log")"
+	echo "  engine_glide: the $name leg: $n rounds of place reads; $(tail -1 "$A_OUT/engineglide-$name.log")"
+}
+_eg_restore() {  # each game's mode as it was: one that was off (or could not be read: off is the default) is turned off again
+	local g r
+	for g in host vm; do
+		[ "${EG_WAS[$g]:-}" = on ] && continue
+		r=$(dc "$g" "puppetdrive move off"); echo "  engine_glide: $g's puppetdrive move put back off: $(field "$r" move)"
+	done
+}
+# _eg_judge <what> <glide.awk's line> <the probe's trouble> <fail|warn: a body that never moved long enough> <fail|warn: a glide, or a probe that failed> <near>
+_eg_judge() {
+	local what=$1 line=$2 n sp gl far
+	local name="engine_glide: $what: it steps while it moves (no $EG_SPAN_MS ms at $EG_PACE u/s or faster without a foot event, no time without one over $EG_GAP_MS ms; within $6 u of the player watching)"
+	if [ -n "$3" ]; then "$5" "$name" "the probe failed: ${3#; }"; return; fi
+	if [ -z "$line" ]; then "$5" "$name" "no window: the legsprobe file did not come back, or has no leg mark"; return; fi
+	n=$(field "$line" samples); sp=$(field "$line" spans); gl=$(field "$line" glides); far=$(field "$line" far)
+	if ! is_int "$n" || [ "$n" -lt 3 ]; then rig_fault channel "$name" "$n place reads in the window (refinfo and legsprobe mark), too few to tell: $line"; return; fi
+	if [ "$sp" = 0 ]; then
+		if [ "$4" = fail ]; then fail "engine_glide: $what: precondition: it moves with its friend ($EG_SPAN_MS ms or more at $EG_PACE u/s or faster, within $6 u)" "never, in $n place reads (fastest $(field "$line" top) u/s; $far ms left out as further): $line"
+		else warn "$name" "it never moved $EG_SPAN_MS ms at $EG_PACE u/s or faster within $6 u in $n place reads (fastest $(field "$line" top) u/s; $far ms left out as further): nothing to judge"; fi
+		return
+	fi
+	if [ "$gl" = 0 ]; then pass "$name" "$sp moving stretch(es), $(field "$line" moving) ms at $(field "$line" speed) u/s on average: $(field "$line" feet) foot events, the longest time without one $(field "$line" gap) ms"
+	else "$5" "$name" "it glides: $gl of $sp moving stretch(es) (the first from probe ms $(field "$line" at)); the longest moving with no foot event at all $(field "$line" still) ms, the longest time without one $(field "$line" gap) ms; $(field "$line" feet) foot events in $(field "$line" moving) ms at $(field "$line" speed) u/s on average"; fi
+}
+_eg_allowed() { awk -v m="$1" -v r="$2" 'BEGIN{x = m * r; printf "%d", (x == int(x)) ? x : int(x) + 1}'; }   # _eg_allowed <minutes> <a minute>: rounded up
+_eg_max() { local a=$1 b=$2; is_int "$a" || a=0; is_int "$b" || b=0; [ "$a" -ge "$b" ] && echo "$a" || echo "$b"; }
+step_engine_glide() {
+	section "engine_glide: with puppetdrive move on, a friend's stand-in and an NPC copy that move step (no glide)"
+	local g r silabel probe="" nprobe="" t0 mins d s line runline leg sn jp sc snaps resyncs a0 a1
+	local -A cnt=() logs=() res0=() res1=()
+	crash_snapshot
+	enter_both SanctuaryExt 14
+	echo "  engine_glide: set-up by console (setpos): the host off the line, watching along it; the VM's player at its start"
+	place host $SH_WATCH_SPOT; place vm $SH_START
+	dc vm "sneak off" >/dev/null; dc vm "draw off" >/dev/null; sleep 10   # the settlers mirrored
+	EG_STANDIN=$(_sh_standin host); EG_NPC=""; EG_HOST_XY=$(_xy_of host)   # the host stands still: its place is read once
+	[ -n "$EG_STANDIN" ] || { fail "engine_glide: precondition: the VM's player's stand-in is in the host's game" "no puppet= in its net status"; crash_verdict "engine_glide"; return; }
+	silabel=$(printf '%08X' "0x$EG_STANDIN")
+	# the mode: each game's read first, then on in both
+	for g in host vm; do EG_WAS[$g]=$(_eg_mode "$g"); done
+	echo "  engine_glide: puppetdrive move before: host '${EG_WAS[host]}', vm '${EG_WAS[vm]}'"
+	for g in host vm; do
+		r=$(dc "$g" "puppetdrive move on")
+		if [ "$(field "$r" move)" != on ]; then
+			fail "engine_glide: $g's game takes puppetdrive move on" "'${r:0:200}'"; _eg_restore; crash_verdict "engine_glide"; return
+		fi
+		echo "  engine_glide: $g: $(cut -c1-200 <<<"$r")"
+	done
+	pass "engine_glide: both games take puppetdrive move on" "the engine's movement step moves their puppets"
+	t0=$SECONDS
+	win_mark engineglide host; win_mark engineglide vm
+	# an NPC copy near the VM's player
+	r=$(_eg_npc)
+	if [ -z "$r" ]; then
+		warn "engine_glide: a mirrored NPC copy alive near the VM's player (the NPC half)" "none within $EG_NPC_RADIUS u in the VM's game: only the stand-in is judged"
+	else
+		EG_NPC=${r%% *}
+		if [ "${r##* }" -ge "$EG_NPC_MOVED" ]; then pass "engine_glide: a mirrored NPC copy that walks near the VM's player" "$EG_NPC moved ${r##* } u in $EG_NPC_LOOK_S s"
+		else warn "engine_glide: a mirrored NPC copy that walks near the VM's player" "none walked: $EG_NPC (the most, ${r##* } u in $EG_NPC_LOOK_S s) is watched all the same"; fi
+	fi
+	# the probes: each game's file of an earlier run deleted first, each reply checked (as sneak_holster)
+	_sh_csv_clear host || probe="$probe; the host's legsprobe file of an earlier run could not be deleted"
+	r=$(dc host "legsprobe start $EG_STANDIN"); echo "  engine_glide: the host's probe: $r"
+	case "$r" in "watching $silabel="*) ;; *) probe="$probe; the host's legsprobe start: '${r:-no reply}'";; esac
+	if [ -n "$EG_NPC" ]; then
+		_sh_csv_clear vm || nprobe="$nprobe; the VM's legsprobe file of an earlier run could not be deleted"
+		r=$(dc vm "legsprobe start $EG_NPC"); echo "  engine_glide: the VM's probe: $r"
+		case "$r" in "watching $EG_NPC="*) ;; *) nprobe="$nprobe; the VM's legsprobe start: '${r:-no reply}'";; esac
+	fi
+	res0[host]=$(dcf host "anim $EG_STANDIN" resyncs); [ -n "$EG_NPC" ] && res0[vm]=$(dcf vm "anim $EG_NPC" resyncs)
+	# the walk there, the run back
+	_eg_leg walk "$EG_WALK_STICK" $SH_WALK_TO
+	_eg_leg run "$EG_RUN_STICK" $(cut -d' ' -f1,2 <<<"$SH_START")
+	# a stop that wrote its file says "<n> rows (<m> not kept: full) -> <path>"; none, or no rows, is a probe that failed
+	r=$(dc host "legsprobe stop"); echo "  engine_glide: the host's probe stopped: $r"
+	[[ "$r" =~ ^([0-9]+)\ rows\ .*\ -\>\  ]] && [ "${BASH_REMATCH[1]}" -gt 0 ] || probe="$probe; the host's legsprobe stop: '${r:-no reply}'"
+	_sh_csv host "$A_OUT/engineglide-standin.csv"
+	if [ -n "$EG_NPC" ]; then
+		r=$(dc vm "legsprobe stop"); echo "  engine_glide: the VM's probe stopped: $r"
+		[[ "$r" =~ ^([0-9]+)\ rows\ .*\ -\>\  ]] && [ "${BASH_REMATCH[1]}" -gt 0 ] || nprobe="$nprobe; the VM's legsprobe stop: '${r:-no reply}'"
+		_sh_csv vm "$A_OUT/engineglide-npc.csv"
+	fi
+	# the counts, before the mode goes back (each move on or off counts afresh)
+	mins=$(awk -v s=$((SECONDS - t0)) 'BEGIN{m = s / 60; if (m < 1) m = 1; printf "%.2f", m}')
+	for g in host vm; do r=$(dc "$g" puppetdrive); cnt[$g]=$(_eg_counts "$r"); [ "$g" = host ] && sc=$(_eg_counts "$r" "$silabel"); done
+	res1[host]=$(dcf host "anim $EG_STANDIN" resyncs); [ -n "$EG_NPC" ] && res1[vm]=$(dcf vm "anim $EG_NPC" resyncs)
+	for g in host vm; do logs[$g]=$(win_read engineglide "$g"); done
+	_eg_restore
+	# the stand-in, each leg
+	for leg in walk run; do
+		line=$(awk -v WHO="$silabel" -v PACE="$EG_PACE" -v SPAN="$EG_SPAN_MS" -v GAP="$EG_GAP_MS" -v BREAK="$EG_BREAK_MS" -v NEAR="$EG_NEAR" -f "$RIG/glide.awk" "$A_OUT/engineglide-standin.csv" 2>/dev/null | grep "^leg=$leg " | head -1)
+		echo "  engine_glide: the stand-in, $leg: ${line:-no window}"
+		_eg_judge "the VM's player's stand-in in the host's game, the $leg leg" "$line" "$probe" fail fail "$EG_NEAR"
+		[ "$leg" = run ] && runline=$line
+	done
+	s=$(field "$runline" speed)
+	if [ -z "$probe" ] && is_num "$s" && [ "$(field "$runline" spans)" != 0 ]; then
+		if _cmp "$s" '>=' "$EG_RUN_PACE"; then pass "engine_glide: the run leg's stand-in went at a run's pace" "$s u/s on average (at least $EG_RUN_PACE)"
+		else warn "engine_glide: the run leg's stand-in went at a run's pace" "$s u/s on average, under $EG_RUN_PACE: the leg may not have been a run"; fi
+	fi
+	expect_ge "engine_glide: the engine's movement step moved the stand-in (the host's puppetdrive moved= for $silabel)" "$(cut -d' ' -f3 <<<"$sc")" 1
+	# the NPC copy, both legs
+	if [ -n "$EG_NPC" ]; then
+		line=$(awk -v WHO="$EG_NPC" -v PACE="$EG_PACE" -v SPAN="$EG_SPAN_MS" -v GAP="$EG_GAP_MS" -v BREAK="$EG_BREAK_MS" -v NEAR="$EG_NPC_NEAR" -f "$RIG/glide.awk" "$A_OUT/engineglide-npc.csv" 2>/dev/null | grep "^leg=all " | head -1)
+		echo "  engine_glide: the NPC copy $EG_NPC: ${line:-no window}"
+		_eg_judge "the NPC copy $EG_NPC in the VM's game, both legs" "$line" "$nprobe" warn warn "$EG_NPC_NEAR"
+	fi
+	# each game's snaps and resends, a minute
+	for g in host vm; do
+		d=${logs[$g]}
+		if [ ! -s "$d" ]; then fail "engine_glide: $g's game: its log over the step was read" "the window is empty: nothing to count snaps or resends in"; continue; fi
+		s=$(awk -f "$RIG/snaps.awk" "$d"); read -r sn jp _ <<<"${cnt[$g]}"; a0=${res0[$g]:-}; a1=${res1[$g]:-}
+		echo "  engine_glide: $g's log over the step ($mins min): $s; puppetdrive: snaps $sn, jumps $jp; anim resyncs ${a0:--} -> ${a1:--}"
+		snaps=$(field "$s" snaps)
+		is_int "$sn" && is_int "$jp" && snaps=$(_eg_max "$snaps" $((sn + jp)))
+		expect_le "engine_glide: $g's game: snaps at most $EG_SNAPS_PER_MIN a minute (puppetdrive's snaps and jumps, the log's \"snaps so far\": the larger, over $mins min)" "$snaps" "$(_eg_allowed "$mins" "$EG_SNAPS_PER_MIN")"
+		resyncs=$(field "$s" resyncs)
+		is_int "$a0" && is_int "$a1" && resyncs=$(_eg_max "$resyncs" $((a1 - a0)))
+		expect_le "engine_glide: $g's game: graphs out of step and told again at most $EG_RESYNCS_PER_MIN a minute (the log's \"sent ... again\", anim resyncs=: the larger, over $mins min)" "$resyncs" "$(_eg_allowed "$mins" "$EG_RESYNCS_PER_MIN")"
+	done
+	crash_verdict "engine_glide"
 }
 # time_speed: the game's time multiplier and vsync stay the engine's own (GitHub #723: a host's game ran fast after a while,
 # walking faster than a friend ran, its animations and NPCs' voices rushed). In a session (enter_both, console coc, said so),

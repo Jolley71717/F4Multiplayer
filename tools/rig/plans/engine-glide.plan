@@ -1,0 +1,25 @@
+# engine-glide.plan: the engine-driven mode (dev `puppetdrive move on`, PR 945) on the rig, looking for a glide: a friend's
+# stand-in or a mirrored NPC copy that moves with its legs still. Run on the Intel PC:
+#     bash tools/rig/runplan.sh engine-glide               # PR 945's build
+#     bash tools/rig/runplan.sh engine-glide --pr <n>      # another of the owner's PRs that carries the mode
+# The step is smoke.sh's engine_glide (tools/rig/steps.sh, where its thresholds are): it turns the mode on in both games and
+# back off at its end; the host and the VM's player's start are placed by console (said in its output), and the VM's player
+# walks then runs with real movement (the virtual pad, walkto.sh). Its checks and their verdict are in the run file the
+# summary names (run-engine-glide-*.txt): smoke.sh exits with its failed checks, so a RIG verdict of its own (no check failed,
+# one not made) exits 0. Read its VERDICT line, which the summary prints with the run's last two lines.
+
+title  Engine-driven stand-ins and NPC copies step as they move (no glide)
+pr     945
+cell   SanctuaryExt
+restore latest
+timeline both 'snaps so far|out of step with its owner|puppetdrive move'
+
+step engine-glide
+run smoke.sh --only engine_glide
+expect exit 0 -- smoke.sh engine_glide: no check failed
+report both 'snaps so far'
+report both 'out of step with its owner'
+dc host puppetdrive
+expect reply 'move=off' -- the host's mode back off
+dc vm puppetdrive
+expect reply 'move=off' -- the VM's mode back off

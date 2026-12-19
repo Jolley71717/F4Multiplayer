@@ -1255,6 +1255,76 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	has "plain 10mm: ... and 1" "$o" "rc=1"
 	hasnt "plain 10mm: ... and not a FAIL of the mod" "$o" "VERDICT: FAIL"
 	rm -f "$P10_INV" "$P10_ROLLS" "$P10_LOG"
+	# engine_glide's readers (steps.sh): glide.awk on made-up legsprobe files, a leg of place marks (x along the way, a read
+	# every <read> ms) at <speed> u/s for <dur> ms, a foot event of <who> every <foot> ms from 200 (0: none)
+	eg_leg() {  # eg_leg <name> <speed> <dur> <foot> [who] [read] [from ms]
+		awk -v n="$1" -v v="$2" -v dur="$3" -v step="$4" -v who="${5:-FF00AB12}" -v every="${6:-250}" -v t0="${7:-0}" 'BEGIN {
+			printf "%d,-,mark,glide leg %s,,0,main\n", t0, n
+			for (t = 0; t <= dur; t += every) printf "%d,-,mark,glide pos %.1f -5.0,,0,main\n", t0 + t, -80000 + v * t / 1000
+			if (step > 0) for (t = 200; t <= dur; t += step) printf "%d,%s,out,FootLeft,,1,job\n", t0 + t, who
+			printf "%d,-,mark,glide end,,0,main\n", t0 + dur + 10 }'
+	}
+	eg_csv=$(mktemp); eg() { awk -v WHO=FF00AB12 -f "$RIG/glide.awk" "$eg_csv" | grep "^leg=$1 "; }
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 120 5000 500; } > "$eg_csv"
+	t "glide: a walk with a step every 500 ms" "$(eg walk)" "leg=walk samples=21 moving=5000 spans=1 speed=120 top=120 feet=10 gap=500 still=0 glides=0 at=- far=0"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 300 3000 0; } > "$eg_csv"
+	t "glide: 3 s at 300 u/s with no foot event glides" "$(eg walk)" "leg=walk samples=13 moving=3000 spans=1 speed=300 top=300 feet=0 gap=3000 still=3000 glides=1 at=0 far=0"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 300 3000 500 0001A4D2; } > "$eg_csv"
+	t "glide: another body's steps are not its own" "$(field "$(eg walk)" glides) $(field "$(eg walk)" feet)" "1 0"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 0 3000 0; } > "$eg_csv"
+	t "glide: a body standing still is not judged" "$(field "$(eg walk)" spans) $(field "$(eg walk)" glides) $(field "$(eg walk)" gap)" "0 0 -"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 300 800 0; } > "$eg_csv"
+	t "glide: under a second moving is not judged" "$(field "$(eg walk)" spans) $(field "$(eg walk)" moving)" "0 750"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 200 6000 0 FF00AB12 3000; } > "$eg_csv"
+	t "glide: reads 3 s apart (stalled) are never judged" "$(field "$(eg walk)" spans) $(field "$(eg walk)" top)" "0 0"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 120 3200 0 | grep -v FootLeft; printf '%s,FF00AB12,out,FootRight,,1,job\n' 2600 200 3000 600; } > "$eg_csv"
+	t "glide: steps that stop 2 s (rows out of order) glide" "$(field "$(eg walk)" feet) $(field "$(eg walk)" gap) $(field "$(eg walk)" still) $(field "$(eg walk)" glides)" "4 2000 0 1"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 120 3200 0 | grep -v FootLeft; printf '%s,FF00AB12,out,FootRight,,1,job\n' 200 900 1600 2300 3000; } > "$eg_csv"
+	t "glide: steps 700 ms apart walk" "$(field "$(eg walk)" gap) $(field "$(eg walk)" glides)" "700 0"
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 120 5000 500; echo "5100,-,mark,glide pos 1 1,,0,main"; eg_leg run 350 3000 0 FF00AB12 250 8000; } > "$eg_csv"
+	t "glide: a place mark outside a leg is not read" "$(field "$(eg walk)" samples)" 21
+	t "glide: two legs, each its own line" "$(eg run)" "leg=run samples=13 moving=3000 spans=1 speed=350 top=350 feet=0 gap=3000 still=3000 glides=1 at=8000 far=0"
+	t "glide: ... and both together" "$(eg all)" "leg=all samples=34 moving=8000 spans=2 speed=206 top=350 feet=10 gap=3000 still=3000 glides=1 at=8000 far=0"
+	# the player's place in each mark (at x -80000): a glide away from it, 900 u at its end
+	{ echo "ms,who,kind,name,value,taken,thread"; eg_leg walk 300 3000 0 | sed 's/\(glide pos [^,]*\)/\1 -80000 -5/'; } > "$eg_csv"
+	t "glide: no NEAR: every place judged" "$(field "$(eg walk)" spans) $(field "$(eg walk)" far)" "1 0"
+	t "glide: NEAR 500: what is further left out, the 1.5 s near still a glide" "$(awk -v WHO=FF00AB12 -v NEAR=500 -f "$RIG/glide.awk" "$eg_csv" | grep '^leg=walk ')" "leg=walk samples=13 moving=1500 spans=1 speed=300 top=300 feet=0 gap=1500 still=1500 glides=1 at=0 far=1500"
+	t "glide: NEAR 200: half a second near is not judged" "$(awk -v WHO=FF00AB12 -v NEAR=200 -f "$RIG/glide.awk" "$eg_csv" | grep '^leg=walk ' | cut -d' ' -f3,4,12)" "moving=500 spans=0 far=2500"
+	echo "ms,who,kind,name,value,taken,thread" > "$eg_csv"
+	t "glide: a file with no leg says only leg=all, with no reads" "$(awk -f "$RIG/glide.awk" "$eg_csv")" "leg=all samples=0 moving=0 spans=0 speed=0 top=0 feet=0 gap=- still=0 glides=0 at=- far=0"
+	# snaps.awk on made-up plugin log lines (Puppets.cpp's two lines)
+	cat > "$eg_csv" <<-'EOF'
+	[12:00:01.100] [I] Puppets: FF00AB12 was 85 u off its path across the ground and 3 up or down (stall): put on it, its character controller with it (1 snaps so far)
+	[12:00:02.100] [I] Puppets: 0001A4D2 was 400 u off its path across the ground and 0 up or down (far): put on it, its character controller with it (2 snaps so far)
+	[12:00:03.100] [I] Puppets: FF00AB12's graph was out of step with its owner's copy (moving=true); sent moveStart again (4 so far)
+	[12:00:04.100] [I] Puppets: FF00AB12's graph was out of step with its owner's copy (moving=false); sent moveStop again (5 so far)
+	[12:00:05.100] [I] Puppets: 0001A4D2's graph was out of step with its owner's copy (moving=true); sent moveStart again (1 so far)
+	[12:00:06.100] [I] Puppets: FF00AB12 was 85 u off its path across the ground and 3 up or down (stall): put on it, its character controller with it (50 snaps so far)
+	[12:00:07.100] [I] Puppets: a live puppet is moved by the engine's own movement step with our step (puppetdrive move on)
+	EOF
+	t "snaps: the largest count, the causes, each body's resends" "$(awk -f "$RIG/snaps.awk" "$eg_csv")" "snaps=50 snapLines=3 causes=stall:2,far:1 resyncs=3 resyncLines=3 resyncIds=2 events=moveStart:2,moveStop:1"
+	t "snaps: a window with none" "$(awk -f "$RIG/snaps.awk" /dev/null)" "snaps=0 snapLines=0 causes=- resyncs=0 resyncLines=0 resyncIds=0 events=-"
+	rm -f "$eg_csv"
+	# puppetdrive's counts (steps.sh _eg_counts): all puppets', one puppet's, one the mode never touched, a reply that is not the mode's
+	eval "$(sed -n '/^is_int() /p;/^_eg_sum() /p;/^_eg_counts() {/,/^}/p;/^_eg_allowed() /p;/^_eg_max() /p' "$RIG/steps.sh")"
+	pd="drive=glide direction=drawn clock=wall vertical=path engine=air engineHeld=0 engineLet=4 move=on moved=900 still=2 notTaken=0 again=1 fromLoop=0 corrected=0 snaps=2/1/0 jumps=0/1/0 placedAir=0 | FF00AB12 moved=700 still=1 notTaken=0 again=0 fromLoop=0 corrected=0 snaps=1/0/0 jumps=0/0/0 placedAir=0 | 0001A4D2 moved=200 still=1 snaps=1/1/0 jumps=0/1/0"
+	t "puppetdrive counts: all puppets" "$(_eg_counts "$pd")" "3 1 900"
+	t "puppetdrive counts: the stand-in's" "$(_eg_counts "$pd" FF00AB12)" "1 0 700"
+	t "puppetdrive counts: the NPC's" "$(_eg_counts "$pd" 0001A4D2)" "2 1 200"
+	t "puppetdrive counts: a puppet the mode never touched" "$(_eg_counts "$pd" FF00FFFF)" "0 0 0"
+	t "puppetdrive counts: not the mode's reply" "$(_eg_counts "error: the movement step is not hooked (see the log); puppetdrive move stays off")" "- - -"
+	t "allowance: 1.5 min at 3 a minute, rounded up" "$(_eg_allowed 1.50 3)" 5
+	t "allowance: 2 min at 3 a minute" "$(_eg_allowed 2.00 3)" 6
+	t "the larger: a count that is not one counts 0" "$(_eg_max - 4) $(_eg_max 7 2)" "4 7"
+	# the place marks (steps.sh _eg_mark) against a stand-in dev channel: what is sent to the probe
+	eval "$(sed -n '/^_eg_mark() {/,/^}/p' "$RIG/steps.sh")"
+	o=$( ( dc() { case "$2" in refinfo*) echo "ref=FF00AB12 x=-80100.5 y=89000.0 z=7800.0 rz=60.0 cell=0000F0A1";; *) echo "$2" >&2;; esac; }
+		_eg_mark host FF00AB12 "-80700.0 88994.0"; _eg_mark host FF00AB12 " "; _eg_mark host FF00AB12 "-80700.0" ) 2>&1)
+	t "place marks: the body's place and the player's; a player's place unread is left out" "$o" "legsprobe mark glide pos -80100.5 89000.0 -80700.0 88994.0
+legsprobe mark glide pos -80100.5 89000.0
+legsprobe mark glide pos -80100.5 89000.0"
+	o=$( ( dc() { case "$2" in refinfo*) echo "error: no such reference";; *) echo "$2" >&2;; esac; }; _eg_mark host FF00AB12 "1 2"; echo "rc=$?" ) 2>&1)
+	t "place marks: a body not read is no mark" "$o" "rc=0"
 	[ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"
 	rm -rf "$d" "$F4MP_CHECKS"; exit $bad
 fi

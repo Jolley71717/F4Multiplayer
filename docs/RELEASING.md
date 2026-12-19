@@ -127,6 +127,11 @@ same NPCs, and the two games' health must agree, never rise, and survive a pause
 (`tools/rig/guard.sh`) and leave no test-placed workshop pieces in the save (`tools/rig/cleanup.sh`).
 `tools/rig/backup.sh` saves and restores the ini and session files on both machines. Nothing about a person or a
 machine is in the repository: the rig's own folder holds `rig.conf` (see `tools/rig/env.sh`).
+The opt-in `engine_glide` step (`smoke.sh --only engine_glide`, or `runplan.sh engine-glide`) turns the dev mode
+`puppetdrive move on` on in both games and back, and has the VM's player walk then run a line: it fails when the player's
+stand-in in the host's game moves 1 s at 60 u/s or more with no foot event in `legsprobe`, or 1.5 s between two (a glide,
+`tools/rig/glide.awk`; an NPC copy in the VM's game that does is a warning), or when a game's snaps or graph resends pass
+3 a minute (`tools/rig/snaps.awk`).
 
 A rig run lost a VM save twice in a week: a fast-travel autosave, then the game's timed autosave (made when the Pip-Boy
 opens once `fAutosaveEveryXMins` has passed), took the Autosave slot of an older save, and no copy existed. So
