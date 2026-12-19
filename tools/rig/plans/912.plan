@@ -1,0 +1,30 @@
+# 912.plan: the rig recipe of the pull request "identity binding" (a joiner's Steam identity is bound to its player number),
+# steps 2-3 of its recipe: the VM leaves the session and joins again over Steam, and comes back as the same player.
+# Not covered here: the host's restart from the same save (step 4) and an older session file (step 5); another account's
+# refusal needs a second Steam account on the VM, which the rig doesn't have (the unit tests cover it).
+#     bash tools/rig/runplan.sh tools/rig/plans/912.plan --run <build.yml run>
+
+title  Identity binding: the VM leaves and joins again over Steam as the same player
+pr     912
+restore latest
+
+step before
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc vm net status
+expect reply 'status=joined id=[1-9]' -- the VM has a player number
+set FIRST vm 'net status' 'id=([0-9]+)' -- its number now
+
+step leave
+dc vm net leave
+expect reply 'left'
+wait 8
+need vm 'net status' 'status=disconnected' -- the VM is out of the session
+expect host has 'Session: player [0-9]+ left' -- the host saw it go
+
+step rejoin
+need vm 'net status' 'status=joined' rejoin -- the VM joins the host's session again over Steam
+wait 10
+dc vm net status
+expect reply 'status=joined id=$FIRST ' -- the same player number as before it left
+expect host none 'refused|identity .* another' -- nothing refused
+report both 'identit|came back|bound'

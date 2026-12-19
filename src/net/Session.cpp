@@ -150,6 +150,7 @@ namespace Session
 		// Equipment is checked once a second and sent when it changes (and after joining).
 		constexpr auto                            EQUIPMENT_INTERVAL = 1s;
 		Clock::time_point                         nextEquipmentCheck{};
+		bool                                      enteringFrame = false;  // our player was getting into a power armor frame last frame
 		std::optional<Protocol::Equipment>        sentEquipment;  // with its mods
 		std::optional<Protocol::Face>             sentFace;
 		Clock::time_point nextConnectAttempt{};
@@ -893,7 +894,11 @@ namespace Session
 				break;
 			case MessageType::kActivation:
 				if (const auto msg = Protocol::DecodeActivation(a_data)) {
-					WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					if (msg->builder != 0) {
+						WorkshopSync::ApplyBuiltPress(*msg);  // a friend pressed their copy of one of our built pieces
+					} else {
+						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					}
 				}
 				break;
 			case MessageType::kActorDied:
@@ -958,6 +963,7 @@ namespace Session
 			case MessageType::kActorOwners:
 				if (const auto msg = Protocol::DecodeOwners(a_data)) {
 					Spawns::OnOwners(*msg);  // first: NpcSync finds our spawns under the ids granted here
+					WorldSync::BeforeOwners(*msg);  // while NpcSync's table still names who ran each one
 					NpcSync::ApplyOwners(*msg);
 					WorldSync::OnActorOwners(*msg);
 				}
@@ -1137,6 +1143,11 @@ namespace Session
 			case MessageType::kWorkshopPower:
 				if (const auto msg = Protocol::DecodePowerStates(a_data)) {
 					WorkshopSync::ApplyPower(*msg);
+				}
+				break;
+			case MessageType::kBuiltStates:
+				if (const auto msg = Protocol::DecodeBuiltStates(a_data)) {
+					WorkshopSync::ApplyBuiltStates(*msg);
 				}
 				break;
 			case MessageType::kWorkshopDamage:
@@ -2084,6 +2095,13 @@ namespace Session
 		}
 
 		PERF_NEXT(perf, "OurLook");
+		// Getting into a power armor frame is told at once, not at the next check: friends' stand-ins climb in with them.
+		if (const bool entering = (welcomed || echo) && InGame() && Equipment::FrameEntered(RE::PlayerCharacter::GetSingleton()); entering != enteringFrame) {
+			enteringFrame = entering;
+			if (entering) {
+				nextEquipmentCheck = now;
+			}
+		}
 		if ((welcomed || echo) && now >= nextEquipmentCheck && InGame()) {
 			nextEquipmentCheck = now + EQUIPMENT_INTERVAL;
 			// Our look, once per session (and again after a plastic surgeon: it's compared each time).
@@ -2104,6 +2122,7 @@ namespace Session
 			// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			Protocol::Equipment equipment{ 0, Equipment::Read(player), Equipment::ReadMods(player) };
+			Equipment::AddEnteredPieces(player, equipment);
 			if (!sentEquipment || *sentEquipment != equipment) {
 				if (welcomed) {
 					SendOut(Protocol::Encode(equipment, Protocol::MessageType::kEquipment), true);
@@ -2314,6 +2333,7 @@ namespace Session
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
 			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+			Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();

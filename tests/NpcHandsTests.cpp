@@ -46,7 +46,7 @@ TEST("npc hands: two players shooting the same raider trade it every cooldown, a
 	CHECK(book.Quick() == 2);
 }
 
-TEST("npc hands: a hand-off is a release and a claim, and counts as one change; a release long past counts for nothing")
+TEST("npc hands: a hand-off is a release and a claim, and counts as one change, from the game that ran it and timed from when it got it")
 {
 	NpcHands::Book book;
 	const auto     t0 = Clock::now();
@@ -55,13 +55,29 @@ TEST("npc hands: a hand-off is a release and a claim, and counts as one change; 
 	const auto freed = book.Note(GUARD, 0, t0 + 30s);
 	CHECK(freed.change == Change::kFreed);
 	CHECK(freed.from == HOST);
+	CHECK(freed.since == 30s);
 	CHECK(book.Note(GUARD, 0, t0 + 30s).change == Change::kNone);
+	// Half a minute after the host's game got it: a plain change from the host, not a quick one from nobody (timed from the
+	// release, every hand-off was "0.4 s after the last time, player 0 -> 2").
 	const auto claimed = book.Note(GUARD, FRIEND, t0 + 30s + 400ms);
-	CHECK(claimed.change == Change::kQuick);
-	CHECK(claimed.from == 0);
-	CHECK(claimed.since == 400ms);
+	CHECK(claimed.change == Change::kChanged);
+	CHECK(claimed.from == HOST);
+	CHECK(claimed.since == 30s + 400ms);
 	CHECK(book.Changes() == 1);
+	CHECK(book.Quick() == 0);
+
+	// Handed on again 3 s later, by a release and a claim: that one is quick, from the friend.
+	book.Note(GUARD, 0, t0 + 33s);
+	const auto again = book.Note(GUARD, HOST, t0 + 33s + 400ms);
+	CHECK(again.change == Change::kQuick);
+	CHECK(again.from == FRIEND);
+	CHECK(again.since == 3s);
 	CHECK(book.Quick() == 1);
+
+	// Let go and claimed back by the game that let it go: it ran on there, no change of hands.
+	book.Note(GUARD, 0, t0 + 40s);
+	CHECK(book.Note(GUARD, HOST, t0 + 41s).change == Change::kNone);
+	CHECK(book.Changes() == 2);
 
 	// Let go and left alone past QUICK, then run again: that is a first runner again, not a change.
 	book.Note(GUARD, 0, t0 + 60s);
@@ -69,7 +85,7 @@ TEST("npc hands: a hand-off is a release and a claim, and counts as one change; 
 	book.Expire(t0 + 60s + NpcHands::QUICK);
 	CHECK(book.Tracked() == 0);
 	CHECK(book.Note(GUARD, HOST, t0 + 60s + NpcHands::QUICK).change == Change::kFirst);
-	CHECK(book.Changes() == 1);
+	CHECK(book.Changes() == 2);
 	// One still running is never expired.
 	book.Expire(t0 + 600s);
 	CHECK(book.Tracked() == 1);

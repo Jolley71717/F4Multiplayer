@@ -341,4 +341,22 @@ namespace RE
 	};
 	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
 	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
+
+	// MovementPlannerAgentWarp (RTTI, vtables +2570CF8 and its IMovementSetWarp part +2570CB8 at 0x20): an actor's warp after
+	// failed paths. 200 bytes: allocated so by its factory (+DD58B0, ID 2234673). Equipment.cpp's NoPathFailureWarp sets
+	// noFailureWarp through the IMovementSetWarp part (+0xA1 from it). For reading only.
+	struct MovementPlannerAgentWarp_F4MP
+	{
+		std::byte      pad00[0x20];    // 00
+		std::uintptr_t setWarpVtable;  // 20 IMovementSetWarp: the part the controller's interface query hands out (+DD5DC0, ID 2234681 registers it)
+		std::byte      pad28[0x68];    // 28
+		Actor*         actor;          // 90 set from the controller's actor handle as the agent is attached (+DD5E30, ID 2234683)
+		std::byte      pad98[0x29];    // 98
+		bool           noFailureWarp;  // C1 the actor has NoPathFailureWarping_DO's keyword (+DD5E30); read by the failure count (+DD68B0, ID 2234690)
+		std::byte      padC2[0x06];    // C2
+	};
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, setWarpVtable) == 0x20);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, actor) == 0x90);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, noFailureWarp) == 0xC1);
+	static_assert(sizeof(MovementPlannerAgentWarp_F4MP) == 0xC8);
 }
