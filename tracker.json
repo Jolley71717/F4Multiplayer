@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-19T01:50:32+00:00",
+ "updated": "2026-12-19T19:55:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3415,6 +3415,14 @@
    "pr": 347
   },
   {
+   "id": "eai7f",
+   "title": "Compatibility with Fusion Vehicles and ZK's Fluid Movement (Nexus request)",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
+  },
+  {
    "id": "ecjk2",
    "title": "Out of Time keeps showing Talk to Codsworth after a catch-up ended the quest",
    "kind": "bug",
@@ -4765,6 +4773,14 @@
    "stage": 7,
    "note": "Shipped in 0.30.0",
    "pr": 999
+  },
+  {
+   "id": "k122r",
+   "title": "Stimpak clears all of the host's radiation while hosting (Nexus bug report, 0.32.1)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "k3mpe",
