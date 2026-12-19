@@ -23,14 +23,29 @@ while read -r cfg spec minutes expect inv rest <&3; do
 	case "$expect" in violates) expected="violates $inv" ;; *) expected="$expect" ;; esac
 	echo "== $name ($spec, at most $minutes min): expecting $expected"
 	start=$(date +%s)
+	rm -f "traces/$name.out"   # the committed trace: the verdict below is this run's alone
 	TLC_TIMEOUT="$minutes" sh ./run.sh "$spec" "$cfg" > /dev/null 2>&1 < /dev/null
 	code=$?
 	seconds=$(( $(date +%s) - start ))
 	out="traces/$name.out"
-	violated="$(sed -nE 's/^Error: Invariant ([A-Za-z0-9_]+) is violated.*/\1/p' "$out" | head -n 1)"
+	# TLC's own verdict, never one a stale trace gives: an invariant it names (exit 12, a safety violation), or a temporal
+	# property (exit 13), which TLC names none of: that is the model's one PROPERTY (tools/tla/cfgnames.awk reads the
+	# config as TLC does), and a model with more than one, or none, gets no name, so no expectation matches it.
+	violated=""
+	if [ "$code" = 12 ]; then
+		violated="$(sed -nE 's/^Error: Invariant ([A-Za-z0-9_]+) is violated.*/\1/p' "$out" | head -n 1)"
+	elif [ "$code" = 13 ] && grep -q '^Error: Temporal properties were violated' "$out"; then
+		props="$(awk -v want=PROPERTY -f ../../tools/tla/cfgnames.awk "$cfg")"
+		if [ "$(printf '%s\n' "$props" | grep -c .)" = 1 ]; then
+			violated="$props"
+		else
+			# shellcheck disable=SC2086 # the names are words
+			violated="a temporal property of: $(printf '%s ' $props)"
+		fi
+	fi
 	if [ -n "$violated" ]; then
 		got="violates $violated"
-	elif grep -q 'No error has been found' "$out"; then
+	elif [ "$code" = 0 ] && grep -q 'No error has been found' "$out"; then
 		got="pass"
 	elif [ "$code" = 0 ] && grep -q '^Finished in' "$out" && tr -d '\r' < "$cfg" | grep -qE '^\\\* TLC options: .*-simulate'; then
 		got="pass"   # a simulation says no "No error has been found": every behaviour it drew kept the invariants

@@ -1,0 +1,25 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 67 and seed 6658978427522379047 with 4 workers on 16 cores with 7081MB heap and 64MB offheap memory [pid: 27844] (Windows 11 10.0 amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\F4Multiplayer\.claude\worktrees\agent-a7e8b9257a6bff865\specs\tla\EngineDrive.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module EngineDrive
+Starting... (2026-12-13 01:19:07)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 01:19:07.
+Checking temporal properties for the current state space with 450 total distinct states at (2026-12-13 01:19:10)
+Finished checking temporal properties in 00s at 2026-12-13 01:19:10
+Progress(5) at 2026-12-13 01:19:10: 120,655 states generated (120,655 s/min), 1,543 distinct states found (1,543 ds/min), 1,089 states left on queue.
+Progress(7) at 2026-12-13 01:19:27: 883,293 states generated, 3,285 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 3285 total distinct states at (2026-12-13 01:19:27)
+Finished checking temporal properties in 00s at 2026-12-13 01:19:27
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.6E-10
+  based on the actual fingerprints:  val = 2.5E-13
+883293 states generated, 3285 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 0 (minimum is 0, the maximum 31 and the 95th percentile is 0).
+Finished in 19s at (2026-12-13 01:19:27)

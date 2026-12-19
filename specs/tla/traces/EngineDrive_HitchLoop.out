@@ -1,0 +1,255 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 57 and seed 6663898146044431018 with 4 workers on 16 cores with 7081MB heap and 64MB offheap memory [pid: 16336] (Windows 11 10.0 amd64, Eclipse Adoptium 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\F4Multiplayer\.claude\worktrees\agent-a7e8b9257a6bff865\specs\tla\EngineDrive.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module EngineDrive
+Starting... (2026-12-13 01:19:05)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-13 01:19:05.
+Progress(9) at 2026-12-13 01:19:06: 81,057 states generated, 2,641 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 2641 total distinct states at (2026-12-13 01:19:06)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ tracked = TRUE
+/\ fresh = FALSE
+/\ graph = "idle"
+/\ snapAge = 6
+/\ resyncIn = 0
+/\ snap = "none"
+/\ beyondXY = 0
+/\ offZ = 0
+/\ told = FALSE
+/\ acted = "none"
+/\ restZ = 0
+/\ offXY = 0
+/\ stopLeft = 0
+/\ gap = 5
+/\ pushed = FALSE
+/\ restXY = 0
+/\ speedLow = TRUE
+/\ hitch = 0
+/\ since = 5
+/\ calm = 6
+
+State 2: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ graph = "loco"
+/\ snapAge = 0
+/\ resyncIn = 3
+/\ snap = "stall"
+/\ beyondXY = 1
+/\ offZ = 1
+/\ told = TRUE
+/\ acted = "startRefused"
+/\ offXY = 6
+/\ speedLow = FALSE
+/\ hitch = 7
+/\ since = 0
+/\ calm = 0
+
+State 3: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 1
+/\ resyncIn = 2
+/\ snap = "none"
+/\ beyondXY = 0
+/\ offZ = 0
+/\ acted = "none"
+/\ offXY = 0
+/\ hitch = 0
+/\ since = 1
+/\ calm = 1
+
+State 4: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 2
+/\ resyncIn = 1
+/\ pushed = TRUE
+/\ since = 2
+/\ calm = 2
+
+State 5: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 3
+/\ resyncIn = 3
+/\ pushed = FALSE
+/\ since = 3
+/\ calm = 3
+
+State 6: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 4
+/\ resyncIn = 2
+/\ since = 4
+/\ calm = 4
+
+State 7: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 5
+/\ resyncIn = 1
+/\ since = 5
+/\ calm = 5
+
+State 8: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 6
+/\ resyncIn = 3
+/\ beyondXY = 1
+/\ offZ = 1
+/\ offXY = 1
+/\ calm = 6
+
+State 9: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ resyncIn = 2
+/\ beyondXY = 0
+/\ offZ = 0
+/\ offXY = 0
+
+State 10: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 0
+/\ resyncIn = 3
+/\ snap = "stall"
+/\ beyondXY = 1
+/\ offXY = 6
+/\ hitch = 7
+/\ since = 0
+/\ calm = 0
+
+State 11: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 1
+/\ resyncIn = 2
+/\ snap = "none"
+/\ beyondXY = 0
+/\ offXY = 0
+/\ hitch = 0
+/\ since = 1
+/\ calm = 1
+
+State 12: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 2
+/\ resyncIn = 1
+/\ beyondXY = 1
+/\ offXY = 1
+/\ since = 2
+/\ calm = 2
+
+State 13: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 3
+/\ resyncIn = 3
+/\ since = 3
+/\ calm = 3
+
+State 14: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 4
+/\ resyncIn = 2
+/\ offZ = 1
+/\ since = 4
+/\ calm = 4
+
+State 15: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 5
+/\ resyncIn = 1
+/\ beyondXY = 0
+/\ offXY = 0
+/\ since = 5
+/\ calm = 5
+
+State 16: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 6
+/\ resyncIn = 3
+/\ calm = 6
+
+State 17: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ resyncIn = 2
+/\ beyondXY = 1
+/\ offXY = 1
+
+State 18: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ graph = "stopping"
+/\ snapAge = 0
+/\ resyncIn = 3
+/\ snap = "stall"
+/\ beyondXY = 0
+/\ offZ = 0
+/\ acted = "stop"
+/\ offXY = 7
+/\ stopLeft = 2
+/\ speedLow = TRUE
+/\ hitch = 7
+/\ since = 0
+/\ calm = 0
+
+State 19: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 1
+/\ resyncIn = 2
+/\ snap = "none"
+/\ acted = "startRefused"
+/\ offXY = 0
+/\ stopLeft = 1
+/\ pushed = TRUE
+/\ speedLow = FALSE
+/\ hitch = 0
+/\ since = 1
+/\ calm = 1
+
+State 20: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ graph = "idle"
+/\ snapAge = 2
+/\ resyncIn = 1
+/\ acted = "none"
+/\ stopLeft = 0
+/\ pushed = FALSE
+/\ since = 2
+/\ calm = 2
+
+State 21: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ graph = "loco"
+/\ snapAge = 3
+/\ resyncIn = 3
+/\ acted = "resent"
+/\ since = 3
+/\ calm = 3
+
+State 22: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 4
+/\ resyncIn = 2
+/\ beyondXY = 1
+/\ acted = "none"
+/\ offXY = 1
+/\ since = 4
+/\ calm = 4
+
+State 23: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 5
+/\ resyncIn = 1
+/\ offZ = 1
+/\ since = 5
+/\ calm = 5
+
+State 24: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 6
+/\ resyncIn = 3
+/\ beyondXY = 0
+/\ offZ = 0
+/\ offXY = 0
+/\ pushed = TRUE
+/\ calm = 6
+
+State 25: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ resyncIn = 2
+
+State 26: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+/\ snapAge = 0
+/\ resyncIn = 3
+/\ snap = "stall"
+/\ beyondXY = 1
+/\ offZ = 1
+/\ offXY = 6
+/\ pushed = FALSE
+/\ hitch = 7
+/\ since = 0
+/\ calm = 0
+
+Back to state 3: <Frame line 241, col 5 to line 295, col 87 of module EngineDrive>
+
+Finished checking temporal properties in 00s at 2026-12-13 01:19:06
+81057 states generated, 2641 distinct states found, 0 states left on queue.
+Finished in 01s at (2026-12-13 01:19:06)
