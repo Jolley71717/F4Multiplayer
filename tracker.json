@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-19T00:24:07+00:00",
+ "updated": "2026-12-19T01:47:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1618,6 +1618,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Player report #858: Finch Farm outcome differs between host and joiner"
+  },
+  {
+   "id": "6mk9p",
+   "title": "Trinity Tower: the outside elevator bugged on the way down with Strong and Rex, and Strong won't help after",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
   },
   {
    "id": "6nj3e",
