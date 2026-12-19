@@ -12,9 +12,9 @@
 # feet), 10mm pistol and frag grenades (additem, equipitem). The raider gets RAIDER_HP more health in both games (modav), so a
 # blast and a shot never kill him.
 #
-# Each try: the raider is the host's game's again (the host's shot, injected, then 6 s with no host claim before the friend's
-# shot: a friend's hit takes an NPC over only when its runner made no hit claim in the last 5 s), his health restored in the
-# runner's game (restoreav), the VM's player beside him (console moveto) and looking at him (dev turnto). The VM's player throws
+# Each try takes a fresh raider the host's game runs (the others near, restrained, so each stands still): no raider is ever
+# given back (the host's injected shot for that never fired, rig run 4). The VM's player is put beside him (console moveto) and
+# looks at him (dev turnto). The VM's player throws
 # a frag (the virtual pad, RB held 1 s: the game's own throw) and, D s after the pad command, fires (dev click, the left button, with the pad unplugged again after the throw: while it was plugged in neither the click nor its trigger fired, rig 2026-12-19;
 # real input). D sweeps round the fuse measured first (a throw with no shot: from the pad command to the VM's log of its own
 # explosion, as fast as the log can be read, so coarse), in DSTEP steps, up to TRIES tries.
@@ -71,27 +71,26 @@ dc host 'draw on' >/dev/null; dc vm 'draw on' >/dev/null; sleep 2
 on_end dc vm 'pad unplug'
 say "set-up: raider $RAIDER +$RAIDER_HP health in both games (modav), his throwables taken; the VM's player: god mode, a 10mm pistol drawn, frags equipped"
 
-# give_back: the raider the host's game's again, his health whole in it, the VM's player beside him and looking at him
-give_back() {
-	local k
-	for k in 1 2 3 4 5; do
-		[ "$(owner_of host)" = "$HOST" ] && [ "$(owner_of vm)" = "$HOST" ] && break
-		sleep 9   # past the VM's hold: its game claims again for NpcHold::FOUGHT (10 s) after its hit, and the server refuses a takeover for takeoverCooldown (5 s) after the last claim
-		dc host "console player.moveto $RAIDER" >/dev/null; sleep 1
-		dc host "turnto $RAIDER 300 aim" >/dev/null; dc host 'click 80' >/dev/null; sleep 2
-	done
-	[ "$(owner_of host)" = "$HOST" ] || return 1
-	dc host "console $RAIDER.restoreav health 5000" >/dev/null
-	dc host "console $RAIDER.startcombat $(dc host 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)" >/dev/null
-	sleep 17  # the host's game holds the raider NpcHold::FOUGHT (10 s) after its shot, claiming it again (kInteract refreshes the server's since), and takeoverCooldown (5 s) on top: a friend's hit before that only deals damage
+# Each try takes a fresh raider the host's game runs (restrained above: he stands still, which keeps the aim on him), so no
+# raider ever has to be given back: the host's injected give-back shot never fired on the rig (run 4, 2026-12-19), and a
+# raider the friend's hit took over stays theirs while their game holds it (NpcHold::FOUGHT).
+TARGETS=$(dc host "actors 5000" | grep -oE "[0-9A-F]{8} '[^']*Raider[^']*' dead=false" | cut -c1-8 | grep -vE "^(FF|$RAIDER)")
+say "set-up: $(wc -w <<<"$TARGETS") other raiders within 5000 u for the tries: $(tr '\n' ' ' <<<"$TARGETS")"
+for r in $TARGETS; do for g in host vm; do dc $g "console $r.modav health $RAIDER_HP" >/dev/null; done; done
+# ready <ref>: the raider the host's game's in both games and standing, the VM's player beside him (console moveto) and looking at him
+ready() {
+	RAIDER=$1
+	[ "$(field "$(dc host "combat $RAIDER")" dead)" = true ] && return 1
+	[ "$(owner_of host)" = "$HOST" ] && [ "$(owner_of vm)" = "$HOST" ] || return 1
 	dc vm "console player.moveto $RAIDER" >/dev/null; sleep 1.5
 	dc vm "turnto $RAIDER 250 aim" >/dev/null; sleep 0.4
 }
-throw() { dc vm 'pad button rb 1000' >/dev/null; sleep 1.3; dc vm 'pad unplug' >/dev/null; }   # aimed by give_back's turnto; the pad unplugged once RB is let go (1 s): while it is plugged in the mouse's click fires nothing, and its trigger fired nothing either (rig 2026-12-19, runs 2 and 3)
-shoot() { say "  before the shot: $(dc vm equipped | cut -c1-200)"; dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'click 120' >/dev/null; }   # the left button, real input, as 999.plan's shots that landed
+throw() { dc vm 'pad button rb 1000' >/dev/null; sleep 1.3; dc vm 'pad unplug' >/dev/null; }   # the pad unplugged once RB is let go (1 s): while it is plugged in the mouse's click fires nothing, and its trigger fired nothing either (rig 2026-12-19, runs 2 and 3)
+shoot() { say "  before the shot: $(dc vm equipped | cut -c1-200)"; dc vm "turnto $RAIDER 100 aim" >/dev/null; sleep 0.12; dc vm 'click 120' >/dev/null; }   # the left button, real input (run 4: it took the raider over)
 
-# ---- the fuse, measured once: a throw with no shot ------------------------------------------------------------------------------
-give_back || verdict VOID "the raider could not be given back to the host's game"
+# ---- the fuse, measured once on the first raider: a throw with no shot -----------------------------------------------------------
+FIRST=$RAIDER
+ready "$FIRST" || verdict VOID "raider $FIRST is not the host's game's and standing for the fuse"
 H0=$(hp_of host); rmark vm fuse; T0=$(now); throw; FUSE=""
 while :; do
 	rsince vm fuse | grep -qE "WeaponFire: our explosion [0-9A-F]{8} \(000E574F\) .*set off by 00000014" && { FUSE=$(since "$T0"); break; }
@@ -102,24 +101,27 @@ sleep 3; H1=$(hp_of host)
 say "fuse: the VM's explosion read $FUSE s after the pad command (coarse: as fast as its log reads); the raider's health in the host's game $H0 -> $H1"
 awk -v a="$H0" -v b="$H1" 'BEGIN { exit !(a - b > 5) }' || say "note: the blast barely hurt the raider in the runner's game ($H0 -> $H1): the throw may land off him"
 
-# ---- the shot alone takes him over (no grenade): else no try can mean anything --------------------------------------------------
-TAKES=0
+# ---- the shot alone takes the first raider over (no grenade): else no try can mean anything -------------------------------------
 dc vm 'draw on' >/dev/null; sleep 1.5
 say "before the shot-alone check: $(dc vm equipped | cut -c1-200)"
 dc vm equipped | grep -q 'drawn=true' || verdict VOID "the VM's pistol is not drawn (dev equipped: $(dc vm equipped | cut -c1-160))"
+sleep 12   # the fuse's blast is not a claim, but give both games' holds time anyway
+ready "$FIRST" || verdict VOID "raider $FIRST is not the host's game's and standing for the shot-alone check"
+TAKES=0
 for k in 1 2 3; do
-	give_back || verdict VOID "the raider could not be given back to the host's game before the shot-alone check"
-	dc vm 'pad unplug' >/dev/null; sleep 0.5; shoot; sleep 3
+	shoot; sleep 3
 	OV=$(owner_of vm); say "shot alone $k: owner host=$(owner_of host) vm=$OV  hp host=$(hp_of host) vm=$(hp_of vm)  focus: $(dc vm focus | cut -c1-160)"
 	[ "$OV" = "$FRIEND" ] && { TAKES=1; break; }
 done
-[ $TAKES = 1 ] || verdict VOID "the VM's shot alone never took raider $RAIDER over (3 tries): a miss, a dropped click (focus above) or a claim refused (the host's log: 'takeover of $RAIDER refused')"
+[ $TAKES = 1 ] || verdict VOID "the VM's shot alone never took raider $FIRST over (3 shots): a miss, a dropped click (focus above) or a claim refused (the host's log: 'takeover of $FIRST refused')"
 
-# ---- the tries ------------------------------------------------------------------------------------------------------------------
-read -r DLO DHI < <(awk -v f="$FUSE" 'BEGIN { lo = f - 1.4; if (lo < 1.2) lo = 1.2; printf "%.2f %.2f", lo, f + 0.4 }')
-D=$DLO; GOT=0; FIXED=0; LOST=0
-for t in $(seq 1 "$TRIES"); do
-	give_back || { say "try $t: the raider could not be given back to the host's game"; continue; }
+# ---- the tries: one fresh raider each -------------------------------------------------------------------------------------------
+read -r DLO DHI < <(awk -v f="$FUSE" 'BEGIN { lo = f - 1.4; if (lo < 1.5) lo = 1.5; printf "%.2f %.2f", lo, f + 0.4 }')
+D=$DLO; GOT=0; FIXED=0; LOST=0; t=0
+for r in $TARGETS; do
+	[ $t -ge "$TRIES" ] && break
+	ready "$r" || { say "raider $r: not the host's game's and standing, skipped"; continue; }
+	t=$((t + 1))
 	HS=$(hp_of host); rmark host t$t; rmark vm t$t
 	throw; sleep "$(awk -v d="$D" 'BEGIN { printf "%.2f", d - 1.3 }')"; shoot   # D counts from the pad command, as the fuse does: throw() took 1.3 s of it
 	sleep 3
@@ -128,7 +130,7 @@ for t in $(seq 1 "$TRIES"); do
 	WORD=$(rsince vm t$t | grep -E "WorldSync: player $HOST's game, which ran $RAIDER until our hit took it over" | head -1)
 	DEALT=$(grep -oE 'since our copy heard it, [0-9.]+ health' <<<"$WORD" | grep -oE '[0-9.]+' | head -1)
 	ORW=$(field "$(dc vm 'net status')" oldRunnerWords)
-	say "try $t: D=$D s  owner host=$OH vm=$OV  hp start=$HS host=$HH vm=$HV  server word=$([ -n "$SRV" ] && echo yes || echo no) vm word=$([ -n "$WORD" ] && echo "yes${DEALT:+ (dealt $DEALT)}" || echo no)  oldRunnerWords=$ORW"
+	say "try $t ($RAIDER): D=$D s  owner host=$OH vm=$OV  hp start=$HS host=$HH vm=$HV  server word=$([ -n "$SRV" ] && echo yes || echo no) vm word=$([ -n "$WORD" ] && echo "yes${DEALT:+ (dealt $DEALT)}" || echo no)  oldRunnerWords=$ORW"
 	[ -n "$WORD" ] && say "  ${WORD:0:260}"
 	if [ "$OV" = "$FRIEND" ] && [ -n "$SRV" ] && [ -n "$WORD" ]; then
 		GOT=$((GOT + 1))
@@ -140,4 +142,4 @@ done
 rkeep host end; rkeep vm end
 [ $LOST -gt 0 ] && verdict YES "$LOST of $GOT takeovers with the old runner's word still left the VM's health above it (or the games apart)"
 [ $FIXED -gt 0 ] && verdict NO "$FIXED takeovers came with the old runner's word, and both games agree at or below it"
-verdict VOID "no try's shot took the raider over while the old runner's word was due ($TRIES tries, D $DLO..$DHI s): the timing was never hit"
+verdict VOID "no try's shot took a raider over while the old runner's word was due ($t tries, D $DLO..$DHI s): the timing was never hit"
