@@ -57,17 +57,12 @@ TEST("AttackKind: a gun's bash is not reported as a shot, so friends hear no gun
 TEST("AttackKind: a stand-in's own bullet after a replayed shot is kept from the engine, so it hits nobody")
 {
 	using AttackKind::Event;
-	using namespace std::chrono_literals;
-	// The firing animation's "WeaponFire" soon after the replay: held, for an automatic gun's run of shots too.
-	CHECK(AttackKind::HoldsOwnFire(Event::kFire, false, 0ms));
-	CHECK(AttackKind::HoldsOwnFire(Event::kFire, false, 120ms));
-	CHECK(AttackKind::HoldsOwnFire(Event::kFire, false, AttackKind::HOLD_FIRE_FOR));
+	// The firing animation's "WeaponFire" after the replay armed the hold: held, however long after (FireHold.h).
+	CHECK(AttackKind::HoldsOwnFire(Event::kFire, false));
 	// A throw's release is ThrowReplays' to hold; a swing fires nothing.
-	CHECK(!AttackKind::HoldsOwnFire(Event::kFire, true, 120ms));
-	CHECK(!AttackKind::HoldsOwnFire(Event::kSwing, false, 120ms));
-	// Long after the last replay (or a clock gone backwards): not a replay's.
-	CHECK(!AttackKind::HoldsOwnFire(Event::kFire, false, AttackKind::HOLD_FIRE_FOR + 1ms));
-	CHECK(!AttackKind::HoldsOwnFire(Event::kFire, false, -1ms));
+	CHECK(!AttackKind::HoldsOwnFire(Event::kFire, true));
+	CHECK(!AttackKind::HoldsOwnFire(Event::kSwing, false));
+	CHECK(!AttackKind::HoldsOwnFire(Event::kSwing, true));
 }
 
 TEST("attack kind: a stand-in's shot that would go off, or a plain bullet or beam with the trails on, flies inert when the inert launch is in place, else it is held; a stream or a harpoon leaves the gun")

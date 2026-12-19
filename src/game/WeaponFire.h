@@ -96,6 +96,12 @@ namespace WeaponFire
 	// Ends any replayed sound still following this actor: called before the actor is deleted, since
 	// the sound follows its 3D root.
 	void ReleaseSoundsOf(std::uint32_t a_actorFormId);
+
+	// The actor stops being a puppet (a friend's stand-in deleted, our copy of an NPC no longer mirrored): its own gunfire
+	// is no longer held after a replayed shot (FireHold.h), so an NPC our game now runs fires as its own. EndAllReplays: every
+	// puppet's, when the session ends and before a save or a load (the stand-ins and the mirrors go then).
+	void EndReplays(std::uint32_t a_actorFormId);
+	void EndAllReplays();
 	[[nodiscard]] std::vector<Protocol::Explosion> TakeExplosions();
 	// Sets off an explosion another player reported, if it is in our space and near enough to matter. Our copies
 	// of NPCs another game runs are made ghosts while it goes off (BlastShield): their owner's game deals its damage.
