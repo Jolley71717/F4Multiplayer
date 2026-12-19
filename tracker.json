@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-19T01:47:56+00:00",
+ "updated": "2026-12-19T01:50:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4600,6 +4600,14 @@
    "stage": 7,
    "note": "Fixed in 0.9.0 and tested on two real games, in and out of power armor.",
    "desc": "A friend downed in power armor was not shown downed on the host's screen: the empty frame lay crumpled on the road while the friend's character stood elsewhere. 0.9.0 makes a downed friend's character lie where they are, and you can walk over to revive them."
+  },
+  {
+   "id": "j9sh7",
+   "title": "Power armor disappears when there are several suits (Nexus bug report, 0.32.1)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
   },
   {
    "id": "j9wer",
