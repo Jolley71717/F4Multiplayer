@@ -1614,6 +1614,78 @@ TEST("server world: two players shooting one raider leave it with whoever hit it
 	CHECK(Owners(Received(f, 2)).empty());
 }
 
+TEST("server world: nobody takes over an NPC its runner's player talks to, with a hit, a talk or a companion claim; once the talk is over they can")
+{
+	Server::Options options;
+	options.takeoverCooldown = 1000s;  // long, crossed with Fixture::Advance
+	Fixture    f{ options };
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs Codsworth
+	Clear(f, { 1, 2 });
+
+	// Alice talks to him: her status names him. Past the cooldown, Bob's talk, hit or companion claim takes nothing: moved
+	// mid-conversation, his AI would start over in Bob's game, out of her conversation's scene.
+	const auto status = [&](std::uint32_t a_talkingTo) {
+		Protocol::PlayerStatus talk;
+		talk.talkingTo = a_talkingTo;
+		f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	};
+	f.Advance(1100s);
+	status(NPC);
+	Clear(f, { 1, 2 });
+	for (const auto reason : { Reason::kInteract, Reason::kCompanion }) {
+		f.fake->Deliver(2, Claim(NPC, reason));
+		CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+		CHECK(Owners(Received(f, 1)).empty());
+	}
+	CHECK(f.Logged(std::format("server: player {}'s takeover of {:08X} refused: player {}, whose game runs it, is talking to it", bob, NPC, alice)));
+
+	// A status not heard for a while (her game hung) holds nothing: Bob's claim takes it.
+	f.Advance(9s);
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+}
+
+TEST("server world: a talk to another NPC holds nothing of this one")
+{
+	Server::Options options;
+	options.takeoverCooldown = 1000s;
+	Fixture    f{ options };
+	JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));
+	Clear(f, { 1, 2 });  // her claim handled before the clock moves on
+	f.Advance(1100s);
+	Protocol::PlayerStatus talk;
+	talk.talkingTo = NPC2;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+}
+
+TEST("server world: a companion claim takes an NPC over once its runner's player stops talking to it")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));
+	Clear(f, { 1, 2 });
+	Protocol::PlayerStatus talk;
+	talk.talkingTo = NPC;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+	talk.talkingTo = 0;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+}
+
 TEST("server world: an NPC's health is said by the game that runs it; the last word of the game that ran it before a takeover never sets it back")
 {
 	Fixture    f;
