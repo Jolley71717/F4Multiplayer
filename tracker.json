@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-19T19:55:22+00:00",
+ "updated": "2026-12-19T19:56:14+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1523,6 +1523,14 @@
    "stage": 7,
    "note": "Merged; its own scene still needs a look in a running game",
    "pr": 482
+  },
+  {
+   "id": "67n9f",
+   "title": "Stimpak clears all of the host's radiation while hosting (Nexus bug report, 0.32.1)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
   },
   {
    "id": "69t9l",
