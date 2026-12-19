@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-18T16:30:24+00:00",
+ "updated": "2026-12-19T00:24:07+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2348,6 +2348,14 @@
    "stage": 1,
    "note": "Fixed in 0.29.4; waiting for a test in a game",
    "pr": 835
+  },
+  {
+   "id": "a3aur",
+   "title": "Settlement clinic doctor heals only one player: the others get no heal option when they talk to them",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
   },
   {
    "id": "a7rwi",
