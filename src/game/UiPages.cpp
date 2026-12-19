@@ -12,6 +12,8 @@
 #include "game/UiPasswordEntry.h"
 #include "game/UiSettingsRows.h"
 #include "game/UiPanel.h"
+#include "game/Voice.h"
+#include "game/VoiceSteps.h"
 #include "game/VatsTargets.h"
 #include "game/WeaponFire.h"
 #include "game/OpenMenus.h"
@@ -57,6 +59,7 @@ namespace UiPages
 			std::string           hint = {};  // the panel shows it while the button is chosen; a box has only its body
 			std::string           value = {};  // the panel shows it in a column of its own on the row (a key)
 			bool                  listed = false;  // not one of the rows: the panel's list of players presses it (ShowMainPage)
+			bool                  dimmed = false;  // the panel shows it greyed out (its action should only draw the page again)
 		};
 
 		struct ButtonPress
@@ -165,6 +168,8 @@ namespace UiPages
 
 		bool mainShowing = false;  // the main page is the one showing
 		int listeningFor = -1;     // the Keybinds row waiting for its key
+		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
+		Clock::time_point nextVoiceDraw{};
 		bool modsShowing = false;  // the Mods page is the one showing, in the panel
 		std::string modsBody;      // what it says, to redraw when the host's answer changes that
 		Clock::time_point nextModsCheck{};
@@ -174,6 +179,7 @@ namespace UiPages
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
 			listeningFor = -1;    // ShowKeybinds says so after this
+			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
 			// The panel: no limit on buttons, and the first, the page's way back (see ShowPaged), is Esc rather than a row.
 			if (inPanel) {
@@ -193,12 +199,14 @@ namespace UiPages
 				buttons = std::move(a_buttons);
 				std::vector<std::string> rows;
 				std::vector<std::string> hints;
+				std::vector<bool>        dimmed;
 				for (std::size_t i = 0; i < buttons.size(); ++i) {
 					buttons[i].label = Clean(buttons[i].label);
 					if (i > 0 && !buttons[i].listed) {
 						// Clean leaves no tab in either, so the movie can split them.
 						rows.push_back(buttons[i].value.empty() ? buttons[i].label : buttons[i].label + "\t" + Clean(buttons[i].value));
 						hints.push_back(Clean(buttons[i].hint));
+						dimmed.push_back(buttons[i].dimmed);
 					}
 				}
 				if (!sameRows) {
@@ -210,6 +218,7 @@ namespace UiPages
 				page.body = lastBody;
 				page.rows = std::move(rows);
 				page.hints = std::move(hints);
+				page.dimmed = std::move(dimmed);
 				UiPanel::SetPage(std::move(page));
 				UiPanel::CaptureKey(false);
 				UiPanel::CaptureText(false);
@@ -1405,12 +1414,33 @@ namespace UiPages
 		// is left for good: pressing past it reaches it again, so one press does not lose it.
 		std::map<std::string, std::string> customValues;
 
+		// What the Voice page says above its rows: the mic's level during the mic test, otherwise whose the microphone is.
+		std::string VoiceBody()
+		{
+			std::string status = Text::Get("menu.voice_mic_note");
+			if (Voice::MicTesting()) {
+				const auto level = Voice::MicLevel();
+				status = Text::Format("menu.mic_level", { { "bar", VoiceSteps::Bar(level) }, { "db", std::format("{:.0f}", level) } });
+			}
+			return status + "\n" + Text::Get("menu.settings_saved");
+		}
+
 		// A page of settings (UiSettingsRows): each shows its value; a press flips one of two values, or opens the choice of more.
 		void ShowGroup(UiSettingsRows::Page a_group, std::size_t a_page)
 		{
 			shownGroup = a_group;
 			const bool          host = UiSettingsRows::IsHost(a_group);
 			const auto&         settings = Config::Get();
+			// The Voice page: with voice off, its other rows are greyed out and do nothing, and there is nothing to test.
+			const bool voice = a_group == UiSettingsRows::Page::kVoice;
+			const bool voiceOff = voice && !settings.voiceChat;
+			if (voiceOff) {
+				Voice::SetMicTest(false);
+			}
+			const auto again = [a_page] {
+				nextPage.keepRow = true;
+				ShowGroupPage(a_page);
+			};
 			std::string         body = host && inPanel ? RulesBody() : std::string{};
 			std::vector<Button> entries;
 			for (const auto& row : UiSettingsRows::ROWS) {
@@ -1438,10 +1468,42 @@ namespace UiPages
 									   }
 								   },
 					inPanel ? Text::Get(row.what) : std::string{} });
+				if (voiceOff && std::string_view{ row.key } != "bVoiceChat") {
+					entries.back().action = again;
+					entries.back().dimmed = true;
+				}
 			}
 			body += (body.empty() ? "" : "\n") + Text::Get("menu.settings_saved");
+			if (voice) {
+				// The device friends play on: the system's default, then each there is by name, a press moving to the next.
+				const auto output = settings.voiceOutput.empty() ? Text::Get("menu.voice_output_default") : settings.voiceOutput;
+				entries.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.voice_output") }, { "state", output } }), [again] {
+									   auto& s = Config::Mutable();
+									   s.voiceOutput = VoiceSteps::NextOutput(Voice::Outputs(), s.voiceOutput);
+									   Config::Write("sVoiceOutput", s.voiceOutput);
+									   Voice::CloseOutputs();
+									   again();
+								   },
+					inPanel ? Text::Get("menu.voice_output_what") : std::string{} });
+				// The mic test plays the player back and shows their level above the rows, so it needs the panel.
+				if (inPanel) {
+					entries.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.mic_test") }, { "state", OnOff(Voice::MicTesting()) } }), [again] {
+										   Voice::SetMicTest(!Voice::MicTesting());
+										   again();
+									   },
+						Text::Get("menu.mic_test_what") });
+					body = VoiceBody();
+				}
+				if (voiceOff) {
+					for (auto it = entries.end() - (inPanel ? 2 : 1); it != entries.end(); ++it) {
+						it->action = again;
+						it->dimmed = true;
+					}
+				}
+			}
 			Button back{ Text::Get("menu.back"), host ? std::function<void()>{ [] { ShowSessionOptions(0); } } : std::function<void()>{ [] { ShowSettings(0); } } };
 			ShowPaged(body, std::move(entries), a_page, ShowGroupPage, std::move(back));
+			voiceShowing = voice && inPanel;
 		}
 
 		void ShowGroupPage(std::size_t a_page)
@@ -1677,6 +1739,10 @@ namespace UiPages
 
 	void Frame()
 	{
+		// The mic test lasts as long as the Voice page does, whichever way that goes.
+		if (Voice::MicTesting() && (!inPanel || !voiceShowing)) {
+			Voice::SetMicTest(false);
+		}
 		// The panel went (the game closed it for a load, say): the pages with it.
 		if (inPanel && !UiPanel::Showing()) {
 			REX::INFO("Menu: the panel has gone");
@@ -1755,6 +1821,11 @@ namespace UiPages
 				}
 				pending.show();
 			}
+		}
+		if (inPanel && voiceShowing && Voice::MicTesting() && Clock::now() >= nextVoiceDraw) {
+			nextVoiceDraw = Clock::now() + 100ms;
+			lastBody = Clean(VoiceBody());
+			UiPanel::SetStatus(lastBody);
 		}
 		std::optional<ButtonPress> press;
 		{
