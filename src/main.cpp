@@ -4,6 +4,7 @@
 #include "game/GameClock.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
 #include "game/Equipment.h"
@@ -611,6 +612,7 @@ namespace
 				MenuWatch::Install();  // for the stress loop's menu checks (the menus dev command)
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
+			UiTalkHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
 			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
 			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
@@ -903,6 +905,10 @@ namespace
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player
 					BenchWatch::Frame();  // an E at a crafting bench, until its menu opens or what ended the way in is said (GitHub #816)
 				}
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiTalkHud");
+				UiTalkHud::Frame();
 			}
 			{
 				PERF_SCOPE("RealTime");
