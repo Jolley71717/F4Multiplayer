@@ -2597,6 +2597,10 @@ namespace Protocol
 		// A spawn id (IsSpawnRef) for a friend's frame lent to them (FrameLending): the hearer hides its own of that
 		// spawn, the owner's real frame or a copy of it, while they wear it.
 		std::uint32_t powerArmorFrameRef = 0;
+		// Climbing out of it now: powerArmor stays true until the game has let go of the frame, seconds after the climb out
+		// begins, so a stand-in that waited for that would start its own climb out as theirs ends. Flag bit 128, which
+		// older builds neither set nor read: they show the friend out once powerArmor goes, as before. Only with powerArmor.
+		bool leavingArmor = false;
 		// Out of power armor: the frame they got out of last, where it stands now (none while they are in one).
 		std::optional<ParkedFrame> parked;
 		// The furniture they are in or getting into (protocol 31); none while they stand, and in power armor.
@@ -6825,7 +6829,7 @@ namespace Protocol
 		w.U8(a_msg.health);
 		w.U16(a_msg.level);
 		w.U8(static_cast<std::uint8_t>((a_msg.downed ? 1 : 0) | (a_msg.opening ? 2 : 0) | (a_msg.light ? 4 : 0) | (a_msg.powerArmor ? 8 : 0) | (a_msg.parked ? 16 : 0) |
-		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0)));
+		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0) | (a_msg.powerArmor && a_msg.leavingArmor ? 128 : 0)));
 		w.U32(a_msg.powerArmorFrame);
 		w.U32(a_msg.powerArmorFrameRef);
 		if (a_msg.parked) {
@@ -6870,6 +6874,7 @@ namespace Protocol
 		msg.light = (flags & 4) != 0;
 		msg.powerArmor = (flags & 8) != 0;
 		msg.lends = (flags & 64) != 0;
+		msg.leavingArmor = msg.powerArmor && (flags & 128) != 0;
 		msg.powerArmorFrame = r.U32();
 		msg.powerArmorFrameRef = r.U32();
 		if ((flags & 16) != 0) {
