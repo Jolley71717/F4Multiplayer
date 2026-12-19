@@ -1330,7 +1330,10 @@ namespace NpcSync
 					// A power armor frame we run: its state goes among the NPCs' when it is due (FrameShare::Due).
 					if (auto state = FrameState(id, a_now)) {
 						states.push_back(*state);
-					} else if (track.leftWaiting && track.lastState && a_now - track.standingSentAt >= CompanionRules::STANDING_EVERY) {
+					} else if ((track.leftWaiting || KeepWaiting(id, track)) && track.lastState && a_now - track.standingSentAt >= CompanionRules::STANDING_EVERY) {
+						// Asked here too, the moment its 3D goes: the claim pass asks only once it leaves the high process list (`loaded`),
+						// which can be seconds later, and a friend's copy left NpcPlace::LOST_AFTER (3 s) without a state runs its own AI
+						// (rig 2026-12-19: 7.7 s from the last state to the first standing one).
 						// Our companion waiting where our player left it (KeepWaiting): standing there, said often enough that
 						// the friends' copies never go a NpcPlace::LOST_AFTER without a state.
 						track.standingSentAt = a_now;
