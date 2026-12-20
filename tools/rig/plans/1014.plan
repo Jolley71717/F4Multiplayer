@@ -231,6 +231,8 @@ walkto host $S 0.8 60 60 -- as near as the friend's (57 u): from 119 u the cross
 dc host pad stick l 0 0 300
 wait 1
 until host 'controls' 'pick=$S' 10 -- set-up check: the crosshair is on the host's switch before the press (14:53 run: a level look from 119 u missed it)
+dc host turnto $S 600 -- the walk ended backing up (off=179, 15:59 run): a level turn to face it first
+wait 1
 dc host turnto $S 300 aim
 wait 1
 enduntil
