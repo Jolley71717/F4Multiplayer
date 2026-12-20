@@ -4,8 +4,11 @@
 #
 #   bash tools/rig/runplan.sh <plan> [--build] [--pr <n> | --run <id> | --release <version>] [--owner <name>]
 #                             [--restore <version>] [--out <dir>] [--held] [--fetch-only] [--extra <owner/repo>#<pr>]
+#                             [--partner <dir> --commit <sha> --sha256 <dll sha256>]
 #      --pr: the build of that PR in place of the plan's own: a batch PR that merges several fixes runs each fix's plan
 #      --run: that build.yml run's build; its commit must belong to one of the repository owner's own PRs (checked)
+#      --partner: a build the owner's other PC made of a pushed commit (iteration only, never a release): the commit must be
+#               in one of the owner's own PRs, and the DLL's sha256 the one its builder sent (--sha256); written to the lock
 #      --release: a release in releases.lock is the build tested, its zip checked as the restore's is (baseline.sh's base run)
 #      --out: the run folder, in place of $STAGE/checks/plan-<name>-<time>
 #      --held: the caller holds rig.lock already, as $F4MP_RIG_OWNER (checked): not taken and not freed here (baseline.sh)
@@ -400,15 +403,17 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC=""
+BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC="" PARTNER_DIR=""; PARTNER_COMMIT=""; PARTNER_SHA=""
 while [ $# -gt 0 ]; do
-	case "$1" in --owner | --restore | --pr | --run | --release | --out | --extra) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in --owner | --restore | --pr | --run | --release | --out | --extra | --partner | --commit | --sha256) [ $# -ge 2 ] || die "$1 wants a value";; esac
 	case "$1" in
 	--owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;;
 	--pr) [[ $2 =~ ^[0-9]+$ ]] || die "--pr wants a pull request number"; PR_OVER=$2; shift 2;;
 	--run) [[ $2 =~ ^[0-9]+$ ]] || die "--run wants a build.yml run id"; RUN_ID=$2; shift 2;;
 	--release) [[ $2 =~ ^v?[0-9]+(\.[0-9]+)+$ ]] || die "--release wants a version in releases.lock (0.29.10)"; TEST_REL=${2#v}; shift 2;;
 	--out) OUT_DIR=$2; shift 2;; --held) HELD=1; shift;; --fetch-only) FETCH_ONLY=1; shift;; --extra) EXTRA_SPEC=$2; shift 2;;
+	--partner) PARTNER_DIR=$2; shift 2;; --commit) [[ $2 =~ ^[0-9a-f]{40}$ ]] || die "--commit wants a full 40-hex commit"; PARTNER_COMMIT=$2; shift 2;;
+	--sha256) [[ ${2,,} =~ ^[0-9a-f]{64}$ ]] || die "--sha256 wants the DLL's 64-hex sha256"; PARTNER_SHA=${2,,}; shift 2;;
 	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
 	*) die "unknown option $1";;
 	esac
@@ -423,8 +428,9 @@ OWNER=${OWNER:-runplan-$PLAN_NAME}
 # "latest": the newest release releases.lock names (tools/promote.ps1 writes each release's line)
 [ "$RESTORE" = latest ] && RESTORE=$(tr -d '\r' < "$RIG_DIR/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | grep -v -- '-rc' | sort -V | tail -1)   # an rc's line (its gate) is never the restore point
 [ -n "$RESTORE" ] || die "tools/rig/releases.lock names no release to put back"
-n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL"; do [ -n "$x" ] && n=$((n + 1)); done
-[ $n -le 1 ] || die "--pr, --run and --release each name the build: give one at most"
+n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL" "$PARTNER_DIR"; do [ -n "$x" ] && n=$((n + 1)); done
+[ $n -le 1 ] || die "--pr, --run, --release and --partner each name the build: give one at most"
+[ -z "$PARTNER_DIR" ] || { [ -n "$PARTNER_COMMIT" ] && [ -n "$PARTNER_SHA" ]; } || die "--partner wants --commit <sha> and --sha256 <the DLL's sha256> with it"
 [ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
 [ -n "$PLAN_PR$RUN_ID$TEST_REL" ] || die "no build: the plan names no pr (give --pr, --run or --release)"
 [ "$HELD" = 1 ] && { [ -n "$F4MP_RIG_OWNER" ] && [ "$OWNER" = "$F4MP_RIG_OWNER" ] || die "--held: export F4MP_RIG_OWNER as the name the rig was taken with (and --owner, if given, the same)"; }
@@ -529,6 +535,22 @@ if [ -n "$TEST_REL" ]; then
 	rel_verify "$TEST_REL"; TR_ZIP=$RV_ZIP; TR_PDB=$RV_PDB; BUILD_SHA=$RV_DLL_SHA
 	[ -n "$BUILD_SHA" ] || die "tools/rig/releases.lock's line for $TEST_REL has no dll="
 	BUILD_SAID="release $TEST_REL (its zip checked against releases.lock and GitHub's digest)"
+elif [ -n "$PARTNER_DIR" ]; then
+	# A build the owner's other PC made of a pushed commit (the owner's call, 2026-12-20: iteration without waiting on CI;
+	# releases still come only from CI). The commit must be on GitHub in one of the owner's own PRs (no fork), and the DLL
+	# must have the sha256 its builder sent with it; it is written to the lock as partner=, so rigops installs it.
+	owner=$(gh repo view --json owner -q .owner.login); [ -n "$owner" ] || die "gh could not read the repository's owner"
+	PLAN_PR=$(gh api "repos/{owner}/{repo}/commits/$PARTNER_COMMIT/pulls" -q ".[] | select(.user.login == \"$owner\" and .head.repo.full_name == .base.repo.full_name) | .number" | head -1)
+	[ -n "$PLAN_PR" ] || die "--commit ${PARTNER_COMMIT:0:10} is in no pull request the repository's owner opened from this repository (pushed?)"
+	DLL=$(find "$PARTNER_DIR" -name F4Multiplayer.dll | head -1); PDB=$(find "$PARTNER_DIR" -name F4Multiplayer.pdb | head -1)
+	[ -f "$DLL" ] && [ -f "$PDB" ] || die "--partner $PARTNER_DIR holds no F4Multiplayer.dll and .pdb"
+	hd=$(sha_host "$DLL"); hp=$(sha_host "$PDB")
+	[ "$hd" = "$PARTNER_SHA" ] || die "REFUSED: the partner DLL's sha256 $hd is not the $PARTNER_SHA its builder sent"
+	mkdir -p "$(dirname "$DLL_LOCK")"
+	grep -qE "^$hd " "$DLL_LOCK" 2>/dev/null || echo "$hd dll partner commit=$PARTNER_COMMIT pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
+	grep -qE "^$hp " "$DLL_LOCK" 2>/dev/null || echo "$hp pdb partner commit=$PARTNER_COMMIT pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
+	BUILD_SAID="PR #$PLAN_PR at ${PARTNER_COMMIT:0:10} (partner build, sha256 as its builder sent it)"
+	BUILD_SHA=$hd
 else
 	get_build
 fi
