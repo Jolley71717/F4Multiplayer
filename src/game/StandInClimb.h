@@ -47,7 +47,8 @@ namespace StandInClimb
 	// They walk up to their frame as the game starts the climb: the stand-in follows them there, for at most this long.
 	constexpr auto  WALK_UP = std::chrono::milliseconds(700);
 	constexpr float AT_FRAME = 110.0f;
-	// Put at the entry point, it is there the frame after, or is taken to be this long after.
+	// The set-up puts it at the entry point and asks for the furniture start in the same frame (kSetUp, AskStart). Asked again
+	// until it sits: once it is at the entry point, or this long after the set-up.
 	constexpr auto  SETTLE = std::chrono::milliseconds(300);
 	constexpr float AT_ENTRY = 8.0f;
 	constexpr auto  START_EVERY = std::chrono::milliseconds(100);  // the furniture start is asked again until it sits
@@ -106,8 +107,8 @@ namespace StandInClimb
 	{
 		kNothing,
 		kPickFrame,  // kWanted: the frame is there: take it (kFrame)
-		kSetUp,      // kFrame: set up for it (kEntry)
-		kStart,      // kEntry: ask for the furniture start
+		kSetUp,      // kFrame: set up for it, put at the entry point, the furniture start asked at once (kEntry)
+		kStart,      // kEntry: ask for the furniture start again (AskStart)
 		kClimbing,   // kEntry: it sits (kIn)
 		kBeginOut,   // kNone: the climb out begins (kOut)
 		kDoneIn,     // in its frame: ArmorFrames has it again
@@ -153,6 +154,16 @@ namespace StandInClimb
 			return gone || a_facts.since > OUT_LIMIT ? Do::kReplace : Do::kNothing;
 		}
 		return Do::kNothing;
+	}
+
+	// Whether the furniture start is asked now: at the set-up itself (a_asked false), then every START_EVERY until it sits.
+	// Never a frame after the set-up: put at its entry point with nothing more to do, the stand-in was told to stand there
+	// (Puppets drives one at rest to its idle) and was seen upright for a frame or two before the entry idle took it, while
+	// its friend went straight from their walk into theirs. The engine's furniture start (+D34950, ID 2232356, through
+	// +D4BAB0, ID 2232660) plays the entry from where the actor stands, or puts it at the marker's point itself.
+	constexpr bool AskStart(bool a_asked, Duration a_sinceAsked)
+	{
+		return !a_asked || a_sinceAsked >= START_EVERY;
 	}
 
 	// The stand-in is the climb's: nothing else dresses it, switches it, seats it, lays it down or replaces it meanwhile.

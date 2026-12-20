@@ -75,6 +75,10 @@ namespace Equipment
 		constexpr REL::ID GET_EXTRA_DATA{ 2190936 };           // ExtraDataList::GetExtraData(uchar) (+2A0350), under the list's lock
 		constexpr std::uint8_t EXTRA_ANIM_GRAPH_PRELOAD = 0xCE; // its graphs loaded on the background loader thread
 		constexpr REL::ID POWER_ARMOR_EXIT_FINISH{ 2219449 };  // (Actor*, level) (+98B8C0): above level 0, no exit animation; ExtraPowerArmor gone
+		// PowerArmor_SyncFurnitureVisualsToInventory (TESObjectREFR*, bool, void*, bool) (+98C470): a frame's 3D given the pieces
+		// it holds, each one's model demanded at once (+990C70 -> +4350D0, BSModelDB::Demand). Run by the engine as a frame's 3D
+		// is set (+4F65C0) and by task 0x6A (TaskQueueInterface's unpack, +C4D320), which the exit's transfer queues.
+		constexpr REL::ID SYNC_FRAME_VISUALS{ 2219453 };
 		constexpr REL::ID UPDATE_3D_MODEL{ 2231882 };          // AIProcess::Update3dModel(Actor*, bool) (+D02600)
 		constexpr REL::ID REMOVE_EXTRA{ 2190971 };             // ExtraDataList::RemoveExtra(uchar), as the switch-in removes its preload extra
 		constexpr REL::ID SET_OWNER{ 2202623 };               // TESObjectREFR::SetOwner(TESForm*) (+562380)
@@ -3952,7 +3956,18 @@ namespace Equipment
 			if (shown || late) {
 				static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
 				step(actor, 4);
-				REX::INFO("Equipment: climb {:08X}: exit stepped ({}): {}", climbWatch.actor, shown ? "the frame shown" : "the frame's 3D not back in time", ClimbStates(actor));
+				// The step's transfer (+98D8C0, ID 2219466) moves the pieces off the actor into the frame (+993880, ID 2219529),
+				// unequipping them, and leaves the frame's 3D bare until the task it queues for it (0x6A, through +C4B890, ID
+				// 2229293) runs that 3D's sync in the engine's next task drain: drawn in between, the stand-in stepped out of a
+				// bare frame for one frame. The sync is run here at once on the frame's 3D as the task runs it (no culling
+				// change); the task's own run then builds the same again.
+				const bool moved = frame && frame->Get3D() && PowerArmorState(actor) >= 5;
+				if (moved) {
+					static REL::Relocation<void (*)(RE::TESObjectREFR*, bool, void*, bool)> syncVisuals{ SYNC_FRAME_VISUALS };
+					syncVisuals(frame.get(), false, nullptr, false);
+				}
+				REX::INFO("Equipment: climb {:08X}: exit stepped ({}{}): {}", climbWatch.actor, shown ? "the frame shown" : "the frame's 3D not back in time",
+					moved ? ", its pieces drawn on it at once" : "", ClimbStates(actor));
 			}
 		}
 		// State 6: the exit's finish (+98B8C0, run by the engine's own update from state 5) left an actor at level 0 seated in
