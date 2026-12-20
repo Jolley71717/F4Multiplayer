@@ -230,8 +230,10 @@ step host-switch
 walkto host $S 0.8 120 60
 dc host pad stick l 0 0 300
 wait 1
-dc host turnto $S 300
+until host 'controls' 'pick=$S' 10 -- set-up check: the crosshair is on the host's switch before the press (14:53 run: a level look from 119 u missed it)
+dc host turnto $S 300 aim
 wait 1
+enduntil
 dc host pad button a -- a real press on the host's own switch
 wait 2
 dc host pad unplug
