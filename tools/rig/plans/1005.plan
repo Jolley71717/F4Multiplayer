@@ -125,6 +125,9 @@ expect host none 'NpcSync: our companion 00002F25, kept waiting while unloaded, 
 dc host 'net status'
 expect reply 'waitingKept=[1-9]'
 # (b) the friend talks to him while he waits unloaded in the host's game: the friend's talk can't take him over
+walkto vm 00002F25 0.8 100 60 -- the friend walks up to Nick first (14:45 run: from where it stood the crosshair found nothing)
+dc vm pad stick l 0 0 300
+wait 1
 until vm 'controls' 'pick=00002F25' 10 -- set-up check: the crosshair is on Nick, not the office door beside him (14:02 run: the press opened 000022CB)
 dc vm turnto 00002F25 300 aim
 wait 1
