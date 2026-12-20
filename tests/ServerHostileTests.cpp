@@ -168,6 +168,9 @@ namespace
 		case MT::kWorkshopPower:
 			add(DecodePowerStates(a_packet));
 			break;
+		case MT::kBuiltStates:
+			add(DecodeBuiltStates(a_packet));
+			break;
 		case MT::kWorkshopDamage:
 			add(DecodePieceDamages(a_packet));
 			break;
