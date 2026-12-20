@@ -116,7 +116,7 @@ walkto vm $SC 0.8 60 60 -- closer than the other pieces: from 117 units out (blo
 dc vm pad stick l 0 0 300
 wait 1
 until vm 'controls' 'pick=$SC' 10 -- set-up check: the crosshair is on the switch copy before the press (1006's bench check)
-dc vm turnto $SC 300
+dc vm turnto $SC 300 aim -- aimed at the switch's middle: from 57 units the level look (14:16 run) put the crosshair over it
 wait 1
 enduntil
 dc vm pad button a -- a real press on the friend's copy of the host's switch
