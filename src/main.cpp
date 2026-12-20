@@ -10,6 +10,7 @@
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EnableParents.h"
+#include "game/LoadStart.h"
 #include "game/LooksMenu.h"
 #include "RewardBook.h"
 #include "game/QuestClassifierGame.h"
@@ -1320,11 +1321,11 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1228 of 2048 bytes used: seventy-eight 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1242 of 2048 bytes used: seventy-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
-	// TextureWait::Install's one call, ConsoleQueue::Install's one, Face::Install's six share one,
+	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, Face::Install's six share one,
 	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
 	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
 	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's and InstallLights' one each,
@@ -1376,6 +1377,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
+	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
 	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)

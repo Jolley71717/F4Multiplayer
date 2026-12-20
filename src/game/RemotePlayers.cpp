@@ -21,6 +21,7 @@
 #include "game/Hud.h"
 #include "game/InventoryStacks.h"
 #include "game/ItemCopies.h"
+#include "game/LoadingNotice.h"
 #include "game/LogPace.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
@@ -215,6 +216,7 @@ namespace RemotePlayers
 			bool                 seatLogged = false;     // whether it got in, or did not, was logged for this seat
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			Clock::time_point    statusAt{};             // when their latest status came (one comes every 2 s while their game runs, a menu open or not)
+			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
 			bool                 silent = false;         // their stand-in is kept, frozen, through a silence past STALE_AFTER (StandInSilence::Silent)
@@ -683,6 +685,13 @@ namespace RemotePlayers
 		std::uint32_t   foesKept = 0;        // NPCs of ours that fought a stand-in as it went, kept for the next (StandInSilence::Book)
 		std::uint32_t   foesTurned = 0;      // ... turned on the next stand-in (TurnFoes)
 		std::uint32_t   foesDropped = 0;     // ... dropped (dead, gone, not ours, fighting another, on it already, or FOE_KEEP passed)
+		// Friends' loads (LoadingNotice): notices heard, loads ended by a state from after them, loads that ran out
+		// (LIMIT), and stand-ins taken away at once for one, with the longest load seen (s).
+		std::uint32_t   loadsHeard = 0;
+		std::uint32_t   loadsBack = 0;
+		std::uint32_t   loadsRanOut = 0;
+		std::uint32_t   loadStandInsGone = 0;
+		float           loadLongest = 0.0f;
 		std::uint32_t   downedStandIns = 0;  // stand-ins knocked down here while their friend was up, and stood up again (StandInDown::KnockedDown)
 		LogPace::Pace   knockedPace;         // ... their log line
 		constexpr float STAND_IN_HEALTH = 10000.0f;  // a stand-in's health (see Spawn)
@@ -3068,8 +3077,17 @@ namespace RemotePlayers
 			if (it == players.end()) {
 				return;  // state for a player we haven't been told about yet
 			}
-			if (!it->second.states.Push(a_state, Clock::now())) {
+			const auto now = Clock::now();
+			if (!it->second.states.Push(a_state, now)) {
 				return;
+			}
+			// Numbered after the last state before their load: they are back (LoadingNotice).
+			if (const auto load = it->second.loading.OnState(a_state.sequence)) {
+				const float took = std::chrono::duration<float>(now - load->at).count();
+				++loadsBack;
+				loadLongest = (std::max)(loadLongest, took);
+				REX::INFO("RemotePlayers: player {} is back from {}: their state {} came {:.1f} s after the notice (the last before it was {})",
+					a_id, LoadingNotice::KindName(load->kind), a_state.sequence, took, load->lastSequence);
 			}
 			if (it->second.place.beyond) {
 				REX::INFO("RemotePlayers: player {} is in a place our game has again", a_id);
@@ -3165,6 +3183,7 @@ namespace RemotePlayers
 	std::vector<Info> List()
 	{
 		std::vector<Info> out;
+		const auto        now = Clock::now();
 		for (const auto& [id, remote] : players) {
 			Info info{ id, remote.name, std::nullopt, GetActor(remote), remote.menu };
 			if (!remote.states.snapshots.empty()) {
@@ -3173,9 +3192,31 @@ namespace RemotePlayers
 			}
 			info.unreachable = remote.place.beyond;
 			info.statusAt = remote.statusAt;
+			if (const auto load = remote.loading.Now(now)) {
+				info.loading = true;
+				info.loadingKind = load->kind;
+			}
 			out.push_back(std::move(info));
 		}
 		return out;
+	}
+
+	void SetLoading(const Protocol::Loading& a_notice)
+	{
+		const auto it = players.find(a_notice.playerId);
+		if (it == players.end()) {
+			return;
+		}
+		auto&      remote = it->second;
+		const auto newest = remote.states.snapshots.empty() ? std::nullopt : std::optional{ remote.states.snapshots.back().state.sequence };
+		if (!remote.loading.Start(a_notice.kind, a_notice.lastSequence, newest, Clock::now())) {
+			REX::INFO("RemotePlayers: player {}'s notice of {} came after their state {} from after it (the last before it was {}): they are back already", a_notice.playerId,
+				LoadingNotice::KindName(a_notice.kind), newest.value_or(0), a_notice.lastSequence);
+			return;
+		}
+		++loadsHeard;
+		REX::INFO("RemotePlayers: player {}'s game starts {} (their last state before it is {}): their stand-in goes, and the NPCs their game runs are held still until a later state of theirs comes",
+			a_notice.playerId, LoadingNotice::KindName(a_notice.kind), a_notice.lastSequence);
 	}
 
 	bool Any()
@@ -4771,6 +4812,13 @@ namespace RemotePlayers
 		UpdatePendingSolid();
 		for (auto& [id, remote] : players) {
 			remote.states.Frame(now);
+			if (const auto ranOut = remote.loading.RanOut(now)) {
+				++loadsRanOut;
+				REX::WARN("RemotePlayers: player {}'s game said it starts {} {:.0f} s ago and no state of theirs from after it came; taken as back (their NPCs' copies are let go as for any silence)",
+					remote.id, LoadingNotice::KindName(ranOut->kind), std::chrono::duration<float>(now - ranOut->at).count());
+			}
+			// Their game is loading (their notice): their stand-in goes at once, rather than stand frozen where they were.
+			const auto theirLoad = remote.loading.Now(now);
 			const auto& snaps = remote.states.snapshots;
 			movingFrames += !snaps.empty() && snaps.back().state.speed > 0.0f && now - remote.states.arrived < 1s;
 			// A stand-in that stands is kept through a silence up to HOLD_LIMIT, held at their newest state (StandInSilence): it
@@ -4884,7 +4932,7 @@ namespace RemotePlayers
 			// A stand-in used to stay when we stepped from an interior into the open: stuck in the unloaded interior, never
 			// moving, with its power armor frame placed at that stale spot.
 			StandInRange::Sight sight;
-			sight.sameSpace = state && localCell && !loading && SameSpace(*state, localCell);
+			sight.sameSpace = state && localCell && !loading && !theirLoad && SameSpace(*state, localCell);
 			if (sight.sameSpace) {
 				sight.weInside = localCell->IsInterior();
 				sight.x = state->x;
@@ -4904,8 +4952,13 @@ namespace RemotePlayers
 					.loading = loading,
 					.sameSpace = sight.sameSpace,
 				};
-				remote.noStandIn = StandInSilence::WhyNone(none);
+				// Their game is loading (their notice): said as such, ahead of the silence's reasons but after having no state at all.
+				remote.noStandIn = none.sampled && theirLoad ? LoadingNotice::WhyNoStandIn(theirLoad->kind) : StandInSilence::WhyNone(none);
 				if (actor) {
+					if (theirLoad) {
+						++loadStandInsGone;
+						REX::INFO("RemotePlayers: player {}'s stand-in {:08X} goes at once: {}", remote.id, actor->GetFormID(), LoadingNotice::WhyNoStandIn(theirLoad->kind));
+					}
 					silentTakenAway += !none.sampled && none.heardAny && none.silence > StandInSilence::HOLD_LIMIT;
 					TakeAway(remote, actor, remote.noStandIn);
 				}
@@ -5372,6 +5425,10 @@ namespace RemotePlayers
 			out += std::format(" held={}/{} ahead={}", heldFrames, movingFrames, aheadFrames);
 			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
 				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
+			// Friends' loads (LoadingNotice): heard/back/ran out, stand-ins taken away for one, the longest load.
+			if (loadsHeard || loadsRanOut) {
+				out += std::format(" friendLoads={}/{}/{} loadStandInsGone={} loadLongest={:.1f}", loadsHeard, loadsBack, loadsRanOut, loadStandInsGone, loadLongest);
+			}
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain || unseenHeld) {
 				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={} unseenHeld={}", unseenSaid, unseenRebuilds, unseenReplaced,
 					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart, unseenHeld);
