@@ -30,7 +30,9 @@
 //   (walkThroughDoor, +30), and then only for a door without flag 2 (+469410's second call of +D579C0). Its instant path
 //   (the first call, taken for one already opening or closing, among others) leaves walkThroughDoor empty. A load door
 //   used on the rig (Diamond City's) left it empty and was told as a coc. So LoadStart also hooks the door's Activate
-//   (slot 64) and notes a move it queued (Queued::byDoor).
+//   (slot 64) and notes a move it queued (Queued::byDoor). A door that fades the screen first queues its move later,
+//   from its fade's callback (+46F380, ID 2198765) or its other path (+46B090, ID 2198694), both through its teleport
+//   (+46AA10, ID 2198691). The rig's office door went that way and was told as a coc, so LoadStart wraps those calls too.
 //   The handler leaves the move queued while a MessageBoxMenu is open (+D56330's first test, through +1A87BE0, ID
 //   2284881, and +1A80320, ID 2284747), and drops a move to a map marker unmade when the player's cell has form flag
 //   0x10 (its second test). Neither is a load: no notice (Sender).

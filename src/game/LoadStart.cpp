@@ -37,6 +37,45 @@ namespace LoadStart
 			return result;
 		}
 
+		// A door that fades the screen first (the office's load door on the rig) queues the move later, not in its
+		// Activate. Its fade's callback (NormalDoorFadeCallback, +46F380, ID 2198765) and the door's other path (slot 3 of
+		// its second vtable, +46B090, ID 2198694) each call the door's teleport (+46AA10, ID 2198691), which queues the
+		// move through +D579C0 without naming the door. Both calls are wrapped, so a move they queue is a door's too.
+		using TeleportFn = void(void*, std::uint32_t*);
+		TeleportFn*           originalTeleport = nullptr;
+		constexpr std::size_t FADE_CALLBACK_CALL = 0x1C;  // +46F39C, in +46F380
+		constexpr std::size_t DOOR_PATH_CALL = 0x110;     // +46B1A0, in +46B090
+		constexpr std::uint8_t CALL_OPCODE = 0xE8;
+
+		void DoorTeleport(void* a_door, std::uint32_t* a_arg)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const bool queuedBefore = player && player->queuedTargetLoc.isValid;
+			originalTeleport(a_door, a_arg);
+			if (player && !queuedBefore && player->queuedTargetLoc.isValid) {
+				doorQueued = true;
+			}
+		}
+
+		void HookTeleportCalls()
+		{
+			const std::uintptr_t sites[] = {
+				REL::ID(2198765).address() + FADE_CALLBACK_CALL,
+				REL::ID(2198694).address() + DOOR_PATH_CALL,
+			};
+			const auto teleport = REL::ID(2198691).address();
+			for (const auto site : sites) {
+				// Hooked only where the call still goes straight to the game's teleport (no other plugin's patch there).
+				const bool call = *reinterpret_cast<const std::uint8_t*>(site) == CALL_OPCODE;
+				const auto target = call ? site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1) : 0;
+				if (target != teleport) {
+					REX::WARN("Load start: the door's teleport call at {:X} goes elsewhere (another plugin's patch?); a faded door's move is told as a move", site);
+					continue;
+				}
+				originalTeleport = reinterpret_cast<TeleportFn*>(REL::GetTrampoline().write_call<5>(site, &DoorTeleport));
+			}
+		}
+
 		// The queued move as the engine's handler reads it (+D56330): PlayerCharacter::queuedTargetLoc (+8E8, a
 		// PLAYER_TARGET_LOC), and the two tests it makes first.
 		LoadingNotice::Queued Read(const RE::PlayerCharacter& a_player)
@@ -63,6 +102,7 @@ namespace LoadStart
 
 	bool Install()
 	{
+		HookTeleportCalls();
 		const auto slot = RE::VTABLE::TESObjectDOOR[0].address() + sizeof(void*) * ACTIVATE_INDEX;
 		// The game's door Activate, or another plugin's hook of it (ours goes in front of it and calls it).
 		if (!HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), REL::ID(2198689).address()), "Load start: a door's Activate")) {
