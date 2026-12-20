@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-19T19:56:14+00:00",
+ "updated": "2026-12-20T02:38:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -697,6 +697,14 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "2momz",
+   "title": "Modded weather (Vivid Weathers) doesn't sync between players",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
   },
   {
    "id": "2mq2",
@@ -6354,6 +6362,14 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped in 0.32.0"
+  },
+  {
+   "id": "rcfmb",
+   "title": "Friend's shots often show no muzzle flash or laser beam in the other game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus, not yet looked into"
   },
   {
    "id": "rf47",
