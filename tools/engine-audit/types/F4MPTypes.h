@@ -341,4 +341,13 @@ namespace RE
 	};
 	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
 	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
+
+	// Bits of Projectile::flags (0x260, a plain std::uint64_t in CommonLibF4). Only the two the HUD's mine and grenade
+	// warning tests (+9C51C0, ID 2220413). Plugin: src/game/TrapRules.h (MINE_TURNED_OFF, MINE_KILLED).
+	enum ProjectileFlags_F4MP : std::uint64_t
+	{
+		kProjectileTurnedOff = 0x200,      // set by TurnOff (vtable slot 0xD7, +E471F0, ID 2237010); cleared by +E45860 (ID 2236984)
+		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
+	};
+	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
 }
