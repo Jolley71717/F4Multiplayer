@@ -33,6 +33,8 @@ namespace Spawns
 	// Whether our copy of a frame a_owner's game made stands where their status says they left their frame parked
 	// (a_parked, within a_radius): it stands for that frame, and RemotePlayers places no parked copy of its own there.
 	[[nodiscard]] bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius);
+	// That copy, or none.
+	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> FrameCopyOf(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius);
 
 	// The friend whose frame (one their game made and shares) our reference a_local is a copy of, 0 if it is no copy of a
 	// friend's frame (see FriendFrame).
