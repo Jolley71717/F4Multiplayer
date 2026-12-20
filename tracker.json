@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-20T07:34:03+00:00",
+ "updated": "2026-12-20T10:57:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1276,8 +1276,8 @@
    "title": "A friend's stand-in gets into and out of power armor without the climb animations",
    "kind": "feature",
    "priority": 3,
-   "stage": 3,
-   "note": "Pinned by the maintainer 2026-12-17, picked up again after the Skyrim tests",
+   "stage": 7,
+   "note": "Merged; ships in the next release",
    "pr": 1047
   },
   {
