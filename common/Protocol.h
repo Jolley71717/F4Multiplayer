@@ -204,7 +204,7 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
-	// 0.31.0: a game starting a load says so first (kReportLoading 207, kPlayerLoading 208: Loading), and its next state
+	// 0.33.0: a game starting a load says so first (kReportLoading 207, kPlayerLoading 208: Loading), and its next state
 	// says it is back. New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
@@ -434,7 +434,7 @@ namespace Protocol
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
-		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.31.0)
+		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -521,7 +521,7 @@ namespace Protocol
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
-		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.31.0)
+		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2636,14 +2636,14 @@ namespace Protocol
 		inline constexpr std::uint8_t kMax = kSaveLoad;
 	}
 
-	// A player's game starts a load (0.31.0): its main thread is about to stop in the engine's move of the player (a load
+	// A player's game starts a load (0.33.0): its main thread is about to stop in the engine's move of the player (a load
 	// door, a fast travel, a coc) or in a save's load, and it sends nothing until that is over. Said once, before the
 	// stop, from the main thread; the network thread sends it while the game loads (NetClient, SteamClient). No message
 	// says the load ended: the sender's next player state, numbered after lastSequence, does. kReportLoading: playerId is
 	// ignored (the server puts the sender's). kPlayerLoading: whose game it is. Friends' games hold the NPCs that game
 	// runs still instead of running them, and take its stand-in away at once (src/game/LoadingNotice.h). A game from
-	// before 0.31.0 drops both types unread (neither its client's nor its server's dispatch has a case for them), and
-	// never joins a 0.31.0 session anyway (common/VersionCheck.h). Trailing bytes are let be, for fields a later version adds.
+	// before 0.33.0 drops both types unread (neither its client's nor its server's dispatch has a case for them), and
+	// never joins a 0.33.0 session anyway (common/VersionCheck.h). Trailing bytes are let be, for fields a later version adds.
 	struct Loading
 	{
 		std::uint32_t playerId = 0;

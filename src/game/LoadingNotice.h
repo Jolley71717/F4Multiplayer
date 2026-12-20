@@ -7,8 +7,8 @@
 #include <optional>
 #include <utility>
 
-// A game that loads tells its friends first (Protocol::Loading, 0.31.0). While a player's game loads (a load door, a
-// fast travel, a coc, a save's load) its main thread stops and it sends nothing. Up to 0.30 a friend's game could not
+// A game that loads tells its friends first (Protocol::Loading, 0.33.0). While a player's game loads (a load door, a
+// fast travel, a coc, a save's load) its main thread stops and it sends nothing. Up to 0.32 a friend's game could not
 // tell that from a game that runs on and has gone quiet: after NpcPlace::LOST_AFTER of silence it ran the loader's NPCs
 // on its own AI (a companion told to wait walked off), and kept their stand-in standing frozen at the door. Now the
 // loader's game says so before it stops, and its next state, numbered after the last one before the load, says it is

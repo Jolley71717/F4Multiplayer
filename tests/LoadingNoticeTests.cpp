@@ -1,4 +1,4 @@
-// A game that loads tells its friends first (LoadingNotice.h, Protocol::Loading, 0.31.0): the sender's once-per-move
+// A game that loads tells its friends first (LoadingNotice.h, Protocol::Loading, 0.33.0): the sender's once-per-move
 // rule, the friend's book of who is loading, the stops it makes (no hand-off, NPC copies held still), the wire, and the
 // server passing it on as the sender's.
 

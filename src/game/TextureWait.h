@@ -15,7 +15,7 @@ namespace TextureWait
 	// there too when the call will move the player (Drops::BeforeMove checks: it is called every frame), while the cells
 	// the move clears are still there. A move the engine makes in that call is told to the others first (LoadStart,
 	// LoadingNotice.h). False (logged) when the call isn't there: the game is then left as it is (and no move is told:
-	// friends' games treat our loads as silence, as before 0.31.0).
+	// friends' games treat our loads as silence, as before 0.33.0).
 	bool Install();
 
 	// For the frame watch's report, from its thread (the main thread is stopped for a look): empty unless the main

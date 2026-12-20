@@ -948,10 +948,10 @@
   A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
   with the first puppet of either kind.
 
-### A friend's load (src/game/LoadingNotice.h, LoadStart.cpp; 0.31.0)
+### A friend's load (src/game/LoadingNotice.h, LoadStart.cpp; 0.33.0)
 
 While a game loads (a load door, a fast travel, a coc, a save's load) its main thread is stopped and it sends nothing.
-Up to 0.30 a friend's game could not tell that from a game gone quiet: 3 s in, it ran the loader's NPCs on its own AI
+Up to 0.32 a friend's game could not tell that from a game gone quiet: 3 s in, it ran the loader's NPCs on its own AI
 (`NpcPlace::LOST_AFTER`), and their stand-in stood frozen at the door until their next state. Now the loader's game says
 so first, and its next state says it is back:
 
@@ -972,8 +972,8 @@ so first, and its next state says it is back:
   states numbered after the notice's ends it; so does `LoadingNotice::LIMIT` (60 s, the hold's own limit) for a game
   that hung or crashed in its load (a dropped connection ends it sooner: they leave). Counted in `net status`
   (`friendLoads=` heard/back/ran out, `loadStandInsGone=`, `loadLongest=`, `loadsTold=`, `holdsForLoad=`).
-- A game from before 0.31.0 drops both message types unread (its dispatch has no case for them), and never joins a
-  0.31.0 session.
+- A game from before 0.33.0 drops both message types unread (its dispatch has no case for them), and never joins a
+  0.33.0 session.
 
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
@@ -1063,7 +1063,7 @@ so first, and its next state says it is back:
   go after 3 s of it: the dismissed companion's copy beside a friend whose game had never had the companion's first
   meeting started that meeting there, a conversation of the friend's own the friend could not leave (rig, 2026-11-20:
   Codsworth's). Held still for the list, the copy starts nothing.
-  A load holds the same way from 0.31.0: an owner whose game told it is loading (a load door, a fast travel, a coc, a
+  A load holds the same way from 0.33.0: an owner whose game told it is loading (a load door, a fast travel, a coc, a
   save's load: "A friend's load" below) counts as stopped until a state of theirs from after the load comes, so their
   NPCs' copies are held still through the loading screen, not let go to their own AI 3 s into it (`holdsForLoad=`; the
   log names the load). Before it, a waiting companion's copy walked off in the friend's game while its owner went
@@ -1393,7 +1393,7 @@ so first, and its next state says it is back:
   in between) and it is handed off for that player neither this way nor the next for 5 min, then tried once more.
   Another player near it is still handed it. A return while that player's status names a menu that stops their game
   (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place. Nor is a return
-  while their game is loading, from 0.31.0 (its notice: "A friend's load" below); a load the owner hears nothing of (a
+  while their game is loading, from 0.33.0 (its notice: "A friend's load" below); a load the owner hears nothing of (a
   queued move the engine makes some other way) is what the two strikes are for. Up to 0.18 the owner waited 10 s and let
   go of it again every 30 s, so an NPC a friend's game could not run stood still a third of the time; now it stands
   2 s twice, then 2 s every 5 min. The friend's side: their copy of such an NPC is kept

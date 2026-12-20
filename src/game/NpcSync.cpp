@@ -2717,7 +2717,7 @@ namespace NpcSync
 
 		// Whether a hand-off that came back from a player unclaimed is no strike against them (HandOffClaim::Book::Ours):
 		// their status names a menu that stops their game now, or their game is loading (their notice): it claims nothing
-		// meanwhile. Or they are gone. A load a game from before 0.31.0 makes is not told apart from a game that runs: the
+		// meanwhile. Or they are gone. A load a game from before 0.33.0 makes is not told apart from a game that runs: the
 		// two strikes are for that.
 		bool ClaimExcused(std::uint32_t a_player)
 		{
