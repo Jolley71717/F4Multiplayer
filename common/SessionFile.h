@@ -82,7 +82,12 @@ namespace SessionFile
 	// 48 adds to 47 the gifts put in a container a player built (Protocol::DroppedItem::holderBuilder, written after the
 	// holder when the holder is a runtime reference, inside the kDropList packets, as on the wire). A session with none is
 	// written as before (47 or older); a file before 48 never holds one, and its drops read as they always did.
-	inline constexpr std::uint16_t FORMAT = 48;
+	// 49 adds to 48 the Steam account each identity is kept for (Snapshot::accounts, salted hashes under
+	// Snapshot::accountSalt: common/IdentityBinding.h), after the host's deaths. A session with none is written as before
+	// (48 or older); a file before 49 reads as one with every identity unbound: each is bound to the first account that
+	// uses it.
+	inline constexpr std::uint16_t FORMAT = 49;
+	inline constexpr std::uint16_t BOUND_ACCOUNTS = 49;
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 quest alias deaths. The next free one is 50.
@@ -132,16 +137,18 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasStorageReleased(std::uint16_t a_format) { return a_format >= STORAGE_RELEASED; }
 	[[nodiscard]] constexpr bool HasBuiltHolders(std::uint16_t a_format) { return a_format >= BUILT_HOLDERS; }
 	[[nodiscard]] constexpr bool HasBuiltGifts(std::uint16_t a_format) { return a_format >= BUILT_GIFTS; }
+	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a storage container given back
 	// (a_storageReleased), a stage that carries globals (a_stageGlobals), deaths the host's game reported (a_hostDeaths),
-	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
-	// containers (a_builtGifts), gifts or drops with
-	// known characters (a_characters) or shared storage is still one an older build reads.
+	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts or drops with
+	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no built holder
+	// (a_builtHolders), no gift in a built container (a_builtGifts) or no identity bound to a Steam account (a_boundAccounts).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
-		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false)
+		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_boundAccounts = false)
 	{
-		return a_builtGifts       ? BUILT_GIFTS :
+		return a_boundAccounts    ? BOUND_ACCOUNTS :
+		       a_builtGifts       ? BUILT_GIFTS :
 		       a_builtHolders     ? BUILT_HOLDERS :
 		       a_storageReleased ? STORAGE_RELEASED :
 		       a_stageGlobals ? STAGE_GLOBALS :
@@ -167,6 +174,10 @@ namespace SessionFile
 		// never gets a saved builder's ID (their objects are keyed by it).
 		std::uint32_t                                       nextId = 1;
 		std::vector<std::pair<std::uint64_t, std::uint32_t>> identities;  // hello identity -> player ID
+		// The Steam account each identity is kept for (common/IdentityBinding.h): hello identity -> the account's hash
+		// under accountSalt, never a Steam ID. An identity not here is unbound. Empty in a file before layout 49.
+		std::uint64_t                                       accountSalt = 0;
+		std::vector<std::pair<std::uint64_t, std::uint64_t>> accounts;
 		std::vector<std::uint32_t>                          deadActors;
 		// The deaths a build before layout 29 saved, which may be mistakes: those builds took an essential NPC
 		// going down (Dogmeat) for dead. The host's game can undo one of these (Server's handleClaims), never a
@@ -247,7 +258,8 @@ namespace SessionFile
 			!a_snapshot.hostDeaths.empty(), stageGlobals,
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
 			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
-			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }));
+			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
+			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0);
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -265,6 +277,14 @@ namespace SessionFile
 			put(static_cast<std::uint32_t>(a_snapshot.hostDeaths.size()));
 			for (const auto id : a_snapshot.hostDeaths) {
 				put(id);
+			}
+		}
+		if (HasBoundAccounts(layout)) {
+			put(a_snapshot.accountSalt);
+			put(static_cast<std::uint32_t>(a_snapshot.accounts.size()));
+			for (const auto& [identity, account] : a_snapshot.accounts) {
+				put(identity);
+				put(account);
 			}
 		}
 
@@ -386,6 +406,20 @@ namespace SessionFile
 			snapshot.hostDeaths.resize(hostDeathCount);
 			for (auto& id : snapshot.hostDeaths) {
 				take(id);
+			}
+		}
+		if (HasBoundAccounts(version)) {
+			std::uint32_t accountCount = 0;
+			if (!take(snapshot.accountSalt) || snapshot.accountSalt == 0 || !take(accountCount) || accountCount > (a_data.size() - offset) / (2 * sizeof(std::uint64_t))) {
+				return std::nullopt;
+			}
+			snapshot.accounts.resize(accountCount);
+			for (auto& [identity, account] : snapshot.accounts) {
+				take(identity);
+				take(account);
+				if (identity == 0 || account == 0) {
+					return std::nullopt;  // none is written: a damaged file's
+				}
 			}
 		}
 		while (offset < a_data.size()) {
