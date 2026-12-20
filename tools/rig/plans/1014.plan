@@ -227,7 +227,7 @@ enduntil
 
 # ---- 4. the host turns the switch back on: the friend's copies follow -----------------------------------------------------------
 step host-switch
-walkto host $S 0.8 120 60
+walkto host $S 0.8 60 60 -- as near as the friend's (57 u): from 119 u the crosshair found nothing (15:2x run)
 dc host pad stick l 0 0 300
 wait 1
 until host 'controls' 'pick=$S' 10 -- set-up check: the crosshair is on the host's switch before the press (14:53 run: a level look from 119 u missed it)
