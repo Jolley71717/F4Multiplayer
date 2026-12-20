@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 #include "SessionFile.h"
+#include "TakeoverWord.h"
 #include "WorkshopPace.h"
 
 #include "game/DeathReports.h"
@@ -1613,6 +1614,78 @@ TEST("server world: two players shooting one raider leave it with whoever hit it
 	CHECK(Owners(Received(f, 2)).empty());
 }
 
+TEST("server world: nobody takes over an NPC its runner's player talks to, with a hit, a talk or a companion claim; once the talk is over they can")
+{
+	Server::Options options;
+	options.takeoverCooldown = 1000s;  // long, crossed with Fixture::Advance
+	Fixture    f{ options };
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs Codsworth
+	Clear(f, { 1, 2 });
+
+	// Alice talks to him: her status names him. Past the cooldown, Bob's talk, hit or companion claim takes nothing: moved
+	// mid-conversation, his AI would start over in Bob's game, out of her conversation's scene.
+	const auto status = [&](std::uint32_t a_talkingTo) {
+		Protocol::PlayerStatus talk;
+		talk.talkingTo = a_talkingTo;
+		f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	};
+	f.Advance(1100s);
+	status(NPC);
+	Clear(f, { 1, 2 });
+	for (const auto reason : { Reason::kInteract, Reason::kCompanion }) {
+		f.fake->Deliver(2, Claim(NPC, reason));
+		CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+		CHECK(Owners(Received(f, 1)).empty());
+	}
+	CHECK(f.Logged(std::format("server: player {}'s takeover of {:08X} refused: player {}, whose game runs it, is talking to it", bob, NPC, alice)));
+
+	// A status not heard for a while (her game hung) holds nothing: Bob's claim takes it.
+	f.Advance(9s);
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+}
+
+TEST("server world: a talk to another NPC holds nothing of this one")
+{
+	Server::Options options;
+	options.takeoverCooldown = 1000s;
+	Fixture    f{ options };
+	JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));
+	Clear(f, { 1, 2 });  // her claim handled before the clock moves on
+	f.Advance(1100s);
+	Protocol::PlayerStatus talk;
+	talk.talkingTo = NPC2;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+}
+
+TEST("server world: a companion claim takes an NPC over once its runner's player stops talking to it")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));
+	Clear(f, { 1, 2 });
+	Protocol::PlayerStatus talk;
+	talk.talkingTo = NPC;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+	talk.talkingTo = 0;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+}
+
 TEST("server world: an NPC's health is said by the game that runs it; the last word of the game that ran it before a takeover never sets it back")
 {
 	Fixture    f;
@@ -1626,10 +1699,20 @@ TEST("server world: an NPC's health is said by the game that runs it; the last w
 	CHECK(Count(Received(f, 2), MT::kActorHealth) == 1);
 
 	// Bob's shot takes it over. Alice's game had a report on its way, sent before it heard: in Bob's game, now the one
-	// that runs it, it set the NPC back to 0.9, undoing the shot (and his game then shared that as where it stood).
+	// that runs it, it set the NPC back to 0.9, undoing the shot (and his game then shared that as where it stood). Now
+	// it goes to Bob's game alone, for TakeoverWord::WINDOW, as her game's last word: his game takes off only what it says
+	// beyond his own reading (HandOverWord), never sets the NPC by it. Nobody else hears it.
 	f.Advance(5100ms);  // TAKEOVER_COOLDOWN
 	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
 	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	Clear(f, { 2 });
+	f.fake->Deliver(1, Health(NPC, 0.9f));
+	const auto word = Decoded(Received(f, 2), MT::kActorHealth, Protocol::DecodeActorHealth);
+	REQUIRE(word.size() == 1);
+	CHECK(word[0].health == 0.9f);
+	CHECK(f.Logged(std::format("health of {:08X} from player {}, who ran it until it was taken over, sent to player {} alone", NPC, alice, bob)));
+	// After the window her report is stale only: dropped.
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(TakeoverWord::WINDOW));
 	Clear(f, { 2 });
 	f.fake->Deliver(1, Health(NPC, 0.9f));
 	CHECK(Count(Received(f, 2), MT::kActorHealth) == 0);
@@ -5278,4 +5361,50 @@ TEST("server world: a player's kill move is their fight with the victim, so its 
 	const auto other = Decoded(Received(f, 2), MT::kActorDied, Protocol::DecodeActorDeath);
 	REQUIRE(other.size() == 1);
 	CHECK(Protocol::KillerOf(other[0]) == 0);
+}
+
+TEST("server workshop: a press on a copy of a built piece goes to its builder alone, as the presser's; one on nothing built, or on their own, goes nowhere")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Built(Wall(0xFF001234)));
+	Clear(f, { 1, 2, 3 });
+
+	using Protocol::BuiltWant;
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 999, 0xFF001234, alice, BuiltWant::kOpen }, MT::kReportActivation));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF009999, alice, BuiltWant::kPress }, MT::kReportActivation));  // nothing built
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, bob, BuiltWant::kPress }, MT::kReportActivation));    // not Bob's piece
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, Protocol::BUILT_ELSEWHERE, BuiltWant::kPress }, MT::kReportActivation));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, alice, BuiltWant::kPress }, MT::kReportActivation));  // Alice's own
+	Sync(f, 2);
+	Sync(f, 1);
+
+	const auto presses = Decoded(Received(f, 1), MT::kActivation, Protocol::DecodeActivation);
+	REQUIRE(presses.size() == 1);
+	CHECK(presses[0].playerId == bob);
+	CHECK(presses[0].refId == 0xFF001234);
+	CHECK(presses[0].builder == alice);  // her own piece, as her game keys it
+	CHECK(presses[0].want == BuiltWant::kOpen);
+	CHECK(Count(Received(f, 2), MT::kActivation) == 0);
+	CHECK(Count(Received(f, 3), MT::kActivation) == 0);
+
+	// A plugin's reference is still everyone's, as before.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0x000A1B2C }, MT::kReportActivation));
+	Sync(f, 2);
+	CHECK(Count(Received(f, 1), MT::kActivation) == 1);
+	CHECK(Count(Received(f, 3), MT::kActivation) == 1);
+}
+
+TEST("server workshop: a press on a built piece whose builder has left goes nowhere")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Built(Wall(0xFF001234)));
+	Clear(f, { 1, 2 });
+	f.fake->Drop(1);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, alice, Protocol::BuiltWant::kClosed }, MT::kReportActivation));
+	CHECK(Count(Received(f, 2), MT::kActivation) == 0);
 }

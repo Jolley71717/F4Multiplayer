@@ -6,10 +6,12 @@
 #include "ModVersions.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
+#include "IdentityBinding.h"
 #include "JoinGuard.h"
 #include "JoinProof.h"
 #include "WelcomeGate.h"
 #include "NpcHealths.h"
+#include "TakeoverWord.h"
 #include "Name.h"
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
@@ -160,6 +162,9 @@ namespace
 	// NPC there, or left): a game near it takes it over in that time, and an NPC that walks on unloaded (a caravan) is
 	// claimed wherever it is after it.
 	constexpr auto CLAIM_SPOT_FRESH = std::chrono::seconds(60);
+	// A runner's status naming the NPC its player talks to keeps others' takeovers of it off (handleClaims) only while it is
+	// this fresh: a game sends one at least every 2 s while it runs (the clients' TalkOwner::STALE is the same).
+	constexpr auto TALK_STATUS_STALE = std::chrono::seconds(8);
 	// A destructible stage's own explosion goes with it, a burst and then this many a second per player: far past what any
 	// fight sets off (a street of cars going up), a bound on a broken or modified game setting every car near the others
 	// off at once. Past it the stage is still relayed, with no explosion (docs/DESIGN.md, known limits).
@@ -401,6 +406,7 @@ namespace
 		Protocol::PlayerState      state;
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
+		Clock::time_point          statusAt{};  // when it came
 		Clock::time_point          lastPing{};
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
@@ -627,6 +633,10 @@ void Server::Run()
 	std::unordered_map<ConnectionKey, Player> players;
 	std::uint32_t                             nextId = 1;
 	std::unordered_map<std::uint64_t, std::uint32_t> identities;  // Hello::identity -> player ID, for this server run
+	// The Steam account each of those identities is kept for (common/IdentityBinding.h), as a hash under accountSalt: an
+	// identity not here is unbound (first used by address, or in a session saved before these were kept). Saved with them.
+	std::unordered_map<std::uint64_t, std::uint64_t> boundAccounts;
+	std::uint64_t                                    accountSalt = IdentityBinding::NewSalt();
 	std::map<BudgetKey, Budget>               budgets;                // for this server run (see Budget)
 	// The budget each player's kept workshop moves counted against when they reported them, by player ID (kept after they
 	// leave): a newer move by someone else that takes the place of theirs gives the count back there, connected or not.
@@ -801,6 +811,8 @@ void Server::Run()
 	bool                buildsFullLogged = false;
 	std::unordered_set<std::uint64_t> buildsRefusedSaid;  // (NPC, player) whose different build was said once
 	NpcHealths::Book npcHealths;  // the health of each run NPC hurt here, from its runner: sent to a joiner and after a load
+	// The game each NPC was just taken over from: its report for a moment after goes to the new runner alone (TakeoverWord).
+	TakeoverWord::Book takeoverWords;
 	// What each NPC was rolled as (a leveled one's templates, a spawn's factions), from the first game to run it in its
 	// life here: the session's roll, which the others make theirs. playerId is that game's player. A later runner whose
 	// game still has its own roll (it could not make the session's) does not replace it, so nobody's NPC changes again
@@ -950,6 +962,15 @@ void Server::Run()
 			for (const auto& [identity, id] : saved->identities) {
 				identities[identity] = id;
 			}
+			// A file before layout 49 has none: every identity in it is bound to the first Steam account that uses it.
+			if (saved->accountSalt != 0 && !saved->accounts.empty()) {
+				accountSalt = saved->accountSalt;
+				for (const auto& [identity, account] : saved->accounts) {
+					if (identities.contains(identity)) {
+						boundAccounts[identity] = account;
+					}
+				}
+			}
 			deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 			for (const auto id : saved->healable) {
 				if (deadActors.contains(id)) {
@@ -1081,6 +1102,9 @@ void Server::Run()
 		for (const auto& [identity, id] : identities) {
 			snapshot.identities.emplace_back(identity, id);
 		}
+		snapshot.accountSalt = accountSalt;
+		snapshot.accounts.assign(boundAccounts.begin(), boundAccounts.end());
+		std::ranges::sort(snapshot.accounts);  // the same session, the same file
 		snapshot.deadActors.assign(deadActors.begin(), deadActors.end());
 		snapshot.healable.assign(healable.begin(), healable.end());
 		snapshot.hostDeaths.assign(hostDeaths.begin(), hostDeaths.end());
@@ -1179,6 +1203,7 @@ void Server::Run()
 		buildsFullLogged = false;
 		buildsRefusedSaid.clear();
 		npcHealths.Clear();
+		takeoverWords.Clear();
 		npcIdentities.clear();
 		vendorOwn.clear();
 		rollsFullLogged = false;
@@ -2197,6 +2222,20 @@ void Server::Run()
 			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
 		}
+		// A returning player's identity is kept for the Steam account that first used it in this session: the same identity
+		// from another account is refused here, before anything is looked up or changed for it (the player who has it keeps
+		// their connection, nothing is booked). After the password, so a joiner without it only ever hears about the
+		// password, never whether the session knows an identity. A join by address has no account to go by
+		// (IdentityBinding::Decide).
+		if (!local && hello->identity != 0 && a_player.transportId != 0) {
+			const auto bound = boundAccounts.find(hello->identity);
+			if (IdentityBinding::Decide(identities.contains(hello->identity), bound != boundAccounts.end() ? bound->second : 0,
+					IdentityBinding::Hash(accountSalt, a_player.transportId)) == IdentityBinding::Verdict::kRefused) {
+				log(std::format("server: refused {}: its game's identity is kept for another Steam account in this session", describe(a_player.key)));
+				reject(a_player, ACCOUNT_IDENTITY_REFUSAL);
+				return;
+			}
+		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
 		// this run (and wasn't kicked) is let back in without asking again.
 		if (options.approveJoins && !local && a_player.source != 0 && !inSession && !a_player.approved) {
@@ -2295,6 +2334,13 @@ void Server::Run()
 		if (newIdentity) {
 			identities[hello->identity] = a_player.id;
 			touched();
+		}
+		// Over Steam, a new identity (or one the session has kept unbound: first used by address, or saved before accounts
+		// were kept) is bound to this account from now on. The host's own game, and a join by address, has none.
+		if ((newIdentity || returning) && a_player.transportId != 0 && !local) {
+			if (boundAccounts.try_emplace(hello->identity, IdentityBinding::Hash(accountSalt, a_player.transportId)).second) {
+				touched();
+			}
 		}
 		removed.erase(hello->identity);
 		removedAccounts.erase(a_player.transportId);
@@ -2624,6 +2670,8 @@ void Server::Run()
 	std::size_t       droppedDeaths = 0;  // since the last line about them
 	Clock::time_point staleHealthLogged{};
 	std::size_t       staleHealthDropped = 0;  // health reports from a game that no longer runs the NPC, since the last line
+	Clock::time_point  takeoverWordLogged{};
+	std::size_t        takeoverWordsSent = 0;  // old runners' reports sent to the new runner, since the last line
 	Clock::time_point deadHealthLogged{};
 	std::size_t       deadHealthDropped = 0;  // health and damage reports for an NPC the session has dead, since the last line
 	Clock::time_point deadHitLogged{};
@@ -2632,6 +2680,8 @@ void Server::Run()
 	std::size_t       notRunnersHitsDropped = 0;  // hits on stand-ins by an NPC the reporter doesn't run, since the last line
 	Clock::time_point downTakeoverLogged{};
 	std::size_t       downTakeoversRefused = 0;  // takeovers of an NPC down in its runner's game refused (handleClaims), since the last line
+	Clock::time_point talkTakeoverLogged{};
+	std::size_t       talkTakeoversRefused = 0;  // takeovers of an NPC its runner's player talks to refused (handleClaims), since the last line
 	Clock::time_point farClaimLogged{};
 	std::size_t       farClaimsRefused = 0;  // claims from far from where another game has the NPC refused (handleClaims), since the last line
 	Clock::time_point hitBudgetLogged{};
@@ -3114,9 +3164,23 @@ void Server::Run()
 		// any other game is from before it learnt who runs the NPC now: a takeover by a friend's hit, granted while the
 		// game that had run it sent its last report. Passed on, it set the new runner's NPC back to that older health,
 		// undoing the very hit that took it over (and the runner then shared that as where it stood): the hit healed.
+		// Except the word of the game a takeover took it from, for a moment after (TakeoverWord): what it dealt since its
+		// last report reached nobody else, so it goes to the new runner alone, whose game only takes off what it says the
+		// NPC lost beyond its own reading (src/game/HandOverWord.h). Not kept for joiners, nor passed on to anyone else.
 		if (!spawn && owner != actorOwners.end() && owner->second.playerId != a_player.id) {
+			const auto now = Clock::now();
+			if (const auto key = takeoverWords.Forward(health->refId, a_player.id, owner->second.playerId, now) ? keyOfPlayer(owner->second.playerId) : 0; key != 0) {
+				++takeoverWordsSent;
+				if (now - takeoverWordLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+					takeoverWordLogged = now;
+					log(std::format("server: health of {:08X} from player {}, who ran it until it was taken over, sent to player {} alone ({:.3f}; {} since the last such line)",
+						health->refId, a_player.id, owner->second.playerId, health->health, std::exchange(takeoverWordsSent, 0)));
+				}
+				send(key, Protocol::Encode(*health, a_out), true);
+				return;
+			}
 			++staleHealthDropped;
-			if (const auto now = Clock::now(); now - staleHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+			if (now - staleHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
 				staleHealthLogged = now;
 				log(std::format("server: health of {:08X} from player {} not passed on: player {} runs it ({} since the last such line)", health->refId, a_player.id,
 					owner->second.playerId, std::exchange(staleHealthDropped, 0)));
@@ -3821,7 +3885,9 @@ void Server::Run()
 	//   stood that one up again. Scribe Haylen, knocked down in the host's game, was taken over by the joiner's ghoul's blow
 	//   that took its copy down there too (a claim for a kill: CopyHealth::After), and lay down in the host's game for
 	//   minutes while she stood and fought in the joiner's (rig, 2026-12-04). Its runner keeps it till it is up (NpcSync
-	//   hands it to nobody either); the hitter's claim still notes them fighting it, and their hits reach it as damage.
+	//   hands it to nobody either); the hitter's claim still notes them fighting it, and their hits reach it as damage;
+	// - nobody takes over one its runner's player talks to (their status names it), with a companion claim neither, until
+	//   that conversation is over.
 	const auto ownedBy = [&](std::uint32_t a_playerId) {
 		return static_cast<std::size_t>(std::ranges::count_if(actorOwners, [&](const auto& a_entry) { return a_entry.second.playerId == a_playerId; }));
 	};
@@ -3985,6 +4051,19 @@ void Server::Run()
 							a_player.id, claim.refId, it->second.playerId, std::exchange(downTakeoversRefused, 0)));
 					}
 				}
+			} else if (const auto runner = reason != Reason::kUnowned ? playerById(it->second.playerId) : nullptr;
+					   runner && runner->status && runner->status->talkingTo == claim.refId && now - runner->statusAt <= TALK_STATUS_STALE) {
+				// Its runner's player talks to it (their status names it, as TalkOwner reads it): nobody takes it over, by a hit,
+				// a talk or a companion claim, until that conversation is over. Moved mid-conversation, its AI started over in the
+				// taker's game, out of the conversation's scene, and the talker was left with a speaker that is a copy with no
+				// AI: no line came and no answer could be given (a joiner held in Codsworth's conversation for six minutes).
+				// A status not heard for TALK_STATUS_STALE (a game that hung) holds nothing.
+				++talkTakeoversRefused;
+				if (now - talkTakeoverLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+					talkTakeoverLogged = now;
+					log(std::format("server: player {}'s takeover of {:08X} refused: player {}, whose game runs it, is talking to it ({} refused since the last such line)",
+						a_player.id, claim.refId, it->second.playerId, std::exchange(talkTakeoversRefused, 0)));
+				}
 			} else if (reason == Reason::kCompanion) {
 				grant = it->second.reason != Reason::kCompanion || owns;
 			} else if (reason == Reason::kInteract) {
@@ -3994,6 +4073,7 @@ void Server::Run()
 				if (it != actorOwners.end()) {
 					npcEquipment.erase(claim.refId);  // the old runner's gear report; the new one reports its own
 					noteRan(it->second.playerId, claim.refId, now);
+					takeoverWords.Granted(claim.refId, it->second.playerId, a_player.id, now);  // its last word goes to the new runner
 				}
 				actorOwners[claim.refId] = { a_player.id, reason, now };
 				changed.push_back({ claim.refId, a_player.id });
@@ -4739,6 +4819,14 @@ void Server::Run()
 			send(a_player.key, Protocol::Encode(answer), true);
 		} else if (companionBook.Dismiss(report->refId, a_player.id, changes)) {
 			log(std::format("server: player {} let {:08X} go", a_player.id, report->refId));
+			// Its game may run it still, but no longer as a companion. It is a plain runner now, so the next recruit's companion
+			// claim takes it over even when that claim comes before the recruit's report, and a friend's talk or hit may take it
+			// over as any NPC's. Kept as a companion's, it refused such an early claim, and NpcClaims::COMPANION_BACKOFF then held the
+			// new owner's game back from its companion for 15 s (the host's took Nick only after 5 s and more on the rig).
+			if (const auto ran = actorOwners.find(report->refId); ran != actorOwners.end() && ran->second.playerId == a_player.id &&
+				ran->second.reason == Protocol::ClaimReason::kCompanion) {
+				ran->second.reason = Protocol::ClaimReason::kUnowned;
+			}
 		}
 		tellCompanions(changes, report->recruited ? a_player.key : 0);  // a recruit's reporter had its answer; a dismissal's hears it free with everyone
 	};
@@ -5290,6 +5378,7 @@ void Server::Run()
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;
 		a_player.status = *status;
+		a_player.statusAt = Clock::now();
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
 			updateSessionLevel(0);
@@ -5405,7 +5494,40 @@ void Server::Run()
 			return;
 		}
 		activation->playerId = a_player.id;
-		broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+		if (!Protocol::IsRuntimeRef(activation->refId)) {
+			broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+			return;
+		}
+		// A press on a copy of someone's built piece (src/game/BuiltUse.h), named by the key the session keeps the piece
+		// under: to the builder's game alone, which presses its own piece. Never one of the sender's own (their game uses
+		// it itself), one the session doesn't keep as built, or one of another world of the builder's (WorkshopStore::
+		// BuilderFor names it so to them: their game has nothing of it).
+		const auto key = activation->builder;
+		if (key == Protocol::BUILT_ELSEWHERE || WorkshopStore::PlayerOf(key) == a_player.id || !workshop.Built().contains({ key, activation->refId })) {
+			return;
+		}
+		Player* const builder = playerById(WorkshopStore::PlayerOf(key));
+		if (!builder || !builder->welcomed) {
+			return;
+		}
+		activation->builder = workshop.BuilderFor({ key, activation->refId }, builder->id, builder->characterKnown ? drops.CharacterOf(builder->id) : 0);
+		if (activation->builder != builder->id) {
+			return;
+		}
+		send(builder->key, Protocol::Encode(*activation, Protocol::MessageType::kActivation), true);
+	};
+
+	// The open state of a player's own switches and built doors: passed on as theirs, and not kept (their game sends all of
+	// them again when someone joins, and now and then). Their copies in each other game are set so (src/game/BuiltUse.h).
+	const auto handleBuiltStates = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto states = Protocol::DecodeBuiltStates(a_data);
+		if (!states) {
+			return;
+		}
+		relayOwnPieces(a_player, *states, Protocol::MessageType::kBuiltStates);
 	};
 
 	// A loose object in the player's hands (ObjectMovers: the first grab wins). Refused, they are told who holds it, so
@@ -6601,6 +6723,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportWorkshopPower:
 			handleWorkshopPower(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltStates:
+			handleBuiltStates(a_player, a_data);
 			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);

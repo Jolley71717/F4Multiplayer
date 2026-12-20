@@ -649,37 +649,13 @@ namespace RadiantSync
 			return found;
 		}
 
-		// A script variable of the object by name (PlayerIsWaiting is one, not a property): the object's variables hold its
-		// types' in turn, the oldest parent's first.
-		RE::BSScript::Variable* VariableOf(RE::BSScript::Object& a_object, std::string_view a_name)
-		{
-			std::vector<const RE::BSScript::ObjectTypeInfo*> chain;
-			for (const RE::BSScript::ObjectTypeInfo* type = a_object.type.get(); type; type = type->GetParent()) {
-				chain.insert(chain.begin(), type);
-			}
-			const std::string plain{ a_name };
-			const std::string mangled = std::format("::{}_var", a_name);
-			std::uint32_t     offset = 0;
-			for (const auto type : chain) {
-				const auto infos = type->GetVariableIter();
-				for (std::uint32_t i = 0; infos && i < type->GetNumVariables(); ++i) {
-					const char* name = infos[i].name.c_str();
-					if (name && (_stricmp(name, plain.c_str()) == 0 || _stricmp(name, mangled.c_str()) == 0)) {
-						return std::addressof(a_object.variables[offset + i]);
-					}
-				}
-				offset += type->GetNumVariables();
-			}
-			return nullptr;
-		}
-
 		// The reference in the alias of the quest that a script's ReferenceAlias property names (a_property), or null: the
 		// property's script object is matched to the quest's own aliases by its VM handle. Nothing is made in the VM.
 		RE::NiPointer<RE::TESObjectREFR> AliasRefOf(RE::TESQuest* a_quest, RE::BSScript::Object& a_script, std::string_view a_property)
 		{
 			const auto game = RE::GameVM::GetSingleton();
 			const auto vm = game ? game->GetVM() : nullptr;
-			const auto property = VariableOf(a_script, a_property);
+			const auto property = Papyrus::Variable(a_script, a_property);
 			if (!vm || !a_quest || !property || !property->is<RE::BSScript::Object>()) {
 				return {};
 			}
@@ -709,7 +685,7 @@ namespace RadiantSync
 				if (!script) {
 					continue;
 				}
-				const auto owned = VariableOf(*script, RadiantRules::OWNED_VARIABLE);
+				const auto owned = Papyrus::Variable(*script, RadiantRules::OWNED_VARIABLE);
 				const auto workshop = AliasRefOf(a_quest, *script, RadiantRules::OWNED_WORKSHOP);
 				if (!owned || !owned->is<bool>() || !workshop) {
 					if (ownedUnread.insert(a_quest->GetFormID()).second) {
@@ -746,15 +722,15 @@ namespace RadiantSync
 			if (!script) {
 				return std::nullopt;
 			}
-			const auto preston = VariableOf(*script, RadiantRules::INTRO_PRESTON);
-			const auto radio = VariableOf(*script, RadiantRules::INTRO_RADIO);
+			const auto preston = Papyrus::Variable(*script, RadiantRules::INTRO_PRESTON);
+			const auto radio = Papyrus::Variable(*script, RadiantRules::INTRO_RADIO);
 			if (!preston || !preston->is<bool>() || !radio || !radio->is<bool>()) {
 				return std::nullopt;
 			}
 			IntroVars                 out{ std::move(script), preston, radio, std::nullopt };
 			RadiantRules::IntroStages marks{};
 			for (std::size_t i = 0; i < RadiantRules::INTRO_STAGES.size(); ++i) {
-				const auto mark = VariableOf(*out.script, RadiantRules::INTRO_STAGES[i]);
+				const auto mark = Papyrus::Variable(*out.script, RadiantRules::INTRO_STAGES[i]);
 				if (!mark || !mark->is<std::int32_t>()) {
 					return out;
 				}
@@ -921,7 +897,7 @@ namespace RadiantSync
 
 		std::optional<SettlersGroup> SettlersGroupOf(RE::BSScript::Object& a_script)
 		{
-			const auto groups = VariableOf(a_script, RadiantRules::RE_DEAD_GROUPS);
+			const auto groups = Papyrus::Variable(a_script, RadiantRules::RE_DEAD_GROUPS);
 			if (!groups || !groups->is<RE::BSScript::Array>()) {
 				return std::nullopt;
 			}
@@ -1082,7 +1058,7 @@ namespace RadiantSync
 		{
 			const bool first = !attacksHeld.contains(a_quest->GetFormID());
 			const auto script = ScriptOf(a_quest, RadiantRules::ATTACK_SCRIPT);
-			const auto waiting = script ? VariableOf(*script, RadiantRules::ATTACK_WAITING) : nullptr;
+			const auto waiting = script ? Papyrus::Variable(*script, RadiantRules::ATTACK_WAITING) : nullptr;
 			if (!waiting || !waiting->is<bool>()) {
 				if (attacksHeld.insert(a_quest->GetFormID()).second) {
 					REX::WARN("RadiantSync: {:08X} '{}': no {}.{} to hold its own attack back with", a_quest->GetFormID(), QuestName(a_quest), RadiantRules::ATTACK_SCRIPT,
@@ -1126,7 +1102,7 @@ namespace RadiantSync
 		{
 			LetSettlersGo(a_quest);
 			const auto script = ScriptOf(a_quest, RadiantRules::ATTACK_SCRIPT);
-			const auto waiting = script ? VariableOf(*script, RadiantRules::ATTACK_WAITING) : nullptr;
+			const auto waiting = script ? Papyrus::Variable(*script, RadiantRules::ATTACK_WAITING) : nullptr;
 			if (!waiting || !waiting->is<bool>()) {
 				return;
 			}
