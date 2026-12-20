@@ -1532,9 +1532,48 @@ public static class ImodScan
 // file is never switched on.
 public static class ParentScan
 {
-    // the game's own plugins in load order, as Official.h names them, and the archive that holds each one's scripts
-    public static readonly string[] FILES = { "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm" };
+    // the game's own plugins in load order, as Official.h names them, and the archive that holds each one's scripts. The
+    // masters come first, so their indexes never move; -DisabledParents (Run) adds the installed Creations after them
+    // (AddCreations).
+    public static readonly string[] MASTER_FILES = { "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm" };
+    public static string[] FILES = MASTER_FILES;
     static string ScriptArchive(string a_esm) { return a_esm == "Fallout4.esm" ? "Fallout4 - Misc.ba2" : Path.GetFileNameWithoutExtension(a_esm) + " - Main.ba2"; }
+
+    // The light plugins among FILES (lower case): their own form IDs are the last 12 bits (Key).
+    static readonly HashSet<string> lightFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    // Bethesda's Creations installed in a_data, as the game tells them (src/game/OfficialFiles.h): the plugins named in
+    // Fallout4.ccc in the game's folder, in its order, that are in Data. Added to FILES after the masters; each one's
+    // scripts are in "<name> - Main.ba2" as an add-on's. A plugin is light when it is an .esl or its header has the light
+    // flag (0x200), as the game reads it.
+    public static void AddCreations(string a_data)
+    {
+        var list = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(a_data).TrimEnd('\\', '/')), "Fallout4.ccc");
+        var files = new List<string>(MASTER_FILES);
+        if (File.Exists(list))
+            foreach (var line in File.ReadAllLines(list))
+            {
+                var name = line.Trim();
+                if (name.Length == 0 || files.Contains(name, StringComparer.OrdinalIgnoreCase) || !File.Exists(Path.Combine(a_data, name))) continue;
+                files.Add(name);
+            }
+        FILES = files.ToArray();
+        foreach (var file in FILES)
+        {
+            var path = Path.Combine(a_data, file);
+            if (file.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) { lightFiles.Add(file); continue; }
+            if (!File.Exists(path)) continue;
+            using (var s = File.OpenRead(path))
+            {
+                var head = new byte[12];
+                if (s.Read(head, 0, 12) == 12 && Encoding.ASCII.GetString(head, 0, 4) == "TES4" && (BitConverter.ToUInt32(head, 8) & 0x200) != 0) lightFiles.Add(file);
+            }
+        }
+    }
+
+    // A form ID as its own file numbers it: a light plugin's last 12 bits (the game's +2F91C0, ID 2192549, puts its light
+    // index above them), any other's last 24.
+    static uint Own(uint a_id, string a_file) { return a_id & (lightFiles.Contains(a_file) ? 0xFFFu : 0xFFFFFFu); }
 
     static readonly HashSet<string> PLACED = new HashSet<string> { "REFR", "ACHR", "PGRE", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PHZD" };
     static readonly HashSet<string> SKIP = new HashSet<string> { "LAND", "NAVM", "NAVI", "WRLD", "CELL", "IMAD", "LSCR" };
@@ -1712,7 +1751,7 @@ public static class ParentScan
         string file = high < a_masters.Count ? a_masters[high] : a_self;
         int index = Array.FindIndex(FILES, f => f.Equals(file, StringComparison.OrdinalIgnoreCase));
         if (index < 0) return 0xFFFFFFFF;
-        return (uint)index << 24 | (a_id & 0xFFFFFF);
+        return (uint)index << 24 | Own(a_id, file);
     }
 
     // ---------------- VMAD ----------------
@@ -2442,6 +2481,8 @@ public static class ParentScan
     {
         var report = new StringBuilder();
         var scanned = new List<string>();
+        AddCreations(a_data);
+        report.AppendLine("# Creations installed (Fallout4.ccc): " + (FILES.Length > MASTER_FILES.Length ? string.Join(", ", FILES.Skip(MASTER_FILES.Length).Select(f => f + (lightFiles.Contains(f) ? " (light)" : "")).ToArray()) : "none"));
         LoadFiles(a_data, report, scanned);
         foreach (var s in scripts.Values) foreach (var f in s.Funcs) { summaries[f] = new HashSet<int>(); foreach (var i in f.Code) if (i.Op == 29 && i.Args.Count > 0) setByAnyone.Add(i.Args[0]); }
         for (int pass = 0; pass < 12; pass++)
@@ -2536,11 +2577,11 @@ public static class ParentScan
         h.AppendLine("// there whatever a friend's game runs (EnableChain::Verdict::kStoryTurnsOff). Gun Run's marker (000C3D6F,");
         h.AppendLine("// MirelurkQuestEnabler) is only ever turned on, so it is not here.");
         h.AppendLine("// Scanned (COVERED): " + string.Join(", ", scanned.ToArray()) + ". A parent from an official file it");
-        h.AppendLine("// didn't read (an add-on not installed where it ran) is never switched on (EnableChain::Verdict::kNotCovered).");
+        h.AppendLine("// didn't read (an add-on or a Creation not installed where it ran) is never switched on (EnableChain::Verdict::kNotCovered).");
         h.AppendLine(string.Format("// Of their {0} enable parents, {1} are here, {2} of them off in their plugin.", children.Count, table.Count, offInPlugin));
         h.AppendLine("namespace DisabledParents");
         h.AppendLine("{");
-        h.AppendLine("\t// The game's own plugins, as Official.h names them, in their usual load order; an entry's file is its index here.");
+        h.AppendLine("\t// The game's own plugins, as Official.h names them: the masters in their usual load order, then the Creations installed where\n\t// the scan ran (Fallout4.ccc's order). An entry's file is its index here.");
         h.AppendLine("\tinline constexpr std::array<std::string_view, " + FILES.Length + "> FILES{ " + string.Join(", ", FILES.Select(f => "\"" + f + "\"").ToArray()) + " };");
         h.AppendLine();
         h.AppendLine("\t// The plugins the scan read, with their scripts: the table says nothing of any other's references.");
@@ -2549,7 +2590,7 @@ public static class ParentScan
         h.AppendLine("\tstruct Entry");
         h.AppendLine("\t{");
         h.AppendLine("\t\tstd::uint8_t  file;  // FILES");
-        h.AppendLine("\t\tstd::uint32_t id;    // the form id in its file, without a load order's index");
+        h.AppendLine("\t\tstd::uint32_t id;    // the form id in its file, without a load order's index (a light plugin's: its last 12 bits)");
         h.AppendLine("\t};");
         h.AppendLine();
         h.AppendLine("\t// Sorted by file and id. Each: its editor id, whether its plugin has it off, how many references name it as their");
@@ -2605,8 +2646,8 @@ public static class ParentScan
         h.AppendLine("\t\treturn file < FILES.size() && std::ranges::find(COVERED, FILES[file]) != COVERED.end();");
         h.AppendLine("\t}");
         h.AppendLine();
-        h.AppendLine("\t// Whether a script of the game's own turns off the reference a_id (its form id; its load order's index is ignored)");
-        h.AppendLine("\t// that the plugin a_file made.");
+        h.AppendLine("\t// Whether a script of the game's own turns off the reference a_id that the plugin a_file made: its form id in that file");
+        h.AppendLine("\t// (Official::LocalId: a light plugin's last 12 bits; a full plugin's load order index is ignored).");
         h.AppendLine("\tconstexpr bool Contains(std::string_view a_file, std::uint32_t a_id)");
         h.AppendLine("\t{");
         h.AppendLine("\t\tconst auto file = FileIndex(a_file);");
