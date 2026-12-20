@@ -108,7 +108,7 @@ walkto host 000022CB 0.8 120 60
 dc host pad stick l 0 0 300
 wait 2
 until host status 'interior=false' 3
-dc host turnto 000022CB 300
+dc host turnto 000022CB 300 aim
 wait 1
 dc host pad button a -- a real press at the office's door
 wait 10
