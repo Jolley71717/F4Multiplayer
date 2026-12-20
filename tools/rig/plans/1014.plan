@@ -112,11 +112,13 @@ enduntil
 until vm 'wsuse $LC' 'wantPowered=yes' 10
 wait 2
 enduntil
-walkto vm $SC 0.8 120 60
+walkto vm $SC 0.8 60 60 -- closer than the other pieces: from 117 units out (block A, 2026-12-20) the press never reached the switch copy
 dc vm pad stick l 0 0 300
 wait 1
+until vm 'controls' 'pick=$SC' 10 -- set-up check: the crosshair is on the switch copy before the press (1006's bench check)
 dc vm turnto $SC 300
 wait 1
+enduntil
 dc vm pad button a -- a real press on the friend's copy of the host's switch
 wait 2
 dc vm pad unplug
