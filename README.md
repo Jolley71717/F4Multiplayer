@@ -119,6 +119,14 @@ release after SignPath accepts the project.
 
 Privacy: see [Privacy](#privacy). Uninstalling: see [INSTALL.md](dist/INSTALL.md#uninstalling).
 
+## Supporters
+
+This project is free and always will be. If you'd like to help keep it going, you can sponsor it on [GitHub Sponsors](https://github.com/sponsors/Jolley71717) or donate through [PayPal](https://www.paypal.com/donate/?hosted_button_id=BY3XE6ENUHJLG). Thank you.
+
+Sponsors at $3 a month or more can have their name listed here.
+
+No one yet. Yours could be the first name here.
+
 ## License
 
 GPL-3.0-or-later with the Modding and Linking exceptions; see [LICENSE](LICENSE) and [EXCEPTIONS](EXCEPTIONS).
