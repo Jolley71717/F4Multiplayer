@@ -7130,7 +7130,7 @@ which calls `Workshop::IsPowered`, +382530, ID 2194916) says no for a reference 
 workbench, which no copy has. So a friend's copy stood still, whatever was wired to the piece, and an elevator's button on
 a copy only said the elevator needs power.
 
-**What it uses and makes.** Until 0.33.0 a container change was reported only when our player was one side of it. A
+**What it uses and makes.** Until 0.34.0 a container change was reported only when our player was one side of it. A
 builder's script takes its materials with `RemoveComponents` or `RemoveItem`, so the session never heard, and a friend's
 copy went on showing them. The friend could take them out (the server's book agreed that they were there) and hand them
 back, and the owner made ammo of them again, without end. Now every change at a container our player built that no player

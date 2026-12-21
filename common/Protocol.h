@@ -208,7 +208,7 @@ namespace Protocol
 	// says it is back. New message ids only, no welcome bytes, no session layout change.
 	// Also in 0.33.0, the pieces on a power armor frame a game made and shares as a spawn go with it (kReportFrameKit 215,
 	// kFrameKit 216, FrameKit), so every copy shows the suit. New message ids only.
-	// Also in 0.33.0, a built machine's animation goes to its copies (kReportBuiltAnims 217, kBuiltAnims 218, BuiltAnims),
+	// 0.34.0: a built machine's animation goes to its copies (kReportBuiltAnims 217, kBuiltAnims 218, BuiltAnims),
 	// and a press on a part a machine's script placed at it (an elevator's button) names the part's base (BuiltWant::kPart,
 	// Activation::part, on the wire for that want alone).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
@@ -447,7 +447,7 @@ namespace Protocol
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
-		kReportBuiltAnims = 217,       // the animation events the sender's own built machines were last given by their scripts (BuiltAnims; 0.33.0)
+		kReportBuiltAnims = 217,       // the animation events the sender's own built machines were last given by their scripts (BuiltAnims; 0.34.0)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
@@ -537,7 +537,7 @@ namespace Protocol
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
-		kBuiltAnims = 218,        // the same of another player's machines in their game (BuiltAnims): their copies here are given them (0.33.0)
+		kBuiltAnims = 218,        // the same of another player's machines in their game (BuiltAnims): their copies here are given them (0.34.0)
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
@@ -1689,7 +1689,7 @@ namespace Protocol
 		kPress = 0,
 		kOpen = 1,
 		kClosed = 2,
-		kPart = 3,  // press the part of the piece whose base is Activation::part (0.33.0)
+		kPart = 3,  // press the part of the piece whose base is Activation::part (0.34.0)
 	};
 
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives

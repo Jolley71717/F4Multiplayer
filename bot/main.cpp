@@ -23,6 +23,8 @@
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
 //           [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recorded path instead of the circle,
 //                               Replay.h; with offset, moved so it starts at --x --y --z)
+//           [--take-back ITEMHEX:COUNT:SECONDS]  (that long after hearing of COUNT of the item put in a container a player
+//           built, asks to take them all out again, as a friend whose copy still showed them would)
 //           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
 //                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
 //                               ITEM is a base in hex or core:HEX; FrameArgs.h)
@@ -161,6 +163,12 @@ int main(int argc, char* argv[])
 	std::uint32_t lootContainer = 0;  // take lootCount of lootItem from this container once welcomed
 	std::uint32_t lootItem = 0;
 	std::int32_t  lootCount = 0;
+	// --take-back: the item, how many and how long after the put; the container it went in and when, once heard.
+	std::uint32_t takeBackItem = 0;
+	std::int32_t  takeBackCount = 0;
+	int           takeBackAfter = 0;
+	std::optional<Protocol::ContainerChange>             takeBackFrom;
+	std::optional<std::chrono::steady_clock::time_point> takeBackHeard;
 	float         healthValue = 0;
 	Protocol::WorldRequest world;  // what our "world" already has (--session, --from)
 	// --flood: made-up references reported, one after another, from floodFrom on.
@@ -260,6 +268,13 @@ int main(int argc, char* argv[])
 			     ParseNumber(value.substr(0, first), lootContainer, 16) &&
 			     ParseNumber(value.substr(first + 1, second - first - 1), lootItem, 16) &&
 			     ParseNumber(value.substr(second + 1), lootCount);
+		} else if (key == "--take-back") {
+			// item:count:seconds, hex:decimal:decimal
+			const auto first = value.find(':');
+			const auto second = value.find(':', first + 1);
+			ok = first != std::string_view::npos && second != std::string_view::npos && ParseNumber(value.substr(0, first), takeBackItem, 16) &&
+			     ParseNumber(value.substr(first + 1, second - first - 1), takeBackCount) && ParseNumber(value.substr(second + 1), takeBackAfter) && takeBackItem != 0 &&
+			     takeBackCount > 0 && takeBackAfter >= 0;
 		} else if (key == "--health-ref") {
 			ok = ParseNumber(value, healthRef, 16);
 		} else if (key == "--health") {
@@ -508,6 +523,15 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeIndexedContainerChange(data)) {
 							std::cout << "container changed #" << msg->index << " by player " << msg->playerId << ": " << std::hex << msg->change.container << " item "
 									  << msg->change.item << std::dec << " count " << msg->change.count << std::endl;
+							if (takeBackItem != 0 && !takeBackHeard && msg->change.item == takeBackItem && msg->change.count >= takeBackCount && Protocol::IsBuiltHolder(msg->change)) {
+								takeBackFrom = msg->change;
+								takeBackHeard = std::chrono::steady_clock::now();
+							}
+						}
+						break;
+					case Protocol::MessageType::kStorageRefused:
+						if (const auto msg = Protocol::DecodeStorageRefusal(data)) {
+							std::cout << "container change refused: " << std::hex << msg->container << " item " << msg->item << std::dec << " count " << msg->count << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRefPickedUp:
@@ -688,6 +712,12 @@ int main(int argc, char* argv[])
 			continue;
 		}
 
+		if (welcomed && takeBackFrom && takeBackHeard && now - *takeBackHeard >= std::chrono::seconds(takeBackAfter)) {
+			const Protocol::ContainerChange take{ takeBackFrom->container, takeBackItem, -takeBackCount, takeBackFrom->builder };
+			std::cout << "asking for the " << takeBackCount << " of " << std::hex << takeBackItem << " put in " << take.container << std::dec << " back" << std::endl;
+			Net::Send(peer, Protocol::Encode(take, Protocol::MessageType::kReportContainer), true);
+			takeBackFrom.reset();
+		}
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change
 		if (welcomed && frame && frameKitLater && frameSharedAt && now - *frameSharedAt >= std::chrono::seconds(frameKitLater->seconds)) {
 			Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, frameKitLater->kit }, Protocol::MessageType::kReportFrameKit), true);
