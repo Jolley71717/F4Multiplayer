@@ -143,6 +143,11 @@ namespace NpcSync
 	// attaches around ours. Not during a loading screen. Where a friend's frame is shown (Spawns' copies).
 	[[nodiscard]] bool InSight(const RemoteEdits::Spot& a_spot);
 
+	// Our player put something into a container our game made at runtime (the container-changed event, any thread). One
+	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
+	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
+	void OnPlayerPutInMade(std::uint32_t a_container);
+
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);
 

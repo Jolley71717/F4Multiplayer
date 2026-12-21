@@ -414,3 +414,81 @@ TEST("frame loans: a return naming a spot far off or elsewhere is put where its 
 		CHECK(back.worldspace == 0);
 	}
 }
+
+namespace
+{
+	auto KitOn(std::uint32_t a_id, std::vector<Protocol::LentItem> a_kit)
+	{
+		return Protocol::Encode(Protocol::FrameKit{ 0, a_id, std::move(a_kit) }, MT::kReportFrameKit);
+	}
+
+	std::vector<Protocol::FrameKit> Kits(const Packets& a_packets)
+	{
+		return Decoded(a_packets, MT::kFrameKit, [](auto a_data) { return Protocol::DecodeFrameKit(a_data); });
+	}
+}
+
+TEST("frame kits: the pieces on a frame its owner's game made reach everyone else, under the owner's id")
+{
+	Session s;
+	s.f.fake->Deliver(1, KitOn(SPAWN, Kit()));
+	CHECK(Kits(Received(s.f, 1)).empty());  // never back to the owner
+	for (const PeerId peer : { 2, 3 }) {
+		const auto kits = Kits(Received(s.f, peer));
+		REQUIRE(kits.size() == 1);
+		CHECK(kits[0] == (Protocol::FrameKit{ s.alice, SPAWN, Kit() }));
+	}
+	// A piece taken off follows: the kit sent again, now with nothing on it.
+	s.f.fake->Deliver(1, KitOn(SPAWN, {}));
+	const auto bare = Kits(Received(s.f, 2));
+	REQUIRE(bare.size() == 1);
+	CHECK(bare[0].kit.empty());
+}
+
+TEST("frame kits: a kit for a frame its sender does not share, or that nobody shares, goes nowhere")
+{
+	Session s;
+	s.f.fake->Deliver(2, KitOn(SPAWN, Kit()));   // Bob's game for Alice's frame
+	s.f.fake->Deliver(2, KitOn(SPAWN2, Kit()));  // a spawn never granted
+	for (const PeerId peer : { 1, 2, 3 }) {
+		CHECK(Kits(Received(s.f, peer)).empty());
+	}
+	const auto dave = JoinAs(s.f, 4, "Dave");
+	CHECK(dave != 0);
+	CHECK(Kits(Received(s.f, 4)).empty());
+}
+
+TEST("frame kits: one who joins later hears the latest kit after the frame's spawn, and none once the frame is let go")
+{
+	Session s;
+	s.f.fake->Deliver(1, KitOn(SPAWN, Kit()));
+	s.f.fake->Deliver(1, KitOn(SPAWN, { Kit()[1] }));  // the piece taken off again: only the core left
+	Clear(s.f, { 1, 2, 3 });
+
+	JoinAs(s.f, 4, "Dave");
+	const auto daveGot = Received(s.f, 4);
+	const auto spawned = std::ranges::find_if(daveGot, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
+	const auto kit = std::ranges::find_if(daveGot, [](const auto& a_packet) { return a_packet[0] == Type(MT::kFrameKit); });
+	REQUIRE(spawned != daveGot.end());
+	REQUIRE(kit != daveGot.end());
+	CHECK(spawned < kit);
+	const auto kits = Kits(daveGot);
+	REQUIRE(kits.size() == 1);
+	CHECK(kits[0] == (Protocol::FrameKit{ s.alice, SPAWN, { Kit()[1] } }));
+
+	s.f.fake->Deliver(1, Protocol::EncodeRelease({ SPAWN }));  // Alice's game let go of its frame
+	Clear(s.f, { 1, 2, 3, 4 });
+	JoinAs(s.f, 5, "Erin");
+	CHECK(Kits(Received(s.f, 5)).empty());
+}
+
+TEST("frame kits: a frame shared afresh under its old id starts with no kit until its owner sends one")
+{
+	Session s;
+	s.f.fake->Deliver(1, KitOn(SPAWN, Kit()));
+	s.f.fake->Deliver(1, Protocol::EncodeRelease({ SPAWN }));
+	s.f.fake->Deliver(1, Frame(SPAWN));
+	Clear(s.f, { 1, 2, 3 });
+	JoinAs(s.f, 4, "Dave");
+	CHECK(Kits(Received(s.f, 4)).empty());
+}

@@ -1652,6 +1652,11 @@ namespace WorldSync
 				if (count <= 0 || count > Protocol::MAX_ITEM_COUNT) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				// Into a container our game made: maybe a piece on a power armor frame of ours, which then shows in friends'
+				// games with its pieces (NpcSync tells on the main thread).
+				if (a_event.oldContainerFormID == PLAYER_REF_ID && Protocol::IsSpawnRef(a_event.newContainerFormID)) {
+					NpcSync::OnPlayerPutInMade(a_event.newContainerFormID);
+				}
 				// A plugin's reference, or one our game made at runtime that may be a container a player built (BuiltHolders:
 				// LootSync::Report keeps only those of the runtime ones, on the main thread).
 				const auto holder = [](std::uint32_t a_id) { return IsShareableRef(a_id) || Protocol::IsBuiltHolderRef(a_id); };
