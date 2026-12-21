@@ -38,6 +38,7 @@
 #include "game/LogPace.h"
 #include "game/LootScope.h"
 #include "game/LootSync.h"
+#include "game/MachineShare.h"
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
 #include "game/SessionDeaths.h"
