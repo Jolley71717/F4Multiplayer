@@ -78,6 +78,13 @@ namespace Equipment
 		constexpr REL::ID UPDATE_3D_MODEL{ 2231882 };          // AIProcess::Update3dModel(Actor*, bool) (+D02600)
 		constexpr REL::ID REMOVE_EXTRA{ 2190971 };             // ExtraDataList::RemoveExtra(uchar), as the switch-in removes its preload extra
 		constexpr REL::ID SET_OWNER{ 2202623 };               // TESObjectREFR::SetOwner(TESForm*) (+562380)
+		// (TaskQueueInterface*, TESObjectREFR*, uchar, void*, uchar, uchar) (+C4B890): queues task 0x6A for the frame, which the
+		// queue's unpack (+C4D320) runs as PowerArmor_SyncFurnitureVisualsToInventory(frame, the uchar, the pointer, ...)
+		// (+98C470, ID 2219453), the frame's 3D given the pieces it holds. Called on the queue's own thread, or with the queue
+		// off, it runs at once instead.
+		// The engine's own put-a-piece-on-a-frame (+988CD0, ID 2219433, from the container menu's transfers) queues it with
+		// the frame, 1 and no pointer as its last step, and so does the transfer of a power armor exit (+98D8C0).
+		constexpr REL::ID QUEUE_FRAME_VISUALS{ 2229293 };
 		// What the engine asks before it lets our player into furniture (see FrameUse.h).
 		constexpr REL::ID GET_MARKER_ENABLED{ 2198041 };      // TESFurniture::GetMarkerEnabled(uint) (+44C590)
 		constexpr REL::ID GET_MARKER_USER{ 2202566 };         // TESObjectREFR::GetMarkerUser(ActorHandle&, uint, bool) (+55EA40)
@@ -2241,6 +2248,42 @@ namespace Equipment
 		if (a_frame && IsPowerArmorFrame(a_frame->GetObjectReference()) && MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
 			InventoryStacks::MoveAll(a_frame);
 		}
+	}
+
+	void RedrawFramePieces(RE::TESObjectREFR* a_frame)
+	{
+		if (!a_frame || a_frame->IsDeleted() || !a_frame->Get3D() || !IsPowerArmorFrame(a_frame->GetObjectReference()) || !MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
+			return;
+		}
+		MainThread::Assert("Equipment::RedrawFramePieces");
+		const auto tasks = RE::TaskQueueInterface::GetSingleton();
+		if (!tasks) {
+			return;
+		}
+		// As +988CD0 queues it after a piece goes on a frame, with the frame, 1, no pointer and neither flag.
+		static REL::Relocation<void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, std::uint8_t, void*, std::uint8_t, std::uint8_t)> queue{ QUEUE_FRAME_VISUALS };
+		queue(tasks, a_frame, 1, nullptr, 0, 0);
+	}
+
+	std::vector<std::uint32_t> FramePieceBases(RE::TESObjectREFR* a_frame)
+	{
+		std::vector<std::uint32_t> bases;
+		const auto list = a_frame ? a_frame->inventoryList : nullptr;
+		if (!list) {
+			return bases;
+		}
+		RE::BSAutoReadLock l{ list->rwLock };
+		for (auto& entry : list->data) {
+			if (!entry.object || !IsPowerArmorPiece(entry.object) || IsFrameItem(entry.object)) {
+				continue;
+			}
+			for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+				for (std::uint32_t i = 0; i < stack->count && bases.size() < Protocol::MAX_LENT_ITEMS * 2; ++i) {
+					bases.push_back(entry.object->GetFormID());
+				}
+			}
+		}
+		return bases;
 	}
 
 	bool PowerArmorPreloadPending(RE::Actor* a_actor)

@@ -339,6 +339,12 @@ namespace Equipment
 	// is placed, it is drawn with them. Emptied again later, it is still drawn with them. Only a copy of ours. Main thread.
 	void FillFrameCopy(RE::TESObjectREFR* a_frame, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
 	void EmptyFrameCopy(RE::TESObjectREFR* a_frame);
+	// Has the engine draw what a frame copy of ours holds on its 3D again, as it does after a piece goes on a frame. A copy
+	// filled after its 3D loaded (FrameKit) is drawn with what it held then until this runs. Nothing for one with no 3D,
+	// which is drawn with what it holds as its 3D loads. Main thread.
+	void RedrawFramePieces(RE::TESObjectREFR* a_frame);
+	// The bases of the power armor pieces a frame holds, one entry for each piece (FrameKit::Holds). Main thread.
+	[[nodiscard]] std::vector<std::uint32_t> FramePieceBases(RE::TESObjectREFR* a_frame);
 	// Each frame: the watched climb's states logged as they change, and the frame's 3D dropped once the actor is switched
 	// in (as SwitchIntoPowerArmor does). Nothing when no climb is watched.
 	void ClimbFrame();

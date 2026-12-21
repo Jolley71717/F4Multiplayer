@@ -70,6 +70,9 @@ namespace
 		case MT::kPlayerLoading:
 			add(DecodeLoading(a_packet));
 			break;
+		case MT::kFrameKit:
+			add(DecodeFrameKit(a_packet));
+			break;
 		case MT::kPlayerStates:
 			if (const auto states = DecodePlayerStates(a_packet)) {
 				for (const auto& entry : states->players) {
