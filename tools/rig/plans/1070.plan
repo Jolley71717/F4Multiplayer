@@ -26,8 +26,8 @@ step setup
 need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
 dc host god on
 dc vm god on
-walk vm 4775 46966 150 350 90 soft -- the friend walks up to about 350 units from the mine
-walk host 4775 46966 150 700 90 soft -- the host to about 700 units from it, out of its reach
+walk vm 4775 46966 0.6 350 150 soft -- the friend walks up to about 350 units from the mine
+walk host 4775 46966 0.6 700 150 soft -- the host to about 700 units from it, out of its reach
 wait 3
 need host 'traps' '00181801' -- the host's game watches the mine
 need vm 'traps' '00181801' -- and the friend's
@@ -36,7 +36,7 @@ dc vm traps probe on
 
 # ---- 2. the host walks onto the mine --------------------------------------------------------------------------------------------
 step blow
-walk host 4775 46966 150 30 60 soft -- the host steps onto the mine
+walk host 4775 46966 0.6 30 60 soft -- the host steps onto the mine
 waitfor host 'Traps: 00181801 .*went off here: reported' 30 -- it went off in the host's game, and was reported
 wait 6
 dc host traps probe off
