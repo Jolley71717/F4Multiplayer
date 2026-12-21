@@ -227,10 +227,17 @@ enduntil
 
 # ---- 4. the host turns the switch back on: the friend's copies follow -----------------------------------------------------------
 step host-switch
+# From the side, across the wires: on 2026-12-21 the host came at the switch from the light's side, 59 units off, and four runs
+# found nothing under the crosshair. The switch stood at about -80167 89481 and the light east of it, so the wire between them ran
+# along the host's look; the friend's stand-in and the other pieces were off to the sides.
+walkrel vm host 400 180 60 soft -- the friend out of the way
+walk host -80167 89640 0.8 40 60 soft -- the host to the side of the switch where no wire runs
 walkto host $S 0.8 60 60 -- as near as the friend's (57 u): from 119 u the crosshair found nothing (15:2x run)
 dc host pad stick l 0 0 300
 wait 1
-dc host turnto $S 600 -- the walk ended backing up (off=179, 15:59 run): a level turn to face it first
+dc host pos -- where the host stands, for the record
+dc vm pos -- and the friend
+dc host turnto $S 600 -- a level turn to face it first
 wait 1
 aim host $S -- aimed by reference, each try a little off the middle, until crosshair names the switch (three runs on 2026-12-21 left pick=none after level-then-aim turns)
 press host $S pad button a -- a real press on the host's own switch, made only when the crosshair is on it
