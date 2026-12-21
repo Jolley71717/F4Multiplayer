@@ -255,6 +255,30 @@ namespace CompanionRules
 		int           attempt = 0;  // 1-based
 	};
 
+	// A refused recruit leaves our player with the companion they had (the restore). The game's own recruit dismisses the
+	// companion before it (read off the game's scripts): FollowersScript.SetCompanion, which each COM quest's stage 80
+	// runs, calls DismissDogmeatCompanion(True, False) and then, with a companion in the Companion alias,
+	// DismissCompanion(that one, True) (the dismiss message, and the settlement list if the player owns a workshop), which
+	// ends in ClearCompanion, before Companion.ForceRefTo(the recruit); SetDogmeatCompanion dismisses the Companion alias's
+	// the same way before DogmeatCompanion.ForceRefTo. So the old one is let go a moment before the recruit is held, in
+	// one look or two. A recruit first held within SWITCH_WINDOW of our letting go of a companion the server said was ours
+	// is taken for a switch, and that companion is its "previous". Refused, and its dismissal taken (the aliases let it
+	// go), the previous one is recruited again, RESTORE_DELAY later, the game's own way (Companions.cpp): with both
+	// aliases empty the game's recruit dismisses nobody, so no message or list is shown a second time. Not once the
+	// aliases hold anyone else (our player recruited another meanwhile), nor one the server says is another's now, nor
+	// after RESTORE_WAIT. The restored one is reported recruited as any recruit; if that is refused too (someone took it
+	// in between) it is dismissed, and nothing is restored after it: only one the server said was ours is ever a previous.
+	constexpr auto SWITCH_WINDOW = std::chrono::seconds(3);
+	constexpr auto RESTORE_DELAY = std::chrono::seconds(1);
+	constexpr auto RESTORE_WAIT = std::chrono::minutes(2);
+
+	struct Restore
+	{
+		std::uint32_t id = 0;    // the companion recruited again
+		Slot          slot = Slot::kCompanion;
+		std::uint32_t refused = 0;  // the refused recruit it gave way to
+	};
+
 	class Book
 	{
 	public:
@@ -267,7 +291,11 @@ namespace CompanionRules
 			if (!a_settled) {
 				return reports;
 			}
+			std::vector<std::uint32_t> fresh;  // first held at this look (a switch's recruit, maybe)
 			for (const auto& held : a_held) {
+				if (!recruited.contains(held.id) && !held.kept) {
+					fresh.push_back(held.id);
+				}
 				auto& entry = recruited[held.id];
 				// A refused one an alias now holds that its quest alone kept, or the other way: another hold, reported and
 				// judged afresh (a refused keep has nothing to dismiss; a refused alias hold is dismissed).
@@ -293,6 +321,13 @@ namespace CompanionRules
 				}
 				if (it->second.refused && !it->second.gaveUp && !it->second.kept) {
 					++dismissed;  // the dismissal took (or the player let them go themselves): either way our aliases are free of it
+					if (it->second.previous) {
+						restore = Pending{ { it->second.previous->id, it->second.previous->slot, it->first }, a_now + RESTORE_DELAY, a_now + RESTORE_WAIT };
+						++restoresDue;
+					}
+				}
+				if (it->second.ours && !it->second.kept) {
+					lastLetGo = LetGo{ it->first, it->second.slot, a_now };
 				}
 				reports.push_back({ it->first, false });
 				// Said let go: the server's word that it is ours is spent (its "free" follows). Another's word stays: a refused
@@ -313,6 +348,15 @@ namespace CompanionRules
 					it = owners.erase(it);
 				} else {
 					++it;
+				}
+			}
+			// A recruit first held within SWITCH_WINDOW of our letting go of one that was ours: the game's recruit dismissed
+			// that one first (see Restore). Its own let-go, if both came in this look, was noted just above.
+			for (const auto id : fresh) {
+				if (lastLetGo && lastLetGo->id != id && a_now - lastLetGo->at <= SWITCH_WINDOW) {
+					recruited[id].previous = Previous{ lastLetGo->id, lastLetGo->slot };
+					lastLetGo.reset();
+					++switches;
 				}
 			}
 			return reports;
@@ -355,6 +399,7 @@ namespace CompanionRules
 				if (entry && !entry->ours) {
 					entry->ours = true;
 					entry->refused = false;
+					entry->previous.reset();  // granted: the switch stands, nothing to give back
 					++ours;
 				}
 				return { Verdict::kOurs, a_localId };
@@ -428,6 +473,37 @@ namespace CompanionRules
 			return out;
 		}
 
+		// The restore due now, if any (see Restore). a_aliasesEmpty: neither alias holds anyone (the game's recruit would
+		// otherwise dismiss whoever they hold, with its message and list). Dropped, and none given, once the aliases hold
+		// anyone, once the server says the previous one is another player's, or after RESTORE_WAIT. The caller checks the
+		// game can take it now (no pause, no conversation, the companion up) and calls Restoring once the call went.
+		[[nodiscard]] std::optional<Restore> DueRestore(Clock::time_point a_now, bool a_aliasesEmpty)
+		{
+			if (!restore) {
+				return std::nullopt;
+			}
+			const auto owner = owners.find(restore->what.id);
+			const bool theirs = owner != owners.end() && owner->second.playerId != 0 && owner->second.playerId != localId;
+			if (!a_aliasesEmpty || theirs || a_now >= restore->until) {
+				restore.reset();
+				++restoresDropped;
+				return std::nullopt;
+			}
+			if (a_now < restore->dueAt) {
+				return std::nullopt;
+			}
+			return restore->what;
+		}
+
+		// The restore's call went (or couldn't be queued: one try, said in the log either way).
+		void Restoring()
+		{
+			if (restore) {
+				restore.reset();
+				++restoresCalled;
+			}
+		}
+
 		// Whose the server last said a_id is (nothing: nobody's, or never said).
 		[[nodiscard]] std::optional<std::uint32_t> OwnerOf(std::uint32_t a_id) const
 		{
@@ -456,13 +532,20 @@ namespace CompanionRules
 
 		// A save was loaded: what the aliases hold is reported again (the server answers as before; a refused one the save
 		// still holds is dismissed again).
-		void Reload() { recruited.clear(); }
+		void Reload()
+		{
+			recruited.clear();
+			lastLetGo.reset();  // the loaded save holds whom it holds: no switch of ours to undo
+			restore.reset();
+		}
 
 		// The session ended.
 		void Reset()
 		{
 			recruited.clear();
 			owners.clear();
+			lastLetGo.reset();
+			restore.reset();
 		}
 
 		[[nodiscard]] std::size_t Recruited() const { return recruited.size(); }
@@ -470,11 +553,37 @@ namespace CompanionRules
 
 		[[nodiscard]] std::string Describe() const
 		{
-			return std::format("companions: held={} known={} ours={} refused={} dismissals={} dismissed={} gaveUp={} letGo={} reclaimed={} keptRefused={}", recruited.size(), owners.size(), ours, refusals, dismissals, dismissed,
-				gaveUp, letGo, reclaimed, keptRefused);
+			return std::format("companions: held={} known={} ours={} refused={} dismissals={} dismissed={} gaveUp={} letGo={} reclaimed={} keptRefused={} switches={} restores={}/{}/{}",
+				recruited.size(), owners.size(), ours, refusals, dismissals, dismissed, gaveUp, letGo, reclaimed, keptRefused, switches, restoresDue, restoresCalled, restoresDropped);
 		}
 
+		[[nodiscard]] std::uint32_t Switches() const { return switches; }
+		[[nodiscard]] std::uint32_t RestoresCalled() const { return restoresCalled; }
+		[[nodiscard]] std::uint32_t RestoresDropped() const { return restoresDropped; }
+
 	private:
+		// The companion a recruit took the place of (see Restore).
+		struct Previous
+		{
+			std::uint32_t id = 0;
+			Slot          slot = Slot::kCompanion;
+		};
+
+		// The last companion of ours the aliases let go of, and when.
+		struct LetGo
+		{
+			std::uint32_t     id = 0;
+			Slot              slot = Slot::kCompanion;
+			Clock::time_point at{};
+		};
+
+		struct Pending
+		{
+			Restore           what;
+			Clock::time_point dueAt{};
+			Clock::time_point until{};
+		};
+
 		struct Entry
 		{
 			Slot              slot = Slot::kCompanion;
@@ -488,6 +597,7 @@ namespace CompanionRules
 			Clock::time_point nextDismissAt{};
 			Clock::time_point dueSince{};  // when its first dismissal fell due (the wait for its owner counts from here: OWNER_WAIT)
 			bool              kept = false;  // as last looked at: its own quest keeps it, no alias (Held::kept)
+			std::optional<Previous> previous;  // the companion of ours this recruit took the place of (a switch), until granted
 		};
 
 		struct Owner
@@ -507,5 +617,49 @@ namespace CompanionRules
 		std::uint32_t                            letGo = 0;      // ones the server said were ours that the aliases didn't hold: reported let go
 		std::uint32_t                            reclaimed = 0;  // refused copies their owner let go of before our dismissal: reported again
 		std::uint32_t                            keptRefused = 0;  // refused ones their quest alone kept ours: nothing dismissed
+		std::optional<LetGo>                     lastLetGo;
+		std::optional<Pending>                   restore;
+		std::uint32_t                            switches = 0;         // recruits that took the place of a companion of ours
+		std::uint32_t                            restoresDue = 0;      // ... refused, and their dismissal taken: the old one due back
+		std::uint32_t                            restoresCalled = 0;   // ... and recruited again
+		std::uint32_t                            restoresDropped = 0;  // ... not: the aliases took another, it went to another, or the wait ran out
 	};
+}
+
+// Our companion told to wait, left behind as our player walked off. The game's wait (FollowersScript.FollowerWait, read
+// off the game's scripts) sets the companion's FollowerState actor value to the global iFollower_Com_Wait (2 in
+// Fallout4.esm) and leaves it in the Companion alias and CurrentCompanionFaction; the engine takes along through a door
+// only the followers whose package follows the player (GetPlayerFollowers, +1122B70 ID 2252439), so it stays. Once its
+// 3D unloads here (our player left the cell), our game released it as any NPC no longer loaded, a friend's game near it
+// claimed it as nobody's and ran its own AI, and it wandered off there, no longer waiting. Our game keeps it now
+// (NpcSync's scan): still ours to run while it waits, alive and our companion, and says it stands still where its last
+// state had it, every STANDING_EVERY, so the friends' copies stay mirrored there (a copy with no state for
+// NpcPlace::LOST_AFTER runs its own AI). Its 3D back here, its states go as before; told to follow, dismissed, dead or
+// taken over, it is let go as before.
+namespace CompanionRules
+{
+	constexpr auto STANDING_EVERY = std::chrono::seconds(1);
+
+	// Whether our game keeps running one of ours whose 3D unloaded here: our companion (CurrentCompanionFaction), told
+	// to wait (a_followerState, its FollowerState actor value, at a_waitValue, iFollower_Com_Wait's), usable (in our game,
+	// alive, enabled), and sent a state while loaded (somewhere to say it stands).
+	constexpr bool KeepsUnloaded(bool a_ourCompanion, float a_followerState, float a_waitValue, bool a_usable, bool a_sentBefore)
+	{
+		const auto rounded = [](float a_value) { return a_value < 0.0f ? -static_cast<long>(-a_value + 0.5f) : static_cast<long>(a_value + 0.5f); };
+		return a_ourCompanion && a_usable && a_sentBefore && rounded(a_followerState) == rounded(a_waitValue);
+	}
+
+	// The state said for it meanwhile: its last one, standing still there (no speed, run, jump, gait or direction of its own, no
+	// aim), sampled at a_sentMs.
+	inline Protocol::ActorState Standing(Protocol::ActorState a_last, std::uint32_t a_sentMs)
+	{
+		a_last.sentMs = a_sentMs;
+		a_last.speed = 0.0f;
+		a_last.flags = static_cast<std::uint8_t>(a_last.flags & (Protocol::kSneaking | Protocol::kWeaponDrawn | Protocol::kSwimming));  // not running, in the air, or moving its own way
+		a_last.direction = 0;
+		a_last.gait = 0;
+		a_last.gaitRate = 0;
+		a_last.aimPitch = Protocol::NO_AIM;
+		return a_last;
+	}
 }

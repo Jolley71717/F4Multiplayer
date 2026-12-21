@@ -95,6 +95,17 @@ TEST("stand-in climb: the way in, step by step")
 	CHECK(Next(facts) == Do::kDoneIn);
 }
 
+TEST("stand-in climb: the furniture start is asked with the set-up itself, then again only every so often until it sits")
+{
+	CHECK(AskStart(false, Duration{}));  // the set-up's frame: never a frame of it standing at the entry point first
+	CHECK(!AskStart(true, Duration{}));
+	CHECK(!AskStart(true, START_EVERY - 1ms));
+	CHECK(AskStart(true, START_EVERY));
+	// Put at the entry point by the set-up, the next frame finds it there: the start is due, and AskStart paces it.
+	auto facts = At(Phase::kEntry);
+	CHECK(Next(facts) == Do::kStart);
+}
+
 TEST("stand-in climb: before it sits, whatever stops it leaves it to the switch at once")
 {
 	for (const auto phase : { Phase::kWanted, Phase::kFrame }) {
