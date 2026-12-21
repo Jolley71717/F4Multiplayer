@@ -1330,7 +1330,8 @@ namespace QuestClassifier
 		};
 
 		Walk moves{ *this, MovesDirect, true };
-		Walk hostile{ *this, HostileDirect, world.valuesRead };  // questscan's follows no scene
+		Walk hostile{ *this, HostileDirect };
+		Walk hostileInScenes{ *this, HostileDirect, true };  // asked when the first finds none: questscan's follows no scene
 
 		// SafeScan.StageHostileAll: every way a stage makes the player a faction's enemy, as deep as the walk goes
 		std::vector<Call> HostileAll(const Quest& a_quest, int a_stage)
@@ -1471,6 +1472,9 @@ namespace QuestClassifier
 		{
 			std::vector<HostileRow> rows;
 			a_chain = hostile.Stage(a_quest, a_stage);
+			if (!a_chain && world.valuesRead) {
+				a_chain = hostileInScenes.Stage(a_quest, a_stage);
+			}
 			if (!a_chain) {
 				return rows;
 			}

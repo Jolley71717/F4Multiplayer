@@ -1148,7 +1148,7 @@ namespace QuestClassifierGame
 					if (info.master >= 0 || info.shared || info.stages.empty() || ++count > MAX_UNSHARED_LINES) {
 						continue;
 					}
-					REX::INFO("QuestClassifier: not shared by its type: {} '{}' (type {}, {} stages, {} of them set by a scene or a line, {} with a fragment)", QuestName(info), info.name, info.type,
+					REX::INFO("QuestClassifier: not shared by its type: {} (type {}, {} stages, {} of them set by a scene or a line, {} with a fragment)", QuestName(info), info.type,
 						info.stages.size(), said[form].size(), g.world.quests.at(form).fragments.size());
 				}
 				REX::INFO("QuestClassifier: {} quests of other plugins with stages are not shared by their type", count);

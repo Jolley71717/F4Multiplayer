@@ -538,9 +538,9 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 	Test::Print("  %zu scripts read (%zu MB of facts), %zu with no file, %zu refused, %zu past a limit\n", reader.read, reader.held >> 20, reader.missing, reader.failed, reader.skipped);
 	const auto now = against(*in);
 	Test::Print("  as the game holds them: %s\n", QuestClassifierReport::Summary(now).c_str());
-	CHECK(now.movesBoth >= 170);
+	CHECK(now.movesBoth >= 180);
 	CHECK(now.movesDerivedOnly <= 10);
-	CHECK(now.hostileBoth >= 200);
+	CHECK(now.hostileBoth >= 215);
 	std::ofstream report{ *SourceTree::Root() / "build" / "questfacts" / "game" / "report.txt" };
 	for (const auto& d : now.differences) {
 		report << d << "\n";
