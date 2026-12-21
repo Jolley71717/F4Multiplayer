@@ -19,6 +19,7 @@ need_session
 . "$RIG/assert.sh" >/dev/null 2>&1
 . "$RIG/state.sh"
 . "$RIG/steps.sh"
+VM_INI=${VM_INI:-$VM_GAME/Data/F4SE/Plugins/F4Multiplayer.ini}   # as backup.sh's; env.sh has none, and an empty path read as "not saved" (2026-12-21)
 BAD=0
 ok() { say "PASS $*"; }
 bad() { say "FAIL $*"; BAD=$((BAD + 1)); }
@@ -80,7 +81,9 @@ part_page() {
 	dc "$w" "mpmenu close" >/dev/null
 }
 part_save() {
-	local a b i; to_voice vm
+	local a b i
+	[ "$(vmssh "Test-Path -LiteralPath '$VM_INI'")" = True ] || void "the VM's ini is not at '$VM_INI'"
+	to_voice vm
 	a=$(vm_ini iVoiceVolume); _mp_press vm '^Voice volume: '
 	wait_for 5 _mp_has vm '^50' || void "no 50 among the volumes: $(_mp_labels vm)"
 	_mp_press vm '^50'; sleep 1; b=$(vm_ini iVoiceVolume)
