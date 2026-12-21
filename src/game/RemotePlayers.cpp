@@ -2493,7 +2493,7 @@ namespace RemotePlayers
 			facts.in = Equipment::InPowerArmor(a_actor);
 			facts.apart = a_actor->data.location.GetDistance(them);
 			facts.running = Equipment::ClimbHolds(a_actor);
-			facts.sits = a_actor->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+			facts.sits = StandInClimb::Took(static_cast<std::int32_t>(a_actor->DoGetSitSleepState()));
 			if (starting) {
 				const auto seat = Puppets::FurnitureOf(a_actor);
 				const auto process = a_actor->currentProcess;
