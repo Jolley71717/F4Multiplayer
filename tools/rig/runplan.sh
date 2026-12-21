@@ -38,6 +38,8 @@
 RIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EVAL="$RIG_DIR/planeval.awk"
 WHO_RE='^(host|vm)$'
+# a reference an aim or a press names: a form id, a $NAME (0 while a plan is read), or name:<text> (src/game/AimCheck.h)
+AIM_RE='^([0-9A-Fa-f]{1,8}|name:.+)$'
 
 die() { echo "runplan: $*" >&2; exit 2; }
 
@@ -124,6 +126,8 @@ check_words() {
 	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "log wants <NAME> <host|vm> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
 	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; } ;;
+	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
+	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
 	enduntil) [ $n = 1 ] || { echo "enduntil takes nothing"; return; } ;;
 	repeat) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[1-9][0-9]*$ ]] || { echo "repeat wants a count"; return; } ;;
@@ -346,6 +350,9 @@ dc vm 'walkto $REF'
 enduntil
 expect same REF COUNT
 expect differ REF COUNT -- they aren't the same
+aim vm $REF
+aim host 'name:Nick Valentine' 3 -- the friend's NPC
+press vm $REF pad button a -- the talk press
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
 	tt "label with an apostrophe" "${PL_LABEL[1]}" "the friend's crate"
@@ -358,6 +365,9 @@ PLAN
 	nobad "until inside until" "$(printf "until vm a b 2\nuntil vm a b 2\nenduntil\nenduntil")" 'until inside an until'
 	nobad "expect same with \$" 'expect same $A $B' 'has no value here'
 	nobad "walkto to a name" 'walkto vm crate' 'walkto wants'
+	nobad "aim at an editor id" 'aim vm NickValentineREF' 'aim wants'
+	nobad "press with no command" 'press vm 00002F25' 'press wants'
+	nobad "aim with no tries" 'aim vm 00002F25 0' 'aim wants'
 	for f in "$RIG_DIR"/plans/*.plan; do [ -e "$f" ] || continue; if plan_load "$f" >"$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $(basename "$f") does not read:"; cat "$d/plan.err"; fi; done
 	rm -rf "$d"
 	echo "runplan selftest: $ok ok, $bad bad"; [ $bad = 0 ]
@@ -637,6 +647,24 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		if bash "$RIG_DIR/walkto.sh" "$who" "${TOK[2]}" "${TOK[3]:-1}" "${TOK[4]:-60}" "${TOK[5]:-120}" > "$A_OUT/walk.txt" 2>&1 ||
 			bash "$RIG_DIR/walkto.sh" "$who" "${TOK[2]}" "${TOK[3]:-1}" "${TOK[4]:-60}" "${TOK[5]:-120}" > "$A_OUT/walk.txt" 2>&1; then dc "$who" "pad unplug" >/dev/null
 		else dc "$who" "pad unplug" >/dev/null; walk_failed "$who" "$(_label "walkto ${TOK[2]}" "$lab")" "$soft"; fi ;;
+	aim)
+		# the player turned to face the reference (dev aimat: the middle of its 3D from the eye, then a little off it each try),
+		# until the activate pick names it (dev crosshair). Never on it: the plan's aim is wrong, not the mod (RIG), and the step
+		# stops before a press that would hit something else (a talk press on the door beside the NPC)
+		local tries=${TOK[3]:-6} n
+		echo "  $who aims at ${TOK[2]}"
+		for ((n = 0; n < tries; n++)); do
+			got=$(dc "$who" "aimat ${TOK[2]} 300 try $n"); [[ $got == error* ]] && break
+			sleep 1; got=$(dc "$who" "crosshair ${TOK[2]}"); LAST_REPLY=$got
+			[[ $got == ok* ]] && break
+		done
+		if [[ $got == ok* ]]; then pass "$who: $(_label "aim ${TOK[2]}" "$lab")" "try $n: ${got:0:140}"
+		else setup_fault "$who: $(_label "aim ${TOK[2]}" "$lab")" "${got:0:200}"; stop_step "the crosshair never came onto ${TOK[2]}"; fi ;;
+	press)
+		# a press made only with the crosshair on the reference it means (dev crosshair <ref>), else refused naming what it is on
+		got=$(dc "$who" "crosshair ${TOK[2]}")
+		if [[ $got == ok* ]]; then LAST_REPLY=$(dc "$who" "${TOK[*]:3}"); echo "  $who> ${TOK[*]:3} (on ${TOK[2]}): ${LAST_REPLY:0:160}"
+		else LAST_REPLY=$got; setup_fault "$who: $(_label "press ${TOK[2]}" "$lab")" "refused: ${got:0:200}"; stop_step "a press was not on its reference"; fi ;;
 	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
 	waitfor)
 		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"

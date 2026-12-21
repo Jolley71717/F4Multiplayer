@@ -948,6 +948,33 @@
   A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
   with the first puppet of either kind.
 
+### A friend's load (src/game/LoadingNotice.h, LoadStart.cpp; 0.33.0)
+
+While a game loads (a load door, a fast travel, a coc, a save's load) its main thread is stopped and it sends nothing.
+Up to 0.32 a friend's game could not tell that from a game gone quiet: 3 s in, it ran the loader's NPCs on its own AI
+(`NpcPlace::LOST_AFTER`), and their stand-in stood frozen at the door until their next state. Now the loader's game says
+so first, and its next state says it is back:
+
+- The engine's moves of the player are queued in `PlayerCharacter::queuedTargetLoc` (a door's Activate, the fast travel,
+  the console's coc, a queued task's move all go through +D579C0, ID 2232913), and made in the job
+  `PlayerCharacter_HandlePositionPlayerRequest` (+D56330, ID 2232905) that `PositionPlayerJob::Run` (+C3B030, ID 2228998)
+  hands the engine's job threads from `Main::OnIdle` (+C339D0, ID 2228917), every frame; the main thread pumps window
+  messages until the job ends, and the loading screen comes up inside it. Right before that call, on the main thread
+  (TextureWait's hook), `LoadStart` reads the queue and, once per queued move the handler will make now (not one it
+  leaves queued under a message box, nor a marker's it drops from a cell with form flag 0x10: +D56330's first two
+  tests), tells the others (`kReportLoading`: what kind of load, and the number of our last state). A save's load is
+  told from `Session::OnBeforeLoad` (F4SE's kPreLoadGame). The message is only queued there: the network thread sends
+  it while the main thread is stopped.
+- The server passes it on to the others as the sender's (`kPlayerLoading`, reliable) and keeps nothing.
+- Each friend's game takes the loader's stand-in away at once (`they are loading (a load door)` in `net status`; the
+  next state places it where they arrive) and holds the NPCs the loader's game runs still, as for a menu that stops
+  their game ("Shared NPC AI"; `PauseHandOff::Stopped`), and hands none of its own to the loader meanwhile. One of their
+  states numbered after the notice's ends it; so does `LoadingNotice::LIMIT` (60 s, the hold's own limit) for a game
+  that hung or crashed in its load (a dropped connection ends it sooner: they leave). Counted in `net status`
+  (`friendLoads=` heard/back/ran out, `loadStandInsGone=`, `loadLongest=`, `loadsTold=`, `holdsForLoad=`).
+- A game from before 0.33.0 drops both message types unread (its dispatch has no case for them), and never joins a
+  0.33.0 session.
+
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
 - Every loaded, living NPC from a plugin file has one owner, whose game runs its AI. The server decides:
@@ -1036,6 +1063,11 @@
   go after 3 s of it: the dismissed companion's copy beside a friend whose game had never had the companion's first
   meeting started that meeting there, a conversation of the friend's own the friend could not leave (rig, 2026-11-20:
   Codsworth's). Held still for the list, the copy starts nothing.
+  A load holds the same way from 0.33.0: an owner whose game told it is loading (a load door, a fast travel, a coc, a
+  save's load: "A friend's load" below) counts as stopped until a state of theirs from after the load comes, so their
+  NPCs' copies are held still through the loading screen, not let go to their own AI 3 s into it (`holdsForLoad=`; the
+  log names the load). Before it, a waiting companion's copy walked off in the friend's game while its owner went
+  through a door (rig, 2026-12-13: all three NPCs the host's game ran, 3 s after the host's door press).
   Every change of hands restarts the NPC's AI in the game that takes it (from where that game's copy stood, a delay
   behind) and makes a copy of the game that had it, which jumps to the new runner's: `hands=` counts the changes and
   those within 10 s of the last (`NpcHands.h`, game-free and tested; a hit takes an NPC over, 5 s apart at most, and
@@ -1360,8 +1392,9 @@
   The owner can't tell which, so one strike costs nothing but the 30 s; two in a row (none where their game ran it
   in between) and it is handed off for that player neither this way nor the next for 5 min, then tried once more.
   Another player near it is still handed it. A return while that player's status names a menu that stops their game
-  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place; a game that is
-  loading says nothing the owner can read, which the two strikes are for. Up to 0.18 the owner waited 10 s and let
+  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place. Nor is a return
+  while their game is loading, from 0.33.0 (its notice: "A friend's load" below); a load the owner hears nothing of (a
+  queued move the engine makes some other way) is what the two strikes are for. Up to 0.18 the owner waited 10 s and let
   go of it again every 30 s, so an NPC a friend's game could not run stood still a third of the time; now it stands
   2 s twice, then 2 s every 5 min. The friend's side: their copy of such an NPC is kept
   for 4 s while nobody runs it (`SpawnBook::UNRUN_GRACE`, `Theirs::Unrun`), no longer deleted at the owner of 0 and
@@ -5510,7 +5543,22 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`ArmorFrames::Remedy`): its graph set up afresh whatever the engine says of its subgraphs, then the
   engine's own update for 1 s. Only then is it replaced (a try); with no try left it is kept in its frame,
   never shown out of its armor for it. The log says at each step whether the engine had the setup queued
-  and the subgraphs loaded. Out of power armor, the status also carries the frame they got out of last
+  and the subgraphs loaded. The switch is at once, so it is the fallback: while a friend climbs in or out, their stand-in climbs
+  too, with the game's own animations (`StandInClimb.h`, the rules; `RemotePlayers::UpdateClimb`; `Equipment::Climb...`,
+  the engine's furniture entry and exit run a step at a time). The status says they are in power armor from the moment
+  they begin to climb in, and its leaving-armor flag says they have begun to climb out (off only once they are out; an older
+  version neither sends nor reads it, and its friends are switched as before). Getting in, the copy is placed where the frame
+  they get into stands, solid and drawn, holding its pieces before its 3D loads (the 3D shows what it held then): the frame
+  they left parked with the pieces they wore last, else our own reference of it or our copy of one their game made, with what
+  that holds. The stand-in is put at its entry point once they are by it, and held for the furniture, so the clips move it.
+  Their game tells the pieces with their gear as they begin to get in, and shares a frame it made itself then too, so a first climb has both.
+  Our copy of that shared frame is hidden from the moment the one in its spot has its 3D, which is drawn in full at once (a new model
+  otherwise fades in, +217CEE0, and no suit stood there meanwhile), and the pieces stay on it until their gear names what they wear.
+  A stand-in dressed a moment before is waited for: a change of clothes told as they begin to get in no longer costs the climb.
+  Getting out it climbs out of the copy under it, and is out from then on whatever the status still says; that copy, pieces and all, becomes our copy of the frame their game shares again. Meanwhile
+  nothing else dresses it, moves it, gives it a target or seats it. It is switched at once instead when the frame isn't known here
+  within two seconds, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;
+  one stopped half way is taken out and placed again. Out of power armor, the status also carries the frame they got out of last
   (`lastUsedPowerArmor`, once the engine has it enabled in the world again; protocol 30): its base,
   its reference when every game has it, its cell or worldspace, position (to the unit) and heading.
   A pre-placed frame is shared as an NPC is besides (see Shared NPC AI): the receiver's own reference

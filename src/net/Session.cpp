@@ -65,6 +65,7 @@
 #include "game/FriendBlasts.h"
 #include "game/DeathDrops.h"
 #include "game/KillBlasts.h"
+#include "game/LoadingNotice.h"
 #include "game/LogPace.h"
 #include "game/LooksMenu.h"
 #include "game/MapShare.h"
@@ -141,6 +142,7 @@ namespace Session
 		LinkOutbox::Sessions keptFor;  // the session what worldOut and the quests' outbox keep is for
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
+		std::uint32_t     loadsTold = 0;  // our loads the others were told of (OnLoadStarting)
 		Clock::time_point nextSend{};
 		// The name our hello went out with, or our last rename: the name is looked at once a second while in the
 		// session (with the character check) and sent again (kRename) when it differs, which it does when a joiner
@@ -150,6 +152,7 @@ namespace Session
 		// Equipment is checked once a second and sent when it changes (and after joining).
 		constexpr auto                            EQUIPMENT_INTERVAL = 1s;
 		Clock::time_point                         nextEquipmentCheck{};
+		bool                                      enteringFrame = false;  // our player was getting into a power armor frame last frame
 		std::optional<Protocol::Equipment>        sentEquipment;  // with its mods
 		std::optional<Protocol::Face>             sentFace;
 		Clock::time_point nextConnectAttempt{};
@@ -840,6 +843,11 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerReloaded(a_data)) {
 					RadiantSync::OnPlayerReloaded(msg->playerId);  // our radiants' runs, which their game knows no more
 					EncounterRuns::OnPlayerReloaded(msg->playerId);  // their encounters' runs we follow end here; ours go again
+				}
+				break;
+			case MessageType::kPlayerLoading:
+				if (const auto msg = Protocol::DecodeLoading(a_data); msg && msg->playerId != localId) {
+					RemotePlayers::SetLoading(*msg);  // their stand-in goes, and the NPCs their game runs are held still (LoadingNotice.h)
 				}
 				break;
 			case MessageType::kExplosion:
@@ -2093,6 +2101,13 @@ namespace Session
 		}
 
 		PERF_NEXT(perf, "OurLook");
+		// Getting into a power armor frame is told at once, not at the next check: friends' stand-ins climb in with them.
+		if (const bool entering = (welcomed || echo) && InGame() && Equipment::FrameEntered(RE::PlayerCharacter::GetSingleton()); entering != enteringFrame) {
+			enteringFrame = entering;
+			if (entering) {
+				nextEquipmentCheck = now;
+			}
+		}
 		if ((welcomed || echo) && now >= nextEquipmentCheck && InGame()) {
 			nextEquipmentCheck = now + EQUIPMENT_INTERVAL;
 			// Our look, once per session (and again after a plastic surgeon: it's compared each time).
@@ -2113,6 +2128,7 @@ namespace Session
 			// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			Protocol::Equipment equipment{ 0, Equipment::Read(player), Equipment::ReadMods(player) };
+			Equipment::AddEnteredPieces(player, equipment);
 			if (!sentEquipment || *sentEquipment != equipment) {
 				if (welcomed) {
 					SendOut(Protocol::Encode(equipment, Protocol::MessageType::kEquipment), true);
@@ -2323,13 +2339,27 @@ namespace Session
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
 			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+			Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();
 	}
 
+	void OnLoadStarting(std::uint8_t a_kind)
+	{
+		if (!welcomed) {
+			return;
+		}
+		// Only queued: the network thread sends it while our main thread is stopped in the load (ClientConnection::Send).
+		SendOut(Protocol::Encode(Protocol::Loading{ 0, a_kind, sequence }, Protocol::MessageType::kReportLoading), true);
+		++loadsTold;
+		REX::INFO("Session: our game starts {} (our last state before it is {}): the others are told ({} loads told)", LoadingNotice::KindName(a_kind), sequence, loadsTold);
+	}
+
 	void OnBeforeLoad()
 	{
+		// The others first: what follows can take a while, and our states stop here (the load clears our world).
+		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
 		// Only a world the player is in has a character to compare: at the main menu or at boot the engine's ID may be anything.
 		QuestRewards::BeforeLoad(InGame() ? std::optional<std::uint64_t>{ CurrentCharacter() } : std::nullopt);
@@ -2500,7 +2530,7 @@ namespace Session
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
 			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
-		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} ", MainThread::PostedMost()) + (steamMode ? Steam::Describe() : "steam=off");
+		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
 	std::optional<ModDiff::Difference> HostMods()

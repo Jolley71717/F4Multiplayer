@@ -1655,6 +1655,30 @@ TEST("protocol: PlayerStatus says whether they lend their power armor, beside it
 	CHECK(DecodePlayerStatus(Encode(status, MT::kReportStatus))->lends == false);
 }
 
+TEST("protocol: PlayerStatus says they are climbing out of their power armor, only while in it, in a flag older builds pass over")
+{
+	PlayerStatus status{ 1, 0, 0, 100, 1, false, false, false, true, 0x0017F6E4, REF_A };
+	status.leavingArmor = true;
+	const auto told = Encode(status, MT::kReportStatus);
+	const auto back = DecodePlayerStatus(told);
+	REQUIRE(back);
+	CHECK(*back == status);
+	// The same bytes but for that flag: an older build reads the rest as it always did.
+	status.leavingArmor = false;
+	const auto without = Encode(status, MT::kReportStatus);
+	REQUIRE(told.size() == without.size());
+	std::size_t differ = 0;
+	for (std::size_t i = 0; i < told.size(); ++i) {
+		differ += told[i] != without[i];
+	}
+	CHECK(differ == 1);
+	CHECK(!DecodePlayerStatus(without)->leavingArmor);
+	// Out of it, nobody climbs out of it.
+	status.powerArmor = false;
+	status.leavingArmor = true;
+	CHECK(!DecodePlayerStatus(Encode(status, MT::kReportStatus))->leavingArmor);
+}
+
 TEST("protocol: a lent frame's kit, ask and return read back as they were sent")
 {
 	FrameLending lent{ 3, 2, RUNTIME_REF, LoanRefusal::kNone, {} };

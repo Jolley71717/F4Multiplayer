@@ -204,6 +204,8 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
+	// 0.33.0: a game starting a load says so first (kReportLoading 207, kPlayerLoading 208: Loading), and its next state
+	// says it is back. New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -439,6 +441,7 @@ namespace Protocol
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
+		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -526,6 +529,7 @@ namespace Protocol
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
+		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2646,6 +2650,10 @@ namespace Protocol
 		// A spawn id (IsSpawnRef) for a friend's frame lent to them (FrameLending): the hearer hides its own of that
 		// spawn, the owner's real frame or a copy of it, while they wear it.
 		std::uint32_t powerArmorFrameRef = 0;
+		// Climbing out of it now: powerArmor stays true until the game has let go of the frame, seconds after the climb out
+		// begins, so a stand-in that waited for that would start its own climb out as theirs ends. Flag bit 128, which
+		// older builds neither set nor read: they show the friend out once powerArmor goes, as before. Only with powerArmor.
+		bool leavingArmor = false;
 		// Out of power armor: the frame they got out of last, where it stands now (none while they are in one).
 		std::optional<ParkedFrame> parked;
 		// The furniture they are in or getting into (protocol 31); none while they stand, and in power armor.
@@ -2665,6 +2673,33 @@ namespace Protocol
 		std::uint32_t talkingTo = 0;
 
 		bool operator==(const PlayerStatus&) const = default;
+	};
+
+	// What a player's game is loading (Loading::kind). A value a game doesn't know is still a load, named "a load".
+	namespace LoadingKind
+	{
+		inline constexpr std::uint8_t kOther = 0;         // a move the game queued with no door and no marker (a console coc, a script's move)
+		inline constexpr std::uint8_t kDoor = 1;          // a load door: the queued move names the door walked through
+		inline constexpr std::uint8_t kFastTravel = 2;    // a fast travel: the queued move names a map marker
+		inline constexpr std::uint8_t kSaveLoad = 3;      // a save being loaded
+		inline constexpr std::uint8_t kMax = kSaveLoad;
+	}
+
+	// A player's game starts a load (0.33.0): its main thread is about to stop in the engine's move of the player (a load
+	// door, a fast travel, a coc) or in a save's load, and it sends nothing until that is over. Said once, before the
+	// stop, from the main thread; the network thread sends it while the game loads (NetClient, SteamClient). No message
+	// says the load ended: the sender's next player state, numbered after lastSequence, does. kReportLoading: playerId is
+	// ignored (the server puts the sender's). kPlayerLoading: whose game it is. Friends' games hold the NPCs that game
+	// runs still instead of running them, and take its stand-in away at once (src/game/LoadingNotice.h). A game from
+	// before 0.33.0 drops both types unread (neither its client's nor its server's dispatch has a case for them), and
+	// never joins a 0.33.0 session anyway (common/VersionCheck.h). Trailing bytes are let be, for fields a later version adds.
+	struct Loading
+	{
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = LoadingKind::kOther;  // LoadingKind; a value past kMax (a later version's kind) is kept as it came
+		std::uint32_t lastSequence = 0;            // PlayerState::sequence of the last state the sender sent before the load (0: none yet)
+
+		bool operator==(const Loading&) const = default;
 	};
 
 	// ---- power armor lent between players (protocol 55) ----------------------------------------------
@@ -3834,6 +3869,30 @@ namespace Protocol
 		r.U8();
 		PlayerReloaded msg;
 		msg.playerId = r.U32();
+		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportLoading or kPlayerLoading.
+	inline std::vector<std::uint8_t> Encode(const Loading& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.lastSequence);
+		return w.Data();
+	}
+
+	inline std::optional<Loading> DecodeLoading(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Loading msg;
+		msg.playerId = r.U32();
+		msg.kind = r.U8();
+		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
 			return std::nullopt;
 		}
@@ -6923,7 +6982,7 @@ namespace Protocol
 		w.U8(a_msg.health);
 		w.U16(a_msg.level);
 		w.U8(static_cast<std::uint8_t>((a_msg.downed ? 1 : 0) | (a_msg.opening ? 2 : 0) | (a_msg.light ? 4 : 0) | (a_msg.powerArmor ? 8 : 0) | (a_msg.parked ? 16 : 0) |
-		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0)));
+		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0) | (a_msg.powerArmor && a_msg.leavingArmor ? 128 : 0)));
 		w.U32(a_msg.powerArmorFrame);
 		w.U32(a_msg.powerArmorFrameRef);
 		if (a_msg.parked) {
@@ -6968,6 +7027,7 @@ namespace Protocol
 		msg.light = (flags & 4) != 0;
 		msg.powerArmor = (flags & 8) != 0;
 		msg.lends = (flags & 64) != 0;
+		msg.leavingArmor = msg.powerArmor && (flags & 128) != 0;
 		msg.powerArmorFrame = r.U32();
 		msg.powerArmorFrameRef = r.U32();
 		if ((flags & 16) != 0) {

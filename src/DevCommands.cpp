@@ -11,6 +11,7 @@
 #include <random>
 
 #include "game/ActivateWatch.h"
+#include "game/AimCheck.h"
 #include "game/BenchWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -610,6 +611,115 @@ namespace DevCommands
 			turn.end = turn.start + std::chrono::milliseconds(std::stoi(std::string{ args[1] }));
 			turn.active = true;
 			return std::format("turning {:.1f} -> {:.1f} over {} ms (pitch {:.1f}){}", startYaw, turn.endYaw, args[1], turn.endPitch, aimed);
+		}
+
+		// A reference as a fault or an answer names it (src/game/AimCheck.h): its id, what its base is and its name.
+		AimCheck::Seen SeenOf(RE::TESObjectREFR* a_ref)
+		{
+			const auto base = a_ref->GetObjectReference();
+			return { a_ref->GetFormID(), std::string{ AimCheck::KindName(base ? static_cast<std::uint8_t>(base->GetFormType()) : 0) },
+				base ? std::string{ RE::TESFullName::GetFullName(*base) } : std::string{} };
+		}
+
+		// A target named by a plan (AimCheck::ParseTarget): the reference with that form id, or the nearest loaded one
+		// (within 4000 units, enabled) whose base's name holds the text. A reference has no editor id at run time
+		// (src/game/AimCheck.h says where the game drops it), so a name is the only other way to say one.
+		RE::TESObjectREFR* ResolveTarget(const AimCheck::Target& a_target)
+		{
+			if (a_target.id) {
+				return LookupRef(std::format("{:08X}", a_target.id));
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto tes = RE::TES::GetSingleton();
+			if (!player || !tes || !player->GetParentCell()) {
+				return nullptr;
+			}
+			RE::TESObjectREFR* best = nullptr;
+			float              bestDistance = 0.0f;
+			const auto&        me = player->data.location;
+			tes->ForEachReferenceInRange(me, 4000.0f, [&](RE::TESObjectREFR* a_ref) {
+				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
+				if (!base || a_ref == player || a_ref->IsDisabled() || a_ref->IsDeleted() || !AimCheck::NameMatches(RE::TESFullName::GetFullName(*base), a_target)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto& at = a_ref->data.location;
+				const float distance = (at.x - me.x) * (at.x - me.x) + (at.y - me.y) * (at.y - me.y) + (at.z - me.z) * (at.z - me.z);
+				if (!best || distance < bestDistance) {
+					best = a_ref;
+					bestDistance = distance;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return best;
+		}
+
+		// crosshair [<refHex> | name:<text>]: what the activate pick is on, the reference a press would activate
+		// (ActivateWatch::CrosshairTarget, +30F9FF8 read by +9942B0). With a target: "ok crosshair=..." when it is that
+		// reference, else "error: aimed at 000022CB door 'Door', not 00002F25 npc 'Nick Valentine'". A plan's press and
+		// the fast lane ask this first and refuse the press on an error (src/game/AimCheck.h).
+		std::string Crosshair(std::string_view a_args)
+		{
+			std::optional<AimCheck::Seen> want;
+			if (!a_args.empty()) {
+				const auto target = AimCheck::ParseTarget(a_args);
+				if (!target) {
+					return "error: usage: crosshair [<refHex> | name:<text>]";
+				}
+				const auto ref = ResolveTarget(*target);
+				if (!ref) {
+					return std::format("error: no loaded reference {}", a_args);
+				}
+				want = SeenOf(ref);
+			}
+			const auto target = ActivateWatch::CrosshairTarget();
+			const auto pick = !target ? AimCheck::Pick::kNoData : *target ? AimCheck::Pick::kRef : AimCheck::Pick::kNothing;
+			return AimCheck::Verdict(pick, pick == AimCheck::Pick::kRef ? SeenOf(target->get()) : AimCheck::Seen{}, want);
+		}
+
+		// aimat <refHex | name:text> [ms] [try <n>]: turns the player to face a reference, the camera on the middle of its
+		// 3D from the eye (turnto's aim: the engine's heading toward it, NiPoint3_GetZAngleFromVector +16B60A0), over ms
+		// (default 300). Try n aims a little off the middle (AimCheck::Try): a plan that finds the crosshair on something
+		// else asks again with the next try. The reply names the reference it aims at, then turnto's.
+		std::string AimAt(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto target = args.empty() ? std::nullopt : AimCheck::ParseTarget(args[0]);
+			// A name may hold blanks: "name:Nick Valentine 300" is the name "nick valentine" and 300 ms. The words after
+			// the name that are numbers or "try" are the options.
+			std::size_t optionsFrom = 1;
+			std::optional<AimCheck::Target> named = target;
+			if (target && target->id == 0) {
+				optionsFrom = args.size();
+				while (optionsFrom > 1 && (ParseFloat(args[optionsFrom - 1]) || args[optionsFrom - 1] == "try")) {
+					--optionsFrom;
+				}
+				std::string text{ args[0] };
+				for (std::size_t i = 1; i < optionsFrom; ++i) {
+					text += " " + std::string{ args[i] };
+				}
+				named = AimCheck::ParseTarget(text);
+			}
+			if (!named) {
+				return "error: usage: aimat <refHex | name:text> [ms] [try <n>]";
+			}
+			std::string ms = "300";
+			std::size_t tryN = 0;
+			for (std::size_t i = optionsFrom; i < args.size(); ++i) {
+				if (args[i] == "try" && i + 1 < args.size()) {
+					tryN = static_cast<std::size_t>(ParseFloat(args[++i]).value_or(0.0f));
+				} else if (ParseFloat(args[i])) {
+					ms = std::string{ args[i] };
+				} else {
+					return "error: usage: aimat <refHex | name:text> [ms] [try <n>]";
+				}
+			}
+			const auto ref = ResolveTarget(*named);
+			if (!ref) {
+				return "error: no loaded reference " + std::string{ args[0] };
+			}
+			const auto offset = AimCheck::Try(tryN);
+			const auto turned = TurnTo(std::format("{:08X} {} aim {:.0f} {:.0f}", ref->GetFormID(), ms, offset.dz, offset.side));
+			return std::format("aiming at {} (try {}: dz {:.0f} side {:.0f}): {}", AimCheck::Describe(SeenOf(ref)), tryN, offset.dz, offset.side, turned);
 		}
 
 		// key <vk> <holdMs>: presses a key inside the game process (down now, up after holdMs, stepped by
@@ -1770,7 +1880,8 @@ namespace DevCommands
 		}
 
 		// refs <typeNumber> [radius] [text]: nearby references of a form type (27 = activator, 32 = door), with the
-		// base name, for finding a real button or lever to test with (console-spawned refs are never shared).
+		// base name, for finding a real button or lever to test with (console-spawned refs are never shared). Disabled
+		// and deleted ones are left out: a plan that places and disables one a round would otherwise fill the 40.
 		std::string Refs(std::string_view a_args)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -1793,7 +1904,7 @@ namespace DevCommands
 			// TES-level: the loaded area including persistent refs (doors, buttons), not just the cell array.
 			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, radius, [&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
-				if (!base || static_cast<int>(base->GetFormType()) != type || count >= 40) {
+				if (!base || static_cast<int>(base->GetFormType()) != type || count >= 40 || a_ref->IsDisabled() || a_ref->IsDeleted()) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const std::string_view editorId = base->GetFormEditorID();
@@ -2793,6 +2904,33 @@ namespace DevCommands
 			return cell->IsInterior() ? cell->GetFormID() : (cell->worldSpace ? cell->worldSpace->GetFormID() : 0);
 		}
 
+		// describe <refHex|spawnHex>: a reference as the engine holds it, as key=value words for a test to judge (the fast
+		// lane's `expect engine`, docs/FASTLANE.md), never our own bookkeeping of it. A spawn id names our copy of it.
+		// The fields of DescribeRef (where it is, where its 3D is drawn, 3d=, disabled=, an actor's movement and health),
+		// its base, and what its own inventory list holds (a power armor frame's pieces are its inventory): stacks= and
+		// items= (the count of every stack).
+		std::string Describe(std::string_view a_args)
+		{
+			const auto ref = LookupRefOrSpawn(a_args);
+			if (!ref) {
+				return "error: usage: describe <refHex|spawnHex> (no such reference)";
+			}
+			std::size_t   stacks = 0;
+			std::uint64_t items = 0;
+			if (const auto list = ref->inventoryList) {
+				RE::BSAutoReadLock l{ list->rwLock };
+				for (auto& entry : list->data) {
+					if (entry.object) {
+						++stacks;
+						items += entry.GetCount();
+					}
+				}
+			}
+			const auto base = ref->GetObjectReference();
+			return DescribeRef(ref) + (ref->As<RE::Actor>() ? std::string{} : std::format(" base={:08X}", base ? base->GetFormID() : 0)) +
+			       std::format(" stacks={} items={} space={:08X}", stacks, items, SpaceOf(ref));
+		}
+
 		// sharewhy <refHex>: why our runtime NPC is or isn't shared as a spawn (Spawns::DescribeShare).
 		std::string ShareWhy(std::string_view a_args)
 		{
@@ -3393,6 +3531,45 @@ namespace DevCommands
 				out += " body=none";
 			}
 			return out;
+		}
+
+		// paclimb <puppetHex> setup <frameHex> | start [ai] | out | getup | finish | [status] [ai]: the engine's own animated climb into a
+		// power armor frame and out of it, a step at a time, on a puppet (`puppet` makes one; a friend's own stand-in is driven by
+		// their status each frame): Equipment::ClimbSetUp and the rest say what each step is. setup: the frame as its current
+		// furniture, its marker picked and the puppet put at the entry point. start: the furniture start, asked again until the
+		// sit state leaves 0. out: the exit begun and stepped to state 5. getup: InitiateGetUpPackage. finish: the exit's finish,
+		// once the get-up is done. With `ai` the engine's own update, AI and all, runs on it for 6 s (Puppets::AllowAI). Each
+		// answers with the states; the log has every change of them (Equipment::ClimbFrame).
+		std::string PaClimb(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || actor->IsPlayerRef()) {
+				return "error: usage: paclimb <puppetHex> setup <frameHex> | start | out | getup | finish | status [ai]";
+			}
+			const std::string_view what = args.size() > 1 ? std::string_view{ args[1] } : std::string_view{ "status" };
+			const bool             ai = std::find(args.begin(), args.end(), "ai") != args.end();
+			if (ai) {
+				Puppets::AllowAI(actor, std::chrono::milliseconds(6000));
+			}
+			if (what == "setup") {
+				const auto frame = args.size() > 2 ? LookupRef(args[2]) : nullptr;
+				return frame ? Equipment::ClimbSetUp(actor, frame) : "error: usage: paclimb <puppetHex> setup <frameHex>";
+			}
+			if (what == "start") {
+				return Equipment::ClimbStart(actor);
+			}
+			if (what == "out") {
+				return Equipment::ClimbOutBegin(actor);
+			}
+			if (what == "getup") {
+				return Equipment::ClimbGetUp(actor);
+			}
+			if (what == "finish") {
+				return Equipment::ClimbOutFinish(actor);
+			}
+			return Equipment::ClimbStatus(actor);
 		}
 
 		// seat <actorHex> <furnitureHex> [snap|activate] [ai] | seat <actorHex> stand|hold|free: sends a puppet (a stand-in, or an
@@ -6230,6 +6407,8 @@ namespace DevCommands
 			Entry{ "pos", Pos },
 			Entry{ "console", Console },
 			Entry{ "turnto", TurnTo },
+			Entry{ "aimat", AimAt },
+			Entry{ "crosshair", Crosshair },
 			Entry{ "nodes", Nodes },
 			Entry{ "node", Node },
 			Entry{ "tints", Tints },
@@ -6293,6 +6472,7 @@ namespace DevCommands
 			Entry{ "enginetrace", EngineTrace::Command },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
+			Entry{ "describe", Describe },
 			Entry{ "gap", Gap },
 			Entry{ "sharewhy", ShareWhy },
 			Entry{ "openstate", OpenState },
@@ -6301,6 +6481,7 @@ namespace DevCommands
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
 			Entry{ "setpos", SetPos },
+			Entry{ "paclimb", PaClimb },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },
