@@ -17,8 +17,14 @@ namespace Session
 	// Before a save is written or another save is loaded (a_load).
 	void OnBeforeSaveOrLoad(bool a_load);
 
-	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding).
+	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding). The
+	// others are told first (OnLoadStarting, a save's load).
 	void OnBeforeLoad();
+
+	// Our game starts a load (a_kind: Protocol::LoadingKind) and its main thread is about to stop in it: everyone in the
+	// session is told (kReportLoading, with the number of our last state; our next state says we are back), so their
+	// games hold the NPCs ours runs still and take our stand-in away (game/LoadingNotice.h). Nothing when not in a session.
+	void OnLoadStarting(std::uint8_t a_kind);
 
 	// The game is quitting (its shutdown stage, on the main thread, before the world is deleted): the hosted
 	// server writes the session file and stops, and the connections close while Steam and the network are

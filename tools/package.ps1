@@ -51,6 +51,7 @@ if ($compiled) { $problems += "untracked files that would be compiled in:`n  $($
 if ($Label) {
 	$notes = "dist/RELEASE-$version-$Label.md"
 	if (-not (git ls-files -- $notes)) { $problems += "$notes is not committed (the rc's commit carries its notes)" }
+	if (-not (Test-CodeSigningPolicyLink (Join-Path $root $notes))) { $problems += "$notes has no '$CodeSigningPolicyLink' line (the notes become the release page, docs\RELEASING.md)" }
 }
 # set_version is bumped by hand, so notes for a newer version mean it was missed: an rc was once
 # packaged as 0.8.7-rc1 that way. A release's own notes are written alongside its rcs, so they don't

@@ -5,6 +5,7 @@
 #include "game/HookChain.h"
 #include "game/Puppets.h"
 #include "game/SaveGuard.h"
+#include "game/Spawns.h"
 #include "game/VatsTargetRules.h"
 
 #include <array>
@@ -257,7 +258,10 @@ namespace VatsTargets
 		std::vector<VatsTargetRules::Companion> found;
 		if (skipCompanions.load(std::memory_order_relaxed)) {
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			for (const auto id : Companions::FriendsCompanions()) {
+			// A companion a friend's game made at run time (a built robot) is in no list of the server's: our copy of it is.
+			auto ids = Companions::FriendsCompanions();
+			ids.append_range(Spawns::CompanionCopies());
+			for (const auto id : ids) {
 				// The engine is asked only of one that is here (deleted, disabled or with no 3D, VATS can't list it anyway): a
 				// friend's companion held while they are away can be in any cell, unloaded.
 				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
@@ -299,7 +303,7 @@ namespace VatsTargets
 			if (const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr) {
 				if (Puppets::IsPuppet(actor)) {
 					row.kind = VatsTargetRules::Kind::kFriend;
-				} else if (Companions::FollowsFriend(actor->GetFormID())) {
+				} else if (Companions::FollowsFriend(actor->GetFormID()) || std::ranges::contains(Spawns::CompanionCopies(), actor->GetFormID())) {
 					row.kind = VatsTargetRules::Kind::kFriendsCompanion;
 				}
 			}

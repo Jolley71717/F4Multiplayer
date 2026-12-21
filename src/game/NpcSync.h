@@ -40,6 +40,11 @@ namespace NpcSync
 	};
 	[[nodiscard]] std::vector<Heard> HeardDead();
 
+	// An NPC of ours lying dead as ash here, in a loaded cell: an energy weapon's kill leaves the actor with no 3D (disabled or
+	// not: the rig, 2026-12-09, found one not), a glowing pile in its place (ExtraAshPileRef). Its copy has no body to mirror,
+	// so it is heard dead (HeardDead) by this rather than by being loaded, and raised (WorldSync's RaiseCopies).
+	[[nodiscard]] bool IsAshed(RE::Actor* a_actor);
+
 	// The NPC the player is talking to (0 = none).
 	[[nodiscard]] std::uint32_t TalkingTo();
 
@@ -137,6 +142,11 @@ namespace NpcSync
 	// Whether a spot is in the area our engine draws around our player: our interior, or outside within the cells it
 	// attaches around ours. Not during a loading screen. Where a friend's frame is shown (Spawns' copies).
 	[[nodiscard]] bool InSight(const RemoteEdits::Spot& a_spot);
+
+	// Our player put something into a container our game made at runtime (the container-changed event, any thread). One
+	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
+	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
+	void OnPlayerPutInMade(std::uint32_t a_container);
 
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);

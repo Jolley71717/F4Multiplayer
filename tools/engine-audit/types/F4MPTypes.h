@@ -155,6 +155,95 @@ namespace RE
 	static_assert(offsetof(ObjectBindPolicy_F4MP, attachedEntries) == 0x48);
 	static_assert(sizeof(ObjectBindPolicy_F4MP) == 0x50);
 
+	// A region's area: one of its point lists (TESRegion::pointLists). It has no vtable, so no RTTI name; the name is not
+	// ours: CommonLibF4 already declares RE::TESRegionPointList (RE/T/TESRegion.h, for TESRegion::pointLists) without a
+	// layout, and this only fills that declaration in, so the typed decompile reads the region's areas by field.
+	// Allocated with this size, bounds unset, by +3F6B30 (ID 2196420). The game's area test (+3F6E70, ID 2196424) needs
+	// more than two points, checks the bounds, then the polygon.
+	class TESRegionPointList
+	{
+	public:
+		BSSimpleList<TESRegionPoint*> points;      // 00 the polygon's corners, in order (+3F6E70, ID 2196424; +3F6B30, ID 2196420)
+		std::byte                     pad10[0x8];  // 10 zeroed by +3F6B30 (ID 2196420), read nowhere seen
+		bool                          ownsPoints;  // 18 copies its points when set (+3F6B30, ID 2196420)
+		std::byte                     pad19[0x3];  // 19
+		float                         minX;        // 1C FLT_MAX until worked out (+3F6610, ID 2196415; +3F6E70, ID 2196424)
+		float                         minY;        // 20 FLT_MAX until worked out (+3F66B0, ID 2196417; +3F6E70, ID 2196424)
+		float                         maxX;        // 24 -FLT_MAX until worked out (+3F6660, ID 2196416; +3F6E70, ID 2196424)
+		float                         maxY;        // 28 -FLT_MAX until worked out (+3F6700, ID 2196418; +3F6E70, ID 2196424)
+		std::byte                     pad2C[0x4];  // 2C set to 0x400 by +3F6B30 (ID 2196420), read nowhere seen
+		std::uint32_t                 count;       // 30 points; an area needs 3 (+3F6E70, ID 2196424; +3F6DA0, ID 2196423)
+		std::byte                     pad34[0x4];  // 34
+	};
+	static_assert(offsetof(TESRegionPointList, points) == 0x00);
+	static_assert(offsetof(TESRegionPointList, ownsPoints) == 0x18);
+	static_assert(offsetof(TESRegionPointList, minX) == 0x1C);
+	static_assert(offsetof(TESRegionPointList, minY) == 0x20);
+	static_assert(offsetof(TESRegionPointList, maxX) == 0x24);
+	static_assert(offsetof(TESRegionPointList, maxY) == 0x28);
+	static_assert(offsetof(TESRegionPointList, count) == 0x30);
+	static_assert(sizeof(TESRegionPointList) == 0x38);  // allocated with this size (+3F6B30, ID 2196420)
+
+	// The player's region state, made with the player (+DA67D0, ID 2233961; the game's pointer to it +30EB310,
+	// ID 4796421). It listens for the player's cell changes (+DA6930, ID 2233963) and hot loads (+DA6AD0, ID 2233964);
+	// each picks the regions over the player's position (+DA6DD0, ID 2233969) under its lock. The weather region is the
+	// one the sky runs outside (Sky::UpdateWeather +6BC5E0, ID 2208848; +6C1F10, ID 2208876); Sky::ForceWeather
+	// (+6BFCE0, ID 2208861) and Sky::SetWeather when not forced (+6BFB60, ID 2208859) clear it. The plugin reads it
+	// (src/game/WorldClock.cpp, its own copy of this layout).
+	class PlayerRegionState
+	{
+	public:
+		std::byte       pad00[0x48];    // 00 its two event sinks' vtables (+DA67D0, ID 2233961), then the pick's sound and border lists (+DA6DD0, ID 2233969)
+		TESRegion*      weatherRegion;  // 48 set by +DA6DD0 (ID 2233969); read by +6BC5E0 (ID 2208848) and +6C1F10 (ID 2208876); cleared by +6BFCE0 (ID 2208861) and +6BFB60 (ID 2208859); saved by +DA6C80 (ID 2233967), loaded by +DA6CF0 (ID 2233968)
+		std::byte       pad50[0x18];    // 50
+		BSReadWriteLock lock;           // 68 taken to write by +DA6930 (ID 2233963) and +DA6CF0 (ID 2233968), to read by +DA6B60 (ID 2233965) and +DA6C80 (ID 2233967)
+		std::byte       pad70[0x8];     // 70 the player's cell event source it listens to (+DA67D0, ID 2233961; +DA68B0, ID 2233962)
+	};
+	static_assert(offsetof(PlayerRegionState, weatherRegion) == 0x48);
+	static_assert(offsetof(PlayerRegionState, lock) == 0x68);
+	static_assert(sizeof(PlayerRegionState) == 0x78);  // freed with this size (+DA7530, ID 2233976)
+
+	// What PostAllRenderJobList's TESAnim step (+BD5760, ID 2227557) builds on its stack and hands each animated root's
+	// queueing (+4C1960, ID 2200154; +4C4990, ID 2200174 by way of +2D1B40): the frame's time, and the two job lists the
+	// root's jobs go on. No RTTI (a plain struct): a name of ours.
+	struct TESAnimJobs_F4MP
+	{
+		float          delta;          // 00 the frame's time (+32DD124), set by +BD5760
+		std::uint32_t  walkArg;        // 04 handed to +4C1F70 as its first argument by +4C1960 and +4C4990
+		std::uintptr_t actorUpdate;    // 08 ActorUpdateJobList's slot: +4DF1F0, the root's animation job, goes on it (+4C1960, +4C4990)
+		std::uintptr_t dynamic;        // 10 DynamicJobList's slot: +4C1A30 (ID 2200155), the root's scene walk, goes on it; +BD7240 waits on it
+	};
+	static_assert(offsetof(TESAnimJobs_F4MP, walkArg) == 0x04);
+	static_assert(offsetof(TESAnimJobs_F4MP, actorUpdate) == 0x08);
+	static_assert(offsetof(TESAnimJobs_F4MP, dynamic) == 0x10);
+	// The size: the four fields +BD5760 fills, and nothing past them read by +4C1960 or +4C4990.
+	static_assert(sizeof(TESAnimJobs_F4MP) == 0x18);
+
+	// JobListManager::ServingThread (vtable +255E3B8; one, in static storage at +32A1320, its pointer at +32A12F0), a
+	// BSThread (CommonLibF4's, 0x50) that runs the frame's job lists in order. Overlays that class, which CommonLibF4
+	// lacks; laid out flat (the BSThread part as one block) so it stays a plain struct. For reading only.
+	struct JobListServingThread_F4MP
+	{
+		std::uintptr_t vtable;          // 00 set by +BD44A0 (ID 2227533) and its destructor +BD72E0 (ID 2227627)
+		std::byte      bsThread[0x48];  // 08 the rest of BSThread (CommonLibF4's RE::BSThread)
+		std::byte      pad50[0x08];
+		void*          kick;            // 58 auto-reset event, made unsignalled by +BD44A0; set by +BD5190 (ID 2227537), waited on by the run loop +BD7430 (ID 2227631)
+		void*          done;            // 60 manual-reset event, made signalled by +BD44A0; reset by +BD7430 as a cycle begins and set as it ends, waited on by +BD51C0 (ID 2227538)
+		std::int32_t   state;           // 68 1: run the job lists (+BD5190 sets it from 0, +BD51C0 puts it back to 0); 2: +BD7430's other loop
+		std::uint8_t   quit;            // 6C +BD7430 loops while it is 0
+		std::uint8_t   inLists;         // 6D 1 while +BD7430 starts and waits on each list in turn
+		std::uint8_t   running;         // 6E set to 1 as +BD7430 starts, 0 as it ends
+		std::uint8_t   pad6F;
+	};
+	static_assert(offsetof(JobListServingThread_F4MP, kick) == 0x58);
+	static_assert(offsetof(JobListServingThread_F4MP, done) == 0x60);
+	static_assert(offsetof(JobListServingThread_F4MP, state) == 0x68);
+	static_assert(offsetof(JobListServingThread_F4MP, quit) == 0x6C);
+	static_assert(offsetof(JobListServingThread_F4MP, inLists) == 0x6D);
+	static_assert(offsetof(JobListServingThread_F4MP, running) == 0x6E);
+	// The size: its deleting destructor (+BD72E0, ID 2227627) frees 0x70 bytes.
+	static_assert(sizeof(JobListServingThread_F4MP) == 0x70);
+
 	// ActivateHandler's own fields past PlayerInputHandler (CommonLibF4 declares the class with none). Allocated at 0x38 bytes
 	// and zeroed field by field in PlayerControls' constructor (+DDCCB0, ID 2234820). An overlay for reading: the plugin's
 	// `controls` readout (DevCommands.cpp) reads the same offsets.
@@ -239,4 +328,35 @@ namespace RE
 	static_assert(offsetof(CombatController_F4MP, group) == 0x40);
 	static_assert(offsetof(CombatController_F4MP, attacker) == 0x68);
 	static_assert(sizeof(CombatController_F4MP) == 0x190);
+
+	// Overlays BSScript::ObjectTypeInfo::NamedStateInfo, a script type's named state: CommonLibF4 cuts the offset of its
+	// functions to 9 bits, and the game's lookup (+20EEDE0, ID 2314534; +20EEC90, ID 2314533) takes the whole rest of the
+	// word. Plugin: src/game/BaseScripts.cpp.
+	struct NamedStateInfo_F4MP
+	{
+		void*         name;                  // 00 BSFixedString (+20F45E0, ID 2314582: the states are sorted by it, case ignored)
+		std::uint32_t functionCount: 9;      // 08
+		std::uint32_t functionOffset: 23;    // 08:09 bytes from this state to its functions (an IFunction* each)
+		std::uint32_t pad0C;                 // 0C
+	};
+	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
+	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
+
+	// MovementPlannerAgentWarp (RTTI, vtables +2570CF8 and its IMovementSetWarp part +2570CB8 at 0x20): an actor's warp after
+	// failed paths. 200 bytes: allocated so by its factory (+DD58B0, ID 2234673). Equipment.cpp's NoPathFailureWarp sets
+	// noFailureWarp through the IMovementSetWarp part (+0xA1 from it). For reading only.
+	struct MovementPlannerAgentWarp_F4MP
+	{
+		std::byte      pad00[0x20];    // 00
+		std::uintptr_t setWarpVtable;  // 20 IMovementSetWarp: the part the controller's interface query hands out (+DD5DC0, ID 2234681 registers it)
+		std::byte      pad28[0x68];    // 28
+		Actor*         actor;          // 90 set from the controller's actor handle as the agent is attached (+DD5E30, ID 2234683)
+		std::byte      pad98[0x29];    // 98
+		bool           noFailureWarp;  // C1 the actor has NoPathFailureWarping_DO's keyword (+DD5E30); read by the failure count (+DD68B0, ID 2234690)
+		std::byte      padC2[0x06];    // C2
+	};
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, setWarpVtable) == 0x20);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, actor) == 0x90);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, noFailureWarp) == 0xC1);
+	static_assert(sizeof(MovementPlannerAgentWarp_F4MP) == 0xC8);
 }

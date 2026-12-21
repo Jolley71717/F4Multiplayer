@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "ConfigRead.h"
+#include "IniFile.h"
 #include "SourceTree.h"
 #include "Text.h"
 #include "game/HostRules.h"
@@ -65,6 +66,8 @@ namespace
 			return "from the next session hosted";
 		case UiSettingsRows::Applies::kNextSession:
 			return "from your next session";
+		case UiSettingsRows::Applies::kNextLoad:
+			return "takes effect at the next load";
 		case UiSettingsRows::Applies::kNextStart:
 			return "from the next start of the game";
 		case UiSettingsRows::Applies::kNow:
@@ -88,7 +91,7 @@ TEST("settings rows: the host's rules are on Session options and a player's own 
 			Test::Fail(__FILE__, __LINE__, std::format("the setting '{}' says it {} the host's setting but is on {}", row.key, saysHost ? "is" : "isn't", UiSettingsRows::IsHost(row.page) ? "Session options" : "Settings"));
 		}
 		// And when a change takes effect: a row the running game reads at once says nothing of later, and one that waits says so.
-		for (const auto applies : { UiSettingsRows::Applies::kNextHosted, UiSettingsRows::Applies::kNextSession, UiSettingsRows::Applies::kNextStart }) {
+		for (const auto applies : { UiSettingsRows::Applies::kNextHosted, UiSettingsRows::Applies::kNextSession, UiSettingsRows::Applies::kNextStart, UiSettingsRows::Applies::kNextLoad }) {
 			const bool says = what.find(PhraseOf(applies)) != std::string_view::npos;
 			if (says != (row.applies == applies)) {
 				Test::Fail(__FILE__, __LINE__, std::format("the setting '{}' {} '{}'", row.key, says ? "says, but doesn't wait for," : "waits for, but doesn't say,", PhraseOf(applies)));
@@ -377,4 +380,99 @@ TEST("settings rows: a name typed into the ini stays a value of the name row, re
 	// With no name of its own, a row flips between its options only.
 	Config::Settings plain;
 	CHECK(UiSettingsRows::Next(*name, plain) == 0);  // the default is the Steam name, the last option
+}
+
+TEST("settings rows: the two [beta] switches are rows of the player's own, off by default, and say what they are")
+{
+	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
+	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
+	CHECK(UiSettingsRows::ROWS.size() == 57u);
+	CHECK(UiSettingsRows::INI_ONLY.size() == 19u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining
+	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
+	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 5u);
+	for (const auto key : { std::string_view{ "bEngineMovement" }, std::string_view{ "bQuestClassifierShadow" } }) {
+		CHECK(std::ranges::find(UiSettingsRows::INI_ONLY, key) == UiSettingsRows::INI_ONLY.end());
+	}
+
+	const auto movement = RowOf("bEngineMovement");
+	const auto classifier = RowOf("bQuestClassifierShadow");
+	REQUIRE(movement);
+	REQUIRE(classifier);
+	for (const auto* row : { movement, classifier }) {
+		// A player's own: a session needs no two players to match, and the host's rules are as they were.
+		CHECK(!UiSettingsRows::IsHost(row->page));
+		CHECK(row->options.size() == 2u);
+		CHECK(EnglishOf(row->name).starts_with("[beta] "));
+		CHECK(EnglishOf(row->what).starts_with("experimental: "));
+		CHECK(EnglishOf(row->what).find('\n') == std::string_view::npos);  // one line
+		// Off by default, in the plugin and in the shipped file.
+		CHECK(ShownOf(row->key, {}) == "Off");
+		CHECK(ShownOf(row->key, Shipped()) == "Off");
+	}
+	// The movement mode switches at once, and is only how this game draws others.
+	CHECK(movement->page == UiSettingsRows::Page::kSeeing);
+	CHECK(movement->applies == UiSettingsRows::Applies::kNow);
+	CHECK(EnglishOf(movement->name) == "[beta] New movement for other players");
+	CHECK(EnglishOf(movement->what).find("only how your game shows them") != std::string_view::npos);
+	CHECK(EnglishOf(movement->what).find("friends needn't turn it on") != std::string_view::npos);
+	// The classifier is its shadow mode: it logs, applies nothing, and starts at a game loaded.
+	CHECK(classifier->page == UiSettingsRows::Page::kGame);
+	CHECK(classifier->applies == UiSettingsRows::Applies::kNextLoad);
+	CHECK(EnglishOf(classifier->name) == "[beta] Quest classifier");
+	CHECK(EnglishOf(classifier->what).find("logs its verdicts; changes nothing yet") != std::string_view::npos);
+	CHECK(EnglishOf(classifier->what).find("takes effect at the next load") != std::string_view::npos);
+
+	// A press flips each, and sets only its own setting.
+	Config::Settings settings;
+	const auto       on = UiSettingsRows::Next(*movement, settings);
+	UiSettingsRows::Apply(*movement, on, settings);
+	CHECK(settings.engineMovement);
+	CHECK(!settings.questClassifierShadow);
+	CHECK(ShownOf("bEngineMovement", settings) == "On");
+	UiSettingsRows::Apply(*classifier, UiSettingsRows::Next(*classifier, settings), settings);
+	CHECK(settings.questClassifierShadow);
+	auto expected = Config::Settings{};
+	expected.engineMovement = true;
+	expected.questClassifierShadow = true;
+	CHECK(settings == expected);
+}
+
+TEST("settings rows: the [beta] switches go to the ini as the menu saves them and read back from it")
+{
+	// The shipped file as a player's (each beta key there, off), changed as the menu's save changes it (Config::Write:
+	// IniFile::SaveValue rewrites the key's line with SetValue), then read as the next start reads it.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto shipped = SourceTree::Read(*root / "dist" / "F4Multiplayer.ini");
+	const auto read = [](const std::string& a_text) {
+		Config::Settings settings;
+		bool             warned = false;
+		Config::Read(a_text, settings, [&](bool a_warn, const std::string&) { warned = warned || a_warn; });
+		CHECK(!warned);
+		return settings;
+	};
+	const auto base = read(shipped);
+	CHECK(!base.engineMovement);
+	CHECK(!base.questClassifierShadow);
+	for (const auto key : { "bEngineMovement", "bQuestClassifierShadow" }) {
+		const auto row = RowOf(key);
+		REQUIRE(row);
+		for (std::size_t i = 0; i < row->options.size(); ++i) {
+			const auto text = IniFile::SetValue(shipped, row->key, row->options[i].value);
+			const auto back = read(text);
+			CHECK(UiSettingsRows::Current(*row, back) == i);
+			// Only that line changed: every other row reads as the shipped file has it.
+			for (const auto& other : UiSettingsRows::ROWS) {
+				if (&other != row) {
+					CHECK(UiSettingsRows::Current(other, back) == UiSettingsRows::Current(other, base));
+				}
+			}
+			// And the menu's own setting of it is the same settings.
+			CHECK(back == With(*row, i, base));
+		}
+		// A player's file from before the switch had a row (no line for it) gets the line, and it holds.
+		const auto without = IniFile::SetValue("bFriendlyFire = false\r\n", row->key, "true");
+		CHECK(without == std::format("bFriendlyFire = false\r\n{} = true\r\n", key));
+		CHECK(UiSettingsRows::Shown(*row, read(without)) == "On");
+	}
 }

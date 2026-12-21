@@ -1,0 +1,1349 @@
+#include "QuestClassifier.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <format>
+#include <functional>
+#include <map>
+#include <set>
+#include <unordered_map>
+
+// The port follows tools/questscan.cs line for line where it decides anything (MoveScan.Walk, Flow, Sure, Direct;
+// SafeScan.HostileCalls, HostileFaction, StageHostileAll; RuleScan.Waits; FactScan.HostileRows): a change there is
+// made here too, and the parity test (tests/QuestClassifierTests.cpp) fails until it is.
+namespace QuestClassifier
+{
+	namespace
+	{
+		using QuestFacts::Instr;
+		using QuestFacts::ByName;
+		using QuestFacts::Function;
+		using QuestFacts::Quest;
+		using QuestFacts::Scene;
+		using QuestFacts::World;
+
+		bool Is(std::string_view a, std::string_view b) { return QuestFacts::Same(a, b); }
+
+		char Lower(char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; }
+
+		bool StartsWith(std::string_view a, std::string_view a_prefix) { return a.size() >= a_prefix.size() && Is(a.substr(0, a_prefix.size()), a_prefix); }
+		bool EndsWith(std::string_view a, std::string_view a_suffix) { return a.size() >= a_suffix.size() && Is(a.substr(a.size() - a_suffix.size()), a_suffix); }
+
+		bool Contains(std::string_view a, std::string_view a_needle)
+		{
+			if (a_needle.size() > a.size()) {
+				return false;
+			}
+			for (std::size_t at = 0; at + a_needle.size() <= a.size(); ++at) {
+				if (Is(a.substr(at, a_needle.size()), a_needle)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// questscan's Bare: the variable's name without its :: and _var (::MQ203_var is MQ203)
+		std::string Bare(std::string_view a_var)
+		{
+			std::string n;
+			n.reserve(a_var.size());
+			for (std::size_t at = 0; at < a_var.size(); ++at) {
+				if (a_var.substr(at, 2) == "::") {
+					++at;
+					continue;
+				}
+				n.push_back(a_var[at]);
+			}
+			if (EndsWith(n, "_var")) {
+				n.resize(n.size() - 4);
+			}
+			return n;
+		}
+
+		bool Own(std::string_view a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
+
+		// .NET's string.Split on one separator, empty parts kept
+		std::vector<std::string> Split(std::string_view a_text, std::string_view a_separator)
+		{
+			std::vector<std::string> parts;
+			for (std::size_t at = 0;;) {
+				const auto end = a_text.find(a_separator, at);
+				if (end == std::string_view::npos) {
+					parts.emplace_back(a_text.substr(at));
+					return parts;
+				}
+				parts.emplace_back(a_text.substr(at, end - at));
+				at = end + a_separator.size();
+			}
+		}
+
+		// int.TryParse: an optional sign and digits, in range
+		std::optional<int> Int(std::string_view a_text)
+		{
+			if (!a_text.empty() && a_text.front() == '+') {
+				a_text.remove_prefix(1);
+				if (!a_text.empty() && a_text.front() == '-') {
+					return std::nullopt;
+				}
+			}
+			int value = 0;
+			const auto [end, error] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), value);
+			if (a_text.empty() || error != std::errc{} || end != a_text.data() + a_text.size()) {
+				return std::nullopt;
+			}
+			return value;
+		}
+
+		// double.TryParse (the invariant digits, thousands allowed): what a literal argument is
+		std::optional<double> Number(std::string_view a_text)
+		{
+			if (a_text == "NaN") {
+				return std::nan("");
+			}
+			if (a_text == "Infinity" || a_text == "+Infinity") {
+				return HUGE_VAL;
+			}
+			if (a_text == "-Infinity") {
+				return -HUGE_VAL;
+			}
+			std::string clean;
+			std::size_t at = 0;
+			if (at < a_text.size() && (a_text[at] == '+' || a_text[at] == '-')) {
+				if (a_text[at] == '-') {
+					clean.push_back('-');
+				}
+				++at;
+			}
+			bool digits = false;
+			for (; at < a_text.size() && ((a_text[at] >= '0' && a_text[at] <= '9') || (a_text[at] == ',' && digits)); ++at) {
+				if (a_text[at] != ',') {
+					clean.push_back(a_text[at]);
+					digits = true;
+				}
+			}
+			if (at < a_text.size() && a_text[at] == '.') {
+				clean.push_back('.');
+				for (++at; at < a_text.size() && a_text[at] >= '0' && a_text[at] <= '9'; ++at) {
+					clean.push_back(a_text[at]);
+					digits = true;
+				}
+			}
+			if (!digits) {
+				return std::nullopt;
+			}
+			if (at < a_text.size() && (a_text[at] == 'e' || a_text[at] == 'E')) {
+				clean.push_back('e');
+				++at;
+				if (at < a_text.size() && (a_text[at] == '+' || a_text[at] == '-')) {
+					clean.push_back(a_text[at++]);
+				}
+				const auto start = at;
+				for (; at < a_text.size() && a_text[at] >= '0' && a_text[at] <= '9'; ++at) {
+					clean.push_back(a_text[at]);
+				}
+				if (at == start) {
+					return std::nullopt;
+				}
+			}
+			if (at != a_text.size()) {
+				return std::nullopt;
+			}
+			double value = 0;
+			std::from_chars(clean.data(), clean.data() + clean.size(), value);
+			return value;
+		}
+
+		// questscan's Literal: a value written in the code, not a variable
+		bool Literal(std::string_view a)
+		{
+			return a == "True" || a == "False" || a == "None" || a.starts_with('"') || Int(a) || Number(a);
+		}
+
+		using Args = std::vector<std::optional<std::string>>;
+
+		std::string ArgsKey(const Args& a_args)
+		{
+			std::string key;
+			for (std::size_t k = 0; k < a_args.size(); ++k) {
+				if (k) {
+					key += ',';
+				}
+				key += a_args[k] ? *a_args[k] : std::string{ "?" };
+			}
+			return key;
+		}
+
+		std::string FunctionKey(const Function& f, const Args& a_args) { return f.script + "." + f.state + "." + f.name + "(" + ArgsKey(a_args) + ")"; }
+
+		using Next = std::vector<std::optional<std::vector<int>>>;
+
+		// Where a jump at a_pc by a_off goes: -1 when that is outside the function (an end, as falling off its last instruction
+		// is), added in 64 bits so that no offset in a file can overflow it
+		int Target(int a_pc, int a_off, int a_count)
+		{
+			const auto to = static_cast<std::int64_t>(a_pc) + a_off;
+			return to < 0 || to >= a_count ? -1 : static_cast<int>(to);
+		}
+
+		// MoveScan.Flow: where each instruction a call can run goes on to (none: a return), by its index; none for one it
+		// can't run. A branch on a value known from the literal arguments goes one way.
+		Next Flow(const Function& f, const Args& a_args)
+		{
+			ByName<std::string> known;
+			for (std::size_t k = 0; k < a_args.size() && k < f.params.size(); ++k) {
+				if (a_args[k]) {
+					known[f.params[k]] = *a_args[k];
+				}
+			}
+			const auto value = [&](const std::string& v) -> std::optional<std::string> {
+				if (Literal(v)) {
+					return v;
+				}
+				const auto it = known.find(v);
+				return it == known.end() ? std::nullopt : std::optional<std::string>{ it->second };
+			};
+			ByName<int> writes;
+			for (const auto& i : f.code) {
+				if (i.op != Pex::kJmp && i.op != Pex::kJmpT && i.op != Pex::kJmpF && i.op != Pex::kReturn && i.op != Pex::kCallMethod && i.op != Pex::kCallParent && i.op != Pex::kCallStatic && !i.args.empty()) {
+					++writes[i.args[0]];
+				}
+			}
+			for (const auto& [name, count] : writes) {
+				if (count > 0) {
+					known.erase(name);
+				}
+			}
+			for (const auto& i : f.code) {
+				if (i.args.empty()) {
+					continue;
+				}
+				if (const auto w = writes.find(i.args[0]); w != writes.end() && w->second > 1) {
+					continue;
+				}
+				if (i.op == Pex::kCmpEq && i.args.size() > 2) {
+					const auto a = value(i.args[1]);
+					const auto b = value(i.args[2]);
+					if (a && b) {
+						known[i.args[0]] = Is(*a, *b) ? "True" : "False";
+					}
+				}
+				if (i.op == Pex::kNot && i.args.size() > 1) {
+					const auto a = value(i.args[1]);
+					if (a == "True" || a == "False") {
+						known[i.args[0]] = a == "True" ? "False" : "True";
+					}
+				}
+				if (i.op == Pex::kAssign && i.args.size() > 1) {
+					if (const auto a = value(i.args[1])) {
+						known[i.args[0]] = *a;
+					}
+				}
+			}
+			const int n = static_cast<int>(f.code.size());
+			Next      next(f.code.size());
+			std::vector<int> todo{ 0 };
+			while (!todo.empty()) {
+				const int pc = todo.back();
+				todo.pop_back();
+				if (pc < 0 || pc >= n || next[pc]) {
+					continue;
+				}
+				auto&       to = next[pc].emplace();
+				const auto& i = f.code[pc];
+				if (i.op == Pex::kReturn) {
+					continue;
+				}
+				if (i.op == Pex::kJmp && !i.args.empty()) {
+					if (const auto off = Int(i.args[0])) {
+						to.push_back(Target(pc, *off, n));
+						todo.push_back(to.back());
+						continue;
+					}
+				}
+				if ((i.op == Pex::kJmpT || i.op == Pex::kJmpF) && i.args.size() > 1) {
+					if (const auto off = Int(i.args[1])) {
+						const auto c = value(i.args[0]);
+						bool       jumps = i.op == Pex::kJmpT ? c == "True" : c == "False";
+						bool       falls = i.op == Pex::kJmpT ? c == "False" : c == "True";
+						if (!c || (*c != "True" && *c != "False")) {
+							jumps = true;
+							falls = true;
+						}
+						if (jumps) {
+							to.push_back(Target(pc, *off, n));
+							todo.push_back(to.back());
+						}
+						if (falls) {
+							to.push_back(pc + 1);
+							todo.push_back(pc + 1);
+						}
+						continue;
+					}
+				}
+				to.push_back(pc + 1);
+				todo.push_back(pc + 1);
+			}
+			return next;
+		}
+
+		using Code = std::vector<const Instr*>;
+		using Must = std::set<const Instr*>;
+
+		Code Reachable(const Function& f, const Args& a_args)
+		{
+			const auto next = Flow(f, a_args);
+			Code       code;
+			for (std::size_t k = 0; k < f.code.size(); ++k) {
+				if (next[k]) {
+					code.push_back(&f.code[k]);
+				}
+			}
+			return code;
+		}
+
+		// MoveScan.Direct: what a function's own code does to the player that moves them, or none
+		std::optional<std::string> MovesDirect(const Code& a_code)
+		{
+			std::set<std::string, QuestFacts::CaseLess> players;
+			const auto player = [&](const std::string& v) { return players.contains(v) || Contains(Bare(v), "PlayerRef"); };
+			for (const auto* p : a_code) {
+				const auto& i = *p;
+				const auto& a = i.args;
+				if (i.op == Pex::kCallStatic && a.size() > 2 && Is(a[0], "game") && Is(a[1], "GetPlayer")) {
+					players.insert(a[2]);
+					continue;
+				}
+				if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "FadeOutGame") && a.size() > 3 && Is(a[3], "True")) {
+					return "FadeOutGame";
+				}
+				if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "DisablePlayerControls") && (a.size() <= 3 || Is(a[3], "True"))) {
+					return "DisablePlayerControls";
+				}
+				if ((i.op == Pex::kAssign || i.op == Pex::kCast) && a.size() > 1) {
+					if (player(a[1])) {
+						players.insert(a[0]);
+					} else {
+						players.erase(a[0]);
+					}
+					continue;
+				}
+				if (i.op != Pex::kCallMethod || a.size() < 3) {
+					continue;
+				}
+				const auto& m = a[0];
+				const auto& self = a[1];
+				if ((Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference")) && Contains(Bare(self), "Player")) {
+					players.insert(a[2]);
+					continue;
+				}
+				if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) {
+					return "MoveTo " + Bare(a.size() > 3 ? a[3] : std::string{});
+				}
+				if (Is(m, "DisablePlayerControls") && (a.size() <= 3 || Is(a[3], "True"))) {
+					return "DisablePlayerControls";
+				}
+				if (Is(m, "EnableMovement") && a.size() > 3 && Is(a[3], "False")) {
+					return "EnableMovement(false)";
+				}
+				if (Is(m, "Activate") && a.size() > 3 && player(a[3]) && Contains(Bare(self), "Door")) {
+					return "the player through " + Bare(self);
+				}
+				players.erase(a[2]);
+			}
+			return std::nullopt;
+		}
+
+		// SafeScan.HostileCalls: each call that makes the player a faction's enemy, in order, with its instruction
+		std::vector<std::pair<std::string, const Instr*>> HostileCalls(const Code& a_code)
+		{
+			std::vector<std::pair<std::string, const Instr*>> calls;
+			ByName<std::string>                               sources;
+			const auto named = [&](const std::string& v) {
+				const auto it = sources.find(v);
+				return it == sources.end() ? Bare(v) : Bare(it->second);
+			};
+			for (const auto* p : a_code) {
+				const auto& i = *p;
+				const auto& a = i.args;
+				if ((i.op == Pex::kAssign || i.op == Pex::kCast) && a.size() > 1) {
+					if (!StartsWith(a[1], "::temp")) {
+						sources[a[0]] = a[1];
+					} else {
+						sources.erase(a[0]);
+					}
+					continue;
+				}
+				if (i.op != Pex::kCallMethod || a.size() < 2) {
+					continue;
+				}
+				const auto& m = a[0];
+				if (Is(m, "SetPlayerEnemy") && !(a.size() > 3 && Is(a[3], "False"))) {
+					calls.emplace_back("SetPlayerEnemy " + named(a[1]), p);
+				} else if (Is(m, "SetEnemy") && std::none_of(a.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(4, a.size())), a.end(), [](const std::string& x) { return Is(x, "True"); }) &&
+						   (Contains(Bare(a[1]), "PlayerFaction") || (a.size() > 3 && Contains(Bare(a[3]), "PlayerFaction")))) {
+					calls.emplace_back("SetEnemy " + named(a[1]) + " " + (a.size() > 3 ? named(a[3]) : std::string{}), p);
+				} else if (Is(m, "AddToFaction") && std::any_of(a.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(3, a.size())), a.end(), [](const std::string& x) { return Contains(Bare(x), "PlayerEnemy"); })) {
+					calls.emplace_back("AddToFaction " + named(a[3]), p);
+				}
+				if (a.size() > 2) {
+					sources.erase(a[2]);
+				}
+			}
+			return calls;
+		}
+
+		std::optional<std::string> HostileDirect(const Code& a_code)
+		{
+			auto calls = HostileCalls(a_code);
+			return calls.empty() ? std::nullopt : std::optional<std::string>{ std::move(calls.front().first) };
+		}
+
+		// the text after a chain's last ": " (as .NET's Substring(LastIndexOf(": ") + 2), which starts at 1 when there is none)
+		std::string Effect(std::string_view a_chain)
+		{
+			const auto at = a_chain.rfind(": ");
+			return std::string{ a_chain.substr(at == std::string_view::npos ? std::min<std::size_t>(1, a_chain.size()) : at + 2) };
+		}
+
+		// SafeScan.HostileFaction: the faction a chain's call turns, as its script names it
+		std::optional<std::string> HostileFaction(std::string_view a_chain)
+		{
+			const auto effect = Split(Effect(a_chain), " ");
+			if (effect.size() < 2) {
+				return std::nullopt;
+			}
+			if (!Is(effect[0], "SetEnemy")) {
+				return effect[1];
+			}
+			for (std::size_t k = 1; k < effect.size(); ++k) {
+				if (!effect[k].empty() && !Contains(effect[k], "PlayerFaction")) {
+					return effect[k];
+				}
+			}
+			return std::nullopt;
+		}
+
+		// A stage's wait in tenths of a second, as the tables keep it (questscan's RuleScan.Tenths): rounded half to even as
+		// .NET's Math.Round, 0 to 255, NaN 0 (a script may wait a negative time, or -Infinity)
+		std::uint8_t Tenths(double a_seconds)
+		{
+			const auto t = std::nearbyint(10 * a_seconds);
+			return std::isnan(t) || t < 0 ? 0 : static_cast<std::uint8_t>(std::min(255.0, t));
+		}
+
+		// A quest by its editor ID, or its form ID when it has none
+		std::string Named(const Quest& a_quest)
+		{
+			return a_quest.editorId.empty() ? std::format("{:08X}", a_quest.form) : a_quest.editorId;
+		}
+
+		// RuleScan.Waits: seconds a function's code waits (Utility.Wait with a literal, 2 for each MoveTo of the player)
+		double Waits(const Function& f)
+		{
+			double                                       seconds = 0;
+			std::set<std::string, QuestFacts::CaseLess> players;
+			for (const auto& i : f.code) {
+				const auto& a = i.args;
+				if (i.op == Pex::kCallStatic && a.size() > 2 && Is(a[0], "game") && Is(a[1], "GetPlayer")) {
+					players.insert(a[2]);
+					continue;
+				}
+				if (i.op == Pex::kCallStatic && a.size() > 3 && Is(a[0], "utility") && Is(a[1], "Wait")) {
+					if (const auto x = Number(a[3])) {
+						seconds += *x;
+					}
+				}
+				if ((i.op == Pex::kAssign || i.op == Pex::kCast) && a.size() > 1) {
+					if (players.contains(a[1])) {
+						players.insert(a[0]);
+					} else {
+						players.erase(a[0]);
+					}
+				}
+				if (i.op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "MoveTo") || Is(a[0], "MoveToNode")) && (players.contains(a[1]) || Contains(a[1], "PlayerRef"))) {
+					seconds += 2;
+				}
+				if ((i.op == Pex::kCallMethod || i.op == Pex::kCallStatic) && a.size() > 2) {
+					players.erase(a[2]);
+				}
+				if (i.op == Pex::kCallParent && a.size() > 1) {
+					players.erase(a[1]);
+				}
+			}
+			return seconds;
+		}
+
+		// MoveScan.Sure: the instructions every run of a function passes before it returns, of those it can run (next, its
+		// Flow). questscan searches again for each instruction (does a run end without passing it?); here in one pass, linear
+		// in the code: the instructions every path from the first to an end passes are those on one such path that no detour
+		// skips.
+		Must SureOf(const Function& f, const Next& next)
+		{
+			Must       sure;
+			const int  n = static_cast<int>(f.code.size());
+			const int  end = n;  // every end: a return, a jump out, falling off the last instruction
+			// what each instruction it can run goes on to, an end as end
+			const auto targets = [&](int a_pc, auto&& a_each) {
+				if (next[a_pc]->empty()) {
+					a_each(end);
+				}
+				for (const int t : *next[a_pc]) {
+					a_each(t < 0 || t >= n ? end : t);
+				}
+			};
+			// one path from the first instruction to an end
+			std::vector<int> from(static_cast<std::size_t>(n) + 1, -2);  // -2 not reached, -1 the first's
+			std::vector<int> todo;
+			if (n > 0 && next[0]) {
+				from[0] = -1;
+				todo.push_back(0);
+			}
+			while (!todo.empty() && from[end] == -2) {
+				const int pc = todo.back();
+				todo.pop_back();
+				targets(pc, [&](int t) {
+					if (from[t] == -2) {
+						from[t] = pc;
+						if (t != end) {
+							todo.push_back(t);
+						}
+					}
+				});
+			}
+			if (from[end] == -2) {  // no run ends: every instruction it can run is passed by all of them (none)
+				for (int k = 0; k < n; ++k) {
+					if (next[k]) {
+						sure.insert(&f.code[k]);
+					}
+				}
+				return sure;
+			}
+			std::vector<int> path;
+			for (int v = end; v != -1; v = from[v]) {
+				path.push_back(v);
+			}
+			std::ranges::reverse(path);
+			std::vector<int> at(static_cast<std::size_t>(n) + 1, -1);  // each instruction's place on the path
+			for (std::size_t k = 0; k < path.size(); ++k) {
+				at[path[k]] = static_cast<int>(k);
+			}
+			// along the path, how far on it what came before reaches, through instructions off it (each searched once)
+			std::vector<bool> searched(static_cast<std::size_t>(n) + 1);
+			int               reach = 0;
+			const auto        go = [&](int a_from) {
+				std::vector<int> stack{ a_from };
+				while (!stack.empty()) {
+					const int pc = stack.back();
+					stack.pop_back();
+					targets(pc, [&](int t) {
+						if (at[t] >= 0) {
+							reach = std::max(reach, at[t]);
+						} else if (!searched[t]) {
+							searched[t] = true;
+							stack.push_back(t);
+						}
+					});
+				}
+			};
+			for (std::size_t k = 0; k + 1 < path.size(); ++k) {
+				if (reach <= static_cast<int>(k)) {
+					sure.insert(&f.code[path[k]]);  // nothing before it reaches past it
+				}
+				go(path[k]);
+			}
+			return sure;
+		}
+
+		// StageHostileAll's call: the call as HostileCalls names it, the function that makes it, the quest whose fragment
+		// or script that is; sure: every run of the stage makes it; sureIn: the functions every run of which makes it
+		struct Call
+		{
+			std::string                                  effect;
+			std::string                                  where;
+			const Quest*                                 quest = nullptr;
+			bool                                         sure = false;
+			std::set<std::string, QuestFacts::CaseLess> sureIn;
+		};
+	}
+
+	struct Classifier::Impl
+	{
+		const World& world;
+		Log          log;
+		ByName<Must> sures;  // MoveScan.Sure's, by function and arguments
+
+		// this Judge's walk so far: what it entered and read, how deep it is and went, why it stopped short (none: it didn't),
+		// and why what it found may not be all (a cut that is no cycle: none, it is)
+		Form                       judging = 0;
+		int                        judgingStage = 0;
+		std::size_t                steps = 0;
+		std::size_t                work = 0;
+		int                        depth = 0;
+		int                        deepest = 0;
+		std::optional<std::string> stopped;
+		std::optional<std::string> unsure;
+		// every cut so far, of any walk: a cycle cut, a step refused, an unsure one. A none found with none below it is
+		// the same on any path, so it is kept (Walk::Final)
+		int                        cuts = 0;
+
+		Impl(const World& a_world, Log a_log) :
+			world(a_world),
+			log(std::move(a_log))
+		{}
+
+		void Say(std::string_view a_why) const
+		{
+			if (log) {
+				log(std::format("quest classifier: {:08X} stage {}: {}; the verdict is unknown", judging, judgingStage, a_why));
+			}
+		}
+
+		// a_cost more instructions read (a function's code, a scene's search), if the budget allows (Limits)
+		bool Charge(std::size_t a_cost)
+		{
+			if (stopped) {
+				return false;
+			}
+			work += a_cost;
+			if (work > kWork) {
+				stopped = std::format("more than {} instructions read", kWork);
+				Say("the walk stopped at " + *stopped);
+				return false;
+			}
+			return true;
+		}
+
+		// one more function, stage or scene entered, its code a_cost instructions, if the budget allows (Limits); then Leave
+		bool Allow(std::size_t a_cost)
+		{
+			if (stopped) {
+				return false;
+			}
+			if (++steps > kSteps || depth >= kDepth) {
+				stopped = steps > kSteps ? std::format("more than {} functions, stages and scenes", kSteps) : std::format("calls more than {} deep", kDepth);
+				Say("the walk stopped at " + *stopped);
+				return false;
+			}
+			if (!Charge(a_cost + 1)) {
+				return false;
+			}
+			deepest = std::max(deepest, ++depth);
+			return true;
+		}
+		void Leave() { --depth; }
+
+		// a call the walk can't follow, or a name it can't resolve, other than by a cycle: what it finds may not be all, so
+		// the verdict is unknown (the walk goes on, for the chain it finds)
+		void Unsure(std::string_view a_why)
+		{
+			++cuts;
+			if (!unsure && !stopped) {
+				unsure = std::string{ a_why };
+				Say(a_why);
+			}
+		}
+
+		// SureOf a call, kept by its function and arguments
+		const Must& Sure(const Function& f, const Args& a_args)
+		{
+			const auto key = FunctionKey(f, a_args);
+			if (const auto it = sures.find(key); it != sures.end()) {
+				return it->second;
+			}
+			return sures.emplace(key, SureOf(f, Flow(f, a_args))).first->second;
+		}
+
+		const Quest* QuestOf(std::string_view a_var) const
+		{
+			const auto n = Bare(a_var);
+			if (const auto* q = world.QuestByEditorId(n)) {
+				return q;
+			}
+			if (n.size() > 1 && (n[0] == 'p' || n[0] == 'P')) {
+				return world.QuestByEditorId(std::string_view{ n }.substr(1));
+			}
+			return nullptr;
+		}
+
+		const Quest* QuestOfScript(const std::optional<std::string>& a_type) const
+		{
+			if (!a_type) {
+				return nullptr;
+			}
+			const auto it = world.scriptQuests.find(*a_type);
+			return it == world.scriptQuests.end() ? nullptr : world.QuestOf(it->second);
+		}
+
+		// MoveScan.TypeOf: a function's parameter's, local's, or its script's variable's or property's type. Its scripts'
+		// parents going round (a script that extends itself, or A and B each other) or more than kParents deep, or one that
+		// could not be read, leave it unsure.
+		std::optional<std::string> TypeOf(const Function& f, std::string_view a_var)
+		{
+			if (Is(a_var, "self")) {
+				return f.script;
+			}
+			if (const auto it = f.types.find(a_var); it != f.types.end()) {
+				return it->second;
+			}
+			std::set<std::string_view, QuestFacts::CaseLess> walked;
+			for (const auto* s = world.ScriptOf(f.script); s; s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
+				if (walked.size() >= kParents || !walked.insert(s->name).second) {
+					Unsure(std::format("{}'s parents go round or more than {} deep", f.script, kParents));
+					return std::nullopt;
+				}
+				if (const auto it = s->types.find(a_var); it != s->types.end()) {
+					return it->second;
+				}
+				if (const auto it = s->types.find(Bare(a_var)); it != s->types.end()) {
+					return it->second;
+				}
+				if (!s->parent.empty() && !world.ScriptOf(s->parent) && world.unread.contains(s->parent)) {
+					Unsure(std::format("{}, which {} extends, could not be read", s->parent, s->name));
+					return std::nullopt;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// MoveScan.Find: the function a call of a_name on a script of a_type runs, and the type that has it. A script that
+		// could not be read on the way, or parents going round or more than kParents deep, leave it unsure.
+		const Function* Find(std::string a_type, std::string_view a_name, std::string& a_owner)
+		{
+			for (std::size_t up = 0; !a_type.empty(); ++up) {
+				const auto* s = world.ScriptOf(a_type);
+				if (!s) {
+					if (world.unread.contains(a_type)) {
+						Unsure(std::format("a call into {}, which could not be read", a_type));
+					}
+					return nullptr;
+				}
+				if (up >= kParents) {
+					Unsure(std::format("{}'s parents go round or more than {} deep", a_type, kParents));
+					return nullptr;
+				}
+				if (const auto it = s->first.find(a_name); it != s->first.end()) {
+					a_owner = a_type;
+					return it->second;
+				}
+				a_type = s->parent;
+			}
+			return nullptr;
+		}
+
+		// MoveScan.SceneOf: the scene a Start() or ForceStart() at a_code[a_at] starts, or none. A scene variable copied more
+		// than 4 times leaves it unsure; its search back through the code is charged to the budget.
+		const Scene* SceneOf(const Function& f, const Code& a_code, std::size_t a_at, const Quest* a_quest)
+		{
+			auto        v = a_code[a_at]->args[1];
+			const auto* quest = a_quest;
+			for (int hop = 0; StartsWith(v, "::temp"); ++hop) {
+				if (hop == 4) {
+					Unsure(std::format("{}.{}: a scene it starts is copied more than 4 times", f.script, f.name));
+					return nullptr;
+				}
+				if (!Charge(a_at)) {
+					return nullptr;
+				}
+				std::optional<std::string> from;
+				for (std::size_t k = a_at; k-- > 0 && !from;) {
+					const auto& i = *a_code[k];
+					const auto& a = i.args;
+					if ((i.op == Pex::kAssign || i.op == Pex::kCast) && a.size() > 1 && Is(a[0], v)) {
+						from = a[1];
+					} else if (i.op == Pex::kPropGet && a.size() > 2 && Is(a[2], v)) {
+						if (!Own(a[1]) && !Is(a[1], "self")) {
+							quest = QuestOfScript(TypeOf(f, a[1]));
+						}
+						from = a[0];
+					} else if ((i.op == Pex::kCallMethod && a.size() > 2 && Is(a[2], v)) || (i.op == Pex::kCallParent && a.size() > 1 && Is(a[1], v)) ||
+							   (i.op == Pex::kCallStatic && a.size() > 2 && Is(a[2], v))) {
+						return nullptr;  // a call's result
+					}
+				}
+				if (!from) {
+					return nullptr;
+				}
+				v = *from;
+			}
+			const auto n = Bare(v);
+			if (quest) {
+				if (const auto it = quest->properties.find(n); it != quest->properties.end() && it->second.size() == 1) {
+					if (const auto* held = world.SceneOf(it->second[0])) {
+						return held;
+					}
+				}
+			}
+			const auto* named = world.SceneByEditorId(n);
+			if (!named && n.size() > 1 && (n[0] == 'p' || n[0] == 'P')) {
+				named = world.SceneByEditorId(std::string_view{ n }.substr(1));
+			}
+			return named;
+		}
+
+		using Visit = std::function<void(const Function&, const Code&, const Quest*, const std::function<bool(const Instr*)>&, const std::function<bool(const Instr*)>&)>;
+
+		// MoveScan.Walk, with the defaults the walks here use (no Target, Follow, Reaches, Skip, Enter, Allows or Unwalked)
+		struct Walk
+		{
+			Impl&                                                      c;
+			std::function<std::optional<std::string>(const Code&)>     direct;
+			bool                                                       scenes = false;
+			bool                                                       once = false;
+			Visit                                                      visitIn;
+			std::set<std::string, QuestFacts::CaseLess>               walked;
+			bool                                                       sure = true;
+			ByName<std::optional<std::string>>                         funcs;   // what each call found, and found nothing (with no cycle cut)
+			std::map<std::string, std::optional<std::string>>          stages;
+
+			// A function, stage or scene entered, if the Judge's budget allows (Limits)
+			bool Enter(std::size_t a_cost = 0)
+			{
+				if (!c.Allow(a_cost)) {
+					++c.cuts;
+					return false;
+				}
+				return true;
+			}
+
+			// a none to remember: one walk with no cycle cut and no step refused finds nothing on any path. The walk that
+			// watches what it visits (visitIn) remembers none, as questscan: it must visit a call again where it is surer.
+			bool Final(int a_cutsBefore) const { return !visitIn && c.cuts == a_cutsBefore; }
+
+			bool Fresh(const std::string& a_key)
+			{
+				if (sure) {
+					return walked.insert("sure " + a_key).second;
+				}
+				return !walked.contains("sure " + a_key) && walked.insert("maybe " + a_key).second;
+			}
+
+			std::optional<std::string> Function(const QuestFacts::Function& f, const Args& a_args, const Quest* a_quest, std::set<std::string>& a_seen)
+			{
+				const auto key = FunctionKey(f, a_args) + "@" + (a_quest ? std::format("{:08X}", a_quest->form) : std::string{});
+				if (const auto it = funcs.find(key); it != funcs.end()) {
+					return it->second;
+				}
+				if (once && !Fresh("f " + key)) {
+					return std::nullopt;
+				}
+				if (!a_seen.insert(key).second) {
+					++c.cuts;
+					return std::nullopt;
+				}
+				if (!Enter(f.code.size())) {
+					a_seen.erase(key);
+					return std::nullopt;
+				}
+				const int   cutsBefore = c.cuts;
+				const auto  code = Reachable(f, a_args);
+				const bool  was = sure;
+				const Must* must = visitIn ? &c.Sure(f, a_args) : nullptr;
+				if (visitIn) {
+					visitIn(f, code, a_quest, [&](const Instr* at) { return was && must->contains(at); }, [&](const Instr* at) { return must->contains(at); });
+				}
+				auto why = direct ? direct(code) : std::nullopt;
+				if (why) {
+					why = f.script + "." + f.name + ": " + *why;
+				}
+				for (std::size_t n = 0; !why && n < code.size(); ++n) {
+					const auto& i = *code[n];
+					const auto& a = i.args;
+					if (i.op != Pex::kCallMethod && i.op != Pex::kCallParent && i.op != Pex::kCallStatic) {
+						continue;
+					}
+					if (scenes && i.op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "Start") || Is(a[0], "ForceStart")) && Is(c.TypeOf(f, a[1]).value_or(""), "Scene")) {
+						if (!c.world.scenesRead) {
+							c.Unsure(std::format("{}.{} starts a scene, and the facts hold no scenes", f.script, f.name));
+							continue;
+						}
+						const auto* scene = c.SceneOf(f, code, n, a_quest);
+						if (!scene) {
+							continue;
+						}
+						sure = false;  // what a scene runs, it runs later, and only as far as the scene gets
+						const auto ws = Scene(*scene, a_quest, a_seen);
+						sure = was;
+						if (ws) {
+							why = "the scene " + scene->editorId + " -> " + *ws;
+						}
+						continue;
+					}
+					if (i.op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "SetStage") || Is(a[0], "Start"))) {
+						const bool  own = Own(a[1]);
+						const auto* target = own ? a_quest : c.QuestOf(a[1]);
+						if (!target) {
+							continue;
+						}
+						std::vector<int> list;
+						if (Is(a[0], "SetStage") && a.size() > 3) {
+							if (const auto s = Int(a[3])) {
+								list.push_back(*s);
+							}
+						}
+						if (!own) {
+							list.insert(list.end(), target->startup.begin(), target->startup.end());  // starts it, if it isn't running
+						}
+						for (const int st : list) {
+							sure = was && (!must || must->contains(&i));
+							const auto w = Stage(*target, st, a_seen);
+							sure = was;
+							if (w) {
+								why = (own ? std::string{} : target->editorId + " ") + std::to_string(st) + " -> " + *w;
+								break;
+							}
+						}
+						continue;
+					}
+					std::optional<std::string> type;
+					std::string                name;
+					if (i.op == Pex::kCallStatic && a.size() > 1) {
+						type = a[0];
+						name = a[1];
+					} else if (i.op == Pex::kCallParent && !a.empty()) {
+						if (const auto* s = c.world.ScriptOf(f.script)) {
+							type = s->parent;
+						}
+						name = a[0];
+					} else if (i.op == Pex::kCallMethod && a.size() > 1) {
+						type = c.TypeOf(f, a[1]);
+						name = a[0];
+					}
+					if (!type) {
+						continue;
+					}
+					std::string owner;
+					const auto* g = c.Find(*type, name, owner);
+					if (!g) {
+						continue;
+					}
+					// a call on the quest's own script keeps the quest; one through a variable typed with the script of exactly
+					// one quest is that quest's; any other script's is no quest's
+					const Quest* q = (i.op == Pex::kCallMethod && Own(a[1])) || i.op == Pex::kCallParent ? a_quest : i.op == Pex::kCallMethod ? c.QuestOfScript(type) : nullptr;
+					const std::size_t first = i.op == Pex::kCallParent ? 2 : 3;
+					Args              args;
+					for (std::size_t k = first; k < a.size(); ++k) {
+						args.push_back(Literal(a[k]) ? std::optional<std::string>{ a[k] } : std::nullopt);
+					}
+					sure = was && (!must || must->contains(&i));
+					const auto w2 = Function(*g, args, q, a_seen);
+					sure = was;
+					if (w2) {
+						why = owner + "." + name + " -> " + *w2;
+					}
+				}
+				a_seen.erase(key);
+				c.Leave();
+				// finds are kept, as questscan keeps them; and a none no cycle or limit cut short (questscan walks it again)
+				if (why || Final(cutsBefore)) {
+					funcs[key] = why;
+				}
+				return why;
+			}
+
+			std::optional<std::string> Scene(const QuestFacts::Scene& a_scene, const Quest* a_from, std::set<std::string>& a_seen)
+			{
+				const auto key = std::format("scene {:08X}", a_scene.form);
+				if (!a_seen.insert(key).second) {
+					++c.cuts;
+					return std::nullopt;
+				}
+				if (!Enter()) {
+					a_seen.erase(key);
+					return std::nullopt;
+				}
+				(void)a_from;  // questscan walks the stages of the caller's own quest or of any it follows: every quest here
+				const Quest*               quest = a_scene.quest ? c.world.QuestOf(a_scene.quest) : nullptr;
+				std::optional<std::string> why;
+				if (const auto* script = a_scene.script.empty() ? nullptr : c.world.ScriptOf(a_scene.script)) {
+					for (const auto* g : script->functions) {
+						why = Function(*g, {}, quest, a_seen);
+						if (why) {
+							break;
+						}
+					}
+				}
+				if (!why && quest) {
+					for (const int st : a_scene.stages) {
+						if (const auto w = Stage(*quest, st, a_seen)) {
+							why = quest->editorId + " " + std::to_string(st) + " -> " + *w;
+							break;
+						}
+					}
+				}
+				a_seen.erase(key);
+				c.Leave();
+				return why;
+			}
+
+			std::optional<std::string> Stage(const Quest& a_quest, int a_stage, std::set<std::string>& a_seen)
+			{
+				const auto key = std::format("{:08X}:{}", a_quest.form, a_stage);
+				if (const auto it = stages.find(key); it != stages.end()) {
+					return it->second;
+				}
+				if (once && !Fresh("s " + key)) {
+					return std::nullopt;
+				}
+				if (!a_seen.insert(key).second) {
+					++c.cuts;
+					return std::nullopt;
+				}
+				if (!Enter()) {
+					a_seen.erase(key);
+					return std::nullopt;
+				}
+				const int cutsBefore = c.cuts;
+				// fragments the facts lack: none found here is then no proof of none
+				if (!c.world.scriptsBound) {
+					c.Unsure(std::format("{}'s scripts were not bound yet when the facts were read", Named(a_quest)));
+				} else {
+					for (const auto& s : a_quest.scripts) {
+						if (c.world.unread.contains(s)) {
+							c.Unsure(std::format("{}'s script {} could not be read", Named(a_quest), s));
+							break;
+						}
+					}
+				}
+				std::optional<std::string> why;
+				if (const auto it = a_quest.fragments.find(a_stage); it != a_quest.fragments.end()) {
+					const bool was = sure;
+					sure = was && it->second.size() == 1;
+					for (const auto* f : it->second) {
+						why = Function(*f, {}, &a_quest, a_seen);
+						if (why) {
+							break;
+						}
+					}
+					sure = was;
+				}
+				a_seen.erase(key);
+				c.Leave();
+				if (why || Final(cutsBefore)) {
+					stages[key] = why;
+				}
+				return why;
+			}
+
+			std::optional<std::string> Stage(const Quest& a_quest, int a_stage)
+			{
+				std::set<std::string> seen;
+				return Stage(a_quest, a_stage, seen);
+			}
+		};
+
+		Walk moves{ *this, MovesDirect, true };
+		Walk hostile{ *this, HostileDirect };
+
+		// SafeScan.StageHostileAll: every way a stage makes the player a faction's enemy, as deep as the walk goes
+		std::vector<Call> HostileAll(const Quest& a_quest, int a_stage)
+		{
+			std::vector<Call>                                  calls;
+			std::map<std::string, std::size_t, QuestFacts::CaseLess> seen;
+			Walk                                               walk{ *this, nullptr, false, true };
+			walk.visitIn = [&](const QuestFacts::Function& f, const Code& code, const Quest* q, const std::function<bool(const Instr*)>& sure, const std::function<bool(const Instr*)>& sureHere) {
+				for (const auto& [effect, at] : HostileCalls(code)) {
+					const auto key = effect + "@" + (q ? std::format("{:08X}", q->form) : std::string{});
+					auto       it = seen.find(key);
+					if (it == seen.end()) {
+						it = seen.emplace(key, calls.size()).first;
+						calls.push_back(Call{ effect, f.script + "." + f.name, q });
+					}
+					auto& call = calls[it->second];
+					if (sure(at) && !call.sure) {
+						call.sure = true;
+						call.where = f.script + "." + f.name;
+					}
+					if (sureHere(at)) {
+						call.sureIn.insert(f.script + "." + f.name);
+					}
+				}
+			};
+			walk.Stage(a_quest, a_stage);
+			return calls;
+		}
+
+		// HostileScan.Prop: a property's forms by its name, its name without a leading p, or with one
+		const std::vector<Form>* PropOf(const Quest& q, const std::string& a_name) const
+		{
+			if (const auto it = q.properties.find(a_name); it != q.properties.end()) {
+				return &it->second;
+			}
+			if (a_name.size() > 1 && (a_name[0] == 'p' || a_name[0] == 'P')) {
+				if (const auto it = q.properties.find(std::string_view{ a_name }.substr(1)); it != q.properties.end()) {
+					return &it->second;
+				}
+			}
+			if (const auto it = q.properties.find("p" + a_name); it != q.properties.end()) {
+				return &it->second;
+			}
+			return nullptr;
+		}
+
+		std::optional<Form> Faction(const std::string& a_name) const
+		{
+			if (const auto it = world.factions.find(a_name); it != world.factions.end()) {
+				return it->second;
+			}
+			if (a_name.size() > 1 && (a_name[0] == 'p' || a_name[0] == 'P')) {
+				if (const auto it = world.factions.find(std::string_view{ a_name }.substr(1)); it != world.factions.end()) {
+					return it->second;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// HostileScan.CallArguments: the factions the fragment that calls the chain's first script function passes it
+		std::vector<Form> CallArguments(const std::vector<std::string>& a_hops, const Quest& a_quest, int a_stage) const
+		{
+			std::vector<Form>          result;
+			const Quest*               caller = &a_quest;
+			int                        callerStage = a_stage;
+			std::optional<std::string> fn;
+			for (std::size_t k = 0; k + 1 < a_hops.size(); ++k) {
+				const auto parts = Split(a_hops[k], " ");
+				if (parts.size() == 1) {
+					if (const auto s = Int(parts[0])) {
+						callerStage = *s;
+						continue;
+					}
+				}
+				const auto* q = parts.size() == 2 ? world.QuestByEditorId(parts[0]) : nullptr;
+				if (q) {
+					if (const auto s = Int(parts[1])) {
+						caller = q;
+						callerStage = *s;
+						continue;
+					}
+				}
+				if (const auto dot = a_hops[k].rfind('.'); dot != std::string::npos) {
+					fn = a_hops[k].substr(dot + 1);
+					break;
+				}
+			}
+			if (!fn) {
+				return result;
+			}
+			const auto list = caller->fragments.find(callerStage);
+			if (list == caller->fragments.end()) {
+				return result;
+			}
+			for (const auto* f : list->second) {
+				for (const auto& i : f->code) {
+					const auto&  a = i.args;
+					std::size_t first;
+					if (i.op == Pex::kCallMethod && !a.empty() && Is(a[0], *fn)) {
+						first = 3;
+					} else if (i.op == Pex::kCallParent && !a.empty() && Is(a[0], *fn)) {
+						first = 2;
+					} else if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[1], *fn)) {
+						first = 3;
+					} else {
+						continue;
+					}
+					for (std::size_t k = first; k < a.size(); ++k) {
+						const auto  n = Bare(a[k]);
+						const auto* ids = PropOf(*caller, n);
+						Form        id;
+						if (ids && !ids->empty()) {
+							id = ids->front();
+						} else if (const auto named = Faction(n)) {
+							id = *named;
+						} else {
+							continue;
+						}
+						if (!world.factionForms.contains(id)) {
+							continue;  // a property that is no faction (the quest, a message)
+						}
+						if (std::ranges::find(result, id) == result.end()) {
+							result.push_back(id);
+						}
+					}
+				}
+			}
+			return result;
+		}
+
+		static HostileCall CallOf(std::string_view a_effect)
+		{
+			return StartsWith(a_effect, "SetPlayerEnemy") ? HostileCall::kSetPlayerEnemy : StartsWith(a_effect, "AddToFaction") ? HostileCall::kAddToFaction : HostileCall::kSetEnemy;
+		}
+
+		// FactScan.HostileRows: HostileScan's rows for a stage with no hand input
+		std::vector<HostileRow> Hostile(const Quest& a_quest, int a_stage, std::optional<std::string>& a_chain)
+		{
+			std::vector<HostileRow> rows;
+			a_chain = hostile.Stage(a_quest, a_stage);
+			if (!a_chain) {
+				return rows;
+			}
+			const auto  hops = Split(*a_chain, " -> ");
+			const auto  effect = Effect(hops.back());
+			const auto  name = HostileFaction(*a_chain);
+			const auto* owner = &a_quest;
+			for (std::size_t k = hops.size() - 1; k-- > 0;) {
+				const auto parts = Split(hops[k], " ");
+				if (const auto* q = parts.size() == 2 ? world.QuestByEditorId(parts[0]) : nullptr) {
+					owner = q;
+					break;
+				}
+			}
+			const std::vector<Form>* ids = nullptr;
+			if (name) {
+				ids = PropOf(*owner, *name);
+				if (!ids) {
+					ids = PropOf(a_quest, *name);
+				}
+			}
+			std::vector<Form> found;
+			auto              how = HostileHow::kProperty;
+			if (ids && !ids->empty()) {
+				found.push_back(ids->front());
+			} else if (const auto named = name ? Faction(*name) : std::nullopt) {
+				found.push_back(*named);
+				how = HostileHow::kEditorId;
+			} else if (const auto passed = CallArguments(hops, a_quest, a_stage); passed.size() == 1) {
+				found.push_back(passed.front());
+				how = HostileHow::kArgument;
+			}
+			for (const auto id : found) {
+				rows.push_back({ id, CallOf(effect), how });
+			}
+			auto        all = HostileAll(a_quest, a_stage);
+			std::set<Form> emitted(found.begin(), found.end());
+			const Call* firstCall = nullptr;
+			if (!found.empty()) {
+				const auto it = std::ranges::find_if(all, [&](const Call& c) { return Is(c.effect, effect); });
+				firstCall = it == all.end() ? nullptr : &*it;
+			}
+			std::vector<const Call*> ordered;
+			for (const auto& c : all) {
+				ordered.push_back(&c);
+			}
+			std::ranges::stable_sort(ordered, {}, [](const Call* c) { return c->sure ? 0 : 1; });
+			for (const auto* c : ordered) {
+				if (Is(c->effect, effect) || StartsWith(c->effect, "AddToFaction")) {
+					continue;
+				}
+				const auto other = HostileFaction("x: " + c->effect);
+				if (other && StartsWith(*other, "temp") && std::all_of(other->begin() + 4, other->end(), [](char ch) { return ch >= '0' && ch <= '9'; })) {
+					continue;  // a faction a function takes out of an array by a number: the kicking faction again
+				}
+				if (!other) {
+					continue;
+				}
+				const std::vector<Form>* oids = c->quest ? PropOf(*c->quest, *other) : nullptr;
+				if (!oids) {
+					oids = PropOf(*owner, *other);
+				}
+				if (!oids) {
+					oids = PropOf(a_quest, *other);
+				}
+				Form oid;
+				if (oids && !oids->empty()) {
+					oid = oids->front();
+				} else if (const auto named = Faction(*other)) {
+					oid = *named;
+				} else {
+					continue;
+				}
+				if (!world.factionForms.contains(oid) || emitted.contains(oid)) {
+					continue;
+				}
+				const bool withFirst = !c->sure && firstCall &&
+				                       std::ranges::any_of(firstCall->sureIn, [&](const std::string& s) { return c->sureIn.contains(s); });
+				if (!c->sure && !withFirst) {
+					continue;
+				}
+				emitted.insert(oid);
+				rows.push_back({ oid, CallOf(c->effect), withFirst ? HostileHow::kWithFirst : HostileHow::kAsWell });
+			}
+			return rows;
+		}
+	};
+
+	Classifier::Classifier(const QuestFacts::World& a_world, Log a_log) :
+		_impl(std::make_unique<Impl>(a_world, std::move(a_log)))
+	{}
+
+	Classifier::~Classifier() = default;
+
+	Verdict Classifier::Judge(Form a_quest, int a_stage)
+	{
+		Verdict     verdict;
+		const auto* quest = _impl->world.QuestOf(a_quest);
+		if (!quest) {
+			return verdict;
+		}
+		auto& c = *_impl;
+		c.judging = a_quest;
+		c.judgingStage = a_stage;
+		c.steps = 0;
+		c.work = 0;
+		c.depth = 0;
+		c.deepest = 0;
+		c.stopped.reset();
+		c.unsure.reset();
+		verdict.leftOut = a_stage == 0 && std::ranges::find(quest->startup, 0) == quest->startup.end();
+		verdict.moves = _impl->moves.Stage(*quest, a_stage);
+		double seconds = 0;
+		if (const auto it = quest->fragments.find(a_stage); it != quest->fragments.end()) {
+			for (const auto* f : it->second) {
+				seconds += Waits(*f);
+			}
+		}
+		verdict.wait = Tenths(seconds);
+		verdict.hostile = _impl->Hostile(*quest, a_stage, verdict.hostileChain);
+		verdict.unknown = c.stopped || c.unsure;
+		verdict.why = c.stopped ? "the walk stopped at " + *c.stopped : c.unsure.value_or("");
+		verdict.steps = c.steps;
+		verdict.work = c.work;
+		verdict.depth = c.deepest;
+		return verdict;
+	}
+
+	std::string_view CallName(HostileCall a_call)
+	{
+		switch (a_call) {
+		case HostileCall::kSetPlayerEnemy:
+			return "kSetPlayerEnemy";
+		case HostileCall::kAddToFaction:
+			return "kAddToFaction";
+		default:
+			return "kSetEnemy";
+		}
+	}
+
+	std::string_view HowName(HostileHow a_how)
+	{
+		switch (a_how) {
+		case HostileHow::kEditorId:
+			return "edid";
+		case HostileHow::kArgument:
+			return "argument";
+		case HostileHow::kWithFirst:
+			return "with-first";
+		case HostileHow::kAsWell:
+			return "as-well";
+		default:
+			return "property";
+		}
+	}
+
+	std::string RowText(const HostileRow& a_row) { return std::format("{:08X} {} {}", a_row.faction, CallName(a_row.call), HowName(a_row.how)); }
+
+	namespace Inspect
+	{
+		std::vector<std::optional<std::vector<int>>> Flow(const QuestFacts::Function& a_function) { return QuestClassifier::Flow(a_function, {}); }
+
+		std::vector<int> Sure(const QuestFacts::Function& a_function)
+		{
+			std::vector<int> list;
+			for (const auto* at : SureOf(a_function, QuestClassifier::Flow(a_function, {}))) {
+				list.push_back(static_cast<int>(at - a_function.code.data()));
+			}
+			std::ranges::sort(list);
+			return list;
+		}
+	}
+}

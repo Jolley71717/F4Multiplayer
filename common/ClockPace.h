@@ -70,6 +70,11 @@ namespace ClockPace
 				out = Moved(*last, budget);
 				out.worldspace = a_time.worldspace;
 				out.weather = a_time.weather;
+				out.outgoing = a_time.outgoing;
+				out.transition = a_time.transition;
+				out.region = a_time.region;
+				out.x = a_time.x;
+				out.y = a_time.y;
 				out.playerId = a_time.playerId;
 				++clamped;
 				budget = 0.0;

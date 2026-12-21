@@ -1,6 +1,7 @@
 // A death another player's game reports lands on our reference of that NPC (CopyKill.h, as Spawns::ApplyDeath and its
 // frame ask): a protected one has its protection lifted for the console's kill (which names no killer), and the death
-// waits while it can't land, is tried again while it stands, and is given up after TRIES.
+// waits while it can't land, is tried again while it stands (stood up first if it lies down), and is given up once its
+// budget of tries, time and frames is spent.
 
 #include "Test.h"
 
@@ -57,21 +58,119 @@ TEST("copy kill: a reported death is tried at once, and done once our copy lies 
 	CHECK(book.Judge(COURSER_COPY, STANDING, t0 + 1s) == Verdict::kNone);
 }
 
-TEST("copy kill: a copy the kill left standing is killed again after RETRY_AFTER, and given up after TRIES")
+TEST("copy kill: a copy the kill left standing is killed again every RETRY_AFTER, and given up once its budget is spent")
 {
+	// A game at about 60 frames a second: TRIES tries are made by 6 s, but the death is given up only after GIVE_UP_AFTER.
 	CopyKill::Book book;
-	auto           t = Clock::now();
+	const auto     t0 = Clock::now();
+	auto           t = t0;
 	book.Add(COURSER_COPY);
-	for (std::uint32_t i = 1; i <= CopyKill::TRIES; ++i) {
-		CHECK(book.Judge(COURSER_COPY, STANDING, t) == Verdict::kKill);
-		CHECK(book.Tries(COURSER_COPY) == i);
-		CHECK(book.Judge(COURSER_COPY, STANDING, t + CopyKill::RETRY_AFTER - 1ms) == Verdict::kWait);
-		t += CopyKill::RETRY_AFTER;
+	std::uint32_t kills = 0;
+	Verdict       last = Verdict::kNone;
+	for (; t - t0 < 2min; t += 16ms) {
+		last = book.Judge(COURSER_COPY, STANDING, t);
+		if (last == Verdict::kKill) {
+			++kills;
+			CHECK(book.Tries(COURSER_COPY) == kills);
+		}
+		if (last == Verdict::kGiveUp) {
+			break;
+		}
 	}
-	// The last kill had its RETRY_AFTER to land too.
-	CHECK(book.Judge(COURSER_COPY, STANDING, t) == Verdict::kGiveUp);
+	CHECK(last == Verdict::kGiveUp);
+	CHECK(t - t0 >= CopyKill::GIVE_UP_AFTER);
+	CHECK(t - t0 < CopyKill::GIVE_UP_AFTER + CopyKill::RETRY_AFTER);  // the last kill had its RETRY_AFTER to land too
+	CHECK(kills == 10);                                                // at 0, 2, ... 18 s
 	CHECK(book.Size() == 0);
 	CHECK(book.Judge(COURSER_COPY, STANDING, t + 1h) == Verdict::kNone);
+}
+
+TEST("copy kill: a kill is made again no sooner than RETRY_AFTER")
+{
+	CopyKill::Book book;
+	const auto     t0 = Clock::now();
+	book.Add(COURSER_COPY);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0) == Verdict::kKill);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0 + CopyKill::RETRY_AFTER - 1ms) == Verdict::kWait);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0 + CopyKill::RETRY_AFTER) == Verdict::kKill);
+	CHECK(book.Tries(COURSER_COPY) == 2);
+}
+
+TEST("copy kill: a slow game gets the same wall time for its kill, and no fewer frames")
+{
+	// The VM at about 36 ms frames (rig, 2026-12-08): its courser's copy was given up after its 4 kills, 8 s, and got up
+	// alive later. Now it is still tried well past that, and given up only once GIVE_UP_FRAMES frames have looked at it.
+	CopyKill::Book book;
+	const auto     t0 = Clock::now();
+	auto           t = t0;
+	book.Add(COURSER_COPY);
+	std::uint32_t kills = 0;
+	bool          triedLate = false;
+	Verdict       last = Verdict::kNone;
+	for (; t - t0 < 5min; t += 36ms) {
+		last = book.Judge(COURSER_COPY, STANDING, t);
+		kills += last == Verdict::kKill;
+		triedLate = triedLate || (last == Verdict::kKill && t - t0 >= 15s);
+		if (last == Verdict::kGiveUp) {
+			break;
+		}
+	}
+	CHECK(last == Verdict::kGiveUp);
+	CHECK(triedLate);
+	CHECK(kills > CopyKill::TRIES);
+	CHECK(t - t0 >= CopyKill::GIVE_UP_AFTER);
+	CHECK(t - t0 >= 36ms * CopyKill::GIVE_UP_FRAMES);  // 21.6 s
+
+	// A game at 100 ms frames takes its 600 frames: a minute.
+	book.Add(RAIDER_COPY);
+	const auto t1 = t;
+	for (; t - t1 < 5min; t += 100ms) {
+		last = book.Judge(RAIDER_COPY, STANDING, t);
+		if (last == Verdict::kGiveUp) {
+			break;
+		}
+	}
+	CHECK(last == Verdict::kGiveUp);
+	CHECK(t - t1 >= 60s);
+	CHECK(t - t1 < 61s);
+}
+
+TEST("copy kill: the budget needs its tries, its time and its frames, all three")
+{
+	using CopyKill::GivesUp;
+	CHECK(GivesUp(CopyKill::TRIES, CopyKill::GIVE_UP_AFTER, CopyKill::GIVE_UP_FRAMES));
+	CHECK(!GivesUp(CopyKill::TRIES - 1, 1h, 100000));             // tries short: a long loading screen between them
+	CHECK(!GivesUp(100, CopyKill::GIVE_UP_AFTER - 1ms, 100000));  // time short
+	CHECK(!GivesUp(100, 1h, CopyKill::GIVE_UP_FRAMES - 1));       // frames short: a slow game
+	CHECK(!GivesUp(0, 1h, 100000));
+}
+
+TEST("copy kill: frames out of the world or unloaded are not counted in the budget")
+{
+	CopyKill::Book book;
+	const auto     t0 = Clock::now();
+	book.Add(RAIDER_COPY);
+	CHECK(book.Judge(RAIDER_COPY, STANDING, t0) == Verdict::kKill);
+	// A loading screen of a minute, looked at every frame: no try is spent and nothing given up.
+	constexpr Facts LOADING{ .there = true, .deadHere = false, .inWorld = false, .loaded = true };
+	auto            t = t0;
+	for (int i = 0; i < 4000; ++i) {
+		t += 16ms;
+		CHECK(book.Judge(RAIDER_COPY, LOADING, t) == Verdict::kWait);
+	}
+	CHECK(book.Tries(RAIDER_COPY) == 1);
+	// Back in the world, past GIVE_UP_AFTER but with no frames looked at in it: tried again, not given up.
+	CHECK(book.Judge(RAIDER_COPY, STANDING, t + 16ms) == Verdict::kKill);
+	CHECK(book.Tries(RAIDER_COPY) == 2);
+}
+
+TEST("copy kill: a copy lying down is stood up for its kill; an essential one is not")
+{
+	// The courser's copy read dead (down) at its 4th kill and got up alive later (rig, 2026-12-08).
+	CHECK(CopyKill::StandsUpForKill(true, false));
+	CHECK(!CopyKill::StandsUpForKill(true, true));  // essential and down: LiesDead, never killed
+	CHECK(!CopyKill::StandsUpForKill(false, false));
+	CHECK(!CopyKill::StandsUpForKill(false, true));
 }
 
 TEST("copy kill: a death that comes in a loading screen, or before our copy has its 3D, waits for it and counts no try")

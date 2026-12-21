@@ -148,7 +148,11 @@ namespace Trace::Probes
 	// - TaskQueue_Drain +C45150 (2229181): (queue, float, uint): runs the task queue's messages under its spin lock; called
 	//   from +C3488B, +C356BA, +C3660E, +C452AE. mov rax,rsp; mov [rax+8],rbx (7 bytes, two instructions).
 	// - JobList_MainStep: +BD7240 (2227626), entered and returned from: +4C18D0(0), +DB30D0, +4DF9B0, +C35690, then four
-	//   job lists each waited on by +16884A0, then a tail jump to +C34DD0. Its one way in is the 10-byte thunk +BD6D40
+	//   job lists each waited on by +16884A0, then a tail jump to +C34DD0. The name is older than what it shows: it never
+	//   runs on the main thread. It is DynamicJobList's end callback, called by JobListManager::ServingThread (+BD7430,
+	//   2227631) after that list's completion event, on the serving thread, inside the serving cycle the main thread
+	//   brackets in Main::Update (+BD5190 the kick, +BD51C0 the wait). So `between JobList_MainStep` finds no spans
+	//   (offMain counts them); `window` reads it. Its one way in is the 10-byte thunk +BD6D40
 	//   (mov rdx,rcx; xor ecx,ecx; jmp +BD7240), reached only through DynamicJobList's handler table (an initialized
 	//   .data pointer at +2F31048, handed to the list in +BD44A0); nothing else calls or jumps to +BD7240, and nothing
 	//   lands inside the thunk. So the thunk is wrapped: its first two instructions (5 bytes) moved, and the stub calls
@@ -187,6 +191,21 @@ namespace Trace::Probes
 	//   sub rsp,30h.
 	// - QuestEvent_668260 +668260 (2207701): (uint kind, pointer): fills an event and sends it through +6807B0's source.
 	//   No direct caller in the decompile (a function-pointer table's). sub rsp,38h; mov [rsp+20h],ecx.
+	// - Sky_ForceWeather +6BFCE0 (2208861): (sky, weather, bool override): the weather at once; clears the player's weather
+	//   region pick (+30EB310's state + 0x48). Called by Sky_SetWeather with no current weather (+6BFBCA), by +835803 and
+	//   by the task queue's unpack (+C4ED1C, task 0x35), which the console's fw queues (+5D1430, 2204793). The console's
+	//   optional second parameter is override, so a bare `fw <weather>` sets the default weather, not a forced one.
+	//   Tag: the weather; extra: override. mov [rsp+8],rbx.
+	// - Sky_SetWeather +6BFB60 (2208859): (sky, weather, bool override, bool accelerate): with no current weather it is
+	//   ForceWeather; else forced (override) or the default weather, which also clears the region pick. Called by the
+	//   console's SetWeather (+5CFA5D), +D7657D and +118A9B0. Tag: the weather; extra: override. cmp qword [rcx+48h],0
+	//   (5 bytes; the je at +6BFB65 reads its flags after the stub's jump back, and nothing lands inside).
+	// - Regions_Pick_DA6DD0 +DA6DD0 (2233969): (cell, position*, region state*): the regions over a position in a cell,
+	//   the weather region among them; called by the player's region state on a cell change (+DA6A53) and a hot load
+	//   (+DA6B2C), and by the sky into a state of its own (+6C2515, from the cell loader's task +4A96E0, 2199857, only
+	//   while the sky has no weather). The cell change's pick runs on the thread that moves the player into the cell,
+	//   since PlayerCharacter::SetParentCell (+D5C4D0, 2232940) sends the event. On a walk over a cell's edge the rig
+	//   counted it off the main thread. Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
 	// - Console_RunQueuedCommands +1036880 (2248538): the console queue's walk, once a frame from Main::OnIdle's call at
@@ -232,6 +251,26 @@ namespace Trace::Probes
 	//   (object, extra list, filter, bool): an item's instance built from its template, called by the console's additem
 	//   step (+522F4A), inside AddInventoryItem (+502E60) and by three more: counted, not ordered. Tag: the object.
 	//   mov [rsp+20h],r9b.
+	// - TESAnim_Queue +BD5760 (2227557): PostAllRenderJobList's TESAnim step (its step table at +2F30F50). It hands +BD54F0 to
+	//   ActorUpdateJobList and +BD5720 to DynamicJobList, then +2D1B40 -> +4C4990 and +E41160 -> +E55E80 add each animated
+	//   root to the scene walk's list (+4C1F70: one reference each, released by +4C18D0 at +BD7240's start) and hand the walk
+	//   +4C1A30 to DynamicJobList, which +BD7240 waits on (+16884A0). Those appends come after this cycle's Dynamic ran:
+	//   the walk runs in the next serving cycle, between Dynamic's start and +BD7240's wait, its root held meanwhile. So a
+	//   TESAnim -> JobList_MainStep window covers where roots are taken and walks queued; the walk itself runs inside a
+	//   WalkJob_4C1A30 -> JobList_MainStep one. sub rsp,48h; mov eax,[rip+disp32] (10 bytes; the disp32 at 6, set again for the stub's place).
+	// - WalkJob_4C1A30 +4C1A30 (2200155): one root's scene walk (-> +4E5E70, the crash's reader), a job on a worker; rcx is
+	//   its entry in the list (stride 0x18). Counted, not ordered: put it in the ring only for a short sub-scene.
+	//   mov r11,rsp; push rbp; push rsi (5 bytes).
+	// - Actor_Disable +C5D0D0 (2229661): Actor's vtable slot 0xB0, the disable we call: not the player, not disabled
+	//   already, it queues task 0x4A (+C4A5F0) and sets moreFlags 0x400. push rbx; sub rsp,20h (6 bytes).
+	// - REFR_DisableRun +515FC0 (2201151): the disable itself (task 0x4A's work; a non-actor's slot 0xB0 runs it at once).
+	//   It asks for its 3D to be dropped through +C48390 (task 0x15, Set3D(nullptr, false)): queued from anywhere but the
+	//   task drain, and run at once inside it. mov r11,rsp; push r15 (5 bytes).
+	// - Actor_Drop3D: the call at +C58F81 (+C58D50, 2229568, + 0x231) of +CE06C0, in Actor::Set3D (slot 0x88): reached
+	//   only when an actor that has 3D is given none, after its root is let go of (+50C8D0); rcx is the actor (mov rcx,rsi).
+	//   So its thread and place in the ring say where an actor's 3D was dropped: our frame, or the engine's task drain.
+	// - TaskQueueInterface::QueueUpdate3D +C48470 (2229234) is not probed: it opens with test rdx,rdx; je (a branch can't
+	//   be moved), and its only callers are the workshop's (+37E026, +38204D, +38C50A), none of a stand-in's.
 	// - The shared workshop's engine steps (docs/DESIGN.md, the shared workshop), each counted and ordered: a workshop change
 	//   happens in a game only through these, so a plan counts them in both games and checks each lands once, in the
 	//   right game. None is hooked at its entry by the plugin (its hooks are calls inside other functions: +3C1AC7, +3B825E,
@@ -275,7 +314,8 @@ namespace Trace::Probes
 	// - The plugin's own marks (Trace::Mark, nothing patched): f4mp_frame, the frame message's work on the main
 	//   thread (main.cpp, extra 0 as it begins and 1 as it ends); f4mp_disable, a stand-in or a copy we disable
 	//   (RemotePlayers, Spawns); f4mp_reset3d_queued, a 3D rebuild we queue (Face). So a plan can check none of ours lands
-	//   inside JobList_MainStep on the main thread (`enginetrace between`). The sync's own steps, so a plan can tell a
+	//   inside JobList_MainStep on the main thread (`enginetrace between`), and our 3D work inside our frames and our frames outside the walk
+	//   (`enginetrace window`). The sync's own steps, so a plan can tell a
 	//   change asked for from one carried out, and an echo from none: f4mp_ws_request (a workshop request sent to the
 	//   host's game, WorkshopSync's PushShared), f4mp_ws_serve (the host's game carrying one out: the finish of a friend's
 	//   build or wire, its scrap, its store, its settler job), f4mp_ws_adopt (our piece taken as our copy of the host's),
@@ -288,7 +328,7 @@ namespace Trace::Probes
 		Entry("AIProcess_Update3dModel", 2231882, 0xD02600, { 0x48, 0x89, 0x6C, 0x24, 0x18 }, RDX_FORM, R8_INT, true, true, "an actor's 3D model updated by its AI process"),
 		Entry("ReleaseList_4C18D0", 2200153, 0x4C18D0, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, NONE, RCX_INT, false, true, "a global list of references released and emptied"),
 		Entry("TaskQueue_Drain", 2229181, 0xC45150, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x08 }, RCX_PTR, NONE, false, true, "the task queue's messages run"),
-		Wrap("JobList_MainStep", 2227616, 0x60, 0xBD6D40, { 0x48, 0x8B, 0xD1, 0x33, 0xC9 }, true, "+BD7240, the frame's job lists run and waited on (extra 0: entered, 1: returned)"),
+		Wrap("JobList_MainStep", 2227616, 0x60, 0xBD6D40, { 0x48, 0x8B, 0xD1, 0x33, 0xC9 }, true, "+BD7240, DynamicJobList's end callback on the serving thread: the drain, then job lists waited on (extra 0: entered, 1: returned)"),
 		Entry("JobList_Wait", 2268879, 0x16884A0, { 0x48, 0x8B, 0x09, 0x48, 0x85, 0xC9 }, RCX_PTR, NONE, false, false, "a job list waited on"),
 		Slot("Actor_Update", 1455516, 0x25683B0, 0xCF, 0xC648A0, RCX_FORM, true, false, "an NPC's or a stand-in's update (Actor's vtable)"),
 		Entry("Actor_MoveStep", 2229759, 0xC66910, { 0x48, 0x8B, 0xC4, 0x55, 0x57 }, RCX_FORM, NONE, true, false, "an actor's movement step"),
@@ -306,6 +346,10 @@ namespace Trace::Probes
 		Entry("TESQuest_SetStage", 2207743, 0x66B550, { 0x48, 0x89, 0x5C, 0x24, 0x10 }, RCX_FORM, RDX_INT, false, true, "a quest's stage set (extra: the stage)"),
 		Entry("TESQuest_SetCompleted", 2207732, 0x66ACE0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30 }, RCX_FORM, RDX_INT, false, true, "a quest's completed flag set or cleared"),
 		Entry("QuestEvent_668260", 2207701, 0x668260, { 0x48, 0x83, 0xEC, 0x38, 0x89, 0x4C, 0x24, 0x20 }, RDX_PTR, RCX_INT, false, true, "a quest event sent (extra: its kind)"),
+		Entry("Sky_ForceWeather", 2208861, 0x6BFCE0, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RDX_FORM, R8_INT, false, true, "the sky's weather set at once (tag: the weather; extra: forced)"),
+		Entry("Sky_SetWeather", 2208859, 0x6BFB60, { 0x48, 0x83, 0x79, 0x48, 0x00 }, RDX_FORM, R8_INT, false, true, "the sky's weather set or changed to (tag: the weather; extra: forced)"),
+		Entry("Regions_Pick_DA6DD0", 2233969, 0xDA6DD0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, false, true,
+			"the regions over a position picked, the weather region among them (tag: the cell)"),
 		Entry("Budget_AddObject", 2195107, 0x3903E0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object added"),
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
 		Entry("Console_RunQueuedCommands", 2248538, 0x1036880, { 0x48, 0x8B, 0xC4, 0x48, 0x81, 0xEC, 0x78, 0x04, 0x00, 0x00 }, NONE, NONE, false, true,
@@ -332,6 +376,11 @@ namespace Trace::Probes
 		Entry("TESObjectREFR_RemoveItem", 2200919, 0x500BA0, { 0x4C, 0x89, 0x44, 0x24, 0x18 }, RCX_FORM, NONE, false, false, "an item taken out of a reference's inventory"),
 		Entry("TemplateItems_CreateInstanceData", 2189244, 0x2550F0, { 0x44, 0x88, 0x4C, 0x24, 0x20 }, RCX_FORM, NONE, false, false,
 			"an item's instance data built from its template (tag: the item)"),
+		Entry("TESAnim_Queue", 2227557, 0xBD5760, { 0x48, 0x83, 0xEC, 0x48, 0x8B, 0x05, 0x1E, 0xBB, 0x6C, 0x02 }, NONE, NONE, false, true, "TESAnim: the scene walk's roots taken and its jobs queued", 6),
+		Entry("WalkJob_4C1A30", 2200155, 0x4C1A30, { 0x4C, 0x8B, 0xDC, 0x55, 0x56 }, NONE, RCX_INT, false, false, "one root's scene walk run on a worker (extra: its entry)"),
+		Entry("Actor_Disable", 2229661, 0xC5D0D0, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 }, RCX_FORM, NONE, true, true, "an actor's disable asked for (queues task 0x4A)"),
+		Entry("REFR_DisableRun", 2201151, 0x515FC0, { 0x4C, 0x8B, 0xDC, 0x41, 0x57 }, RCX_FORM, NONE, true, true, "a reference's disable run (at once, or task 0x4A in the drain)"),
+		Call("Actor_Drop3D", 2229568, 0x231, 0xC58F81, 0xCE06C0, RCX_FORM, true, "an actor's 3D dropped (Actor::Set3D given none)"),
 		Entry("Workshop_PlaceCurrentReference", 2195155, 0x398CB0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x48, 0x08 }, NONE, NONE, false, true,
 			"workshop mode's own placement of the held piece (a player's)"),
 		Entry("Workshop_PutDown", 2195152, 0x397780, { 0x88, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08 }, NONE, NONE, false, true,

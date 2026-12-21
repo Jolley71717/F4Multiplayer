@@ -50,6 +50,10 @@ All of these already checked the call and stepped aside. Now each chains to what
 
 | File | Hook on | Called from | Sites | Shared original |
 | --- | --- | --- | --- | --- |
+| AutoSave.cpp:422 | SaveGame +BF9330 (ID 2228036), IsSavingAllowed +BFB3A0 (ID 2228045), BSFixedString assign +167C470 (ID 2268674) | the save tasks +BFED40 (ID 2228083), quicksave now +BFAFD0 (ID 2228041), autosave now +BFB1F0 (ID 2228043), SaveGame | 9 | Common per original (6 saves, 2 exit names, 1 ask), all or none |
+| CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
+| CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
+| CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
 | CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
@@ -67,6 +71,8 @@ All of these already checked the call and stepped aside. Now each chains to what
 | InertShots.cpp:780 | Projectile::IsValidImpact +E4DE70 (ID 2237061) | four impact paths | 4 | Common |
 | ItemRollHook.cpp:293 | ten roll functions (random float +165B6A0, inventory start +504D80, leveled entries +5045B0, outfit +989D90, death items +CBF220, leveled list +317630, levels +562AA0, +30A7E0, +C633E0) | 43 calls | 43 | Common per group |
 | KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
+| KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
+| Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
 | RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
 | Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
 | SyncAnimProbe.cpp:216 (dev) | paired start +811860 (ID 2214431) | idle start +CE97A0, restart +CE9A70 | 2 | Common |

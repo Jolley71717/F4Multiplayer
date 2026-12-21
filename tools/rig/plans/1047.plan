@@ -1,0 +1,16 @@
+# 1047.plan: the rig recipe of the pull request "a friend's stand-in climbs into power armor and out of it with them".
+# repro/standin-pa-climb-joined.sh drives it: each game's player in turn gets into a placed frame by a real E, walks, climbs out
+# with the real E held, and does it again, while the other game's log says whether the stand-in played each climb to its end
+# (set-up by console there, said). One round each way.
+title  Stand-in power armor: a friend climbing in and out, played by their stand-in to its end
+pr     1047
+cell   SanctuaryExt
+restore latest
+timeline both 'RemotePlayers: player .*(climb|stopped climbing|switched at once)|Equipment: climb'
+
+step climb-joined
+need vm 'net status' 'status=joined' rejoin
+run repro/standin-pa-climb-joined.sh 1
+expect exit 0 -- every climb in and out was played by the stand-in to its end, in step after (1: YES, 2: VOID)
+report host 'RemotePlayers: player .*(climb|stopped climbing|switched at once)'
+report vm 'RemotePlayers: player .*(climb|stopped climbing|switched at once)'

@@ -1,0 +1,14 @@
+0.31 and 0.32 games can't join each other, so everyone in a session updates together.
+Crash fix. The host's game no longer crashes when a quest blows up something in a place you haven't been to yet (seen with RobCo Battlezone).
+Security. The server now checks a joiner's map markers, which NPCs a joiner may take over, and where a picked up item was, so a tampered game can do less to your session.
+New. Your friends' kill moves play in your game, and the enemy dies when they end.
+New. Container gifts are on by default and work in containers you built. Put a weapon or armor in and a friend can take it out. The host can turn it off with bContainerGifts.
+New. The weather follows the host, radiation storms included, when you're outside in the same weather region.
+New. Two beta switches in the settings, both off. One gives other players the game's own movement, the other only writes to the log.
+A friend's companion held by a quest scene somewhere else now shows up beside your friend, and companions stay put while their player's game is paused.
+Enemies that were dead or an ash pile in your save but alive in your friend's game now stand up with the right health.
+A friend walking backwards in first person with their weapon away now turns round and walks. Their legs used to run forward while they slid back.
+You can't save while you're down or dead. The host's bSaveOnDown autosave still works.
+Items dropped right before a fast travel or a door reach your friends, and rewards an NPC gives in conversation are shared.
+Lent power armor keeps its fusion core, and the loan holds when its owner walks away.
+At the host's settlements only the host's settlers are there during the session. Your own game's recruits come back when you leave.

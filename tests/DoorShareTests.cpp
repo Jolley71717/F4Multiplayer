@@ -991,38 +991,38 @@ TEST("door share: a friend's door refused as it came is offered again until it i
 {
 	using Refused = DoorShare::Refused;
 	using namespace std::chrono_literals;
-	constexpr std::uint32_t DOOR = 0x0001A001, OTHER = 0x0001A002;
+	constexpr std::uint32_t THE_DOOR = 0x0001A001, THE_OTHER = 0x0001A002;
 	const Refused::Clock::time_point t0{ 1h };
 	Refused refused;
 	CHECK(refused.Due(t0).empty());
 
 	// The host opens the door as the friend's game still has the host's stand-in unplaced (just through a load door).
-	refused.Keep(RS{ DOOR, RS::kYes, RS::kUnknown, 1 }, t0);
+	refused.Keep(RS{ THE_DOOR, RS::kYes, RS::kUnknown, 1 }, t0);
 	auto due = refused.Due(t0);
 	REQUIRE(due.size() == 1);
 	CHECK(due.front().open == RS::kYes);
 	CHECK(refused.Due(t0 + Refused::RETRY / 2).empty());  // not every frame
 
 	// Refused again (still far): kept with its first refusal's time, the latest state of the door.
-	refused.Keep(RS{ DOOR, RS::kNo, RS::kUnknown, 1 }, t0 + Refused::RETRY);
+	refused.Keep(RS{ THE_DOOR, RS::kNo, RS::kUnknown, 1 }, t0 + Refused::RETRY);
 	due = refused.Due(t0 + Refused::RETRY);
 	REQUIRE(due.size() == 1);
 	CHECK(due.front().open == RS::kNo);
 
 	// Taken once the stand-in is near: nothing more.
-	refused.Settled(DOOR);
+	refused.Settled(THE_DOOR);
 	CHECK(refused.Due(t0 + 2 * Refused::RETRY).empty());
 	CHECK(refused.Size() == 0);
 
 	// One from across the map stays refused: given up after KEEP.
-	refused.Keep(RS{ OTHER, RS::kYes, RS::kUnknown, 2 }, t0);
+	refused.Keep(RS{ THE_OTHER, RS::kYes, RS::kUnknown, 2 }, t0);
 	CHECK(refused.Due(t0 + Refused::KEEP - 1s).size() == 1);
-	refused.Keep(RS{ OTHER, RS::kYes, RS::kUnknown, 2 }, t0 + Refused::KEEP - 1s);
+	refused.Keep(RS{ THE_OTHER, RS::kYes, RS::kUnknown, 2 }, t0 + Refused::KEEP - 1s);
 	CHECK(refused.Due(t0 + Refused::KEEP).empty());
 	CHECK(refused.Expired() == 1);
 
 	// The session ends (or a save loads): nothing kept goes into the next.
-	refused.Keep(RS{ DOOR, RS::kYes, RS::kUnknown, 1 }, t0 + 2min);
+	refused.Keep(RS{ THE_DOOR, RS::kYes, RS::kUnknown, 1 }, t0 + 2min);
 	refused.Clear();
 	CHECK(refused.Due(t0 + 3min).empty());
 }
@@ -1031,11 +1031,11 @@ TEST("door share: a friend's refused door isn't offered again over our player's 
 {
 	using Refused = DoorShare::Refused;
 	using namespace std::chrono_literals;
-	constexpr std::uint32_t DOOR = 0x0001A001;
+	constexpr std::uint32_t THE_DOOR = 0x0001A001;
 	const Refused::Clock::time_point t0{ 1h };
 
 	// The host opens the door as they come through a load door; our game refuses it (their stand-in isn't placed yet).
-	const RS hostOpen{ DOOR, RS::kYes, RS::kUnknown, 1 };
+	const RS hostOpen{ THE_DOOR, RS::kYes, RS::kUnknown, 1 };
 	// Then our player closes it, near enough to say so: our report goes, the book has ours.
 	DoorShare::Watch look;
 	look.seen = true;
@@ -1049,8 +1049,8 @@ TEST("door share: a friend's refused door isn't offered again over our player's 
 		const auto said = DoorShare::OnLook(look);
 		CHECK(said == (near ? DoorShare::Look::kSend : DoorShare::Look::kHold));
 		REQUIRE(DoorShare::OursSupersedes(said));
-		refused.Settled(DOOR);
-		book.Sent(RS{ DOOR, RS::kNo, RS::kUnknown, 0 });
+		refused.Settled(THE_DOOR);
+		book.Sent(RS{ THE_DOOR, RS::kNo, RS::kUnknown, 0 });
 		// The host's stand-in arrives: nothing older is offered over ours. (Offered, the book would take it: a state
 		// other than the last said, and the door would open here while the session has it shut.)
 		CHECK(refused.Due(t0 + Refused::RETRY).empty());

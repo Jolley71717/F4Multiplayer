@@ -1,8 +1,10 @@
 #include "game/TextureWait.h"
 
 #include "HangWatch.h"
+#include "game/Drops.h"
 #include "game/ConsoleQueue.h"
 #include "game/HookChain.h"
+#include "game/LoadStart.h"
 #include "game/TextureFlush.h"
 
 #include <array>
@@ -351,6 +353,20 @@ namespace TextureWait
 				HandOver();
 			} catch (...) {
 				REX::ERROR("Texture wait: the hand-over before a move failed");
+			}
+			// Our drops the server hasn't answered make way while the cells a move clears are still there (it checks that this call
+			// moves the player: it runs every frame).
+			try {
+				Drops::BeforeMove();
+			} catch (...) {
+				REX::ERROR("Texture wait: our drops before a move failed");
+			}
+			// A move the engine makes now (a door, a fast travel, a coc) stops the main thread in runPump: the others are
+			// told first (LoadingNotice.h).
+			try {
+				LoadStart::BeforeMove();
+			} catch (...) {
+				REX::ERROR("Texture wait: telling the others of a move before it failed");
 			}
 			return runPump();
 		}

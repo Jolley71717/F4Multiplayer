@@ -250,6 +250,16 @@ namespace FormTranslate
 			return true;
 		}
 
+		// The pieces on a frame a game made (0.33.0). An item whose base or any mod the other side lacks is left out, as in
+		// a loan's kit, and the copy there shows one piece fewer.
+		inline bool MapFrameKit(Context& a_ctx, Protocol::FrameKit& a_msg)
+		{
+			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
+				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
+			});
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -261,6 +271,29 @@ namespace FormTranslate
 			} else {
 				a_msg.cell = 0;
 				a_msg.worldspace = 0;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			}
+			return true;
+		}
+
+		// A pickup's place, or none when its cell or worldspace has no ID on the other side: the pickup still goes, judged
+		// by the receiver's own copy of the item (RemoteEdits::PickupNear).
+		inline bool MapPickupPlace(Context& a_ctx, Protocol::RefPickedUp& a_msg)
+		{
+			if (!a_msg.placed) {
+				return true;
+			}
+			auto cell = a_msg.cell;
+			auto worldspace = a_msg.worldspace;
+			if (a_ctx.Place(cell, worldspace)) {
+				a_msg.cell = cell;
+				a_msg.worldspace = worldspace;
+			} else {
+				a_msg.placed = false;
+				a_msg.cell = 0;
+				a_msg.worldspace = 0;
+				a_msg.position = {};
 				++a_ctx.out.fields;
 				a_ctx.changed = true;
 			}
@@ -416,6 +449,9 @@ namespace FormTranslate
 		// Player ids, VATS and time multipliers.
 		case MessageType::kReportTimeScale:
 		case MessageType::kTimeScales:
+		// A player id, a kind of load and a state's number.
+		case MessageType::kReportLoading:
+		case MessageType::kPlayerLoading:
 			break;
 
 		case MessageType::kPlayerState:
@@ -462,7 +498,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportPickup:
 		case MessageType::kRefPickedUp:
-			Apply<RefPickedUp>(a_packet, ctx, DecodeRefPickedUp, [&](RefPickedUp& m) { return ctx.Key(m.refId); }, typed);
+			Apply<RefPickedUp>(a_packet, ctx, DecodeRefPickedUp, [&](RefPickedUp& m) { return ctx.Key(m.refId) && detail::MapPickupPlace(ctx, m); }, typed);
 			break;
 		case MessageType::kReportRefState:
 		case MessageType::kRefStateChanged:
@@ -585,6 +621,11 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportKillMove:
+		case MessageType::kKillMove:
+			// Each a key: an NPC or an idle the other side can't name leaves nothing to play (the attacker 0 is the player).
+			Apply<KillMove>(a_packet, ctx, DecodeKillMove, [&](KillMove& m) { return ctx.Key(m.attacker) && ctx.Key(m.victim) && ctx.Key(m.idle); }, typed);
+			break;
 		case MessageType::kReportStatus:
 		case MessageType::kPlayerStatus:
 			Apply<PlayerStatus>(a_packet, ctx, DecodePlayerStatus, [&](PlayerStatus& m) { return detail::MapStatus(ctx, m); }, typed);
@@ -594,6 +635,8 @@ namespace FormTranslate
 			Apply<WorldTime>(a_packet, ctx, DecodeWorldTime, [&](WorldTime& m) {
 				ctx.Detail(m.worldspace);
 				ctx.Detail(m.weather);
+				ctx.Detail(m.outgoing);
+				ctx.Detail(m.region);
 				return true;
 			}, typed);
 			break;
@@ -859,6 +902,10 @@ namespace FormTranslate
 		case MessageType::kReturnFrame:
 		case MessageType::kFrameReturned:
 			Apply<FrameReturn>(a_packet, ctx, DecodeFrameReturn, [&](FrameReturn& m) { return detail::MapReturn(ctx, m); }, typed);
+			break;
+		case MessageType::kReportFrameKit:
+		case MessageType::kFrameKit:
+			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
 			break;
 		}
 		return out;

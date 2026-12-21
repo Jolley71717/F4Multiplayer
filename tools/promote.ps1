@@ -40,6 +40,7 @@ $releaseNotes = Join-Path $root "dist\RELEASE-$version.md"
 foreach ($path in $rcZip, $manifestPath, $Verdict, $releaseNotes) {
 	if (-not (Test-Path -LiteralPath $path)) { throw "Missing $path" }
 }
+if (-not (Test-CodeSigningPolicyLink $releaseNotes)) { throw "$releaseNotes has no '$CodeSigningPolicyLink' line (the notes become the release page, docs\RELEASING.md)" }
 
 # The rc is the one that was packaged, from a commit, and that commit is the tag.
 $manifest = Read-KeyValues $manifestPath

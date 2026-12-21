@@ -1,11 +1,13 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
-// A probe of the engine's paired (two-actor) synced animations: kill moves, VATS sync kills, paired furniture enters.
-// Nothing shares them yet; this only logs each one that starts in our game, to learn what a kill move looks like before
-// it is sent: who the two actors are, the idle each process says it is playing, and whether the engine marks a kill
-// move. It changes nothing in the game.
+// The engine's paired (two-actor) synced animations: kill moves, VATS sync kills, paired furniture enters. Each one that
+// starts in our game is seen here (its two actors and the paired idle) for KillMoveSync, which shares the kill moves
+// (KillMoves.h); with the dev channel on each is logged too, with what the two actors' processes say then and a little
+// later (the probe it began as). The hook only reads: it changes nothing in the game.
 //
 // Fallout4.exe 1.11.240: 0x140811860 (id 2214431) starts a two-actor synced animation from a request (+08 the first
 // actor, +10 the second, both ACHR; +28 and +30 each one's part, handed to 0x14080C1A0, id 2214402, which adds an actor
@@ -22,14 +24,29 @@
 // move that did start and kill (00047FBE), so its answer isn't what tells a start; this hook is.
 namespace SyncAnimProbe
 {
-	// At plugin load (one shared trampoline stub), with the dev channel on only: a probe, not for players. False when
+	// At plugin load (one shared trampoline stub). False when
 	// 1.11.240's calls aren't where they should be.
 	bool Install();
 
-	// Main thread, each frame: each start's two actors are logged again 150 and 700 ms after it, once the idle start
+	// Main thread, each frame, dev channel only: each start's two actors are logged again 150 and 700 ms after it, once the idle start
 	// has set what the start alone hasn't yet (the process's idle, the kill-move mark), with every idle their process
 	// data points at, by offset.
 	void Frame();
+
+	// A start seen: the two actors as the start names them (the first plays the idle: a kill move's attacker) and the idle.
+	struct Start
+	{
+		std::uint32_t first = 0;
+		std::uint32_t second = 0;
+		std::uint32_t idle = 0;
+	};
+
+	// The starts seen since the last call, oldest first (a few at most). Main thread.
+	[[nodiscard]] std::vector<Start> TakeStarts();
+
+	// Whether the actor is in a paired animation now: the mark the start sets on both actors (ActorState +0C bit 21), on
+	// from the start until the pair is over.
+	[[nodiscard]] bool InPair(RE::Actor* a_actor);
 
 	// The counts and the last few starts, for the syncanims dev command.
 	[[nodiscard]] std::string Describe();

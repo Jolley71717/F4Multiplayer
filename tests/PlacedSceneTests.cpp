@@ -270,7 +270,7 @@ TEST("placed scenes: one accusation for the session through the server; the seco
 	CHECK(!bob.Done(1000));
 
 	// Alice's scene plays on.
-	for (const std::uint16_t stage : { 20, 30, 40, 50 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 30, 40, 50 }) {
 		alice.Set(stage);
 		Report(f, 1, stage);
 	}

@@ -18,6 +18,7 @@
 #include "game/WeaponFire.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
+#include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "LocalAddress.h"
 #include "net/Session.h"
@@ -589,7 +590,7 @@ namespace UiPages
 			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
 			if (!a_on) {
 				Show(Text::Get("menu.direct_off_confirm"), { back, { Text::Get("menu.direct_turn_off"), [] {
-																	  Session::SetDirectJoin(false);
+																	  (void)Session::SetDirectJoin(false);  // a failure is logged there, and the page shows the state it left
 																	  ShowHostControls(0);
 																  } } });
 				return;
@@ -1061,7 +1062,8 @@ namespace UiPages
 				nextPage.keepRow = true;
 				ShowAbout();
 			};
-			ShowDialog(Text::Get("menu.bug_report"), result.written ? Text::Format("report.written", { { "file", result.file } }) : Text::Get("report.failed"),
+			ShowDialog(Text::Get(result.written ? "menu.report_written" : "menu.bug_report"),
+				result.written ? Text::Format("menu.report_written_text", { { "file", result.file } }) : Text::Get("menu.report_failed_text"),
 				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
 		}
 
@@ -1390,7 +1392,17 @@ namespace UiPages
 				WeaponFire::SetHandThrowables(settings.grenadeInHand);
 			} else if (key == "bFriendShotTrails") {
 				WeaponFire::SetShotTrails(settings.friendShotTrails);
+			} else if (key == "bEngineMovement") {
+				// [beta] At once, as the dev command puppetdrive move switches it (any thread; each live puppet changes mode
+				// on its next update). Refused, and logged, when the movement step could not be hooked: then the setting and
+				// the ini go back to off, so the row shows what is real.
+				if (!Puppets::SetEngineDriven(settings.engineMovement)) {
+					settings.engineMovement = false;
+					Config::Write(a_row.key, "false");
+				}
 			}
+			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded, and
+			// it judges once per game start (a run already made in this one is not made again).
 		}
 
 		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)

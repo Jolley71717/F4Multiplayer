@@ -594,7 +594,7 @@ TEST("npc place: after the host's game restarts from a save, a joiner's copy acr
 	CHECK(NpcPlace::LostWhy(outside, Off(outside, NpcPlace::MAX_FOLLOW_DISTANCE + 1.0f), 0s) == Lost::kFar);
 }
 
-TEST("npc place: a copy gone silent while its owner reads the Pip-Boy is held still, not let go: out of a fight, for the menu, and not past a minute")
+TEST("npc place: a copy gone silent while its owner reads the Pip-Boy is held still, not let go: out of a fight, for as long as the menu stays open")
 {
 	using NpcPlace::Silent;
 	using NpcPlace::WhileSilent;
@@ -602,22 +602,37 @@ TEST("npc place: a copy gone silent while its owner reads the Pip-Boy is held st
 	// The host opens the Pip-Boy with settlers near the joiner: their status names the menu within 2 s, the states
 	// stop; after 3 s of silence (LOST_AFTER) the joiner's copies are held where the host's last states put them, for
 	// the whole menu, instead of each walking its own way and jumping back when it closes.
-	CHECK(WhileSilent(true, NONE, false, NpcPlace::LOST_AFTER + 1ms) == Silent::kHold);
-	CHECK(WhileSilent(true, NONE, false, 10s) == Silent::kHold);
-	CHECK(WhileSilent(true, NONE, false, NpcPlace::HELD_FOR) == Silent::kHold);
-	// A minute on, the status may be stale (their game hung in the menu, their connection gone): let go as before.
-	CHECK(WhileSilent(true, NONE, false, NpcPlace::HELD_FOR + 1ms) == Silent::kRelease);
+	// The last argument is how old their latest status is. One comes every 2 s while the menu is open, however long.
+	CHECK(WhileSilent(true, NONE, false, 0s) == Silent::kHold);
+	CHECK(WhileSilent(true, NONE, false, 2s) == Silent::kHold);
+	CHECK(WhileSilent(true, NONE, false, NpcPlace::STATUS_STALE) == Silent::kHold);
+	// Their statuses stopped coming. Their game hung in the menu or their connection went, so it is let go as before.
+	CHECK(WhileSilent(true, NONE, false, NpcPlace::STATUS_STALE + 1ms) == Silent::kRelease);
+	CHECK(WhileSilent(true, NONE, false, std::chrono::steady_clock::duration::max()) == Silent::kRelease);
 	// Silent with no such menu (a load, a bad connection, their game gone): let go, as before.
-	CHECK(WhileSilent(false, NONE, false, NpcPlace::LOST_AFTER + 1ms) == Silent::kRelease);
-	CHECK(WhileSilent(false, NONE, false, 10s) == Silent::kRelease);
+	CHECK(WhileSilent(false, NONE, false, 0s) == Silent::kRelease);
+	CHECK(WhileSilent(false, NONE, false, 2s) == Silent::kRelease);
 	// A raider the joiner is fighting, or that fights them: a held one can't fight back, so it runs its own AI here
 	// and jumps a little when the host comes back, rather than standing still beside the joiner for the menu.
-	CHECK(WhileSilent(true, NONE, true, NpcPlace::LOST_AFTER + 1ms) == Silent::kRelease);
-	CHECK(WhileSilent(true, NONE, true, 10s) == Silent::kRelease);
-	CHECK(WhileSilent(false, NONE, true, 10s) == Silent::kRelease);
+	CHECK(WhileSilent(true, NONE, true, 0s) == Silent::kRelease);
+	CHECK(WhileSilent(true, NONE, true, 2s) == Silent::kRelease);
+	CHECK(WhileSilent(false, NONE, true, 2s) == Silent::kRelease);
 	// A fight starting while held ends the hold; the menu closing (states back) ends it with no release at all.
-	CHECK(WhileSilent(true, NONE, false, 20s) == Silent::kHold);
-	CHECK(WhileSilent(true, NONE, true, 20s) == Silent::kRelease);
+	CHECK(WhileSilent(true, NONE, false, 1s) == Silent::kHold);
+	CHECK(WhileSilent(true, NONE, true, 1s) == Silent::kRelease);
+}
+
+TEST("npc place: a companion held for its owner's pause menu stays held past a minute while their statuses keep coming")
+{
+	using NpcPlace::Silent;
+	using NpcPlace::WhileSilent;
+	// The rig's case. The host sat in the pause menu for 100 s with Piper beside them. Their game kept sending its
+	// status naming the menu every 2 s, so on any frame of those 100 s the latest is at most 2 s old. She was let go
+	// after 60 s and walked 2954 units off on her own AI, then jumped back. Now she is held for the whole menu.
+	const std::optional<std::chrono::steady_clock::duration> NONE;
+	for (int second = 4; second <= 100; ++second) {
+		CHECK(WhileSilent(true, NONE, false, std::chrono::milliseconds{ (second % 2) * 1000 + 500 }) == Silent::kHold);
+	}
 }
 
 TEST("npc place: a copy held for its owner's menu stays held for RESUME_GRACE after the menu closes while their states have not come back")
@@ -626,11 +641,11 @@ TEST("npc place: a copy held for its owner's menu stays held for RESUME_GRACE af
 	using NpcPlace::WhileSilent;
 	// The host closes the Pip-Boy: their status ("no menu") lands a moment before their first NPC state. The copy is
 	// still silent, its owner no longer stopped: held on, not let go to its AI and pulled back by the state after.
-	CHECK(WhileSilent(false, 0ms, false, 6s) == Silent::kHold);
-	CHECK(WhileSilent(false, 500ms, false, 6s) == Silent::kHold);
-	CHECK(WhileSilent(false, NpcPlace::RESUME_GRACE, false, 6s) == Silent::kHold);
-	// The minute's cap holds through the grace as well.
-	CHECK(WhileSilent(false, 1s, false, NpcPlace::HELD_FOR + 1ms) == Silent::kRelease);
+	CHECK(WhileSilent(false, 0ms, false, 0s) == Silent::kHold);
+	CHECK(WhileSilent(false, 500ms, false, 1s) == Silent::kHold);
+	CHECK(WhileSilent(false, NpcPlace::RESUME_GRACE, false, 1s) == Silent::kHold);
+	// Statuses that stopped coming end the hold through the grace as well.
+	CHECK(WhileSilent(false, 1s, false, NpcPlace::STATUS_STALE + 1ms) == Silent::kRelease);
 }
 
 TEST("npc place: a copy held for its owner's menu is let go once RESUME_GRACE runs out with their states still not back")
@@ -638,10 +653,10 @@ TEST("npc place: a copy held for its owner's menu is let go once RESUME_GRACE ru
 	using NpcPlace::Silent;
 	using NpcPlace::WhileSilent;
 	// The menu closed and their game never sent again (it hung, a load began): let go as before, 2 s later.
-	CHECK(WhileSilent(false, NpcPlace::RESUME_GRACE + 1ms, false, 8s) == Silent::kRelease);
-	CHECK(WhileSilent(false, 30s, false, 40s) == Silent::kRelease);
+	CHECK(WhileSilent(false, NpcPlace::RESUME_GRACE + 1ms, false, 1s) == Silent::kRelease);
+	CHECK(WhileSilent(false, 30s, false, 1s) == Silent::kRelease);
 	// The menu opened again within the grace (a second look at the Pip-Boy): held for the menu as before.
-	CHECK(WhileSilent(true, NpcPlace::RESUME_GRACE + 1ms, false, 8s) == Silent::kHold);
+	CHECK(WhileSilent(true, NpcPlace::RESUME_GRACE + 1ms, false, 1s) == Silent::kHold);
 }
 
 TEST("npc place: a copy never held is not held by RESUME_GRACE (its owner closed a menu before it went silent)")
@@ -656,8 +671,8 @@ TEST("npc place: a fight ends a held copy's RESUME_GRACE")
 {
 	using NpcPlace::Silent;
 	using NpcPlace::WhileSilent;
-	CHECK(WhileSilent(false, 500ms, true, 6s) == Silent::kRelease);
-	CHECK(WhileSilent(false, 0ms, true, 6s) == Silent::kRelease);
+	CHECK(WhileSilent(false, 500ms, true, 1s) == Silent::kRelease);
+	CHECK(WhileSilent(false, 0ms, true, 1s) == Silent::kRelease);
 }
 
 TEST("npc place: a held copy whose owner's menu-closed status lands before their states is never let go, framed as UpdateMirrors does")

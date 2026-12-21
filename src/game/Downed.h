@@ -24,6 +24,10 @@ namespace Downed
 	// On the ground: down, or helped and getting up.
 	[[nodiscard]] bool IsDown();
 
+	// No save may be made now: on the ground, or bled out and not yet loaded (DownRules::Self::HoldsSaves). Any thread
+	// (the save gate, AutoSave, asks it inside the engine's SaveGame); as of the last frame's, help-up's or load's change.
+	[[nodiscard]] bool HoldsSaves();
+
 	// Down and still waiting for help: what friends are told (status `downed`), so they stop helping once one has.
 	[[nodiscard]] bool WaitsForHelp();
 

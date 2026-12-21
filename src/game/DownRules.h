@@ -669,6 +669,10 @@ namespace DownRules
 		[[nodiscard]] Phase Now() const { return phase; }
 		// On the ground: down, or helped and getting up (friends are told the real health, DownRules::StatusHealth).
 		[[nodiscard]] bool IsDown() const { return phase == Phase::kDown || phase == Phase::kGettingUp; }
+		// No save may be made (AutoSaveRules::SaveGate): on the ground, or bled out and not yet loaded or stood up. A save
+		// of any of these would load with the player down, and stand them up as if helped. Up (the cooldown too), saves
+		// as ever.
+		[[nodiscard]] bool HoldsSaves() const { return phase != Phase::kUp; }
 		// What friends are told: down and still waiting for help. Once helped, friends stop helping; they kept
 		// helping while the game stood the player up, and the helper read "You helped Host up" three times for one down.
 		[[nodiscard]] bool WaitsForHelp() const { return phase == Phase::kDown; }

@@ -129,7 +129,8 @@ namespace WorldSync
 	// Whether our player's container menu is open on a_refId, or on one whose handle isn't read yet (a frame after it shows).
 	// Main thread. DeathDrops holds a body's put-back while it is looted: the menu lists its drop as an entry of its own.
 	[[nodiscard]] bool ContainerMenuOn(std::uint32_t a_refId);
-	void ApplyRemotePickup(std::uint32_t a_refId);
+	// A friend's pickup (RemoteEdits::PickupNear judges a live one by the picker's stand-in).
+	void ApplyRemotePickup(const Protocol::RefPickedUp& a_pickup);
 	void ApplyRemoteRefState(const Protocol::RefState& a_state);
 
 	// Applies pending remote changes as references load, and collects local events. Call every frame.
@@ -161,6 +162,17 @@ namespace WorldSync
 
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
+
+	// The engine's kill just gave our player a_xp XP (KillMoveSync's hook on the kill's reward): a kill of ours, whatever
+	// the death event names. Any thread.
+	void NoteKillXp(float a_xp);
+
+	// Our player's XP from the engine's kills since the last call (NoteKillXp): Party's kill XP, exactly. Any thread.
+	[[nodiscard]] float TakeKillXp();
+
+	// A friend's kill move (player a_playerId's) began on our copy or NPC a_local: if our game runs it, its death is their
+	// kill (NpcHold::FriendsBlows::KillMove; a_theirKill false for one by an NPC their game runs). Main thread.
+	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill);
 
 	// Local events to send to the server since the last call (a request for container changes a gap
 	// still lacks among them).
