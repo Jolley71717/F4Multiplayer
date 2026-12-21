@@ -106,7 +106,7 @@ namespace RemotePlayers
 		{
 			StandInClimb::Phase   phase = StandInClimb::Phase::kNone;
 			ArmorFrames::PlayTime since{};           // in that phase
-			ArmorFrames::PlayTime startedAt{};       // kEntry: the furniture start was last asked
+			std::optional<ArmorFrames::PlayTime> startedAt;  // kEntry: the furniture start was last asked (none: not yet)
 			bool                  heardOut = false;  // a status said they were out of power armor
 			bool                  leaving = false;   // their latest says they climb out of it
 			bool                  named = false;     // one since they got in named their frame (the first names none)
@@ -2493,7 +2493,7 @@ namespace RemotePlayers
 			facts.in = Equipment::InPowerArmor(a_actor);
 			facts.apart = a_actor->data.location.GetDistance(them);
 			facts.running = Equipment::ClimbHolds(a_actor);
-			facts.sits = a_actor->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+			facts.sits = StandInClimb::Took(static_cast<std::int32_t>(a_actor->DoGetSitSleepState()));
 			if (starting) {
 				const auto seat = Puppets::FurnitureOf(a_actor);
 				const auto process = a_actor->currentProcess;
@@ -2565,9 +2565,18 @@ namespace RemotePlayers
 				}
 				SetClimb(a_player, Phase::kEntry, a_played);
 				a_player.originalCheckAt = {};  // ours is put away now that the copy is drawn in its place
+				// Put at the entry point now, as Puppets' own update would put it there next (Actor::SetPosition with the
+				// controller warped, +C60B50, ID 2229706), and the furniture start asked in this same frame (AskStart): it goes
+				// from its walk-up straight into the entry idle, never told to stand at the entry point first.
+				if (const auto entry = Equipment::ClimbEntry(a_actor)) {
+					a_actor->SetPosition(entry->position, true);
+					a_actor->SetHeading(entry->heading);
+				}
+				climb.startedAt = a_played;
+				Equipment::ClimbStart(a_actor);
 				break;
 			case StandInClimb::Do::kStart:
-				if (a_played - climb.startedAt >= StandInClimb::START_EVERY) {
+				if (StandInClimb::AskStart(climb.startedAt.has_value(), climb.startedAt ? a_played - *climb.startedAt : StandInClimb::Duration{})) {
 					climb.startedAt = a_played;
 					Equipment::ClimbStart(a_actor);
 				}

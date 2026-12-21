@@ -3,6 +3,7 @@
 #include "game/ArmorFrames.h"
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 // A friend's stand-in climbing into its power armor frame and out of it as they do, with the game's own animations
@@ -47,7 +48,8 @@ namespace StandInClimb
 	// They walk up to their frame as the game starts the climb: the stand-in follows them there, for at most this long.
 	constexpr auto  WALK_UP = std::chrono::milliseconds(700);
 	constexpr float AT_FRAME = 110.0f;
-	// Put at the entry point, it is there the frame after, or is taken to be this long after.
+	// The set-up puts it at the entry point and asks for the furniture start in the same frame (kSetUp, AskStart). Asked again
+	// until it sits: once it is at the entry point, or this long after the set-up.
 	constexpr auto  SETTLE = std::chrono::milliseconds(300);
 	constexpr float AT_ENTRY = 8.0f;
 	constexpr auto  START_EVERY = std::chrono::milliseconds(100);  // the furniture start is asked again until it sits
@@ -95,7 +97,7 @@ namespace StandInClimb
 		bool     loaded = false;       // its 3D is in
 		float    friendAt = 0.0f;      // they are this far from it
 		float    entryAway = 0.0f;     // kEntry: the stand-in from the entry point
-		bool     sits = false;         // kEntry: the furniture start took (a sit state)
+		bool     sits = false;         // kEntry: the furniture start took (Took)
 		bool     in = false;           // the engine has the stand-in in power armor
 		bool     ready = false;        // kNone: in its frame, settled on the power armor skeleton (a climb out may begin)
 		bool     running = false;      // kIn, kOut: it is still held for the furniture
@@ -106,8 +108,8 @@ namespace StandInClimb
 	{
 		kNothing,
 		kPickFrame,  // kWanted: the frame is there: take it (kFrame)
-		kSetUp,      // kFrame: set up for it (kEntry)
-		kStart,      // kEntry: ask for the furniture start
+		kSetUp,      // kFrame: set up for it, put at the entry point, the furniture start asked at once (kEntry)
+		kStart,      // kEntry: ask for the furniture start again (AskStart)
 		kClimbing,   // kEntry: it sits (kIn)
 		kBeginOut,   // kNone: the climb out begins (kOut)
 		kDoneIn,     // in its frame: ArmorFrames has it again
@@ -153,6 +155,27 @@ namespace StandInClimb
 			return gone || a_facts.since > OUT_LIMIT ? Do::kReplace : Do::kNothing;
 		}
 		return Do::kNothing;
+	}
+
+	// Whether the furniture start took: the entry idle plays (sit state 2 on). State 1 alone is only wanting to sit. The start
+	// (+D34950, ID 2232356) sets 1 and marks the frame taken, then plays the idle and sets 2 in the same call, but only once the
+	// furniture's animation subgraph is in (+E13A60, ID 2236385; the same call asked for it) and the idle can start (+D4BAB0, ID
+	// 2232660: not while a weapon goes on). Else it returns with 1, and called again in 1 (or 5, a bed's) it goes on from there.
+	// Taken for the climb itself, a 1 was never asked again: the stand-in stood by its frame for 12 s (0.33.0-rc1's gate, a
+	// friend with a grenade just equipped).
+	constexpr bool Took(std::int32_t a_sitState)
+	{
+		return a_sitState >= 2 && a_sitState != 5;
+	}
+
+	// Whether the furniture start is asked now: at the set-up itself (a_asked false), then every START_EVERY until it sits.
+	// Never a frame after the set-up: put at its entry point with nothing more to do, the stand-in was told to stand there
+	// (Puppets drives one at rest to its idle) and was seen upright for a frame or two before the entry idle took it, while
+	// its friend went straight from their walk into theirs. The engine's furniture start (+D34950, ID 2232356, through
+	// +D4BAB0, ID 2232660) plays the entry from where the actor stands, or puts it at the marker's point itself.
+	constexpr bool AskStart(bool a_asked, Duration a_sinceAsked)
+	{
+		return !a_asked || a_sinceAsked >= START_EVERY;
 	}
 
 	// The stand-in is the climb's: nothing else dresses it, switches it, seats it, lays it down or replaces it meanwhile.

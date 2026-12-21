@@ -9,6 +9,7 @@
 #include "game/BuiltWalk.h"
 #include "game/BuriedPieces.h"
 #include "game/ClickWatch.h"
+#include "game/CopyCleanup.h"
 #include "game/CraftingWorkshop.h"
 #include "game/Drops.h"
 #include "game/EngineRefs.h"
@@ -1510,7 +1511,7 @@ namespace WorkshopSync
 			return heir && heir != a_going && !heir->IsDeleted() && !heir->IsDisabled() && IsCopy(heir) && KindOf(heir) == WorkshopApply::Kind::kContainer ? heir : nullptr;
 		}
 
-		void Delete(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir = 0)
+		void DeleteNow(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir)
 		{
 			// A copy of a container someone built shows the session's loot of the piece (BuiltHolders): that is in the piece,
 			// in its builder's game, and comes out first. Only what our player kept in it beyond that comes to them.
@@ -1542,6 +1543,16 @@ namespace WorkshopSync
 			// Taken off our power grid first if it is on one; one the game keeps on it is never deleted.
 			PowerEngine engine;
 			WorkshopPower::Remove(engine, a_ref->GetFormID(), untied);
+		}
+
+		// Every copy that goes is deleted here (Remove, the graveyard's sweep, a save's copies after a load), so its scripts'
+		// cleanup is run here first: a copy whose bound scripts hold the settlement's bookkeeping script gets its
+		// HandleDeletion queued, as the game's scrap calls it, and the furniture markers and damage helper its scripts placed
+		// in our game go with it (CopyCleanupRules). One the game keeps tied into our power is switched off and kept, not
+		// deleted (Retire): its markers go all the same.
+		void Delete(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir = 0)
+		{
+			CopyCleanup::Remove(*a_ref, [&] { DeleteNow(a_ref, a_why, a_heir); });
 		}
 
 		// Into the graveyard, once (WorkshopGraveyard::List::Admit: a copy removed again waits once, its newer entry in place).
@@ -13536,7 +13547,8 @@ namespace WorkshopSync
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
-		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) + [] {
+		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) +
+		       std::format(" copyCleanup({})", CopyCleanup::Status()) + [] {
 			       std::scoped_lock a{ auditLock };
 			       TakeReported();  // what it says it looks for leaves out what we have reported
 			       std::uint32_t unheard = 0;

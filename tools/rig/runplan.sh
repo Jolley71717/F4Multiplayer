@@ -100,6 +100,15 @@ is_op() { [[ $1 =~ ^(==|!=|<|<=|>|>=)$ ]]; }
 re_ok() { RE="$1" awk 'BEGIN { x = ("" ~ ENVIRON["RE"]); exit 0 }' 2>/dev/null; }
 _who_ok() { [[ $1 =~ $WHO_RE || $1 == both ]]; }
 
+# walk_opts <i>: "" when TOK's speed, radius and timeout (from word i on, each may be left out) are ones the game's walkto takes, else
+# why not. It refuses a speed over 1 at the walk itself: 1070.plan's 150 (2026-12-21) passed --check and nobody walked
+walk_opts() {
+	local s=${TOK[$1]} r=${TOK[$1 + 1]} t=${TOK[$1 + 2]}
+	[ -z "$s" ] || { is_num "$s" && awk -v s="$s" 'BEGIN { exit !(s >= 0 && s <= 1) }'; } || { echo "${TOK[0]}'s speed is 0 to 1 (got '$s')"; return; }
+	[[ -z $r || $r =~ ^[0-9]+$ ]] || { echo "${TOK[0]}'s radius is a whole number (got '$r')"; return; }
+	[[ -z $t || $t =~ ^[0-9]+$ ]] || echo "${TOK[0]}'s timeout is a whole number of seconds (got '$t')"
+}
+
 # check_words: "" when TOK (one plan line, label cut off) is a well-formed directive, else why not
 check_words() {
 	local d=${TOK[0]} n=${#TOK[@]} r
@@ -114,8 +123,9 @@ check_words() {
 	need) [ $n -ge 4 ] && [ $n -le 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "need wants <host|vm> <command> <regex> [rejoin]"; return; }
 		re_ok "${TOK[3]}" || { echo "bad regex"; return; }; [ $n = 4 ] || [ "${TOK[4]}" = rejoin ] || { echo "need's last word can only be rejoin"; return; } ;;
 	run) [ $n -ge 2 ] && [ -f "$RIG_DIR/${TOK[1]}" ] || { echo "run wants a script under tools/rig (no such file: ${TOK[1]})"; return; } ;;
-	walk) _soft; n=${#TOK[@]}; [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout] [soft]"; return; } ;;
-	walkrel) _soft; n=${#TOK[@]}; [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius] [soft]"; return; } ;;
+	walk) _soft; n=${#TOK[@]}; [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 4 ;;
+	walkrel) _soft; n=${#TOK[@]}; [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius] [soft]"; return; }
+		[[ -z ${TOK[5]} || ${TOK[5]} =~ ^[0-9]+$ ]] || { echo "walkrel's radius is a whole number (got '${TOK[5]}')"; return; } ;;
 	wait) [ $n = 2 ] && is_num "${TOK[1]}" || { echo "wait wants seconds"; return; } ;;
 	waitfor) [ $n = 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[3]}" || { echo "waitfor wants <host|vm> <regex> <seconds>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	window) [[ ${TOK[1]} =~ $WHO_RE ]] && { { [ $n = 4 ] && [ "${TOK[2]}" = after ] && re_ok "${TOK[3]}"; } || { [ $n = 3 ] && [ "${TOK[2]}" = reset ]; }; } || { echo "window wants <host|vm> after <regex>, or <host|vm> reset"; return; } ;;
@@ -125,7 +135,7 @@ check_words() {
 		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;
 	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "log wants <NAME> <host|vm> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
-	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; } ;;
+	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
 	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
 	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
@@ -365,6 +375,13 @@ PLAN
 	nobad "until inside until" "$(printf "until vm a b 2\nuntil vm a b 2\nenduntil\nenduntil")" 'until inside an until'
 	nobad "expect same with \$" 'expect same $A $B' 'has no value here'
 	nobad "walkto to a name" 'walkto vm crate' 'walkto wants'
+	nobad "a walk at speed 150" 'walk host 10 20 150 30 60 soft' "walk's speed is 0 to 1"
+	nobad "a walkto at speed 150" 'walkto vm 0001CA7D 150 60' "walkto's speed is 0 to 1"
+	nobad "a walk at speed 1.01" 'walk host 10 20 1.01' "walk's speed is 0 to 1"
+	nobad "a walk at a negative speed" 'walk host 10 20 -0.5' "walk's speed is 0 to 1"
+	nobad "a walk's radius in words" 'walk host 10 20 0.6 near' "walk's radius is a whole number"
+	nobad "a walkto's timeout of 1.5" 'walkto vm 0001CA7D 0.6 60 1.5' "walkto's timeout is a whole number"
+	nobad "a walkrel's radius of 1.5" 'walkrel vm host 300 90 1.5' "walkrel's radius is a whole number"
 	nobad "aim at an editor id" 'aim vm NickValentineREF' 'aim wants'
 	nobad "press with no command" 'press vm 00002F25' 'press wants'
 	nobad "aim with no tries" 'aim vm 00002F25 0' 'aim wants'

@@ -1,7 +1,8 @@
 #!/bin/bash
-# standin-pa-climb-joined.sh [rounds]: a friend climbs into power armor and out of it; does their stand-in climb with them in the
+# standin-pa-climb-joined.sh [rounds] [drivers]: a friend climbs into power armor and out of it; does their stand-in climb with them in the
 # other game, rather than change at once (src/game/StandInClimb.h)? Judged from both sides: the VM's player drives while the host
 # watches, then the host's drives while the VM watches.
+# drivers: "vm host" (the default, or $DRIVERS), or one of them alone.
 # Both games joined first (rig.sh join). Each round, for each driver:
 #   1. Both to Sanctuary (console coc) and to step_pa's clear spot, the watcher about 450 units off and facing the driver (console
 #      placement to reach the scene, said). God mode is left as it is.
@@ -20,7 +21,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/crashlib.sh"
-ROUNDS=${1:-1}; DRIVERS=${DRIVERS:-vm host}; NEAR=${NEAR:-120}; WALK_MS=${WALK_MS:-1500}
+ROUNDS=${1:-1}; DRIVERS=${2:-${DRIVERS:-vm host}}; NEAR=${NEAR:-120}; WALK_MS=${WALK_MS:-1500}
 run_cap 2400
 need_session
 . "$RIG/assert.sh" >/dev/null 2>&1   # keys_seen, rig_input_ready, healed

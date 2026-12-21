@@ -48,7 +48,8 @@ if (-not (Test-Path $path)) { $path = Join-Path $laneDir "$Scenario.lane" }
 if (-not (Test-Path $path)) { Write-Host "fastlane: no scenario $Scenario (looked for $path)"; exit 2 }
 
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------
-# Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok.
+# Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok. A ' opens a
+# quote only at a word's start, so an apostrophe inside a word (a title's "player's") is a letter.
 function Split-Words([string]$s) {
 	$words = New-Object System.Collections.Generic.List[string]
 	$w = ''; $q = $false; $have = $false
@@ -58,7 +59,7 @@ function Split-Words([string]$s) {
 			if ($c -eq "'") {
 				if ($i + 1 -lt $s.Length -and $s[$i + 1] -eq "'") { $w += "'"; $i++ } else { $q = $false }
 			} else { $w += $c }
-		} elseif ($c -eq "'") { $q = $true; $have = $true }
+		} elseif ($c -eq "'" -and -not $have) { $q = $true; $have = $true }
 		elseif ($c -eq ' ' -or $c -eq "`t") { if ($have) { $words.Add($w) }; $w = ''; $have = $false }
 		else { $w += $c; $have = $true }
 	}
@@ -72,7 +73,9 @@ function Split-Label([string]$s) {
 	$q = $false
 	for ($i = 0; $i -lt $s.Length; $i++) {
 		$c = $s[$i]
-		if ($c -eq "'") { $q = -not $q }
+		# as Split-Words: a quote opens only at a word's start, and '' inside one is a letter
+		if ($q -and $c -eq "'") { if ($i + 1 -lt $s.Length -and $s[$i + 1] -eq "'") { $i++ } else { $q = $false } }
+		elseif (-not $q -and $c -eq "'" -and ($i -eq 0 -or $s[$i - 1] -match '\s')) { $q = $true }
 		elseif (-not $q -and $i + 1 -lt $s.Length -and $s.Substring($i, 2) -eq '--' -and ($i -eq 0 -or $s[$i - 1] -match '\s') -and ($i + 2 -eq $s.Length -or $s[$i + 2] -match '\s')) {
 			return @($s.Substring(0, $i), $s.Substring($i + 2).Trim())
 		}
@@ -260,10 +263,14 @@ public class FastLaneChild
 '@
 }
 
-function Read-Text([string]$p) {
+# From a byte offset when given (a log's length taken earlier), so the text before it is skipped by bytes, not by
+# characters: a cut by characters went past the lines written while the game joined whenever the log held any
+# non-ASCII text before. A file shorter than the offset (started again) is read whole.
+function Read-Text([string]$p, [long]$fromByte = 0) {
 	try {
 		$fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
-		$reader = New-Object IO.StreamReader($fs)
+		if ($fromByte -gt 0 -and $fromByte -le $fs.Length) { [void]$fs.Seek($fromByte, 'Begin') }
+		$reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
 		$text = $reader.ReadToEnd()
 		$reader.Close()
 		return $text
@@ -395,8 +402,7 @@ try {
 		elseif ($src -eq 'game') {
 			if (-not $gameUp) { return $null }
 			[void](Dev 'log flush')
-			$text = Read-Text $gameLog
-			if ($text.Length -ge $gameLogFrom) { $text = $text.Substring([int]$gameLogFrom) }
+			$text = Read-Text $gameLog $gameLogFrom
 		} else {
 			$b = $bots[$src.Substring(4)]
 			if (-not $b) { return @() }
@@ -407,6 +413,7 @@ try {
 
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
 	$windowFrom = @{}   # each source's first line in this step's window
+	$firstStep = $true
 	$cursor = @{}       # each source's line after the last waitfor's find
 	$lastReply = $null  # $null after a dc that was skipped
 	$stopped = ''
@@ -417,9 +424,11 @@ try {
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
-				$windowFrom[$src] = if ($ls) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
+				# The first step's window holds the join too: what the server and the game wrote as the game joined.
+				$windowFrom[$src] = if ($ls -and -not $firstStep) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
 				$cursor[$src] = $windowFrom[$src]
 			}
+			$firstStep = $false
 			continue
 		}
 		if ($stopped) { continue }
