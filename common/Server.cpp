@@ -5475,6 +5475,18 @@ void Server::Run()
 		relayOwnPieces(a_player, *states, Protocol::MessageType::kBuiltStates);
 	};
 
+	// The animation a player's own built machines were last given: passed on as theirs, and not kept, as their states are.
+	const auto handleBuiltAnims = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto anims = Protocol::DecodeBuiltAnims(a_data);
+		if (!anims) {
+			return;
+		}
+		relayOwnPieces(a_player, *anims, Protocol::MessageType::kBuiltAnims);
+	};
+
 	// A loose object in the player's hands (ObjectMovers: the first grab wins). Refused, they are told who holds it, so
 	// their game lets go of its copy. Unreliable, on a budget of its own: a game sends 15 a second while holding.
 	const auto handleObjectHold = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -6671,6 +6683,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportBuiltStates:
 			handleBuiltStates(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltAnims:
+			handleBuiltAnims(a_player, a_data);
 			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);

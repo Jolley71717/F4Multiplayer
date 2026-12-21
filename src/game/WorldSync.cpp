@@ -165,9 +165,23 @@ namespace WorldSync
 		// session's is decided in Frame(), on the main thread, where the references can be read.
 		using Move = LootSync::Move;
 		std::vector<Move> lootInbox;
+		// What no player moved in or out of references our game made at runtime (under inboxLock): a machine's scripts at a
+		// container our player built, or anything else (a runtime NPC's gear), told apart on the main thread.
+		constexpr std::size_t MAX_SCRIPTED_INBOX = 8192;
+		std::vector<Move>     scriptedInbox;
+		std::uint32_t         scriptedInboxFull = 0;
+		// Main thread: those at our own built containers, summed until they go to the session (MachineShare.h).
+		MachineShare::ScriptedMoves scriptedMoves;
+		std::uint32_t               scriptedGivenUp = 0;  // refused too often, or for a piece the session doesn't keep
+		constexpr auto              SCRIPTED_EVERY = 100ms;
+		constexpr float             SCRIPTED_NEAR = 6000.0f;  // a friend this near may come to use a copy before the next look
+		Clock::time_point           nextScripted{};
+		// Above 0 while our own code changes a built container's contents in the call (OwnContainerWork).
+		thread_local int ownContainerWork = 0;
 		// Inside EngineWorld::Apply: the inventory change being made is another player's, put into our world.
 		thread_local int applyingRemote = 0;
 		void OnBenchChanged(const RE::TESContainerChangedEvent& a_event);
+		void NoteScripted(const RE::TESContainerChangedEvent& a_event);
 
 		// The crafting menus: each reads a settlement's workbench through its gather (Storage.h).
 		bool IsCraftingMenu(std::string_view a_name)
@@ -1629,6 +1643,7 @@ namespace WorldSync
 					pickupInbox.push_back(a_event.baseObjectFormID);
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				NoteScripted(a_event);
 				// A settlement's workbench kept as shared storage: the engine's own changes there (a build's components out, a scrap's
 				// in) are moves of ours, as the player's are, never a friend's change we apply (Storage.h).
 				OnBenchChanged(a_event);
@@ -1683,6 +1698,36 @@ namespace WorldSync
 		};
 
 		ContainerWatcher containerWatcher;
+
+		// What no player moved at a runtime reference: a script's RemoveComponents, RemoveItem, AddItem or DropFirstObject (each
+		// runs on the main thread after the frame, +114EEC0 and its like, and raises this event through the reference's own
+		// +502B10, ID 2200947). Never a change of ours: the session's put in (applyingRemote) or our emptying of a new piece.
+		void NoteScripted(const RE::TESContainerChangedEvent& a_event)
+		{
+			using Protocol::PLAYER_REF_ID;
+			const auto oldId = a_event.oldContainerFormID;
+			const auto newId = a_event.newContainerFormID;
+			const auto count = a_event.itemCount;
+			if (applyingRemote > 0 || ownContainerWork > 0 || oldId == PLAYER_REF_ID || newId == PLAYER_REF_ID || count <= 0 || count > Protocol::MAX_ITEM_COUNT) {
+				return;
+			}
+			const bool outOf = Protocol::IsBuiltHolderRef(oldId);
+			const bool into = Protocol::IsBuiltHolderRef(newId);
+			if (!outOf && !into) {
+				return;
+			}
+			std::scoped_lock l{ inboxLock };
+			if (scriptedInbox.size() + 2 > MAX_SCRIPTED_INBOX) {
+				++scriptedInboxFull;
+				return;
+			}
+			if (outOf) {
+				scriptedInbox.push_back({ oldId, a_event.baseObjectFormID, -count, true });
+			}
+			if (into) {
+				scriptedInbox.push_back({ newId, a_event.baseObjectFormID, count, true });
+			}
+		}
 
 		// A change at a workbench shared storage keeps that isn't a move between it and our player (those are reported as any
 		// loot) and isn't one of the session's changes WorldSync puts in (applyingRemote): the engine's. The components a build
@@ -2257,6 +2302,64 @@ namespace WorldSync
 				}
 				Queue(std::move(packet));
 			}
+		}
+
+		void ReportScripted(const std::vector<MachineShare::Change>& a_changes)
+		{
+			std::vector<Move> moves;
+			moves.reserve(a_changes.size());
+			for (const auto& change : a_changes) {
+				moves.push_back({ change.holder, change.item, change.count, true });
+			}
+			if (!moves.empty()) {
+				ReportMoves(moves);
+			}
+		}
+
+		// What scripts moved since the last frame, at containers our player built, summed; then each sum that is due is
+		// reported (MachineShare::ScriptedMoves). a_players: our player's moves about to be reported, which a sum at the same
+		// container goes before. a_all: everything goes now (a save or a load).
+		void ShareScripted(const std::vector<Move>& a_scripted, const std::vector<Move>& a_players, bool a_all)
+		{
+			const auto now = Clock::now();
+			for (const auto& change : loot.TakeScriptedTook()) {
+				scriptedMoves.Took({ change.container, change.item, change.count });
+			}
+			// (a burst names the same few references: each is asked about once)
+			std::unordered_map<std::uint32_t, bool> ours;
+			for (const auto& move : a_scripted) {
+				auto it = ours.find(move.holder);
+				if (it == ours.end()) {
+					const auto key = engine.BuiltKeyOf(move.holder);
+					it = ours.emplace(move.holder, key && key->builder == 0).first;
+				}
+				if (it->second) {
+					scriptedMoves.Add(move.holder, move.item, move.count, now);
+				}
+			}
+			if (scriptedMoves.Size() == 0) {
+				return;
+			}
+			if (a_all) {
+				ReportScripted(scriptedMoves.All());
+				return;
+			}
+			for (const auto& move : a_players) {
+				ReportScripted(scriptedMoves.At(move.holder));
+			}
+			if (now < nextScripted) {
+				return;
+			}
+			nextScripted = now + SCRIPTED_EVERY;
+			const auto friends = RemotePlayers::List();
+			ReportScripted(scriptedMoves.Due(now, [&](std::uint32_t a_holder) {
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				return cell && std::ranges::any_of(friends, [&](const RemotePlayers::Info& a_friend) {
+					const auto at = RemotePlayers::PositionIn(a_friend.id, cell);
+					return at && (cell->IsInterior() || at->GetDistance(ref->data.location) <= SCRIPTED_NEAR);
+				});
+			}));
 		}
 
 		// A death our game reported as a friend's kill (a_killer, not 0): our report goes to everyone but us, so the kill
@@ -4368,6 +4471,7 @@ namespace WorldSync
 		std::vector<Activation>    newActivations;
 		std::vector<Activation>    newNpcDoors;
 		std::vector<Move>          newMoves;
+		std::vector<Move>          newScripted;
 		std::vector<RuntimeDeath>  newRuntimeDeaths;
 		std::vector<RuntimeDying>                   newRuntimeDying;
 		{
@@ -4388,6 +4492,7 @@ namespace WorldSync
 			newActivations.swap(activateInbox);
 			newNpcDoors.swap(npcDoorInbox);
 			newMoves.swap(lootInbox);
+			newScripted.swap(scriptedInbox);
 		}
 
 		ReportDeaths(newDeaths, killers);
@@ -4395,6 +4500,7 @@ namespace WorldSync
 		ReportRuntimeFalling(newRuntimeDying);  // before the death events: one with no fall comes in the same frame
 		ReportRuntimeDeaths(newRuntimeDeaths);
 		// After the deaths: a corpse looted the frame it died goes out dead first.
+		ShareScripted(newScripted, newMoves, false);
 		ReportMoves(newMoves);
 
 		TrackLoads(newLoads);
@@ -4646,6 +4752,9 @@ namespace WorldSync
 		lootInbox.push_back(Move{ a_bench, a_item, a_count });
 	}
 
+	OwnContainerWork::OwnContainerWork() { ++ownContainerWork; }
+	OwnContainerWork::~OwnContainerWork() { --ownContainerWork; }
+
 	bool CopyGoing(std::uint32_t a_local)
 	{
 		MainThread::Assert("WorldSync::CopyGoing");
@@ -4674,7 +4783,17 @@ namespace WorldSync
 	void OnBuiltRefused(const Protocol::StorageRefusal& a_refusal)
 	{
 		MainThread::Assert("WorldSync::OnBuiltRefused");
-		BuiltUndo({ a_refusal.container, a_refusal.item, a_refusal.count, a_refusal.builder }, "was refused");
+		const Protocol::ContainerChange move{ a_refusal.container, a_refusal.item, a_refusal.count, a_refusal.builder };
+		// A machine's own change: it happened, so it is told again later, unless the session keeps no such piece (nobody has a
+		// copy of one, and a piece kept since starts empty in every book).
+		if (const auto scripted = loot.ScriptedRefused(move); scripted.ours) {
+			if (scripted.again &&
+				(a_refusal.reason == Protocol::StorageReason::kClosed || !scriptedMoves.Refused({ move.container, move.item, move.count }, Clock::now()))) {
+				++scriptedGivenUp;
+			}
+			return;
+		}
+		BuiltUndo(move, "was refused");
 	}
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
@@ -4684,6 +4803,9 @@ namespace WorldSync
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && Protocol::IsBuiltHolder(*change)) {
 			MainThread::Assert("WorldSync::Unsent");
+			if (loot.ScriptedRefused(*change).ours) {
+				return;  // an item the session can't name: it stays our machine's alone
+			}
 			BuiltUndo(*change, "couldn't be sent (the session can't name its item)");
 		}
 	}
@@ -4694,12 +4816,14 @@ namespace WorldSync
 		std::vector<std::uint32_t> deaths;
 		Killers                    killers;
 		std::vector<Move>          moves;
+		std::vector<Move>          scripted;
 		std::vector<RuntimeDeath>  runtimeDeaths;
 		{
 			std::scoped_lock l{ inboxLock };
 			deaths.swap(deathInbox);
 			killers.swap(killInbox);
 			moves.swap(lootInbox);
+			scripted.swap(scriptedInbox);
 			runtimeDeaths.swap(runtimeDeathInbox);
 		}
 		// The deaths first, as in a frame: a corpse looted in the last moments goes out dead, so the others
@@ -4707,6 +4831,7 @@ namespace WorldSync
 		// living NPC's until they gave up on it).
 		ReportDeaths(deaths, killers);
 		ReportRuntimeDeaths(runtimeDeaths);
+		ShareScripted(scripted, moves, true);
 		ReportMoves(moves);
 	}
 
@@ -4814,6 +4939,8 @@ namespace WorldSync
 		runtimeDyingInbox.clear();
 		hitInbox.clear();
 		lootInbox.clear();
+		scriptedInbox.clear();
+		scriptedMoves.Clear();
 		std::scoped_lock o{ outgoingLock };
 		outgoing.clear();
 	}
@@ -4890,7 +5017,8 @@ namespace WorldSync
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} standInHitsSilent={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, standInHitsSilent, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
-			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},refused:{},givenUp:{},full:{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.scriptedSent, scriptedMoves.Size(),
+			   stats.scriptedRefused, scriptedGivenUp, scriptedInboxFull);
 	}
 }

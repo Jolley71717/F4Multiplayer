@@ -165,6 +165,28 @@ namespace LootTest
 			Moved(a_f, { a_holder, a_item, static_cast<std::int32_t>(n) }, a_frame);
 		}
 
+		// A script moves things in a container our player built (a_count < 0: out of it, no more than it holds), reported at once
+		// as WorldSync reports a sum that is due (MachineShare::ScriptedMoves).
+		void MachineScript(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count)
+		{
+			const auto done = Change(holders[a_holder][a_item], a_count);
+			Moved(a_f, { a_holder, a_item, static_cast<std::int32_t>(done), true }, true);
+		}
+
+		// The same, told late: a_count goes out though the holder has changed since.
+		void MachineTold(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int32_t a_count) { Moved(a_f, { a_holder, a_item, a_count, true }, true); }
+
+		// WorldSync::OnBuiltRefused and Unsent: a machine's own change undoes nothing.
+		void Refused(const Protocol::ContainerChange& a_change)
+		{
+			if (loot.ScriptedRefused(a_change).ours) {
+				++scriptedRefusals;
+				return;
+			}
+			loot.BuiltRefused(a_change, *this);
+		}
+		int scriptedRefusals = 0;
+
 		// The player kills an actor in their game: WorldSync reports the death ahead of the frame's moves.
 		void Kill(Fixture& a_f, std::uint32_t a_actor)
 		{
@@ -227,7 +249,7 @@ namespace LootTest
 					if (const auto msg = Protocol::DecodeStorageRefusal(packet)) {
 						if (Protocol::IsBuiltHolderRef(msg->container) && msg->builder != 0) {
 							++builtRefusals;
-							loot.BuiltRefused({ msg->container, msg->item, msg->count, msg->builder }, *this);  // WorldSync::OnBuiltRefused
+							Refused({ msg->container, msg->item, msg->count, msg->builder });  // WorldSync::OnBuiltRefused
 						} else {
 							storage.OnRefused(*msg);
 						}
@@ -870,7 +892,7 @@ namespace LootTest
 				if (IsType(packet, MT::kReportContainer)) {
 					if (const auto change = Protocol::DecodeContainerChange(packet); change && untranslatable.contains(change->item)) {
 						if (Protocol::IsBuiltHolder(*change)) {
-							loot.BuiltRefused(*change, *this);  // WorldSync::Unsent
+							Refused(*change);  // WorldSync::Unsent
 						} else {
 							storage.Unsent(*change);
 						}

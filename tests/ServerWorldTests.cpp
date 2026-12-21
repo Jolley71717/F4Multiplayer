@@ -5325,3 +5325,18 @@ TEST("server workshop: a press on a built piece whose builder has left goes nowh
 	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, alice, Protocol::BuiltWant::kClosed }, MT::kReportActivation));
 	CHECK(Count(Received(f, 2), MT::kActivation) == 0);
 }
+
+TEST("server workshop: a press on a part of a built piece goes to its builder with the part's base")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Built(Wall(0xFF001234)));
+	Clear(f, { 1, 2 });
+	const Protocol::Activation press{ 0, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 };
+	f.fake->Deliver(2, Protocol::Encode(press, MT::kReportActivation));
+	Sync(f, 2);
+	const auto presses = Decoded(Received(f, 1), MT::kActivation, Protocol::DecodeActivation);
+	REQUIRE(presses.size() == 1);
+	CHECK(presses[0] == Protocol::Activation{ bob, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 });
+}

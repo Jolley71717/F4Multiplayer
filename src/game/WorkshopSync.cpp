@@ -5,6 +5,7 @@
 #include "game/ActorTemplates.h"
 #include "game/BaseScripts.h"
 #include "game/BuiltUse.h"
+#include "game/MachineShare.h"
 #include "game/BuiltWalk.h"
 #include "game/BuriedPieces.h"
 #include "game/ClickWatch.h"
@@ -1948,6 +1949,7 @@ namespace WorkshopSync
 		std::uint32_t EmptyNow(RE::TESObjectREFR& a_ref)
 		{
 			MainThread::Assert("WorkshopSync::EmptyNow");
+			const WorldSync::OwnContainerWork ourWork;  // what the base came with was never the machine's or the session's
 			if (!a_ref.inventoryList) {
 				std::uint32_t count = 0;
 				a_ref.GetItemCount(count, RE::TESForm::GetFormByID(0x0000000F), false);  // any read makes the list
@@ -11686,6 +11688,10 @@ namespace WorkshopSync
 			return use;
 		}
 
+		// Defined with the built pieces' use below: our player's press on a part a script placed at a copy, taken from the
+		// copy's own scripts and asked of the builder's game (BuiltWant::kPart).
+		bool TakesPartPress(RE::TESObjectREFR& a_part);
+
 		// The main thread, the frame after: still to be opened (the session, the host's word, our player alive and out of
 		// workshop mode), workshop mode opened at the host's settlement.
 		void OpenHostBench(std::uint32_t a_bench)
@@ -11712,6 +11718,9 @@ namespace WorkshopSync
 				++benchUsesTaken;
 				const auto id = a_target->GetFormID();
 				MainThread::Post([id] { OpenHostBench(id); });
+				return;
+			}
+			if (a_target && a_by && a_by->IsPlayerRef() && MainThread::IsMain() && TakesPartPress(*a_target)) {
 				return;
 			}
 			originalSendActivate(a_target, a_by);
@@ -11871,6 +11880,16 @@ namespace WorkshopSync
 		constexpr std::size_t MAX_PRESSES_QUEUED = 64;
 		constexpr auto    USE_TRACK_EVERY = std::chrono::seconds(5);
 		constexpr std::uint32_t USE_LOG_MAX = 40;
+
+		MachineShare::AnimReporter animReporter;  // what our machines' scripts last played on them (MachineShare.h)
+		MachineShare::AnimMirror   animMirror;    // friends' machines' events, given to their copies
+		constexpr std::size_t      MAX_ANIMS_QUEUED = 512;
+		std::mutex                                         animLock;
+		std::vector<std::pair<std::uint32_t, std::string>> animInbox;  // scripts' PlayAnimation calls on runtime references (under animLock)
+		std::uint32_t              animsSent = 0;
+		std::uint32_t              animsReceived = 0;
+		std::uint32_t              partsSent = 0;     // presses on a script's part of a copy, sent to its builder's game
+		std::uint32_t              partsPressed = 0;  // friends' presses on a part of ours, pressed by their stand-in
 
 		BuiltUse::Reporter usedReporter;  // our switches and built doors, their open state sent
 		BuiltUse::Mirror   usedMirror;    // friends' ones, their copies set as their games have them
@@ -12058,6 +12077,69 @@ namespace WorkshopSync
 			return true;
 		}
 
+		// The reference a script linked a_ref to with SetLinkedRef and no keyword, if a_ref is a part its script placed: made
+		// at runtime, an activator, no workshop item. (An elevator's button is linked so to its car.)
+		RE::TESObjectREFR* PieceOfPart(RE::TESObjectREFR& a_ref)
+		{
+			const auto base = a_ref.GetObjectReference();
+			if (!Protocol::IsRuntimeRef(a_ref.GetFormID()) || !base || !base->Is(RE::ENUM_FORM_ID::kACTI) || BenchOf(a_ref) || a_ref.IsDeleted()) {
+				return nullptr;
+			}
+			const auto piece = a_ref.GetLinkedRef(nullptr);
+			return piece && piece != &a_ref && Protocol::IsRuntimeRef(piece->GetFormID()) ? piece : nullptr;
+		}
+
+		// A part a friend may press in our game: its press acts on the machine alone (BaseScriptRules::WORLD_ONLY).
+		bool PartShared(RE::TESObjectREFR& a_part)
+		{
+			return BuiltUse::UseOf(FactsOf(a_part)) == BuiltUse::Use::kPress;
+		}
+
+		// Our player pressed a_part. If its piece is a copy its builder's game says is powered, the press goes to that game,
+		// and the copy's own scripts don't hear it: they would find the copy unpowered (IsPowered, MachineShare.h) and say the
+		// machine needs power. An unpowered one is left to them: what they say is right.
+		bool TakesPartPress(RE::TESObjectREFR& a_part)
+		{
+			const auto piece = PieceOfPart(a_part);
+			const auto key = piece ? KeyOfCopy(piece->GetFormID()) : std::nullopt;
+			if (!key || !mirror.Wanted(*key).value_or(false) || !PartShared(a_part)) {
+				return false;
+			}
+			const auto base = a_part.GetObjectReference()->GetFormID();
+			{
+				std::scoped_lock l{ outLock };
+				if (!outgoing.Push({ Protocol::Encode(Protocol::Activation{ 0, key->second, key->first, Protocol::BuiltWant::kPart, base }, Protocol::MessageType::kReportActivation), 0 })) {
+					return false;
+				}
+			}
+			++partsSent;
+			if (UseLogDue()) {
+				REX::INFO("WorkshopSync: our player pressed {:08X} (base {:08X}), a part of our copy of {:08X}'s {:08X}: sent to its builder's game", a_part.GetFormID(), base, key->first,
+					key->second);
+			}
+			return true;
+		}
+
+		// The part of our own piece with that base nearest a_from, or none.
+		RE::NiPointer<RE::TESObjectREFR> PartOf(RE::TESObjectREFR& a_piece, std::uint32_t a_base, const RE::NiPoint3& a_from)
+		{
+			RE::NiPointer<RE::TESObjectREFR> best;
+			const auto                       children = a_piece.extraList ? a_piece.extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+			if (!children) {
+				return best;
+			}
+			for (const auto& child : children->linkedChildren) {
+				const auto ref = child.REFR.get();
+				if (!ref || child.keyword || ref->IsDisabled() || BaseIdOf(*ref) != a_base || PieceOfPart(*ref) != &a_piece) {
+					continue;
+				}
+				if (!best || ref->data.location.GetDistance(a_from) < best->data.location.GetDistance(a_from)) {
+					best = ref;
+				}
+			}
+			return best;
+		}
+
 		// Our player's presses on copies, sent to their builder's game.
 		void SendPresses(Clock::time_point a_now)
 		{
@@ -12169,9 +12251,119 @@ namespace WorkshopSync
 			}
 		};
 
+		// Papyrus's ObjectReference.PlayAnimation and PlayAnimationAndWait: each sends its event to the reference's animation
+		// graph (+115A6D0, ID 2253502, and +115A880, ID 2253503: IAnimationGraphManagerHolder's notify, slot 1 of the holder
+		// at +0x48). A script's way to run a machine, and nothing else tells what was played. Watched as Disable is above: the
+		// native's own vtable pointer set to a copy of its vtable with our MarshallAndDispatch, which notes the call and passes
+		// it on. The call may come on a script thread, so it is only noted.
+		constexpr std::array<std::string_view, 2>     PLAY_NAMES{ "PlayAnimation", "PlayAnimationAndWait" };
+		std::array<ScriptDisableWatch, PLAY_NAMES.size()> playWatches;
+		bool                                          playWatchTried = false;
+
+		template <std::size_t I>
+		bool PlayAnimationHook(const RE::BSScript::NF_util::NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm,
+			std::uint32_t a_stackID, RE::BSScript::Variable& a_ret, const RE::BSScript::StackFrame& a_frame)
+		{
+			const auto self = static_cast<RE::TESObjectREFR*>(ScriptForm(a_self, RE::BSScript::GetVMTypeID<RE::TESObjectREFR>()));
+			if (self && Protocol::IsRuntimeRef(self->GetFormID()) && a_frame.size > 0) {
+				const auto& arg = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
+				if (arg.is<RE::BSFixedString>()) {
+					const auto name = RE::BSScript::get<RE::BSFixedString>(arg);
+					if (const auto text = name.c_str(); text && Protocol::IsBuiltAnimName(text)) {
+						std::scoped_lock l{ animLock };
+						if (animInbox.size() < MAX_ANIMS_QUEUED) {
+							animInbox.emplace_back(self->GetFormID(), text);
+						}
+					}
+				}
+			}
+			return playWatches[I].original(a_this, a_self, a_vm, a_stackID, a_ret, a_frame);
+		}
+
+		constexpr std::array<MarshallFn, PLAY_NAMES.size()> PLAY_HOOKS{ &PlayAnimationHook<0>, &PlayAnimationHook<1> };
+
+		// Main thread, once the game's scripts are loaded. A native another plugin bound anew is simply not heard.
+		void WatchPlayAnimation()
+		{
+			if (playWatchTried) {
+				return;
+			}
+			playWatchTried = true;
+			const auto type = LinkedReferenceType();
+			std::array<RE::BSScript::IFunction*, PLAY_NAMES.size()> natives{};
+			for (std::size_t i = 0; i < natives.size(); ++i) {
+				natives[i] = type ? NativeOf(*type, PLAY_NAMES[i]) : nullptr;
+				if (!natives[i]) {
+					REX::WARN("WorkshopSync: ObjectReference's native {} not found; a built machine's animations aren't shown in friends' games", PLAY_NAMES[i]);
+					return;
+				}
+			}
+			for (std::size_t i = 0; i < natives.size(); ++i) {
+				auto&      watch = playWatches[i];
+				auto&      vptrSlot = *reinterpret_cast<std::uintptr_t**>(natives[i]);
+				const auto vptr = std::atomic_ref<std::uintptr_t*>{ vptrSlot }.load();
+				watch.vtable[0] = vptr[-1];
+				std::memcpy(&watch.vtable[1], vptr, sizeof(std::uintptr_t) * NATIVE_VTABLE_SLOTS);
+				watch.original = reinterpret_cast<MarshallFn>(vptr[MARSHALL_SLOT]);
+				watch.vtable[1 + MARSHALL_SLOT] = reinterpret_cast<std::uintptr_t>(PLAY_HOOKS[i]);
+				watch.function = natives[i];
+				std::atomic_ref<std::uintptr_t*>{ vptrSlot }.store(&watch.vtable[1]);
+			}
+			REX::INFO("WorkshopSync: Papyrus ObjectReference.PlayAnimation and PlayAnimationAndWait watched: a built machine's animations go to its copies");
+		}
+
+		struct AnimMirrorEngine
+		{
+			std::uintptr_t Graph(const BuiltUse::Key& a_key)
+			{
+				const auto ref = UsedMirrorEngine{}.CopyOf(a_key);
+				return ref ? LoadedGraph(*ref) : 0;
+			}
+
+			bool Play(const BuiltUse::Key& a_key, const std::string& a_event)
+			{
+				const auto ref = UsedMirrorEngine{}.CopyOf(a_key);
+				const bool took = ref && ref->NotifyAnimationGraphImpl(RE::BSFixedString{ a_event.c_str() });
+				if (UseLogDue()) {
+					REX::INFO("WorkshopSync: friend's machine {:08X}/{:08X} given \"{}\" here: {}", a_key.first, a_key.second, a_event, took ? "took" : "not taken");
+				}
+				return took;
+			}
+		};
+
+		// Our machines' animations out, and friends' onto their copies.
+		void MachineFrame(Clock::time_point a_now)
+		{
+			WatchPlayAnimation();
+			std::vector<std::pair<std::uint32_t, std::string>> played;
+			{
+				std::scoped_lock l{ animLock };
+				played.swap(animInbox);
+			}
+			const auto ours = [](std::uint32_t a_id) {
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				return ref && OwnPiece(*ref) && MachineShare::SharesAnimation(FactsOf(*ref));
+			};
+			for (const auto& [id, event] : played) {
+				if (ours(id)) {
+					animReporter.Played(id, event);
+				}
+			}
+			for (auto& chunk : MachineShare::Chunks(animReporter.Poll(a_now, ours))) {
+				const auto       count = chunk.size();
+				std::scoped_lock l{ outLock };
+				if (outgoing.Push({ Protocol::Encode(Protocol::BuiltAnims{ 0, std::move(chunk) }, Protocol::MessageType::kReportBuiltAnims), 0 })) {
+					animsSent += static_cast<std::uint32_t>(count);
+				}
+			}
+			AnimMirrorEngine mirrorEngine;
+			animMirror.Refresh(mirrorEngine, a_now);
+		}
+
 		void BuiltUseFrame(Clock::time_point a_now)
 		{
 			SendPresses(a_now);
+			MachineFrame(a_now);
 			if (a_now >= nextUseTrack) {
 				nextUseTrack = a_now + USE_TRACK_EVERY;
 				TrackOwnUsed();
@@ -12189,6 +12381,52 @@ namespace WorkshopSync
 		}
 	}
 
+	namespace
+	{
+		// A friend's press on a part of our machine (an elevator's button): the part of ours with that base, pressed by their
+		// stand-in, so the machine's own scripts run it here. An unpowered machine is refused: its scripts would only tell our
+		// player it needs power.
+		template <class Refuse>
+		void ApplyPartPress(const Protocol::Activation& a_press, RE::TESObjectREFR& a_piece, Refuse&& a_refuse)
+		{
+			using powered_t = bool (*)(RE::TESObjectREFR&);
+			static REL::Relocation<powered_t> isPowered{ IS_POWERED };
+			const auto senderAt = RemotePlayers::PositionIn(a_press.playerId, a_piece.GetParentCell());
+			if (!senderAt || senderAt->GetDistance(a_piece.data.location) > PRESS_REACH) {
+				a_refuse("the presser isn't at it");
+				return;
+			}
+			const auto part = PartOf(a_piece, a_press.part, *senderAt);
+			if (!part || !PartShared(*part)) {
+				a_refuse(std::format("it has no part {:08X} a friend may press", a_press.part));
+				return;
+			}
+			if (!isPowered(a_piece)) {
+				a_refuse("it has no power");
+				return;
+			}
+			const RE::NiPointer<RE::Actor> standIn{ SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(a_press.playerId)) };
+			if (!standIn || standIn->IsDeleted() || !standIn->Get3D() || !standIn->GetParentCell() || !part->Get3D()) {
+				a_refuse("no stand-in of theirs at it");
+				return;
+			}
+			part->ActivateRef(standIn.get(), nullptr, 0, false, false, false);
+			++partsPressed;
+			if (UseLogDue()) {
+				REX::INFO("WorkshopSync: player {}'s press on part {:08X} (base {:08X}) of our {:08X}: pressed by their stand-in", a_press.playerId, part->GetFormID(), a_press.part,
+					a_press.refId);
+			}
+		}
+	}
+
+	void ApplyBuiltAnims(const Protocol::BuiltAnims& a_anims)
+	{
+		for (const auto& entry : a_anims.entries) {
+			animMirror.Set(a_anims.playerId, entry);
+		}
+		animsReceived += static_cast<std::uint32_t>(a_anims.entries.size());
+	}
+
 	void ApplyBuiltPress(const Protocol::Activation& a_press)
 	{
 		MainThread::Assert("WorkshopSync::ApplyBuiltPress");
@@ -12201,6 +12439,10 @@ namespace WorkshopSync
 		const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_press.refId) };
 		if (a_press.builder == Protocol::BUILT_ELSEWHERE || !ref || !OwnPiece(*ref)) {
 			refuse("no piece we built at a workbench");
+			return;
+		}
+		if (a_press.want == Protocol::BuiltWant::kPart) {
+			ApplyPartPress(a_press, *ref, refuse);
 			return;
 		}
 		const auto facts = FactsOf(*ref);
@@ -12274,7 +12516,9 @@ namespace WorkshopSync
 		return std::format("builtUse: presses sent={} local={} unread={} | friends' presses pressed={} set={} radios={} already={} refused={} | states tracked={} sent={} received={} "
 						   "mirrored={} set={} dropped={}",
 			pressesSent, pressesLocal, pressesUnread, replaysPressed, replaysToggled, radiosSet, replaysAlready, replaysRefused, usedReporter.Size(), usedStatesSent, usedStatesReceived,
-			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped());
+			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped()) +
+		       std::format(" | machines: anims tracked={} sent={} received={} mirrored={} played={} refused={} parts sent={} pressed={}", animReporter.Size(), animsSent, animsReceived,
+				   animMirror.Size(), animMirror.Played(), animMirror.Refused(), partsSent, partsPressed);
 	}
 
 	std::string DescribeBuiltUseOf(RE::TESObjectREFR* a_ref)
@@ -12291,6 +12535,7 @@ namespace WorkshopSync
 			const auto power = mirror.Wanted(*key);
 			out += std::format(" copy of {:08X}'s {:08X} wantOpen={} wantPowered={}", key->first, key->second, want ? (*want ? "yes" : "no") : "none",
 				power ? (*power ? "yes" : "no") : "none");
+			out += std::format(" anim=\"{}\"", animMirror.WantOf(*key));
 		} else if (OwnPiece(*a_ref)) {
 			using powered_t = bool (*)(RE::TESObjectREFR&);
 			static REL::Relocation<powered_t> isPowered{ IS_POWERED };
@@ -12573,7 +12818,9 @@ namespace WorkshopSync
 		reporter.Clear();
 		mirror.Clear();
 		usedReporter.Clear();
+		animReporter.Clear();
 		usedMirror.Clear();
+		animMirror.Clear();
 		{
 			std::scoped_lock l{ pressLock };
 			pressInbox.clear();
@@ -12695,7 +12942,9 @@ namespace WorkshopSync
 		reporter.SendAll();
 		mirror.Invalidate();
 		usedReporter.SendAll();
+		animReporter.SendAll();
 		usedMirror.Invalidate();
+		animMirror.Invalidate();
 		damageReporter.SendAll();
 		damageMirror.Invalidate();
 		copiesLost.clear();
@@ -12743,7 +12992,9 @@ namespace WorkshopSync
 		mirror.Invalidate();
 		damageReporter.Clear();
 		usedReporter.Clear();
+		animReporter.Clear();
 		usedMirror.Invalidate();
+		animMirror.Invalidate();
 		damageMirror.Invalidate();
 		copiesLost.clear();
 		graphsTold.Clear();  // the copies' graphs are made anew, and an address may come back for another
@@ -12872,6 +13123,7 @@ namespace WorkshopSync
 		damageReporter.SendAll();
 		resources.SendAll();
 		usedReporter.SendAll();
+		animReporter.SendAll();
 	}
 
 	void OnPlayerLeft(std::uint32_t a_playerId)

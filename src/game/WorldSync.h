@@ -160,6 +160,17 @@ namespace WorldSync
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
 
+	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
+	// a machine's: nothing of it is reported (MachineShare.h).
+	class OwnContainerWork
+	{
+	public:
+		OwnContainerWork();
+		~OwnContainerWork();
+		OwnContainerWork(const OwnContainerWork&) = delete;
+		OwnContainerWork& operator=(const OwnContainerWork&) = delete;
+	};
+
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
 

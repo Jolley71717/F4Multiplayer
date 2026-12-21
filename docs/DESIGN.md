@@ -7006,7 +7006,7 @@ the player, are `BaseScriptRules::WORLD_ONLY`: `Default1StateActivator` (an anim
 open state), `WorkshopSendEventOnActivateScript` (a story event at its location), `WorkshopLightboxScript` (its own
 colour), `NukaColaMachineScript` (its open or close animation), `DefaultBlockActivationOnLoad` (a trace),
 `WorkshopObjectScript` (only for the player), `DLC04:DLC04_AnimatronicControlOTScript` (an animation, only for the
-player), and four with no OnActivate (`WorkshopPoweredSpeakerScript`, `DLC05:DLC05WorkshopElevatorScript`,
+player), `DLC05:DLC05WorkshopElevatorButtonScript` (sends its elevator to a floor), and four with no OnActivate (`WorkshopPoweredSpeakerScript`, `DLC05:DLC05WorkshopElevatorScript`,
 `DefaultSetPlayerOnElevator`, `DLC05:DLC05WorkshopJunkMortar`). A press is the presser's when the base has a water type
 or carries any script not on that list, by its own name, so a script that extends one of them, and every mod's script
 nobody read, makes it the presser's. Sending nothing is the safe side.
@@ -7032,8 +7032,8 @@ maintainer's PC with xEdit, form lists expanded), 2294 in all.
 **Not covered, or unsure.**
 
 - *Elevators (Contraptions).* The car blocks its own activation while it runs, and its buttons are references its script
-  places at runtime (`PlaceAtNode`), not built pieces, so no game has a key for them. A friend rides only their own game's
-  copy. Unclassable by this rule.
+  places at runtime (`PlaceAtNode`), not built pieces, so no game has a key for them. They are pressed as parts of the
+  car instead (Machines players build, below).
 - *Pressure plates and tripwires.* They are switches, but stepped on or crossed, not pressed. A friend's step on a copy
   triggers it in the friend's game only, and the builder's mirror sets the copy back. A real fix sends the trigger itself.
 - *Terminals that switch lights.* A workshop terminal is each player's own (its menu runs in its own game), so its light
@@ -7077,6 +7077,77 @@ sent, received, mirrored, set, dropped), `wsuse <ref>` (its use, whether it's a 
 presser's, blocked, its open state, and for a
 copy its builder's key and the open state and power its builder's game said, for our piece whether it's tracked and
 powered), `wsuse copy <theirRef>` (our copy of a piece by its builder's id).
+
+## Machines players build (src/game/MachineShare.h, WorldSync.cpp, WorkshopSync.cpp)
+
+Contraptions Workshop's builders, hoppers, sorters, storage, mortars and elevators, and any mod's that work the same way.
+Told by what the pieces are and what their scripts do (a built container, a scripted animation, a part linked to its
+piece), never by a list of forms.
+
+**Who runs a machine.** Its builder's game, alone (the host's, for what a friend builds at the host's settlement). A copy
+carries the same scripts, but each asks `ObjectReference.IsPowered` before it does anything, and the native (+1158580,
+which calls `Workshop::IsPowered`, +382530, ID 2194916) says no for a reference with no `WorkshopItemKeyword` link to a
+workbench, which no copy has. So a friend's copy stood still, whatever was wired to the piece, and an elevator's button on
+a copy only said the elevator needs power.
+
+**What it uses and makes.** Until 0.33.0 a container change was reported only when our player was one side of it. A
+builder's script takes its materials with `RemoveComponents` or `RemoveItem`, so the session never heard, and a friend's
+copy went on showing them. The friend could take them out (the server's book agreed that they were there) and hand them
+back, and the owner made ammo of them again, without end. Now every change at a container our player built that no player
+made is reported as the piece's own, on the message a player's move there goes on, so the server's book and every copy
+follow it (`LootSync::Move::scripted`). The engine tells of each one: the script natives queue a functor that runs on the
+main thread (`RemoveComponents` +115BCB0 to +114EEC0, `AddItem` +1152EF0 to +114E210, `DropFirstObject` +1154C20), and the
+inventory change raises `TESContainerChangedEvent` through the reference's own +502B10 (ID 2200947, vtable slot 0x73).
+
+- *When.* The session keeps every numbered change for good, in one table for all loot, so changes are summed first
+  (`ScriptedMoves`). With a friend within 6000 units (or in the same interior) a take goes at once and a put after 2 s: what
+  a hopper only passes on sums to nothing. With no friend near a sum waits 2 minutes, or until one comes. 200 sums may go in
+  a burst, then one every 2 s, takes first. Before our player's own move at the piece, and before a save or a load, what is
+  summed goes first.
+- *A put says no more than the piece holds* as it goes, so a book never offers what was taken since.
+- *Refused* (the session's table or a share is full): nothing is undone, as the machine did use the things. The sum is sent
+  again 10 s later, 6 times at most. For a piece the session doesn't keep it is dropped: nobody has a copy.
+- *Not reported:* what a script does in a copy, what our own code does (the session's changes put in, a new piece emptied:
+  `WorldSync::OwnContainerWork`), and what loot doesn't share at all, so a weapon or armor a machine makes stays in its
+  builder's game.
+- *The window left.* A friend who takes materials in the moment between the machine using them and their game hearing of it
+  (a frame, the way to the server and back out) has them and the machine used them too: one batch, once. The server numbered
+  the friend's take first, so it stands.
+
+**Its animations.** A builder plays "Manufacture" and "Halt", an elevator its floor, by `ObjectReference.PlayAnimation` or
+`PlayAnimationAndWait` (+115A6D0, ID 2253502, and +115A880, ID 2253503), which only send the event to the reference's
+animation graph. Both natives are watched as `Disable` is (Our own runtime settlers), and the last event each of our
+machines was given goes out (`kReportBuiltAnims` 217, relayed as `kBuiltAnims` 218, not kept) as it is played, and all of
+them again when someone joins and every minute. A copy is given it once its graph is loaded, tried 8 times a second apart,
+and again when its graph is made anew. Pieces with an open state and those pressed again (`Use::kPress`) are left out, as
+they are shared already (`SharesAnimation`).
+
+**An elevator's buttons.** The car's script places them in every game and links each to its car (`SetLinkedRef`, no
+keyword). A press on one that belongs to a copy its builder's game says has power is taken from the copy's scripts (at
+`ActivateRef`'s activate event, +5144B0 at +0x42B) and sent as the piece's key and the button's base (`BuiltWant::kPart`,
+`Activation::part`). The builder's game presses its own part of that base nearest to the friend, by their stand-in, if the
+machine has power and the friend is within 1500 units. Only a part whose scripts are on `WORLD_ONLY` is pressed so. The
+car then moves in the builder's game, and its floor animation moves each copy under whoever stands on it.
+
+**What happens to the things in a machine.**
+
+- *Scrapped:* as any built container: its contents go to the workbench, and the session numbers the piece empty, so every
+  copy lets go of its share.
+- *The builder leaves in the middle of a run:* the machine stops being run by anyone. The copies keep the last contents the
+  session has. What was summed and not sent is lost to the session with the connection, at most 2 minutes of a machine no
+  friend was near.
+- *Saved and loaded:* a save sends what is summed first. A builder who loads an older save has the materials back in the
+  machine, as they have everything else their own world did since back.
+- *Two players at one machine:* the server orders their moves. A take of more than it holds is refused and undone.
+
+**Not shared yet.** Things lying on belts, balls on tracks and what a machine drops in the world (each is a reference its
+builder's game made at runtime); weapons and armor made; the recipe picked at a friend's terminal (the terminal sets it on
+the linked machine of the friend's own game); an item a friend's own hands push into a copy's hopper; pressure and trip
+switches a friend steps on; the elevator's place as a friend joins, until it moves again after its builder loaded a save.
+
+Dev: `wsuse` (after `machines:`), `wsuse <copy>` (`anim=`), `net status` (`machines=`: sums sent, held, refused, given up,
+and events let go for want of room). The rig plan is `tools/rig/plans/contraptions.plan`, the fast lane's
+`tools/fastlane/machines.lane`. Not yet tested in a game.
 
 ## Shared workshop (src/game/SharedWorkshop.h, WorkshopSync.cpp)
 
@@ -8657,6 +8728,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
+| `kBuiltAnims` | the player whose machines they are | the event budget; at most 64 entries, runtime references only, names of 1 to 48 printable ASCII characters | given only to our copy of that player's piece, as an animation event | no |
 | `kNpcIdentity` | the player running the NPC | owner only; the first runner's report stands (a later runner's is ignored) until the NPC dies, nobody runs it or that player leaves; an actor id, a level of at most 1000, slots only with the NPC it was placed as, at most 32 factions, none 0 or twice | only for our copy of an NPC another game runs, while we mirror it: a roll only when ours is leveled, was placed as the same NPC and every one of the roll's NPCs is one our lists can give; factions only on our copy of a friend's spawn, never PlayerFaction or our companion's; 3 tries; a plugin NPC's vendor list (any game's word) only the factions with a merchant container, a store's, that are nobody's enemy (`NpcRoll::KeepVendorFactions`, `NpcRoll::KeptFromFriend`), so no game puts a companion or a settler in a hostile faction | no (a plugin NPC made their roll goes into our save as it) |
 | `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
 | `kReportPickup` | any game, of an item lying in the world (or a plant) its player picked up | the event budget; a plugin's reference, once in the session (the first picker kept), at most 15000 per player; a place, when given, is an interior cell or a worldspace and a position in the world (else the report is dropped); the sender stamped as the picker (`RefPickedUp::playerId`), the place passed on as said. Not judged by distance here: a pickup kept through a lost link (LinkOutbox) comes after its picker has moved on | live only with the picker's last state within 2048 units of our copy of the item, in the same space, or of the place their game said when we have no copy (`RemoteEdits::PickupNear`); otherwise taken as a catch-up's: no weapon or armor (`pickupsFar=`). Personal and quest items stay, and per-player loot leaves every pickup alone | yes (the picker too, never sent their own) |

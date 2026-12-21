@@ -174,6 +174,9 @@ namespace
 		case MT::kBuiltStates:
 			add(DecodeBuiltStates(a_packet));
 			break;
+		case MT::kBuiltAnims:
+			add(DecodeBuiltAnims(a_packet));
+			break;
 		case MT::kWorkshopDamage:
 			add(DecodePieceDamages(a_packet));
 			break;
