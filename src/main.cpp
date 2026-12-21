@@ -53,6 +53,7 @@
 #include "MainThread.h"
 #include "Platform.h"
 #include "FrameDriver.h"
+#include "oldgame/OldGame.h"
 #include "NestedPump.h"
 #include "Startup.h"
 #include "Runtime.h"
@@ -1328,6 +1329,10 @@ namespace
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	// Old Fallout 4, 1.10.163, with bExperimentalOldGame on: a small core of its own runs, and nothing below (OldGame.h).
+	if (OldGame::Wanted(a_f4se)) {
+		return OldGame::Load(a_f4se);
+	}
 	// A game the mod is not built for gets no further: it is told so in a log and a box of our own, and nothing touches
 	// the game or the Address Library (Startup.h; the query, which an old-gen F4SE calls first, does the same).
 	if (!Startup::GameAllowed(a_f4se)) {

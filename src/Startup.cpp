@@ -1,6 +1,7 @@
 #include "Startup.h"
 
 #include "Log.h"
+#include "oldgame/OldGame.h"
 #include "Text.h"
 
 #include <REL/IDDB.h>
@@ -191,6 +192,22 @@ namespace Startup
 		return facts;
 	}
 
+	bool OldGameReady(const F4SE::QueryInterface* a_f4se)
+	{
+		const auto facts = Gather(a_f4se);
+		const auto file = StartupCheck::LibraryFile(facts.game);
+		REX::INFO("Startup: Fallout 4 {} (old-gen), F4SE {}", StartupCheck::Name(facts.game), StartupCheck::Name(facts.f4se));
+		if (const auto problem = StartupCheck::LibraryProblem(facts); problem != StartupCheck::Problem::kNone) {
+			REX::ERROR("Startup: Address Library: {} in Data/F4SE/Plugins is {}. Install the Address Library's file for {}. The mod is off for this launch", file,
+				problem == StartupCheck::Problem::kLibraryDamaged ? "cut off or empty" : "missing", StartupCheck::Name(facts.game));
+			Log::Flush();
+			return false;
+		}
+		(void)REL::IDDB::GetSingleton();
+		REX::INFO("Startup: Address Library: {} read", file);
+		return true;
+	}
+
 	bool Allowed(const StartupCheck::Facts& a_facts)
 	{
 		if (const auto problem = StartupCheck::Check(a_facts); problem != StartupCheck::Problem::kNone) {
@@ -217,5 +234,5 @@ F4SE_EXPORT bool F4SEPlugin_Query(const F4SE::QueryInterface* a_f4se, F4SE::Plug
 		const auto data = F4SE::PluginVersionData::GetSingleton();
 		a_info->version = data ? data->GetPluginVersion().pack() : 0;
 	}
-	return Startup::GameAllowed(a_f4se);
+	return OldGame::Wanted(a_f4se) || Startup::GameAllowed(a_f4se);
 }

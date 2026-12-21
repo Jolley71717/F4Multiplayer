@@ -234,7 +234,7 @@ namespace QuestClassifierGame
 				bool any = false;
 				const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object*) {
 					any = true;
-					return RE::BSContainer::ForEachResult::kStop;
+					return Papyrus::BOUND_DONE;
 				} };
 				vm->ForEachBoundObject(*handle, visit);
 				bound += any;
