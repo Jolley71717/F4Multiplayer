@@ -2,7 +2,8 @@
 # Each game's player in turn places a frame by console, puts pieces on it, and takes one off again, while the other game's log
 # says whether its copy of that frame shows the pieces. The host's frame is shared as soon as it stands (the host's world is
 # the session's). The friend's is shared once their player puts a piece on it.
-# Set-up by console, said: frames placed with placeatme (00034309, PowerArmorFurniture, a bare frame, in the host's game, and
+# Set-up by console, said: frames placed with placeatme (00034309, PowerArmorFurniture, which comes with a suit that is then
+# taken off with removeallitems, in the host's game, and
 # 0004A9C1, PowerArmorFurnitureT45_NoHelm, a T-45 suit with no helmet, in the friend's, so the two are told apart by their
 # bases), a T-45 helmet (00154ABF) and torso (00154AC2) given with additem, and each put on or taken off with the script
 # function ObjectReference.RemoveItem with the frame or the player (00000014) as the other container, the move a player's
@@ -18,10 +19,12 @@ step host-frame-vm-watches
 need vm 'net status' 'status=joined' rejoin
 dc host console 'player.additem 00154ABF 1' -- a T-45 helmet for the host's player (set-up)
 dc host console 'player.additem 00154AC2 1' -- and a T-45 torso
-dc host console 'player.placeatme 00034309 1' -- a bare frame made at runtime in the host's game (set-up)
+dc host console 'player.placeatme 00034309 1' -- a frame made at runtime in the host's game; this base comes with a whole suit and a core (set-up)
 waitfor host 'Spawns: sharing our frame [0-9A-F]{8} \(base 00034309\)' 20 -- the host's game shares it as a spawn
 log FH host 'Spawns: sharing our frame ([0-9A-F]{8}) \(base 00034309\)'
-waitfor vm 'Spawns: our copy [0-9A-F]{8} of player [0-9]+.s frame [0-9A-F]{8} shows its 0 pieces now' 30 -- the friend's copy stands, bare as the host's
+waitfor vm 'Spawns: our copy [0-9A-F]{8} of player [0-9]+.s frame [0-9A-F]{8} shows its [1-9][0-9]* pieces now' 30 -- the friend's copy stands with the host's suit on it
+dc host console '$FH.removeallitems 00000014' -- the suit and core taken off into the host's player (set-up): the frame bare
+waitfor vm 'Spawns: our copy [0-9A-F]{8} of player [0-9]+.s frame [0-9A-F]{8} shows its 0 pieces now' 20 -- the friend's copy is bare as the host's
 dc host console 'player.cf "ObjectReference.RemoveItem" 00154ABF 1 1 $FH' -- the helmet put on the frame
 dc host console 'player.cf "ObjectReference.RemoveItem" 00154AC2 1 1 $FH' -- and the torso
 waitfor vm 'Spawns: our copy [0-9A-F]{8} of player [0-9]+.s frame [0-9A-F]{8} shows its 2 pieces now' 20 -- the friend's copy shows both
@@ -30,7 +33,7 @@ expect vm has 'Spawns: player [0-9]+.s frame [0-9A-F]{8} holds 2 pieces now' -- 
 expect vm has 'shows its 2 pieces now \(its 3D drawn again\)' -- and had the engine draw them on its loaded copy
 dc host console '$FH.cf "ObjectReference.RemoveItem" 00154ABF 1 1 00000014' -- the helmet taken off the frame again
 waitfor vm 'Spawns: our copy [0-9A-F]{8} of player [0-9]+.s frame [0-9A-F]{8} shows its 1 pieces now' 20 -- the piece taken off follows
-expect vm counter kitsFilled >= 3 -- bare, two pieces, one piece
+expect vm counter kitsFilled >= 4 -- the suit, bare, two pieces, one piece
 expect vm none 'Spawns: player [0-9]+.s pieces for frame [0-9A-F]{8} name no frame' -- every kit came after its frame
 report vm 'Spawns: our copy [0-9A-F]{8} of player'
 
