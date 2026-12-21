@@ -948,6 +948,33 @@
   A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
   with the first puppet of either kind.
 
+### A friend's load (src/game/LoadingNotice.h, LoadStart.cpp; 0.33.0)
+
+While a game loads (a load door, a fast travel, a coc, a save's load) its main thread is stopped and it sends nothing.
+Up to 0.32 a friend's game could not tell that from a game gone quiet: 3 s in, it ran the loader's NPCs on its own AI
+(`NpcPlace::LOST_AFTER`), and their stand-in stood frozen at the door until their next state. Now the loader's game says
+so first, and its next state says it is back:
+
+- The engine's moves of the player are queued in `PlayerCharacter::queuedTargetLoc` (a door's Activate, the fast travel,
+  the console's coc, a queued task's move all go through +D579C0, ID 2232913), and made in the job
+  `PlayerCharacter_HandlePositionPlayerRequest` (+D56330, ID 2232905) that `PositionPlayerJob::Run` (+C3B030, ID 2228998)
+  hands the engine's job threads from `Main::OnIdle` (+C339D0, ID 2228917), every frame; the main thread pumps window
+  messages until the job ends, and the loading screen comes up inside it. Right before that call, on the main thread
+  (TextureWait's hook), `LoadStart` reads the queue and, once per queued move the handler will make now (not one it
+  leaves queued under a message box, nor a marker's it drops from a cell with form flag 0x10: +D56330's first two
+  tests), tells the others (`kReportLoading`: what kind of load, and the number of our last state). A save's load is
+  told from `Session::OnBeforeLoad` (F4SE's kPreLoadGame). The message is only queued there: the network thread sends
+  it while the main thread is stopped.
+- The server passes it on to the others as the sender's (`kPlayerLoading`, reliable) and keeps nothing.
+- Each friend's game takes the loader's stand-in away at once (`they are loading (a load door)` in `net status`; the
+  next state places it where they arrive) and holds the NPCs the loader's game runs still, as for a menu that stops
+  their game ("Shared NPC AI"; `PauseHandOff::Stopped`), and hands none of its own to the loader meanwhile. One of their
+  states numbered after the notice's ends it; so does `LoadingNotice::LIMIT` (60 s, the hold's own limit) for a game
+  that hung or crashed in its load (a dropped connection ends it sooner: they leave). Counted in `net status`
+  (`friendLoads=` heard/back/ran out, `loadStandInsGone=`, `loadLongest=`, `loadsTold=`, `holdsForLoad=`).
+- A game from before 0.33.0 drops both message types unread (its dispatch has no case for them), and never joins a
+  0.33.0 session.
+
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
 - Every loaded, living NPC from a plugin file has one owner, whose game runs its AI. The server decides:
@@ -1036,6 +1063,11 @@
   go after 3 s of it: the dismissed companion's copy beside a friend whose game had never had the companion's first
   meeting started that meeting there, a conversation of the friend's own the friend could not leave (rig, 2026-11-20:
   Codsworth's). Held still for the list, the copy starts nothing.
+  A load holds the same way from 0.33.0: an owner whose game told it is loading (a load door, a fast travel, a coc, a
+  save's load: "A friend's load" below) counts as stopped until a state of theirs from after the load comes, so their
+  NPCs' copies are held still through the loading screen, not let go to their own AI 3 s into it (`holdsForLoad=`; the
+  log names the load). Before it, a waiting companion's copy walked off in the friend's game while its owner went
+  through a door (rig, 2026-12-13: all three NPCs the host's game ran, 3 s after the host's door press).
   Every change of hands restarts the NPC's AI in the game that takes it (from where that game's copy stood, a delay
   behind) and makes a copy of the game that had it, which jumps to the new runner's: `hands=` counts the changes and
   those within 10 s of the last (`NpcHands.h`, game-free and tested; a hit takes an NPC over, 5 s apart at most, and
@@ -1360,8 +1392,9 @@
   The owner can't tell which, so one strike costs nothing but the 30 s; two in a row (none where their game ran it
   in between) and it is handed off for that player neither this way nor the next for 5 min, then tried once more.
   Another player near it is still handed it. A return while that player's status names a menu that stops their game
-  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place; a game that is
-  loading says nothing the owner can read, which the two strikes are for. Up to 0.18 the owner waited 10 s and let
+  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place. Nor is a return
+  while their game is loading, from 0.33.0 (its notice: "A friend's load" below); a load the owner hears nothing of (a
+  queued move the engine makes some other way) is what the two strikes are for. Up to 0.18 the owner waited 10 s and let
   go of it again every 30 s, so an NPC a friend's game could not run stood still a third of the time; now it stands
   2 s twice, then 2 s every 5 min. The friend's side: their copy of such an NPC is kept
   for 4 s while nobody runs it (`SpawnBook::UNRUN_GRACE`, `Theirs::Unrun`), no longer deleted at the owner of 0 and
@@ -1547,15 +1580,16 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   owner's game.
 - Power armor frames a game made at runtime (0xFF......, placed by a script, a quest or an encounter rather than a plugin)
   are shared the same way (`FrameShare::SharesMade`, `SpawnBook::Theirs::DecideFrame`): the owner's frame walk (NpcSync,
-  every 2 s) finds its player's own (got into or out of in the session, or left last as it began) wherever its world
+  every 2 s) finds its player's own (got into or out of in the session, left last as it began, or had a piece put on by
+  its player, from 0.33.0: the container-changed event, `NpcSync::OnPlayerPutInMade`) wherever its world
   still has them, and, in the host's game only, any standing loaded (a joiner's world makes its own frames, and its
   stranger's would stand beside the host's own), and reports each as a spawn whose base is the frame's furniture; its state
   goes as a pre-placed frame's does (once a second, at once when it moved). Never one somebody is in (the engine disables
   a worn frame; the wearer's stand-in shows it), nor a copy the session placed (a friend's stand-in's, parked or shared
   frame). One that stops being shared (worn, gone, a stranger's left in a cell since unloaded) is let go, which ends
   it everywhere; it is reported again, under the same id once the book's 10 s wait is over, where it stands next. At
-  most 12 frames of a game's 32 spawns, its player's own first. The others place an empty copy of the frame (as the copy a
-  stand-in gets into: each game's pieces are its own loot) wherever its owner is, while the spot is in the area their
+  most 12 frames of a game's 32 spawns, its player's own first. The others place a copy of the frame, with copies of
+  the pieces the owner's frame holds from 0.33.0 (below; up to 0.32 it stood empty), wherever its owner is, while the spot is in the area their
   engine draws, as a friend's parked frame is: moved in place when the owner's game has it a unit or a hundredth of a
   turn off, placed again when it is 256 units off or in another place, gone out of sight, before saves and loads, and
   when it is over. A copy somebody there gets into is theirs from then on (neither moved nor deleted). None while a frame
@@ -1566,6 +1600,23 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   instead, see Party's power armor). `net status`:
   `framesMade=` shared/standing/our player's own, `ghostsCleared=` (npcs), `frames: ours= reported= placed= moved= taken=
   oursThere=` (spawns).
+- The pieces on such a frame (`src/game/FrameKit.h`, game-free and tested; 0.33.0). Up to 0.32 the copy stood empty, so
+  a frame the host placed during play stood bare in a friend's game, and a joiner's frame was never shared at all unless
+  its player had been in it. Now the owner's game reads what each frame it shares holds every 0.5 s, as a loan reads its
+  kit (`FrameLoans::KitOf`, the pieces and one core, each with its mods, name and condition), and sends it once the spawn
+  is granted and again whenever it changed (`kReportFrameKit`: the spawn id and the kit). The server keeps the latest of
+  each spawn while that spawn lasts (a kit from anyone but the spawn's owner is dropped), passes it on to the others
+  (`kFrameKit`, reliable) and sends it to a joiner right after the spawns. Each other game keeps the latest kit of each
+  friend's frame and puts copies of its pieces (never the core) on its copy (`Equipment::FillFrameCopy`, with their mods,
+  as a stand-in's frame copy is filled), not while anyone is in it, getting in or being sent out, nor while it is lent to
+  its player (the loan fills it with its own kit). A copy already holding those pieces (one taken over from a stand-in's
+  parked frame) is left as it is. A frame's 3D shows what it held as it loaded, so a copy filled after its 3D is in has
+  the engine draw its pieces again, with the task the engine queues itself once a piece goes on a frame (+988CD0, ID 2219433,
+  ends by queueing +C4B890, ID 2229293, with the frame and 1), which the task queue's unpack runs as
+  `PowerArmor_SyncFurnitureVisualsToInventory` (+98C470, ID 2219453; `Equipment::RedrawFramePieces`). The copies are
+  only for show: our player is kept out of a friend's frame copy, its Transfer menu included (`FriendFrame`).
+  `net status`: `kits: kitsSent= kitsHeard= kitsFilled= kitsAlreadyOn=` (spawns). A game from before 0.33.0 drops both
+  message types unread, and never joins a 0.33.0 session.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
@@ -2406,10 +2457,50 @@ aliases hold is logged with where it stands to our player, and each friend's com
 stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
 (Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
 oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
-`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
-limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
-previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
-packages there, so it wanders there until its owner comes back.
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it.
+
+**A refused recruit gives the previous companion back** (CompanionRules::Restore, Companions::Restore). The game's
+recruit dismisses the companion before it: FollowersScript.SetCompanion runs DismissDogmeatCompanion(True, False) and,
+with someone in the Companion alias who is not the recruit, DismissCompanion(them, True) (the dismiss message, and the
+settlement list if the player owns a workshop), which ends in ClearCompanion, before Companion.ForceRefTo(the recruit).
+SetDogmeatCompanion dismisses the Companion alias's the same way. So a recruit the server refused left the friend with
+nobody. Our game now notes the last companion the server said was ours that the aliases let go of. A recruit first held
+within CompanionRules::SWITCH_WINDOW (3 s) of that let-go took its place. Refused, and its own dismissal taken, the
+previous one is recruited again a second later, the game's own way and with nothing of ours packed as an actor: the
+Companion slot by Actor.SetCompanion(True, True) called on the companion's own bound script object (found, never made:
+the VM's FindBoundObject, +211A650 ID 2315153, matches a parent type, so asking for "Actor" finds its
+CompanionActorScript), which runs Followers.SetCompanion(Self), as TIF_COMPrestonGarvey_000B1BA1's
+akSpeaker.SetCompanion() does. The Dogmeat slot is given back by FollowersScript.SetDogmeatCompanion(None), as DogmeatQuest's stage 80
+calls it. It is made only with both aliases empty, so SetCompanion dismisses nobody and no message or list shows a
+second time, and only when the game is not stopped, the companion is loaded, up and not in a conversation. Dropped once
+the aliases hold anyone else, once the server says the previous one is another player's, or after RESTORE_WAIT (2 min),
+and tried once. It changes no affinity (CompanionActorScript's with-player timer starts again, as on any recruit), sets
+no COM stage (the game's own switch sets none either), and puts the follow distance back to medium. The switch's
+dismiss message, and a home picked in its settlement list, stay as they were. The restored companion is reported
+recruited as any recruit. If that is refused too (someone took it in between) it is dismissed, and nothing is given
+back after it. `companions: switches= restores=<due>/<called>/<dropped>` and `restoreCalls=<ran>/<cancelled>/<refused>`
+count them.
+
+**A companion told to wait stays its owner's** (CompanionRules::KeepsUnloaded and Standing, NpcSync's KeepWaiting).
+The game's wait (FollowersScript.FollowerWait) sets the companion's FollowerState actor value to iFollower_Com_Wait (2)
+and leaves it in the alias and CurrentCompanionFaction. FollowerState is an engine actor value made in code (+6F9400 ID
+2209707 registers it at index 0x88, +6FD1E0 ID 2209711 gives it the form id 700 past that, 0x344). Its 3D unloaded once
+its owner left the cell, the owner's game released it as any NPC no longer loaded, a friend's game near it claimed it as
+nobody's and ran its own AI, and it wandered off there. The owner's game now keeps one of its own companions that
+waits, alive and enabled, as its own to run while unloaded, and says it stands still where its last state had it,
+every second (STANDING_EVERY, under NpcPlace::LOST_AFTER), so the friends' copies stay mirrored there. Back in its
+3D, its states go as before; told to follow, dismissed, dead or taken over, it is let go as before. And a companion
+the owner's game already ran before the recruit (after a talk, a kUnowned or kInteract claim) is claimed once more as
+a companion (NpcClaims::Book::Offer): the server raises a runner's reason on its own claim, and refuses a friend's
+talk or hit (kInteract) a takeover from a companion's runner. `net status` has `waitingKept=` and `companionClaims=`.
+No wire change. The rig plan of this change shows both.
+
+Known limits: a friend's copy that their own world placed away from the waiting spot is not moved there (NpcPlace
+kOwnerAway, the owner's stand-in being elsewhere). While the owner's game is in a loading screen it sends no states, so
+a friend's copy can run its own AI for a moment and is put back after. A wait set through the AllFollowerState global
+rather than the actor value (no base companion's topic does that) is not seen. The owner leaving the session releases
+the companion as before. SetDogmeatCompanion(None) takes the game's DogmeatRef, so a mod's dog in the DogmeatCompanion
+alias would not be the one given back.
 
 ## Settlement attacks (src/game/SettlementAttacks.cpp, common/AttackBook.h)
 
@@ -5516,7 +5607,22 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`ArmorFrames::Remedy`): its graph set up afresh whatever the engine says of its subgraphs, then the
   engine's own update for 1 s. Only then is it replaced (a try); with no try left it is kept in its frame,
   never shown out of its armor for it. The log says at each step whether the engine had the setup queued
-  and the subgraphs loaded. Out of power armor, the status also carries the frame they got out of last
+  and the subgraphs loaded. The switch is at once, so it is the fallback: while a friend climbs in or out, their stand-in climbs
+  too, with the game's own animations (`StandInClimb.h`, the rules; `RemotePlayers::UpdateClimb`; `Equipment::Climb...`,
+  the engine's furniture entry and exit run a step at a time). The status says they are in power armor from the moment
+  they begin to climb in, and its leaving-armor flag says they have begun to climb out (off only once they are out; an older
+  version neither sends nor reads it, and its friends are switched as before). Getting in, the copy is placed where the frame
+  they get into stands, solid and drawn, holding its pieces before its 3D loads (the 3D shows what it held then): the frame
+  they left parked with the pieces they wore last, else our own reference of it or our copy of one their game made, with what
+  that holds. The stand-in is put at its entry point once they are by it, and held for the furniture, so the clips move it.
+  Their game tells the pieces with their gear as they begin to get in, and shares a frame it made itself then too, so a first climb has both.
+  Our copy of that shared frame is hidden from the moment the one in its spot has its 3D, which is drawn in full at once (a new model
+  otherwise fades in, +217CEE0, and no suit stood there meanwhile), and the pieces stay on it until their gear names what they wear.
+  A stand-in dressed a moment before is waited for: a change of clothes told as they begin to get in no longer costs the climb.
+  Getting out it climbs out of the copy under it, and is out from then on whatever the status still says; that copy, pieces and all, becomes our copy of the frame their game shares again. Meanwhile
+  nothing else dresses it, moves it, gives it a target or seats it. It is switched at once instead when the frame isn't known here
+  within two seconds, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;
+  one stopped half way is taken out and placed again. Out of power armor, the status also carries the frame they got out of last
   (`lastUsedPowerArmor`, once the engine has it enabled in the world again; protocol 30): its base,
   its reference when every game has it, its cell or worldspace, position (to the unit) and heading.
   A pre-placed frame is shared as an NPC is besides (see Shared NPC AI): the receiver's own reference

@@ -46,6 +46,7 @@ namespace Trace
 			REL::ID{ 2230460 },  // +CAB070 Actor::ApplyMovementDelta
 			REL::ID{ 2229706 },  // +C60B50 Actor::SetPosition
 			REL::ID{ 2230399 },  // +CA5F90 Actor_Swim
+			REL::ID{ 2315168 },  // +211D030 VM_DispatchMethodCall (IVirtualMachine slot 0x2D)
 			REL::ID{ 2230557 },  // +CB3560 Actor_Subgraph_CB3560
 			REL::ID{ 2230558 },  // +CB37A0 Actor_WeaponSubgraph_CB37A0
 			REL::ID{ 2231177 },  // +CD6C60 Actor_PerformAction
@@ -57,6 +58,7 @@ namespace Trace
 			REL::ID{ 2208861 },  // +6BFCE0 Sky::ForceWeather
 			REL::ID{ 2208859 },  // +6BFB60 Sky::SetWeather
 			REL::ID{ 2233969 },  // +DA6DD0 Regions_Pick_DA6DD0
+			REL::ID{ 2200787 },  // +4FAAE0 TESObjectREFR_SetDelete (TESForm slot 0x28)
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
 			REL::ID{ 2248538 },  // +1036880 Console_RunQueuedCommands

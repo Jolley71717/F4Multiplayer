@@ -58,6 +58,11 @@ namespace FrameLoans
 	// lets them in (lent to us, the kit in it); true keeps them out, and the HUD says why or that we asked.
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner);
 
+	// What a frame holds as a loan's kit would carry it (FrameLoan::PickKit, its pieces and one core), read off our frame
+	// a_frame. Spawns sends it to the other games for their copies of a frame we share (FrameKit.h). None while the frame
+	// has no inventory to read (its cell is not loaded). The main thread.
+	[[nodiscard]] std::optional<std::vector<Protocol::LentItem>> KitOf(RE::TESObjectREFR* a_frame);
+
 	// An item of a_base named a_name is one of the copies of a friend's lent pieces our player holds now (Drops never gives
 	// one away: it goes back at the return), or one forfeited as its loan ended with its owner keeping theirs
 	// (FrameLoan::MAX_FORFEITS; taken from our player when they have it again).
