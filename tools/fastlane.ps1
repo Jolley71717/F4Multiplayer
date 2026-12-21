@@ -573,7 +573,8 @@ try {
 					}
 				} else {
 					$src = $t[1]
-					$ls = @(Lines-Of $src | Select-Object -Skip $windowFrom[$src])
+					$all = Lines-Of $src  # held first: piped as it comes it is one object (an array), and a -Skip drops the whole of it
+					$ls = @($all | Select-Object -Skip $windowFrom[$src])
 					$n = @($ls | Where-Object { $_ -match $t[3] }).Count
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
 					switch ($t[2]) {
