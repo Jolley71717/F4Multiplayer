@@ -1862,6 +1862,12 @@ namespace FrameLoans
 		return true;
 	}
 
+	std::optional<std::vector<Protocol::LentItem>> KitOf(RE::TESObjectREFR* a_frame)
+	{
+		std::vector<Source> sources;
+		return ReadKit(a_frame, sources);
+	}
+
 	bool IsLentItem(std::uint32_t a_base, std::string_view a_name)
 	{
 		const auto tagged = [&](const FrameLoan::Tag& a_tag) { return FrameLoan::IsTagged(a_tag, a_base, a_name); };

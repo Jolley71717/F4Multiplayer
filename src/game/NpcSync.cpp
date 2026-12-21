@@ -460,7 +460,10 @@ namespace NpcSync
 		// Frames our game made (0xFF......), shared as spawns (FrameShare::SharesMade, Spawns::ShareFrame), by their ids here.
 		constexpr std::size_t                        MAX_MADE_SEEN = 64;  // standing ones looked at, and our player's own kept, at most
 		std::unordered_set<std::uint32_t>            standingMade;        // found standing, loaded, by the last walk
-		std::unordered_set<std::uint32_t>            usedMade;            // our player got into or out of, or had left last
+		std::unordered_set<std::uint32_t>            usedMade;            // our player got into or out of, had left last, or put a piece on
+		// Containers our game made that our player put something into, as the event said it (OnPlayerPutInMade), for the next scan.
+		std::mutex                                   putInMadeLock;
+		std::vector<std::uint32_t>                   putInMade;
 		std::uint32_t                                wornFrame = 0;    // the frame our player was in at the last scan (0: none)
 		struct SentFrame
 		{
@@ -2338,6 +2341,19 @@ namespace NpcSync
 					REX::INFO("NpcSync: our player gets into frame {:08X}, made in our game; it is shared as a spawn until they are in", made->GetFormID());
 				}
 			}
+			// One our game made that our player put a piece on is theirs as well, so its pieces show in friends' games
+			// (FrameKit.h). Only putting on counts. Taking a piece off a stranger's frame met in the world leaves it a stranger's.
+			std::vector<std::uint32_t> putIn;
+			{
+				std::scoped_lock l{ putInMadeLock };
+				putIn.swap(putInMade);
+			}
+			for (const auto local : putIn) {
+				const auto made = MadeFrameRef(local);
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(local).second) {
+					REX::INFO("NpcSync: our player put a piece on frame {:08X}, made in our game; it is shared as a spawn while it stands", local);
+				}
+			}
 			ShareMade(a_loaded);
 
 			std::unordered_set<std::uint32_t> candidates = standingFrames;
@@ -3738,6 +3754,10 @@ namespace NpcSync
 		usedFrames.clear();
 		standingMade.clear();
 		usedMade.clear();
+		{
+			std::scoped_lock l{ putInMadeLock };
+			putInMade.clear();
+		}
 		wornFrame = 0;
 		sentFrames.clear();
 		frameBrings.Clear();
@@ -3789,6 +3809,17 @@ namespace NpcSync
 		REX::INFO("NpcSync: our frame {:08X}, given back, is brought to ({:.0f},{:.0f},{:.0f}) in {:08X} (onto {:08X}), {:.0f} units from where it stood", id, a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace,
 			anchor.value_or(0), distance);
 		return OwnFrameMove::kBrought;
+	}
+
+	void OnPlayerPutInMade(std::uint32_t a_container)
+	{
+		if (!Protocol::IsSpawnRef(a_container)) {
+			return;
+		}
+		std::scoped_lock l{ putInMadeLock };
+		if (putInMade.size() < MAX_MADE_SEEN && std::ranges::find(putInMade, a_container) == putInMade.end()) {
+			putInMade.push_back(a_container);
+		}
 	}
 
 	bool InFrame(const RE::TESObjectREFR* a_frame)
