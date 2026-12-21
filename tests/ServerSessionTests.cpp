@@ -221,7 +221,7 @@ TEST("server session: a copy at 0.23 or older (the old protocol number) is refus
 {
 	const auto ours = VersionCheck::Format(*VersionCheck::Parse(VersionCheck::OWN));
 	// As 0.23's hello: magic, its number, then its own layout (the server reads no further).
-	for (const std::uint16_t number : { std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
+	for (const std::uint16_t number : std::initializer_list<std::uint16_t>{ std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
 		Fixture f;
 		Protocol::Writer old{ Protocol::MessageType::kHello };
 		old.U32(Protocol::MAGIC);
@@ -445,8 +445,16 @@ TEST("server session: the welcome carries the host's session rules, the defaults
 		CHECK(!welcome->rules.downedCrawl);
 		CHECK(!welcome->rules.shareGuestBuilds);
 		CHECK(!welcome->rules.sharedStorage);
-		CHECK(!welcome->rules.containerGifts);
+		CHECK(welcome->rules.containerGifts);  // on by default since 0.30.0
 		CHECK(!welcome->rules.saveOnDown);
+	}
+	{
+		Server::Options options;
+		options.rules.containerGifts = false;  // --no-container-gifts
+		Fixture    f{ options };
+		const auto welcome = f.Join(1, Fixture::MakeHello("Alice"));
+		REQUIRE(welcome);
+		CHECK(!welcome->rules.containerGifts);
 	}
 	{
 		Server::Options options;

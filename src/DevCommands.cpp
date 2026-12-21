@@ -10,7 +10,12 @@
 
 #include <random>
 
+#include "game/ActivateWatch.h"
+#include "game/AimCheck.h"
+#include "game/BenchWatch.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "game/EngineTrace.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
 #include "game/Conversations.h"
@@ -66,6 +71,7 @@
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/Spawns.h"
 #include "game/EnableParents.h"
 #include "game/Story.h"
 #include "game/SharedGates.h"
@@ -78,6 +84,7 @@
 #include "game/DeathDrops.h"
 #include "game/Traps.h"
 #include "game/VatsTargets.h"
+#include "game/QuestClassifierGame.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
 #include "game/QuestStart.h"
@@ -362,6 +369,82 @@ namespace DevCommands
 			return out;
 		}
 
+		// tints <refHex>. The tint layers (face makeup, dirt, freckles) on the actor's base NPC, read only, as Face sends
+		// them. It lists each layer with a value above 0 (its template id, kind, value, and colour and swatch for a palette
+		// layer) and counts all of them. Read on a friend's own player and on their stand-in here, it shows whether their
+		// makeup reached the stand-in's face.
+		//
+		// tints pad <n>. Puts n blank layers (strength 0, on our race's templates our face does not use) ahead of our own
+		// in the face we send, as a makeup mod's face holds them, so our real makeup sits past position n. Our own
+		// character is not changed. `tints pad 0` turns it off. The next face check sends the padded face.
+		std::string Tints(std::string_view a_args)
+		{
+			if (a_args.starts_with("pad")) {
+				std::uint32_t count = 0;
+				const auto    number = a_args.substr(3);
+				const auto    begin = number.data() + number.find_first_not_of(' ');
+				if (number.find_first_not_of(' ') == std::string_view::npos ||
+					std::from_chars(begin, number.data() + number.size(), count).ec != std::errc{}) {
+					return "error: usage: tints pad <n>";
+				}
+				const auto added = Face::SetDevTintPad(count);
+				return count == 0 ? "tints pad: off" : std::format("tints pad: {} blank layers go ahead of our own (asked {})", added, count);
+			}
+			const auto ref = LookupRef(a_args);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			const auto npc = actor ? actor->GetNPC() : nullptr;
+			if (!npc) {
+				return "error: usage: tints <actorRefHex>";
+			}
+			const auto data = npc->tintingData;
+			if (!data) {
+				return std::format("{:08X} base {:08X}: no tint layers", ref->GetFormID(), npc->GetFormID());
+			}
+			std::size_t all = 0;
+			std::string shown;
+			for (const auto entry : data->entriesA) {
+				if (!entry) {
+					continue;
+				}
+				++all;
+				if (entry->tintingValue == 0) {
+					continue;
+				}
+				const auto kind = static_cast<int>(entry->GetType());
+				shown += std::format(" {}:k{}:v{}", entry->idLink, kind, entry->tintingValue);
+				if (kind == 1) {
+					const auto p = static_cast<RE::BGSCharacterTint::PaletteEntry*>(entry);
+					shown += std::format(":c{:08X}:s{}", p->tintingColor, p->swatchID);
+				}
+			}
+			return std::format("{:08X} base {:08X}: {} tint layers, shown with a value:{}", ref->GetFormID(), npc->GetFormID(), all, shown.empty() ? " none" : shown);
+		}
+
+		// node <refHex> <name>. One named node of the reference's 3D, read only. It gives the node's local translate (where
+		// it sits in its parent's frame), local scale and world translate. High Heels System lifts a character by
+		// COM_Override's local z, so `node <ref> COM_Override` reads 0 with no lift. Read on a stand-in and on its friend's
+		// own player, it says whether the lift reached the stand-in (StandInLoaded.h).
+		std::string Node(std::string_view a_args)
+		{
+			const auto space = a_args.find(' ');
+			const auto name = space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1);
+			const auto ref = space == std::string_view::npos ? nullptr : LookupRef(a_args.substr(0, space));
+			if (!ref || name.empty()) {
+				return "error: usage: node <refHex> <name>";
+			}
+			const auto root = ref->Get3D();
+			if (!root) {
+				return std::format("{:08X}: no 3D", ref->GetFormID());
+			}
+			const auto node = root->GetObjectByName(RE::BSFixedString{ std::string{ name } });
+			if (!node) {
+				return std::format("{:08X}: no node '{}'", ref->GetFormID(), name);
+			}
+			const auto& l = node->local.translate;
+			const auto& w = node->world.translate;
+			return std::format("{:08X} '{}' local=({:.2f}, {:.2f}, {:.2f}) scale={:.3f} world=({:.0f}, {:.0f}, {:.0f})", ref->GetFormID(), name, l.x, l.y, l.z, node->local.scale, w.x, w.y, w.z);
+		}
+
 		// gunparts <actorHex>: the gun on the actor as its 3D is put together, read only. Under the skeleton's Weapon node
 		// (third person, our player's too), every node and shape with where it sits in the Weapon node's own frame: the
 		// local transforms composed down from there, so neither where the actor stands, which way it faces, nor its size
@@ -528,6 +611,115 @@ namespace DevCommands
 			turn.end = turn.start + std::chrono::milliseconds(std::stoi(std::string{ args[1] }));
 			turn.active = true;
 			return std::format("turning {:.1f} -> {:.1f} over {} ms (pitch {:.1f}){}", startYaw, turn.endYaw, args[1], turn.endPitch, aimed);
+		}
+
+		// A reference as a fault or an answer names it (src/game/AimCheck.h): its id, what its base is and its name.
+		AimCheck::Seen SeenOf(RE::TESObjectREFR* a_ref)
+		{
+			const auto base = a_ref->GetObjectReference();
+			return { a_ref->GetFormID(), std::string{ AimCheck::KindName(base ? static_cast<std::uint8_t>(base->GetFormType()) : 0) },
+				base ? std::string{ RE::TESFullName::GetFullName(*base) } : std::string{} };
+		}
+
+		// A target named by a plan (AimCheck::ParseTarget): the reference with that form id, or the nearest loaded one
+		// (within 4000 units, enabled) whose base's name holds the text. A reference has no editor id at run time
+		// (src/game/AimCheck.h says where the game drops it), so a name is the only other way to say one.
+		RE::TESObjectREFR* ResolveTarget(const AimCheck::Target& a_target)
+		{
+			if (a_target.id) {
+				return LookupRef(std::format("{:08X}", a_target.id));
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto tes = RE::TES::GetSingleton();
+			if (!player || !tes || !player->GetParentCell()) {
+				return nullptr;
+			}
+			RE::TESObjectREFR* best = nullptr;
+			float              bestDistance = 0.0f;
+			const auto&        me = player->data.location;
+			tes->ForEachReferenceInRange(me, 4000.0f, [&](RE::TESObjectREFR* a_ref) {
+				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
+				if (!base || a_ref == player || a_ref->IsDisabled() || a_ref->IsDeleted() || !AimCheck::NameMatches(RE::TESFullName::GetFullName(*base), a_target)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto& at = a_ref->data.location;
+				const float distance = (at.x - me.x) * (at.x - me.x) + (at.y - me.y) * (at.y - me.y) + (at.z - me.z) * (at.z - me.z);
+				if (!best || distance < bestDistance) {
+					best = a_ref;
+					bestDistance = distance;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return best;
+		}
+
+		// crosshair [<refHex> | name:<text>]: what the activate pick is on, the reference a press would activate
+		// (ActivateWatch::CrosshairTarget, +30F9FF8 read by +9942B0). With a target: "ok crosshair=..." when it is that
+		// reference, else "error: aimed at 000022CB door 'Door', not 00002F25 npc 'Nick Valentine'". A plan's press and
+		// the fast lane ask this first and refuse the press on an error (src/game/AimCheck.h).
+		std::string Crosshair(std::string_view a_args)
+		{
+			std::optional<AimCheck::Seen> want;
+			if (!a_args.empty()) {
+				const auto target = AimCheck::ParseTarget(a_args);
+				if (!target) {
+					return "error: usage: crosshair [<refHex> | name:<text>]";
+				}
+				const auto ref = ResolveTarget(*target);
+				if (!ref) {
+					return std::format("error: no loaded reference {}", a_args);
+				}
+				want = SeenOf(ref);
+			}
+			const auto target = ActivateWatch::CrosshairTarget();
+			const auto pick = !target ? AimCheck::Pick::kNoData : *target ? AimCheck::Pick::kRef : AimCheck::Pick::kNothing;
+			return AimCheck::Verdict(pick, pick == AimCheck::Pick::kRef ? SeenOf(target->get()) : AimCheck::Seen{}, want);
+		}
+
+		// aimat <refHex | name:text> [ms] [try <n>]: turns the player to face a reference, the camera on the middle of its
+		// 3D from the eye (turnto's aim: the engine's heading toward it, NiPoint3_GetZAngleFromVector +16B60A0), over ms
+		// (default 300). Try n aims a little off the middle (AimCheck::Try): a plan that finds the crosshair on something
+		// else asks again with the next try. The reply names the reference it aims at, then turnto's.
+		std::string AimAt(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto target = args.empty() ? std::nullopt : AimCheck::ParseTarget(args[0]);
+			// A name may hold blanks: "name:Nick Valentine 300" is the name "nick valentine" and 300 ms. The words after
+			// the name that are numbers or "try" are the options.
+			std::size_t optionsFrom = 1;
+			std::optional<AimCheck::Target> named = target;
+			if (target && target->id == 0) {
+				optionsFrom = args.size();
+				while (optionsFrom > 1 && (ParseFloat(args[optionsFrom - 1]) || args[optionsFrom - 1] == "try")) {
+					--optionsFrom;
+				}
+				std::string text{ args[0] };
+				for (std::size_t i = 1; i < optionsFrom; ++i) {
+					text += " " + std::string{ args[i] };
+				}
+				named = AimCheck::ParseTarget(text);
+			}
+			if (!named) {
+				return "error: usage: aimat <refHex | name:text> [ms] [try <n>]";
+			}
+			std::string ms = "300";
+			std::size_t tryN = 0;
+			for (std::size_t i = optionsFrom; i < args.size(); ++i) {
+				if (args[i] == "try" && i + 1 < args.size()) {
+					tryN = static_cast<std::size_t>(ParseFloat(args[++i]).value_or(0.0f));
+				} else if (ParseFloat(args[i])) {
+					ms = std::string{ args[i] };
+				} else {
+					return "error: usage: aimat <refHex | name:text> [ms] [try <n>]";
+				}
+			}
+			const auto ref = ResolveTarget(*named);
+			if (!ref) {
+				return "error: no loaded reference " + std::string{ args[0] };
+			}
+			const auto offset = AimCheck::Try(tryN);
+			const auto turned = TurnTo(std::format("{:08X} {} aim {:.0f} {:.0f}", ref->GetFormID(), ms, offset.dz, offset.side));
+			return std::format("aiming at {} (try {}: dz {:.0f} side {:.0f}): {}", AimCheck::Describe(SeenOf(ref)), tryN, offset.dz, offset.side, turned);
 		}
 
 		// key <vk> <holdMs>: presses a key inside the game process (down now, up after holdMs, stepped by
@@ -1131,7 +1323,7 @@ namespace DevCommands
 			}
 			const std::string command{ a_args };
 			REX::INFO("DevCommands: console {}", command);
-			RE::Console::ExecuteCommand(command.c_str());
+			ConsoleQueue::Run(command);
 			return "ok";
 		}
 
@@ -1235,7 +1427,7 @@ namespace DevCommands
 			return count ? result : "no matches";
 		}
 
-		// actors [radius]: lists loaded actors near the player.
+		// actors [radius]: lists loaded actors near the player, 200 at most (off=true: switched off or deleted, a copy on its way out).
 		std::string Actors(std::string_view a_args)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -1248,9 +1440,10 @@ namespace DevCommands
 			int         count = 0;
 			cell->ForEachReferenceInRange(player->data.location, radius, [&](RE::TESObjectREFR* a_ref) {
 				const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
-				if (actor && !actor->IsPlayerRef() && count < 30) {
+				if (actor && !actor->IsPlayerRef() && count < 200) {
 					const auto base = actor->GetObjectReference();
-					out += std::format("{}{:08X} '{}' dead={}", count ? "; " : "", actor->GetFormID(), base ? RE::TESFullName::GetFullName(*base) : ""sv, actor->IsDead(false));
+					out += std::format("{}{:08X} '{}' dead={} off={}", count ? "; " : "", actor->GetFormID(), base ? RE::TESFullName::GetFullName(*base) : ""sv, actor->IsDead(false),
+						actor->IsDisabled() || actor->IsDeleted());
 					++count;
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
@@ -1302,11 +1495,14 @@ namespace DevCommands
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
 		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
 		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
-		//          legs polls heldPoll chDir chSpeed queued engWay
+		//          legs polls heldPoll chDir chSpeed queued engWay engAskX engAskY realX realY
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
-		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
+		//          2 put on its path while gliding, 3 moved by the engine with our step (puppetdrive move on; x y z and rz then the
+		//          body's as the engine left it, dirReal the way it went since the update before, engApplied and engAppliedZ how
+		//          far it really went in its own frame); err: gliding or moved by the engine, how far off its path it was before the
+		//          step (across the ground alone, moved by the engine); engAsked,
 		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
 		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
 		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
@@ -1323,7 +1519,9 @@ namespace DevCommands
 		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
 		//          turn (a clip's root motion: 0.5 a backward clip), from the engine's steps as it asks them, in its own frame
 		//          (before 2026-11-30 the heading was taken off them again: that column read the Direction fed less the heading);
-		//          -1 not seen or none)
+		//          -1 not seen or none; engAskX engAskY: the steps asked of the engine's movement calls since our update before,
+		//          summed in its own frame (+x right, +y ahead), units; realX realY: moved by the engine (mode 3, after another),
+		//          the body's real step over that time in the same frame, 0 else)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -1372,13 +1570,14 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f},{:.2f},{:.2f},{:.2f},{:.2f}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
 					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
-					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay));
+					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay,
+					row.engine.askedX, row.engine.askedY, row.realX, row.realY));
 			}
 		}
 
@@ -1527,7 +1726,7 @@ namespace DevCommands
 			// we send, against the way they really went since the last sample; the camera, the weapon and the sneak, which may
 			// change what that Direction means.
 			if (trace.probe) {
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto& p = player->data.location;
 				float       dirGraph = -1.0f;
 				static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplFloat(directionVar, dirGraph);
@@ -1643,7 +1842,10 @@ namespace DevCommands
 				inject(Encode(ActorDeath{ pick(refs), 2, (rng() & 1) != 0 }, MT::kActorDied));
 				inject(Encode(ActorHealth{ pick(refs), static_cast<float>(rng() % 200) / 100.0f - 0.5f }, MT::kActorHealth));
 				inject(Encode(IndexedContainerChange{ u32() % 1000, 2, ContainerChange{ pick(refs), pick(bases), static_cast<std::int32_t>(rng() % 7) - 3 } }));
-				inject(Encode(RefPickedUp{ pick(refs) }, MT::kRefPickedUp));
+				inject(Encode(RefPickedUp{ pick(refs), 2 }, MT::kRefPickedUp));
+				inject(Encode(RefPickedUp{ pick(refs), 2, true, cell->IsInterior() ? cell->GetFormID() : 0u, cell->IsInterior() ? 0u : (cell->worldSpace ? cell->worldSpace->GetFormID() : 0x3Cu),
+							   { player->data.location.x + static_cast<float>(rng() % 6000) - 3000.0f, player->data.location.y, player->data.location.z } },
+					MT::kRefPickedUp));
 				inject(Encode(RefState{ pick(refs), static_cast<std::uint8_t>(rng() % 3), static_cast<std::uint8_t>(rng() % 3) }, MT::kRefStateChanged));
 				inject(Encode(Activation{ 2, pick(refs) }, MT::kActivation));
 				inject(Encode(Explosion{ 2, pick(bases), player->data.location.x + static_cast<float>(rng() % 600) - 300.0f, player->data.location.y + static_cast<float>(rng() % 600) - 300.0f, player->data.location.z,
@@ -1678,7 +1880,8 @@ namespace DevCommands
 		}
 
 		// refs <typeNumber> [radius] [text]: nearby references of a form type (27 = activator, 32 = door), with the
-		// base name, for finding a real button or lever to test with (console-spawned refs are never shared).
+		// base name, for finding a real button or lever to test with (console-spawned refs are never shared). Disabled
+		// and deleted ones are left out: a plan that places and disables one a round would otherwise fill the 40.
 		std::string Refs(std::string_view a_args)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -1701,7 +1904,7 @@ namespace DevCommands
 			// TES-level: the loaded area including persistent refs (doors, buttons), not just the cell array.
 			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, radius, [&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
-				if (!base || static_cast<int>(base->GetFormType()) != type || count >= 40) {
+				if (!base || static_cast<int>(base->GetFormType()) != type || count >= 40 || a_ref->IsDisabled() || a_ref->IsDeleted()) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const std::string_view editorId = base->GetFormEditorID();
@@ -1909,7 +2112,7 @@ namespace DevCommands
 				return "error: usage: dropitem <baseHex> [count]";
 			}
 			Drops::DevDropNext();
-			RE::Console::ExecuteCommand(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)).c_str());
+			ConsoleQueue::Run(std::format("player.drop {:08X} {}", *base, static_cast<int>(*count)));
 			return "ok";
 		}
 
@@ -1985,6 +2188,20 @@ namespace DevCommands
 			}
 			const bool done = ref->ActivateRef(player, nullptr, 1, false, false, false);
 			return std::format("activated={}", done);
+		}
+
+		// activatetext <refHex>: the prompt the game would show over the reference, as its base's GetActivateText
+		// (TESBoundObject's slot 0x60) writes it, hooks and all. A hostile copy reads its name alone (Puppets).
+		std::string ActivateTextCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto base = ref ? ref->GetObjectReference() : nullptr;
+			if (!base) {
+				return "error: usage: activatetext <refHex>";
+			}
+			RE::BSString text;
+			const bool shown = base->GetActivateText(ref, text);
+			return std::format("shown={} text='{}'", shown, text.c_str() ? text.c_str() : "");
 		}
 
 		// handthrowable on|off|model: shows the grenade in the hand of a stand-in replaying a friend's throw, from its
@@ -2665,6 +2882,90 @@ namespace DevCommands
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
 		}
 
+		// A reference by its id here, or by a spawn id the session knows: our own spawn, or our copy of a friend's
+		// (Spawns::LocalOf). A copy's own id is the game's; a rig plan knows the owner's spawn id from the owner's log.
+		RE::TESObjectREFR* LookupRefOrSpawn(std::string_view a_hex)
+		{
+			const auto id = ParseHex(a_hex);
+			if (!id) {
+				return nullptr;
+			}
+			const auto local = Protocol::IsSpawnRef(*id) ? Spawns::LocalOf(*id) : 0u;
+			return SaveGuard::LookUp<RE::TESObjectREFR>(local != 0 ? local : *id);
+		}
+
+		// The cell (interior) or worldspace a reference is in, 0 for none.
+		std::uint32_t SpaceOf(const RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref->GetParentCell();
+			if (!cell) {
+				return 0;
+			}
+			return cell->IsInterior() ? cell->GetFormID() : (cell->worldSpace ? cell->worldSpace->GetFormID() : 0);
+		}
+
+		// describe <refHex|spawnHex>: a reference as the engine holds it, as key=value words for a test to judge (the fast
+		// lane's `expect engine`, docs/FASTLANE.md), never our own bookkeeping of it. A spawn id names our copy of it.
+		// The fields of DescribeRef (where it is, where its 3D is drawn, 3d=, disabled=, an actor's movement and health),
+		// its base, and what its own inventory list holds (a power armor frame's pieces are its inventory): stacks= and
+		// items= (the count of every stack).
+		std::string Describe(std::string_view a_args)
+		{
+			const auto ref = LookupRefOrSpawn(a_args);
+			if (!ref) {
+				return "error: usage: describe <refHex|spawnHex> (no such reference)";
+			}
+			std::size_t   stacks = 0;
+			std::uint64_t items = 0;
+			if (const auto list = ref->inventoryList) {
+				RE::BSAutoReadLock l{ list->rwLock };
+				for (auto& entry : list->data) {
+					if (entry.object) {
+						++stacks;
+						items += entry.GetCount();
+					}
+				}
+			}
+			const auto base = ref->GetObjectReference();
+			return DescribeRef(ref) + (ref->As<RE::Actor>() ? std::string{} : std::format(" base={:08X}", base ? base->GetFormID() : 0)) +
+			       std::format(" stacks={} items={} space={:08X}", stacks, items, SpaceOf(ref));
+		}
+
+		// sharewhy <refHex>: why our runtime NPC is or isn't shared as a spawn (Spawns::DescribeShare).
+		std::string ShareWhy(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
+		}
+
+		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
+		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
+		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
+		// it follows, and whether either moved from where it stood.
+		std::string Gap(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto a = args.size() == 2 || args.size() == 3 ? LookupRefOrSpawn(args[0]) : nullptr;
+			if (!a) {
+				return "error: usage: gap <refHex|spawnHex> <refHex|spawnHex> | gap <refHex|spawnHex> <x> <y> (no such reference)";
+			}
+			const auto& at = a->data.location;
+			if (args.size() == 3) {
+				const auto x = ParseFloat(args[1]);
+				const auto y = ParseFloat(args[2]);
+				if (!x || !y) {
+					return "error: usage: gap <refHex|spawnHex> <x> <y>";
+				}
+				return std::format("gap={:.1f} sameSpace=true a={:08X} at=({:.0f},{:.0f},{:.0f}) b=({:.0f},{:.0f})", std::hypot(at.x - *x, at.y - *y), a->GetFormID(), at.x, at.y, at.z, *x, *y);
+			}
+			const auto b = LookupRefOrSpawn(args[1]);
+			if (!b) {
+				return "error: usage: gap <refHex|spawnHex> <refHex|spawnHex> (no such reference)";
+			}
+			const auto space = SpaceOf(a);
+			return std::format("gap={:.1f} sameSpace={} a={:08X} at=({:.0f},{:.0f},{:.0f}) b={:08X}", at.GetDistance(b->data.location), space != 0 && space == SpaceOf(b), a->GetFormID(), at.x, at.y, at.z, b->GetFormID());
+		}
+
 		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
 		// (EnableParents::Plan; nothing is switched), and, for an enable parent, the references it switches (the first 64):
 		// each as id:on|off, with :npc for an actor and :dead for a dead one, joined by '+'; '?' for a handle that names no
@@ -2772,6 +3073,14 @@ namespace DevCommands
 				root->GetAppCulled(), root->fadeAmount, root->GetFlags(), root->world.scale, children, drawn, culled, actor->GetFaceNodeSkinned() != nullptr, root->world.translate.x,
 				root->world.translate.y, root->world.translate.z, root->world.translate.GetDistance(actor->data.location));
 			return out;
+		}
+
+		// questverdicts <questHex>: the quest classifier's verdicts on a quest's stages, as its shadow mode logged them at data load
+		// (QuestClassifierGame.h), or why it has none.
+		std::string QuestVerdicts(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex>";
 		}
 
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked
@@ -3002,14 +3311,17 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [move on|off]: how every puppet's update moves it to its path
 		// (Puppets::Drive: put on it every frame, as shipped up to 0.29, or glided along it, the default, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
 		// own walk of a puppet we place is let through (as shipped up to 0.29), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
 		// the default, StandInMove.h). Gliding, each step is taken on the time
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
-		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
-		// five, and the engine's movement calls on puppets held and let through so far.
+		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). move on moves a live gliding puppet with
+		// the engine's own movement step instead of putting it on its path every frame, its swim started and stopped by the
+		// engine's own call (EngineDrive.h; off, the default, is today's way); with it on, steps are on the time the update runs
+		// whatever the clock, and each move on or off counts afresh. With no argument, all six, the engine's movement calls on
+		// puppets held and let through so far, and the move mode's counts, for all puppets and for each.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -3028,8 +3340,12 @@ namespace DevCommands
 					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
 				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
 					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
+				} else if (args[i] == "move" && i + 1 < args.size() && (args[i + 1] == "on" || args[i + 1] == "off")) {
+					if (!Puppets::SetEngineDriven(args[++i] == "on")) {
+						return "error: the movement step is not hooked (see the log); puppetdrive move stays off";
+					}
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [move on|off]";
 				}
 			}
 			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
@@ -3131,9 +3447,11 @@ namespace DevCommands
 			return GraphProbe::Start(who);
 		}
 
-		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
-		// friend who is near and not shown can be seen (StandInDraw.h: said, built again, placed again, placed plain, left); with no
-		// argument, the mode and the counts.
+		// standindraw [off|once|hold|fade|reset]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), or
+		// fades it out every frame (fade: a fade spot's path, counted only within 800 units), so the steps for a friend who is near
+		// and not shown can be seen (StandInDraw.h: said, built again, placed again, placed plain, left, retried, capped); off
+		// places fresh ones and forgets what was tried, the hourly budget kept; with no argument, the mode, the counts and each
+		// friend's budget; reset (rig only) leaves every friend's watch as a load does, its budgets full.
 		std::string StandInDrawTest(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -3155,6 +3473,18 @@ namespace DevCommands
 		{
 			const auto args = SplitArgs(a_args);
 			return Puppets::SetPressPast(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// weapontail [on|off|bare]: puppets' updates end as Actor::Update does, so a weapon equipped drawn is shown and its
+		// drawn action played once its subgraph has loaded (Puppets::FinishSubgraphSwitches; on by default), or not (off: as
+		// before, for a test); bare: the tail with no holster-and-redraw after an equip (Puppets::RedrawWeapon does nothing)
+		// and no ask again from DrawMatch (only the first ask for each state), for a rig step that changes weapons drawn and
+		// fires, to see whether the tail alone keeps the weapon in hand. With no argument, the mode, the weapon and default
+		// subgraph switches it finished, the calls that left one open and the asks bare skipped.
+		std::string WeaponTailTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Puppets::SetWeaponTail(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
 		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
@@ -3203,6 +3533,45 @@ namespace DevCommands
 			return out;
 		}
 
+		// paclimb <puppetHex> setup <frameHex> | start [ai] | out | getup | finish | [status] [ai]: the engine's own animated climb into a
+		// power armor frame and out of it, a step at a time, on a puppet (`puppet` makes one; a friend's own stand-in is driven by
+		// their status each frame): Equipment::ClimbSetUp and the rest say what each step is. setup: the frame as its current
+		// furniture, its marker picked and the puppet put at the entry point. start: the furniture start, asked again until the
+		// sit state leaves 0. out: the exit begun and stepped to state 5. getup: InitiateGetUpPackage. finish: the exit's finish,
+		// once the get-up is done. With `ai` the engine's own update, AI and all, runs on it for 6 s (Puppets::AllowAI). Each
+		// answers with the states; the log has every change of them (Equipment::ClimbFrame).
+		std::string PaClimb(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || actor->IsPlayerRef()) {
+				return "error: usage: paclimb <puppetHex> setup <frameHex> | start | out | getup | finish | status [ai]";
+			}
+			const std::string_view what = args.size() > 1 ? std::string_view{ args[1] } : std::string_view{ "status" };
+			const bool             ai = std::find(args.begin(), args.end(), "ai") != args.end();
+			if (ai) {
+				Puppets::AllowAI(actor, std::chrono::milliseconds(6000));
+			}
+			if (what == "setup") {
+				const auto frame = args.size() > 2 ? LookupRef(args[2]) : nullptr;
+				return frame ? Equipment::ClimbSetUp(actor, frame) : "error: usage: paclimb <puppetHex> setup <frameHex>";
+			}
+			if (what == "start") {
+				return Equipment::ClimbStart(actor);
+			}
+			if (what == "out") {
+				return Equipment::ClimbOutBegin(actor);
+			}
+			if (what == "getup") {
+				return Equipment::ClimbGetUp(actor);
+			}
+			if (what == "finish") {
+				return Equipment::ClimbOutFinish(actor);
+			}
+			return Equipment::ClimbStatus(actor);
+		}
+
 		// seat <actorHex> <furnitureHex> [snap|activate] [ai] | seat <actorHex> stand|hold|free: sends a puppet (a stand-in, or an
 		// actor `puppet` made one) into furniture the way a friend's stand-in is sent (Puppets::Enter), stands it up
 		// (Puppets::StandUp), or holds or frees it by hand; then what the puppet's furniture state is. A friend's own stand-in
@@ -3247,6 +3616,13 @@ namespace DevCommands
 			return MemoryLounger::Describe();
 		}
 
+		// benchwatch: our player's ways into crafting benches since the game started, by how each ended (the menu, or why
+		// none came), and the last one (BenchWatch).
+		std::string BenchWatchCommand(std::string_view)
+		{
+			return BenchWatch::Describe();
+		}
+
 		// pathto <actorHex> <refHex> [speed 0-1]: the actor walks (0) or runs (1, the default) to the reference on its own AI,
 		// by Papyrus Actor.PathToReference (latent: the VM runs it until the actor arrives or gives up). For the rig: a
 		// companion recruited by console never follows its player, so a run of theirs is asked for this way.
@@ -3285,6 +3661,121 @@ namespace DevCommands
 		std::string AttacksCommand(std::string_view)
 		{
 			return SettlementAttacks::List();
+		}
+
+		// scriptping [n] [ms] | status | stop: times the script VM's answer as a script sees it. Every ms (at least one
+		// frame) a call of Utility.GetCurrentRealTime is dispatched with a callback; the round trip from the dispatch to
+		// the callback (steady clock, on our side) is logged per ping with the copies of workshop pieces made by then, so
+		// a rig run lines the delay up with the copies coming in. Diagnostic only: nothing of the game's own paths.
+		struct ScriptPing
+		{
+			bool                                  active = false;
+			std::uint32_t                         left = 0;
+			std::chrono::milliseconds             every{ 250 };
+			std::chrono::steady_clock::time_point next{};
+			std::uint32_t                         seq = 0;
+			std::atomic<std::uint32_t>            answered{ 0 };
+			std::atomic<std::uint32_t>            cancelled{ 0 };
+			std::atomic<std::uint32_t>            maxMicros{ 0 };
+			std::atomic<std::uint64_t>            sumMicros{ 0 };
+		};
+		ScriptPing scriptPing;
+
+		class PingAnswer final :
+			public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			PingAnswer(std::uint32_t a_seq, std::uint32_t a_copies) :
+				seq(a_seq), copies(a_copies), sent(std::chrono::steady_clock::now())
+			{}
+
+			void CallQueued() override {}
+			void CallCanceled() override
+			{
+				if (!given.exchange(true)) {
+					++scriptPing.cancelled;
+					REX::INFO("DevCommands: scriptping {} (copies {} at the send) cancelled by the VM", seq, copies);
+				}
+			}
+			void StartMultiDispatch() override {}
+			void EndMultiDispatch() override {}
+			void operator()(RE::BSScript::Variable) override
+			{
+				if (given.exchange(true)) {
+					return;
+				}
+				const auto micros = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sent).count());
+				++scriptPing.answered;
+				scriptPing.sumMicros += micros;
+				auto seen = scriptPing.maxMicros.load();
+				while (micros > seen && !scriptPing.maxMicros.compare_exchange_weak(seen, micros)) {}
+				REX::INFO("DevCommands: scriptping {} (copies {} at the send) answered in {:.1f} ms", seq, copies, micros / 1000.0);
+			}
+
+		private:
+			std::uint32_t                         seq;
+			std::uint32_t                         copies;
+			std::chrono::steady_clock::time_point sent;
+			std::atomic<bool>                     given{ false };
+		};
+
+		bool ParseCount(std::string_view a_text, std::uint32_t& a_out)
+		{
+			const auto [end, ec] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out);
+			return ec == std::errc{} && end == a_text.data() + a_text.size();
+		}
+
+		void ScriptPingFrame()
+		{
+			auto& p = scriptPing;
+			if (!p.active || std::chrono::steady_clock::now() < p.next) {
+				return;
+			}
+			p.next = std::chrono::steady_clock::now() + p.every;
+			const auto seq = ++p.seq;
+			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> answer{ new PingAnswer(seq, WorkshopSync::CopiesMade()) };
+			if (!Papyrus::CallStatic("Utility", "GetCurrentRealTime", [](RE::BSScrapArray<RE::BSScript::Variable>&) {}, answer)) {
+				REX::WARN("DevCommands: scriptping {} not dispatched (no VM)", seq);
+			}
+			if (p.left != 0 && --p.left == 0) {
+				p.active = false;
+			}
+		}
+
+		std::string ScriptPingCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			auto& p = scriptPing;
+			const auto status = [&] {
+				const auto answered = p.answered.load();
+				return std::format("scriptping: active={} sent={} answered={} cancelled={} maxMs={:.1f} meanMs={:.1f} copies={}", p.active, p.seq, answered, p.cancelled.load(),
+					p.maxMicros.load() / 1000.0, answered ? p.sumMicros.load() / 1000.0 / answered : 0.0, WorkshopSync::CopiesMade());
+			};
+			if (!args.empty() && args[0] == "status") {
+				return status();
+			}
+			if (!args.empty() && args[0] == "stop") {
+				p.active = false;
+				return status();
+			}
+			std::uint32_t n = 240;
+			std::uint32_t ms = 250;
+			if (args.size() > 0 && !ParseCount(args[0], n)) {
+				return "error: usage: scriptping [n] [ms] | status | stop (n 0 = until stop)";
+			}
+			if (args.size() > 1 && (!ParseCount(args[1], ms) || ms == 0)) {
+				return "error: usage: scriptping [n] [ms] | status | stop (n 0 = until stop)";
+			}
+			p.seq = 0;
+			p.answered = 0;
+			p.cancelled = 0;
+			p.maxMicros = 0;
+			p.sumMicros = 0;
+			p.left = n;
+			p.every = std::chrono::milliseconds{ ms };
+			p.next = std::chrono::steady_clock::now();
+			p.active = true;
+			return std::format("scriptping: {} pings {} ms apart started", n == 0 ? std::string{ "endless" } : std::to_string(n), ms);
 		}
 
 		// papyrus <refHex> <Script> <Function> [bool...]: calls a Papyrus method with bool args.
@@ -3483,6 +3974,9 @@ namespace DevCommands
 			using add_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&, RE::TESObjectREFR&, RE::TESObjectREFR*);
 			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
+			// Its shape, as the workshop's own wiring gives it (+38DB50): ConnectSpline only links the ends, and a wire whose 3D
+			// loaded before the links had none ever (no geometry, bound radius 0).
+			const bool checked = WorkshopSync::ShapeWireForDev(*wire, *from, *to);
 			addConnection(data, *from, *to, wire.get());
 			// The radiator half of the engine's own wiring (a pylon's receivers in range gathered), as the host's wire for a
 			// friend runs it: so the rig's host-side wire powers what the player's own would.
@@ -3491,7 +3985,7 @@ namespace DevCommands
 			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
 				tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
 			}
-			return std::format("wire {:08X} (radiators: {})", wire->GetFormID(), radiators);
+			return std::format("wire {:08X} (shaped{}; radiators: {})", wire->GetFormID(), checked ? "" : ", the workshop's wire check says no", radiators);
 		}
 
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
@@ -4896,7 +5390,7 @@ namespace DevCommands
 			if (!topic) {
 				return "error: usage: say <refHex> <topicHex>";
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.say {:08X}", ref->GetFormID(), topic->GetFormID()));
 			return "dispatched";
 		}
 
@@ -4958,7 +5452,7 @@ namespace DevCommands
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (player && player->IsGodMode() != want) {
-				RE::Console::ExecuteCommand("tgm");
+				ConsoleQueue::Run("tgm");
 			}
 			return std::format("god={}", player && player->IsGodMode());
 		}
@@ -5323,7 +5817,7 @@ namespace DevCommands
 					facts.rightLeg = owner.GetActorValue(*values->rightMobilityCondition);
 				}
 			}
-			static const RE::BSFixedString inSneak{ "iIsInSneak" };
+			static const RE::BSFixedString& inSneak = *new RE::BSFixedString{ "iIsInSneak" };
 			int                            graphSneak = -1;
 			static_cast<RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplInt(inSneak, graphSneak);
 			return std::format("sneak: blocked={} sneaking={} stance={} forceSneak={} iIsInSneak={} handler={} layersOff={} forced={:X} life={} knock={} melee={} legs={:.0f}/{:.0f} camera={}",
@@ -5366,9 +5860,19 @@ namespace DevCommands
 					off += std::format("{}{}", off.empty() ? "" : ",", name);
 				}
 			}
+			// The activate handler's own state (0x38 bytes, made in PlayerControls' constructor +DDCCB0, ID 2234820; mirrored in
+			// tools/engine-audit/types/F4MPTypes.h as ActivateHandler_F4MP). Its button handler (+DDF390, ID 2234876, then
+			// +DE0E40, ID 2234894) activates on the release only if it saw the press begin (pressSeen, +30), and it notes the
+			// begin only while inQuickContainer (+18) is clear. A tap lost after a crafting bench is read here.
+			std::string activate = "?";
+			if (const auto handler = reinterpret_cast<const std::byte*>(controls->activateHandler)) {
+				const auto byteAt = [&](std::size_t a_offset) { return static_cast<int>(std::to_integer<std::uint8_t>(handler[a_offset])); };
+				activate = std::format("pick={} qc={} pressSeen={} holdDone={} exitHoldDone={} holdActed={} grabHeld={} disableLayer={}", ActivateWatch::CrosshairRef(), byteAt(0x18), byteAt(0x30), byteAt(0x31),
+					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
+			}
 			const auto& d = controls->data;
-			return std::format("player: polling={} held={} block={} handlersOff={} move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
-				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
+			return std::format("player: polling={} held={} block={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
+				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
 		}
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
@@ -5419,6 +5923,13 @@ namespace DevCommands
 			const auto map = RE::ControlMap::GetSingleton();
 			if (!map) {
 				return "error: no control map";
+			}
+			// controls watch [seconds]: each press and release of the next seconds (10 by default) logged with what the player's
+			// input gate and activate handler made of it (ActivateWatch.h), for a tap lost after a crafting bench.
+			if (a_args.starts_with("watch")) {
+				const auto rest = a_args.substr(5);
+				const int  seconds = rest.empty() ? 10 : std::atoi(std::string{ rest }.c_str());
+				return ActivateWatch::Arm(seconds);
 			}
 			auto out = std::format("stack={}", ContextStack());
 			if (a_args == "workshop") {
@@ -5631,7 +6142,8 @@ namespace DevCommands
 				enable ? enable->cachedInputUserEventsFlags.underlying() : 0, ContextStack(), ::Dialogue::Describe());
 		}
 
-		// markers [text]: map markers (name from their data) with the first bytes of their data.
+		// markers [text|formid]: map markers (name from their data, or the one with that form ID) with the first bytes of their data
+		// (the first is the marker's flags, MapMarkerLayout: 01 seen, 02 can travel).
 		std::string Markers(std::string_view a_args)
 		{
 			std::string result;
@@ -5652,7 +6164,7 @@ namespace DevCommands
 				const auto marker = MapMarkerLayout::Of(extra->mapMarkerData);
 				const auto bytes = reinterpret_cast<const std::uint8_t*>(extra->mapMarkerData);  // for the hex dump below
 				const std::string_view markerName = marker->name.c_str() ? marker->name.c_str() : "";
-				if (!a_args.empty() && markerName.find(a_args) == std::string_view::npos) {
+				if (!a_args.empty() && markerName.find(a_args) == std::string_view::npos && std::format("{:08X}", id) != a_args) {
 					continue;
 				}
 				if (count >= 12) {
@@ -5856,7 +6368,7 @@ namespace DevCommands
 				}
 				poisonId = 0;
 				ref->SetDelete(true);
-				RE::Console::ExecuteCommand(std::format("save {}", args[2]).c_str());
+				ConsoleQueue::Run(std::format("save {}", args[2]));
 				return "ok";
 			}
 			return "error: saveguard [strays | rtti <offset> | exclude <ref> | poison <ref> <name>]";
@@ -5876,7 +6388,11 @@ namespace DevCommands
 			Entry{ "pos", Pos },
 			Entry{ "console", Console },
 			Entry{ "turnto", TurnTo },
+			Entry{ "aimat", AimAt },
+			Entry{ "crosshair", Crosshair },
 			Entry{ "nodes", Nodes },
+			Entry{ "node", Node },
+			Entry{ "tints", Tints },
 			Entry{ "gunparts", GunParts },
 			Entry{ "key", KeyPress },
 			Entry{ "focus", Focus },
@@ -5915,6 +6431,7 @@ namespace DevCommands
 			Entry{ "aliases", Aliases },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
+			Entry{ "questverdicts", QuestVerdicts },
 			Entry{ "global", Global },
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },
@@ -5926,20 +6443,26 @@ namespace DevCommands
 			Entry{ "deathdrops", DeathDropsCommand },
 			Entry{ "dropitem", DropItem },
 			Entry{ "activate", ActivateCommand },
+			Entry{ "activatetext", ActivateTextCommand },
 			Entry{ "itemmods", ItemModsCommand },
 			Entry{ "equipstack", EquipStack },
 			Entry{ "refresh3d", Refresh3D },
 			Entry{ "handthrowable", HandThrowableCommand },
 			Entry{ "trails", TrailsCommand },
 			Entry{ "launchlog", LaunchLogCommand },
+			Entry{ "enginetrace", EngineTrace::Command },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
+			Entry{ "describe", Describe },
+			Entry{ "gap", Gap },
+			Entry{ "sharewhy", ShareWhy },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
 			Entry{ "setpos", SetPos },
+			Entry{ "paclimb", PaClimb },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },
@@ -5950,11 +6473,14 @@ namespace DevCommands
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
 			Entry{ "presspast", PressPastTest },
+			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
+			Entry{ "benchwatch", BenchWatchCommand },
 			Entry{ "pathto", PathTo },
 			Entry{ "papyrus", CallPapyrus },
+			Entry{ "scriptping", ScriptPingCommand },
 			Entry{ "companions", CompanionsCommand },
 			Entry{ "attacks", AttacksCommand },
 			Entry{ "flags", Flags },
@@ -6068,6 +6594,7 @@ namespace DevCommands
 		MouseFrame();
 		VirtualPad::Frame();
 		FriendBot::Frame();
+		ScriptPingFrame();
 		if (!turn.active) {
 			return;
 		}
@@ -6079,8 +6606,8 @@ namespace DevCommands
 		while (yaw < 0.0f) yaw += 360.0f;
 		while (yaw >= 360.0f) yaw -= 360.0f;
 		const float pitch = turn.startPitch + (turn.endPitch - turn.startPitch) * eased;
-		RE::Console::ExecuteCommand(std::format("player.setangle z {:.2f}", yaw).c_str());
-		RE::Console::ExecuteCommand(std::format("player.setangle x {:.2f}", pitch).c_str());
+		ConsoleQueue::Run(std::format("player.setangle z {:.2f}", yaw));
+		ConsoleQueue::Run(std::format("player.setangle x {:.2f}", pitch));
 		if (t >= 1.0f) {
 			turn.active = false;
 		}

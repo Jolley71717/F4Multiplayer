@@ -1,5 +1,7 @@
 #include "game/Spawns.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "trace/Mark.h"
 
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
@@ -12,13 +14,18 @@
 #include "game/EngineRefs.h"
 #include "game/Equipment.h"
 #include "game/FrameLoan.h"
+#include "game/FrameKit.h"
 #include "game/FrameLoans.h"
 #include "game/FrameShare.h"
+#include "game/LedCreatures.h"
+#include "game/LinkedTargets.h"
+#include "game/MadeCompanions.h"
 #include "game/NpcPlace.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
 #include "game/OurActs.h"
 #include "game/OpenMenus.h"
+#include "game/Papyrus.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/QuestActors.h"
@@ -166,6 +173,27 @@ namespace Spawns
 		// spawns (BuiltWalk::PieceActor): each noted once.
 		std::uint32_t                     piecesKept = 0;
 		std::unordered_set<std::uint32_t> piecesNoted;
+		// Our creatures that walk with an NPC our game runs (LedCreatures.h: a supply line's pack brahmin), shared calm: the
+		// ones shared now, by our ids (pruned of those no longer shared as each is looked at); those shared so far; and those
+		// that found MAX_SHARED shared already, each noted once.
+		std::unordered_set<std::uint32_t> ledOffered;
+		std::unordered_set<std::uint32_t> ledHeldNoted;
+		std::unordered_set<std::uint32_t> ledMissNoted;  // linked to a living actor and calm, not led: said once each (ledMissLogged in all)
+		std::uint32_t                     ledMissLogged = 0;
+		std::uint32_t                     ledShared = 0, ledHeld = 0;
+		// Our companions made at run time (MadeCompanions.h: a robot built at the robot workbench), kept as the led ones are.
+		std::unordered_set<std::uint32_t> madeOffered;
+		std::unordered_set<std::uint32_t> madeHeldNoted;
+		std::uint32_t                     madeShared = 0, madeHeld = 0;
+		// Our copies of friends' ones, by spawn id: the copy, and whether its activation is blocked (KeepCompanionCopies).
+		struct CompanionCopy
+		{
+			std::uint32_t local = 0;
+			bool          blocked = false;
+		};
+		std::unordered_map<std::uint32_t, CompanionCopy> companionCopies;
+		Clock::time_point                                nextCompanionLook{};
+		std::uint32_t                                    companionCopiesBlocked = 0;
 		// Runs of ours that ended (their quest stopped) and their actors shared on plain; actors of runs we stopped that we
 		// removed; friends' encounters heard to be over.
 		std::uint32_t encountersOver = 0, sharedOn = 0, actorsRemoved = 0, theirsOver = 0;
@@ -195,6 +223,7 @@ namespace Spawns
 		constexpr std::size_t                                  MAX_FOLLOW_DISABLED = 64;
 		std::uint32_t              runsMarked = 0;   // our runs whose trigger and markers were read (EncounterMarks)
 		std::uint32_t              corpsesKept = 0;  // corpses of stopped runs' actors that died in the run, left standing (StopPending)
+		std::uint32_t              rejoinStops = 0;  // our runs kept through a link failure stopped by the book's own look (CheckRuns)
 		std::uint32_t              runsHurt = 0, followRemoved = 0, followKept = 0, followWaited = 0, followDisabledCount = 0;
 
 		// When each friend's spawn was first seen here: its copy waits a moment for their roll of it (NpcRoll::IDENTITY_WAIT).
@@ -236,6 +265,26 @@ namespace Spawns
 		// Power armor frames our game made that it reports or shares (answered or not), by their ids here: no more than
 		// FrameShare::MAX_MADE at once.
 		std::unordered_set<std::uint32_t> ownFrames;
+
+		// The pieces on frames (FrameKit.h, 0.33.0). For ours, the last kit sent under each spawn id of ours, and when our
+		// frames were read last. For a friend's, the latest kit heard for each spawn of theirs (numbered as it came), and which
+		// copy of ours shows which of those, by spawn id.
+		std::unordered_map<std::uint32_t, FrameKit::Kit> kitsSent;
+		Clock::time_point                                kitsReadAt{};
+		struct KitHeard
+		{
+			FrameKit::Kit kit;
+			std::uint32_t number = 0;
+		};
+		std::unordered_map<std::uint32_t, KitHeard> kitsHeard;
+		struct KitShown
+		{
+			std::uint32_t local = 0;
+			std::uint32_t number = 0;
+		};
+		std::unordered_map<std::uint32_t, KitShown> kitsShown;
+		std::uint32_t                               kitsNumbered = 0;
+		std::uint32_t                               kitsSentCount = 0, kitsHeardCount = 0, kitsFilled = 0, kitsAlreadyOn = 0;
 
 		std::uint32_t reported = 0, granted = 0, refused = 0, received = 0;
 		std::uint32_t copiesPlaced = 0, placeFailed = 0, copiesDiscarded = 0, copiesLost = 0, copiesKilled = 0, oursKilled = 0;
@@ -359,6 +408,87 @@ namespace Spawns
 			return !a_actor->IsDead(false) && !NpcSync::IsOurCompanion(a_actor) && (a_actor->IsInCombat() || a_actor->GetHostileToActor(a_player));
 		}
 
+		// Whether an NPC's record lists the companions' faction, at any rank (-1: one that can be recruited).
+		bool ListsCompanions(RE::TESForm* a_form)
+		{
+			const auto npc = a_form ? a_form->As<RE::TESNPC>() : nullptr;
+			return npc && std::ranges::any_of(npc->factions, [](const RE::FACTION_RANK& a_entry) {
+				return a_entry.faction && a_entry.faction->GetFormID() == NpcRoll::CURRENT_COMPANION_FACTION;
+			});
+		}
+
+		// What our runtime NPC, or our copy of a friend's, is to the companions' rule (MadeCompanions.h). Its record: its own
+		// base, what it was placed as, and what that rolled (the workbench's robot is placed as a leveled one).
+		MadeCompanions::Facts MadeFactsOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
+		{
+			static const auto     been = RE::TESForm::GetFormByID<RE::TESFaction>(StageRules::HAS_BEEN_COMPANION_FACTION);
+			MadeCompanions::Facts facts;
+			facts.alive = !a_actor->IsDead(false);
+			facts.current = NpcSync::IsOurCompanion(a_actor);
+			facts.been = been && a_actor->IsInFaction(been);
+			facts.canBe = ListsCompanions(a_actor->GetNPC());
+			if (const auto leveled = !facts.canBe && a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr) {
+				facts.canBe = ListsCompanions(leveled->originalBase) || std::ranges::any_of(leveled->templates, [](RE::TESForm* a_base) { return ListsCompanions(a_base); });
+			}
+			facts.fights = a_player && (a_actor->IsInCombat() || a_actor->GetHostileToActor(a_player));
+			return facts;
+		}
+
+		// What LedFactsOf read: the facts, the living actor it is linked to (the one our game runs beside it if any, else the
+		// first; 0: none), and how many linked-ref entries it has (for the dev channel's readout).
+		struct LedLook
+		{
+			LedCreatures::Facts facts;
+			std::uint32_t       leader = 0;
+			std::uint32_t       links = 0;
+		};
+
+		// Whether our runtime NPC walks with an NPC our game runs (LedCreatures.h). The leader is read from its linked
+		// references (ExtraLinkedRef, through LinkedTargets): Papyrus's SetLinkedRef writes them with
+		// TESObjectREFR::SetLinkedRef (+5648D0, ID 2202684, which also gives the target the child entry and makes the linked
+		// reference persistent while linked), and a supply line's brahmin is linked so to its provisioner
+		// (WorkshopParentScript.CaravanActorBrahminCheck, keyword WorkshopLinkFollow). Any keyword counts: what tells a lead
+		// is a living actor our game runs, standing beside it.
+		LedLook LedFactsOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
+		{
+			LedLook look;
+			auto&   facts = look.facts;
+			const auto race = a_actor->race;
+			facts.creature = race && (static_cast<std::uint32_t>(race->data.flags) & QuestActors::RACE_ALLOWS_DIALOGUE) == 0;
+			facts.vertibird = race && race->GetFormID() == QuestActors::VERTIBIRD_RACE;
+			facts.fights = a_player && OursToShare(a_actor, a_player);
+			const auto linked = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLinkedRef>() : nullptr;
+			if (!linked) {
+				return look;
+			}
+			const auto at = SpotOf(a_actor);
+			for (const auto& link : linked->linkedRefs) {
+				++look.links;
+				const auto target = LinkedTargets::Target(link);
+				const auto leader = target ? target->As<RE::Actor>() : nullptr;
+				if (!leader || leader == a_actor || leader->IsPlayerRef() || Puppets::IsPuppet(leader) || Puppets::IsRegistered(leader) || leader->IsDead(false) ||
+					leader->IsDeleted() || leader->IsDisabled()) {
+					continue;
+				}
+				const auto id = leader->GetFormID();
+				// Ours to run: one of our own spawns (a host's recruit shared as a settler), or a plugin's NPC the session has
+				// our game run now. Never one we only mirror, nor a runtime NPC of ours no friend's game has.
+				const bool runs = Protocol::IsSpawnRef(id) ? ours.IdOf(id) != 0 : Protocol::IsShareableRef(id) && NpcSync::RunsLocally(id);
+				const auto there = SpotOf(leader);
+				const bool near = LedCreatures::Near(there.cell == at.cell && there.worldspace == at.worldspace, there.x - at.x, there.y - at.y, there.z - at.z);
+				if (!facts.leader || (runs && near)) {
+					facts.leader = true;
+					facts.leaderRunHere = runs;
+					facts.leaderNear = near;
+					look.leader = id;
+				}
+				if (runs && near) {
+					break;
+				}
+			}
+			return look;
+		}
+
 		// Our runtime NPCs that are hostile or fighting but cannot be reported (SpawnBook::ShareBlock), by their ids here:
 		// each is said once, for a few lines in all, and counted (`net status`: spawns notShared=). A friend does not see
 		// these, which is how "the host could not see the Mr Gutsy" would show.
@@ -473,6 +603,7 @@ namespace Spawns
 		// own one a friend killed first. Kills made, protections lifted for them, and deaths that never landed.
 		CopyKill::Book pendingKills;
 		std::uint32_t  killsTried = 0, protectionsLifted = 0, killsGivenUp = 0;
+		std::uint32_t  killsStoodUp = 0;  // kills of one lying down, stood up first (CopyKill::StandsUpForKill)
 		std::uint32_t  endlessKept = 0;  // deaths of friends' copies of ours, whose health has no end here: it stands (ApplyDeath)
 		std::uint32_t  ownKept = 0;      // ... and of ours a player didn't kill there, protected or essential here (CopyKill::ForOwnDeath)
 
@@ -503,8 +634,9 @@ namespace Spawns
 			const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 			const bool there = actor && !actor->IsDeleted();
 			const bool essential = there && WorldSync::IsEssential(actor);
-			// Knocked down is not dead (CopyKill::LiesDead): it is killed all the same.
-			const bool down = there && SessionDeaths::GetsUp(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), essential);
+			// Knocked down is not dead (CopyKill::LiesDead): it is stood up and killed (CopyKill::StandsUpForKill).
+			const auto life = there ? static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState) : 0;
+			const bool down = there && SessionDeaths::GetsUp(life, essential);
 			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = WorldSync::InWorld(),
 				.loaded = there && actor->Get3D() != nullptr };
 			const auto tries = pendingKills.Tries(a_local);
@@ -523,15 +655,21 @@ namespace Spawns
 						}
 						break;
 					}
+					// Lying down (a protected one at the end of its health): the kill left one so as it was. Stood up first.
+					const bool stood = CopyKill::StandsUpForKill(down, essential) && Puppets::StandUpOwnDown(actor);
+					if (stood) {
+						++killsStoodUp;
+						NpcSync::CountCommands(1);
+					}
 					const bool lifted = Kill(actor, rule == CopyKill::Protection::kLift);
-					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
-						tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
+					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
+						stood ? std::format(" (it lay down here, life state {}: stood up for the kill)", life) : "", tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
 					break;
 				}
 			case CopyKill::Verdict::kGiveUp:
 				++killsGivenUp;
-				REX::WARN("Spawns: {:08X} still stands after {} kills for its death in another player's game; left as it is (protected {}, essential {}, dead {})", a_local, CopyKill::TRIES,
-					actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), WorldSync::IsEssential(actor), actor->IsDead(false));
+				REX::WARN("Spawns: {:08X} still stands after {} kills for its death in another player's game; left as it is (protected {}, essential {}, dead {}, life state {})", a_local, tries,
+					actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential, actor->IsDead(false), life);
 				break;
 			default:
 				break;
@@ -604,6 +742,39 @@ namespace Spawns
 				}
 			}
 			raises.Prune(a_now - CopyRevive::FORGET_AFTER);
+		}
+
+		// Our copies of friends' companions made at run time (MadeCompanions.h), looked at once a second: while one lives its
+		// activation is blocked (ObjectReference.BlockActivation), so our player can't talk to it and have it come with them.
+		// A copy that became our companion is mirrored no more (NpcSync: ours to run), and their robot would walk in our game
+		// twice as far from where its owner has it. Opened again once it lies dead, to be searched as any corpse.
+		void KeepCompanionCopies(Clock::time_point a_now)
+		{
+			if (a_now < nextCompanionLook) {
+				return;
+			}
+			nextCompanionLook = a_now + std::chrono::seconds(1);
+			std::erase_if(companionCopies, [](const auto& a_entry) { return theirs.LocalOf(a_entry.first) != a_entry.second.local; });
+			for (const auto id : theirs.Ids()) {
+				const auto local = paired.contains(id) ? 0u : theirs.LocalOf(id);
+				const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+				if (!actor || actor->IsDeleted() || !actor->Get3D()) {
+					continue;
+				}
+				const auto facts = MadeFactsOf(actor, nullptr);
+				if (!MadeCompanions::Is(facts)) {
+					continue;
+				}
+				auto&      copy = companionCopies.try_emplace(id, CompanionCopy{ .local = local }).first->second;
+				const bool block = MadeCompanions::BlocksCopy(facts);
+				if (copy.blocked == block || !Papyrus::CallMethod(actor, "ObjectReference", "BlockActivation", true, block, block)) {
+					continue;  // as it should be, or the VM took no call: asked again at the next look
+				}
+				copy.blocked = block;
+				if (block && ++companionCopiesBlocked <= LOGGED) {
+					REX::INFO("Spawns: our copy {:08X} of player {}'s {:08X} is a companion of theirs: it can't be talked to here", local, NpcSync::Owner(id), id);
+				}
+			}
 		}
 
 		// Our copy of a friend's spawn, in our player's cell or worldspace (Theirs::Decide has them in the same space). The
@@ -1265,7 +1436,7 @@ namespace Spawns
 				RemoveActor(actor, removal.quest);
 			}
 			for (const auto quest : due) {
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", quest).c_str());
+				ConsoleQueue::Run(std::format("stopquest {:08X}", quest));
 				OurActs::Note(quest, OurActs::By::kEncounters, OurActs::Act::kStopped);
 				NpcSync::CountCommands(1);
 			}
@@ -1350,6 +1521,28 @@ namespace Spawns
 					++encountersOver;
 					if (encountersOver <= LOGGED) {
 						REX::INFO("Encounters: our {:08X} '{}' is over: its quest no longer runs; its actors still standing are shared on as plain spawns", quest, QuestName(quest));
+					}
+				}
+			}
+			// Our runs kept through a link failure (or met running as we came back) are judged here too, by the book's record
+			// of them, not only as the scan looks at one of their living actors: a run whose actors all died before the
+			// failure offers nothing afresh, and stood beside the friend's run of the same encounter rolled at its spot while
+			// we were out (Encounters::Book::Rejoined). The holds count as in the scan.
+			if (!settleRuns) {
+				std::optional<std::vector<Encounters::Theirs>> theirRuns;  // gathered once, only when a run is to be judged
+				const Encounters::Holds                        holds{ .unsettled = false, .talking = PlayerInTalk() };
+				for (const auto quest : encounters.Rejoined(a_now)) {
+					if (!QuestRunningHere(quest) || std::ranges::contains(pendingStops, quest, &PendingStop::quest)) {
+						continue;
+					}
+					if (!theirRuns) {
+						theirRuns = TheirEncounters();
+					}
+					if (const auto rival = encounters.RivalOf(quest, *theirRuns, a_now, holds)) {
+						if (++rejoinStops <= LOGGED) {
+							REX::INFO("Encounters: our {:08X} '{}', kept through the link failure, is judged by its record (none of its actors need be alive or loaded)", quest, QuestName(quest));
+						}
+						StopEncounter(quest, *rival, a_now);
 					}
 				}
 			}
@@ -1466,6 +1659,11 @@ namespace Spawns
 				const bool pairedHere = copyOf != 0 && paired.contains(copyOf);
 				if (copyOf != 0 && !pairedHere) {
 					continue;  // our copy of another friend's spawn
+				}
+				if (MadeCompanions::Is(MadeFactsOf(actor, nullptr))) {
+					// A companion made at run time (MadeCompanions.h) is its player's own: a friend's robot of the same build is
+					// another robot, never its twin (the rig, 2026-12-17: a robot built beside a friend's paired with it).
+					continue;
 				}
 				if (pairedHere && copyOf == a_id) {
 					return out;  // paired with this one already (UpdatePaired)
@@ -1697,7 +1895,8 @@ namespace Spawns
 		}
 
 		// A runtime NPC of our own standing within SpawnBook::NPC_SAME_SPOT of a_spot: alive, loaded, no copy of a friend's
-		// spawn, no stand-in, not our companion, and the same encounter's NPC as the friend's spawn (SpawnBook::StandsFor: of
+		// spawn, no stand-in, no companion of ours made at run time (MadeCompanions.h: two players' robots built at one
+		// workbench are two robots), and the same encounter's NPC as the friend's spawn (SpawnBook::StandsFor: of
 		// a_base as BaseToPlace picks it, or placed as the same leveled NPC, a_original). The id of the first found, 0 for
 		// none. Asked only as a copy is about to be placed: a walk of the references within 128 units is cheap, and
 		// ForEachReferenceInRange finds the persistent ones too.
@@ -1715,7 +1914,7 @@ namespace Spawns
 				const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
 				const auto id = actor ? actor->GetFormID() : 0;
 				if (!actor || !Protocol::IsSpawnRef(id) || actor->IsDeleted() || actor->IsDisabled() || actor->IsDead(false) || !actor->Get3D() || !actor->GetParentCell() ||
-					actor->IsPlayerRef() || Puppets::IsPuppet(actor) || theirs.IdOf(id) != 0 || SaveGuard::Placed(actor) || NpcSync::IsOurCompanion(actor)) {
+					actor->IsPlayerRef() || Puppets::IsPuppet(actor) || theirs.IdOf(id) != 0 || SaveGuard::Placed(actor) || MadeCompanions::Is(MadeFactsOf(actor, nullptr))) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				if (!RemoteEdits::Within(RemoteEdits::Distance(SpotOf(actor), a_spot), SpawnBook::NPC_SAME_SPOT)) {
@@ -1754,9 +1953,87 @@ namespace Spawns
 			return NpcSync::InFrame(a_frame);
 		}
 
-		// Our copy of a frame a friend's game made (SpawnBook::Theirs::DecideFrame): an empty frame of its base, as the
-		// copies a stand-in gets into are (a frame's pieces are each game's own loot), standing where their game has it
-		// while that is in our sight. a_cell: our player's.
+		// The latest kit heard of a friend's frame goes on our copy of it (FrameKit::Fills), and the engine draws it. A copy
+		// that holds those pieces already (one taken over from their stand-in's parked frame) is left as it is. One
+		// this filled before with an older kit is filled again, since a mod changed on a piece keeps its base.
+		void ShowKit(std::uint32_t a_id, RE::TESObjectREFR* a_copy, const SpawnBook::FrameFacts& a_facts)
+		{
+			if (a_facts.lent) {
+				kitsShown.erase(a_id);  // the loan fills it with the lent kit. Once it is back, ours is looked at afresh.
+				return;
+			}
+			const auto heard = kitsHeard.find(a_id);
+			const auto shown = kitsShown.find(a_id);
+			const bool known = heard != kitsHeard.end();
+			const bool there = a_facts.copyThere && a_copy;
+			const bool same = there && shown != kitsShown.end() && shown->second.local == a_copy->GetFormID();
+			const FrameKit::CopyFacts facts{ .known = known,
+				.there = there,
+				.lent = a_facts.lent,
+				.occupied = a_facts.occupied,
+				.leaving = a_facts.leaving,
+				.done = known && same && shown->second.number == heard->second.number };
+			if (!FrameKit::Fills(facts)) {
+				return;
+			}
+			const auto pieces = FrameKit::PiecesOf(heard->second.kit);
+			kitsShown[a_id] = { a_copy->GetFormID(), heard->second.number };
+			if (!same && FrameKit::Holds(Equipment::FramePieceBases(a_copy), pieces.items)) {
+				++kitsAlreadyOn;
+				REX::INFO("Spawns: our copy {:08X} of player {}'s frame {:08X} holds its {} pieces already", a_copy->GetFormID(), theirs.Find(a_id) ? theirs.Find(a_id)->spawn.playerId : 0, a_id,
+					pieces.items.size());
+				return;
+			}
+			Equipment::FillFrameCopy(a_copy, pieces.items, pieces.mods);
+			Equipment::RedrawFramePieces(a_copy);
+			++kitsFilled;
+			REX::INFO("Spawns: our copy {:08X} of player {}'s frame {:08X} shows its {} pieces now (its 3D {})", a_copy->GetFormID(), theirs.Find(a_id) ? theirs.Find(a_id)->spawn.playerId : 0, a_id,
+				pieces.items.size(), a_copy->Get3D() ? "drawn again" : "not loaded yet, drawn with them as it loads");
+		}
+
+		// Our frames shared as spawns: what each holds goes to the others when it changed (FrameKit::Due), read every
+		// FrameKit::READ_INTERVAL. A frame whose cell is not loaded here has no inventory to read, and waits.
+		void SendFrameKits(Clock::time_point a_now)
+		{
+			if (a_now - kitsReadAt < FrameKit::READ_INTERVAL) {
+				return;
+			}
+			kitsReadAt = a_now;
+			std::erase_if(kitsSent, [](const auto& a_entry) { return ours.LocalOf(a_entry.first) == 0; });
+			for (const auto local : ownFrames) {
+				const auto id = ours.IdOf(local);
+				const auto frame = id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(local) : nullptr;
+				if (!frame || frame->IsDeleted()) {
+					continue;
+				}
+				// A frame nobody looked into yet has no inventory list, and holds what its base's container holds (a loot
+				// frame's suit). Its list is made from that container as the engine makes it the first time one is read
+				// (+4F6BB0, ID 2200760, which calls CreateInventoryList with the base's container), so its suit is told too.
+				if (!frame->inventoryList) {
+					const auto furniture = frame->GetObjectReference() ? frame->GetObjectReference()->As<RE::TESFurniture>() : nullptr;
+					if (const auto container = furniture ? furniture->GetContainer() : nullptr) {
+						frame->CreateInventoryList(container);
+					}
+				}
+				auto kit = FrameLoans::KitOf(frame);
+				if (!kit) {
+					continue;
+				}
+				const auto sent = kitsSent.find(id);
+				if (!FrameKit::Due(sent != kitsSent.end() ? std::optional<FrameKit::Kit>{ sent->second } : std::nullopt, *kit)) {
+					continue;
+				}
+				outgoing.push_back(Protocol::Encode(Protocol::FrameKit{ 0, id, *kit }, Protocol::MessageType::kReportFrameKit));
+				++kitsSentCount;
+				REX::INFO("Spawns: our frame {:08X} ({:08X}) holds {} pieces{}; the others' copies are told", local, id, FrameKit::PiecesOf(*kit).items.size(),
+					std::ranges::any_of(*kit, &Protocol::LentItem::core) ? " and a core" : "");
+				kitsSent[id] = std::move(*kit);
+			}
+		}
+
+		// Our copy of a frame a friend's game made (SpawnBook::Theirs::DecideFrame): a frame of its base, as the copies a
+		// stand-in gets into are (a frame's pieces are each game's own loot), with copies of the pieces their game says it
+		// holds (ShowKit), standing where their game has it while that is in our sight. a_cell: our player's.
 		void UpdateFrameCopy(std::uint32_t a_id, RE::TESObjectCELL* a_cell, Clock::time_point a_now, int& a_placedNow)
 		{
 			const auto copy = theirs.Find(a_id);
@@ -1816,6 +2093,7 @@ namespace Spawns
 					}
 				}
 			}
+			ShowKit(a_id, ref.get(), facts);  // before anything below may take the copy away (the kit then waits for the next one)
 			const auto playerId = copy->spawn.playerId;
 			const auto base = copy->spawn.base;
 			const auto at = copy->at;
@@ -1823,7 +2101,7 @@ namespace Spawns
 			switch (theirs.DecideFrame(a_id, facts, a_now)) {
 			case SpawnBook::Act::kPlace:
 				{
-					if (a_placedNow >= PLACE_PER_FRAME) {
+					if (a_placedNow >= PLACE_PER_FRAME || RemotePlayers::ClimbsOutAt(playerId, base, at)) {
 						break;
 					}
 					++a_placedNow;
@@ -2042,6 +2320,16 @@ namespace Spawns
 		return copy && copy->spawn.kind == Protocol::SpawnKind::kSettler;
 	}
 
+	std::vector<std::uint32_t> CompanionCopies()
+	{
+		std::vector<std::uint32_t> out;
+		out.reserve(companionCopies.size());
+		for (const auto& [id, copy] : companionCopies) {
+			out.push_back(copy.local);
+		}
+		return out;
+	}
+
 	void OnPlayerHitBy(std::uint32_t a_local)
 	{
 		if (!Protocol::IsSpawnRef(a_local)) {
@@ -2196,7 +2484,72 @@ namespace Spawns
 				return 0;
 			}
 		}
-		if (!player || (encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && !OursToShare(a_actor, player))) {
+		// A creature our game made that walks with an NPC our game runs (LedCreatures.h: a supply line's pack brahmin, GitHub
+		// #813): ours to share calm too, as a plain spawn, in one of LedCreatures::MAX_SHARED places. Past them it waits (said
+		// once); one that fights is a fight's spawn as before.
+		std::uint32_t ledBy = 0;
+		if (player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0) {
+			std::erase_if(ledOffered, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
+			const auto look = LedFactsOf(a_actor, player);
+			switch (LedCreatures::Decide(look.facts, ledOffered.size())) {
+			case LedCreatures::Verdict::kNo:
+				// Linked to a living actor and calm, yet not led: said once for each, a few lines in all, with the fact that
+				// failed, so "never shared" can be told from "never seen" (the scan sees only actors in high process).
+				if (look.facts.leader && !look.facts.fights) {
+					if (ledMissNoted.size() >= MAX_BLOCKED_NOTED) {
+						ledMissNoted.clear();
+					}
+					if (ledMissNoted.insert(local).second && ++ledMissLogged <= LOGGED) {
+						REX::INFO("Spawns: {:08X} (race {:08X}) is linked to the living {:08X} but not shared as walking with it: {}", local,
+							a_actor->race ? a_actor->race->GetFormID() : 0, look.leader, LedCreatures::Failing(look.facts));
+					}
+				}
+				break;
+			case LedCreatures::Verdict::kShare:
+				ledBy = look.leader;
+				break;
+			case LedCreatures::Verdict::kWait:
+				if (ledHeldNoted.size() >= MAX_BLOCKED_NOTED) {
+					ledHeldNoted.clear();
+				}
+				if (ledHeldNoted.insert(local).second) {
+					++ledHeld;
+					REX::INFO("Spawns: {:08X}, walking with our NPC {:08X}, waits: {} creatures led so are shared already", local, look.leader, ledOffered.size());
+				}
+				return 0;
+			}
+		}
+		// A companion our game made at run time (MadeCompanions.h: a robot built at the robot workbench, GitHub #927): ours to
+		// share calm too, as a plain spawn, recruited, dismissed or not recruited yet. Looked at before OursToShare, which
+		// refuses our companion: the Companions' own handling takes a plugin's reference only.
+		MadeCompanions::Facts made;
+		bool                  madeOne = false;
+		if (player && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && ledBy == 0) {
+			std::erase_if(madeOffered, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
+			made = MadeFactsOf(a_actor, player);
+			switch (MadeCompanions::Decide(made, madeOffered.size())) {
+			case MadeCompanions::Verdict::kNo:
+				break;
+			case MadeCompanions::Verdict::kShare:
+				madeOne = true;
+				break;
+			case MadeCompanions::Verdict::kWait:
+				// One reported already and not answered yet is asked again as before: it holds its place.
+				if (madeOffered.contains(local)) {
+					madeOne = true;
+					break;
+				}
+				if (madeHeldNoted.size() >= MAX_BLOCKED_NOTED) {
+					madeHeldNoted.clear();
+				}
+				if (madeHeldNoted.insert(local).second) {
+					++madeHeld;
+					REX::INFO("Spawns: {:08X}, {}, waits: {} made at run time are shared already; friends' games do not see it", local, MadeCompanions::Name(made), madeOffered.size());
+				}
+				return 0;
+			}
+		}
+		if (!player || (encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && ledBy == 0 && !madeOne && !OursToShare(a_actor, player))) {
 			return 0;
 		}
 		// A calm encounter actor takes one of MAX_CALM places; past them it waits (said once), so a fight's spawns have the
@@ -2219,6 +2572,8 @@ namespace Spawns
 				encounter.quest != 0 ? "a random encounter's" :
 				ownedRadiant != 0    ? "a shared radiant's, made by its start" :
 				settlerBench != 0    ? "a settler of a settlement our game runs" :
+				ledBy != 0           ? "a creature walking with an NPC our game runs" :
+				madeOne              ? "a companion made at run time" :
 				                       "hostile to our player or fighting");
 			return 0;
 		}
@@ -2233,6 +2588,12 @@ namespace Spawns
 			key = { settlerBench, 0 };
 			kind = Protocol::SpawnKind::kSettler;
 		} else if (encounter.quest == 0 && ownedRadiant != 0) {
+			kind = Protocol::SpawnKind::kPlain;
+		} else if (encounter.quest == 0 && ledBy != 0) {
+			// Calm, its leader's: no quest key and no twin (each game's quest makes its enemies, not this).
+			kind = Protocol::SpawnKind::kPlain;
+		} else if (encounter.quest == 0 && madeOne) {
+			// Its player's own: no quest key, and no twin (a friend's robot of the same build is another robot).
 			kind = Protocol::SpawnKind::kPlain;
 		} else if (encounter.quest == 0) {
 			// Its keys and its twins, read afresh at each scan while it is not shared (QuestActors::ReportAs).
@@ -2289,6 +2650,12 @@ namespace Spawns
 			return 0;
 		}
 		settlersShared += settler;
+		if (ledBy != 0 && ledOffered.insert(local).second) {
+			++ledShared;
+		}
+		if (madeOne && madeOffered.insert(local).second) {
+			++madeShared;
+		}
 		if (kind == Protocol::SpawnKind::kEncounter) {
 			shareSettle.Forget(local);  // offered: its wait is over
 			offeredEncounter[*id] = key.quest;
@@ -2311,13 +2678,15 @@ namespace Spawns
 		}
 		radiantActorsShared += ownedRadiant != 0;
 		if (logged < LOGGED || (settler ? settlersShared <= LOGGED : kind != Protocol::SpawnKind::kPlain && (keyedReported <= LOGGED || encountersShared <= LOGGED)) ||
-			(ownedRadiant != 0 && radiantActorsShared <= LOGGED)) {
+			(ownedRadiant != 0 && radiantActorsShared <= LOGGED) || (ledBy != 0 && ledShared <= LOGGED) || (madeOne && madeShared <= LOGGED)) {
 			++logged;
 			REX::INFO("Spawns: sharing {:08X} (base {:08X}) as {:08X}{}", local, base, *id,
 				settler                                  ? std::format(", our settler of workbench {:08X}{}", key.quest, OursToShare(a_actor, player) ? "" : " (calm)") :
 				kind == Protocol::SpawnKind::kQuestActor ? std::format(", our quest {:08X}'s creature from alias {}", key.quest, key.alias) :
 				kind == Protocol::SpawnKind::kEncounter  ? std::format(", our encounter {:08X} '{}' alias {}{}", key.quest, QuestName(key.quest), key.alias, calm ? " (calm)" : "") :
 				ownedRadiant != 0                        ? std::format(", made by our shared radiant {:08X} '{}'{}", ownedRadiant, QuestName(ownedRadiant), OursToShare(a_actor, player) ? "" : " (calm)") :
+				ledBy != 0                               ? std::format(", walking with our NPC {:08X} (calm)", ledBy) :
+				madeOne                                  ? std::format(", {}{}", MadeCompanions::Name(made), made.fights ? "" : " (calm)") :
 				                                           std::string{});
 		}
 		return 0;  // not until the server grants it
@@ -2355,12 +2724,17 @@ namespace Spawns
 		return 0;  // not until the server grants it
 	}
 
-	bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
+	RE::NiPointer<RE::TESObjectREFR> FrameCopyOf(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
 	{
 		const auto id = theirs.FrameAt(a_owner, a_parked.base, { a_parked.cell, a_parked.worldspace, a_parked.x, a_parked.y, a_parked.z }, a_radius);
 		const auto it = id != 0 ? placed.find(id) : placed.end();
 		const auto ref = it != placed.end() ? it->second.handle.get() : RE::NiPointer<RE::TESObjectREFR>{};
-		return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->GetParentCell();
+		return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->GetParentCell() ? ref : nullptr;
+	}
+
+	bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
+	{
+		return FrameCopyOf(a_owner, a_parked, a_radius) != nullptr;
 	}
 
 	std::uint32_t FrameCopyOwnerOf(std::uint32_t a_local)
@@ -2436,6 +2810,7 @@ namespace Spawns
 			return false;  // left enabled, as before: it goes by the scan's removal or the 30 s limit once its alias is forced
 		}
 		EffectTasks::Retire(actor);
+		Trace::Mark(Trace::MarkId::kDisable, actor->GetFormID());  // the engine trace's ring, when it records
 		actor->Disable();
 		followDisabled[a_local] = actor->GetHandle();
 		OurActs::Note(a_local, OurActs::By::kEncounters, OurActs::Act::kDisabled);
@@ -2648,6 +3023,18 @@ namespace Spawns
 		return copy && !copy->dead && !copy->gone;
 	}
 
+	void OnFrameKit(const Protocol::FrameKit& a_kit)
+	{
+		const auto copy = theirs.Find(a_kit.spawnId);
+		if (!copy || copy->spawn.playerId != a_kit.playerId || !Equipment::IsPowerArmorFrame(RE::TESForm::GetFormByID(copy->spawn.base))) {
+			REX::INFO("Spawns: player {}'s pieces for frame {:08X} name no frame of theirs we know; dropped", a_kit.playerId, a_kit.spawnId);
+			return;
+		}
+		++kitsHeardCount;
+		kitsHeard[a_kit.spawnId] = { a_kit.kit, ++kitsNumbered };
+		REX::INFO("Spawns: player {}'s frame {:08X} holds {} pieces now; our copy shows them as it may", a_kit.playerId, a_kit.spawnId, FrameKit::PiecesOf(a_kit.kit).items.size());
+	}
+
 	bool GivenBack(const Protocol::FrameReturn& a_return)
 	{
 		if (FrameLoan::ChoosePlace(a_return) != FrameLoan::Place::kMove) {
@@ -2687,8 +3074,13 @@ namespace Spawns
 			}
 			++oursKilled;  // a friend killed their copy of ours: it dies here too
 		}
-		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame).
+		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame). A copy lying down with its
+		// runner's (Puppets::SetNpcDown) is essential through an override of ours while it does: the death is its runner's,
+		// so its own override is back first, as WorldSync's TryKill has it (essential, it would be taken as dead as it gets).
 		if (local != 0) {
+			if (const auto actor = SaveGuard::LookUp<RE::Actor>(local); actor && !actor->IsDeleted()) {
+				Puppets::EndNpcHold(actor);
+			}
 			pendingKills.Add(local, whose);
 			TryKill(local, Clock::now());
 		}
@@ -2770,8 +3162,12 @@ namespace Spawns
 			CheckRuns(Clock::now());
 			TakeHits();
 			RemoveFollowed();
+			SendFrameKits(Clock::now());
 		}
 		TryKills();
+		// A friend's frame no longer shared takes its kit with it.
+		std::erase_if(kitsHeard, [](const auto& a_entry) { return !theirs.Knows(a_entry.first); });
+		std::erase_if(kitsShown, [](const auto& a_entry) { return !kitsHeard.contains(a_entry.first); });
 		if (theirs.Size() == 0) {
 			unplacedWhy.clear();  // none left to have no copy (`net status` counts these)
 			return;
@@ -2785,6 +3181,7 @@ namespace Spawns
 		const auto us = SpotOf(player);
 		int        placedNow = 0;
 		RaiseCopies(now);
+		KeepCompanionCopies(now);
 		unrunEnded += static_cast<std::uint32_t>(theirs.EndGraces(now));  // nobody took them back: over, and their copies go below
 		for (const auto id : theirs.Ids()) {
 			const auto copy = theirs.Find(id);
@@ -3071,6 +3468,12 @@ namespace Spawns
 		shareSettle.Clear();
 		calmHeldNoted.clear();
 		settlersHeldNoted.clear();
+		ledOffered.clear();  // the loaded world's ids name other NPCs
+		ledHeldNoted.clear();
+		ledMissNoted.clear();
+		madeOffered.clear();
+		madeHeldNoted.clear();
+		companionCopies.clear();
 		piecesNoted.clear();
 		pendingStops.clear();  // a quest of the world left behind
 		pendingSweeps.clear();
@@ -3088,6 +3491,7 @@ namespace Spawns
 		const auto released = ours.Ids();
 		ours.Clear();
 		ownFrames.clear();
+		kitsSent.clear();
 		if (LocalPlayer() == 0) {
 			return;
 		}
@@ -3132,6 +3536,9 @@ namespace Spawns
 		raises.Clear();
 		ours.Clear();
 		ownFrames.clear();
+		kitsSent.clear();
+		kitsHeard.clear();
+		kitsShown.clear();
 		oursThere.clear();
 		keptClear.clear();
 		killedHere.clear();
@@ -3156,6 +3563,12 @@ namespace Spawns
 		shareSettle.Clear();
 		calmHeldNoted.clear();
 		settlersHeldNoted.clear();
+		ledOffered.clear();
+		ledHeldNoted.clear();
+		ledMissNoted.clear();
+		madeOffered.clear();
+		madeHeldNoted.clear();
+		companionCopies.clear();
 		piecesNoted.clear();
 		pendingStops.clear();
 		pendingSweeps.clear();
@@ -3184,19 +3597,104 @@ namespace Spawns
 		}
 	}
 
+	std::string DescribeShare(std::uint32_t a_ref)
+	{
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+		const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+		if (!actor) {
+			return "error: no such actor";
+		}
+		const auto local = actor->GetFormID();
+		const auto process = actor->currentProcess;
+		bool       high = false;
+		if (const auto lists = RE::ProcessLists::GetSingleton()) {
+			for (const auto& handle : lists->highActorHandles) {
+				if (handle.get().get() == actor) {
+					high = true;
+					break;
+				}
+			}
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const bool mayFollow = !actor->IsDead(false) && !NpcSync::IsOurCompanion(actor);
+		const auto followedRun = mayFollow ? FollowedRadiantOf(actor) : 0u;
+		auto       encounter = mayFollow ? EncounterOf(actor) : AliasKey{};
+		const bool encounterRuns = encounter.quest != 0 && QuestRunningHere(encounter.quest);
+		const auto ownedRadiant = mayFollow && (encounter.quest == 0 || !encounterRuns) ? OwnedRadiantOf(actor) : 0u;
+		const auto settlerBench = player && mayFollow && (encounter.quest == 0 || !encounterRuns) && ownedRadiant == 0 ? WorkshopSync::SettlerBenchToShare(*actor) : 0u;
+		const auto look = LedFactsOf(actor, player);
+		const auto& f = look.facts;
+		const bool fights = player && OursToShare(actor, player);
+		const auto made = MadeFactsOf(actor, player);
+		const bool noOther = !encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !(mayFollow && LedCreatures::Led(f));
+		const auto madeVerdict = player && noOther ? MadeCompanions::Decide(made, madeOffered.size()) : MadeCompanions::Verdict::kNo;
+		const bool madeWaits = madeVerdict == MadeCompanions::Verdict::kWait && !madeOffered.contains(local);
+		const bool madeOne = madeVerdict != MadeCompanions::Verdict::kNo && !madeWaits;
+		const auto base = BaseToPlace(actor);
+		// The first of Share's returns it would take now, in Share's order (nothing here changes anything).
+		std::string_view gate = "offered";
+		if (actor->IsPlayerRef() || Puppets::IsRegistered(actor) || Puppets::IsPuppet(actor)) {
+			gate = "a player or a stand-in";
+		} else if (actor->IsDeleted() || actor->IsDisabled()) {
+			gate = "deleted or disabled";
+		} else if (!actor->Get3D() || !actor->GetParentCell()) {
+			gate = "no 3D or no cell";
+		} else if (!Protocol::IsSpawnRef(local)) {
+			gate = "no runtime NPC (a plugin's: NpcSync mirrors it)";
+		} else if (theirs.IdOf(local) != 0) {
+			gate = "our copy of a friend's spawn";
+		} else if (LocalPlayer() == 0) {
+			gate = "not in a session";
+		} else if (Leaving(local)) {
+			gate = "leaving";
+		} else if (AwaitsFollowRemoval(actor)) {
+			gate = "awaits its removal (a followedRun run's)";
+		} else if (ours.IdOf(local) == 0 && WorkshopSync::PieceActor(*actor) != BuiltWalk::ActorPiece::kNo) {
+			gate = "a workshop piece";
+		} else if (followedRun != 0) {
+			gate = "a followedRun radiant's";
+		} else if (encounter.quest != 0 && (EncounterRuns::Follows(encounter.quest) || encounters.IsStopped(encounter.quest, Clock::now()))) {
+			gate = "a followedRun or stopped encounter's";
+		} else if (yielding.contains(local)) {
+			gate = "yielding to a friend's twin";
+		} else if (ours.IdOf(local) != 0) {
+			gate = "shared already";
+		} else if (madeWaits) {
+			gate = "a companion made at run time, waiting for a place";
+		} else if (!player || (!encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !LedCreatures::Led(f) && !madeOne && !fights)) {
+			gate = "calm and no rule's (not shared)";
+		} else if (SpawnBook::ShareBlock(base, Placeable(SpotOf(actor))) != SpawnBook::Block::kNone) {
+			gate = "blocked (no base or no place)";
+		}
+		return std::format(
+			"share {:08X} gate='{}' high={} level={} spawnId={:08X} copyOf={:08X} followedRadiant={:08X} encounter={:08X}{} ownedRadiant={:08X} settlerBench={:08X} fights={} "
+			"base={:08X} led: links={} leader={:08X} creature={} vertibird={} leaderRunHere={} leaderNear={} ledFails='{}' ledOurs={} "
+			"made: current={} been={} canBe={} madeOurs={}",
+			local, gate, high, process ? static_cast<int>(process->processLevel) : -1, ours.IdOf(local), theirs.IdOf(local), followedRun, encounter.quest,
+			encounter.quest != 0 && !encounterRuns ? "(not running)" : "", ownedRadiant, settlerBench, fights, base, look.links, look.leader, f.creature, f.vertibird,
+			f.leaderRunHere, f.leaderNear, LedCreatures::Failing(f), ledOffered.size(), made.current, made.been, made.canBe, madeOffered.size());
+	}
+
 	std::string Describe()
 	{
-		return std::format("spawns: ours={} theirs={} copies={} reported={} granted={} refused={} received={} placed={} placeFailed={} discarded={} keptThroughSaves={}/{} lost={} killed={}/{} kills: killsTried={} killsLifted={} killsWaiting={} killsGivenUp={} frames: ours={} reported={} placed={} moved={} taken={} unloaded={} back={} oursThere={}/{} keptClear={}/{} npcOursThere={} copiesRolled={}/{} absent={}/{} unrunKept={} unrunEnded={} questActors: paired={} pairs={} unpairs={} keyed={} twinsHeld={} restored={} spotPairs={} yields={} keyTakenPlain={}", ours.Size(),
-			theirs.Size(), theirs.PlacedCount(), reported, granted, refused, received, copiesPlaced, placeFailed, copiesDiscarded, keptThroughSaves, framesKeptThroughSaves, copiesLost, copiesKilled, oursKilled, killsTried, protectionsLifted, pendingKills.Size(), killsGivenUp, ownFrames.size(), framesReported,
+		return std::format("spawns: ours={} theirs={} copies={} reported={} granted={} refused={} received={} placed={} placeFailed={} discarded={} keptThroughSaves={}/{} lost={} killed={}/{} kills: killsTried={} killsLifted={} killsWaiting={} killsGivenUp={} killsStoodUp={} frames: ours={} reported={} placed={} moved={} taken={} unloaded={} back={} oursThere={}/{} keptClear={}/{} npcOursThere={} copiesRolled={}/{} absent={}/{} unrunKept={} unrunEnded={} questActors: paired={} pairs={} unpairs={} keyed={} twinsHeld={} restored={} spotPairs={} yields={} keyTakenPlain={}", ours.Size(),
+			theirs.Size(), theirs.PlacedCount(), reported, granted, refused, received, copiesPlaced, placeFailed, copiesDiscarded, keptThroughSaves, framesKeptThroughSaves, copiesLost, copiesKilled, oursKilled, killsTried, protectionsLifted, pendingKills.Size(), killsGivenUp, killsStoodUp, ownFrames.size(), framesReported,
 			frameCopiesPlaced, frameCopiesMoved, frameCopiesTaken, copiesUnloaded, copiesBack, oursThere.size(), frameCopiesWithheld, keptClear.size(), frameCopiesKeptClear, npcCopiesWithheld, copiesRolled, copiesNotRolled, absentBooked, absentNoBase.size(), unrunKept, unrunEnded,
 			paired.size(), pairs, unpairs, keyedReported, twinsHeld, rollsRestored, spotPairs, yields, keyTakenPlain) +
-		       std::format(" encounters: runs={} shared={} calm={} calmHeld={} received={} stopped={} stopsWaited={} removed={} over={} sharedOn={} theirsOver={} kindsVetoed={} hurt={} followRemoved={} followKept={} followWaited={} followDisabled={} radiantActors={} settle={}/{}/{}", encounters.Size(), encountersShared, calmOffered.size(), calmHeld,
+		       std::format(" encounters: runs={} shared={} calm={} calmHeld={} received={} stopped={} stopsWaited={} removed={} over={} sharedOn={} theirsOver={} kindsVetoed={} hurt={} followRemoved={} followKept={} followWaited={} followDisabled={} radiantActors={} settle={}/{}/{} rejoinStops={}", encounters.Size(), encountersShared, calmOffered.size(), calmHeld,
 			   encountersReceived, encountersStopped, stopsWaited, actorsRemoved, encountersOver, sharedOn, theirsOver, kindsVetoed, runsHurt, followRemoved, followKept, followWaited, followDisabledCount, radiantActorsShared, shareSettle.Size(),
-			   shareSettle.Begun(), shareSettle.Expired()) +
+			   shareSettle.Begun(), shareSettle.Expired(), rejoinStops) +
 		       // The host's game's settlers (SettlerSpawns.h). Every field's name is this segment's own: the rig reads a field by its name.
 		       std::format(" settlers: settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", ours.Settlers(), settlersShared, settlersHeld,
 			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept) +
 		       std::format(" corpsesLeft={} corpsesHeld={}", corpsesLeft, corpsesHeld) +  // dead copies handed to our game as corpses (LeaveCorpse)
+		       // Our creatures that walk with an NPC our game runs (LedCreatures.h): shared now, shared so far, held for want of a place.
+		       std::format(" led: ledOurs={} ledShared={} ledHeld={}", std::ranges::count_if(ledOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), ledShared, ledHeld) +
+		       // Our companions made at run time (MadeCompanions.h), as the led ones; friends' ones with a copy here, and how often one was blocked.
+		       std::format(" made: madeOurs={} madeShared={} madeHeld={} madeTheirs={} madeBlocked={}",
+			       std::ranges::count_if(madeOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), madeShared, madeHeld, companionCopies.size(), companionCopiesBlocked) +
+		       // The pieces on shared frames (FrameKit.h). Every field's name is this segment's own.
+		       std::format(" kits: kitsSent={} kitsHeard={} kitsFilled={} kitsAlreadyOn={}", kitsSentCount, kitsHeardCount, kitsFilled, kitsAlreadyOn) +
 		       Unplaced() + " " + FrameLoans::Describe();
 	}
 }

@@ -21,6 +21,8 @@
 //                                                       00A00000; give each flooding bot its own) killed, looted
 //                                                       (one taken from each), picked up or claimed, 10 a send (300 a second;
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
+//           [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recorded path instead of the circle,
+//                               Replay.h; with offset, moved so it starts at --x --y --z)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
@@ -30,17 +32,21 @@
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
+#include "Replay.h"
 
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <numbers>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -102,6 +108,11 @@ int main(int argc, char* argv[])
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150, pitch = 0;
 	int           seconds = 0;  // 0 = run until killed
 	bool          jump = false;  // jump once during each standing phase
+	// --replay: a recorded path sent in place of the circle (Replay.h)
+	std::vector<Replay::Sample> replay;
+	bool                        replayLoop = false;
+	bool                        replayOffset = false;
+	bool                        replayToldDone = false;
 	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it twice a second while standing
 	int           statusHealth = 100;
 	bool          statusDowned = false;
@@ -296,6 +307,20 @@ int main(int argc, char* argv[])
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
 		} else if (key == "--rejoin-loop") {
 			ok = ParseNumber(value, rejoins) && rejoins >= 0;
+		} else if (key == "--replay") {
+			std::ifstream file{ std::string(value), std::ios::binary };
+			std::stringstream text;
+			text << file.rdbuf();
+			auto parsed = Replay::Parse(text.str());
+			if (!file || !parsed.error.empty()) {
+				std::cerr << "replay " << value << ": " << (file ? parsed.error : "can't be read") << '\n';
+				return 2;
+			}
+			replay = std::move(parsed.samples);
+		} else if (key == "--replay-loop") {
+			replayLoop = value == "1";
+		} else if (key == "--replay-offset") {
+			replayOffset = value == "1";
 		} else {
 			ok = false;
 		}
@@ -660,6 +685,25 @@ int main(int argc, char* argv[])
 			state.speed = walking ? walkSpeed : 0.0f;
 			// ActorState::moveMode: 0x01 forward, 0x40 walking, 0x80 running.
 			state.moveMode = walking ? (walkSpeed > 200.0f ? 0x81 : 0x41) : 0;
+			// --replay: the recording's sample instead of the circle, the whole of it (flags too: a recorded jump is its own)
+			if (!replay.empty()) {
+				const auto playedMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count());
+				const auto s = *Replay::At(replay, playedMs, replayLoop);
+				const auto& first = replay.front();
+				state.x = replayOffset ? cx + (s.x - first.x) : s.x;
+				state.y = replayOffset ? cy + (s.y - first.y) : s.y;
+				state.z = replayOffset ? cz + (s.z - first.z) : s.z;
+				state.heading = s.headingDeg * std::numbers::pi_v<float> / 180.0f;
+				state.speed = s.speed;
+				state.moveMode = s.moveMode;
+				state.flags = s.flags;
+				state.direction = s.direction;
+				state.pitch = Protocol::PackPitch(s.pitchDeg);
+				if (!replayToldDone && Replay::Done(replay, playedMs, replayLoop)) {
+					replayToldDone = true;
+					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
+				}
+			}
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);

@@ -1,6 +1,9 @@
 #include "game/Rolls.h"
+#include "game/ConsoleQueue.h"
 #include "game/LeveledEntries.h"
 #include "game/SaveGuard.h"
+
+#include "MainThread.h"
 
 #include <array>
 #include <format>
@@ -14,6 +17,33 @@ namespace Rolls
 	namespace
 	{
 		using NpcRoll::Templates;
+
+		// A roll's faction changes, made here and now with the engine's own Actor::AddToFaction (+C8F9F0, ID 2230113) and
+		// RemoveFromFaction (+C8FB70, ID 2230115): all the console's addtofaction (+5D3630, ID 2204848) and removefromfaction
+		// (+5D36E0, ID 2204849) do with an actor, in their call. Those commands, queued, ran in the walk of the console queue
+		// after this frame's work and the frame's game update (ConsoleQueue), so the vendor cache forgotten right after them
+		// (ForgetVendorCache) could be worked out again from the factions before. Off the main thread, still the console.
+		void AddToFaction(RE::Actor* a_actor, std::uint32_t a_faction, std::int8_t a_rank)
+		{
+			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
+			if (!MainThread::IsMain() || !faction) {
+				ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} {}", a_actor->GetFormID(), a_faction, static_cast<int>(a_rank)));
+				return;
+			}
+			static REL::Relocation<void (*)(RE::Actor*, RE::TESFaction*, std::int32_t)> add{ REL::ID(2230113) };
+			add(a_actor, faction, a_rank);
+		}
+
+		void RemoveFromFaction(RE::Actor* a_actor, std::uint32_t a_faction)
+		{
+			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
+			if (!MainThread::IsMain() || !faction) {
+				ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", a_actor->GetFormID(), a_faction));
+				return;
+			}
+			static REL::Relocation<void (*)(RE::Actor*, RE::TESFaction*)> remove{ REL::ID(2230115) };
+			remove(a_actor, faction);
+		}
 
 		constexpr std::size_t MAX_REACH_CACHED = 256;
 		std::unordered_map<std::uint32_t, NpcRoll::Reach> reaches;
@@ -378,7 +408,7 @@ namespace Rolls
 	{
 		for (const auto& [id, factions] : savedVendor) {
 			for (const auto faction : factions) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removefromfaction {:08X}", id, faction).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", id, faction));
 			}
 			if (const auto form = RE::TESForm::GetFormByID(id)) {
 				ForgetVendorCache(form->As<RE::Actor>());
@@ -392,7 +422,7 @@ namespace Rolls
 	{
 		for (const auto& [id, factions] : vendorGiven) {
 			for (const auto faction : factions) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removefromfaction {:08X}", id, faction).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", id, faction));
 			}
 			if (const auto form = RE::TESForm::GetFormByID(id)) {
 				ForgetVendorCache(form->As<RE::Actor>());
@@ -513,7 +543,7 @@ namespace Rolls
 			REX::INFO("Rolls: {:08X} is level {} now (player {}'s: {}), {}", a_actor->GetFormID(), LevelOf(a_actor), a_theirs.playerId, a_theirs.level, ToughnessOf(a_actor));
 		}
 		for (const auto& entry : a_plan.add) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.addtofaction {:08X} {}", a_actor->GetFormID(), entry.faction, static_cast<int>(entry.rank)).c_str());
+			AddToFaction(a_actor, entry.faction, entry.rank);
 			if (a_plan.vendor) {
 				vendorGiven[a_actor->GetFormID()].insert(entry.faction);
 				REX::INFO("Rolls: {:08X} is put in vendor faction {:08X} (rank {}): player {}'s game has it in a store", a_actor->GetFormID(), entry.faction, static_cast<int>(entry.rank), a_theirs.playerId);
@@ -521,7 +551,7 @@ namespace Rolls
 			++commands;
 		}
 		for (const auto faction : a_plan.remove) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.removefromfaction {:08X}", a_actor->GetFormID(), faction).c_str());
+			RemoveFromFaction(a_actor, faction);
 			if (a_plan.vendor) {
 				vendorGiven[a_actor->GetFormID()].erase(faction);
 				REX::INFO("Rolls: {:08X} is taken out of vendor faction {:08X}: player {}'s game has it out of a store", a_actor->GetFormID(), faction, a_theirs.playerId);

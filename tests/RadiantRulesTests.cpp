@@ -355,10 +355,10 @@ TEST("radiants: the Brotherhood's escort goes home (the squire's 45, the scribe'
 	// stays with the owner), and reports the rest (the dungeon cleared, the reward) as any shared radiant's.
 	CHECK(!Reports(BOSR03, 45, false));
 	CHECK(!Reports(BOSR04, 65, false));
-	for (const std::uint16_t stage : { 20, 25, 30, 40, 50, 255 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 25, 30, 40, 50, 255 }) {
 		CHECK(Reports(BOSR03, stage, false));
 	}
-	for (const std::uint16_t stage : { 10, 30, 40, 50, 60, 70, 80, 255 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 30, 40, 50, 60, 70, 80, 255 }) {
 		CHECK(Reports(BOSR04, stage, false));
 	}
 	// The other jobs with actors made at runtime have no such stage.
@@ -447,7 +447,7 @@ TEST("radiants: an attack the host already ended is never fought again in the fr
 {
 	using Stages = std::vector<std::uint16_t>;
 	// The host's end of it is taken here (its 130 never is): the session over before the turn-in, the attack is over here too.
-	for (const std::uint16_t ended : { ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
+	for (const std::uint16_t ended : std::initializer_list<std::uint16_t>{ ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
 		CHECK(!ResumesAttackClock(Stages{ 10, 20, 50, 100, 70, ended }));        // the player had arrived
 		CHECK(!ResumesAttackClock(Stages{ 10, 20, 50, 100, 120, ended }));       // the defences built
 		CHECK(!ResumesAttackClock(Stages{ 10, 20, 50, 100, 70, 120, ended }));
@@ -535,7 +535,7 @@ TEST("radiants: a held job's settlers given back recheck the count only on a run
 	CHECK(!SettlersRecheck(false, Stages{ 10, 20, 50, 100, 70 }));
 	CHECK(!SettlersRecheck(false, Stages{}));
 	// Begun or over here: a recheck could fail a job already won or lost.
-	for (const std::uint16_t ended : { ATTACK_STARTED, ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
+	for (const std::uint16_t ended : std::initializer_list<std::uint16_t>{ ATTACK_STARTED, ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
 		CHECK(!SettlersRecheck(true, Stages{ 10, 20, 50, 100, 70, ended }));
 	}
 	CHECK(ATTACK_WORKSHOP_ALIAS == 9);
@@ -607,16 +607,16 @@ TEST("radiants: the attack's start and its damage roll are never taken from the 
 		CHECK(!Takes(quest, ATTACK_STARTED));
 		CHECK(!Takes(quest, 300));
 		// The offer, the take, the defences built, the attackers dead, the failure and the reward come from the host.
-		for (const std::uint16_t stage : { 10, 20, 50, 70, 100, 120, 150, 200, 290, 310, 400, 450, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 20, 50, 70, 100, 120, 150, 200, 290, 310, 400, 450, 500 }) {
 			CHECK(Takes(quest, stage));
 		}
 		// A friend's arrival never starts the host's attack's clock, and a friend's own count never ends it: the host's.
-		for (const std::uint16_t stage : { ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
 			CHECK(!Reports(quest, stage, false));
 			CHECK(Reports(quest, stage, true));
 		}
 		// The rest is reported by whoever reaches it: the defences built, the reward (either player's turn-in).
-		for (const std::uint16_t stage : { 50, 100, 120, 150, 400, 450, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 50, 100, 120, 150, 400, 450, 500 }) {
 			CHECK(Reports(quest, stage, false));
 		}
 		// Never run again here (never stopped for a friend's run, never hollow), so not listed with those that aren't.
@@ -631,14 +631,14 @@ TEST("radiants: Far Harbor's settlement attacks follow Preston's stage rules by 
 	for (const auto quest : FAR_HARBOR) {
 		CHECK(!Takes(COAST, quest, ATTACK_STARTED));
 		CHECK(!Takes(COAST, quest, 300));
-		for (const std::uint16_t stage : { 10, 20, 50, 70, 100, 110, 120, 200, 290, 310, 400, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 20, 50, 70, 100, 110, 120, 200, 290, 310, 400, 500 }) {
 			CHECK(Takes(COAST, quest, stage));
 		}
-		for (const std::uint16_t stage : { ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
 			CHECK(!Reports(COAST, quest, stage, false));
 			CHECK(Reports(COAST, quest, stage, true));
 		}
-		for (const std::uint16_t stage : { 50, 100, 110, 120, 400, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 50, 100, 110, 120, 400, 500 }) {
 			CHECK(Reports(COAST, quest, stage, false));
 		}
 		CHECK(Restarts(COAST, quest));
@@ -2699,7 +2699,7 @@ TEST("radiants: every Rogue Robot job's owner's stage is held in a follower's ga
 			CHECK((stage == 20 || stage == 40));
 			CHECK(StageRules::IsEach(StageRules::File::kRobot, quest, stage));
 		}
-		for (const std::uint16_t plain : { std::uint16_t{ 10 }, std::uint16_t{ 200 }, std::uint16_t{ 500 }, STOP_REARM }) {
+		for (const std::uint16_t plain : std::initializer_list<std::uint16_t>{ std::uint16_t{ 10 }, std::uint16_t{ 200 }, std::uint16_t{ 500 }, STOP_REARM }) {
 			CHECK(!StageRules::IsEach(StageRules::File::kRobot, quest, plain));
 		}
 	}

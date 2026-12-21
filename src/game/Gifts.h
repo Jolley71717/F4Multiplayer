@@ -22,11 +22,15 @@ namespace Gifts
 	// We were welcomed as a_playerId; a_rule: the host's bContainerGifts.
 	void OnWelcome(std::uint32_t a_playerId, bool a_rule);
 
-	// The server's messages about gifts (a drop with a holder; a loose drop's are Drops'). OnGone: false when the drop is no
-	// gift we know of (Drops' to handle).
-	void OnPlaced(const Protocol::DroppedItem& a_drop);
+	// The server's messages about gifts (a drop with a holder; a loose drop's are Drops'). OnPlaced: false when the drop is
+	// Drops' to handle (a loose one, a gift whose container went among them, unless our take of it waits: Claiming). OnGone:
+	// false when the drop is no gift we know of (Drops' to handle).
+	bool OnPlaced(const Protocol::DroppedItem& a_drop);
 	bool OnGone(const Protocol::DropGone& a_gone);
 	void OnList(const Protocol::DropList& a_list);
+
+	// Our take of the gift waits for its answer: the drop is ours to settle, even lying loose (Session keeps it from Drops).
+	[[nodiscard]] bool Claiming(std::uint32_t a_dropId);
 
 	// Every frame while welcomed and in the game.
 	void Frame();
@@ -50,6 +54,12 @@ namespace Gifts
 
 	// Whether this thread is making one of Gifts' own inventory changes (WorldSync's ContainerWatcher leaves them out).
 	[[nodiscard]] bool Applying();
+
+	// Main thread: a_ref, a container, is about to go from our world, or to have what it holds moved out (our copy of a
+	// friend's built piece deleted, our own piece scrapped at a friend's request, a piece of the world a friend scrapped): if
+	// our view shows it, our copies of the gifts in it leave it first, so none of them goes with what it holds (to our
+	// player's pockets, or to a workbench).
+	void ContainerGoing(std::uint32_t a_ref);
 
 	// Main thread: a weapon or armor our player puts in a_holder is given (the host's rule on, and a gift's place): WorldSync
 	// says no "stays in your game only" hint for it.

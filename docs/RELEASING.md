@@ -10,7 +10,11 @@ A version is first published as a GitHub pre-release tagged `vX.Y.Z-rcN`. Player
 early can run it and say whether it holds. In this order:
 
 1. Write `dist/RELEASE-X.Y.Z-rcN.md` and commit it: the rc's commit carries its notes. For a new
-   version's first rc, `set_version` in `xmake.lua` is bumped to X.Y.Z in the same commit.
+   version's first rc, `set_version` in `xmake.lua` is bumped to X.Y.Z in the same commit. The notes
+   become the release page, so they end with the line
+   `[Code signing policy](https://github.com/Jolley71717/F4Multiplayer#code-signing-policy)` (SignPath
+   Foundation's terms). `tools/package.ps1` refuses an rc whose notes lack it, and `tools/promote.ps1`
+   refuses a release's `dist/RELEASE-X.Y.Z.md` without it.
 2. Package that commit on GitHub, with the Package workflow (`.github/workflows/package.yml`, owner only):
    `gh workflow run package.yml -f ref=<commit> -f label=rcN` (or Actions > Package > Run workflow; it runs
    only from main, the default). The ref must be on `main`; a tag `vX.Y.Z-rcN` works too, and must then match
@@ -128,6 +132,30 @@ same NPCs, and the two games' health must agree, never rise, and survive a pause
 `tools/rig/backup.sh` saves and restores the ini and session files on both machines. Nothing about a person or a
 machine is in the repository: the rig's own folder holds `rig.conf` (see `tools/rig/env.sh`).
 
+A rig run lost a VM save twice in a week: a fast-travel autosave, then the game's timed autosave (made when the Pip-Boy
+opens once `fAutosaveEveryXMins` has passed), took the Autosave slot of an older save, and no copy existed. So
+`backup.sh save` also copies the slots the game writes on its own, every `Autosave*` and `Quicksave*` (.fos and .f4se)
+in each machine's Saves folder (`HOST_SAVES`, `VM_SAVES` in `env.sh`), with a hash list, and lists every save there by
+name, size and time (all of them, since a slot's rotation deletes the oldest). `backup.sh check` names each save that is
+new, changed or missing against that list; a changed or missing save is a failure the run reports. `backup.sh restore`
+puts back the VM's missing or changed slot files and moves any new VM autosave into `C:\F4MP\rig-<name>-saves` on the
+VM; it never deletes a save. The host's Saves folder is the user's own: the rig only copies from it and reports what
+differs there, and never writes, moves or deletes anything in it. `bash tools/rig/backup.sh selftest` checks the
+comparison with no game.
+
+Every run also turns the game's own autosaves off in both games' memory, right after each game is up and before any
+menu opens: `fAutosaveEveryXMins:SaveGame` to 99999 and `bSaveOnTravel`, `bSaveOnWait`, `bSaveOnRest` and
+`bSaveOnPause` (`[MAIN]`) to 0, by console `setini` (`rig_autosave_off` in `env.sh`; each is sent by its bare name
+too, since the game's Prefs collection keys `bSaveOnTravel` with no section). Nothing is written to an ini file. The
+start helpers do it, so no script has to remember: `rig_start` (`guard.sh`) at the start of `smoke.sh`, `hits.sh`,
+`trace.sh run` and `cleanup.sh run`; `repro/lib.sh` as a repro script sources it (`repro_autosave_off`); and
+`steps.sh` after each restart or `rig.sh join` (`_autosave_off_after`). A setting the dev channel refuses stops the
+run (a set-up fault inside a step, VOID for a repro). The dev channel reads no ini setting back; the plugin logs the
+`bSaveOnTravel` it reads at each teleport ("Save: the game's travel autosave setting is ..."), and `backup.sh check`
+is the proof. That line matters: the plugin itself asks for an autosave after a teleport, a console `coc` included,
+while it reads that setting as on (`src/game/AutoSave.cpp`). Fast travel and load-door steps stay off the rig until a run proves that no save changes: a console
+`setini` of `bSaveOnTravel:MAIN` did not stop the fast-travel autosave on the VM.
+
 The bug repros in `tools/rig/repro` (one script a bug, ending in `REPRO: YES`, `NO` or `VOID`) share
 `tools/rig/repro/lib.sh`, which ends a run that is testing nothing as VOID (never a pass, exit 2) instead of letting it
 hold the rig for minutes. `scene_live <label> <seconds> <check...>` is the scene gate: the run names what must happen
@@ -208,12 +236,37 @@ verdict=PASS
    repository secret `NEXUSMODS_API_KEY`, the maintainer's personal API key from
    https://www.nexusmods.com/settings/api-keys. Nexus still scans the upload before it can be downloaded.
 
+## Closing shipped issues
+
+A GitHub issue closes when its fix has shipped in a final release (`vX.Y.Z`, never an rc), not when the fix
+merges. `tools/close-shipped-issues.ps1 -Tag vX.Y.Z` does it (a dry run; `-Apply` comments and closes):
+
+- A fix PR is a merged PR whose title or body says "Fix for", "Fixes", "Fixed", "Closes" or "Resolves" and then
+  `#N`. A bare mention is not a fix.
+- An open issue is closed when a fix PR's merge commit is an ancestor of the tag and no fix PR for it is still
+  open. A PR merged into another branch counts once main, and so the tag, holds it. An issue whose fix shipped in an
+  earlier final tag but is still open is closed too, naming the first final tag that holds it.
+- The comment names the version ("Fixed in X.Y.Z (GitHub and Nexus). Please update, and reopen this or file a new
+  report if it still happens.") and the issue closes as completed. The text is `$CommentTemplate` at the top of the
+  script. The run ends with a summary of what it closed and what it skipped, and why.
+
+`tools/promote.ps1` runs it with `-Apply` at its end, but only once the GitHub release exists; it prints the commands
+that publish the release, so run `tools\close-shipped-issues.ps1 -Tag vX.Y.Z -Apply` after them if promote warned that
+the release was not published yet. `-NoIssueClose` skips the step; a failure in it only warns.
+
+So PRs should link their issue with "Fix for #N". GitHub does not auto-close on that wording, so the issue stays open
+until the release ships. "Fixes #N" (and "Closes", "Resolves") closes the issue at the merge into main, which is too
+early.
+
 ## The 1.0 branch
 
 Until 1.0 ships, two lines of work run side by side.
 
-- `main` holds what can go out in the next 0.29.x patch: bug fixes that change neither the protocol
+- `main` holds what can go out in the next patch: bug fixes that change neither the protocol
   (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
+  The exception is a change the maintainer picks for a minor release from `main` before 1.0, such as 0.31.0's
+  raised sync limits (mods passed the old ones, and each cut lost something silently). It gets a minor version, so
+  games of the old minor version never join, and it goes through the rc, gate and soak like any minor release.
 - `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
   target `next-1.0` and get the same review and rig test as those for `main`.
 
@@ -223,6 +276,8 @@ Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `ne
 (rc, gate, soak) and then becomes `main`.
 
 ## Notes for testers (put in every rc's notes)
+
+(After these, every rc's and release's notes end with the code signing policy line, step 1 above.)
 
 - Install a crash logger (Buffout 4 or Addictol) before testing, or a crash leaves nothing to read.
 - Report with the plugin log (`Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`, or

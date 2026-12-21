@@ -551,7 +551,17 @@ _prefixes() {  # _prefixes <file> <level>: "Prefix xN" per distinct prefix, most
 FUZZ_LEDGER_LINE="\] \[W\] WorldSync: the server's log ends at #[0-9]+; let go of [0-9]+ waiting container changes numbered past it"
 log_check() {  # log_check <who> <label>
 	local f e w a wf x=0 xs=""; f=$(log_delta_file "$1")
-	if [ ! -s "$f" ]; then fail_mod "$2 plugin log" "no new lines since the mark: the log was not read (or the game wrote nothing)"; return; fi
+	if [ ! -s "$f" ]; then
+		# A quiet game is not a log that was not read: the newest log was fetched, it is still the marked file at the marked
+		# size, and the game answers in the game. Then the step simply gave that game nothing to log (2026-12-14: the friend's
+		# game wrote nothing while the host's Codsworth walked his supply line in 1012.plan, and the run was a FAIL for it).
+		local now="$A_OUT/lognow-$1/0.log"
+		if [ -s "$now" ] && [ "$(head -1 "$now")" = "${MARK_FIRST[$1]}" ] && [ "$(stat -c %s "$now")" = "${MARK_SIZE[$1]:-x}" ] &&
+			dc "$1" status 2>/dev/null | grep -q 'ingame=true'; then
+			pass "$2 plugin log" "quiet: read, and the game wrote nothing since the mark while it stayed in the game"; return
+		fi
+		fail_mod "$2 plugin log" "no new lines since the mark: the log was not read (or the game wrote nothing)"; return
+	fi
 	hang_check "$1" "$f"   # each hang by name (its Hang lines are in the warning count below as well)
 	e=$(grep -cE '^\[[^]]*\] \[[^]]*\] \[E\] ' "$f")
 	a=$(grep -ciE 'assert(ion)? (failed|failure)|ASSERT:|assertion failed' "$f")
@@ -972,6 +982,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	has "channel: the log's errors are a FAIL with a no-answer state present" "$o" $'FAIL\tb1\tend vm plugin log errors\t1 new [E] line(s)'; has "channel: ... its asserts" "$o" $'FAIL\tb1\tend vm plugin log asserts\t1 line(s)'
 	has "channel: ... and its privacy scan" "$o" $'FAIL\tb1\tend vm privacy: Steam ids\t'; hasnt "channel: ... none of them a rig fault" "$o" "rig fault (channel)"
 	o=$(brk 'log_delta_file() { echo "'"$d/none.txt"'"; }; calls 1; na vm; log_check vm "end vm" >/dev/null; cat "$A_RESULTS"'); has "channel: a log that could not be read is a FAIL too" "$o" $'FAIL\tb1\tend vm plugin log\tno new lines'
+	# a quiet game: the log read, still the marked file at the marked size, the game in the game, passes; out of the game it fails
+	quiet='mkdir -p "$A_OUT/lognow-vm"; printf "first\nx\n" > "$A_OUT/lognow-vm/0.log"; MARK_FIRST[vm]=first; MARK_SIZE[vm]=8; log_delta_file() { : > "$A_OUT/q.txt"; echo "$A_OUT/q.txt"; };'
+	o=$(brk "$quiet"' dc() { echo "ingame=true cell=x"; }; log_check vm "walks vm" >/dev/null; cat "$A_RESULTS"'); has "quiet: a read log the game wrote nothing to, in the game, passes" "$o" $'PASS\tb1\twalks vm plugin log\tquiet'
+	o=$(brk "$quiet"' dc() { echo "ingame=false"; }; log_check vm "walks vm" >/dev/null; cat "$A_RESULTS"'); has "quiet: ... out of the game it is a FAIL" "$o" $'FAIL\tb1\twalks vm plugin log\tno new lines'
+	o=$(brk "$quiet"' MARK_SIZE[vm]=3; dc() { echo "ingame=true"; }; log_check vm "walks vm" >/dev/null; cat "$A_RESULTS"'); has "quiet: ... and so is a log whose size moved with no delta read" "$o" $'FAIL\tb1\twalks vm plugin log\tno new lines'
 	# a game that crashed is a crash: crash_verdict (steps.sh's own, with the two machines' listings stubbed) is a FAIL with a
 	# no-answer state present, and that game's channel faults are FAILs again (also one a re-run had set aside)
 	crash_list_host() { echo ok; echo "crash-1.log 5"; }; crash_list_vm() { echo ok; echo "crash-1.log 5"; echo "crash-9.log 7"; }; crash_events_host() { echo ok; }; crash_events_vm() { echo ok; }
@@ -1255,6 +1270,113 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	has "plain 10mm: ... and 1" "$o" "rc=1"
 	hasnt "plain 10mm: ... and not a FAIL of the mod" "$o" "VERDICT: FAIL"
 	rm -f "$P10_INV" "$P10_ROLLS" "$P10_LOG"
+	# ---- baseline.sh: the regression gate's gathering and diff on made-up runs (no game): every transition, each tolerance edge ----
+	( . "$RIG/baseline.sh" ) || { echo "FAIL baseline.sh does not source"; bad=1; }
+	. "$RIG/baseline.sh"
+	bl=$(mktemp -d); BL_TOL="$bl/test.tol"
+	printf '%s\n' '# a comment' 'lag_ms up 60 25   # abs 60 or 25 %' 'samples down 10 0' 'snapBacks up 2 50' 'warn_per_min up 2 50' 'crash_count up 0 0' \
+		'jitter_p95_pct up 10 30' 'frame_p99_ms up 0.5 50' 'inconclusive_max 1' > "$BL_TOL"
+	T=$'\t'
+	# bl_side_mk <side dir> <runplan rows> <sections> : a run folder as runplan.sh leaves it (results.tsv, sections.tsv)
+	bl_side_mk() { mkdir -p "$1/run"; printf '%s\n' "$2" > "$1/run/results.tsv"; printf '%s\n' "$3" > "$1/run/sections.tsv"; }
+	bl_rows() { local s=$1 r; shift; for r in "$@"; do printf '%s\n' "${r//|/$T}"; done; }   # "STATUS|section|name|reason" rows
+	A=$bl/base; B=$bl/cand
+	bl_side_mk "$A" "$(bl_rows x 'PASS|install|install|ok' 'PASS|join|same-pass|x' 'PASS|join|pass-fail|x' 'PASS|join|pass-warn|x' \
+		'FAIL|join|fail-pass|broke' 'FAIL|join|fail-warn|broke' 'FAIL|join|fail-fail|broke' 'WARN|join|warn-pass|w' 'WARN|join|warn-fail|w' \
+		'WARN|join|warn-warn|w' 'PASS|join|pass-rig|x' 'RIG|join|rig-pass|rig fault (setup)' 'PASS|join|pass-missing|x' \
+		'RIG|join|twice|rig fault (walk)' 'PASS|join|twice|made again' 'HEAL|join|healed|x' 'VOID|join|void-only|[was FAIL] x' \
+		'PASS|join|walkto FF001234|x' 'PASS|join|join plugin log warnings|none' 'WARN|join|join plugin log warnings|3 new [W] line(s): Puppets x3' \
+		'PASS|end|no crash|no new crash log on either machine' 'FAIL|put back|restore 0.29.10 DLL|x')" \
+		"$(printf 'install\t100\njoin\t120\nend\t5\nput back\t50')"
+	bl_side_mk "$B" "$(bl_rows x 'PASS|install|install|ok' 'PASS|join|same-pass|x' 'FAIL|join|pass-fail|it broke' 'WARN|join|pass-warn|w' \
+		'PASS|join|fail-pass|x' 'WARN|join|fail-warn|w' 'FAIL|join|fail-fail|broke' 'PASS|join|warn-pass|x' 'FAIL|join|warn-fail|f' \
+		'WARN|join|warn-warn|w' 'RIG|join|pass-rig|rig fault (channel)' 'PASS|join|rig-pass|x' \
+		'PASS|join|twice|x' 'PASS|join|walkto FF00ABCD|x' 'FAIL|join|new-fail|f' 'PASS|join|new-pass|x' \
+		'WARN|join|join plugin log warnings|15 new [W] line(s): Puppets x15' 'FAIL|end|no crash|new crash logs: host crash-1.log vm crash-2.log')" \
+		"$(printf 'install\t90\njoin\t120\nend\t5')"
+	# the scripts the steps ran: smoke's folder, a repro's verdict and jitter legs, the counters
+	bl_lag() { bl_rows x "PASS|movement both ways|movement $1: lag|$2 ms (at most 400)"; }
+	for s in A B; do
+		d=$bl/$s-smoke; mkdir -p "$d"
+		if [ $s = A ]; then { bl_lag c 400; bl_lag d 400; bl_lag e 100; bl_lag f 100; bl_lag g 300; } > "$d/results.tsv"
+		else { bl_lag c 500; bl_lag d 501; bl_lag e 160; bl_lag f 161; bl_lag g 100; } > "$d/results.tsv"; fi
+		bl_rows x 'PASS||perf after movement (host)|frames=3600 p50=0.20 p99=1.70 ms, ours_in_hitches=0' 'FAIL|movement both ways|sub-check|x' >> "$d/results.tsv"
+		w=$([ $s = A ] && echo "$A" || echo "$B")
+		printf 'smoke run folder: %s\nVERDICT: x\n' "$d" > "$w/run/run-movement-120000.txt"
+		touch -d '2026-12-13 12:00:00' "$w/run/run-movement-120000.txt"
+		if [ $s = A ]; then j1=20; j2=30; v=NO; else j1=26; j2=41; v=YES; fi
+		printf '%s\n' "12:00:00 standin-jitter: movers 'vm'" '== vm moves, host watches: run (host: x | vm: y)' \
+			"  D drawn path (what is on screen): 400 frames | step speed off its 300 ms average (time-weighted): mean 5.0%, p95 $j1% | stalls 0%" \
+			'  D drawn path (what is on screen): 90 frames | step speed off its 300 ms average (time-weighted): mean 9.0%, p95 99% | an NPC' \
+			'== vm moves, host watches: sprint (host: x | vm: y)' \
+			"  D drawn path (what is on screen): 300 frames | step speed off its 300 ms average (time-weighted): mean 6.0%, p95 $j2% | x" \
+			"12:05:00 REPRO: $v - see report.txt" "12:05:00 logs and notes: $bl/$s-repro" > "$w/run/run-jitter-120100.txt"
+		mkdir -p "$bl/$s-repro"; echo report > "$bl/$s-repro/report.txt"
+		touch -d '2026-12-13 12:01:00' "$w/run/run-jitter-120100.txt"
+	done
+	printf '%s\n' 'COUNTER host snapBacks 1' 'COUNTER vm snapBacks 0' 'COUNTER host samples 100' 'COUNTER vm samples 100' 'COUNTER host extra 5' 'COUNTER host untol 1' > "$A/run/run-final-121000.txt"
+	printf '%s\n' 'COUNTER host snapBacks 3' 'COUNTER vm snapBacks 3' 'COUNTER host samples 90' 'COUNTER vm samples 89' 'COUNTER host untol 1' > "$B/run/run-final-121000.txt"
+	t "baseline: a run file's step" "$(bl_step_of /x/run-my-step.2-235959.txt) $(bl_step_of run-saves-120000.txt)" "my-step.2 saves"
+	bl_gather "$A"; bl_gather "$B"
+	t "baseline: gathered smoke's folder, then the repro's, in the run's order" "$(cd "$A/sub" && ls -d */ | tr -d / | tr '\n' ' ')" "01-movement 02-jitter "
+	bl_compare "$A" "$B" > "$bl/diff.tsv"
+	bk() { awk -F'\t' -v k="$1" '$3 == k { print $1; exit }' "$bl/diff.tsv"; }   # the kind of a key
+	for c in "same-pass SAME" "pass-fail REGRESSION" "pass-warn REGRESSION" "fail-pass FIXED" "fail-warn FIXED" "fail-fail STILL-FAILING" \
+		"warn-pass BETTER" "warn-fail REGRESSION" "warn-warn SAME" "pass-rig INCONCLUSIVE" "rig-pass INCONCLUSIVE" "pass-missing INCONCLUSIVE" \
+		"new-fail REGRESSION" "new-pass NEW" "twice SAME" "walkto <id> SAME" "no crash REGRESSION"; do
+		t "baseline: ${c% *}" "$(bk "join::${c% *}")$(bk "end::${c% *}")" "${c##* }"
+	done
+	t "baseline: install and put back are no checks" "$(grep -cE '::(install|restore)' "$bl/diff.tsv")" 0
+	t "baseline: HEAL and VOID are no checks" "$(grep -cE '::(healed|void-only)' "$bl/diff.tsv")" 0
+	t "baseline: a log check of both games is one check, its worst" "$(awk -F'\t' '$1 ~ /plugin log warnings$/ { print $3 }' "$A/checks.tsv")" WARN
+	t "baseline: a script's check is keyed by its plan step" "$(bk 'movement::movement both ways::sub-check')" STILL-FAILING
+	t "baseline: the repro's verdict NO -> YES" "$(bk 'jitter::repro verdict')" REGRESSION
+	t "baseline: lag at the abs edge (100 -> 160, 60 allowed)" "$(bk 'lag_ms[movement::movement both ways::movement e: lag]')" SAME
+	t "baseline: lag past the abs edge (100 -> 161)" "$(bk 'lag_ms[movement::movement both ways::movement f: lag]')" REGRESSION
+	t "baseline: lag at the rel edge (400 -> 500, 25 % = 100)" "$(bk 'lag_ms[movement::movement both ways::movement c: lag]')" SAME
+	t "baseline: lag past the rel edge (400 -> 501)" "$(bk 'lag_ms[movement::movement both ways::movement d: lag]')" REGRESSION
+	t "baseline: lag better by more than allowed (300 -> 100)" "$(bk 'lag_ms[movement::movement both ways::movement g: lag]')" IMPROVED
+	t "baseline: a down metric at its edge (100 -> 90)" "$(bk 'samples[host]')" SAME
+	t "baseline: a down metric past it (100 -> 89)" "$(bk 'samples[vm]')" REGRESSION
+	t "baseline: a count at its abs edge (1 -> 3, 2 allowed)" "$(bk 'snapBacks[host]')" SAME
+	t "baseline: a count from 0 past it (0 -> 3: 50 % of 0 is no room)" "$(bk 'snapBacks[vm]')" REGRESSION
+	t "baseline: warnings a minute (3 then 15 [W] in 120 s of steps)" "$(awk -F'\t' '$3 == "warn_per_min" { print $4, $5, $1 }' "$bl/diff.tsv")" "1.5 7.5 REGRESSION"
+	t "baseline: crash count (none, then two logs)" "$(awk -F'\t' '$3 == "crash_count" { print $4, $5, $1 }' "$bl/diff.tsv")" "0 2 REGRESSION"
+	t "baseline: jitter p95, the first D line of a leg (20 -> 26, 10 allowed)" "$(bk 'jitter_p95_pct[jitter: vm moves, run]')" SAME
+	t "baseline: jitter p95 past it (30 -> 41)" "$(bk 'jitter_p95_pct[jitter: vm moves, sprint]')" REGRESSION
+	t "baseline: frame p99 from smoke's perf row" "$(awk -F'\t' '$3 ~ /^frame_p99_ms\[/ { print $4, $5, $1 }' "$bl/diff.tsv")" "1.7 1.7 SAME"
+	t "baseline: a metric on one side only" "$(bk 'extra[host]')" MISSING
+	t "baseline: a metric with no tolerance" "$(bk 'untol[host]')" UNCHECKED
+	t "baseline: the gate" "$(tail -1 "$bl/diff.tsv")" "GATE: FAIL 13 regressions, 2 fixed, 3 inconclusive"
+	# the rerun of the inconclusive checks' steps: judged again from it where it has them
+	bl_side_mk "$A/rerun" "$(bl_rows x 'PASS|join|pass-rig|x' 'PASS|join|rig-pass|x')" "join${T}60"
+	bl_side_mk "$B/rerun" "$(bl_rows x 'PASS|join|pass-rig|x' 'FAIL|join|rig-pass|now it fails')" "join${T}60"
+	bl_compare "$A" "$B" > "$bl/diff2.tsv"
+	bk2() { awk -F'\t' -v k="$1" '$3 == k { print $1 "|" $6; exit }' "$bl/diff2.tsv"; }
+	t "baseline: rerun, PASS on both now" "$(bk2 join::pass-rig)" "SAME|after a rerun"
+	t "baseline: rerun, the candidate fails it" "$(bk2 join::rig-pass)" "REGRESSION|after a rerun: now it fails"
+	t "baseline: rerun, made on neither side" "$(bk2 join::pass-missing)" "INCONCLUSIVE|the rerun made it on neither side; not made by the candidate"
+	t "baseline: the gate after the rerun" "$(tail -1 "$bl/diff2.tsv")" "GATE: FAIL 14 regressions, 2 fixed, 1 inconclusive"
+	rm -rf "$A/rerun" "$B/rerun"
+	# the gate's other two reasons, and a pass
+	t "baseline: a build against itself, 1 inconclusive of 1 allowed" "$(bl_compare "$A" "$A" | tail -1)" "GATE: PASS 0 regressions, 0 fixed, 1 inconclusive"
+	X=$bl/x; Y=$bl/y; bl_side_mk "$X" "$(bl_rows x 'PASS|s|p1|x' 'PASS|s|p2|x' 'PASS|s|p3|x')" "s${T}60"; bl_side_mk "$Y" "$(bl_rows x 'RIG|s|p1|x' 'RIG|s|p2|x' 'PASS|s|p3|x')" "s${T}60"
+	t "baseline: more inconclusive than allowed" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 2 inconclusive (more than the 1 inconclusive allowed: too little was compared)"
+	bl_side_mk "$Y" "$(bl_rows x 'RIG|s|p1|x')" "s${T}60"; bl_side_mk "$X" "$(bl_rows x 'PASS|s|p1|x')" "s${T}60"; BL_TOL0=$BL_TOL; BL_TOL=$bl/none.tol; : > "$BL_TOL"
+	t "baseline: nothing compared" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 1 inconclusive (no check was made on both sides: nothing was compared)"
+	BL_TOL=$BL_TOL0
+	t "baseline: no run there" "$(bl_compare "$bl/nothing" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 0 inconclusive (no run in $bl/nothing)"
+	# compare, offline, as a command: its exit code and its report
+	o=$(BASELINE_TOL=$BL_TOL bash "$RIG/baseline.sh" compare "$A" "$B" --out "$bl/report.md"); t "baseline compare: exit 1 on a FAIL" "$?" 1
+	has "baseline compare: the verdict last" "$(tail -1 <<<"$o")" "GATE: FAIL 13 regressions"
+	has "baseline compare: the report's regressions" "$(cat "$bl/report.md")" "## Regressions: block the gate (13)"
+	has "baseline compare: a regression's reason" "$(cat "$bl/report.md")" "| REGRESSION | join | join::pass-fail | PASS | FAIL | it broke |"
+	o=$(BASELINE_TOL=$BL_TOL bash "$RIG/baseline.sh" compare "$A" "$A"); t "baseline compare: exit 0 on a PASS" "$?" 0
+	# the rerun's plan: the header and only the steps asked for
+	printf '%s\n' 'title t' 'cell X' '# a' 'step a' 'dc host x' 'step b -- b' 'dc host y' 'final' 'dc host z' > "$bl/p.plan"
+	t "baseline: the rerun plan" "$(bl_subplan "$bl/p.plan" b final | tr '\n' '|')" "title t|cell X|# a|step b -- b|dc host y|final|dc host z|"
+	t "baseline: baseline.plan reads" "$(bash "$RIG/runplan.sh" --check "$RIG/plans/baseline.plan" >/dev/null 2>&1; echo $?)" 0
+	rm -rf "$bl"
 	[ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"
 	rm -rf "$d" "$F4MP_CHECKS"; exit $bad
 fi

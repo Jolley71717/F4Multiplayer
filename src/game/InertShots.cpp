@@ -1,6 +1,7 @@
 #include "game/InertShots.h"
 
 #include "game/Equipment.h"
+#include "game/HookChain.h"
 #include "game/InertImpact.h"
 #include "game/InertShot.h"
 #include "game/MuzzleFlash.h"
@@ -595,6 +596,31 @@ namespace InertShots
 				a_3d->world.scale, a_3d->world.translate.x, a_3d->world.translate.y, a_3d->world.translate.z);
 		}
 
+		// What the projectile struck, from its own impact list (Projectile::impacts, CommonLibF4): the reference (and its base and
+		// name), the collision layer, where, and the material, at most 4. A beam that stops short shows here what stopped it. The
+		// engine marks each one processed as it handles it (Projectile::ProcessImpacts, +E44930, ID 2236980) and keeps it in the list.
+		std::string DescribeImpacts(RE::Projectile* a_projectile)
+		{
+			const auto& impacts = a_projectile->impacts;
+			if (impacts.empty()) {
+				return " impacts=none";
+			}
+			std::string out = std::format(" impacts={}:", impacts.size());
+			std::size_t shown = 0;
+			for (const auto& impact : impacts) {
+				if (shown++ == 4) {
+					out += " ...";
+					break;
+				}
+				const auto ref = impact.collidee.get();
+				const auto base = ref ? ref->GetObjectReference() : nullptr;
+				out += std::format(" [{:08X} base={} '{}' layer={} at=({:.0f},{:.0f},{:.0f}) material={} processed={}]", ref ? ref->GetFormID() : 0, FormId(base),
+					base ? RE::TESFullName::GetFullName(*base) : std::string_view{}, std::to_underlying(impact.collisionLayer), impact.location.x, impact.location.y, impact.location.z,
+					FormId(impact.materialType), impact.processed);
+			}
+			return out;
+		}
+
 		std::string DescribeProjectile(RE::Projectile* a_projectile, bool a_with3D = true)
 		{
 			if (!a_projectile) {
@@ -611,7 +637,7 @@ namespace InertShots
 				a_projectile->GetFormID(), std::to_underlying(type), a_projectile->flags, (a_projectile->flags & InertShot::PROJECTILE_TRACER) != 0, FormId(a_projectile->GetObjectReference()),
 				a_projectile->data.location.x, a_projectile->data.location.y, a_projectile->data.location.z, a_projectile->damage, a_projectile->power, a_projectile->range, a_projectile->speedMult,
 				a_projectile->scale, a_projectile->alpha, a_projectile->age, a_projectile->distanceMoved, FormId(a_projectile->weaponSource.object), FormId(a_projectile->ammoSource), FormId(a_projectile->explosion),
-				a_projectile->light ? "set" : "null", a_projectile->muzzleFlashArt ? "set" : "null", a_projectile->IsDisabled(), a_projectile->IsDeleted(), a_with3D ? Describe3D(a_projectile->Get3D()) : std::string("3d=(read next frame)"), beam);
+				a_projectile->light ? "set" : "null", a_projectile->muzzleFlashArt ? "set" : "null", a_projectile->IsDisabled(), a_projectile->IsDeleted(), a_with3D ? Describe3D(a_projectile->Get3D()) : std::string("3d=(read next frame)"), beam) + DescribeImpacts(a_projectile);
 		}
 
 		// A stand-in's trail's launch data, as its caller filled it: what InertShots::Launch fills by hand, for an engine launch
@@ -759,11 +785,20 @@ namespace InertShots
 				at[i] = REL::ID(InertImpact::SITES[i].id).address() + InertImpact::SITES[i].offset;
 				std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 			}
+			// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
+			// front of it at each and calls it (the calls share one original).
+			std::array<HookChain::Found, std::tuple_size_v<decltype(at)>> found{};
+			for (std::size_t i = 0; i < found.size(); ++i) {
+				found[i] = HookChain::AtCall(at[i], target);
+			}
 			const auto sites = InertImpact::Check(bytes, at, target);
-			if (!sites.All()) {
+			if (!HookChain::Common(found)) {
 				REX::WARN("InertShots: {} of the {} calls to Projectile::IsValidImpact are not where 1.11.240 has them (another plugin's patch?); none patched, so friends' harmless trails still hit whoever they reach (0 damage)",
 					sites.total - sites.calling, sites.total);
 				return;
+			}
+			for (const auto& one : found) {
+				HookChain::Note(one, "InertShots: a call of Projectile::IsValidImpact");
 			}
 			for (const auto site : at) {
 				// The same function at each site: the first patch's answer is the original.
@@ -786,6 +821,10 @@ namespace InertShots
 		const auto function = REL::ID(2236958).address();
 		std::array<std::uint8_t, InertShot::ENTRY_BYTES.size()> bytes{};
 		std::memcpy(bytes.data(), reinterpret_cast<const void*>(function), bytes.size());
+		// A hook on the function's entry replaces its first bytes and runs them again from a copy (the continuation), so it
+		// can't be put in front of another plugin's entry hook the way a call's can. That one's bytes are left alone with
+		// the warning below (docs/HOOKS.md). A plugin that hooks the entry after ours finds a plain jmp there, which the
+		// usual detour libraries carry over, so both run.
 		if (!InertShot::EntryMatches(bytes)) {
 			REX::WARN("InertShots: Projectile::Launch doesn't begin as 1.11.240 has it (another plugin's hook?); friends' missiles and shells stay held, not shown in flight");
 			return false;

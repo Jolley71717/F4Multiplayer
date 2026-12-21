@@ -121,7 +121,7 @@ TEST("session file: a truncated, foreign or other-layout file is refused whole")
 	CHECK(!SessionFile::Decode(wrongMagic));
 	// Before the first file (protocol 22), the layouts of the destructibles' and shared storage's own test
 	// builds (35, 37), a layout to come (44), and nonsense.
-	for (const std::uint16_t version : { std::uint16_t{ 22 }, std::uint16_t{ 35 }, std::uint16_t{ 37 }, std::uint16_t{ 44 }, std::uint16_t{ 0xE526 } }) {
+	for (const std::uint16_t version : std::initializer_list<std::uint16_t>{ std::uint16_t{ 22 }, std::uint16_t{ 35 }, std::uint16_t{ 37 }, std::uint16_t{ 44 }, std::uint16_t{ 0xE526 } }) {
 		auto other = bytes;
 		std::memcpy(other.data() + 4, &version, sizeof(version));
 		CHECK(!SessionFile::Decode(other));
@@ -518,7 +518,7 @@ TEST("session file: the layouts of drops, wires and the plugin table each load, 
 	const auto drops = as(SessionFile::Encode(withDrop), SessionFile::DROPS_ONLY);
 	REQUIRE(drops);
 	CHECK(drops->drops == withDrop.drops);
-	for (const std::uint16_t layout : { SessionFile::BEFORE_WIRES, SessionFile::WIRES_ONLY, SessionFile::PLUGIN_TABLE_ONLY }) {
+	for (const std::uint16_t layout : std::initializer_list<std::uint16_t>{ SessionFile::BEFORE_WIRES, SessionFile::WIRES_ONLY, SessionFile::PLUGIN_TABLE_ONLY }) {
 		CHECK(!as(SessionFile::Encode(withDrop), layout));
 	}
 
@@ -526,7 +526,7 @@ TEST("session file: the layouts of drops, wires and the plugin table each load, 
 	const auto items = as(SessionFile::Encode(MakeSnapshot()), SessionFile::WIRES_ONLY);
 	REQUIRE(items);
 	CHECK(items->workshopItems == MakeSnapshot().workshopItems);
-	for (const std::uint16_t layout : { SessionFile::BEFORE_WIRES, SessionFile::DROPS_ONLY, SessionFile::PLUGIN_TABLE_ONLY }) {
+	for (const std::uint16_t layout : std::initializer_list<std::uint16_t>{ SessionFile::BEFORE_WIRES, SessionFile::DROPS_ONLY, SessionFile::PLUGIN_TABLE_ONLY }) {
 		CHECK(!as(SessionFile::Encode(MakeSnapshot()), layout));
 	}
 
@@ -535,7 +535,7 @@ TEST("session file: the layouts of drops, wires and the plugin table each load, 
 	const auto table = as(SessionFile::Encode(withTable), SessionFile::PLUGIN_TABLE_ONLY);
 	REQUIRE(table);
 	CHECK(table->plugins == withTable.plugins);
-	for (const std::uint16_t layout : { SessionFile::BEFORE_PLUGIN_TABLE, SessionFile::DROPS_ONLY, SessionFile::WIRES_ONLY }) {
+	for (const std::uint16_t layout : std::initializer_list<std::uint16_t>{ SessionFile::BEFORE_PLUGIN_TABLE, SessionFile::DROPS_ONLY, SessionFile::WIRES_ONLY }) {
 		CHECK(!as(SessionFile::Encode(withTable), layout));
 	}
 }

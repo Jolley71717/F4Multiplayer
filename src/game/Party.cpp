@@ -2,6 +2,7 @@
 
 #include "game/ArmorFrames.h"
 
+#include "game/ConsoleQueue.h"
 #include "game/SaveGuard.h"
 #include "game/WeaponFire.h"
 
@@ -641,6 +642,9 @@ namespace Party
 			// The engine's PlayerInPowerArmor said false on a player visibly in a frame (1.11.240); the
 			// ExtraPowerArmor on the actor and the furniture it occupies are what the game itself keeps.
 			status.powerArmor = Equipment::InPowerArmor(player);
+			// The exit's states, 3 as it begins to 6 (its update, +98CF80, ID 2219457; 2 is in it, 7 out).
+			const auto armorState = status.powerArmor ? Equipment::PowerArmorState(player) : std::uint8_t{ 7 };
+			status.leavingArmor = armorState >= 3 && armorState <= 6;
 			// The frame is the furniture occupied when the armor went on, or the engine's worn frame when the game was loaded
 			// in it, remembered for as long as it stays on (see ArmorFrames::OwnWear and WornSeat).
 			const auto wear = ownWear.Update(
@@ -940,7 +944,7 @@ namespace Party
 							++catchUpWithheld;
 							decision = std::format("a menu that earns XP was open in the window: no top-up ({} withheld)", catchUpWithheld);
 						} else if (!player->IsDead(false) && !Story::InOpening() && WorldSync::InWorld()) {
-							RE::Console::ExecuteCommand(std::format("player.modav experience {}", bonus).c_str());
+							ConsoleQueue::Run(std::format("player.modav experience {}", bonus));
 							xpCredit += static_cast<float>(bonus);
 							catchUpGiven += static_cast<float>(bonus);
 							if (catchUpNotice < 1.0f) {
@@ -1168,7 +1172,7 @@ namespace Party
 			}
 			WeaponFire::QueueAction(a_action);
 			if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
-				RE::Console::ExecuteCommand(std::format("player.playidle {}", idle).c_str());
+				ConsoleQueue::Run(std::format("player.playidle {}", idle));
 			}
 		}
 
@@ -1258,7 +1262,7 @@ namespace Party
 		entry.hasStatus = true;
 		RemotePlayers::SetLight(a_status.playerId, a_status.light);
 		RemotePlayers::SetMenu(a_status.playerId, a_status.menu);
-		RemotePlayers::SetPowerArmor(a_status.playerId, a_status.powerArmor, a_status.powerArmorFrame, a_status.powerArmorFrameRef, a_status.parked);
+		RemotePlayers::SetPowerArmor(a_status.playerId, a_status.powerArmor, a_status.leavingArmor, a_status.powerArmorFrame, a_status.powerArmorFrameRef, a_status.parked);
 		RemotePlayers::SetSeat(a_status.playerId, a_status.seat);
 		RemotePlayers::SetHealth(a_status.playerId, a_status.health, a_status.downed);
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
@@ -1294,7 +1298,7 @@ namespace Party
 			return;
 		}
 		const auto amount = std::lround(share);
-		RE::Console::ExecuteCommand(std::format("player.modav experience {}", amount).c_str());
+		ConsoleQueue::Run(std::format("player.modav experience {}", amount));
 		xpCredit += static_cast<float>(amount);
 		xpShared += static_cast<float>(amount);
 		if (++xpShares <= XP_LOGGED) {
@@ -1312,7 +1316,7 @@ namespace Party
 		if (!player || a_xp == 0) {
 			return;
 		}
-		RE::Console::ExecuteCommand(std::format("player.modav experience {}", a_xp).c_str());
+		ConsoleQueue::Run(std::format("player.modav experience {}", a_xp));
 		xpCredit += static_cast<float>(a_xp);  // ours to give, not a kill of ours
 	}
 
@@ -1544,7 +1548,7 @@ namespace Party
 			}
 			FadeWatch::Arm("teleported the player to a friend");
 			RemotePlayers::DespawnAll();
-			RE::Console::ExecuteCommand(std::format("coc {}", editorId).c_str());
+			ConsoleQueue::Run(std::format("coc {}", editorId));
 		} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(state.worldspace)) {
 			const std::string editorId = world->GetFormEditorID();
 			if (editorId.empty()) {
@@ -1557,7 +1561,7 @@ namespace Party
 			}
 			FadeWatch::Arm("teleported the player to a friend");
 			RemotePlayers::DespawnAll();
-			RE::Console::ExecuteCommand(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)).c_str());
+			ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)));
 		} else {
 			REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", target->id, state.cell, state.worldspace);
 			Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", target->name } }));

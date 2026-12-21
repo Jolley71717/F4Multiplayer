@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/ConsoleQueue.h"
 #include "game/DisabledParents.h"
 #include "game/EnableChain.h"
 #include "game/FoundDead.h"
@@ -350,7 +351,7 @@ namespace EnableParents
 	{
 		const auto plan = Plan(a_ref, a_sharedStory);
 		if (EnableChain::SwitchesOn(plan)) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.enable", plan.target).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.enable", plan.target));
 		}
 		return plan;
 	}

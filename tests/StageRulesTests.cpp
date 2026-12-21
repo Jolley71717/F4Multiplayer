@@ -466,7 +466,7 @@ TEST("stage rules: Kellogg's memory is the lounger's player's alone (SOLO): a fr
 
 	// The way in (the lounger, its scene, the memory's start): never set from a friend's game, beside them, far, offered,
 	// followed there or caught up.
-	for (const std::uint16_t stage : { 160, 170, 200, 300 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 160, 170, 200, 300 }) {
 		const auto rule = Find(0x0229E9, stage);
 		REQUIRE(rule);
 		CHECK(FindSolo(rule));
@@ -544,7 +544,7 @@ TEST("stage rules: Kellogg's memory's paused look (MQ203 100 and 120) is never p
 	// friend's game (1000 is skipped where the player isn't inside). Shared, the friend's screen stayed blurred for good
 	// (Nexus, 2026-12). Both are the memory's own (SOLO), skipped in every situation, near the lounger or far, live or
 	// caught up, offered, inside or not.
-	for (const std::uint16_t stage : { 100, 120 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 100, 120 }) {
 		const auto rule = Find(0x0229EA, stage);
 		REQUIRE(rule);
 		CHECK(rule->flags == 0);
@@ -564,7 +564,7 @@ TEST("stage rules: Kellogg's memory's paused look (MQ203 100 and 120) is never p
 	}
 	// The rest of the memory still reaches the friend, as before: 20 (which starts MQ203 there now that 100 is skipped, and
 	// sets MQ202 310), 140 (InitializeAllScenes: pauses the other memories with no look) and the walk's exits.
-	for (const std::uint16_t stage : { 20, 140, 200, 220, 900, 920, 1100 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 140, 200, 220, 900, 920, 1100 }) {
 		CHECK(!FindSolo(Find(0x0229EA, stage)));
 		CHECK(Judge(Find(0x0229EA, stage), { .sharedStory = true }) == Verdict::kSet);
 	}
@@ -641,7 +641,7 @@ TEST("stage rules: the Memory Den's own memory and DiMA's are their player's alo
 	// The way in (sitting down, the lounger scene's 40 into the memory) and the memory's own stages (45 gives back 30's
 	// controls; the way out, the unshared MemorySequence 85, sets 60, the wake-up scene, which sets 70 and 80; 80 stops the
 	// sequence): never set from a friend's game, beside them, far, offered, followed there or caught up, inside or not.
-	for (const std::uint16_t stage : { 30, 40, 45, 60, 70, 80 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 30, 40, 45, 60, 70, 80 }) {
 		const auto rule = Find(DEN, stage);
 		REQUIRE(rule);
 		const auto row = FindSolo(rule);
@@ -783,7 +783,7 @@ TEST("stage rules: Kellogg's memory and the story after it count as started wher
 	// The memory's stages done in a game whose player didn't go in are that game's copies of the memory's scenes, never its
 	// play: not reported (a rig run had a friend's 120, 140 and 320 set in the lounger player's game ahead of its walk).
 	// Where the way in is done here (the lounger's player, or one an older version pulled in), they are reported as before.
-	for (const std::uint16_t stage : { 20, 100, 120, 140, 200, 300, 320, 420, 520, 920, 1000, 1100 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 100, 120, 140, 200, 300, 320, 420, 520, 920, 1000, 1100 }) {
 		CHECK(OthersMemory(memory, stage, false));
 		CHECK(!OthersMemory(memory, stage, true));
 	}
@@ -911,7 +911,7 @@ TEST("stage rules: the opening's stages (Vault 111) are every player's own, neve
 	CHECK(!IsOpening(File::kFallout4, 0x01CC2A, 65));  // MQ102 goes on outside, with Codsworth and Concord
 	// The vault's dialogue quest, all of it: the cryopod (40), the vault door (95), the mirror (98), the lift (100),
 	// outside (110). Its stages aren't in order, so each game has a different set; a friend's would be set here.
-	for (const std::uint16_t stage : { 40, 55, 56, 57, 58, 60, 65, 70, 72, 74, 95, 97, 98, 100, 110 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 40, 55, 56, 57, 58, 60, 65, 70, 72, 74, 95, 97, 98, 100, 110 }) {
 		CHECK(IsOpening(File::kFallout4, 0x01ED62, stage));
 	}
 	// Only Fallout4.esm's: Far Harbor's form IDs are another file's.
@@ -1365,7 +1365,7 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	// Join the Cult: the leader's answer in the office scene (500 hostile, 600 everything given) comes after the door's 720,
 	// whichever way the door was opened, and is taken where 720 is done; never ended by a stage.
 	const std::uint32_t cult = 0x0C5093;
-	for (const std::uint16_t answer : { 500, 600 }) {
+	for (const std::uint16_t answer : std::initializer_list<std::uint16_t>{ 500, 600 }) {
 		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 700, 720 }));
 		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 710, 720, 730 }));
 		CHECK(!SetAfterWith(cult, answer, { 10, 100 }));  // the door not opened here: in order, judged as before
@@ -1713,7 +1713,7 @@ TEST("stage rules: a stage is a quickstart's while a quickstart that sets it is 
 	CHECK(!SetByQuickstartWith(BOSKICKOUT, 20, { { DN084, 2 } }, File::kCoast));
 
 	// The Brotherhood's side's own quickstarts (BoS303's 1 "Roof" and 2 "Interior"): its 30, and the Institute's kick-out.
-	for (const std::uint16_t stage : { std::uint16_t{ 1 }, std::uint16_t{ 2 } }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ std::uint16_t{ 1 }, std::uint16_t{ 2 } }) {
 		CHECK(SetByQuickstartWith(BOS303, 30, { { BOS303, stage } }));
 		CHECK(SetByQuickstartWith(INSTKICKOUT, 0, { { BOS303, stage } }));
 		CHECK(SetByQuickstartWith(INSTKICKOUT, 10, { { BOS303, stage } }));
@@ -1733,7 +1733,7 @@ TEST("stage rules: a stage is a quickstart's while a quickstart that sets it is 
 	// The Railroad's quickstarts run the Brotherhood's kick-out: RR303's 1, RR304's 1, 20, 25 and 30 (stages past 15 are
 	// named the same way).
 	CHECK(SetByQuickstartWith(BOSKICKOUT, 20, { { 0x043275, 1 } }));
-	for (const std::uint16_t stage : { std::uint16_t{ 1 }, std::uint16_t{ 20 }, std::uint16_t{ 25 }, std::uint16_t{ 30 } }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ std::uint16_t{ 1 }, std::uint16_t{ 20 }, std::uint16_t{ 25 }, std::uint16_t{ 30 } }) {
 		CHECK(SetByQuickstartWith(BOSKICKOUT, 20, { { 0x142FD3, stage } }));
 	}
 	CHECK(!SetByQuickstartWith(BOSKICKOUT, 20, { { 0x142FD3, 2 } }));
@@ -1764,7 +1764,7 @@ TEST("stage rules: Mass Fusion's side markers (DN084 11 the Brotherhood's, 12 th
 		CHECK(!(row.file == 0 && row.quest == DN084 && (row.stage == 11 || row.stage == 12)));
 	}
 	// Neither is a quickstart itself, nor has a rule of its own: set in a friend's game as any plain stage.
-	for (const std::uint16_t stage : { std::uint16_t{ 11 }, std::uint16_t{ 12 } }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ std::uint16_t{ 11 }, std::uint16_t{ 12 } }) {
 		CHECK(!StageRules::IsDebug(File::kFallout4, DN084, stage));
 		CHECK(!StageRules::Find(File::kFallout4, DN084, stage));
 	}
@@ -2117,17 +2117,17 @@ TEST("stage rules: the add-ons' other faction outcomes, Combat Zone's and The Bi
 	// (kOwn: the rads in the extraction chair, the objective, the rank's global and bonus spells): a friend's are never
 	// set here, live or caught up, near or far.
 	CHECK(kOwn == kPays);
-	for (const std::uint16_t stage : { 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 100 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 100 }) {
 		CHECK(FlagsOf(0x00CBD0, stage, File::kNukaWorld) == kOwn);
 		CHECK(Judge(Find(0x00CBD0, stage, File::kNukaWorld), { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);
 		CHECK(Judge(Find(0x00CBD0, stage, File::kNukaWorld), { .sharedStory = true, .live = false }) == Verdict::kSkip);
 	}
 	// Which of the two a row is, OWN_STAGES says (kOwn is kPays's bit): the 19 own stages, never a donation.
-	for (const std::uint16_t stage : { 20, 21, 22, 23, 24, 25, 26, 27, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 100 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 21, 22, 23, 24, 25, 26, 27, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 100 }) {
 		CHECK(IsOwn(File::kNukaWorld, 0x00CBD0, stage));
 		CHECK(!IsOwn(File::kFallout4, 0x00CBD0, stage));  // the file counts
 	}
-	for (const std::uint16_t stage : { 30, 31, 32, 33, 34, 35, 36, 37, 200 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 30, 31, 32, 33, 34, 35, 36, 37, 200 }) {
 		CHECK(!IsOwn(File::kNukaWorld, 0x00CBD0, stage));
 	}
 	// Their 200, the Hubologists turned on the player, is no row: HOSTILE's, held while any of them is near.
@@ -3398,7 +3398,7 @@ TEST("stage rules: the teleport quests shared with sQuests = safe move nobody wi
 	}
 	// The teleporter's script waits as MQ206 1000's does (Wait 4, and a second more).
 	// RRAct3Pickup's two are the developers' quickstarts: skipped beside the friend too, never offered.
-	for (const std::uint16_t stage : { std::uint16_t{ 1 }, std::uint16_t{ 2 } }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ std::uint16_t{ 1 }, std::uint16_t{ 2 } }) {
 		CHECK(Judge(Find(0x185E58, stage), { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);
 		CHECK(Judge(Find(0x185E58, stage), { .sharedStory = true, .live = true, .followable = true }) == Verdict::kSkip);
 	}
@@ -3729,7 +3729,7 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	CHECK(EachOf(File::kFallout4, CULT, 600).empty());
 	CHECK(FlagsOf(CULT, 700) == kPays);
 	CHECK(Judge(Find(CULT, 700), { .live = true, .nearFriend = true }) == Verdict::kSkip);
-	for (const std::uint16_t stage : { 400, 500, 710, 720 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 400, 500, 710, 720 }) {
 		CHECK(FlagsOf(CULT, stage) == kEach);
 	}
 	const auto hostile = EachOf(File::kFallout4, CULT, 500);
@@ -3739,7 +3739,7 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	CHECK(!HostileOf(File::kFallout4, CULT, 500).empty());
 	// The rest are the world's and the story's, set as any shared stage: the leader met (100, DN019 20), MS09's 700 (650),
 	// the door unlocked (730).
-	for (const std::uint16_t stage : { 90, 100, 650, 730 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 90, 100, 650, 730 }) {
 		CHECK(!Find(CULT, stage));
 	}
 	CHECK(!Find(0x0BDB0E, 100));  // DN019 100 (ResetLocation): DN019 is not shared, its 100 each game's own
@@ -3752,14 +3752,14 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	CHECK(EachOf(File::kFallout4, VIRGIL, 55).empty());
 	// The serum handed over (34: taken from the player who holds it, the XP each player's), the suicide and the kill
 	// (40-49), the cure (55, 60) and BoSM04's steps (63, 64, 80) are plain; 90 turns Virgil on the player (HOSTILE).
-	for (const std::uint16_t stage : { 34, 40, 45, 49, 55, 60, 63, 64, 80, 90, 100 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 34, 40, 45, 49, 55, 60, 63, 64, 80, 90, 100 }) {
 		CHECK(FlagsOf(VIRGIL, stage) == 0);
 	}
 	CHECK(!HostileOf(File::kFallout4, VIRGIL, 90).empty());
 	// The stages that set another shared quest's wait for it (SETS_ANOTHER): the cult's 650 (MS09 700), Virgil's 63, 64
 	// (BoSM04Postquest), 80 and 100 (BoSM04); his 55 and 60 set only his own.
 	CHECK(SetsAnother(File::kFallout4, CULT, 650));
-	for (const std::uint16_t stage : { 63, 64, 80, 100 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 63, 64, 80, 100 }) {
 		CHECK(SetsAnother(File::kFallout4, VIRGIL, stage));
 	}
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));

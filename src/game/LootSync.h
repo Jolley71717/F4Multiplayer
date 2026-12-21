@@ -75,8 +75,16 @@ namespace LootSync
 		virtual LootScope::ItemFacts   Item(std::uint32_t a_item) = 0;
 		// The holder's stack of the item fills a quest alias.
 		virtual bool                   QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) = 0;
-		// Puts another player's change into the world (removeitem takes what is there).
+		// Puts another player's change into the world, there and then (a take takes what is there): what is read after it (the
+		// holder's counts, the next change to it in the same batch, a copy deleted and what is left in it moved) finds it in.
+		// The game's (InventoryNow) does what the console's removeitem and additem do; the console's own ran queued, a moment
+		// later, and every read in between missed it.
 		virtual void                   Apply(const Protocol::ContainerChange& a_change) = 0;
+		// Takes the session's share out of one of our copies (a_change.count < 0), there and then: one that goes (CopyGoing), or
+		// one brought to show less (Show: the piece emptied by its scrap). Right after, the copy may be deleted and what is left
+		// in it moved into our player's pockets or the copy kept of its piece (InventoryStacks::MoveAll). Apply, by default (the
+		// game's Apply is there and then too; its TakeOutNow skips the workbench step, a copy is never one).
+		virtual void                   TakeOutNow(const Protocol::ContainerChange& a_change) { Apply(a_change); }
 
 		// Shared storage (StorageView.h): who keeps the holder's true copy. Nobody, by default (no rule).
 		virtual StorageView::Keeper           Keeper(std::uint32_t) { return StorageView::Keeper::kNone; }
@@ -698,7 +706,7 @@ namespace LootSync
 			for (const auto& [item, count] : share.items) {
 				const auto have = CountOf(a_local, item, a_world);
 				if (const auto take = (std::min)(have, count); take > 0) {
-					a_world.Apply({ a_local, item, -static_cast<std::int32_t>((std::min<std::int64_t>)(take, Protocol::MAX_ITEM_COUNT)) });
+					a_world.TakeOutNow({ a_local, item, -static_cast<std::int32_t>((std::min<std::int64_t>)(take, Protocol::MAX_ITEM_COUNT)) });
 					++out.taken;
 				}
 			}
@@ -1170,7 +1178,15 @@ namespace LootSync
 			bool moved = false;
 			for (const auto& [item, delta] : book.Show(a_key, a_local, SharedIn(a_world, a_local))) {
 				const auto count = static_cast<std::int32_t>(std::clamp<std::int64_t>(delta, -Protocol::MAX_ITEM_COUNT, Protocol::MAX_ITEM_COUNT));
-				a_world.Apply({ a_local, item, count });
+				// What the copy gives up comes out there and then (TakeOutNow): the book takes it as gone from the copy at once,
+				// and the copy may go right after (the host's scrap: its piece emptied, then our copy deleted, what is left in it
+				// to our pockets). Out by the console, it was still in the copy then, and came to us as ours. What it gets comes
+				// in there and then too (Apply), ahead of a take behind it: a take of what had not come in yet took nothing.
+				if (count < 0) {
+					a_world.TakeOutNow({ a_local, item, count });
+				} else {
+					a_world.Apply({ a_local, item, count });
+				}
 				++counts.builtShown;
 				moved = true;
 			}

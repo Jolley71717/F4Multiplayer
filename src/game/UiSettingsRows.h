@@ -76,6 +76,7 @@ namespace UiSettingsRows
 		kNextHosted,   // the host's server takes it as it starts: "from the next session hosted"
 		kNextSession,  // read as the player joins or hosts, or as a friend's character loads: "from your next session"
 		kNextStart,    // read once as the game starts: "from the next start of the game"
+		kNextLoad,     // read as a game is loaded or started: "takes effect at the next load"
 	};
 
 	// One value a row offers: what the ini's line says, and what the menu shows for it (a text key's text, a name that is
@@ -151,7 +152,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 55> ROWS{ {
+	inline constexpr std::array<Row, 57> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -161,6 +162,8 @@ namespace UiSettingsRows
 		{ "menu.friends_on_map_names", "menu.friends_on_map_names_what", "bFriendsOnMapNames", Page::kSeeing, Applies::kNow, ON_OFF },
 		{ "menu.map_scale", "menu.map_scale_what", "fFriendsOnMapScale", Page::kSeeing, Applies::kNow, MAP_SCALE, "menu.unit_times", 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.friendsOnMapScale); } },
+		// [beta]: Puppets::SetEngineDriven at once (UiPages' ChooseValue). Only how this game draws others: friends need not match.
+		{ "menu.beta_new_movement", "menu.beta_new_movement_what", "bEngineMovement", Page::kSeeing, Applies::kNow, ON_OFF },
 
 		{ "menu.voice_chat", "menu.voice_chat_what", "bVoiceChat", Page::kVoice, Applies::kNow, ON_OFF },
 		{ "menu.open_mic", "menu.open_mic_what", "bVoiceOpenMic", Page::kVoice, Applies::kNow, ON_OFF },
@@ -188,6 +191,9 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.language; } },
+		// [beta]: shadow mode only, so it logs and applies nothing. QuestClassifierGame::OnGameLoaded reads it at each game
+		// loaded and runs once a start of the game: turned on, it judges at the next load.
+		{ "menu.beta_quest_classifier", "menu.beta_quest_classifier_what", "bQuestClassifierShadow", Page::kGame, Applies::kNextLoad, ON_OFF },
 
 		// --- Session options: the rules of a session the player hosts ---
 		{ "menu.max_players", "menu.max_players_what", "iMaxPlayers", Page::kRulesSession, Applies::kNextHosted, MAX_PLAYERS, nullptr, 1,
@@ -259,17 +265,19 @@ namespace UiSettingsRows
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 17> INI_ONLY{
+	inline constexpr std::array<std::string_view, 19> INI_ONLY{
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
 		"sIgnoredPlugins", "iPuppetBaseForm", "iMyAppearance",
 		// a safety cap, and switches for testing on the rig (off, or on only to rule a hook out)
-		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls",
+		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls", "bChainHooks",
 		// reports and the log, set when a developer asks for them
 		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel",
 		// the developer channel (tools/devctl.ps1)
 		"bDevChannel", "iDevChannelPort",
+		// the engine trace's probes, put in at load for a rig run (docs/ENGINE-TRACE.md)
+		"sEngineTrace",
 	};
 	// Keys Config::Read still knows only to say they are no longer read.
 	inline constexpr std::array<std::string_view, 2> RETIRED{ "bVoiceLines", "bExperimentalVoiceLines" };

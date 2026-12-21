@@ -155,7 +155,7 @@ you pick another.
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
 `iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
-`bSharedRolls`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
+`bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
 ### Host settings
 
@@ -241,10 +241,14 @@ host: choose *Stop hosting*, then *Host a session* again.
     so turning it back on carries on where it left off. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
-- `bContainerGifts` (false, experimental): on, a weapon or a piece of armor a player puts in a container gives it to
-  the others. Any container works except a workbench, a vendor's and a companion's, and a container built in a
-  settlement. The item then shows in that container for every player who opens it, and the first who takes it has it.
-  Off, what a player puts in a container stays in their own copy of it, as in 0.9.x: drop an item to give it instead.
+- `bContainerGifts` (true; the menu's *Share weapons and armor in containers*): a weapon or a piece of armor a player
+  puts in a container gives it to the others. Any container works except a workbench, a vendor's and a companion's,
+  including the containers players build at a settlement (the builder's own and every friend's copy of it). The item
+  then shows in that container for every player who opens it, and the first who takes it has it. Off, what a player
+  puts in a container stays in their own copy of it: drop an item to give it instead.
+  - A built container that is moved keeps its gifts. One that is scrapped, or stored, leaves them lying on the ground
+    where it stood, for anyone to pick up.
+  - A session with a gift in a built container can't be opened by a version of the mod older than 0.30.0.
   - Taking a gift: it goes into your inventory a moment after you press Take, once the session says you were first.
     If a friend was first, you get nothing and a notice says so. Until someone takes it, its giver can take it back
     the same way.
@@ -262,7 +266,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   - A connection that drops while a take is on its way loses nothing: the item is in the container again after you
     rejoin, or in your inventory if the session says you took it. A giver whose connection drops just as
     the item is given finds it given once they rejoin (until then nobody can take it), or still in the container if
-    it never reached the session. The dedicated server takes it as `--container-gifts`. Once a gift has been
+    it never reached the session. The dedicated server has it on too, and takes `--no-container-gifts` to turn it off. Once a gift has been
     given in a session, an older version of the mod can't open that session any more, even after the gift is taken.
 - `bPerPlayerLoot` (false): on, every player loots on their own, so each finds the full loot (the same loot: a chest
   or a body starts with the same things in every game). What anyone takes from or
@@ -461,7 +465,9 @@ says so as you go down. Teleporting to a friend with F7 makes an autosave when y
 travel would, if the game's own "Save on travel" setting is on (Settings > Gameplay). The host can also have
 everyone's game make an autosave as they go down (`bSaveOnDown = true`, off by default; server:
 `--save-on-down`), so bleeding out takes you back only to that moment. Neither saves in Survival, and neither
-saves within a minute of another save.
+saves within a minute of another save. You can't save while you're down, in any way (quicksave, the pause menu, the
+console, the game's own autosaves): a save made then would stand you back up when a bleed-out loads it. Only the
+host's `bSaveOnDown` autosave is made as you go down.
 
 ### VATS in real time
 
@@ -531,9 +537,8 @@ from you or puts on you any item, and a friend paying for something in a convers
   the burnt-out hulk, and it can't blow up a second time. A mine one of you shoots goes off for everyone too.
 - **Giving items:** drop it from your Pip-Boy near your friend and they pick it up; it moves from
   your game to theirs, with its mods, legendary effect and name, and only one of you can take it.
-  Weapons and armor put in a container stay in your game only, so drop them instead, unless the host turns on
-  `bContainerGifts` (see [Host settings](#host-settings)): then one put in a container is given to whoever takes it
-  first. Keys, notes,
+  Weapons and armor put in a container, one you built too, are given to whoever takes them first (the host's
+  `bContainerGifts`, on unless they turn it off: see [Host settings](#host-settings)). Keys, notes,
   holotapes, bobbleheads, magazines and quest items can't be given (each player collects their own).
   Items left lying about are kept with the host's session.
 - **Quests:** when a side quest moves forward in one game, it moves forward in the others (never
@@ -721,7 +726,7 @@ server stops.
 
 - Friends' faces haven't been tried with LooksMenu or with a heavily sculpted character yet; reports welcome.
 - Keys, notes, holotapes, bobbleheads, magazines and quest items can't be given to a friend, and a weapon or armor put
-  in a container is given only with the host's experimental `bContainerGifts` on: otherwise drop it near them.
+  in a container is given only with the host's `bContainerGifts` on (the default): otherwise drop it near them.
 - If you and a friend hit the same enemy in the same instant, one of the two hits can be lost.
 - Misc quests (holotapes, notes, "talk to" errands, but Diamond City's wanted posters, and those the host's `sQuests = safe`
   shares) and radiant quests other than those listed under "Radiant quests" are not shared, nor are attacks on a friend's own settlements: each game runs its own (attacks on the host's settlements are the host's, `bSharedAttacks`).
@@ -732,6 +737,23 @@ server stops.
 - Workshop building is shared one way per object, except at the host's settlements with `bSharedWorkshop` (see [Host settings](#host-settings)): elsewhere, what a friend builds appears in your game as a plain copy you can't scrap, wire or assign settlers to (they can, on their side). A friend's lights and machines light up and run as their game powers them, once they have been to that settlement in the session; wiring or snapping to a friend's pieces doesn't cross games. Only things the workshop can build are copied, and no container that comes with things in it. What you keep in a copy of a friend's container comes to your inventory when the copy goes (they scrap it, or the session ends).
 - If you load a save while in a session, a piece a friend moved or scrapped between that save and now stays where your save had it until the next session (the rest of their building comes back as it is now).
 - Each NPC is run by one player's game. One run by the other player's game walks with it but doesn't play its work, sitting or idle animations or greet you (talking to it works); a friendly NPC passes to your game when you stand next to it and the other player is well away. Settlers you recruit run separately in each game, except at the host's settlements with `bSharedWorkshop`, where friends see the host's.
+
+## Uninstalling
+
+Back up your saves first. Once the mod is gone, F4SE leaves the mod's part of the `.f4se` file beside each save unread.
+
+- **With a mod manager.** Remove the mod in Vortex or Mod Organizer 2.
+- **By hand.** Delete these from `Fallout 4\Data`.
+  - `F4SE\Plugins\F4Multiplayer.dll`
+  - the `F4SE\Plugins\F4Multiplayer` folder (texts, About page, release notes)
+  - the `Interface\F4Multiplayer` folder (the multiplayer menu)
+  - the `F4Multiplayer` folder (this guide, the bug report script and the dedicated server), if you extracted it there
+- **Files the mod wrote (optional).** In `Fallout 4\Data\F4SE\Plugins`, delete `F4Multiplayer.ini` (your settings),
+  `F4Multiplayer_recent.txt` (addresses you joined) and `F4Multiplayer_hosting.txt`, if there. In
+  `Documents\My Games\Fallout4\F4SE`, delete the `F4Multiplayer*` logs, crash reports and bug reports. A mod manager may
+  have put the first three in its overwrite folder instead.
+
+The mod changes no Windows settings and installs nothing outside these folders.
 
 ## Problems
 

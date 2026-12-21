@@ -177,6 +177,8 @@ namespace ProtocolSamples
 		s.push_back({ "PlayerJoined", Encode(PlayerJoined{ 4, "Bob", 0x0001ABCD }), D(DecodePlayerJoined), false });
 		s.push_back({ "PlayerLeft", Encode(PlayerLeft{ 4 }), D(DecodePlayerLeft), false });
 		s.push_back({ "PlayerReloaded", Encode(PlayerReloaded{ 4 }), D(DecodePlayerReloaded), false });
+		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
+		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerStates", Encode(PlayerStates{ 99, { { 1, MakeState(1) }, { 2, MakeState(2) } } }), D(DecodePlayerStates) });
 		for (const auto type : { MT::kReportDeath, MT::kActorDied }) {
 			s.push_back({ "ActorDeath", Encode(ActorDeath{ REF_A, 3, true }, type), D(DecodeActorDeath) });
@@ -213,6 +215,7 @@ namespace ProtocolSamples
 		s.push_back({ "IndexedContainerChange", Encode(IndexedContainerChange{ 17, 2, { REF_A, 0x0000000F, 5 } }), D(DecodeIndexedContainerChange) });
 		for (const auto type : { MT::kReportPickup, MT::kRefPickedUp }) {
 			s.push_back({ "RefPickedUp", Encode(RefPickedUp{ REF_B }, type), D(DecodeRefPickedUp) });
+			s.push_back({ "RefPickedUp placed", Encode(RefPickedUp{ REF_B, 3, true, 0, 0x0000003C, { 1024.5f, -2048.0f, 64.0f } }, type), D(DecodeRefPickedUp) });
 		}
 		for (const auto type : { MT::kReportRefState, MT::kRefStateChanged }) {
 			s.push_back({ "RefState", Encode(RefState{ REF_A, RefState::kYes, RefState::kUnknown }, type), D(DecodeRefState) });
@@ -255,7 +258,7 @@ namespace ProtocolSamples
 			s.push_back({ "PlayerStatus(talking)", Encode(talking, type), D(DecodePlayerStatus) });
 		}
 		for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3 }, type), D(DecodeWorldTime) });
+			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, -4096.5f, 8192.25f }, type), D(DecodeWorldTime) });
 		}
 		for (const auto type : { MT::kPing, MT::kPinged }) {
 			s.push_back({ "Ping", Encode(Ping{ 1, 0, 0x3C, 100.0f, -200.0f, 300.5f }, type), D(DecodePing) });
@@ -393,6 +396,10 @@ namespace ProtocolSamples
 			auto gift = MakeDrop();
 			gift.holder = 0x0001D9F6;  // a chest: a gift (bContainerGifts)
 			s.push_back({ "Drop(gift)", Encode(gift, type), D(DecodeDroppedItem) });
+			auto built = MakeDrop();
+			built.holder = 0xFF000A21;  // a chest player 2 built: a gift in a built holder (0.30.0)
+			built.holderBuilder = 2;
+			s.push_back({ "Drop(built gift)", Encode(built, type), D(DecodeDroppedItem) });
 		}
 		s.push_back({ "ClaimDrop", Encode(ClaimDrop{ 4, DropClaim::kGiveBack }), D(DecodeClaimDrop) });
 		// The dropper's game swapped its item for a copy: drop 1, the first a fresh server numbers (the Drop above, from a
@@ -481,6 +488,13 @@ namespace ProtocolSamples
 			lent.kit.push_back(LentItem{ .slot = 7, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameLending", Encode(lent, type), D(DecodeFrameLending) });
 		}
+		for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+			FrameKit kit{ 3, RUNTIME_REF, {} };
+			kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 1, .mods = { { 0x0018ADA6, 0, 1 }, { REF_B, 1, 0 } }, .health = 0.5f });
+			kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154AC5, .health = 1.0f, .name = "Old Faithful" });
+			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
+			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
+		}
 		for (const auto type : { MT::kReturnFrame, MT::kFrameReturned }) {
 			s.push_back({ "FrameReturn", Encode(FrameReturn{ 2, 3, RUNTIME_REF, false, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, { { 0, true, 0.25f }, { 3, false, -1.0f }, { 7, true, 0.0f } } }, type), D(DecodeFrameReturn) });
 		}
@@ -559,6 +573,7 @@ namespace ProtocolSamples
 		case MT::kBorrowFrame:
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
+		case MT::kReportFrameKit:
 		case MT::kWelcome:
 		case MT::kChallenge:
 		case MT::kJoinWait:
@@ -570,6 +585,8 @@ namespace ProtocolSamples
 		case MT::kPlayerJoined:
 		case MT::kPlayerLeft:
 		case MT::kPlayerReloaded:
+		case MT::kReportLoading:
+		case MT::kPlayerLoading:
 		case MT::kPlayerStates:
 		case MT::kActorDied:
 		case MT::kWorldState:
@@ -658,6 +675,7 @@ namespace ProtocolSamples
 		case MT::kLoanAsked:
 		case MT::kFrameLent:
 		case MT::kFrameReturned:
+		case MT::kFrameKit:
 			return true;
 		}
 		return false;

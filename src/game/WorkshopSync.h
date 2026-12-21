@@ -36,6 +36,12 @@ namespace WorkshopSync
 	// of the vanilla refusal, without their game claiming anything. At plugin load (it takes a trampoline call stub); no-op
 	// after. The site's bytes are checked first: not patched unless they are as 1.11.240 has them (vanilla's refusal then).
 	void InstallBenchUse();
+
+	// Watches the console's ScrapAll (its execute in the console commands' table swapped for ours): in a session on a friend's
+	// game it is refused (it would scrap or store the copies of the host's pieces there, past every scrap and store hook;
+	// SharedWorkshop::RefusesScrapAll), said in the console and the log. At plugin load; no-op after. Not watched unless the
+	// command runs 1.11.240's execute (another plugin's patch is left as it is).
+	void InstallScrapAll();
 	// Dev (wsmode): the workbench activation's counts.
 	[[nodiscard]] std::string DescribeBenchUse();
 
@@ -110,6 +116,9 @@ namespace WorkshopSync
 	// Dev: a wire between two of our copies of one friend's pieces asked of the host, as workshop mode's wiring is under the rule
 	// (wswire takes this path first); what was asked, or none when the rule doesn't apply or the ends aren't such copies.
 	[[nodiscard]] std::optional<std::string> RequestWireForDev(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to);
+	// Dev (wswire, after ConnectSpline): the wire given its shape between its ends by the workshop's own shaping (+38DB50), as
+	// the host's wire for a friend is (SharedWorkshop::WireStep::kShape). Whether the workshop's wire check passed it.
+	bool ShapeWireForDev(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to);
 	// Dev (wswire, after its connection): the radiator half of the engine's wiring on a new wire's ends, as the host's wire for
 	// a friend runs it (SharedWorkshop::WireStep::kRadiatorWireless): an end that radiates and takes no power gathers the
 	// receivers in its range. What was done.
@@ -246,6 +255,10 @@ namespace WorkshopSync
 
 	[[nodiscard]] std::string Describe();
 
+	// Copies of other games' pieces (and the host's pieces for a friend) made so far this game: the dev command scriptping
+	// logs it with each ping. Main thread.
+	[[nodiscard]] std::uint32_t CopiesMade();
+
 	// Dev: what the reference is to the workshop: its base's type, whether it is one of our copies or a workbench,
 	// its linked references, power links and wire (spline) data, and which extra data it carries.
 	[[nodiscard]] std::string DescribeRef(RE::TESObjectREFR* a_ref);
@@ -314,6 +327,10 @@ namespace WorkshopSync
 	// The save is over (main thread): the copies shown unpowered for it are shown as their builders' games say again, and
 	// friends' pieces' worth goes back on our workbenches.
 	void AfterSave();
+
+	// The save is written (its own post-save message, before anything else runs: not posted a frame later): our own settlers
+	// put away at the host's settlements, whose disabled flag BeforeSave cleared so the save holds them standing, get it back.
+	void AfterSaveSettlers();
 
 	// Dev: a friend's game said this piece of theirs is powered or not, as the server's relay would say (wspower want).
 	bool SetPowerWantForDev(std::uint32_t a_player, std::uint32_t a_ref, bool a_powered);

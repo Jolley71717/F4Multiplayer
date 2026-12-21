@@ -19,6 +19,8 @@ That doesn't mean it's thrown together. Every change goes through the same steps
 
 All of it is public here: the code, every change and its review in the pull requests, and a [design document](docs/DESIGN.md) that explains how each part syncs and why. Over 700 changes have gone through this so far. If something breaks, the [bug form](https://github.com/Jolley71717/F4Multiplayer/issues/new/choose) is the quickest way to get it fixed. The Nexus page carries the same section.
 
+**Berry Mentats.** Boost your Intelligence and see what's really alive inside your game. [Berry Mentats](https://github.com/Jolley71717/BerryMentats) is an F4SE plugin for mod authors that lets you watch the game's own code run and see what it's really doing. It grew out of the engine trace our in-game tests use, and it's free on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580). You don't need it to play F4Multiplayer.
+
 ## Playing together
 
 - [What is shared](docs/SYNCED.md): a list, system by system, of what is the same in every player's game, what
@@ -90,6 +92,40 @@ build\windows\x64\releasedbg\F4MPTests.exe
 ## Roadmap
 
 See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's settlement that isn't the host's (at the host's, friends build, wire, scrap and store the host's pieces), and the radiant quests whose enemies are made on the spot (the Castle's defense, the refugees and High Ground). Misc quests are shared with the host's *More quests* switch, and escort, rescue and kill jobs are shared. Random attacks on the host's settlements are the host's: a friend's game never runs its own there. Preston's defense jobs are shared from the host only: a friend's game that takes the host's job holds back an attack of its own, and a friend's own job stays theirs.
+
+## Privacy
+
+The mod sends nothing to us or to anyone you don't play with. While you play together, your game sends the other
+players in your session what they need to see you. That covers your character (its name, looks and gear, and what it
+does in the world), your Steam display name, and your voice while you talk. It goes to them through Steam's
+networking, or to the host's address or a server you chose when you join by address. Steam's own privacy policy covers
+Steam's part.
+
+The mod keeps its settings, logs and crash reports on your PC (see [INSTALL.md](dist/INSTALL.md), "Problems"). A bug
+report is a file you attach yourself, and the mod takes names, Steam IDs, addresses and your Windows user name out of it
+first.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+The Windows files in a release (`F4Multiplayer.dll`, and `F4MPServer.exe` in the GitHub zip) are built by this
+repository's GitHub Actions from the tagged source, and only those builds are signed. Signing starts with the first
+release after SignPath accepts the project.
+
+- Committers and reviewers: [Jolley71717](https://github.com/Jolley71717). Every change, from anyone, goes through a
+  reviewed pull request, and an outside pull request is also vetted before it is built.
+- Approvers: [Jolley71717](https://github.com/Jolley71717). Each signing request is approved by hand.
+
+Privacy: see [Privacy](#privacy). Uninstalling: see [INSTALL.md](dist/INSTALL.md#uninstalling).
+
+## Supporters
+
+This project is free and always will be. If you'd like to help keep it going, you can sponsor it on [GitHub Sponsors](https://github.com/sponsors/Jolley71717) or donate through [PayPal](https://www.paypal.com/donate/?hosted_button_id=BY3XE6ENUHJLG). Thank you.
+
+Sponsors at $3 a month or more can have their name listed here.
+
+No one yet. Yours could be the first name here.
 
 ## License
 

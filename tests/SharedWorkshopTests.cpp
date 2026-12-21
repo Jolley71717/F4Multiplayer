@@ -67,6 +67,14 @@ TEST("shared workshop: a friend's game hands over under the host's rule in a ses
 	CHECK(!Serves(true, false, true));
 }
 
+TEST("shared workshop: the console's ScrapAll is refused on a friend's game in a session, whatever the rule, and runs as the game does otherwise")
+{
+	CHECK(RefusesScrapAll(true, false));    // a friend's game: the host's pieces' copies would go here alone
+	CHECK(!RefusesScrapAll(true, true));    // the host's game: its scraps are its own, reported as any
+	CHECK(!RefusesScrapAll(false, false));  // out of a session: the game's own command
+	CHECK(!RefusesScrapAll(false, true));
+}
+
 TEST("shared workshop: requests are numbered on from where they start, answered once by number, expire unanswered, and know their pending pieces")
 {
 	Requests   requests{ 0 };  // (a known start: a game's own starts anywhere, Requests::FirstNumber)
@@ -408,21 +416,58 @@ TEST("shared workshop: a wire ends only on a piece with the workshopPowerConnect
 	CHECK(TakesWire(0.0f, true));  // a construction light: the keyword
 	CHECK(TakesWire(1.0f, true));
 	CHECK(TakesWire(-1.0f, false));  // the filter tests the value against 0, nothing else
+	// The radio beacons (the recruitment beacon 0002A193, Nuka-World's raider radio beacon 01015AA0, both read from the
+	// masters) have the keyword and no value, as the construction light: a wire ends on them in the host's game.
+	CHECK(TakesWire(0.0f, true));
 }
 
 TEST("shared workshop: the grids join two pieces when an edge links them, either way round; a shared grid alone does not")
 {
-	constexpr std::uint32_t GEN = 0xFF000010, LIGHT = 0xFF000020, PYLON = 0xFF000030, WIRE = 0xFF000040, OTHER = 0xFF000050;
+	constexpr std::uint32_t GEN = 0xFF000010, LIGHT = 0xFF000020, PYLON = 0xFF000030, WIRE_REF = 0xFF000040, OTHER_REF = 0xFF000050;
 	std::vector<WorkshopPower::Grid> grids(2);
 	grids[0].nodes = { GEN, LIGHT, PYLON };
-	grids[0].edges = { { GEN, LIGHT, WIRE }, { LIGHT, PYLON, 0 } };
-	grids[1].nodes = { OTHER };
+	grids[0].edges = { { GEN, LIGHT, WIRE_REF }, { LIGHT, PYLON, 0 } };
+	grids[1].nodes = { OTHER_REF };
 	CHECK(Joined(grids, GEN, LIGHT));
 	CHECK(Joined(grids, LIGHT, GEN));    // the other way round: the same wire
 	CHECK(Joined(grids, PYLON, LIGHT));  // a snap (no wire) joins them too
 	CHECK(!Joined(grids, GEN, PYLON));   // one grid, but no edge between them: a wire may go there
-	CHECK(!Joined(grids, GEN, OTHER));
+	CHECK(!Joined(grids, GEN, OTHER_REF));
 	CHECK(!Joined({}, GEN, LIGHT));
+}
+
+TEST("shared workshop: what joins two pieces is each edge's connector between them, either way round, each once, a snap's 0 too")
+{
+	constexpr std::uint32_t GEN = 0xFF000010, BEACON = 0xFF000020, PYLON = 0xFF000030, STRUNG = 0xFF000040, STALE = 0xFF000041, APART = 0xFF000050;
+	std::vector<WorkshopPower::Grid> grids(2);
+	grids[0].edges = { { GEN, BEACON, STRUNG }, { BEACON, GEN, STRUNG }, { BEACON, PYLON, 0 } };
+	grids[1].edges = { { BEACON, GEN, STALE }, { GEN, APART, 0xFF000060 } };
+	CHECK((Joining(grids, GEN, BEACON) == std::vector<std::uint32_t>{ STRUNG, STALE }));  // both grids, each connector once, either way round
+	CHECK((Joining(grids, BEACON, GEN) == std::vector<std::uint32_t>{ STRUNG, STALE }));
+	CHECK((Joining(grids, PYLON, BEACON) == std::vector<std::uint32_t>{ 0 }));  // a snap
+	CHECK(Joining(grids, GEN, PYLON).empty());
+	CHECK(Joining({}, GEN, BEACON).empty());
+	// Joining names something exactly when Joined says they are joined.
+	for (const auto& [one, other] : std::vector<std::pair<std::uint32_t, std::uint32_t>>{ { GEN, BEACON }, { PYLON, BEACON }, { GEN, PYLON }, { GEN, APART }, { APART, PYLON } }) {
+		CHECK(Joining(grids, one, other).empty() == !Joined(grids, one, other));
+	}
+}
+
+TEST("shared workshop: a connector between two wired pieces is a snap, gone, no wire, a copy, an undrawn wire or our wire; only our drawn wire is reported again")
+{
+	CHECK(WhatJoins(0, false, false, false, false, false) == Connector::kSnap);
+	CHECK(WhatJoins(WIRE, false, false, false, false, false) == Connector::kGone);  // no reference under the id: a stale edge
+	CHECK(WhatJoins(WIRE, true, true, true, false, true) == Connector::kGone);      // deleted or switched off, drawn or not
+	CHECK(WhatJoins(WIRE, true, false, false, false, false) == Connector::kNotWire);
+	CHECK(WhatJoins(WIRE, true, false, true, true, true) == Connector::kCopy);
+	CHECK(WhatJoins(WIRE, true, false, true, false, false) == Connector::kUnshaped);
+	CHECK(WhatJoins(WIRE, true, false, true, false, true) == Connector::kWire);
+	std::set<std::string> names;
+	for (const auto what : { Connector::kSnap, Connector::kGone, Connector::kNotWire, Connector::kCopy, Connector::kUnshaped, Connector::kWire }) {
+		CHECK(ReportsAgain(what) == (what == Connector::kWire));
+		names.insert(Name(what));
+	}
+	CHECK(names.size() == 6);
 }
 
 TEST("shared workshop: the workbenches the answers taught: refused as not the host's, or the host's; the newest word stands")
@@ -853,6 +898,84 @@ TEST("shared workshop: the host strings a friend's wire with the connection last
 	CHECK(!DecidesEndPower(WireStep::kRadiatorWireless));
 	constexpr std::array<WireStep, 3> RADIATORS_FIRST{ WireStep::kSpline, WireStep::kRadiatorWireless, WireStep::kConnect };
 	CHECK(!KeepsEndPower(RADIATORS_FIRST));
+}
+
+TEST("shared workshop: the host's wire for a friend is shaped between its ends by the workshop's own shaping, after its ends are linked and before its 3D is rebuilt or it is made static")
+{
+	CHECK(ShapesBetweenEnds(WIRE_STEPS));
+	CHECK(std::ranges::count(WIRE_STEPS, WireStep::kShape) == 1);
+	CHECK(std::string{ Name(WireStep::kShape) } == "shape");
+	CHECK(!DecidesEndPower(WireStep::kShape));
+	// The order before the shaping (ConnectSpline alone): no shape, so a wire whose 3D loaded first stayed shapeless.
+	constexpr std::array<WireStep, 9> UNSHAPED{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless, WireStep::kCount,
+		WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
+	CHECK(!ShapesBetweenEnds(UNSHAPED));
+	CHECK(KeepsEndPower(UNSHAPED));  // the shaping decides nothing of the ends' power: the power rule is the same either way
+	// Shaped before the ends are known, twice, or after the rebuild or the static step: not the engine's.
+	constexpr std::array<WireStep, 3> BEFORE_SPLINE{ WireStep::kShape, WireStep::kSpline, WireStep::kRebuild };
+	constexpr std::array<WireStep, 3> TWICE{ WireStep::kSpline, WireStep::kShape, WireStep::kShape };
+	constexpr std::array<WireStep, 3> AFTER_REBUILD{ WireStep::kSpline, WireStep::kRebuild, WireStep::kShape };
+	constexpr std::array<WireStep, 3> AFTER_STATIC{ WireStep::kSpline, WireStep::kStatic, WireStep::kShape };
+	CHECK(!ShapesBetweenEnds(BEFORE_SPLINE));
+	CHECK(!ShapesBetweenEnds(TWICE));
+	CHECK(!ShapesBetweenEnds(AFTER_REBUILD));
+	CHECK(!ShapesBetweenEnds(AFTER_STATIC));
+}
+
+TEST("shared workshop: a host's wire for a friend that goes before it was counted takes nothing out of the budget, whoever removes it")
+{
+	// Counted already: taken out, by us or the engine.
+	CHECK(Uncount(false, false) == WireUncount::kRemove);
+	CHECK(Uncount(false, true) == WireUncount::kRemove);
+	// Never counted: our removal skips Budget::RemoveObject; the engine's (DestroyItem) can't be skipped, so it is counted
+	// first at its destroyed event and the removal nets to nothing.
+	CHECK(Uncount(true, false) == WireUncount::kSkip);
+	CHECK(Uncount(true, true) == WireUncount::kCountFirst);
+
+	// The budget, in step: the wire strung (waiting to be counted), then gone before CountWiresLater, each way. It drifted
+	// down by one wire each time when every removal took it out.
+	for (const bool engine : { false, true }) {
+		std::int64_t budget = 10;  // the settlement's other pieces
+		switch (Uncount(true, engine)) {
+		case WireUncount::kRemove:
+			--budget;
+			break;
+		case WireUncount::kSkip:
+			break;
+		case WireUncount::kCountFirst:
+			++budget;  // counted at the destroyed event
+			--budget;  // the engine's removal right after it
+			break;
+		}
+		CHECK(budget == 10);
+	}
+
+	// The destroyed event counts a waiting wire only for the engine's removal: our own RemoveWire raises the event for the
+	// wire it removes, and leaves it waiting for its Unbuild to skip. Counted at the event, its add would go to one set of
+	// totals (the current workbench's) and Unbuild's removal come from another (the wire's bench).
+	CHECK(CountsAtDestroyed(true, false));
+	CHECK(!CountsAtDestroyed(true, true));
+	CHECK(!CountsAtDestroyed(false, false));
+	CHECK(!CountsAtDestroyed(false, true));
+
+	// Our RemoveWire, in step: the event first, then Unbuild. Each set of totals ends where it began.
+	std::int64_t current = 10;  // the totals an add at the event would land in
+	std::int64_t bench = 10;    // the totals Unbuild's BudgetScope removes from
+	bool         waiting = true;
+	if (CountsAtDestroyed(waiting, true)) {
+		++current;
+		waiting = false;
+	}
+	switch (Uncount(waiting, false)) {
+	case WireUncount::kRemove:
+		--bench;
+		break;
+	case WireUncount::kSkip:
+	case WireUncount::kCountFirst:
+		break;
+	}
+	CHECK(current == 10);
+	CHECK(bench == 10);
 }
 
 TEST("shared workshop: the host's wire for a friend gathers a pylon's receivers in range after the connection, as the engine's own wiring does, so a light under the pylon is lit in both games")

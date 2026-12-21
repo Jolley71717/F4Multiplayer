@@ -25,6 +25,7 @@ namespace Papyrus
 		constexpr std::size_t CREATE_STRUCT_SLOT = 0x18;          // CreateStruct(name, out)
 		constexpr std::size_t DISPATCH_STATIC_SLOT = 0x2C;         // DispatchStaticCall(script, function, ...)
 		constexpr std::size_t DISPATCH_METHOD_OBJECT_SLOT = 0x2D;  // DispatchMethodCall(object, ...)
+		constexpr std::size_t GET_VARIABLE_OBJECT_SLOT = 0x25;     // GetVariableValue(object, index, out): +211BDC0 (ID 2315160)
 
 		inline std::uintptr_t Slot(void* a_object, std::size_t a_index)
 		{
@@ -48,6 +49,14 @@ namespace Papyrus
 		{
 			using fn_t = bool (*)(RE::BSScript::IVirtualMachine*, const RE::BSTSmartPointer<RE::BSScript::Object>&, const RE::BSFixedString&, const ArgsFn&, const Callback&);
 			return reinterpret_cast<fn_t>(Slot(a_vm, DISPATCH_METHOD_OBJECT_SLOT))(a_vm, a_self, a_function, a_args, a_callback);
+		}
+
+		// A copy of a script object's variable by its index (a property's autoVarIndex), as the VM copies one: false for an
+		// object no longer valid or an index past its type's variables.
+		inline bool GetVariableValue(RE::BSScript::IVirtualMachine* a_vm, const RE::BSTSmartPointer<RE::BSScript::Object>& a_object, std::uint32_t a_index, RE::BSScript::Variable& a_out)
+		{
+			using fn_t = bool (*)(RE::BSScript::IVirtualMachine*, const RE::BSTSmartPointer<RE::BSScript::Object>&, std::uint32_t, RE::BSScript::Variable&);
+			return reinterpret_cast<fn_t>(Slot(a_vm, GET_VARIABLE_OBJECT_SLOT))(a_vm, a_object, a_index, a_out);
 		}
 
 		inline bool DispatchStaticCall(RE::BSScript::IVirtualMachine* a_vm, const RE::BSFixedString& a_script, const RE::BSFixedString& a_function, const ArgsFn& a_args, const Callback& a_callback)

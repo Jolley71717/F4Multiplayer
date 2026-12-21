@@ -50,12 +50,25 @@ and ask.
 
 ### The test rig (host PC and the Hyper-V VM)
 
+- Only a DLL this repository's own GitHub builds made goes on the rig. That means a `build.yml` build of one of the
+  maintainer's own pull requests, or a release in `tools/rig/releases.lock`. Never a file from anywhere else: not one
+  uploaded or attached by someone, not a local build, not a DLL from an outside PR, even a vetted one. To test an outside
+  PR on the rig, the maintainer opens it as a pull request of their own first. `tools/rig/runplan.sh` and `rigops.sh`
+  check each DLL's sha256 against the hashes its build printed or `releases.lock`, and refuse any other.
 - One user at a time: take and free `rig.lock`. Back up the ini and session files first and restore them byte for
   byte after; put main's build back on both machines.
 - Exercise real movement. Never teleport or inject movement to make a test pass. Console placement to reach a scene
   is fine if the report says so; injecting the host's gunfire or grenades for combat tests is fine.
 - Don't steer the game by screenshots (too slow and unreliable); script input and read the plugin log.
 - Never run two traces or soaks at once on the same machines.
+
+### Engine work
+
+- Read what the game does in its own code before writing or changing a hook, an engine call, a struct offset or a
+  workaround, and cite `+RVA` and the Address Library ID in comments and PRs (tools/engine-audit/README.md says how to get
+  the decompiled text; it never goes in the repo or anywhere public).
+- A fix that maps a game structure CommonLibF4 lacks also adds it to `tools/engine-audit/types/F4MPTypes.h` (rules in
+  its header), so the typed decompile grows where the plugin works.
 
 ### Cost and scale
 

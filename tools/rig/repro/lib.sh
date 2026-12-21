@@ -4,7 +4,8 @@
 # ends in one line from the plugin logs and the dev channel: "REPRO: YES" (the bug happened), "REPRO: NO" (it did not: after a fix),
 # or "REPRO: VOID" (the scene could not be reached: the rig's, not a verdict). Run it before and after a fix.
 #
-# Rig rules (AGENTS.md): take rig.lock first and back up the ini and session files (tools/rig/backup.sh); no -ExecutionPolicy flags.
+# Rig rules (AGENTS.md): take rig.lock first and back up the ini, session and save files (tools/rig/backup.sh); no -ExecutionPolicy flags.
+# Sourcing this file turns the game's own autosaves off in each game that is up (repro_autosave_off, at its end).
 # Console steps used to reach a scene (coc, setpos, a settlement's owner, a quest stage) are named in the output where they happen.
 # Movement is real (tools/rig/walkto.sh: the virtual pad's stick); keys are real key presses into the game's window (dev `key`);
 # turning is the dev channel's `turnto` (a look, as the rig's other steps aim) or a real mouse move. A container (a box, a corpse
@@ -64,6 +65,18 @@ rsince() {
 rkeep() { rlog "$1" > "$REPRO_OUT/$2-$1.log"; }
 
 # ---- what the player sees (read from the menus' display objects: dev `gfx`, which writes them to the plugin log) ---------------
+# rrows <who> <menu> <path of a list>: the rows that list draws now, one a line as "<text color> <name>" (color=000000: the selected
+# one). Only this read's own log lines, and no row whose clip is hidden: a list that got shorter keeps its old rows' texts in hidden
+# clips, which still say visible=true themselves ("Item": a row never used).
+rrows() {
+	rmark "$1" rrows; dc "$1" "gfx $2 $3 4" >/dev/null
+	rsince "$1" rrows | tr -d '\r' | awk -v L="gfx: $3." '
+		{ i = index($0, L); if (!i) next; s = substr($0, i + 5); p = s; sub(/ .*/, "", p) }
+		s ~ /^[^ ]* x=.* visible=false/ { hid[p] = 1; next }
+		p !~ /textField$/ || !match(s, / text=\047.*\047 color=[0-9A-Fa-f]+/) { next }
+		{ q = p; while (sub(/\.[^.]*$/, "", q)) if (q in hid) next
+		  t = substr(s, RSTART + 7, RLENGTH - 7); c = t; sub(/.*\047 color=/, "", c); sub(/\047 color=[0-9A-Fa-f]+$/, "", t); if (t != "Item") print c, t }'
+}
 # rgfx_text <who> <menu> <path> <depth> <regex on the object's path>: the texts of the matching display objects, one a line
 rgfx_text() {
 	dc "$1" "gfx $2 $3 $4" >/dev/null
@@ -593,3 +606,17 @@ trap '_repro_sig INT' INT
 trap '_repro_sig TERM' TERM
 trap _repro_finish EXIT
 _watch_start cap _cap_watch
+
+# ---- the game's own autosaves off (env.sh rig_autosave_off) -----------------------------------------------------------------------
+# repro_autosave_off <host|vm|both|up>: the game's own autosaves off in that game's memory, said in the run's output; VOID when a
+# game's dev channel refused a setting (a run with them on can write over a save). Every repro script gets it for each game that is
+# up when it sources this file (below). A script that starts a game again (a restart, or rig.sh join, which can restart one: a
+# setini lasts as long as the game's process) calls it for that game once it answers, before it opens any menu (steps.sh does the
+# same in its start helpers, _autosave_off_after).
+repro_autosave_off() {
+	local o rc l; o=$(rig_autosave_off "$1"); rc=$?
+	while IFS= read -r l; do [ -n "$l" ] && say "$l"; done <<<"$o"
+	[ $rc = 0 ] || verdict VOID "the game's own autosaves could not be turned off (above): a run with them on can write over a save"
+}
+# The self-test (watch-selftest.sh: no game, no VM, VM_SSH=selftest-no-vm) has no game to set them in
+[ "$VM_SSH" = selftest-no-vm ] || repro_autosave_off up

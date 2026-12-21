@@ -267,6 +267,36 @@ else
 	missing_tool tools/rig/setoff.awk gawk
 fi
 
+# The take judge (tools/rig/waytake.awk: tools/rig/repro/standin-strafe-back.sh) on made-up trace and legsprobe rows. A friend
+# whose state asks to go back (sentDir 0.5), whose stand-in goes back on a backward clip (engWay 0.5) and whose graph enters a
+# Backward state of its own is all ok. In the moonwalk our own writes all say back (iSyncDirection 1, runbackstart taken, dirRead
+# 0.5) while the clip is a forward one (engWay 0) and the graph enters no Backward state, legs OFF, and way MISSED when the
+# mover's own graph did enter one (the last number), but ok when it didn't. A stand-in
+# that went the way it was asked but faced it (dirReal 0 against sentDir 0.25, a strafe drawn as a run facing the move) is
+# facing OFF. A stand-in with no engWay is not judged. A mover who went left (dirReal 0.75) while their state asked for ahead
+# (sentDir 0.99) is facing TURNED with the weapon out, and only said to have turned with it away.
+if command -v gawk >/dev/null 2>&1; then
+	wt=$(mktemp -d)
+	for c in "0.50 0.50 0.50 1 facing=ok_legs=ok_way=ok" "0.50 0.50 0.00 0 legs=OFF_way=MISSED 0.50 0 1" "0.50 0.50 0.00 0 legs=OFF_way=ok" "0.50 0.50 0.50 0 facing=ok_legs=ok_way=ok 0.50 1" "0.25 0.00 0.00 0 facing=OFF" "0.50 0.50 -1 0 not_judged" \
+		"0.99 0.99 0.99 0 facing=TURNED_legs=ok_way=ok 0.75 1" "0.99 0.99 0.99 0 facing=ok_legs=ok_way=ok_turned 0.75 0"; do
+		set -- $c
+		gawk -v d="$1" -v went="${6:-$1}" -v out="${7:-0}" 'BEGIN { print "ms,sme,x,y,z,rz,speed,dirGraph,dirReal,first,drawn,sneak,moveMode,sentHeading,sentDir,shaped"
+			for (i = 1; i <= 6; i++) printf "%d,sme,0,0,0,0,200,%s,%s,1,%d,0,4,0,%s,1\n", i, d, went, out, d }' > "$wt/m.csv"
+		gawk -v d="$1" -v real="$2" -v eng="$3" 'BEGIN { for (i = 1; i <= 6; i++) { printf "%d,ep1", i
+			for (c = 3; c <= 56; c++) printf ",%s", c == 7 ? 200 : c == 24 || c == 27 ? d : c == 29 ? real : c == 56 ? eng : 0; print "" } }' > "$wt/w.csv"
+		{ printf 'ms,who,kind,name,value,taken,thread\n'; [ "${8:-0}" = 1 ] && printf '3,me,out,CBTTransitionInRunBack,,,1\n'; } > "$wt/ml.csv"
+		{ printf 'ms,who,kind,name,value,taken,thread\n1,p1,var,iSyncDirection,1,,1\n2,p1,sent,runbackstart,,1,1\n'
+			[ "$4" = 1 ] && printf '3,p1,out,CBTTransitionInRunBack,,,1\n'; } > "$wt/wl.csv"
+		out=$(gawk -f tools/rig/waytake.awk -v ID=1 -v TAKE=t "$wt/m.csv" "$wt/w.csv" "$wt/ml.csv" "$wt/wl.csv")
+		for want in $5; do
+			grep -qF "${want//_/ }" <<<"$out" || fail tools/rig/waytake.awk "the take judge's self-test ($c) should read ${want//_/ }, got: ${out:-nothing}"
+		done
+	done
+	rm -rf "$wt"
+else
+	missing_tool tools/rig/waytake.awk gawk
+fi
+
 # The step counter (tools/rig/strides.awk: sneak_holster's probe of the walker's own graph and of its stand-in) on made-up legsprobe
 # rows: steps every 800 ms through a 4 s window from 1 s after the mark are 6 steps with no stretch over 800 ms; the same with none
 # between 1 s and 3.8 s after the mark (a pose held) is a 3200 ms stretch; with no mark there is no window. Only the named actor's
@@ -337,6 +367,10 @@ EOF
 else
 	missing_tool .github/scripts/link_guard.py "python 3.11+"
 fi
+
+# The rig's save checker (tools/rig/savescheck.sh; specs/tla/README.md, "RigSaves: checking a real run") on made-up backups.
+out=$(bash tools/rig/savescheck.sh selftest 2>&1)
+grep -qE '^selftest: [0-9]+ cases, 0 failed$' <<<"$out" || fail tools/rig/savescheck.sh "the save checker's self-test failed: ${out//$'\n'/ | }"
 
 # The TLA+ models' manifest (specs/tla/models.txt, run by tla.yml): every model there and only those, each line
 # "<config.cfg> <Spec> <minutes> pass" or "... violates <Invariant>" with the spec and the invariant real (the invariant
@@ -452,6 +486,25 @@ if [ -f "$tla/models.txt" ]; then
 		fi
 	fi
 fi
+
+# The rig's saves. backup.sh's comparison of the saves (new, changed, missing; a slot file by its hash) on made-up lists, and the
+# game's own autosaves turned off wherever a rig run starts a game: a run lost a VM save twice in a week to the game's autosaves.
+# Each script that drives the games starts with rig_start (guard.sh: the lock, then the autosaves off), the repros' lib.sh turns
+# them off as it is sourced, and every line that starts a game or runs rig.sh join has the autosaves turned off within 5 lines.
+out=$(bash tools/rig/backup.sh selftest 2>&1)
+grep -qE '^selftest: [0-9]+ cases, 0 failed$' <<<"$out" || fail tools/rig/backup.sh "the saves comparison's self-test failed: ${out//$'\n'/ | }"
+for f in tools/rig/smoke.sh tools/rig/hits.sh tools/rig/trace.sh tools/rig/cleanup.sh; do
+	grep -qE '^[^#]*rig_start \|\| exit 2' "$f" || fail "$f" "does not start with rig_start (guard.sh: the rig held, the game's own autosaves off)"
+	! grep -qE '^[^#]*rig_guard \|\| exit' "$f" || fail "$f" "calls rig_guard alone: rig_start also turns the game's own autosaves off"
+done
+grep -qE '^\[ "\$VM_SSH" = selftest-no-vm \] \|\| repro_autosave_off up' tools/rig/repro/lib.sh ||
+	fail tools/rig/repro/lib.sh "does not turn the game's own autosaves off as it is sourced (repro_autosave_off up)"
+for f in tools/rig/*.sh tools/rig/repro/*.sh; do
+	while IFS=: read -r line _; do
+		sed -n "${line},$((line + 5))p" "$f" | grep -qE '(_autosave_off_after|repro_autosave_off|rig_autosave_off) ' ||
+			fail "$f" "line $line starts a game or runs rig.sh join without turning the game's own autosaves off in the 5 lines after it"
+	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE '^[0-9]+:[^#]*taskkill //IM f4se_loader\.exe')   # (a taskkill of the loader stops a game)
+done
 
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad

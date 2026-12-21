@@ -1,0 +1,139 @@
+# Hooks and other mods
+
+Every place the plugin changes the game's code or a vtable, and what happens when another mod has a hook on the same
+place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address Library id. The decisions live in
+`src/game/HookChain.h` (unit tested in `tests/HookChainTests.cpp`) and the memory reads in `src/game/HookChainGame.cpp`.
+
+## The rule for a new hook
+
+1. Read what the game does at the place first (tools/engine-audit/README.md), and cite `+RVA` and the id.
+2. Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
+   function pointer, what holds the place now. Go in only if `Chains()` says so, and pass the result to
+   `HookChain::Note` so a place another plugin hooked first is named in the log.
+3. Call what was there, never the game's function by name. For a call that is what `write_call<5>` returns, and for a
+   slot it is the value read before the write.
+4. Calls that share one hook function share one trampoline stub and so one original. They go in only where they reach
+   the same function. Use `HookChain::Common` when the calls only make sense together (all or none) and
+   `HookChain::Pick` with `HookChain::Joins` when each call is whole on its own.
+5. A hook that has to replace the game's code rather than wrap a call (an entry detour, a patch inside a loop) checks
+   the bytes it replaces and logs one WARN line and steps aside when they are not the game's.
+
+What `HookChain` lets a hook wrap, and what it leaves alone.
+
+| What holds the place | Hooked? | Why |
+| --- | --- | --- |
+| The game's own function, as 1.11.240 has it | yes | The plain case. Nothing changes from before. |
+| Another module's function, called directly or through one `jmp [rip+0]` stub (CommonLibF4's and F4SE's trampolines write these) | yes | Another plugin's hook. Ours goes in front and calls it, so both run. One INFO line names the module. |
+| Code in no module, at a call | no | Generated code (xbyak and the like) may read the caller's registers or stack, so it can't be called from a frame of ours. |
+| Code in no module, in a vtable slot | yes | Every caller of a slot calls it as a whole function. |
+| Another function of the game's | no | Not the code the hook was written against. |
+| Our own hook | no | A second install would call itself. |
+| No call at all, or memory that can't be read | no | Someone rewrote the place. |
+
+## What another mod's hook on the same place meant before, and means now
+
+Before this audit no hook of ours overwrote another plugin's patch. Each one checked the call or the slot first and,
+finding anything but the game's function, logged a WARN and stayed out. So the other mod's hook kept working and ours
+was off. Now a call or slot that holds another plugin's hook is wrapped and both run. When another plugin hooks the same
+call after us, CommonLibF4's and F4SE's `write_call` hand it our hook as the original, so ours still runs behind
+theirs. Vtable slot hooks read the slot when they go in and call what they read, so they chain in either order.
+
+One thing changes for the other plugin when ours wraps it. Its hook is called from our hook, not straight from the
+game's call, so a hook that tells its call sites apart by its own return address would see ours. None of the plugins
+named below is known to do that. A player whose game crashes or misbehaves with such a mod sets `bChainHooks = false`
+in F4Multiplayer.ini, with no new build. Then a call another plugin hooked first is left to it, with a WARN, as before
+this audit, and that feature of ours stays out. Slot hooks chain either way, as they always did.
+
+## Call hooks (`write_call<5>`)
+
+All of these already checked the call and stepped aside. Now each chains to whatever the call held.
+
+| File | Hook on | Called from | Sites | Shared original |
+| --- | --- | --- | --- | --- |
+| AutoSave.cpp:422 | SaveGame +BF9330 (ID 2228036), IsSavingAllowed +BFB3A0 (ID 2228045), BSFixedString assign +167C470 (ID 2268674) | the save tasks +BFED40 (ID 2228083), quicksave now +BFAFD0 (ID 2228041), autosave now +BFB1F0 (ID 2228043), SaveGame | 9 | Common per original (6 saves, 2 exit names, 1 ask), all or none |
+| CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
+| CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
+| CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
+| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
+| ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
+| Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
+| EffectTasks.cpp:79 | effect refresh +B74950 (ID 2226006) | task queue unpack +C4D320 (ID 2229323) | 1 | |
+| Equipment.cpp:2990 | container menu item move +103D910 (ID 2248607) | transfer, take all, store all junk | 3 | Pick and Joins |
+| Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |
+| Equipment.cpp:3080 | HUD message +A37270 (ID 2222440) | player furniture enter +D69B80 (ID 2233039) | 1 | |
+| EventTap.cpp:243 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
+| ExitInventory.cpp:77 | remove all agents +3486A0 (ID 2194033) | list destructor +34D730 (ID 2194154) | 1 | |
+| Face.cpp:161 | UsesPreprocessedHead +6DF3A0 (ID 2209308) | six head builds | 6 | Common |
+| FriendBlasts.cpp:415 | ProcessTargets +E27B70 (ID 2236664) | explosion update +E287D0 (ID 2236666) | 1 | |
+| FriendBlasts.cpp:422 | hazard spell on actors +E35BD0 (ID 2236825) | hazard update and apply | 2 | Common |
+| FriendBlasts.cpp:425 | hazard spell on the player +E35F40 (ID 2236830) | hazard update and apply | 2 | Common |
+| FriendBot.cpp:322 (dev) | GetUnderAIControl +D6A3D0 (ID 2233042) | save check +BFB3A0, Pip-Boy key +1077010 | 2 | Pick and Joins |
+| InertShots.cpp:780 | Projectile::IsValidImpact +E4DE70 (ID 2237061) | four impact paths | 4 | Common |
+| ItemRollHook.cpp:293 | ten roll functions (random float +165B6A0, inventory start +504D80, leveled entries +5045B0, outfit +989D90, death items +CBF220, leveled list +317630, levels +562AA0, +30A7E0, +C633E0) | 43 calls | 43 | Common per group |
+| KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
+| KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
+| Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
+| RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
+| Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
+| SyncAnimProbe.cpp:216 (dev) | paired start +811860 (ID 2214431) | idle start +CE97A0, restart +CE9A70 | 2 | Common |
+| TextureWait.cpp:368 | PositionPlayerJob::Run | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
+| VatsTargets.cpp:228 | VATS IsValidTarget +B16220 (ID 2224729) | four target scans | 4 | Common |
+| WorkshopSync.cpp:8540 | the workshop bar's 13 figures | bar fill +B33110 (ID 2225013) | 13 | one hook each |
+| WorkshopSync.cpp:8711 | workshop picks (scrap, store, select, interaction checks) | nine checks | 11 | all or none, and sites sharing an original reach one function |
+| WorkshopSync.cpp:8720 | the picks' own calls (runs +3ABF60 +3AB130, cast sort +12A44E0, body ref +6AD2F0, filters +3BF6F0) | two picks | 8 | Pick and Joins per shared original |
+| WorkshopSync.cpp:10049 | Local Leader rank +C923C0, caravan filter +B3ABF0, transfer event | caravan menu +B39C70 | 3 | all or none |
+| WorkshopSync.cpp:10267 | send give command +52C310 (ID 2201591) | command mode +D733A0 (ID 2233152) | 1 | |
+| WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
+| WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
+| WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
+| WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
+
+## Slot and pointer hooks (`WriteSafeData`)
+
+These read the slot and call what they read. The ones marked "checked" used to step aside when the slot held anything
+but the game's function and now chain to another plugin's hook there too. The rest always chained, and now also log one
+INFO line when the slot already held another plugin's hook.
+
+| File | Slot | Before |
+| --- | --- | --- |
+| RollHook.cpp:686 | TESNPC CopyFromTemplateForms +6580A0 (ID 2207448) | checked |
+| Storage.cpp:1284 | the scripts' AddItem and RemoveItem functor Run (IDs 2253314, 2253317) | checked |
+| CreationsReply.cpp:67 | the Creations server check's callback +B04960 (ID 11752899) | checked |
+| WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
+| WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
+| WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
+| Compass.cpp:348, 369 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
+| Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
+| FriendMap.cpp:782 | PipboyMenu AdvanceMovie | chained |
+| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget, Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
+| SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
+| UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
+| WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
+| Achievements.cpp | Game.AddAchievement's native, through a copy of its vtable (MarshallAndDispatch, slot 0x16) | chained to the slot as read. Now it calls the shared vtable's slot as it is at each call, so a plugin that hooks that slot later still runs for this native too. |
+| GraphProbe.cpp, VirtualPad.cpp (dev) | probe slots, XInput imports, keyboard and mouse Poll | chained, left as they are |
+
+## Left as they are, and why
+
+| File | Place | Why it can't chain |
+| --- | --- | --- |
+| InertShots.cpp:822 | Projectile::Launch entry +E421E0 (ID 2236958), `write_jmp<5>` with a relocated continuation | An entry detour replaces the function's first bytes. When another plugin's detour is there first the bytes don't match and ours logs a WARN and stays out. A plugin that hooks the entry after ours finds a plain jmp, which detour libraries carry over, so both run. |
+| HavokGuard.cpp:391 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
+| EventTap.cpp StarveSink (dev) | a hit event sink that returns kStop | Only the dev channel's SetStarve puts it in, to test what a plugin that stops events does to ours. Never on in play. |
+| src/trace (dev) | the engine trace's probes | A developer tool, off in play. Its probes check the bytes they replace. |
+
+## Other mods that may hook the same places
+
+As far as can be told from the targets.
+
+- F4SE. Its own hooks are the main loop, the task interface, Scaleform, Papyrus registration, input and the ObScript
+  console command table. None of them is on a place above. The rig's logs show every hook going in with F4SE loaded.
+- Buffout 4. Its fixes and patches are mostly on other places. Its exit fix is on the shutdown path, not on the
+  inventory list destructor ExitInventory hooks. Its magic effect fix is near Puppets' AddTarget slot but not on it,
+  and the slot chains anyway. A clash is unlikely, and either way now both run or ours stays out with a WARN.
+- Berry Mentats probes. Its slot probe on Actor update 0xCF and Puppets' hook chain in either order. Its entry probes
+  on functions whose calls we hook (ApplyMovementDelta, Update3dModel, the budget and task queue functions) don't touch
+  the same bytes. Its call probes on Actor GetLevel's calls write generated code, which ItemRollHook won't call, so where
+  both are on, ItemRollHook stays out with a WARN, as before.
+- Addictol and other Address Library based mods. Their patch lists aren't known here. A mod that hooks one of these
+  calls with CommonLibF4 or F4SE is now wrapped and both run. One that writes generated code at a call is left alone,
+  as before.

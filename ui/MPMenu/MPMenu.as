@@ -231,8 +231,17 @@ package
 			var oneLine:TextField = Style.Text("Ag", BODY_SIZE * scale, color, scale);
 			var bodyTop:Number = FIRST_ROW * scale * 0.25;
 			var listTop:Number = ListBelow(bodyTop + oneLine.height);
+			// What a chosen row says shows beside the rows and doesn't scroll, so the body leaves room for the longest of them too.
+			var hintX:Number = listWidth + HINT_GAP * scale;
+			var hintWidth:Number = width - hintX - TEXT_INSET * scale * 0.5;
+			var hintsNeed:Number = 0;
+			for (var n:int = 0; n < hints.length; ++n) {
+				if (String(hints[n]) != "") {
+					hintsNeed = Math.max(hintsNeed, Style.Wrapped(String(hints[n]), hintWidth, BODY_SIZE * scale, color, scale).height);
+				}
+			}
 			if (a_body != "") {
-				listTop = Math.max(listTop, ListBelow(DrawBody(a_body, width, height, a_rows.length, bodyTop, bottom, a_framed, a_markdown)));
+				listTop = Math.max(listTop, ListBelow(DrawBody(a_body, width, height, a_rows.length, hintsNeed, bodyTop, bottom, a_framed, a_markdown)));
 			}
 
 			// The player a page is about, drawn as in the list, and not to be chosen.
@@ -245,8 +254,7 @@ package
 			}
 
 			if (anyHint) {
-				var hintX:Number = listWidth + HINT_GAP * scale;
-				hintField = Style.Wrapped("", width - hintX - TEXT_INSET * scale * 0.5, BODY_SIZE * scale, color, scale);
+				hintField = Style.Wrapped("", hintWidth, BODY_SIZE * scale, color, scale);
 				hintField.x = hintX;
 				hintField.y = listTop;
 				content.addChild(hintField);
@@ -285,7 +293,7 @@ package
 		}
 
 		// The page's text. Returns where it ends.
-		private function DrawBody(a_body:String, a_width:Number, a_height:Number, a_rows:int, a_top:Number, a_bottom:Number, a_framed:Boolean, a_markdown:Boolean):Number
+		private function DrawBody(a_body:String, a_width:Number, a_height:Number, a_rows:int, a_hintsNeed:Number, a_top:Number, a_bottom:Number, a_framed:Boolean, a_markdown:Boolean):Number
 		{
 			// To the frame's right as far in as it starts on the left; less the scrollbar's room if it won't fit.
 			var bodyWidth:Number = a_width - ROW_TEXT_INSET * 2 * scale;
@@ -293,6 +301,10 @@ package
 			// With few rows the text has the room they leave, so a long text shows more of itself.
 			var left:Number = a_bottom - a_top;
 			var room:Number = a_rows > 0 ? Math.max(a_height * BODY_SHARE, left - (a_rows + 0.5) * ROW_PITCH * scale) : left;
+			// The rows scroll and a hint can't, so the body scrolls instead and the longest hint fits above the panel's foot.
+			if (a_hintsNeed > 0) {
+				room = Math.max(ROW_PITCH * scale, Math.min(room, left - a_hintsNeed - ROW_PITCH * scale * 0.5));
+			}
 			if (body.height > room) {
 				body = BodyField(a_body, bodyWidth - SCROLL_ROOM * scale, a_markdown);
 				body.autoSize = TextFieldAutoSize.NONE;

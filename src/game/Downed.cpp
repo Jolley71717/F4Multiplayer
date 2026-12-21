@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/ConsoleQueue.h"
 #include "game/DownRules.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
@@ -10,7 +11,7 @@
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
 #include "game/SneakKey.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/UiKeyNames.h"
 #include "game/WorldSync.h"
 #include "Text.h"
@@ -33,7 +34,15 @@ namespace Downed
 
 		bool              essential = false;  // we made the player's character essential
 		DownRules::Self   self;
+		// self.HoldsSaves() as of its last change, for the save gate (AutoSave), which the engine's SaveGame asks on its own
+		// thread: set after every change of self's phase (Frame, ApplyRevive, OnGameLoaded).
+		std::atomic<bool> holdsSaves{ false };
 		DownRules::Helper helper;
+
+		void PublishHold()
+		{
+			holdsSaves.store(self.HoldsSaves(), std::memory_order_release);
+		}
 		std::set<std::uint32_t> farDownTold;  // friends down whose stand-in was logged out of help range, this down (HelpFriends)
 		std::set<std::uint32_t> farHelpLogged;  // friends a help-up from far away was ignored from (ApplyRevive), logged once each
 		Clock::time_point giveUpHeldSince{};
@@ -628,7 +637,7 @@ namespace Downed
 		// stance and the graph's iIsInSneak), and the graph told the sneak stop an NPC's takes, should it be crouched anyway.
 		void Unsneak(RE::PlayerCharacter* a_player)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			a_player->SetSneaking(false);
 			static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			REX::INFO("Downed: up again and sneaking; standing us (sneaking now {})", a_player->IsSneaking());
@@ -638,7 +647,7 @@ namespace Downed
 		// sneak, where the sneak key's start is refused until a load. The graph is told its sneak stop; taken, it was in sneak.
 		void GraphSneakStop(RE::PlayerCharacter* a_player, bool a_settled)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			const bool taken = static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			if (taken) {
 				REX::WARN("Downed: up again ({}), went down sneaking, standing, but the graph was still in its sneak; told it to stop", a_settled ? "settled" : "getting up");
@@ -793,7 +802,7 @@ namespace Downed
 					REX::INFO("Downed: bled out; the game loads the newest save (the \"Save: loading\" line names it)");
 				}
 				AutoSave::OnDying();  // no autosave the game still holds is made of the dead player
-				RE::Console::ExecuteCommand("player.kill");
+				ConsoleQueue::Run("player.kill");
 			}
 		}
 
@@ -967,20 +976,28 @@ namespace Downed
 			REX::WARN("Downed: no room for the camera's push hook ({} bytes free); a down started in the camera's way back is undone after it", trampoline.free_size());
 			return false;
 		}
-		// Each call where 1.11.240 has it: one another plugin patched is left to it (the way back's net still undoes a
-		// loop), the rest are hooked. Each is whole on its own: the hook changes only what that call pushes.
-		const auto push = CAMERA_PUSH.address();
-		originalPush = reinterpret_cast<PushFn>(push);
+		// Each call where 1.11.240 has it is hooked. The calls share the hook and so one original (HookChain::Pick). It is
+		// the game's push while any call still has it, a call another plugin patched being left to it (the way back's net still
+		// undoes a loop), or else that plugin's hook when it has every call (ours then goes in front of it and calls it). Each
+		// call is whole on its own, as the hook changes only what that call pushes.
+		const auto                                    push = CAMERA_PUSH.address();
+		std::array<HookChain::Found, PUSH_SITES.size()> found{};
+		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
+			found[i] = HookChain::AtCall(PUSH_SITES[i].function.address() + PUSH_SITES[i].offset, push);
+		}
+		const auto pick = HookChain::Pick(found, push);
+		if (pick) {
+			originalPush = reinterpret_cast<PushFn>(*pick);  // set before the first patch, so the hook never finds none
+		}
 		std::uint32_t hooked = 0;
-		for (const auto& site : PUSH_SITES) {
-			const auto                  at = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
-			if (TextureFlush::CallTarget(bytes, at) != push) {
+		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
+			const auto& site = PUSH_SITES[i];
+			if (!HookChain::Joins(found[i], pick)) {
 				REX::WARN("Downed: the camera's push at +{:X} is not the call 1.11.240 has there (another plugin's patch?); left alone", site.function.offset() + site.offset);
 				continue;
 			}
-			trampoline.write_call<5>(at, &PushHook);
+			HookChain::Note(found[i], std::format("Downed: the camera's push at +{:X}", site.function.offset() + site.offset));
+			trampoline.write_call<5>(site.function.address() + site.offset, &PushHook);
 			++hooked;
 		}
 		pushSites = hooked;
@@ -1035,6 +1052,7 @@ namespace Downed
 			.keptEssential = essentialOverride == DownRules::EssentialOverride::kEssential,
 			.gameDownTime = essentialOverride == DownRules::EssentialOverride::kEssential ? GameDownTime() : DownRules::GAME_DOWN_TIME };
 		const auto step = self.Frame(facts, now);
+		PublishHold();  // before Apply: going down asks for the rule's autosave there (AutoSave::OnWentDown)
 		// The view the player has while up and out of any down, for a camera loop (FixCamera) to go back to.
 		if (const auto camera = !afterDown && !facts.down ? RE::PlayerCamera::GetSingleton() : nullptr; camera && camera->currentState) {
 			const auto current = camera->currentState.get();
@@ -1104,6 +1122,11 @@ namespace Downed
 		return self.IsDown();
 	}
 
+	bool HoldsSaves()
+	{
+		return holdsSaves.load(std::memory_order_acquire);
+	}
+
 	bool WaitsForHelp()
 	{
 		return self.WaitsForHelp();
@@ -1122,11 +1145,11 @@ namespace Downed
 			return;
 		}
 		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives.
-		const auto helper = RemotePlayers::PositionOf(a_revive.playerId);
-		if (!DownRules::HelpFromBeside(helper ? std::optional{ helper->GetDistance(player->data.location) } : std::nullopt)) {
+		const auto beside = RemotePlayers::PositionOf(a_revive.playerId);
+		if (!DownRules::HelpFromBeside(beside ? std::optional{ beside->GetDistance(player->data.location) } : std::nullopt)) {
 			if (farHelpLogged.insert(a_revive.playerId).second) {
 				REX::WARN("Downed: a help-up from player {} ignored: they are {} (said once a player)", a_revive.playerId,
-					helper ? std::format("{:.0f} units away", helper->GetDistance(player->data.location)) : std::string{ "not in our cell" });
+					beside ? std::format("{:.0f} units away", beside->GetDistance(player->data.location)) : std::string{ "not in our cell" });
 			}
 			return;
 		}
@@ -1134,6 +1157,7 @@ namespace Downed
 		if (!self.Revive(now)) {
 			return;
 		}
+		PublishHold();
 		const auto name = RemotePlayers::NameOf(a_revive.playerId);
 		REX::INFO("Downed: helped up by player {}", a_revive.playerId);
 		Hud::Notify(Text::Format("down.helped_you", { { "player", name.empty() ? Text::Get("party.a_friend") : name } }));
@@ -1203,6 +1227,7 @@ namespace Downed
 			SetEssential(player, true);
 			REX::INFO("Downed: loaded a save with the player down; getting them up");
 		}
+		PublishHold();
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()

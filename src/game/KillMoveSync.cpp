@@ -6,7 +6,7 @@
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/SyncAnimProbe.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
@@ -282,10 +282,9 @@ namespace KillMoveSync
 			REX::WARN("KillMoveSync: no room for the kill XP hook ({} bytes free); a friend's kill move replayed here gives our player its XP too", REL::GetTrampoline().free_size());
 			return false;
 		}
-		const auto                  at = KILL.address() + KILL_REWARD_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
-		if (TextureFlush::CallTarget(bytes, at) != REWARD.address()) {
+		const auto at = KILL.address() + KILL_REWARD_CALL;
+		// The engine's reward, or another plugin's hook of this call (ours goes in front of it and calls it, docs/HOOKS.md).
+		if (!HookChain::Note(HookChain::AtCall(at, REWARD.address()), "KillMoveSync: the kill's XP reward")) {
 			REX::WARN("KillMoveSync: the kill's +{:X} doesn't call the XP reward where 1.11.240 does (another plugin's patch?); left as it is", KILL_REWARD_CALL);
 			return false;
 		}

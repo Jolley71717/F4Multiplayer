@@ -60,6 +60,14 @@ namespace WorldSync
 	// was there to see it (DeathReports).
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death);
 
+	// Ambush furniture (AmbushShare, the hole a creature lies in, with a graph of its own that opens as it comes out).
+	// Whether a loaded reference is one, its graph loaded. What the session last said of it (true for open, none if
+	// nothing). And, from the game that runs the creature, that it came out of one (a_open) or lies in one again, said
+	// to the others, whose games play it on the furniture's graph. Main thread.
+	[[nodiscard]] bool                IsAmbushFurniture(RE::TESObjectREFR* a_ref);
+	[[nodiscard]] std::optional<bool> AmbushSaid(std::uint32_t a_furniture);
+	void                              ReportAmbush(std::uint32_t a_furniture, bool a_open);
+
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);
 	// A quest of the game's own that has never run here and names the actor in an alias that needs it alive to start (a unique
@@ -111,10 +119,14 @@ namespace WorldSync
 	[[nodiscard]] bool HealthWithoutEnd(RE::Actor* a_actor);
 	// Kills it with the console's `kill` (the engine's death path: animation, ragdoll, the quests' and scripts' death
 	// events), which names no killer: no experience, crime or kill of our player's. A protected one (only the player may
-	// kill it) has its protection overridden on the reference for this one kill and put back as it was at once (CopyKill.h);
-	// an essential one is left as the engine has it (only knocked down). a_mayLift false: never lifted (a protected one is
-	// only knocked down). Main thread. True when its protection was lifted.
+	// kill it) has its protection overridden on the reference for this one kill, held until the kill lands (it lies dying or
+	// dead) and put back as it was then (CopyKill::Lifts); an essential one is left as the engine has it (only knocked
+	// down). a_mayLift false: never lifted (a protected one is only knocked down). Main thread. True when its protection
+	// was lifted.
 	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true);
+	// Every protection KillNamingNoKiller lifted and still holds, put back now: before a save or a load (no save holds a
+	// lift), and at the session's end. Main thread.
+	void PutBackProtections();
 	// Whether we know a_refId dead from another game's word (its report, or the session's dead list), not from our own
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
@@ -126,7 +138,8 @@ namespace WorldSync
 	// Whether our player's container menu is open on a_refId, or on one whose handle isn't read yet (a frame after it shows).
 	// Main thread. DeathDrops holds a body's put-back while it is looted: the menu lists its drop as an entry of its own.
 	[[nodiscard]] bool ContainerMenuOn(std::uint32_t a_refId);
-	void ApplyRemotePickup(std::uint32_t a_refId);
+	// A friend's pickup (RemoteEdits::PickupNear judges a live one by the picker's stand-in).
+	void ApplyRemotePickup(const Protocol::RefPickedUp& a_pickup);
 	void ApplyRemoteRefState(const Protocol::RefState& a_state);
 
 	// Applies pending remote changes as references load, and collects local events. Call every frame.
