@@ -125,3 +125,40 @@ ae_id	offset	name	old_offset	state
 2267957	18	ItemRollHook.cpp table	B	a call of something else
 2267958	18	ItemRollHook.cpp table	B	a call of something else
 4477212	8E	REQUEST_STORE_CALL	40	same call
+2194899	12	Workshop::Repair clears the piece's destruction first (BGSDestructibleObjectForm::ClearDestruction)	12	same call
+2194932	9	Workshop::RegisterForItemMoved asks the moved event's source	9	same call
+2195152	1165	Workshop::UpdateActiveEdit's drop calls Workshop::SetFurnitureUsed	113E	same call
+2195152	1198	Workshop::UpdateActiveEdit's drop asks the moved event's source	1175	same call
+2195152	6E4	Workshop::UpdateActiveEdit's grab asks TESObjectREFR::CanBeMoved	655	same call
+2195152	716	Workshop::UpdateActiveEdit's grab calls Workshop::SetFurnitureUsed	687	same call
+2195152	B4D	Workshop::UpdateActiveEdit's drop calls Workshop::MakeReferenceStatic	A9D	same call
+2224981	124F	the workshop menu's Accept drops the held piece (Workshop::UpdateActiveEdit)	1141	same call
+2224981	14C5	the workshop menu's Accept asks Workshop::ItemNeedsRepair of the highlighted piece	13B9	same call
+2224981	14F7	the workshop menu's Accept grabs the highlighted piece (Workshop::UpdateActiveEdit)	13EB	same call
+2225013	100	the workshop bar asks Workshop::GetSafety	AF	same call
+2225013	10B	the workshop bar asks Workshop::GetPopulation	BA	same call
+2225013	116	the workshop bar asks Workshop::GetHappiness	C5	same call
+2225013	122	the workshop bar asks Workshop::GetFoodRating	D1	same call
+2225013	12D	the workshop bar asks Workshop::GetWaterRating	DC	same call
+2225013	13B	the workshop bar asks Workshop::GetSafetyRating	EA	same call
+2225013	147	the workshop bar asks Workshop::GetBedsRating	F6	a call of something else
+2225013	153	the workshop bar asks Workshop::GetHappinessTarget	102	same call
+2225013	6BC	the workshop bar asks Workshop::GetPowerRating	65E	same call
+2225013	CA	the workshop bar asks Workshop::GetGeneratedPower	79	same call
+2225013	D8	the workshop bar asks Workshop::GetFood	87	same call
+2225013	E6	the workshop bar asks Workshop::GetWater	95	same call
+2225013	F4	the workshop bar asks Workshop::GetBeds	A3	same call
+2228036	25	AutoSave SAVE_GAME_ASKS	25	same call
+2228083	154	AutoSave AUTOSAVE_COMMIT		no instruction stands there
+2228083	219	AutoSave QUICKSAVE_COMMIT		no instruction stands there
+2228083	2B3	AutoSave SAVE_AND_QUIT	E9	same call
+2228083	335	AutoSave SAVE_AND_QUIT_DESKTOP	16B	same call
+2228083	2D3	AutoSave EXIT_NAME	109	same call
+2228083	355	AutoSave EXIT_NAME_DESKTOP	18B	same call
+2228041	5E	AutoSave QUICKSAVE_NOW_SAVES	5E	same call
+2228043	E4	AutoSave AUTOSAVE_NOW_SAVES	86	same call
+2228917	DC4	ConsoleQueue WALK_CALL	7D4	same call
+2198765	1C	LoadStart FADE_CALLBACK_CALL	1C	same call
+2198694	110	LoadStart DOOR_PATH_CALL	110	same call
+2230339	102C	KillMoveSync KILL_REWARD_CALL	BDC	same call
+2229753	120	Puppets MOVE_STEP_CALL	120	same call

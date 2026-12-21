@@ -123,7 +123,21 @@ It has not been tested in a game with the new library.
 
 ## What is left
 
-@@COUNTS@@
+The matcher (`tools/oldgen`), run again on December 21 with everything `main` has gained since:
+
+| | count |
+|---|---|
+| Engine IDs in play | 738: 456 named by the plugin, 252 the library's, 30 virtual tables |
+| Old-gen number known, from the library or shared by both games | 362 |
+| Matched by the tool, a candidate until someone reads it | 341: 307 high confidence, 34 medium. 108 differ in size or calls |
+| To find by hand | 35 |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **37**: 20 known, 13 matched, 2 by hand |
+| Matched and still unread | 328 |
+| By hand and still unknown | 33 |
+| Hook and patch sites | 163: 123 make the same call, 18 look different, 22 not placed. None is read, and none is used on the old game |
+
+All 13 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
+candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/Engine.h` are used on the old game.
 
 In order:
 
