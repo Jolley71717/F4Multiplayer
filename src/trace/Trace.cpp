@@ -4,6 +4,7 @@
 #include <RE/B/BSGraphics.h>
 #include <RE/T/TESForm.h>
 
+#include "Runtime.h"
 #include "trace/Probes.h"
 #include "trace/Record.h"
 #include "trace/Stub.h"
@@ -100,7 +101,7 @@ namespace Trace
 				if (probe.kind == Kind::kMark) {
 					continue;
 				}
-				if (next >= ADDRESSES.size() || ADDRESSES[next].id() != probe.id) {
+				if (next >= ADDRESSES.size() || Runtime::OwnNumber(ADDRESSES[next]) != probe.id) {
 					return false;
 				}
 				++next;
