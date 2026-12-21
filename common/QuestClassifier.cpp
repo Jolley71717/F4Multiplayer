@@ -63,6 +63,57 @@ namespace QuestClassifier
 
 		bool Own(std::string_view a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
 
+		// questscan's HasWord: a_name has a_word, or its plural, as a whole word, case ignored. Its words are split as an
+		// editor ID or a variable is written: at what is not a letter, before a capital after a small letter, and before
+		// the last capital of a run of them a small letter follows (BunkerDoor, Door01, Alias_DOORS_Front, MQ101DoorRef,
+		// but not Indoor, Outdoor or Doorway).
+		bool HasWord(std::string_view a_name, std::string_view a_word)
+		{
+			const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+			const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+			const auto match = [&](std::string_view w) {
+				return Is(w, a_word) || (w.size() == a_word.size() + 1 && Lower(w.back()) == 's' && Is(w.substr(0, a_word.size()), a_word));
+			};
+			std::size_t start = 0;
+			for (std::size_t k = 0; k <= a_name.size(); ++k) {
+				const bool end = k == a_name.size() || !(upper(a_name[k]) || lower(a_name[k]));
+				const bool split = !end && k > start &&
+				                   ((lower(a_name[k - 1]) && upper(a_name[k])) ||
+									   (upper(a_name[k - 1]) && upper(a_name[k]) && k + 1 < a_name.size() && lower(a_name[k + 1])));
+				if (end || split) {
+					if (match(a_name.substr(start, k - start))) {
+						return true;
+					}
+					start = end ? k + 1 : k;
+				}
+			}
+			return false;
+		}
+
+		// questscan's Written: the variable an instruction writes, or none. In the facts an instruction the walk doesn't
+		// read keeps only its first argument, which is where most of them write. Of the rest, propset's, array_setelement's
+		// and the array changes' first is a property's name or the array (clearing a mark on them is harmless), and
+		// array_findelement and array_findstruct write an index into their second, never a reference the walk follows.
+		const std::string* Written(const Instr& a_instr)
+		{
+			const auto& a = a_instr.args;
+			switch (a_instr.op) {
+			case Pex::kJmp:
+			case Pex::kJmpT:
+			case Pex::kJmpF:
+			case Pex::kReturn:
+				return nullptr;
+			case Pex::kCallMethod:
+			case Pex::kCallStatic:
+			case Pex::kPropGet:
+				return a.size() > 2 ? &a[2] : nullptr;
+			case Pex::kCallParent:
+				return a.size() > 1 ? &a[1] : nullptr;
+			default:
+				return a.empty() ? nullptr : &a[0];
+			}
+		}
+
 		// .NET's string.Split on one separator, empty parts kept
 		std::vector<std::string> Split(std::string_view a_text, std::string_view a_separator)
 		{
@@ -306,12 +357,20 @@ namespace QuestClassifier
 		std::optional<std::string> MovesDirect(const Code& a_code)
 		{
 			std::set<std::string, QuestFacts::CaseLess> players;
+			ByName<std::string>                         doors;  // a variable holding a door read out of a door's alias or property: that name
 			const auto player = [&](const std::string& v) { return players.contains(v) || Contains(Bare(v), "PlayerRef"); };
+			const auto door = [&](const std::string& v) -> std::optional<std::string> {
+				if (const auto it = doors.find(v); it != doors.end()) {
+					return it->second;
+				}
+				return HasWord(Bare(v), "Door") ? std::optional<std::string>{ Bare(v) } : std::nullopt;
+			};
 			for (const auto* p : a_code) {
 				const auto& i = *p;
 				const auto& a = i.args;
 				if (i.op == Pex::kCallStatic && a.size() > 2 && Is(a[0], "game") && Is(a[1], "GetPlayer")) {
 					players.insert(a[2]);
+					doors.erase(a[2]);
 					continue;
 				}
 				if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "FadeOutGame") && a.size() > 3 && Is(a[3], "True")) {
@@ -326,15 +385,28 @@ namespace QuestClassifier
 					} else {
 						players.erase(a[0]);
 					}
+					if (const auto d = door(a[1])) {
+						doors[a[0]] = *d;
+					} else {
+						doors.erase(a[0]);
+					}
 					continue;
 				}
 				if (i.op != Pex::kCallMethod || a.size() < 3) {
+					// anything else that writes a variable (a static call's result, a property read, an array's element)
+					// leaves it holding neither the player nor a door
+					if (const auto* written = Written(i)) {
+						players.erase(*written);
+						doors.erase(*written);
+					}
 					continue;
 				}
 				const auto& m = a[0];
 				const auto& self = a[1];
-				if ((Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference")) && Contains(Bare(self), "Player")) {
+				const bool  getter = Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference");
+				if (getter && Contains(Bare(self), "Player")) {
 					players.insert(a[2]);
+					doors.erase(a[2]);
 					continue;
 				}
 				if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) {
@@ -346,10 +418,18 @@ namespace QuestClassifier
 				if (Is(m, "EnableMovement") && a.size() > 3 && Is(a[3], "False")) {
 					return "EnableMovement(false)";
 				}
-				if (Is(m, "Activate") && a.size() > 3 && player(a[3]) && Contains(Bare(self), "Door")) {
-					return "the player through " + Bare(self);
+				if (Is(m, "Activate") && a.size() > 3 && player(a[3])) {
+					if (const auto d = door(self)) {
+						return "the player through " + *d;
+					}
 				}
 				players.erase(a[2]);
+				doors.erase(a[2]);
+				// a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it
+				// goes through that door
+				if (getter && HasWord(Bare(self), "Door")) {
+					doors[a[2]] = Bare(self);
+				}
 			}
 			return std::nullopt;
 		}
@@ -424,11 +504,12 @@ namespace QuestClassifier
 			return std::nullopt;
 		}
 
-		// A stage's wait in tenths of a second, as the tables keep it (questscan's RuleScan.Tenths): rounded half to even as
-		// .NET's Math.Round, 0 to 255, NaN 0 (a script may wait a negative time, or -Infinity)
+		// A stage's wait in tenths of a second, as the tables keep it (questscan's RuleScan.Tenths): rounded up to the tenth
+		// that covers it (a Utility.Wait(0.25) is 3, never 2: a wait cut short is the unsafe way; less than a millionth of a
+		// tenth over is float noise, not rounded up), 0 to 255, NaN 0 (a script may wait a negative time, or -Infinity)
 		std::uint8_t Tenths(double a_seconds)
 		{
-			const auto t = std::nearbyint(10 * a_seconds);
+			const auto t = std::ceil(10 * a_seconds - 1e-6);
 			return std::isnan(t) || t < 0 ? 0 : static_cast<std::uint8_t>(std::min(255.0, t));
 		}
 
@@ -436,6 +517,25 @@ namespace QuestClassifier
 		std::string Named(const Quest& a_quest)
 		{
 			return a_quest.editorId.empty() ? std::format("{:08X}", a_quest.form) : a_quest.editorId;
+		}
+
+		std::string Named(const Scene& a_scene)
+		{
+			return a_scene.editorId.empty() ? std::format("{:08X}", a_scene.form) : a_scene.editorId;
+		}
+
+		// Whether a_var at a_code[a_at] holds what GetOwningQuest() gave: the last instruction before it that writes the
+		// variable is that call (a scene's, a topic info's or an alias's fragment: GetOwningQuest().SetStage(10) compiles
+		// to a call of GetOwningQuest into a temp, then SetStage on the temp).
+		bool Owning(const Code& a_code, std::size_t a_at, std::string_view a_var)
+		{
+			for (std::size_t k = std::min(a_at, a_code.size()); k-- > 0;) {
+				const auto& i = *a_code[k];
+				if (const auto* written = Written(i); written && Is(*written, a_var)) {
+					return i.op == Pex::kCallMethod && !i.args.empty() && Is(i.args[0], "GetOwningQuest");
+				}
+			}
+			return false;
 		}
 
 		// RuleScan.Waits: seconds a function's code waits (Utility.Wait with a literal, 2 for each MoveTo of the player)
@@ -575,8 +675,7 @@ namespace QuestClassifier
 
 		// this Judge's walk so far: what it entered and read, how deep it is and went, why it stopped short (none: it didn't),
 		// and why what it found may not be all (a cut that is no cycle: none, it is)
-		Form                       judging = 0;
-		int                        judgingStage = 0;
+		std::string                subject;  // what is judged, as the log names it: "<quest> stage <n>", "the scene <name>", "the line <form>"
 		std::size_t                steps = 0;
 		std::size_t                work = 0;
 		int                        depth = 0;
@@ -595,7 +694,7 @@ namespace QuestClassifier
 		void Say(std::string_view a_why) const
 		{
 			if (log) {
-				log(std::format("quest classifier: {:08X} stage {}: {}; the verdict is unknown", judging, judgingStage, a_why));
+				log(std::format("quest classifier: {}: {}; the verdict is unknown", subject, a_why));
 			}
 		}
 
@@ -791,6 +890,7 @@ namespace QuestClassifier
 			bool                                                       scenes = false;
 			bool                                                       once = false;
 			Visit                                                      visitIn;
+			bool                                                       follow = true;  // into the stages a SetStage sets (off: the walk that lists them)
 			std::set<std::string, QuestFacts::CaseLess>               walked;
 			bool                                                       sure = true;
 			ByName<std::optional<std::string>>                         funcs;   // what each call found, and found nothing (with no cycle cut)
@@ -870,7 +970,12 @@ namespace QuestClassifier
 						continue;
 					}
 					if (i.op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "SetStage") || Is(a[0], "Start"))) {
-						const bool  own = Own(a[1]);
+						if (!follow) {
+							continue;
+						}
+						// a scene's or a line's fragment names its quest by GetOwningQuest(); questscan's walk doesn't
+						// follow that, so only with the game's dialogue read
+						const bool  own = Own(a[1]) || (c.world.dialogueRead && Owning(code, n, a[1]));
 						const auto* target = own ? a_quest : c.QuestOf(a[1]);
 						if (!target) {
 							continue;
@@ -919,7 +1024,8 @@ namespace QuestClassifier
 					}
 					// a call on the quest's own script keeps the quest; one through a variable typed with the script of exactly
 					// one quest is that quest's; any other script's is no quest's
-					const Quest* q = (i.op == Pex::kCallMethod && Own(a[1])) || i.op == Pex::kCallParent ? a_quest : i.op == Pex::kCallMethod ? c.QuestOfScript(type) : nullptr;
+					const bool   owned = i.op == Pex::kCallMethod && (Own(a[1]) || (c.world.dialogueRead && Owning(code, n, a[1])));
+					const Quest* q = owned || i.op == Pex::kCallParent ? a_quest : i.op == Pex::kCallMethod ? c.QuestOfScript(type) : nullptr;
 					const std::size_t first = i.op == Pex::kCallParent ? 2 : 3;
 					Args              args;
 					for (std::size_t k = first; k < a.size(); ++k) {
@@ -954,21 +1060,138 @@ namespace QuestClassifier
 				}
 				(void)a_from;  // questscan walks the stages of the caller's own quest or of any it follows: every quest here
 				const Quest*               quest = a_scene.quest ? c.world.QuestOf(a_scene.quest) : nullptr;
-				std::optional<std::string> why;
-				if (const auto* script = a_scene.script.empty() ? nullptr : c.world.ScriptOf(a_scene.script)) {
-					for (const auto* g : script->functions) {
-						why = Function(*g, {}, quest, a_seen);
-						if (why) {
-							break;
-						}
-					}
-				}
-				if (!why && quest) {
+				std::optional<std::string> why = Fragments(a_scene.script, a_scene.functions, quest, "the scene " + Named(a_scene), a_seen);
+				if (!why && quest && follow) {
 					for (const int st : a_scene.stages) {
 						if (const auto w = Stage(*quest, st, a_seen)) {
 							why = quest->editorId + " " + std::to_string(st) + " -> " + *w;
 							break;
 						}
+					}
+				}
+				// the game's facts: what its actions say (each line's fragments and the stages it sets, the player's picks and
+				// the NPCs' lines alike: any may be said) and the scenes they start
+				if (!why && c.world.dialogueRead && a_scene.detailed) {
+					const bool was = sure;
+					sure = false;  // a line is said only if its conditions pick it, a scene started only if the action is reached
+					for (const auto& action : a_scene.actions) {
+						for (const auto* list : { &action.lines, &action.choices }) {
+							for (std::size_t k = 0; !why && k < list->size(); ++k) {
+								why = Topic((*list)[k], Named(a_scene), a_seen);
+							}
+						}
+						for (std::size_t k = 0; !why && k < action.scenes.size(); ++k) {
+							const auto* other = c.world.SceneOf(action.scenes[k]);
+							if (!other) {
+								c.Unsure(std::format("the scene {} starts a scene {:08X} the facts lack", Named(a_scene), action.scenes[k]));
+								continue;
+							}
+							if (const auto w = Scene(*other, quest, a_seen)) {
+								why = "the scene " + Named(*other) + " -> " + *w;
+							}
+						}
+						if (why) {
+							break;
+						}
+					}
+					sure = was;
+				}
+				a_seen.erase(key);
+				c.Leave();
+				return why;
+			}
+
+			// A scene's or a line's fragments: the functions of a_script the game runs (a_functions; none named, all of it,
+			// as questscan walks a scene's), each as a function of a_quest. A script the game named that could not be read
+			// leaves the verdict unsure.
+			std::optional<std::string> Fragments(const std::string& a_script, const std::vector<std::string>& a_functions, const Quest* a_quest, const std::string& a_whose,
+				std::set<std::string>& a_seen)
+			{
+				if (a_script.empty()) {
+					return std::nullopt;
+				}
+				const auto* script = c.world.ScriptOf(a_script);
+				if (!script) {
+					if (c.world.unread.contains(a_script)) {
+						c.Unsure(std::format("{}'s script {} could not be read", a_whose, a_script));
+					}
+					return std::nullopt;
+				}
+				for (const auto* g : script->functions) {
+					if (!a_functions.empty() && (!g->state.empty() || std::ranges::none_of(a_functions, [&](const std::string& n) { return Is(n, g->name); }))) {
+						continue;
+					}
+					if (const auto why = Function(*g, {}, a_quest, a_seen)) {
+						return why;
+					}
+				}
+				return std::nullopt;
+			}
+
+			// The lines of a topic a scene says: each line's fragments and the stages it sets
+			std::optional<std::string> Topic(Form a_topic, const std::string& a_whose, std::set<std::string>& a_seen)
+			{
+				const auto* topic = c.world.TopicOf(a_topic);
+				if (!topic) {
+					c.Unsure(std::format("the scene {} says a topic {:08X} the facts lack", a_whose, a_topic));
+					return std::nullopt;
+				}
+				for (const Form i : topic->infos) {
+					const auto* info = c.world.InfoOf(i);
+					if (!info) {
+						c.Unsure(std::format("the topic {:08X} has a line {:08X} the facts lack", a_topic, i));
+						continue;
+					}
+					if (const auto w = Info(*info, a_seen)) {
+						return std::format("the line {:08X} -> {}", i, *w);
+					}
+				}
+				return std::nullopt;
+			}
+
+			// What a line (a topic info) runs as it is said: its fragments, as functions of its topic's quest, and the
+			// stages of that quest it sets as it begins or ends
+			std::optional<std::string> Info(const QuestFacts::Info& a_info, std::set<std::string>& a_seen)
+			{
+				const auto key = std::format("info {:08X}", a_info.form);
+				if (!a_seen.insert(key).second) {
+					++c.cuts;
+					return std::nullopt;
+				}
+				if (!Enter()) {
+					a_seen.erase(key);
+					return std::nullopt;
+				}
+				const Quest*               quest = a_info.quest ? c.world.QuestOf(a_info.quest) : nullptr;
+				std::optional<std::string> why = Fragments(a_info.script, a_info.functions, quest, std::format("the line {:08X}", a_info.form), a_seen);
+				if (!why && quest && follow) {
+					for (const int st : a_info.stages) {
+						if (const auto w = Stage(*quest, st, a_seen)) {
+							why = quest->editorId + " " + std::to_string(st) + " -> " + *w;
+							break;
+						}
+					}
+				}
+				if (!why && a_info.shared) {
+					// a shared info's begin and end run as this line's do (+69F5A0, ID 2208465)
+					if (const auto* shared = c.world.InfoOf(a_info.shared)) {
+						if (const auto w = Info(*shared, a_seen)) {
+							why = std::format("the line {:08X} -> {}", shared->form, *w);
+						}
+					} else {
+						c.Unsure(std::format("the line {:08X} says a line {:08X} the facts lack", a_info.form, a_info.shared));
+					}
+				}
+				if (!why && a_info.scene) {
+					if (const auto* scene = c.world.SceneOf(a_info.scene)) {
+						const bool was = sure;
+						sure = false;  // what a scene runs, it runs later, and only as far as the scene gets
+						if (const auto w = Scene(*scene, quest, a_seen)) {
+							why = "the scene " + Named(*scene) + " -> " + *w;
+						}
+						sure = was;
+					} else {
+						c.Unsure(std::format("the line {:08X} starts a scene {:08X} the facts lack", a_info.form, a_info.scene));
 					}
 				}
 				a_seen.erase(key);
@@ -1260,6 +1483,65 @@ namespace QuestClassifier
 			}
 			return rows;
 		}
+
+		// A new verdict's walk: nothing entered or read yet
+		void Begin(std::string a_subject)
+		{
+			subject = std::move(a_subject);
+			steps = 0;
+			work = 0;
+			depth = 0;
+			deepest = 0;
+			stopped.reset();
+			unsure.reset();
+		}
+
+		void Finish(Verdict& a_verdict) const
+		{
+			a_verdict.unknown = stopped || unsure;
+			a_verdict.why = stopped ? "the walk stopped at " + *stopped : unsure.value_or("");
+			a_verdict.steps = steps;
+			a_verdict.work = work;
+			a_verdict.depth = deepest;
+		}
+
+		static void AddSet(Talk& a_talk, Form a_quest, int a_stage)
+		{
+			if (a_stage >= 0 && std::ranges::find(a_talk.sets, std::pair{ a_quest, a_stage }) == a_talk.sets.end()) {
+				a_talk.sets.emplace_back(a_quest, a_stage);
+			}
+		}
+
+		// The stages a scene's or a line's fragments set themselves: each SetStage they make, and the functions they call
+		// make, on their quest (GetOwningQuest(), kmyQuest, self) or a quest named by a variable, with the stage it names.
+		// Not the stages those set in turn: a stage's own verdict says what it does. One whose quest or stage is no literal
+		// it can name makes a_talk unnamed.
+		void SetsOf(const std::string& a_script, const std::vector<std::string>& a_functions, const Quest* a_quest, const std::string& a_whose, Talk& a_talk)
+		{
+			Walk walk{ *this, nullptr, false, true };
+			walk.follow = false;
+			walk.visitIn = [&](const Function&, const Code& code, const Quest* q, const std::function<bool(const Instr*)>&, const std::function<bool(const Instr*)>&) {
+				for (std::size_t k = 0; k < code.size(); ++k) {
+					const auto& i = *code[k];
+					const auto& a = i.args;
+					if (i.op != Pex::kCallMethod || a.size() < 2 || !Is(a[0], "SetStage")) {
+						continue;
+					}
+					const Quest* target = Own(a[1]) || Owning(code, k, a[1]) ? q : QuestOf(a[1]);
+					std::optional<int> stage;
+					if (a.size() > 3) {
+						stage = Int(a[3]);
+					}
+					if (!target || !stage) {
+						a_talk.unnamed = true;
+						continue;
+					}
+					AddSet(a_talk, target->form, *stage);
+				}
+			};
+			std::set<std::string> seen;
+			walk.Fragments(a_script, a_functions, a_quest, a_whose, seen);
+		}
 	};
 
 	Classifier::Classifier(const QuestFacts::World& a_world, Log a_log) :
@@ -1276,14 +1558,7 @@ namespace QuestClassifier
 			return verdict;
 		}
 		auto& c = *_impl;
-		c.judging = a_quest;
-		c.judgingStage = a_stage;
-		c.steps = 0;
-		c.work = 0;
-		c.depth = 0;
-		c.deepest = 0;
-		c.stopped.reset();
-		c.unsure.reset();
+		c.Begin(std::format("{:08X} stage {}", a_quest, a_stage));
 		verdict.leftOut = a_stage == 0 && std::ranges::find(quest->startup, 0) == quest->startup.end();
 		verdict.moves = _impl->moves.Stage(*quest, a_stage);
 		double seconds = 0;
@@ -1294,12 +1569,64 @@ namespace QuestClassifier
 		}
 		verdict.wait = Tenths(seconds);
 		verdict.hostile = _impl->Hostile(*quest, a_stage, verdict.hostileChain);
-		verdict.unknown = c.stopped || c.unsure;
-		verdict.why = c.stopped ? "the walk stopped at " + *c.stopped : c.unsure.value_or("");
-		verdict.steps = c.steps;
-		verdict.work = c.work;
-		verdict.depth = c.deepest;
+		c.Finish(verdict);
 		return verdict;
+	}
+
+	Talk Classifier::JudgeScene(Form a_scene)
+	{
+		Talk        talk;
+		auto&       c = *_impl;
+		const auto* scene = c.world.SceneOf(a_scene);
+		if (!scene) {
+			return talk;
+		}
+		c.Begin("the scene " + Named(*scene));
+		std::set<std::string> seen;
+		talk.effects.moves = c.moves.Scene(*scene, nullptr, seen);
+		seen.clear();
+		talk.effects.hostileChain = c.hostile.Scene(*scene, nullptr, seen);
+		const Quest* quest = scene->quest ? c.world.QuestOf(scene->quest) : nullptr;
+		if (quest) {
+			for (const int st : scene->stages) {
+				c.AddSet(talk, quest->form, st);
+			}
+		} else if (!scene->stages.empty()) {
+			talk.unnamed = true;  // stages of no quest
+		}
+		c.SetsOf(scene->script, scene->functions, quest, "the scene " + Named(*scene), talk);
+		c.Finish(talk.effects);
+		return talk;
+	}
+
+	Talk Classifier::JudgeLine(Form a_info)
+	{
+		Talk        talk;
+		auto&       c = *_impl;
+		const auto* info = c.world.InfoOf(a_info);
+		if (!info) {
+			return talk;
+		}
+		const auto whose = std::format("the line {:08X}", a_info);
+		c.Begin(whose);
+		std::set<std::string> seen;
+		talk.effects.moves = c.moves.Info(*info, seen);
+		seen.clear();
+		talk.effects.hostileChain = c.hostile.Info(*info, seen);
+		// the line, and the shared line whose responses it says: that one's begin and end run too (+69F5A0, ID 2208465)
+		for (const auto* line = info; line; line = line != info || !info->shared ? nullptr : c.world.InfoOf(info->shared)) {
+			const Quest* quest = line->quest ? c.world.QuestOf(line->quest) : nullptr;
+			if (quest) {
+				for (const int st : line->stages) {
+					c.AddSet(talk, quest->form, st);
+				}
+			} else if (!line->stages.empty()) {
+				talk.unnamed = true;  // stages of no quest
+			}
+			c.SetsOf(line->script, line->functions, quest, std::format("the line {:08X}", line->form), talk);
+		}
+		c.Finish(talk.effects);
+		return talk;
 	}
 
 	std::string_view CallName(HostileCall a_call)

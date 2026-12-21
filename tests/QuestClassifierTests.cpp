@@ -665,7 +665,7 @@ TEST("quest classifier: a mod's stage that moves the player, by its own fragment
 	CHECK(JudgeOne(MOD, MOD_QUEST, 60).moves == "ModOther 10 -> Fragments:Quests:QF_ModOther_05000900.Fragment_Stage_0010_Item_00: FadeOutGame");
 	const auto waits = JudgeOne(MOD, MOD_QUEST, 30);
 	CHECK(!waits.moves);
-	CHECK(waits.wait == 2);  // 0.25 s, to the nearest tenth, half to even as .NET rounds
+	CHECK(waits.wait == 3);  // 0.25 s, rounded up to the tenth that covers it
 	// stage 0 is no start-up stage (10 is): left out, as a developer's quickstart would be, though it moves the player
 	const auto zero = JudgeOne(MOD, MOD_QUEST, 0);
 	CHECK(zero.leftOut && zero.moves);
@@ -818,6 +818,42 @@ TEST("quest classifier: on the installed game's every shared quest stage, each v
 	CHECK(differ == 0);
 	CHECK(unknown == 0);
 	Report("every shared quest's stage", Compare(judged));
+	// the game's facts before the scenes were read (the shadow mode until now): a stage that starts a scene is unknown.
+	// What the scenes make known, of the masters' (the lines a scene says are read only in a game: questscan holds none)
+	{
+		auto before = Load(local->facts);
+		REQUIRE(before);
+		before->world.scenesRead = false;
+		Classifier  old{ before->world };
+		std::size_t was = 0;
+		for (const auto& r : fixture->verdicts) {
+			was += old.Judge(r.quest, r.stage).unknown;
+		}
+		Test::Print("  with no scenes read, %zu of the %zu stages are unknown (a scene started); with them read, %zu\n", was, judged.size(), unknown);
+		CHECK(was > unknown);
+	}
+	// the stages the masters' scenes set themselves (as they begin and end, each phase), against the hand rows: what the
+	// rows already do with a stage a conversation reaches (the lines' own stages are read only in a game)
+	{
+		std::set<std::pair<Form, int>>     set;
+		std::map<std::string, std::size_t> flags;
+		std::size_t                         withRow = 0;
+		for (const auto& [form, scene] : fixture->world.scenes) {
+			for (const int stage : scene.stages) {
+				if (scene.quest && (scene.quest >> 24) <= 3 && set.emplace(scene.quest, stage).second) {
+					if (const auto* rule = StageRules::Find(static_cast<StageRules::File>(scene.quest >> 24), scene.quest & 0xFFFFFF, static_cast<std::uint16_t>(stage))) {
+						++withRow;
+						++flags[QuestClassifierReport::FlagNames(rule->flags)];
+					}
+				}
+			}
+		}
+		std::string list;
+		for (const auto& [name, count] : flags) {
+			list += std::format("{}{} {}", list.empty() ? "" : ", ", name, count);
+		}
+		Test::Print("  the masters' scenes set %zu stages themselves; %zu have a hand row (%s)\n", set.size(), withRow, list.c_str());
+	}
 	// MS01's 0 moves the player to its start marker, as its hand row says; the scan's rule leaves a stage 0 that is no
 	// start-up stage out of the tables (a quickstart's way), and the verdict says so: that row was added by hand.
 	Classifier fresh{ fixture->world };
@@ -1588,4 +1624,264 @@ TEST("quest classifier: shadow mode words a stage's verdict with its chains, say
 	CHECK(QuestClassifierReport::Summary(a, 2) ==
 		  "3 stages, 1 unknown; kMoves 1 both, 0 derived only, 0 hand only; waits 0 same, 0 differ; HOSTILE rows 0 both, 0 derived only, 0 hand only; differences: "
 		  "00 01ED86 stage 10: moves by hand only | 00 01ED86 stage 20: wait 20 by hand, 0 derived | and 1 more");
+}
+
+namespace
+{
+	// A mod's quest whose fragments the game's own table names (GameScript::FragmentSystem, read in shadow mode): the
+	// script is the unbound fragment script the game runs them from, and a function's name says nothing by itself.
+	constexpr std::string_view TABLED = R"(facts 1
+quest 05000C00 ModTabled 2 0000 10
+script Fragments:Quests:QF_ModTabled_05000C00 Quest
+type ::Marker_var objectreference
+function - Fragment_Stage_0010_Item_00
+local ::temp0 actor
+local ::nonevar None
+i 25 game GetPlayer ::temp0
+i 23 MoveTo ::temp0 ::nonevar ::Marker_var 0.0 0.0 0.0 True
+function - Fragment_Stage_0020_Item_00
+local ::nonevar None
+i 25 game FadeOutGame ::nonevar True True 1.0 1.0
+function - TakeControls
+local ::nonevar None
+i 25 game DisablePlayerControls ::nonevar
+function - Fragment_Stage_0030_Item_00
+local ::nonevar None
+i 25 utility Wait ::nonevar 0.5
+function Busy Fragment_Stage_0040_Item_00
+local ::nonevar None
+i 25 game FadeOutGame ::nonevar True True 1.0 1.0
+)";
+	constexpr Form TABLED_QUEST = 0x05000C00;
+}
+
+TEST("quest classifier: a stage's fragments are the game's own table's: one it binds runs whatever its name, a Fragment_Stage_ function it doesn't bind is none")
+{
+	std::string error;
+	auto        fixture = QuestFacts::Parse(TABLED, error);
+	REQUIRE(fixture);
+	const std::string script = "Fragments:Quests:QF_ModTabled_05000C00";
+	// as the game's table has them: no row for 10 (a function left in the script that no stage runs), 30's two items,
+	// a row naming a script nobody has, and one naming a function only another state has
+	const std::vector<QuestFacts::StageFragment> table = {
+		{ 20, 0, script, "Fragment_Stage_0020_Item_00" },
+		{ 30, 1, script, "Fragment_Stage_0030_Item_00" },
+		{ 30, 0, script, "TakeControls" },
+		{ 35, 0, "Fragments:Quests:QF_Nobody", "Fragment_Stage_0035_Item_00" },
+		{ 40, 0, script, "Fragment_Stage_0040_Item_00" },
+	};
+	QuestFacts::AddFragments(fixture->world, TABLED_QUEST, table);
+	const auto& fragments = fixture->world.quests.at(TABLED_QUEST).fragments;
+	CHECK(!fragments.contains(10));
+	CHECK(!fragments.contains(35));
+	CHECK(!fragments.contains(40));  // the game runs a fresh object's function: the empty state's
+	REQUIRE(fragments.contains(30));
+	REQUIRE(fragments.at(30).size() == 2);
+	CHECK(fragments.at(30)[0]->name == "TakeControls");  // in the script's order, as questscan reads them
+	Classifier classifier{ fixture->world };
+	CHECK(!classifier.Judge(TABLED_QUEST, 10).moves);
+	CHECK(classifier.Judge(TABLED_QUEST, 20).moves == script + ".Fragment_Stage_0020_Item_00: FadeOutGame");
+	const auto thirty = classifier.Judge(TABLED_QUEST, 30);
+	CHECK(thirty.moves == script + ".TakeControls: DisablePlayerControls");
+	CHECK(thirty.wait == 5);
+	// a table read twice adds each fragment once
+	QuestFacts::AddFragments(fixture->world, TABLED_QUEST, table);
+	CHECK(fixture->world.quests.at(TABLED_QUEST).fragments.at(30).size() == 2);
+}
+
+namespace
+{
+	// The ways the base game's fragments send the player through a door they read out of an alias (MS07c 230's
+	// Alias_BunkerDoor, MQ206 1000's teleporter door through a cast, a plural in capitals, a door's own property), and
+	// those that go nowhere: a radio's alias the player activates (MS17 204), a door's variable written over before the
+	// Activate (by another GetRef, a static call's result, a property read), and "door" inside a word (Indoor, Outdoor).
+	constexpr std::string_view DOORS = R"(facts 1
+quest 05000D00 ModDoors 2 0000 10
+script Fragments:Quests:QF_ModDoors_05000D00 Quest
+type ::Alias_BunkerDoor_var referencealias
+type ::Alias_TeleporterMagicDoor_var referencealias
+type ::Alias_ExploreOfficeRadio_var referencealias
+type ::Alias_Box_var referencealias
+function - Fragment_Stage_0010_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_BunkerDoor_var ::temp0
+i 23 Unlock ::temp0 ::nonevar False
+i 23 GetRef ::Alias_BunkerDoor_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+function - Fragment_Stage_0020_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::temp4 objectreference
+local ::nonevar None
+i 23 GetRef ::Alias_TeleporterMagicDoor_var ::temp0
+i 14 ::temp4 ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp4 ::temp3 ::temp2 True
+function - Fragment_Stage_0030_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_ExploreOfficeRadio_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+function - Fragment_Stage_0040_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_BunkerDoor_var ::temp0
+i 23 GetRef ::Alias_Box_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+function - Fragment_Stage_0050_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_IndoorMarker_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+i 23 Activate ::OutdoorLight_var ::temp3 ::temp2 False
+function - Fragment_Stage_0060_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::temp4 objectreference
+local ::nonevar None
+i 23 GetRef ::Alias_BunkerDoor_var ::temp0
+i 25 ModUtil FindButton ::temp0
+i 23 GetRef ::Alias_TeleporterMagicDoor_var ::temp4
+i 28 Button ::self ::temp4
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+i 23 Activate ::temp4 ::temp3 ::temp2 False
+function - Fragment_Stage_0070_Item_00
+local ::temp0 objectreference
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 23 GetRef ::Alias_VaultDOORS_var ::temp0
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::temp0 ::temp3 ::temp2 False
+function - Fragment_Stage_0080_Item_00
+local ::temp1 actor
+local ::temp2 objectreference
+local ::temp3 Bool
+local ::nonevar None
+i 25 game GetPlayer ::temp1
+i 14 ::temp2 ::temp1
+i 23 Activate ::MQ101DoorRef_var ::temp3 ::temp2 False
+fragment 05000D00 10 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0010_Item_00
+fragment 05000D00 20 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0020_Item_00
+fragment 05000D00 30 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0030_Item_00
+fragment 05000D00 40 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0040_Item_00
+fragment 05000D00 50 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0050_Item_00
+fragment 05000D00 60 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0060_Item_00
+fragment 05000D00 70 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0070_Item_00
+fragment 05000D00 80 Fragments:Quests:QF_ModDoors_05000D00 - Fragment_Stage_0080_Item_00
+)";
+}
+
+TEST("quest classifier: the player activating a door read out of its alias goes through it (MS07c 230, MQ206 1000); a radio's alias, a door's variable written over, or \"door\" inside a word (Indoor) doesn't")
+{
+	constexpr Form QUEST = 0x05000D00;
+	CHECK(JudgeOne(DOORS, QUEST, 10).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0010_Item_00: the player through Alias_BunkerDoor");
+	CHECK(JudgeOne(DOORS, QUEST, 20).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0020_Item_00: the player through Alias_TeleporterMagicDoor");
+	CHECK(!JudgeOne(DOORS, QUEST, 30).moves);
+	CHECK(!JudgeOne(DOORS, QUEST, 40).moves);
+	CHECK(!JudgeOne(DOORS, QUEST, 50).moves);  // "door" inside a word: an indoor marker, an outdoor light
+	CHECK(!JudgeOne(DOORS, QUEST, 60).moves);  // a door's variable written over by a static call, and by a property read
+	CHECK(JudgeOne(DOORS, QUEST, 70).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0070_Item_00: the player through Alias_VaultDOORS");
+	CHECK(JudgeOne(DOORS, QUEST, 80).moves == "Fragments:Quests:QF_ModDoors_05000D00.Fragment_Stage_0080_Item_00: the player through MQ101DoorRef");
+}
+
+TEST("quest classifier: a stage's wait is rounded up to the tenth that covers it, never cut short")
+{
+	const auto facts = [](std::string_view a_seconds) {
+		return std::format(R"(facts 1
+quest 05000E00 ModWaits 2 0000 10
+script Fragments:Quests:QF_ModWaits_05000E00 Quest
+function - Fragment_Stage_0010_Item_00
+local ::nonevar None
+i 25 utility Wait ::nonevar {}
+fragment 05000E00 10 Fragments:Quests:QF_ModWaits_05000E00 - Fragment_Stage_0010_Item_00
+)",
+			a_seconds);
+	};
+	CHECK(JudgeOne(facts("0.25"), 0x05000E00, 10).wait == 3);  // MS07a 70's: 3 in the hand table, 2 rounded half to even
+	CHECK(JudgeOne(facts("0.21"), 0x05000E00, 10).wait == 3);
+	CHECK(JudgeOne(facts("0.05"), 0x05000E00, 10).wait == 1);
+	CHECK(JudgeOne(facts("0.5"), 0x05000E00, 10).wait == 5);  // a whole tenth is itself
+	CHECK(JudgeOne(facts("0.1"), 0x05000E00, 10).wait == 1);
+	CHECK(JudgeOne(facts("30"), 0x05000E00, 10).wait == 255);
+	CHECK(JudgeOne(facts("-1"), 0x05000E00, 10).wait == 0);
+}
+
+TEST("quest classifier: waits that add up to a whole tenth in decimals stay that tenth, not the next: 0.1 + 0.2 is 3, 0.7 is 7")
+{
+	// in doubles 0.1 + 0.2 is 0.30000000000000004 and 10 * 0.7 is 7.000000000000001: rounded up as they are, a tenth too
+	// many; Tenths leaves what is less than a millionth of a tenth over
+	const auto facts = [](std::initializer_list<std::string_view> a_waits) {
+		std::string lines;
+		for (const auto seconds : a_waits) {
+			lines += std::format("i 25 utility Wait ::nonevar {}\n", seconds);
+		}
+		return std::format(R"(facts 1
+quest 05000E00 ModWaits 2 0000 10
+script Fragments:Quests:QF_ModWaits_05000E00 Quest
+function - Fragment_Stage_0010_Item_00
+local ::nonevar None
+{}fragment 05000E00 10 Fragments:Quests:QF_ModWaits_05000E00 - Fragment_Stage_0010_Item_00
+)",
+			lines);
+	};
+	CHECK(JudgeOne(facts({ "0.1", "0.2" }), 0x05000E00, 10).wait == 3);
+	CHECK(JudgeOne(facts({ "0.7" }), 0x05000E00, 10).wait == 7);
+	CHECK(JudgeOne(facts({ "12.3" }), 0x05000E00, 10).wait == 123);
+	CHECK(JudgeOne(facts({ "0.1", "0.2", "0.0001" }), 0x05000E00, 10).wait == 4);  // a ten-thousandth over is a real wait
+}
+
+TEST("quest classifier: a stage whose fragment is in a script the game names but that could not be read is unknown, not \"no effect\"")
+{
+	std::string error;
+	auto        fixture = QuestFacts::Parse(TABLED, error);
+	REQUIRE(fixture);
+	const std::string script = "Fragments:Quests:QF_ModTabled_05000C00";
+	const std::string missing = "Fragments:Quests:QF_ModTabledMore_05000C00";
+	// as the game gathers it: the table names a second fragment script, which the reader could not read
+	const std::vector<QuestFacts::StageFragment> table = {
+		{ 20, 0, script, "Fragment_Stage_0020_Item_00" },
+		{ 50, 0, missing, "Fragment_Stage_0050_Item_00" },
+	};
+	auto& quest = fixture->world.quests.at(TABLED_QUEST);
+	quest.scripts = { script, missing };
+	fixture->world.unread.insert(missing);
+	QuestFacts::AddFragments(fixture->world, TABLED_QUEST, table);
+	CHECK(!quest.fragments.contains(50));  // nothing of a script the world lacks
+	Classifier classifier{ fixture->world };
+	const auto unread = classifier.Judge(TABLED_QUEST, 50);
+	CHECK(!unread.moves && unread.unknown);
+	CHECK(unread.why == "ModTabled's script " + missing + " could not be read");
+	const auto found = classifier.Judge(TABLED_QUEST, 20);  // an effect found in the script that was read stands
+	CHECK(found.moves == script + ".Fragment_Stage_0020_Item_00: FadeOutGame");
 }

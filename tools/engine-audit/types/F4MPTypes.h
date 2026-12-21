@@ -28,6 +28,41 @@ namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
 
+	// GameScript::FragmentSystem::boundScripts' value, BSScript::BoundScript (CommonLibF4 only declares it; no RTTI): a
+	// form's unbound fragment script and its properties as the VMAD gave them, the properties held inline after it.
+	// Read by src/game/QuestClassifierGame.cpp (BoundScriptView), the quest classifier's shadow mode.
+	struct BoundScript_F4MP
+	{
+		std::uint32_t refCount;   // 00: +1095D00 (ID 2249926) takes a reference
+		std::byte     pad04[4];   // 04
+		void*         script;     // 08: BSFixedString, compared with a fragment's script name by +10ED9E0 (ID 2251346)
+		std::uint32_t countBits;  // 10: the properties' count << 3, 3 bits of flags: +20F7470 (ID 2314644), +10BA4F0 (ID 2250498)
+		std::byte     pad14[4];   // 14
+		// 18: BoundScriptProperty_F4MP[count]: +20F7470, +10BA4F0
+	};
+	static_assert(offsetof(BoundScript_F4MP, refCount) == 0x00);
+	static_assert(offsetof(BoundScript_F4MP, script) == 0x08);
+	static_assert(offsetof(BoundScript_F4MP, countBits) == 0x10);
+	static_assert(sizeof(BoundScript_F4MP) == 0x18);
+
+	// One property of a BoundScript_F4MP: its name and its value packed (an object as its VM handle, an array as a count
+	// and its elements), which ObjectBindPolicy::ConvertProperties turns into a Variable.
+	struct BoundScriptProperty_F4MP
+	{
+		void*         name;      // 00: BSFixedString: +20F7470 releases it, +10BA4F0 passes it on
+		std::uint16_t type;      // 08: 1 an object (+20F5C70, ID 2314622), 2 a string (+20F5CD0, ID 2314625), 3 an int (+20F5C90, ID 2314623), 0x0B-0x11 the arrays (+20F5D30, ID 2314627)
+		std::uint16_t flags;     // 0A: 3 is a value ConvertProperties leaves out (+10BD240, ID 2250534)
+		std::byte     pad0C[4];  // 0C
+		std::uint64_t value;     // 10: an object's VM handle (+20F5C70, then +10BDC90 ID 2250549 finds its object); an array's count in the low 32 bits (+20F5D30)
+		void*         elements;  // 18: an array's elements, 8 bytes each for objects (+20F5D30)
+	};
+	static_assert(offsetof(BoundScriptProperty_F4MP, name) == 0x00);
+	static_assert(offsetof(BoundScriptProperty_F4MP, type) == 0x08);
+	static_assert(offsetof(BoundScriptProperty_F4MP, flags) == 0x0A);
+	static_assert(offsetof(BoundScriptProperty_F4MP, value) == 0x10);
+	static_assert(offsetof(BoundScriptProperty_F4MP, elements) == 0x18);
+	static_assert(sizeof(BoundScriptProperty_F4MP) == 0x20);
+
 	// The std::function that StartMenuBase's EnterCreationClub hands Bethesda.net's server-status request
 	// (std::_Func_impl_no_alloc<lambda_b4c5b0b43adc9175cc4e5b0308e10dbd, void, BNetResult, unsigned __int64,
 	// BSExternalServerStatusInfo const&>, vtable +253FF98, ID 4824486). Its RTTI name is no C++ name (a template of a
@@ -359,4 +394,19 @@ namespace RE
 	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, actor) == 0x90);
 	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, noFailureWarp) == 0xC1);
 	static_assert(sizeof(MovementPlannerAgentWarp_F4MP) == 0xC8);
+
+	// BGSRefAlias::fillData (CommonLibF4: GenericFillData, three opaque words at BGSRefAlias +28) as a forced alias and a
+	// unique actor's alias hold it; the word means what fillType (BGSBaseAlias +20) says. An overlay of GenericFillData,
+	// read only. Read by src/game/QuestClassifierGame.cpp (SpeakerOf), the quest classifier's scenes; RadiantSync
+	// calibrates the forced word at run time.
+	struct BGSRefAliasFill_F4MP
+	{
+		// 00: fillType 1 (forced, ALFR): the reference's ObjectRefHandle, from TESObjectREFR::GetHandle in
+		//     BGSRefAlias::Load +62C850 (ID 2206688); fillType 6 (unique actor, ALUA): the TESNPC*, a form ID from Load
+		//     until InitItem +62DA60 (ID 2206689) looks it up
+		std::uint32_t refHandle;
+		std::byte     pad04[0x14];  // 04: other fill types' words
+	};
+	static_assert(offsetof(BGSRefAliasFill_F4MP, refHandle) == 0x00);
+	static_assert(sizeof(BGSRefAliasFill_F4MP) == 0x18);
 }

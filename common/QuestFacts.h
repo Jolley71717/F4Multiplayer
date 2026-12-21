@@ -30,6 +30,13 @@
 //   script-quest <script> <quest form>        the one quest a script is attached to
 //   faction <form> <editor ID>
 //   scene <form> <editor ID> <quest form or -> <fragment script or -> <stages its phases set, or ->
+//   dialogue-read                                the scenes' actions and the dialogue below are all there is (World::dialogueRead)
+//   scene-detail <scene> <begins on quest start: 0 or 1> <fragment functions, or ->   its actions follow
+//   scene-speaker <scene> <alias ID> <player | unique | placed | generic | unknown>
+//   scene-action <scene> <kind 0-6> <alias ID or -> <lines> <choices> <scenes> <stages>   (each forms or ints, or -)
+//   topic <form> <quest form or -> <type> <subtype>
+//   info <form> <topic form> <fragment script or -> <fragment functions, or -> <stages it sets, or -> <scene it starts or ->
+//        <shared line or ->
 //   script <name> <parent or ->               followed by its type and function lines
 //   type <variable> <type>
 //   function <state or -> <name>              followed by its param, local and i lines
@@ -93,13 +100,77 @@ namespace QuestFacts
 		std::vector<std::string> scripts;
 	};
 
+	// Who says a scene action's lines: the quest alias the action names, by how the alias is filled (BGSRefAlias's fill
+	// type; src/game/QuestClassifierGame.cpp reads it).
+	enum class Speaker : std::uint8_t
+	{
+		kUnknown,  // no alias of that ID, or one filled from another alias or quest: not followed
+		kPlayer,   // forced to the player
+		kUnique,   // a unique actor, or forced to a placed reference of a unique NPC: the same NPC in every game
+		kPlaced,   // forced to a placed reference of an NPC that is not unique: the same reference in every game
+		kGeneric,  // filled by conditions, created, from an event or near another alias: each game may fill it with another
+	};
+	std::string_view SpeakerName(Speaker a_speaker);  // as the fixture writes it: player, unique, placed, generic, unknown
+
+	// A scene action's kind, as the game numbers them (SCENE_ACTION_TYPE, BGSSceneAction's GetActionType).
+	enum class ActionKind : std::uint8_t
+	{
+		kDialogue = 0,        // an NPC says a topic's line
+		kPackage = 1,         // NPCs run packages
+		kTimer = 2,           // a wait, which may set a stage of the scene's quest as it ends
+		kPlayerDialogue = 3,  // the player picks a line (one of four topics), the NPC answers
+		kStartScene = 4,      // starts other scenes
+		kNpcResponse = 5,     // an NPC answers the player's last pick
+		kRadio = 6,           // a radio's lines
+	};
+
+	struct SceneAction
+	{
+		ActionKind        kind = ActionKind::kDialogue;
+		int               alias = -1;  // the alias it acts on, -1 none
+		std::vector<Form> lines;       // topics an NPC says: a dialogue action's, an NPC response's, a player dialogue's NPC answers
+		std::vector<Form> choices;     // topics the player picks from: a player dialogue action's
+		std::vector<Form> scenes;      // scenes a start-scene action starts
+		std::vector<int>  stages;      // of the scene's quest, that a timer sets as it ends (also in Scene::stages)
+	};
+
 	struct Scene
 	{
 		Form             form = 0;
 		std::string      editorId;
 		Form             quest = 0;  // 0 none
 		std::string      script;     // its fragments' script, "" none
-		std::vector<int> stages;     // of its quest, that its phases set
+		std::vector<int> stages;     // of its quest, that it sets as it or a phase begins or ends, or a timer of it ends
+		// what follows only when its actions were read (the game's facts with World::dialogueRead; a fixture's scene-detail
+		// line): its actions, the speakers of their aliases, the functions of its script the game runs as its fragments
+		// (begin, end, each phase's and action's: none listed is all of the script's), and whether it begins as its quest starts
+		bool                     detailed = false;
+		bool                     beginsOnStart = false;
+		std::vector<std::string> functions;
+		std::vector<SceneAction> actions;
+		std::map<int, Speaker>   speakers;  // by alias ID
+	};
+
+	// A dialogue topic (TESTopic) and its lines (TESTopicInfo).
+	struct Topic
+	{
+		Form              form = 0;
+		Form              quest = 0;    // its owning quest, 0 none
+		int               type = -1;    // DIALOGUE_TYPE: 0 the player's dialogue (a branch, a greeting), 2 a scene's, 7 misc ...
+		int               subtype = -1;  // DIALOGUE_SUBTYPE
+		std::vector<Form> infos;
+	};
+
+	struct Info
+	{
+		Form                     form = 0;
+		Form                     topic = 0;
+		Form                     quest = 0;  // its topic's quest: its fragments' GetOwningQuest(), and the quest of the stages it sets
+		std::string              script;     // its fragments' script, "" none
+		std::vector<std::string> functions;  // of that script, the game runs as it begins and ends
+		std::vector<int>         stages;     // of its quest, that it sets as it begins or ends (TIQS)
+		Form                     scene = 0;  // the scene it starts, 0 none (a greeting that opens a conversation)
+		Form                     shared = 0;  // the line whose responses it says (a shared info), 0 none: that line's begin and end run too
 	};
 
 	struct World
@@ -115,6 +186,8 @@ namespace QuestFacts
 		ByName<Script>        scripts;
 		ByName<Form>          scriptQuests;
 		std::map<Form, Scene> scenes;
+		std::map<Form, Topic> topics;
+		std::map<Form, Info>  infos;
 		ByName<Form>          factions;
 		ByName<Form>          questsByEditorId;  // the first quest of each editor ID (Index fills it)
 		ByName<Form>          scenesByEditorId;
@@ -128,12 +201,19 @@ namespace QuestFacts
 		// whether the quests' scripts are known (the fixtures read them from the plugins); false for the game's facts gathered
 		// before the engine bound any: every stage a verdict reaches is then unknown
 		bool scriptsBound = true;
+		// whether the scenes' actions and the dialogue are here (the game's facts since the scene reading; a fixture's
+		// dialogue-read line): a scene is then walked into the lines its actions say (each line's fragments and the stages
+		// it sets) and the scenes it starts, and a quest's GetOwningQuest() is followed as the quest itself. Off for
+		// questscan's facts, whose walk does neither (the parity test).
+		bool dialogueRead = false;
 
 		const Quest*  QuestOf(Form a_form) const;
 		const Quest*  QuestByEditorId(std::string_view a_editorId) const;
 		const Script* ScriptOf(std::string_view a_name) const;
 		const Scene*  SceneOf(Form a_form) const;
 		const Scene*  SceneByEditorId(std::string_view a_editorId) const;
+		const Topic*  TopicOf(Form a_form) const;
+		const Info*   InfoOf(Form a_form) const;
 
 		// questsByEditorId and scenesByEditorId from the quests and scenes (Parse calls it; the game's facts too)
 		void Index();
@@ -168,6 +248,24 @@ namespace QuestFacts
 	// the bytes it counted.
 	bool AddScript(World& a_world, const Pex::Script& a_script, std::string& a_error, std::size_t* a_held = nullptr,
 		std::size_t a_most = static_cast<std::size_t>(-1));
+
+	// One row of the game's own table of a quest's stage fragments (GameScript::FragmentSystem::questFragments): the
+	// stage, the item within it, and the script and function the game runs for them. The game runs a stage's fragment
+	// from this table only, whatever the function is named; the script is most often one never bound to the quest
+	// (src/game/QuestClassifierGame.cpp says how the game runs it).
+	struct StageFragment
+	{
+		int         stage = 0;
+		int         item = 0;
+		std::string script;
+		std::string function;
+	};
+
+	// a_quest's fragments in a_world from its rows of the game's table, as questscan reads them from the quest's VMAD
+	// (ParentScan.QuestFragmentStages): for each stage, the functions of the empty state its rows name, in their
+	// script's order; a function no row names is no fragment, whatever its name. A script a_world lacks adds nothing
+	// (the quest's own scripts list names it, so a verdict that needs it is unknown).
+	void AddFragments(World& a_world, Form a_quest, std::span<const StageFragment> a_table);
 
 	// The fixture in a_text, or nothing (a_error says which line is wrong). a_scripts: scripts read from .pex files, put in
 	// the world by AddScript before the lines are read; a_text names their functions in its fragment lines.
