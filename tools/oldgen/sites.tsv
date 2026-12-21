@@ -127,3 +127,41 @@ ae_id	offset	name
 2267957	18	ItemRollHook.cpp table
 2267958	18	ItemRollHook.cpp table
 4477212	8E	REQUEST_STORE_CALL
+# Added since 2026-12-12: the sites tools/addrcheck.ps1 checks, and the call sites of AutoSave, ConsoleQueue, LoadStart, KillMoveSync, EventTap and Puppets.
+2194899	12	Workshop::Repair clears the piece's destruction first (BGSDestructibleObjectForm::ClearDestruction)
+2194932	9	Workshop::RegisterForItemMoved asks the moved event's source
+2195152	1165	Workshop::UpdateActiveEdit's drop calls Workshop::SetFurnitureUsed
+2195152	1198	Workshop::UpdateActiveEdit's drop asks the moved event's source
+2195152	6E4	Workshop::UpdateActiveEdit's grab asks TESObjectREFR::CanBeMoved
+2195152	716	Workshop::UpdateActiveEdit's grab calls Workshop::SetFurnitureUsed
+2195152	B4D	Workshop::UpdateActiveEdit's drop calls Workshop::MakeReferenceStatic
+2224981	124F	the workshop menu's Accept drops the held piece (Workshop::UpdateActiveEdit)
+2224981	14C5	the workshop menu's Accept asks Workshop::ItemNeedsRepair of the highlighted piece
+2224981	14F7	the workshop menu's Accept grabs the highlighted piece (Workshop::UpdateActiveEdit)
+2225013	100	the workshop bar asks Workshop::GetSafety
+2225013	10B	the workshop bar asks Workshop::GetPopulation
+2225013	116	the workshop bar asks Workshop::GetHappiness
+2225013	122	the workshop bar asks Workshop::GetFoodRating
+2225013	12D	the workshop bar asks Workshop::GetWaterRating
+2225013	13B	the workshop bar asks Workshop::GetSafetyRating
+2225013	147	the workshop bar asks Workshop::GetBedsRating
+2225013	153	the workshop bar asks Workshop::GetHappinessTarget
+2225013	6BC	the workshop bar asks Workshop::GetPowerRating
+2225013	CA	the workshop bar asks Workshop::GetGeneratedPower
+2225013	D8	the workshop bar asks Workshop::GetFood
+2225013	E6	the workshop bar asks Workshop::GetWater
+2225013	F4	the workshop bar asks Workshop::GetBeds
+2228036	25	AutoSave SAVE_GAME_ASKS
+2228083	154	AutoSave AUTOSAVE_COMMIT
+2228083	219	AutoSave QUICKSAVE_COMMIT
+2228083	2B3	AutoSave SAVE_AND_QUIT
+2228083	335	AutoSave SAVE_AND_QUIT_DESKTOP
+2228083	2D3	AutoSave EXIT_NAME
+2228083	355	AutoSave EXIT_NAME_DESKTOP
+2228041	5E	AutoSave QUICKSAVE_NOW_SAVES
+2228043	E4	AutoSave AUTOSAVE_NOW_SAVES
+2228917	DC4	ConsoleQueue WALK_CALL
+2198765	1C	LoadStart FADE_CALLBACK_CALL
+2198694	110	LoadStart DOOR_PATH_CALL
+2230339	102C	KillMoveSync KILL_REWARD_CALL
+2229753	120	Puppets MOVE_STEP_CALL
