@@ -163,7 +163,7 @@ TEST("machines: near a friend a take goes at once, a put waits, and what only pa
 {
 	ScriptedMoves moves;
 	moves.Add(MACHINE, LEAD, -5, T0);
-	CHECK(moves.Due(T0, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -5 } });
+	CHECK((moves.Due(T0, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -5 } }));
 	CHECK(moves.Size() == 0);
 
 	moves.Add(MACHINE, AMMO, 10, T0);
@@ -172,7 +172,7 @@ TEST("machines: near a friend a take goes at once, a put waits, and what only pa
 	CHECK(moves.Size() == 0);
 
 	moves.Add(MACHINE, AMMO, 10, T0);
-	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE, NEARBY) == std::vector<Change>{ { MACHINE, AMMO, 10 } });
+	CHECK((moves.Due(T0 + ScriptedMoves::PUT_SETTLE, NEARBY) == std::vector<Change>{ { MACHINE, AMMO, 10 } }));
 }
 
 TEST("machines: far from every friend the sums wait, and go as one comes near, or before our player's move or a save")
@@ -182,7 +182,7 @@ TEST("machines: far from every friend the sums wait, and go as one comes near, o
 		moves.Add(MACHINE, LEAD, -2, T0 + i * 10s);
 	}
 	CHECK(moves.Due(T0 + 60s, FARAWAY).empty());
-	CHECK(moves.Due(T0 + 60s, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -12 } });
+	CHECK((moves.Due(T0 + 60s, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -12 } }));
 
 	moves.Add(MACHINE, LEAD, -2, T0);
 	CHECK(moves.Due(T0 + ScriptedMoves::FAR_SETTLE, FARAWAY).size() == 1);
@@ -191,7 +191,7 @@ TEST("machines: far from every friend the sums wait, and go as one comes near, o
 	moves.Add(MACHINE, AMMO, 3, T0);
 	moves.Add(COPY, AMMO, 1, T0);
 	CHECK(moves.At(MACHINE).size() == 2);
-	CHECK(moves.All() == std::vector<Change>{ { COPY, AMMO, 1 } });
+	CHECK((moves.All() == std::vector<Change>{ { COPY, AMMO, 1 } }));
 	CHECK(moves.All().empty());
 }
 
@@ -206,7 +206,7 @@ TEST("machines: past the burst the sums wait their turn, takes first, and none i
 	moves.Add(MACHINE, n + 1, -1, T0);
 	const auto first = moves.Due(T0 + ScriptedMoves::PUT_SETTLE, NEARBY);
 	CHECK(first.size() == n);
-	CHECK(first.front() == Change{ MACHINE, n + 1, -1 });
+	CHECK((first.front() == Change{ MACHINE, n + 1, -1 }));
 	CHECK(moves.Size() == 1);
 	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE + 1s, NEARBY).empty());
 	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE + 3s, NEARBY).size() == 1);
@@ -219,7 +219,7 @@ TEST("machines: a refused change is told again later with what came since, and g
 	CHECK(moves.Refused(used, T0));
 	moves.Add(MACHINE, LEAD, -2, T0 + 1s);
 	CHECK(moves.Due(T0 + 1s, NEARBY).empty());
-	CHECK(moves.Due(T0 + ScriptedMoves::RETRY_AFTER, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -7 } });
+	CHECK((moves.Due(T0 + ScriptedMoves::RETRY_AFTER, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -7 } }));
 	for (int i = 1; i < ScriptedMoves::MAX_TRIES; ++i) {
 		CHECK(moves.Refused(used, T0));
 		(void)moves.All();
@@ -235,7 +235,7 @@ TEST("machines: a sum past what one change carries goes as several")
 {
 	ScriptedMoves moves;
 	moves.Add(MACHINE, AMMO, std::int64_t{ Protocol::MAX_ITEM_COUNT } + 7, T0);
-	CHECK(moves.All() == std::vector<Change>{ { MACHINE, AMMO, Protocol::MAX_ITEM_COUNT }, { MACHINE, AMMO, 7 } });
+	CHECK((moves.All() == std::vector<Change>{ { MACHINE, AMMO, Protocol::MAX_ITEM_COUNT }, { MACHINE, AMMO, 7 } }));
 }
 
 // ---- animations -----------------------------------------------------------------------------------------------------
@@ -263,10 +263,10 @@ TEST("machines: the builder's game sends an animation as it is played, all of th
 	CHECK(reporter.Played(MACHINE, "Manufacture"));
 	CHECK(reporter.Played(MACHINE, "Halt"));  // the last one counts
 	CHECK(reporter.Poll(T0 + 100ms, ours).empty());
-	CHECK(reporter.Poll(T0 + 1s, ours) == std::vector<Entry>{ { MACHINE, true, "Halt" } });
+	CHECK((reporter.Poll(T0 + 1s, ours) == std::vector<Entry>{ { MACHINE, true, "Halt" } }));
 	CHECK(reporter.Poll(T0 + 2s, ours).empty());
 	reporter.SendAll();
-	CHECK(reporter.Poll(T0 + 3s, ours) == std::vector<Entry>{ { MACHINE, false, "Halt" } });
+	CHECK((reporter.Poll(T0 + 3s, ours) == std::vector<Entry>{ { MACHINE, false, "Halt" } }));
 	reporter.SendAll();
 	CHECK(reporter.Poll(T0 + 4s, [](std::uint32_t) { return false; }).empty());
 	CHECK(reporter.Size() == 0);
@@ -288,7 +288,7 @@ TEST("machines: a copy is given the event once its graph is there, again for a f
 	CHECK(mirror.Refresh(copies, T0 + 4s) == 1);
 	copies.graph = 0x2000;
 	CHECK(mirror.Refresh(copies, T0 + 5s) == 1);
-	CHECK(copies.played == std::vector<std::string>{ "Level02", "Level02", "Level03", "Level03" });
+	CHECK((copies.played == std::vector<std::string>{ "Level02", "Level02", "Level03", "Level03" }));
 }
 
 TEST("machines: an event a copy's graph won't take is tried a while, then let be")

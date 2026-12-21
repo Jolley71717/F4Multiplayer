@@ -5338,5 +5338,5 @@ TEST("server workshop: a press on a part of a built piece goes to its builder wi
 	Sync(f, 2);
 	const auto presses = Decoded(Received(f, 1), MT::kActivation, Protocol::DecodeActivation);
 	REQUIRE(presses.size() == 1);
-	CHECK(presses[0] == Protocol::Activation{ bob, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 });
+	CHECK((presses[0] == Protocol::Activation{ bob, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 }));
 }
