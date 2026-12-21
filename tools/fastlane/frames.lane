@@ -23,14 +23,14 @@ expect engine FFB07001 items == 1 10 -- the copy holds the torso alone
 step game-frame-bot-watches
 need game
 dev console 'player.additem 00154ABF 1' -- a T-45 helmet for the game's player (set-up)
-dev console 'player.placeatme 0004A9C1 1' -- a T-45 frame with no helmet, made during play (set-up)
+dev console 'player.placeatme 00034309 1' -- a T-51 frame made during play, not step 1's base, so the lookup below can't find that step's copy (set-up)
 wait 3
-set FG 'refs 42 600' '(FF[0-9A-F]{6}) base=0004A9C1' -- the frame placed
+set FG 'refs 42 600' '(FF[0-9A-F]{6}) base=00034309' -- the frame placed
 dev console 'player.cf "ObjectReference.RemoveItem" 00154ABF 1 1 $FG' -- the helmet put on it, the move a player's Transfer makes
 wait until game 'NpcSync: our player put a piece on frame $FG, made in our game' 10 -- the game takes the frame for its player's
-wait until game 'Spawns: sharing our frame $FG \(base 0004A9C1\)' 20 -- and shares it as a spawn
+wait until game 'Spawns: sharing our frame $FG \(base 00034309\)' 20 -- and shares it as a spawn
 expect engine $FG items >= 1 -- the frame holds pieces in the game (engine state)
-wait until bot:friend 'spawned: player [0-9]+ ref FF[0-9A-F]{6} base 0004A9C1' 20 -- the bot hears of the frame
+wait until bot:friend 'spawned: player [0-9]+ ref FF[0-9A-F]{6} base 00034309' 20 -- the bot hears of the frame
 wait until bot:friend 'frame kit: player [0-9]+ frame FF[0-9A-F]{6} pieces [1-9]' 20 -- and of its pieces
 dev console '$FG.cf "ObjectReference.RemoveItem" 00154ABF 1 1 00000014' -- the helmet taken off again
 wait until bot:friend 'frame kit: player [0-9]+ frame FF[0-9A-F]{6} pieces' 20 -- the bot hears the change
