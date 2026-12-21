@@ -381,3 +381,55 @@ TEST("npc claims: a hit on a spawn a friend's game made notes us fighting it, ne
 	CHECK(hit.hit == Hit::kFight);
 	CHECK(!hit.first);
 }
+
+TEST("npc claims: a companion our game ran already is claimed as one once, and a friend's talk no longer takes it over")
+{
+	constexpr std::uint32_t PIPER = 0x0002F1F8;
+	Fixture                 f;
+	Game                    alice{ f, 1, "Alice" };
+	Game                    bob{ f, 2, "Bob" };
+	const auto              t0 = Clock::now();
+
+	// Alice's game runs Piper and a raider as plain NPCs (she talked to Piper before recruiting her).
+	REQUIRE(alice.Scan(PIPER, false, t0));
+	REQUIRE(alice.Scan(RAIDER, false, t0));
+	CHECK(alice.ScanFor(PIPER, false, t0 + SCAN, 10s) == 0);
+
+	// Piper becomes her companion: one claim as a companion, then nothing more for a minute.
+	CHECK(alice.ScanFor(PIPER, true, t0 + 11s, 60s) == 1);
+	CHECK(alice.book.CompanionUpgrades() == 1);
+	CHECK(alice.OwnerOf(PIPER) == alice.id);
+
+	// Past the takeover cooldown Bob talks to both: the raider is his, Piper stays Alice's.
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(NpcClaims::TAKEOVER_COOLDOWN) + 50ms);
+	bob.Pump(t0 + 80s);
+	bob.Interacts(RAIDER, t0 + 80s);
+	CHECK(bob.OwnerOf(RAIDER) == bob.id);
+	bob.Interacts(PIPER, t0 + 81s);
+	CHECK(bob.OwnerOf(PIPER) == alice.id);
+
+	// Dismissed, then recruited again: claimed as a companion again, once.
+	CHECK(alice.ScanFor(PIPER, false, t0 + 90s, 5s) == 0);
+	CHECK(alice.ScanFor(PIPER, true, t0 + 95s, 30s) == 1);
+	CHECK(alice.book.CompanionUpgrades() == 2);
+}
+
+TEST("npc claims: a companion claimed as one from the start, or another player's, is not claimed again as ours")
+{
+	Fixture    f;
+	Game       alice{ f, 1, "Alice" };
+	Game       bob{ f, 2, "Bob" };
+	const auto t0 = Clock::now();
+	REQUIRE(alice.Scan(DOGMEAT, true, t0));
+	CHECK(alice.ScanFor(DOGMEAT, true, t0 + SCAN, 60s) == 0);
+	CHECK(alice.book.CompanionUpgrades() == 0);
+	bob.Pump(t0);
+	// Bob's game, refused, then handed Dogmeat when Alice lets him go: his first claim as a companion took him.
+	CHECK(bob.ScanFor(DOGMEAT, true, t0, 10s) == 1);
+	alice.Releases(DOGMEAT);
+	bob.Pump(t0 + 20s);
+	REQUIRE(bob.Scan(DOGMEAT, true, t0 + 20s));
+	CHECK(bob.OwnerOf(DOGMEAT) == bob.id);
+	CHECK(bob.ScanFor(DOGMEAT, true, t0 + 20s + SCAN, 60s) == 0);
+	CHECK(bob.book.CompanionUpgrades() == 0);
+}

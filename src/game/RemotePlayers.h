@@ -46,10 +46,15 @@ namespace RemotePlayers
 	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons). Called for each status,
 	// so it also notes when their latest came (Info::statusAt).
 	void SetMenu(std::uint32_t a_id, std::uint8_t a_menu);
+	// Their game starts a load (kPlayerLoading, LoadingNotice.h): their stand-in is taken away at once (Update) and the
+	// NPCs their game runs are held still (NpcSync, through List's loading), until one of their states numbered after the
+	// notice's lastSequence comes, or LoadingNotice::LIMIT passes.
+	void SetLoading(const Protocol::Loading& a_notice);
 	// Their power armor state, the base form of the frame they are in and, when every game has that frame (a
 	// pre-placed one), its reference (else 0); out of it, the frame they got out of last, where it stands in their world
-	// (a copy is shown there).
-	void SetPowerArmor(std::uint32_t a_id, bool a_on, std::uint32_t a_frameBase, std::uint32_t a_frameRef, const std::optional<Protocol::ParkedFrame>& a_parked = std::nullopt);
+	// (a copy is shown there). a_leaving: they climb out of it now (PlayerStatus::leavingArmor). Their stand-in climbs in and
+	// out with them when it can be seen to (StandInClimb), else it is switched at once.
+	void SetPowerArmor(std::uint32_t a_id, bool a_on, bool a_leaving, std::uint32_t a_frameBase, std::uint32_t a_frameRef, const std::optional<Protocol::ParkedFrame>& a_parked = std::nullopt);
 	// The furniture they sit, lie or work in (a chair, a bed, a workbench, a terminal; not a power armor frame), or none:
 	// their stand-in is put in our copy of it, and stood up as they get up (StandInSeat.h).
 	void SetSeat(std::uint32_t a_id, const std::optional<Protocol::Seat>& a_seat);
@@ -72,6 +77,8 @@ namespace RemotePlayers
 		std::uint8_t                         menu = 0;         // the menu they are in (Protocol::MenuKind), from their status
 		bool                                 unreachable = false;  // their latest state names a place our game does not have (NoteUnplaced)
 		std::chrono::steady_clock::time_point statusAt{};  // when their latest status came (SetMenu, called for each); none yet: the epoch
+		bool                                 loading = false;      // their game is loading (their notice, SetLoading), until a later state of theirs
+		std::uint8_t                         loadingKind = 0;      // what it loads (Protocol::LoadingKind), while loading
 	};
 
 	[[nodiscard]] std::vector<Info> List();
@@ -149,7 +156,11 @@ namespace RemotePlayers
 	// The copy we show of the frame a_owner left parked (see ArmorFrames::ChoosePark), handed over when it is of a_base,
 	// stands within ArmorFrames::ORIGINAL_RADIUS of a_spot and nobody is in it: Spawns' copy of the same frame, once
 	// their game shares it, takes it over rather than standing a second suit in the same spot. None otherwise.
+	// The copy their stand-in left as it got out counts too.
 	RE::ObjectRefHandle TakeParkedCopy(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot);
+	// Whether a_owner's stand-in is still climbing out of its frame there, one of a_base: Spawns waits to place its copy of
+	// the frame, and takes over the one left (TakeParkedCopy) once the stand-in is out.
+	[[nodiscard]] bool ClimbsOutAt(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot);
 	// Our player asks to get into this frame or opens its inventory (Equipment's frame gate), or someone else here (a_by: a
 	// companion ordered into it) is found in it: whether they are kept out of it, a copy the session placed of a friend's
 	// frame (see FriendFrame). The HUD tells our player whose it is. Someone else is sent out of it again (each frame:

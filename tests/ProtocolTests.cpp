@@ -1655,6 +1655,76 @@ TEST("protocol: PlayerStatus says whether they lend their power armor, beside it
 	CHECK(DecodePlayerStatus(Encode(status, MT::kReportStatus))->lends == false);
 }
 
+TEST("protocol: PlayerStatus says they are climbing out of their power armor, only while in it, in a flag older builds pass over")
+{
+	PlayerStatus status{ 1, 0, 0, 100, 1, false, false, false, true, 0x0017F6E4, REF_A };
+	status.leavingArmor = true;
+	const auto told = Encode(status, MT::kReportStatus);
+	const auto back = DecodePlayerStatus(told);
+	REQUIRE(back);
+	CHECK(*back == status);
+	// The same bytes but for that flag: an older build reads the rest as it always did.
+	status.leavingArmor = false;
+	const auto without = Encode(status, MT::kReportStatus);
+	REQUIRE(told.size() == without.size());
+	std::size_t differ = 0;
+	for (std::size_t i = 0; i < told.size(); ++i) {
+		differ += told[i] != without[i];
+	}
+	CHECK(differ == 1);
+	CHECK(!DecodePlayerStatus(without)->leavingArmor);
+	// Out of it, nobody climbs out of it.
+	status.powerArmor = false;
+	status.leavingArmor = true;
+	CHECK(!DecodePlayerStatus(Encode(status, MT::kReportStatus))->leavingArmor);
+}
+
+TEST("protocol: the pieces on a frame a game made read back as they were sent, and a bad kit is refused")
+{
+	FrameKit kit{ 3, RUNTIME_REF, {} };
+	kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 2, .mods = { { 0x0018ADA6, 0, 1 } }, .health = 0.5f, .name = "Named Helmet" });
+	kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154ABD, .health = 1.0f });
+	kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.8f, .core = true });
+	for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+		const auto back = DecodeFrameKit(Encode(kit, type));
+		REQUIRE(back);
+		CHECK(*back == kit);
+	}
+	// Nothing on it is news too: every piece taken off.
+	const FrameKit bare{ 3, RUNTIME_REF, {} };
+	CHECK(DecodeFrameKit(Encode(bare, MT::kFrameKit)) == bare);
+	// Only a spawn's frame has a kit sent: a frame of a plugin is each game's own.
+	auto plugin = kit;
+	plugin.spawnId = 0x0001A2B3;
+	CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
+	// A slot named twice, or an item no game could make, is no kit.
+	auto twice = kit;
+	twice.kit[1].slot = 0;
+	CHECK(!DecodeFrameKit(Encode(twice, MT::kFrameKit)));
+	auto noBase = kit;
+	noBase.kit[1].base = 0;
+	CHECK(!DecodeFrameKit(Encode(noBase, MT::kFrameKit)));
+	auto badHealth = kit;
+	badHealth.kit[1].health = 2.0f;
+	CHECK(!DecodeFrameKit(Encode(badHealth, MT::kFrameKit)));
+	// More than a kit holds is written as the first MAX_LENT_ITEMS. A count past it read is refused.
+	FrameKit big{ 3, RUNTIME_REF, {} };
+	for (std::uint8_t i = 0; i < MAX_LENT_ITEMS; ++i) {
+		big.kit.push_back(LentItem{ .slot = i, .base = 0x00154ABC });
+	}
+	auto bigger = big;
+	bigger.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC });
+	CHECK(DecodeFrameKit(Encode(bigger, MT::kFrameKit)) == big);
+	auto packet = Encode(big, MT::kFrameKit);
+	packet[9] = static_cast<std::uint8_t>(MAX_LENT_ITEMS + 1);
+	CHECK(!DecodeFrameKit(packet));
+	// Cut short anywhere, it is refused.
+	const auto whole = Encode(kit, MT::kFrameKit);
+	for (std::size_t size = 0; size < whole.size(); ++size) {
+		CHECK(!DecodeFrameKit(std::span(whole).first(size)));
+	}
+}
+
 TEST("protocol: a lent frame's kit, ask and return read back as they were sent")
 {
 	FrameLending lent{ 3, 2, RUNTIME_REF, LoanRefusal::kNone, {} };

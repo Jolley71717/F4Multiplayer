@@ -309,6 +309,8 @@ namespace Puppets
 	// such as getting into power armor; the stand-in is not warped meanwhile, nor given its idle package
 	// again. Each call sets the time left (zero ends it now).
 	void AllowAI(RE::Actor* a_actor, std::chrono::milliseconds a_for);
+	// Whether its own AI runs now (AllowAI's time not over).
+	bool AIAllowed(RE::Actor* a_actor);
 
 	// The engine rebuilt the puppet's 3D with a fresh animation graph (a stand-in's power armor skeleton came): that graph
 	// stands in its base state whatever the old one was told, so it is told at once whether it moves, its sneak again,

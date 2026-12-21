@@ -186,7 +186,8 @@ namespace FrameShare
 	// good, its state sent as a pre-placed one's is (Due), and every other game places a copy of it where ours stands
 	// (SpawnBook::Theirs::DecideFrame). A friend's suit parked before we joined is told to us so, as the server tells a
 	// joiner every spawn shared so far.
-	// Shared: our player's own (got into or out of in this session, or left last as it began) wherever our world still
+	// Shared: our player's own (got into, from the moment they begin to, or out of in this session, left last as it
+	// began, or had a piece put on by our player: NpcSync::OnPlayerPutInMade) wherever our world still
 	// has it, their suit parked at home while they roam; and, from the host's game, any standing loaded there (its world
 	// is the session's, as for a pre-placed frame: Offers). A joiner's game never shares a stranger's: each game makes
 	// its own frames at runtime (an encounter's, a script's), and a joiner's sent to the host would stand a second suit
