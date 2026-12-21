@@ -3,8 +3,8 @@
 # The bug on main, with the same plan:
 #     bash tools/rig/runplan.sh contraptions --release <the newest release>
 # There the steps machine-uses and storage-fills fail: the friend's copy keeps the lead and the fertilizer the machine used
-# (4 of each, for a friend to take and hand back), and the storage's copy stays empty. The animation and elevator lines
-# never come.
+# (4 of each, for a friend to take and hand back), and the storage's copy stays empty. Those two steps use only commands
+# every release has. The later steps ask for wsuse, which came with pull request 1014: on a release they say nothing.
 # The host builds an ammunition plant (Contraptions Workshop), a container its conveyors end in (the storage hopper), an
 # elevator of two floors and two large generators at Sanctuary, then puts 4 lead and 4 fertilizer in the plant. Its script
 # uses a component of each for every batch (every 10 s) until one runs out. Asserted: the friend's copy first shows the
@@ -23,7 +23,7 @@
 # No movement is injected. The walks are real (walkto.sh, the pad).
 
 title  Machines players build: one game runs them, and every copy shows what it did
-pr     1014
+pr     1081
 cell   SanctuaryExt
 restore latest
 timeline both 'WorkshopSync: (our player pressed|player [0-9]+.s press on|friend.s machine)'
@@ -60,22 +60,21 @@ wait 1
 enduntil
 dc host wswire $G $M
 expect reply '^wire' -- generator to plant
-until host 'wsuse $M' 'ours .*powered=true' 15 -- the plant has power
+until host 'wsinfo $M' 'powered=yes' 15 -- the plant has power
 wait 2
 enduntil
-until vm 'wsuse copy $M' 'copy=[0-9A-F]{8}' 15
+walkrel vm host 200 180 250 soft -- the friend near the pieces, so the list of containers below stays short
+until vm 'refs 31 1200' 'FF[0-9A-F]{6} base=03000D38' 15 -- the friend has a copy of the plant
 wait 2
 enduntil
-until vm 'wsuse copy $H' 'copy=[0-9A-F]{8}' 15
+until vm 'refs 31 1200' 'FF[0-9A-F]{6} base=03000ED8' 15 -- and of the storage
 wait 2
 enduntil
+set MC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000D38'
+set HC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000ED8'
 
 # ---- 1. the plant uses its materials: they are gone from the friend's copy too -----------------------------------------------------
 step machine-uses
-set MC vm 'wsuse copy $M' 'copy=([0-9A-F]{8})'
-until vm 'wsuse $MC' 'wantPowered=yes' 15 -- the friend's copy is shown powered
-wait 2
-enduntil
 dc host console 'player.additem 000AEC63 4' -- (set-up)
 dc host console 'player.additem 001BF730 4' -- (set-up)
 wait 1
@@ -107,7 +106,6 @@ waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$M given "Halt" here: too
 
 # ---- 3. what a script puts in a container is there for the friend -----------------------------------------------------------------
 step storage-fills
-set HC vm 'wsuse copy $H' 'copy=([0-9A-F]{8})'
 dc host console '$H.cf "ObjectReference.AddItem" 0001F276 10 1' -- ten rounds, as the storage's own script adds what falls in it
 until vm 'contents $HC' '0001F276x10' 15 -- the friend's copy holds them
 wait 1

@@ -32,8 +32,8 @@ expect reply '^finished'
 dev wswire $G $M
 expect reply '^wire'
 wait 5
-dev wsuse $M
-expect reply 'ours .*powered=true' -- the plant has power
+dev wsinfo $M
+expect reply 'powered=yes' -- the plant has power
 
 step used-materials
 need game
