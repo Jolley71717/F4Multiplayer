@@ -4739,6 +4739,14 @@ void Server::Run()
 			send(a_player.key, Protocol::Encode(answer), true);
 		} else if (companionBook.Dismiss(report->refId, a_player.id, changes)) {
 			log(std::format("server: player {} let {:08X} go", a_player.id, report->refId));
+			// Its game may run it still, but no longer as a companion. It is a plain runner now, so the next recruit's companion
+			// claim takes it over even when that claim comes before the recruit's report, and a friend's talk or hit may take it
+			// over as any NPC's. Kept as a companion's, it refused such an early claim, and NpcClaims::COMPANION_BACKOFF then held the
+			// new owner's game back from its companion for 15 s (the host's took Nick only after 5 s and more on the rig).
+			if (const auto ran = actorOwners.find(report->refId); ran != actorOwners.end() && ran->second.playerId == a_player.id &&
+				ran->second.reason == Protocol::ClaimReason::kCompanion) {
+				ran->second.reason = Protocol::ClaimReason::kUnowned;
+			}
 		}
 		tellCompanions(changes, report->recruited ? a_player.key : 0);  // a recruit's reporter had its answer; a dismissal's hears it free with everyone
 	};
@@ -5405,7 +5413,40 @@ void Server::Run()
 			return;
 		}
 		activation->playerId = a_player.id;
-		broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+		if (!Protocol::IsRuntimeRef(activation->refId)) {
+			broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+			return;
+		}
+		// A press on a copy of someone's built piece (src/game/BuiltUse.h), named by the key the session keeps the piece
+		// under: to the builder's game alone, which presses its own piece. Never one of the sender's own (their game uses
+		// it itself), one the session doesn't keep as built, or one of another world of the builder's (WorkshopStore::
+		// BuilderFor names it so to them: their game has nothing of it).
+		const auto key = activation->builder;
+		if (key == Protocol::BUILT_ELSEWHERE || WorkshopStore::PlayerOf(key) == a_player.id || !workshop.Built().contains({ key, activation->refId })) {
+			return;
+		}
+		Player* const builder = playerById(WorkshopStore::PlayerOf(key));
+		if (!builder || !builder->welcomed) {
+			return;
+		}
+		activation->builder = workshop.BuilderFor({ key, activation->refId }, builder->id, builder->characterKnown ? drops.CharacterOf(builder->id) : 0);
+		if (activation->builder != builder->id) {
+			return;
+		}
+		send(builder->key, Protocol::Encode(*activation, Protocol::MessageType::kActivation), true);
+	};
+
+	// The open state of a player's own switches and built doors: passed on as theirs, and not kept (their game sends all of
+	// them again when someone joins, and now and then). Their copies in each other game are set so (src/game/BuiltUse.h).
+	const auto handleBuiltStates = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto states = Protocol::DecodeBuiltStates(a_data);
+		if (!states) {
+			return;
+		}
+		relayOwnPieces(a_player, *states, Protocol::MessageType::kBuiltStates);
 	};
 
 	// A loose object in the player's hands (ObjectMovers: the first grab wins). Refused, they are told who holds it, so
@@ -6601,6 +6642,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportWorkshopPower:
 			handleWorkshopPower(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltStates:
+			handleBuiltStates(a_player, a_data);
 			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);
