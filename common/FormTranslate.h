@@ -250,6 +250,16 @@ namespace FormTranslate
 			return true;
 		}
 
+		// The pieces on a frame a game made (0.33.0). An item whose base or any mod the other side lacks is left out, as in
+		// a loan's kit, and the copy there shows one piece fewer.
+		inline bool MapFrameKit(Context& a_ctx, Protocol::FrameKit& a_msg)
+		{
+			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
+				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
+			});
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -899,6 +909,10 @@ namespace FormTranslate
 		case MessageType::kReturnFrame:
 		case MessageType::kFrameReturned:
 			Apply<FrameReturn>(a_packet, ctx, DecodeFrameReturn, [&](FrameReturn& m) { return detail::MapReturn(ctx, m); }, typed);
+			break;
+		case MessageType::kReportFrameKit:
+		case MessageType::kFrameKit:
+			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
 			break;
 		}
 		return out;

@@ -1029,6 +1029,11 @@ namespace Session
 					FrameLoans::OnFrameReturned(*msg);
 				}
 				break;
+			case MessageType::kFrameKit:
+				if (const auto msg = Protocol::DecodeFrameKit(a_data); msg && msg->playerId != localId) {
+					Spawns::OnFrameKit(*msg);
+				}
+				break;
 			case MessageType::kActorStatesRelay:
 				if (const auto msg = Protocol::DecodeActorStates(a_data)) {
 					NpcSync::ApplyStates(*msg);

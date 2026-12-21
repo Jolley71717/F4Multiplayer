@@ -1,0 +1,37 @@
+# Power armor frames made during play show their pieces in the other game, both ways (the pull request "a power armor
+# frame made during play shows its pieces in the other game"). The fast lane's form of tools/rig/plans/1076.plan, the
+# bot as the other game. About a minute.
+#   tools\fastlane.ps1 frames
+# Stand outdoors with room in front (Sanctuary's street is good). The bot's frame is placed 150 units off the player.
+# Bases: 0004A9C1 a T-45 frame with no helmet (PowerArmorFurnitureT45_NoHelm), 00154ABF a T-45 helmet, 00154AC2 a T-45
+# torso, 00075FE4 a fusion core.
+title power armor frames made during play show their pieces, both ways
+
+step bot-frame-game-watches
+bot friend --frame 0004A9C1 --frame-kit 00154ABF,00154AC2,core:00075FE4 --frame-kit-later 20:00154AC2,core:00075FE4
+wait until bot:friend 'frame shared: spawn FFB07001' 15 -- the bot shares a frame made during play
+wait until bot:friend 'frame kit sent: 3 items' 5 -- and its kit, a helmet, a torso and a core
+wait until server 'server: player [0-9]+ joined' 1 -- the server took the bot
+need game
+wait until game 'Spawns: player [0-9]+.s frame FFB07001 holds 2 pieces now' 20 -- the game heard the kit, the core left out
+expect engine FFB07001 3d == true 20 -- its copy of the frame stands, drawn (engine state)
+expect engine FFB07001 items == 2 10 -- with the helmet and the torso on it (its inventory list)
+expect game none 'Spawns: player [0-9]+.s pieces for frame FFB07001 name no frame' -- the kit came after the frame
+wait until game 'Spawns: player [0-9]+.s frame FFB07001 holds 1 pieces now' 30 -- the kit sent later, the helmet off
+expect engine FFB07001 items == 1 10 -- the copy holds the torso alone
+
+step game-frame-bot-watches
+need game
+dev console 'player.additem 00154ABF 1' -- a T-45 helmet for the game's player (set-up)
+dev console 'player.placeatme 00034309 1' -- a T-51 frame made during play, not step 1's base, so the lookup below can't find that step's copy (set-up)
+wait 3
+set FG 'refs 42 600' '(FF[0-9A-F]{6}) base=00034309' -- the frame placed
+dev console 'player.cf "ObjectReference.RemoveItem" 00154ABF 1 1 $FG' -- the helmet put on it, the move a player's Transfer makes
+wait until game 'NpcSync: our player put a piece on frame $FG, made in our game' 10 -- the game takes the frame for its player's
+wait until game 'Spawns: sharing our frame $FG \(base 00034309\)' 20 -- and shares it as a spawn
+expect engine $FG items >= 1 -- the frame holds pieces in the game (engine state)
+wait until bot:friend 'spawned: player [0-9]+ ref FF[0-9A-F]{6} base 00034309' 20 -- the bot hears of the frame
+wait until bot:friend 'frame kit: player [0-9]+ frame FF[0-9A-F]{6} pieces [1-9]' 20 -- and of its pieces
+dev console '$FG.cf "ObjectReference.RemoveItem" 00154ABF 1 1 00000014' -- the helmet taken off again
+wait until bot:friend 'frame kit: player [0-9]+ frame FF[0-9A-F]{6} pieces' 20 -- the bot hears the change
+dev console '$FG.disable' -- tidy up the frame

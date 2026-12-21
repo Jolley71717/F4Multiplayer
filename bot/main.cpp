@@ -23,12 +23,16 @@
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
 //           [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recorded path instead of the circle,
 //                               Replay.h; with offset, moved so it starts at --x --y --z)
+//           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
+//                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
+//                               ITEM is a base in hex or core:HEX; FrameArgs.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
 // Exit codes: 0 ok, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out.
 
+#include "FrameArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
@@ -37,6 +41,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -113,6 +118,11 @@ int main(int argc, char* argv[])
 	bool                        replayLoop = false;
 	bool                        replayOffset = false;
 	bool                        replayToldDone = false;
+	// --frame, --frame-kit, --frame-kit-later: a power armor frame made during play, shared with its pieces (FrameArgs.h)
+	std::optional<FrameArgs::Frame>                frame;
+	std::optional<std::vector<Protocol::LentItem>> frameKit;
+	std::optional<FrameArgs::LaterKit>             frameKitLater;
+	std::optional<std::chrono::steady_clock::time_point> frameSharedAt;  // when the frame went, for the later kit
 	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it twice a second while standing
 	int           statusHealth = 100;
 	bool          statusDowned = false;
@@ -317,6 +327,15 @@ int main(int argc, char* argv[])
 				return 2;
 			}
 			replay = std::move(parsed.samples);
+		} else if (key == "--frame") {
+			frame = FrameArgs::ParseFrame(value);
+			ok = frame.has_value();
+		} else if (key == "--frame-kit") {
+			frameKit = FrameArgs::ParseKit(value);
+			ok = frameKit.has_value();
+		} else if (key == "--frame-kit-later") {
+			frameKitLater = FrameArgs::ParseLaterKit(value);
+			ok = frameKitLater.has_value();
 		} else if (key == "--replay-loop") {
 			replayLoop = value == "1";
 		} else if (key == "--replay-offset") {
@@ -399,6 +418,17 @@ int main(int argc, char* argv[])
 							}
 							if (sendPing) {
 								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
+							}
+							// A frame made during play, as a game shares one (src/game/Spawns.cpp): its spawn, then its kit, both
+							// reliable on one channel, so the server holds the spawn before the kit naming it comes.
+							if (frame) {
+								Net::Send(peer, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
+								std::cout << std::format("frame shared: spawn {:08X} base {:08X}", frame->spawnId, frame->base) << std::endl;
+								frameSharedAt = Clock::now();
+								if (frameKit) {
+									Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, *frameKit }, Protocol::MessageType::kReportFrameKit), true);
+									std::cout << "frame kit sent: " << frameKit->size() << " items" << std::endl;
+								}
 							}
 							if (xpGain > 0.0f) {
 								Net::Send(peer, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
@@ -603,6 +633,23 @@ int main(int argc, char* argv[])
 							std::cout << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kSpawned:
+						if (const auto msg = Protocol::DecodeSpawn(data)) {
+							std::cout << std::format("spawned: player {} ref {:08X} base {:08X}", msg->playerId, msg->refId, msg->base) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kFrameKit:
+						if (const auto msg = Protocol::DecodeFrameKit(data)) {
+							// pieces: the kit without its core, as a game counts them (FrameKit::PiecesOf)
+							std::string items;
+							std::size_t pieces = 0;
+							for (const auto& item : msg->kit) {
+								items += std::format(" {:08X}{}", item.base, item.core ? "(core)" : "");
+								pieces += item.core ? 0 : 1;
+							}
+							std::cout << std::format("frame kit: player {} frame {:08X} pieces {}:{}", msg->playerId, msg->spawnId, pieces, items) << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							std::cout << "player left: " << msg->playerId << std::endl;
@@ -639,6 +686,13 @@ int main(int argc, char* argv[])
 				return 1;
 			}
 			continue;
+		}
+
+		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change
+		if (welcomed && frame && frameKitLater && frameSharedAt && now - *frameSharedAt >= std::chrono::seconds(frameKitLater->seconds)) {
+			Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, frameKitLater->kit }, Protocol::MessageType::kReportFrameKit), true);
+			std::cout << "frame kit sent: " << frameKitLater->kit.size() << " items (later)" << std::endl;
+			frameKitLater.reset();
 		}
 
 		if (welcomed && voiceSilence && now >= nextVoice) {

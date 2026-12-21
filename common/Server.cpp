@@ -794,6 +794,10 @@ void Server::Run()
 		bool                   granted = false;
 	};
 	std::unordered_map<std::uint32_t, Loan> loans;
+	// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id: its owner's latest
+	// word, told to a joiner after the spawn. One whose spawn is gone is dropped as a joiner is welcomed and as a kit comes.
+	// Not saved, as spawns are not.
+	std::unordered_map<std::uint32_t, Protocol::FrameKit> frameKits;
 	std::unordered_map<std::uint32_t, Protocol::NpcEquipment> npcEquipment;  // each run NPC's gear (and its own mods and frame), from its owner
 	// The build each robot has in the session (its own mods: the first runner's, SessionBuilds.h), kept through releases and
 	// leaves, gone when it dies, never saved.
@@ -1173,6 +1177,7 @@ void Server::Run()
 		spawns.clear();
 		spawnOrder.clear();
 		loans.clear();
+		frameKits.clear();
 		npcEquipment.clear();
 		npcSpots.clear();
 		npcBuilds.Clear();
@@ -2434,6 +2439,13 @@ void Server::Run()
 		std::ranges::sort(held, [&](const Protocol::Spawn* a_l, const Protocol::Spawn* a_r) { return orderOf(a_l) < orderOf(a_r); });
 		for (const auto* spawn : held) {
 			send(a_player.key, Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true);
+		}
+		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits.
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		for (const auto& [ref, kit] : frameKits) {
+			if (kit.playerId != a_player.id) {
+				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);
+			}
 		}
 		// ... and the frames of those lent out now: the newcomer hides its copy of each while its borrower wears it.
 		for (const auto& [ref, loan] : loans) {
@@ -4968,9 +4980,31 @@ void Server::Run()
 		}
 		spawns[spawn->refId] = *spawn;
 		spawnOrder[spawn->refId] = ++spawnsGranted;
+		frameKits.erase(spawn->refId);  // a kit an ended spawn under this id left is not this one's
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);
+	};
+
+	// The pieces on a frame the player's game made and shares as a spawn (Protocol::FrameKit, 0.33.0, src/game/FrameKit.h).
+	// Only the spawn's owner's word counts. It is kept with the spawn, for a joiner, and passed on to the others, reliably.
+	// A kit for a spawn that is not theirs (one that ended a moment ago, or anyone else's) is dropped.
+	const auto handleFrameKit = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto kit = Protocol::DecodeFrameKit(a_data);
+		if (!kit) {
+			return;
+		}
+		kit->playerId = a_player.id;
+		const auto spawn = spawns.find(kit->spawnId);
+		if (spawn == spawns.end() || spawn->second.playerId != a_player.id) {
+			return;
+		}
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		frameKits[kit->spawnId] = *kit;
+		broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
 	};
 
 	// A friend asks to borrow a frame another game shares as a spawn (src/game/FrameLoan.h). Passed on to the frame's owner
@@ -6721,6 +6755,9 @@ void Server::Run()
 			break;
 		case MessageType::kLendFrame:
 			handleLend(a_player, a_data);
+			break;
+		case MessageType::kReportFrameKit:
+			handleFrameKit(a_player, a_data);
 			break;
 		case MessageType::kReturnFrame:
 			handleReturn(a_player, a_data);

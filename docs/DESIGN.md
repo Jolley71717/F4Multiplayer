@@ -1580,15 +1580,16 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   owner's game.
 - Power armor frames a game made at runtime (0xFF......, placed by a script, a quest or an encounter rather than a plugin)
   are shared the same way (`FrameShare::SharesMade`, `SpawnBook::Theirs::DecideFrame`): the owner's frame walk (NpcSync,
-  every 2 s) finds its player's own (got into or out of in the session, or left last as it began) wherever its world
+  every 2 s) finds its player's own (got into or out of in the session, left last as it began, or had a piece put on by
+  its player, from 0.33.0: the container-changed event, `NpcSync::OnPlayerPutInMade`) wherever its world
   still has them, and, in the host's game only, any standing loaded (a joiner's world makes its own frames, and its
   stranger's would stand beside the host's own), and reports each as a spawn whose base is the frame's furniture; its state
   goes as a pre-placed frame's does (once a second, at once when it moved). Never one somebody is in (the engine disables
   a worn frame; the wearer's stand-in shows it), nor a copy the session placed (a friend's stand-in's, parked or shared
   frame). One that stops being shared (worn, gone, a stranger's left in a cell since unloaded) is let go, which ends
   it everywhere; it is reported again, under the same id once the book's 10 s wait is over, where it stands next. At
-  most 12 frames of a game's 32 spawns, its player's own first. The others place an empty copy of the frame (as the copy a
-  stand-in gets into: each game's pieces are its own loot) wherever its owner is, while the spot is in the area their
+  most 12 frames of a game's 32 spawns, its player's own first. The others place a copy of the frame, with copies of
+  the pieces the owner's frame holds from 0.33.0 (below; up to 0.32 it stood empty), wherever its owner is, while the spot is in the area their
   engine draws, as a friend's parked frame is: moved in place when the owner's game has it a unit or a hundredth of a
   turn off, placed again when it is 256 units off or in another place, gone out of sight, before saves and loads, and
   when it is over. A copy somebody there gets into is theirs from then on (neither moved nor deleted). None while a frame
@@ -1599,6 +1600,23 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   instead, see Party's power armor). `net status`:
   `framesMade=` shared/standing/our player's own, `ghostsCleared=` (npcs), `frames: ours= reported= placed= moved= taken=
   oursThere=` (spawns).
+- The pieces on such a frame (`src/game/FrameKit.h`, game-free and tested; 0.33.0). Up to 0.32 the copy stood empty, so
+  a frame the host placed during play stood bare in a friend's game, and a joiner's frame was never shared at all unless
+  its player had been in it. Now the owner's game reads what each frame it shares holds every 0.5 s, as a loan reads its
+  kit (`FrameLoans::KitOf`, the pieces and one core, each with its mods, name and condition), and sends it once the spawn
+  is granted and again whenever it changed (`kReportFrameKit`: the spawn id and the kit). The server keeps the latest of
+  each spawn while that spawn lasts (a kit from anyone but the spawn's owner is dropped), passes it on to the others
+  (`kFrameKit`, reliable) and sends it to a joiner right after the spawns. Each other game keeps the latest kit of each
+  friend's frame and puts copies of its pieces (never the core) on its copy (`Equipment::FillFrameCopy`, with their mods,
+  as a stand-in's frame copy is filled), not while anyone is in it, getting in or being sent out, nor while it is lent to
+  its player (the loan fills it with its own kit). A copy already holding those pieces (one taken over from a stand-in's
+  parked frame) is left as it is. A frame's 3D shows what it held as it loaded, so a copy filled after its 3D is in has
+  the engine draw its pieces again, with the task the engine queues itself once a piece goes on a frame (+988CD0, ID 2219433,
+  ends by queueing +C4B890, ID 2229293, with the frame and 1), which the task queue's unpack runs as
+  `PowerArmor_SyncFurnitureVisualsToInventory` (+98C470, ID 2219453; `Equipment::RedrawFramePieces`). The copies are
+  only for show: our player is kept out of a friend's frame copy, its Transfer menu included (`FriendFrame`).
+  `net status`: `kits: kitsSent= kitsHeard= kitsFilled= kitsAlreadyOn=` (spawns). A game from before 0.33.0 drops both
+  message types unread, and never joins a 0.33.0 session.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
