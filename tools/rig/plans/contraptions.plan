@@ -7,13 +7,13 @@
 # every release has. The later steps ask for wsuse, which came with pull request 1014: on a release they say nothing.
 # The host builds an ammunition plant (Contraptions Workshop), a container its conveyors end in (the storage hopper), an
 # elevator of two floors and two large generators at Sanctuary, then puts 4 lead and 4 fertilizer in the plant. Its script
-# uses a component of each for every batch (every 10 s) until one runs out. Asserted: the friend's copy first shows the
+# uses 2 steel and 1 fertilizer a batch (every 10 s) until the steel runs out: it is built set to .38 rounds (currentItemIndex 3). Asserted: the friend's copy first shows the
 # materials, then exactly what the host's plant has left. Its animation runs and halts on the copy. What a script puts in
 # the storage is on its copy. The friend's press on an elevator button reaches the host's elevator, and the friend's copy
 # is given the floor the host's car was sent to. Then the friend leaves and joins again, and its new copy shows the same.
 # Form ids: DLCworkshop02.esm is at load index 3 on both rig machines (Fallout4, DLCRobot, DLCCoast, DLCworkshop02).
 # 03000D38 DLC05WorkshopBuilderAmmo01 (needs 8 power), 03000ED8 DLC05WorkshopHopper03, 03000BD1 DLC05ElevatorCar2 (needs 5),
-# 03000BE2 its second floor's button, 0011E2C5 a large generator (10 power), 000AEC63 lead, 001BF730 fertilizer,
+# 03000BE2 its second floor's button, 0011E2C5 a large generator (10 power), 000731A4 steel, 001BF730 fertilizer,
 # 0001F276 a 10mm round.
 # Set-up by console or the dev channel, said so: Sanctuary made the host's, the pieces placed with the engine's own finish
 # (as 1014.plan does), the materials given to the host's player and moved into the plant with ObjectReference.RemoveItem
@@ -75,15 +75,15 @@ set HC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000ED8'
 
 # ---- 1. the plant uses its materials: they are gone from the friend's copy too -----------------------------------------------------
 step machine-uses
-dc host console 'player.additem 000AEC63 4' -- (set-up)
+dc host console 'player.additem 000731A4 4' -- (set-up)
 dc host console 'player.additem 001BF730 4' -- (set-up)
 wait 1
-dc host console 'player.cf "ObjectReference.RemoveItem" 000AEC63 4 1 $M' -- 4 lead put in the plant
+dc host console 'player.cf "ObjectReference.RemoveItem" 000731A4 4 1 $M' -- 4 steel put in the plant
 dc host console 'player.cf "ObjectReference.RemoveItem" 001BF730 4 1 $M' -- 4 fertilizer
-until vm 'contents $MC' '(000AEC63|001BF730)x[1-4]' 10 -- the friend's copy shows materials (main does too)
+until vm 'contents $MC' '(000731A4|001BF730)x[1-4]' 10 -- the friend's copy shows materials (main does too)
 wait 1
 enduntil
-until host 'contents $M' '^[0-9A-F]{8}:( (000AEC63|001BF730)x[1-3])?$' 20 -- the plant worked until one of the two ran out
+until host 'contents $M' '^[0-9A-F]{8}:( (000731A4|001BF730)x[1-3])?$' 20 -- the plant worked until one of the two ran out
 wait 4
 enduntil
 wait 3
@@ -96,10 +96,10 @@ expect reply 'machines=sent:[1-9]' -- the host's game told the session what the 
 
 # ---- 2. the copy shows the plant at work ----------------------------------------------------------------------------------------
 step machine-runs
-dc host console 'player.additem 000AEC63 4' -- (set-up)
+dc host console 'player.additem 000731A4 4' -- (set-up)
 dc host console 'player.additem 001BF730 4' -- (set-up)
 wait 1
-dc host console 'player.cf "ObjectReference.RemoveItem" 000AEC63 4 1 $M'
+dc host console 'player.cf "ObjectReference.RemoveItem" 000731A4 4 1 $M'
 dc host console 'player.cf "ObjectReference.RemoveItem" 001BF730 4 1 $M'
 waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$M given "Manufacture" here: took' 30
 waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$M given "Halt" here: took' 60
