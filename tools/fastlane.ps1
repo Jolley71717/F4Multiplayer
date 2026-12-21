@@ -413,6 +413,7 @@ try {
 
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
 	$windowFrom = @{}   # each source's first line in this step's window
+	$firstStep = $true
 	$cursor = @{}       # each source's line after the last waitfor's find
 	$lastReply = $null  # $null after a dc that was skipped
 	$stopped = ''
@@ -423,9 +424,11 @@ try {
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
-				$windowFrom[$src] = if ($ls) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
+				# The first step's window holds the join too: what the server and the game wrote as the game joined.
+				$windowFrom[$src] = if ($ls -and -not $firstStep) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
 				$cursor[$src] = $windowFrom[$src]
 			}
+			$firstStep = $false
 			continue
 		}
 		if ($stopped) { continue }

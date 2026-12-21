@@ -67,7 +67,7 @@ project's own.
 | `expect exit bot:<name> <code>` | waits for the bot to end, with that exit code |
 
 A source is `game` (the game's F4Multiplayer.log), `server`, or `bot:<name>` (its output). A step's window is what a
-source wrote after the step began. A `<ref>` is a form id in hex, a `$NAME`, or `name:<text>` (the nearest loaded
+source wrote after the step began. The first step's window also holds what was written as the game joined. A `<ref>` is a form id in hex, a `$NAME`, or `name:<text>` (the nearest loaded
 reference whose base's name holds it; references keep no editor id at run time, so an editor id can't name one).
 
 ### Judged from the engine, logs as a fallback
