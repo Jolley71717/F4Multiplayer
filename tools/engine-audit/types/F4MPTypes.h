@@ -31,6 +31,8 @@ namespace RE
 	// GameScript::FragmentSystem::boundScripts' value, BSScript::BoundScript (CommonLibF4 only declares it; no RTTI): a
 	// form's unbound fragment script and its properties as the VMAD gave them, the properties held inline after it.
 	// Read by src/game/QuestClassifierGame.cpp (BoundScriptView), the quest classifier's shadow mode.
+	// The same struct is an entry of the bind policy's attached-scripts table, whose head +20E4D50 (ID 2314384) reads as it
+	// gathers a reference's scripts (+20E37B0, ID 2314369, counts it up as it is taken): src/game/BaseScripts.cpp.
 	struct BoundScript_F4MP
 	{
 		std::uint32_t refCount;   // 00: +1095D00 (ID 2249926) takes a reference
@@ -136,18 +138,6 @@ namespace RE
 	static_assert(offsetof(ActorVtbl_F4MP, setAlpha) == 0x7E0);
 	// The size: Actor's vtable has 307 slots (vtables.tsv, +25683B0).
 	static_assert(sizeof(ActorVtbl_F4MP) == 307 * 8);
-
-	// The head of BSScript::BoundScript (an entry of the bind policy's attached-scripts table), as +20E4D50 (ID 2314384)
-	// reads it when it gathers a reference's scripts. Only the head is mapped. Plugin: src/game/BaseScripts.cpp.
-	struct BoundScript_F4MP
-	{
-		std::uint32_t refCount;  // 00 (+20E37B0: counted up as it is taken)
-		std::uint32_t pad04;     // 04
-		void*         name;      // 08 BSFixedString: the script's name (+20E4D50)
-	};
-	static_assert(offsetof(BoundScript_F4MP, refCount) == 0x00);
-	static_assert(offsetof(BoundScript_F4MP, name) == 0x08);
-	static_assert(sizeof(BoundScript_F4MP) == 0x10);
 
 	// One entry of the attached-scripts table: an object handle and its scripts (+20E4D50, ID 2314384; +20E37B0, ID 2314369).
 	struct AttachedScriptsEntry_F4MP

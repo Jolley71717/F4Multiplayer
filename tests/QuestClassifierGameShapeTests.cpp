@@ -1,0 +1,611 @@
+#include "Test.h"
+
+#include "GameFiles.h"
+#include "SourceTree.h"
+#include "game/QuestClassifierReport.h"
+#include "game/QuestFilter.h"
+#include "game/StageRules.h"
+
+#include "PexReader.h"
+#include "QuestClassifier.h"
+#include "QuestFacts.h"
+#include "QuestReading.h"
+#include "SceneClassifier.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The quest classifier on facts shaped as the game's memory gives them (src/game/QuestClassifierGame.cpp), not as questscan's
+// walk records them: quests with the scripts bound to them, the fragment script known only from the game's fragment table,
+// form IDs by load order, no faction's editor ID, and the scripts read by the reader the plugin uses (common/QuestReading.h).
+// On made-up quests everywhere, and on the installed game's whole load order where it is (tools/questfacts.cs reads it; its
+// output holds the game's scripts and stays in the build folder).
+
+namespace
+{
+	using QuestClassifier::Classifier;
+	using QuestFacts::Form;
+	using QuestReading::Sources;
+
+	// ---- a .pex from the facts format's script lines -----------------------------------------------------------------
+
+	class PexText
+	{
+	public:
+		explicit PexText(std::string_view a_text)
+		{
+			std::istringstream lines{ std::string{ a_text } };
+			for (std::string line; std::getline(lines, line);) {
+				std::istringstream       words{ line };
+				std::vector<std::string> w;
+				for (std::string word; words >> word;) {
+					w.push_back(word);
+				}
+				if (w.empty()) {
+					continue;
+				}
+				if (w[0] == "script") {
+					name = w[1];
+					parent = w.size() > 2 ? w[2] : "";
+				} else if (w[0] == "type") {
+					types.emplace_back(w[1], w[2]);
+				} else if (w[0] == "function") {
+					functions.push_back({ w[1], {}, {} });
+				} else if (w[0] == "local") {
+					functions.back().locals.emplace_back(w[1], w[2]);
+				} else {
+					functions.back().code.push_back({ w.begin() + 1, w.end() });
+				}
+			}
+		}
+
+		std::vector<std::byte> Bytes()
+		{
+			// the body first: it gathers the strings
+			U16(1);  // objects
+			Name(name);
+			U32(0);
+			Name(parent);
+			Name("");
+			U8(0);
+			U32(0);
+			Name("");
+			U16(0);  // structs
+			U16(static_cast<std::uint16_t>(types.size()));
+			for (const auto& [var, type] : types) {
+				Name(var);
+				Name(type);
+				U32(0);
+				U8(0);
+				U8(0);
+			}
+			U16(0);  // properties
+			U16(1);  // states
+			Name("");
+			U16(static_cast<std::uint16_t>(functions.size()));
+			for (const auto& f : functions) {
+				Name(f.name);
+				Name("None");
+				Name("");
+				U32(0);
+				U8(0);
+				U16(0);
+				U16(static_cast<std::uint16_t>(f.locals.size()));
+				for (const auto& [var, type] : f.locals) {
+					Name(var);
+					Name(type);
+				}
+				U16(static_cast<std::uint16_t>(f.code.size()));
+				for (const auto& i : f.code) {
+					const int op = std::stoi(i[0]);
+					U8(static_cast<std::uint8_t>(op));
+					const std::size_t fixed = op == Pex::kCallParent ? 2 : 3;
+					const bool        call = op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic;
+					for (std::size_t k = 1; k < i.size(); ++k) {
+						Value(i[k]);
+						if (call && k == fixed) {
+							U8(3);
+							U32(static_cast<std::uint32_t>(i.size() - 1 - fixed));
+						}
+					}
+				}
+			}
+			auto body = std::move(_out);
+			_out.clear();
+			U32(0xFA57C0DE);
+			U8(3);
+			U8(9);
+			U16(2);
+			U32(0);
+			U32(0);
+			for (int k = 0; k < 3; ++k) {
+				Text("");
+			}
+			U16(static_cast<std::uint16_t>(_strings.size()));
+			for (const auto& s : _strings) {
+				Text(s);
+			}
+			U8(0);   // no debug info
+			U16(0);  // user flags
+			_out.insert(_out.end(), body.begin(), body.end());
+			return std::move(_out);
+		}
+
+		std::string name;
+
+	private:
+		struct Function
+		{
+			std::string                                      name;
+			std::vector<std::pair<std::string, std::string>> locals;
+			std::vector<std::vector<std::string>>            code;
+		};
+
+		void U8(std::uint8_t a) { _out.push_back(static_cast<std::byte>(a)); }
+		void U16(std::uint16_t a)
+		{
+			U8(static_cast<std::uint8_t>(a));
+			U8(static_cast<std::uint8_t>(a >> 8));
+		}
+		void U32(std::uint32_t a)
+		{
+			U16(static_cast<std::uint16_t>(a));
+			U16(static_cast<std::uint16_t>(a >> 16));
+		}
+		void Text(std::string_view a_text)
+		{
+			U16(static_cast<std::uint16_t>(a_text.size()));
+			for (const char c : a_text) {
+				U8(static_cast<std::uint8_t>(c));
+			}
+		}
+		void Name(const std::string& a_name)
+		{
+			auto at = std::ranges::find(_strings, a_name);
+			if (at == _strings.end()) {
+				_strings.push_back(a_name);
+				at = _strings.end() - 1;
+			}
+			U16(static_cast<std::uint16_t>(at - _strings.begin()));
+		}
+		void Value(const std::string& a_value)
+		{
+			if (a_value == "None") {
+				U8(0);
+			} else if (a_value == "True" || a_value == "False") {
+				U8(5);
+				U8(a_value == "True");
+			} else if ((a_value[0] >= '0' && a_value[0] <= '9') || a_value[0] == '-') {
+				U8(3);
+				U32(static_cast<std::uint32_t>(std::stoi(a_value)));
+			} else {
+				U8(1);
+				Name(a_value);
+			}
+		}
+
+		std::string                                      parent;
+		std::vector<std::pair<std::string, std::string>> types;
+		std::vector<Function>                            functions;
+		std::vector<std::string>                         _strings;
+		std::vector<std::byte>                           _out;
+	};
+
+	// ---- facts and scripts, as the game's reader hands them over -----------------------------------------------------
+
+	struct Shaped
+	{
+		QuestFacts::World                                                       world;
+		std::map<Form, Sources>                                                 sources;
+		std::map<std::string, std::vector<std::byte>, QuestFacts::CaseLess> scripts;
+
+		// reads the scripts reachable from a_quests, as QuestClassifierGame's worker does
+		QuestReading::Reader Read(const std::vector<Form>& a_quests, bool a_values = true)
+		{
+			world.factions.clear();  // the game keeps no faction's editor ID
+			for (auto& [form, quest] : world.quests) {
+				QuestReading::Note(sources[form], quest);
+			}
+			for (const auto& [form, scene] : world.scenes) {
+				if (scene.quest && !scene.script.empty()) {
+					sources[scene.quest].dialogueScripts.push_back(scene.script);
+				}
+			}
+			for (const auto& [form, info] : world.infos) {
+				if (info.quest && !info.script.empty()) {
+					sources[info.quest].dialogueScripts.push_back(info.script);
+				}
+			}
+			QuestReading::Reader reader{ world, sources, { .values = a_values } };
+			for (const auto form : a_quests) {
+				reader.Quest(form);
+			}
+			reader.Run([&](std::string_view a_name, std::string&) -> std::optional<std::vector<std::byte>> {
+				const auto it = scripts.find(a_name);
+				return it == scripts.end() ? std::nullopt : std::optional{ it->second };
+			});
+			reader.Finish();
+			return reader;
+		}
+	};
+
+	Shaped Made(std::string_view a_facts, std::initializer_list<std::string_view> a_scripts)
+	{
+		std::string error;
+		auto        fixture = QuestFacts::Parse(a_facts, error);
+		if (!fixture) {
+			Test::Fail(__FILE__, __LINE__, error);
+			throw Test::Abort{};
+		}
+		Shaped shaped{ std::move(fixture->world), {}, {} };
+		for (const auto native : { "Quest", "Game", "Actor", "ObjectReference", "Faction" }) {
+			shaped.scripts[native] = PexText{ std::format("script {} ScriptObject\n", native) }.Bytes();  // the game has these files too
+		}
+		for (const auto text : a_scripts) {
+			PexText script{ text };
+			shaped.scripts[script.name] = script.Bytes();
+		}
+		return shaped;
+	}
+
+	// a mod's quest whose property names say nothing of what they hold
+	constexpr std::string_view MOD = R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+quest 07000900 MyOther 2 0000 -
+prop 07000800 Marker 07000A10
+prop 07000800 BadGuys 07000A00
+prop 07000800 NextOne 07000900
+faction 07000A00 -
+faction 0001C21C -
+script-quest MyQuestScript 07000800
+)";
+	constexpr std::string_view MOD_FRAGMENTS = R"(script Fragments:Quests:QF_MyQuest_07000800 Quest
+type ::Marker_var ObjectReference
+type ::BadGuys_var Faction
+type ::PlayerFaction_var Faction
+type ::NextOne_var Quest
+function Fragment_Stage_0010_Item_00
+local ::temp0 Actor
+local ::nonevar None
+i 25 Game GetPlayer ::temp0
+i 23 MoveTo ::temp0 ::nonevar ::Marker_var 0 0 0 True
+function Fragment_Stage_0020_Item_00
+local ::nonevar None
+i 23 SetEnemy ::BadGuys_var ::nonevar ::PlayerFaction_var False False
+function Fragment_Stage_0030_Item_00
+local ::nonevar None
+i 23 SetStage ::NextOne_var ::nonevar 5
+)";
+	constexpr std::string_view OTHER_FRAGMENTS = R"(script Fragments:Quests:QF_MyOther_07000900 Quest
+function Fragment_Stage_0005_Item_00
+local ::nonevar None
+i 25 Game FadeOutGame ::nonevar True True 1 1
+)";
+	constexpr std::string_view OWN_SCRIPT = "script MyQuestScript Quest\n";
+
+	Shaped ModQuests()
+	{
+		auto shaped = Made(MOD, { MOD_FRAGMENTS, OTHER_FRAGMENTS, OWN_SCRIPT });
+		// what the game says of them: one script bound, the fragment script only in the table
+		shaped.sources[0x07000800].bound = { "MyQuestScript" };
+		for (const int stage : { 10, 20, 30 }) {
+			shaped.sources[0x07000800].fragments.push_back({ stage, 0, "Fragments:Quests:QF_MyQuest_07000800", std::format("Fragment_Stage_{:04}_Item_00", stage) });
+		}
+		shaped.sources[0x07000900].fragments.push_back({ 5, 0, "Fragments:Quests:QF_MyOther_07000900", "Fragment_Stage_0005_Item_00" });
+		return shaped;
+	}
+
+	// ---- the installed game ------------------------------------------------------------------------------------------
+
+	struct GameQuest
+	{
+		std::string      plugin;
+		bool             objectives = false;
+		std::vector<int> stages;
+	};
+
+	struct Installed
+	{
+		Shaped                    shaped;
+		std::map<Form, GameQuest> quests;
+	};
+
+	std::vector<std::string> Split(std::string_view a_text, char a_at)
+	{
+		std::vector<std::string> parts;
+		if (a_text == "-") {
+			return parts;
+		}
+		for (std::size_t p = 0; p <= a_text.size();) {
+			const auto stop = std::min(a_text.find(a_at, p), a_text.size());
+			parts.emplace_back(a_text.substr(p, stop - p));
+			p = stop + 1;
+		}
+		return parts;
+	}
+
+	Form Hex(const std::string& a_text) { return static_cast<Form>(std::stoul(a_text, nullptr, 16)); }
+
+	std::optional<std::filesystem::path> Record(std::string& a_why)
+	{
+		const auto root = SourceTree::Root();
+		const auto data = GameFiles::Data(a_why);
+		if (!root || !data) {
+			return std::nullopt;
+		}
+		const auto      dir = *root / "build" / "questfacts" / "game";
+		const auto      scan = *root / "tools" / "questscan.cs", facts = *root / "tools" / "questfacts.cs";
+		std::error_code ec;
+		const auto      made = std::filesystem::last_write_time(dir / "scripts.bin", ec);
+		if (ec || made < std::filesystem::last_write_time(scan) || made < std::filesystem::last_write_time(facts) || GameFiles::Env("F4MP_QUESTFACTS_RERECORD")) {
+			std::filesystem::create_directories(dir, ec);
+			Test::Print("  reading the game's load order into %s\n", dir.string().c_str());
+			if (!GameFiles::PowerShell(std::format("$ErrorActionPreference = 'Stop'; Add-Type -Path {},{} -ReferencedAssemblies System.Core; [GameFacts]::Run({}, {})",
+										   GameFiles::Quoted(scan), GameFiles::Quoted(facts), GameFiles::Quoted(*data), GameFiles::Quoted(dir)),
+					dir / "record.log")) {
+				Test::Fail(__FILE__, __LINE__, std::format("questfacts.cs failed: see {}", (dir / "record.log").string()));
+				a_why = "the recording failed";
+				return std::nullopt;
+			}
+		}
+		return dir;
+	}
+
+	// The load order's facts; a_dialogue false: no scene, topic or line (what the first shadow runs had)
+	std::optional<Installed> LoadOrder(std::string& a_why)
+	{
+		const auto dir = Record(a_why);
+		if (!dir) {
+			return std::nullopt;
+		}
+		std::string error;
+		auto        fixture = QuestFacts::Parse(SourceTree::Read(*dir / "world.txt"), error);
+		if (!fixture) {
+			Test::Fail(__FILE__, __LINE__, "world.txt: " + error);
+			a_why = error;
+			return std::nullopt;
+		}
+		Installed          in{ { std::move(fixture->world), {}, {} }, {} };
+		std::istringstream lines{ SourceTree::Read(*dir / "game.txt") };
+		for (std::string line; std::getline(lines, line);) {
+			if (!line.empty() && line.back() == '\r') {
+				line.pop_back();
+			}
+			const auto w = Split(line, ' ');
+			if (w.size() == 6 && w[0] == "quest") {
+				auto& q = in.quests[Hex(w[1])];
+				q.plugin = w[2];
+				q.objectives = w[3] == "1";
+				for (const auto& s : Split(w[4], ',')) {
+					q.stages.push_back(std::stoi(s));
+				}
+				in.shaped.sources[Hex(w[1])].bound = Split(w[5], ',');
+			} else if (w.size() == 6 && w[0] == "row") {
+				in.shaped.sources[Hex(w[1])].fragments.push_back({ std::stoi(w[2]), std::stoi(w[3]), w[4], w[5] });
+			}
+		}
+		const auto  bin = SourceTree::Read(*dir / "scripts.bin");
+		std::size_t at = 0;
+		while (at + 6 <= bin.size()) {
+			std::uint16_t n = 0;
+			std::uint32_t size = 0;
+			std::memcpy(&n, bin.data() + at, 2);
+			auto name = bin.substr(at + 2, n);
+			std::ranges::replace(name, '\\', ':');
+			std::memcpy(&size, bin.data() + at + 2 + n, 4);
+			const auto* bytes = reinterpret_cast<const std::byte*>(bin.data() + at + 6 + n);
+			in.shaped.scripts[name].assign(bytes, bytes + size);
+			at += std::size_t{ 6 } + n + size;
+		}
+		return in;
+	}
+
+	// StageRules::File << 24 | local for a master's form, by its place in the official load order; others as they are
+	Form MasterKey(Form a_form)
+	{
+		static const std::map<Form, Form> FILES{ { 0, 0 }, { 3, 1 }, { 1, 2 }, { 6, 3 } };
+		const auto it = FILES.find(a_form >> 24);
+		return it == FILES.end() ? (a_form >> 24 < 0xFE ? a_form | 0x80000000u : a_form) : it->second << 24 | (a_form & 0xFFFFFF);
+	}
+
+	QuestClassifierReport::Judged JudgedOf(Form a_quest, int a_stage, const QuestClassifier::Verdict& a_v)
+	{
+		QuestClassifierReport::Judged j{ MasterKey(a_quest), a_stage, a_v.moves, a_v.wait };
+		j.unknown = a_v.unknown;
+		for (const auto& row : a_v.hostile) {
+			j.hostile.emplace(MasterKey(row.faction), static_cast<int>(row.call));
+			if (row.sure) {
+				j.sure.emplace(MasterKey(row.faction), static_cast<int>(row.call));
+			}
+		}
+		return j;
+	}
+
+	// the quests shadow mode judges, as Gather and Work pick them: the masters' and the other plugins'
+	std::pair<std::vector<Form>, std::vector<Form>> Judged(const Installed& a_in)
+	{
+		std::pair<std::vector<Form>, std::vector<Form>> lists;
+		for (const auto& [form, q] : a_in.quests) {
+			const auto& facts = a_in.shaped.world.quests.at(form);
+			if (!q.stages.empty() && QuestFilter::Watched({ form, static_cast<std::int8_t>(facts.type), q.objectives, facts.editorId })) {
+				(MasterKey(form) >> 24 <= 3 ? lists.first : lists.second).push_back(form);
+			}
+		}
+		return lists;
+	}
+}
+
+TEST("quest classifier: a mod's quest as the game holds it (its fragment script in the fragment table only, never bound) gives its moves and hostile rows")
+{
+	auto shaped = ModQuests();
+	const auto reader = shaped.Read({ 0x07000800 });
+	CHECK(reader.read >= 2);
+	Classifier classifier{ shaped.world };
+	const auto moves = classifier.Judge(0x07000800, 10);
+	CHECK(moves.moves);
+	CHECK(!moves.unknown);
+	const auto hostile = classifier.Judge(0x07000800, 20);
+	REQUIRE(hostile.hostile.size() == 1);
+	CHECK(hostile.hostile[0].faction == 0x07000A00);
+	CHECK(!hostile.unknown);
+	// the quest it sets a stage of is told by what its property holds: NextOne is no quest's editor ID
+	const auto through = classifier.Judge(0x07000800, 30);
+	CHECK(through.moves);
+}
+
+TEST("quest classifier: looking for the fragments among the bound scripts, as the first shadow runs did, finds none and says \"no effect\"")
+{
+	auto shaped = ModQuests();
+	for (auto& [form, sources] : shaped.sources) {
+		sources.fragments.clear();
+	}
+	shaped.Read({ 0x07000800 });
+	Classifier classifier{ shaped.world };
+	const auto v = classifier.Judge(0x07000800, 10);
+	CHECK(!v.moves);
+	CHECK(!v.unknown);  // the false "no effect": why the fragment table is read
+}
+
+TEST("quest classifier: on the installed game's load order, shaped as the game holds it, against the hand tables (skipped without the game)")
+{
+	std::string why;
+	auto        in = LoadOrder(why);
+	if (!in) {
+		Test::Print("  skipped: %s\n", why.c_str());
+		return;
+	}
+	const auto [masters, mods] = Judged(*in);
+	Test::Print("  %zu quests, %zu of the masters' shared and %zu of the other plugins'\n", in->quests.size(), masters.size(), mods.size());
+	const auto against = [&](Installed& a_in) {
+		Classifier                     classifier{ a_in.shaped.world };
+		QuestClassifierReport::Against a;
+		for (const auto form : masters) {
+			for (const int stage : a_in.quests.at(form).stages) {
+				QuestClassifierReport::Add(a, JudgedOf(form, stage, classifier.Judge(form, stage)));
+			}
+		}
+		return a;
+	};
+	auto all = masters;
+	all.insert(all.end(), mods.begin(), mods.end());
+	// the first shadow runs' reader: no fragment is in a bound script, so there is none; and no scenes
+	{
+		auto old = LoadOrder(why);
+		REQUIRE(old);
+		old->shaped.world.scenes.clear();
+		old->shaped.world.topics.clear();
+		old->shaped.world.infos.clear();
+		old->shaped.world.dialogueRead = false;
+		old->shaped.world.scenesRead = false;
+		for (auto& [form, sources] : old->shaped.sources) {
+			std::erase_if(sources.fragments, [&](const QuestFacts::StageFragment& r) { return std::ranges::none_of(sources.bound, [&](const std::string& b) { return QuestFacts::Same(b, r.script); }); });
+		}
+		old->shaped.Read(all, false);
+		const auto a = against(*old);
+		Test::Print("  fragments looked for in the bound scripts: %s\n", QuestClassifierReport::Summary(a).c_str());
+		CHECK(a.movesBoth == 0);
+		// what the game's own log said of that reader on this load order (2026-12-12): the same facts, so the same fault
+		if (in->quests.size() == 1938) {
+			CHECK(masters.size() == 345);
+			CHECK(a.stages == 5768);
+			CHECK(a.movesHandOnly == 201);
+			CHECK(a.waitsSame == 128);
+			CHECK(a.waitsDiffer == 291);
+			CHECK(a.hostileHandOnly == 232);
+		}
+		CHECK(a.hostileBoth == 0);
+	}
+	{
+		auto named = LoadOrder(why);
+		REQUIRE(named);
+		named->shaped.Read(all, false);
+		Test::Print("  properties told by their names only: %s\n", QuestClassifierReport::Summary(against(*named)).c_str());
+	}
+	const auto reader = in->shaped.Read(all);
+	Test::Print("  %zu scripts read (%zu MB of facts), %zu with no file, %zu refused, %zu past a limit\n", reader.read, reader.held >> 20, reader.missing, reader.failed, reader.skipped);
+	const auto now = against(*in);
+	Test::Print("  as the game holds them: %s\n", QuestClassifierReport::Summary(now).c_str());
+	CHECK(now.movesBoth >= 170);
+	CHECK(now.movesDerivedOnly <= 10);
+	CHECK(now.hostileBoth >= 200);
+	std::ofstream report{ *SourceTree::Root() / "build" / "questfacts" / "game" / "report.txt" };
+	for (const auto& d : now.differences) {
+		report << d << "\n";
+	}
+	Classifier                         classifier{ in->shaped.world };
+	const std::set<Form>               ours(all.begin(), all.end());
+	SceneClassifier::Reader            talk{ in->shaped.world, classifier, &ours };
+	std::map<std::string, std::size_t> kinds;
+	for (const auto& [form, v] : talk.Scenes()) {
+		++kinds[std::string{ SceneClassifier::KindName(v.kind) }];
+		report << std::format("scene {:08X} {}\n", form, SceneClassifier::Words(v));
+	}
+	for (const auto& [kind, count] : kinds) {
+		Test::Print("  scenes, %s: %zu\n", kind.c_str(), count);
+	}
+	std::map<std::string, std::size_t> reasons;
+	std::size_t                        talked = 0, watched = 0, untold = 0;
+	QuestClassifierReport::TalkAgainst rows;
+	for (const auto form : all) {
+		const auto& q = in->quests.at(form);
+		for (const int stage : q.stages) {
+			const auto v = classifier.Judge(form, stage);
+			const auto t = talk.Stage(form, stage);
+			if (t) {
+				const bool advance = t->kind == SceneClassifier::Kind::kTalkAdvance;
+				++(advance ? talked : t->kind == SceneClassifier::Kind::kUnknown ? untold : watched);
+				QuestClassifierReport::AddTalk(rows, MasterKey(form), stage, advance);
+			}
+			if (v.unknown) {
+				++reasons[v.why];
+			}
+			report << std::format("{} {:08X} {} stage {}: {}{}\n", q.plugin, form, in->shaped.world.quests.at(form).editorId, stage, QuestClassifierReport::Words(v),
+				t ? "; dialogue: " + SceneClassifier::Words(*t) : "");
+		}
+	}
+	Test::Print("  %zu lines judged, %zu unknown; %zu stages talk-advance, %zu watched-advance, %zu unknown\n", talk.lines, talk.unknownLines, talked, watched, untold);
+	Test::Print("  the masters': %s\n", QuestClassifierReport::TalkSummary(rows).c_str());
+	for (const auto& [reason, count] : reasons) {
+		report << std::format("unknown {}: {}\n", count, reason);
+	}
+	Test::Print("  %zu reasons for an unknown stage\n", reasons.size());
+}
+
+TEST("scene classifier: NPCs alone speak only when every speaker is told: one filled from another alias may be the player, so the scene and its stage are unknown")
+{
+	std::string error;
+	const auto  fixture = QuestFacts::Parse(R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+scene 07000B00 Told 07000800 - 10
+scene-detail 07000B00 0 -
+scene-speaker 07000B00 1 unique
+scene-action 07000B00 0 1 - - - -
+scene 07000B01 Untold 07000800 - 20
+scene-detail 07000B01 0 -
+scene-speaker 07000B01 2 unknown
+scene-action 07000B01 0 2 - - - -
+dialogue-read
+)",
+		error);
+	REQUIRE(fixture);
+	Classifier                    classifier{ fixture->world };
+	const SceneClassifier::Reader talk{ fixture->world, classifier };
+	CHECK(talk.Scene(0x07000B00)->kind == SceneClassifier::Kind::kWatchedAdvance);
+	CHECK(talk.Scene(0x07000B01)->kind == SceneClassifier::Kind::kUnknown);
+	CHECK(SceneClassifier::Words(*talk.Scene(0x07000B01)).find("who speaks can't be told") != std::string::npos);
+	CHECK(talk.Stage(0x07000800, 10)->kind == SceneClassifier::Kind::kWatchedAdvance);
+	CHECK(talk.Stage(0x07000800, 20)->kind == SceneClassifier::Kind::kUnknown);
+}

@@ -103,6 +103,12 @@ namespace SceneClassifier
 				}
 			}
 			const bool player = v.playerPicks || v.playerSays;
+			if (unknown) {
+				v.why = v.effects.unknown ? v.effects.why : talk.unnamed ? "a stage it sets could not be named" : "a line it says is unknown";
+			} else if (!player && v.speakers.contains(Speaker::kUnknown)) {
+				unknown = true;
+				v.why = "who speaks can't be told: it may be the player";
+			}
 			v.kind = unknown ? Kind::kUnknown : !v.sets.empty() ? (player ? Kind::kTalkAdvance : Kind::kWatchedAdvance) : (player ? Kind::kPlayerTalk : Kind::kAmbient);
 			const By by = player ? By::kTalkScene : By::kNpcScene;
 			for (const auto& s : talk.sets) {
@@ -174,6 +180,8 @@ namespace SceneClassifier
 		StageVerdict v{ a_quest, a_stage, Kind::kWatchedAdvance, it->second };
 		if (std::ranges::any_of(v.setters, [](const Setter& s) { return s.by == By::kPlayerLine || s.by == By::kTalkScene; })) {
 			v.kind = Kind::kTalkAdvance;
+		} else if (std::ranges::any_of(v.setters, [&](const Setter& s) { const auto* scene = Scene(s.scene); return scene && scene->kind == Kind::kUnknown; })) {
+			v.kind = Kind::kUnknown;
 		}
 		return v;
 	}
@@ -228,7 +236,7 @@ namespace SceneClassifier
 	{
 		std::string words = std::format("{}: {}", KindName(a_verdict.kind), Advice(a_verdict.kind));
 		if (a_verdict.kind == Kind::kUnknown) {
-			words += a_verdict.effects.unknown ? std::format(" ({})", a_verdict.effects.why) : std::string{ " (a stage it sets could not be named)" };
+			words += std::format(" ({})", a_verdict.why);
 		}
 		if (a_verdict.playerPicks) {
 			words += "; the player picks lines";

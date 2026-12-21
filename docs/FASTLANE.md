@@ -108,6 +108,7 @@ anywhere plays where the game stands.
 |---|---|---|
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
+| `questclassifier` | the quest classifier's shadow mode reads the game's own quest data, finds the moves and hostile factions the hand tables know, and applies nothing ([QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md)). Set `bQuestClassifierShadow = true` before the game starts | anywhere in a save, or the console's `coc` |
 
 ## Follow-ups
 

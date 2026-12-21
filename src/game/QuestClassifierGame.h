@@ -45,6 +45,10 @@ namespace QuestClassifierGame
 	// and judges on a worker thread of its own.
 	void OnGameLoaded();
 
+	// The dev command questverdicts run: judges now, and again if it has (a session joined by the console's coc from the main
+	// menu loads no game, so OnGameLoaded never comes). Says what it did, or why not.
+	std::string Run();
+
 	// The game is quitting, on the main thread: the worker stops at its next script or stage, and is waited for (a few
 	// seconds at most) so that no read of it is left inside the game's resource loader.
 	void Stop();

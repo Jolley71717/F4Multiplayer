@@ -1603,8 +1603,8 @@ public static class ParentScan
     class Ref { public string Edid = ""; public uint Base; public uint Parent; public uint Flags; public bool Actor; public List<Tuple<uint, uint>> Links = new List<Tuple<uint, uint>>(); }  // links: keyword, reference
     // Inner: the forms a struct property's members hold (a struct, or an array of them: at any depth), which no scan
     // reads as the property's own; Holders counts them (SafeScan.Stage0SetBy).
-    class Prop { public string Name; public string Literal; public List<uint> Forms = new List<uint>(); public List<int> Aliases = new List<int>(); public List<uint> Inner = new List<uint>(); }
-    class Attached { public string Script; public List<Prop> Props = new List<Prop>(); }
+    internal class Prop { public string Name; public string Literal; public List<uint> Forms = new List<uint>(); public List<int> Aliases = new List<int>(); public List<uint> Inner = new List<uint>(); }
+    internal class Attached { public string Script; public List<Prop> Props = new List<Prop>(); }
     // a script attached somewhere: what self is there, and where, for the table's comments
     // OnQuest: the quest whose record it is attached to (its own scripts, its stage fragments, its aliases' scripts), 0 for others.
     // Owner: the quest it belongs to (a quest's own scripts, its stage fragments' and its aliases'; a topic info's, a
@@ -1776,7 +1776,7 @@ public static class ParentScan
     }
 
     // ---------------- VMAD ----------------
-    class V
+    internal class V
     {
         public byte[] B; public int P; public int End; public int Format = 2;
         public byte U8() { return B[P++]; }
@@ -1829,7 +1829,7 @@ public static class ParentScan
     }
 
     // a script and its properties; null for a fragment script entry without a script (its empty name only)
-    static Attached ReadScript(V v)
+    internal static Attached ReadScript(V v)
     {
         var s = new Attached { Script = v.W() };
         if (s.Script.Length == 0) return null;
@@ -1839,7 +1839,7 @@ public static class ParentScan
         return s;
     }
 
-    static List<Attached> Scripts(V v)
+    internal static List<Attached> Scripts(V v)
     {
         var list = new List<Attached>();
         int n = v.U16();

@@ -162,8 +162,23 @@ namespace QuestFacts
 		return it == quests.end() ? nullptr : &it->second;
 	}
 
+	namespace
+	{
+		constexpr std::string_view FORM_NAME = "Form_";
+
+		std::optional<Form> FormNamed(std::string_view a_name)
+		{
+			return a_name.size() == FORM_NAME.size() + 8 && a_name.starts_with(FORM_NAME) ? Hex(a_name.substr(FORM_NAME.size())) : std::nullopt;
+		}
+	}
+
+	std::string World::NameOf(Form a_form) { return std::format("{}{:08X}", FORM_NAME, a_form); }
+
 	const Quest* World::QuestByEditorId(std::string_view a_editorId) const
 	{
+		if (const auto form = FormNamed(a_editorId)) {
+			return QuestOf(*form);
+		}
 		const auto it = questsByEditorId.find(a_editorId);
 		return it == questsByEditorId.end() ? nullptr : QuestOf(it->second);
 	}
@@ -182,6 +197,9 @@ namespace QuestFacts
 
 	const Scene* World::SceneByEditorId(std::string_view a_editorId) const
 	{
+		if (const auto form = FormNamed(a_editorId)) {
+			return SceneOf(*form);
+		}
 		const auto it = scenesByEditorId.find(a_editorId);
 		return it == scenesByEditorId.end() ? nullptr : SceneOf(it->second);
 	}
@@ -319,6 +337,12 @@ namespace QuestFacts
 
 	void World::Index()
 	{
+		startScenes.clear();
+		for (const auto& [form, scene] : scenes) {
+			if (scene.beginsOnStart && scene.quest) {
+				startScenes[scene.quest].push_back(form);
+			}
+		}
 		questsByEditorId.clear();
 		scenesByEditorId.clear();
 		for (const auto& [form, quest] : quests) {
@@ -546,7 +570,16 @@ namespace QuestFacts
 				}
 				auto& t = world.topics[*topic];
 				t.infos.push_back(*form);
-				world.infos[*form] = Info{ *form, *topic, t.quest, Dashless(w[3]), Names(w[4]), std::move(*stages), *scene, *shared };
+				world.infos[*form] = Info{ *form, *topic, t.quest, Dashless(w[3]), Names(w[4]), std::move(*stages), *scene, *shared, {} };
+			} else if (key == "detail-prop" && w.size() == 4) {
+				const auto form = Hex(w[1]);
+				auto       forms = Forms(w[3]);
+				const auto scene = form ? world.scenes.find(*form) : world.scenes.end();
+				const auto info = form ? world.infos.find(*form) : world.infos.end();
+				if (!forms || (scene == world.scenes.end() && info == world.infos.end())) {
+					return fail("a property of no scene or info listed before it");
+				}
+				(scene != world.scenes.end() ? scene->second.properties : info->second.properties)[std::string{ w[2] }] = std::move(*forms);
 			} else if (key == "script" && w.size() == 3) {
 				auto& s = world.scripts[std::string{ w[1] }];
 				s.name = w[1];

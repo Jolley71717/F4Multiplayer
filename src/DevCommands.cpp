@@ -3077,10 +3077,14 @@ namespace DevCommands
 
 		// questverdicts <questHex>: the quest classifier's verdicts on a quest's stages, as its shadow mode logged them at data load
 		// (QuestClassifierGame.h), or why it has none.
+		// questverdicts run: judges now (the lane tools/fastlane/questclassifier.lane).
 		std::string QuestVerdicts(std::string_view a_args)
 		{
+			if (a_args == "run") {
+				return QuestClassifierGame::Run();
+			}
 			const auto id = ParseHex(a_args);
-			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex>";
+			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex> | run";
 		}
 
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked

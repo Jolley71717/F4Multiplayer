@@ -5437,14 +5437,19 @@ game's quests, and from the VM the scripts bound to each and their properties (c
 under its lock of the bound scripts), and each quest's stage fragments from the VM's own table of them, the one the
 game runs a fragment from (FragmentSystem: the script and function of each stage, with the fragment script's properties
 as its VMAD gave them). The fragment script is run unbound, never one of the quest's bound scripts: the first shadow
-runs looked for fragments among those and found none, so every verdict was "no effect". On a worker thread, each
+runs looked for fragments among those and found none, so every verdict was "no effect". A mod
+may name a property anything, so a script's variable is told by the form it holds where every quest, scene or line with
+that script holds the same (common/QuestReading.cpp): a quest, a scene, the player, the player's faction. A SetStage whose
+quest or stage can't be told makes the verdict unknown. On a worker thread, each
 script's .pex through the game's own resource loader (the
 order of loose files and archives is the game's); then it logs one `QuestClassifier:` line for each stage of each
 shared quest of the plugins other than the four masters, 5,000 at most. Nothing is set, skipped or held by what it says.
 A stage that reaches a quest one of whose bound scripts could not be read is unknown (its fragments may be there).
 It stops at 8,000 scripts, 256 MB of facts or 2 minutes, reading included, and at quit, where it is waited for. With
 the developer channel on it also judges the masters' shared quests, sums up in one line how the verdicts stand against
-the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. A hand row will always win, and a derived verdict will never apply to
+the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. `questverdicts run` judges at once, for a
+game the console's `coc` started from the main menu, which loads no game. A plain account with the measured numbers and the
+steps to using it is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). A hand row will always win, and a derived verdict will never apply to
 a master's quest; the next steps switch derived verdicts on one kind at a time for modded quests.
 
 #### Conversations (common/SceneClassifier.h)
@@ -5491,9 +5496,8 @@ With the shadow mode on, each shared quest's block gets one line per scene (`Que
 after its verdict (`; dialogue: talk-advance (a player's line <form> in the scene <form>): share the stage, don't
 replay the scene`), and one line sums up the kinds, the lines read, the stages reached by dialogue and how many stages
 the scenes made known. With the developer channel on the masters get the same, and the stages their dialogue reaches
-are set against the hand rows (how many have one, by its flags). Not read yet: the scenes a quest's start begins (a
-`Start()` walks the quest's start-up stage, not its begin-on-start scenes); the properties of a scene's or line's own
-fragment script beyond what the walk reads; a speaker filled from another alias or from outside (unknown).
+are set against the hand rows (how many have one, by its flags). A scene of NPCs
+alone with a speaker filled from another alias or from outside is unknown: it may be the player.
 
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)
 

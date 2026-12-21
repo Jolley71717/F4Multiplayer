@@ -765,6 +765,52 @@ namespace QuestClassifier
 			return nullptr;
 		}
 
+		// The quest a SetStage or Start at a_code[a_at] is made on, by its variable's name; with every property's value here
+		// (World::valuesRead), also through the copies, casts and property reads that gave the variable its value.
+		const Quest* TargetOf(const Function& f, const Code& a_code, std::size_t a_at, std::string a_var, const Quest* a_quest)
+		{
+			if (const auto* named = QuestOf(a_var); named || !world.valuesRead) {
+				return named;
+			}
+			std::size_t at = a_at;
+			for (int hop = 0; hop < 4; ++hop) {
+				if (!Charge(at)) {
+					return nullptr;
+				}
+				const Instr* from = nullptr;
+				while (at-- > 0) {
+					if (const auto* written = Written(*a_code[at]); written && Is(*written, a_var)) {
+						from = a_code[at];
+						break;
+					}
+				}
+				if (!from) {
+					return nullptr;
+				}
+				const auto& a = from->args;
+				if ((from->op == Pex::kAssign || from->op == Pex::kCast) && a.size() > 1) {
+					a_var = a[1];
+					if (Own(a_var)) {
+						return a_quest;
+					}
+					if (const auto* named = QuestOf(a_var)) {
+						return named;
+					}
+					continue;
+				}
+				if (from->op == Pex::kPropGet && a.size() > 1) {
+					const auto* holder = Own(a[1]) ? a_quest : QuestOfScript(TypeOf(f, a[1]));
+					if (holder) {
+						if (const auto it = holder->properties.find(a[0]); it != holder->properties.end() && it->second.size() == 1) {
+							return world.QuestOf(it->second.front());
+						}
+					}
+				}
+				return from->op == Pex::kCallMethod && !a.empty() && Is(a[0], "GetOwningQuest") ? a_quest : nullptr;
+			}
+			return nullptr;
+		}
+
 		const Quest* QuestOfScript(const std::optional<std::string>& a_type) const
 		{
 			if (!a_type) {
@@ -918,6 +964,20 @@ namespace QuestClassifier
 				return !walked.contains("sure " + a_key) && walked.insert("maybe " + a_key).second;
 			}
 
+			// The stage a SetStage names: a literal, or (with every value read) a parameter this call gives a literal
+			std::optional<int> StageOf(const QuestFacts::Function& f, const Args& a_args, const std::string& a_stage) const
+			{
+				if (const auto literal = Int(a_stage); literal || !c.world.valuesRead) {
+					return literal;
+				}
+				for (std::size_t k = 0; k < f.params.size() && k < a_args.size(); ++k) {
+					if (Is(f.params[k], a_stage) && a_args[k]) {
+						return Int(*a_args[k]);
+					}
+				}
+				return std::nullopt;
+			}
+
 			std::optional<std::string> Function(const QuestFacts::Function& f, const Args& a_args, const Quest* a_quest, std::set<std::string>& a_seen)
 			{
 				const auto key = FunctionKey(f, a_args) + "@" + (a_quest ? std::format("{:08X}", a_quest->form) : std::string{});
@@ -976,15 +1036,17 @@ namespace QuestClassifier
 						// a scene's or a line's fragment names its quest by GetOwningQuest(); questscan's walk doesn't
 						// follow that, so only with the game's dialogue read
 						const bool  own = Own(a[1]) || (c.world.dialogueRead && Owning(code, n, a[1]));
-						const auto* target = own ? a_quest : c.QuestOf(a[1]);
+						const auto* target = own ? a_quest : c.TargetOf(f, code, n, a[1], a_quest);
+						const auto stage = Is(a[0], "SetStage") && a.size() > 3 ? StageOf(f, a_args, a[3]) : std::nullopt;
+						if (c.world.valuesRead && Is(a[0], "SetStage") && (!target || a.size() < 4 || !stage)) {
+							c.Unsure(std::format("{}.{} sets a stage of a quest it can't tell, or a stage no literal names", f.script, f.name));
+						}
 						if (!target) {
 							continue;
 						}
 						std::vector<int> list;
-						if (Is(a[0], "SetStage") && a.size() > 3) {
-							if (const auto s = Int(a[3])) {
-								list.push_back(*s);
-							}
+						if (stage) {
+							list.push_back(*stage);
 						}
 						if (!own) {
 							list.insert(list.end(), target->startup.begin(), target->startup.end());  // starts it, if it isn't running
@@ -997,6 +1059,18 @@ namespace QuestClassifier
 								why = (own ? std::string{} : target->editorId + " ") + std::to_string(st) + " -> " + *w;
 								break;
 							}
+						}
+						// the scenes that begin as the quest starts, if this starts it
+						if (const auto it = c.world.startScenes.find(target->form); !why && !own && scenes && c.world.valuesRead && it != c.world.startScenes.end()) {
+							sure = false;
+							for (std::size_t k = 0; !why && k < it->second.size(); ++k) {
+								if (const auto* scene = c.world.SceneOf(it->second[k])) {
+									if (const auto ws = Scene(*scene, target, a_seen)) {
+										why = "the scene " + Named(*scene) + " -> " + *ws;
+									}
+								}
+							}
+							sure = was;
 						}
 						continue;
 					}
@@ -1256,7 +1330,7 @@ namespace QuestClassifier
 		};
 
 		Walk moves{ *this, MovesDirect, true };
-		Walk hostile{ *this, HostileDirect };
+		Walk hostile{ *this, HostileDirect, world.valuesRead };  // questscan's follows no scene
 
 		// SafeScan.StageHostileAll: every way a stage makes the player a faction's enemy, as deep as the walk goes
 		std::vector<Call> HostileAll(const Quest& a_quest, int a_stage)
@@ -1438,6 +1512,7 @@ namespace QuestClassifier
 			if (!found.empty()) {
 				const auto it = std::ranges::find_if(all, [&](const Call& c) { return Is(c.effect, effect); });
 				firstCall = it == all.end() ? nullptr : &*it;
+				rows.front().sure = firstCall && firstCall->sure;
 			}
 			std::vector<const Call*> ordered;
 			for (const auto& c : all) {
@@ -1479,7 +1554,7 @@ namespace QuestClassifier
 					continue;
 				}
 				emitted.insert(oid);
-				rows.push_back({ oid, CallOf(c->effect), withFirst ? HostileHow::kWithFirst : HostileHow::kAsWell });
+				rows.push_back({ oid, CallOf(c->effect), withFirst ? HostileHow::kWithFirst : HostileHow::kAsWell, c->sure });
 			}
 			return rows;
 		}
@@ -1520,14 +1595,14 @@ namespace QuestClassifier
 		{
 			Walk walk{ *this, nullptr, false, true };
 			walk.follow = false;
-			walk.visitIn = [&](const Function&, const Code& code, const Quest* q, const std::function<bool(const Instr*)>&, const std::function<bool(const Instr*)>&) {
+			walk.visitIn = [&](const Function& f, const Code& code, const Quest* q, const std::function<bool(const Instr*)>&, const std::function<bool(const Instr*)>&) {
 				for (std::size_t k = 0; k < code.size(); ++k) {
 					const auto& i = *code[k];
 					const auto& a = i.args;
 					if (i.op != Pex::kCallMethod || a.size() < 2 || !Is(a[0], "SetStage")) {
 						continue;
 					}
-					const Quest* target = Own(a[1]) || Owning(code, k, a[1]) ? q : QuestOf(a[1]);
+					const Quest* target = Own(a[1]) || Owning(code, k, a[1]) ? q : TargetOf(f, code, k, a[1], q);
 					std::optional<int> stage;
 					if (a.size() > 3) {
 						stage = Int(a[3]);

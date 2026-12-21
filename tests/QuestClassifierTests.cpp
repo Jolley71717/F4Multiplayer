@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "GameFiles.h"
 #include "SourceTree.h"
 #include "game/QuestClassifierReport.h"
 #include "game/StageRules.h"
@@ -43,22 +44,7 @@ namespace
 	using QuestClassifier::Verdict;
 	using QuestFacts::Form;
 
-	std::optional<std::string> Env(const char* a_name)
-	{
-#ifdef _WIN32
-		char*       value = nullptr;
-		std::size_t size = 0;
-		if (_dupenv_s(&value, &size, a_name) == 0 && value) {
-			std::string text = value;
-			std::free(value);
-			return text.empty() ? std::nullopt : std::optional<std::string>{ text };
-		}
-		return std::nullopt;
-#else
-		const auto* value = std::getenv(a_name);
-		return value && *value ? std::optional<std::string>{ value } : std::nullopt;
-#endif
-	}
+	using GameFiles::Env;
 
 	std::optional<QuestFacts::Fixture> Load(const std::filesystem::path& a_file)
 	{
@@ -323,32 +309,11 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 			a_why = why = "the repository was not found";
 			return std::nullopt;
 		}
-		// questscan reads the four masters and their scripts' archives (GearScan.MASTERS): every one must be there
-		static constexpr std::string_view MASTERS[] = { "Fallout4.esm", "Fallout4 - Misc.ba2", "DLCCoast.esm", "DLCCoast - Main.ba2", "DLCRobot.esm",
-			"DLCRobot - Main.ba2", "DLCNukaWorld.esm", "DLCNukaWorld - Main.ba2" };
-		const auto missing = [&](const std::filesystem::path& a_data) -> std::optional<std::string_view> {
-			for (const auto file : MASTERS) {
-				if (!std::filesystem::exists(a_data / file, ec)) {
-					return file;
-				}
-			}
-			return std::nullopt;
-		};
-		// F4MP_FO4_DATA's, else questscan.ps1's default, else Steam's
-		std::vector<std::filesystem::path> places;
-		if (const auto set = Env("F4MP_FO4_DATA")) {
-			places.emplace_back(*set);
-		} else {
-			places.emplace_back(R"(F:\SteamLibrary\steamapps\common\Fallout 4\Data)");
-			places.emplace_back(R"(C:\Program Files (x86)\Steam\steamapps\common\Fallout 4\Data)");
-		}
-		const auto found = std::ranges::find_if(places, [&](const std::filesystem::path& a_data) { return !missing(a_data); });
-		if (found == places.end()) {
-			a_why = why = std::format("no Fallout 4 with all four masters and their archives at {} ({} missing; set F4MP_FO4_DATA to its Data folder)",
-				places.front().string(), *missing(places.front()));
+		const auto data = GameFiles::Data(why);
+		if (!data) {
+			a_why = why;
 			return std::nullopt;
 		}
-		const auto data = *found;
 		const auto dir = *root / "build" / "questfacts";
 		const auto cs = *root / "tools" / "questscan.cs";
 		LocalFacts out{ dir / "QuestFacts.txt", dir / "pex" };
@@ -356,36 +321,13 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 		                   !Env("F4MP_QUESTFACTS_RERECORD");
 		if (!fresh) {
 			std::filesystem::create_directories(dir, ec);
-			const auto quote = [](const std::filesystem::path& a_path) {
-				std::string text = "'";
-				for (const char c : a_path.string()) {
-					text += c == '\'' ? std::string{ "''" } : std::string{ c };
-				}
-				return text + "'";
-			};
+			const auto quote = GameFiles::Quoted;
 			const auto script = std::format(
 				"$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition (Get-Content -Raw {}) -ReferencedAssemblies System.Core -Language CSharp; "
 				"$t = [FactScan]::Run({}, [string[]]@('all'), {}, $true); [IO.File]::WriteAllText({}, $t); Move-Item -Force {} {}",
-				quote(cs), quote(data), quote(out.pex), quote(dir / "QuestFacts.tmp"), quote(dir / "QuestFacts.tmp"), quote(out.facts));
-			// -EncodedCommand: the script as UTF-16LE in base64, so nothing in it needs quoting for the command line
-			std::string bytes;
-			for (const char c : script) {
-				bytes += c;
-				bytes += '\0';
-			}
-			static constexpr char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-			std::string           encoded;
-			for (std::size_t k = 0; k < bytes.size(); k += 3) {
-				const std::uint32_t n = static_cast<std::uint8_t>(bytes[k]) << 16 | (k + 1 < bytes.size() ? static_cast<std::uint8_t>(bytes[k + 1]) << 8 : 0) |
-				                        (k + 2 < bytes.size() ? static_cast<std::uint8_t>(bytes[k + 2]) : 0);
-				encoded += B64[n >> 18 & 63];
-				encoded += B64[n >> 12 & 63];
-				encoded += k + 1 < bytes.size() ? B64[n >> 6 & 63] : '=';
-				encoded += k + 2 < bytes.size() ? B64[n & 63] : '=';
-			}
+				quote(cs), quote(*data), quote(out.pex), quote(dir / "QuestFacts.tmp"), quote(dir / "QuestFacts.tmp"), quote(out.facts));
 			Test::Print("  recording the game's quest facts into %s (questscan -Facts -Quests all)\n", dir.string().c_str());
-			const auto command = "powershell -NoProfile -NonInteractive -EncodedCommand " + encoded + " > \"" + (dir / "record.log").string() + "\" 2>&1";
-			if (std::system(command.c_str()) != 0 || !std::filesystem::exists(out.facts, ec)) {
+			if (!GameFiles::PowerShell(script, dir / "record.log") || !std::filesystem::exists(out.facts, ec)) {
 				Test::Fail(__FILE__, __LINE__, std::format("questscan -Facts failed: see {}", (dir / "record.log").string()));
 				a_why = why = "the recording failed";
 				return std::nullopt;
@@ -1606,9 +1548,11 @@ TEST("quest classifier: shadow mode words a stage's verdict with its chains, say
 	v.moves = "ModUtil.Hide -> ModUtil.Hide: DisablePlayerControls";
 	v.wait = 25;
 	v.hostileChain = "ModQuestScript.Turn: SetEnemy ModRaiderFaction PlayerFaction";
-	v.hostile = { { 0x05000A00, HostileCall::kSetEnemy, HostileHow::kProperty } };
+	v.hostile = { { 0x05000A00, HostileCall::kSetEnemy, HostileHow::kProperty, true } };
 	CHECK(Words(v) ==
 		  "moves (ModUtil.Hide -> ModUtil.Hide: DisablePlayerControls); wait 2.5 s; hostile (ModQuestScript.Turn: SetEnemy ModRaiderFaction PlayerFaction): 05000A00 kSetEnemy property");
+	v.hostile[0].sure = false;
+	CHECK(Words(v).ends_with("05000A00 kSetEnemy property maybe"));
 	v.hostile.clear();
 	CHECK(Words(v).ends_with("PlayerFaction): no faction named"));
 	v = {};
@@ -1622,7 +1566,7 @@ TEST("quest classifier: shadow mode words a stage's verdict with its chains, say
 	a.movesBoth = 1;
 	a.differences = { "00 01ED86 stage 10: moves by hand only", "00 01ED86 stage 20: wait 20 by hand, 0 derived", "third" };
 	CHECK(QuestClassifierReport::Summary(a, 2) ==
-		  "3 stages, 1 unknown; kMoves 1 both, 0 derived only, 0 hand only; waits 0 same, 0 differ; HOSTILE rows 0 both, 0 derived only, 0 hand only; differences: "
+		  "3 stages, 1 unknown; kMoves 1 both, 0 derived only, 0 hand only; waits 0 same, 0 differ; HOSTILE rows 0 both, 0 derived only, 0 hand only (of them made by every run: 0 both, 0 derived only); differences: "
 		  "00 01ED86 stage 10: moves by hand only | 00 01ED86 stage 20: wait 20 by hand, 0 derived | and 1 more");
 }
 

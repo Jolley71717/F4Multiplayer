@@ -55,6 +55,7 @@ namespace QuestClassifier
 		Form        faction = 0;
 		HostileCall call = HostileCall::kSetEnemy;
 		HostileHow  how = HostileHow::kProperty;
+		bool        sure = false;  // every run of the stage makes the call; false: it may (a branch, a scene, a line)
 	};
 
 	struct Verdict

@@ -40,7 +40,7 @@ namespace QuestClassifierReport
 		if (a_verdict.hostileChain) {
 			std::string rows;
 			for (const auto& row : a_verdict.hostile) {
-				rows += (rows.empty() ? ": " : ", ") + QuestClassifier::RowText(row);
+				rows += (rows.empty() ? ": " : ", ") + QuestClassifier::RowText(row) + (row.sure ? "" : " maybe");
 			}
 			parts.push_back(std::format("hostile ({}){}", *a_verdict.hostileChain, rows.empty() ? std::string{ ": no faction named" } : rows));
 		}
@@ -67,6 +67,7 @@ namespace QuestClassifierReport
 		int                             wait = 0;
 		std::set<std::tuple<Form, int>> hostile;
 		bool                            unknown = false;
+		std::set<std::tuple<Form, int>> sure;  // of the hostile rows, those every run of the stage makes
 	};
 
 	inline std::string Where(Form a_quest, int a_stage) { return std::format("{:02X} {:06X} stage {}", a_quest >> 24, a_quest & 0xFFFFFF, a_stage); }
@@ -78,6 +79,7 @@ namespace QuestClassifierReport
 		std::size_t              movesBoth = 0, movesDerivedOnly = 0, movesHandOnly = 0;
 		std::size_t              waitsSame = 0, waitsDiffer = 0;  // of the stages with a RULES row or a derived wait
 		std::size_t              hostileBoth = 0, hostileDerivedOnly = 0, hostileHandOnly = 0;
+		std::size_t              sureBoth = 0, sureDerivedOnly = 0;  // of the hostile rows, those every run makes
 		std::vector<std::string> differences;
 	};
 
@@ -121,8 +123,10 @@ namespace QuestClassifierReport
 		for (const auto& row : a_judged.hostile) {
 			if (hand.contains(row)) {
 				++a_against.hostileBoth;
+				a_against.sureBoth += a_judged.sure.contains(row);
 			} else {
 				++a_against.hostileDerivedOnly;
+				a_against.sureDerivedOnly += a_judged.sure.contains(row);
 				a_against.differences.push_back(std::format("{}: hostile {:08X} derived only", where, std::get<0>(row)));
 			}
 		}
@@ -210,8 +214,8 @@ namespace QuestClassifierReport
 	// The counts in one line, and the first a_shown differences after them.
 	inline std::string Summary(const Against& a, std::size_t a_shown = 0)
 	{
-		auto line = std::format("{} stages, {} unknown; kMoves {} both, {} derived only, {} hand only; waits {} same, {} differ; HOSTILE rows {} both, {} derived only, {} hand only",
-			a.stages, a.unknown, a.movesBoth, a.movesDerivedOnly, a.movesHandOnly, a.waitsSame, a.waitsDiffer, a.hostileBoth, a.hostileDerivedOnly, a.hostileHandOnly);
+		auto line = std::format("{} stages, {} unknown; kMoves {} both, {} derived only, {} hand only; waits {} same, {} differ; HOSTILE rows {} both, {} derived only, {} hand only (of them made by every run: {} both, {} derived only)",
+			a.stages, a.unknown, a.movesBoth, a.movesDerivedOnly, a.movesHandOnly, a.waitsSame, a.waitsDiffer, a.hostileBoth, a.hostileDerivedOnly, a.hostileHandOnly, a.sureBoth, a.sureDerivedOnly);
 		const auto shown = std::min(a_shown, a.differences.size());
 		for (std::size_t k = 0; k < shown; ++k) {
 			line += (k == 0 ? "; differences: " : " | ") + a.differences[k];

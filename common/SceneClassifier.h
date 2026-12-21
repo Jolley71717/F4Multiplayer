@@ -82,6 +82,7 @@ namespace SceneClassifier
 		std::vector<std::pair<Form, int>>  sets;      // the stages it or a line it says sets, each once
 		std::vector<std::string>           startedBy;  // what starts it: "line <form>", "scene <form>", "its quest's start"
 		QuestClassifier::Verdict           effects;   // moves, hostile chain, unknown (QuestClassifier::Talk)
+		std::string                        why;      // why it is unknown, "" it isn't
 	};
 
 	struct StageVerdict

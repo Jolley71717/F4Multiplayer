@@ -37,6 +37,7 @@
 //   topic <form> <quest form or -> <type> <subtype>
 //   info <form> <topic form> <fragment script or -> <fragment functions, or -> <stages it sets, or -> <scene it starts or ->
 //        <shared line or ->
+//   detail-prop <scene or info form> <name> <forms, or ->   a property of its fragment script
 //   script <name> <parent or ->               followed by its type and function lines
 //   type <variable> <type>
 //   function <state or -> <name>              followed by its param, local and i lines
@@ -147,6 +148,7 @@ namespace QuestFacts
 		bool                     detailed = false;
 		bool                     beginsOnStart = false;
 		std::vector<std::string> functions;
+		ByName<std::vector<Form>> properties;  // its fragment script's
 		std::vector<SceneAction> actions;
 		std::map<int, Speaker>   speakers;  // by alias ID
 	};
@@ -171,6 +173,7 @@ namespace QuestFacts
 		std::vector<int>         stages;     // of its quest, that it sets as it begins or ends (TIQS)
 		Form                     scene = 0;  // the scene it starts, 0 none (a greeting that opens a conversation)
 		Form                     shared = 0;  // the line whose responses it says (a shared info), 0 none: that line's begin and end run too
+		ByName<std::vector<Form>> properties;  // its fragment script's
 	};
 
 	struct World
@@ -191,6 +194,7 @@ namespace QuestFacts
 		ByName<Form>          factions;
 		ByName<Form>          questsByEditorId;  // the first quest of each editor ID (Index fills it)
 		ByName<Form>          scenesByEditorId;
+		std::map<Form, std::vector<Form>> startScenes;  // each quest's scenes that begin as it starts (Index fills it)
 		std::set<Form>        factionForms;
 		// scripts the game named that could not be read (no file, or not a .pex): a call into one is not followed, so a verdict
 		// that meets one is unknown
@@ -206,7 +210,13 @@ namespace QuestFacts
 		// it sets) and the scenes it starts, and a quest's GetOwningQuest() is followed as the quest itself. Off for
 		// questscan's facts, whose walk does neither (the parity test).
 		bool dialogueRead = false;
+		// whether every property of the quests', scenes' and lines' scripts is here with the forms it holds (QuestReading::Reader):
+		// a quest is then named by what a variable holds, and a SetStage whose quest or stage can't be told makes the verdict
+		// unknown. Off for questscan's facts, which hold only the properties its walk looked up.
+		bool valuesRead = false;
 
+		// QuestByEditorId and SceneByEditorId take NameOf(form) too: how QuestReading names a form a property holds
+		static std::string NameOf(Form a_form);
 		const Quest*  QuestOf(Form a_form) const;
 		const Quest*  QuestByEditorId(std::string_view a_editorId) const;
 		const Script* ScriptOf(std::string_view a_name) const;
