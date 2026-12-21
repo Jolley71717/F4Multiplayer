@@ -3,6 +3,7 @@
 #include "game/ArmorFrames.h"
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 // A friend's stand-in climbing into its power armor frame and out of it as they do, with the game's own animations
@@ -96,7 +97,7 @@ namespace StandInClimb
 		bool     loaded = false;       // its 3D is in
 		float    friendAt = 0.0f;      // they are this far from it
 		float    entryAway = 0.0f;     // kEntry: the stand-in from the entry point
-		bool     sits = false;         // kEntry: the furniture start took (a sit state)
+		bool     sits = false;         // kEntry: the furniture start took (Took)
 		bool     in = false;           // the engine has the stand-in in power armor
 		bool     ready = false;        // kNone: in its frame, settled on the power armor skeleton (a climb out may begin)
 		bool     running = false;      // kIn, kOut: it is still held for the furniture
@@ -154,6 +155,17 @@ namespace StandInClimb
 			return gone || a_facts.since > OUT_LIMIT ? Do::kReplace : Do::kNothing;
 		}
 		return Do::kNothing;
+	}
+
+	// Whether the furniture start took: the entry idle plays (sit state 2 on). State 1 alone is only wanting to sit. The start
+	// (+D34950, ID 2232356) sets 1 and marks the frame taken, then plays the idle and sets 2 in the same call, but only once the
+	// furniture's animation subgraph is in (+E13A60, ID 2236385; the same call asked for it) and the idle can start (+D4BAB0, ID
+	// 2232660: not while a weapon goes on). Else it returns with 1, and called again in 1 (or 5, a bed's) it goes on from there.
+	// Taken for the climb itself, a 1 was never asked again: the stand-in stood by its frame for 12 s (0.33.0-rc1's gate, a
+	// friend with a grenade just equipped).
+	constexpr bool Took(std::int32_t a_sitState)
+	{
+		return a_sitState >= 2 && a_sitState != 5;
 	}
 
 	// Whether the furniture start is asked now: at the set-up itself (a_asked false), then every START_EVERY until it sits.

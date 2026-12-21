@@ -106,6 +106,24 @@ TEST("stand-in climb: the furniture start is asked with the set-up itself, then 
 	CHECK(Next(facts) == Do::kStart);
 }
 
+TEST("stand-in climb: wanting to sit is not climbing yet, so the furniture start is asked again until the entry idle plays")
+{
+	CHECK(!Took(0));
+	CHECK(!Took(1));  // taken by the start, its idle not played: asked again
+	CHECK(Took(2));
+	CHECK(Took(3));
+	CHECK(!Took(5));  // a bed's way of wanting to
+	auto facts = At(Phase::kEntry, 500ms);
+	facts.sits = Took(1);
+	CHECK(Next(facts) == Do::kStart);
+	facts.sits = Took(2);
+	CHECK(Next(facts) == Do::kClimbing);
+	// Never past it: the stand-in is switched into its frame at once, as before there was a climb.
+	facts = At(Phase::kEntry, ENTRY_LIMIT + 1ms);
+	facts.sits = Took(1);
+	CHECK(Next(facts) == Do::kDrop);
+}
+
 TEST("stand-in climb: before it sits, whatever stops it leaves it to the switch at once")
 {
 	for (const auto phase : { Phase::kWanted, Phase::kFrame }) {
