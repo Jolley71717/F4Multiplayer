@@ -7187,7 +7187,9 @@ switches a friend steps on; the elevator's place as a friend joins, until it mov
 
 Dev: `wsuse` (after `machines:`), `wsuse <copy>` (`anim=`), `net status` (`machines=`: sums sent, held, refused, given up,
 and events let go for want of room). The rig plan is `tools/rig/plans/contraptions.plan`, the fast lane's
-`tools/fastlane/machines.lane`. Not yet tested in a game.
+`tools/fastlane/machines.lane`. The lane passed in a real game with the bot as the friend (what a plant uses and a storage is given is
+reported, and the friend's take of used materials is refused). The copies' own look, the elevator and two real games are not
+tested yet.
 
 ## Shared workshop (src/game/SharedWorkshop.h, WorkshopSync.cpp)
 
