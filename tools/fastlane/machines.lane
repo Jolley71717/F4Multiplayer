@@ -41,6 +41,10 @@ dev wswire $G $M
 expect reply '^wire'
 wait 5
 set POWER 'wsinfo $M' '(powered=yes)' -- set-up: the plant has power
+dev menus
+dev menu MessageBoxMenu hide -- Contraptions Workshop's own message on the first builder ever built (DLC05Init's stage 30)
+wait 2
+set ALIVE 'paused' '(menuMode=0) ' -- set-up: no message holds the game still, so the plant's timer runs
 
 step used-materials
 need game
@@ -55,7 +59,7 @@ wait until bot:friend 'container changed #[0-9]+ by player [0-9]+: ff[0-9a-f]{6}
 dev contents $M
 dev scriptvars $M DLC05:WorkshopBuilderScript currentItemIndex bShootWhenPowered bFiring bFiringTimerRunning building fFiringTimer
 set TIMER 'scriptvars $M DLC05:WorkshopBuilderScript bFiringTimerRunning' '(bFiringTimerRunning=true)' -- set-up: the plant's script saw the materials and runs its timer
-wait 14
+wait 16
 dev contents $M
 dev scriptvars $M DLC05:WorkshopBuilderScript bFiring bFiringTimerRunning building
 dev paused

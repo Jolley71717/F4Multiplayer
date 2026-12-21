@@ -2,11 +2,11 @@
 #     bash tools/rig/runplan.sh contraptions
 # The bug on main, with the same plan:
 #     bash tools/rig/runplan.sh contraptions --release <the newest release>
-# There the steps machine-uses and storage-fills fail: the friend's copy keeps the lead and the fertilizer the machine used
+# There the steps machine-uses and storage-fills fail: the friend's copy keeps the steel and the fertilizer the machine used
 # (4 of each, for a friend to take and hand back), and the storage's copy stays empty. Those two steps use only commands
 # every release has. The later steps ask for wsuse, which came with pull request 1014: on a release they say nothing.
 # The host builds an ammunition plant (Contraptions Workshop), a container its conveyors end in (the storage hopper), an
-# elevator of two floors and two large generators at Sanctuary, then puts 4 lead and 4 fertilizer in the plant. Its script
+# elevator of two floors and two large generators at Sanctuary, then puts 4 steel and 4 fertilizer in the plant. Its script
 # uses 2 steel and 1 fertilizer a batch (every 10 s) until the steel runs out: it is built set to .38 rounds (currentItemIndex 3). Asserted: the friend's copy first shows the
 # materials, then exactly what the host's plant has left. Its animation runs and halts on the copy. What a script puts in
 # the storage is on its copy. The friend's press on an elevator button reaches the host's elevator, and the friend's copy
@@ -73,6 +73,12 @@ enduntil
 set MC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000D38'
 set HC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000ED8'
 
+wait 3
+dc host menu MessageBoxMenu hide -- Contraptions Workshop's own message on the first builder ever built (DLC05Init's stage 30): the game stands still while it is up, and the plant's timer with it (set-up)
+wait 1
+need host 'paused' 'menuMode=0 ' -- set-up: no menu holds the host's game still
+need host 'scriptvars $M DLC05:WorkshopBuilderScript bFiringTimerRunning' '=true' -- set-up: the plant's script runs its timer
+
 # ---- 1. the plant uses its materials: they are gone from the friend's copy too -----------------------------------------------------
 step machine-uses
 dc host console 'player.additem 000731A4 4' -- (set-up)
@@ -83,12 +89,10 @@ dc host console 'player.cf "ObjectReference.RemoveItem" 001BF730 4 1 $M' -- 4 fe
 until vm 'contents $MC' '(000731A4|001BF730)x[1-4]' 10 -- the friend's copy shows materials (main does too)
 wait 1
 enduntil
-until host 'contents $M' '^[0-9A-F]{8}:( (000731A4|001BF730)x[1-3])?$' 20 -- the plant worked until one of the two ran out
-wait 4
-enduntil
-wait 3
-set LEFT host 'contents $M' '^[0-9A-F]{8}:(.*)$'
-until vm 'contents $MC' '^[0-9A-F]{8}:$LEFT$' 10 -- the friend's copy holds exactly what the plant has left: nothing used up can be taken again
+wait 40
+need host 'contents $M' '^[0-9A-F]{8}: 001BF730x2 [(]' -- set-up: the plant itself worked until its steel ran out (two batches of 2 steel and 1 fertilizer)
+set LEFT host 'contents $M' '^[0-9A-F]{8}:(.*) [(]'
+until vm 'contents $MC' '^[0-9A-F]{8}:$LEFT [(]' 10 -- the friend's copy holds exactly what the plant has left: nothing used up can be taken again
 wait 1
 enduntil
 dc host net status
@@ -155,8 +159,8 @@ wait 2
 enduntil
 set MC2 vm 'wsuse copy $M' 'copy=([0-9A-F]{8})'
 set HC2 vm 'wsuse copy $H' 'copy=([0-9A-F]{8})'
-set LEFT2 host 'contents $M' '^[0-9A-F]{8}:(.*)$'
-until vm 'contents $MC2' '^[0-9A-F]{8}:$LEFT2$' 15 -- the new copy holds what the plant holds
+set LEFT2 host 'contents $M' '^[0-9A-F]{8}:(.*) [(]'
+until vm 'contents $MC2' '^[0-9A-F]{8}:$LEFT2 [(]' 15 -- the new copy holds what the plant holds
 wait 1
 enduntil
 until vm 'contents $HC2' '0001F276x10' 15 -- and the storage's its rounds
