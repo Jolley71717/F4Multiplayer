@@ -1,7 +1,7 @@
 {
  "release": "0.32.1",
  "known_issues": [],
- "updated": "2026-12-20T10:57:54+00:00",
+ "updated": "2026-12-21T21:39:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -494,6 +494,15 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 464
+  },
+  {
+   "id": "1qa0v",
+   "title": "Contributor PR 307: Voice page and talk icon, test and merge right away",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 6,
+   "note": "Passed its game test, now in 0.33.0's long test",
+   "pr": 1051
   },
   {
    "id": "1qbtp",
@@ -1152,8 +1161,8 @@
    "title": "Copies of a few settlement pieces leave furniture markers in the friend's save",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed and reviewed",
+   "stage": 6,
+   "note": "In 0.33.0's long test",
    "pr": 989
   },
   {
@@ -1368,6 +1377,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 825
+  },
+  {
+   "id": "5gjpw",
+   "title": "A Stimpak heals all radiation while hosting a session (GitHub 1073, 0.32.1)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "5if6",
@@ -1808,6 +1825,14 @@
    "pr": 563
   },
   {
+   "id": "76fnj",
+   "title": "Test co-op with a real alternate-start mod (GitHub 35)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "78ri",
    "title": "Frame watch warns 'no game work for 15 s' on ordinary loading screens (false positive)",
    "kind": "bug",
@@ -2022,8 +2047,8 @@
    "title": "A companion told to wait and left behind can be taken over by another player's game nearby, where it wanders until its owner returns",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "PR reviewed; refused recruit passes on the rig, the wait case fails across the owner's load and waits on a loading signal",
+   "stage": 6,
+   "note": "In 0.33.0's long test",
    "pr": 1005
   },
   {
@@ -2475,6 +2500,15 @@
    "stage": 7,
    "note": "Fixed in 0.9.0 and tested on two real games.",
    "desc": "A friend in power armor appeared to slide along without a walk cycle, or showed up without their armor at all. The armor's walking animation was not being set up for the friend's character. 0.9.0 sets it up, and in testing both players walked in power armor correctly."
+  },
+  {
+   "id": "affz8",
+   "title": "Power armor climbs: one bare-frame frame on exit, one or two upright frames on entry (PR 1074)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 6,
+   "note": "In 0.33.0's long test",
+   "pr": 1074
   },
   {
    "id": "ahqt",
@@ -3808,6 +3842,14 @@
    "pr": 834
   },
   {
+   "id": "g3xat",
+   "title": "Rogue Robot: the Brotherhood's assault is not shared by its run",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "g6s5",
    "title": "Power armor loans: after a borrower gets out away from where the frame stood, their game keeps its copy at the old spot (an extra suit) and has none to borrow at the new spot for minutes",
    "kind": "bug",
@@ -3885,6 +3927,14 @@
    "pr": 491
   },
   {
+   "id": "ggyq3",
+   "title": "Built pieces: a friend's press on the host's switch, generator or built door does not reach the host's game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "gipc",
    "title": "A mine the host sets off is marked by the friend's mine-spotting perk only after it has gone off",
    "kind": "bug",
@@ -3951,6 +4001,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
+   "id": "gp37k",
+   "title": "A joiner's artillery strike shows only in the joiner's game (GitHub #1065)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "grij",
@@ -4254,6 +4312,14 @@
    "kind": "bug",
    "priority": 1,
    "stage": 7,
+   "note": ""
+  },
+  {
+   "id": "hxu6m",
+   "title": "Kill moves (melee and VATS paired animations) are not shared (GitHub 674)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
    "note": ""
   },
   {
@@ -4803,8 +4869,8 @@
    "title": "If the server refuses a friend's recruit, the friend ends up with no companion: the game already dismissed their previous one",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "PR reviewed; refused recruit passes on the rig, the wait case fails across the owner's load and waits on a loading signal",
+   "stage": 6,
+   "note": "In 0.33.0's long test",
    "pr": 1005
   },
   {
@@ -4969,6 +5035,14 @@
    "note": "Merged for the next release; tested in two games.",
    "pr": 201,
    "desc": "Sometimes a friend's grenade or Molotov stayed visible in their hand after the throw. We found why nothing ever hid it again, but not what makes it show in the first place. The next release hides a grenade left in the hand between throws, and the log records when it happens so the cause can be found."
+  },
+  {
+   "id": "ks175",
+   "title": "After a revive, the helped player can move before the get-up animation ends, and slides crouched in the other game (GitHub 681)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ks1n3",
@@ -6795,14 +6869,6 @@
    "partial": "0.32.0"
   },
   {
-   "id": "t5ng",
-   "title": "Skyrim co-op sister project: set up the repo, pipelines, rules and docs (no game yet)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 1,
-   "note": "Setup agent running: private repo, build, pipelines, rules and docs. Game not installed, nothing game-tested."
-  },
-  {
    "id": "t6hxw",
    "title": "Skylanes assault stopped for a friend's plain encounter that ran first at the same spot: DN123 left at 100 with no fight",
    "kind": "bug",
@@ -7135,56 +7201,8 @@
    "note": ""
   },
   {
-   "id": "us8a2",
-   "title": "SkyrimCoop showcase: in-game videos of passing checks, and a 3-player tour of iconic places",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "us8a2.1",
-   "title": "Showcase: set up the AMD PC as a third SkyrimCoop game",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "us8a2.2",
-   "title": "Showcase: 3-player gate before the tour (3 players never tested)",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "us8a2.3",
-   "title": "Showcase: recording pipeline (video from each game, tied to rig checks)",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "us8a2.4",
-   "title": "Showcase: clips of passing checks (talk + quest moves on, combat, shouts, world)",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "us8a2.5",
-   "title": "Showcase: 3-player tour of iconic Skyrim locations",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "us8a2.6",
-   "title": "Showcase: review and publish (only with the user's OK)",
+   "id": "uuigf",
+   "title": "Contributor PR 306: Developer HUD, bring up to date after the voice PR, test and merge",
    "kind": "feature",
    "priority": 2,
    "stage": 0,
@@ -7544,6 +7562,15 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "w4zhk",
+   "title": "A power armor frame made at runtime is missing (joiner's) or bare (host's, copies spawn empty) in the other game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 6,
+   "note": "In 0.33.0's long test",
+   "pr": 1076
   },
   {
    "id": "w51xj",
