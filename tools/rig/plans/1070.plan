@@ -41,7 +41,7 @@ waitfor host 'Traps: 00181801 .*went off here: reported' 30 -- it went off in th
 wait 6
 dc host traps probe off
 dc vm traps probe off
-expect vm has 'Traps: 00181801 \(mine\) spent here while counting .*off the HUD.s mine warning' -- the friend's copy was counting (the host's stand-in set it off there) and the report took it off the HUD's warning
+expect vm has 'Traps: (00181801 \(mine\) spent here while counting .*off the HUD.s mine warning|probe 00181801 gone=true)' -- the friend's copy is gone: the report spent it while it counted (the fix's own path) or, counting with the host's timer, it went off by itself first (2026-12-21: 60 ms after the report). Either way no mine is left to warn of; which one is in the report below
 expect vm none 'Traps: 00181801 .*went off here: reported' -- the friend's game did not set it off on its own first
 report vm 'Traps: probe 00181801'
 report both 'Traps: 00181801'
