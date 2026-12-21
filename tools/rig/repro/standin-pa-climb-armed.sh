@@ -23,7 +23,7 @@ CH0=$(crash_list_host); CV0=$(crash_list_vm)
 tidy() { pa_in "$DRIVER" && pa_force_out "$DRIVER"; _pa_frames_off "$DRIVER"; }
 on_end tidy
 bad() { say "FAIL $*"; BAD=$((BAD + 1)); }
-secs() { awk -F'[][:]' '{ printf "%.3f\n", $2 * 3600 + $3 * 60 + $4 }' <<<"$1"; }   # a log line's time of day, s
+secs() { sed -E 's/^\[([0-9]+):([0-9]+):([0-9.]+)\].*/\1 \2 \3/' <<<"$1" | awk '{ printf "%.3f\n", $1 * 3600 + $2 * 60 + $3 }'; }   # a log line's time of day, s
 since() { awk -v a="$1" -v b="$2" 'BEGIN { d = b - a; if (d < 0) d += 86400; printf "%.2f", d }'; }
 suit() { dc "$W" 'net status' | grep -oE 'in=[a-z]* skel=[a-z]* tries=[0-9]* pieces=[0-9]*/[0-9]*' | head -1; }
 suited() { local s; s=$(suit); [[ $s =~ ^in=true\ skel=true\ .*pieces=([0-9]+)/([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && [ "${BASH_REMATCH[2]}" != 0 ]; }
