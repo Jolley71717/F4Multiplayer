@@ -144,7 +144,7 @@ namespace OldGameRules
 	struct Part
 	{
 		bool             on = false;
-		std::string_view name;
+		std::string_view what;
 		std::string_view why;  // when off
 	};
 

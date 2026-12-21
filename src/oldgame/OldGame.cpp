@@ -13,6 +13,7 @@
 #include "Startup.h"
 #include "Text.h"
 #include "WelcomeGate.h"
+#include "game/Hud.h"
 #include "game/StateBuffer.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
@@ -23,7 +24,6 @@
 
 #include <Windows.h>
 
-#include <deque>
 #include <map>
 #include <mutex>
 
@@ -83,7 +83,6 @@ namespace OldGame
 		std::map<std::uint32_t, Friend> friends;
 		std::vector<Grave>              graves;
 		std::vector<Kept>               kept;
-		std::deque<std::string>         notices;
 
 		// Never deleted: its destructor waits for a thread, which can't be done while the game unloads our DLL. Done() disconnects.
 		NetClient* client = nullptr;
@@ -138,10 +137,10 @@ namespace OldGame
 		}
 
 		// a_logged names nobody: players attach the log to public bug reports.
-		void Say(std::string a_shown, std::string_view a_logged)
+		void Say(const std::string& a_shown, std::string_view a_logged)
 		{
 			REX::INFO("Old game: {}", Redact::OneLine(a_logged));
-			notices.push_back(std::move(a_shown));
+			Hud::Notify(a_shown);
 		}
 
 		void Notify(std::string_view a_key, std::initializer_list<Text::Arg> a_args = {})
@@ -309,6 +308,7 @@ namespace OldGame
 			}
 			REX::INFO("Old game: {} plugins and {} light plugins", full.size(), light.size());
 			contentHash = OldGameRules::SessionHash(Protocol::ComparedLoadOrder(std::move(full), light));
+			REX::INFO("Old game: load order hash {:08X}", contentHash);
 		}
 
 		std::string OurName()
@@ -359,6 +359,12 @@ namespace OldGame
 					refusals.Clear();
 					REX::INFO("Old game: in the session as player {}", localId);
 					Notify("session.connected_own");
+					if (InWorld()) {
+						// For a test with one player: what F4MPBot is started with to walk beside them (docs/OLDGEN.md).
+						const auto spot = SpotOf(*Player());
+						REX::INFO("Old game: a bot beside us: --content-hash {:08X} --cell {:X} --worldspace {:X} --x {:.0f} --y {:.0f} --z {:.0f}", contentHash, spot.cell,
+							spot.worldspace, spot.x, spot.y, spot.z);
+					}
 				}
 				break;
 			case MessageType::kReject:
@@ -628,11 +634,7 @@ namespace OldGame
 			}
 			StandIns(now);
 			Graves(now);
-			if (!notices.empty()) {
-				// No sound: a null name is never looked up (game/Hud.cpp).
-				RE::SendHUDMessage::ShowHUDMessage(notices.front().c_str(), nullptr, false, false);
-				notices.pop_front();
-			}
+			Hud::OnHudAdvance();  // the next notice, once the HUD has settled after a load (no hook of the HUD's own update here)
 		}
 
 		NestedPump::Range FunctionAt(std::uintptr_t a_address)
@@ -789,7 +791,10 @@ namespace OldGame
 				break;
 			case F4SE::MessagingInterface::kPostLoadGame:
 			case F4SE::MessagingInterface::kNewGame:
-				Locked("after a load", [] { loading = false; });
+				Locked("after a load", [] {
+					loading = false;
+					Hud::OnGameLoaded();
+				});
 				break;
 			default:
 				break;
@@ -832,7 +837,7 @@ namespace OldGame
 			return false;
 		}
 		for (const auto& part : OldGameRules::PARTS) {
-			REX::INFO("Old game: {} {}{}{}{}", part.on ? "ON " : "OFF", part.name, part.on ? "" : " (", part.why, part.on ? "" : ")");
+			REX::INFO("Old game: {} {}{}{}{}", part.on ? "ON " : "OFF", part.what, part.on ? "" : " (", part.why, part.on ? "" : ")");
 		}
 		Config::Load();
 		Text::Load();

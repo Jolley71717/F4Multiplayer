@@ -183,7 +183,7 @@ TEST("old game: the legs are told once as they start or stop, and again now and 
 TEST("old game: every part that is off says why")
 {
 	for (const auto& part : OldGameRules::PARTS) {
-		CHECK(!part.name.empty());
+		CHECK(!part.what.empty());
 		CHECK(part.on == part.why.empty());
 	}
 }

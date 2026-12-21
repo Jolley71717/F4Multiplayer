@@ -1,117 +1,137 @@
-# Old-gen (Fallout 4 1.10.163) support: scope
+# Old Fallout 4 (1.10.163): experimental
 
-State on this branch, December 2026. The mod does **not** run on old-gen: `Startup` still refuses any game but 1.11.240
-with its box and log line. Nothing here was tested in a game, on either version.
+A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. **It has never run in a game.**
+Every address it uses was read in both games' code, but only a real 1.10.163 install can show whether it works.
 
-## What the branch holds
+On the supported game, 1.11.240, nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before.
 
-- The groundwork of draft PR #228, re-applied onto current `main`: CommonLibF4 from the Dear-Modding fork (one DLL, one
-  Address Library number per runtime), `Runtime::Feature` (a part turns itself off, with one log line, on a game it has
-  no addresses for), and a frame thread for old F4SE, which has no permanent task.
-- `tools/oldgen`, a matcher that maps the plugin's addresses from 1.11.240 to 1.10.163, and a snapshot of its result
-  (`map.tsv`, `sites-found.tsv`, `slots-found.tsv`).
+## What works on 1.10.163, what is off
 
-**Not done:** the matched numbers are not written into the source. Only the IDs PR #228 converted have an old-gen slot;
-218 of the 290 `REL::ID`s in `src` still have one number.
-
-## Addresses
-
-613 Address Library IDs are in play: 329 named in the plugin's source, 29 vtables it names, and 255 of CommonLibF4's
-found in the built DLL.
-
-| | (a) already known | (b) matched by the tool | (c) by hand | total |
-|---|---|---|---|---|
-| plugin's own | 46 | 255 | 28 | 329 |
-| CommonLibF4 | 255 | 0 | 0 | 255 |
-| vtables | 28 | 1 | 0 | 29 |
-| **all** | **329** | **256** | **28** | **613** |
-
-- (a) is CommonLibF4's old-gen number, or the same ID in old-gen's Address Library.
-- (b): 223 high confidence, 33 medium. **84 of the matched functions differ in size or number of calls**, so the old
-  function may behave differently.
-- (b) is a candidate, not a checked address. Each needs a read of the old code before a hook or call uses it.
-
-Besides IDs:
-
-- **Hook and patch sites** (an offset inside a function): 126. The tool placed 106; 95 of those look the same in old-gen
-  and 11 call something else. 20 were not placed. All need reading.
-- **Vtable slots** used by number: 16, of which 14 hold the matched function at the same slot and 2 were not matched.
-
-## How good the matching is
-
-Old-gen was built with Visual C++ 2012 and 1.11.240 with a much newer compiler, so the bytes differ a lot.
-
-| method | plugin and CommonLibF4 target functions mapped | right, on 1,680 independent pairs |
-|---|---|---|
-| byte signatures alone | 236 of 483 (48.9%) | 93.3% |
-| signatures, then the call graph | 461 of 483 (95.4%) | 96.3% (high confidence 98.4%, low 39%) |
-
-The independent pairs are CommonLibF4's own old-gen and 1.11.240 numbers, which the tool never uses as seeds. They are
-library functions, so treat the figures as a guide for the plugin's own. Low-confidence matches are counted in (c).
-
-## What would start turned off on old-gen
-
-Today: everything (refused at load).
-
-The game cannot simply be let in with what is known now: the addresses added since PR #228 are not gated, and the first
-use of one would close the game. After the (b) numbers are read, written in and gated, the parts that still have a
-leftover would start off:
-
-| part | what is missing |
+| part | state |
 |---|---|
-| Settlements (`WorkshopSync`) | 10 IDs (conveyor belts, budget, scrap check, current workshop, caravan, command and move keywords); 5 sites |
-| Shared loot (`ItemRollHook`, `RollHook`) | 4 IDs; 14 sites |
-| Power armor and furniture (`Equipment`) | 2 IDs |
-| Downed and revive (`Downed`) | 2 IDs; their 2 sites |
-| VATS skipping friends (`VatsTargets`) | 2 IDs; 2 sites |
-| Quit from workshop mode (`ExitInventory`) | 2 IDs; 2 sites |
-| Friendly fire from hazards (`FriendBlasts`) | 1 ID; 2 sites |
-| Texture wait fix (`TextureWait`) | 1 ID; 2 function lengths |
-| Friend's face (`Face`) | 1 ID; 1 site |
-| Dialogue reset (`Dialogue`) | 1 ID |
-| Settlement storage (`Storage`) | 1 keyword |
-| Developer probe (`SyncAnimProbe`) | 1 ID; 1 site |
+| The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, never run in a game |
+| Joining a server by address, with a password | on, never run in a game |
+| Other players as a settler that moves, turns and walks | on, never run in a game |
+| Notices on the HUD (joined, left, refused) | on, never run in a game |
+| Saves: no stand-in is written into one | on, never run in a game |
+| Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
+| Steam invites and Join Game | off, never checked with the old game's Steam library |
+| The multiplayer menu, its key, pings | off, addresses not confirmed |
+| Voice chat | off, it goes over Steam |
+| Stand-ins' gear, faces, weapons, sneaking, power armor | off, addresses not confirmed |
+| Name tags, compass, map markers | off, addresses not confirmed |
+| Combat between players, shared enemies | off, not brought over |
+| Shared loot, quests, settlements, time, weather | off, not brought over |
+| The mod's crash and freeze reports | off, use Buffout 4 |
 
-`SaveGuard` has no leftover, which matters: old-gen must not host or join a session until it is in.
+The mod has no text chat on any game, only pings and voice. The log lists the same parts at start, each ON or OFF.
 
-## Not checked
+## How it is switched on
 
-- **Struct layouts.** Comparing CommonLibF4's old-gen era headers with today's shows moved members in `ActorValueInfo`,
-  `BSTimer`, `GameVM`, `UI` and `BGSComponent`, and size changes in `HitData`, `TESHitEvent` and
-  `BGSDefaultObjectManager`. None is confirmed in the old code, and offsets the plugin reads by hand are unchecked.
-- **The library switch on 1.11.240.** Its own pull request (967) carries it. Enum values and changed library code
-  were compared there; that found a frame-timer field the new library renamed and a dialogue-manager address it
-  corrected, both kept at what has run. Class layouts, virtual table order and a game test are still to do.
-- **Old F4SE (0.6.23)** was not downloaded or run.
-- The `addrcheck` tool checks 1.11.240 only.
+`bExperimentalOldGame = true` in `F4Multiplayer.ini`. The ini the mod writes does not have the line. Without it, 1.10.163
+is refused with the same box as before, and the log names this file.
 
-## Effort for the rest
+None of the mod's ordinary code runs on the old game. It names over 400 engine addresses, and most have no confirmed
+1.10.163 number. A separate core runs instead (`src/oldgame`). It touches 16 addresses, listed with the fields and
+virtual functions it uses in `src/oldgame/Engine.h`. If the installed Address Library lacks one, the core does not start.
+It patches no game code. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
+game's own message loop hands it a message, between frames.
 
-Estimates, in model tokens, from the counts above. The last line is the least certain.
+## Old and current games never share a session
 
-| step | tokens | model |
-|---|---|---|
-| Write the numbers into the source, gate every part, tests | 1–1.5M | routine |
-| Decompile the old-gen targets; read and confirm the 256 matches (84 carefully) | 2–3M | strong |
-| Reverse the 28 leftover IDs and 31 unplaced or different sites | 3–5M | strongest |
-| Read the other 95 sites, the struct layouts and hand offsets | 1.5–2M | strong |
-| First run on old-gen: crashes and behaviour that differs | 3–10M | strongest |
-| **Total** | **about 11–22M** | |
+There was no way to show from the code that mixing them is safe, so they are kept apart, with no change to the protocol or
+the server. The old game's hello has the hash of its load order with the game's name in front, and no plugin list. The
+server already refuses a hello without a list whose hash is not the session's. So an old game is refused by a session of
+current games, and a current game by a session an old game began. `tests/OldGameTests.cpp` runs both against the real
+server.
 
-After that, every new hook or engine call has to be read and tested on two games.
+Two things follow.
 
-## Needed from the maintainer
+- All old games in a session need the same plugins in the same order.
+- **Give the old game's server a session file of its own.** An old game that is first on an empty server starts a new
+  session, and a session saved there by current games is lost.
 
-1. A go or no-go for the full port.
-2. Old-gen F4SE 0.6.23.
-3. An old-gen install on a test machine, and a way to run two players (one Steam account cannot run the game twice).
-4. Whether to keep copies of the Dear-Modding library repos under the project's account: that fork has force-pushed,
-   which would lose a pinned commit.
+## First test on a 1.10.163 install
 
-## Order of work
+What the install needs:
 
-1. Finish comparing layouts for the new library commit, and test 1.11.240 in game.
-2. Merge the library switch on its own, so later work does not drift from `main` again.
-3. Write in (a) and (b), gated; old-gen stays refused.
-4. Read the matches and reverse the leftovers, one part at a time.
-5. Let old-gen in behind a developer setting; then test.
+1. Fallout 4 **1.10.163** (`Fallout4.exe`, Properties, Details, File version 1.10.163.0).
+2. **F4SE 0.6.23**, the build for 1.10.163, from its authors' site. Start the game with `f4se_loader.exe`.
+3. The Address Library's file for that game, `Data\F4SE\Plugins\version-1-10-163-0.bin`.
+4. This branch's `F4Multiplayer.dll` in `Data\F4SE\Plugins`. The mod's other files are not needed.
+5. `Data\F4SE\Plugins\F4Multiplayer.ini` with these lines. The missing settings are added at the first start.
+
+   ```
+   bExperimentalOldGame = true
+   sServerAddress = 127.0.0.1
+   iPort = 7779
+   sPlayerName = Tester
+   ```
+
+6. No other mods for the first run, but for Buffout 4, whose crash log names the address of a crash.
+7. `F4MPServer.exe` and `F4MPBot.exe` from the same build. The bot is a pretend player, so one PC is enough at first.
+8. For the test with two players, a second PC and Steam account with the same setup and the same plugins.
+
+Steps:
+
+1. Copy your saves somewhere safe.
+2. Run `F4MPServer.exe --session-file oldgame.session`.
+3. Start the game through F4SE and stop at the main menu. Open `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`. It should
+   say `EXPERIMENTAL`, `version-1-10-163-0.bin read`, the ON and OFF list, and how many plugins there are.
+4. Load a save. The log should say `game work runs on the main thread, between frames`, then
+   `in the session as player 1`. The HUD says you are connected.
+5. The next log line starts with `a bot beside us:`. Run `F4MPBot.exe --server 127.0.0.1:7779` with what follows it. The log
+   should say `player 2's stand-in is FF......`, and a settler should walk in a circle around you, its legs moving.
+6. Go through a door and come back. The settler should be gone inside and there again outside.
+7. Quicksave with the settler in view, then load it. There should be one settler again, not two.
+8. Close the server and the bot, load the save again and look for a settler that stayed. There should be none.
+9. Quit to the desktop from the pause menu. The game should close, not hang.
+10. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
+    should see a settler where the other one is, which follows as they walk, run, back up and turn.
+
+If the plugin does not load at all, send `Documents\My Games\Fallout4\F4SE\f4se.log`. If the game crashes, send the
+Buffout log and `F4Multiplayer.log`.
+
+## What was checked, and how
+
+| what | how |
+|---|---|
+| The core's 16 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
+| Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
+| Settings, session separation, placing, direction, legs | unit tests |
+| 1.11.240: every engine ID resolves where it did | `tools/addrcheck.ps1` before and after |
+| 1.11.240: the new CommonLibF4 | below |
+
+Not checked, because no old game was run: that F4SE 0.6.23 loads the plugin and sends its messages as expected, how a
+stand-in looks and moves, saves and loads with one in view, the shutdown, and other plugins beside it.
+
+## The library switch on 1.11.240
+
+CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Compared between the old and new commit:
+
+- **Class layouts and virtual tables**, as the compiler lays them out: 1,741 classes in both, 35 differ in any way. 14 of
+  those are names only. The plugin uses six of the rest. `BSGraphics::State`, `NiLight`, `TESDataHandler` and `GameVM` moved
+  only fields it does not read. `BSTimer` it reads by offset, as before. `BSInputEnableManager` has its cache lock at +110 where the old library had +10C. The game's code
+  (+1668D20, ID 2268249) uses +110, so a developer command that reads the fields after it is now right.
+- **Virtual functions:** six tables differ. In the script machine's the names changed and the slots did not. The plugin
+  uses none of the other four.
+- **Addresses the library moved** on 1.11.240: 8, none used by the plugin.
+- Enums, function bodies and matrix order were compared in pull request 967, and the code added since was checked against
+  that list. One script walk that answered by the enum's name now uses the mod's pinned number.
+
+It has not been tested in a game with the new library.
+
+## What is left
+
+@@COUNTS@@
+
+In order:
+
+1. Run the test above and fix what it shows.
+2. Read the menu's and name tags' addresses, which most of the rest is easier to test with.
+3. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
+   there behind its `Runtime::Feature`.
+4. Hosting from the game, which needs the session's saved file and the host's duties.
+
+Struct layouts known to differ on the old game, from the library: `BSTimer`, `UI`'s tail, `BSGraphics::State` from +A8,
+`RenderTargetManager`, `BSShader`, `GameVM`, and Papyrus functors. Any part that reads one needs the library's accessors.
