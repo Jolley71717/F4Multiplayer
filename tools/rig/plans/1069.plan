@@ -2,7 +2,7 @@
 #     bash tools/rig/runplan.sh 1069
 # The Minutemen's shells are fired by a script-placed activator, no actor (WorkshopArtilleryStrikeProjectileShooterClose
 # 00063B6C or Far 00063B6D), whose ArtilleryFakeProjectileScript sets its actor cause to Game.GetPlayer() and fires
-# WorkshopArtilleryWeapon from it: projectile 00063B6E, explosion MinArtilleryExplosion 000AE812 (outer radius 1000, under
+# WorkshopArtilleryWeapon from it: projectile 00063B6E or 00063B6F (the rig fired 6F, 2026-12-21), explosion MinArtilleryExplosion 000AE812 (outer radius 1000, under
 # RemoteEdits::MAX_EXPLOSION_RADIUS). Projectile::Launch (+E421E0, ID 2236958) hands the shell the shooter's actor cause, so the
 # explosion is our player's (Explosion::GetActorOwner +E27290, ID 2236659), but our explosions were looked for only while a watch
 # was armed, and the strike comes long after the smoke. GitHub #1065: a joiner's smoke has the host's game fire the strike, and
@@ -31,7 +31,7 @@ title  Artillery strikes: a strike the host game fires for a smoke reaches the f
 pr     1069
 cell   SanctuaryExt
 restore latest
-timeline both 'InertShots: a launch of 00063B6E|WeaponFire: (our )?explosion [0-9A-F]{8} (\(000AE812\)|000AE812|\(000A133A\)|000A133A)'
+timeline both 'InertShots: a launch of 00063B6[EF]|WeaponFire: (our )?explosion [0-9A-F]{8} (\(000AE812\)|000AE812|\(000A133A\)|000A133A)'
 
 # ---- 1. set-up: Sanctuary the host's, a manned artillery piece there, the strike's conditions met in the host's game ----------
 step setup
@@ -68,11 +68,11 @@ walkrel vm host 400 90 300 soft -- the friend 400 units east of the host
 # ---- 2. the shooter the quest's script places, placed by the host's console --------------------------------------------------
 step shooter
 dc host console 'player.placeatme 00063B6D 1' -- the far shell shooter at the host (set-up: the quest's script places this one)
-waitfor host 'InertShots: a launch of 00063B6E by [0-9A-F]{8} \(no actor\) for our player \(its actor cause\): the shot watch is armed' 30
+waitfor host 'InertShots: a launch of 00063B6[EF] by [0-9A-F]{8} \(no actor\) for our player \(its actor cause\): the shot watch is armed' 30
 waitfor host 'WeaponFire: our explosion [0-9A-F]{8} \(000AE812\) .*set off by 00000014: reported' 20
 waitfor vm 'WeaponFire: explosion 000AE812 radius 1000 from player [0-9]+: set off' 20
 expect host counter causedWatched >= 1 -- the launch armed the watch
-expect vm none 'InertShots: a launch of 00063B6E .*for our player' -- the friend's game fired no shell of its own: one strike, the host's
+expect vm none 'InertShots: a launch of 00063B6[EF] .*for our player' -- the friend's game fired no shell of its own: one strike, the host's
 dc vm net status
 expect reply ' explosions=[0-9]+/[1-9][0-9]* ' -- the friend's game set off a friend's explosion
 
@@ -88,14 +88,16 @@ wait 4
 dc vm pad unplug
 waitfor vm 'WeaponFire: our explosion [0-9A-F]{8} \(000A133A\) .*set off by 00000014' 20
 waitfor host 'WeaponFire: explosion 000A133A radius [0-9]+ from player [0-9]+: set off' 20
-waitfor host 'InertShots: a launch of 00063B6E by [0-9A-F]{8} \(no actor\) for our player \(its actor cause\)' 120
+waitfor host 'InertShots: a launch of 00063B6[EF] by [0-9A-F]{8} \(no actor\) for our player \(its actor cause\)' 120
 waitfor host 'WeaponFire: our explosion [0-9A-F]{8} \(000AE812\) .*set off by 00000014: reported' 30
 waitfor vm 'WeaponFire: explosion 000AE812 radius 1000 from player [0-9]+: set off' 30
 wait 40
 expect host count 'WeaponFire: our explosion [0-9A-F]{8} \(000AE812\) .*set off by 00000014: reported' >= 2 -- more than one shell of the strike reported
-expect vm none 'InertShots: a launch of 00063B6E .*for our player' -- the friend's game fired no strike of its own (its smoke there started none): no double strike
+dc vm net status
+expect reply ' explosions=[0-9]+/([6-9]|[1-9][0-9]+) ' -- the whole strike went off in the friend's game: counted, as the log names only the first five of a run
+expect vm none 'InertShots: a launch of 00063B6[EF] .*for our player' -- the friend's game fired no strike of its own (its smoke there started none): no double strike
 dc host stages 000ADF3D -- the host's MinArtillery, for the record
-report host 'InertShots: a launch of 00063B6E'
+report host 'InertShots: a launch of 00063B6[EF]'
 report vm 'WeaponFire: explosion 000AE812'
 
 # ---- the whole run --------------------------------------------------------------------------------------------------------------
