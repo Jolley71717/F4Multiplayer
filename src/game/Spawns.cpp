@@ -2012,7 +2012,7 @@ namespace Spawns
 				return out;
 			}
 			const auto  at = a_copyAt ? *a_copyAt : a_copy.at;
-			const bool  placed = a_copy.local != 0;
+			const bool  standing = a_copy.local != 0;
 			const float reach = SpawnBook::VEHICLE_CLEARANCE + SpawnBook::VEHICLE_MARGIN;
 			tes->ForEachReferenceInRange(RE::NiPoint3{ at.x, at.y, at.z }, reach, [&](RE::TESObjectREFR* a_ref) {
 				const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
@@ -2022,7 +2022,7 @@ namespace Spawns
 				}
 				const auto other = theirs.IdOf(actor->GetFormID());
 				// A dead one (a bird shot down) is a wreck, no vehicle to keep clear of.
-				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, placed, actor->IsDead(false))) {
+				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, standing, actor->IsDead(false))) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const float off = RemoteEdits::Distance(SpotOf(actor), at);

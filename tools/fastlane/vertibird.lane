@@ -15,6 +15,7 @@ wait until game 'Rides: player [0-9]+ rides vehicle FFB07101' 20 -- the game hea
 wait until game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in [0-9A-F]+ is seated by the engine' 15 -- the engine took the stand-in as a passenger
 log RIDER game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in ([0-9A-F]+) is'
 log BIRD game 'Rides: player [0-9]+ rides in ([0-9A-F]+) \(our copy of theirs\)'
+dev aimat $BIRD 300 bird -- the player looks at it (for a picture)
 dev rideseat $RIDER
 expect reply 'sit=3 .*in=$BIRD .*attached=1' -- it sits in the bird by the engine's own state
 

@@ -129,10 +129,13 @@ namespace Rides
 		{
 			static REL::Relocation<bool (*)(RE::Actor*, RE::Actor*, RE::NiAVObject*, const RE::NiTransform*, bool)> fix{ REL::ID(2202729) };
 			static REL::Relocation<void (*)(RE::bhkCharacterController*, bool)>                                    rest{ REL::ID(2278226) };
-			static const RE::NiTransform                                                                           at{ RE::NiTransform::IDENTITY };
+			RE::NiTransform                                                                           at;
 			if (!a_node || !a_rider->Get3D()) {
 				return false;
 			}
+			at.rotate.MakeIdentity();  // CommonLibF4's NiMatrix3::IDENTITY, which NiTransform::MakeIdentity takes, has its first row three times
+			at.translate = {};
+			at.scale = 1.0f;
 			const auto middle = a_rider->currentProcess ? a_rider->currentProcess->middleHigh : nullptr;
 			if (middle && middle->charController) {
 				rest(middle->charController.get(), true);

@@ -349,12 +349,11 @@ int main(int argc, char* argv[])
 			rideAlias = RideArgs::ParseAlias(value);
 			ok = rideAlias.has_value();
 		} else if (key == "--ride-loops") {
-			flight.loops = std::atoi(value.c_str());
-			ok = flight.loops > 0;
+			ok = ParseNumber(value, flight.loops) && flight.loops > 0;
 		} else if (key == "--ride-away") {
-			flight.away = std::strtof(value.c_str(), nullptr);
+			ok = ParseNumber(value, flight.away);
 		} else if (key == "--ride-height") {
-			flight.height = std::strtof(value.c_str(), nullptr);
+			ok = ParseNumber(value, flight.height);
 		} else if (key == "--replay-loop") {
 			replayLoop = value == "1";
 		} else if (key == "--replay-offset") {
@@ -507,6 +506,11 @@ int main(int argc, char* argv[])
 								std::cout << "reporting player hit" << std::endl;
 								Net::Send(peer, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kPlayerRide:
+						if (const auto msg = Protocol::DecodeRide(data)) {
+							std::cout << std::format("rides: player {} seat {} vehicle {:08X} quest {:08X} alias {}", msg->playerId, static_cast<int>(msg->seat), msg->vehicle, msg->quest, msg->alias) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kActorDied:
