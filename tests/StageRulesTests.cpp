@@ -421,7 +421,7 @@ TEST("stage rules: a stage that moves the player through another quest it sets (
 	CHECK(FlagsOf(0x01CBFA, 1, File::kCoast) == kMoves);   // DLC03MQ04_01: into DiMA's memories
 	CHECK(FlagsOf(0x01E3FE, 350, File::kCoast) == kMoves); // DLC03MQ04_05: out of them
 	CHECK(FlagsOf(0x036763, 548, File::kCoast) == kMoves); // DLC03_V118_Quest: the date
-	CHECK(FlagsOf(0x0229F7, 17) == kMoves);                // MS02: controls frozen
+	CHECK(FlagsOf(0x0229F7, 17) == kOwn);                  // MS02: controls frozen, and never given back
 	CHECK(FlagsOf(0x022A0A, 60) == kMoves);                // MS19: controls frozen
 	// MQ101TVStation: would start MQ101, the pre-war opening, again, whose start-up stage also empties the inventory
 	CHECK(FlagsOf(0x0BA4F2, 150) == (kMoves | kPays));
@@ -2072,7 +2072,7 @@ TEST("stage rules: each player's own stages are told from payments (OWN_STAGES, 
 	// kOwn is kPays's bit, so OWN_STAGES names the own stages: sorted, none twice, each with a RULES row whose only flag
 	// is that bit (a table made again without the scan's OWN list would lose the rows: caught here).
 	const auto key = [](const OwnStage& a_own) { return std::tuple{ a_own.file, a_own.quest, a_own.stage }; };
-	CHECK(std::size(OWN_STAGES) == 21);
+	CHECK(std::size(OWN_STAGES) == 23);
 	CHECK(std::ranges::is_sorted(OWN_STAGES, {}, key));
 	CHECK(std::ranges::adjacent_find(OWN_STAGES, {}, key) == std::end(OWN_STAGES));
 	for (const auto& own : OWN_STAGES) {
@@ -2114,7 +2114,7 @@ TEST("stage rules: nothing a friend does sets off a blast at our player or takes
 {
 	using namespace StageRules;
 	// Every shared stage of the base game and the add-ons whose script harms the player it runs for, by the scan: the
-	// submarine's nuclear blast placed on the player (Here There Be Monsters 7), Tinker Tom's injection (nine tenths of
+	// submarine's nuclear blast placed on the player (Here There Be Monsters 7, and 17, the controls taken with it), Tinker Tom's injection (nine tenths of
 	// the health) and the Hubologists' rads. Never set from a friend's, live or caught up, beside them or far away.
 	struct Harm
 	{
@@ -2123,7 +2123,7 @@ TEST("stage rules: nothing a friend does sets off a blast at our player or takes
 		std::uint16_t first;
 		std::uint16_t last;
 	};
-	for (const auto& harm : { Harm{ File::kFallout4, 0x0229F7, 7, 7 }, Harm{ File::kFallout4, 0x05BC93, 250, 250 }, Harm{ File::kNukaWorld, 0x00CBD0, 20, 27 } }) {
+	for (const auto& harm : { Harm{ File::kFallout4, 0x0229F7, 7, 7 }, Harm{ File::kFallout4, 0x0229F7, 17, 17 }, Harm{ File::kFallout4, 0x05BC93, 250, 250 }, Harm{ File::kNukaWorld, 0x00CBD0, 20, 27 } }) {
 		for (auto stage = harm.first; stage <= harm.last; ++stage) {
 			const auto rule = Find(harm.quest, stage, harm.file);
 			CHECK(IsOwn(harm.file, harm.quest, stage));
@@ -2138,7 +2138,6 @@ TEST("stage rules: nothing a friend does sets off a blast at our player or takes
 	// The captain turning on the player (10) and the warhead installed (900) come from a friend as before.
 	CHECK(Judge(Find(0x0229F7, 900), { .sharedStory = true, .live = true }) == Verdict::kSet);
 	CHECK(!IsOwn(File::kFallout4, 0x0229F7, 10));
-	CHECK(!IsOwn(File::kFallout4, 0x0229F7, 17));
 	CHECK(!IsOwn(File::kFallout4, 0x05BC93, 260));
 }
 

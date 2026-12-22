@@ -16,7 +16,9 @@
 #include "game/FadeWatch.h"
 #include "game/GameStop.h"
 #include "game/HostRules.h"
+#include "game/HeldControls.h"
 #include "game/HostileHold.h"
+#include "game/InputLayers.h"
 #include "game/Hud.h"
 #include "game/MenuInput.h"
 #include "game/MenuMessages.h"
@@ -219,6 +221,7 @@ namespace QuestSync
 			std::uint16_t releaseStage;
 		};
 		std::optional<Locked>                            locked;
+		HeldControls::Watch                              heldControls;  // the controls a friend's stage took here, until they are given back (StageRules::HOLDS)
 		std::unordered_set<std::uint64_t>                lockWaitLogged;  // lock stages logged as waiting for their release
 		std::unordered_set<std::uint64_t>                openingWaitLogged;  // stages logged as waiting for the opening to end
 		std::unordered_set<std::uint64_t>                trapWaitLogged;     // stages logged as waiting for the player to leave a trap's cells (StageRules::TRAPS)
@@ -1077,6 +1080,12 @@ namespace QuestSync
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			if (!quest) {
 				return true;
+			}
+			// What gives back what a stage took here is never passed: later stages may have come first (it was skipped, HOLDS).
+			const auto file = FileOf(quest);
+			const auto hold = file ? StageRules::HoldGiving(*file, a_quest & 0x00FFFFFF, a_stage) : nullptr;
+			if (hold && QuestStageLayout::IsStageDone(quest, hold->takes)) {
+				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
 			if (Unordered(quest) || WentBack(quest, a_stage)) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
@@ -2506,6 +2515,9 @@ namespace QuestSync
 				const auto release = RE::TESForm::GetFormByID<RE::TESQuest>(releaseId);
 				now.releaseComing = waiting.Contains(releaseId, lock->releaseStage) || (release && QuestStageLayout::IsStageDone(release, lock->releaseStage));
 			}
+			if (const auto hold = file ? StageRules::HoldGiving(*file, local, a_stage) : nullptr) {
+				now.gives = QuestStageLayout::IsStageDone(quest, hold->takes);
+			}
 			if (unlocking) {
 				now.warned = StageRules::WARNING;
 			} else if (warnedAt && a_now - *warnedAt < WARNING_COVERS) {
@@ -3012,6 +3024,9 @@ namespace QuestSync
 				locked = Locked{ a_quest, a_stage, releaseId, lock->releaseStage };
 				waiting.Lock(a_quest, releaseId);
 			}
+			if (const auto hold = file ? StageRules::HoldTaking(*file, local, a_stage) : std::nullopt) {
+				heldControls.Took(*hold, friendId, friendId ? RemotePlayers::NameOf(friendId) : std::string{});
+			}
 			if (waited.erase(a_quest) > 0) {
 				++caughtUp;
 				NoteCaughtUp(Unordered(quest) ? nullptr : name, a_now);  // a dialogue or silent quest's name is the editor's, not one the player knows
@@ -3089,6 +3104,61 @@ namespace QuestSync
 			const auto release = RE::TESForm::GetFormByID<RE::TESQuest>(locked->releaseQuest);
 			if (!release || QuestStageLayout::IsStageDone(release, locked->releaseStage)) {
 				Unlock(a_inSession);
+			}
+		}
+
+		// Whether an input layer has the player's movement off, by the game's own check.
+		bool MovementTaken()
+		{
+			return !InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement);
+		}
+
+		// Controls a quest took here that nobody will give back any more (HeldControls.h): the giving stage is set here. Known as
+		// set here, so it is not reported: the friend whose scene it ends may still be in it.
+		void GiveControlsBack(Clock::time_point a_now)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return;
+			}
+			const bool taken = MovementTaken();
+			const auto questOf = [&](const StageRules::HoldRow& a_row) {
+				return handler->LookupForm<RE::TESQuest>(a_row.quest, StageRules::FileName(static_cast<StageRules::File>(a_row.file)));
+			};
+			const auto due = heldControls.Poll(
+				a_now, Paused(),
+				[&](const StageRules::HoldRow& a_row) {
+					HeldControls::Facts facts;
+					const auto          quest = questOf(a_row);
+					if (!quest) {
+						return facts;
+					}
+					facts.running = (quest->data.flags & QUEST_RUNNING) != 0;
+					facts.taken = QuestStageLayout::IsStageDone(quest, a_row.takes);
+					facts.given = QuestStageLayout::IsStageDone(quest, a_row.gives);
+					facts.held = taken;
+					if (a_row.scene) {
+						// kActive, which BGSScene::SetSceneActive sets and clears (+6376D0); `flags` at +B8 is the record's, not this.
+						const auto scene = handler->LookupForm<RE::BGSScene>(a_row.scene, StageRules::FileName(static_cast<StageRules::File>(a_row.file)));
+						facts.playing = scene && (scene->niFlags.flags & static_cast<std::uint32_t>(RE::BGSScene::BOOL_BITS::kActive)) != 0;
+					}
+					return facts;
+				},
+				[](std::uint32_t a_id) { return a_id ? RemotePlayers::NameOf(a_id) : std::string{}; },
+				[](const std::string& a_name) { return std::ranges::any_of(RemotePlayers::List(), [&](const auto& a_player) { return a_player.name == a_name; }); });
+			for (const auto& back : due) {
+				const auto& row = StageRules::HOLDS[back.row];
+				const auto  quest = questOf(row);
+				if (!quest) {
+					continue;
+				}
+				const char* name = quest->GetFullName();
+				REX::WARN("QuestSync: {:08X} '{}' stage {} took the player's controls ({}), and nothing has given them back in {} s of play ({}); setting its stage {}",
+					quest->GetFormID(), name ? name : "", row.takes, back.from.empty() ? "in this game or before the last load" : "a friend's",
+					std::chrono::duration_cast<std::chrono::seconds>(back.played).count(), back.gone ? "nobody is left to" : "the friend is still here", row.gives);
+				SetStageHere(quest, row.gives);
+				++released;
+				Hud::Notify(Text::Get("quest.controls_back"));
 			}
 		}
 
@@ -3860,6 +3930,9 @@ namespace QuestSync
 		}
 
 		// A ride whose quest went past its boarding here (OwnAction::Repairs): in a session or out of one (a save loaded past it).
+		// Controls taken by a stage and never given back: the same, a save made while held is loaded with them taken.
+		GiveControlsBack(now);
+		InputLayers::CheckDrift();
 		if (!Paused()) {
 			RepairRides();
 		}
@@ -4230,6 +4303,7 @@ namespace QuestSync
 		ridesRepaired.clear();
 		hostilityMade.clear();  // the loaded save's factions say what holds (AlreadyEnemy); a call made after it was saved is made again
 		hostileCallTries.clear();
+		heldControls.Clear();  // ... and what is still taken in it is found again (GiveControlsBack)
 		locked.reset();  // the save says whether the player has their controls (waiting.Clear drops the queue's)
 		outgoing.Clear();  // progress of the game before the load
 		startedHere.clear();
@@ -4244,6 +4318,11 @@ namespace QuestSync
 		EncounterRuns::Clear();
 		EncounterRuns::ForgetStops();  // a stop put off at the last session's end is the world before the load's
 		PlacedScenes::Rebaseline();
+	}
+
+	bool MovementOff()
+	{
+		return MovementTaken();
 	}
 
 	std::string DriveText(RE::TESQuest* a_quest)
