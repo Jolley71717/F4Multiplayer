@@ -11,6 +11,7 @@ title  Shared jobs: a stage that turns people on the player waits while they are
 pr     1105
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 
 step setup
 need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session

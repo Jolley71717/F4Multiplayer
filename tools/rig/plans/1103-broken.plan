@@ -10,6 +10,7 @@ title  Quest catch-up: Out of Time left open by an older version is closed at th
 pr     1103
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 timeline vm '0001CC2A|000179F3'
 
 step setup

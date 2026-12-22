@@ -2,6 +2,7 @@ title Settlement goals: a friend reads the percent of the host at the host-owned
 pr 1106
 cell SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 # Min01's beds goal (0005DEE4, objective 1000, done stage 1010, target 5) at the host's Sanctuary (workbench 000250FE).
 # Set-up by console or the dev channel, said so: Sanctuary made the host's, and Min01 brought to the beds goal by its stage 250
 # in both games. The first steps put four beds on the host's workbench's base value (wsres mod), as the game's own recount sets

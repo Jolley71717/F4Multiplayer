@@ -11,6 +11,7 @@ title  QuestSync: a friend's goal done after a later-numbered one here is taken 
 pr     1112
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 timeline both 'QuestSync: .*DLC04MQ03'
 
 step set-up

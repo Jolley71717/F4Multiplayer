@@ -15,6 +15,7 @@ title  Sanctuary's early stages reach a friend, and who gives The First Step's t
 pr     1104
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 timeline vm '0005DEE4|0011B36E'
 
 step early
