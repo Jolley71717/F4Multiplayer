@@ -24,6 +24,8 @@ EX_Main03     61       takes            what=screen
 EX_Main03     61       takes            what=controls                   # both, on one stage
 EX_Main03     70       gives-back       what=screen
 EX_Main03     70       gives-back       what=controls
+EX_Main04     scene:0x00539F   everyone-moves    # the talk that flies the player out
+EX_Main04     line:0x00535B    no-move           # only looks like a move
 EX_Side01     *        dont-share       # a radio signal
 0x0012AB      10       everyone-moves   # a quest with no editor id
 EX_Main04     40       new-word         else=dont-share
@@ -56,7 +58,7 @@ Every other line is one rule:
 | Part | Meaning |
 |---|---|
 | quest | which quest (below) |
-| stage | a number, a range `10-40` with both ends in it, or `*` for the whole quest |
+| stage | which part of the quest (below): a stage, a range of stages, a scene, a line of dialogue, or `*` for all of it |
 | rule | one word (below) |
 | key=value | options of that word |
 
@@ -74,6 +76,29 @@ A quest belongs to the plugin that **made** its id, even if a later plugin chang
 in the load order. For a light plugin (`.esl`, or one flagged so) it is the last three digits, at most `0xFFF`, without
 the `FE` and the three digits of its place. `0x0012AB` can therefore never be a light plugin's, and a reader logs it as a
 quest that isn't there.
+
+### Naming a part of the quest
+
+| Written | Means |
+|---|---|
+| `40` | that stage |
+| `10-40` | those stages, both ends included |
+| `scene:0x00539F` | that scene of the quest, and every line said in it |
+| `line:0x00535B` | that line of dialogue of the quest (its topic info) |
+| `*` | the whole quest: all its stages, scenes and lines |
+
+Not every effect belongs to a stage. A scene or a line of dialogue can move the player by its own script, without setting
+one. `scene:` and `line:` name those. The id is within the plugin that made the quest. If another plugin made the scene or
+line, that plugin goes first: `scene:Other.esm:0x00539F`. A scene may also be named by its editor id.
+
+For a scene or a line, the moving words mean its own move:
+
+- `everyone-moves` and `near-moves` bring the others to where the doer ends up.
+- `only-doer` moves the doer and nobody else. Nothing is marked done, since there is no stage.
+- `no-move` says it doesn't move the player at all.
+
+A stage that a scene or line sets is still judged as that stage. Words that make no sense for a scene or a line (`share`,
+`any-order`, `host-picks`) are logged and ignored there.
 
 ### Naming a record in an option
 
@@ -137,8 +162,8 @@ shouldn't move everyone, split it in your mod.
 
 ### Which rule counts
 
-A stage can have one rule from each group. Within a group a single stage beats a range, a range beats `*`, a shorter
-range beats a longer one, and between equals the later line wins.
+A stage, scene or line can have one rule from each group. Within a group a single stage beats a range, a range beats `*`,
+and a shorter range beats a longer one. A line beats its scene, and a scene beats `*`. Between equals the later line wins.
 
 - In the controls, items and `carries` rows, a different `what=`, `alias=`, `property=` (with its `script=`) or `global=` is a
   different rule. One stage can take both the screen and the controls, or carry two properties.
@@ -168,7 +193,7 @@ A new kind of exception is a new word, not a new file format. Old readers must l
   without options. Use it when plain ignoring would be wrong.
 - **A higher version.** Logged once, then read line by line by the same rules. The version goes up only if the meaning of
   something that already exists changes, and a new word is not such a change.
-- **A quest that isn't there, a plugin that isn't a master, or a stage the quest doesn't have.** Logged and ignored.
+- **A quest that isn't there, a plugin that isn't a master, or a stage, scene or line the quest doesn't have.** Logged and ignored.
 - Nothing in a file can stop the game or the session. The worst a bad file can do is have no effect.
 
 ## Limits
