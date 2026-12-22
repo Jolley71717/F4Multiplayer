@@ -197,4 +197,4 @@ session's rules or its file. A host with the setting off sends no plan, and with
 stages as it does today. Stages of such quests in the session's file stay in the file, and count again once a plan has their
 quest, for those already here as well as for those who join later.
 
-The numbers 217 and 218 belong to the built machines' animations, so these are 219 to 226.
+The numbers 217 to 220 belong to the built machines, so these are 221 to 228.

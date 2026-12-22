@@ -208,8 +208,8 @@ namespace Protocol
 	// says it is back. New message ids only, no welcome bytes, no session layout change.
 	// Also in 0.33.0, the pieces on a power armor frame a game made and shares as a spawn go with it (kReportFrameKit 215,
 	// kFrameKit 216, FrameKit), so every copy shows the suit. New message ids only.
-	// 0.35.0: the stories of quest mods (common/StoryWire.h): the host's plan of them (219, 220) and a move one of their
-	// scenes or lines makes (221, 222). New message ids only, no welcome bytes, no session layout change.
+	// 0.35.0: the stories of quest mods (common/StoryWire.h): the host's plan of them (221, 222) and a move one of their
+	// scenes or lines makes (223, 224). New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -360,11 +360,12 @@ namespace Protocol
 	//   209, 210  using what someone built (switches, built doors)
 	//   211-214   moving a body by hand, renumbered from its first 203-206
 	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
-	//   217, 218  contraptions
-	//   219-222   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
-	//   223, 224  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
-	//   225, 226  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
-	//   227       the next free value. The type is one byte, so 255 is the last.
+	//   217-220   contraptions
+	//   221-224   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
+	//   225, 226  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
+	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
+	//   229, 230  the vertibird ride
+	//   231       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -445,10 +446,10 @@ namespace Protocol
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
-		kReportStoryPlan = 219,   // the host's game: one quest of the plan of the quest mods' stories it shares (StoryQuest, common/StoryWire.h; 0.35.0)
-		kReportStoryMove = 221,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
-		kStoryOffer = 225,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
-		kReportStoryPicks = 223,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
+		kReportStoryPlan = 221,   // the host's game: one quest of the plan of the quest mods' stories it shares (StoryQuest, common/StoryWire.h; 0.35.0)
+		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
+		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
+		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -537,10 +538,10 @@ namespace Protocol
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
-		kStoryPlan = 220,         // one quest of the host's plan (StoryQuest; 0.35.0)
-		kStoryMove = 222,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
-		kStoryAsk = 226,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does (StoryOffer; 0.35.0)
-		kStoryPicks = 224,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kStoryPlan = 222,         // one quest of the host's plan (StoryQuest; 0.35.0)
+		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
+		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does (StoryOffer; 0.35.0)
+		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
 	};
 
 	enum StateFlags : std::uint8_t
