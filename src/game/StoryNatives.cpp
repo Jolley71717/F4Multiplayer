@@ -1,5 +1,6 @@
 #include "game/StoryNatives.h"
 
+#include "game/SaveGuard.h"
 #include "game/StoryRuns.h"
 
 #include <algorithm>
@@ -174,7 +175,7 @@ namespace StoryNatives
 					return false;
 				}
 				// an item picked up by a script is the player's to have
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(FormOf(a_self));
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(FormOf(a_self));
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				if (!base) {
 					return false;
@@ -253,7 +254,7 @@ namespace StoryNatives
 					return call();
 				}
 				const auto form = FormOf(a_self);
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(form);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(form);
 				if (!ref || ref->Get3D()) {
 					return call();
 				}

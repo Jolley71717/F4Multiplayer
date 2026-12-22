@@ -295,7 +295,7 @@ namespace QuestFacts
 	std::optional<Fixture> Parse(std::string_view a_text, std::string& a_error, std::span<const Pex::Script> a_scripts = {});
 
 	// An instruction as the fixture keeps it (questscan's FactScan.Instr): every argument of the ops the walk reads (not,
-	// assign, cast, cmp_eq, the jumps, the calls, return, propget), only the first of any other; a string as "#<hash>".
+	// assign, cast, cmp_eq, the jumps, the calls, return, propget), the first two of an array's search, only the first of any other; a string as "#<hash>".
 	Instr Reduce(const Pex::Instr& a_instr);
 	Instr Reduce(const Instr& a_instr);
 

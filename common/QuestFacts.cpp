@@ -235,12 +235,16 @@ namespace QuestFacts
 			return std::ranges::find(kept, a_op) != std::end(kept);
 		}
 
+		// An array's search: it writes the index it found into its second argument.
+		bool Searches(std::uint8_t a_op) { return a_op == Pex::kArrayFind || a_op == Pex::kArrayRFind || a_op == Pex::kArrayFindStruct || a_op == Pex::kArrayRFindStruct; }
+
 		template <class I>
 		Instr ReduceAny(const I& a_instr)
 		{
 			Instr      out{ a_instr.op };
-			const bool all = KeptWhole(a_instr.op);
-			for (std::size_t k = 0; k < a_instr.args.size() && (all || k < 1); ++k) {
+			const bool        all = KeptWhole(a_instr.op);
+			const std::size_t most = Searches(a_instr.op) ? 2 : 1;
+			for (std::size_t k = 0; k < a_instr.args.size() && (all || k < most); ++k) {
 				const std::string_view a = a_instr.args[k];
 				out.args.push_back(a.starts_with('"') ? HashString(a) : std::string{ a });
 			}

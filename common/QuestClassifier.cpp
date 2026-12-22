@@ -1,5 +1,7 @@
 #include "QuestClassifier.h"
 
+#include "PlayerCalls.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -92,9 +94,9 @@ namespace QuestClassifier
 		}
 
 		// questscan's Written: the variable an instruction writes, or none. In the facts an instruction the walk doesn't
-		// read keeps only its first argument, which is where most of them write. Of the rest, propset's, array_setelement's
-		// and the array changes' first is a property's name or the array (clearing a mark on them is harmless), and
-		// array_findelement and array_findstruct write an index into their second, never a reference the walk follows.
+		// read keeps only its first argument, which is where most of them write, and the array searches their second, the
+		// index they write. Of the rest, propset's, array_setelement's and the array changes' first is a property's name or
+		// the array (clearing a mark on them is harmless).
 		const std::string* Written(const Instr& a_instr)
 		{
 			const auto& a = a_instr.args;
@@ -109,6 +111,11 @@ namespace QuestClassifier
 			case Pex::kPropGet:
 				return a.size() > 2 ? &a[2] : nullptr;
 			case Pex::kCallParent:
+				return a.size() > 1 ? &a[1] : nullptr;
+			case Pex::kArrayFind:
+			case Pex::kArrayRFind:
+			case Pex::kArrayFindStruct:
+			case Pex::kArrayRFindStruct:
 				return a.size() > 1 ? &a[1] : nullptr;
 			default:
 				return a.empty() ? nullptr : &a[0];
@@ -238,78 +245,60 @@ namespace QuestClassifier
 			return to < 0 || to >= a_count ? -1 : static_cast<int>(to);
 		}
 
+		constexpr std::size_t kKnown = 64;  // values followed at once: past them a variable is as one not known
+
 		// MoveScan.Flow: where each instruction a call can run goes on to (none: a return), by its index; none for one it
-		// can't run. A branch on a value known from the literal arguments goes one way.
+		// can't run. A branch goes one way only on a value every run that comes to it has given a parameter or a local: the
+		// literal it was called with, or one written on the way. What the script itself holds (its variables and properties)
+		// another function, another script or an earlier run may have written, so it is never known.
 		Next Flow(const Function& f, const Args& a_args)
 		{
-			ByName<std::string> known;
-			for (std::size_t k = 0; k < a_args.size() && k < f.params.size(); ++k) {
-				if (a_args[k]) {
-					known[f.params[k]] = *a_args[k];
+			using Known = ByName<std::string>;
+			const int                         n = static_cast<int>(f.code.size());
+			Next                              next(f.code.size());
+			std::vector<std::optional<Known>> at(f.code.size());  // what is known as each instruction begins, however it was reached
+			std::vector<int>                  todo;
+			const auto enter = [&](int a_pc, const Known& a_known) {
+				if (a_pc < 0 || a_pc >= n) {
+					return;
 				}
-			}
-			const auto value = [&](const std::string& v) -> std::optional<std::string> {
-				if (Literal(v)) {
-					return v;
+				if (!at[a_pc]) {
+					at[a_pc] = a_known;
+					todo.push_back(a_pc);
+				} else if (std::erase_if(*at[a_pc], [&](const auto& k) {
+							   const auto it = a_known.find(k.first);
+							   return it == a_known.end() || it->second != k.second;
+						   })) {
+					todo.push_back(a_pc);
 				}
-				const auto it = known.find(v);
-				return it == known.end() ? std::nullopt : std::optional<std::string>{ it->second };
 			};
-			ByName<int> writes;
-			for (const auto& i : f.code) {
-				if (i.op != Pex::kJmp && i.op != Pex::kJmpT && i.op != Pex::kJmpF && i.op != Pex::kReturn && i.op != Pex::kCallMethod && i.op != Pex::kCallParent && i.op != Pex::kCallStatic && !i.args.empty()) {
-					++writes[i.args[0]];
+			Known first;
+			for (std::size_t k = 0; k < a_args.size() && k < f.params.size() && first.size() < kKnown; ++k) {
+				if (a_args[k]) {
+					first[f.params[k]] = *a_args[k];
 				}
 			}
-			for (const auto& [name, count] : writes) {
-				if (count > 0) {
-					known.erase(name);
-				}
-			}
-			for (const auto& i : f.code) {
-				if (i.args.empty()) {
-					continue;
-				}
-				if (const auto w = writes.find(i.args[0]); w != writes.end() && w->second > 1) {
-					continue;
-				}
-				if (i.op == Pex::kCmpEq && i.args.size() > 2) {
-					const auto a = value(i.args[1]);
-					const auto b = value(i.args[2]);
-					if (a && b) {
-						known[i.args[0]] = Is(*a, *b) ? "True" : "False";
-					}
-				}
-				if (i.op == Pex::kNot && i.args.size() > 1) {
-					const auto a = value(i.args[1]);
-					if (a == "True" || a == "False") {
-						known[i.args[0]] = a == "True" ? "False" : "True";
-					}
-				}
-				if (i.op == Pex::kAssign && i.args.size() > 1) {
-					if (const auto a = value(i.args[1])) {
-						known[i.args[0]] = *a;
-					}
-				}
-			}
-			const int n = static_cast<int>(f.code.size());
-			Next      next(f.code.size());
-			std::vector<int> todo{ 0 };
+			enter(0, first);
 			while (!todo.empty()) {
 				const int pc = todo.back();
 				todo.pop_back();
-				if (pc < 0 || pc >= n || next[pc]) {
-					continue;
-				}
 				auto&       to = next[pc].emplace();
 				const auto& i = f.code[pc];
 				if (i.op == Pex::kReturn) {
 					continue;
 				}
+				auto       known = *at[pc];
+				const auto value = [&](const std::string& v) -> std::optional<std::string> {
+					if (Literal(v)) {
+						return v;
+					}
+					const auto it = known.find(v);
+					return it == known.end() ? std::nullopt : std::optional<std::string>{ it->second };
+				};
 				if (i.op == Pex::kJmp && !i.args.empty()) {
 					if (const auto off = Int(i.args[0])) {
 						to.push_back(Target(pc, *off, n));
-						todo.push_back(to.back());
+						enter(to.back(), known);
 						continue;
 					}
 				}
@@ -324,17 +313,39 @@ namespace QuestClassifier
 						}
 						if (jumps) {
 							to.push_back(Target(pc, *off, n));
-							todo.push_back(to.back());
+							enter(to.back(), known);
 						}
 						if (falls) {
 							to.push_back(pc + 1);
-							todo.push_back(pc + 1);
+							enter(pc + 1, known);
 						}
 						continue;
 					}
 				}
+				if (const auto* written = Written(i)) {
+					std::optional<std::string> gives;
+					if (i.op == Pex::kCmpEq && i.args.size() > 2) {
+						const auto a = value(i.args[1]);
+						const auto b = value(i.args[2]);
+						if (a && b) {
+							gives = Is(*a, *b) ? "True" : "False";
+						}
+					} else if (i.op == Pex::kNot && i.args.size() > 1) {
+						const auto a = value(i.args[1]);
+						if (a == "True" || a == "False") {
+							gives = a == "True" ? "False" : "True";
+						}
+					} else if (i.op == Pex::kAssign && i.args.size() > 1) {
+						gives = value(i.args[1]);
+					}
+					known.erase(*written);
+					const bool local = StartsWith(*written, "::temp") || f.types.contains(*written) || std::ranges::any_of(f.params, [&](const std::string& p) { return Is(p, *written); });
+					if (gives && local && known.size() < kKnown) {
+						known[*written] = *gives;
+					}
+				}
 				to.push_back(pc + 1);
-				todo.push_back(pc + 1);
+				enter(pc + 1, known);
 			}
 			return next;
 		}
@@ -709,6 +720,71 @@ namespace QuestClassifier
 			return sure;
 		}
 
+		// An argument that is the player, in Args: no literal looks like it, and it is no None.
+		constexpr std::string_view PLAYER_ARG = "@player";
+
+		// Whom a function's variables hold, followed through its code in order (the game's facts only: questscan's walk tells
+		// the player by GetPlayer and by a name, PlayerDirect).
+		class Holders
+		{
+		public:
+			enum class Who : std::uint8_t
+			{
+				kOther,
+				kPlayer,
+				kUntold,  // someone a caller passed, or a script's own function gave
+			};
+
+			Holders(const Function& f, const Args& a_args)
+			{
+				for (std::size_t k = 0; k < f.params.size(); ++k) {
+					const auto type = f.types.find(f.params[k]);
+					if (k < a_args.size() && a_args[k] == PLAYER_ARG) {
+						who[f.params[k]] = Who::kPlayer;
+					} else if (type != f.types.end() && Someone(type->second) && !(k < a_args.size() && a_args[k])) {
+						who[f.params[k]] = Who::kUntold;
+					}
+				}
+			}
+
+			static bool Someone(std::string_view a_type) { return Is(a_type, "Actor") || Is(a_type, "ObjectReference"); }
+
+			Who Of(const std::string& a_var) const
+			{
+				if (const auto it = who.find(a_var); it != who.end()) {
+					return it->second;
+				}
+				return Contains(Bare(a_var), "PlayerRef") ? Who::kPlayer : Who::kOther;
+			}
+
+			// a_ours: the call is to a script's function the walk can read, not one of the game's
+			void Step(const Function& f, const Instr& a_instr, const std::function<bool(const Instr&)>& a_ours)
+			{
+				const auto& a = a_instr.args;
+				if ((a_instr.op == Pex::kAssign || a_instr.op == Pex::kCast) && a.size() > 1) {
+					who[a[0]] = Of(a[1]);
+					return;
+				}
+				const auto* written = Written(a_instr);
+				if (!written) {
+					return;
+				}
+				auto now = Who::kOther;
+				if (a_instr.op == Pex::kCallStatic && a.size() > 2 && Is(a[0], "game") && Is(a[1], "GetPlayer")) {
+					now = Who::kPlayer;
+				} else if (a_instr.op == Pex::kCallMethod && a.size() > 2 && (Is(a[0], "GetReference") || Is(a[0], "GetRef") || Is(a[0], "GetActorRef") || Is(a[0], "GetActorReference"))) {
+					now = Contains(Bare(a[1]), "Player") ? Who::kPlayer : Who::kOther;
+				} else if (a_instr.op == Pex::kCallMethod || a_instr.op == Pex::kCallStatic || a_instr.op == Pex::kCallParent) {
+					const auto type = f.types.find(*written);
+					now = type != f.types.end() && Someone(type->second) && a_ours(a_instr) ? Who::kUntold : Who::kOther;
+				}
+				who[*written] = now;
+			}
+
+		private:
+			ByName<Who> who;
+		};
+
 		// StageHostileAll's call: the call as HostileCalls names it, the function that makes it, the quest whose fragment
 		// or script that is; sure: every run of the stage makes it; sureIn: the functions every run of which makes it
 		struct Call
@@ -930,6 +1006,100 @@ namespace QuestClassifier
 			return nullptr;
 		}
 
+		// The type a call is made on, or none: a static call's script, the parent's, or the variable's.
+		std::optional<std::string> CalledOn(const Function& f, const Instr& i)
+		{
+			const auto& a = i.args;
+			if (i.op == Pex::kCallStatic && a.size() > 1) {
+				return a[0];
+			}
+			if (i.op == Pex::kCallParent && !a.empty()) {
+				const auto* s = world.ScriptOf(f.script);
+				return s ? std::optional{ s->parent } : std::nullopt;
+			}
+			return i.op == Pex::kCallMethod && a.size() > 1 ? TypeOf(f, a[1]) : std::nullopt;
+		}
+
+		// Whether a call goes into a script the walk can read
+		bool Ours(const Function& f, const Instr& i)
+		{
+			const auto type = CalledOn(f, i);
+			const auto name = i.args.size() > 1 && i.op == Pex::kCallStatic ? i.args[1] : i.args.empty() ? std::string{} : i.args[0];
+			std::string owner;
+			const auto* g = type && world.ScriptOf(*type) ? Find(*type, name, owner) : nullptr;
+			return g && !g->code.empty();  // a native has none
+		}
+
+		// What a function's own code does to the player, by the list the hooks leave out calls by (PlayerCalls.h): what
+		// PlayerDirect, held to questscan's, doesn't know. The game's facts only.
+		std::optional<std::string> PlayerCalled(const Function& f, const Code& a_code, const Args& a_args, bool a_travels)
+		{
+			using namespace PlayerCalls;
+			using Who = Holders::Who;
+			Holders    holders{ f, a_args };
+			const auto given = [&](const std::string& v) -> std::string {  // a parameter's literal, or the word itself
+				for (std::size_t k = 0; k < f.params.size() && k < a_args.size(); ++k) {
+					if (a_args[k] && Is(f.params[k], v)) {
+						return *a_args[k];
+					}
+				}
+				return v;
+			};
+			for (const auto* p : a_code) {
+				const auto& i = *p;
+				const auto& a = i.args;
+				const bool  global = i.op == Pex::kCallStatic;
+				if ((global && a.size() > 1) || (i.op == Pex::kCallMethod && a.size() > 1)) {
+					const auto& name = global ? a[1] : a[0];
+					const auto  first = a.size() > 3 ? given(a[3]) : std::string{};
+					if (!global && Is(name, "TryToMoveTo") && Contains(Bare(a[1]), "Player")) {
+						return "TryToMoveTo " + Bare(first);
+					}
+					const auto* call = PlayerCalls::Find(name, global);
+					if (call && (call->kind == Kind::kMoves || call->kind == Kind::kTakes) && (!a_travels || call->travels) && call->on != On::kFirst) {
+						const bool typed = global ? Is(a[0], call->type) : call->on == On::kSelf || Is(TypeOf(f, a[1]).value_or(""), call->type);
+						const bool counts = call->when == When::kAlways || (call->when == When::kTrue ? !Is(first, "False") : !first.empty() && !Is(first, "True"));
+						const auto who = call->on == On::kSelf ? holders.Of(a[1]) : Who::kPlayer;
+						if (typed && counts && who == Who::kPlayer) {
+							return std::string{ call->name } + (first.empty() ? "" : " " + Bare(first));
+						}
+						if (typed && counts && who == Who::kUntold && call->travels) {
+							Unsure(std::format("{}.{} moves someone it can't tell ({})", f.script, f.name, Bare(a[1])));
+						}
+					}
+					if (call && call->on == On::kFirst && a.size() > 3 && holders.Of(a[3]) == Who::kPlayer) {
+						// a load door by its record, whatever the property is called
+						const auto it = world.doors.find(f.script + "." + Bare(a[1]));
+						if (it != world.doors.end() && std::ranges::any_of(it->second, [](const World::Door& d) { return d.teleports; })) {
+							return "the player through " + Bare(a[1]);
+						}
+					}
+				}
+				holders.Step(f, i, [&](const Instr& at) { return Ours(f, at); });
+			}
+			return std::nullopt;
+		}
+
+		// The function a call by name runs (CallFunction("Name", ...)): a string is held as its hash, so it is looked for
+		// among the functions of the type and its parents.
+		const Function* ByHash(std::string a_type, const std::string& a_hash, std::string& a_name)
+		{
+			for (std::size_t up = 0; !a_type.empty() && up < kParents; ++up) {
+				const auto* s = world.ScriptOf(a_type);
+				if (!s) {
+					return nullptr;
+				}
+				for (const auto& [name, function] : s->first) {
+					if (QuestFacts::HashString("\"" + name + "\"") == a_hash) {
+						a_name = name;
+						return function;
+					}
+				}
+				a_type = s->parent;
+			}
+			return nullptr;
+		}
+
 		// MoveScan.SceneOf: the scene a Start() or ForceStart() at a_code[a_at] starts, or none. A scene variable copied more
 		// than 4 times leaves it unsure; its search back through the code is charged to the budget.
 		const Scene* SceneOf(const Function& f, const Code& a_code, std::size_t a_at, const Quest* a_quest)
@@ -986,7 +1156,7 @@ namespace QuestClassifier
 		struct Walk
 		{
 			Impl&                                                      c;
-			std::function<std::optional<std::string>(const Function&, const Code&)> direct;
+			std::function<std::optional<std::string>(const Function&, const Code&, const Args&)> direct;
 			bool                                                       scenes = false;
 			bool                                                       once = false;
 			Visit                                                      visitIn;
@@ -1056,13 +1226,20 @@ namespace QuestClassifier
 				if (visitIn) {
 					visitIn(f, code, a_quest, [&](const Instr* at) { return was && must->contains(at); }, [&](const Instr* at) { return must->contains(at); });
 				}
-				auto why = direct ? direct(f, code) : std::nullopt;
+				auto why = direct ? direct(f, code, a_args) : std::nullopt;
 				if (why) {
 					why = f.script + "." + f.name + ": " + *why;
+				}
+				std::optional<Holders> holders;
+				if (c.world.valuesRead) {
+					holders.emplace(f, a_args);
 				}
 				for (std::size_t n = 0; !why && n < code.size(); ++n) {
 					const auto& i = *code[n];
 					const auto& a = i.args;
+					if (holders && n > 0) {
+						holders->Step(f, *code[n - 1], [&](const Instr& at) { return c.Ours(f, at); });
+					}
 					if (i.op != Pex::kCallMethod && i.op != Pex::kCallParent && i.op != Pex::kCallStatic) {
 						continue;
 					}
@@ -1131,25 +1308,16 @@ namespace QuestClassifier
 						}
 						continue;
 					}
-					std::optional<std::string> type;
-					std::string                name;
-					if (i.op == Pex::kCallStatic && a.size() > 1) {
-						type = a[0];
-						name = a[1];
-					} else if (i.op == Pex::kCallParent && !a.empty()) {
-						if (const auto* s = c.world.ScriptOf(f.script)) {
-							type = s->parent;
-						}
-						name = a[0];
-					} else if (i.op == Pex::kCallMethod && a.size() > 1) {
-						type = c.TypeOf(f, a[1]);
-						name = a[0];
-					}
-					if (!type) {
-						continue;
-					}
+					const auto  type = c.CalledOn(f, i);
+					std::string name = i.op == Pex::kCallStatic && a.size() > 1 ? a[1] : a.empty() ? std::string{} : a[0];
 					std::string owner;
-					const auto* g = c.Find(*type, name, owner);
+					const auto* g = type ? c.Find(*type, name, owner) : nullptr;
+					if ((!g || g->code.empty()) && c.world.valuesRead && i.op == Pex::kCallMethod && a.size() > 1) {
+						if (const auto w = Later(f, i, type, a_quest, a_seen)) {
+							why = w;
+							continue;
+						}
+					}
 					if (!g) {
 						continue;
 					}
@@ -1160,7 +1328,9 @@ namespace QuestClassifier
 					const std::size_t first = i.op == Pex::kCallParent ? 2 : 3;
 					Args              args;
 					for (std::size_t k = first; k < a.size(); ++k) {
-						args.push_back(Literal(a[k]) ? std::optional<std::string>{ a[k] } : std::nullopt);
+						args.push_back(Literal(a[k])                                                 ? std::optional<std::string>{ a[k] } :
+									   holders && holders->Of(a[k]) == Holders::Who::kPlayer ? std::optional<std::string>{ PLAYER_ARG } :
+																							   std::nullopt);
 					}
 					sure = was && (!must || must->contains(&i));
 					const auto w2 = Function(*g, args, q, a_seen);
@@ -1176,6 +1346,42 @@ namespace QuestClassifier
 					funcs[key] = why;
 				}
 				return why;
+			}
+
+			// What a call the walk finds no function for runs all the same: a function by its name, or a timer's event later on.
+			// One it can't follow leaves the verdict unsure.
+			std::optional<std::string> Later(const QuestFacts::Function& f, const Instr& i, const std::optional<std::string>& a_type, const Quest* a_quest, std::set<std::string>& a_seen)
+			{
+				const auto&                a = i.args;
+				const QuestFacts::Function* g = nullptr;
+				Args                       args;
+				std::string                name;
+				if (Is(a[0], "CallFunction") || Is(a[0], "CallFunctionNoWait")) {
+					g = a_type && a.size() > 3 && a[3].starts_with('"') ? c.ByHash(*a_type, a[3], name) : nullptr;
+					if (!g) {
+						c.Unsure(std::format("{}.{} calls a function by a name it can't tell", f.script, f.name));
+						return std::nullopt;
+					}
+				} else if (Is(a[0], "StartTimer") || Is(a[0], "StartTimerGameTime")) {
+					std::string owner;
+					name = Is(a[0], "StartTimer") ? "OnTimer" : "OnTimerGameTime";
+					g = a_type ? c.Find(*a_type, name, owner) : nullptr;
+					if (!g) {
+						return std::nullopt;
+					}
+					const auto id = a.size() > 4 ? a[4] : std::string{ "0" };
+					args.push_back(Literal(id) ? std::optional<std::string>{ id } : std::nullopt);
+				} else if (Is(a[0], "SendCustomEvent")) {
+					c.Unsure(std::format("{}.{} sends an event the walk doesn't follow", f.script, f.name));
+					return std::nullopt;
+				} else {
+					return std::nullopt;
+				}
+				const bool was = sure;
+				sure = false;
+				const auto w = Function(*g, args, Own(a[1]) ? a_quest : c.QuestOfScript(a_type), a_seen);
+				sure = was;
+				return w ? std::optional<std::string>{ g->script + "." + name + " -> " + *w } : std::nullopt;
 			}
 
 			std::optional<std::string> Scene(const QuestFacts::Scene& a_scene, const Quest* a_from, std::set<std::string>& a_seen)
@@ -1386,11 +1592,22 @@ namespace QuestClassifier
 			}
 		};
 
-		Walk moves{ *this, [this](const Function& f, const Code& c) { return MovesDirect(world, f, c); }, true };
-		Walk travels{ *this, [this](const Function& f, const Code& c) { return TravelsDirect(world, f, c); }, true };
-		Walk ownTravels{ .c = *this, .direct = [this](const Function& f, const Code& c) { return TravelsDirect(world, f, c); }, .follow = false };  // a scene's or a line's own: through no stage and no other scene
-		Walk hostile{ *this, [](const Function&, const Code& c) { return HostileDirect(c); } };
-		Walk hostileInScenes{ *this, [](const Function&, const Code& c) { return HostileDirect(c); }, true };  // asked when the first finds none: questscan's follows no scene
+		std::optional<std::string> Moves(const Function& f, const Code& a_code, const Args& a_args)
+		{
+			auto why = MovesDirect(world, f, a_code);
+			return why || !world.valuesRead ? why : PlayerCalled(f, a_code, a_args, false);
+		}
+		std::optional<std::string> Travels(const Function& f, const Code& a_code, const Args& a_args)
+		{
+			auto why = TravelsDirect(world, f, a_code);
+			return why || !world.valuesRead ? why : PlayerCalled(f, a_code, a_args, true);
+		}
+
+		Walk moves{ *this, [this](const Function& f, const Code& c, const Args& a) { return Moves(f, c, a); }, true };
+		Walk travels{ *this, [this](const Function& f, const Code& c, const Args& a) { return Travels(f, c, a); }, true };
+		Walk ownTravels{ .c = *this, .direct = [this](const Function& f, const Code& c, const Args& a) { return Travels(f, c, a); }, .follow = false };  // a scene's or a line's own: through no stage and no other scene
+		Walk hostile{ *this, [](const Function&, const Code& c, const Args&) { return HostileDirect(c); } };
+		Walk hostileInScenes{ *this, [](const Function&, const Code& c, const Args&) { return HostileDirect(c); }, true };  // asked when the first finds none: questscan's follows no scene
 
 		// SafeScan.StageHostileAll: every way a stage makes the player a faction's enemy, as deep as the walk goes
 		std::vector<Call> HostileAll(const Quest& a_quest, int a_stage)

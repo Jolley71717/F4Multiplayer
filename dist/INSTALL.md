@@ -181,9 +181,10 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player.
 - `sStory` (shared): `shared`, the main story and the faction quests move along for everyone. `own`, each guest plays
   them in their own game. Side quests are shared either way. See [What is shared](#what-is-shared).
-- `bShareModQuests` (false): experimental. With `sStory = shared`, Vault 88's quests (Vault-Tec Workshop) and the
-  stories of quest mods are shared too. Every player needs the same version of the mod. One whose files differ, or who
-  doesn't have it, plays its quests alone and is told so on screen. A mission that takes a player somewhere takes
+- `bShareModQuests` (true): in beta. With `sStory = shared`, Vault 88's quests (Vault-Tec Workshop) and the
+  stories of quest mods are shared too, of every mod, with nothing to set up. Every player needs the same version of the
+  mod. One whose files differ, or who doesn't have it, is told so on screen, and none of its quests is shared with them.
+  A mission that takes a player somewhere takes
   everyone along after a warning, wherever they are. The game's own quests are shared as they are without it. Mod authors
   can add a small text file for what can't be read off their scripts (`docs/COOP-RULES.md` in the repository).
 - `sQuests` (story): with `sStory = shared`, `safe` shares more quests with the story: the misc quests and Far Harbor's

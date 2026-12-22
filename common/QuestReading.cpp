@@ -269,8 +269,14 @@ namespace QuestReading
 			}
 		};
 		for (const auto& [form, quest] : _world.quests) {
-			for (const auto& s : quest.scripts) {
-				note(s, quest.properties);
+			// a script's parents too: what the mod extends has its properties filled on the same quest
+			std::set<std::string, QuestFacts::CaseLess> noted;
+			for (auto s : quest.scripts) {
+				for (int up = 0; up < 16 && !s.empty() && noted.insert(s).second; ++up) {
+					note(s, quest.properties);
+					const auto* script = _world.ScriptOf(s);
+					s = script ? script->parent : std::string{};
+				}
 			}
 		}
 		for (const auto& [form, scene] : _world.scenes) {

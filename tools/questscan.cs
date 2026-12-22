@@ -978,45 +978,62 @@ public static class MoveScan
     // Where a jump at a_pc by a_off goes: -1 when that is outside the function (an end), with no overflow on a file's offset
     static int Target(int a_pc, int a_off, int a_count) { long to = (long)a_pc + a_off; return to < 0 || to >= a_count ? -1 : (int)to; }
 
-    // Where each instruction a call can run goes on to (none: a Return), by its index; null for one it can't run.
+    const int KNOWN = 64;  // values followed at once: past them a variable is as one not known
+
+    // Where each instruction a call can run goes on to (none: a Return), by its index; null for one it can't run. A branch
+    // goes one way only on a value every run that comes to it has given a parameter or a local: the literal it was called
+    // with, or one written on the way. What the script itself holds (its variables and properties) another function, another
+    // script or an earlier run may have written, so it is never known.
     static List<int>[] Flow(GearScan.Func f, string[] a_args)
     {
-        var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (int k = 0; a_args != null && k < a_args.Length && k < f.Params.Count; k++) if (a_args[k] != null) known[f.Params[k]] = a_args[k];
-        Func<string, string> value = v => Literal(v) ? v : known.ContainsKey(v) ? known[v] : null;
-        // a variable written twice isn't known; a compare of two known values is
-        var writes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var i in f.Code) if (i.Op != 20 && i.Op != 21 && i.Op != 22 && i.Op != 26 && i.Op != 23 && i.Op != 24 && i.Op != 25 && i.Args.Count > 0) writes[i.Args[0]] = writes.ContainsKey(i.Args[0]) ? writes[i.Args[0]] + 1 : 1;
-        foreach (var w in writes) if (w.Value > 0) known.Remove(w.Key);
-        foreach (var i in f.Code)
+        int n = f.Code.Count;
+        var next = new List<int>[n];
+        var at = new Dictionary<string, string>[n];  // what is known as each instruction begins, however it was reached
+        var todo = new Stack<int>();
+        Action<int, Dictionary<string, string>> enter = (pc, k) =>
         {
-            if (i.Args.Count == 0 || writes.ContainsKey(i.Args[0]) && writes[i.Args[0]] > 1) continue;
-            if (i.Op == 15) { var a = value(i.Args[1]); var b = value(i.Args[2]); if (a != null && b != null) known[i.Args[0]] = a.Equals(b, StringComparison.OrdinalIgnoreCase) ? "True" : "False"; }
-            if (i.Op == 10) { var a = value(i.Args[1]); if (a == "True" || a == "False") known[i.Args[0]] = a == "True" ? "False" : "True"; }
-            if (i.Op == 13) { var a = value(i.Args[1]); if (a != null) known[i.Args[0]] = a; }
-        }
-        var next = new List<int>[f.Code.Count];
-        var todo = new Stack<int>(); todo.Push(0);
+            if (pc < 0 || pc >= n) return;
+            if (at[pc] == null) { at[pc] = new Dictionary<string, string>(k, StringComparer.OrdinalIgnoreCase); todo.Push(pc); return; }
+            string v;
+            var gone = at[pc].Where(x => !k.TryGetValue(x.Key, out v) || v != x.Value).Select(x => x.Key).ToList();
+            foreach (var g in gone) at[pc].Remove(g);
+            if (gone.Count > 0) todo.Push(pc);
+        };
+        var first = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int k = 0; a_args != null && k < a_args.Length && k < f.Params.Count && first.Count < KNOWN; k++) if (a_args[k] != null) first[f.Params[k]] = a_args[k];
+        enter(0, first);
         while (todo.Count > 0)
         {
             int pc = todo.Pop();
-            if (pc < 0 || pc >= f.Code.Count || next[pc] != null) continue;
             var to = next[pc] = new List<int>();
             var i = f.Code[pc];
-            int off;
             if (i.Op == 26) continue;
-            if (i.Op == 20 && int.TryParse(i.Args[0], out off)) { int to1 = Target(pc, off, f.Code.Count); to.Add(to1); todo.Push(to1); continue; }
+            var known = new Dictionary<string, string>(at[pc], StringComparer.OrdinalIgnoreCase);
+            Func<string, string> value = v => { string x; return Literal(v) ? v : known.TryGetValue(v, out x) ? x : null; };
+            int off;
+            if (i.Op == 20 && int.TryParse(i.Args[0], out off)) { int to1 = Target(pc, off, n); to.Add(to1); enter(to1, known); continue; }
             if ((i.Op == 21 || i.Op == 22) && int.TryParse(i.Args[1], out off))
             {
                 var c = value(i.Args[0]);
                 bool jumps = i.Op == 21 ? c == "True" : c == "False", falls = i.Op == 21 ? c == "False" : c == "True";
                 if (c == null || (c != "True" && c != "False")) { jumps = true; falls = true; }
-                if (jumps) { int to1 = Target(pc, off, f.Code.Count); to.Add(to1); todo.Push(to1); }
-                if (falls) { to.Add(pc + 1); todo.Push(pc + 1); }
+                if (jumps) { int to1 = Target(pc, off, n); to.Add(to1); enter(to1, known); }
+                if (falls) { to.Add(pc + 1); enter(pc + 1, known); }
                 continue;
             }
+            var written = Written(i);
+            if (written != null)
+            {
+                string gives = null;
+                if (i.Op == 15) { var a = value(i.Args[1]); var b = value(i.Args[2]); if (a != null && b != null) gives = a.Equals(b, StringComparison.OrdinalIgnoreCase) ? "True" : "False"; }
+                if (i.Op == 10) { var a = value(i.Args[1]); if (a == "True" || a == "False") gives = a == "True" ? "False" : "True"; }
+                if (i.Op == 13) gives = value(i.Args[1]);
+                known.Remove(written);
+                bool local = written.StartsWith("::temp", StringComparison.OrdinalIgnoreCase) || f.Types.ContainsKey(written) || f.Params.Contains(written, StringComparer.OrdinalIgnoreCase);
+                if (gives != null && local && known.Count < KNOWN) known[written] = gives;
+            }
             to.Add(pc + 1);
-            todo.Push(pc + 1);
+            enter(pc + 1, known);
         }
         return next;
     }
@@ -1045,9 +1062,9 @@ public static class MoveScan
     }
 
     // The variable an instruction writes, or null. In the facts an instruction the walk doesn't read keeps only its first
-    // argument, which is where most of them write; of the rest, propset's, array_setelement's and the array changes' first
-    // is a property's name or the array (clearing a mark on them is harmless), and array_findelement and array_findstruct
-    // write an index into their second, never a reference the walk follows. Taken the same from the whole instruction, so
+    // argument, which is where most of them write, and the array searches their second, the index they write; of the rest,
+    // propset's, array_setelement's and the array changes' first is a property's name or the array (clearing a mark on them
+    // is harmless). Taken the same from the whole instruction, so
     // that the facts give what it gives. As common/QuestClassifier.cpp Written.
     static string Written(GearScan.Instr i)
     {
@@ -1055,7 +1072,7 @@ public static class MoveScan
         {
             case 20: case 21: case 22: case 26: return null;
             case 23: case 25: case 28: return i.Args.Count > 2 ? i.Args[2] : null;
-            case 24: return i.Args.Count > 1 ? i.Args[1] : null;
+            case 24: case 34: case 35: case 40: case 41: return i.Args.Count > 1 ? i.Args[1] : null;
             default: return i.Args.Count > 0 ? i.Args[0] : null;
         }
     }
@@ -6743,12 +6760,12 @@ public static class FactScan
     }
 
     // The ops whose every argument the walk reads (not, assign, cast, cmp_eq, jmp, jmpt, jmpf, the three calls, return,
-    // propget); of any other only the variable it writes (its first argument) is kept. As common/QuestFacts.h Reduce.
+    // propget); of any other only the variable it writes (its first argument, an array search's second too) is kept. As common/QuestFacts.h Reduce.
     static readonly HashSet<int> KEPT = new HashSet<int> { 10, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26, 28 };
 
     public static string Instr(GearScan.Instr i)
     {
-        var args = KEPT.Contains(i.Op) ? i.Args : i.Args.Take(1).ToList();
+        var args = KEPT.Contains(i.Op) ? i.Args : i.Args.Take(i.Op == 34 || i.Op == 35 || i.Op == 40 || i.Op == 41 ? 2 : 1).ToList();
         return "i " + i.Op + (args.Count > 0 ? " " + string.Join(" ", args.Select(Arg).ToArray()) : "");
     }
 

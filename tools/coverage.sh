@@ -64,6 +64,8 @@ set +e
 failed=$?
 set -e
 tail -n 3 "$out/tests.log"
+# which failed and why (the job's log is all there is to read without its reports)
+grep -B 6 -E "^(FAILED|FIXED\?)" "$out/tests.log" | grep -vE "^(ok|--)" | head -n 100 || true
 
 echo "== gcovr"
 rm -f "$out/summary.txt" "$out/coverage.xml" "$out/summary.json" "$out/coverage.json" "$out/coverage.md" "$out/gcovr.log"
