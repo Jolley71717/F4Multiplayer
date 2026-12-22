@@ -1871,7 +1871,7 @@ TEST("sim quests: the host's talk at Vault 81's intercom and the vault door it o
 	s.PlayFor(8s);
 
 	CHECK(host.Quests().Achievements().contains(VAULT_DOOR_OPENS));
-	CHECK(host.Quests().reported == 5);
+	CHECK(host.Quests().reported == 7);  // with the 10 and 15 done before, which the others' games have
 	CHECK((Order(bob, V81) == std::vector<std::uint16_t>{ 20, 30, 50, 51, 55 }));
 	CHECK(bob.Quests().Achievements().contains(VAULT_DOOR_OPENS));
 	CHECK(bob.Quests().WaitingCount() == 0);
@@ -2051,7 +2051,7 @@ TEST("sim quests: with a shared story, a friend who joins after the host opened 
 	CHECK(bob.Quests().WaitingCount() == 0);
 }
 
-TEST("sim quests: what your game did in a quest just before you started it reaches your friends, and what it did in the background long before doesn't")
+TEST("sim quests: what your game did in a quest just before you started it reaches your friends, and what it did in the background long before only once you start it")
 {
 	Session s;
 	auto&   host = s.Host();
@@ -2066,9 +2066,10 @@ TEST("sim quests: what your game did in a quest just before you started it reach
 
 	host.Stage(SIDE2, 5);  // the game moves it on in the background
 	s.PlayFor(2min);
+	CHECK(Done(bob, SIDE2).empty());  // nobody has started it: nobody is told
 	host.Stage(SIDE2, 10);  // the host starts it, minutes later
 	s.PlayFor(5s);
-	CHECK((Order(bob, SIDE2) == std::vector<std::uint16_t>{ 10 }));
+	CHECK((Order(bob, SIDE2) == std::vector<std::uint16_t>{ 5, 10 }));  // whole, as the host's next catch-up would send it
 
 	auto quick = NotStarted({ 5, 10, 20, 30, 40 });
 	quick.quiet = { 5, 10 };
