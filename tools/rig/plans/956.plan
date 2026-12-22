@@ -4,6 +4,8 @@
 # Set-up by console or the dev channel, said so: the raiders are placed (dev spawnenemies), NPCs are held where they stand
 # (setrestrained), players are brought near by coc. The presses, the shots and the goodbye are real input.
 # The virtual pad is unplugged before a press: with it in, the dialogue shows the pad's icons and the keyboard does nothing.
+# Step 7 needs the placed vertibird to take off by itself. If it stays on the ground the step stops there (RIG), and a bird shot
+# down in play is the look to make by hand.
 # Not covered here: an alert NPC nobody fought, taken over by a sneaking player, and a quest scene over 60 s.
 
 title  NPCs run by a friend: the first E talks, a goodbye frees them, a takeover mid-fight does not heal, a held kill lands
@@ -128,3 +130,22 @@ wait 4
 dc vm refinfo $HELD
 expect reply 'dead=true' -- dead at the first try
 expect vm none '$HELD still stood here'
+
+# ---- 7. A friend's vertibird shot down in flight falls and crashes in both games, and isn't killed in the air ------------------
+step vertibird-crash
+coc host SanctuaryExt
+coc vm SanctuaryExt
+set BIRD host 'spawnenemies 00110303 1 1500' 'ids=([0-9A-F]+)'
+wait 5
+dc host console $BIRD.startcombat 14 -- hostile, so its game shares it
+wait 20
+need host 'refinfo $BIRD' 'flying=[1-4] .*dead=false' -- it flies in the host's game
+need vm 'refinfo $BIRD' 'dead=false' -- and the friend's game has its copy
+report vm 'Spawns: placed .* as our copy of player'
+dc host console $BIRD.kill 14 -- shot down
+waitfor vm 'kill waits for the deferred kill it is under here \(count [2-9][0-9]*, flag 00, flying state [1-4]\)' 60 -- the friend's copy falls, it isn't dead in the air
+until vm 'refinfo $BIRD' 'dead=true' 90 -- and dies as it lands
+wait 2
+enduntil
+expect vm none '$BIRD was under a deferred kill here' -- the engine's own deferral was left to it
+expect vm none '$BIRD still stood here|$BIRD still stands after'

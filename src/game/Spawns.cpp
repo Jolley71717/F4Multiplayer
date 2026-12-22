@@ -610,7 +610,7 @@ namespace Spawns
 		// The kill itself (the console's, the engine's death path: animation, ragdoll, the quests' and scripts' death
 		// events). A protected one (only the player may kill it) has that lifted for this kill alone when a_mayLift: the
 		// console's kill names no killer (WorldSync::KillNamingNoKiller). a_ownersDeath: our copy of a friend's spawn, dead in
-		// its owner's game, so a deferred kill our quest script holds it under is ended first (CopyKill::EndsDeferredKill);
+		// its owner's game, so a deferred kill a script here holds it under is ended first (CopyKill::EndsDeferredKill);
 		// our own spawn keeps its script's. True when its protection was lifted.
 		bool Kill(RE::Actor* a_actor, bool a_mayLift, bool a_ownersDeath)
 		{
@@ -639,10 +639,10 @@ namespace Spawns
 			// Knocked down is not dead (CopyKill::LiesDead): it is stood up and killed (CopyKill::StandsUpForKill).
 			const auto life = there ? static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState) : 0;
 			const bool down = there && SessionDeaths::GetsUp(life, essential);
-			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = WorldSync::InWorld(),
-				.loaded = there && actor->Get3D() != nullptr };
-			const auto tries = pendingKills.Tries(a_local);
 			const auto whose = pendingKills.WhoseOf(a_local);
+			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = WorldSync::InWorld(),
+				.loaded = there && actor->Get3D() != nullptr, .dying = there && WorldSync::DiesOnItsOwn(actor, whose == CopyKill::Whose::kCopy) };
+			const auto tries = pendingKills.Tries(a_local);
 			switch (pendingKills.Judge(a_local, facts, a_now)) {
 			case CopyKill::Verdict::kKill:
 				{

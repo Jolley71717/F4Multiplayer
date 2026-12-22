@@ -453,6 +453,7 @@ namespace WorldSync
 		std::uint32_t protectionsKept = 0;    // protected NPCs left standing: the reported death was nobody's kill we know of
 		std::unordered_set<std::uint32_t> protectedKept;  // those, logged once each
 		std::uint32_t deferredKillsEnded = 0;  // deferred kills a quest script held our copy under, ended for its owner's death (CopyKill::EndsDeferredKill)
+		std::unordered_set<std::uint32_t> dyingNoted;  // whose kill waits for a deferral's end here (DiesOnItsOwn), logged once each
 		std::uint32_t liftsLeftToScript = 0;  // not put back: a script set the override again meanwhile
 		// A reported death's kill made here is watched until our copy lies dead (CopyKill::Book): a kill the engine took as a
 		// blow that only knocks down (a ghost of ours, a protected NPC whose override the kill came too late for) left the
@@ -690,7 +691,12 @@ namespace WorldSync
 		// a_inWorld (each Try* takes it): CanApply(), worked out once by the caller for all it tries.
 		bool                      CanApply();
 		const RE::ActorValueInfo* HealthInfo();
-		std::uint32_t             DeferredKillOf(RE::Actor* a_actor);  // a quest script's deferred kill count (CopyKill::EndsDeferredKill), 0: none
+		struct Deferral
+		{
+			std::uint32_t count = 0;  // 0: none
+			std::uint8_t  flag = 0;   // a byte the starts OR their flags into, not a plain bool
+		};
+		Deferral                  DeferralOf(RE::Actor* a_actor);  // the deferred kill it is under (CopyKill::EndsDeferredKill)
 		void                      LandKill(std::uint32_t a_refId, Clock::time_point a_now);
 		bool TryKill(std::uint32_t a_refId, const DeathReports::Report& a_death, bool a_inWorld)
 		{
@@ -856,8 +862,11 @@ namespace WorldSync
 			// The first try goes whether its 3D is loaded or not, as the kill always did (a persistent NPC dies unloaded); one
 			// tried again waits for its 3D.
 			const auto            tries = killsLanding.Tries(a_refId);
+			// Its owner's game made the death (another game runs it, or nobody does now): a deferred kill a script here holds our
+			// copy under is ended for it (CopyKill::EndsDeferredKill). One our game runs keeps its script's.
+			const bool            ownersDeath = NpcSync::Owner(a_refId) != NpcSync::LocalPlayer();
 			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = CanApply() && !ghost,
-				.loaded = there && (tries == 0 || actor->Get3D() != nullptr) };
+				.loaded = there && (tries == 0 || actor->Get3D() != nullptr), .dying = there && DiesOnItsOwn(actor, ownersDeath) };
 			switch (killsLanding.Judge(a_refId, facts, a_now)) {
 			case CopyKill::Verdict::kKill:
 				{
@@ -879,10 +888,7 @@ namespace WorldSync
 						killsLandingFor.erase(report);
 						return;
 					}
-					// Its owner's game made the death (another game runs it, or nobody does now): a deferred kill a quest script of ours
-					// holds our copy under is ended for it (CopyKill::EndsDeferredKill). One our game runs keeps its script's deferral.
-					const bool ownersDeath = NpcSync::Owner(a_refId) != NpcSync::LocalPlayer();
-					const auto deferredAtTry = DeferredKillOf(actor);  // before this try's kill, which may end it
+					const auto deferredAtTry = DeferralOf(actor).count;  // before this try's kill, which may end it
 					if (KillNamingNoKiller(actor, protection == CopyKill::Protection::kLift, ownersDeath) && tries == 0) {
 						++protectionsLifted;
 						REX::INFO("WorldSync: {:08X} is protected here (only a player may kill it): lifted for player {}'s kill", a_refId, death.killer);
@@ -4272,10 +4278,21 @@ namespace WorldSync
 
 	namespace
 	{
-		// A deferred kill our quest script holds the actor under, ended the engine's way for a death its owning game made
-		// already (CopyKill::EndsDeferredKill: the engine's kill does nothing while it is set). Its count is set back to 1
-		// first, so the engine's end (+CD5A10, ID 2231156 -> +D3C440) only clears it and kills nobody; a later
-		// EndDeferredKill of the script's finds it cleared and does nothing. The flag passed is the one the script set
+		Deferral DeferralOf(RE::Actor* a_actor)
+		{
+			const auto middle = a_actor && a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+			Deferral   out;
+			if (middle) {
+				out.count = middle->deferredKill;
+				std::memcpy(&out.flag, &middle->scriptDeferredKill, sizeof(out.flag));
+			}
+			return out;
+		}
+
+		// A deferred kill a script holds the actor under, ended the engine's way for a death its owning game made already
+		// (CopyKill::EndsDeferredKill: the engine's kill does nothing while it is set; the engine's own is left to it). Its
+		// count is set back to 1 first, so the engine's end (+CD5A10, ID 2231156 -> +D3C440) only clears it and kills nobody; a
+		// later EndDeferredKill of the script's finds it cleared and does nothing. The flag passed is the one the script set
 		// (+0x4B5), which the end must match. True when one was ended.
 		// Ended as the console's kill is queued, not as it runs (the kill lands some frames later, CopyKill::Lifts). Nothing of
 		// ours undoes the end meanwhile: the count stays 0 until a script's StartDeferredKill sets it again, and a kill that then
@@ -4283,30 +4300,22 @@ namespace WorldSync
 		bool EndDeferredKill(RE::Actor* a_actor, bool a_ownersDeath)
 		{
 			static REL::Relocation<void (*)(RE::Actor*, std::uint8_t)> endDeferredKill{ REL::ID(2231156) };  // Actor::EndDeferredKill +CD5A10
-			const auto middle = a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
-			if (!middle || !CopyKill::EndsDeferredKill(middle->deferredKill, a_ownersDeath)) {
+			const auto deferral = DeferralOf(a_actor);
+			if (!CopyKill::EndsDeferredKill(deferral.count, deferral.flag, a_ownersDeath)) {
 				return false;
 			}
-			const auto   count = middle->deferredKill;
-			std::uint8_t flag = 0;
-			std::memcpy(&flag, &middle->scriptDeferredKill, sizeof(flag));  // a byte the scripts OR flags into, not a plain bool
+			const auto middle = a_actor->currentProcess->middleHigh;
 			middle->deferredKill = CopyKill::DEFERRED_COUNT_BEFORE_END;
-			endDeferredKill(a_actor, flag);
+			endDeferredKill(a_actor, deferral.flag);
 			const bool cleared = middle->deferredKill == 0;
 			if (cleared) {
 				++deferredKillsEnded;
 			} else {  // the end refused (+D3C440 asks the flag to match): restored as it was, the kill stays held
-				middle->deferredKill = count;
+				middle->deferredKill = deferral.count;
 			}
-			REX::INFO("WorldSync: {:08X} was under a deferred kill here (a quest script's: count {}, flag {:02X}): {} for the death its owner's game made ({} such so far)",
-				a_actor->GetFormID(), count, flag, cleared ? "ended the engine's way, its kill queued next" : "the engine's end refused it, left held", deferredKillsEnded);
+			REX::INFO("WorldSync: {:08X} was under a deferred kill here (a script's: count {}, flag {:02X}): {} for the death its owner's game made ({} such so far)",
+				a_actor->GetFormID(), deferral.count, deferral.flag, cleared ? "ended the engine's way, its kill queued next" : "the engine's end refused it, left held", deferredKillsEnded);
 			return cleared;
-		}
-
-		std::uint32_t DeferredKillOf(RE::Actor* a_actor)
-		{
-			const auto middle = a_actor && a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
-			return middle ? middle->deferredKill : 0;
 		}
 
 		// ExtraEssentialProtected's override byte (KillNamingNoKiller), and Actor::CalculateEssentialProtected.
@@ -4380,6 +4389,20 @@ namespace WorldSync
 		for (const auto& lift : protectionLifts.TakeAll()) {
 			PutBackProtection(lift);
 		}
+	}
+
+	bool DiesOnItsOwn(RE::Actor* a_actor, bool a_ownersDeath)
+	{
+		const auto deferral = DeferralOf(a_actor);
+		if (!CopyKill::DiesOnItsOwn(deferral.count, deferral.flag, a_ownersDeath)) {
+			return false;
+		}
+		const auto id = a_actor->GetFormID();
+		if (dyingNoted.size() < 256 && dyingNoted.insert(id).second) {
+			REX::INFO("WorldSync: {:08X}'s kill waits for the deferred kill it is under here (count {}, flag {:02X}, flying state {}): it dies as that ends, a vertibird as it lands", id,
+				deferral.count, deferral.flag, static_cast<std::uint32_t>(static_cast<RE::ActorState&>(*a_actor).flyState));
+		}
+		return true;
 	}
 
 	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift, bool a_ownersDeath)
@@ -4939,6 +4962,7 @@ namespace WorldSync
 			(void)protectionLifts.TakeAll();
 		}
 		dead.Reset(Clock::now());
+		dyingNoted.clear();
 		raises.Clear();
 		standUps.Clear();
 		raisesHeldLogged.clear();

@@ -2880,7 +2880,7 @@ namespace DevCommands
 					owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, info),
 					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
 			}
-			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
+			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? std::format(" ghost={} flying={}", CopyWatch::GhostState(actor), static_cast<std::uint32_t>(static_cast<RE::ActorState&>(*actor).flyState)) : std::string{}) + health;
 		}
 
 		// A reference by its id here, or by a spawn id the session knows: our own spawn, or our copy of a friend's
