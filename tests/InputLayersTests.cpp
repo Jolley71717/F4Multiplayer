@@ -34,10 +34,10 @@ TEST("input layers: a held player reads as held, from the game's own bytes")
 {
 	const auto held = Held();
 	const auto masks = InputLayers::MasksOf(held.bytes.data());
-	CHECK_EQ(masks.cachedUser, 0xFFFFFABEu);
-	CHECK_EQ(masks.cachedOther, 0xFFFFFFCDu);
-	CHECK_EQ(masks.forcedUser, 0u);
-	CHECK_EQ(masks.forcedOther, 0u);
+	CHECK(masks.cachedUser == 0xFFFFFABEu);
+	CHECK(masks.cachedOther == 0xFFFFFFCDu);
+	CHECK(masks.forcedUser == 0u);
+	CHECK(masks.forcedOther == 0u);
 	CHECK(!masks.Lets(MOVEMENT));
 	CHECK(masks.Lets(LOOKING));
 	// 4 bytes lower, where CommonLibF4's class has them, the lock's counter is read for the cached mask and the cached other
@@ -57,12 +57,12 @@ TEST("input layers: the locks' words are not masks, and a forced event wins")
 	manager.Put(0x12C, 1);
 	auto masks = InputLayers::MasksOf(manager.bytes.data());
 	CHECK(!masks.Lets(MOVEMENT));
-	CHECK_EQ(masks.forcedOther, 0u);
+	CHECK(masks.forcedOther == 0u);
 	manager.Put(0x120, MOVEMENT);
 	manager.Put(0x124, 0x40);
 	masks = InputLayers::MasksOf(manager.bytes.data());
 	CHECK(masks.Lets(MOVEMENT));
-	CHECK_EQ(masks.forcedOther, 0x40u);
+	CHECK(masks.forcedOther == 0x40u);
 }
 
 TEST("input layers: masks that stay off the layers are told once, a moment's difference never")
