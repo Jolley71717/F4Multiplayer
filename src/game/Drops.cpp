@@ -430,14 +430,14 @@ namespace Drops
 			if (!player || !player->GetParentCell()) {
 				return;
 			}
-			std::vector<DropBook::LooseSeen::Ref> lying;
+			std::vector<DropBook::LooseSeen::Ref> found;
 			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, FIND_RADIUS, [&](RE::TESObjectREFR* a_ref) {
 				if (a_ref && !a_ref->As<RE::Actor>() && DropBook::MayBeOurs(a_ref->IsCreated(), placedPickups.Has(a_ref->GetFormID())) && Lies(a_ref)) {
-					lying.push_back(LyingRef(*player, *a_ref));
+					found.push_back(LyingRef(*player, *a_ref));
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			seenLoose.Opened(lying);
+			seenLoose.Opened(found);
 		}
 
 		// The reference our player's item became: the one the event names, or else (in the Pip-Boy or the console only,
@@ -467,17 +467,17 @@ namespace Drops
 				return nullptr;
 			}
 			std::vector<RE::TESObjectREFR*>       refs;
-			std::vector<DropBook::LooseSeen::Ref> lying;
+			std::vector<DropBook::LooseSeen::Ref> candidates;
 			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, FIND_RADIUS, [&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
 				if (base && base->GetFormID() == a_left.base && DropBook::MayBeOurs(a_ref->IsCreated(), placedPickups.Has(a_ref->GetFormID())) && Loose(a_ref) &&
 					!a_ref->IsDisabled() && !Known(a_ref->GetFormID()) && !OtherSystems(a_ref)) {
 					refs.push_back(a_ref);
-					lying.push_back(LyingRef(*player, *a_ref));
+					candidates.push_back(LyingRef(*player, *a_ref));
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			const auto found = seenLoose.Pick(lying);
+			const auto found = seenLoose.Pick(candidates);
 			if (!found) {
 				return nullptr;
 			}
