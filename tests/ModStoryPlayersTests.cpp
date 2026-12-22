@@ -23,10 +23,22 @@ namespace
 	constexpr std::uint32_t VOICE = 0x01000E00;
 	constexpr std::uint32_t HOSTS = 0xFF001111, BOBS = 0xFF002222, CAROLS = 0xFF003333;
 
+	constexpr std::uint64_t HOST_IDENTITY = 0x1234;
+
+	Server::Options WithHost()
+	{
+		Server::Options options;
+		options.hostIdentity = HOST_IDENTITY;
+		return options;
+	}
+
 	std::uint32_t JoinWithMod(Fixture& a_f, PeerId a_peer, std::string a_name)
 	{
 		auto hello = Fixture::MakeHello(std::move(a_name));
 		hello.plugins = { "Fallout4.esm", "Big.esm" };
+		if (a_peer == HOST) {
+			hello.identity = HOST_IDENTITY;
+		}
 		const auto welcome = a_f.Join(a_peer, hello);
 		REQUIRE(welcome);
 		return welcome->playerId;
@@ -88,7 +100,7 @@ namespace
 
 	struct Three
 	{
-		Fixture       f;
+		Fixture       f{ WithHost() };
 		std::uint32_t host = 0, bob = 0;
 
 		Three()
