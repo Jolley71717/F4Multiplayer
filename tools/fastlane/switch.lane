@@ -83,6 +83,8 @@ aim $S -- the crosshair is on the switch after the friend's other press
 
 step own-press
 need game
+dev pad stick l 0 0 300 -- the pad is plugged in a moment before its first button, or the game misses it
+wait 1
 press $S pad button a -- the builder presses the switch
 wait 3
 dev pad unplug
