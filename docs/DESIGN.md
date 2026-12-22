@@ -4598,7 +4598,7 @@ A few stages take the player's controls with an input layer and a later stage of
 cures nothing: the save keeps the layers (its global data 9, written at +16692C0 and read back at +16696C0). Set beside
 the friend who did it, the taking stage took our player's controls too, and the giving one was judged as a mover, so it
 was skipped for a player who was no longer near, or who joined after it. tools/questscan.ps1 -HoldRows writes the pairs
-(HOLDS) from the scripts, and names every such stage that nothing gives back. Three rules:
+(HOLDS) from the scripts, and names every such stage that nothing gives back. Four rules:
 
 - Where the taking stage is done here, the giving one is set, live or caught up, near or far (`Situation::gives`). None
   of the giving stages moves the player. A player who joins again already stuck is freed by the session's stage, even with later stages of the
@@ -4611,6 +4611,9 @@ was skipped for a player who was no longer near, or who joined after it. tools/q
   reported as any stage, so two things can come early for that friend. Covenant's gate opens during their test (MS17 180), and
   a terminal entry of Faraday's shows (DLC03MQ03 300). Their scene still ends as usual, since the game runs a stage that isn't
   done yet after a later one (TESQuest::SetStage, +66B550).
+- A player who could move for 10 s of play with the taking stage done (`FREE_FOR`) has been given them back without the stage:
+  Covenant's test ended by a fight (MS17 90) unlocks in its end fragment, and 175 never comes. What has the movement off later is
+  something else. A talk's own layer does (+BB0430, ID 2227152), so without this a talk of a minute set 175 and opened the gate.
 - A stage that takes and is never followed by a giving one is the player's own (kOwn): MS02 17, whose script's UnFreeze
   nothing calls. So is BoS202 30, which makes the vertibird's passenger a ghost without fast travel until their own
   flight ends: a friend who followed by the teleport key has no flight to end it.
@@ -4999,6 +5002,9 @@ quest's script took is given back by the scene's end fragment, which runs becaus
 scene). Setting the stage first keeps the order of a game played alone, and the end fragments read it: Eddie Winter's talk starts
 Nick's scene unless 240 is done. Scene.Stop, which sets the same mark, is only the net: a person of the talk is hostile to our player and
 the talk still holds them 5 s after the stage, up to 3 times. If nobody of it is hostile, the talk goes on.
+A quest that also takes the controls (HOLDS) ends the same way: of the five, only MS07c and MS17 have such a talk and such a stage.
+The stop ends a scene and GiveControlsBack sets a stage, so neither does the other's work: Covenant's test unlocks in its end
+fragment, and if it did not, its 175 is set after 60 s, or 4 min with the friend here.
 
 What a talk's end sets is this player's own progress, so a stage of that quest seen done within 3 s of the end is reported, although
 a friend's stage was set just before (SCRIPT_REACTION_WINDOW). The choice the player had not made is lost, as it is in a game

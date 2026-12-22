@@ -31,6 +31,10 @@ namespace HeldControls
 	// No friend is known to have taken them, and the scene that gives them back plays here: the player's own, left to it, but
 	// not for good (a scene saved while a friend's game ran its people may never end here).
 	inline constexpr auto SCENE_AT_MOST = std::chrono::minutes(10);
+	// They could move for this much play with the taking stage done and the giving one not: what the quest took is given back, its
+	// stage or not. Covenant's test ended by a fight (MS17 90) does that: the scene's end fragment unlocks, and 175 never comes. What
+	// holds them later is something else, a talk or a Pip-Boy (a talk's own layer has the movement off, +BB0430, ID 2227152).
+	inline constexpr auto FREE_FOR = std::chrono::seconds(10);
 
 	// What this game has at a poll, for one row.
 	struct Facts
@@ -88,8 +92,13 @@ namespace HeldControls
 				row->seen = true;
 				if (!facts.held) {
 					row->played = row->alone = Clock::duration::zero();  // they can move: nothing is taken, or not yet
+					row->free += gap;
 					continue;
 				}
+				if (row->free >= FREE_FOR) {
+					continue;  // given back already: not the quest's hold
+				}
+				row->free = Clock::duration::zero();
 				bool here = false;
 				if (!row->from.empty()) {
 					if (const std::string name = a_nameOf(row->friendId); !name.empty()) {
@@ -127,6 +136,7 @@ namespace HeldControls
 			bool            seen = false;  // the taking stage has read done
 			Clock::duration played{};      // held this long, in play
 			Clock::duration alone{};       // ... of it in a row with nobody and no scene to give them back
+			Clock::duration free{};        // able to move this long, in play, since the taking stage read done
 		};
 
 		std::array<std::optional<Held>, std::size(StageRules::HOLDS)> held{};
