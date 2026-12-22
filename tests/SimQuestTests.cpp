@@ -2991,7 +2991,6 @@ namespace
 {
 	// Sanctuary (Min01, 0005DEE4) as the game shows it: no objective before 1000. Its 100 puts the settlers in the workshop
 	// and its 230 is Preston's talk over; its people's lines ask for both.
-	constexpr std::uint32_t MIN01 = 0x0005DEE4;
 	Quest SanctuaryFromTheMuseum()
 	{
 		Quest quest;
