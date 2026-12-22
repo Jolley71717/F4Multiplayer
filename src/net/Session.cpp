@@ -65,6 +65,7 @@
 #include "game/FriendBlasts.h"
 #include "game/DeathDrops.h"
 #include "game/KillBlasts.h"
+#include "game/LoadingNotice.h"
 #include "game/LogPace.h"
 #include "game/LooksMenu.h"
 #include "game/MapShare.h"
@@ -141,6 +142,7 @@ namespace Session
 		LinkOutbox::Sessions keptFor;  // the session what worldOut and the quests' outbox keep is for
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
+		std::uint32_t     loadsTold = 0;  // our loads the others were told of (OnLoadStarting)
 		Clock::time_point nextSend{};
 		// The name our hello went out with, or our last rename: the name is looked at once a second while in the
 		// session (with the character check) and sent again (kRename) when it differs, which it does when a joiner
@@ -843,6 +845,11 @@ namespace Session
 					EncounterRuns::OnPlayerReloaded(msg->playerId);  // their encounters' runs we follow end here; ours go again
 				}
 				break;
+			case MessageType::kPlayerLoading:
+				if (const auto msg = Protocol::DecodeLoading(a_data); msg && msg->playerId != localId) {
+					RemotePlayers::SetLoading(*msg);  // their stand-in goes, and the NPCs their game runs are held still (LoadingNotice.h)
+				}
+				break;
 			case MessageType::kExplosion:
 				if (const auto msg = Protocol::DecodeExplosion(a_data)) {
 					WeaponFire::ApplyExplosion(*msg, true);  // a friend's own report: kept from our player with friendly fire off (FriendBlasts)
@@ -894,7 +901,11 @@ namespace Session
 				break;
 			case MessageType::kActivation:
 				if (const auto msg = Protocol::DecodeActivation(a_data)) {
-					WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					if (msg->builder != 0) {
+						WorkshopSync::ApplyBuiltPress(*msg);  // a friend pressed their copy of one of our built pieces
+					} else {
+						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					}
 				}
 				break;
 			case MessageType::kActorDied:
@@ -959,6 +970,7 @@ namespace Session
 			case MessageType::kActorOwners:
 				if (const auto msg = Protocol::DecodeOwners(a_data)) {
 					Spawns::OnOwners(*msg);  // first: NpcSync finds our spawns under the ids granted here
+					WorldSync::BeforeOwners(*msg);  // while NpcSync's table still names who ran each one
 					NpcSync::ApplyOwners(*msg);
 					WorldSync::OnActorOwners(*msg);
 				}
@@ -1016,6 +1028,11 @@ namespace Session
 			case MessageType::kFrameReturned:
 				if (const auto msg = Protocol::DecodeFrameReturn(a_data)) {
 					FrameLoans::OnFrameReturned(*msg);
+				}
+				break;
+			case MessageType::kFrameKit:
+				if (const auto msg = Protocol::DecodeFrameKit(a_data); msg && msg->playerId != localId) {
+					Spawns::OnFrameKit(*msg);
 				}
 				break;
 			case MessageType::kActorStatesRelay:
@@ -1138,6 +1155,11 @@ namespace Session
 			case MessageType::kWorkshopPower:
 				if (const auto msg = Protocol::DecodePowerStates(a_data)) {
 					WorkshopSync::ApplyPower(*msg);
+				}
+				break;
+			case MessageType::kBuiltStates:
+				if (const auto msg = Protocol::DecodeBuiltStates(a_data)) {
+					WorkshopSync::ApplyBuiltStates(*msg);
 				}
 				break;
 			case MessageType::kWorkshopDamage:
@@ -2329,8 +2351,21 @@ namespace Session
 		Puppets::Tick();
 	}
 
+	void OnLoadStarting(std::uint8_t a_kind)
+	{
+		if (!welcomed) {
+			return;
+		}
+		// Only queued: the network thread sends it while our main thread is stopped in the load (ClientConnection::Send).
+		SendOut(Protocol::Encode(Protocol::Loading{ 0, a_kind, sequence }, Protocol::MessageType::kReportLoading), true);
+		++loadsTold;
+		REX::INFO("Session: our game starts {} (our last state before it is {}): the others are told ({} loads told)", LoadingNotice::KindName(a_kind), sequence, loadsTold);
+	}
+
 	void OnBeforeLoad()
 	{
+		// The others first: what follows can take a while, and our states stop here (the load clears our world).
+		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
 		// Only a world the player is in has a character to compare: at the main menu or at boot the engine's ID may be anything.
 		QuestRewards::BeforeLoad(InGame() ? std::optional<std::uint64_t>{ CurrentCharacter() } : std::nullopt);
@@ -2501,7 +2536,7 @@ namespace Session
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
 			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
-		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} ", MainThread::PostedMost()) + (steamMode ? Steam::Describe() : "steam=off");
+		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
 	std::optional<ModDiff::Difference> HostMods()

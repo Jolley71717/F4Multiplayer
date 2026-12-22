@@ -72,6 +72,8 @@ At the step's end, each game's new lines are also checked for `[E]` lines, asser
 | `waitfor <who> <regex> <seconds>` | waits for a new line matching the regex. Each `waitfor` looks past the line the last one found. Never coming is a FAIL and stops the step |
 | `window <who> after <regex>` | narrows that game's window to the lines after the first match. `window <who> reset` widens it again |
 | `coc <who> <cell>` | the console's `coc`, then waits until that game is in the game again |
+| `aim <who> <ref> [tries]` | turns the player to face a reference (a form id, a `$NAME`, or `'name:<text>'`, the nearest loaded one whose name holds it) with the dev channel's `aimat`, the camera on the middle of its 3D, then asks `crosshair <ref>` whether a press would activate it. Each try (default 6) aims a little off the middle. Never on it is RIG: the plan aims wrong, and the rest of the step is not run |
+| `press <who> <ref> <command...>` | a press (`pad button a`, `key 45 100`) made only when `crosshair <ref>` says the crosshair is on that reference. Else it is refused, RIG, naming what the crosshair is on (`aimed at 000022CB door 'Door', not 00002F25 npc 'Nick Valentine'`), and the rest of the step is not run. The press's reply is what `expect reply` reads |
 | `report <who> <regex>` | never fails: how many lines match and the first of them, in the summary's notes |
 | `repeat <n>` ... `endrepeat` | the lines between, n times (inside one step) |
 

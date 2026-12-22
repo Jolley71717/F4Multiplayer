@@ -224,4 +224,29 @@ namespace Papyrus
 	{
 		return CallMethodThen({}, a_object, a_scriptName, a_function, a_create, a_args...);
 	}
+
+	// A script variable of the object by name, a property's too (an auto property keeps its value in "::<name>_var"), or
+	// null. The object's variables hold its types' in turn, the oldest parent's first. Read and written on the main thread,
+	// as the game's own save does.
+	inline RE::BSScript::Variable* Variable(RE::BSScript::Object& a_object, std::string_view a_name)
+	{
+		std::vector<const RE::BSScript::ObjectTypeInfo*> chain;
+		for (const RE::BSScript::ObjectTypeInfo* type = a_object.type.get(); type; type = type->GetParent()) {
+			chain.insert(chain.begin(), type);
+		}
+		const std::string plain{ a_name };
+		const std::string mangled = std::format("::{}_var", a_name);
+		std::uint32_t     offset = 0;
+		for (const auto type : chain) {
+			const auto infos = type->GetVariableIter();
+			for (std::uint32_t i = 0; infos && i < type->GetNumVariables(); ++i) {
+				const char* name = infos[i].name.c_str();
+				if (name && (_stricmp(name, plain.c_str()) == 0 || _stricmp(name, mangled.c_str()) == 0)) {
+					return std::addressof(a_object.variables[offset + i]);
+				}
+			}
+			offset += type->GetNumVariables();
+		}
+		return nullptr;
+	}
 }

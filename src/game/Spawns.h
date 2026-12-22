@@ -10,8 +10,9 @@
 
 // NPCs a game makes at runtime (a random encounter's raiders, an ambush), shared between games (SpawnBook.h): ours go
 // to the server under spawn ids and our game runs them; friends' are placed here as copies, which NpcSync mirrors.
-// Power armor frames a game made at runtime are shared the same way (FrameShare::SharesMade): a friend's is an empty
-// copy of its frame here, standing where their game has it while that is in our sight, and moved by their states.
+// Power armor frames a game made at runtime are shared the same way (FrameShare::SharesMade): a friend's is a copy
+// of its frame here with copies of the pieces their game says it holds (FrameKit.h), standing where their game has it
+// while that is in our sight, and moved by their states.
 // Every id NpcSync and the wire use for one is its spawn id; LocalOf and IdOf turn it into our game's own NPC and back.
 // Main thread only.
 namespace Spawns
@@ -82,6 +83,10 @@ namespace Spawns
 	// game, and our copy is placed there, not where the owner's frame stood as it was lent (SpawnBook::RETURN_HOLD).
 	// False when it says no place, or we know no such spawn.
 	bool GivenBack(const Protocol::FrameReturn& a_return);
+
+	// The pieces on a frame a friend's game made and shares (kFrameKit, FrameKit.h): our copy of it shows them, from now
+	// or as soon as nobody is in it. A kit of a spawn we know nothing of is dropped (the server sends the spawn first).
+	void OnFrameKit(const Protocol::FrameKit& a_kit);
 
 	// A spawn died in another game (kActorDied): our copy, or our own NPC (a friend's believed kill), is killed here.
 	void ApplyDeath(const Protocol::ActorDeath& a_death);

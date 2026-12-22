@@ -1,0 +1,50 @@
+# 1074.plan: the rig recipe of the pull request "a stand-in climbs into power armor without standing still first, and
+# steps out of a frame that keeps its suit". Based on 1047.plan. repro/standin-pa-climb-joined.sh drives each climb: the driver
+# gets into a placed frame by a real E, walks, climbs out with the real E held, and does it again, while the other game's log says
+# whether the stand-in played each climb to its end (set-up by console there, said). One step per side, each with the watcher's
+# engine trace on before the driver's first E.
+# What the fixes leave in the watcher's log:
+#   in:  the furniture start is asked in the set-up's own frame ("climb set up for" then "held for the furniture" at once, no
+#        frame of it standing at the entry point between).
+#   out: every exit step draws the frame's pieces on it at once ("exit stepped (the frame shown, its pieces drawn on it at once)").
+title  Stand-in power armor climb: no upright frames going in, no bare frame stepping out, both sides
+pr     1074
+cell   SanctuaryExt
+restore latest
+timeline both 'RemotePlayers: player .*(climb|stopped climbing|switched at once)|Equipment: climb'
+
+step vm-climbs-host-watches
+need vm 'net status' 'status=joined' rejoin
+dc host enginetrace ring default
+dc host enginetrace only players
+dc host enginetrace on AIProcess_Update3dModel,Actor_Reset3D,Actor_PerformAction
+dc host enginetrace clear
+run repro/standin-pa-climb-joined.sh 1 vm
+expect exit 0 -- every climb of the VM's player was played by the host's stand-in to its end (1: YES, 2: VOID)
+dc host enginetrace off
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in on the host
+expect host has 'EngineTrace: AIProcess_Update3dModel on calls=[1-9]' -- the stand-in's model was rebuilt by its climbs
+expect host within 0.1 'Equipment: climb set up for ([0-9A-F]{8}) ' 'Equipment: climb \1: held for the furniture' -- the host's stand-in was started in its set-up's frame
+expect host count 'Equipment: climb [0-9A-F]{8}: exit stepped \(the frame shown, its pieces drawn on it at once\)' >= 2 -- each climb out of the host's stand-in drew the pieces on the frame at once
+expect host none 'Equipment: climb [0-9A-F]{8}: exit stepped \([^,)]*\):' -- no exit step left the frame bare
+expect host none 'stand-in [0-9A-F]{8} doesn.t climb into its frame' -- no climb in was given up for the switch at once
+report host 'RemotePlayers: player .*(climb|stopped climbing|switched at once)'
+
+step host-climbs-vm-watches
+need vm 'net status' 'status=joined' rejoin
+dc vm enginetrace ring default
+dc vm enginetrace only players
+dc vm enginetrace on AIProcess_Update3dModel,Actor_Reset3D,Actor_PerformAction
+dc vm enginetrace clear
+run repro/standin-pa-climb-joined.sh 1 host
+expect exit 0 -- every climb of the host's player was played by the VM's stand-in to its end (1: YES, 2: VOID)
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in on the VM
+expect vm has 'EngineTrace: AIProcess_Update3dModel on calls=[1-9]' -- the stand-in's model was rebuilt by its climbs
+expect vm within 0.1 'Equipment: climb set up for ([0-9A-F]{8}) ' 'Equipment: climb \1: held for the furniture' -- the VM's stand-in was started in its set-up's frame
+expect vm count 'Equipment: climb [0-9A-F]{8}: exit stepped \(the frame shown, its pieces drawn on it at once\)' >= 2 -- each climb out of the VM's stand-in drew the pieces on the frame at once
+expect vm none 'Equipment: climb [0-9A-F]{8}: exit stepped \([^,)]*\):' -- no exit step left the frame bare
+expect vm none 'stand-in [0-9A-F]{8} doesn.t climb into its frame' -- no climb in was given up for the switch at once
+report vm 'RemotePlayers: player .*(climb|stopped climbing|switched at once)'
