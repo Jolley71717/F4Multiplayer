@@ -597,6 +597,148 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 	Test::Print("  %zu reasons for an unknown stage\n", reasons.size());
 }
 
+TEST("quest classifier: a stage, a scene or a line that takes the player somewhere is told from one that only takes the controls or the screen")
+{
+	std::string error;
+	const auto  fixture = QuestFacts::Parse(R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+scene 07000B00 MyScene 07000800 SF_MyScene -
+scene 07000B01 Starts 07000800 SF_Starts -
+topic 07000C00 07000800 2 17
+info 07000C01 07000C00 TIF_Travels Fragment_End - - -
+info 07000C02 07000C00 TIF_Sets Fragment_End - - -
+info 07000C03 07000C00 TIF_Fades Fragment_End - - -
+info 07000C04 07000C00 TIF_Helper Fragment_End - - -
+dialogue-read
+script MyQuestScript Quest
+type ::Marker_var objectreference
+function - TakeThem
+local ::nonevar None
+i 25 game FastTravel ::nonevar ::Marker_var
+script Fragments:Quests:QF_MyQuest_07000800 Quest
+type ::Marker_var objectreference
+function - Fragment_Stage_0010_Item_00
+local ::nonevar None
+i 25 game FadeOutGame ::nonevar True True 0.0 1.0 False
+function - Fragment_Stage_0020_Item_00
+local ::nonevar None
+i 25 game FadeOutGame ::nonevar True True 0.0 1.0 False
+i 25 game FastTravel ::nonevar ::Marker_var
+function - Fragment_Stage_0030_Item_00
+local ::temp0 actor
+local ::nonevar None
+i 25 game DisablePlayerControls ::nonevar
+i 25 game GetPlayer ::temp0
+i 23 MoveTo ::temp0 ::nonevar ::Marker_var 0.0 0.0 0.0 True
+script SF_MyScene Scene
+type ::Marker_var objectreference
+function - Fragment_End
+local ::temp0 actor
+local ::nonevar None
+i 25 game GetPlayer ::temp0
+i 23 MoveTo ::temp0 ::nonevar ::Marker_var 0.0 0.0 0.0 True
+script SF_Starts Scene
+type ::MyScene_var scene
+function - Fragment_End
+local ::nonevar None
+i 23 Start ::MyScene_var ::nonevar
+script TIF_Travels TopicInfo
+type ::Marker_var objectreference
+function - Fragment_End
+local ::nonevar None
+i 25 game FastTravel ::nonevar ::Marker_var
+script TIF_Sets TopicInfo
+function - Fragment_End
+local ::temp0 quest
+local ::nonevar None
+i 23 GetOwningQuest self ::temp0
+i 23 SetStage ::temp0 ::nonevar 20
+script TIF_Fades TopicInfo
+function - Fragment_End
+local ::nonevar None
+i 25 game FadeOutGame ::nonevar True True 0.0 1.0 False
+script TIF_Helper TopicInfo
+function - Fragment_End
+local kmyQuest MyQuestScript
+local ::nonevar None
+i 23 TakeThem kmyQuest ::nonevar
+)",
+		error);
+	if (!fixture) {
+		Test::Fail(__FILE__, __LINE__, error);
+		return;
+	}
+	Classifier classifier{ fixture->world };
+	CHECK(classifier.Judge(0x07000800, 10).moves);
+	CHECK(!classifier.Judge(0x07000800, 10).travels);
+	CHECK(classifier.Judge(0x07000800, 20).travels.value_or("").ends_with("FastTravel Marker"));
+	CHECK(classifier.Judge(0x07000800, 30).moves.value_or("").ends_with("DisablePlayerControls"));  // questscan's: the first thing found
+	CHECK(classifier.Judge(0x07000800, 30).travels.value_or("").ends_with("MoveTo Marker"));
+	CHECK(classifier.JudgeScene(0x07000B00).travels);
+	CHECK(!classifier.JudgeScene(0x07000B01).travels);  // the scene it starts moves them, and is listed itself
+	CHECK(classifier.JudgeLine(0x07000C01).travels);
+	CHECK(!classifier.JudgeLine(0x07000C02).travels);  // its stage does, which a friend's game is given
+	CHECK(!classifier.JudgeLine(0x07000C03).travels);
+	CHECK(classifier.JudgeLine(0x07000C04).travels.value_or("").ends_with("FastTravel Marker"));  // through its quest's script
+}
+
+TEST("quest classifier: the installed game's scenes and lines that take the player somewhere with no stage doing it, listed (skipped without the game)")
+{
+	std::string why;
+	auto        in = LoadOrder(why);
+	if (!in) {
+		Test::Print("  skipped: %s\n", why.c_str());
+		return;
+	}
+	const auto [masters, mods] = Judged(*in);
+	auto all = masters;
+	all.insert(all.end(), mods.begin(), mods.end());
+	for (const auto& [form, q] : in->quests) {
+		if (MasterKey(form) >> 24 > 3 && QuestFilter::IsUntypedStory(q.untyped)) {
+			all.push_back(form);  // Vault 88's
+		}
+	}
+	in->shaped.Read(all);
+	const std::set<Form> shared(masters.begin(), masters.end());
+	const auto&          world = in->shaped.world;
+	Classifier           classifier{ world };
+	std::ofstream        report{ *SourceTree::Root() / "build" / "questfacts" / "game" / "travels.txt" };
+	std::size_t          ours = 0, others = 0, unknown = 0;
+	const auto           note = [&](const char* a_what, Form a_form, Form a_quest, const QuestClassifier::Talk& a_talk) {
+		if (a_talk.effects.unknown) {
+			unknown += shared.contains(a_quest);
+		}
+		if (!a_talk.travels) {
+			return;
+		}
+		++(shared.contains(a_quest) ? ours : others);
+		const auto* q = world.QuestOf(a_quest);
+		report << std::format("{} {} {:08X} of {:08X} {}: {}; sets", shared.contains(a_quest) ? "shared" : "not-shared", a_what, a_form, a_quest, q ? q->editorId : "?", *a_talk.travels);
+		for (const auto& [quest, stage] : a_talk.sets) {
+			report << std::format(" {:08X}:{}", quest, stage);
+		}
+		report << "\n";
+	};
+	for (const auto& [form, scene] : world.scenes) {
+		note("scene", form, scene.quest, classifier.JudgeScene(form));
+	}
+	for (const auto& [form, info] : world.infos) {
+		note("line", form, info.quest, classifier.JudgeLine(form));
+	}
+	for (const auto form : all) {
+		for (const int stage : in->quests.at(form).stages) {
+			const auto v = classifier.Judge(form, stage);
+			if (v.travels) {
+				report << std::format("stage {:08X} {} {}: {}\n", form, world.quests.at(form).editorId, stage, *v.travels);
+			}
+			if (MasterKey(form) >> 24 > 3) {
+				report << std::format("story {:08X} {} {}: {}\n", form, world.quests.at(form).editorId, stage, QuestClassifierReport::Words(v));
+			}
+		}
+	}
+	Test::Print("  %zu scenes and lines of shared quests, %zu of others; %zu of the shared quests' could not be told\n", ours, others, unknown);
+}
+
 TEST("scene classifier: NPCs alone speak only when every speaker is told: one filled from another alias may be the player, so the scene and its stage are unknown")
 {
 	std::string error;

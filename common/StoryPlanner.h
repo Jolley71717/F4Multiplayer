@@ -1,0 +1,332 @@
+#pragma once
+
+#include "CoopRules.h"
+#include "QuestClassifier.h"
+#include "StoryBook.h"
+#include "StoryWire.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The host's plan of the quest mods' stories (docs/MOD-QUEST-SHARING.md): which quests the session shares, and what each of
+// their stages, scenes and lines needs of a friend's game, from the quest classifier's verdicts with the co-op rules files
+// (common/CoopRules.h) laid over them. Free of the game: src/game/StoryShare.cpp feeds it.
+namespace StoryPlanner
+{
+	using QuestFacts::Form;
+
+	// The words of a rules file this mod acts on. The others are read, said not to be supported yet, and left out.
+	inline constexpr CoopRules::Support SUPPORTED{ CoopRules::Word::kShare, CoopRules::Word::kDontShare, CoopRules::Word::kOwnChoice, CoopRules::Word::kEveryoneMoves,
+		CoopRules::Word::kOnlyDoer, CoopRules::Word::kNoMove, CoopRules::Word::kHostile, CoopRules::Word::kNotHostile, CoopRules::Word::kAnyOrder };
+
+	// A hash of what a quest is, equal in two games only if their files of it are (FNV-1a, 64 bits).
+	class Hash
+	{
+	public:
+		void Bytes(const void* a_data, std::size_t a_size)
+		{
+			const auto bytes = static_cast<const unsigned char*>(a_data);
+			for (std::size_t k = 0; k < a_size; ++k) {
+				_value = (_value ^ bytes[k]) * 0x100000001B3ull;
+			}
+		}
+		void Number(std::uint64_t a_value) { Bytes(&a_value, sizeof(a_value)); }
+		void Text(std::string_view a_text)
+		{
+			Number(a_text.size());
+			for (const char c : a_text) {
+				const char lower = CoopRules::Detail::Lower(c);  // the game's string pool keeps whichever case came first
+				Bytes(&lower, 1);
+			}
+		}
+		std::uint64_t Value() const { return _value; }
+
+	private:
+		std::uint64_t _value = 0xCBF29CE484222325ull;
+	};
+
+	// A quest of the load order. Every one of them, so a rule can name one the classifier's rule left out.
+	struct Quest
+	{
+		Form                       form = 0;
+		std::string                plugin;
+		std::uint32_t              local = 0;
+		std::string                editorId;
+		bool                       story = false;  // the rule takes it for a story
+		std::vector<std::uint16_t> stages;
+		std::uint64_t              fingerprint = 0;
+	};
+
+	// A scene or a line of a quest, with what its own script does to the player.
+	struct Talk
+	{
+		Form                       form = 0;
+		Form                       quest = 0;
+		std::vector<Form>          scenes;  // a line: those it is said in
+		bool                       line = false;
+		std::string                editorId;
+		std::optional<std::string> travels;
+	};
+
+	// One plugin's rules, its own file's or ours, in load order.
+	struct Rules
+	{
+		std::string                  plugin;
+		std::vector<std::string>     masters;
+		std::string                  from;  // whose file, for the log
+		std::vector<CoopRules::Rule> list;
+	};
+
+	struct Inputs
+	{
+		const std::vector<Quest>*                                     quests = nullptr;
+		const std::vector<Talk>*                                      talks = nullptr;
+		const std::vector<Rules>*                                     rules = nullptr;
+		std::function<QuestClassifier::Verdict(Form, std::uint16_t)>  judge;
+		// A faction by its ID within a plugin or by its editor ID (a plugin's own first); none if there is no such one.
+		std::function<std::optional<Form>(const CoopRules::Record&, std::string_view)> faction;
+		std::function<std::string(Form)>                              pluginId;  // "Plugin.esm 0012AB", for the log
+	};
+
+	struct Plan
+	{
+		std::vector<Protocol::StoryQuest> quests;  // numbered, `plan` left 0
+		std::vector<std::string>          notes;   // for the log
+	};
+
+	namespace Detail
+	{
+		using CoopRules::PartKind;
+		using CoopRules::Record;
+		using CoopRules::Rule;
+		using CoopRules::Word;
+
+		// A rule as laid over one quest: with the file it came from.
+		struct Laid
+		{
+			std::vector<Rule>         rules;
+			std::vector<const Rules*> from;
+
+			const Rules* From(const Rule* a_rule) const { return from[static_cast<std::size_t>(a_rule - rules.data())]; }
+		};
+
+		inline bool Names(const Record& a_record, std::string_view a_own, std::string_view a_plugin, std::uint32_t a_local, std::string_view a_editorId)
+		{
+			if (!CoopRules::Detail::Same(a_record.plugin.empty() ? a_own : std::string_view{ a_record.plugin }, a_plugin)) {
+				return false;
+			}
+			return a_record.local ? *a_record.local == a_local : CoopRules::Detail::Same(a_record.editorId, a_editorId);
+		}
+
+		inline const Rule* Of(const std::vector<const Rule*>& a_rules, CoopRules::Group a_group)
+		{
+			const auto it = std::ranges::find_if(a_rules, [&](const Rule* r) { return CoopRules::InfoOf(r->word).group == a_group; });
+			return it == a_rules.end() ? nullptr : *it;
+		}
+
+		inline std::string Said(const Rule& a_rule, const Rules& a_from)
+		{
+			return std::format("{} line {}: {}{}", a_from.from, a_rule.line, CoopRules::InfoOf(a_rule.word).name, a_rule.reason.empty() ? "" : " (" + a_rule.reason + ")");
+		}
+	}
+
+	inline Plan Make(const Inputs& a_in)
+	{
+		using namespace Detail;
+		using CoopRules::Group;
+		Plan       plan;
+		const auto note = [&](std::string a_text) { plan.notes.push_back(std::move(a_text)); };
+
+		// Each rule to its quest. A quest's own plugin's rules come first, so another plugin's win between equals.
+		std::vector<Laid> laid(a_in.quests->size());
+		for (const bool own : { true, false }) {
+			for (const auto& file : *a_in.rules) {
+				for (const auto& rule : file.list) {
+					const bool others = !rule.quest.plugin.empty() && !CoopRules::Detail::Same(rule.quest.plugin, file.plugin);
+					if (others == own) {
+						continue;
+					}
+					if (others && std::ranges::none_of(file.masters, [&](const std::string& m) { return CoopRules::Detail::Same(m, rule.quest.plugin); })) {
+						note(std::format("{} left out: {} is no master of {}", Said(rule, file), rule.quest.plugin, file.plugin));
+						continue;
+					}
+					const auto it = std::ranges::find_if(*a_in.quests, [&](const Quest& q) { return Names(rule.quest, file.plugin, q.plugin, q.local, q.editorId); });
+					if (it == a_in.quests->end()) {
+						note(std::format("{} left out: no such quest", Said(rule, file)));
+						continue;
+					}
+					if (!StoryBook::MayHold(it->plugin)) {
+						note(std::format("{} left out: {}'s quests go by this mod's own rows", Said(rule, file), it->plugin));
+						continue;
+					}
+					if (rule.part.kind == PartKind::kStages && std::ranges::none_of(it->stages, [&](std::uint16_t s) { return CoopRules::OnStage(rule.part, s); })) {
+						note(std::format("{} left out: {} has no such stage", Said(rule, file), it->editorId));
+						continue;
+					}
+					if (others) {
+						note(std::format("{}, laid over {}'s quest {}", Said(rule, file), it->plugin, it->editorId));
+					}
+					auto& l = laid[static_cast<std::size_t>(it - a_in.quests->begin())];
+					l.rules.push_back(rule);
+					l.from.push_back(&file);
+				}
+			}
+		}
+
+		std::size_t left = 0;
+		for (std::size_t k = 0; k < a_in.quests->size(); ++k) {
+			const auto& quest = (*a_in.quests)[k];
+			const auto& rules = laid[k];
+			if (!StoryBook::MayHold(quest.plugin) || quest.stages.empty()) {
+				continue;
+			}
+			const auto  whole = CoopRules::Counting(rules.rules, [](const Rule& r) { return r.part.kind == PartKind::kAll; });
+			const auto* sharing = Of(whole, Group::kSharing);
+			const auto  name = std::format("{} {}", quest.plugin, quest.editorId.empty() ? std::format("{:06X}", quest.local) : quest.editorId);
+			const bool  shares = sharing ? sharing->word == Word::kShare : quest.story;
+			if (sharing && shares != quest.story) {
+				note(std::format("{} {} by {}", name, shares ? "is shared" : "is not shared", Said(*sharing, *rules.From(sharing))));
+			}
+			if (!shares) {
+				if (!rules.rules.empty() && !sharing) {
+					note(std::format("{} isn't shared, so its {} rule(s) do nothing", name, rules.rules.size()));
+				}
+				continue;
+			}
+			if (plan.quests.size() == Protocol::MAX_STORY_QUESTS) {
+				++left;
+				continue;
+			}
+			Protocol::StoryQuest out;
+			out.quest = quest.form;
+			out.fingerprint = quest.fingerprint;
+			out.flags = std::ranges::any_of(whole, [](const Rule* r) { return r->word == Word::kAnyOrder; }) ? Protocol::StoryQuest::kAnyOrder : std::uint8_t{ 0 };
+
+			auto stages = quest.stages;
+			std::ranges::sort(stages);
+			stages.erase(std::ranges::unique(stages).begin(), stages.end());
+			for (const auto stage : stages) {
+				Protocol::StoryStage s;
+				s.stage = stage;
+				const auto verdict = a_in.judge(quest.form, stage);
+				if (verdict.travels) {
+					s.flags |= Protocol::StoryStage::kMoves;
+				} else if (verdict.moves) {
+					s.flags |= Protocol::StoryStage::kTakes;
+				}
+				for (const auto& row : verdict.hostile) {
+					if (row.faction && std::ranges::find(s.factions, row.faction) == s.factions.end() && s.factions.size() < Protocol::MAX_STORY_FACTIONS) {
+						s.factions.push_back(row.faction);
+					}
+				}
+				s.waits = static_cast<std::uint16_t>(std::clamp<int>(verdict.wait, 0, 65535));
+				const auto counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
+				const auto said = [&](const Rule& r) { return std::format("{} stage {}: {}", name, stage, Said(r, *rules.From(&r))); };
+				bool       ruled = false;  // a file says what it does, where the classifier couldn't
+				if (const auto* r = Of(counting, Group::kMoving)) {
+					ruled = true;
+					constexpr std::uint8_t GUARDS = Protocol::StoryStage::kMoves | Protocol::StoryStage::kTakes;
+					if (r->word == Word::kEveryoneMoves) {
+						s.flags = static_cast<std::uint8_t>((s.flags & ~GUARDS) | Protocol::StoryStage::kMoves);
+						s.warn = static_cast<std::uint8_t>(r->warn.value_or(s.warn));
+					} else if (r->word == Word::kNoMove) {
+						s.flags = static_cast<std::uint8_t>(s.flags & ~GUARDS);
+						note(said(*r) + ", so nobody is warned of it");
+					} else {
+						s.flags = static_cast<std::uint8_t>((s.flags & ~GUARDS) | Protocol::StoryStage::kOnlyDoer);
+						note(said(*r) + ", so the others' games run nothing of it");
+					}
+				}
+				if (const auto* r = Of(counting, Group::kFighting)) {
+					if (r->word == Word::kNotHostile) {
+						s.factions.clear();
+						note(said(*r) + ", so it waits for nobody");
+					} else {
+						if (r->whenQuest.Named()) {
+							note(said(*r) + ": when= isn't supported yet, so it always waits");
+						}
+						const auto faction = r->faction.Named() ? a_in.faction(r->faction, rules.From(r)->plugin) : std::nullopt;
+						if (faction && std::ranges::find(s.factions, *faction) == s.factions.end() && s.factions.size() < Protocol::MAX_STORY_FACTIONS) {
+							s.factions.push_back(*faction);
+						} else if (r->faction.Named() && !faction) {
+							note(said(*r) + ": no such faction (name it by its plugin and ID)");
+						}
+					}
+				} else if (verdict.hostileChain && s.factions.empty()) {
+					note(std::format("{} stage {} turns a faction on the player that can't be named ({}): it waits for nobody", name, stage, *verdict.hostileChain));
+				}
+				if (!s.factions.empty()) {
+					s.flags |= Protocol::StoryStage::kHostile;
+				}
+				// "share" on the stage takes back a wider rule; on the quest it says nothing of the stage
+				if (const auto* r = Of(counting, Group::kSharing); r && r->word != Word::kShare && r->part.kind != PartKind::kAll) {
+					s.flags |= Protocol::StoryStage::kOwnChoice;
+				} else if (r && r->word == Word::kOwnChoice) {
+					s.flags |= Protocol::StoryStage::kOwnChoice;
+				}
+				if (verdict.unknown && !ruled) {
+					s.flags |= Protocol::StoryStage::kUnreadable;
+					note(std::format("{} stage {} can't be read in full, so it is shared as a plain one: {}", name, stage, verdict.why));
+				}
+				if ((s.flags != 0 || s.waits != 0) && out.stages.size() < Protocol::MAX_STORY_STAGES) {
+					out.stages.push_back(std::move(s));
+				}
+			}
+
+			for (const auto& talk : *a_in.talks) {
+				if (talk.quest != quest.form) {
+					continue;
+				}
+				const auto id = a_in.pluginId(talk.form);  // "Plugin.esm 0012AB"
+				const auto applies = [&](const Rule& r) {
+					if (r.part.kind == PartKind::kAll) {
+						return true;
+					}
+					if (r.part.kind == PartKind::kStages) {
+						return false;
+					}
+					const auto& own = r.part.talk.plugin.empty() ? quest.plugin : r.part.talk.plugin;
+					const auto  is = [&](Form a_form, std::string_view a_editorId) {
+						if (!r.part.talk.local) {
+							return !a_editorId.empty() && CoopRules::Detail::Same(a_editorId, r.part.talk.editorId);
+						}
+						return CoopRules::Detail::Same(a_in.pluginId(a_form), std::format("{} {:06X}", own, *r.part.talk.local));
+					};
+					if (r.part.kind == PartKind::kLine) {
+						return talk.line && is(talk.form, {});
+					}
+					return talk.line ? std::ranges::any_of(talk.scenes, [&](Form s) {
+						const auto scene = std::ranges::find_if(*a_in.talks, [&](const Talk& t) { return t.form == s && !t.line; });
+						return is(s, scene == a_in.talks->end() ? std::string_view{} : std::string_view{ scene->editorId });
+					}) :
+					                   is(talk.form, talk.editorId);
+				};
+				const auto  counting = CoopRules::Counting(rules.rules, applies);
+				const auto* r = Of(counting, Group::kMoving);
+				// "everyone-moves" on the whole quest names no scene or line that moves anyone: only those that do
+				const bool moves = r && !(r->part.kind == PartKind::kAll && r->word == Word::kEveryoneMoves) ? r->word == Word::kEveryoneMoves : talk.travels.has_value();
+				if (r && !moves && talk.travels) {
+					note(std::format("{} {} {}: {}, so nobody goes with the player it moves", name, talk.line ? "line" : "scene", id, Said(*r, *rules.From(r))));
+				}
+				if (moves && out.talks.size() < Protocol::MAX_STORY_TALKS) {
+					out.talks.push_back({ talk.form, talk.line, static_cast<std::uint8_t>(r ? r->warn.value_or(10) : 10) });
+				}
+			}
+			plan.quests.push_back(std::move(out));
+		}
+		if (left) {
+			note(std::format("{} more quest(s) than a plan holds ({}) are not shared", left, Protocol::MAX_STORY_QUESTS));
+		}
+		for (std::size_t k = 0; k < plan.quests.size(); ++k) {
+			plan.quests[k].index = static_cast<std::uint16_t>(k);
+			plan.quests[k].count = static_cast<std::uint16_t>(plan.quests.size());
+		}
+		return plan;
+	}
+}

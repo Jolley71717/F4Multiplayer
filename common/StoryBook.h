@@ -1,0 +1,82 @@
+#pragma once
+
+#include "StageAuthority.h"
+#include "StoryWire.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+// The server's copy of the host's plan of quest mods' stories (docs/MOD-QUEST-SHARING.md): kept for those who join later,
+// and what lets a stage of another plugin's quest through (StageAuthority takes none without it). Only the host's game's
+// plan is taken. The quests with hand rows are never in one: those go by their rows, whatever a plan says.
+class StoryBook
+{
+public:
+	enum class Took : std::uint8_t
+	{
+		kYes,
+		kNotHost,
+		kHandRows,  // a quest of the four masters the hand tables cover
+		kOrder,     // not the next of its plan
+	};
+
+	static constexpr std::string_view Why(Took a_took)
+	{
+		return a_took == Took::kNotHost ? "only the host's game shares a plan" : a_took == Took::kHandRows ? "a quest the hand rows cover" : "out of order";
+	}
+
+	// Whether a plan may hold a quest of this plugin.
+	static bool MayHold(std::string_view a_plugin) { return !a_plugin.empty() && !StageRules::FileOf(a_plugin); }
+
+	Took Take(const Protocol::StoryQuest& a_quest, std::string_view a_plugin, bool a_fromHost)
+	{
+		if (!a_fromHost) {
+			return Took::kNotHost;
+		}
+		if (a_quest.count == 0) {
+			_quests.clear();
+			_plan = a_quest.plan;
+			return Took::kYes;
+		}
+		if (!MayHold(a_plugin)) {
+			return Took::kHandRows;
+		}
+		if (a_quest.index == 0) {
+			_quests.clear();
+			_plan = a_quest.plan;
+		}
+		if (a_quest.plan != _plan || a_quest.index != _quests.size() || (!_quests.empty() && a_quest.count != _quests.front().count)) {
+			return Took::kOrder;
+		}
+		_quests.push_back(a_quest);
+		return Took::kYes;
+	}
+
+	const Protocol::StoryQuest* Find(std::uint32_t a_quest) const
+	{
+		const auto it = std::ranges::find(_quests, a_quest, &Protocol::StoryQuest::quest);
+		return it == _quests.end() ? nullptr : &*it;
+	}
+
+	// A stage a game reports: StageAuthority's judgement, but for a planned quest's.
+	StageAuthority::Refusal Judge(std::uint32_t a_id, const StageAuthority::Quest& a_quest, std::uint16_t a_stage, bool a_fromHost) const
+	{
+		const auto refusal = StageAuthority::Judge(a_quest, a_stage, a_fromHost);
+		return refusal == StageAuthority::Refusal::kNotOfficial && Find(a_id) ? StageAuthority::Refusal::kNone : refusal;
+	}
+
+	// A move is relayed only if the plan says that scene or line makes one.
+	bool TakesMove(const Protocol::StoryMove& a_move) const
+	{
+		const auto* quest = Find(a_move.quest);
+		return quest && std::ranges::contains(quest->talks, a_move.source, &Protocol::StoryTalk::form);
+	}
+
+	const std::vector<Protocol::StoryQuest>& Quests() const { return _quests; }
+
+private:
+	std::uint32_t                     _plan = 0;
+	std::vector<Protocol::StoryQuest> _quests;
+};

@@ -61,6 +61,9 @@ namespace QuestClassifier
 	struct Verdict
 	{
 		std::optional<std::string> moves;         // how it moves the player (a MoveTo on them, a fade out, their controls taken, a door), or none
+		// how it takes the player somewhere else (a MoveTo on them, a script's fast travel, a door), or none: a stage whose moves
+		// is set and this isn't takes the controls or the screen, and leaves the player where they stand
+		std::optional<std::string> travels;
 		std::uint8_t               wait = 0;      // tenths of a second its fragment waits (Utility.Wait, 2 s for each MoveTo of the player), at most 255
 		std::optional<std::string> hostileChain;  // how it first turns a faction on the player, or none
 		std::vector<HostileRow>    hostile;       // the factions it turns (none when the chain's could not be named)
@@ -89,6 +92,10 @@ namespace QuestClassifier
 		// they name, through the functions they call; not the stages those set in turn (each stage's own verdict says)
 		std::vector<std::pair<Form, int>> sets;
 		bool                              unnamed = false;  // a SetStage whose quest or stage is no literal it could name
+		// how its own fragments take the player somewhere else, themselves or through the functions they call, with no stage and
+		// no other scene between: a friend's game never runs it, whatever stages are shared. A line's own, and a scene's own
+		// without its lines'
+		std::optional<std::string> travels;
 	};
 
 	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a

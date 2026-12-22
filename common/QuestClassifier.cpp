@@ -354,7 +354,9 @@ namespace QuestClassifier
 		}
 
 		// MoveScan.Direct: what a function's own code does to the player that moves them, or none
-		std::optional<std::string> MovesDirect(const Code& a_code)
+		// a_travels: only what takes them somewhere else, and a script's fast travel too (questscan's Direct doesn't know that
+		// one, and MovesDirect is held to it)
+		std::optional<std::string> PlayerDirect(const Code& a_code, bool a_travels)
 		{
 			std::set<std::string, QuestFacts::CaseLess> players;
 			ByName<std::string>                         doors;  // a variable holding a door read out of a door's alias or property: that name
@@ -373,10 +375,13 @@ namespace QuestClassifier
 					doors.erase(a[2]);
 					continue;
 				}
-				if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "FadeOutGame") && a.size() > 3 && Is(a[3], "True")) {
+				if (a_travels && i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && (Is(a[1], "FastTravel") || Is(a[1], "FastTravelToLocation"))) {
+					return "FastTravel " + Bare(a.size() > 3 ? a[3] : std::string{});
+				}
+				if (!a_travels && i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "FadeOutGame") && a.size() > 3 && Is(a[3], "True")) {
 					return "FadeOutGame";
 				}
-				if (i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "DisablePlayerControls") && (a.size() <= 3 || Is(a[3], "True"))) {
+				if (!a_travels && i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "game") && Is(a[1], "DisablePlayerControls") && (a.size() <= 3 || Is(a[3], "True"))) {
 					return "DisablePlayerControls";
 				}
 				if ((i.op == Pex::kAssign || i.op == Pex::kCast) && a.size() > 1) {
@@ -412,10 +417,10 @@ namespace QuestClassifier
 				if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) {
 					return "MoveTo " + Bare(a.size() > 3 ? a[3] : std::string{});
 				}
-				if (Is(m, "DisablePlayerControls") && (a.size() <= 3 || Is(a[3], "True"))) {
+				if (!a_travels && Is(m, "DisablePlayerControls") && (a.size() <= 3 || Is(a[3], "True"))) {
 					return "DisablePlayerControls";
 				}
-				if (Is(m, "EnableMovement") && a.size() > 3 && Is(a[3], "False")) {
+				if (!a_travels && Is(m, "EnableMovement") && a.size() > 3 && Is(a[3], "False")) {
 					return "EnableMovement(false)";
 				}
 				if (Is(m, "Activate") && a.size() > 3 && player(a[3])) {
@@ -433,6 +438,9 @@ namespace QuestClassifier
 			}
 			return std::nullopt;
 		}
+
+		std::optional<std::string> MovesDirect(const Code& a_code) { return PlayerDirect(a_code, false); }
+		std::optional<std::string> TravelsDirect(const Code& a_code) { return PlayerDirect(a_code, true); }
 
 		// SafeScan.HostileCalls: each call that makes the player a faction's enemy, in order, with its instruction
 		std::vector<std::pair<std::string, const Instr*>> HostileCalls(const Code& a_code)
@@ -1330,6 +1338,8 @@ namespace QuestClassifier
 		};
 
 		Walk moves{ *this, MovesDirect, true };
+		Walk travels{ *this, TravelsDirect, true };
+		Walk ownTravels{ .c = *this, .direct = TravelsDirect, .follow = false };  // a scene's or a line's own: through no stage and no other scene
 		Walk hostile{ *this, HostileDirect };
 		Walk hostileInScenes{ *this, HostileDirect, true };  // asked when the first finds none: questscan's follows no scene
 
@@ -1640,6 +1650,10 @@ namespace QuestClassifier
 		c.Begin(std::format("{:08X} stage {}", a_quest, a_stage));
 		verdict.leftOut = a_stage == 0 && std::ranges::find(quest->startup, 0) == quest->startup.end();
 		verdict.moves = _impl->moves.Stage(*quest, a_stage);
+		verdict.travels = c.travels.Stage(*quest, a_stage);
+		if (!verdict.moves && c.world.valuesRead) {
+			verdict.moves = verdict.travels;  // a script's fast travel, which questscan's walk doesn't know
+		}
 		double seconds = 0;
 		if (const auto it = quest->fragments.find(a_stage); it != quest->fragments.end()) {
 			for (const auto* f : it->second) {
@@ -1674,6 +1688,8 @@ namespace QuestClassifier
 			talk.unnamed = true;  // stages of no quest
 		}
 		c.SetsOf(scene->script, scene->functions, quest, "the scene " + Named(*scene), talk);
+		seen.clear();
+		talk.travels = c.ownTravels.Fragments(scene->script, scene->functions, quest, "the scene " + Named(*scene), seen);
 		c.Finish(talk.effects);
 		return talk;
 	}
@@ -1703,6 +1719,10 @@ namespace QuestClassifier
 				talk.unnamed = true;  // stages of no quest
 			}
 			c.SetsOf(line->script, line->functions, quest, std::format("the line {:08X}", line->form), talk);
+			if (!talk.travels) {
+				seen.clear();
+				talk.travels = c.ownTravels.Fragments(line->script, line->functions, quest, std::format("the line {:08X}", line->form), seen);
+			}
 		}
 		c.Finish(talk.effects);
 		return talk;

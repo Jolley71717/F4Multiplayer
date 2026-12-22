@@ -1,0 +1,449 @@
+#include "Test.h"
+
+#include "FormTranslate.h"
+#include "StoryBook.h"
+#include "StoryPlanner.h"
+#include "StoryWire.h"
+#include "game/StoryRules.h"
+
+#include <map>
+#include <string>
+#include <vector>
+
+// The stories of quest mods, shared (docs/MOD-QUEST-SHARING.md): the plan the host makes, what the server takes, and how a
+// friend's game goes along. The quests and scripts here are made up.
+
+namespace
+{
+	using namespace StoryRules;
+	using Protocol::StoryMove;
+	using Protocol::StoryQuest;
+	using Protocol::StoryStage;
+	using Protocol::StoryStep;
+	using QuestFacts::Form;
+
+	const Clock::time_point T0{ std::chrono::hours{ 1 } };
+
+	// ---- the plan ------------------------------------------------------------------------------------------------------
+
+	struct World
+	{
+		std::vector<StoryPlanner::Quest>                                         quests;
+		std::vector<StoryPlanner::Talk>                                          talks;
+		std::vector<StoryPlanner::Rules>                                         rules;
+		std::map<std::pair<Form, std::uint16_t>, QuestClassifier::Verdict>       verdicts;
+
+		void Rule(std::string_view a_plugin, std::string_view a_lines, std::vector<std::string> a_masters = {})
+		{
+			const auto file = CoopRules::Parse(std::string{ "coop-rules 1\ngame fallout4\nplugin \"" } + std::string{ a_plugin } + "\"\n" + std::string{ a_lines }, "fallout4", a_plugin,
+				StoryPlanner::SUPPORTED);
+			CHECK(!file.refused);
+			CHECK(file.mistakeCount == 0);
+			rules.push_back({ std::string{ a_plugin }, std::move(a_masters), "the test's file", file.rules });
+		}
+
+		StoryPlanner::Plan Make() const
+		{
+			return StoryPlanner::Make({ &quests, &talks, &rules,
+				[&](Form f, std::uint16_t s) {
+					const auto it = verdicts.find({ f, s });
+					return it == verdicts.end() ? QuestClassifier::Verdict{} : it->second;
+				},
+				[](const CoopRules::Record& r, std::string_view) -> std::optional<Form> { return r.editorId == "Gone" ? std::nullopt : std::optional<Form>{ r.local.value_or(0x05000F00) }; },
+				[](Form f) { return std::format("Big.esm {:06X}", f & 0xFFFFFF); } });
+		}
+	};
+
+	World Big()
+	{
+		World w;
+		w.quests = {
+			{ 0x0001F25E, "Fallout4.esm", 0x01F25E, "MQ104", true, { 10, 20 }, 1 },
+			{ 0x05000800, "Big.esm", 0x800, "BG_Main01", true, { 0, 10, 20, 30, 40, 50 }, 2 },
+			{ 0x05000801, "Big.esm", 0x801, "BG_Radio", false, { 10 }, 3 },
+			{ 0x06000800, "Patch.esp", 0x800, "PA_Side", false, { 10 }, 4 },
+		};
+		w.verdicts[{ 0x05000800, 10 }].moves = "MoveTo";
+		w.verdicts[{ 0x05000800, 10 }].travels = "MoveTo";
+		w.verdicts[{ 0x05000800, 10 }].wait = 35;
+		w.verdicts[{ 0x05000800, 20 }].moves = "DisablePlayerControls";
+		w.verdicts[{ 0x05000800, 30 }].hostileChain = "SetEnemy X";
+		w.verdicts[{ 0x05000800, 30 }].hostile = { { 0x05000A00, QuestClassifier::HostileCall::kSetEnemy, QuestClassifier::HostileHow::kProperty, true } };
+		w.verdicts[{ 0x05000800, 40 }].unknown = true;
+		w.verdicts[{ 0x05000800, 40 }].why = "a script that could not be read";
+		w.talks = {
+			{ 0x05000B00, 0x05000800, {}, false, "BG_Scene", "MoveTo" },
+			{ 0x05000C00, 0x05000800, { 0x05000B00 }, true, "", "FastTravel" },
+			{ 0x05000C01, 0x05000800, {}, true, "", std::nullopt },
+		};
+		return w;
+	}
+
+	const StoryStage* At(const StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		const auto it = std::ranges::find(a_quest.stages, a_stage, &StoryStage::stage);
+		return it == a_quest.stages.end() ? nullptr : &*it;
+	}
+
+	bool Noted(const StoryPlanner::Plan& a_plan, std::string_view a_text)
+	{
+		return std::ranges::any_of(a_plan.notes, [&](const std::string& n) { return n.find(a_text) != std::string::npos; });
+	}
+}
+
+TEST("story plan: a mod's story is shared with what each stage, scene and line needs, and never a quest of the hand rows' masters")
+{
+	const auto plan = Big().Make();
+	REQUIRE(plan.quests.size() == 1);
+	const auto& q = plan.quests[0];
+	CHECK(q.quest == 0x05000800 && q.fingerprint == 2 && q.index == 0 && q.count == 1);
+	REQUIRE(q.stages.size() == 4);  // 0 and 50 need nothing and are not listed
+	CHECK(At(q, 10)->flags == StoryStage::kMoves && At(q, 10)->waits == 35);
+	CHECK(At(q, 20)->flags == StoryStage::kTakes);
+	CHECK(At(q, 30)->flags == StoryStage::kHostile && At(q, 30)->factions == std::vector<std::uint32_t>{ 0x05000A00 });
+	CHECK(At(q, 40)->flags == StoryStage::kUnreadable);
+	CHECK(Noted(plan, "stage 40 can't be read in full"));
+	CHECK(q.talks.size() == 2);
+}
+
+TEST("story plan: a rules file shares, keeps back, and says what moves; what takes a guard away is said")
+{
+	auto w = Big();
+	w.Rule("Big.esm", R"(BG_Radio * share
+BG_Main01 10 no-move # only a door bar
+BG_Main01 20 everyone-moves warn=5
+BG_Main01 30 not-hostile
+BG_Main01 40 only-doer
+BG_Main01 50 own-choice
+BG_Main01 0 hostile faction=0x000A01
+BG_Main01 line:0x000C00 no-move
+BG_Main01 line:0x000C01 everyone-moves warn=0
+BG_Main01 * any-order
+BG_Main01 77 no-move
+BG_None * share
+)");
+	const auto plan = w.Make();
+	REQUIRE(plan.quests.size() == 2);
+	const auto& q = plan.quests[0];
+	CHECK(q.flags == StoryQuest::kAnyOrder);
+	CHECK(At(q, 10)->flags == 0 && At(q, 10)->waits == 35);
+	CHECK(At(q, 20)->flags == StoryStage::kMoves && At(q, 20)->warn == 5);
+	CHECK(!At(q, 30));
+	CHECK(At(q, 40)->flags == StoryStage::kOnlyDoer);  // the file says what it is: no longer "can't be read"
+	CHECK(At(q, 50)->flags == StoryStage::kOwnChoice);
+	CHECK(At(q, 0)->factions == std::vector<std::uint32_t>{ 0xA01 });
+	REQUIRE(q.talks.size() == 2);
+	CHECK(q.talks[0].form == 0x05000B00);
+	CHECK(q.talks[1].form == 0x05000C01 && q.talks[1].warn == 0);
+	CHECK(Noted(plan, "stage 10: the test's file line 5: no-move (only a door bar)"));
+	CHECK(Noted(plan, "stage 30: the test's file line 7: not-hostile"));
+	CHECK(Noted(plan, "run nothing of it"));
+	CHECK(Noted(plan, "no such stage"));
+	CHECK(Noted(plan, "no such quest"));
+	CHECK(plan.quests[1].quest == 0x05000801);
+}
+
+TEST("story plan: share on a stage that moves keeps its warning, dont-share keeps the quest out, a scene's rule covers its lines")
+{
+	auto w = Big();
+	w.Rule("Big.esm", "BG_Main01 10 share\nBG_Main01 scene:BG_Scene no-move\n");
+	const auto kept = w.Make();
+	CHECK(At(kept.quests.at(0), 10)->flags == StoryStage::kMoves);
+	CHECK(kept.quests[0].talks.empty());
+	auto out = Big();
+	out.Rule("Big.esm", "BG_Main01 * dont-share\n");
+	CHECK(out.Make().quests.empty());
+}
+
+TEST("story plan: another plugin's rules are laid over, if it has the quest's as a master; the base game's quests take none")
+{
+	auto w = Big();
+	w.Rule("Patch.esp", "Big.esm:BG_Main01 10 no-move\nFallout4.esm:MQ104 10 dont-share\nOther.esm:X 10 share\n", { "Fallout4.esm", "Big.esm" });
+	w.Rule("Big.esm", "BG_Main01 10 everyone-moves\n");  // read later, still under the patch's
+	const auto plan = w.Make();
+	REQUIRE(plan.quests.size() == 1);
+	CHECK(At(plan.quests[0], 10)->flags == 0);
+	CHECK(Noted(plan, "laid over Big.esm's quest BG_Main01"));
+	CHECK(Noted(plan, "go by this mod's own rows"));
+	CHECK(Noted(plan, "no master"));
+}
+
+// ---- the server ----------------------------------------------------------------------------------------------------------
+
+TEST("story book: only the host's plan, in order, never a master's quest; it lets that quest's stages through and no others")
+{
+	using Took = StoryBook::Took;
+	StoryBook  book;
+	const auto quest = [](std::uint16_t a_index, std::uint16_t a_count, std::uint32_t a_form, std::uint32_t a_plan = 1) {
+		StoryQuest q{ a_plan, a_index, a_count, a_form };
+		q.talks = { { 0x05000B00, false, 10 } };
+		return q;
+	};
+	const StageAuthority::Quest big{ "Big.esm", 0x800 };
+	CHECK(book.Judge(0x05000800, big, 10, true) == StageAuthority::Refusal::kNotOfficial);
+	CHECK(book.Take(quest(0, 2, 0x05000800), "Big.esm", false) == Took::kNotHost);
+	CHECK(book.Take(quest(0, 1, 0x0001F25E), "Fallout4.esm", true) == Took::kHandRows);
+	CHECK(book.Take(quest(0, 1, 0x0001F25E), "", true) == Took::kHandRows);
+	CHECK(book.Take(quest(1, 2, 0x05000800), "Big.esm", true) == Took::kOrder);
+	CHECK(book.Take(quest(0, 2, 0x05000800), "Big.esm", true) == Took::kYes);
+	CHECK(book.Take(quest(1, 2, 0x05000801), "DLCworkshop03.esm", true) == Took::kYes);
+	CHECK(book.Judge(0x05000800, big, 10, false) == StageAuthority::Refusal::kNone);
+	CHECK(book.Judge(0x05000900, big, 10, false) == StageAuthority::Refusal::kNotOfficial);
+	CHECK(book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B00 }));
+	CHECK(!book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B01 }));
+	CHECK(book.Take(StoryQuest{ 2 }, "", true) == Took::kYes);
+	CHECK(book.Quests().empty());
+	// what the masters' stages are refused for is the same with a plan and without one
+	const StageAuthority::Quest vault{ "Fallout4.esm", 0x01ED86 };
+	for (int stage = 0; stage < 2000; ++stage) {
+		CHECK(book.Judge(0x0001ED86, vault, static_cast<std::uint16_t>(stage), false) == StageAuthority::Judge(vault, static_cast<std::uint16_t>(stage), false));
+	}
+}
+
+TEST("story wire: what no plan or move can hold is refused")
+{
+	using MT = Protocol::MessageType;
+	const auto stage = [](std::uint16_t a_stage) { return StoryStage{ a_stage }; };
+	StoryQuest good{ 1, 0, 1, 0x05000800 };
+	good.stages = { stage(10), stage(20) };
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(good, MT::kStoryPlan)) == good);
+	auto bad = [&](auto a_change) {
+		auto q = good;
+		a_change(q);
+		CHECK(!Protocol::DecodeStoryQuest(Protocol::Encode(q, MT::kStoryPlan)));
+	};
+	bad([](StoryQuest& q) { q.index = 1; });
+	bad([](StoryQuest& q) { q.count = 0; });
+	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
+	bad([](StoryQuest& q) { q.quest = 0; });
+	bad([](StoryQuest& q) { q.flags = 2; });
+	bad([](StoryQuest& q) { q.stages[1].stage = 10; });
+	bad([](StoryQuest& q) { q.stages[1].flags = 64; });
+	bad([](StoryQuest& q) { q.stages[1].warn = 31; });
+	bad([](StoryQuest& q) { q.talks = { {} }; });
+	const StoryMove landed{ 1, 1, StoryStep::kLanded, 5, 6, 0x3C, 0, 1.0f, 2.0f, 3.0f };
+	const auto      badMove = [&](auto a_change) {
+		auto m = landed;
+		a_change(m);
+		CHECK(!Protocol::DecodeStoryMove(Protocol::Encode(m, MT::kStoryMove)));
+	};
+	CHECK(Protocol::DecodeStoryMove(Protocol::Encode(landed, MT::kStoryMove)) == landed);
+	badMove([](StoryMove& m) { m.cell = 0; });
+	badMove([](StoryMove& m) { m.x = std::numeric_limits<float>::quiet_NaN(); });
+	badMove([](StoryMove& m) { m.z = 2.0e7f; });
+	badMove([](StoryMove& m) { m.source = 0; });
+	badMove([](StoryMove& m) { m.step = StoryStep::kCount; });
+}
+
+// ---- a stage ---------------------------------------------------------------------------------------------------------------
+
+TEST("story rules: a stage that moves the player is warned of, then set, wherever they are, and never skipped")
+{
+	const StoryStage moves{ 10, StoryStage::kMoves, 10 };
+	Situation        far{ .live = true };
+	CHECK(Judge(moves, far) == Verdict::kWarn);
+	far.warned = 9s;
+	CHECK(Judge(moves, far) == Verdict::kWaits);
+	far.warned = 10s;
+	CHECK(Judge(moves, far) == Verdict::kSet);
+	Situation near{ .live = true, .nearDoer = true, .warned = 3s };
+	CHECK(Judge(moves, near) == Verdict::kSet);
+	// whatever is in the way is waited for, before the warning, so that the warning's seconds are theirs to use
+	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kArmor }) {
+		CHECK(Judge(moves, Situation{ .live = true, .hold = hold }) == Verdict::kWaits);
+		CHECK(Judge(moves, Situation{ .live = true, .hold = hold, .warned = 20s }) == Verdict::kWaits);
+	}
+	// caught up: set without the move where the calls can be left out, else as a live one
+	CHECK(Judge(moves, Situation{ .callsLeftOut = true }) == Verdict::kSetStaying);
+	CHECK(Judge(moves, Situation{}) == Verdict::kWarn);
+}
+
+TEST("story rules: only the start of a load, a talk and the like holds a move; a fight, a chair and Survival don't")
+{
+	CHECK(HoldOf({}) == Hold::kNone);  // no field for them at all
+	CHECK(HoldOf({ .talking = true, .menu = true }) == Hold::kTalking);
+	CHECK(HoldOf({ .opening = true, .talking = true }) == Hold::kOpening);
+	CHECK(HoldOf({ .armor = true }) == Hold::kArmor);
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kArmor }) {
+		CHECK(!HoldText(hold).empty());
+	}
+}
+
+TEST("story rules: controls are taken from a player only beside the doer; a hostile stage waits, a rules file's own words hold")
+{
+	const StoryStage takes{ 10, StoryStage::kTakes };
+	CHECK(Judge(takes, { .live = true, .nearDoer = true, .callsLeftOut = true }) == Verdict::kSet);
+	CHECK(Judge(takes, { .live = true, .callsLeftOut = true }) == Verdict::kSetStaying);
+	CHECK(Judge(takes, { .callsLeftOut = true }) == Verdict::kSetStaying);
+	const StoryStage hostile{ 10, StoryStage::kHostile, 10, 0, { 1 } };
+	CHECK(Judge(hostile, { .live = true, .factionNear = true }) == Verdict::kHostileWaits);
+	CHECK(Judge(hostile, { .live = true, .nearDoer = true, .factionNear = true }) == Verdict::kSet);
+	CHECK(Judge(hostile, { .live = true }) == Verdict::kSet);
+	const StoryStage both{ 10, StoryStage::kHostile | StoryStage::kMoves, 10, 0, { 1 } };
+	CHECK(Judge(both, { .factionNear = true, .callsLeftOut = true }) == Verdict::kHostileWaits);
+	CHECK(Judge({ 10, StoryStage::kOnlyDoer }, {}) == Verdict::kMark);
+	CHECK(Judge({ 10, StoryStage::kOwnChoice | StoryStage::kMoves }, { .live = true, .nearDoer = true }) == Verdict::kOwn);
+	CHECK(Judge({ 10, StoryStage::kUnreadable }, {}) == Verdict::kSet);
+}
+
+TEST("story rules: a stage that starts its quest is judged with the start-up stages the game runs first")
+{
+	StoryQuest q;
+	q.stages = { { 0, StoryStage::kMoves | StoryStage::kOwnChoice, 15, 50, {} }, { 20, StoryStage::kHostile, 10, 0, { 7 } } };
+	const std::vector<std::uint16_t> start{ 0 };
+	CHECK(!CareOf(q, 30));
+	CHECK(CareOf(q, 30, start)->flags == StoryStage::kMoves);
+	CHECK(CareOf(q, 30, start)->warn == 15);
+	const auto both = CareOf(q, 20, start);
+	CHECK(both->flags == (StoryStage::kMoves | StoryStage::kHostile) && both->factions.size() == 1 && both->waits == 50 && both->stage == 20);
+	CHECK(CareOf(q, 0, start)->flags == (StoryStage::kMoves | StoryStage::kOwnChoice));
+	CHECK(RunsOn(StoryStage{ 1, 0, 10, 65535 }) == MAX_WAITS);
+}
+
+// ---- a scene's or a line's move --------------------------------------------------------------------------------------------
+
+namespace
+{
+	StoryMove Move(std::uint32_t a_player, std::uint32_t a_serial, StoryStep a_step, std::uint32_t a_source = 0xB00, float a_x = 0.0f)
+	{
+		return { a_player, a_serial, a_step, 0x800, a_source, 0, a_step == StoryStep::kLanded ? 0x3Cu : 0u, a_x, 0.0f, 0.0f };
+	}
+	using Do = Followed::Do;
+}
+
+TEST("story move: the friend is warned as it begins and goes once the doer has landed and the warning is over")
+{
+	Followed f;
+	CHECK(f.Heard(Move(2, 1, StoryStep::kBegun), 10, T0));
+	CHECK(f.Poll(Hold::kNone, T0 + 20s).what == Do::kNothing);  // the doer is still on the way
+	CHECK(!f.Heard(Move(2, 1, StoryStep::kLanded, 0xB00, 50.0f), 10, T0 + 21s));
+	const auto step = f.Poll(Hold::kNone, T0 + 22s);
+	CHECK(step.what == Do::kGo && step.move.x == 50.0f);
+	CHECK(!f.Pending());
+	// landed before the warning is over: the rest of it first
+	Followed g;
+	CHECK(g.Heard(Move(2, 1, StoryStep::kLanded), 10, T0));  // the begun never came: warned by the landing
+	CHECK(g.Poll(Hold::kNone, T0 + 5s).what == Do::kNothing);
+	CHECK(g.Poll(Hold::kNone, T0 + 10s).what == Do::kGo);
+}
+
+TEST("story move: what is in the way is waited for as long as it takes, and said once for each reason")
+{
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kArmor }) {
+		Followed f;
+		f.Heard(Move(2, 1, StoryStep::kLanded), 0, T0);
+		const auto first = f.Poll(hold, T0 + 1s);
+		CHECK(first.what == Do::kWait && first.hold == hold);
+		CHECK(f.Poll(hold, T0 + 2s).what == Do::kNothing);
+		CHECK(f.Poll(hold, T0 + 3h).what == Do::kNothing);
+		CHECK(f.Pending());
+		CHECK(f.Poll(Hold::kNone, T0 + 3h + 1s).what == Do::kGo);
+	}
+	Followed f;
+	f.Heard(Move(2, 1, StoryStep::kLanded), 0, T0);
+	CHECK(f.Poll(Hold::kLoading, T0 + 1s).what == Do::kNothing);  // the loading screen says so itself
+	CHECK(f.Poll(Hold::kTalking, T0 + 2s).what == Do::kWait);
+	CHECK(f.Poll(Hold::kDown, T0 + 3s).what == Do::kWait);
+}
+
+TEST("story move: several in a row end at the last place, with one warning")
+{
+	Followed f;
+	CHECK(f.Heard(Move(2, 1, StoryStep::kBegun, 0xB00), 10, T0));
+	CHECK(!f.Heard(Move(2, 1, StoryStep::kLanded, 0xB00, 1.0f), 10, T0 + 4s));
+	CHECK(!f.Heard(Move(2, 2, StoryStep::kBegun, 0xB01), 10, T0 + 8s));  // off again before the friend went
+	CHECK(f.Poll(Hold::kNone, T0 + 11s).what == Do::kNothing);
+	CHECK(!f.Heard(Move(2, 1, StoryStep::kLanded, 0xB00, 1.0f), 10, T0 + 12s));  // the older landing, late
+	CHECK(f.Poll(Hold::kNone, T0 + 12s).what == Do::kNothing);
+	f.Heard(Move(2, 2, StoryStep::kLanded, 0xB01, 2.0f), 10, T0 + 15s);
+	const auto step = f.Poll(Hold::kNone, T0 + 15s);
+	CHECK(step.what == Do::kGo && step.move.x == 2.0f);
+	CHECK(!f.Heard(Move(2, 3, StoryStep::kLanded, 0xB02, 3.0f), 10, T0 + 30s));  // soon after: no second warning
+	CHECK(f.Poll(Hold::kNone, T0 + 30s).move.x == 3.0f);
+}
+
+TEST("story move: a doer who dies or leaves before landing takes nobody along; one who landed does")
+{
+	Followed f;
+	f.Heard(Move(2, 1, StoryStep::kBegun), 10, T0);
+	f.Heard(Move(2, 1, StoryStep::kEnded), 10, T0 + 1s);
+	CHECK(f.Poll(Hold::kNone, T0 + 2s).what == Do::kLost);
+	CHECK(!f.Pending());
+	f.Heard(Move(2, 2, StoryStep::kBegun), 10, T0 + 100s);
+	f.Left(3);
+	CHECK(f.Poll(Hold::kNone, T0 + 101s).what == Do::kNothing);
+	f.Left(2);
+	CHECK(f.Poll(Hold::kNone, T0 + 102s).what == Do::kLost);
+	f.Heard(Move(4, 1, StoryStep::kLanded), 0, T0 + 300s);
+	f.Left(4);
+	CHECK(f.Poll(Hold::kNone, T0 + 300s).what == Do::kGo);
+	// one that never lands is let go of, in play time only
+	Followed g;
+	g.Heard(Move(2, 1, StoryStep::kBegun), 10, T0);
+	CHECK(g.Poll(Hold::kMenu, T0 + 1h).what == Do::kNothing);
+	CHECK(g.Poll(Hold::kNone, T0 + 1h + LANDS_WITHIN).what == Do::kLost);
+}
+
+TEST("story move: the same scene in both games is one move each, whichever game hears first, and an arrival sends none back")
+{
+	// This player's own game made it first: the friend's is the same one.
+	Followed a;
+	a.OwnCall(0xB00, T0);
+	CHECK(!a.Heard(Move(2, 1, StoryStep::kBegun), 10, T0 + 1s));
+	CHECK(!a.Heard(Move(2, 1, StoryStep::kLanded), 10, T0 + 5s));
+	CHECK(!a.Pending());
+	// The friend's came first, then this game's own: off.
+	Followed b;
+	b.Heard(Move(2, 1, StoryStep::kLanded), 10, T0);
+	b.OwnCall(0xB00, T0 + 1s);
+	CHECK(b.Poll(Hold::kNone, T0 + 30s).what == Do::kNothing);
+	CHECK(!b.Pending());
+	// Another source is another move, and so is the same one much later.
+	CHECK(b.Heard(Move(2, 2, StoryStep::kBegun, 0xB01), 10, T0 + 2s));
+	CHECK(!a.Heard(Move(2, 2, StoryStep::kBegun), 10, T0 + SAME_SOURCE - 1s));
+	CHECK(a.Heard(Move(2, 3, StoryStep::kBegun), 10, T0 + SAME_SOURCE));
+	// Going to the doer is no script's call: Own hears of none, so it says nothing however far the player jumped.
+	Own own;
+	CHECK(!own.Poll({ 0, 0x3C, 90000.0f }, true, false, T0));
+}
+
+TEST("story move: the doer's game says begun once, landed when they stand there, and ended when it took them nowhere")
+{
+	const Own::Place home{ 0x100, 0 }, there{ 0, 0x3C, 9000.0f };
+	Own              own;
+	const auto       begun = own.Called(0x800, 0xB00, home, T0);
+	REQUIRE(begun);
+	CHECK(begun->step == StoryStep::kBegun && begun->serial == 1);
+	CHECK(!own.Called(0x800, 0xB00, home, T0 + 1s));  // the fade, then the travel: one move
+	CHECK(!own.Poll(home, true, false, T0 + 2s));
+	CHECK(!own.Poll(there, false, false, T0 + 4s));  // the loading screen
+	CHECK(!own.Poll(there, true, false, T0 + 5s));   // in the air, or just there
+	const auto landed = own.Poll(there, true, false, T0 + 7s);
+	REQUIRE(landed);
+	CHECK(landed->step == StoryStep::kLanded && landed->serial == 1 && landed->worldspace == 0x3C && landed->x == 9000.0f);
+	CHECK(!own.Going());
+	// a second place before landing takes over
+	own.Called(0x800, 0xB01, home, T0 + 20s);
+	const auto second = own.Called(0x800, 0xB02, home, T0 + 21s);
+	CHECK(second && second->serial == 3);
+	CHECK(own.Poll(there, true, true, T0 + 22s)->step == StoryStep::kEnded);  // died on the way
+	own.Called(0x800, 0xB00, home, T0 + 30s);
+	CHECK(!own.Poll(home, true, false, T0 + 31s));
+	CHECK(own.Poll({ 0x100, 0, 100.0f }, true, false, T0 + 45s)->step == StoryStep::kEnded);  // it took them nowhere
+	// a long load is not the call's time
+	own.Called(0x800, 0xB00, home, T0 + 60s);
+	CHECK(!own.Poll(home, false, false, T0 + 200s));
+	CHECK(!own.Poll(home, true, false, T0 + 201s));
+}
+
+TEST("story move: only a scene's or a line's own fragment is one's caller; a stage's, a trigger's, a timer's is not")
+{
+	CHECK(RootOf("Scene", "Fragment_End") == Root::kScene);
+	CHECK(RootOf("scene", "fragment_Phase_02_Begin") == Root::kScene);
+	CHECK(RootOf("TopicInfo", "Fragment_Begin") == Root::kLine);
+	CHECK(RootOf("Quest", "Fragment_Stage_0010_Item_00") == Root::kStage);
+	CHECK(RootOf("Quest", "OnTimer") == Root::kOther);
+	CHECK(RootOf("ObjectReference", "OnTriggerEnter") == Root::kOther);
+	CHECK(RootOf("Scene", "OnBegin") == Root::kOther);
+	CHECK(RootOf("", "") == Root::kOther);
+}

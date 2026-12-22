@@ -1,0 +1,425 @@
+#pragma once
+
+#include "StoryWire.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// How a friend's game takes the stories of quest mods (docs/MOD-QUEST-SHARING.md), free of the game: when a planned stage is
+// set (Judge), and when a player goes along with a move that a scene or a line of such a story made (Followed), with what
+// the doer's game says of its own (Own). The quests with hand rows never come here: they keep StageRules::Judge.
+//
+// The rule that differs from the hand rows': a move is never skipped. A mission that takes one player out of a place takes
+// everyone on it, however far they are and whatever they are doing. What is in the way is waited for, and they are told.
+namespace StoryRules
+{
+	using Clock = std::chrono::steady_clock;
+	using std::chrono::seconds;
+
+	inline constexpr seconds WARN_NEAR{ 3 };         // beside the doer, who sees it coming
+	inline constexpr seconds WARNING_COVERS{ 60 };   // one warning is enough for the moves that follow it this soon
+	inline constexpr seconds LANDS_WITHIN{ 180 };    // of play, for a move begun: past it the doer went nowhere we know
+	inline constexpr seconds SAME_SOURCE{ 90 };      // the same scene or line in both games this close is one move
+	inline constexpr seconds MAX_WAITS{ 25 };        // a stage's script runs on this long at most (as StageRules' longest)
+
+	// Why a player can't be moved now. The first that holds is the one they are told.
+	enum class Hold : std::uint8_t
+	{
+		kNone,
+		kOpening,     // Vault 111: the friend's place isn't in this world yet
+		kLoading,
+		kDown,        // down, or dead and not back yet
+		kMemory,      // it would leave behind what the memory took
+		kTalking,     // a conversation or a scene of their own
+		kMenu,        // a menu or the pause: no script runs
+		kArmor,       // getting into power armor or out of it
+	};
+
+	constexpr std::string_view HoldText(Hold a_hold)
+	{
+		switch (a_hold) {
+		case Hold::kOpening:
+			return "story.wait_opening";
+		case Hold::kDown:
+			return "story.wait_down";
+		case Hold::kMemory:
+			return "story.wait_memory";
+		case Hold::kTalking:
+			return "story.wait_talking";
+		case Hold::kMenu:
+			return "story.wait_menu";
+		case Hold::kArmor:
+			return "story.wait_armor";
+		default:
+			return {};  // a loading screen says so itself
+		}
+	}
+
+	struct Here
+	{
+		bool opening = false;
+		bool loading = false;
+		bool down = false;
+		bool memory = false;
+		bool talking = false;
+		bool menu = false;
+		bool armor = false;
+	};
+
+	// A fight, sitting (they are stood up first) and Survival don't hold a mission's move.
+	constexpr Hold HoldOf(const Here& a_here)
+	{
+		return a_here.opening ? Hold::kOpening : a_here.loading ? Hold::kLoading : a_here.down ? Hold::kDown : a_here.memory ? Hold::kMemory : a_here.talking ? Hold::kTalking :
+		       a_here.menu                                                                                                                                       ? Hold::kMenu :
+		       a_here.armor                                                                                                                                      ? Hold::kArmor :
+		                                                                                                                                                           Hold::kNone;
+	}
+
+	// ---- a stage -----------------------------------------------------------------------------------------------------
+
+	// A stage with the start-up stages the game runs first when it starts the quest: the stricter of them.
+	inline std::optional<Protocol::StoryStage> CareOf(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage, std::span<const std::uint16_t> a_startUps = {})
+	{
+		using Protocol::StoryStage;
+		std::optional<StoryStage> care;
+		const auto                add = [&](std::uint16_t a_which, bool a_own) {
+			const auto it = std::ranges::lower_bound(a_quest.stages, a_which, {}, &StoryStage::stage);
+			if (it == a_quest.stages.end() || it->stage != a_which) {
+				return;
+			}
+			// what a rules file says of a start-up stage alone (doer, own choice) says nothing of the stage that starts the quest
+			const auto flags = a_own ? it->flags : static_cast<std::uint8_t>(it->flags & ~(StoryStage::kOnlyDoer | StoryStage::kOwnChoice));
+			if (!care) {
+				care = *it;
+				care->stage = a_stage;
+				care->flags = flags;
+				return;
+			}
+			care->flags |= flags;
+			care->warn = (std::max)(care->warn, it->warn);
+			care->waits = (std::max)(care->waits, it->waits);
+			for (const auto f : it->factions) {
+				if (!std::ranges::contains(care->factions, f)) {
+					care->factions.push_back(f);
+				}
+			}
+		};
+		add(a_stage, true);
+		for (const auto s : a_startUps) {
+			if (s != a_stage) {
+				add(s, false);
+			}
+		}
+		return care;
+	}
+
+	constexpr Clock::duration RunsOn(const Protocol::StoryStage& a_stage)
+	{
+		return (std::min)(Clock::duration{ std::chrono::milliseconds{ a_stage.waits * 100 } }, Clock::duration{ MAX_WAITS });
+	}
+
+	struct Situation
+	{
+		bool                           live = false;         // as the doer did it just now, not caught up
+		bool                           nearDoer = false;
+		bool                           factionNear = false;  // of the factions it turns on this player
+		Hold                           hold = Hold::kNone;
+		std::optional<Clock::duration> warned;               // since the last warning, of WARNING_COVERS
+		bool                           callsLeftOut = false; // the script's calls that move or bind the player can be left out here
+	};
+
+	enum class Verdict : std::uint8_t
+	{
+		kSet,         // with its script
+		kSetStaying,  // with its script, but its calls that move the player or take their controls or screen are left out
+		kWarn,        // say it, and judge again
+		kWaits,       // its quest waits
+		kHostileWaits,
+		kMark,        // done without its script
+		kOwn,         // never set here
+	};
+
+	inline Clock::duration WarningFor(const Protocol::StoryStage& a_stage, bool a_nearDoer)
+	{
+		const Clock::duration full = seconds{ a_stage.warn };
+		return a_nearDoer ? (std::min)(full, Clock::duration{ WARN_NEAR }) : full;
+	}
+
+	inline Verdict Judge(const Protocol::StoryStage& a_stage, const Situation& a_now)
+	{
+		using Protocol::StoryStage;
+		if (a_stage.flags & StoryStage::kOwnChoice) {
+			return Verdict::kOwn;
+		}
+		if (a_stage.flags & StoryStage::kOnlyDoer) {
+			return Verdict::kMark;
+		}
+		const bool together = a_now.live && a_now.nearDoer;
+		if ((a_stage.flags & StoryStage::kHostile) && a_now.factionNear && !together) {
+			return Verdict::kHostileWaits;
+		}
+		if (a_stage.flags & StoryStage::kMoves) {
+			if (!a_now.live && a_now.callsLeftOut) {
+				// Caught up: the story went on from there long ago, so its moves are history. Where the others are now is a key away.
+				return Verdict::kSetStaying;
+			}
+			if (a_now.hold != Hold::kNone) {
+				return Verdict::kWaits;
+			}
+			if (!a_now.warned) {
+				return Verdict::kWarn;
+			}
+			return *a_now.warned >= WarningFor(a_stage, together) ? Verdict::kSet : Verdict::kWaits;
+		}
+		if ((a_stage.flags & StoryStage::kTakes) && !together) {
+			// The controls it takes come back by something at the doer's side (an elevator that stops, a scene that ends), which
+			// a player far away may never see: they keep them.
+			if (a_now.callsLeftOut) {
+				return Verdict::kSetStaying;
+			}
+			return a_now.hold == Hold::kNone ? Verdict::kSet : Verdict::kWaits;
+		}
+		return Verdict::kSet;
+	}
+
+	// ---- a move of a scene's or a line's, in the game of the player it took ------------------------------------------
+
+	// What this game tells the others of its own player's move. Only a call the scene's or line's own script made on the
+	// player begins one (Called): a door, a fast travel, the teleport key, the console or another mod never does, and where
+	// the caller can't be told nothing begins.
+	class Own
+	{
+	public:
+		static constexpr seconds SETTLES{ 2 };    // after the call and any load, before where they stand counts as landed
+		static constexpr seconds GOES_WITHIN{ 15 };  // of play, for the call to take them anywhere
+		static constexpr float   ELSEWHERE = 512.0f;  // units: nearer than this in the same place, it took them nowhere
+
+		struct Place
+		{
+			std::uint32_t cell = 0, worldspace = 0;
+			float         x = 0.0f, y = 0.0f, z = 0.0f;
+		};
+
+		// The script's call, before it runs. Another call of the same source while its move goes on is the same move (a fade,
+		// then the travel); one of another source takes over, under a new number.
+		std::optional<Protocol::StoryMove> Called(std::uint32_t a_quest, std::uint32_t a_source, const Place& a_from, Clock::time_point a_now)
+		{
+			if (_move && _move->source == a_source) {
+				_calledAt = a_now;
+				return std::nullopt;
+			}
+			_move = Protocol::StoryMove{ 0, ++_serial, Protocol::StoryStep::kBegun, a_quest, a_source };
+			_from = a_from;
+			_calledAt = a_now;
+			_steadyFrom.reset();
+			return _move;
+		}
+
+		// Each poll of play while a move goes on. a_steady: the player is on their feet in a loaded cell, no loading screen.
+		std::optional<Protocol::StoryMove> Poll(const Place& a_at, bool a_steady, bool a_dead, Clock::time_point a_now)
+		{
+			if (!_move) {
+				return std::nullopt;
+			}
+			if (a_dead) {
+				return End(Protocol::StoryStep::kEnded, {});
+			}
+			if (!a_steady) {
+				_steadyFrom.reset();
+				_calledAt = (std::max)(_calledAt, a_now - SETTLES);  // a load isn't play
+				return std::nullopt;
+			}
+			if (!_steadyFrom) {
+				_steadyFrom = a_now;
+			}
+			const float dx = a_at.x - _from.x, dy = a_at.y - _from.y, dz = a_at.z - _from.z;
+			const bool  gone = a_at.cell != _from.cell || a_at.worldspace != _from.worldspace || dx * dx + dy * dy + dz * dz > ELSEWHERE * ELSEWHERE;
+			if (gone && a_now - *_steadyFrom >= SETTLES && a_now - _calledAt >= SETTLES) {
+				return End(Protocol::StoryStep::kLanded, a_at);
+			}
+			if (!gone && a_now - _calledAt >= GOES_WITHIN) {
+				return End(Protocol::StoryStep::kEnded, {});
+			}
+			return std::nullopt;
+		}
+
+		bool Going() const { return _move.has_value(); }
+		void Clear() { _move.reset(); }  // a load of a save, or the session's end
+
+	private:
+		std::optional<Protocol::StoryMove> End(Protocol::StoryStep a_step, const Place& a_at)
+		{
+			auto out = *std::exchange(_move, std::nullopt);
+			out.step = a_step;
+			out.cell = a_at.cell;
+			out.worldspace = a_at.cell ? 0 : a_at.worldspace;
+			out.x = a_at.x;
+			out.y = a_at.y;
+			out.z = a_at.z;
+			return out;
+		}
+
+		std::uint32_t                      _serial = 0;
+		std::optional<Protocol::StoryMove> _move;
+		Place                              _from;
+		Clock::time_point                  _calledAt{};
+		std::optional<Clock::time_point>   _steadyFrom;
+	};
+
+	// ---- a move of a friend's ----------------------------------------------------------------------------------------
+
+	class Followed
+	{
+	public:
+		enum class Do : std::uint8_t
+		{
+			kNothing,
+			kWait,  // tell them what it waits for (once for each reason)
+			kGo,    // beside the doer's landing now
+			kLost,  // the move is off: tell them
+		};
+
+		struct Step
+		{
+			Do                  what = Do::kNothing;
+			Hold                hold = Hold::kNone;
+			Protocol::StoryMove move;  // kGo: where
+		};
+
+		// The same scene or line ran here: this player is on that move already, by their own game.
+		void OwnCall(std::uint32_t a_source, Clock::time_point a_now)
+		{
+			_own[a_source] = a_now;
+			if (_move && _move->source == a_source) {
+				_move.reset();
+			}
+		}
+
+		// A friend's move began, landed or came to nothing. True if this player is to be warned now. The last move wins:
+		// several in a row end at the last one's place, and a warning given for the first stands for them all.
+		bool Heard(const Protocol::StoryMove& a_move, std::uint8_t a_warn, Clock::time_point a_now)
+		{
+			if (const auto it = _own.find(a_move.source); it != _own.end() && a_now - it->second < SAME_SOURCE) {
+				return false;  // the same one, played here too
+			}
+			const bool same = _move && _move->playerId == a_move.playerId && _move->serial == a_move.serial;
+			if (a_move.step == Protocol::StoryStep::kEnded) {
+				if (same) {
+					_lost = true;
+				}
+				return false;
+			}
+			if (_move && _move->playerId == a_move.playerId && !same && a_move.serial < _move->serial) {
+				return false;  // an older one's landing
+			}
+			if (same) {
+				_move = a_move;
+				return false;
+			}
+			const bool warned = _move.has_value() || (_goneAt && a_now - *_goneAt < WARNING_COVERS);
+			_move = a_move;
+			_played = {};
+			_last = a_now;
+			_lost = false;
+			_said = Hold::kNone;
+			if (!warned) {
+				_goesAfter = a_now + seconds{ a_warn };
+			}
+			return !warned;
+		}
+
+		// The doer left the session: one who hadn't landed takes nobody along, a place already told is gone to all the same.
+		void Left(std::uint32_t a_player)
+		{
+			if (_move && _move->playerId == a_player && _move->step != Protocol::StoryStep::kLanded) {
+				_lost = true;
+			}
+		}
+
+		Step Poll(Hold a_hold, Clock::time_point a_now)
+		{
+			if (!_move) {
+				return {};
+			}
+			if (_lost) {
+				return { Do::kLost, Hold::kNone, *std::exchange(_move, std::nullopt) };
+			}
+			const auto gap = a_now - std::exchange(_last, a_now);
+			if (a_hold != Hold::kLoading && a_hold != Hold::kMenu) {
+				_played += gap;
+			}
+			if (_move->step != Protocol::StoryStep::kLanded) {
+				if (_played >= LANDS_WITHIN) {
+					return { Do::kLost, Hold::kNone, *std::exchange(_move, std::nullopt) };
+				}
+				return {};
+			}
+			if (a_now < _goesAfter) {
+				return {};
+			}
+			if (a_hold != Hold::kNone) {
+				// never given up: what is in the way ends some time
+				const bool fresh = a_hold != Hold::kLoading && std::exchange(_said, a_hold) != a_hold;
+				return { fresh ? Do::kWait : Do::kNothing, a_hold, *_move };
+			}
+			_goneAt = a_now;
+			return { Do::kGo, Hold::kNone, *std::exchange(_move, std::nullopt) };
+		}
+
+		bool Pending() const { return _move.has_value(); }
+		void Clear()
+		{
+			_move.reset();
+			_own.clear();
+			_goneAt.reset();
+			_lost = false;
+		}
+
+	private:
+		std::optional<Protocol::StoryMove>         _move;
+		std::map<std::uint32_t, Clock::time_point> _own;
+		Clock::time_point                          _goesAfter{}, _last{};
+		std::optional<Clock::time_point>           _goneAt;
+		Clock::duration                            _played{};
+		Hold                                       _said = Hold::kNone;
+		bool                                       _lost = false;
+	};
+
+	// ---- who called --------------------------------------------------------------------------------------------------
+
+	// Whose call it is, by the script at the bottom of the call's stack (the engine started that one): a fragment of a
+	// scene or of a line, by the engine's names for them. Anything else (a stage's fragment, a trigger, a timer, another
+	// mod's script) is none of ours, and moves nobody.
+	enum class Root : std::uint8_t
+	{
+		kScene,
+		kLine,
+		kStage,
+		kOther,
+	};
+
+	inline Root RootOf(std::string_view a_baseType, std::string_view a_function)
+	{
+		const auto same = [](std::string_view a, std::string_view b) {
+			return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return (x | 32) == (y | 32); });
+		};
+		const auto starts = [&](std::string_view a_text, std::string_view a_with) { return a_text.size() >= a_with.size() && same(a_text.substr(0, a_with.size()), a_with); };
+		if (!starts(a_function, "Fragment_")) {
+			return Root::kOther;
+		}
+		if (same(a_baseType, "Scene")) {
+			return Root::kScene;
+		}
+		if (same(a_baseType, "TopicInfo")) {
+			return Root::kLine;
+		}
+		return same(a_baseType, "Quest") && starts(a_function, "Fragment_Stage_") ? Root::kStage : Root::kOther;
+	}
+}
