@@ -26,12 +26,13 @@ expect reply 'hosting'
 wait 5
 need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
-expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestGoals'
-expect host has 'F4MPTestGoals.*: stages 20, 30 are goals of one count or check'
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
-expect host has 'DLC06MQ03.*: stages 100, 110 close an objective that the quest shows only after a higher stage'
 set VAULT host 'quests edid:DLC06MQ03' '([0-9A-F]{8}) DLC06MQ03 '
 set Q host 'quests edid:F4MPTestGoals' '([0-9A-F]{8}) F4MPTestGoals '
+dc host stages $Q
+expect reply 'shared=[^n]' -- it is shared (the lines that say so, and which goals count, are written once in a run of the game)
+dc host stages $VAULT
+expect reply 'shared=[^n]'
 
 step orders
 dc host console setstage F4MPTestGoals 10 -- console set-up

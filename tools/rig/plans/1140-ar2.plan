@@ -40,11 +40,6 @@ waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 90
 wait 10
 need vm 'net status' 'stories: plan=[1-9][0-9]* .*differs=0' -- the same files of the mod in both games
-expect host has 'StoryShare: shares [0-9A-F]{8} AmericaRising2.esm [0-9A-F]+ .AR_MQ101'
-expect host has 'StoryShare: shares [0-9A-F]{8} AmericaRising2.esm [0-9A-F]+ .AR_MQ102'
-expect host has 'StoryShare: shares [0-9A-F]{8} AmericaRising2.esm [0-9A-F]+ .AR_InstMQ101'
-expect host has 'AR_RQ02.*: stages 40 close an objective that the quest shows only after a higher stage'
-expect host none 'AR_SQ02.*: stages 430 close an objective that the quest shows only'
 expect vm none 'StoryShare: [0-9A-F]{8} .* of AmericaRising2.esm isn.t shared'
 set FIRST host 'quests edid:AR_MQ101' '([0-9A-F]{8}) AR_MQ101 '
 set SECOND host 'quests edid:AR_MQ102' '([0-9A-F]{8}) AR_MQ102 '
@@ -52,6 +47,18 @@ set INST host 'quests edid:AR_InstMQ101' '([0-9A-F]{8}) AR_InstMQ101 '
 set BOMB host 'quests edid:AR_SQ02' '([0-9A-F]{8}) AR_SQ02 '
 set JOB host 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
 set DEPOT host 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+dc host stages $FIRST
+expect reply 'shared=[^n]' -- these are shared (the lines that say so are written once in a run of the game)
+dc host stages $SECOND
+expect reply 'shared=[^n]'
+dc host stages $INST
+expect reply 'shared=[^n]'
+dc host stages $BOMB
+expect reply 'shared=[^n]'
+dc host stages $JOB
+expect reply 'shared=[^n]'
+dc host stages $DEPOT
+expect reply 'shared=[^n]'
 
 # ---- 2. the first mission, both in Sanctuary, each does a part ----------------------------------------------------------------
 step near
