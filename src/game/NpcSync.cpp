@@ -709,6 +709,26 @@ namespace NpcSync
 			}
 		}
 
+		// Our companion's claims held back while a friend talks to it (Scan), a stretch of scans counted once, and when last.
+		std::uint32_t                                        companionWaits = 0;
+		std::unordered_map<std::uint32_t, Clock::time_point> companionWaitedAt;
+
+		// Our companion a_owner's game runs is not claimed while a friend talks to it (Scan): counted, and logged now and then.
+		void NoteCompanionWait(std::uint32_t a_id, std::uint32_t a_owner, std::uint32_t a_talker, Clock::time_point a_now)
+		{
+			if (companionWaitedAt.size() >= 512) {
+				companionWaitedAt.clear();
+			}
+			const auto last = std::exchange(companionWaitedAt[a_id], a_now);
+			if (last != Clock::time_point{} && a_now - last < 2s) {
+				return;
+			}
+			if (MoveSync::Loggable(++companionWaits)) {
+				REX::INFO("NpcSync: our companion {:08X} is not claimed from player {} while player {} talks to it ({} such waits so far)", a_id, a_owner, a_talker,
+					companionWaits);
+			}
+		}
+
 		// See HANDOFF_FROM: the player it is let go for, or 0. Not our companion, the NPC we're talking to or one holding
 		// us (NpcPlace::StaysWithUs), one fighting us, nor one our player hit lately (NpcHold): a long shot's target stays
 		// ours, so our killing blow lands where it runs. Not for a friend whose game a menu stops (it claims nothing), nor
@@ -1101,7 +1121,17 @@ namespace NpcSync
 					// keeps essential is offered marked so, even with the session having it dead: its death waits here, and from
 					// the host's game the claim undoes one an older build saved by mistake (Dogmeat, taken for dead as he went down).
 					const bool essential = WorldSync::IsEssential(actor);
-					if (const auto reason = claimBook.Offer(id, owner, localId, IsOurCompanion(actor), WorldSync::MayClaim(id, essential), a_now)) {
+					const bool companion = IsOurCompanion(actor);
+					// Our companion another game runs is not taken from it while a friend talks to it (their status names it,
+					// TalkOwner): the conversation is theirs, and the server refuses that takeover too (Server.cpp's handleClaims).
+					// Our claim goes once it is over.
+					if (companion && owner != 0) {
+						if (const auto talker = peerTalks.Holder(id, localId, a_now)) {
+							NoteCompanionWait(id, owner, *talker, a_now);
+							continue;
+						}
+					}
+					if (const auto reason = claimBook.Offer(id, owner, localId, companion, WorldSync::MayClaim(id, essential), a_now)) {
 						claims.push_back({ id, *reason, essential });
 					}
 				}
@@ -3832,6 +3862,7 @@ namespace NpcSync
 		claimBook.Clear();
 		hold.Clear();
 		hands.Clear();
+		companionWaitedAt.clear();
 		ownedBlocked.clear();
 		fightingStandIns = 0;
 		handOffBook.Clear();
@@ -4125,6 +4156,8 @@ namespace NpcSync
 				   loanLends, loanGivenBack, loanPutAway,
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
-				   loansRedressed);
+				   loansRedressed) +
+		       // companionWaits: our companion's claims held back while a friend talks to it, each stretch once.
+		       std::format(" companionWaits={}", companionWaits);
 	}
 }

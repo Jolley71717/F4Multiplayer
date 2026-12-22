@@ -701,7 +701,11 @@ namespace Party
 				return;
 			}
 			const bool changed = !sentStatus || *sentStatus != *status;
-			if ((changed && a_now - lastStatusSent >= STATUS_MIN_GAP) || a_now >= nextStatus) {
+			// A conversation begun or over goes out this frame, past STATUS_MIN_GAP: it is what keeps friends' companion claims
+			// and the server's takeovers off the NPC our player talks to (NpcSync, TalkOwner), and NpcSync's talk claim of it
+			// leaves this same frame (Session runs NpcSync's frame first).
+			const bool talk = sentStatus && sentStatus->talkingTo != status->talkingTo;
+			if ((changed && (talk || a_now - lastStatusSent >= STATUS_MIN_GAP)) || a_now >= nextStatus) {
 				outgoing.push_back(Protocol::Encode(*status, Protocol::MessageType::kReportStatus));
 				sentStatus = status;
 				lastStatusSent = a_now;
