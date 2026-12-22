@@ -174,7 +174,7 @@ TEST("story runs: what a caught-up script sets of another quest, and a quest it 
 	book.Set({ OTHER, 60 }, false, true, 0s, T0 + 911s);
 	book.Began({ { OTHER, 60 } }, T0 + 911s);
 	CHECK(!book.Sets(StageOf(60, OTHER), { THIRD, 40 }, T0 + 912s));
-	book.Began({ { s);
+	book.Began({ { THIRD, 40 } }, T0 + 912s);
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(40, THIRD), true, T0 + 913s));
 }
 
