@@ -29,12 +29,15 @@
 //           [--climb IN:STAY [--climb-gun HEX [--climb-drawn 1]] [--climb-grenade HEX]]  (with --frame and --frame-kit: gets into that frame
 //                               IN seconds after the welcome and out STAY seconds later, telling what a game tells;
 //                               ClimbArgs.h)
+//           [--press-built BASEHEX:open|closed|press:SECONDS[,...]]  (presses a piece another player built, that long after
+//                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
 // Exit codes: 0 ok, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out.
 
+#include "BuiltPress.h"
 #include "ClimbArgs.h"
 #include "FrameArgs.h"
 #include "JoinProof.h"
@@ -126,6 +129,15 @@ int main(int argc, char* argv[])
 	std::optional<FrameArgs::Frame>                frame;
 	std::optional<std::vector<Protocol::LentItem>> frameKit;
 	std::optional<FrameArgs::LaterKit>             frameKitLater;
+	// --press-built: presses on pieces others built, and when each is due once its piece is heard of (BuiltPress.h)
+	struct DuePress
+	{
+		BuiltPress::Press                                    press;
+		Protocol::Activation                                 say;
+		std::optional<std::chrono::steady_clock::time_point> at;
+		bool                                                 done = false;
+	};
+	std::vector<DuePress> builtPresses;
 	std::optional<std::chrono::steady_clock::time_point> frameSharedAt;  // when the frame went, for the later kit
 	// --climb: into that frame and out of it (ClimbArgs.h)
 	std::optional<ClimbArgs::Plan>                       climb;
@@ -357,6 +369,14 @@ int main(int argc, char* argv[])
 			(key == "--climb-gun" ? climbGear.gun : climbGear.grenade) = item.value_or(0);
 		} else if (key == "--climb-drawn") {
 			climbGear.drawn = value == "1";
+		} else if (key == "--press-built") {
+			if (const auto presses = BuiltPress::Parse(value)) {
+				for (const auto& press : *presses) {
+					builtPresses.push_back({ .press = press });
+				}
+			} else {
+				ok = false;
+			}
 		} else if (key == "--replay-loop") {
 			replayLoop = value == "1";
 		} else if (key == "--replay-offset") {
@@ -394,6 +414,19 @@ int main(int argc, char* argv[])
 	}
 
 	using Clock = std::chrono::steady_clock;
+	// A built piece heard of: the first of a --press-built's base is the one it presses, that many seconds from now.
+	const auto hearBuilt = [&](const Protocol::WorkshopItem& a_item) {
+		if (a_item.op != Protocol::WorkshopOp::kPlaced) {
+			return;
+		}
+		for (auto& due : builtPresses) {
+			if (!due.at && due.press.base == a_item.base) {
+				due.say = { .playerId = 0, .refId = a_item.refId, .builder = a_item.playerId, .want = due.press.want };
+				due.at = Clock::now() + std::chrono::seconds(due.press.seconds);
+				std::cout << std::format("built piece heard: player {} ref {:08X} base {:08X}", a_item.playerId, a_item.refId, a_item.base) << std::endl;
+			}
+		}
+	};
 	const auto start = Clock::now();
 	auto       nextSend = start;
 	auto       nextVoice = start;
@@ -681,6 +714,25 @@ int main(int argc, char* argv[])
 							std::cout << std::format("frame kit: player {} frame {:08X} pieces {}:{}", msg->playerId, msg->spawnId, pieces, items) << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kWorkshopItem:
+						if (const auto msg = Protocol::DecodeWorkshopItem(data)) {
+							hearBuilt(*msg);
+						}
+						break;
+					case Protocol::MessageType::kWorkshopItems:
+						if (const auto items = Protocol::DecodeWorkshopItems(data)) {
+							for (const auto& item : *items) {
+								hearBuilt(item);
+							}
+						}
+						break;
+					case Protocol::MessageType::kBuiltStates:
+						if (const auto msg = Protocol::DecodeBuiltStates(data)) {
+							for (const auto& entry : msg->entries) {
+								std::cout << std::format("built state: player {} ref {:08X} {}", msg->playerId, entry.refId, entry.open ? "open" : "closed") << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							std::cout << "player left: " << msg->playerId << std::endl;
@@ -717,6 +769,14 @@ int main(int argc, char* argv[])
 				return 1;
 			}
 			continue;
+		}
+
+		for (auto& due : builtPresses) {
+			if (welcomed && !due.done && due.at && now >= *due.at) {
+				due.done = true;
+				Net::Send(peer, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
+				std::cout << std::format("pressed built: player {} ref {:08X} want {}", due.say.builder, due.say.refId, static_cast<int>(due.say.want)) << std::endl;
+			}
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change

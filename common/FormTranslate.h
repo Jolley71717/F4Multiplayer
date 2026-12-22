@@ -804,6 +804,13 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportBuiltStates:
+		case MessageType::kBuiltStates:
+			Apply<BuiltStates>(a_packet, ctx, DecodeBuiltStates, [&](BuiltStates& m) {
+				ctx.Entries(m.entries, [&](BuiltState& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportWorkshopDamage:
 		case MessageType::kWorkshopDamage:
 			Apply<PieceDamages>(a_packet, ctx, DecodePieceDamages, [&](PieceDamages& m) {

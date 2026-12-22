@@ -506,5 +506,8 @@ for f in tools/rig/*.sh tools/rig/repro/*.sh; do
 	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE '^[0-9]+:[^#]*taskkill //IM f4se_loader\.exe')   # (a taskkill of the loader stops a game)
 done
 
+# LF everywhere, or git warns at every edit on Windows
+bash tools/lint-line-endings.sh || bad=1
+
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad

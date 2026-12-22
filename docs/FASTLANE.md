@@ -110,6 +110,7 @@ anywhere plays where the game stands.
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
 | `climb` | a friend's stand-in climbs into power armor with them and out again: a gun holstered and a grenade just equipped, unarmed, a gun drawn. The bot (`--climb IN:STAY`, `--climb-gun`, `--climb-drawn`, `--climb-grenade`, with `--frame` and `--frame-kit`) tells what a game tells, in its order and timing (`bot/ClimbArgs.h`). Judged by the stand-in's `pa` and `sit`: the entry plays within 3 s, in the suit within 15 s with its pieces, out again. A line named `set-up` that fails is the lane's fault, not the mod's | outdoors on level ground with room to the east, Sanctuary's street for one |
+| `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
 
 ## Follow-ups
 
