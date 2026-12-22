@@ -23,6 +23,14 @@ bot lee --seconds 900
 wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend stays all along
 log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
 
+# The friend's places are in our game: a start that can't fill one is refused whole, and the engine doesn't say which.
+step there
+need game
+dev refinfo 00124330
+expect reply 'base=' -- the place for the eyebot is in our game
+dev refinfo 0002C1DB
+expect reply 'base=' -- and so is the mark on the map
+
 step late
 need game
 dev net leave
@@ -42,6 +50,10 @@ wait 5
 expect game count 'QuestSync: set $JOB .*stage 100 ' == 1 -- 100 is set once, before it
 dev aliases $JOB
 expect reply ' 1 Dungeon [^|]*here=0004D135' -- the friend's place is ours
+expect reply ' 10 Dungeon_ExclBoSAndInst [^|]*here=0004D135' -- and the place of its kind
+expect reply ' 8 marker [^|]*here=00124330' -- the friend's place for the eyebot
+expect reply ' 9 DungeonMapMarker [^|]*here=0002C1DB' -- and the friend's mark on the map
+expect reply ' 0 questgiver [^|]*here=(?!00000000)' -- the giver is there in our game
 dev stages $JOB
 expect reply 'done\([0-9]+\)=([0-9]+,)*40,([0-9]+,)*100(,| )' -- both are done
 dev objectives $JOB
@@ -50,3 +62,9 @@ expect reply '; 20 state=1 ' -- and the next one is open
 expect game none 'QuestSync: .*stage.* given up'
 dev console setstage AR_RQ02 1000 -- set-up: the job is ended
 wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60
+
+# Whatever happened: what each place holds, for the log.
+step places
+need game
+dev aliases $JOB
+dev quests edid:AR_RQ02
