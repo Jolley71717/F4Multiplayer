@@ -1594,6 +1594,16 @@ namespace RadiantRules
 
 	// How this game starts a friend's run: the aliases to force, or why it can't (fallback set: the run stays each
 	// player's own).
+	// A reference alias the game fills from the friend's place itself, with theirs, which isn't in memory here (PlacePick).
+	struct Take
+	{
+		std::uint32_t alias = 0;
+		std::uint32_t form = 0;
+		// Theirs or none: a pick the run stands or falls with. Of any other, theirs where the place's own list still has it free,
+		// and otherwise one of the game's own choosing, as without this.
+		bool          only = false;
+	};
+
 	struct Plan
 	{
 		std::vector<Force>         forces;
@@ -1601,6 +1611,13 @@ namespace RadiantRules
 		// Reference aliases that follow the others whose friend's fill this game didn't have loaded at the start (a settler of a
 		// settlement far away): left to the aliases they follow, and only noted if they differ once it runs (Compare).
 		std::vector<std::uint32_t> unforced;
+		// References that aren't in memory here, but that the friend's place has in its own list: a marker of a place this game
+		// hasn't loaded. The game takes them from that list itself, as the friend's did, the very same ones. One that follows the
+		// others (a place's boss, its map marker) is in unforced as well.
+		std::vector<Take>          fromPlace;
+		// With a fallback: whether it can never be otherwise in this game (RadiantWaits). A location and a quest's aliases are in
+		// the game's files, all in memory. A reference may only not be loaded, and a place empty in the friend's game may fill.
+		bool                       never = false;
 
 		[[nodiscard]] bool Ok() const { return fallback.empty(); }
 	};
@@ -1675,14 +1692,16 @@ namespace RadiantRules
 	// be (a settlement has two settlers with its boss's location reference type, and each game may take either; the boss is
 	// then pushed into the spokesman), and otherwise left to the aliases they follow, as in the friend's game. Every fill
 	// they sent must be one of this quest's aliases (their game's files and ours are the same).
-	template <class Resolve>
-	Plan MakePlan(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, Resolve&& a_resolve)
+	// a_listed(alias, form): whether the alias is filled from a place, and the friend's place has the reference in its own list.
+	template <class Resolve, class Listed>
+	Plan MakePlan(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, Resolve&& a_resolve, Listed&& a_listed)
 	{
 		Plan plan;
 		for (const auto& fill : a_fills) {
 			const auto known = std::ranges::any_of(a_aliases, [&](const Alias& a_alias) { return a_alias.id == fill.alias && static_cast<std::uint8_t>(a_alias.kind) == fill.kind; });
 			if (!known) {
 				plan.fallback = std::format("the friend's quest has an alias {} this game's hasn't", fill.alias);
+				plan.never = true;
 				return plan;
 			}
 		}
@@ -1705,18 +1724,33 @@ namespace RadiantRules
 			}
 			const std::optional<std::uint32_t> local = a_resolve(alias.kind, form);
 			if (!local || *local == 0) {
-				if (alias.fill != Fill::kSource) {
+				const bool pick = alias.fill == Fill::kSource;
+				const bool listed = alias.kind == Kind::kRef && form != Protocol::RADIANT_UNSHARED_REF && !Protocol::IsSpawnRef(form) && a_listed(alias.id, form);
+				if (listed) {
+					plan.fromPlace.push_back({ alias.id, form, pick });
+				}
+				if (listed && pick) {
+					continue;
+				}
+				if (!pick) {
 					if (alias.kind == Kind::kRef) {
 						plan.unforced.push_back(alias.id);
 					}
 					continue;
 				}
 				plan.fallback = Why(alias, form);
+				plan.never = alias.kind == Kind::kLoc;
 				return plan;
 			}
 			plan.forces.push_back({ alias.id, alias.kind, *local });
 		}
 		return plan;
+	}
+
+	template <class Resolve>
+	Plan MakePlan(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, Resolve&& a_resolve)
+	{
+		return MakePlan(a_aliases, a_fills, a_resolve, [](std::uint32_t, std::uint32_t) { return false; });
 	}
 
 	// A fill this game has that the friend's doesn't.
@@ -2315,6 +2349,13 @@ namespace RadiantRules
 		void Refuse(std::uint32_t a_quest, const Run& a_run)
 		{
 			refused.insert(a_run);
+			Postpone(a_quest, a_run);
+		}
+
+		// A friend's run whose start here failed for now (RadiantWaits): nothing of it goes here, and the same run may be asked
+		// again.
+		void Postpone(std::uint32_t a_quest, const Run& a_run)
+		{
 			if (const auto it = quests.find(a_quest); it != quests.end() && it->second.state == State::kStarting && std::ranges::find(it->second.runs, a_run) != it->second.runs.end()) {
 				quests.erase(it);
 			}
