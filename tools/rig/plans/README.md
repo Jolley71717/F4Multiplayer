@@ -54,6 +54,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
 | `restore <version>` | the release put back afterwards: `latest` (the default) is the newest release in `releases.lock` |
 | `hostini <key> <value>` | a setting in the host's F4Multiplayer.ini for this run, for one only a new session reads. Set before the games start, put back byte for byte however the run ends (see "A bot in the session") |
+| `newsession` | the host starts a new session. Without it the host goes on with its saved one, which holds the quests, deaths and containers of earlier runs: the players catch up on those as they join. For a plan whose quests must be untouched. The saved session comes back after the run |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
 
 ### Steps
