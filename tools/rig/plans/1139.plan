@@ -1,0 +1,117 @@
+# 1139.plan: nothing a friend's quest step does kills our player (PR 1138), and controls it takes are given back (PR 1139, which
+# holds 1138). One run of PR 1139's build tests both. The issue's three console commands are tried on the way, each as typed there.
+# The quests are set up by console, so they must be untouched in the save: MS02, MS17, MS19 and DLC03MQ03.
+# On a release without the fixes these are meant to fail: blast (the friend dies), leaves and early (nobody is freed).
+# The step early waits more than 4 minutes for the game to give the controls back itself. The whole plan takes about 12 minutes.
+title  A friend's blast stays theirs, and controls a friend's scene takes are given back
+pr     1139
+cell   SanctuaryExt
+restore latest
+timeline both 'QuestSync: .*(000229F7|00022A08|00022A0A|DLC03MQ03)'
+
+# ---- PR 1138: the host sets off the submarine's warhead, the friend is far away, without god mode ----------------------------------------
+step blast
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god off
+coc host RottenLandfillExt -- set-up by console: the host far from the friend and from Sanctuary
+dc host console 'setobjectivedisplayed 000229F7 100 1' -- set-up: the quest has begun for the host
+need host 'stages 000229F7' 'stage=0 .*done\(0\)=none' -- set-up: untouched, so 7 isn't one the quest has passed
+need vm 'stages 000229F7' 'stage=0 .*done\(0\)=none'
+need vm 'combat 14' 'dead=False|dead=false' -- set-up: the friend lives
+dc host console 'setstage 000229F7 7' -- the blast, in the host's game
+waitfor vm 'QuestSync: not setting 000229F7 .*stage 7: it is what that player does alone, each player.s own' 30
+wait 10
+dc vm 'combat 14'
+expect reply 'dead=false' -- the friend is alive
+dc host console 'setstage 000229F7 100' -- a later step of the quest
+until vm 'stages 000229F7' 'done\([0-9]+\)=([0-9]+,)*100(,| )' 30 -- the quest still goes on for the friend
+wait 1
+enduntil
+dc vm 'stages 000229F7'
+expect reply 'done\([0-9]+\)=100 ' -- without the blast's step marked done
+expect vm none 'QuestSync: set 000229F7 .*stage 7 '
+
+# ---- the blood sample: the command from the issue, in the friend's game, beside the host ---------------------------------------------------
+step command-ms19
+coc host SanctuaryExt
+need vm 'net status' 'status=joined' rejoin
+dc vm god on
+dc host console 'setobjectivedisplayed 00022A0A 700 1' -- set-up: the quest has begun for both
+dc vm console 'setobjectivedisplayed 00022A0A 700 1'
+need vm 'controls' 'movement=on' -- set-up: the friend can move
+dc host console 'setstage 00022A0A 60' -- the host sits down, the controls are taken
+until vm 'controls' 'movement=off' 30 -- the friend beside them is held too
+wait 1
+enduntil
+dc vm console 'setstage 22A0A 70' -- the command as the issue gives it
+until vm 'controls' 'movement=on' 15 -- it frees the player
+wait 1
+enduntil
+walkrel vm vm 300 90 -- real movement
+until host 'controls' 'movement=on' 30 -- the friend's step gives the host's back as well
+wait 1
+enduntil
+
+# ---- Covenant's test: the friend takes it, the host is held beside them, the friend leaves the session -----------------------------------
+step leaves
+need vm 'net status' 'status=joined' rejoin
+dc host console 'setobjectivedisplayed 00022A08 245 1' -- set-up: the quest has begun for both
+dc vm console 'setobjectivedisplayed 00022A08 245 1'
+need host 'controls' 'movement=on' -- set-up: the host can move
+dc vm console 'setstage 00022A08 150' -- the friend starts the test
+until host 'controls' 'movement=off' 30 -- the host beside them is held too
+wait 1
+enduntil
+dc vm net leave
+wait 40
+dc host 'controls'
+expect reply 'movement=off' -- not yet: the friend may only be reconnecting
+until host 'controls' 'movement=on' 45 -- freed once they are gone for good
+wait 1
+enduntil
+expect host count 'QuestSync: 00022A08 .*nothing has given them back in [0-9]+ s of play \(nobody is left to\); setting its stage 175' == 1
+walkrel host host 300 90 -- real movement
+dc vm 'controls'
+expect reply 'movement=off' -- the friend, alone now, is still in their own test
+dc vm console 'setstage 22A08 175' -- the command as the issue gives it
+until vm 'controls' 'movement=on' 15 -- it frees the player
+wait 1
+enduntil
+
+# ---- Acadia: the host listens on for longer than 4 minutes. The friend is freed first, and the host's scene isn't cut short -----------------
+step early
+need vm 'net status' 'status=joined' rejoin
+set Q host 'quests edid:DLC03MQ03' '([0-9A-F]{8}) DLC03MQ03 '
+dc host console setstage $Q 10 -- set-up: the quest handed out
+until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*10(,| )' 30 -- the friend's game has it too
+wait 1
+enduntil
+need vm 'controls' 'movement=on' -- set-up: the friend can move
+dc host console setstage $Q 210 -- the host hides and listens
+until vm 'controls' 'movement=off' 40 -- the friend beside them is held too
+wait 1
+enduntil
+until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*220,([0-9]+,)*300(,| )' 40 -- given back by the friend's game itself, whose script sets 300 after it
+wait 8
+enduntil
+expect vm count 'nothing has given them back in [0-9]+ s of play \(the friend is still here\); setting its stage 220' == 1
+until vm 'controls' 'movement=on' 15
+wait 1
+enduntil
+walkrel vm vm 300 90 -- real movement
+wait 10
+dc host 'stages $Q'
+expect reply 'done\([0-9]+\)=([0-9]+,)*210 ' -- the host heard of neither 220 nor 300
+dc host 'controls'
+expect reply 'movement=off' -- and is still in their own scene
+dc host console 'setstage DLC03MQ03 220' -- the command as the issue gives it, here the host's own end of the scene
+until host 'controls' 'movement=on' 30 -- it frees the player
+wait 1
+enduntil
+wait 10
+expect vm none 'QuestSync: set $Q .*stage 220 ' -- the host's 220 is done here already and does nothing again
+dc vm 'controls'
+expect reply 'movement=on'
+dc host god off
+dc vm god off
