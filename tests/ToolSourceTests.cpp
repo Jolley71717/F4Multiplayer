@@ -51,11 +51,19 @@ TEST("tools: the C# the tools compile as they run does compile, and their script
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const auto script = Test::TempPath("toolsource", ".ps1");
+	const auto script = Test::TempPath("toolsource", ".txt");
 	const auto log = Test::TempPath("toolsource", ".log");
 	std::ofstream{ script, std::ios::binary } << COMPILE;
-	// cmd takes the outermost quotes off
-	const auto command = std::format("\"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" -Root \"{}\" > \"{}\" 2>&1\"", script.string(), root->string(), log.string());
+	// Handed over as text, so it needs no script file to be allowed. PowerShell's single quotes are doubled in the paths, and
+	// cmd takes the outermost quotes off.
+	const auto quoted = [](const std::filesystem::path& a_path) {
+		std::string out;
+		for (const char c : a_path.string()) {
+			out.append(c == '\'' ? 2 : 1, c);
+		}
+		return out;
+	};
+	const auto command = std::format("\"powershell -NoProfile -NonInteractive -Command \"& ([scriptblock]::Create([IO.File]::ReadAllText('{}'))) -Root '{}'\" > \"{}\" 2>&1\"", quoted(script), quoted(*root), log.string());
 	const int  code = std::system(command.c_str());
 	const auto said = SourceTree::Read(log);
 	std::error_code ec;
