@@ -2102,7 +2102,8 @@ namespace RadiantRules
 	// save's record, Save and Restore, or the one kept at the session's end), so a friend who finished it ignores it, and
 	// the runs finished here are kept with the save. A run shared again under a new number all the same (a save from
 	// before its share, or one made before this was kept) is known by its targets, but only for a while after a run with
-	// them finished here (SAME_RUN_WINDOW): later, the same targets are a new run handed out again (kDone otherwise).
+	// them finished here (SAME_RUN_WINDOW): later, the same targets are a new run handed out again (kDone otherwise). A run its
+	// own game saw start (RadiantStart::fresh) is new at once, whatever its targets.
 	// That window is the only guard for such a save: one older than the run's share, loaded more than 15 minutes after
 	// a friend finished the run (or after their game restarted, as the window isn't saved), starts it there again.
 	// The runs finished here are kept through loads, sessions and servers, each known in its own session (Bind).
@@ -2128,7 +2129,8 @@ namespace RadiantRules
 
 		// This game started the quest in a session (the player has it): a run of ours, with the stages done so far.
 		// a_fills: its fills here (FillsOf), which name its targets.
-		Run Begin(std::uint32_t a_quest, std::uint32_t a_self, std::span<const std::uint16_t> a_done, std::span<const Protocol::RadiantFill> a_fills = {})
+		// a_fresh: this game saw it start, so it is a new run whatever its targets.
+		Run Begin(std::uint32_t a_quest, std::uint32_t a_self, std::span<const std::uint16_t> a_done, std::span<const Protocol::RadiantFill> a_fills = {}, bool a_fresh = false)
 		{
 			const Run run{ a_self, ++serial };
 			auto&     instance = quests[a_quest];
@@ -2137,11 +2139,20 @@ namespace RadiantRules
 			instance.runs.push_back(run);
 			instance.reported.insert(a_done.begin(), a_done.end());
 			instance.targets = TargetsOf(a_fills);
+			instance.fresh = a_fresh;
 			return run;
 		}
 
-		// a_fills: the start's.
-		[[nodiscard]] Answer OnStart(std::uint32_t a_quest, const Run& a_run, bool a_running, std::span<const Protocol::RadiantFill> a_fills = {}, Time a_now = {}) const
+		// Whether the run of ours was seen to start (Begin's a_fresh), for its start sent again.
+		[[nodiscard]] bool Fresh(std::uint32_t a_quest) const
+		{
+			const auto it = quests.find(a_quest);
+			return it != quests.end() && it->second.fresh;
+		}
+
+		// a_fills: the start's. a_fresh: its game saw it start, so the same targets as a run finished here a moment ago are a new
+		// run of them, not that one shared again.
+		[[nodiscard]] Answer OnStart(std::uint32_t a_quest, const Run& a_run, bool a_running, std::span<const Protocol::RadiantFill> a_fills = {}, Time a_now = {}, bool a_fresh = false) const
 		{
 			if (FinishedRun(a_run) || refused.contains(a_run)) {
 				return Answer::kIgnore;
@@ -2159,7 +2170,7 @@ namespace RadiantRules
 			if (a_running) {
 				return Answer::kCompare;
 			}
-			return FinishedHere(a_quest, a_fills, a_now) ? Answer::kDone : Answer::kStart;
+			return !a_fresh && FinishedHere(a_quest, a_fills, a_now) ? Answer::kDone : Answer::kStart;
 		}
 
 		// Whether a run of the quest with these fills' targets finished here less than SAME_RUN_WINDOW before a_now.
@@ -2486,6 +2497,7 @@ namespace RadiantRules
 			std::set<std::uint16_t> taken;     // friends' stages taken for it
 			std::set<std::uint16_t> reported;  // stages that need no report from here (reported, sent with the start, or taken)
 			std::vector<Protocol::RadiantFill> targets;  // TargetsOf its fills
+			bool                    fresh = false;     // ours, seen to start
 		};
 
 		static constexpr std::size_t MAX_DONE = 32;  // targets kept for each quest, the oldest forgotten

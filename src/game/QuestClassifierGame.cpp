@@ -74,6 +74,7 @@ namespace QuestClassifierGame
 			bool                     shared = false;  // QuestFilter::Watched
 			bool                     story = false;   // not shared, but a story filed under no type (QuestFilter::IsUntypedStory): "would be shared"
 			QuestFilter::Untyped     untyped;         // what that is judged by (talks: from the scenes, in Work)
+			bool                     fromEvent = false;  // the story manager starts it (TESQuest::eventID)
 			std::vector<int>         stages;          // ascending
 		};
 
@@ -914,6 +915,7 @@ namespace QuestClassifierGame
 					}
 				}
 				info.untyped = { quest->data.questType, facts.flags, quest->objectives.size() };
+				info.fromEvent = quest->eventID != 0xFFFFFFFF;
 				for (const auto stage : quest->stages) {
 					if (stage) {
 						for (const void* item : QuestStageLayout::Of(stage)->items) {
@@ -1768,7 +1770,7 @@ namespace QuestClassifierGame
 				}
 				const bool taken = QuestFilter::InPlan(info.untyped);
 				StoryPlanner::Quest quest{ form, info.plugin, info.local, info.editorId, taken, today->contains(form), {}, 0 };
-				quest.eachGames = QuestFilter::RunsAgain(info.untyped.flags);
+				quest.eachGames = QuestFilter::RunsByRuns(info.untyped.flags, false, info.fromEvent);
 				if (!taken) {
 					quest.why = QuestFilter::WhyNoStory(info.untyped);
 				}
@@ -1809,7 +1811,7 @@ namespace QuestClassifierGame
 									for (const auto& pick : mine->second) {
 										quest.picks.push_back({ pick.alias, pick.place });
 									}
-									quest.eachGames = quest.eachGames || of->second.Repeats();
+									quest.eachGames = quest.eachGames || QuestFilter::RunsByRuns(of->second.flags, !mine->second.empty(), info.fromEvent);
 								}
 							}
 						}

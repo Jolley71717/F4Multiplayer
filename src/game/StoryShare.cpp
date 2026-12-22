@@ -479,6 +479,10 @@ namespace StoryShare
 			watchedAt = now;
 			nextWatch = now + POLL_EVERY;
 		}
+		StoryHandOver::Alone(now, !a_inSession ? HandOver::PlanIs::kNone : whole || (a_hosting && !hostOn) ? HandOver::PlanIs::kWhole : HandOver::PlanIs::kUnknown, [](std::uint32_t a_quest) {
+			const auto it = entries.find(a_quest);
+			return it != entries.end() && it->second.state == State::kPending;
+		});
 		if (!a_inSession) {
 			return;
 		}

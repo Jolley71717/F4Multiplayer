@@ -2,6 +2,7 @@
 
 #include "StageAuthority.h"
 #include "StoryWire.h"
+#include "game/OverRows.h"
 
 #include <algorithm>
 #include <chrono>
@@ -32,14 +33,36 @@ public:
 	// Whether a plan may hold a quest of this plugin.
 	static bool MayHold(std::string_view a_plugin) { return !a_plugin.empty() && !StageRules::FileOf(a_plugin); }
 
-	Took Take(const Protocol::StoryQuest& a_quest, std::string_view a_plugin, bool a_fromHost)
+	// a_player: the maker's (Makes), whose one plan an ask is taken; 0: the host's.
+	Took Take(const Protocol::StoryQuest& a_quest, std::string_view a_plugin, bool a_fromHost, std::uint32_t a_player = 0)
 	{
-		if (!a_fromHost) {
+		if (!a_fromHost && !Makes(a_player)) {
 			return Took::kNotHost;
 		}
+		const auto took = Taken(a_quest, a_plugin, !a_fromHost);
+		if (took == Took::kYes && !a_fromHost && _whole) {
+			_maker = 0;  // that was it
+		}
+		return took;
+	}
+
+private:
+	// The stages of a quest of the game's own that no rules file may be laid over (OverRows::Refuses) are left out: whoever's
+	// game made the plan, it is asked again here.
+	static Protocol::StoryQuest Checked(const Protocol::StoryQuest& a_quest, std::string_view a_plugin)
+	{
+		auto       quest = a_quest;
+		const auto file = StageRules::FileOf(a_plugin);
+		if (file && (quest.flags & Protocol::StoryQuest::kOverRows) != 0) {
+			std::erase_if(quest.stages, [&](const Protocol::StoryStage& s) { return !OverRows::Refuses(*file, quest.quest & 0xFFFFFF, s.stage, true).empty(); });
+		}
+		return quest;
+	}
+
+	Took Taken(const Protocol::StoryQuest& a_quest, std::string_view a_plugin, bool a_once)
+	{
 		if (a_quest.count == 0) {
-			_quests.clear();
-			_picks.clear();
+			_quests.clear();  // the picks stay: the same session's quests, should they be shared again
 			_plan = a_quest.plan;
 			_whole = true;
 			return Took::kYes;
@@ -55,6 +78,9 @@ public:
 			return Took::kHandRows;
 		}
 		if (a_quest.index == 0) {
+			if (a_once && !_quests.empty()) {
+				return Took::kOrder;  // a second plan for one ask
+			}
 			_quests.clear();
 			_plan = a_quest.plan;
 			_whole = false;
@@ -62,13 +88,14 @@ public:
 		if (a_quest.plan != _plan || a_quest.index != _quests.size() || (!_quests.empty() && a_quest.count != _quests.front().count)) {
 			return Took::kOrder;
 		}
-		_quests.push_back(a_quest);
+		_quests.push_back(Checked(a_quest, a_plugin));
 		if (a_quest.index + 1 == a_quest.count) {
 			std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return !Find(p.quest); });  // the same host's plan again keeps the rest
 		}
 		return Took::kYes;
 	}
 
+public:
 	const Protocol::StoryQuest* Find(std::uint32_t a_quest) const
 	{
 		const auto it = std::ranges::find(_quests, a_quest, &Protocol::StoryQuest::quest);
@@ -132,6 +159,24 @@ public:
 	}
 
 	const std::vector<Protocol::StoryPicks>& AllPicks() const { return _picks; }
+
+	// Those made, for the session's file: who is to pick is nobody after a restart.
+	std::vector<Protocol::StoryPicks> MadePicks() const
+	{
+		auto made = _picks;
+		std::erase_if(made, [](const Protocol::StoryPicks& p) { return p.fills.empty(); });
+		return made;
+	}
+	void RestorePicks(std::vector<Protocol::StoryPicks> a_picks) { _picks = std::move(a_picks); }
+
+	// Everyone left a session nobody hosts: the next who offers makes the plan anew, with their mods and rules as they are then.
+	void Emptied()
+	{
+		_quests.clear();
+		_offers.clear();
+		_maker = 0;
+		_whole = false;
+	}
 
 	// ---- who makes the plan where no game hosts ----
 

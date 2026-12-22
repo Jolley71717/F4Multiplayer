@@ -32,7 +32,8 @@ The host's game does, once, for everyone.
 
 A dedicated server has no game to read. It asks the first player whose own `bShareModQuests` is on, whose game makes the plan
 and sends it as a host's would, and checks it the same way. If that player leaves, the plan stays. If they leave before it is
-whole, take more than three minutes, or have no such quest, the next one with the setting on is asked.
+whole, take more than three minutes, or have no such quest, the next one with the setting on is asked. One plan is taken for each
+time the server asks. Once everybody has left, the next player who offers makes it anew.
 
 These quests go with the story, so nothing of them is shared with `sStory` set to each player's own.
 
@@ -86,12 +87,26 @@ It can differ if it is found by conditions, from the event that started the ques
 than one reference in its place has. A guard's position or a patrol marker fits none of the six, and stays each game's own.
 
 **Who picks.** The game that starts the quest. It sends its picks, the server keeps the first set for each quest, and
-everyone gets that set, those who join later too. If two games start it at once, the second is told the first's.
+everyone gets that set, those who join later too. The session's file keeps it, so one who joins after the server was restarted
+gets those picks, whatever the quest holds by then.
+
+**Two who start it at once make one start.** A script's start of such a quest is held in every game, the player's own play
+included, until the server has said whose picks count, which takes as long as one message there and back. The first who asked
+picks, and the others start theirs with those picks. Nothing can hold a quest the game starts by itself, from an event for one.
+If two games did so within a minute, the second's is stopped and starts again with the first's picks. The stages it had are set
+again.
 
 **A friend's game starts the quest with those picks, or not at all.** When a friend's stage would start such a quest here, the
 start waits for the picks. They are forced into the quest's own definitions for the start and put back after it. If one
 can't be had here (something only the other game has, a place this game lacks), the quest isn't started. The log and a message
-say which quest and why. It never starts with this game's own roll.
+say which quest and why. It never starts with this game's own roll while the session shares it. One of the picks may be empty by
+then, let go of by the quest in the game that started it. It stays empty where the quest can do without it, and is this game's
+own where it can't: the game starts no quest whose required alias is empty (`FillAliases`, +66EE80).
+
+**Nothing a script asked for is lost.** A script that starts such a quest sleeps for 15 seconds at most, and never in a save. After
+that it goes on, and what it asked for, the quest and the stage, is remembered here and in the co-save. The quest is started
+once its picks can be had, and the stage set. If the session ends first, or the quest turns out not to be shared here, it starts
+with this game's own picks, as it would have alone.
 
 **A pick that is only found near the player** (Vault 88's control boards, `DLC06MQ04`) can't be taken from afar. The start waits
 until the player is there, and the player is told. Stages reached meanwhile are kept, and set in order after the start.
@@ -99,6 +114,11 @@ until the player is there, and the player is told. Stages reached meanwhile are 
 **Quests that can run again.** Every run is its own, with its own picks and stages. It is told apart from others by the player and a
 number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages. A run is shared
 as soon as it runs. If a friend's stage would start the same job here too, that start waits a few seconds for the friend's run.
+A run at the same place as the one before is a new run if its game saw it start. One found running after a load is taken for the
+last one shared again for 15 minutes, so it isn't paid twice.
+
+A quest that could run again, but picks nothing and is started by no event, is no job. Its author left "runs once" off a story.
+It is shared as a story is, so one who joins late gets its stages.
 
 **What can't be handed over.** An actor or an item a game makes as it runs is that game's own. A quest's enemy made so is
 paired by its alias instead. A pick filled with one, when it counts, keeps the quest from being shared for that run, and the
@@ -198,5 +218,7 @@ New messages: the plan both ways, and a scene's move both ways. That needs a new
 session's rules or its file. A host with the setting off sends no plan, and without one the server refuses these quests'
 stages as it does today. Stages of such quests in the session's file stay in the file, and count again once a plan has their
 quest, for those already here as well as for those who join later.
+
+The session's file has the picks of these quests (layout 52, written only when there are any).
 
 The numbers 217 to 220 belong to the built machines, so these are 221 to 228.

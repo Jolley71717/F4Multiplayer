@@ -3100,6 +3100,7 @@ namespace Protocol
 	inline constexpr std::uint8_t RADIANT_INTRO_PRESTON = 1;  // Preston offers the job (MinRecruitQuestScript.PrestonIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_RADIO = 2;    // Radio Freedom sends the player (RadioIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_MASK = RADIANT_INTRO_PRESTON | RADIANT_INTRO_RADIO;
+	inline constexpr std::uint8_t RADIANT_FRESH = 0x80;  // in the same byte on the wire: RadiantStart::fresh
 
 	struct RadiantStart
 	{
@@ -3109,6 +3110,7 @@ namespace Protocol
 		std::vector<RadiantFill>   fills;
 		std::vector<std::uint16_t> stages;
 		std::uint8_t               intro = 0;
+		bool                       fresh = false;  // its game saw it start: a new run for sure, not one taken up again after a load
 
 		bool operator==(const RadiantStart&) const = default;
 	};
@@ -8075,7 +8077,7 @@ namespace Protocol
 		for (std::size_t i = 0; i < stages; ++i) {
 			w.U16(a_msg.stages[i]);
 		}
-		w.U8(a_msg.intro);
+		w.U8(static_cast<std::uint8_t>(a_msg.intro | (a_msg.fresh ? RADIANT_FRESH : 0)));
 		return w.Data();
 	}
 
@@ -8111,7 +8113,9 @@ namespace Protocol
 		for (std::uint16_t i = 0; i < stages && r.Ok(); ++i) {
 			msg.stages.push_back(r.U16());
 		}
-		msg.intro = r.U8();
+		const auto intro = r.U8();
+		msg.intro = static_cast<std::uint8_t>(intro & ~RADIANT_FRESH);
+		msg.fresh = (intro & RADIANT_FRESH) != 0;
 		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0) {
 			return std::nullopt;
 		}

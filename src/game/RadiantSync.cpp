@@ -2332,7 +2332,7 @@ namespace RadiantSync
 				return;
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
-			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
+			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now(), a_start.fresh);
 			// A raider's gang job where this game's player isn't one: declined before anything here is joined or stopped (a
 			// job of ours with the same targets isn't shared, one with others isn't replaced by a run that can't start).
 			if (answer == Answer::kStart || answer == Answer::kCompare) {
@@ -2422,6 +2422,9 @@ namespace RadiantSync
 			StartHere(quest, a_start, run, {});
 		}
 
+		// The radiants and jobs seen not to run since this world was loaded: one that runs after is a new run (RadiantStart::fresh).
+		std::set<std::uint32_t> seenStopped;
+
 		// A run of ours: the quest handed out here, in a session, the player told of it.
 		void Begin(RE::TESQuest* a_quest)
 		{
@@ -2431,11 +2434,12 @@ namespace RadiantSync
 				done.erase(done.begin(), done.end() - Protocol::MAX_RADIANT_STAGES);
 			}
 			auto       fills = FillsOf(a_quest);
-			const auto run = book.Begin(id, self, done, fills);
+			const bool fresh = seenStopped.erase(id) != 0;
+			const auto run = book.Begin(id, self, done, fills, fresh);
 			if (Spawned(id)) {
 				sentFills[id] = fills;  // sent again as they change (ResendChangedFills)
 			}
-			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest) };
+			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest), fresh };
 			outgoing.push_back(Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart));
 			++begun;
 			REX::INFO("RadiantSync: sharing our run {} of {:08X} '{}' ({} fills, {} stage(s) done)", run.serial, id, QuestName(a_quest), start.fills.size(), done.size());
@@ -2456,7 +2460,7 @@ namespace RadiantSync
 				sentFills[a_quest] = fills;
 			}
 			outgoing.push_back(
-				Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest) }, Protocol::MessageType::kReportRadiantStart));
+				Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), book.Fresh(a_quest) }, Protocol::MessageType::kReportRadiantStart));
 		}
 
 		// Our Minutemen settlement jobs: how each was given is kept by its script's story event handler, which runs after
@@ -2849,6 +2853,24 @@ namespace RadiantSync
 		// skipped, quietly). Resolved once the game's data is loaded (the first poll in a session): a load order is
 		// fixed for the life of the process.
 		std::array<std::uint32_t, RadiantRules::RADIANTS.size()> radiantQuests{};
+
+		void SeeStopped()
+		{
+			const auto see = [](std::uint32_t a_id) {
+				const auto quest = a_id ? RE::TESForm::GetFormByID<RE::TESQuest>(a_id) : nullptr;
+				if (quest && !(quest->data.flags & QUEST_RUNNING)) {
+					seenStopped.insert(a_id);
+				} else if (quest && book.Knows(a_id)) {
+					seenStopped.erase(a_id);  // a friend's run of it: ours to begin only after the next stop
+				}
+			};
+			for (std::size_t i = 0; i < RadiantRules::RADIANTS.size(); ++i) {
+				see(radiantQuests[i]);
+			}
+			for (const auto& [id, job] : plannedJobs) {
+				see(id);
+			}
+		}
 		bool                                                      radiantsResolved = false;
 
 		void ResolveRadiants()
@@ -3168,6 +3190,18 @@ namespace RadiantSync
 	std::optional<std::uint32_t> PickHere(const Protocol::RadiantFill& a_fill)
 	{
 		return Resolve(static_cast<Kind>(a_fill.kind), a_fill.form);
+	}
+
+	bool MustFill(RE::TESQuest* a_quest, std::uint32_t a_alias)
+	{
+		if (a_quest) {
+			for (const auto alias : a_quest->aliases) {
+				if (alias && alias->aliasID == a_alias) {
+					return (Flags(alias) & RadiantRules::ALIAS_OPTIONAL) == 0;
+				}
+			}
+		}
+		return false;
 	}
 
 	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills)
@@ -3608,6 +3642,7 @@ namespace RadiantSync
 		// Runs of ours: a shared radiant handed out here (an objective shown, or a death's as soon as it runs:
 		// RadiantRules::Handed), not one of a friend's. An attack only if this game hosts (RadiantRules::Begins).
 		ResolveRadiants();
+		SeeStopped();
 		for (std::size_t i = 0; i < RadiantRules::RADIANTS.size(); ++i) {
 			const auto  id = radiantQuests[i];  // 0: the add-on is not in this load order
 			const auto& entry = RadiantRules::RADIANTS[i];
@@ -3724,6 +3759,7 @@ namespace RadiantSync
 		pending.clear();
 		victimWaits.clear();
 		book.Reloaded();
+		seenStopped.clear();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
 		forced.clear();
 		placeBook.Clear();

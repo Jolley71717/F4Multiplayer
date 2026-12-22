@@ -10,7 +10,8 @@ which stages move the player or take their controls, and which turn a faction on
 others are warned and brought along.
 
 A quest counts as a story when it has an objective, has a journal entry or a conversation the player answers in, and runs
-once. Trackers, radios and radiant jobs are left out.
+once. A repeatable job with an objective is shared too, run by run, with the places and people it picked. Trackers, radios and
+random encounters are left out. Tick "Run Once" on a quest that is meant to run once.
 
 Every player needs the same version of your mod. A player whose version differs plays its quests alone and is told so.
 

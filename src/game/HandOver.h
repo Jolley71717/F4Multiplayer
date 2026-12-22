@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Protocol.h"
 #include "StoryWire.h"
 
 #include <algorithm>
@@ -8,14 +9,17 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 // The places and people a planned quest that runs once picks as it starts, the same in every game (docs/MOD-QUEST-SHARING.md,
 // "Picks a quest makes as it starts"): what this game does about each such quest, without the game itself (StoryHandOver has
-// that). The game whose play starts a quest tells its picks. A game where a friend's stage would start it holds the start
-// until they are here, and starts it with them or not at all. Any number of players: the server keeps the first set.
+// that). A script's start of such a quest is held in every game until the server has said whose picks count, so two who start it
+// at once make one start: the first who asks picks, and the others start theirs with those picks. Any number of players: the
+// server keeps the first set.
 namespace HandOver
 {
 	using Clock = std::chrono::steady_clock;
@@ -24,6 +28,8 @@ namespace HandOver
 
 	inline constexpr std::chrono::seconds ASK_AFTER{ 5 };      // a held start's picks not here: may we pick?
 	inline constexpr std::chrono::seconds PICKER_TIME{ 30 };   // another was to pick and says nothing: we do
+
+	inline constexpr std::chrono::seconds FRESH{ 60 };         // begun in two games at once: the second's may start again
 
 	enum class State : std::uint8_t
 	{
@@ -42,13 +48,18 @@ namespace HandOver
 		std::string              refused;      // never can be
 	};
 
-	// a_resolve(fill): this game's form for it, none if it isn't here now.
-	template <class Resolve>
-	Forced ForcesFor(const std::vector<RadiantFill>& a_fills, Resolve&& a_resolve)
+	// a_resolve(fill): this game's form for it, none if it isn't here now. a_needs(alias): the quest can't start without it. The game
+	// refuses a start whose alias that must fill stays empty (FillAliases, +66EE80, ID 2207786), so one theirs has let go of
+	// since is left to this game's own pick.
+	template <class Resolve, class Needs>
+	Forced ForcesFor(const std::vector<RadiantFill>& a_fills, Resolve&& a_resolve, Needs&& a_needs)
 	{
 		Forced out;
 		for (const auto& fill : a_fills) {
 			if (fill.form == 0) {
+				if (a_needs(fill.alias)) {
+					continue;
+				}
 				out.forces.push_back(fill);
 				continue;
 			}
@@ -171,12 +182,23 @@ namespace HandOver
 
 		const std::vector<RadiantFill>* Fills(std::uint32_t a_quest) const { return Known(a_quest) ? &_quests.at(a_quest).picks->fills : nullptr; }
 
-		// A start of it waits here: a script's, or a friend's stage of it.
-		void Hold(std::uint32_t a_quest, Clock::time_point a_now)
+		// A start of it waits here: a script's (a_script: whose picks count is asked at once), or a friend's stage of it (theirs
+		// are on their way).
+		void Hold(std::uint32_t a_quest, Clock::time_point a_now, bool a_script = false)
 		{
-			if (const auto it = _quests.find(a_quest); it != _quests.end() && !it->second.heldSince) {
-				it->second.heldSince = a_now;
+			if (const auto it = _quests.find(a_quest); it != _quests.end()) {
+				if (!it->second.heldSince) {
+					it->second.heldSince = a_now;
+				}
+				it->second.script = it->second.script || a_script;
 			}
+		}
+
+		// It began to run here a moment ago, and hadn't before.
+		bool Fresh(std::uint32_t a_quest, Clock::time_point a_now) const
+		{
+			const auto it = _quests.find(a_quest);
+			return it != _quests.end() && it->second.ranAt && a_now - *it->second.ranAt < FRESH;
 		}
 
 		bool Held(std::uint32_t a_quest) const
@@ -210,10 +232,14 @@ namespace HandOver
 					continue;
 				}
 				const bool known = entry.picks && !entry.picks->fills.empty();
+				if (state == State::kRunning && entry.stopped) {
+					entry.stopped = false;
+					entry.ranAt = a_now;
+				}
 				if (state != State::kStopped) {
 					if (entry.heldSince) {
 						entry.heldSince.reset();
-						entry.waiting = entry.notYet = false;
+						entry.script = entry.waiting = entry.notYet = false;
 						steps.push_back({ quest, Do::kRelease });
 					} else if (state == State::kRunning && known && !entry.compared) {
 						entry.compared = entry.reported = true;
@@ -225,6 +251,7 @@ namespace HandOver
 					continue;
 				}
 				entry.reported = entry.compared = false;
+				entry.stopped = true;
 				if (!entry.heldSince) {
 					continue;
 				}
@@ -248,7 +275,7 @@ namespace HandOver
 					}
 					continue;
 				}
-				if (a_now - *entry.heldSince >= ASK_AFTER && (!entry.asked || a_now - *entry.asked >= PICKER_TIME)) {
+				if ((entry.script || a_now - *entry.heldSince >= ASK_AFTER) && (!entry.asked || a_now - *entry.asked >= PICKER_TIME)) {
 					entry.asked = a_now;
 					steps.push_back({ quest, Do::kAsk });
 				}
@@ -287,11 +314,660 @@ namespace HandOver
 			std::optional<Clock::time_point> asked;
 			std::optional<Clock::time_point> pickerSince;
 			bool                             reported = false, compared = false;
+			std::optional<Clock::time_point> ranAt;
 			bool                             waiting = false, notYet = false, refused = false;
+			bool                             script = false, stopped = false;
 		};
 
 		std::uint32_t                       _us = 0;
 		std::map<std::uint32_t, Entry>      _quests;
 		std::map<std::uint32_t, StoryPicks> _early;
+	};
+
+	// ---- the scripts whose start is held ----
+
+	// A script's start of a quest, held: the script sleeps until it is let go (StoryNatives).
+	struct Held
+	{
+		std::uint32_t quest = 0;
+		std::uint32_t stack = 0;
+		int           stage = -1;  // SetCurrentStageID's, -1: Start
+	};
+
+	// What scripts here asked for and haven't got: quests to start, and the stages to set in them. Their scripts may have gone
+	// on without (none sleeps for long, and no save holds one asleep), so this is what remembers it, in the co-save too: a
+	// story of this world whose start was held and then forgotten would never start.
+	class Wanted
+	{
+	public:
+		static constexpr std::size_t MAX = 256, MAX_STAGES = 64;
+
+		void Ask(std::uint32_t a_quest, int a_stage, Clock::time_point a_now)
+		{
+			if (!_quests.contains(a_quest) && _quests.size() >= MAX) {
+				return;
+			}
+			auto& entry = _quests.try_emplace(a_quest, Entry{ {}, a_now }).first->second;
+			if (a_stage >= 0 && a_stage <= 0xFFFF && entry.stages.size() < MAX_STAGES) {
+				entry.stages.push_back(static_cast<std::uint16_t>(a_stage));
+			}
+		}
+
+		// The call itself was made for this one: its stage is set by it.
+		void Made(std::uint32_t a_quest, int a_stage)
+		{
+			if (const auto it = _quests.find(a_quest); it != _quests.end()) {
+				if (const auto at = std::ranges::find(it->second.stages, a_stage); at != it->second.stages.end()) {
+					it->second.stages.erase(at);
+				}
+			}
+		}
+
+		// The quest runs, or is over: the stages still to be set, in the order they were asked for.
+		std::vector<std::uint16_t> Take(std::uint32_t a_quest)
+		{
+			const auto it = _quests.find(a_quest);
+			if (it == _quests.end()) {
+				return {};
+			}
+			auto stages = std::move(it->second.stages);
+			_quests.erase(it);
+			return stages;
+		}
+
+		bool Has(std::uint32_t a_quest) const { return _quests.contains(a_quest); }
+
+		// No stage of it is asked for.
+		bool Bare(std::uint32_t a_quest) const
+		{
+			const auto it = _quests.find(a_quest);
+			return it != _quests.end() && it->second.stages.empty();
+		}
+
+		std::vector<std::pair<std::uint32_t, Clock::time_point>> All() const
+		{
+			std::vector<std::pair<std::uint32_t, Clock::time_point>> all;
+			for (const auto& [quest, entry] : _quests) {
+				all.emplace_back(quest, entry.since);
+			}
+			return all;
+		}
+
+		// The co-save's record: each quest, how many stages, the stages.
+		std::vector<std::uint8_t> Save() const
+		{
+			std::vector<std::uint8_t> out;
+			const auto                put = [&](std::uint32_t a_value, int a_bytes) {
+				for (int k = 0; k < a_bytes; ++k) {
+					out.push_back(static_cast<std::uint8_t>(a_value >> (8 * k)));
+				}
+			};
+			for (const auto& [quest, entry] : _quests) {
+				put(quest, 4);
+				put(static_cast<std::uint32_t>(entry.stages.size()), 1);
+				for (const auto stage : entry.stages) {
+					put(stage, 2);
+				}
+			}
+			return out;
+		}
+
+		// a_resolve(id): the quest's id in this load order, none when its plugin is gone.
+		template <class Resolve>
+		void Load(std::span<const std::uint8_t> a_bytes, Resolve&& a_resolve, Clock::time_point a_now)
+		{
+			_quests.clear();
+			std::size_t at = 0;
+			const auto  get = [&](int a_count) -> std::uint32_t {
+				std::uint32_t value = 0;
+				for (int k = 0; k < a_count; ++k) {
+					value |= static_cast<std::uint32_t>(a_bytes[at++]) << (8 * k);
+				}
+				return value;
+			};
+			while (at + 5 <= a_bytes.size()) {
+				const auto quest = get(4);
+				const auto stages = get(1);
+				if (stages > MAX_STAGES || at + 2 * static_cast<std::size_t>(stages) > a_bytes.size()) {
+					return;  // damaged: what was read counts
+				}
+				const std::optional<std::uint32_t> here = a_resolve(quest);
+				if (here) {
+					Ask(*here, -1, a_now);
+				}
+				for (std::uint32_t k = 0; k < stages; ++k) {
+					const auto stage = static_cast<int>(get(2));
+					if (here) {
+						Ask(*here, stage, a_now);
+					}
+				}
+			}
+		}
+
+		void Clear() { _quests.clear(); }
+
+	private:
+		struct Entry
+		{
+			std::vector<std::uint16_t> stages;
+			Clock::time_point          since{};
+		};
+		std::map<std::uint32_t, Entry> _quests;
+	};
+
+	// ---- what is done about it all ----
+
+	inline constexpr std::chrono::milliseconds POLL_EVERY{ 100 };
+	inline constexpr std::chrono::seconds      TRY_AGAIN{ 10 };     // a start the game refused, or whose picks weren't loaded
+	inline constexpr std::chrono::seconds      SCRIPT_WAITS{ 15 };  // a script held longer goes on, and the quest is started for it later
+	inline constexpr std::chrono::seconds      JOB_WAITS{ 8 };      // a friend's run of a job whose start their stage made here too
+	inline constexpr std::chrono::seconds      ALONE_WAITS{ 60 };   // no session: what was held starts with this game's picks
+	inline constexpr std::chrono::minutes      PLAN_WAITS{ 5 };     // ... a session that says nothing of a plan
+	inline constexpr int                       MOST_TRIES = 6;
+	inline constexpr std::size_t               MAX_KEPT = 1024;
+
+	enum class Word : std::uint8_t
+	{
+		kWaits,    // story.picks_wait
+		kRefused,  // story.picks_refused
+		kDiffers,  // story.picks_differ
+	};
+
+	enum class PlanIs : std::uint8_t
+	{
+		kNone,     // no session
+		kUnknown,  // a session whose plan isn't here
+		kWhole,
+	};
+
+	// The whole of it but the game, which Game stands for (StoryHandOver.cpp's, and the tests'):
+	//   State StateOf(quest); std::string Name(quest); std::optional<uint32> Resolve(fill); bool Needs(quest, alias): the alias must be filled;
+	//   std::string StartWithPicks(quest, fills), StartOwn(quest): empty when it runs; std::vector<RadiantFill> PicksHere(quest, picks);
+	//   std::vector<Held> TakeHeld(); LetGo(held, call); SetGate(map); std::vector<uint16> Done(quest);
+	//   SetStage(quest, stage): as this game's own; Apply(stage, live): as a friend's; Stop(quest);
+	//   bool ReadyAgain(quest): it is stopped, and may start once more; Say(word, quest); Log(text, warn); Send(picks); Differs(quest).
+	template <class Game>
+	class Desk
+	{
+	public:
+		explicit Desk(Game& a_game) :
+			game(a_game)
+		{}
+
+		void SetUs(std::uint32_t a_player) { book.SetUs(a_player); }
+
+		// The planned quests shared here now.
+		void SetQuests(const std::vector<Protocol::StoryQuest>& a_shared, Clock::time_point a_now)
+		{
+			std::vector<std::uint32_t> ids;
+			picksOf.clear();
+			jobs.clear();
+			for (const auto& quest : a_shared) {
+				if ((quest.flags & Protocol::StoryQuest::kRepeats) != 0) {
+					jobs.insert(quest.quest);
+				} else if (!quest.picks.empty()) {
+					ids.push_back(quest.quest);
+					picksOf.emplace(quest.quest, quest.picks);
+				}
+			}
+			book.SetQuests(ids);
+			std::erase_if(kept, [&](const auto& e) { return !book.Has(e.first); });
+			std::erase_if(again, [&](std::uint32_t q) { return !book.Has(q); });
+			std::vector<std::uint32_t> gone;
+			for (const auto& [script, since] : scripts) {
+				if (!Ours(script.quest)) {
+					gone.push_back(script.quest);
+				}
+			}
+			for (const auto quest : gone) {
+				LetGo(quest, true);
+			}
+			HoldWanted(a_now);
+			Gate();
+		}
+
+		void OnPicks(const StoryPicks& a_picks, Clock::time_point a_now)
+		{
+			book.OnPicks(a_picks);
+			nextTry.erase(a_picks.quest);
+			if (wanted.Has(a_picks.quest) && book.Has(a_picks.quest)) {
+				book.Hold(a_picks.quest, a_now, true);
+			}
+		}
+
+		void OnPlayerLeft(std::uint32_t a_player) { book.OnPlayerLeft(a_player); }
+
+		// A friend's stage of a quest that doesn't run here yet and starts with everybody's picks: kept until it does.
+		bool Keeps(const Protocol::QuestStage& a_stage, bool a_live, Clock::time_point a_now)
+		{
+			if (!book.Has(a_stage.quest)) {
+				return false;
+			}
+			if (book.Refused(a_stage.quest)) {
+				return true;  // it isn't started here: none of its stages is set
+			}
+			if (const auto state = game.StateOf(a_stage.quest);
+				!again.contains(a_stage.quest) && !book.Held(a_stage.quest) && !kept.contains(a_stage.quest) && (state == State::kRunning || state == State::kOver)) {
+				return false;
+			}
+			auto& stages = kept[a_stage.quest];
+			if (stages.size() < MAX_KEPT) {
+				stages.push_back({ a_stage, a_live });
+			}
+			if (!again.contains(a_stage.quest)) {
+				book.Hold(a_stage.quest, a_now);
+			}
+			return true;
+		}
+
+		// In the world, in a session with a plan.
+		void Frame(Clock::time_point a_now)
+		{
+			for (const auto& held : game.TakeHeld()) {
+				game.Log(std::format("a script's start of {} waits for everybody's picks", game.Name(held.quest)), false);
+				if (!Ours(held.quest)) {
+					game.LetGo(held, true);
+					continue;
+				}
+				wanted.Ask(held.quest, held.stage, a_now);
+				scripts.emplace_back(held, a_now);
+				if (jobs.contains(held.quest)) {
+					continue;
+				}
+				if (book.Refused(held.quest)) {
+					LetGo(held.quest, false);
+				} else {
+					book.Hold(held.quest, a_now, true);
+				}
+			}
+			for (auto it = scripts.begin(); it != scripts.end();) {
+				const auto script = it->first;
+				if (jobs.contains(script.quest)) {
+					// Made once a run of it is here, or none came: then this game's own run, shared like any.
+					if (game.StateOf(script.quest) != State::kRunning && a_now - it->second < JOB_WAITS) {
+						++it;
+						continue;
+					}
+					it = scripts.erase(it);
+					game.LetGo(script, true);
+					Made(script);
+					continue;
+				}
+				if (a_now - it->second < SCRIPT_WAITS) {
+					++it;
+					continue;
+				}
+				game.Log(std::format("the script that starts {} goes on; the quest still waits, and starts for it later", game.Name(script.quest)), false);
+				it = scripts.erase(it);
+				game.LetGo(script, false);
+			}
+			if (a_now < nextPoll) {
+				return;
+			}
+			nextPoll = a_now + POLL_EVERY;
+			for (auto it = again.begin(); it != again.end();) {
+				if (!game.ReadyAgain(*it)) {
+					++it;
+					continue;
+				}
+				book.Hold(*it, a_now);
+				it = again.erase(it);
+			}
+			for (const auto& [quest, since] : wanted.All()) {
+				if (jobs.contains(quest) && a_now - since >= JOB_WAITS && std::ranges::none_of(scripts, [&](const auto& s) { return s.first.quest == quest; })) {
+					StartWanted(quest, a_now);  // a job's whose script went on: a save came between
+				}
+			}
+			for (const auto& step : book.Poll(a_now, [&](std::uint32_t q) { return again.contains(q) ? State::kBusy : game.StateOf(q); })) {
+				Do(step, a_now);
+			}
+		}
+
+		// Each frame in the world: what scripts asked for of quests that no plan shares here any more starts with this game's own
+		// picks, as it would have. a_unsure(quest): the plan has it, and whether it is shared here isn't known yet.
+		template <class Unsure>
+		void Alone(Clock::time_point a_now, PlanIs a_plan, Unsure&& a_unsure)
+		{
+			if (a_plan != planWas || !planSince) {
+				planWas = a_plan;
+				planSince = a_now;
+			}
+			const auto waits = a_plan == PlanIs::kNone ? Clock::duration{ ALONE_WAITS } : a_plan == PlanIs::kUnknown ? Clock::duration{ PLAN_WAITS } : Clock::duration{};
+			if (a_now - *planSince < waits) {
+				return;
+			}
+			for (const auto& [quest, since] : wanted.All()) {
+				if (!Ours(quest) && !a_unsure(quest)) {
+					StartWanted(quest, a_now);
+				}
+			}
+		}
+
+		// A save was loaded: its own record of what is wanted came with it (Load). The scripts held were the last world's, and
+		// the server's stages come again (QuestSync), so those kept go too.
+		void Loaded(Clock::time_point a_now)
+		{
+			static_cast<void>(game.TakeHeld());
+			scripts.clear();
+			kept.clear();
+			nextTry.clear();
+			again.clear();
+			restarted.clear();
+			tries.clear();
+			planSince.reset();
+			book.Loaded();
+			HoldWanted(a_now);
+			Gate();
+		}
+
+		// No save may hold a script that waits for us: each goes on, and what it asked for is saved with the game (Save).
+		void BeforeSave(Clock::time_point a_now)
+		{
+			for (const auto& [script, since] : scripts) {
+				game.LetGo(script, false);
+			}
+			scripts.clear();
+			for (const auto& held : game.TakeHeld()) {
+				if (!Ours(held.quest)) {
+					game.LetGo(held, true);
+					continue;
+				}
+				wanted.Ask(held.quest, held.stage, a_now);
+				if (!book.Refused(held.quest)) {
+					book.Hold(held.quest, a_now, true);
+				}
+				game.LetGo(held, false);
+			}
+		}
+
+		std::vector<std::uint8_t> Save() const { return wanted.Save(); }
+		template <class Resolve>
+		void Load(std::span<const std::uint8_t> a_bytes, Resolve&& a_resolve, Clock::time_point a_now)
+		{
+			wanted.Load(a_bytes, a_resolve, a_now);
+		}
+		void Revert() { wanted.Clear(); }
+
+		// The plan is gone: what sleeps now makes its call. What was asked for before that is Alone's.
+		void Clear()
+		{
+			game.SetGate({});
+			for (const auto& held : game.TakeHeld()) {
+				game.LetGo(held, true);
+			}
+			for (const auto& [script, since] : std::exchange(scripts, {})) {
+				game.LetGo(script, true);
+				Made(script);
+			}
+			kept.clear();
+			nextTry.clear();
+			picksOf.clear();
+			jobs.clear();
+			again.clear();
+			restarted.clear();
+			book.Clear();
+		}
+
+		bool Idle() const { return picksOf.empty() && jobs.empty(); }
+
+		std::string Describe() const
+		{
+			std::size_t stages = 0;
+			for (const auto& [quest, list] : kept) {
+				stages += list.size();
+			}
+			return std::format("picks: quests={} told={} took={} asked={} refused={} differs={} again={} scripts={} wanted={} stagesKept={}", picksOf.size(), told, took, asked, refused, differed, gaveWay,
+				scripts.size(), wanted.All().size(), stages);
+		}
+
+	private:
+		struct Kept
+		{
+			Protocol::QuestStage stage;
+			bool                 live = false;
+		};
+
+		bool Ours(std::uint32_t a_quest) const { return book.Has(a_quest) || jobs.contains(a_quest); }
+
+		void HoldWanted(Clock::time_point a_now)
+		{
+			for (const auto& [quest, since] : wanted.All()) {
+				if (book.Has(quest) && !book.Refused(quest)) {
+					book.Hold(quest, a_now, true);
+				}
+			}
+		}
+
+		void Made(const Held& a_script)
+		{
+			wanted.Made(a_script.quest, a_script.stage);
+			// The call starts the quest, and its stage with it: nothing is left, unless another script asked for more.
+			if (std::ranges::any_of(scripts, [&](const auto& s) { return s.first.quest == a_script.quest; })) {
+				return;
+			}
+			if (wanted.Bare(a_script.quest) || game.StateOf(a_script.quest) == State::kRunning) {
+				SetWanted(a_script.quest);
+			}
+		}
+
+		// The scripts whose start of a quest is held: the call made now, or answered without it.
+		void LetGo(std::uint32_t a_quest, bool a_call)
+		{
+			for (auto it = scripts.begin(); it != scripts.end();) {
+				if (it->first.quest != a_quest) {
+					++it;
+					continue;
+				}
+				const auto script = it->first;
+				it = scripts.erase(it);
+				game.LetGo(script, a_call);
+				if (a_call) {
+					Made(script);
+				}
+			}
+		}
+
+		// The quest runs: the stages scripts asked for and went on without.
+		void SetWanted(std::uint32_t a_quest)
+		{
+			const auto stages = wanted.Take(a_quest);
+			if (stages.empty() || game.StateOf(a_quest) == State::kOver) {
+				return;
+			}
+			const auto done = game.Done(a_quest);
+			for (const auto stage : stages) {
+				if (std::ranges::find(done, stage) == done.end()) {
+					game.SetStage(a_quest, stage);
+				}
+			}
+		}
+
+		void StartWanted(std::uint32_t a_quest, Clock::time_point a_now)
+		{
+			switch (game.StateOf(a_quest)) {
+			case State::kBusy:
+				return;
+			case State::kRunning:
+				SetWanted(a_quest);
+				return;
+			case State::kOver:
+				static_cast<void>(wanted.Take(a_quest));
+				return;
+			case State::kStopped:
+				break;
+			}
+			if (const auto it = nextTry.find(a_quest); it != nextTry.end() && a_now < it->second) {
+				return;
+			}
+			nextTry[a_quest] = a_now + TRY_AGAIN;
+			if (const auto why = game.StartOwn(a_quest); !why.empty()) {
+				const bool enough = ++tries[a_quest] >= MOST_TRIES;  // the game would have asked once
+				game.Log(std::format("{}, which a script here asked for, didn't start{}: {}", game.Name(a_quest), enough ? " (not asked again)" : "", why), enough);
+				if (enough) {
+					tries.erase(a_quest);
+					static_cast<void>(wanted.Take(a_quest));
+				}
+				return;
+			}
+			nextTry.erase(a_quest);
+			tries.erase(a_quest);
+			game.Log(std::format("{}, which a script here asked for, started with this game's own picks", game.Name(a_quest)), false);
+		}
+
+		// What the script VM's threads go by. A quest that runs once is held at every script's start of it, this game's own play's
+		// too, until the server has said whose picks count: two who start it at once make one start.
+		void Gate()
+		{
+			std::map<std::uint32_t, bool> gate;
+			for (const auto quest : jobs) {
+				gate.emplace(quest, false);  // only where a friend's stage starts one: their run of it comes too
+			}
+			for (const auto quest : book.Quests()) {
+				gate.emplace(quest, true);
+			}
+			game.SetGate(std::move(gate));
+		}
+
+		void Start(std::uint32_t a_quest, Clock::time_point a_now)
+		{
+			if (const auto it = nextTry.find(a_quest); it != nextTry.end() && a_now < it->second) {
+				return;
+			}
+			nextTry[a_quest] = a_now + TRY_AGAIN;
+			const auto forced = ForcesFor(*book.Fills(a_quest), [&](const RadiantFill& f) { return game.Resolve(f); }, [&](std::uint32_t a) { return game.Needs(a_quest, a); });
+			if (!forced.refused.empty()) {
+				++refused;
+				game.Log(std::format("{} isn't started here: {}", game.Name(a_quest), forced.refused), true);
+				game.Say(Word::kRefused, a_quest);
+				book.Refuse(a_quest);
+				kept.erase(a_quest);
+				LetGo(a_quest, false);  // wanted still: started once no plan shares it
+				return;
+			}
+			if (!forced.waits.empty()) {
+				book.CannotYet(a_quest);
+				return;
+			}
+			const auto why = game.StartWithPicks(a_quest, forced.forces);
+			if (!why.empty()) {
+				game.Log(std::format("{} didn't start here with everybody's picks, asked again in {} s: {}", game.Name(a_quest), TRY_AGAIN.count(), why), false);
+				book.CannotYet(a_quest);
+				return;
+			}
+			++took;
+			nextTry.erase(a_quest);
+			game.Log(std::format("{} started here with everybody's picks ({})", game.Name(a_quest), forced.forces.size()), false);
+		}
+
+		void Report(std::uint32_t a_quest)
+		{
+			StoryPicks picks{ 0, a_quest, game.PicksHere(a_quest, picksOf[a_quest]) };
+			if (picks.fills.empty()) {
+				return;
+			}
+			for (const auto& fill : picks.fills) {
+				if (fill.form == Protocol::RADIANT_UNSHARED_REF) {
+					game.Log(std::format("{} alias {} is something this game made for itself: the others' games can't take it, so they don't start the quest", game.Name(a_quest), fill.alias), false);
+				}
+			}
+			++told;
+			game.Log(std::format("{} runs here: its {} picks told", game.Name(a_quest), picks.fills.size()), false);
+			game.Send(std::move(picks));
+		}
+
+		void Compare(std::uint32_t a_quest, Clock::time_point a_now)
+		{
+			const auto alias = HandOver::Differs(*book.Fills(a_quest), game.PicksHere(a_quest, picksOf[a_quest]), [&](const RadiantFill& f) { return game.Resolve(f); });
+			if (!alias) {
+				return;
+			}
+			if (book.Fresh(a_quest, a_now) && !restarted.contains(a_quest) && ForcesFor(*book.Fills(a_quest), [&](const RadiantFill& f) { return game.Resolve(f); }, [&](std::uint32_t a) { return game.Needs(a_quest, a); }).refused.empty()) {
+				// Two games started it by themselves at once, by no script that could be held. Theirs was first: ours is stopped and
+				// starts again with everybody's picks, and has the stages it had.
+				++gaveWay;
+				game.Log(std::format("{} started here and in another game at once (alias {}): ours starts again with everybody's picks", game.Name(a_quest), *alias), false);
+				auto&                             stages = kept[a_quest];
+				std::vector<Kept>                 had;
+				for (const auto stage : game.Done(a_quest)) {
+					Protocol::QuestStage done;
+					done.quest = a_quest;
+					done.stage = stage;
+					had.push_back({ std::move(done), false });
+				}
+				stages.insert(stages.begin(), had.begin(), had.end());
+				again.insert(a_quest);
+				restarted.insert(a_quest);
+				game.Stop(a_quest);
+				return;
+			}
+			++differed;
+			game.Log(std::format("{} runs here with another pick than everybody's (alias {}): it isn't shared with this game", game.Name(a_quest), *alias), true);
+			game.Say(Word::kDiffers, a_quest);
+			game.Differs(a_quest);
+		}
+
+		void Do(const Step& a_step, Clock::time_point a_now)
+		{
+			const auto quest = a_step.quest;
+			switch (a_step.what) {
+			case HandOver::Do::kAsk:
+				++asked;
+				game.Send(StoryPicks{ 0, quest });
+				game.Log(std::format("nobody's picks for {} are here: may this game pick?", game.Name(quest)), false);
+				break;
+			case HandOver::Do::kReport:
+				Report(quest);
+				break;
+			case HandOver::Do::kCompare:
+				Compare(quest, a_now);
+				break;
+			case HandOver::Do::kStart:
+				Start(quest, a_now);
+				break;
+			case HandOver::Do::kStartOwn:
+				if (const auto it = nextTry.find(quest); it != nextTry.end() && a_now < it->second) {
+					break;
+				}
+				nextTry[quest] = a_now + TRY_AGAIN;
+				if (const auto why = game.StartOwn(quest); why.empty()) {
+					nextTry.erase(quest);
+					game.Log(std::format("{} started here with this game's picks, for everybody", game.Name(quest)), false);
+				} else {
+					game.Log(std::format("{} didn't start here: {}", game.Name(quest), why), false);
+				}
+				break;
+			case HandOver::Do::kRelease:
+				LetGo(quest, true);
+				SetWanted(quest);
+				if (const auto it = kept.find(quest); it != kept.end()) {
+					const auto stages = std::move(it->second);
+					kept.erase(it);
+					for (const auto& stage : stages) {
+						game.Apply(stage.stage, stage.live);
+					}
+				}
+				break;
+			case HandOver::Do::kWait:
+				game.Say(Word::kWaits, quest);
+				game.Log(std::format("{} starts once its places and people are loaded here", game.Name(quest)), false);
+				break;
+			}
+		}
+
+		Game&                                                     game;
+		Book                                                      book;
+		Wanted                                                    wanted;
+		std::map<std::uint32_t, std::vector<Protocol::StoryPick>> picksOf;
+		std::map<std::uint32_t, std::vector<Kept>>                kept;     // by quest, in the order they came
+		std::map<std::uint32_t, Clock::time_point>                nextTry;
+		std::set<std::uint32_t>                                   jobs;     // those that run again: their picks come with each run (RadiantSync)
+		std::set<std::uint32_t>                                   again;    // ours gave way: stopping, to start with everybody's picks
+		std::set<std::uint32_t>                                   restarted;  // ... once in a world each
+		std::map<std::uint32_t, int>                              tries;
+		std::vector<std::pair<Held, Clock::time_point>>           scripts;
+		PlanIs                                                    planWas = PlanIs::kNone;
+		std::optional<Clock::time_point>                          planSince;
+		Clock::time_point                                         nextPoll{};
+		std::uint32_t                                             told = 0, took = 0, refused = 0, differed = 0, asked = 0, gaveWay = 0;
 	};
 }

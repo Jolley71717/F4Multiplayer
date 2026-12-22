@@ -873,6 +873,7 @@ void Server::Run()
 	std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 	std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
 	StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
+	std::set<std::uint64_t>                               storyStagesTold;  // a plan's stages told as it became whole: once, however often a plan comes
 	std::vector<Protocol::QuestStage>                     storyStagesKept;  // read from the session file, of quests only a plan shares: until one does
 	std::unordered_set<std::uint64_t>                     questStageKeys;
 	std::unordered_map<std::uint32_t, std::uint32_t>      containersAuthored;  // player id -> changes they made this session
@@ -1000,6 +1001,7 @@ void Server::Run()
 				builtStock.Restore(contents);  // (over what the numbered changes there add up to)
 				builtHolders.insert({ contents.builder, contents.refId });
 			}
+			stories.RestorePicks(std::move(saved->storyPicks));
 			for (std::size_t i = 0; i < saved->pickedUp.size(); ++i) {
 				pickedUp.emplace(saved->pickedUp[i], i < saved->pickers.size() ? saved->pickers[i] : 0);
 			}
@@ -1163,6 +1165,7 @@ void Server::Run()
 				snapshot.builtContents.push_back(std::move(contents));
 			}
 		}
+		snapshot.storyPicks = stories.MadePicks();
 		snapshot.npcLevel = sessionLevel;
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
@@ -1231,6 +1234,8 @@ void Server::Run()
 		questStages.clear();
 		questStageKeys.clear();
 		storyStagesKept.clear();
+		storyStagesTold.clear();
+		stories.RestorePicks({});
 		terminalChoices = {};  // the new session's terminals are untouched; a rejoining maker keeps their player number
 		worldTime.reset();
 		clockPace.Forget();
@@ -2052,6 +2057,9 @@ void Server::Run()
 			}
 			log(std::format("server: player {} left", a_player.id));
 			stories.Left(a_player.id);
+			if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
+				stories.Emptied();
+			}
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
@@ -2435,6 +2443,9 @@ void Server::Run()
 			}
 		}
 		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
+		if (!stories.Whole()) {
+			storyStagesTold.clear();  // they get the stages before the plan, and have to be told again once it is whole
+		}
 		for (const auto& quest : stories.ForJoiner()) {
 			send(a_player.key, Protocol::Encode(quest, Protocol::MessageType::kStoryPlan), true);
 		}
@@ -6097,8 +6108,11 @@ void Server::Run()
 		// among them, knew the quest for each player's own and let its stages go, so they are told again. One done already is
 		// done no second time there.
 		const auto told = back.size();
+		for (const auto& stage : back) {
+			storyStagesTold.insert(questKey(stage));
+		}
 		for (const auto& stage : questStages) {
-			if (const auto* quest = stories.Find(stage.quest); quest && (quest->flags & Protocol::StoryQuest::kOverRows) == 0 && std::ranges::find(back, questKey(stage), questKey) == back.end()) {
+			if (const auto* quest = stories.Find(stage.quest); quest && (quest->flags & Protocol::StoryQuest::kOverRows) == 0 && storyStagesTold.insert(questKey(stage)).second) {
 				back.push_back(stage);
 			}
 		}
@@ -6118,7 +6132,8 @@ void Server::Run()
 
 	// One quest of the host's plan of quest mods' stories: kept, and told to everyone else as it comes.
 	const auto handleStoryPlan = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		// a plan goes out at once, up to more quests than a second's events: its maker's isn't cut short
+		// A plan goes out at once, up to more quests than a second's events: its maker's isn't cut short. It is one plan an ask
+		// (StoryBook::Take), and what is refused counts as an event of theirs like any.
 		if (!a_player.welcomed || (!a_player.local && !stories.Makes(a_player.id) && !allowEvent(a_player))) {
 			return;
 		}
@@ -6126,7 +6141,8 @@ void Server::Run()
 		if (!quest) {
 			return;
 		}
-		if (const auto took = stories.Take(*quest, questOf(quest->quest).plugin, a_player.local || stories.Makes(a_player.id)); took != StoryBook::Took::kYes) {
+		if (const auto took = stories.Take(*quest, questOf(quest->quest).plugin, a_player.local, a_player.id); took != StoryBook::Took::kYes) {
+			static_cast<void>(stories.Makes(a_player.id) && allowEvent(a_player));
 			refusedOnce(a_player, std::format("story plan ({})", StoryBook::Why(took)), std::format("{:08X}, {} of {}", quest->quest, quest->index + 1, quest->count));
 			return;
 		}
@@ -6134,7 +6150,12 @@ void Server::Run()
 			const auto who = a_player.local ? std::string{ "the host" } : std::format("player {}", a_player.id);
 			log(quest->count == 0 ? std::format("server: {} shares no quest mods' stories", who) : std::format("server: {} shares {} quest(s) of other plugins", who, quest->count));
 		}
-		broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
+		if (const auto* taken = quest->IsEnd() ? nullptr : stories.Find(quest->quest); taken && taken->stages.size() != quest->stages.size()) {
+			log(std::format("server: {} stage(s) of {:08X} in the plan are none a rules file may change, and are left out of it", quest->stages.size() - taken->stages.size(), quest->quest));
+			broadcast(Protocol::Encode(*taken, Protocol::MessageType::kStoryPlan), true, a_player.key);
+		} else {
+			broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
+		}
 		if (quest->IsEnd() && quest->count != 0) {
 			takeUpStoryStages();
 		}
@@ -6166,6 +6187,9 @@ void Server::Run()
 		if (took == StoryBook::Picked::kOther) {
 			send(a_player.key, packet, true);
 			return;
+		}
+		if (took == StoryBook::Picked::kKept) {
+			++revision;  // saved with the session
 		}
 		log(took == StoryBook::Picked::kKept ? std::format("server: player {}'s picks for quest {:08X} are everyone's", a_player.id, picks->quest) :
 											   std::format("server: player {} picks for quest {:08X}", a_player.id, picks->quest));

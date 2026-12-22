@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <algorithm>
 #include <chrono>
@@ -85,12 +86,17 @@ namespace SessionFile
 	// 50 adds to 48 what the session has in each built container machines moved things in (Snapshot::builtContents, as
 	// kBuiltContents packets: BuiltStock), as those moves are never numbered: the numbered changes at such a piece don't add
 	// up to it. A session with none is written as before (48 or older); a file before 50 never holds one.
-	inline constexpr std::uint16_t FORMAT = 50;
+	// 52 adds to 50 the places and people the once-only quests of quest mods picked in the game that started each
+	// (Snapshot::storyPicks, as kStoryPicks packets), so one who joins after a restart starts them with those, not with what the
+	// quest holds by then. A session with none is written as before (50 or older); a file before 52 never holds one.
+	inline constexpr std::uint16_t FORMAT = 52;
+	inline constexpr std::uint16_t STORY_PICKS = 52;
+	inline constexpr std::uint16_t OTHERS_51 = 51;           // another branch's, which this build doesn't read
 	inline constexpr std::uint16_t BUILT_CONTENTS = 50;
 	inline constexpr std::uint16_t QUEST_ALIAS_DEATHS = 49;  // another branch's, which this build doesn't read
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
-	// 49 quest alias deaths. 50 is built contents. The next free one is 51.
+	// 49 quest alias deaths. 50 is built contents, 51 another's, 52 story picks. The next free one is 53.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -114,7 +120,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 51 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 53 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -138,6 +144,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasBuiltHolders(std::uint16_t a_format) { return a_format >= BUILT_HOLDERS; }
 	[[nodiscard]] constexpr bool HasBuiltGifts(std::uint16_t a_format) { return a_format >= BUILT_GIFTS; }
 	[[nodiscard]] constexpr bool HasBuiltContents(std::uint16_t a_format) { return a_format >= BUILT_CONTENTS; }
+	[[nodiscard]] constexpr bool HasStoryPicks(std::uint16_t a_format) { return a_format >= STORY_PICKS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a storage container given back
 	// (a_storageReleased), a stage that carries globals (a_stageGlobals), deaths the host's game reported (a_hostDeaths),
@@ -145,9 +152,10 @@ namespace SessionFile
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads.
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
-		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false)
+		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false, bool a_storyPicks = false)
 	{
-		return a_builtContents    ? BUILT_CONTENTS :
+		return a_storyPicks       ? STORY_PICKS :
+		       a_builtContents    ? BUILT_CONTENTS :
 		       a_builtGifts       ? BUILT_GIFTS :
 		       a_builtHolders     ? BUILT_HOLDERS :
 		       a_storageReleased ? STORAGE_RELEASED :
@@ -163,7 +171,7 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS);
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS && a_format != OTHERS_51);
 	}
 
 	struct Snapshot
@@ -221,12 +229,14 @@ namespace SessionFile
 		// What the session has in each built container machines moved things in (BuiltStock::Packets), its builder as the
 		// session keeps the piece's: instead of what the numbered changes there add up to.
 		std::vector<Protocol::BuiltContents>                builtContents;
+		// The picks of quest mods' once-only quests, everyone's (StoryBook::MadePicks). Layout 52.
+		std::vector<Protocol::StoryPicks>                   storyPicks;
 
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
 			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
-			       rollLives.empty() && builtContents.empty();
+			       rollLives.empty() && builtContents.empty() && storyPicks.empty();
 		}
 	};
 
@@ -258,7 +268,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
 			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
-			!a_snapshot.builtContents.empty());
+			!a_snapshot.builtContents.empty(), !a_snapshot.storyPicks.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -350,6 +360,9 @@ namespace SessionFile
 		}
 		for (const auto& contents : a_snapshot.builtContents) {
 			packet(Protocol::Encode(contents));
+		}
+		for (const auto& picks : a_snapshot.storyPicks) {
+			packet(Protocol::Encode(picks, Protocol::MessageType::kStoryPicks));
 		}
 		return out;
 	}
@@ -554,6 +567,14 @@ namespace SessionFile
 					return std::nullopt;
 				}
 				snapshot.builtContents.push_back(std::move(*contents));
+				break;
+			}
+			case Protocol::MessageType::kStoryPicks: {
+				auto picks = HasStoryPicks(version) ? Protocol::DecodeStoryPicks(packet) : std::nullopt;
+				if (!picks || picks->fills.empty() || snapshot.storyPicks.size() >= Protocol::MAX_STORY_QUESTS) {
+					return std::nullopt;
+				}
+				snapshot.storyPicks.push_back(std::move(*picks));
 				break;
 			}
 			default:

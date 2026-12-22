@@ -66,6 +66,12 @@ wait 15
 expect vm none 'StoryHandOver: $QUEST .* runs here with another pick'
 dc vm stages $QUEST
 expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )'
+dc vm net status
+expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0' -- in the middle of a running quest, the same fingerprints
+dc host console setstage DLC06MQ04 100 -- console set-up
+wait 15
+dc vm stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*100(,| )' -- and it goes on for both
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------
 final

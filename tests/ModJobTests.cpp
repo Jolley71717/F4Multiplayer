@@ -40,9 +40,9 @@ namespace
 		Book::Time                                      now{};
 
 		// Another game's run of a quest.
-		bool Hears(std::uint32_t a_quest, const Run& a_run, const std::vector<RadiantFill>& a_fills)
+		bool Hears(std::uint32_t a_quest, const Run& a_run, const std::vector<RadiantFill>& a_fills, bool a_fresh = true)
 		{
-			if (book.OnStart(a_quest, a_run, running.contains(a_quest), a_fills, now) != Answer::kStart) {
+			if (book.OnStart(a_quest, a_run, running.contains(a_quest), a_fills, now, a_fresh) != Answer::kStart) {
 				return false;
 			}
 			const auto aliases = Aliases();
@@ -107,6 +107,33 @@ TEST("mod job: three players, two runs in a row with other places, and one who j
 	CHECK(!bob.book.Accept(JOB, first, 200));  // a late stage of the first run is none of the second's
 	CHECK(bob.book.Accept(JOB, second, 100));   // the same stage as in the first, done again
 	CHECK(!carol.Hears(JOB, first, Fills(TOWN)));  // the first run, told late: hers runs with the second
+}
+
+TEST("mod job: the same place again a minute later is a new run, and one taken up again after a load isn't")
+{
+	Game host{ 1 }, bob{ 2 }, carol{ 3 };
+	const auto done = [&](const Run& a_run) {
+		CHECK(bob.book.Accept(JOB, a_run, 100) && carol.book.Accept(JOB, a_run, 100));
+		for (auto* game : { &host, &bob, &carol }) {
+			game->Over(JOB);
+			game->now += 1min;
+		}
+	};
+	host.running[JOB] = Fills(TOWN);
+	const auto first = host.book.Begin(JOB, host.id, {}, Fills(TOWN), true);
+	REQUIRE(bob.Hears(JOB, first, Fills(TOWN), host.book.Fresh(JOB)) && carol.Hears(JOB, first, Fills(TOWN)));
+	done(first);
+
+	host.running[JOB] = Fills(TOWN);
+	const auto second = host.book.Begin(JOB, host.id, {}, Fills(TOWN), true);
+	REQUIRE(bob.Hears(JOB, second, Fills(TOWN), host.book.Fresh(JOB)) && carol.Hears(JOB, second, Fills(TOWN)));
+	done(second);
+
+	// The host loads a save from inside the second run, made before it was shared: it runs as they first see it.
+	host.running[JOB] = Fills(TOWN);
+	const auto again = host.book.Begin(JOB, host.id, {}, Fills(TOWN), false);
+	CHECK(!bob.Hears(JOB, again, Fills(TOWN), host.book.Fresh(JOB)));
+	CHECK(!carol.Hears(JOB, again, Fills(TOWN), false));
 }
 
 TEST("mod job: two jobs at once, of two players, each with its own places")

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/HandOver.h"
+
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -40,13 +42,7 @@ namespace StoryNatives
 		bool          known = false;  // the bottom of the stack told: else source is 0, and nobody is moved by it
 	};
 
-	// A script's start of a quest, held: the script sleeps until LetGo.
-	struct Held
-	{
-		std::uint32_t quest = 0;
-		std::uint32_t stack = 0;
-		int           stage = -1;  // SetCurrentStageID's, -1: Start
-	};
+	using Held = HandOver::Held;  // the script sleeps until LetGo
 
 	// The quests whose start is held: always (true), or only when a friend's stage makes it (false).
 	void SetGate(std::map<std::uint32_t, bool> a_gate);

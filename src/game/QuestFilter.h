@@ -639,6 +639,11 @@ namespace QuestFilter
 	// Whether a quest can run again: neither run once (0x100) nor started with the game (0x1), which runs on or never.
 	inline bool RunsAgain(std::uint16_t a_flags) { return (a_flags & 0x101) == 0; }
 
+	// Whether every run of a quest that can run again is one of its own, shared by its runs: it picks places or people anew each
+	// time, or the story manager hands it out (its event, TESQuest::eventID). One without either is a story whose author left "runs
+	// once" off: it is shared as a story is, and one who joins late has its stages.
+	inline bool RunsByRuns(std::uint16_t a_flags, bool a_picks, bool a_fromEvent) { return RunsAgain(a_flags) && (a_picks || a_fromEvent); }
+
 	// A repeatable job of another plugin, filed under no type (or taken as such): an objective, something told to the player, and it
 	// can run again. The plan shares it by its runs, each with its own picks. America Rising 2's AR_RQ01 to 04 are such. A random
 	// encounter tells the player nothing: it has at most an objective.

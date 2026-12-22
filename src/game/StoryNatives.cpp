@@ -63,7 +63,7 @@ namespace StoryNatives
 		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
 		std::vector<Seen>                                                       seen;
 		std::uint32_t                                                           leftOutCalls = 0;
-		std::map<std::uint32_t, bool>                                           gate;
+		std::map<std::uint32_t, bool>                                           gate;  // true: at every start; false: at a friend's stage's
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point>    friendStages;  // until when
 		Clock::time_point                                                       friendsUntil{};
 		std::vector<Held>                                                       held;

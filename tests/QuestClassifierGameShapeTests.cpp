@@ -933,6 +933,12 @@ TEST("quest filter: a mod's repeatable jobs are in the plan by themselves, and w
 	CHECK(InPlan({ 0, 0x100, 8, true, false }));   // a story, as before
 	CHECK(InPlan({ 0, 0x400, 7, true, true }));    // a job filed under no type
 	CHECK(QuestFilter::RunsAgain(0x400) && !QuestFilter::RunsAgain(0x500) && !QuestFilter::RunsAgain(0x011));
+	// Whether it runs is no part of it: a job that runs now is a job, and a story started with the game a story.
+	CHECK(InPlan({ 0, QuestFilter::RecordFlags(0x401), 7, true, true }) && QuestFilter::RunsAgain(QuestFilter::RecordFlags(0x401)));
+	CHECK(!QuestFilter::RunsAgain(QuestFilter::RecordFlags(0x010)) && !QuestFilter::RunsAgain(QuestFilter::RecordFlags(0x011)));
+	// A main story whose author left "runs once" off picks nothing and no event hands it out: shared as a story, late joiners too.
+	CHECK(!QuestFilter::RunsByRuns(0x000, false, false));
+	CHECK(QuestFilter::RunsByRuns(0x000, true, false) && QuestFilter::RunsByRuns(0x400, false, true) && !QuestFilter::RunsByRuns(0x100, true, true));
 	const QuestFilter::Untyped encounter{ 6, 0x000, 1, false, false }, event{ 0, 0x000, 1, false, false }, tracker{ 0, 0x019, 2, true, false };
 	for (const auto& quest : { encounter, event, tracker }) {
 		CHECK(!InPlan(quest) && !WhyNoStory(quest).empty());

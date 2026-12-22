@@ -258,6 +258,22 @@ TEST("over rows: a mod's file is laid over our rows of a base game quest, stage 
 	sent.index = 0;
 	sent.count = 1;
 	CHECK(book.Take(sent, "Fallout4.esm", true) == StoryBook::Took::kYes);
+	CHECK(book.Quests().front().stages == sent.stages);
+
+	// Whoever's game made it, a stage no rules file may touch is asked about again as it comes: one not left out by the maker is.
+	const auto quickstart = std::ranges::find_if(StageRules::RULES, [](const auto& r) { return static_cast<File>(r.file) == File::kFallout4 && (r.flags & StageRules::kDebug); });
+	REQUIRE(quickstart != std::ranges::end(StageRules::RULES));
+	StoryQuest sly{ 2, 0, 1, quickstart->quest };
+	sly.flags = StoryQuest::kOverRows;
+	sly.stages = { { quickstart->stage, StoryStage::kCalm } };
+	StoryBook asked;
+	asked.Offer(5);
+	REQUIRE(asked.Ask(std::chrono::steady_clock::time_point{}) == 5u);
+	CHECK(asked.Take(sly, "Fallout4.esm", false, 5) == StoryBook::Took::kYes);
+	REQUIRE(asked.Quests().size() == 1);
+	CHECK(asked.Quests().front().stages.empty());
+	CHECK(asked.Take(StoryQuest{ 2, 1, 1 }, "", false, 5) == StoryBook::Took::kYes);
+	CHECK(asked.Take(sly, "Fallout4.esm", false, 5) == StoryBook::Took::kNotHost);  // that was the one
 }
 
 TEST("over rows: every row of ours that pays, starts a memory, takes the controls or is a quickstart keeps its stage, and share lifts only the payment and the story")

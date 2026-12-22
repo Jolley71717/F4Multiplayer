@@ -368,6 +368,82 @@ TEST("mod story: picks that aren't the plan's, or of a job that runs again, are 
 	CHECK(Picks(Received(f, BOB)).size() == 1);
 }
 
+TEST("mod story: the first picks are kept with the session, and one who joins after a restart gets those, whatever the quest holds by then")
+{
+	TempSessionFile file;
+	auto            options = WithHost();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		PlanWithPicks(f);
+		Pick(f, HOST, TOWER);
+		Sync(f, HOST);
+	}
+	Fixture f{ options };
+	f.fake->SetLocal(HOST);
+	JoinWithMod(f, HOST, "Host");
+	PlanWithPicks(f);
+	f.fake->Deliver(HOST, Protocol::Encode(StoryPicks{ 0, MAIN, { { 1, 1, DUNGEON }, { 4, 0, 0 } } }, MT::kReportStoryPicks));  // the tower let go of since
+	Sync(f, HOST);
+	JoinWithMod(f, CAROL, "Carol");
+	const auto picks = Picks(Received(f, CAROL));
+	REQUIRE(picks.size() == 1);
+	CHECK(picks[0].fills.size() == 2 && picks[0].fills[1].form == TOWER);
+}
+
+TEST("mod stories: the host's plan sent again tells no stage a second time, but to one who came before it was whole")
+{
+	Three t;
+	auto& f = t.f;
+	f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));  // refused: no plan yet
+	Plan(f, HOST);
+	f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+	Sync(f, HOST);
+	Clear(f, { HOST, BOB });
+	const auto told = [&](PeerId a_peer) {
+		std::size_t n = 0;
+		for (const auto& world : WorldStates(Received(f, a_peer))) {
+			n += static_cast<std::size_t>(std::ranges::count_if(world.questStages, [](const QuestStage& s) { return s.quest == MAIN; }));
+		}
+		return n;
+	};
+	Plan(f, HOST, 2);
+	Sync(f, HOST);
+	const auto first = told(BOB);
+	for (std::uint32_t plan = 3; plan < 8; ++plan) {
+		Plan(f, HOST, plan);
+	}
+	Sync(f, HOST);
+	CHECK(first <= 1 && told(BOB) == 0);
+}
+
+TEST("mod stories, a dedicated server: one plan an ask, no more of it relayed, and a new one is made once everyone had left")
+{
+	Server::Options options;
+	options.sharedStory = true;
+	Fixture    f{ options };
+	const auto offer = Protocol::Encode(Protocol::StoryOffer{}, MT::kStoryOffer);
+	JoinWithMod(f, HOST, "Ann");
+	JoinWithMod(f, BOB, "Bob");
+	f.fake->Deliver(HOST, offer);
+	REQUIRE(f.fake->WaitFor(HOST, Type(MT::kStoryAsk)));
+	Clear(f, { HOST, BOB });
+	Plan(f, HOST);
+	Plan(f, HOST, 2);  // a second for the one ask
+	Plan(f, HOST, 3);
+	Sync(f, HOST);
+	CHECK(WholePlan(Plans(Received(f, BOB))));
+
+	f.fake->Drop(HOST);
+	f.fake->Drop(BOB);
+	JoinWithMod(f, CAROL, "Carol");
+	CHECK(Plans(Received(f, CAROL)).empty());
+	f.fake->Deliver(CAROL, offer);
+	CHECK(f.fake->WaitFor(CAROL, Type(MT::kStoryAsk)));
+}
+
 TEST("mod stories, a dedicated server: the first who offers makes the plan, it stays when they go, and nobody else's is taken")
 {
 	Server::Options options;
