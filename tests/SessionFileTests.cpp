@@ -953,6 +953,35 @@ TEST("session file: the picks of quest mods and the version each quest is of tak
 	}
 }
 
+TEST("session file: what was set aside of other versions of a mod reads back by quest and version, and one that mixes them up is damaged")
+{
+	constexpr std::uint32_t QUEST = 0x05000800;
+	auto                    in = MakeSnapshot();
+	in.storyPrints = { { QUEST, 3 } };
+	in.storyPicks = { { 1, QUEST, { { 4, 0, 0x05000201 } } } };
+	in.storyAside = { { QUEST, 1, { { QUEST, 10 }, { QUEST, 20 } }, { 2, QUEST, { { 4, 0, 0x05000202 } } } }, { QUEST, 2, {}, { 2, QUEST, { { 4, 0, 0x05000203 } } } }, { 0x05000900, 1, { { 0x05000900, 10 } }, {} } };
+	for (std::uint16_t stage = 0; stage < Protocol::WORLD_STATE_CHUNK + 1; ++stage) {  // more than one packet of them
+		in.storyAside[2].stages.push_back({ 0x05000900, static_cast<std::uint16_t>(stage + 11) });
+	}
+	const auto bytes = SessionFile::Encode(in);
+	CHECK(bytes[4] == SessionFile::STORY_PICKS);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->storyAside == in.storyAside);
+	CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks && out->questStages == in.questStages);
+	CHECK(SessionFile::Encode(*out) == bytes);
+	auto alone = MakeSnapshot();
+	alone.storyAside = in.storyAside;
+	CHECK(SessionFile::Encode(alone)[4] == SessionFile::STORY_PICKS);
+	CHECK(!alone.Empty());
+	auto mixed = in;
+	mixed.storyAside[0].stages[1].quest = 0x05000900;
+	CHECK(!SessionFile::Decode(SessionFile::Encode(mixed)));
+	mixed = in;
+	mixed.storyAside[0].picks.quest = 0x05000900;
+	CHECK(!SessionFile::Decode(SessionFile::Encode(mixed)));
+}
+
 TEST("session file: what machines left in built containers takes layout 50, and an older file holding it is damaged")
 {
 	auto in = MakeSnapshot();

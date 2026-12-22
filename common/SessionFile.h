@@ -89,11 +89,13 @@ namespace SessionFile
 	// 52 adds to 50 the places and people the once-only quests of quest mods picked in the game that started each
 	// (Snapshot::storyPicks, as kStoryPicks packets), so one who joins after a restart starts them with those, not with what the
 	// quest holds by then, and each such quest's fingerprint (Snapshot::storyPrints, as kStoryPlan packets with nothing else in
-	// them): the version of the mod its stages and picks are of. A session with neither is written as before (50 or older); a
-	// file before 52 never holds one.
+	// them): the version of the mod its stages and picks are of. Last what was set aside of other versions (Snapshot::storyAside):
+	// each a kStoryPlan packet of plan ASIDE_PLAN, then its picks and its stages. A session with none of these is written as before
+	// (50 or older); a file before 52 never holds one.
 	inline constexpr std::uint16_t FORMAT = 52;
 	inline constexpr std::uint16_t STORY_PICKS = 52;
 	inline constexpr std::size_t   MAX_STORY_PRINTS = 8192;  // quests of every plan the session had
+	inline constexpr std::uint32_t ASIDE_PLAN = 1;           // StoryQuest::plan of one set aside; a session's own version has 0
 	inline constexpr std::uint16_t OTHERS_51 = 51;           // another branch's, which this build doesn't read
 	inline constexpr std::uint16_t BUILT_CONTENTS = 50;
 	inline constexpr std::uint16_t QUEST_ALIAS_DEATHS = 49;  // another branch's, which this build doesn't read
@@ -236,12 +238,14 @@ namespace SessionFile
 		std::vector<Protocol::StoryPicks>                   storyPicks;
 		// ... and the version of each quest that questStages and those are of (StoryBook::Prints).
 		std::vector<std::pair<std::uint32_t, std::uint64_t>> storyPrints;
+		// ... and what was set aside of other versions of them (StoryBook::Turn).
+		std::vector<Protocol::StoryAside>                   storyAside;
 
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
 			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
-			       rollLives.empty() && builtContents.empty() && storyPicks.empty() && storyPrints.empty();
+			       rollLives.empty() && builtContents.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
 
@@ -273,7 +277,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
 			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
-			!a_snapshot.builtContents.empty(), !a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty());
+			!a_snapshot.builtContents.empty(), !a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -372,6 +376,17 @@ namespace SessionFile
 		for (const auto& [quest, print] : a_snapshot.storyPrints) {
 			packet(Protocol::Encode(Protocol::StoryQuest{ 0, 0, 1, quest, print }, Protocol::MessageType::kStoryPlan));
 		}
+		for (const auto& aside : a_snapshot.storyAside) {
+			packet(Protocol::Encode(Protocol::StoryQuest{ ASIDE_PLAN, 0, 1, aside.quest, aside.fingerprint }, Protocol::MessageType::kStoryPlan));
+			if (!aside.picks.fills.empty()) {
+				packet(Protocol::Encode(aside.picks, Protocol::MessageType::kStoryPicks));
+			}
+			for (std::size_t offset = 0; offset < aside.stages.size(); offset += Protocol::WORLD_STATE_CHUNK) {
+				Protocol::WorldState world;
+				world.questStages = slice(aside.stages, offset);
+				packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout)));
+			}
+		}
 		return out;
 	}
 
@@ -447,6 +462,14 @@ namespace SessionFile
 				const auto world = Protocol::DecodeKeptWorldState(packet, HasStageGlobals(version), HasPickers(version));
 				if (!world || (!HasBuiltHolders(version) && std::ranges::any_of(world->containerChanges, [](const auto& a_change) { return Protocol::IsBuiltHolder(a_change.change); }))) {
 					return std::nullopt;  // (a built holder in a file before 47 is a damaged file's)
+				}
+				if (!snapshot.storyAside.empty()) {  // the last part of the file: stages of the version named before
+					auto& aside = snapshot.storyAside.back();
+					if (world->questStages.empty() || std::ranges::any_of(world->questStages, [&](const Protocol::QuestStage& s) { return s.quest != aside.quest; })) {
+						return std::nullopt;
+					}
+					aside.stages.insert(aside.stages.end(), world->questStages.begin(), world->questStages.end());
+					break;
 				}
 				snapshot.deadActors.insert(snapshot.deadActors.end(), world->deadActors.begin(), world->deadActors.end());
 				snapshot.containerChanges.insert(snapshot.containerChanges.end(), world->containerChanges.begin(), world->containerChanges.end());
@@ -579,15 +602,30 @@ namespace SessionFile
 			}
 			case Protocol::MessageType::kStoryPicks: {
 				auto picks = HasStoryPicks(version) ? Protocol::DecodeStoryPicks(packet) : std::nullopt;
-				if (!picks || picks->fills.empty() || snapshot.storyPicks.size() >= Protocol::MAX_STORY_QUESTS) {
+				if (!picks || picks->fills.empty() || snapshot.storyPicks.size() >= MAX_STORY_PRINTS) {
 					return std::nullopt;
+				}
+				if (!snapshot.storyAside.empty()) {
+					auto& aside = snapshot.storyAside.back();
+					if (picks->quest != aside.quest || !aside.picks.fills.empty()) {
+						return std::nullopt;
+					}
+					aside.picks = std::move(*picks);
+					break;
 				}
 				snapshot.storyPicks.push_back(std::move(*picks));
 				break;
 			}
 			case Protocol::MessageType::kStoryPlan: {
 				const auto quest = HasStoryPicks(version) ? Protocol::DecodeStoryQuest(packet) : std::nullopt;
-				if (!quest || quest->IsEnd() || snapshot.storyPrints.size() >= MAX_STORY_PRINTS) {
+				if (!quest || quest->IsEnd() || snapshot.storyPrints.size() >= MAX_STORY_PRINTS || snapshot.storyAside.size() >= MAX_STORY_PRINTS) {
+					return std::nullopt;
+				}
+				if (quest->plan == ASIDE_PLAN) {
+					snapshot.storyAside.push_back({ quest->quest, quest->fingerprint, {}, {} });
+					break;
+				}
+				if (!snapshot.storyAside.empty()) {
 					return std::nullopt;
 				}
 				snapshot.storyPrints.emplace_back(quest->quest, quest->fingerprint);
