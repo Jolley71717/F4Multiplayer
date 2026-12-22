@@ -226,7 +226,9 @@ namespace DevCommands
 			       }()) +
 			       std::format(" vel=({:.0f},{:.0f},{:.0f}) moveMode={:04X} sneaking={} 3dWorld=({:.0f},{:.0f},{:.0f}) rx={:.1f}",
 				velocity.x, velocity.y, velocity.z, static_cast<std::uint32_t>(static_cast<const RE::ActorState&>(*actor).moveMode), actor->IsSneaking(), w.x, w.y, w.z,
-				actor->data.angle.x * TO_DEGREES);  // looking down is positive
+				actor->data.angle.x * TO_DEGREES) +  // looking down is positive
+			       // in power armor (0, 1 getting in, 2 in it, 3 to 6 getting out, 7 out) and in furniture (0 not, 1 wanting to, 2 getting in, 3 in, 4 getting up)
+			       std::format(" pa={} sit={}", Equipment::PowerArmorState(actor), static_cast<std::int32_t>(actor->DoGetSitSleepState()));
 		}
 
 		std::string DescribeRef(RE::TESObjectREFR* a_ref)
