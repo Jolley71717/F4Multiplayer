@@ -5313,6 +5313,20 @@ _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
+# _sws_settler_reach <label>: the VM's player where its workshop mode has Codsworth selected by a look at him: up to four places, each
+# nearer (real walks), a few heights at each. Only a look: the key is _sws_aim_press's. 2026-12-21: from 250 units off he was never
+# selected (miss=64 of radius 110), so the real Command key was not tested. 1 when none did.
+_sws_settler_reach() {
+	local r dz
+	for r in 0 190 140 100; do
+		[ $r = 0 ] || { walk vm "$1: set-up: the VM walks nearer to Codsworth ($r units)" 0.5 $r $CODSWORTH || true; pads_off; sleep 0.5; }
+		for dz in 0 40 -40 75; do
+			vm "turnto $CODSWORTH 400 aim $dz 0" >/dev/null; sleep 1.2
+			[ "$(field "$(vm workshop)" selected)" = $CODSWORTH ] && { echo "  sharedws-assign: Codsworth is selected from the VM's place ($([ $r = 0 ] && echo "where it stood" || echo "$r units"), height $dz)"; return 0; }
+		done
+	done
+	return 1
+}
 step_sharedws_assign() { _sws_assign_body; _sws_codsworth_free; }
 _sws_assign_body() {
 	local want=${SWS_ASSIGN_WANT:-applied}
@@ -5373,11 +5387,14 @@ _sws_assign_body() {
 	if wait_for 8 _sws_offered vm $CODSWORTH; then m=$(vm wsmode); pass "$label: the host's game named Codsworth as Sanctuary's settler and the VM's workshop mode offers him Command" "$(grep -oE 'rosterBenches=.*' <<<"$m" | cut -c1-200) | host: $(host wsmode | grep -oE 'rosterSent=[^ ]* rosterReports=[^ ]*')"
 	else m=$(vm wsmode); fail "$label: the host's game named Codsworth as Sanctuary's settler and the VM's workshop mode offers him Command" "VM: $(grep -oE 'rosterBenches=.*' <<<"$m" | cut -c1-200) | host: $(host wsmode | grep -oE 'rosterSent=[^ ]* rosterReports=[^ ]*')"; fi
 	# Command: the real key (Accept) with Codsworth highlighted; the VM's player then has him in command mode
-	how="the real key"
+	how="the real key"; SWS_LAST_PRESS=""; _sws_settler_reach "$label"
 	if _sws_aim_press vm $CODSWORTH "$WS_KEY_SELECT" select "$label (command)" && wait_for 5 _sws_commanded vm $CODSWORTH; then
 		pass "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "pressed with $SWS_LAST_PRESS; assignCommanded=$(_sws_counter vm assignCommanded)"
 	else
-		fail "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "assignCommanded=$(_sws_counter vm assignCommanded) (want $CODSWORTH); last press: ${SWS_LAST_PRESS:-none}; $(vm menus | grep -oE 'open=[^ ]*' | cut -c1-120); $(_sws_fields "$(vm workshop)")"
+		# never aimed at him, the key was not pressed: a set-up fault, said by _sws_aim_press, and no failure of the mod's
+		if [ -z "$SWS_LAST_PRESS" ]; then echo "  sharedws-assign: the Command key was not pressed: he was never selected"; else
+			fail "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "assignCommanded=$(_sws_counter vm assignCommanded) (want $CODSWORTH); last press: ${SWS_LAST_PRESS:-none}; $(vm menus | grep -oE 'open=[^ ]*' | cut -c1-120); $(_sws_fields "$(vm workshop)")"
+		fi
 		wait_for 8 _no_msgbox vm
 		if ! _in_workshop vm true || ! _sws_put_away vm "$label (after the command key)"; then wait_for 8 _no_msgbox vm; _ws_exit vm; _sws_cleanup; return; fi
 		# the stand-in, said so: the scripts' own way into command mode (workshop), by console

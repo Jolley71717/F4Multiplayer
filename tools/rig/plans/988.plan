@@ -54,7 +54,7 @@ dc host enginetrace off
 dc host enginetrace dump
 expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
 expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(assign\) at workbench 000250FE, the settler 0001CA7D to [0-9A-F]{8}: applied' -- the host served the job
-expect host has 'EngineTrace: ExtraDataList_SetOwner on calls=1 ' -- Codsworth made the owner of exactly one piece after the Assign key: the bed, once
+expect host has 'EngineTrace: ExtraDataList_SetOwner on calls=[12] ' -- Codsworth made the owner of the bed, and of the furniture marker the game makes for it: WorkshopObjectScript.AssignActor calls SetActorRefOwner on the object, then SetFurnitureMarkerOwnership on each marker (2 on 2026-12-21). One job served is the step's own check: "the host counts one job served"
 expect host has 'EngineTrace: VM_DispatchMethodCall on calls=[1-9][0-9]* main=[1-9]' -- a method call queued on the main thread (the settler's StartAssignmentTimer among them)
 dc host enginetrace between f4mp_frame VM_DispatchMethodCall
 expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- queued inside our frame work, where the request is served
