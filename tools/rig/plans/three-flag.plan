@@ -2,9 +2,12 @@
 #     bash tools/rig/runplan.sh three-flag --partner <dir with F4MPBot.exe> --commit <sha> --sha256 <the DLL's sha256>
 # The host raised a later-numbered flag of the Grand Tour (DLC04MQ03) first, the third player raises a lower one. The quest is
 # shared only with the host's sQuests = safe, set before the games start, so this plan runs by itself.
+# A bot sends the session's numbers, not a game's: the session numbers the add-ons its own way (03000803 where both games have
+# 04000803). So the first bot only listens, and the second reports the quest by the number the first one heard. That makes four
+# players in the session, one of them a listener.
 # The third player is F4MPBot: it reports the steps, it has no quest log of its own. Set-up by console, said so.
 
-title  Three players: a third player's lower-numbered flag reaches both games
+title  Three players: a lower-numbered flag of a third player reaches both games
 pr     1112
 cell   SanctuaryExt
 restore latest
@@ -20,13 +23,16 @@ dc host console setstage $Q 10 -- set-up: the quest handed out, all five goals s
 until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*10(,| )' 30 -- the friend's game has it too
 wait 1
 enduntil
+bot start Ear -- hears the session's own number of the quest
+wait 3
 dc host console setstage $Q 510 -- standing for the last park's flag, raised in the host's game
 until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*510(,| )' 30
 wait 1
 enduntil
 need host 'stages $Q' 'done\([0-9]+\)=([0-9]|[1-9][0-9]|1[02-9][0-9]|[2-9][0-9][0-9]|[0-9][0-9][0-9][0-9]+)(,([0-9]|[1-9][0-9]|1[02-9][0-9]|[2-9][0-9][0-9]|[0-9][0-9][0-9][0-9]+))*( |$)' -- set-up: nobody has the first park's flag
 wait 5
-bot start Rig --quest $Q:110 -- the third player raises the first park's flag
+log SQ bot:Ear 'quest stage: ([0-9a-f]+) 510' -- the quest's number in the session
+bot start Rig --quest $SQ:110 -- the third player raises the first park's flag
 expect bot:Rig has 'reporting quest stage [0-9A-Fa-f]+ 110'
 until host 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*110(,| )' 30 -- the host's game got the third player's flag (PR 1112)
 wait 1

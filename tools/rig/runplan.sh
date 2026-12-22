@@ -145,7 +145,7 @@ check_words() {
 	report) [ $n = 3 ] && _who_ok "${TOK[1]}" && re_ok "${TOK[2]}" || { echo "report wants <host|vm|both> <regex>"; return; } ;;
 	set) [ $n = 5 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "set wants <NAME> <host|vm> <command> <regex with a (group)>"; return; }
 		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;
-	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "log wants <NAME> <host|vm> <regex with a (group)>"; return; }
+	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && { [[ ${TOK[2]} =~ $WHO_RE ]] || { [[ ${TOK[2]} == bot:* ]] && [[ ${TOK[2]#bot:} =~ $BOT_RE ]]; }; } || { echo "log wants <NAME> <host|vm|bot:<name>> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
 	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
 	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
@@ -216,6 +216,7 @@ plan_load() {
 		case "${TOK[0]} ${TOK[1]}" in
 		"bot start") [[ $PLAN_BOTS == *" ${TOK[2]} "* ]] || PLAN_BOTS+="${TOK[2]} " ;;
 		"bot stop") [[ $PLAN_BOTS == *" ${TOK[2]} "* ]] || { echo "$f:$ln: no 'bot start ${TOK[2]}' before this"; bad=1; } ;;
+		"log "*) [[ ${TOK[2]} != bot:* ]] || [[ $PLAN_BOTS == *" ${TOK[2]#bot:} "* ]] || { echo "$f:$ln: no 'bot start ${TOK[2]#bot:}' before this"; bad=1; } ;;
 		"expect bot:"*) [[ $PLAN_BOTS == *" ${TOK[1]#bot:} "* ]] || { echo "$f:$ln: no 'bot start ${TOK[1]#bot:}' before this"; bad=1; } ;;
 		esac
 		case "${TOK[0]}" in
@@ -430,6 +431,8 @@ PLAN
 	nobad "a bot's name with a space" "bot start 'Rig two'" 'bot wants'
 	nobad "a bot stopped before it was started" 'bot stop Rig' "no 'bot start Rig'"
 	nobad "a bot looked at before it was started" "expect bot:Rig has x" "no 'bot start Rig'"
+	nobad "a value from a bot that was not started" "log S bot:Rig 'quest stage: ([0-9a-f]+) 510'" "no 'bot start Rig'"
+	nobad "a set from a bot" "$(printf 'bot start Rig\nset S bot:Rig stages (x)')" 'set wants'
 	nobad "walking a bot" "$(printf 'bot start Rig\nwalkto bot:Rig 0001CA7D')" 'walkto wants'
 	nobad "hostini on the dev channel" 'hostini bDevChannel false' 'hostini wants'
 	nobad "hostini after a step" 'hostini bSharedWorkshop false' 'belongs before the first step'
@@ -743,7 +746,8 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 	set | log)
 		local name=${TOK[1]} on=${TOK[2]} re
 		if [ "$d" = set ]; then got=$(dc "$on" "${TOK[3]}"); LAST_REPLY=$got; re=${TOK[4]}
-		else f=$(win "$on"); re=${TOK[3]}; got=$(RE="$re" awk '$0 ~ ENVIRON["RE"] { l = $0 } END { print l }' "$f"); fi
+		else re=${TOK[3]}; if [[ $on == bot:* ]]; then f=${BOT_LOG[${on#bot:}]-/dev/null}; else f=$(win "$on"); fi   # a bot's output is the whole of it
+			 got=$(RE="$re" awk '$0 ~ ENVIRON["RE"] { l = $0 } END { print l }' "$f"); fi
 		if [[ $got =~ $re ]] && [ -n "${BASH_REMATCH[1]}" ]; then
 			VARS[$name]=${BASH_REMATCH[1]}; echo "  $name = ${VARS[$name]} ($on)"; echo "$STEP: $name = ${VARS[$name]} ($on)" >> "$NOTES"
 		elif [ "$d" = set ]; then setup_fault "$on: $(_label "set $name" "$lab")" "'${TOK[3]}' said '${got:0:160}', not /$re/"; stop_step "a value could not be read"
