@@ -3862,8 +3862,10 @@ void Server::Run()
 		}
 	};
 
+	// Not counted against the event budget, as a drop's reports aren't: the picker's game has the item already, so a report
+	// dropped here leaves it lying in everyone else's world too. A flood is held by the share and the table's own limit.
 	const auto handlePickup = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!allowEvent(a_player)) {
+		if (!a_player.welcomed) {
 			return;
 		}
 		auto pickup = Protocol::DecodeRefPickedUp(a_data);
