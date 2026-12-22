@@ -2169,10 +2169,13 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   it promotes the quest's references first, then sends the init event, whose handler queues the reset, and only then
   runs the script's own events. What was written as the start returned was therefore lost (the rig read `startsOwned`
   false one to two seconds after it was set, 2026-11-16). So this and `PrestonIntroOn` below are written once the script
-  is ready (`QuestStartRules::ScriptsReady`: a start-up stage done, no promotion pending, no reset pending on the script),
+  is ready (`QuestStartRules::ScriptsReady`: no longer in the story teller's list of quests it is starting, or its flag 0x80 set, and no reset mark on the script object, bit 0 of its lock word at +18),
   and the job's stages wait in QuestSync until then (`RadiantRules::ScriptsOwed`, `StageLog::Wait::kScript`). After ten
-  seconds of play they are written all the same, with a warning. `net status`: `scriptsOwed= scriptsLate=`. Not tested
-  in a game.
+  seconds of play they are written all the same, with a warning that names what was missing. `net status`: `scriptsOwed=
+  scriptsLate=`. A start-up stage done would not do as the sign: 31 of the 32 jobs with
+  this script have one, Feeding the Troops (BoSR05) has none. The first form read the mark from the wrong word
+  (`constructed`, always set), so every job came through by the time limit (the rig, 2026-12-22). The settlers' size of a held attack goes
+  with the same reset and is raised again as the script reads ready. Not yet seen in a game with the right word.
   The handler also keeps how the job was given, from the event's first value: `PrestonIntroOn` (Preston offers it) or
   `RadioIntroOn` (Radio Freedom sends the player). `PrestonIntroOn` is read by the job's daily update (a job not taken
   yet shuts itself down after its days unless Preston is to offer it), by its end (`FinishQuest`: Preston's next job
