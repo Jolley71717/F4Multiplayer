@@ -220,7 +220,7 @@ namespace Sim
 			if (!waiting.Add(a_stage.quest, a_stage.stage)) {
 				return;
 			}
-			if (a_live) {
+			if (a_live && a_stage.playerId != 0) {
 				liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ now, a_stage.playerId };
 			}
 		}
@@ -291,7 +291,7 @@ namespace Sim
 				}
 			}
 			while (!baseline.empty() && outbox.Size() < BASELINE_BATCH) {
-				outbox.Add(Protocol::Encode(Protocol::QuestStage{ baseline.front().quest, baseline.front().stage }, Protocol::MessageType::kReportQuestStage),
+				outbox.Add(Protocol::Encode(Protocol::QuestStage{ baseline.front().quest, baseline.front().stage, Protocol::QUEST_STAGE_EARLIER }, Protocol::MessageType::kReportQuestStage),
 					baseline.front().story, baseline.front().safe);
 				baseline.pop_front();
 				++baselined;

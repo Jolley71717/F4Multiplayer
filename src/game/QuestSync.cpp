@@ -3562,7 +3562,8 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
-		Queue(a_stage, a_live);
+		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
+		Queue(a_stage, a_live && a_stage.playerId != 0);
 	}
 
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
@@ -3884,7 +3885,8 @@ namespace QuestSync
 		}
 		while (!baseline.empty() && outgoing.Size() < BASELINE_BATCH) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(baseline.front().quest);
-			const auto stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			auto       stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			stage.playerId = Protocol::QUEST_STAGE_EARLIER;
 			outgoing.Add(Protocol::Encode(stage, Protocol::MessageType::kReportQuestStage), baseline.front().story, baseline.front().safe, true);
 			baseline.pop_front();
 			++baselined;
