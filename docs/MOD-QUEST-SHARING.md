@@ -149,9 +149,11 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
   written only by a scene or a line and read by a stage or a quest script: `AR_EnclavePlayerRank` (read by `AR_MQ105` 200,
   `AR_MQ204` 160 and the kick-out), and flags read by `AR_MQ301` 100, `AR_MQ305` 100 and `AR_MQ105` 87 and 88. The loadout
   picked in `AR_MQ205` is each player's own. `carries` is reserved for this and does nothing yet.
-- **A lower stage after a higher one.** The others take it as passed. `AR_MQ206Enclave` 1500, `AR_MQ207` 2051 and `AR_MQ306`
-  600 set one themselves, and that script runs in every game, so nothing is lost. For a mod that does it by play, `any-order`
-  says so.
+- **A lower stage after a higher one** (a known limit). The others take it as passed, and it doesn't happen in their game.
+  `AR_MQ206Enclave` 1500, `AR_MQ207` 2051 and `AR_MQ306` 600 set one themselves, and that script runs in every game, so
+  nothing is lost there. Where the player does it, a friend can miss it. `AR_MQ307` shows several goals at once (111 to
+  114), and two players who do them in different orders each miss some of the other's. `any-order` in a rules file has every
+  lower stage of a quest set.
 - **Two different choices in the same second.** Both reach both games. Nothing prevents that today either.
 - **A move from a script's timer or a custom event** (a known limit). A timer a shared stage starts runs in every game and
   moves each player there. One that only the doer's game started brings nobody along, and the log says so. The same goes for
