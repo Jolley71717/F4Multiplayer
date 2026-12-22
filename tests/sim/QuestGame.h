@@ -172,13 +172,13 @@ namespace Sim
 			if (const auto scene = quest.stopsScene.find(a_stage); scene != quest.stopsScene.end() && scene->second == playerScene) {
 				LeaveScene();
 			}
-			if (const auto closed = quest.closes.find(a_stage); closed != quest.closes.end()) {
-				for (const auto objective : closed->second) {
+			if (const auto goals = quest.closes.find(a_stage); goals != quest.closes.end()) {
+				for (const auto objective : goals->second) {
 					quest.open.erase(objective);
 				}
 			}
-			if (const auto shown = quest.shows.find(a_stage); shown != quest.shows.end()) {
-				quest.open.insert(shown->second.begin(), shown->second.end());
+			if (const auto newGoals = quest.shows.find(a_stage); newGoals != quest.shows.end()) {
+				quest.open.insert(newGoals->second.begin(), newGoals->second.end());
 			}
 			if (const auto start = quest.starts.find(a_stage); start != quest.starts.end()) {
 				Do(start->second.first, start->second.second);
