@@ -33,7 +33,7 @@ HOST_INI="$HOST_PLUGINS/F4Multiplayer.ini"   # as backup.sh's
 ops_say() { echo "rigops: $*"; }
 declare -F field >/dev/null || field() { grep -oE "(^|[] [(;|,:])$2=[^] ;|,)]*" <<<"$1" | head -1 | sed 's/^[^=]*=//'; }   # as assert.sh's
 # _menus_clear <who>: no menu open but the HUD's and the cursor's ("open=Name:...,Name:..." in `menus`)
-_menus_clear() { local o; o=$(dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'); [ -z "$(tr ',' '\n' <<<"$o" | cut -d: -f1 | grep -vxE 'HUDMenu|CursorMenu|')" ]; }
+_menus_clear() { local o; o=$(dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'); [ -z "$(tr ',' '\n' <<<"$o" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|CursorMenu|')" ]; }
 sha_host() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # sha_vm <path on the VM>: lower case, empty when the file isn't there or ssh gave no answer
 sha_vm() { vmssh "\$p = '$1'; if (Test-Path -LiteralPath \$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath \$p).Hash.ToLower() }" | tail -1 | tr -d ' '; }

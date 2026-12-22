@@ -1172,6 +1172,8 @@ clock_steps() {
 # rsuf: a suffix naming this round (and the second attempt after a rig fault) for a step's evidence files, so a soak keeps every
 # round's rather than only the last's: "-r2", "-r2-again", "" outside a soak
 rsuf() { echo "${A_ROUND:+-r$A_ROUND}${A_AGAIN:+-again}"; }
+# _pa_standin_suited <who>: that game shows its stand-in in the suit, on the suit's skeleton, with a piece on
+_pa_standin_suited() { dc "$1" 'net status' | grep -qE 'in=true skel=true tries=[0-9]* pieces=([1-9][0-9]*)/\1( |$|[^0-9])'; }
 step_pa() {
 	local d=$1 v tries f worst settled i hp vx vy hx hy dd s skel pieces ang
 	v=$([ "$d" = host ] && echo vm || echo host)
@@ -1183,6 +1185,9 @@ step_pa() {
 	if ! pa_get_in $d; then fail "power armor ($d): got into the frame" "extraPA is not true after 4 tries (frame ${PA_FRAME:-not found}):$PA_WHY"; _pa_frames_off $d; return; fi
 	f=$PA_FRAME; tries=$PA_TRIES
 	pass "power armor ($d): got into the frame" "at E $tries (frame $f)${PA_WHY:+; before it:$PA_WHY}"
+	# since 0.33.0 the stand-in climbs in with the game's animation, about 10 s, and the drive below would leave it behind: waited for
+	# here, 15 s at most (a stand-in that never gets in still fails below), and the wait is said
+	i=$SECONDS; wait_for 15 _pa_standin_suited $v; echo "  power armor ($d): the stand-in was in the suit $((SECONDS - i)) s after the driver was seen in"
 	ns $v
 	hp=$(grep -o "puppet=FF[0-9A-F]*" <<<"${NS[$v]}" | head -1 | cut -d= -f2)
 	s=$(grep -oE 'in=[a-z]* skel=[a-z]* tries=[0-9]* pieces=[0-9]*/[0-9]*' <<<"${NS[$v]}" | head -1)
