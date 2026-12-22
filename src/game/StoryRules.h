@@ -150,13 +150,14 @@ namespace StoryRules
 	{
 		kCounted,     // news: one of several goals of one count or check, open here
 		kHarmless,    // news: its objective is open here, and its script does no harm late
+		kOwnOrder,    // news: its objective is open here, and the quest shows it only at a higher stage, so it comes late in every game
 		kClosed,      // passed: this game settled that goal of a count its own way, even if the friend did it after a higher stage
 		kPassed,      // passed: a stage that does no harm late, its objective not open here
 		kNoGoal,      // passed: no goal the plan could tell, or one whose script may take something, move somebody or end the quest
 		kNotRunning,  // passed: the quest doesn't run here
 	};
 
-	inline bool IsNews(Lower a_lower) { return a_lower == Lower::kCounted || a_lower == Lower::kHarmless; }
+	inline bool IsNews(Lower a_lower) { return a_lower == Lower::kCounted || a_lower == Lower::kHarmless || a_lower == Lower::kOwnOrder; }
 
 	inline std::string_view Why(Lower a_lower)
 	{
@@ -165,6 +166,8 @@ namespace StoryRules
 			return "one of several goals that can be done in any order, and open here";
 		case Lower::kHarmless:
 			return "its objective is open here, and its script does no harm late";
+		case Lower::kOwnOrder:
+			return "its objective is open here, and the quest itself shows it only after a higher stage";
 		case Lower::kClosed:
 			return "its goal is settled here already";
 		case Lower::kPassed:
@@ -189,6 +192,14 @@ namespace StoryRules
 		auto passed = Lower::kNoGoal;
 		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
 			const auto state = goal.objective == Protocol::StoryGoal::kNone ? (a_done(goal.next) || a_current >= goal.next ? 2 : 1) : static_cast<int>(a_state(goal.objective));
+			const bool ownOrder = goal.objective != Protocol::StoryGoal::kNone && goal.next != Protocol::StoryGoal::kNone;
+			if (state == 1 && ownOrder) {
+				if (a_current <= goal.next) {
+					return Lower::kOwnOrder;
+				}
+				passed = Lower::kPassed;  // further on than its own order ever has it
+				continue;
+			}
 			if (state == 1) {
 				return goal.counted ? Lower::kCounted : Lower::kHarmless;
 			}

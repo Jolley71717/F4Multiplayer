@@ -3784,6 +3784,49 @@ TEST("sim quests: a friend who loads an older save of a mod's quest and plays it
 	}
 }
 
+TEST("sim quests: a mod's stage that its own quest has done after a higher one reaches four players, and no game that is further on")
+{
+	// 20 shows an objective and sets 40, and 30 closes it: it comes after 40 in the doer's own game (AR_SQ02 420, 440, 430)
+	const auto make = [] {
+		auto quest = Started({ 10, 20, 30, 40, 50 });
+		quest.shows = { { 20, { 1 } }, { 30, { 2 } } };
+		quest.closes = { { 30, { 1 } } };
+		quest.starts = { { 20, { CHARGES, 40 } } };
+		quest.plan = Protocol::StoryQuest{};
+		quest.plan->goals = { { 30, 1, 40, false } };
+		return quest;
+	};
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	auto&   dave = s.Player("Dave");
+	for (const auto player : { &host, &bob, &cara, &dave }) {
+		player->GiveQuest(CHARGES, make());
+		player->Stage(CHARGES, 10);
+	}
+	dave.Stage(CHARGES, 20);
+	dave.Stage(CHARGES, 50);  // alone, before he joins: past where the quest has 30 done, its objective still open
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(CHARGES, 20);
+	s.PlayFor(5s);
+	bob.Stage(CHARGES, 30);
+	s.PlayFor(5s);
+	REQUIRE(cara.Join());
+	s.PlayFor(15s);
+	for (const auto player : { &host, &bob, &cara }) {
+		CHECK((Done(*player, CHARGES) == Stages{ 10, 20, 30, 40 }));
+		CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 2 }));
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+	REQUIRE(dave.Join());
+	s.PlayFor(15s);
+	CHECK((Done(dave, CHARGES) == Stages{ 10, 20, 40, 50 }));
+	CHECK(dave.Quests().WaitingCount() == 0);
+}
+
 TEST("sim quests: a mod's lower stage with no goal the plan could tell stays dropped, and one that does no harm late is taken while its objective is open")
 {
 	Session s;

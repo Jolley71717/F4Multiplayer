@@ -103,13 +103,15 @@ namespace QuestClassifier
 	{
 		kCounted,   // one of several goals that lead to the same count, the same "are all done" check or the same next stage
 		kHarmless,  // it closes an objective, and its script makes no call but those known to do no harm late
+		kOwnOrder,  // the stage that shows its objective is a higher one, or sets one: it comes late in every game, the doer's too
 	};
 
 	struct Goal
 	{
 		int      stage = 0;
 		int      objective = -1;  // that it closes: news while that one is open. -1: it closes none
-		int      next = -1;       // ... then news while this stage, which all of them lead to, isn't done
+		int      next = -1;       // ... then news while this stage, which all of them lead to, isn't done. With an objective
+		                          // (kOwnOrder): the highest stage its own order has it done at, news up to that one
 		GoalRule rule = GoalRule::kCounted;
 
 		bool operator==(const Goal&) const = default;

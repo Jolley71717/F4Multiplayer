@@ -213,7 +213,7 @@ lists the goals of each quest, found in the mod's own scripts, and a friend's lo
 here. That holds live and for somebody who joins later, also when the joiner's own quest is further on. The game sets a stage
 once, so a goal two players did counts once in every game.
 
-A stage is a goal in one of two ways.
+A stage is a goal in one of three ways.
 
 - **One of several of one count.** One stage shows their objectives together, each is closed by a stage of its own, and those
   stages call the same function or set the same stage. Or they all call one function that counts or asks after several stages
@@ -224,13 +224,17 @@ A stage is a goal in one of two ways.
   the stages of its quest it sets, and every call in it is known to do no harm late. It may ask, wait, say or play something,
   give the player something, or close an objective of its quest. Any other call rules it out, and so does a stage it sets
   that shows an objective, which would open again for whoever is past it. These are the game's own calls, so no mod is named.
+- **Late by the quest's own order.** The stage that shows its objective is a higher one, or sets a higher one at once. Then the
+  closing stage is a lower one in every game, the doer's too, and what its script does is what the quest means it to do. In
+  `AR_SQ02` stage 420 shows an objective and sets 440, and 430 closes it. A friend's counts while the objective is open and the
+  quest is no further than the order has it (440 here).
 
 A friend who loads an older save plays its lower stages again. Of those too only the open goals are set, where a quest of the
 game's own takes any that was played after a higher one.
 
-Every other lower stage is dropped, and the log of the host's game names the call that ruled it out. A stage that shows the next objective is a step and no goal. One that takes an item is
-left out as well, since the player who is past it may need what it takes. The log names each stage it drops, with the reason,
-and says which of the two ways applied to one it sets.
+Every other lower stage is dropped, and the log of the host's game names the call that ruled it out. A stage that shows the
+next objective is a step and no goal. One that takes an item is left out as well, since the player who is past it may need what
+it takes. The log says which of the three ways applied to one it sets.
 
 ## Choices
 

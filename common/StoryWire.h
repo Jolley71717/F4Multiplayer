@@ -74,8 +74,9 @@ namespace Protocol
 
 		std::uint16_t stage = 0;
 		std::uint16_t objective = kNone;  // the stage closes it: open while it is shown and not closed
-		std::uint16_t next = kNone;       // with no objective: open until this stage, which all the goals lead to, is done
-		bool          counted = false;    // one of several that lead to one count or check; else its script does no harm late
+		std::uint16_t next = kNone;       // with no objective: open until this stage, which all the goals lead to, is done. With
+		                                  // one: open only up to this stage, the last the quest's own order has it done at
+		bool          counted = false;    // one of several that lead to one count or check; else, with no `next`, its script does no harm late
 
 		auto Key() const { return std::pair{ stage, objective }; }
 		bool operator==(const StoryGoal&) const = default;
@@ -296,7 +297,7 @@ namespace Protocol
 			const auto bits = r.U8();
 			g.counted = bits == 1;
 			// one with no objective is a count's, and says which stage the count sets
-			const bool told = g.objective != StoryGoal::kNone ? g.next == StoryGoal::kNone : g.counted && g.next != StoryGoal::kNone;
+			const bool told = g.objective != StoryGoal::kNone ? g.next == StoryGoal::kNone || (!g.counted && g.next > g.stage) : g.counted && g.next != StoryGoal::kNone;
 			if (!r.Ok() || bits > 1 || !told || (!msg.goals.empty() && g.Key() <= msg.goals.back().Key())) {
 				return std::nullopt;
 			}

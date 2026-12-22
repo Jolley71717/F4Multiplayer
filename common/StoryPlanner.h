@@ -416,17 +416,17 @@ namespace StoryPlanner
 			}
 
 			if (a_in.goals && !over) {
-				std::set<int> counted, harmless;
+				std::set<int> counted, harmless, ownOrder;
 				std::vector<QuestClassifier::NoGoal> dropped, harms;
 				for (const auto& goal : a_in.goals(quest.form, std::vector<int>{ stages.begin(), stages.end() }, dropped, harms)) {
 					// neither fits a plan's 16 bits: left out, never cut to another's number
-					if (goal.objective >= Protocol::StoryGoal::kNone || (goal.objective < 0 && (goal.next < 0 || goal.next >= Protocol::StoryGoal::kNone))) {
+					if (goal.objective >= Protocol::StoryGoal::kNone || goal.next >= Protocol::StoryGoal::kNone || (goal.objective < 0 && goal.next < 0)) {
 						note(std::format("{} stage {} closes objective {}, a number no plan holds: it is no goal", name, goal.stage, goal.objective));
 						continue;
 					}
 					const auto care = std::ranges::find(out.stages, static_cast<std::uint16_t>(goal.stage), &Protocol::StoryStage::stage);
 					// what a rules file says of the stage comes before what the walk found of it
-					if (care != out.stages.end() && (care->flags & (goal.rule == QuestClassifier::GoalRule::kCounted ? Protocol::StoryStage::kOwnChoice : ~std::uint8_t{ 0 }))) {
+					if (care != out.stages.end() && (care->flags & (goal.rule == QuestClassifier::GoalRule::kHarmless ? ~std::uint8_t{ 0 } : Protocol::StoryStage::kOwnChoice))) {
 						continue;
 					}
 					if (out.goals.size() == Protocol::MAX_STORY_GOALS) {
@@ -435,8 +435,8 @@ namespace StoryPlanner
 					}
 					const bool counts = goal.rule == QuestClassifier::GoalRule::kCounted;
 					out.goals.push_back({ static_cast<std::uint16_t>(goal.stage), goal.objective < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.objective),
-						goal.objective < 0 ? static_cast<std::uint16_t>(goal.next) : Protocol::StoryGoal::kNone, counts });
-					(counts ? counted : harmless).insert(goal.stage);
+						goal.next < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.next), counts });
+					(counts ? counted : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? ownOrder : harmless).insert(goal.stage);
 				}
 				const auto listed = [](const std::vector<QuestClassifier::NoGoal>& a_list) {
 					std::string text;
@@ -457,6 +457,13 @@ namespace StoryPlanner
 						list += std::format("{}{}", list.empty() ? "" : ", ", stage);
 					}
 					note(std::format("{}: stages {} are goals of one count or check, done in any order", name, list));
+				}
+				if (!ownOrder.empty()) {
+					std::string list;
+					for (const int stage : ownOrder) {
+						list += std::format("{}{}", list.empty() ? "" : ", ", stage);
+					}
+					note(std::format("{}: stages {} close an objective that the quest shows only after a higher stage, so a friend's counts while it is open", name, list));
 				}
 				if (!harmless.empty()) {
 					note(std::format("{}: {} stages close an objective and do no harm late, so a friend's counts while it is open", name, harmless.size()));

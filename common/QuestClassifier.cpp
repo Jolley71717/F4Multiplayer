@@ -2208,8 +2208,43 @@ namespace QuestClassifier
 		const auto apart = [](const auto& a, const auto& b) { return std::ranges::none_of(a, [&](const auto& x) { return b.contains(x); }); };
 		const auto stays = [&](const Impl::GoalStage& g) { return !g.all && std::ranges::find(quest->startup, g.stage) == quest->startup.end(); };
 		const auto goes = [&](const Impl::GoalStage& g) { return stays(g) && g.shows.empty(); };
+		// The highest stage the quest is at by its own order when a_objective is shown: the one that shows it, or one that sets,
+		// at once or in turn. AR_SQ02 shows 420 at 420, which sets 440, and closes it at 430.
+		const auto shownAt = [&](int a_objective) {
+			std::vector<const Impl::GoalStage*> todo;
+			std::set<int>                       seen;
+			for (const auto& g : all) {
+				if (g.shows.contains(a_objective)) {
+					todo.push_back(&g);
+				}
+			}
+			while (!todo.empty()) {
+				const auto& g = *todo.back();
+				todo.pop_back();
+				if (!seen.insert(g.stage).second) {
+					continue;
+				}
+				for (const auto& next : all) {
+					if (g.asks.contains(std::format("stage {}", next.stage))) {
+						todo.push_back(&next);
+					}
+				}
+			}
+			return seen.empty() ? -1 : *seen.rbegin();
+		};
+		const auto ownOrder = [&](const Impl::GoalStage& a_goal) {
+			bool found = false;
+			for (const int objective : a_goal.closes) {
+				if (const int at = stays(a_goal) ? shownAt(objective) : -1; at > a_goal.stage && !a_goal.shows.contains(objective)) {
+					goals.push_back({ a_goal.stage, objective, at, GoalRule::kOwnOrder });
+					found = true;
+				}
+			}
+			return found;
+		};
 		for (const auto& goal : all) {
 			if (!goes(goal)) {
+				ownOrder(goal);
 				continue;
 			}
 			bool counted = false;
@@ -2260,11 +2295,17 @@ namespace QuestClassifier
 			if (!counted) {
 				const auto verdict = Judge(a_quest, goal.stage);
 				if (verdict.unknown || verdict.moves || verdict.travels || verdict.hostileChain || !verdict.hostile.empty()) {
+					if (ownOrder(goal)) {
+						continue;
+					}
 					drop(goal.stage, verdict.unknown ? "it can't be read in full" : "it moves the player or turns somebody on them");
 					continue;
 				}
 				c.Begin(std::format("{:08X} stage {}, done late", a_quest, goal.stage));
 				if (const auto why = c.costs.Stage(*quest, goal.stage); why || c.stopped || c.unsure) {
+					if (ownOrder(goal)) {
+						continue;
+					}
 					drop(goal.stage, why ? *why : "it can't be read in full");
 					continue;
 				}

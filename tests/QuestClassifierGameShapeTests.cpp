@@ -931,7 +931,7 @@ TEST("quest classifier: quest by quest, what our rules by hand say of the game's
 			const auto key = MasterKey(form);
 			std::vector<QuestClassifier::NoGoal> dropped, harms;
 			for (const auto& goal : finder.Goals(form, in->quests.at(form).stages, &dropped, &harms)) {
-				list << std::format("{:08X} {} stage {} objective {} next {} {}\n", form, in->shaped.world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : "harmless");
+				list << std::format("{:08X} {} stage {} objective {} next {} {}\n", form, in->shaped.world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? "own order" : "harmless");
 				if (goal.rule == QuestClassifier::GoalRule::kCounted) {
 					counted.emplace(static_cast<int>(key >> 24), key & 0xFFFFFF, goal.stage, goal.objective);
 				} else {
@@ -1226,7 +1226,7 @@ TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plu
 		}
 		std::vector<QuestClassifier::NoGoal> dropped, harms;
 		for (const auto& goal : classifier.Goals(form, q.stages, &dropped, &harms)) {
-			report << std::format("goal {:08X} {} stage {} objective {} next {} {}\n", form, world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : "harmless");
+			report << std::format("goal {:08X} {} stage {} objective {} next {} {}\n", form, world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? "own order" : "harmless");
 		}
 		for (const auto& [stage, does] : dropped) {
 			report << std::format("nogoal {} stage {}: {}\n", world.quests.at(form).editorId, stage, does);
@@ -1357,6 +1357,22 @@ TEST("quest goals: one that takes something, moves somebody, ends the quest or s
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 Kill ::Friend_var ::nonevar None\n" } }).empty());  // nor anybody else
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 Start ::Talk_var ::nonevar\n" } }).empty());
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 SendCustomEvent self ::nonevar \"Done\" None\n" } }).empty());  // what that does, the walk can't tell
+}
+
+TEST("quest goals: a stage whose objective is shown only at a higher stage, or by one that sets a higher one, is a goal whatever it calls")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN } }));
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, Sets(50) }, { 50, "" } }) == Goals{ { 30, 1, 50, OWN } }));
+	CHECK((GoalsOf({ { 30, Closes(1) + costs }, { 40, Shows(1) } }) == Goals{ { 30, 1, 40, OWN } }));
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Shows(2) }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN } }));  // the next step, shown in no other way
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) }, { 40, "" } }) == Goals{ { 30, 1, -1, HARMLESS } }));
+	std::vector<QuestClassifier::NoGoal> dropped;
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(25) }, { 25, "" }, { 30, Closes(1) + costs }, { 40, "" } }, {}, &dropped).empty());  // 40 is a step after it
+	CHECK(dropped.size() == 1);
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Calls("Stop") }, { 40, "" } }).empty());  // it ends the quest
 }
 
 TEST("quest goals: only calls known to do no harm late make a harmless goal, and every other one is dropped with its name")
