@@ -3384,3 +3384,25 @@ TEST("downed: a help-up is taken only from a friend beside us, never from across
 	CHECK(!DownRules::HelpFromBeside(std::nullopt));                 // in another cell or worldspace
 	CHECK(!DownRules::HelpFromBeside(std::numeric_limits<float>::quiet_NaN()));
 }
+
+TEST("downed: only a magic effect that asks for an essential actor is told no about our player, so a Stimpak leaves their radiation (#1073)")
+{
+	CHECK(!DownRules::EssentialAnswer(true, true, true));   // a Stimpak's companion effect
+	CHECK(DownRules::EssentialAnswer(true, false, true));   // a cryo critical's "not essential", the bleed-out's idles: the engine's yes stands
+	CHECK(DownRules::EssentialAnswer(true, true, false));   // another mod made them essential: the game's own answer
+	CHECK(!DownRules::EssentialAnswer(false, true, true));  // never essential where the engine says not
+	CHECK(!DownRules::EssentialAnswer(false, false, false));
+
+	// The comparisons the game's data has: "= 1" asks for essential, "= 0" and "<> 1" for not.
+	CHECK(DownRules::AsksForEssential(0, 1.0f));
+	CHECK(!DownRules::AsksForEssential(0, 0.0f));
+	CHECK(!DownRules::AsksForEssential(1, 1.0f));
+	// Other ways to say it.
+	CHECK(DownRules::AsksForEssential(1, 0.0f));
+	CHECK(DownRules::AsksForEssential(2, 0.0f));
+	CHECK(DownRules::AsksForEssential(3, 1.0f));
+	CHECK(!DownRules::AsksForEssential(3, 0.0f));  // always
+	CHECK(!DownRules::AsksForEssential(4, 1.0f));
+	CHECK(!DownRules::AsksForEssential(5, 0.0f));
+	CHECK(!DownRules::AsksForEssential(7, 1.0f));  // no comparison the game has
+}

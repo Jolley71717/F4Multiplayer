@@ -90,6 +90,10 @@ namespace NpcSync
 	// sent us for it crossed our release (WorldSync's DamageHold facts).
 	[[nodiscard]] bool LetGoLately(std::uint32_t a_refId);
 
+	// How many NPCs that attack a settlement stand within a_radius of a_anchor, its workbench (AttackBook::IsAttacker), of all
+	// those the session runs here: mirrored, a friend's spawns' copies and twins among them, or run by our game. Main thread.
+	[[nodiscard]] std::size_t AttackersNear(const RE::TESObjectREFR* a_anchor, float a_radius);
+
 	// The local player activated this reference (talking to an NPC starts this way).
 	void OnActivated(std::uint32_t a_refId);
 

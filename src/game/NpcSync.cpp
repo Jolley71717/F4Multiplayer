@@ -1,5 +1,6 @@
 #include "game/NpcSync.h"
 
+#include "AttackBook.h"
 #include "game/ActorMods.h"
 #include "game/AmbushShare.h"
 #include "game/ConsoleQueue.h"
@@ -3382,6 +3383,37 @@ namespace NpcSync
 	bool FoughtLately(std::uint32_t a_refId)
 	{
 		return hold.FoughtLately(a_refId, Clock::now());
+	}
+
+	std::size_t AttackersNear(const RE::TESObjectREFR* a_anchor, float a_radius)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto cell = a_anchor ? a_anchor->GetParentCell() : nullptr;
+		if (!player || !cell) {
+			return 0;
+		}
+		std::size_t count = 0;
+		const auto  look = [&](std::uint32_t a_id) {
+			const auto actor = LoadedActor(a_id);
+			const auto at = actor ? actor->GetParentCell() : nullptr;
+			if (!at) {
+				return;
+			}
+			const bool sameSpace = at == cell || (!at->IsInterior() && !cell->IsInterior() && at->worldSpace && at->worldSpace == cell->worldSpace);
+			count += AttackBook::IsAttacker({
+				.alive = !actor->IsDead(false),
+				.shown = !actor->IsDisabled() && actor->Get3D() != nullptr,
+				.hostile = actor->GetHostileToActor(player),
+				.inReach = sameSpace && actor->data.location.GetDistance(a_anchor->data.location) <= a_radius,
+			});
+		};
+		for (const auto& [id, mirror] : mirrors) {
+			look(id);
+		}
+		for (const auto& [id, track] : owned) {
+			look(id);
+		}
+		return count;
 	}
 
 	bool LetGoLately(std::uint32_t a_refId)
