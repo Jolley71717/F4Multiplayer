@@ -272,7 +272,7 @@ TEST("catch-up order: whatever way a host played the quests that set each other'
 	CHECK(forced == 0);  // the host's own order is always one way through
 }
 
-TEST("catch-up order: two quests that each wait on the other don't wait for good, and the stage that passes the fewest goes")
+namespace
 {
 	// No real pair: 1's 50 sets 2's 60, past its 10 and 20; 2's 10 sets 1's 90, past its 50.
 	struct Loop
@@ -304,6 +304,10 @@ TEST("catch-up order: two quests that each wait on the other don't wait for good
 			}
 		}
 	};
+}
+
+TEST("catch-up order: two quests that each wait on the other don't wait for good, and the stage that passes the fewest goes")
+{
 	Loop            loop;
 	StageLog::Queue queue;
 	queue.Add(1, 50);
