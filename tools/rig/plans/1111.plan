@@ -30,8 +30,10 @@ need vm 'net status' 'status=joined' rejoin -- the friend joins the session host
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
 expect vm none 'StoryShare: [0-9A-F]{8} .* of DLCworkshop03.esm isn.t shared' -- the same files, the same fingerprints
-log QUEST host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ04'
-log PLUG host 'StoryShare: shares ([0-9A-F]{2})[0-9A-F]{6} DLCworkshop03.esm [0-9A-F]+ .DLC06MQ04'
+set QUEST host 'quests edid:DLC06MQ04' '([0-9A-F]{8}) DLC06MQ04 '
+set PLUG host 'quests edid:DLC06MQ04' '([0-9A-F]{2})[0-9A-F]{6} DLC06MQ04 '
+dc host stages $QUEST
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
 
 # ---- 2. the host starts it in the vault while the friend is in Diamond City ------------------------------------------------
 step away

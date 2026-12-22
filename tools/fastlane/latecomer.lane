@@ -7,7 +7,7 @@
 # starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. Any save out of the opening.
 # 00001E47 is DmndValentines01.
 title a mission done while our player was away moves nobody, holds no screen and no controls, and comes to its end
-server --shared-story
+server --shared-story --max-players 8
 
 step plan
 need game
