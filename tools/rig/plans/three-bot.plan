@@ -5,7 +5,7 @@
 # a third player are three-flag.plan's, which needs a setting of the host's and so its own start.
 # The third player is F4MPBot: it reports the steps, it has no quest log of its own. Set-up by console, said so.
 
-title  Three players: a third player's lower-numbered step reaches both games
+title  Three players: a lower-numbered step of a third player reaches both games
 cell   SanctuaryExt
 restore latest
 timeline both 'QuestSync: .*00022A02'
