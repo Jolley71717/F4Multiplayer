@@ -41,6 +41,9 @@ namespace StageRules
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
 	// names each one, so a row with the bit can be told for what it is (IsOwn; WhySkipped's log line).
+	// And what harms the player who chose it: the submarine's warhead set off on the player (MS02 7) and Tinker Tom's
+	// injection (DialogueRailroad 250). tools/questscan.ps1 -Harms lists every stage that places something on the player,
+	// kills or hurts them or casts on them, for a look at each new game version.
 	inline constexpr std::uint8_t kOwn = kPays;
 
 	// The game files the rules are for (where a quest's form comes from). The values are tools/questscan.cs's indexes
@@ -295,7 +298,7 @@ namespace StageRules
 		{ 0, 0x0229EE, 855, kMoves | kBridge, 1 },  // the ending's slides
 		{ 0, 0x0229F6, 0, kMoves, 20 },  // MS01
 		{ 0, 0x0229F6, 1050, 0, 50 },
-		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02: MS02Script.Freeze takes the controls
+		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02Script.Freeze takes the controls
 		{ 0, 0x0229FC, 0, kDebug, 0 },  // MS07: a developer's quickstart (MoveTo TestMQ201PlayerMarker)
 		{ 0, 0x0229FC, 50, 0, 10 },
 		{ 0, 0x0229FC, 99, 0, 30 },
@@ -1455,6 +1458,13 @@ namespace StageRules
 			}
 		}
 		return false;
+	}
+
+	// Whether a row is a payment, something handed in that QuestRewards may share with the friends (their games mark such a
+	// stage done). An own stage has the same bit and is none: marked done in a friend's game, their own choice would be gone.
+	[[nodiscard]] constexpr bool IsPayment(const Rule& a_rule)
+	{
+		return (a_rule.flags & kPays) != 0 && !IsOwn(static_cast<File>(a_rule.file), a_rule.quest, a_rule.stage);
 	}
 
 	// Why a stage Judge skipped is not set, for the log ("QuestSync: not setting <quest> stage <n>: <this>"). A payment
