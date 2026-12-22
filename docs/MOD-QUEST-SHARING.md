@@ -49,14 +49,41 @@ their quests. The host's planner leaves them out, the server refuses one that co
 is told so in the log. A quest of another official add-on that is shared today stays out of a plan as well. So every quest
 shared today goes by the same code and the same rows with the setting on or off, and tests hold that.
 
-## Jobs that come again
+## Picks a quest makes as it starts
 
-A quest that can run again and picks its places and people itself is never shared stage by stage. Each game would pick its
-own dungeon, and a friend's stages would land on another place. It is told from the plugin's data. Its record doesn't say
-that it runs once or starts with the game, and at least one alias is filled from the event that started it, by conditions,
-or from such an alias. America Rising 2's `AR_RQ01` to `AR_RQ04` are of this kind. A `share` line in a rules file doesn't
-change that, and the log says so. The rule finds the base game's own radiants, and none of the quests shared today by
-their stages.
+A quest fills its aliases as it starts, and some of them by a roll or by what is near: a dungeon to clear, one of four
+towers. Two games then send their players to different places. So one game's picks are everyone's.
+
+**Which picks count.** Read from the plugin's data by the host's game and put in the plan (`common/PluginFills.h`). A pick counts
+if it can differ between games, and one of these is true:
+
+- it is a place
+- an objective points at it
+- it gets items as the quest starts, or has a script on it
+- a script of the quest names it
+- a condition of a line of dialogue asks for it
+- another pick that counts is found from it
+
+It can differ if it is found by conditions, from the event that started the quest, from such a pick, or by a tag that more
+than one reference in its place has. A guard's position or a patrol marker fits none of the six, and stays each game's own.
+
+**Who picks.** The game that starts the quest. It sends its picks, the server keeps the first set for each quest, and
+everyone gets that set, those who join later too. If two games start it at once, the second is told the first's.
+
+**A friend's game starts the quest with those picks, or not at all.** When a friend's stage would start such a quest here, the
+start waits for the picks. They are forced into the quest's own definitions for the start and put back after it. If one
+can't be taken here (the reference isn't there, or another quest holds it), the quest isn't started. The log and a message
+say which quest and why. It never starts with this game's own roll.
+
+**A pick that is only found near the player** (Vault 88's control boards, `DLC06MQ04`) can't be taken from afar. The start waits
+until the player is there, and the player is told. Stages reached meanwhile are kept, and set in order after the start.
+
+**Quests that can run again.** Every run is its own, with its own picks and stages. It is told apart from others by the player and a
+number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages.
+
+**What can't be handed over.** An actor or an item a game makes as it runs is that game's own. A quest's enemy made so is
+paired by its alias instead. A pick filled with one, when it counts, keeps the quest from being shared for that run, and the
+log says so. An item each player gets for themselves isn't a pick.
 
 ## What each kind of stage does
 
