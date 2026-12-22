@@ -2883,22 +2883,6 @@ namespace DevCommands
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
 		}
 
-		// av <refHex> <actorValueHex>: an actor value as the engine has it (the player's radiation: av 14 2E1).
-		std::string ActorValueNow(std::string_view a_args)
-		{
-			const auto space = a_args.find(' ');
-			const auto ref = LookupRef(a_args.substr(0, space));
-			const auto id = space != std::string_view::npos ? ParseHex(a_args.substr(space + 1)) : std::nullopt;
-			const auto info = id ? RE::TESForm::GetFormByID<RE::ActorValueInfo>(*id) : nullptr;
-			if (!ref || !info) {
-				return ref ? "error: no such actor value" : "error: no such reference";
-			}
-			const auto& owner = static_cast<RE::ActorValueOwner&>(*ref);
-			return std::format("{:08X} av={:08X} value={:.1f} permanent={:.1f} base={:.1f} modPerm={:.1f} modTemp={:.1f} modDamage={:.1f}", ref->GetFormID(), *id,
-				owner.GetActorValue(*info), owner.GetPermanentActorValue(*info), owner.GetBaseActorValue(*info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, *info),
-				owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, *info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, *info));
-		}
-
 		// A reference by its id here, or by a spawn id the session knows: our own spawn, or our copy of a friend's
 		// (Spawns::LocalOf). A copy's own id is the game's; a rig plan knows the owner's spawn id from the owner's log.
 		RE::TESObjectREFR* LookupRefOrSpawn(std::string_view a_hex)
@@ -6476,7 +6460,6 @@ namespace DevCommands
 			Entry{ "enginetrace", EngineTrace::Command },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
-			Entry{ "av", ActorValueNow },
 			Entry{ "describe", Describe },
 			Entry{ "gap", Gap },
 			Entry{ "sharewhy", ShareWhy },

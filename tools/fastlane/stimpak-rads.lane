@@ -17,11 +17,11 @@ dev console 'player.damageav health 60' -- a wound (set-up)
 dev console 'player.additem 00023736 1' -- a Stimpak (set-up)
 wait 2
 dev av 14 2E1
-expect reply 'value=(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])\.' -- the player has the radiation
+expect reply '^(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])([.]|$)' -- the player has the radiation
 dev console 'player.equipitem 00023736' -- the Stimpak used
 wait 8
 dev av 14 2E1
-expect reply 'value=(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])\.' -- and still has it after the Stimpak
+expect reply '^(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])([.]|$)' -- and still has it after the Stimpak
 dev rules
 expect reply 'essentialAnswers=[1-9]' -- the Stimpak asked whether the player is essential, and was told no
 expect reply 'essentialTests=[1-9]' -- its condition was marked at load
@@ -33,4 +33,4 @@ wait 1
 dev console 'player.equipitem 00023742' -- RadAway used
 wait 8
 dev av 14 2E1
-expect reply ' value=([0-9]|[0-9][0-9]|1[0-9][0-9])\.' -- RadAway still takes radiation (300)
+expect reply '^([0-9]|[0-9][0-9]|1[0-9][0-9])([.]|$)' -- RadAway still takes radiation (300)
