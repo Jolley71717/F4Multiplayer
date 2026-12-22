@@ -442,4 +442,30 @@ namespace RE
 	static_assert(offsetof(REFRSyncController_F4MP, offset) == 0x60);
 	// The size: +568CB0 allocates 0xB0 bytes for it.
 	static_assert(sizeof(REFRSyncController_F4MP) == 0xB0);
+
+	// Overlays BSInputEnableManager, what is on and off for the player's input. CommonLibF4's class names the same fields, but
+	// compiles with everything from +110 to +12F 4 bytes too low (an empty singleton base, then members that need only
+	// 4-byte alignment). Plugin: src/game/InputLayersLayout.h.
+	struct BSInputEnableManager_F4MP
+	{
+		std::byte     pad000[0x110];     // 000
+		std::uint32_t cacheLockOwner;    // 110 the masks' lock: a thread id (+1668C20, ID 2268248, takes it and tests the masks)
+		std::uint32_t cacheLockCount;    // 114
+		std::uint32_t cachedUserEvents;  // 118 the layers in use ANDed together (+166AB60, ID 2268269)
+		std::uint32_t cachedOtherEvents;  // 11C the same (+166AB60)
+		std::uint32_t forcedUserEvents;  // 120 set and cleared by +1668E20 (ID 2268250); wins over the layers (+1668C20)
+		std::uint32_t forcedOtherEvents;  // 124 set and cleared by +1668F20 (ID 2268251)
+		std::uint32_t layerLockOwner;    // 128 the layers' lock (+166A510, ID 2268262), taken before the masks' (+166AFE0, ID 2268274)
+		std::uint32_t layerLockCount;    // 12C
+		std::byte     pad130[0x50];      // 130 the layers' masks, their holders (+148), their names (+160): right in CommonLibF4
+	};
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockOwner) == 0x110);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockCount) == 0x114);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedUserEvents) == 0x118);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedOtherEvents) == 0x11C);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedUserEvents) == 0x120);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedOtherEvents) == 0x124);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockOwner) == 0x128);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockCount) == 0x12C);
+	static_assert(sizeof(BSInputEnableManager_F4MP) == 0x180);
 }
