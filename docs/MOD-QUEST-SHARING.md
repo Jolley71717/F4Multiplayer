@@ -178,7 +178,7 @@ holds for as long as the script runs, however long it waits, and over a save. Th
 stage's script has ended (its stage item events, +683860 and +682A80), so nothing is guessed from the script's own waits. A
 stage can have several entries, each with its own conditions and script. Each is followed by itself, since the game tells only
 the end of one whose conditions fail. The
-stages it sets of its own quest and the scenes it starts are kept off the player with it. A script that keeps asking whether
+stages it sets, of its own quest or another, the quests it starts and the scenes that begin with them are kept off the player with it. A script that keeps asking whether
 something is loaded, which it never will be for someone who wasn't taken there, is told that it is from the fifth time on. A late joiner isn't dragged through every
 old scene, and can go to their friends with the teleport key. If the game's script functions can't be watched (another
 plugin took them), nothing is left out and the stage is warned of and set like a live one.
