@@ -8887,8 +8887,8 @@ plugin's) keeps each game's own percent at the host's settlement, since the host
 Nuka-World's outposts isn't a count of pieces and shows no percent. A game whose own save has enough pieces at the host's settlement still
 meets the goal for everyone. Dev command `goals` (`own` is this game's rating, `friends` what friends' pieces add, `session` the count gone by). The rig plan is
 tools/rig/plans/1106.plan. On the rig (2026-12-22) both games read the same percent with the shared workshop on. With it off
-the friend read 0% for the host's beds 1 to 4, because a bed nobody was assigned to was sent as no bed. That is fixed, and not
-run in a game again yet.
+the friend read 0% for the host's beds 1 to 4, because a bed nobody was assigned to was sent as no bed. That is
+fixed, and the same run passed on the rig later that day (beds-own.plan).
 
 Trade-offs and limits:
 
