@@ -68,6 +68,12 @@ namespace
 			return !StageRules::HostileRows(File::kFallout4, a_quest, a_stage, {}).empty();
 		}
 
+		// None of the stages here sets another quest's (StageRules::SetsAnother).
+		template <class Fn>
+		void ForTargets(std::uint32_t, std::uint16_t, Fn&&)
+		{
+		}
+
 		void TalkTo(std::uint32_t a_scene, std::uint32_t a_quest)
 		{
 			scene = a_scene;
