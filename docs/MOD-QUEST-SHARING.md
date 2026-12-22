@@ -224,7 +224,7 @@ A stage is a goal in one of three ways.
   the stages of its quest it sets, and every call in it is known to do no harm late. It may ask, wait, say or play something,
   give the player something, or close an objective of its quest. Any other call rules it out, and so does a stage it sets
   that shows an objective, which would open again for whoever is past it. These are the game's own calls, so no mod is named.
-- **Late by the quest's own order.** The stage that shows its objective is a higher one, or sets a higher one at once. Then the
+- **Late by the quest's own order.** Every stage that shows its objective is a higher one, or leads to a higher one by itself. Then the
   closing stage is a lower one in every game, the doer's too, and what its script does is what the quest means it to do. In
   `AR_SQ02` stage 420 shows an objective and sets 440, and 430 closes it. A friend's counts while the objective is open and the
   quest is no further than the order has it (440 here).

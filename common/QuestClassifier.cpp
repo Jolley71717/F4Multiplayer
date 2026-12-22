@@ -2209,33 +2209,40 @@ namespace QuestClassifier
 		const auto stays = [&](const Impl::GoalStage& g) { return !g.all && std::ranges::find(quest->startup, g.stage) == quest->startup.end(); };
 		const auto goes = [&](const Impl::GoalStage& g) { return stays(g) && g.shows.empty(); };
 		// The highest stage the quest is at by its own order when a_objective is shown: the one that shows it, or one that sets,
-		// at once or in turn. AR_SQ02 shows 420 at 420, which sets 440, and closes it at 430.
-		const auto shownAt = [&](int a_objective) {
-			std::vector<const Impl::GoalStage*> todo;
-			std::set<int>                       seen;
-			for (const auto& g : all) {
-				if (g.shows.contains(a_objective)) {
-					todo.push_back(&g);
-				}
-			}
-			while (!todo.empty()) {
-				const auto& g = *todo.back();
-				todo.pop_back();
-				if (!seen.insert(g.stage).second) {
+		// at once or in turn. AR_SQ02 shows 420 at 420, which sets 440, and closes it at 430. -1 if any stage that shows it
+		// leads to none above a_closes but through a_closes itself: that one then has a usual place, and late it would open
+		// again what the player is past (AR_MQ203 70, its objective shown by 60 and once more by 75).
+		const auto shownAt = [&](int a_objective, int a_closes) {
+			int highest = -1;
+			for (const auto& shower : all) {
+				if (!shower.shows.contains(a_objective)) {
 					continue;
 				}
-				for (const auto& next : all) {
-					if (g.asks.contains(std::format("stage {}", next.stage))) {
-						todo.push_back(&next);
+				std::vector<const Impl::GoalStage*> todo{ &shower };
+				std::set<int>                       seen;
+				while (!todo.empty()) {
+					const auto& g = *todo.back();
+					todo.pop_back();
+					if (g.stage == a_closes || !seen.insert(g.stage).second) {
+						continue;
+					}
+					for (const auto& next : all) {
+						if (g.asks.contains(std::format("stage {}", next.stage))) {
+							todo.push_back(&next);
+						}
 					}
 				}
+				if (seen.empty() || *seen.rbegin() < a_closes) {
+					return -1;
+				}
+				highest = (std::max)(highest, *seen.rbegin());
 			}
-			return seen.empty() ? -1 : *seen.rbegin();
+			return highest;
 		};
 		const auto ownOrder = [&](const Impl::GoalStage& a_goal) {
 			bool found = false;
 			for (const int objective : a_goal.closes) {
-				if (const int at = stays(a_goal) ? shownAt(objective) : -1; at > a_goal.stage && !a_goal.shows.contains(objective)) {
+				if (const int at = stays(a_goal) ? shownAt(objective, a_goal.stage) : -1; at > a_goal.stage) {
 					goals.push_back({ a_goal.stage, objective, at, GoalRule::kOwnOrder });
 					found = true;
 				}

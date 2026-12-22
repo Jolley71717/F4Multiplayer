@@ -1372,6 +1372,10 @@ TEST("quest goals: a stage whose objective is shown only at a higher stage, or b
 	std::vector<QuestClassifier::NoGoal> dropped;
 	CHECK(GoalsOf({ { 20, Shows(1) + Sets(25) }, { 25, "" }, { 30, Closes(1) + costs }, { 40, "" } }, {}, &dropped).empty());  // 40 is a step after it
 	CHECK(dropped.size() == 1);
+	// shown before it as well, it has its usual place; and so it has if only itself leads on to the higher one
+	CHECK(GoalsOf({ { 20, Shows(1) }, { 30, Closes(1) + Shows(2) }, { 40, Closes(2) + Shows(1) } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, Shows(1) } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(30) }, { 30, Closes(1) + Sets(40) + costs }, { 40, "" } }).empty());
 	CHECK(GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Calls("Stop") }, { 40, "" } }).empty());  // it ends the quest
 }
 
