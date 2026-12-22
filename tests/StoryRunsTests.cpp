@@ -159,20 +159,23 @@ TEST("story runs: what a caught-up script sets of another quest, and a quest it 
 	book.Began({ { THIRD, 11 } }, T0 + 732s);
 	CHECK(book.Leaves(Kind::kMoves, StageOf(11, THIRD), true, T0 + 900s));
 	CHECK(book.Leaves(Kind::kMoves, StageOf(10, THIRD), true, T0 + 900s));
+	book.Ended({ { THIRD, 10 } }, T0 + 735s);
+	book.Ended({ { THIRD, 11 } }, T0 + 735s);
 	book.Began({ { THIRD, 20 } }, T0 + 745s);  // and what this player does there afterwards is theirs
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(20, THIRD), true, T0 + 746s));
 	CHECK(book.Sets({ Root::kScene, SCENE, OTHER, 0 }, { THIRD, 30 }, T0 + 750s));
 	book.Began({ { THIRD, 30 } }, T0 + 750s);
 	CHECK(book.Leaves(Kind::kMoves, StageOf(30, THIRD), true, T0 + 900s));
+	book.Ended({ { THIRD, 30 } }, T0 + 901s);
 
 	// This player's own scripts, and a friend's live stage, pass nothing on.
-	CHECK(!book.Sets(StageOf(50, OTHER), { THIRD, 40 }, T0 + 731s));
-	CHECK(!book.Sets({ Root::kOther, 0, 0, 0 }, { THIRD, 40 }, T0 + 731s));
-	book.Set({ OTHER, 60 }, false, true, 0s, T0 + 731s);
-	book.Began({ { OTHER, 60 } }, T0 + 731s);
-	CHECK(!book.Sets(StageOf(60, OTHER), { THIRD, 40 }, T0 + 732s));
-	book.Began({ { THIRD, 40 } }, T0 + 732s);
-	CHECK(!book.Leaves(Kind::kMoves, StageOf(40, THIRD), true, T0 + 733s));
+	CHECK(!book.Sets(StageOf(50, OTHER), { THIRD, 40 }, T0 + 911s));
+	CHECK(!book.Sets({ Root::kOther, 0, 0, 0 }, { THIRD, 40 }, T0 + 911s));
+	book.Set({ OTHER, 60 }, false, true, 0s, T0 + 911s);
+	book.Began({ { OTHER, 60 } }, T0 + 911s);
+	CHECK(!book.Sets(StageOf(60, OTHER), { THIRD, 40 }, T0 + 912s));
+	book.Began({ { s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(40, THIRD), true, T0 + 913s));
 }
 
 TEST("story runs: a save's record of the scripts it keeps reads back whole, up to its most, and another version's is not read")
