@@ -17,8 +17,10 @@ wait 3
 dev net connect 127.0.0.1:$PORT
 wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
 set STORY 'quests edid:AR_MQ304' '([0-9A-F]{8}) AR_MQ304 '
+set STORYLOW 'quests edid:AR_MQ304' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ304 '
 bot kay --seconds 900
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SSTORY bot:kay 'story plan [0-9]+: ([0-9a-f]{1,2}0*$STORYLOW) with' -- a bot sends the session's numbers, which may differ from this game's
 
 step late
 need game
@@ -26,7 +28,7 @@ dev console coc DmndValentines01
 wait 12
 dev net leave
 wait 5
-bot max --quest $STORY:110
+bot max --quest $SSTORY:110
 wait 10
 dev net connect 127.0.0.1:$PORT
 wait until game 'the script of [0-9A-F]{8} stage 110 came to its end, kept off our player' 150 -- its loop on the vertibird ended

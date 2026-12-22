@@ -20,15 +20,25 @@ wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plug
 set FIRST 'quests edid:AR_MQ101' '0*([1-9A-F][0-9A-F]+) AR_MQ101 '
 set SECOND 'quests edid:AR_InstMQ101' '0*([1-9A-F][0-9A-F]+) AR_InstMQ101 '
 set LATE 'quests edid:AR_MQ309' '0*([1-9A-F][0-9A-F]+) AR_MQ309 '
+set FIRSTLOW 'quests edid:AR_MQ101' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ101 '
+set SECONDLOW 'quests edid:AR_InstMQ101' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_InstMQ101 '
+set LATELOW 'quests edid:AR_MQ309' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ309 '
+bot ear
+wait until bot:ear 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SFIRST bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}0*$FIRSTLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+log SSECOND bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}0*$SECONDLOW) with'
+log SLATE bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}0*$LATELOW) with'
+stop bot:ear
+wait until game 'server: player [0-9]+ left' 40 -- its place is free again
 dev net status
 expect reply 'watching=true' -- the scripts' moves are watched
 
 step friend
 need game
-bot kay --quest $FIRST:10
+bot kay --quest $SFIRST:10
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend who joins gets the whole plan
-expect bot:kay has 'story plan [0-9]+: $FIRST with' -- the first quest is in it
-expect bot:kay has 'story plan [0-9]+: $LATE with' -- and a late one of the story
+expect bot:kay has 'story plan [0-9]+: $SFIRST with' -- the first quest is in it
+expect bot:kay has 'story plan [0-9]+: $SLATE with' -- and a late one of the story
 wait 15
 dev stages $FIRST
 expect reply 'done\([0-9]+\)=([0-9]+,)*10(,| )' -- the friend's quiet stage is done here
@@ -42,7 +52,7 @@ wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a third 
 step move
 need game
 stop bot:kay
-bot max --quest $SECOND:50
+bot max --quest $SSECOND:50
 wait until game '$SECOND .* stage 50 moves the players: warned' 25 -- a friend's stage that moves the player warns ours first
 wait 25
 dev stages $SECOND
