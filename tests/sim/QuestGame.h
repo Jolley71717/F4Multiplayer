@@ -45,6 +45,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string>
 #include <utility>
 #include <vector>
@@ -106,6 +107,7 @@ namespace Sim
 		std::map<std::uint32_t, Quest> quests;
 		std::set<std::string>          achievements;
 		bool                           controls = true;
+		std::vector<std::tuple<std::uint32_t, std::uint16_t, std::chrono::steady_clock::duration>> scripts{};  // that still run, and how long
 	};
 
 	struct Position
@@ -217,7 +219,7 @@ namespace Sim
 
 		[[nodiscard]] bool Scripted(std::uint32_t a_id, std::uint16_t a_stage) const
 		{
-			return std::ranges::any_of(scripts, [&](const auto& s) { return s.quest == a_id && s.stage == a_stage; });
+			return std::ranges::any_of(scripts, [&](const auto& s) { return s.known && s.quest == a_id && s.stage == a_stage; });
 		}
 
 		// The player walks into a scene of their own (a forcegreet), or out of the one they are in.
@@ -489,6 +491,10 @@ namespace Sim
 			quests = a_save.quests;
 			achievements = a_save.achievements;
 			controls = a_save.controls;
+			scripts.clear();
+			for (const auto& [quest, stage, left] : a_save.scripts) {
+				scripts.push_back({ quest, stage, now + left, false });
+			}
 			doneStages.clear();
 			knownDone.clear();
 			remoteStageAt.clear();
@@ -516,7 +522,14 @@ namespace Sim
 			LeaveScene();  // the save says what scene the player is in: none, in these tests
 		}
 
-		[[nodiscard]] QuestSave Save() const { return { quests, achievements, controls }; }
+		[[nodiscard]] QuestSave Save() const
+		{
+			QuestSave save{ quests, achievements, controls };
+			for (const auto& s : scripts) {
+				save.scripts.emplace_back(s.quest, s.stage, s.ends - now);
+			}
+			return save;
+		}
 
 		// ---- what the player sees ----
 
@@ -601,6 +614,11 @@ namespace Sim
 			{
 				const auto it = self.quests.find(a_quest);
 				return it != self.quests.end() && it->second.plan ? StoryRules::ComesAfter(*it->second.plan, a_stage) : std::vector<std::uint16_t>{};
+			}
+			std::optional<std::uint16_t> LateUntil(std::uint32_t a_quest, std::uint16_t a_stage) const
+			{
+				const auto it = self.quests.find(a_quest);
+				return it != self.quests.end() && it->second.plan ? StoryRules::LateUntil(*it->second.plan, a_stage) : std::nullopt;
 			}
 			bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return self.Scripted(a_quest, a_stage); }
 			bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const { return self.Scripted(a_quest, a_stage); }
@@ -1017,6 +1035,7 @@ namespace Sim
 			std::uint32_t     quest = 0;
 			std::uint16_t     stage = 0;
 			Clock::time_point ends{};
+			bool              known = true;  // StoryNatives heard it begin. Not one that goes on after a load
 		};
 		std::vector<Running>                                     scripts;  // stages' scripts that take their time (Quest::takes)
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later

@@ -3894,6 +3894,75 @@ TEST("sim quests: a friend's goal that comes while the script which shows it sti
 	CHECK(host.Quests().Of(CHARGES).open.empty());
 }
 
+namespace
+{
+	// 100 shows an objective, by a script that takes a_script, and 40 closes it.
+	Quest LateGoal(std::chrono::seconds a_script)
+	{
+		auto quest = Started({ 40, 100, 200 });
+		quest.shows = { { 100, { 10 } }, { 40, { 20 } } };
+		quest.closes = { { 40, { 10 } } };
+		quest.takes = { { 100, a_script } };
+		quest.plan = Protocol::StoryQuest{};
+		quest.plan->goals = { { 40, 10, 100, false, { 100 } } };
+		return quest;
+	}
+}
+
+TEST("sim quests: a player's own 100 still runs its script when friends' 40 and 200 come: 40 counts, and 200 comes after it")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	host.GiveQuest(CHARGES, LateGoal(20s));
+	bob.GiveQuest(CHARGES, LateGoal(1s));
+	cara.GiveQuest(CHARGES, LateGoal(1s));
+	for (const auto player : { &host, &bob, &cara }) {
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	host.Stage(CHARGES, 100);  // by themselves, not through the queue
+	s.PlayFor(3s);
+	bob.Stage(CHARGES, 40);
+	s.PlayFor(1s);
+	cara.Stage(CHARGES, 200);
+	s.PlayFor(5s);
+	CHECK(!host.Quests().Has(CHARGES, 200));
+	s.PlayFor(25s);
+	for (const auto player : { &host, &bob, &cara }) {
+		CHECK((Order(*player, CHARGES) == std::vector<std::uint16_t>{ 100, 40, 200 }));
+		CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 20 }));
+	}
+}
+
+// What happens today, not what is wanted: after a load nothing says that the script goes on, as only those kept off the player are in the save's record.
+TEST("sim quests: a save loaded while the script that shows a goal's objective runs leaves the friend's goal out until the next catch-up")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	host.GiveQuest(CHARGES, LateGoal(1s));
+	bob.GiveQuest(CHARGES, LateGoal(20s));
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	bob.Stage(CHARGES, 100);
+	s.PlayFor(3s);
+	host.Stage(CHARGES, 40);
+	s.PlayFor(3s);
+	REQUIRE(!bob.Quests().Has(CHARGES, 40));
+	REQUIRE(bob.Quests().WaitingCount() == 1);
+	bob.LoadGame(bob.SaveGame());
+	s.PlayFor(40s);
+	CHECK((bob.Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 10 }));  // the script went on
+	CHECK(!bob.Quests().Has(CHARGES, 40));
+	bob.LoadGame(bob.SaveGame());  // a catch-up once the script is over
+	s.PlayFor(15s);
+	CHECK(bob.Quests().Has(CHARGES, 40));
+	CHECK((bob.Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 20 }));
+}
+
 TEST("sim quests: Vault 88's 110 counts after its 150, whose script sets the stage that shows it, live and for one who joins late")
 {
 	// DLC06MQ03: 150 sets 145, which shows 60, and 110 closes it. 125 and 150 show what 100 closes.

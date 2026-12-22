@@ -615,6 +615,7 @@ namespace StageLog
 		// script sets a stage of another quest (StageRules::SetsAnother); ForTargets(quest, stage, fn): fn(quest, stage) for
 		// each stage of another quest it is known to set (StageTargets::Of).
 		// After(quest, stage), if it has it: the higher stages of its quest that this one comes after (StoryRules::ComesAfter).
+		// LateUntil(quest, stage), if it has it: the highest stage its quest may be at for such a one to count (StoryRules::LateUntil).
 		// While one of them waits it is passed over, and not judged settled either: what shows its objective is still to come.
 		// So it is while the script of one runs here (Scripted(quest, stage), whoever set it), at most MAX_SCRIPT.
 		// Runs(quest, stage), if it has it: the game
@@ -954,18 +955,24 @@ namespace StageLog
 			}
 			return Late::kNo;
 		}
-		// The lowest that comes after none still to come. Where each comes after another that waits, the lowest of them all.
+		// The lowest that comes after none still to come. Where each comes after another that waits, the lowest of them all. While
+		// one waits for a script (its own MAX_SCRIPT at most, Behind), none above the highest stage the quest may be at for it to
+		// count (Poll's LateUntil): past that it would be dropped, and its objective stay open for good.
 		template <class Game>
 		static std::optional<std::uint16_t> Turn(Game& a_game, std::uint32_t a_quest, Entry& a_entry, Clock::time_point a_now)
 		{
 			std::optional<std::uint16_t> lowest;
 			bool                         runs = false;
+			auto                         until = (std::numeric_limits<std::uint16_t>::max)();
 			for (const auto& waiting : a_entry.stages) {
 				const auto late = Behind(a_game, a_quest, a_entry, waiting.first, a_now);
 				if (late == Late::kNo) {
-					return waiting.first;
+					return runs && waiting.first > until ? std::nullopt : std::optional{ waiting.first };
 				}
 				runs = runs || late == Late::kRuns;
+				if constexpr (requires { a_game.LateUntil(a_quest, waiting.first); }) {
+					until = (std::min)(until, a_game.LateUntil(a_quest, waiting.first).value_or(until));
+				}
 				lowest = lowest ? lowest : waiting.first;
 			}
 			return runs ? std::nullopt : lowest;

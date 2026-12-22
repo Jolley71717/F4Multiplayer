@@ -223,6 +223,19 @@ namespace StoryRules
 		return after;
 	}
 
+	// The highest stage its quest may be at for such a goal to count (StoryGoal::next), of all the objectives it closes. None for
+	// any other stage. While the goal waits for a script no stage above it is set (StageLog::Queue).
+	inline std::optional<std::uint16_t> LateUntil(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		std::optional<std::uint16_t> until;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			if (!goal.after.empty()) {
+				until = (std::max)(until.value_or(0), goal.next);
+			}
+		}
+		return until;
+	}
+
 	// Whether a friend's lower stage is set for having been played after a higher one, by the order they reported them
 	// (StageLog::PlayedBack). a_story: the verdict above for a mod's story, which goes by that alone: a friend who loads an older
 	// save plays its lower stages again, and nobody has looked at those as at the game's own quests. a_closedGoal: one of the

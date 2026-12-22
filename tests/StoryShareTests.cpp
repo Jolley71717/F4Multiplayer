@@ -824,6 +824,8 @@ TEST("story rules: a stage lower than the quest's is news only while its goal is
 	quest.goals.push_back({ 43, 8, 48, false, { 45, 48 } });
 	CHECK((ComesAfter(quest, 43) == std::vector<std::uint16_t>{ 44, 45, 48 }));  // whichever it closes
 	CHECK(ComesAfter(quest, 10).empty());
+	CHECK(LateUntil(quest, 43) == 48);  // the furthest of its objectives'
+	CHECK(!LateUntil(quest, 10) && !LateUntil(quest, 99));
 	CHECK(ComesAfter(quest, 99).empty());
 	quest.goals.pop_back();
 	CHECK(judge(43) == Lower::kPassed);

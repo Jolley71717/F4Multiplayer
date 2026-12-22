@@ -149,6 +149,12 @@ namespace
 			const auto it = after.find(a_stage);
 			return it != after.end() ? it->second : std::vector<std::uint16_t>{};
 		}
+		std::map<std::uint16_t, std::uint16_t> until;
+		std::optional<std::uint16_t> LateUntil(std::uint32_t, std::uint16_t a_stage) const
+		{
+			const auto it = until.find(a_stage);
+			return it != until.end() ? std::optional{ it->second } : std::nullopt;
+		}
 		bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return scripts.contains({ a_quest, a_stage }); }
 		bool Settled(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
@@ -1826,4 +1832,41 @@ TEST("stage queue: stages that come after each other go lowest first, and a scri
 	game.Turns(queue, now, 40);
 	CHECK(queue.Size() == 0);  // given up: it reads settled
 	CHECK((game.Order() == Order{ 10 }));
+}
+
+TEST("stage queue: while a goal waits for the script of the player's own stage, no stage above the one it counts up to is set, for a minute at most")
+{
+	using Order = std::vector<std::uint16_t>;
+	for (const bool ends : { true, false }) {
+		LateGame        game;
+		StageLog::Queue queue;
+		auto            now = Start();
+		game.quests[SIDE].done = { 100 };  // the player did it, and its script runs
+		game.quests[SIDE].current = 100;
+		game.quests[MQ103];
+		game.scripts = { { SIDE, 100 } };
+		game.after = { { 40, { 100 } } };
+		game.until = { { 40, 150 } };
+		for (const std::uint16_t stage : { 40, 120, 200 }) {
+			queue.Add(SIDE, stage);
+		}
+		queue.Add(MQ103, 10);
+		game.Turns(queue, now, 20);
+		CHECK(std::ranges::count(game.Order(), 120) == 1);  // up to there it still counts
+		CHECK(std::ranges::count(game.Order(), 200) == 0);
+		CHECK(std::ranges::count(game.Order(), 10) == 1);  // another quest's goes on
+		if (ends) {
+			game.scripts.clear();
+			game.Turns(queue, now, 10);
+			CHECK((game.quests[SIDE].done == std::set<std::uint16_t>{ 40, 100, 120, 200 }));
+			const auto order = game.Order();
+			CHECK(std::ranges::find(order, 40) < std::ranges::find(order, 200));
+		} else {
+			game.Turns(queue, now, 90);  // 10 s and 45 s
+			CHECK(std::ranges::count(game.Order(), 200) == 0);
+			game.Turns(queue, now, 30);
+			CHECK(std::ranges::count(game.Order(), 200) == 1);
+		}
+		CHECK(queue.Size() == 0);
+	}
 }

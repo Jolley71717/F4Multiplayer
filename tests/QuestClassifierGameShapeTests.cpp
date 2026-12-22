@@ -1429,6 +1429,20 @@ TEST("quest goals: a late goal that kills somebody, takes an item of the player'
 	}
 }
 
+TEST("quest goals: a late goal whose scripts go deeper than is read is refused, and the log says so, but one of a count stays")
+{
+	std::string deep;
+	for (int n = 0; n < 200; ++n) {
+		deep += std::format("function - Deep{}\nlocal ::nonevar None\n", n) + (n == 199 ? std::string{ "i 23 Kill ::Friend_var ::nonevar None\n" } : Calls(std::format("Deep{}", n + 1)));
+	}
+	std::vector<QuestClassifier::NoGoal> dropped;
+	CHECK(GoalsOf({ { 30, Closes(1) + Calls("Deep0") }, { 40, Shows(1) } }, deep, &dropped).empty());
+	REQUIRE(dropped.size() == 1);
+	CHECK(dropped[0].why.find("late by its quest's own order, but it can't be read in full: ") != std::string::npos);
+	const auto goals = GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") + Calls("Deep0") }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, "" } }, COUNT + deep);
+	CHECK(std::ranges::any_of(goals, [](const auto& g) { return g.stage == 111 && g.rule == COUNTED; }));
+}
+
 TEST("quest goals: one of a count that kills or ends the quest each time is refused, and what only the full count does is the count's")
 {
 	const auto of = [](const std::string& a_first, const std::string& a_next, const std::string& a_functions = COUNT, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr) {

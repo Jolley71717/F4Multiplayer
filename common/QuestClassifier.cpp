@@ -2352,8 +2352,13 @@ namespace QuestClassifier
 				}
 				if (!found) {
 					found = true;
-					if (const auto harms = c.HarmsLate(*quest, a_goal.stage, {}, true); !harms.empty()) {
+					const auto harms = c.HarmsLate(*quest, a_goal.stage, {}, true);
+					if (!harms.empty()) {
 						drop(a_goal.stage, "late by its quest's own order, but it does " + told(harms));
+						break;
+					}
+					if (c.stopped || c.unsure) {  // what wasn't read may do any of it
+						drop(a_goal.stage, "late by its quest's own order, but it can't be read in full: " + (c.stopped ? *c.stopped : *c.unsure));
 						break;
 					}
 				}

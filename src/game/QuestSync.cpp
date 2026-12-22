@@ -3387,7 +3387,12 @@ namespace QuestSync
 			}
 			// What a goal late by its quest's own order comes after, and whether the script of one of those runs, whoever set it.
 			std::vector<std::uint16_t> After(std::uint32_t a_quest, std::uint16_t a_stage) const { return QuestSync::After(a_quest, a_stage); }
-			bool                       Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return StoryNatives::Running(a_quest, a_stage); }
+			std::optional<std::uint16_t> LateUntil(std::uint32_t a_quest, std::uint16_t a_stage) const
+			{
+				const auto story = StoryShare::Find(a_quest);
+				return story ? StoryRules::LateUntil(*story, a_stage) : std::nullopt;
+			}
+			bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return StoryNatives::Running(a_quest, a_stage); }
 			// The script of a quest mod's stage, by the game's own word (StoryRuns.h).
 			bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const
 			{
