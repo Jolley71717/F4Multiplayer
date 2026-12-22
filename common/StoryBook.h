@@ -91,19 +91,7 @@ private:
 			return Took::kOrder;
 		}
 		_quests.push_back(Checked(a_quest, a_plugin));
-		_last = Is::kSame;
-		if ((a_quest.flags & Protocol::StoryQuest::kOverRows) == 0) {
-			const auto [print, fresh] = _prints.try_emplace(a_quest.quest, a_quest.fingerprint);
-			_last = fresh ? Is::kUnknown : print->second == a_quest.fingerprint ? Is::kSame : Is::kChanged;
-			print->second = a_quest.fingerprint;
-			if (_last == Is::kChanged) {
-				std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return p.quest == a_quest.quest; });
-			}
-		}
-		if (a_quest.index + 1 == a_quest.count) {
-			std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return !Find(p.quest); });  // the same host's plan again keeps the rest
-		}
-		return Took::kYes;
+		return Took::kYes;  // the picks stay, those of a quest this plan doesn't have too: the next one's may have it again
 	}
 
 public:
@@ -117,7 +105,7 @@ public:
 	StageAuthority::Refusal Judge(std::uint32_t a_id, const StageAuthority::Quest& a_quest, std::uint16_t a_stage, bool a_fromHost) const
 	{
 		const auto refusal = StageAuthority::Judge(a_quest, a_stage, a_fromHost);
-		return refusal == StageAuthority::Refusal::kNotOfficial && Find(a_id) ? StageAuthority::Refusal::kNone : refusal;
+		return refusal == StageAuthority::Refusal::kNotOfficial && Takes(a_id) ? StageAuthority::Refusal::kNone : refusal;
 	}
 
 	// A move is relayed for a planned quest, unless a rules file keeps the others where they are. Whether the scene or line is
@@ -142,7 +130,7 @@ public:
 	Picked TakePicks(const Protocol::StoryPicks& a_picks, std::uint32_t a_player)
 	{
 		const auto* quest = Find(a_picks.quest);
-		if (!quest || quest->picks.empty() || (quest->flags & Protocol::StoryQuest::kRepeats) != 0) {
+		if (!quest || !Takes(a_picks.quest) || quest->picks.empty() || (quest->flags & Protocol::StoryQuest::kRepeats) != 0) {
 			return Picked::kRefused;
 		}
 		if (!a_picks.fills.empty() && !std::ranges::equal(a_picks.fills, quest->picks, [](const Protocol::RadiantFill& f, const Protocol::StoryPick& p) { return f.alias == p.alias && (f.kind != 0) == p.place; })) {
@@ -173,16 +161,85 @@ public:
 
 	// ---- a mod updated between two plays of a session ----
 
-	// The quest last taken, beside the one of that number the session's stages and picks are of.
+	// A quest of the plan, beside the one of that number the session's stages and picks are of.
 	enum class Is : std::uint8_t
 	{
 		kSame,
 		kUnknown,  // nothing says which version those were of: no plan had it before
-		kChanged,  // another version: the numbers may mean something else now, and its picks are dropped
+		kChanged,  // another version: the numbers may mean something else now
 	};
-	Is LastIs() const { return _last; }
+	Is VersionIs(const Protocol::StoryQuest& a_quest) const
+	{
+		if ((a_quest.flags & Protocol::StoryQuest::kOverRows) != 0) {
+			return Is::kSame;
+		}
+		const auto it = _prints.find(a_quest.quest);
+		return it == _prints.end() ? Is::kUnknown : it->second == a_quest.fingerprint ? Is::kSame : Is::kChanged;
+	}
 
-	// Each quest's fingerprint in the last plan that had it, for the session's file.
+	static constexpr std::size_t MAX_ASIDE = 2048;          // versions of quests set aside in all
+	static constexpr std::size_t MAX_ASIDE_VERSIONS = 4;    // ... of one quest
+	static constexpr std::size_t MAX_ASIDE_STAGES = 16384;  // ... and the stages of all of them
+
+	struct Turned
+	{
+		bool                                     aside = false;  // something of the version before was set aside
+		std::optional<Protocol::StoryAside>      back;           // what the session had of the version played now
+		std::vector<Protocol::StoryAside>        forgotten;      // the oldest set aside, let go for room
+	};
+
+	// The plan is whole, and this quest of it is of another version than the session's (VersionIs), whose stages a_stages are. On
+	// a dedicated server the next player may have the old version again, so what there is of it is set aside, not dropped, and
+	// what was set aside of the version played now comes back.
+	Turned Turn(const Protocol::StoryQuest& a_quest, std::vector<Protocol::QuestStage> a_stages)
+	{
+		Turned     turned;
+		const auto print = _prints.find(a_quest.quest);
+		if (print != _prints.end() && print->second != a_quest.fingerprint) {
+			Protocol::StoryAside old{ a_quest.quest, print->second, std::move(a_stages) };
+			if (const auto it = std::ranges::find(_picks, a_quest.quest, &Protocol::StoryPicks::quest); it != _picks.end()) {
+				if (!it->fills.empty()) {
+					old.picks = std::move(*it);
+				}
+				_picks.erase(it);
+			}
+			if (const auto it = std::ranges::find_if(_aside, [&](const auto& a) { return a.quest == a_quest.quest && a.fingerprint == a_quest.fingerprint; }); it != _aside.end()) {
+				turned.back = std::move(*it);
+				_aside.erase(it);
+				if (!turned.back->picks.fills.empty()) {
+					_picks.push_back(turned.back->picks);
+				}
+			}
+			if (!old.stages.empty() || !old.picks.fills.empty()) {
+				turned.aside = true;
+				_aside.push_back(std::move(old));
+				const auto let = [&](auto a_it) {
+					turned.forgotten.push_back(std::move(*a_it));
+					_aside.erase(a_it);
+				};
+				if (std::ranges::count(_aside, a_quest.quest, &Protocol::StoryAside::quest) > static_cast<std::ptrdiff_t>(MAX_ASIDE_VERSIONS)) {
+					let(std::ranges::find(_aside, a_quest.quest, &Protocol::StoryAside::quest));
+				}
+				const auto stages = [&] {
+					std::size_t n = 0;
+					for (const auto& a : _aside) {
+						n += a.stages.size();
+					}
+					return n;
+				};
+				while (_aside.size() > MAX_ASIDE || (!_aside.empty() && stages() > MAX_ASIDE_STAGES)) {
+					let(_aside.begin());
+				}
+			}
+		}
+		_prints[a_quest.quest] = a_quest.fingerprint;
+		return turned;
+	}
+
+	const std::vector<Protocol::StoryAside>& Aside() const { return _aside; }
+	void RestoreAside(std::vector<Protocol::StoryAside> a_aside) { _aside = std::move(a_aside); }
+
+	// Each quest's fingerprint in the last whole plan that had it, for the session's file.
 	const std::map<std::uint32_t, std::uint64_t>& Prints() const { return _prints; }
 	void RestorePrints(const std::vector<std::pair<std::uint32_t, std::uint64_t>>& a_prints) { _prints = { a_prints.begin(), a_prints.end() }; }
 
@@ -263,6 +320,14 @@ public:
 	}
 
 private:
+	// Whether what a game says of a planned quest is taken now. Not of another version than the session's before its plan is
+	// whole (Turn): it would be set aside with the old one's.
+	bool Takes(std::uint32_t a_quest) const
+	{
+		const auto* quest = Find(a_quest);
+		return quest && (_whole || VersionIs(*quest) != Is::kChanged);
+	}
+
 	std::uint32_t                     _plan = 0;
 	bool                              _whole = false;
 	std::uint32_t                     _maker = 0;    // no game hosts: whose game was asked for the plan
@@ -271,5 +336,5 @@ private:
 	std::vector<Protocol::StoryQuest> _quests;
 	std::vector<Protocol::StoryPicks> _picks;  // by quest, the first set each
 	std::map<std::uint32_t, std::uint64_t> _prints;
-	Is                                _last = Is::kSame;
+	std::vector<Protocol::StoryAside>      _aside;  // other versions' stages and picks, the oldest first
 };

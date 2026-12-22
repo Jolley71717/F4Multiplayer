@@ -120,6 +120,18 @@ namespace Protocol
 		bool operator==(const StoryPicks&) const = default;
 	};
 
+	// What a session had of a planned quest in another version of its mod than the one played now: set aside until that version
+	// is back (StoryBook::Turn). In the server's session file alone, never on the wire.
+	struct StoryAside
+	{
+		std::uint32_t           quest = 0;
+		std::uint64_t           fingerprint = 0;
+		std::vector<QuestStage> stages;
+		StoryPicks              picks;  // no fills: none made
+
+		bool operator==(const StoryAside&) const = default;
+	};
+
 	enum class StoryStep : std::uint8_t
 	{
 		kBegun,   // the script made its call: the others are warned

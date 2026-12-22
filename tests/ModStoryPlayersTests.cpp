@@ -5,6 +5,9 @@
 #include "SessionFile.h"
 #include "StoryWire.h"
 
+#include <optional>
+#include <set>
+
 using namespace TestServer;
 
 namespace
@@ -395,7 +398,7 @@ TEST("mod story: the first picks are kept with the session, and one who joins af
 }
 
 // The numbers of stages, and the aliases, may stand for something else in a mod's next version.
-TEST("mod story: a mod updated between two sessions has its old stages and picks dropped, all four players are told in one line, and it goes on from there")
+TEST("mod story: a mod updated between two sessions has its old stages and picks set aside, all four players are told in one line, and it goes on from there")
 {
 	constexpr PeerId DAVE = 4;
 	TempSessionFile  file;
@@ -651,5 +654,108 @@ TEST("mod stories: the stages a session's file holds come back with the plan, to
 		CHECK(has(Received(f, HOST)) == 1 && has(Received(f, BOB)) == 1);
 		JoinWithMod(f, CAROL, "Carol");
 		CHECK(has(Received(f, CAROL)) == 1);
+	}
+}
+
+// Players of a dedicated server come and go with a mod of one version or another. Whoever makes the plan with another one must not cost the rest what they had.
+TEST("mod stories, a dedicated server: one player with another version of a mod sets the progress aside, and it is back with the next who has the old one")
+{
+	TempSessionFile file;
+	Server::Options options;
+	options.sharedStory = true;
+	options.sessionFile = file.path.string();
+	const auto quest = [](std::uint64_t a_print, std::uint16_t a_count = 1) {
+		StoryQuest q{ 1, 0, a_count, MAIN, a_print };
+		q.picks = { { 1, true }, { 4 } };
+		return Protocol::Encode(q, MT::kReportStoryPlan);
+	};
+	const auto stage = [](std::uint16_t a_stage) { return Protocol::Encode(QuestStage{ MAIN, a_stage }, MT::kReportQuestStage); };
+	const auto stages = [](const Packets& a_packets) {
+		std::set<std::uint16_t> found;
+		for (const auto& world : WorldStates(a_packets)) {
+			for (const auto& s : world.questStages) {
+				if (s.quest == MAIN) {
+					found.insert(s.stage);
+				}
+			}
+		}
+		return found;
+	};
+	const auto afresh = [](const Packets& a_packets) {
+		std::size_t n = 0;
+		for (const auto& ask : Decoded(a_packets, MT::kStoryAsk, [](auto d) { return Protocol::DecodeStoryOffer(d); })) {
+			n += ask.changed;
+		}
+		return n;
+	};
+	using Set = std::set<std::uint16_t>;
+	std::optional<Fixture> f;
+	// One comes to the empty server, and is asked for the plan. What they got by its end: the welcome's, and what came with the plan.
+	const auto play = [&](PeerId a_peer, std::uint64_t a_print) {
+		JoinWithMod(*f, a_peer, "Player");
+		f->fake->Deliver(a_peer, Protocol::Encode(Protocol::StoryOffer{}, MT::kStoryOffer));
+		REQUIRE(f->fake->WaitFor(a_peer, Type(MT::kStoryAsk)));
+		auto before = Received(*f, a_peer);
+		CHECK(Picks(before).empty());  // nobody can say yet whose version they are of
+		f->fake->Deliver(a_peer, quest(a_print));
+		f->fake->Deliver(a_peer, Protocol::Encode(StoryQuest{ 1, 1, 1 }, MT::kReportStoryPlan));
+		Sync(*f, a_peer);
+		return Received(*f, a_peer);
+	};
+	f.emplace(options);
+	play(HOST, 7);
+	Pick(*f, HOST, TOWER);
+	f->fake->Deliver(HOST, stage(10));
+	f->fake->Deliver(HOST, stage(20));
+	Sync(*f, HOST);
+	f->fake->Drop(HOST);
+
+	// Another version, but its player goes before the plan is whole: nothing is touched, and nothing of theirs is taken.
+	JoinWithMod(*f, BOB, "Half");
+	f->fake->Deliver(BOB, Protocol::Encode(Protocol::StoryOffer{}, MT::kStoryOffer));
+	REQUIRE(f->fake->WaitFor(BOB, Type(MT::kStoryAsk)));
+	f->fake->Deliver(BOB, quest(8, 2));
+	f->fake->Deliver(BOB, stage(15));
+	Pick(*f, BOB, OTHER_TOWER);
+	Sync(*f, BOB);
+	f->fake->Drop(BOB);
+	{
+		const auto got = play(CAROL, 7);
+		CHECK(afresh(got) == 0);
+		CHECK((stages(got) == Set{ 10, 20 }));
+		REQUIRE(Picks(got).size() == 1);
+		CHECK(Picks(got).front().fills[1].form == TOWER);
+	}
+	f->fake->Drop(CAROL);
+
+	// All of it this time: it begins afresh for them, and they play on.
+	{
+		const auto got = play(BOB, 8);
+		CHECK(afresh(got) == 1);
+		CHECK(stages(got).empty());
+		CHECK(Picks(got).empty());
+		Pick(*f, BOB, OTHER_TOWER);
+		f->fake->Deliver(BOB, stage(30));
+		Sync(*f, BOB);
+		JoinWithMod(*f, CAROL, "Late");  // one who joins them has theirs alone
+		const auto late = Received(*f, CAROL);
+		CHECK((stages(late) == Set{ 30 }));
+		REQUIRE(Picks(late).size() == 1);
+		CHECK(Picks(late).front().fills[1].form == OTHER_TOWER);
+	}
+	f->fake->Drop(BOB);
+	f->fake->Drop(CAROL);
+	f.reset();
+
+	// The server starts again, and each version finds its own, as often as they take turns.
+	f.emplace(options);
+	for (int turn = 0; turn < 4; ++turn) {
+		const bool old = turn % 2 == 0;
+		const auto got = play(old ? HOST : BOB, old ? 7 : 8);
+		CHECK(afresh(got) == 0);
+		CHECK(stages(got) == (old ? Set{ 10, 20 } : Set{ 30 }));
+		REQUIRE(Picks(got).size() == 1);
+		CHECK(Picks(got).front().fills[1].form == (old ? TOWER : OTHER_TOWER));
+		f->fake->Drop(old ? HOST : BOB);
 	}
 }

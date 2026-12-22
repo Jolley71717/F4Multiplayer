@@ -243,11 +243,13 @@ stages as it does today. Stages of such quests in the session's file stay in the
 quest, for those already here as well as for those who join later.
 
 The session's file has the picks of these quests and the version of each quest its stages and picks are of, as the plan's
-fingerprint (layout 52, written only when there are any).
+fingerprint, and what was set aside of other versions (layout 52, written only when there are any).
 
 **A mod updated between two plays of a session.** A stage's number may stand for something else in the new version. When the
-plan comes, a quest whose fingerprint isn't the file's loses the stages and picks the session kept of it, and so does a mod's
-quest in a file that says no version. The players are told how many quests that is, in one line. Their own games keep their
-progress, and the host's game tells its own anew.
+plan is whole, the stages and picks of a quest whose fingerprint isn't the session's are set aside with the fingerprint they are
+of, and count again once a plan has that version. So on a dedicated server one player with another version of a mod costs the
+others nothing. Four versions of a quest are kept, 2048 quests and 16384 stages in all. The oldest go first, with a line in
+the log. The stages of a mod's quest in a file that says no version are dropped. The players are told in one line how many
+quests begin afresh. Their own games keep their progress, and the host's game tells its own anew.
 
 The numbers 217 to 220 belong to the built machines, so these are 221 to 228.

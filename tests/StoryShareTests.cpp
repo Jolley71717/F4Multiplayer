@@ -779,3 +779,33 @@ TEST("mod stories: a quest that differs here is left out with those a stage of w
 	CHECK(StoryRules::Named({ "One", "Two" }) == "One, Two");
 	CHECK(StoryRules::Named({ "One", "Two", "Three", "Four", "Five" }) == "One, Two, Three +2");
 }
+
+TEST("story book: what is set aside of other versions has a bound, the oldest goes first and is told, and a quest's own version is never lost to another quest's")
+{
+	StoryBook  book;
+	const auto plan = [](std::uint64_t a_print, std::uint32_t a_quest = 0x05000800) { return StoryQuest{ 1, 0, 1, a_quest, a_print }; };
+	const auto did = [](std::uint16_t a_stage, std::uint32_t a_quest = 0x05000800) { return std::vector<Protocol::QuestStage>{ { a_quest, a_stage } }; };
+	CHECK(book.VersionIs(plan(1)) == StoryBook::Is::kUnknown);
+	CHECK(!book.Turn(plan(1), {}).aside);
+	CHECK(book.VersionIs(plan(1)) == StoryBook::Is::kSame);
+	// a new version each time, each played a stage
+	for (std::uint64_t print = 2; print <= StoryBook::MAX_ASIDE_VERSIONS + 1; ++print) {
+		const auto turned = book.Turn(plan(print), did(static_cast<std::uint16_t>(print - 1)));
+		CHECK(turned.aside && !turned.back && turned.forgotten.empty());
+	}
+	CHECK(book.Aside().size() == StoryBook::MAX_ASIDE_VERSIONS);
+	const auto one = book.Turn(plan(100), did(99));
+	REQUIRE(one.forgotten.size() == 1);
+	CHECK(one.forgotten[0].fingerprint == 1);
+	const auto back = book.Turn(plan(2), {});  // nothing done in 100: nothing to set aside
+	REQUIRE(back.back.has_value());
+	CHECK(!back.aside && back.back->stages == did(2));
+	CHECK(book.Aside().size() == StoryBook::MAX_ASIDE_VERSIONS - 1);
+	// the stages of all of them together
+	std::vector<Protocol::QuestStage> many(StoryBook::MAX_ASIDE_STAGES, { 0x05000900, 1 });
+	static_cast<void>(book.Turn(plan(1, 0x05000900), {}));
+	const auto full = book.Turn(plan(2, 0x05000900), many);
+	CHECK(full.aside && full.forgotten.size() == StoryBook::MAX_ASIDE_VERSIONS - 1);
+	REQUIRE(book.Aside().size() == 1);
+	CHECK(book.Aside()[0].quest == 0x05000900);
+}
