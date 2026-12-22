@@ -4607,8 +4607,10 @@ was skipped for a player who was no longer near, or who joined after it. tools/q
   (`NOBODY_FOR`; a friend who connects again within that has not left, told by name since their id is new), after 4 min
   with that friend still here (`AT_MOST`), or, for controls found taken (after a load, or by the player's own scene),
   after 60 s in which the scene that gives them back doesn't play, 10 min if it does. Only while the player's movement is
-  off. It isn't reported, since the friend may still be in the scene, and neither is what its script goes on to set
-  (MS17 175 opens Covenant's gate, 180) until the friend's own giving stage has come, or for 5 min (HeldControls::Early).
+  off. It isn't reported, since the friend may still be in the scene. What its script goes on to set is
+  reported as any stage, so two things can come early for that friend. Covenant's gate opens during their test (MS17 180), and
+  a terminal entry of Faraday's shows (DLC03MQ03 300). Their scene still ends as usual, since the game runs a stage that isn't
+  done yet after a later one (TESQuest::SetStage, +66B550).
 - A stage that takes and is never followed by a giving one is the player's own (kOwn): MS02 17, whose script's UnFreeze
   nothing calls. So is BoS202 30, which makes the vertibird's passenger a ghost without fast travel until their own
   flight ends: a friend who followed by the teleport key has no flight to end it.
