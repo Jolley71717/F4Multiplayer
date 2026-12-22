@@ -3069,9 +3069,8 @@ namespace
 {
 	// The host does the quest's first two stages long before its third starts it, with Bob in the session and Carol joining after.
 	// Bob's game must then stand where Carol's does, whose stages are a catch-up from the session's list.
-	void EarlyStages(Session& a_session, Client& bob, Client& carol, std::uint32_t a_id, const Quest& a_quest)
+	void EarlyStages(Session& a_session, Client& host, Client& bob, Client& carol, std::uint32_t a_id, const Quest& a_quest)
 	{
-		auto& host = a_session.Host();
 		for (const auto player : { &host, &bob, &carol }) {
 			player->GiveQuest(a_id, a_quest);
 		}
@@ -3101,27 +3100,29 @@ namespace
 TEST("sim quests: an early stage that takes something from the player is never set in a friend's game, there from the start or late")
 {
 	Session s;
+	auto&   host = s.Host();
 	auto&   bob = s.Player("Bob");
 	auto&   carol = s.Player("Carol");
 	constexpr std::uint32_t V81_03 = 0x00033527;  // its 3 takes caps or items (StageRules: kPays)
-	EarlyStages(s, bob, carol, V81_03, EarlyQuest({ 3, 20, 30 }));
+	EarlyStages(s, host, bob, carol, V81_03, EarlyQuest({ 3, 20, 30 }));
 	for (const auto player : { &bob, &carol }) {
 		CHECK((Order(*player, V81_03) == std::vector<std::uint16_t>{ 20, 30 }));
 		CHECK(player->Quests().paid == 0);
 	}
-	CHECK(s.Host().Quests().paid == 1);
+	CHECK(host.Quests().paid == 1);
 }
 
 TEST("sim quests: an early stage that turns a faction on the player waits while any of it is near, though the host stands right there")
 {
 	Session s;
+	auto&   host = s.Host();
 	auto&   bob = s.Player("Bob");
 	auto&   carol = s.Player("Carol");
 	auto    quest = EarlyQuest({ 5, 10, 20 });
 	quest.hostile = { 10 };
 	bob.Quests().factionNear = true;
 	carol.Quests().factionNear = true;
-	EarlyStages(s, bob, carol, SIDE2, quest);
+	EarlyStages(s, host, bob, carol, SIDE2, quest);
 	for (const auto player : { &bob, &carol }) {
 		CHECK((Done(*player, SIDE2) == Stages{ 5 }));  // the quest waits with it
 		player->Quests().factionNear = false;
@@ -3135,11 +3136,12 @@ TEST("sim quests: an early stage that turns a faction on the player waits while 
 TEST("sim quests: an early stage that ends the quest leaves a friend in the session where a catch-up leaves a late one")
 {
 	Session s;
+	auto&   host = s.Host();
 	auto&   bob = s.Player("Bob");
 	auto&   carol = s.Player("Carol");
 	auto    quest = EarlyQuest({ 5, 10, 20 });
 	quest.stops = { 10 };  // the quest failed, and the host took it up again at 20
-	EarlyStages(s, bob, carol, SIDE2, quest);
+	EarlyStages(s, host, bob, carol, SIDE2, quest);
 	CHECK(Order(bob, SIDE2) == Order(carol, SIDE2));
 	CHECK(bob.Quests().Of(SIDE2).running == carol.Quests().Of(SIDE2).running);
 	CHECK(bob.Quests().WaitingCount() == carol.Quests().WaitingCount());
