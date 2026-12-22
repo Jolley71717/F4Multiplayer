@@ -664,14 +664,16 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 namespace
 {
 	// One quest whose stage runs one function of its own script, and what a stage of it does then: F() is the code given.
+	// the fragment script is in the fragment table only, as the game has it
+	void Fragment10(Shaped& a_shaped) { a_shaped.sources[0x07000800].fragments.push_back({ 10, 0, "MyFragments", "Fragment_Stage_0010_Item_00" }); }
+
 	QuestClassifier::Verdict JudgeCode(std::string_view a_code, std::string_view a_more = {}, std::string_view a_facts = {})
 	{
 		auto shaped = Made(std::format(R"(facts 1
 quest 07000800 MyQuest 2 0000 -
 prop 07000800 Hero 00000014
 prop 07000800 WayOut 07000D00
-{}fragment 07000800 10 MyFragments - Fragment_Stage_0010_Item_00
-)",
+{})",
 							   a_facts),
 			{ std::format(R"(script MyParent Quest
 type ::Hero_var actor
@@ -695,6 +697,7 @@ local ::nonevar None
 {}{}
 )",
 					a_code, a_more) });
+		Fragment10(shaped);
 		shaped.Read({ 0x07000800 });
 		Classifier classifier{ shaped.world };
 		return classifier.Judge(0x07000800, 10);
@@ -778,7 +781,6 @@ TEST("quest classifier: a load door is one by its record, whatever its property 
 {
 	auto shaped = Made(R"(facts 1
 quest 07000800 MyQuest 2 0000 -
-fragment 07000800 10 MyFragments - Fragment_Stage_0010_Item_00
 )",
 		{ R"(script MyFragments Quest
 type ::WayOut_var objectreference
@@ -789,6 +791,7 @@ local ::nonevar None
 i 25 game GetPlayer ::temp0
 i 23 Activate ::WayOut_var ::temp1 ::temp0 False
 )" });
+	Fragment10(shaped);
 	shaped.Read({ 0x07000800 });
 	{
 		Classifier classifier{ shaped.world };
