@@ -108,6 +108,8 @@ namespace StageLog
 	// QUEST_DATA::flags bits: the quest is running, the quest is completed.
 	inline constexpr std::uint16_t QUEST_RUNNING = 0x0001;
 	inline constexpr std::uint16_t QUEST_COMPLETED = 0x0002;
+	inline constexpr std::uint16_t QUEST_FAILED = 0x0040;  // TESQuest's +F4, set by +66A9F0 (ID 2207729)
+	inline constexpr std::uint16_t QUEST_RUN_ONCE = 0x0100;  // its record's: it starts once only (+66B440, ID 2207742)
 
 	// A quest with nothing more to set: completed and stopped. Many quests complete at a stage and keep
 	// running, with stages after it that carry the story on (MQ102 completes at 65; its 150 starts MQ103),
@@ -436,20 +438,102 @@ namespace StageLog
 		kReady,  // a stage can be set now
 	};
 
-	// Quests that ran here and were stopped before this game did all the session did. Stopping a quest runs its last stage
-	// (Out of Time's 200 stops it, its 1000 follows), so every stage the session has of it counts as passed here and none
-	// ever waits in the queue (Wait::kStopped). What such a quest still shows, no play completes (QuestSync's
-	// CompleteStoppedShown).
+	// A stopped quest's stage, for StoppedAs.
+	struct StoppedStage
+	{
+		std::uint16_t index = 0;
+		bool          done = false;
+		bool          shutsDown = false;       // the stage the game sets as the quest stops
+		bool          completes = false;       // it has a Complete Quest log entry
+		bool          completesHere = false;   // ... whose conditions hold for our player
+		bool          fails = false;           // it has a Fail Quest log entry
+	};
+
+	// Whether a quest that stopped here, uncompleted, is to be completed because a friend did the stage that completes it.
+	enum class Stopped
+	{
+		kNothing,     // the session has not told us of a completing stage this game never did
+		kComplete,    // it was cut short here: complete it
+		kRunsAgain,   // not run-once: a new start gives it its goals back
+		kNotMain,     // not a main quest: stopped may be how it ended for this player (a faction's enemy, a job turned down)
+		kOtherEnds,   // it can fail, or completes at more than one stage: what this player's end was isn't known
+		kNotPast,     // this game never went past the completing stage, something else stopped it
+		kConditions,  // the completing entry's conditions don't hold here
+	};
+	inline constexpr std::int8_t MAIN_QUEST = 1;  // QUEST_DATA::questType
+
+	// a_missed: the stages the session told us of that were never done here (StoppedShort). Only for a quest that is shared,
+	// not running, not completed and not failed.
+	inline Stopped StoppedAs(const std::vector<StoppedStage>& a_stages, const std::set<std::uint16_t>& a_missed, bool a_runOnce, std::int8_t a_type)
+	{
+		const auto ending = std::ranges::find_if(a_stages, [&](const StoppedStage& a_stage) { return a_stage.completes && !a_stage.done && !a_stage.shutsDown && a_missed.contains(a_stage.index); });
+		if (ending == a_stages.end()) {
+			return Stopped::kNothing;
+		}
+		if (!a_runOnce) {
+			return Stopped::kRunsAgain;
+		}
+		if (a_type != MAIN_QUEST) {
+			return Stopped::kNotMain;
+		}
+		if (std::ranges::any_of(a_stages, [](const StoppedStage& a_stage) { return a_stage.fails; }) ||
+			std::ranges::count_if(a_stages, [](const StoppedStage& a_stage) { return a_stage.completes && !a_stage.shutsDown; }) != 1) {
+			return Stopped::kOtherEnds;
+		}
+		if (!std::ranges::any_of(a_stages, [&](const StoppedStage& a_stage) { return a_stage.done && !a_stage.shutsDown && a_stage.index > ending->index; })) {
+			return Stopped::kNotPast;
+		}
+		return ending->completesHere ? Stopped::kComplete : Stopped::kConditions;
+	}
+
+	inline const char* Text(Stopped a_stopped)
+	{
+		switch (a_stopped) {
+		case Stopped::kNothing:
+			return "no completing stage missed";
+		case Stopped::kComplete:
+			return "cut short here";
+		case Stopped::kRunsAgain:
+			return "it can start again";
+		case Stopped::kNotMain:
+			return "not a main quest, so this may be how it ended for this player";
+		case Stopped::kOtherEnds:
+			return "it can end in more than one way";
+		case Stopped::kNotPast:
+			return "this game never went past the completing stage";
+		case Stopped::kConditions:
+			return "the completing entry's conditions don't hold here";
+		}
+		return "";
+	}
+
+	// Quests that ran here and were stopped before this game did all the session did, with the session's stages never done
+	// here. Stopping a quest runs its last stage (Out of Time's 200 stops it, its 1000 follows), so every stage the session has
+	// of it counts as passed here and none ever waits in the queue (Wait::kStopped). QuestSync's CompleteStopped looks at them.
 	class StoppedShort
 	{
 	public:
 		// A stage from the session that this quest is past here. True the first time one tells that the quest stopped short.
-		bool Told(std::uint32_t a_quest, bool a_running, bool a_ranBefore, bool a_doneHere) { return !a_running && a_ranBefore && !a_doneHere && quests.insert(a_quest).second; }
-		[[nodiscard]] const std::unordered_set<std::uint32_t>& Quests() const { return quests; }
-		void Clear() { quests.clear(); }
+		bool Told(std::uint32_t a_quest, std::uint16_t a_stage, bool a_running, bool a_ranBefore, bool a_doneHere)
+		{
+			if (a_running || !a_ranBefore || a_doneHere) {
+				return false;
+			}
+			const auto [it, first] = quests.try_emplace(a_quest);
+			changed |= it->second.insert(a_stage).second;
+			return first;
+		}
+		// The quests, if any were told of since the last call.
+		[[nodiscard]] const std::map<std::uint32_t, std::set<std::uint16_t>>* TakeNews() { return std::exchange(changed, false) ? &quests : nullptr; }
+		void Clear()
+		{
+			quests.clear();
+			changed = false;
+		}
 
 	private:
-		std::unordered_set<std::uint32_t> quests;
+		std::map<std::uint32_t, std::set<std::uint16_t>> quests;
+		bool                                             changed = false;
 	};
 
 	// Why other players' stages of a quest wait here (kNone: they don't).

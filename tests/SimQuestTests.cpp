@@ -2825,33 +2825,62 @@ TEST("sim quests: friends who join a host already past Concord run all of Out of
 	CHECK(carol.Quests().WaitingCount() == 0);
 }
 
-TEST("sim quests: a save an older version left with Out of Time over at its last stage and a goal still shown has it closed at the next join, none of the skipped stages run; the last of three too, and one with nothing missed keeps its goal")
+TEST("sim quests: a save an older version left with Out of Time cut short has it completed at the next join, once, none of the skipped stages run; four players, one joins late; one with nothing missed gets nothing, and Tactical Thinking, which the Brotherhood's enemy lost, stays as it ended")
 {
 	Session s{ SharedStory() };
 	auto&   host = s.Host();
 	auto&   bob = s.Player("Bob");      // broken as the maintainer's save was
 	auto&   carol = s.Player("Carol");  // broken the same way, joins last
-	auto&   dave = s.Player("Dave");    // did all the host did, and his quest ended with a goal shown
+	auto&   dave = s.Player("Dave");    // did all the host did
 	GiveQuests({ &host, &bob, &carol, &dave });
 	const std::set<std::uint16_t> whole{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 22, 25, 30, 32, 34, 36, 38, 40, 50, 60, 65, 70, 200, 1000 };
-	const auto give = [&](Client& a_player, std::set<std::uint16_t> a_done, std::uint16_t a_current, bool a_running) {
+	const auto give = [&](Client& a_player, std::set<std::uint16_t> a_done) {
 		InTheVault(a_player, {});
 		a_player.Quests().opening = false;
 		auto quest = a_player.Quests().Of(MQ102);
 		quest.stages.insert(1000);
 		quest.done = std::move(a_done);
-		quest.current = a_current;
-		quest.running = a_running;
+		quest.current = 1000;
+		quest.running = false;
 		quest.started = true;
 		quest.open = { 20 };
+		quest.completes = { 65 };
+		quest.shutDown = 1000;
+		quest.runOnce = true;
+		quest.type = StageLog::MAIN_QUEST;
+		quest.completed = quest.done.contains(65);
+		quest.active = !quest.completed;
 		a_player.GiveQuest(MQ102, quest);
 	};
 	// Read in the maintainer's game after the live play, and made again on the rig: at 1000, stopped, 20 shown, 30 to 88 not done.
 	const std::set<std::uint16_t> broken{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 22, 25, 200, 1000 };
-	give(host, whole, 1000, false);
-	give(bob, broken, 1000, false);
-	give(carol, broken, 1000, false);
-	give(dave, whole, 1000, false);
+	give(host, whole);
+	give(bob, broken);
+	give(carol, broken);
+	give(dave, whole);
+	// Bob is the Brotherhood's enemy: BoSKickOutScript stops a BoS202 below its 10 (one at 10 or above it fails). The host did it (255) and went on (300).
+	constexpr std::uint32_t BOS202 = 0x000537FF;
+	const auto              thinking = [&](Client& a_player, std::set<std::uint16_t> a_done) {
+		Quest quest;
+		quest.story = true;
+		quest.stages = { 0, 10, 20, 255, 300, 1000 };
+		quest.done = std::move(a_done);
+		quest.current = 1000;
+		quest.started = true;
+		quest.open = { 10 };
+		quest.completes = { 255 };
+		quest.shutDown = 1000;
+		quest.runOnce = true;
+		quest.type = 2;
+		quest.completed = quest.done.contains(255);
+		a_player.GiveQuest(BOS202, quest);
+	};
+	thinking(host, { 0, 10, 20, 255, 300, 1000 });
+	thinking(bob, { 0, 1000 });
+	const auto old = bob.Quests().Save();
+	// The goal can't be ticked on it: the engine's setter does nothing on a quest that isn't running.
+	bob.Quests().ConsoleCompleteObjective(MQ102, 20);
+	REQUIRE(bob.Quests().Of(MQ102).open.contains(20));
 	REQUIRE(host.Join());
 	Settled(s);
 	for (const auto player : { &bob, &dave }) {
@@ -2860,16 +2889,43 @@ TEST("sim quests: a save an older version left with Out of Time over at its last
 	s.PlayFor(30s);
 	REQUIRE(carol.Join());
 	s.PlayFor(30s);
-	for (const auto player : { &bob, &carol }) {
-		const auto& quest = player->Quests().Of(MQ102);
-		CHECK(quest.open.empty());
-		CHECK(quest.closed.contains(20));
+	const auto mended = [&](Client& a_player) {
+		const auto& quest = a_player.Quests().Of(MQ102);
+		CHECK(quest.completed);
+		CHECK(!quest.active);
+		CHECK(quest.xp == 1);
 		CHECK(quest.done == broken);  // none of the skipped scripts ran
 		CHECK(!quest.running);
-		CHECK(player->Quests().WaitingCount() == 0);
-	}
-	CHECK(dave.Quests().Of(MQ102).open.contains(20));
-	CHECK(host.Quests().Of(MQ102).open.contains(20));
+		CHECK(a_player.Quests().WaitingCount() == 0);
+		CHECK(a_player.Quests().completed == 0);  // not told to the others as this player's own
+	};
+	mended(bob);
+	mended(carol);
+	CHECK(!bob.Quests().Of(BOS202).completed);
+	CHECK(bob.Quests().Of(BOS202).xp == 0);
+	CHECK(!bob.Quests().Has(BOS202, 255));
+	CHECK(dave.Quests().Of(MQ102).xp == 0);
+	CHECK(host.Quests().Of(MQ102).xp == 0);
+
+	// Joining again gives nothing more. Nor does a load of a save made since. One from before has neither the XP nor the
+	// completion, and gets both back.
+	const auto since = bob.Quests().Save();
+	bob.Leave();
+	s.PlayFor(5s);
+	REQUIRE(bob.Join());
+	s.PlayFor(30s);
+	mended(bob);
+	bob.Leave();
+	bob.Quests().Load(since);
+	REQUIRE(bob.Join());
+	s.PlayFor(30s);
+	mended(bob);
+	bob.Leave();
+	bob.Quests().Load(old);
+	CHECK(bob.Quests().Of(MQ102).xp == 0);
+	REQUIRE(bob.Join());
+	s.PlayFor(30s);
+	mended(bob);
 }
 
 TEST("sim quests: with a shared story, the host's talk with Codsworth and his search reach a friend once they are out of the vault, and a late joiner too; the vault stays each player's")

@@ -63,6 +63,8 @@ namespace QuestSync
 	{
 		using Clock = std::chrono::steady_clock;
 		using StageLog::QUEST_COMPLETED;
+		using StageLog::QUEST_FAILED;
+		using StageLog::QUEST_RUN_ONCE;
 		using StageLog::QUEST_RUNNING;
 
 		// BGSScene::parentQuest, read by BGSScene::SetSceneActive (+6376D0: `mov rdx,[rcx+0A8h]`, then the
@@ -3552,42 +3554,59 @@ namespace QuestSync
 			}
 		}
 
-		// A quest that ran here and was stopped with stages of a friend's never done here ended before this game got as far as the
-		// session did. Those stages wait for good (StageLog::Wait::kStopped: setting one would start it over), or are passed as the
-		// quest's last stage is done here (stoppedShort). No play completes what it still shows, so its objectives shown here are
-		// completed. Saves made before a catch-up kept its order have Out of Time (0001CC2A) so: stopped by DialogueConcordArea's
-		// 200, at its 1000, with its 20 ("talk to him") shown, 30 to 88 never run. The host's catch-up comes at each join, so the
-		// next one mends it. Asked as CompleteLeftShown asks. The command's handler (+5D4BC0, ID 2204886) takes a quest that isn't
-		// running, and refuses only a completed one.
-		void CompleteStoppedShown(Clock::time_point a_now)
+		// A quest that was cut short here while a friend did the stage that completes it. Saves made before a catch-up kept its
+		// order have Out of Time (0001CC2A) so: stopped by DialogueConcordArea's 200, at its 1000, its 65 (Complete Quest) never
+		// done, so it stands in the Pip-Boy as an open quest for good. StageLog::StoppedAs says which quests, by their own data.
+		// The quest is completed as its 65 would have, once, its scripts not run. `completequest` (+5CB920, ID 2204650) calls
+		// TESQuest::SetCompleted (+66ACE0, ID 2207732), which takes a stopped quest: it sets the completed flag, clears the active
+		// one, gives the quest's own XP (+D60580, ID 2232995) and does nothing if the flag is set. Flag and XP are saved together.
+		// Its goal stays as it was, shown and not ticked: the objective's setter (+629BC0, ID 2206662) does nothing on a quest
+		// that isn't running. The Pip-Boy lists it as a finished quest (+B61080, ID 2225734: by the completed flag), and the map
+		// (+B56DC0, ID 2225549) and the compass (+9D0900, ID 2220616) mark active quests' goals only.
+		std::set<std::pair<std::uint32_t, StageLog::Stopped>> stoppedLogged;
+		void CompleteStopped(Clock::time_point a_now)
 		{
-			auto ids = stoppedShort.Quests();
-			for (const auto& [id, wait] : waitLogged) {
-				if (wait == StageLog::Wait::kStopped && waiting.Contains(id)) {
-					ids.insert(id);
-				}
+			const auto news = stoppedShort.TakeNews();
+			if (!news) {
+				return;
 			}
-			for (const auto id : ids) {
+			for (const auto& [id, missed] : *news) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-				if (!quest || (quest->data.flags & QUEST_RUNNING) || !Shared(quest)) {
+				if (!quest || (quest->data.flags & (QUEST_RUNNING | QUEST_COMPLETED | QUEST_FAILED)) || !Shared(quest)) {
 					continue;
 				}
-				for (const auto objective : quest->objectives) {
-					if (!objective || static_cast<std::int8_t>(objective->state) != StageRules::OBJECTIVE_SHOWN) {
+				const auto                          player = RE::PlayerCharacter::GetSingleton();
+				std::vector<StageLog::StoppedStage> stages;
+				for (const auto stage : quest->stages) {
+					if (!stage) {
 						continue;
 					}
-					auto& asked = leftShownAsked[Key(id, static_cast<std::uint16_t>(objective->index))];
-					if (asked.tries >= LEFT_SHOWN_TRIES || (asked.tries > 0 && a_now - asked.at < LEFT_SHOWN_RETRY)) {
-						continue;
+					const auto&            mirror = *QuestStageLayout::Of(stage);
+					StageLog::StoppedStage each{ .index = mirror.data.index, .done = QuestStageLayout::IsDone(mirror),
+						.shutsDown = mirror.data.flags.all(RE::QUEST_STAGE_DATA::Flags::kShutDown) };
+					for (const auto item : QuestStageLayout::ItemsOf(quest, each.index)) {
+						each.fails = each.fails || (item->flags & QuestStageLayout::Item::kFails);
+						if (item->flags & QuestStageLayout::Item::kCompletes) {
+							each.completes = true;
+							each.completesHere = each.completesHere || (player && QuestStageLayout::Holds(*item, player, quest));
+						}
 					}
-					++asked.tries;
-					asked.at = a_now;
-					const char* name = quest->GetFullName();
-					REX::INFO("QuestSync: {:08X} '{}' was stopped here with a friend's stages still to come, and its objective {} is still shown: completing it", id, name ? name : "",
-						objective->index);
-					ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", id, objective->index));
-					++repaired;
+					stages.push_back(each);
 				}
+				const auto as = StageLog::StoppedAs(stages, missed, (quest->data.flags & QUEST_RUN_ONCE) != 0, quest->data.questType);
+				if (as == StageLog::Stopped::kNothing || !stoppedLogged.emplace(id, as).second) {
+					continue;
+				}
+				const char* name = quest->GetFullName();
+				if (as != StageLog::Stopped::kComplete) {
+					REX::INFO("QuestSync: {:08X} '{}' was stopped here uncompleted and a friend completed it: left as it is ({})", id, name ? name : "", StageLog::Text(as));
+					continue;
+				}
+				remoteStageAt[id] = a_now;  // a friend's doing: not told to the others as ours
+				StageChanged(id, a_now);    // the quest's XP, not kill XP to share
+				REX::INFO("QuestSync: {:08X} '{}' was cut short here and a friend did the stage that completes it: completing it, none of its skipped scripts run", id, name ? name : "");
+				ConsoleQueue::Run(std::format("completequest {:08X}", id));
+				++repaired;
 			}
 		}
 
@@ -3965,7 +3984,7 @@ namespace QuestSync
 			// A run that ended here is RadiantSync's and EncounterRuns' to close.
 			const bool run = RadiantSync::IsRadiant(a_stage.quest) || EncounterRuns::Shares(a_stage.quest);
 			if (!run && !Unordered(quest) && !IsOpeningStage(quest, a_stage.stage) && !IsDebugStage(quest, a_stage.stage) && QuestStageLayout::Has(quest, a_stage.stage) &&
-				stoppedShort.Told(a_stage.quest, (quest->data.flags & QUEST_RUNNING) != 0, RanBefore(quest), QuestStageLayout::IsStageDone(quest, a_stage.stage))) {
+				stoppedShort.Told(a_stage.quest, a_stage.stage, (quest->data.flags & QUEST_RUNNING) != 0, RanBefore(quest), QuestStageLayout::IsStageDone(quest, a_stage.stage))) {
 				const char* name = quest->GetFullName();
 				REX::INFO("QuestSync: {:08X} '{}' was stopped here at {} and a friend's stage {} was never done here: not set, as the quest is over (logged once per quest)", a_stage.quest,
 					name ? name : "", quest->currentStage, a_stage.stage);
@@ -4296,7 +4315,7 @@ namespace QuestSync
 		}
 		// Whatever the story's setting: Sanctuary's quest is a side quest, its stages every game's.
 		if (a_inSession && report) {
-			CompleteStoppedShown(now);
+			CompleteStopped(now);
 			KeepWorkshopObjectives(now);
 		}
 
@@ -4603,6 +4622,7 @@ namespace QuestSync
 		virgilTries = 0;
 		waitLogged.clear();
 		stoppedShort.Clear();
+		stoppedLogged.clear();
 		remoteStageAt.clear();
 		quickSteps.Clear();
 		firstReports.Clear();
@@ -4689,6 +4709,7 @@ namespace QuestSync
 		mirrorSet.clear();
 		waitLogged.clear();
 		stoppedShort.Clear();
+		stoppedLogged.clear();
 		unstarted.Clear();
 		hostileWaits.Clear();  // a held stage comes again with the loaded save's catch-up, and holds again if the faction is still near
 		ownHolds.Clear();      // ... and one held for the player's own ride, if they still haven't boarded in the loaded save

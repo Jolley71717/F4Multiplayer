@@ -4901,10 +4901,14 @@ A quest that takes no stages now doesn't count, since it may wait for good. Whil
 other. When every stage left would pass another quest's, the one that would lose the fewest goes, the oldest of those. What it sets
 itself isn't lost. The log says so where any is, so nothing waits for good. tests/CatchUpOrderTests.cpp runs the rule over the whole table.
 
-A save already broken this way has the quest stopped with an objective shown that no play completes. The host's catch-up
-comes again at each join. Stopping the quest ran its last stage (1000), so the session's stages all count as passed and are
-not queued. One that was never done here marks the quest (StageLog::StoppedShort), and QuestSync's CompleteStoppedShown completes
-what the quest still shows. The skipped scripts are not run, since setting a stage would start the quest over.
+A save already broken this way has Out of Time stopped and never completed, so it stands in the Pip-Boy as an open quest for
+good. The host's catch-up comes again at each join. Stopping the quest ran its last stage (1000), so the session's stages all
+count as passed and are not queued. Those never done here are kept (StageLog::StoppedShort), and QuestSync's CompleteStopped
+completes the quest once (`completequest`), with its own XP, if its completing stage is among them. The skipped scripts are not
+run, since setting a stage would start the quest over. Its goal stays unticked under the finished quest: the game's own setter
+does nothing on a quest that isn't running. Which quests get this is read from their data (StageLog::StoppedAs): a run-once
+main quest that can't fail, with one completing stage, which this game went past. In the game and its add-ons that is Out of
+Time alone. Any other may have ended here on purpose, by a faction's kick-out or another ending, and is left as it is, with a line in the log.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 

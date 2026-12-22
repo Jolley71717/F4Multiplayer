@@ -1713,3 +1713,43 @@ TEST("stage queue: a friend blows up the submarine, our player's own blast never
 		CHECK(blasts == 1);
 	}
 }
+
+TEST("stage log: a quest cut short here is completed only as a run-once main quest with one ending this game went past (StoppedAs)")
+{
+	using namespace StageLog;
+	const auto quest = [](bool a_wentPast) {
+		return std::vector<StoppedStage>{ { .index = 25, .done = true }, { .index = 65, .completes = true, .completesHere = true }, { .index = 200, .done = a_wentPast },
+			{ .index = 1000, .done = true, .shutsDown = true } };
+	};
+	const std::set<std::uint16_t> missed{ 30, 65 };
+	CHECK(StoppedAs(quest(true), missed, true, MAIN_QUEST) == Stopped::kComplete);
+	CHECK(StoppedAs(quest(true), { 30 }, true, MAIN_QUEST) == Stopped::kNothing);
+	CHECK(StoppedAs(quest(true), missed, false, MAIN_QUEST) == Stopped::kRunsAgain);
+	CHECK(StoppedAs(quest(true), missed, true, 2) == Stopped::kNotMain);     // BoS202, closed by its faction's kick-out
+	CHECK(StoppedAs(quest(false), missed, true, MAIN_QUEST) == Stopped::kNotPast);  // MQ206, stopped by the Minutemen's way in
+	auto fails = quest(true);
+	fails.push_back({ .index = 750, .fails = true });
+	CHECK(StoppedAs(fails, missed, true, MAIN_QUEST) == Stopped::kOtherEnds);
+	auto twoEnds = quest(true);
+	twoEnds.push_back({ .index = 80, .completes = true });
+	CHECK(StoppedAs(twoEnds, missed, true, MAIN_QUEST) == Stopped::kOtherEnds);
+	auto last = quest(true);
+	last.back().completes = true;  // a Complete Quest entry on the shutdown stage is no second ending
+	CHECK(StoppedAs(last, missed, true, MAIN_QUEST) == Stopped::kComplete);
+	auto unmet = quest(true);
+	unmet[1].completesHere = false;
+	CHECK(StoppedAs(unmet, missed, true, MAIN_QUEST) == Stopped::kConditions);
+
+	StoppedShort shortOnes;
+	CHECK(shortOnes.TakeNews() == nullptr);
+	CHECK(!shortOnes.Told(1, 65, true, true, false));   // it runs
+	CHECK(!shortOnes.Told(1, 65, false, false, false));  // it never ran here
+	CHECK(!shortOnes.Told(1, 65, false, true, true));   // done here
+	CHECK(shortOnes.TakeNews() == nullptr);
+	CHECK(shortOnes.Told(1, 30, false, true, false));
+	CHECK(!shortOnes.Told(1, 65, false, true, false));
+	const auto news = shortOnes.TakeNews();
+	REQUIRE(news != nullptr);
+	CHECK(news->at(1) == missed);
+	CHECK(shortOnes.TakeNews() == nullptr);
+}
