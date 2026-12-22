@@ -137,10 +137,12 @@ or that ends by itself later, is a RIG and never a pass.
   and no firewall rule is needed. The content hash comes from the host's `net status`, the port from its ini, the bot's place from
   where the host stands (`--x`, `--y`, `--z`, `--cell`, `--worldspace` and `--radius` may be given instead).
 - `--server`, `--password`, `--content-hash`, `--identity`, `--name`, `--seconds`, `--rejoin-loop` and `--flood` are refused in a
-  plan. A session with a password gets no bot.
+  plan, and so is a flag the bot doesn't have (`--check` says it too, from `bot/main.cpp` in this checkout). A session with a
+  password gets no bot.
 - Starting a name again stops that bot first. The same name comes back as the same player. Its output is in the run folder,
   `bot-<name>-<start>.log`.
-- It needs `--partner <dir>` with an `F4MPBot.exe` in it and a line in its `BUILD.txt` with that name and the file's sha256.
+- It needs `--partner <dir>` with an `F4MPBot.exe` in it and a line in its `BUILD.txt` with that name and the file's
+  sha256: `F4MPBot.exe <sha256>`.
 - The run stops only the processes it started, by process id and start time. A second process, the keeper (`held.sh`), watches the
   run. When the run is killed outright, the keeper stops its bots and puts the host's ini back. The games, the build and the rig's
   lock then stay as they were left.

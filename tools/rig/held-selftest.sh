@@ -20,7 +20,7 @@ trap end EXIT; trap "exit 130" INT TERM HUP
 t() { if [ "$2" = "$3" ]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "held selftest BAD: $1: got '$2', want '$3'"; fi; }
 
 # ---- the stand-ins ------------------------------------------------------------------------------------------------------------------
-cp "$SRC"/*.sh "$SRC"/*.awk "$R/"
+cp "$SRC"/*.sh "$SRC"/*.awk "$R/"; mkdir -p "$T/repo/bot"; cp "$SRC/../../bot/main.cpp" "$T/repo/bot/"   # its flags are read from there
 # the bot: says its flags, is welcomed once it was let in (the file `in` beside it), and ends by itself with --shoot DEAD
 cat > "$T/bot.cs" <<'CS'
 using System; using System.IO; using System.Threading;
