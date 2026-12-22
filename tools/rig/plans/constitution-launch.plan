@@ -1,0 +1,45 @@
+# constitution-launch.plan: does the U.S.S. Constitution's launch play in a friend's game (issue 1101)? Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/constitution-launch.plan --release 0.33.0
+# A look, no fix. In each game Last Voyage's (MS11, 00022A02) stage 950 starts that game's own launch script: about 3.5 s later
+# the ship animates, about 28 s later it is swapped for the wreck, and about 49 s later the script sets 975, which waits 3 s and
+# stops the quest. Stage 960 completes the quest a few lines of the countdown after 950. Read, not seen: a friend's 975 that
+# comes to a game whose own script started late stops the quest under it, and the rest of its launch has no ship to move.
+# So the questions are when 950 is set in the friend's game after the host's, whether anything held it, and whether 975 came
+# before that game's own script was done. The pictures say whether the ship is seen to leave.
+# Set-up by console, said so: the stages before the launch, in the host's game only. A player within 3000 units of the ship at
+# the end is killed by the game's own script, so both walk off first, and the gaps are read before the launch.
+
+title  QuestSync: the launch of the Constitution in the game of a friend
+cell   USSConstitutionExt
+restore latest
+timeline both 'QuestSync: .*00022A02'
+
+step stand-off
+need vm 'net status' 'status=joined' rejoin
+walkrel host host 3500 180 200 soft -- both walk off from the ship
+walkrel vm host 200 90 150 soft
+need host 'gap 00000014 0023A406' 'gap=([3-9][0-9]{3}|[1-9][0-9]{4})' -- the host is over 3000 units from the ship
+need vm 'gap 00000014 0023A406' 'gap=([3-9][0-9]{3}|[1-9][0-9]{4})' -- and so is the friend
+
+step made-ready
+dc host console setstage 00022A02 900 -- standing for Ironsides' word to throw the breaker (it pays, and turns the ship ready)
+wait 10
+dc host console setstage 00022A02 930 -- standing for the breaker
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*930(,| )' 40
+wait 2
+enduntil
+dc vm refinfo 0023A406
+expect reply '.' -- watched: the ship as the friend's game has it before the launch
+
+step launch
+run repro/vm-burst.sh start 75 -- pictures of the friend's screen while the ship should leave
+dc host console setstage 00022A02 950 -- standing for Ironsides' "light the engines", where the countdown hasn't said it yet
+waitfor vm 'QuestSync: set 00022A02 .*stage 950 ' 30
+wait 60
+run repro/vm-burst.sh fetch constitution
+report both 'QuestSync: .*00022A02 .*stage 9[0-9][0-9]'
+expect vm none 'QuestSync: (not setting 00022A02|00022A02 .*(waits|waiting)|[0-9]+ stage.* of 00022A02 .*wait)' -- nothing kept the launch's stages waiting there
+dc vm refinfo 002496C7
+expect reply 'disabled=false' -- the wreck stands in the friend's game (its own script or the host's world state put it there, the pictures say which)
+dc host refinfo 002496C7
+expect reply 'disabled=false' -- and in the host's
