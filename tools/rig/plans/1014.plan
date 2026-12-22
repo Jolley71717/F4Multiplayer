@@ -227,12 +227,11 @@ enduntil
 
 # ---- 4. the host turns the switch back on: the friend's copies follow -----------------------------------------------------------
 step host-switch
-walkto host $S 0.8 60 60 -- as near as the friend's (57 u): from 119 u the crosshair found nothing (15:2x run)
-dc host pad stick l 0 0 300
-wait 1
-dc host turnto $S 600 -- the walk ended backing up (off=179, 15:59 run): a level turn to face it first
-wait 1
-aim host $S -- aimed by reference, each try a little off the middle, until crosshair names the switch (three runs on 2026-12-21 left pick=none after level-then-aim turns)
+# The switch is wired, and a wire is solid to the game's crosshair: from a side a wire leaves by, the game shows nothing under it (five
+# runs on 2026-12-21; measured in 1014-sides.plan). So the host stands on a side without one, which the script finds.
+walkrel vm host 400 180 60 soft -- the friend out of the way
+run repro/pick-stand.sh $S
+expect exit 0 -- set-up: the host stands where its crosshair names its own switch
 press host $S pad button a -- a real press on the host's own switch, made only when the crosshair is on it
 wait 2
 dc host pad unplug
