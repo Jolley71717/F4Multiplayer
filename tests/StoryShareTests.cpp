@@ -218,10 +218,13 @@ TEST("story plan: another plugin's rules are laid over, if it has the quest's as
 
 TEST("over rows: a mod's file is laid over our rows of a base game quest, stage by stage, and what keeps a guard says so")
 {
+	// Everything has a name here: g++ 14 crashed on this test with its lists and lambdas written in the calls.
+	const std::vector<std::uint16_t> none, startUps{ 240 }, stages{ 10, 200, 240 };
 	// CZ 200 and 240 turn a faction on the player by our rows
-	const auto world = [](std::string_view a_plugin, std::string_view a_lines) {
+	const auto world = [&](std::string_view a_plugin, std::string_view a_lines) {
 		World w = Big();
-		w.quests[0] = { 0x0002074B, "Fallout4.esm", 0x02074B, "CZ", false, true, { 10, 200, 240 }, 0 };
+		StoryPlanner::Quest cz{ 0x0002074B, "Fallout4.esm", 0x02074B, "CZ", false, true, stages, 0 };
+		w.quests[0] = cz;
 		w.Rule(a_plugin, a_lines, { "Fallout4.esm" });
 		return w.Make();
 	};
@@ -236,20 +239,22 @@ TEST("over rows: a mod's file is laid over our rows of a base game quest, stage 
 	CHECK(At(*it, 200)->flags == StoryStage::kCalm);
 	CHECK(At(*it, 10)->flags == StoryStage::kMoves && At(*it, 10)->warn == 5);
 	CHECK(Noted(plan, "stage 200") && Noted(plan, "waits for nobody"));
-	CHECK((plan.laidBy.at(0x0002074B) == std::set<std::string>{ "Big.esm" }));
+	const auto& by = plan.laidBy.at(0x0002074B);
+	CHECK(by.size() == 1 && by.contains("Big.esm"));
 
 	using StageRules::File;
-	CHECK(!StageRules::HostileRows(File::kFallout4, 0x02074B, 200, {}).empty());
-	const auto calm = OverRows::For(File::kFallout4, 0x02074B, 200, {}, *it);
+	CHECK(!StageRules::HostileRows(File::kFallout4, 0x02074B, 200, none).empty());
+	const auto calm = OverRows::For(File::kFallout4, 0x02074B, 200, none, *it);
 	CHECK(calm.hostile.empty() && calm.care);
-	const auto kept = OverRows::For(File::kFallout4, 0x02074B, 240, {}, *it);
-	CHECK(kept.hostile.size() == StageRules::HostileRows(File::kFallout4, 0x02074B, 240, {}).size() && !kept.care);
-	const std::vector<std::uint16_t> startUps{ 240 };
+	const auto kept = OverRows::For(File::kFallout4, 0x02074B, 240, none, *it);
+	CHECK(kept.hostile.size() == StageRules::HostileRows(File::kFallout4, 0x02074B, 240, none).size() && !kept.care);
 	CHECK(OverRows::For(File::kFallout4, 0x02074B, 200, startUps, *it).hostile.size() == kept.hostile.size());  // a start-up stage's own guard stays
 
 	// The base game's own file says nothing of our rows; a mod left out takes what it lays over with it.
 	CHECK(Noted(world("Fallout4.esm", "CZ 200 not-hostile\n"), "go by this mod's own rows"));
-	const auto left = StoryPlanner::LeaveOut(plan.quests, { "big.esm" }, [](Form f) { return std::string{ f >> 24 ? "Big.esm" : "Fallout4.esm" }; }, plan.laidBy);
+	const std::vector<std::string> out{ "big.esm" };
+	const auto                     plugin = [](Form f) { return f >> 24 ? std::string{ "Big.esm" } : std::string{ "Fallout4.esm" }; };
+	const auto                     left = StoryPlanner::LeaveOut(plan.quests, out, plugin, plan.laidBy);
 	CHECK(left.quests.empty());
 
 	StoryBook book;
@@ -265,14 +270,18 @@ TEST("over rows: a mod's file is laid over our rows of a base game quest, stage 
 	REQUIRE(quickstart != std::ranges::end(StageRules::RULES));
 	StoryQuest sly{ 2, 0, 1, quickstart->quest };
 	sly.flags = StoryQuest::kOverRows;
-	sly.stages = { { quickstart->stage, StoryStage::kCalm } };
+	StoryStage calmed;
+	calmed.stage = quickstart->stage;
+	calmed.flags = StoryStage::kCalm;
+	sly.stages.push_back(calmed);
 	StoryBook asked;
 	asked.Offer(5);
 	REQUIRE(asked.Ask(std::chrono::steady_clock::time_point{}) == 5u);
 	CHECK(asked.Take(sly, "Fallout4.esm", false, 5) == StoryBook::Took::kYes);
 	REQUIRE(asked.Quests().size() == 1);
 	CHECK(asked.Quests().front().stages.empty());
-	CHECK(asked.Take(StoryQuest{ 2, 1, 1 }, "", false, 5) == StoryBook::Took::kYes);
+	const StoryQuest last{ 2, 1, 1 };
+	CHECK(asked.Take(last, "", false, 5) == StoryBook::Took::kYes);
 	CHECK(asked.Take(sly, "Fallout4.esm", false, 5) == StoryBook::Took::kNotHost);  // that was the one
 }
 
