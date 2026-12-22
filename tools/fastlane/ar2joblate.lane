@@ -23,13 +23,11 @@ bot lee --seconds 900
 wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend stays all along
 log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
 
-# The friend's places are in our game: a start that can't fill one is refused whole, and the engine doesn't say which.
+# The marker isn't in our game's memory: the job must get that very one from the friend's place all the same.
 step there
 need game
 dev refinfo 00124330
-expect reply 'ref=00124330 .*deleted=false' -- the place for the eyebot is in our game
-dev refinfo 0002C1DB
-expect reply 'ref=0002C1DB .*deleted=false' -- and so is the mark on the map
+expect reply 'no such reference' -- the place for the eyebot isn't loaded here
 
 step late
 need game
@@ -37,6 +35,7 @@ dev net leave
 wait 5
 bot dan --run-give $SJOB:1=L0004D135,8=R00124330,9=R0002C1DB,10=L0004D135,11=L0,12=L0,13=L0
 wait until bot:lee 'job 0*$SJOB run [0-9]+/1: picks 1=0004D135' 40 -- a friend gives the job while our player is away
+wait until bot:dan 'job 0*$SJOB: given by the bot' 10
 bot eve --run-stage $SJOB:100
 wait until bot:lee 'job 0*$SJOB run [0-9]+/1 stage 100 by player' 30 -- another does 100
 bot fay --run-stage $SJOB:40
@@ -44,6 +43,8 @@ wait until bot:lee 'job 0*$SJOB run [0-9]+/1 stage 40 by player' 30 -- and a thi
 dev quests edid:AR_RQ02
 expect reply 'running=false' -- our game, away, has none of it
 dev net connect 127.0.0.1:$PORT
+wait until bot:dan 'job 0*$SJOB: given again, with 2 stage' 60 -- its giver sends it to us, with what was done, as a game does
+wait until game 'RadiantSync: .*00124330 isn.t loaded here, and the friend.s place has it' 60
 wait until game 'RadiantSync: sharing player [0-9]+.s run 1 of $JOB' 60 -- the job begins here with the friend's places
 wait until game 'QuestSync: set $JOB .*stage 40 \(was 100\).*after its 100 here' 60 -- 40 comes after 100, by the quest's own order
 wait 5
