@@ -86,7 +86,7 @@ expect reply 'deleted=true|disabled=true|^error|no such|not found' -- and their 
 set VPILOT vm 'aliases 0100AF51' '\| [A-Za-z]+ 81 [^|]*here=(FF[0-9A-F]{6})'
 dc vm sharewhy $VPILOT
 expect reply 'copyOf=[0-9A-F]*[1-9A-F]' -- and the pilot is the host's
-run repro/vm-look.sh $VBIRD friend-sees-the-bird -- a picture for a person, judged by nobody here
+run repro/vm-look.sh $VBIRD friend-sees-the-bird $HBIRD 4 -- a picture for a person, judged by nobody here
 dc vm net status
 expect reply 'followedActors=[1-9]' -- the friend's game follows the host's actors
 until host 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*15(,| )' 30 -- the host's flight scene set 15 (its passengers enabled)
