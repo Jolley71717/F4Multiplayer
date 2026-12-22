@@ -203,6 +203,7 @@ namespace Sim
 		void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 		{
 			quickSteps.Told(a_stage.quest, a_stage.stage);
+			firstReports.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
 			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
 				return;
@@ -357,6 +358,15 @@ namespace Sim
 						}
 					}
 				}
+				if (!a_hosting && a_inSession && !quest.dialogue) {
+					for (const auto stage : firstReports.Below(id, fresh, known->second)) {
+						const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
+						if ((!rule || !(rule->flags & StageRules::kMoves)) && !OthersMemory(id, stage)) {
+							StageLog::Insert(early, stage);
+							StageLog::Insert(fresh, stage);
+						}
+					}
+				}
 				for (const auto stage : fresh) {
 					if (Opening(id, stage)) {
 						continue;  // the opening is every player's own (the vault's 110 outside)
@@ -393,6 +403,7 @@ namespace Sim
 			warnedAt.reset();
 			remoteStageAt.clear();
 			quickSteps.Clear();
+			firstReports.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -417,6 +428,7 @@ namespace Sim
 			knownDone.clear();
 			remoteStageAt.clear();
 			quickSteps.Clear();
+			firstReports.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -911,6 +923,7 @@ namespace Sim
 		StageLog::Unstarted                                 unstarted;
 		StageLog::HostStarts                                hostStarts;
 		StageLog::QuickSteps                                quickSteps;
+		StageLog::FirstReports                              firstReports;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)

@@ -334,6 +334,48 @@ namespace StageLog
 		std::size_t                    tolds = 0;
 	};
 
+	// A joiner's save can be a stage or more ahead of the session in a quest. That stays theirs, until they move the quest on:
+	// their next stage then takes every friend's game past the ones between, whose scripts never run there (specs/tla's
+	// QuestStage_Ahead). So the first stage a joiner reports of a quest in a session brings the ones done below it here, which
+	// go out before it. The server keeps those it lacks and passes them on, and a game takes the ones it isn't past. The
+	// host's need none of this: its catch-up holds them.
+	class FirstReports
+	{
+	public:
+		static constexpr std::size_t MAX_TOLD = 16384;  // stages in all, as Queue::MAX_WAITING
+
+		// The session has this stage: a friend's report, or its list.
+		void Told(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (told.size() < MAX_TOLD) {  // past it a stage is reported once more, which the server ignores
+				told.insert({ a_quest, a_stage });
+			}
+		}
+		// The stages to report with a_fresh, below its last, of those done here and not in the session: none after the quest's first report.
+		[[nodiscard]] Stages Below(std::uint32_t a_quest, const Stages& a_fresh, const Stages& a_done)
+		{
+			Stages below;
+			if (a_fresh.empty() || !reported.insert(a_quest).second) {
+				return below;
+			}
+			for (const auto stage : a_done) {
+				if (stage < a_fresh.back() && !std::ranges::binary_search(a_fresh, stage) && !told.contains({ a_quest, stage })) {
+					Insert(below, stage);
+				}
+			}
+			return below;
+		}
+		void Clear()
+		{
+			reported.clear();
+			told.clear();
+		}
+
+	private:
+		std::set<std::uint32_t>                           reported;
+		std::set<std::pair<std::uint32_t, std::uint16_t>> told;
+	};
+
 	// What a quest in this game says about the stages waiting for it.
 	enum class Quest
 	{

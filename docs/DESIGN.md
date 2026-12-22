@@ -4875,6 +4875,15 @@ here in between, since this game's copy of a scene can end long before theirs. T
 that falls there is still lost. Stages done while one is held wait behind it. A stage the script
 set in this game alone, by a condition true only here, is reported as this player's, as one set after the 3 s always was.
 
+### A joiner ahead of the session (StageLog::FirstReports)
+
+A joiner's progress before joining stays theirs. But their next stage of such a quest was set in every friend's game, which
+took those past the stages between, whose scripts then never ran there (found by specs/tla's `QuestStage_Ahead`). So the
+first stage a joiner reports of a quest in a session is reported with the stages done below it in their game, in order. The
+session's own stages are left out, and a game takes those its quest isn't past. Left out are quests whose stages are no
+steps in order (dialogue, silent), companions' own quests and stages that move the player, and no reward goes out for them.
+They are reported as done earlier (Protocol::QUEST_STAGE_EARLIER), so a friend's game holds them as it holds a catch-up.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on

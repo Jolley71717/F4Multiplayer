@@ -3351,3 +3351,35 @@ TEST("sim quests: a stage a friend's script sets in one game only, by what is tr
 	CHECK(!host2.Quests().Has(SIDE2, 10));
 	CHECK(dave.Quests().reported == 0);
 }
+
+// ---- a joiner ahead of the session ----------------------------------------------------------------------
+
+TEST("sim quests: a joiner a stage ahead who does the next one brings the stage between to the host, and to a third player who joins later")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	host.Stage(SIDE, 10);
+	bob.Stage(SIDE, 10);
+	bob.Stage(SIDE, 20);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	CHECK((Done(host, SIDE) == Stages{ 10 }));  // what Bob did before he joined stays his...
+
+	bob.Stage(SIDE, 30);
+	s.PlayFor(10s);
+	CHECK((Order(host, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));  // ... until he moves the quest on
+
+	REQUIRE(carol.Join());
+	s.PlayFor(20s);
+	CHECK((Order(carol, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));
+	CHECK((Order(bob, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));  // nothing twice
+
+	carol.Stage(SIDE, 40);
+	s.PlayFor(10s);
+	CHECK(host.Quests().Has(SIDE, 40));
+	CHECK(bob.Quests().Has(SIDE, 40));
+}

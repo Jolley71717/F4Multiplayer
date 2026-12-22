@@ -189,6 +189,7 @@ namespace QuestSync
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
 		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
 		StageLog::QuickSteps                             quickSteps;  // stages done here moments after a friend's of the same quest
+		StageLog::FirstReports                           firstReports;  // the quests this player has reported a stage of in this session
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -3622,6 +3623,7 @@ namespace QuestSync
 			return;
 		}
 		quickSteps.Told(a_stage.quest, a_stage.stage);
+		firstReports.Told(a_stage.quest, a_stage.stage);
 		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
 		Queue(a_stage, a_live && a_stage.playerId != 0);
 	}
@@ -4129,6 +4131,23 @@ namespace QuestSync
 					}
 				}
 			}
+			// A joiner ahead of the session in this quest: what they did before goes first (StageLog::FirstReports). Not a quest
+			// whose stages are no steps in order (Unordered), nor a companion's, whose stages are its owner's; not a stage
+			// that moves the player, nor any reward for those stages, long since taken.
+			if (!a_hosting && a_inSession && !Unordered(quest) && !IsCompanion(quest)) {
+				const auto chain = ChainOf(quest);  // nor what this game's own copy of Kellogg's memory set (OthersMemory)
+				early = firstReports.Below(id, fresh, known->second.stages);
+				std::erase_if(early, [&](std::uint16_t a_stage) {
+					const auto rule = RuleFor(id, a_stage);
+					return (rule && (rule->flags & StageRules::kMoves)) || StageRules::OthersMemory(chain.row, a_stage, chain.wayInDone);
+				});
+				for (const auto stage : early) {
+					StageLog::Insert(fresh, stage);
+				}
+				if (!early.empty()) {
+					REX::INFO("QuestSync: {:08X}: this player's first step in it in this session, reported with the {} stage(s) done below it", id, early.size());
+				}
+			}
 			for (const auto stage : fresh) {
 				if (IsOpeningStage(quest, stage)) {
 					continue;  // the opening is every player's own: a stage of it done here (the vault's 110 outside) isn't reported
@@ -4263,6 +4282,7 @@ namespace QuestSync
 		waitLogged.clear();
 		remoteStageAt.clear();
 		quickSteps.Clear();
+		firstReports.Clear();
 		startedHere.clear();
 		friendMoved.clear();
 		catchingUp.clear();
@@ -4304,6 +4324,7 @@ namespace QuestSync
 		knownDone.clear();
 		remoteStageAt.clear();
 		quickSteps.Clear();
+		firstReports.Clear();
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();
