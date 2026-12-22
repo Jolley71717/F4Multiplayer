@@ -190,7 +190,7 @@ namespace StoryNatives
 				}
 			}
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
-			if (!quest || (quest->data.flags & 1) != 0 || quest->alreadyRun) {
+			if (!quest || (quest->data.flags & 1) != 0 || (quest->alreadyRun && (quest->data.flags & 0x100) != 0)) {  // runs, or ran and runs only once
 				return false;
 			}
 			const auto            caller = CallerOf(a_frame);

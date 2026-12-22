@@ -59,6 +59,10 @@ namespace RadiantSync
 
 	// ---- for a quest mod's story, by the host's plan (StoryHandOver) ----
 
+	// The planned quests shared here now that run again and again: shared by their runs from now on, as the base game's
+	// jobs are (StoryQuest::kRepeats). A run of one left out now is each game's own from here.
+	void SetPlanned(const std::vector<Protocol::StoryQuest>& a_jobs);
+
 	// What fills those aliases of a running quest here, named as the friends' games name it (FillsHere); our player is each
 	// game's own. Empty: this game's aliases can't be read.
 	std::vector<Protocol::RadiantFill> PicksHere(RE::TESQuest* a_quest, std::span<const Protocol::StoryPick> a_picks);

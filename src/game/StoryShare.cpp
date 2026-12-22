@@ -9,6 +9,7 @@
 #include "game/Party.h"
 #include "game/QuestClassifierGame.h"
 #include "game/QuestSync.h"
+#include "game/RadiantSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Story.h"
 #include "game/StoryHandOver.h"
@@ -21,6 +22,7 @@
 #include <optional>
 #include <set>
 #include <utility>
+#include <variant>
 
 namespace StoryShare
 {
@@ -70,6 +72,7 @@ namespace StoryShare
 		bool                           whole = false, checking = false;
 		std::vector<Kept>              kept;
 		std::size_t                    keptDropped = 0;
+		std::vector<std::variant<Protocol::RadiantStart, Protocol::RadiantStage>> keptRuns;
 
 		// the host's
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
@@ -154,6 +157,8 @@ namespace StoryShare
 				all.push_back(quest);
 			}
 			StoryHandOver::SetQuests(all);
+			std::erase_if(all, [](const Protocol::StoryQuest& q) { return (q.flags & Protocol::StoryQuest::kRepeats) == 0; });
+			RadiantSync::SetPlanned(all);
 			StoryNatives::SetPlan(std::move(quests), [shared = std::move(shared)](std::uint32_t a_quest, std::uint32_t a_talk) {
 				const auto it = shared.find(a_quest);
 				return it != shared.end() && it->second.TalkOf(a_talk).stays;
@@ -166,6 +171,7 @@ namespace StoryShare
 			++revision;
 			talksKnown = 0;
 			kept.clear();
+			keptRuns.clear();
 			count = 0;
 			whole = false;
 			checking = false;
@@ -174,6 +180,7 @@ namespace StoryShare
 			followed.Clear();
 			goal.reset();
 			StoryHandOver::Clear();
+			RadiantSync::SetPlanned({});
 			StoryNatives::Clear();
 		}
 
@@ -258,6 +265,13 @@ namespace StoryShare
 			for (const auto& stage : std::exchange(kept, {})) {
 				if (Shares(stage.stage.quest)) {
 					QuestSync::Apply(stage.stage, stage.live);
+				}
+			}
+			for (const auto& run : std::exchange(keptRuns, {})) {
+				if (const auto start = std::get_if<Protocol::RadiantStart>(&run)) {
+					RadiantSync::OnStart(*start);
+				} else {
+					RadiantSync::OnStage(std::get<Protocol::RadiantStage>(run));
 				}
 			}
 		}
@@ -528,6 +542,25 @@ namespace StoryShare
 		}
 		return true;
 	}
+
+	namespace
+	{
+		template <class T>
+		bool KeepRun(const T& a_message)
+		{
+			const auto it = entries.find(a_message.quest);
+			if (it == entries.end() || it->second.state != State::kPending) {
+				return false;  // RadiantSync's to judge: it knows only those shared here
+			}
+			if (keptRuns.size() < MAX_KEPT) {
+				keptRuns.push_back(a_message);
+			}
+			return true;
+		}
+	}
+
+	bool Keeps(const Protocol::RadiantStart& a_start) { return KeepRun(a_start); }
+	bool Keeps(const Protocol::RadiantStage& a_stage) { return KeepRun(a_stage); }
 
 	StoryRules::Hold HoldNow(std::uint32_t a_quest)
 	{

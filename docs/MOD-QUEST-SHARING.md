@@ -79,7 +79,8 @@ say which quest and why. It never starts with this game's own roll.
 until the player is there, and the player is told. Stages reached meanwhile are kept, and set in order after the start.
 
 **Quests that can run again.** Every run is its own, with its own picks and stages. It is told apart from others by the player and a
-number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages.
+number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages. A run is shared
+as soon as it runs. If a friend's stage would start the same job here too, that start waits a few seconds for the friend's run.
 
 **What can't be handed over.** An actor or an item a game makes as it runs is that game's own. A quest's enemy made so is
 paired by its alias instead. A pick filled with one, when it counts, keeps the quest from being shared for that run, and the

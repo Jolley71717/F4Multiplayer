@@ -62,7 +62,7 @@ namespace StoryPlanner
 		bool                       today = false;  // shared without a plan already (an official add-on's quest of a shared type): it stays as it is
 		std::vector<std::uint16_t> stages;
 		std::uint64_t              fingerprint = 0;
-		bool                       eachGames = false;  // runs again and again, and each game picks its own places and people for a run (PluginFills.h)
+		bool                       eachGames = false;  // runs again and again, with places and people picked anew for each run (PluginFills.h)
 		std::vector<Protocol::StoryPick> picks;             // what every game must fill the same (PluginPicks.h)
 		bool                       unread = false;          // its plugin's file couldn't be read to its end for how it is filled
 	};
@@ -241,11 +241,6 @@ namespace StoryPlanner
 				note(std::format("{} isn't shared: {} of its places and people would have to be the same in every game, more than can be handed over", name, quest.picks.size()));
 				continue;
 			}
-			if (quest.eachGames) {
-				// a friend's stage of it would land on another place, whatever a file says
-				note(std::format("{} is each player's own: it runs again and again, and each game picks its places and people itself", name));
-				continue;
-			}
 			const bool  shares = sharing ? sharing->word == Word::kShare : quest.story;
 			if (sharing && shares != quest.story) {
 				note(std::format("{} {} by {}", name, shares ? "is shared" : "is not shared", Said(*sharing, *rules.From(sharing))));
@@ -264,10 +259,13 @@ namespace StoryPlanner
 			out.quest = quest.form;
 			out.fingerprint = quest.fingerprint;
 			out.picks = quest.picks;
-			if (!out.picks.empty()) {
+			if (quest.eachGames) {
+				out.flags |= Protocol::StoryQuest::kRepeats;
+				note(std::format("{} runs again and again: every run goes by itself, with the {} places and people its game picks", name, out.picks.size()));
+			} else if (!out.picks.empty()) {
 				note(std::format("{}: the game that starts it picks {} of its places and people for everyone", name, out.picks.size()));
 			}
-			out.flags = std::ranges::any_of(whole, [](const Rule* r) { return r->word == Word::kAnyOrder; }) ? Protocol::StoryQuest::kAnyOrder : std::uint8_t{ 0 };
+			out.flags |= std::ranges::any_of(whole, [](const Rule* r) { return r->word == Word::kAnyOrder; }) ? Protocol::StoryQuest::kAnyOrder : std::uint8_t{ 0 };
 
 			if (const auto* r = Of(whole, Group::kMoving); r && r->word != Word::kEveryoneMoves) {
 				out.flags |= Protocol::StoryQuest::kTalksStay;

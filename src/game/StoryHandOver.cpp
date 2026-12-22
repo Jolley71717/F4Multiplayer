@@ -13,6 +13,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace StoryHandOver
@@ -27,6 +28,7 @@ namespace StoryHandOver
 		constexpr auto        POLL_EVERY = 100ms;
 		constexpr auto        TRY_AGAIN = 10s;    // a start the game refused, or whose picks weren't loaded
 		constexpr auto        SCRIPT_WAITS = 15s;  // a script held longer goes on without the quest
+		constexpr auto        JOB_WAITS = 8s;      // a friend's run of a job whose start their stage made here too
 		constexpr std::size_t MAX_KEPT = 1024;
 
 		struct Kept
@@ -39,6 +41,7 @@ namespace StoryHandOver
 		std::map<std::uint32_t, std::vector<Protocol::StoryPick>> picksOf;
 		std::map<std::uint32_t, std::vector<Kept>>              kept;     // by quest, in the order they came
 		std::map<std::uint32_t, Clock::time_point>              nextTry;
+		std::set<std::uint32_t>                                 jobs;     // those that run again: their picks come with each run (RadiantSync)
 		std::vector<std::pair<StoryNatives::Held, Clock::time_point>> scripts;
 		Clock::time_point                                       nextPoll{};
 		std::uint32_t                                           told = 0, took = 0, refused = 0, differed = 0, asked = 0;
@@ -89,6 +92,9 @@ namespace StoryHandOver
 		void Gate()
 		{
 			std::map<std::uint32_t, bool> gate;
+			for (const auto quest : jobs) {
+				gate.emplace(quest, false);  // only where a friend's stage starts one: their run of it comes too
+			}
 			for (const auto quest : book.Quests()) {
 				gate.emplace(quest, book.Known(quest) || book.Held(quest) || book.Refused(quest));
 			}
@@ -151,8 +157,11 @@ namespace StoryHandOver
 	{
 		std::vector<std::uint32_t> ids;
 		picksOf.clear();
+		jobs.clear();
 		for (const auto& quest : a_shared) {
-			if (!quest.picks.empty() && (quest.flags & Protocol::StoryQuest::kRepeats) == 0) {
+			if ((quest.flags & Protocol::StoryQuest::kRepeats) != 0) {
+				jobs.insert(quest.quest);
+			} else if (!quest.picks.empty()) {
 				ids.push_back(quest.quest);
 				picksOf.emplace(quest.quest, quest.picks);
 			}
@@ -161,7 +170,7 @@ namespace StoryHandOver
 		std::erase_if(kept, [&](const auto& e) { return !book.Has(e.first); });
 		std::vector<std::uint32_t> gone;
 		for (const auto& [script, since] : scripts) {
-			if (!book.Has(script.quest)) {
+			if (!book.Has(script.quest) && !jobs.contains(script.quest)) {
 				gone.push_back(script.quest);
 			}
 		}
@@ -201,12 +210,15 @@ namespace StoryHandOver
 
 	void Frame(Clock::time_point a_now, std::vector<std::vector<std::uint8_t>>& a_outgoing, const std::function<void(std::uint32_t)>& a_differs)
 	{
-		if (picksOf.empty() || !WorldSync::InWorld()) {
+		if ((picksOf.empty() && jobs.empty()) || !WorldSync::InWorld()) {
 			return;
 		}
 		for (const auto& held : StoryNatives::TakeHeld()) {
 			REX::INFO("StoryHandOver: a script's start of {:08X} '{}' waits for everybody's picks", held.quest, NameOf(held.quest));
 			scripts.emplace_back(held, a_now);
+			if (jobs.contains(held.quest)) {
+				continue;
+			}
 			if (book.Refused(held.quest) || !book.Has(held.quest)) {
 				LetGo(held.quest, !book.Has(held.quest));
 			} else {
@@ -214,6 +226,16 @@ namespace StoryHandOver
 			}
 		}
 		for (auto it = scripts.begin(); it != scripts.end();) {
+			if (jobs.contains(it->first.quest)) {
+				// Made once a run of it is here, or none came: then this game's own run, shared like any.
+				if (StateOf(it->first.quest) != State::kRunning && a_now - it->second < JOB_WAITS) {
+					++it;
+					continue;
+				}
+				StoryNatives::LetGo(it->first, true);
+				it = scripts.erase(it);
+				continue;
+			}
 			if (a_now - it->second < SCRIPT_WAITS) {
 				++it;
 				continue;
@@ -317,6 +339,7 @@ namespace StoryHandOver
 		kept.clear();
 		nextTry.clear();
 		picksOf.clear();
+		jobs.clear();
 		book.Clear();
 	}
 

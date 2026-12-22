@@ -81,7 +81,12 @@ namespace RadiantRules
 		// a player in the owner's game, is this game's player in a friend's (a player in a fill stands for the player:
 		// Protocol::PLAYER_REF_ID), so the quest's own script reads "killed by the player" in every game alike.
 		bool kill = false;
+		// A quest mod's job, by the host's plan (docs/MOD-QUEST-SHARING.md): in no list here, so file names none. Shared as soon as
+		// it runs, since nothing is known of when its player is given it. Its fills are only those the plan names
+		// (PluginPicks), all of which a friend's game must take (PlannedFill), and a player in one is each game's own.
+		bool planned = false;
 	};
+	inline constexpr std::uint8_t NO_FILE = 0xFF;  // a planned job's Entry::file
 
 	// The radiants by file and form ID (tools/questscan.cs reads them; their aliases were read the same way). Fallout4.esm's first.
 	inline constexpr std::array RADIANTS{
@@ -918,7 +923,7 @@ namespace RadiantRules
 	// death's from the moment it runs.
 	inline bool Handed(const Entry& a_entry, bool a_shown)
 	{
-		return a_shown || a_entry.kill;
+		return a_shown || a_entry.kill || a_entry.planned;
 	}
 
 	// Whether a run's fills name a player (ours, or a friend's stand-in here) as the player (Protocol::PLAYER_REF_ID):
@@ -926,7 +931,7 @@ namespace RadiantRules
 	// an older game refuses a start naming one, and an encounter's run would read the player as a target near ours.
 	inline bool SendsPlayers(const Entry& a_entry)
 	{
-		return a_entry.kill;
+		return a_entry.kill || a_entry.planned;
 	}
 
 	// Whether a friend's run of a radiant, sent here, may be shared here: not an attack while this game hosts (only the
@@ -1432,6 +1437,13 @@ namespace RadiantRules
 	};
 
 	// An alias as the game files it.
+	// How an alias of a planned job counts: one of the plan's picks as each game's own pick, which a friend's run is
+	// started with or not at all, every other as one left to this game.
+	constexpr Fill PlannedFill(Fill a_fill, bool a_picked)
+	{
+		return a_picked ? Fill::kSource : a_fill == Fill::kFixed ? Fill::kFixed : Fill::kDerived;
+	}
+
 	struct Alias
 	{
 		std::uint32_t    id = 0;

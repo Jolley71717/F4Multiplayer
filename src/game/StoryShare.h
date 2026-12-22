@@ -44,6 +44,10 @@ namespace StoryShare
 	// QuestSync once it is. False: QuestSync's to judge.
 	[[nodiscard]] bool Keeps(const Protocol::QuestStage& a_stage, bool a_live);
 
+	// The same for a friend's run of a quest that runs again and again, and a stage of one: given to RadiantSync once it is.
+	[[nodiscard]] bool Keeps(const Protocol::RadiantStart& a_start);
+	[[nodiscard]] bool Keeps(const Protocol::RadiantStage& a_stage);
+
 	// What keeps our player from being moved now, for a mission's move of a_quest.
 	[[nodiscard]] StoryRules::Hold HoldNow(std::uint32_t a_quest);
 

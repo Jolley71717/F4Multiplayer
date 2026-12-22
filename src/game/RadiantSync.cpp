@@ -42,6 +42,37 @@ namespace RadiantSync
 
 		std::optional<std::pair<std::uint8_t, std::uint32_t>> LocalOf(const RE::TESQuest* a_quest);  // below
 
+		// The host's plan's jobs (SetPlanned), by the quest.
+		struct PlannedJob
+		{
+			RadiantRules::Entry              entry;
+			std::vector<Protocol::StoryPick> picks;
+		};
+		std::map<std::uint32_t, PlannedJob> plannedJobs;
+
+		const PlannedJob* PlannedOf(const RE::TESQuest* a_quest)
+		{
+			const auto it = a_quest && !plannedJobs.empty() ? plannedJobs.find(a_quest->GetFormID()) : plannedJobs.end();
+			return it != plannedJobs.end() ? &it->second : nullptr;
+		}
+
+		// The game's own quest, or one the host's plan shares.
+		bool MayShare(const RE::TESQuest* a_quest) { return Official::IsOfficialForm(a_quest) || PlannedOf(a_quest); }
+
+		// A quest running here that is neither: a mod's job of a run a save or the last session kept, while no plan is here.
+		bool AwaitsPlan(std::uint32_t a_quest)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			return quest && (quest->data.flags & 1) != 0 && !MayShare(quest);
+		}
+
+		void NotShared(const RE::TESQuest* a_quest, std::string_view a_text)
+		{
+			if (const char* name = PlannedOf(a_quest) ? a_quest->GetFullName() : nullptr; name && *name) {
+				Hud::Notify(Text::Format(a_text, { { "quest", name } }));
+			}
+		}
+
 		// RadiantRules::Takes and Reports for a quest by its runtime form ID: their rows name a quest by its file and its form
 		// ID there (Far Harbor's too). A quest the rules can't name (a mod's) has no rows.
 		bool TakesOf(std::uint32_t a_quest, std::uint16_t a_stage)
@@ -436,6 +467,7 @@ namespace RadiantSync
 		std::vector<GameAlias> AliasesOf(RE::TESQuest* a_quest)
 		{
 			std::vector<GameAlias> out;
+			const auto             planned = PlannedOf(a_quest);
 			for (const auto alias : a_quest->aliases) {
 				if (!alias || alias->aliasID == NO_ALIAS) {
 					continue;
@@ -454,6 +486,9 @@ namespace RadiantSync
 					entry.rules.fill = LocFillOf(loc);
 				} else {
 					continue;  // a collection: its members come from the others
+				}
+				if (planned) {
+					entry.rules.fill = RadiantRules::PlannedFill(entry.rules.fill, std::ranges::contains(planned->picks, entry.rules.id, [](const auto& p) { return std::uint32_t{ p.alias }; }));
 				}
 				out.push_back(std::move(entry));
 			}
@@ -531,6 +566,9 @@ namespace RadiantSync
 			std::vector<Protocol::RadiantFill> out;
 			const auto rules = RadiantSync::EntryOf(a_quest);
 			const bool players = rules && RadiantRules::SendsPlayers(*rules);
+			if (const auto planned = PlannedOf(a_quest)) {
+				return RadiantSync::PicksHere(a_quest, planned->picks);
+			}
 			for (const auto& entry : AliasesOf(a_quest)) {
 				const auto wire = Wire(entry.rules.kind, Here(a_quest, entry.rules.kind, entry.rules.id), players);
 				if (wire && out.size() < Protocol::MAX_RADIANT_FILLS) {
@@ -1195,7 +1233,7 @@ namespace RadiantSync
 		bool Force(RE::TESQuest* a_quest, const RadiantRules::Plan& a_plan, std::vector<Saved>& a_saved)
 		{
 			const auto entry = RadiantSync::EntryOf(a_quest->GetFormID());
-			const bool triggered = entry && RadiantRules::IsTriggered(entry->file, entry->quest);
+			const bool triggered = entry && (RadiantRules::IsTriggered(entry->file, entry->quest) || entry->planned);  // the owner's game has judged a planned job's picks too
 			for (const auto& force : a_plan.forces) {
 				const auto it = std::ranges::find_if(a_quest->aliases, [&](const RE::BGSBaseAlias* a_alias) { return a_alias && a_alias->aliasID == force.alias; });
 				if (it == a_quest->aliases.end()) {
@@ -2119,6 +2157,7 @@ namespace RadiantSync
 			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
 			if (!plan.Ok()) {
 				decline(plan.fallback);
+				NotShared(a_quest, "story.picks_refused");
 				return;
 			}
 			if (const auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
@@ -2309,7 +2348,7 @@ namespace RadiantSync
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_start.quest);
 			const Run  run{ a_start.playerId, a_start.serial };
-			if (!quest || !Official::IsOfficialForm(quest)) {
+			if (!quest || !MayShare(quest)) {
 				return;
 			}
 			const auto entry = RadiantSync::EntryOf(quest);
@@ -2398,6 +2437,7 @@ namespace RadiantSync
 						Replace(quest, a_start, run, FirstDecisive(mismatches));
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
+						NotShared(quest, "story.picks_differ");
 					}
 					return;
 				}
@@ -2747,7 +2787,7 @@ namespace RadiantSync
 		std::optional<RadiantRules::QuestHere> QuestHereOf(std::uint32_t a_id)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
-			if (!quest || !Official::IsOfficialForm(quest) || !(quest->data.flags & QUEST_RUNNING) || RadiantSync::ShareOf(quest) != RadiantRules::Share::kShared) {
+			if (!quest || !MayShare(quest) || !(quest->data.flags & QUEST_RUNNING) || RadiantSync::ShareOf(quest) != RadiantRules::Share::kShared) {
 				return std::nullopt;
 			}
 			return RadiantRules::QuestHere{ QuestStageLayout::Done(quest), FillsOf(quest) };
@@ -2763,10 +2803,19 @@ namespace RadiantSync
 			if (!held) {
 				return;
 			}
-			const auto record = std::move(*held);
+			auto record = std::move(*held);
 			held.reset();
+			std::vector<RadiantRules::Saved::Quest> planless;  // a mod's job running here: its run is taken in once the host's plan is here
+			std::erase_if(record.shared, [&](const RadiantRules::Saved::Quest& a_quest) {
+				if (AwaitsPlan(a_quest.quest)) {
+					planless.push_back(a_quest);
+					return true;
+				}
+				return false;
+			});
 			std::vector<RadiantRules::Saved::Quest> kept;  // running still, of another session (or radiants not shared here)
 			const auto shared = book.Restore(record, QuestHereOf, Enabled(), Clock::now(), &kept);
+			kept.insert(kept.end(), planless.begin(), planless.end());
 			if (!kept.empty()) {
 				held = RadiantRules::Saved{ record.session, std::move(kept), {} };  // finished in their session once over (Frame)
 			}
@@ -3011,8 +3060,22 @@ namespace RadiantSync
 		}
 	}
 
+	void SetPlanned(const std::vector<Protocol::StoryQuest>& a_jobs)
+	{
+		std::map<std::uint32_t, PlannedJob> now;
+		for (const auto& job : a_jobs) {
+			RadiantRules::Entry entry{ RadiantRules::NO_FILE, job.quest & 0x00FFFFFFu, {}, RadiantRules::Share::kShared };
+			entry.planned = true;
+			now.emplace(job.quest, PlannedJob{ entry, job.picks });
+		}
+		plannedJobs = std::move(now);
+	}
+
 	const RadiantRules::Entry* EntryOf(const RE::TESQuest* a_quest)
 	{
+		if (const auto planned = PlannedOf(a_quest)) {
+			return &planned->entry;
+		}
 		// Polled for every quest: the form ID alone (cheap) rules out nearly all of them before the file name is compared.
 		if (!a_quest || !RadiantRules::MayBeRadiant(a_quest->GetFormID() & 0x00FFFFFFu)) {
 			return nullptr;
@@ -3456,7 +3519,8 @@ namespace RadiantSync
 		RestartFrame();
 		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
 		HeldFrame(now);
-		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
+		if (held && a_inSession && self != 0 && Enabled() &&
+			std::ranges::any_of(held->shared, [](const RadiantRules::Saved::Quest& q) { return q.session == session && !AwaitsPlan(q.quest); })) {
 			Adopt();  // welcomed before the world was loaded
 		}
 		// A run held for its session (out of it, or in another) whose quest stops here (or runs for another run) is over
@@ -3466,7 +3530,7 @@ namespace RadiantSync
 			RadiantRules::Saved over{ held->session, {}, {} };
 			std::erase_if(held->shared, [&](const RadiantRules::Saved::Quest& a_quest) {
 				const auto here = QuestHereOf(a_quest.quest);
-				if (here && RadiantRules::TargetsOf(here->fills) == a_quest.targets) {
+				if ((here && RadiantRules::TargetsOf(here->fills) == a_quest.targets) || AwaitsPlan(a_quest.quest)) {
 					return false;
 				}
 				over.shared.push_back(a_quest);
@@ -3599,6 +3663,15 @@ namespace RadiantSync
 				}
 			}
 			Begin(quest);
+		}
+		for (const auto& [id, job] : plannedJobs) {
+			if (book.Shares(id) || book.IsStarting(id) || std::ranges::any_of(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == id; })) {
+				continue;
+			}
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+			if (quest && (quest->data.flags & QUEST_RUNNING) && !quest->promoteTask) {
+				Begin(quest);
+			}
 		}
 	}
 
