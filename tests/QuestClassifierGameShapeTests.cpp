@@ -574,9 +574,9 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 			CHECK(masters.size() == 345);
 			CHECK(a.stages == 5768);
 			CHECK(a.movesHandOnly == 201);
-			CHECK(a.waitsSame == 128);
+			CHECK(a.waitsSame == 129);
 			CHECK(a.waitsDiffer == 291);
-			CHECK(a.hostileHandOnly == 232);
+			CHECK(a.hostileHandOnly == 331);
 		}
 		CHECK(a.hostileBoth == 0);
 	}
@@ -611,7 +611,7 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 			Test::Fail(__FILE__, __LINE__, row);
 		}
 	}
-	CHECK(now.movesDerivedOnly <= 10);
+	CHECK(now.movesDerivedOnly <= 16);  // 7 more by the scenes, lines and timers it reads since: MS11, MQ203, MQ204, Inst307
 	CHECK(now.hostileBoth >= 215);
 	std::ofstream report{ *SourceTree::Root() / "build" / "questfacts" / "game" / "report.txt" };
 	for (const auto& d : now.differences) {
@@ -1266,7 +1266,7 @@ namespace
 	// The goals found in a quest whose stages run these, each "stage: code", its own functions after them.
 	std::vector<QuestClassifier::Goal> GoalsOf(const std::vector<std::pair<int, std::string>>& a_stages, const std::string& a_functions = {})
 	{
-		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\n";
+		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\ntype ::Friend_var actor\ntype ::Talk_var scene\n";
 		for (const auto& [stage, code] : a_stages) {
 			text += std::format("function - Fragment_Stage_{:04}_Item_00\nlocal ::temp0 actor\nlocal ::temp1 Bool\nlocal ::temp2 Int\nlocal ::nonevar None\n{}", stage, code);
 		}
@@ -1314,6 +1314,10 @@ TEST("quest goals: a count or a check that several stages lead to is one, though
 	// the quest's script reached by a cast, as a fragment written by hand does
 	const std::string cast = "i 14 ::temp0 self\ni 14 ::temp3 ::temp0\ni 23 Placed ::temp3 ::nonevar\n";
 	CHECK((GoalsOf({ { 10, "local ::temp3 MyFragments\n" + cast }, { 20, "local ::temp3 MyFragments\n" + cast }, { 120, "" } }, COUNT) == Goals{ { 10, -1, 120, COUNTED } }));
+	// one objective done or failed, through one function that ends the quest by a stage: two ways it can end
+	CHECK((GoalsOf({ { 10, Closes(1) + Calls("Placed") }, { 20, Closes(1) + Calls("Placed") }, { 120, "" } }, COUNT) == Goals{ { 10, 1, -1, HARMLESS }, { 20, 1, -1, HARMLESS } }));
+	// a tally that sets no stage leads nowhere
+	CHECK(GoalsOf({ { 10, Calls("Tally") }, { 20, Calls("Tally") } }, "function - Tally\nlocal ::temp2 Int\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n").empty());
 	// a function that only does one thing after another counts nothing, nor do steps that ask nothing of each other
 	CHECK(GoalsOf({ { 10, Calls("Next") }, { 20, Calls("Next") }, { 50, "" } }, "function - Next\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Sets(50)).empty());
 	CHECK(GoalsOf({ { 10, Sets(50) }, { 20, Sets(50) }, { 50, "" } }).empty());
@@ -1329,5 +1333,7 @@ TEST("quest goals: one that takes something, moves somebody, ends the quest or s
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 RemoveItem ::Hero_var ::nonevar ::Caps_var 5 False None\n" } }).empty());
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 25 game GetPlayer ::temp0\ni 23 RemoveAllItems ::temp0 ::nonevar None False False\n" } }).empty());
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 MoveTo ::Hero_var ::nonevar ::Hero_var 0.0 0.0 0.0 True\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 Kill ::Friend_var ::nonevar None\n" } }).empty());  // nor anybody else
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 Start ::Talk_var ::nonevar\n" } }).empty());
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 SendCustomEvent self ::nonevar \"Done\" None\n" } }).empty());  // what that does, the walk can't tell
 }

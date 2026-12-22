@@ -164,13 +164,13 @@ namespace StoryRules
 		case Lower::kCounted:
 			return "one of several goals that can be done in any order, and open here";
 		case Lower::kHarmless:
-			return "its objective is open here, and its script takes nothing and moves nobody";
+			return "its objective is open here, and its script does no harm late";
 		case Lower::kClosed:
 			return "its goal is settled here already";
 		case Lower::kPassed:
 			return "its objective isn't open here";
 		case Lower::kNoGoal:
-			return "no goal of its own is known, or its script may take something, move somebody or end the quest";
+			return "no goal of its own is known, or its script may do harm late";
 		case Lower::kNotRunning:
 			return "the quest doesn't run here";
 		}

@@ -214,10 +214,11 @@ A stage is a goal in one of two ways.
 
 - **One of several of one count.** One stage shows their objectives together, each is closed by a stage of its own, and those
   stages call the same function or set the same stage. Or they all call one function that counts or asks after several stages
-  or objectives. Or each asks after the others and they set the same stage. With no objective it is open until the stage all
-  of them lead to is done.
+  or objectives, and sets the next stage. Or each asks after the others and they set the same stage. Two stages that close
+  one objective are two ways it can end, and no such goals. With no objective a goal is open until the stage all of them
+  lead to is done.
 - **Harmless late.** It closes an objective and shows none. Its script was read to the end and takes nothing from the player,
-  moves nobody, turns nobody on the player and ends no quest.
+  moves or kills nobody, turns nobody on the player, starts no scene or quest and ends no quest.
 
 Every other lower stage is dropped. A stage that shows the next objective is a step and no goal. One that takes an item is
 left out as well, since the player who is past it may need what it takes. The log names each stage it drops, with the reason,

@@ -1610,12 +1610,15 @@ namespace QuestClassifier
 			return why || !world.valuesRead ? why : PlayerCalled(f, a_code, a_args, true);
 		}
 
-		// What a goal done late must not do besides moving the player: take something of theirs, or end the quest.
+		// What a stage done late must not do besides moving the player: take something of theirs, end the quest, move or kill
+		// somebody else, or start a scene or a quest, which in a game past it would play out of its place.
 		std::optional<std::string> CostsDirect(const Function& f, const Code& a_code, const Args& a_args)
 		{
 			using Who = Holders::Who;
 			static constexpr std::string_view takes[] = { "RemoveItem", "RemoveAllItems", "RemoveItemByComponent", "RemoveComponents", "UnequipItem", "UnequipItemSlot", "UnequipAll", "RemovePerk",
 				"RemoveSpell", "RemoveFromFaction" };
+			static constexpr std::string_view acts[] = { "MoveTo", "TryToMoveTo", "MoveToNode", "MoveToMyEditorLocation", "SnapIntoInteraction", "Kill", "KillSilent", "KillEssential", "TryToKill",
+				"Start", "ForceStart", "PlaceAtMe", "PlaceActorAtMe" };
 			static constexpr std::string_view ends[] = { "Stop", "CompleteQuest", "CompleteAllObjectives", "FailAllObjectives" };
 			const auto named = [](std::string_view a_name, std::span<const std::string_view> a_list) { return std::ranges::any_of(a_list, [&](std::string_view n) { return Is(a_name, n); }); };
 			Holders    holders{ f, a_args };
@@ -1629,8 +1632,8 @@ namespace QuestClassifier
 					if (const auto who = named(a[0], takes) ? holders.Of(a[1]) : Who::kOther; who == Who::kPlayer || who == Who::kUntold) {
 						return a[0] + " " + Bare(a[1]);
 					}
-					if (named(a[0], ends) && (Own(a[1]) || Is(TypeOf(f, a[1]).value_or(""), "Quest"))) {
-						return a[0];
+					if (named(a[0], acts) || (named(a[0], ends) && (Own(a[1]) || Is(TypeOf(f, a[1]).value_or(""), "Quest")))) {
+						return a[0] + " " + Bare(a[1]);
 					}
 				}
 				holders.Step(f, i, [&](const Instr& at) { return Ours(f, at); });
@@ -1654,6 +1657,7 @@ namespace QuestClassifier
 		struct Asked
 		{
 			bool          counts = false;
+			bool          leads = false;  // it sets a stage of its quest
 			std::set<int> stages, objectives, sets;
 		};
 		static Asked AskedBy(const Function& f)
@@ -1675,6 +1679,7 @@ namespace QuestClassifier
 				} else if (i.op == Pex::kPropSet && !sum.empty()) {
 					out.counts = true;
 				} else if (i.op == Pex::kCallMethod && a.size() > 3 && Own(a[1])) {
+					out.leads = out.leads || Is(a[0], "SetStage") || Is(a[0], "SetCurrentStageID");
 					if (const auto n = Int(a[3])) {
 						if (Is(a[0], "GetStageDone") || Is(a[0], "IsStageDone")) {
 							out.stages.insert(*n);
@@ -1740,7 +1745,7 @@ namespace QuestClassifier
 						std::string owner;
 						if (const auto* g = type ? Find(*type, a[0], owner) : nullptr; g && !g->code.empty() && !Is(owner, "Quest") && !Is(owner, "Form") && !Is(owner, "ScriptObject")) {
 							goal.asks.insert(a[0]);
-							if (const auto asked = AskedBy(*g); asked.counts || asked.stages.size() > 1 || asked.objectives.size() > 1) {
+							if (const auto asked = AskedBy(*g); asked.leads && (asked.counts || asked.stages.size() > 1 || asked.objectives.size() > 1)) {
 								goal.checks[a[0]] = asked.sets.empty() ? -1 : *asked.sets.rbegin();
 							}
 						}
@@ -2144,11 +2149,12 @@ namespace QuestClassifier
 			bool counted = false;
 			int  next = -1;
 			for (const auto& other : all) {
-				if (other.stage <= goal.stage || !goes(other)) {
+				// two stages that close one objective are two ways it can end, not two goals
+				if (other.stage <= goal.stage || !goes(other) || !apart(goal.closes, other.closes)) {
 					continue;
 				}
 				// shown together, closed apart, and asking the same thing next (GoalScan)
-				if (!goal.closes.empty() && !other.closes.empty() && apart(goal.closes, other.closes) && !apart(goal.asks, other.asks) &&
+				if (!goal.closes.empty() && !other.closes.empty() && !apart(goal.asks, other.asks) &&
 					std::ranges::any_of(all, [&](const Impl::GoalStage& s) { return s.shows.size() > 1 && within(goal.closes, s.shows) && within(other.closes, s.shows); })) {
 					counted = true;
 				}
