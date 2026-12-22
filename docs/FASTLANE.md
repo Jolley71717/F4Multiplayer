@@ -116,6 +116,8 @@ anywhere plays where the game stands.
 | `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
 | `vault88` | the host's game shares Vault 88's quests with the setting on for the run: the plan is made and sent, a friend's stage of the first quest starts it here, and a resumed session catches up on such stages | anywhere in a save, DLC06MQ01 not at stage 110, no kept test session |
 | `ar2` | America Rising 2: a friend's stages are done here, a third player gets the same plan, and a stage that moves the player warns first | the mod installed |
+| `ar2late` | its `AR_MQ304` 110, which moves the player and waits there, done while our game was away: our player stays, with screen and controls | the mod installed, its quests not begun |
+| `latecomer` | the same with the test plugin, a wait of unknown length, and the stage that gives the controls back. The lane's server asks our game for the plan | the test plugin (tools/rig/testmod) |
 | `modjobs` | its repeatable job AR_RQ01 twice: the friends get the picks, one ends it for all, and the second run starts clean | the mod installed |
 | `friendjob` | the same job started by a friend begins here with the friend's picks | the mod installed |
 | `storymoves` | a mission's moves bring the player along: near, sitting, and a scene's own move. Needs the test plugin (tools/rig/testmod) |
