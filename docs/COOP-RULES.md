@@ -237,6 +237,12 @@ and stage, and how many there are. A short file from an author could otherwise d
 they win, and of two such plugins the later in the load order wins. A small plugin made only for its rules file can patch
 another mod this way.
 
+**The game's own quests.** A co-op mod has rules of its own for the quests of the game and its add-ons. A file may name a
+stage of one if its plugin changes that quest, and the rule is laid over the co-op mod's own the same way. The stages it
+doesn't name stay as they are. Where the co-op mod keeps a stage from the others because it takes payment or moves the main
+story on, the file also needs `share` on that very stage, and the log says so. A stage that would break the quest in another
+player's game, such as a way into a memory, stays the co-op mod's, and the log says why.
+
 **One rule set for the session, the host's.** It goes to the others when they join, and they use it in place of their own.
 Only rules that count for plugins in the load order are sent. It is checked on arrival like any packet from outside, by the
 same limits.
