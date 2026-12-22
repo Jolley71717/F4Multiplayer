@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <set>
 #include <utility>
@@ -144,10 +145,10 @@ namespace
 TEST("catch-up order: Concord's stages, first in the host's catch-up, don't take Out of Time past Codsworth's talk and the search")
 {
 	std::vector<Stage> baseline{ { CONCORD, 5 }, { CONCORD, 50 }, { CONCORD, 100 }, { CONCORD, 200 } };
-	for (const std::uint16_t stage : { 15, 20, 22, 25, 30, 32, 34, 36, 38, 40, 50, 60, 65, 70, 75, 80, 85, 89, 90, 100, 110, 115, 122, 123, 130, 140, 150, 200 }) {
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 15, 20, 22, 25, 30, 32, 34, 36, 38, 40, 50, 60, 65, 70, 75, 80, 85, 89, 90, 100, 110, 115, 122, 123, 130, 140, 150, 200 }) {
 		baseline.emplace_back(MQ102, stage);
 	}
-	for (const std::uint16_t stage : { 50, 100, 200 }) {
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 50, 100, 200 }) {
 		baseline.emplace_back(CODSWORTH, stage);
 	}
 
