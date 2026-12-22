@@ -1592,3 +1592,39 @@ TEST("stage log: a quest the host's player starts is news once, unless the catch
 	starts.Clear();
 	CHECK(!starts.News(SIDE));
 }
+
+TEST("stage log: a stage done moments after a friend's is held, and reported only if no friend has it, went on past it, or a scene played")
+{
+	const auto start = StageLog::Clock::time_point{} + std::chrono::hours(1);
+	const auto later = start + StageLog::QuickSteps::ANSWER;
+	const auto run = [&](auto&& a_before, auto&& a_after) {
+		StageLog::QuickSteps steps;
+		steps.Told(SIDE, 10);
+		steps.Set(SIDE, 10);
+		a_before(steps);
+		CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
+		CHECK(steps.Has(SIDE));
+		a_after(steps);
+		CHECK(steps.Step(SIDE, {}, false, later - std::chrono::seconds(1)).empty());
+		CHECK(steps.Step(SIDE, {}, true, later).empty());  // another friend's stage was just set: later
+		const auto out = steps.Step(SIDE, {}, false, later);
+		CHECK(!steps.Has(SIDE));
+		return out;
+	};
+	const auto nothing = [](StageLog::QuickSteps&) {};
+	CHECK((run(nothing, nothing) == StageLog::Stages{ 20 }));                                                    // the player's own
+	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }).empty());                  // the friend's script set it too
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }, nothing).empty());                  // ... or the session's list had it
+	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 15); }).empty());                  // the friend's script went another way
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.SceneSeen(SIDE); }, nothing).empty());                 // this game's copy of a scene
+	CHECK((run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(MQ102, 20); }) == StageLog::Stages{ 20 }));  // another quest's says nothing
+
+	// With no friend's stage about, nothing is held.
+	StageLog::QuickSteps steps;
+	CHECK((steps.Step(SIDE, { 10, 20 }, false, start) == StageLog::Stages{ 10, 20 }));
+	// One done while another is held goes after it, whatever becomes of that one.
+	steps.Set(SIDE, 10);
+	CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
+	CHECK(steps.Step(SIDE, { 30 }, false, start + std::chrono::seconds(4)).empty());
+	CHECK((steps.Step(SIDE, {}, false, later) == StageLog::Stages{ 20, 30 }));
+}

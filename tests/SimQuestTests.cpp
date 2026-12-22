@@ -291,9 +291,9 @@ TEST("sim quests: a stage your game's script reaches straight after a friend's i
 	host.Stage(SIDE2, 5);
 	s.PlayFor(1s);
 	REQUIRE(Done(bob, SIDE2).contains(5));
-	bob.Stage(SIDE2, 10);  // 5's script moving the quest on in the friend's game
+	host.Stage(SIDE2, 10);  // 5's script moving the quest on, in the host's game and in the friend's
+	bob.Stage(SIDE2, 10);
 	s.PlayFor(3s);
-	CHECK(!Done(host, SIDE2).contains(10));
 	CHECK(bob.Quests().reported == 0);
 
 	s.PlayFor(1s);
@@ -3230,4 +3230,124 @@ TEST("sim quests: a quest that only ran in the background, which the host never 
 	CHECK(Done(bob, SIDE2).empty());
 	CHECK(Done(carol, SIDE2).empty());
 	CHECK(host.Quests().reported == 0);
+}
+
+// ---- a stage done moments after a friend's --------------------------------------------------------------
+
+TEST("sim quests: a step a player does within moments of a friend's reaches all three players, and what comes after it in order")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+
+	host.Stage(SIDE, 10);
+	for (int i = 0; i < 40 && !bob.Quests().Has(SIDE, 10); ++i) {
+		s.PlayFor(250ms);
+	}
+	REQUIRE(bob.Quests().Has(SIDE, 10));
+	bob.Stage(SIDE, 20);  // Bob stood right at it
+	s.PlayFor(4s);
+	bob.Stage(SIDE, 30);  // done past the moments after the host's, but while 20 is held
+	s.PlayFor(15s);
+	CHECK((Order(host, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));
+	CHECK((Order(carol, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));
+}
+
+TEST("sim quests: a late third player's quick step after the catch-up reaches the others")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(SIDE, 10);
+	host.Stage(SIDE, 20);
+	s.PlayFor(5s);
+	REQUIRE(carol.Join());
+	for (int i = 0; i < 120 && !carol.Quests().Has(SIDE, 20); ++i) {
+		s.PlayFor(250ms);
+	}
+	REQUIRE(carol.Quests().Has(SIDE, 20));
+	carol.Stage(SIDE, 30);
+	s.PlayFor(15s);
+	CHECK(host.Quests().Has(SIDE, 30));
+	CHECK(bob.Quests().Has(SIDE, 30));
+}
+
+TEST("sim quests: what a friend's stage's script sets by itself in every game is reported by nobody but the player who did it")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		auto quest = Started({ 10, 20, 30 });
+		quest.starts = { { 10, { SIDE, 20 } } };  // 10's script sets 20
+		player->GiveQuest(SIDE, quest);
+	}
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+	host.Stage(SIDE, 10);
+	s.PlayFor(20s);
+	CHECK((Done(bob, SIDE) == Stages{ 10, 20 }));
+	CHECK((Done(carol, SIDE) == Stages{ 10, 20 }));
+	CHECK(host.Quests().reported == 2);
+	CHECK(bob.Quests().reported == 0);
+	CHECK(carol.Quests().reported == 0);
+}
+
+TEST("sim quests: a stage a friend's script sets in one game only, by what is true there alone, reaches the others some seconds later as that player's")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	auto quest = Started({ 5, 10, 20 });
+	host.GiveQuest(SIDE2, quest);
+	carol.GiveQuest(SIDE2, quest);
+	quest.starts = { { 5, { SIDE2, 10 } } };  // 5's script sets 10 where a condition holds: in Bob's game, not in the host's or Carol's
+	bob.GiveQuest(SIDE2, quest);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+
+	host.Stage(SIDE2, 5);
+	s.PlayFor(3s);
+	REQUIRE(bob.Quests().Has(SIDE2, 10));
+	CHECK(!host.Quests().Has(SIDE2, 10));  // held: the host's game may still say it did the same
+	s.PlayFor(12s);
+	// It didn't, so the session goes on to 10, as it always did for a script that takes longer than the 3 s.
+	CHECK(host.Quests().Has(SIDE2, 10));
+	CHECK(carol.Quests().Has(SIDE2, 10));
+	CHECK(bob.Quests().reported == 1);
+
+	// Where the host's script set another stage instead, Bob's stays his own.
+	Session t;
+	auto&   host2 = t.Host();
+	auto&   dave = t.Player("Dave");
+	quest.starts = { { 5, { SIDE2, 20 } } };
+	host2.GiveQuest(SIDE2, quest);
+	quest.starts = { { 5, { SIDE2, 10 } } };
+	dave.GiveQuest(SIDE2, quest);
+	REQUIRE(host2.Join());
+	REQUIRE(dave.Join());
+	Settled(t);
+	host2.Stage(SIDE2, 5);
+	t.PlayFor(15s);
+	CHECK(!host2.Quests().Has(SIDE2, 10));
+	CHECK(dave.Quests().reported == 0);
 }

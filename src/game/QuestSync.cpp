@@ -135,7 +135,8 @@ namespace QuestSync
 		// A quest that completes this soon after a stage from another player was completed by them.
 		constexpr auto REMOTE_COMPLETION_WINDOW = 10s;
 		// Stages a quest's script sets this soon after another player's stage are its reaction to
-		// that stage, not this player's progress: every game that applies it gets there by itself.
+		// that stage, not this player's progress: every game that applies it gets there by itself. Unless
+		// the friends never have them (StageLog::QuickSteps): then they are this player's own, done quickly.
 		constexpr auto SCRIPT_REACTION_WINDOW = 3s;
 		// Live stages, the friend nearby and the warning's cover: StageRules (LIVE_FOR, NEAR_FRIEND, WARNING_COVERS).
 		using StageRules::LIVE_FOR;
@@ -187,6 +188,7 @@ namespace QuestSync
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
 		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
+		StageLog::QuickSteps                             quickSteps;  // stages done here moments after a friend's of the same quest
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -1514,6 +1516,7 @@ namespace QuestSync
 				known->second.digest.reset();  // read again at the next look, whether it reads done by then or not
 			}
 			remoteStageAt[id] = Clock::now();
+			quickSteps.Set(id, a_stage);
 			StageChanged(id, Clock::now());  // its quest XP is ours, not kill XP
 			sceneHold.StageSet(id, Clock::now());  // its script may start a scene with the player in it: the session's
 			menuGuard.StageSet(Clock::now());  // ... or open a menu in front of them (CatchUpMenus)
@@ -1540,6 +1543,7 @@ namespace QuestSync
 			}
 			knownStages[id] = a_quest->currentStage;
 			remoteStageAt[id] = Clock::now();
+			quickSteps.Set(id, a_stage);
 			friendMoved.insert(id);
 			return true;
 		}
@@ -2396,6 +2400,14 @@ namespace QuestSync
 				REX::INFO("QuestSync: asked the game to start {:08X} '{}': {:08X} stage {} starts it besides its move, and the stage was not set here", id, name ? name : "", a_quest,
 					a_stage);
 			}
+		}
+
+		// Whether a scene of this quest plays here now: BGSScene::SetSceneActive (+6376D0, ID 2206845) sets bit 0 of its flags at
+		// +28 as it begins and clears it as it ends.
+		bool PlaysScene(const RE::TESQuest* a_quest)
+		{
+			static_assert(offsetof(RE::BGSScene, niFlags) == 0x28);
+			return std::ranges::any_of(a_quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && (a_scene->niFlags.flags & 1) != 0; });
 		}
 
 		// Sets another player's stage here, if it is this player's to have (see StageRules::Judge). That
@@ -3609,6 +3621,7 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
+		quickSteps.Told(a_stage.quest, a_stage.stage);
 		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
 		Queue(a_stage, a_live && a_stage.playerId != 0);
 	}
@@ -3988,14 +4001,19 @@ namespace QuestSync
 				continue;
 			}
 			const auto id = quest->GetFormID();
+			const auto remote = remoteStageAt.find(id);
+			const auto remoteAt = remote != remoteStageAt.end() ? std::optional{ remote->second } : std::nullopt;
+			const bool reaction = remoteAt && now - *remoteAt < SCRIPT_REACTION_WINDOW;
+			if (reaction && PlaysScene(quest)) {
+				quickSteps.SceneSeen(id);
+			}
 
 			// Completed here, not because of another player's stage: tell the others who did it.
 			const bool done = (quest->data.flags & QUEST_COMPLETED) != 0;
 			const auto [doneIt, firstLook] = knownDone.try_emplace(id, done);
 			if (!firstLook && doneIt->second != done) {
 				doneIt->second = done;
-				const auto remote = remoteStageAt.find(id);
-				const bool byOther = remote != remoteStageAt.end() && now - remote->second < REMOTE_COMPLETION_WINDOW;
+				const bool byOther = remoteAt && now - *remoteAt < REMOTE_COMPLETION_WINDOW;
 				const char* name = quest->GetFullName();
 				// Not one that a console quickstart finished here (its current stage is one the quickstart's script set): that is
 				// this game's only, as the stage is, and the friends get no "completed" line for it.
@@ -4053,14 +4071,12 @@ namespace QuestSync
 						RenewBodies(quest, *companionFile, stage);  // her own play's new body: what we kept of her old one goes
 					}
 				}
-			} else if (!unstarted.Has(id)) {
+			} else if (!unstarted.Has(id) && !quickSteps.Has(id)) {
 				continue;
 			}
 			// Only of quests this player has started: the game moves some quests along in the background,
 			// and a new game sets up many while the player is still in the opening. What it reached just
 			// before it was started goes once it is (StageLog::Unstarted).
-			const auto remote = remoteStageAt.find(id);
-			const bool reaction = remote != remoteStageAt.end() && now - remote->second < SCRIPT_REACTION_WINDOW;
 			// The story's stages whatever the story is now while the connection is being remade: it is the
 			// player's own then (Story::SetShared(false)), and these stages are seen done only now. The outbox
 			// sends them only if the welcome says the session shares the story (StageLog::Outbox).
@@ -4074,8 +4090,18 @@ namespace QuestSync
 				}
 				continue;
 			}
-			if (!report || reaction || (id >> 24) == 0xFF || !Shareable(quest) || (story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared()) ||
+			if (!report || (id >> 24) == 0xFF || !Shareable(quest) || (story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared()) ||
 				Story::InOpening()) {
+				continue;
+			}
+			// Moments after a friend's stage: its script's doing, or this player's own next step (StageLog::QuickSteps).
+			const bool held = quickSteps.Has(id);
+			fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+			if (held && !fresh.empty()) {
+				REX::INFO("QuestSync: {:08X} stage {} done here moments after a friend's: no friend has it, so it is this player's own and is reported ({} in all)", id,
+					fresh.front(), fresh.size());
+			}
+			if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 				continue;
 			}
 			if (!SessionStarted(quest) && !startedHere.contains(id)) {
@@ -4125,7 +4151,7 @@ namespace QuestSync
 					continue;  // ScriptDoors reports it
 				}
 				// A scene of the quest was stopped here lately (a friend's game plays it): a stage its end set is not progress.
-				if (Dialogue::StageHeldBack(id, remote != remoteStageAt.end() ? std::optional{ remote->second } : std::nullopt)) {
+				if (Dialogue::StageHeldBack(id, remoteAt)) {
 					REX::INFO("QuestSync: not reporting {:08X} stage {}: set here as a scene of the quest was stopped (another game plays that scene)", id, stage);
 					continue;
 				}
@@ -4236,6 +4262,7 @@ namespace QuestSync
 		virgilTries = 0;
 		waitLogged.clear();
 		remoteStageAt.clear();
+		quickSteps.Clear();
 		startedHere.clear();
 		friendMoved.clear();
 		catchingUp.clear();
@@ -4276,6 +4303,7 @@ namespace QuestSync
 		miscStages.clear();
 		knownDone.clear();
 		remoteStageAt.clear();
+		quickSteps.Clear();
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();

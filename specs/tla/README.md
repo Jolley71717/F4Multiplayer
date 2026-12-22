@@ -1089,6 +1089,8 @@ Suggested fix (`"reaction"`): tell the script's reaction from the player's own p
 stage's script set during the set itself (the call that runs it) and reporting anything else; the model's fix reports
 all own play.
 
+Fixed in the code since: such a stage is held for 5 s and reported unless a friend has it by then (`StageLog::QuickSteps`).
+
 Rig repro: a quest with two stages a player can do in quick succession (pick up two quest items lying side by side, or
 an item next to the quest giver). The host does the first by its own play; the VM, standing at the second, does it as
 soon as its log says `QuestSync: set <quest> ... stage <N>` (within 3 s, real input: `key` to the VM). YES when the

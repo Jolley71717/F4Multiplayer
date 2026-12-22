@@ -202,6 +202,7 @@ namespace Sim
 		// A stage from another player: live (they just did it), or from the session (a WorldState).
 		void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 		{
+			quickSteps.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
 			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
 				return;
@@ -323,9 +324,16 @@ namespace Sim
 				auto       fresh = StageLog::NewlyDone(known->second, std::move(done));
 				const auto remote = remoteStageAt.find(id);
 				const bool reaction = remote != remoteStageAt.end() && now - remote->second < SCRIPT_REACTION_WINDOW;
+				if (reaction && playerScene != 0 && playerSceneQuest == id) {
+					quickSteps.SceneSeen(id);
+				}
 				// The story's too while not welcomed, whatever the story is then (the outbox sends them if the welcome shares it).
-				if ((fresh.empty() && !unstarted.Has(id)) || !report || reaction || ((quest.story || quest.safe) && a_inSession && !story) ||
+				if ((fresh.empty() && !unstarted.Has(id) && !quickSteps.Has(id)) || !report || ((quest.story || quest.safe) && a_inSession && !story) ||
 					(quest.safe && a_inSession && !safeShared) || opening) {
+					continue;
+				}
+				fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+				if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 					continue;
 				}
 				if (!Started(id, quest) && !startedHere.contains(id)) {
@@ -384,6 +392,7 @@ namespace Sim
 			offers.clear();
 			warnedAt.reset();
 			remoteStageAt.clear();
+			quickSteps.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -407,6 +416,7 @@ namespace Sim
 			doneStages.clear();
 			knownDone.clear();
 			remoteStageAt.clear();
+			quickSteps.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -656,6 +666,7 @@ namespace Sim
 				StageLog::Insert(known->second, a_stage);
 			}
 			remoteStageAt[a_id] = now;
+			quickSteps.Set(a_id, a_stage);
 			sceneHold.StageSet(a_id, now);  // its script may start a scene with the player in it: the session's
 			++applied;
 		}
@@ -671,6 +682,7 @@ namespace Sim
 				StageLog::Insert(known->second, a_stage);
 			}
 			remoteStageAt[a_id] = now;
+			quickSteps.Set(a_id, a_stage);
 		}
 
 		// startquest: the quest runs, and starting it runs its start-up stage (its 0), where the model has one.
@@ -898,6 +910,7 @@ namespace Sim
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later
 		StageLog::Unstarted                                 unstarted;
 		StageLog::HostStarts                                hostStarts;
+		StageLog::QuickSteps                                quickSteps;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)

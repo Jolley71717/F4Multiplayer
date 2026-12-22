@@ -238,6 +238,102 @@ namespace StageLog
 		bool                    begun = false;
 	};
 
+	// A stage done here within moments of a friend's stage being set here (QuestSync's SCRIPT_REACTION_WINDOW) is either that
+	// stage's script going on, which every game does by itself, or this player's own next step, which the friends must hear
+	// of. Both look the same here. The friends tell them apart: the game the friend's stage came from ran its script too, and
+	// reports what it set. So such a stage is held for ANSWER, and reported if nobody else had it by then. Not where the
+	// friends have the quest at a stage past the one set here: their script went another way than ours, or their play went
+	// on. Nor where a scene of the quest played here since: this game's copy of a scene can end long before theirs, which
+	// would take them past their own. Stages done while one is held wait behind it, since a quest's go out in order.
+	class QuickSteps
+	{
+	public:
+		static constexpr auto        ANSWER = std::chrono::seconds(5);
+		static constexpr std::size_t MAX_TOLD = 16384;  // stages in all, as Queue::MAX_WAITING
+
+		// The friends have this stage, live or in the session's list.
+		void Told(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (tolds < MAX_TOLD && quests[a_quest].told.insert(a_stage).second) {  // past it a script's stage can go out as ours, which the server ignores
+				++tolds;
+			}
+		}
+		// A friend's stage was set here.
+		void Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			auto& quest = quests[a_quest];
+			quest.last = a_stage;
+			quest.scene = false;
+		}
+		// A scene of the quest plays here, moments after a friend's stage was set.
+		void SceneSeen(std::uint32_t a_quest) { quests[a_quest].scene = true; }
+
+		[[nodiscard]] bool Has(std::uint32_t a_quest) const
+		{
+			const auto it = quests.find(a_quest);
+			return it != quests.end() && !it->second.held.empty();
+		}
+
+		// a_fresh: the quest's stages done here since the last look. a_reaction: moments after a friend's. The ones to report now.
+		[[nodiscard]] Stages Step(std::uint32_t a_quest, Stages a_fresh, bool a_reaction, Clock::time_point a_now)
+		{
+			const auto it = quests.find(a_quest);
+			if (it == quests.end()) {
+				return a_reaction ? Stages{} : a_fresh;
+			}
+			auto& quest = it->second;
+			if (!a_reaction && quest.held.empty()) {
+				return a_fresh;
+			}
+			for (const auto stage : a_fresh) {
+				quest.held.push_back({ stage, quest.last, !a_reaction, quest.scene });
+			}
+			if (!a_fresh.empty() && a_reaction) {
+				quest.due = a_now + ANSWER;
+			}
+			// One a friend has too is answered: it is the script's. With nothing else in doubt, the rest needn't wait.
+			std::erase_if(quest.held, [&](const Held& a_held) { return !a_held.own && quest.told.contains(a_held.stage); });
+			const bool doubt = std::ranges::any_of(quest.held, [](const Held& a_held) { return !a_held.own; });
+			if (a_reaction || (doubt && a_now < quest.due)) {
+				return {};
+			}
+			Stages out;
+			for (const auto& held : quest.held) {
+				if (held.own || (!held.scene && quest.told.upper_bound(held.after) == quest.told.end())) {
+					Insert(out, held.stage);
+				}
+			}
+			quest.held.clear();
+			return out;
+		}
+
+		void Clear()
+		{
+			quests.clear();
+			tolds = 0;
+		}
+
+	private:
+		struct Held
+		{
+			std::uint16_t stage = 0;
+			std::uint16_t after = 0;      // the friend's stage set here before it
+			bool          own = false;    // done past the moments after it: this player's, only waiting its turn
+			bool          scene = false;  // a scene of the quest played here in between
+		};
+		struct Quest
+		{
+			std::set<std::uint16_t> told;
+			std::vector<Held>       held;
+			Clock::time_point       due{};
+			std::uint16_t           last = 0;
+			bool                    scene = false;
+		};
+
+		std::map<std::uint32_t, Quest> quests;
+		std::size_t                    tolds = 0;
+	};
+
 	// What a quest in this game says about the stages waiting for it.
 	enum class Quest
 	{
