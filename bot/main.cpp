@@ -11,6 +11,8 @@
 //           [--voice-silence 1]  (talks: Steam voice packets holding 100 ms of silence, 10 a second)
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
 //           [--quest QUESTHEX:STAGE] [--story-move QUESTHEX:SOURCEHEX]  (reports a stage once welcomed; says a scene or a line of that quest took the bot to where it stands)
+//           [--run-stage QUESTHEX:STAGE]  (reports that stage of the first run of that repeatable quest it is told of, 2 s after)
+//           [--run-again QUESTHEX:STAGE]  (15 s after that stage of the second run it was told of, gives the job itself, with the first run's picks)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -150,6 +152,11 @@ int main(int argc, char* argv[])
 	std::uint32_t pickupRef = 0;      // report picking up this world item once welcomed
 	Protocol::RefState doorState;     // report this door state once welcomed (refId 0 = none)
 	Protocol::QuestStage questStage;  // report this quest stage once welcomed (quest 0 = none)
+	Protocol::QuestStage runStage;    // report this stage of the first run told of that repeatable quest (quest 0 = none)
+	Protocol::QuestStage runAgain;    // after this stage of the second run told of, give the job with the first one's picks (quest 0 = none)
+	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
+	std::optional<std::chrono::steady_clock::time_point> runStageAt;
+	std::optional<std::chrono::steady_clock::time_point> runAgainAt;
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -223,6 +230,11 @@ int main(int argc, char* argv[])
 			// quest:stage, hex:decimal
 			const auto colon = value.find(':');
 			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), questStage.quest, 16) && ParseNumber(value.substr(colon + 1), questStage.stage);
+		} else if (key == "--run-stage" || key == "--run-again") {
+			// quest:stage, hex:decimal
+			auto&      wanted = key == "--run-stage" ? runStage : runAgain;
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), wanted.quest, 16) && ParseNumber(value.substr(colon + 1), wanted.stage);
 		} else if (key == "--story-move") {
 			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
 			const auto colon = value.find(':');
@@ -542,6 +554,36 @@ int main(int argc, char* argv[])
 									  << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kRadiantStarted:
+						if (const auto msg = Protocol::DecodeRadiantStart(data)) {
+							std::string fills;
+							for (const auto& fill : msg->fills) {
+								fills += std::format(" {}={:08X}", fill.alias, fill.form);
+							}
+							std::string stages;
+							for (const auto stage : msg->stages) {
+								stages += std::format(" {}", stage);
+							}
+							const bool known = std::ranges::any_of(runs, [&](const auto& run) { return run.quest == msg->quest && run.playerId == msg->playerId && run.serial == msg->serial; });
+							std::cout << std::format("job {:08X} run {}/{}{}: picks{}; stages{}", msg->quest, msg->playerId, msg->serial, known ? " again" : "", fills, stages) << std::endl;
+							if (!known) {
+								runs.push_back(*msg);
+								if (msg->quest == runStage.quest && !runStageAt) {
+									runStageAt = Clock::now() + std::chrono::seconds(2);
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kRadiantStage:
+						if (const auto msg = Protocol::DecodeRadiantStage(data)) {
+							std::cout << std::format("job {:08X} run {}/{} stage {} by player {}", msg->quest, msg->origin, msg->serial, msg->stage, msg->playerId) << std::endl;
+							std::vector<Protocol::RadiantStart> ofIt;
+							std::ranges::copy_if(runs, std::back_inserter(ofIt), [&](const auto& run) { return run.quest == msg->quest; });
+							if (msg->quest == runAgain.quest && msg->stage == runAgain.stage && ofIt.size() == 2 && ofIt[1].playerId == msg->origin && ofIt[1].serial == msg->serial) {
+								runAgainAt = Clock::now() + std::chrono::seconds(15);
+							}
+						}
+						break;
 					case Protocol::MessageType::kStoryMove:
 						if (const auto msg = Protocol::DecodeStoryMove(data)) {
 							std::cout << std::format("story move: player {} source {:x} step {}", msg->playerId, msg->source, static_cast<int>(msg->step)) << std::endl;
@@ -725,6 +767,24 @@ int main(int argc, char* argv[])
 			storyMove.z = cz;
 			Net::Send(peer, Protocol::Encode(storyMove, Protocol::MessageType::kReportStoryMove), true);
 			std::cout << "story move landed" << std::endl;
+		}
+
+		if (welcomed && runStageAt && now >= *runStageAt) {
+			runStageAt.reset();
+			const auto run = std::ranges::find(runs, runStage.quest, &Protocol::RadiantStart::quest);
+			Net::Send(peer, Protocol::Encode(Protocol::RadiantStage{ 0, run->quest, run->playerId, run->serial, runStage.stage }, Protocol::MessageType::kReportRadiantStage), true);
+			std::cout << std::format("job {:08X} run {}/{}: stage {} reported", run->quest, run->playerId, run->serial, runStage.stage) << std::endl;
+			runStage.quest = 0;
+		}
+		if (welcomed && runAgainAt && now >= *runAgainAt) {
+			runAgainAt.reset();
+			auto start = *std::ranges::find(runs, runAgain.quest, &Protocol::RadiantStart::quest);
+			start.playerId = 0;
+			start.serial = 1;
+			start.stages.clear();
+			Net::Send(peer, Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart), true);
+			std::cout << std::format("job {:08X}: given by the bot with the first run's picks", start.quest) << std::endl;
+			runAgain.quest = 0;
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change

@@ -695,6 +695,6 @@ namespace StoryShare
 			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : entry.state == State::kOver ? over : differs);
 		}
 		return std::format("stories: plan={} count={} shared={} pending={} differs={} over={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
-			differs, over, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut) + "\n" + StoryHandOver::Describe();
+			differs, over, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut) + " " + StoryHandOver::Describe();
 	}
 }
