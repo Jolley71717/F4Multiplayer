@@ -6081,7 +6081,11 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   sent (WorldSync.cpp); for the taker's, drop the `!a_byPlayer` test in `DamageTakenMult`.
 - Downed and revive (src/game/Downed.cpp): with friends in the session, the player's base form gets
   the essential flag (set directly, so it isn't recorded for the save, and cleared before every
-  save). The reference's own essential setting outweighs the base form's: a script's `Actor.SetEssential` puts it in
+  save). The game's IsEssential condition (id 2203930, +5A3090) says no about our player
+  to a magic effect that asks for an essential actor (`DownRules::EssentialAnswer`, a hook on its entry in the script function
+  table; `MarkEssentialTests` marks those conditions at load). The base game has one, a Stimpak's hidden companion effect,
+  which took all our player's radiation in a session (GitHub #1073). Everything else keeps the engine's yes: the criticals and
+  self-destructs that spare an essential actor, and the bleed-out's idles. The reference's own essential setting outweighs the base form's: a script's `Actor.SetEssential` puts it in
   `ExtraEssentialProtected` (+0x18: 0 none, 1 essential, 2 not), which the engine reads first when it works the flag
   out, every frame and on every kill. DiMA's memories (Far Harbor, `MQ04Script.EnterVR`) set the player essential going
   in and not essential coming out, by any way out, and leave that "not essential" on the player, kept in every save after

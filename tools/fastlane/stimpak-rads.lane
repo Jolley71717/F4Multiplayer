@@ -1,0 +1,36 @@
+# A Stimpak leaves the player's radiation alone while a friend is in the session (GitHub #1073). Its hidden "Remove
+# Radiation" (200 rads a second for 5 s) works on whoever is essential, and downed mode makes the player essential.
+# About a minute.
+#   tools\fastlane.ps1 stimpak-rads
+# Stand anywhere in a save. Forms: 00023736 a Stimpak, 00023742 RadAway, 2E1 the Rads actor value.
+title a Stimpak heals and leaves the radiation, with a friend in the session
+
+step stimpak
+bot friend
+wait until server 'server: player [0-9]+ joined' 15 -- a friend is in the session
+need game
+wait 5
+dev rules
+expect reply 'downed: essential=true' -- downed mode has the player essential
+dev console 'player.modav rads 300' -- radiation (set-up)
+dev console 'player.damageav health 60' -- a wound (set-up)
+dev console 'player.additem 00023736 1' -- a Stimpak (set-up)
+wait 2
+dev av 14 2E1
+expect reply 'value=(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])\.' -- the player has the radiation
+dev console 'player.equipitem 00023736' -- the Stimpak used
+wait 8
+dev av 14 2E1
+expect reply 'value=(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])\.' -- and still has it after the Stimpak
+dev rules
+expect reply 'essentialAnswers=[1-9]' -- the Stimpak asked whether the player is essential, and was told no
+expect reply 'essentialTests=[1-9]' -- its condition was marked at load
+
+step radaway
+need game
+dev console 'player.additem 00023742 1' -- RadAway (set-up)
+wait 1
+dev console 'player.equipitem 00023742' -- RadAway used
+wait 8
+dev av 14 2E1
+expect reply ' value=([0-9]|[0-9][0-9]|1[0-9][0-9])\.' -- RadAway still takes radiation (300)
