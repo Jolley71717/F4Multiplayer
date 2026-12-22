@@ -34,7 +34,8 @@ expect engine FFB07101 3d != true -- no second bird beside ours (the friend's ha
 
 step gets-off
 need game
-expect engine $BIRD z > 4030 240 -- our bird is up at the height of the Prydwen's dock (it passes far below it once)
+expect engine $BIRD x > 55185 240 -- our bird is as far east as the Prydwen's dock, still circling far below it
+expect engine $BIRD z > 4030 90 -- and up at the dock's height
 wait 40
 expect engine $BIRD x > 55185 -- and stands at the dock
 dev rideseat $RIDER
