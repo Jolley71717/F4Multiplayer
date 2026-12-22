@@ -417,7 +417,7 @@ ws_copy_of() { dc "$1" "wspower copies" | grep -oE "[0-9A-F]{8}(\s\(not loaded\)
 
 # ---- the verdict -----------------------------------------------------------------------------------------------------------------
 # verdict YES|NO|VOID <why>: the last line of every repro script. The run's end steps (on_end) run first and its watchers stop
-verdict() { _repro_finish; say "REPRO: $1 - $2"; say "logs and notes: $REPRO_OUT"; [ "$1" = VOID ] && exit 2; exit 0; }
+verdict() { _repro_finish; say "REPRO: $1 - $2"; say "logs and notes: $REPRO_OUT"; [ "$1" = VOID ] && exit 2; [ "$1" = YES ] && exit "${REPRO_YES_EXIT:-0}"; exit 0; }   # REPRO_YES_EXIT=1: a plan's `expect exit 0` fails on YES
 # need_session: both games answer and are joined; VOID otherwise
 need_session() {
 	local h v; h=$(dc host 'net status'); v=$(dc vm 'net status')
