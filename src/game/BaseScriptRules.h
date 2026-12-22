@@ -61,3 +61,43 @@ namespace BaseScriptRules
 		return any;
 	}
 }
+
+// What a press of a built activator runs, judged from the scripts its base carries, for sharing the press (BuiltUse). A
+// press is pressed again in the builder's game by the presser's stand-in, so it must act only on the piece, its linked
+// refs or the world, never on whoever pressed it. A copy isn't blocked, so the presser's own game already ran the copy's
+// scripts for its own player.
+namespace BaseScriptRules
+{
+	// The scripts whose OnActivate (read in the game's script sources) acts only on the piece or the world, or does
+	// nothing at all for anyone but the player, so pressing them again with a stand-in gives that stand-in nothing and
+	// shows nothing. Any script not here, a mod's included, may act on whoever pressed it, so a press of its piece is each
+	// player's own (sending nothing is the safe side).
+	inline constexpr std::string_view WORLD_ONLY[] = {
+		"Default1StateActivator",             // plays an animation on itself (a bell, a speaker, the Vault gear door)
+		"Default2StateActivator",             // toggles its own open state (a display case)
+		"WorkshopSendEventOnActivateScript",  // sends a story event at its location (a bell calls the settlers)
+		"WorkshopLightboxScript",             // cycles its own colour (a lightbox, a cycling bulb)
+		"WorkshopPoweredSpeakerScript",       // no OnActivate (the speaker's tone is its terminal's)
+		"NukaColaMachineScript",              // plays its open or close animation, nothing more (an empty machine)
+		"DefaultBlockActivationOnLoad",       // only traces (a logic gate, which blocks its own activation)
+		"WorkshopObjectScript",               // the bookkeeping script, which acts only when the player presses
+		"DLC05:DLC05WorkshopElevatorScript",  // no OnActivate (the car blocks its own activation)
+		"DefaultSetPlayerOnElevator",         // no OnActivate (trigger enter and leave only)
+		"DLC05:DLC05WorkshopJunkMortar",      // no OnActivate (it fires on power)
+		"DLC04:DLC04_AnimatronicControlOTScript",  // plays an animation, and only when the player presses
+		"DLC05:DLC05WorkshopElevatorButtonScript",  // sends its elevator to a floor (a part the car's script places, BuiltWant::kPart)
+	};
+
+	// Whether a press of an activator whose base carries a_names may act on whoever pressed it, which is so when some script on it isn't
+	// one of WORLD_ONLY. A base with no scripts acts by the engine alone.
+	template <class Names>
+	[[nodiscard]] constexpr bool MayActOnPresser(const Names& a_names)
+	{
+		for (const auto& name : a_names) {
+			if (!ScriptNames::Find(WORLD_ONLY, name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+}

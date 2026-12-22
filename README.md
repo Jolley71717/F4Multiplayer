@@ -15,7 +15,7 @@ That doesn't mean it's thrown together. Every change goes through the same steps
 - About 4,000 automated tests run on every build. They include the real server with simulated players, and the loot rules run against a simulated game.
 - Every pull request gets a separate code review before it merges, and any new commit means a new review.
 - The same in-game test runs again to prove the fix. The test players walk, fight and open doors with real inputs. Nobody gets teleported to make a test pass.
-- Releases go out as a test build first and have to pass a scripted run of the whole mod on both PCs, about 300 checks. Bigger releases also have to survive a 90-minute session.
+- Releases go out as a test build first and have to pass a scripted run of the whole mod on both PCs, about 300 checks. Bigger releases have to pass it twice in a row.
 
 All of it is public here: the code, every change and its review in the pull requests, and a [design document](docs/DESIGN.md) that explains how each part syncs and why. Over 700 changes have gone through this so far. If something breaks, the [bug form](https://github.com/Jolley71717/F4Multiplayer/issues/new/choose) is the quickest way to get it fixed. The Nexus page carries the same section.
 

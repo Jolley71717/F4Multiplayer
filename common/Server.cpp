@@ -397,6 +397,7 @@ namespace
 		// answered closed and their moves at storage another game keeps refused.
 		std::uint32_t              worldAsked = 0;
 		bool                       storageSettled = true;
+		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
 		std::vector<std::uint8_t>  waitingHello;
@@ -739,7 +740,8 @@ void Server::Run()
 	// again from the table when a session is read.
 	std::set<WorkshopStore::Key>                          builtHolders;
 	// What the session has in each of those pieces (common/BuiltStock.h): the most another player's take at a copy of one
-	// can be. Made again from the table when a session is read.
+	// can be, and what a piece machines moved things in holds. Made again from the table when a session is read, and from
+	// the file's own record of the latter.
 	BuiltStock                                            builtStock;
 	std::uint32_t                                         builtHoldersRefused = 0;     // moves at a built piece not numbered, refused (takeContainerChange)
 	std::uint32_t                                         builtHoldersUnanswered = 0;  // ...past the refusals' budget: not answered
@@ -987,6 +989,10 @@ void Server::Run()
 					builtHolders.insert({ change.change.builder, change.change.container });
 				}
 			}
+			for (const auto& contents : saved->builtContents) {
+				builtStock.Restore(contents);  // (over what the numbered changes there add up to)
+				builtHolders.insert({ contents.builder, contents.refId });
+			}
 			for (std::size_t i = 0; i < saved->pickedUp.size(); ++i) {
 				pickedUp.emplace(saved->pickedUp[i], i < saved->pickers.size() ? saved->pickers[i] : 0);
 			}
@@ -1136,6 +1142,11 @@ void Server::Run()
 			snapshot.rollLives.push_back({ ref, lives });
 		}
 		std::ranges::sort(snapshot.rollLives, {}, &Protocol::RollLife::refId);
+		for (const auto& piece : builtStock.Summed()) {
+			for (auto& contents : builtStock.Packets(piece, piece.first, static_cast<std::uint32_t>(containerChanges.size()))) {
+				snapshot.builtContents.push_back(std::move(contents));
+			}
+		}
 		snapshot.npcLevel = sessionLevel;
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
@@ -1492,10 +1503,13 @@ void Server::Run()
 	};
 	// A numbered change as a_to's game is told it: a built holder's key as WorkshopStore::BuilderFor names it to them (their
 	// own piece in the world they play as their own player id). Anything else as it is.
+	const auto builderFor = [&](const WorkshopStore::Key& a_key, const Player& a_to) {
+		return workshop.BuilderFor(a_key, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+	};
 	const auto containerChangeFor = [&](const Protocol::IndexedContainerChange& a_change, const Player& a_to) {
 		auto out = a_change;
 		if (Protocol::IsBuiltHolder(out.change)) {
-			out.change.builder = workshop.BuilderFor({ out.change.builder, out.change.container }, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+			out.change.builder = builderFor({ out.change.builder, out.change.container }, a_to);
 		}
 		return out;
 	};
@@ -1627,6 +1641,17 @@ void Server::Run()
 			send(a_to, Protocol::Encode(world), true);
 			offset += Protocol::WORLD_STATE_CHUNK;
 		} while (offset < longest);
+		// What the pieces machines moved things in hold: the changes above don't add up to it (BuiltStock). To their builder's
+		// game too, which finds out whether its own piece holds less (LootSync's Overtold).
+		if (receiver != players.end()) {
+			for (const auto& piece : builtStock.Summed()) {
+				if (const auto builder = builderFor(piece, receiver->second); builder != Protocol::BUILT_ELSEWHERE) {
+					for (const auto& contents : builtStock.Packets(piece, builder, static_cast<std::uint32_t>(containerChanges.size()), receiver->second.containersHeard)) {
+						send(a_to, Protocol::Encode(contents), true);
+					}
+				}
+			}
+		}
 		// Wrecks as they are, with nobody named: the receiver sets none of them off.
 		Protocol::Destructions wrecks;
 		for (const auto& [id, destruction] : destructions) {
@@ -3243,6 +3268,35 @@ void Server::Run()
 		answerDamage(answer->playerId, out);
 	};
 
+	// Changes at the sender's own built containers that are never numbered (BuiltStock::Sum), their builders the session's
+	// keys: what each piece then has goes to every game but the sender's, which made them.
+	const auto sumBuilt = [&](const Player& a_player, std::span<const Protocol::ContainerChange> a_changes) {
+		std::map<WorkshopStore::Key, std::map<std::uint32_t, std::int32_t>> now;  // (an item changed twice: the last count)
+		for (const auto& change : a_changes) {
+			if (const auto has = builtStock.Sum(change)) {
+				now[{ change.builder, change.container }][change.item] = *has;
+			}
+		}
+		for (const auto& [piece, items] : now) {
+			builtHolders.insert(piece);  // a scrap of the piece empties it (builtGone)
+			touched();
+			Protocol::BuiltContents contents{ 0, piece.second, static_cast<std::uint32_t>(containerChanges.size()), false, 0, {} };
+			for (const auto& [item, count] : items) {
+				contents.items.push_back({ item, count });
+			}
+			for (const auto& [key, other] : players) {
+				if (other.id == a_player.id || !other.welcomed || other.worldStateOwed || !other.waitingHello.empty()) {
+					continue;  // (one owed the world state gets all of it with that)
+				}
+				contents.builder = builderFor(piece, other);
+				contents.heard = other.containersHeard;
+				if (contents.builder != Protocol::BUILT_ELSEWHERE) {
+					send(key, Protocol::Encode(contents), true);
+				}
+			}
+		}
+	};
+
 	// Container changes are numbered and echoed to their sender too, so every player knows exactly
 	// which of them its world contains (see Protocol::WorldRequest).
 	// A player's container change, numbered (and sent to every game) if it may be. a_late: a move at storage another game
@@ -3377,10 +3431,17 @@ void Server::Run()
 		default:
 			break;
 		}
-		if (!allowed || containerChanges.size() >= maxWorldEntries) {
-			if (checked || built) {
+		// The builder's own move at their own piece past the session's table or their share of it: it is made in the piece, and
+		// their game never needs it told back, so it is summed as a machine's is. A friend can't take what they took.
+		const auto notNumbered = [&] {
+			if (built && sent->builder == a_player.id) {
+				sumBuilt(a_player, std::span{ &*change, 1 });
+			} else if (checked || built) {
 				refuse(Protocol::StorageReason::kCantHold);
 			}
+		};
+		if (containerChanges.size() >= maxWorldEntries) {
+			notNumbered();
 			return;
 		}
 		// Their share of the session's table, by player ID (saved with the session) and by budget (this run).
@@ -3389,15 +3450,11 @@ void Server::Run()
 			if (!std::exchange(budgetOf(a_player).shareLogged[kContainers], true)) {
 				log(std::format("server: player {} has made {} container changes this session, their share; no more of theirs are kept", a_player.id, containersAuthored[a_player.id]));
 			}
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			notNumbered();
 			return;
 		}
 		if (!withinShare(a_player, kContainers)) {
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			notNumbered();
 			return;
 		}
 		++containersAuthored[a_player.id];
@@ -3429,6 +3486,28 @@ void Server::Run()
 
 	const auto handleContainer = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		takeContainerChange(a_player, a_player.welcomed ? Protocol::DecodeContainerChange(a_data) : std::nullopt, false);
+	};
+
+	// What the sender's machines moved in containers of their own (Protocol::MachineMoves). Never refused: past the event
+	// budget what came out is counted all the same (or a friend could take it again), and what went in is let go.
+	const auto handleMachineMoves = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		const bool allowed = allowEvent(a_player);
+		const auto moves = Protocol::DecodeMachineMoves(a_data);
+		if (!moves) {
+			return;
+		}
+		std::vector<Protocol::ContainerChange> changes;
+		for (const auto& move : moves->moves) {
+			Protocol::ContainerChange change{ move.refId, move.item, move.count, a_player.id };
+			change.builder = builtHolderKey(a_player, change);
+			if (change.builder != 0 && (allowed || change.count < 0)) {  // (0: the session keeps no such piece)
+				changes.push_back(change);
+			}
+		}
+		sumBuilt(a_player, changes);
 	};
 
 	// A built piece the session's loot named (builtHolders) leaves the session's building, whichever way: its builder's
@@ -5474,7 +5553,52 @@ void Server::Run()
 			return;
 		}
 		activation->playerId = a_player.id;
-		broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+		if (!Protocol::IsRuntimeRef(activation->refId)) {
+			broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+			return;
+		}
+		// A press on a copy of someone's built piece (src/game/BuiltUse.h), named by the key the session keeps the piece
+		// under: to the builder's game alone, which presses its own piece. Never one of the sender's own (their game uses
+		// it itself), one the session doesn't keep as built, or one of another world of the builder's (WorkshopStore::
+		// BuilderFor names it so to them: their game has nothing of it).
+		const auto key = activation->builder;
+		if (key == Protocol::BUILT_ELSEWHERE || WorkshopStore::PlayerOf(key) == a_player.id || !workshop.Built().contains({ key, activation->refId })) {
+			return;
+		}
+		Player* const builder = playerById(WorkshopStore::PlayerOf(key));
+		if (!builder || !builder->welcomed) {
+			return;
+		}
+		activation->builder = workshop.BuilderFor({ key, activation->refId }, builder->id, builder->characterKnown ? drops.CharacterOf(builder->id) : 0);
+		if (activation->builder != builder->id) {
+			return;
+		}
+		send(builder->key, Protocol::Encode(*activation, Protocol::MessageType::kActivation), true);
+	};
+
+	// The open state of a player's own switches and built doors: passed on as theirs, and not kept (their game sends all of
+	// them again when someone joins, and now and then). Their copies in each other game are set so (src/game/BuiltUse.h).
+	const auto handleBuiltStates = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto states = Protocol::DecodeBuiltStates(a_data);
+		if (!states) {
+			return;
+		}
+		relayOwnPieces(a_player, *states, Protocol::MessageType::kBuiltStates);
+	};
+
+	// The animation a player's own built machines were last given: passed on as theirs, and not kept, as their states are.
+	const auto handleBuiltAnims = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto anims = Protocol::DecodeBuiltAnims(a_data);
+		if (!anims) {
+			return;
+		}
+		relayOwnPieces(a_player, *anims, Protocol::MessageType::kBuiltAnims);
 	};
 
 	// A loose object in the player's hands (ObjectMovers: the first grab wins). Refused, they are told who holds it, so
@@ -6579,6 +6703,7 @@ void Server::Run()
 		}
 		switch (type) {
 		case MessageType::kHello:
+			a_player.containersHeard = 0;
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
 				break;
@@ -6624,6 +6749,7 @@ void Server::Run()
 			handleDamageAnswer(a_player, a_data);
 			break;
 		case MessageType::kReportContainer:
+			++a_player.containersHeard;
 			handleContainer(a_player, a_data);
 			break;
 		case MessageType::kReportStorage:
@@ -6706,6 +6832,15 @@ void Server::Run()
 			break;
 		case MessageType::kReportWorkshopPower:
 			handleWorkshopPower(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltStates:
+			handleBuiltStates(a_player, a_data);
+			break;
+		case MessageType::kReportMachineMoves:
+			handleMachineMoves(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltAnims:
+			handleBuiltAnims(a_player, a_data);
 			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);

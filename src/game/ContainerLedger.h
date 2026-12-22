@@ -364,6 +364,51 @@ namespace ContainerLedger
 				reports.pop_front();
 			}
 			reports.push_back({ a_change, world, 0, a_player });
+			anyUnsent = true;
+		}
+
+		// We say hello on a new connection: what we sent on the last one is no longer on its way. The server read it (and
+		// numbered it, summed it or refused it) or it was lost. What waits to be sent still does.
+		void OnHello()
+		{
+			sent = 0;
+			for (auto& report : reports) {
+				if (report.sent != UNSENT) {
+					report.sent = SETTLED;
+				}
+			}
+		}
+
+		// A container change of ours goes to the server now. The server counts them as it reads them, from our hello on
+		// (Protocol::BuiltContents::heard).
+		void Sent(const Protocol::ContainerChange& a_change)
+		{
+			++sent;
+			if (const auto it = std::ranges::find_if(reports, [&](const Report& a_report) { return a_report.sent == UNSENT && a_report.change == a_change; }); it != reports.end()) {
+				it->sent = sent;
+			}
+		}
+
+		// Whether a report of ours has yet to be sent, or to be known dropped (AllSent).
+		[[nodiscard]] bool AnyUnsent() const { return anyUnsent; }
+
+		// Everything of ours that waited has been sent: a report still unsent was let go on the way (the link was down too
+		// long, another server was chosen) and never goes. Returns those at pieces our player built, made in the world we have.
+		std::vector<Protocol::ContainerChange> AllSent()
+		{
+			std::vector<Protocol::ContainerChange> dropped;
+			if (!std::exchange(anyUnsent, false)) {
+				return dropped;
+			}
+			for (auto& report : reports) {
+				if (report.sent == UNSENT) {
+					report.sent = SETTLED;
+					if (AtOurPiece(report)) {
+						dropped.push_back(report.change);
+					}
+				}
+			}
+			return dropped;
 		}
 
 		// A report of ours the server refused (it was never numbered): forgotten. True when it was made in the world we have now.
@@ -453,6 +498,20 @@ namespace ContainerLedger
 			return out;
 		}
 
+		// Our moves at a_ref, a piece our player built, made in the world we have, that the server hadn't read when it had
+		// read a_heard container changes of ours on this connection: still to be sent, or on their way. (One it had read is in
+		// what it says the piece holds, numbered or summed, or was refused.)
+		[[nodiscard]] std::vector<Protocol::ContainerChange> UnheardAt(std::uint32_t a_ref, std::uint32_t a_heard) const
+		{
+			std::vector<Protocol::ContainerChange> out;
+			for (const auto& report : reports) {
+				if (AtOurPiece(report) && report.change.container == a_ref && report.sent != SETTLED && (report.sent == UNSENT || report.sent > a_heard)) {
+					out.push_back(report.change);
+				}
+			}
+			return out;
+		}
+
 		// Each of those moves' back (FriendBeforeOurs), in the order Ahead gave them.
 		void SetBacks(std::uint32_t a_container, std::uint32_t a_item, std::span<const std::int64_t> a_backs)
 		{
@@ -504,13 +563,22 @@ namespace ContainerLedger
 			return made;
 		}
 
+		static constexpr std::uint32_t UNSENT = 0;
+		static constexpr std::uint32_t SETTLED = 0xFFFFFFFF;  // sent on an earlier connection, or never to be sent
+
 		struct Report
 		{
 			Protocol::ContainerChange change;
 			std::uint32_t             world = 0;
 			std::int64_t              back = 0;       // OwnAhead::back
 			bool                      player = true;  // OwnAhead::player
+			std::uint32_t             sent = UNSENT;  // or which container change of ours on this connection it was, from 1
 		};
+
+		[[nodiscard]] bool AtOurPiece(const Report& a_report) const
+		{
+			return a_report.world == world && a_report.change.builder != 0 && ownIds.contains(a_report.change.builder);
+		}
 
 		[[nodiscard]] bool Matches(const Report& a_report, std::uint32_t a_container, std::uint32_t a_item) const
 		{
@@ -521,6 +589,8 @@ namespace ContainerLedger
 		std::uint64_t                     session = 0;
 		std::uint32_t                     world = 0;  // which world (counted by loads) our game has now
 		std::deque<Report>                reports;    // ours, oldest first, not yet back
+		std::uint32_t                     sent = 0;   // container changes of ours sent on this connection
+		bool                              anyUnsent = false;
 		std::unordered_set<std::uint32_t> ownIds;  // a reconnect normally gets the old ID back, but not while the server still holds the old connection
 		Ledger                            ledger;
 		DupWatch                          dups;

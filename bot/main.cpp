@@ -24,15 +24,23 @@
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
 //           [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recorded path instead of the circle,
 //                               Replay.h; with offset, moved so it starts at --x --y --z)
+//           [--take-back ITEMHEX:COUNT:SECONDS]  (that long after hearing of COUNT of the item put in a container a player
+//           built, asks to take them all out again, as a friend whose copy still showed them would)
 //           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
 //                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
 //                               ITEM is a base in hex or core:HEX; FrameArgs.h)
+//           [--press-built BASEHEX:open|closed|press:SECONDS[,...]]  (presses a piece another player built, that long after
+//                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
+//           [--own-piece BASEHEX:BENCHHEX:X:Y:Z[:MOVE_SECONDS:MOVE_X:SCRAP_SECONDS]]  (a powered piece this bot built at that offset from its place, moved and
+//                               scrapped that long after the welcome; prints the presses on it it hears; OwnPiece.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
 // Exit codes: 0 ok, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out.
 
+#include "BuiltPress.h"
+#include "OwnPiece.h"
 #include "FrameArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
@@ -124,6 +132,18 @@ int main(int argc, char* argv[])
 	std::optional<FrameArgs::Frame>                frame;
 	std::optional<std::vector<Protocol::LentItem>> frameKit;
 	std::optional<FrameArgs::LaterKit>             frameKitLater;
+	std::optional<OwnPiece::Piece>                       ownPiece;  // --own-piece: a piece this bot built
+	std::optional<std::chrono::steady_clock::time_point> ownPieceAt;   // when it was reported
+	bool                                                 ownPieceMoved = false, ownPieceScrapped = false;
+	// --press-built: presses on pieces others built, and when each is due once its piece is heard of (BuiltPress.h)
+	struct DuePress
+	{
+		BuiltPress::Press                                    press;
+		Protocol::Activation                                 say;
+		std::optional<std::chrono::steady_clock::time_point> at;
+		bool                                                 done = false;
+	};
+	std::vector<DuePress> builtPresses;
 	std::optional<std::chrono::steady_clock::time_point> frameSharedAt;  // when the frame went, for the later kit
 	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it twice a second while standing
 	int           statusHealth = 100;
@@ -165,6 +185,12 @@ int main(int argc, char* argv[])
 	std::uint32_t lootContainer = 0;  // take lootCount of lootItem from this container once welcomed
 	std::uint32_t lootItem = 0;
 	std::int32_t  lootCount = 0;
+	// --take-back: the item, how many and how long after the put; the container it went in and when, once heard.
+	std::uint32_t takeBackItem = 0;
+	std::int32_t  takeBackCount = 0;
+	int           takeBackAfter = 0;
+	std::optional<Protocol::ContainerChange>             takeBackFrom;
+	std::optional<std::chrono::steady_clock::time_point> takeBackHeard;
 	float         healthValue = 0;
 	Protocol::WorldRequest world;  // what our "world" already has (--session, --from)
 	// --flood: made-up references reported, one after another, from floodFrom on.
@@ -268,6 +294,13 @@ int main(int argc, char* argv[])
 			     ParseNumber(value.substr(0, first), lootContainer, 16) &&
 			     ParseNumber(value.substr(first + 1, second - first - 1), lootItem, 16) &&
 			     ParseNumber(value.substr(second + 1), lootCount);
+		} else if (key == "--take-back") {
+			// item:count:seconds, hex:decimal:decimal
+			const auto first = value.find(':');
+			const auto second = value.find(':', first + 1);
+			ok = first != std::string_view::npos && second != std::string_view::npos && ParseNumber(value.substr(0, first), takeBackItem, 16) &&
+			     ParseNumber(value.substr(first + 1, second - first - 1), takeBackCount) && ParseNumber(value.substr(second + 1), takeBackAfter) && takeBackItem != 0 &&
+			     takeBackCount > 0 && takeBackAfter >= 0;
 		} else if (key == "--health-ref") {
 			ok = ParseNumber(value, healthRef, 16);
 		} else if (key == "--health") {
@@ -344,6 +377,17 @@ int main(int argc, char* argv[])
 		} else if (key == "--frame-kit-later") {
 			frameKitLater = FrameArgs::ParseLaterKit(value);
 			ok = frameKitLater.has_value();
+		} else if (key == "--own-piece") {
+			ownPiece = OwnPiece::Parse(value);
+			ok = ownPiece.has_value();
+		} else if (key == "--press-built") {
+			if (const auto presses = BuiltPress::Parse(value)) {
+				for (const auto& press : *presses) {
+					builtPresses.push_back({ .press = press });
+				}
+			} else {
+				ok = false;
+			}
 		} else if (key == "--replay-loop") {
 			replayLoop = value == "1";
 		} else if (key == "--replay-offset") {
@@ -376,6 +420,19 @@ int main(int argc, char* argv[])
 	}
 
 	using Clock = std::chrono::steady_clock;
+	// A built piece heard of: the first of a --press-built's base is the one it presses, that many seconds from now.
+	const auto hearBuilt = [&](const Protocol::WorkshopItem& a_item) {
+		if (a_item.op != Protocol::WorkshopOp::kPlaced) {
+			return;
+		}
+		for (auto& due : builtPresses) {
+			if (!due.at && due.press.base == a_item.base) {
+				due.say = { .playerId = 0, .refId = a_item.refId, .builder = a_item.playerId, .want = due.press.want };
+				due.at = Clock::now() + std::chrono::seconds(due.press.seconds);
+				std::cout << std::format("built piece heard: player {} ref {:08X} base {:08X}", a_item.playerId, a_item.refId, a_item.base) << std::endl;
+			}
+		}
+	};
 	const auto start = Clock::now();
 	auto       nextSend = start;
 	auto       nextVoice = start;
@@ -410,6 +467,11 @@ int main(int argc, char* argv[])
 								hello.proof.assign(answer->begin(), answer->end());
 								Net::Send(peer, Protocol::Encode(hello), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kActivation:
+						if (const auto msg = Protocol::DecodeActivation(data); msg && ownPiece && msg->refId == OwnPiece::REF) {
+							std::cout << std::format("own piece pressed: by player {} want {} part {:08X}", msg->playerId, static_cast<int>(msg->want), msg->part) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kWelcome:
@@ -523,6 +585,22 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeIndexedContainerChange(data)) {
 							std::cout << "container changed #" << msg->index << " by player " << msg->playerId << ": " << std::hex << msg->change.container << " item "
 									  << msg->change.item << std::dec << " count " << msg->change.count << std::endl;
+							if (takeBackItem != 0 && !takeBackHeard && msg->change.item == takeBackItem && msg->change.count >= takeBackCount && Protocol::IsBuiltHolder(msg->change)) {
+								takeBackFrom = msg->change;
+								takeBackHeard = std::chrono::steady_clock::now();
+							}
+						}
+						break;
+					case Protocol::MessageType::kBuiltContents:
+						if (const auto msg = Protocol::DecodeBuiltContents(data)) {
+							for (const auto& stack : msg->items) {
+								std::cout << "built contents " << std::hex << msg->refId << ": item " << stack.item << std::dec << " now " << stack.count << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kStorageRefused:
+						if (const auto msg = Protocol::DecodeStorageRefusal(data)) {
+							std::cout << "container change refused: " << std::hex << msg->container << " item " << msg->item << std::dec << " count " << msg->count << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRefPickedUp:
@@ -677,6 +755,25 @@ int main(int argc, char* argv[])
 							std::cout << std::format("frame kit: player {} frame {:08X} pieces {}:{}", msg->playerId, msg->spawnId, pieces, items) << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kWorkshopItem:
+						if (const auto msg = Protocol::DecodeWorkshopItem(data)) {
+							hearBuilt(*msg);
+						}
+						break;
+					case Protocol::MessageType::kWorkshopItems:
+						if (const auto items = Protocol::DecodeWorkshopItems(data)) {
+							for (const auto& item : *items) {
+								hearBuilt(item);
+							}
+						}
+						break;
+					case Protocol::MessageType::kBuiltStates:
+						if (const auto msg = Protocol::DecodeBuiltStates(data)) {
+							for (const auto& entry : msg->entries) {
+								std::cout << std::format("built state: player {} ref {:08X} {}", msg->playerId, entry.refId, entry.open ? "open" : "closed") << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							std::cout << "player left: " << msg->playerId << std::endl;
@@ -715,6 +812,40 @@ int main(int argc, char* argv[])
 			continue;
 		}
 
+		if (welcomed && takeBackFrom && takeBackHeard && now - *takeBackHeard >= std::chrono::seconds(takeBackAfter)) {
+			const Protocol::ContainerChange take{ takeBackFrom->container, takeBackItem, -takeBackCount, takeBackFrom->builder };
+			std::cout << "asking for the " << takeBackCount << " of " << std::hex << takeBackItem << " put in " << take.container << std::dec << " back" << std::endl;
+			Net::Send(peer, Protocol::Encode(take, Protocol::MessageType::kReportContainer), true);
+			takeBackFrom.reset();
+		}
+		if (welcomed && ownPiece && !ownPieceAt) {
+			ownPieceAt = now;
+			ownPiece->x += cx;
+			ownPiece->y += cy;
+			ownPiece->z += cz;
+			Net::Send(peer, Protocol::Encode(ownPiece->Placed(), Protocol::MessageType::kReportWorkshopItem), true);
+			Net::Send(peer, Protocol::Encode(ownPiece->Powered(), Protocol::MessageType::kReportWorkshopPower), true);
+			std::cout << std::format("own piece built: ref {:08X} base {:08X}", OwnPiece::REF, ownPiece->base) << std::endl;
+		}
+		if (welcomed && ownPieceAt && ownPiece->scrapSeconds > 0) {
+			if (!ownPieceMoved && now - *ownPieceAt >= std::chrono::seconds(ownPiece->moveSeconds)) {
+				ownPieceMoved = true;
+				Net::Send(peer, Protocol::Encode(ownPiece->Moved(), Protocol::MessageType::kReportWorkshopItem), true);
+				std::cout << "own piece moved" << std::endl;
+			}
+			if (!ownPieceScrapped && now - *ownPieceAt >= std::chrono::seconds(ownPiece->scrapSeconds)) {
+				ownPieceScrapped = true;
+				Net::Send(peer, Protocol::Encode(ownPiece->Scrapped(), Protocol::MessageType::kReportWorkshopItem), true);
+				std::cout << "own piece scrapped" << std::endl;
+			}
+		}
+		for (auto& due : builtPresses) {
+			if (welcomed && !due.done && due.at && now >= *due.at) {
+				due.done = true;
+				Net::Send(peer, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
+				std::cout << std::format("pressed built: player {} ref {:08X} want {}", due.say.builder, due.say.refId, static_cast<int>(due.say.want)) << std::endl;
+			}
+		}
 		if (welcomed && storyLands && now >= *storyLands) {
 			storyLands.reset();
 			storyMove.step = Protocol::StoryStep::kLanded;
