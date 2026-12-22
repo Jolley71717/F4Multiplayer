@@ -8,6 +8,7 @@
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
 #include "game/CopyDown.h"
+#include "game/DownRules.h"
 #include "game/CopyWatch.h"
 #include "game/CreatureGait.h"
 #include "game/EffectHold.h"
@@ -54,7 +55,9 @@
 #include "game/SettlerCommand.h"
 #include "game/Spawns.h"
 #include "game/StandInRange.h"
+#include "game/TakeoverFight.h"
 #include "game/TalkOwner.h"
+#include "game/TalkReplay.h"
 #include "Text.h"
 #include "game/Story.h"
 #include "game/WeaponFire.h"
@@ -1052,8 +1055,8 @@ namespace NpcSync
 					}
 					downNow.erase(id);
 					// ... and the NPCs of a town's scene our game runs for the session (PlacedScenes): claimed as a
-					// conversation's speaker is, taken over if a friend's game ran them till now.
-					if ((Dialogue::Holds(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
+					// conversation's speaker is, taken over if a friend's game ran them till now. A scene's NPC only while it keeps its claim (SceneClaim.h).
+					if ((Dialogue::HoldsForClaim(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
 						holding.push_back(id);
 					}
 
@@ -3111,6 +3114,202 @@ namespace NpcSync
 				++it;
 			}
 		}
+
+		// A copy taken over mid-fight (TakeoverFight.h): its fight started at once, and its health regen held every frame until
+		// the engine has it in combat. By the NPC's session id, since when.
+		std::unordered_map<std::uint32_t, Clock::time_point> regenHolds;
+		std::uint32_t takeoverFights = 0;  // copies taken over mid-fight whose fight we started (+C46B90)
+		std::uint32_t regenHeld = 0, regenJoined = 0, regenRanOut = 0;  // regen holds begun / ended as its AI joined the fight / ran out
+
+		// What the mirror says of its fight, read before the takeover lets it go (StopMirroring).
+		TakeoverFight::Facts FightAtTakeover(std::uint32_t a_id, Clock::time_point a_now)
+		{
+			TakeoverFight::Facts facts;
+			const auto it = mirrors.find(a_id);
+			if (it == mirrors.end() || !it->second.registered || LoadedActor(a_id) != it->second.registered) {
+				return facts;
+			}
+			const auto actor = it->second.registered;
+			facts.mirrored = true;
+			facts.dead = actor->IsDead(false);
+			facts.weaponDrawn = !it->second.snapshots.empty() && (it->second.snapshots.back().state.flags & Protocol::kWeaponDrawn) != 0;
+			facts.foughtByUs = hold.FoughtLately(a_id, a_now);
+			return facts;
+		}
+
+		// The takeover of a copy in a fight (TakeoverFight.h), once its own AI runs (after StopMirroring): its fight started the way
+		// Papyrus's Actor.StartCombat does (+10FBD30 -> +C46B90, ID 2229207, with its own tests: neither dead, both with an AI
+		// process; one in a dialogue package (+C959B0, type 0x1C) only against the player), against the foe picked; its regen held
+		// from now (HoldRegen).
+		void StartTakeoverFight(std::uint32_t a_id, const TakeoverFight::Facts& a_fight, std::uint32_t a_oldRunner, Clock::time_point a_now)
+		{
+			if (!TakeoverFight::MidFight(a_fight)) {
+				return;
+			}
+			const auto actor = LoadedActor(a_id);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!actor || !player || actor->IsDead(false)) {
+				return;
+			}
+			regenHolds[a_id] = a_now;
+			++regenHeld;
+			const auto standInId = a_oldRunner != 0 ? RemotePlayers::ActorIdOf(a_oldRunner) : 0;
+			const auto standIn = standInId != 0 ? SaveGuard::LookUp<RE::Actor>(standInId) : nullptr;
+			// Near: up (a friend down waits for help, no foe to start a fight on), its 3D loaded, in the same interior cell or the
+			// same worldspace (a raw distance across an interior and the exterior means nothing), and within OLD_RUNNER_NEAR.
+			const auto sameSpace = [](RE::TESObjectCELL* a_a, RE::TESObjectCELL* a_b) {
+				if (!a_a || !a_b) {
+					return false;
+				}
+				if (a_a->IsInterior() || a_b->IsInterior()) {
+					return a_a == a_b;
+				}
+				return a_a->worldSpace != nullptr && a_a->worldSpace == a_b->worldSpace;
+			};
+			const bool standInNear = standIn && !standIn->IsDisabled() && standIn->Get3D() &&
+			                         !DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*standIn).lifeState)) &&
+			                         sameSpace(actor->GetParentCell(), standIn->GetParentCell()) &&
+			                         actor->data.location.GetDistance(standIn->data.location) <= TakeoverFight::OLD_RUNNER_NEAR;
+			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn), standInNear);
+			RE::Actor* target = foe == TakeoverFight::Foe::kOurPlayer ? player : foe == TakeoverFight::Foe::kOldRunner ? standIn : nullptr;
+			bool started = false;
+			using InDialoguePackage = bool (*)(RE::Actor*);
+			static REL::Relocation<InDialoguePackage> inDialoguePackage{ REL::ID(2230165) };  // +C959B0: its current package is a dialogue one (type 0x1C)
+			// Not one a scene holds (a boss's intro, a scripted standoff): its scene plays out, and its AI fights when that says so.
+			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat() && !actor->GetCurrentScene() &&
+				(target == player || !inDialoguePackage(actor))) {
+				using StartCombat = void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
+				static REL::Relocation<StartCombat> startCombat{ REL::ID(2229207) };  // the task queue's start-combat +C46B90
+				if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
+					startCombat(tasks, actor, target, false);  // not its preferred target only: as StartCombat's default
+					started = true;
+					++takeoverFights;
+				}
+			}
+			REX::INFO("NpcSync: {:08X} came to us mid-fight from player {} (weapon out there {}, our hit {}): {}; its health regen held until its AI joins the fight", a_id, a_oldRunner,
+				a_fight.weaponDrawn, a_fight.foughtByUs,
+				started ? std::format("its fight started against {} {:08X}", foe == TakeoverFight::Foe::kOurPlayer ? "our player" : "player's stand-in", target->GetFormID()) :
+						  std::string("no fight started (only against our player if we fought it, or its old runner up and near, and none in a scene)"));
+		}
+
+		// Every frame: each copy taken over mid-fight has its health regen paused again (+D0D2B0, ID 2232004: raised only, capped
+		// at fHealthRegenDelayMax) until the engine has it in combat, where CombatHealthRegenMult holds it (+CC8E40), or for
+		// TakeoverFight::HOLD_MAX.
+		void HoldRegen(Clock::time_point a_now)
+		{
+			if (regenHolds.empty()) {
+				return;
+			}
+			using PauseRegen = void (*)(RE::AIProcess*, RE::ActorValueInfo*, float);
+			static REL::Relocation<PauseRegen> pauseRegen{ REL::ID(2232004) };  // AIProcess's regen pause for an actor value +D0D2B0
+			const auto values = RE::ActorValue::GetSingleton();
+			const auto health = values ? values->health : nullptr;
+			for (auto it = regenHolds.begin(); it != regenHolds.end();) {
+				const auto actor = owned.contains(it->first) ? LoadedActor(it->first) : nullptr;
+				if (!actor || !health || actor->IsDead(false)) {
+					it = regenHolds.erase(it);  // not ours any more, gone, or dead: nothing to hold
+					continue;
+				}
+				const auto since = a_now - it->second;
+				switch (TakeoverFight::Judge(actor->IsInCombat(), since)) {
+				case TakeoverFight::Hold::kJoined:
+					++regenJoined;
+					REX::INFO("NpcSync: {:08X} held its regen until its AI joined the fight ({:.1f} s)", it->first, std::chrono::duration<float>(since).count());
+					it = regenHolds.erase(it);
+					continue;
+				case TakeoverFight::Hold::kRanOut:
+					++regenRanOut;
+					REX::INFO("NpcSync: {:08X} held its regen for {} s and its AI joined no fight: let go", it->first,
+						std::chrono::duration_cast<std::chrono::seconds>(TakeoverFight::HOLD_MAX).count());
+					it = regenHolds.erase(it);
+					continue;
+				case TakeoverFight::Hold::kKeep:
+					if (actor->currentProcess) {
+						pauseRegen(actor->currentProcess, health, TakeoverFight::PAUSE);
+					}
+					++it;
+					continue;
+				}
+			}
+		}
+
+		// Our E on a copy of an NPC another game runs (TalkReplay.h): its start died on the copy's held AI, so the E is played
+		// again once the takeover it claimed is granted. One at a time: the last such press.
+		struct PendingTalk
+		{
+			std::uint32_t                    npc = 0;
+			Clock::time_point                pressedAt{};
+			std::optional<Clock::time_point> grantedAt;
+		};
+		std::optional<PendingTalk> pendingTalk;
+		std::uint32_t              talkReplays = 0, talkReplaysDropped = 0;  // Es played again / pending ones let go (too late, or the moment gone)
+
+		// Whether a menu is up, or one opened at or after a_since, however short: the press's own menu (a pickpocket's
+		// container, a barter, the dialogue itself) means the E did something, never to be played again. The fader (a fade, a
+		// loading screen) is no menu of the player's.
+		bool MenuOpenedSince(Clock::time_point a_since)
+		{
+			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(OpenMenus::Menu::kCount); ++i) {
+				const auto menu = static_cast<OpenMenus::Menu>(i);
+				if (menu == OpenMenus::Menu::kFader) {
+					continue;
+				}
+				if (const auto times = OpenMenus::TimesOf(menu); times.open || times.openedAt >= a_since) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Every frame while one is pending: judged (TalkReplay::Judge), and played again as our player's own E (ActivateRef by
+		// our player, as Puppets' PressPastStandIn does for a door), never inside an ActivateRef.
+		void ReplayTalk(Clock::time_point a_now)
+		{
+			if (!pendingTalk) {
+				return;
+			}
+			const auto  pending = *pendingTalk;
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			const auto  actor = LoadedActor(pending.npc);
+			const bool  ours = OwnerOf(pending.npc) == localId && owned.contains(pending.npc);
+			const auto  topics = Dialogue::TopicManager();
+			TalkReplay::Facts facts{
+				.sincePress = a_now - pending.pressedAt,
+				.sinceGrant = ours && pending.grantedAt ? std::optional{ a_now - *pending.grantedAt } : std::nullopt,
+				.menuOpen = GameStop::Now() || MenuOpenedSince(pending.pressedAt),  // a pickpocket's container, a barter, the dialogue itself
+				.talking = talkingTo != 0 || (topics && topics->menuOpen),
+				.npcDead = !actor || actor->IsDead(false),
+				.npcInCombat = actor && actor->IsInCombat(),
+				.playerInScene = !player || player->GetCurrentScene() != nullptr,
+			};
+			if (actor && player) {
+				const auto& at = player->data.location;
+				const auto& to = actor->data.location;
+				facts.distance = at.GetDistance(to);
+				facts.facing = TalkReplay::Facing(at.x, at.y, player->data.angle.z, to.x, to.y);
+			}
+			switch (TalkReplay::Judge(facts)) {
+			case TalkReplay::Verdict::kWait:
+				return;
+			case TalkReplay::Verdict::kDrop:
+				pendingTalk.reset();
+				if (pending.grantedAt) {  // one never granted (a spawn stays its owner's, a refusal) is no replay missed
+					++talkReplaysDropped;
+					REX::INFO("NpcSync: our E on {:08X} is not played again: {:.1f} s after it, menu {}, talking {}, dead {}, in combat {}, in a scene {}, {:.0f} units off, facing {:.2f}",
+						pending.npc, std::chrono::duration<float>(facts.sincePress).count(), facts.menuOpen, facts.talking, facts.npcDead, facts.npcInCombat, facts.playerInScene,
+						facts.distance, facts.facing);
+				}
+				return;
+			case TalkReplay::Verdict::kReplay:
+				pendingTalk.reset();
+				break;
+			}
+			const bool done = actor->ActivateRef(player, nullptr, 1, false, false, false);
+			++talkReplays;
+			REX::INFO("NpcSync: our E on {:08X} came while another player's game ran it (its talk starts on its own AI, held on our copy): played again now it is ours, {:.1f} s after "
+					  "the press (activated={}; {} so far)",
+				pending.npc, std::chrono::duration<float>(facts.sincePress).count(), done, talkReplays);
+		}
 	}
 
 	void SetLocalPlayer(std::uint32_t a_id)
@@ -3193,7 +3392,12 @@ namespace NpcSync
 					}
 				}
 				rolls.Forget(entry.refId);  // ours runs now: what it is here is what we report (the session's, if it took)
+				const auto fight = FightAtTakeover(entry.refId, now);  // read off the mirror before it goes
 				StopMirroring(entry.refId, true);  // ours to run: one lying down for its old runner's stays down (CopyDown::AtLetGo)
+				StartTakeoverFight(entry.refId, fight, turn.from, now);  // its own AI now: in its fight at once, its regen held till then
+				if (pendingTalk && pendingTalk->npc == entry.refId && !pendingTalk->grantedAt) {
+					pendingTalk->grantedAt = now;  // our E on it is played again (ReplayTalk) once its own AI has had a moment
+				}
 			} else {
 				handOffBook.Theirs(entry.refId, entry.playerId);  // the friend's game runs it: the hand-off took, and their game can run it
 				owned.erase(entry.refId);
@@ -3426,6 +3630,14 @@ namespace NpcSync
 	{
 		lastActivated = a_refId;
 		lastActivatedAt = Clock::now();
+		// Our E on a copy of an NPC another game runs: no conversation starts on it here (TalkReplay.h), so it is played
+		// again once the takeover our E claimed is granted (ReplayTalk). Its replay, on one ours by then, arms nothing.
+		const auto owner = OwnerOf(a_refId);
+		const auto actor = owner != 0 && owner != localId && !Story::InOpening() ? LoadedActor(a_refId) : nullptr;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (actor && player && TalkReplay::Arms(player->IsSneaking(), IsOurCompanion(actor), actor->IsDead(false), actor->GetHostileToActor(player))) {
+			pendingTalk = PendingTalk{ .npc = a_refId, .pressedAt = lastActivatedAt };
+		}
 	}
 
 	namespace
@@ -3622,6 +3834,8 @@ namespace NpcSync
 			SendList(claims, [](const std::vector<Protocol::ActorClaim>& a) { return Protocol::Encode(a); }, true);
 		}
 		UpdateMirrors(now);
+		HoldRegen(now);  // copies taken over mid-fight, this frame's takeovers included (TakeoverFight.h)
+		ReplayTalk(now);  // our E on a copy, played again once the takeover it claimed is ours (TalkReplay.h)
 		MirrorFrames::Update();
 	}
 
@@ -3798,6 +4012,8 @@ namespace NpcSync
 		keptBusy.clear();
 		notBroughtOver.clear();
 		absentFought.clear();
+		regenHolds.clear();
+		pendingTalk.reset();
 		heardDead.clear();
 		effectHold.Clear();
 		localId = 0;
@@ -4120,11 +4336,13 @@ namespace NpcSync
 		       // already, claimed again as companions (NpcClaims::Book::Offer).
 		       // companionGear: items lent to copies of friends' companions/given back/of their own put away/loans now/loans whose copy was gone/lent items taken
 		       // from our copies, never lent again/lent copies dressed again (CompanionGear.h, CheckLoans).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} waitingKept={} companionClaims={} companionGear={}/{}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn,
+		       // takeoverFights: copies taken over mid-fight whose fight we started; regenHolds: their regen held/till their AI joined the fight/ran out (TakeoverFight.h).
+		       // talkReplays: our Es on copies played again once ours/granted ones not played (TalkReplay.h).
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} waitingKept={} companionClaims={} companionGear={}/{}/{}/{}/{}/{}/{} takeoverFights={} regenHolds={}/{}/{} talkReplays={}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn,
 				   rolledBook.GaveUp(), rolledUndone, Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, waitingKept, claimBook.CompanionUpgrades(),
 				   loanLends, loanGivenBack, loanPutAway,
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
-				   loansRedressed);
+				   loansRedressed, takeoverFights, regenHeld, regenJoined, regenRanOut, talkReplays, talkReplaysDropped);
 	}
 }

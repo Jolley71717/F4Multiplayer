@@ -303,6 +303,64 @@ TEST("copy kill: a retry waits while our copy is a ghost (counted as out of the 
 	CHECK(book.Tries(WOLFGANG) == 1);
 }
 
+TEST("copy kill: a script's deferred kill is ended for a death its owner's game made; the engine's own never is")
+{
+	constexpr std::uint8_t SCRIPT = 1;  // Papyrus's StartDeferredKill
+	CHECK(CopyKill::EndsDeferredKill(1, SCRIPT, true));
+	CHECK(CopyKill::EndsDeferredKill(4, SCRIPT, true));  // earlier tries raised the count
+	CHECK(!CopyKill::EndsDeferredKill(1, SCRIPT, false));  // ours to run: its script ends it
+	CHECK(!CopyKill::EndsDeferredKill(0, SCRIPT, true));   // none
+	// A vertibird in flight is always under the engine's: ended, it would die in the air with no crash.
+	CHECK(!CopyKill::EndsDeferredKill(1, CopyKill::ENGINES_DEFERRAL, true));
+	CHECK(!CopyKill::EndsDeferredKill(2, CopyKill::ENGINES_DEFERRAL, true));
+	// The engine's end (+D3C440) kills naming the player only from a count above 1: set to 1 first, it kills nobody.
+	static_assert(CopyKill::DEFERRED_COUNT_BEFORE_END == 1);
+}
+
+TEST("copy kill: a vertibird shot down gets one kill and is waited for however long it falls")
+{
+	const auto dying = [](std::uint32_t a_count) { return CopyKill::DiesOnItsOwn(a_count, CopyKill::ENGINES_DEFERRAL, true); };
+	CHECK(!dying(0));
+	CHECK(!dying(1));  // in flight, not hit yet: the kill is still to be made
+	CHECK(dying(2));
+	CHECK(!CopyKill::DiesOnItsOwn(2, 1, true));  // a script's is ended and killed again
+	CHECK(CopyKill::DiesOnItsOwn(2, 1, false));  // our own: its script's end lands the kill
+
+	constexpr std::uint32_t BIRD = 0xFF001234;
+	CopyKill::Book          book;
+	const auto              t0 = Clock::now();
+	book.Add(BIRD);
+	auto facts = STANDING;
+	CHECK(book.Judge(BIRD, facts, t0) == Verdict::kKill);  // it begins to fall
+	facts.dying = true;
+	auto now = t0;
+	for (int frame = 0; frame < 60 * 60; ++frame) {  // a minute, three times the budget
+		now += 16667us;
+		CHECK(book.Judge(BIRD, facts, now) == Verdict::kWait);
+	}
+	CHECK(book.Tries(BIRD) == 1);
+	facts.dying = false;
+	facts.deadHere = true;  // landed
+	CHECK(book.Judge(BIRD, facts, now) == Verdict::kDone);
+
+	// Down in one piece, the deferral over and no death: killed again, not given up on.
+	book.Add(BIRD);
+	facts = STANDING;
+	CHECK(book.Judge(BIRD, facts, now) == Verdict::kKill);
+	facts.dying = true;
+	CHECK(book.Judge(BIRD, facts, now + 60s) == Verdict::kWait);
+	facts.dying = false;
+	CHECK(book.Judge(BIRD, facts, now + 61s) == Verdict::kKill);
+}
+
+TEST("copy kill: a lift is put back only while the override still holds our lifted value")
+{
+	static_assert(CopyKill::LIFTED_OVERRIDE == 2);  // OverrideProtected(false): (0 ^ 1) + 1
+	CHECK(CopyKill::PutsBackLift(2));
+	CHECK(!CopyKill::PutsBackLift(1));  // a quest's SetProtected(true) since: it stands
+	CHECK(!CopyKill::PutsBackLift(0));
+}
+
 TEST("copy kill: a lifted protection waits while the kill has not landed, and is put back as it was once the copy is dying or dead")
 {
 	// Supervisor White's copy (rig, 2026-12-13): put back as the console's walk ended, before the task queue ran the kill, it

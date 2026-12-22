@@ -121,9 +121,13 @@ namespace WorldSync
 	// events), which names no killer: no experience, crime or kill of our player's. A protected one (only the player may
 	// kill it) has its protection overridden on the reference for this one kill, held until the kill lands (it lies dying or
 	// dead) and put back as it was then (CopyKill::Lifts); an essential one is left as the engine has it (only knocked
-	// down). a_mayLift false: never lifted (a protected one is only knocked down). Main thread. True when its protection
-	// was lifted.
-	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true);
+	// down). a_mayLift false: never lifted (a protected one is only knocked down). a_ownersDeath: the owning game made this
+	// death already (a copy of an NPC another game runs, or nobody does), so a deferred kill a script here holds it
+	// under is ended first, the engine's way (CopyKill::EndsDeferredKill). Main thread. True when its protection was lifted.
+	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true, bool a_ownersDeath = false);
+	// Whether a kill made here waits for a deferral KillNamingNoKiller doesn't end, so its death lands by itself: a vertibird
+	// shot down that still falls (CopyKill::DiesOnItsOwn). Main thread.
+	[[nodiscard]] bool DiesOnItsOwn(RE::Actor* a_actor, bool a_ownersDeath);
 	// Every protection KillNamingNoKiller lifted and still holds, put back now: before a save or a load (no save holds a
 	// lift), and at the session's end. Main thread.
 	void PutBackProtections();

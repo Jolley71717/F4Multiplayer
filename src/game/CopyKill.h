@@ -80,6 +80,56 @@ namespace CopyKill
 		return a_protected && !a_essential;
 	}
 
+	// A deferred kill (read from the 1.11.240 code, not yet seen in a game). The start (+CD59D0, ID 2231154) sets the actor's
+	// MiddleHighProcessData::deferredKill (+0x488) to 1 and ORs its flag into scriptDeferredKill (+0x4B5). While it is set,
+	// the engine's kill (+CA00C0, ID 2230339) asks +CD5A30 (ID 2231157) first and kills nothing: it only raises the count and,
+	// the first time, plays the deferred kill's action (+CD59F0 -> +D3C340, ID 2232520), and tells the scripts
+	// (OnDeferredKill). The death lands at the end (+CD5A10, ID 2231156 -> +D3C440, ID 2232521): with the flag matching, it
+	// zeroes the count and the flag and, if the count was above 1, kills with the player as killer (+C61800).
+	// Two make one, told apart by the flag:
+	// - Papyrus's Actor.StartDeferredKill (+10FCE30, ID 2251680) passes 1, as its EndDeferredKill (+10FCE40) does. None of the
+	//   game's own scripts calls it (one line of BoS100FightMonitor's, commented out), so it is a mod's. An actor under one is
+	//   killed by nothing until that script ends it. It is ended before our kill (WorldSync::KillNamingNoKiller), only for a
+	//   death the owning game made already (a_ownersDeath): a copy of an NPC another game runs, or nobody does. One our game
+	//   runs keeps its script's.
+	// - The engine passes 0, for its own: an actor in flight whose race has bit 13 of its data flags (+C85560, ID 2230041;
+	//   +CA6120, ID 2230400), an animation's events (+E01730, ID 2235405) and a paired animation (+CD57F0, ID 2231151). That is
+	//   how a vertibird shot down crashes: the kill asks for its crash landing and raises the count, its script lets the
+	//   passengers go (VertibirdCrashScript, OnDeferredKill), and it dies as it lands or hits something (+CA6120, +E01A10). It
+	//   is never ended by us, or the bird would die in the air. On the ground the engine ends one itself after 15 s (+D3CE50).
+	inline constexpr std::uint8_t ENGINES_DEFERRAL = 0;
+
+	constexpr bool EndsDeferredKill(std::uint32_t a_deferredKill, std::uint8_t a_flag, bool a_ownersDeath)
+	{
+		return a_deferredKill != 0 && a_flag != ENGINES_DEFERRAL && a_ownersDeath;
+	}
+
+	// Whether a kill made already waits for a deferral's end here (the count is above 1), and we don't end that one: the death
+	// lands by itself, however long the bird falls. Another kill meanwhile only asks for the crash landing again (+C9A400,
+	// ID 2230232) and raises the count, so none is made, and the wait costs no try (Facts::dying).
+	constexpr bool DiesOnItsOwn(std::uint32_t a_deferredKill, std::uint8_t a_flag, bool a_ownersDeath)
+	{
+		return a_deferredKill > 1 && !EndsDeferredKill(a_deferredKill, a_flag, a_ownersDeath);
+	}
+
+	// The value our lift leaves in ExtraEssentialProtected's override byte (+0x19): ExtraDataList::OverrideProtected
+	// (+292AA0, ID 2190654) writes (protected ^ 1) + 1, so 2 (not protected) for our lift and 1 for a script's
+	// Actor.SetProtected(true) (+10FB4D0, ID 2251650, which calls it the same way, then CalculateEssentialProtected).
+	inline constexpr std::uint8_t LIFTED_OVERRIDE = 2;
+
+	// Whether the override is put back as it was before our lift: only while it still holds our lifted value. A script that
+	// set it again during the wait (SetProtected(true): 1) keeps what it set. A SetProtected(false) then writes the same 2 as
+	// ours and can't be told apart: it is put back too, as one made before our lift would have been. SetEssential sets the
+	// base's flag, which the put-back does not touch.
+	constexpr bool PutsBackLift(std::uint8_t a_override)
+	{
+		return a_override == LIFTED_OVERRIDE;
+	}
+
+	// The count the deferral is set to before the engine's end runs: 1, so the end only clears it and kills nobody (above 1
+	// it kills naming our player, whose kill it was not: each kill tried meanwhile raised it). Our console kill follows.
+	inline constexpr std::uint32_t DEFERRED_COUNT_BEFORE_END = 1;
+
 	// A data-file NPC's death another game reported (WorldSync), unlike our copy of a friend's runtime NPC (Spawns: the copy
 	// stands in for the friend's actor, so its death follows whatever killed it there). Our reference is our own story's:
 	// its protection is lifted only for a player's kill (Protocol::KillerOf: the reporter's game credits the kill to its
@@ -146,13 +196,14 @@ namespace CopyKill
 		bool deadHere = false;  // it lies dead here
 		bool inWorld = false;   // our player is in the world (WorldSync::InWorld: not a loading screen or the main menu)
 		bool loaded = false;    // it has its 3D
+		bool dying = false;     // a kill waits for a deferral's end here, its death lands by itself (DiesOnItsOwn)
 	};
 
 	enum class Verdict
 	{
 		kNone,    // no death waits for it
 		kDone,    // dead here, or gone: forgotten
-		kWait,    // not now (out of the world, not loaded, or a try made less than RETRY_AFTER ago)
+		kWait,    // not now (out of the world, not loaded, dying by itself, or a try made less than RETRY_AFTER ago)
 		kKill,    // kill it now (a try is counted)
 		kGiveUp,  // its budget (GivesUp) spent, it still stands: forgotten (said once, by the caller)
 	};
@@ -192,7 +243,7 @@ namespace CopyKill
 				waiting.erase(it);
 				return Verdict::kDone;
 			}
-			if (!a_facts.inWorld || !a_facts.loaded) {
+			if (!a_facts.inWorld || !a_facts.loaded || a_facts.dying) {
 				return Verdict::kWait;
 			}
 			auto& entry = it->second;
