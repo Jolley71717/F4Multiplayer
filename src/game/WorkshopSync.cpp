@@ -19,6 +19,7 @@
 #include "game/LeveledEntries.h"
 #include "game/LinkedTargets.h"
 #include "game/PutAway.h"
+#include "game/RefSet.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/SavedCopies.h"
