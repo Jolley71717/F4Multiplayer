@@ -18,6 +18,8 @@ namespace InertShots
 	// trampoline has room; otherwise nothing is hooked, and such shots stay held (AttackKind::ShotReplay). Whether it is in.
 	bool Install();
 	[[nodiscard]] bool Installed();
+	// Whether a trail's impact on an actor is refused (InertImpact.h): the four calls were found and patched. Any thread.
+	[[nodiscard]] bool PassesThrough();
 
 	// Makes the inert copy of a projectile record before a replayed shot needs it, on the main thread (the launch may
 	// come on another: a copy is made there too, but this is where forms are best made). Null is fine. A record that goes off
