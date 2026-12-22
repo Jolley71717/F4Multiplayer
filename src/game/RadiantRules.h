@@ -1717,6 +1717,32 @@ namespace RadiantRules
 		std::uint32_t    ours = 0;
 	};
 
+	// The target that a quest's optional picks push into another alias as they fill, held the same in both games. Finch
+	// Farm's Out of the Fire (DN121) and Graygarden's Troubled Waters (DN151) each file two ways to their settlement's
+	// workbench, FoundWorkshop (its conditions: not owned yet, few jobs running) and EventWorkshop (the start's event, which
+	// only the quest's own change-of-location start passes), and both push it into Workshop ("Force Into Alias When
+	// Filled", read at the alias's load, +61F7E0, ID 2206440). Which of the two filled says how each game came to the job,
+	// not where it is. So such a pick that is empty in one game, and in the other holds what an alias filled by others
+	// holds in both games, is no other target. a_pick is the one that isn't empty, as this game's form.
+	template <class Resolve, class Here>
+	bool OnlyAnotherWayIn(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, const Alias& a_alias, std::uint32_t a_pick, Resolve&& a_resolve, Here&& a_here)
+	{
+		if (a_alias.fill != Fill::kSource || !a_alias.optional || a_pick == 0) {
+			return false;
+		}
+		return std::ranges::any_of(a_aliases, [&](const Alias& a_other) {
+			if (a_other.kind != a_alias.kind || a_other.fill != Fill::kByOthers || a_here(a_other.kind, a_other.id) != a_pick) {
+				return false;
+			}
+			const auto fill = FillFor(a_fills, a_other);
+			if (!fill || fill->form == 0) {
+				return false;
+			}
+			const std::optional<std::uint32_t> local = a_resolve(a_other.kind, fill->form);
+			return local && *local == a_pick;
+		});
+	}
+
 	// After the start, or for a quest that already runs here: the fills of this game (a_here(kind, alias), 0 when empty)
 	// that differ from the friend's. Only those this game can name (a fill made at runtime in each game is each game's).
 	// a_unforced: after a start, the plan's (Plan::unforced): one of them that differs while a place of the run is the
@@ -1759,7 +1785,8 @@ namespace RadiantRules
 				theirs = *local;
 			}
 			if (ours != theirs) {
-				out.push_back({ alias.id, alias.name, picked, theirs, ours });
+				const bool wayIn = (ours == 0 || theirs == 0) && OnlyAnotherWayIn(a_aliases, a_fills, alias, ours != 0 ? ours : theirs, a_resolve, a_here);
+				out.push_back({ alias.id, alias.name, picked && !wayIn, theirs, ours });
 			}
 		}
 		return out;
