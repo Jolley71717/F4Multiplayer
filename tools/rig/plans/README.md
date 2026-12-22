@@ -111,6 +111,18 @@ Known traps:
 - A repro script's own `REPRO:` verdict can disagree with its lines. Check the lines, not the verdict.
 - The host's Saves folder is the player's own: a plan never saves on the host.
 
+### Several plans in one start
+
+Every run starts both games fresh. Plans that don't use up the same quest can share one start:
+
+```bash
+bash tools/rig/joinplans.sh "Batch 1" 1104:early,late 1106 1104:spokesman > batch1.plan
+bash tools/rig/runplan.sh batch1.plan --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+```
+
+`<plan>:<step>,<step>` takes only those steps. The step names get the plan's name in front. Between two plans both players
+go back to the cell. A plan's header says which quests it uses up. A crash loses the plans after it: run those by themselves.
+
 ## The regression gate
 
 `tools/rig/baseline.sh` runs one plan twice on the rig: once on the last good release, then once on a candidate build. It
