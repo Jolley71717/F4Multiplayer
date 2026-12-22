@@ -4836,7 +4836,8 @@ next step in those 3 s was taken for it as well, and the friends never got that 
 the same script and reports what it set. It is reported if no friend has it by then. It isn't where the friends have a
 stage past the one set here (their script went another way, or their play went on), nor where a scene of the quest played
 here in between, since this game's copy of a scene can end long before theirs. Those two stay as they were, so an own step
-that falls there is still lost. Stages done while one is held wait behind it.
+that falls there is still lost. Stages done while one is held wait behind it. A stage the script
+set in this game alone, by a condition true only here, is reported as this player's, as one set after the 3 s always was.
 
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 

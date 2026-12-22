@@ -209,10 +209,16 @@ namespace StageLog
 	class QuickSteps
 	{
 	public:
-		static constexpr auto ANSWER = std::chrono::seconds(5);
+		static constexpr auto        ANSWER = std::chrono::seconds(5);
+		static constexpr std::size_t MAX_TOLD = 16384;  // stages in all, as Queue::MAX_WAITING
 
 		// The friends have this stage, live or in the session's list.
-		void Told(std::uint32_t a_quest, std::uint16_t a_stage) { quests[a_quest].told.insert(a_stage); }
+		void Told(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (tolds < MAX_TOLD && quests[a_quest].told.insert(a_stage).second) {  // past it a script's stage can go out as ours, which the server ignores
+				++tolds;
+			}
+		}
 		// A friend's stage was set here.
 		void Set(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
@@ -262,7 +268,11 @@ namespace StageLog
 			return out;
 		}
 
-		void Clear() { quests.clear(); }
+		void Clear()
+		{
+			quests.clear();
+			tolds = 0;
+		}
 
 	private:
 		struct Held
@@ -282,6 +292,7 @@ namespace StageLog
 		};
 
 		std::map<std::uint32_t, Quest> quests;
+		std::size_t                    tolds = 0;
 	};
 
 	// What a quest in this game says about the stages waiting for it.

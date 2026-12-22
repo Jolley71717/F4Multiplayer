@@ -3060,3 +3060,47 @@ TEST("sim quests: what a friend's stage's script sets by itself in every game is
 	CHECK(bob.Quests().reported == 0);
 	CHECK(carol.Quests().reported == 0);
 }
+
+TEST("sim quests: a stage a friend's script sets in one game only, by what is true there alone, reaches the others some seconds later as that player's")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	auto quest = Started({ 5, 10, 20 });
+	host.GiveQuest(SIDE2, quest);
+	carol.GiveQuest(SIDE2, quest);
+	quest.starts = { { 5, { SIDE2, 10 } } };  // 5's script sets 10 where a condition holds: in Bob's game, not in the host's or Carol's
+	bob.GiveQuest(SIDE2, quest);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+
+	host.Stage(SIDE2, 5);
+	s.PlayFor(3s);
+	REQUIRE(bob.Quests().Has(SIDE2, 10));
+	CHECK(!host.Quests().Has(SIDE2, 10));  // held: the host's game may still say it did the same
+	s.PlayFor(12s);
+	// It didn't, so the session goes on to 10, as it always did for a script that takes longer than the 3 s.
+	CHECK(host.Quests().Has(SIDE2, 10));
+	CHECK(carol.Quests().Has(SIDE2, 10));
+	CHECK(bob.Quests().reported == 1);
+
+	// Where the host's script set another stage instead, Bob's stays his own.
+	Session t;
+	auto&   host2 = t.Host();
+	auto&   dave = t.Player("Dave");
+	quest.starts = { { 5, { SIDE2, 20 } } };
+	host2.GiveQuest(SIDE2, quest);
+	quest.starts = { { 5, { SIDE2, 10 } } };
+	dave.GiveQuest(SIDE2, quest);
+	REQUIRE(host2.Join());
+	REQUIRE(dave.Join());
+	Settled(t);
+	host2.Stage(SIDE2, 5);
+	t.PlayFor(15s);
+	CHECK(!host2.Quests().Has(SIDE2, 10));
+	CHECK(dave.Quests().reported == 0);
+}
