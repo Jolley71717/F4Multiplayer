@@ -44,7 +44,7 @@ namespace
 			if (diff == 0.0f) {
 				return;
 			}
-			percent = (std::min)(own / BEDS_WANTED * 100.0f, 100.0f);
+			percent = (std::min)(own * 100.0f / BEDS_WANTED, 100.0f);
 			count += diff;
 			++shown;
 			if (count >= BEDS_WANTED) {

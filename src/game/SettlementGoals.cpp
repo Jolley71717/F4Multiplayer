@@ -5,6 +5,7 @@
 #include "game/Papyrus.h"
 #include "game/QuestStageLayout.h"
 #include "game/RadiantSync.h"
+#include "game/SaveGuard.h"
 #include "game/StageLog.h"
 #include "game/WorkshopObjectives.h"
 #include "game/WorkshopResources.h"
@@ -211,7 +212,7 @@ namespace SettlementGoals
 		// This game's rating at the workbench as the goal's script reads it, without what friends' pieces put on it.
 		std::optional<float> OwnRating(const Goal& a_goal, GoalCounts::Kind a_kind)
 		{
-			const auto bench = a_goal.bench ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_goal.bench) : nullptr;
+			const auto bench = a_goal.bench ? SaveGuard::LookUp<RE::TESObjectREFR>(a_goal.bench) : nullptr;
 			const auto av = WorkshopResources::ValueOf(a_kind);
 			if (!bench || bench->IsDeleted() || !av) {
 				return std::nullopt;

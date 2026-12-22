@@ -4,6 +4,7 @@
 
 #include "Protocol.h"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <span>
