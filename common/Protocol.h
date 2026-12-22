@@ -2952,7 +2952,7 @@ namespace Protocol
 	// playerId is ignored client -> server (the server stamps who reported it), and not kept in a WorldState. But for one value:
 	// a stage the sender's game did some time ago, told now (the host's catch-up, a quest's early stages), is reported with
 	// QUEST_STAGE_EARLIER, and relayed with playerId 0. The others' games take it as caught up from the session, not as just
-	// done by a friend. A server that doesn't know the value stamps the reporter, as for any stage.
+	// done by a friend. New in 0.35.0. A game or server from before it never plays with one that has it (common/VersionCheck.h).
 	inline constexpr std::uint32_t QUEST_STAGE_EARLIER = 0xFFFFFFFF;
 	struct QuestStage
 	{
