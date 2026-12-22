@@ -1017,6 +1017,9 @@ void Server::Run()
 				questStages.push_back(stage);
 				questStageKeys.insert(questKey(stage));
 			}
+			if (!storyStagesKept.empty()) {
+				log(std::format("server: the saved session has {} stage(s) of quest mods' quests; kept aside until a plan shares them", storyStagesKept.size()));
+			}
 			if (questStagesLeftOut != 0) {
 				log(std::format("server: the saved session had {} quest stage(s) no game in play reports (a developer's quickstart, the opening, a quest that "
 				                "isn't shared by its stages); left out",
