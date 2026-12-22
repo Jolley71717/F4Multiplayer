@@ -46,7 +46,9 @@
 #include "game/Spawns.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
+#include "game/StageTargets.h"
 #include "game/Story.h"
+#include "game/TalkFight.h"
 #include "game/WorkshopObjectives.h"
 #include "game/WorldSync.h"
 #include "Text.h"
@@ -61,6 +63,8 @@ namespace QuestSync
 	{
 		using Clock = std::chrono::steady_clock;
 		using StageLog::QUEST_COMPLETED;
+		using StageLog::QUEST_FAILED;
+		using StageLog::QUEST_RUN_ONCE;
 		using StageLog::QUEST_RUNNING;
 
 		// BGSScene::parentQuest, read by BGSScene::SetSceneActive (+6376D0: `mov rdx,[rcx+0A8h]`, then the
@@ -137,7 +141,8 @@ namespace QuestSync
 		// A quest that completes this soon after a stage from another player was completed by them.
 		constexpr auto REMOTE_COMPLETION_WINDOW = 10s;
 		// Stages a quest's script sets this soon after another player's stage are its reaction to
-		// that stage, not this player's progress: every game that applies it gets there by itself.
+		// that stage, not this player's progress: every game that applies it gets there by itself. Unless
+		// the friends never have them (StageLog::QuickSteps): then they are this player's own, done quickly.
 		constexpr auto SCRIPT_REACTION_WINDOW = 3s;
 		// Live stages, the friend nearby and the warning's cover: StageRules (LIVE_FOR, NEAR_FRIEND, WARNING_COVERS).
 		using StageRules::LIVE_FOR;
@@ -187,7 +192,12 @@ namespace QuestSync
 		StageLog::Queue                                  waiting;  // stages from other players, until they are set here
 		std::unordered_set<std::uint32_t>                waited;   // quests whose stages waited for the quest to start here
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
+		StageLog::StoppedShort                           stoppedShort;  // quests stopped here before this game did what the session did
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
+		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
+		StageLog::QuickSteps                             quickSteps;  // stages done here moments after a friend's of the same quest
+		StageLog::FirstReports                           firstReports;  // the quests this player has reported a stage of in this session
+		StageLog::PlayedBack                             playedBack;  // friends' lower stages done after a higher one
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -261,6 +271,9 @@ namespace QuestSync
 		Clock::time_point                                lastCombat{};
 		SceneHold::Watch                                 sceneHold;  // whether the scene the player is in holds friends' stages back
 		std::uint32_t                                    sessionSceneLogged = 0;  // the session's scene last logged (0: none)
+		TalkFight::Doers                                 doers;      // who did a friend's live stage, for as long as it waits here (liveAt forgets after LIVE_FOR)
+		TalkFight::Watch                                 talkFight;  // a friend fights the people our player is talking to
+		std::uint32_t                                    throughTalk = 0;  // this poll: the quest whose stages go through the player's talk (0: none)
 		CatchUpMenus::Guard                              menuGuard;  // menus a friend's stage opened here, closed again
 		std::uint64_t                                    lastSetStage = 0;  // the friend's stage last set here (quest << 16 | stage), for the log
 		std::atomic<Clock::rep>                          playerActivatedAt{ 0 };  // our player last activated something (any thread)
@@ -429,6 +442,14 @@ namespace QuestSync
 			return dx * dx + dy * dy + dz * dz <= NEAR_FRIEND * NEAR_FRIEND;
 		}
 
+		// Whether the friend who did a stage waiting here is beside our player now: in the session, on their feet and near, not
+		// where they were when it came. Not while our player's teleport to them is still on its way.
+		bool BesideDoer(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto id = doers.Of(Key(a_quest, a_stage));
+			return id != 0 && TalkFight::Beside({ .inSession = RemotePlayers::Has(id), .up = RemotePlayers::Up(id), .onTheWay = Party::TeleportingTo(id), .close = NearFriend(id) });
+		}
+
 		std::optional<StageRules::File> FileOf(const RE::TESQuest* a_quest)
 		{
 			const auto file = a_quest ? a_quest->GetFile(0) : nullptr;
@@ -586,26 +607,15 @@ namespace QuestSync
 			return leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : 0;
 		}
 
-		// Whether an actor a friend's stage turns on the player by itself (its StageRules::HOSTILE_ACTORS rows: StartCombat
-		// on the player, its Aggression raised, a PlayerEnemy faction it is put in) is near this player now, as FactionNear
-		// asks of a faction's people. The actor is the reference the row's alias holds in this game, or while the alias is
-		// empty (that quest isn't running here: Sierra's starts with the stage that turns her) the one the row says the
-		// alias is filled from: a placed reference, or a unique actor by its NPC_ (HostileHold::IsWanted), its own or, for
-		// one built from a leveled list (Paladin Brandis), the one it was placed as (PlacedAs). It counts when
-		// FactionNear would count it: in the game's high process, alive, not disabled, not following a player, not a
-		// friend's stand-in, within RANGE. The actors are looked for by form ID among the high process's, so nothing is
-		// read through the alias's reference once it is let go. The first near is named (FactionNearby::faction is its
-		// form ID, actor set), with how many are.
-		FactionNearby ActorNear(std::span<const StageRules::HostileActor> a_rows)
+		// The actors a friend's stage turns on the player by itself (its StageRules::HOSTILE_ACTORS rows), and whether an actor
+		// here is one of them, as ActorNear below says.
+		std::vector<HostileHold::Wanted> WantedOf(std::span<const StageRules::HostileActor> a_rows)
 		{
-			FactionNearby result;
-			const auto    player = RE::PlayerCharacter::GetSingleton();
-			const auto    lists = RE::ProcessLists::GetSingleton();
-			const auto    handler = RE::TESDataHandler::GetSingleton();
-			if (!player || !lists || !handler) {
-				return result;
-			}
 			std::vector<HostileHold::Wanted> wanted;
+			const auto                       handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return wanted;
+			}
 			for (const auto& row : a_rows) {
 				HostileHold::Wanted want;
 				if (const auto holder = handler->LookupForm<RE::TESQuest>(row.holder, StageRules::FileName(static_cast<StageRules::File>(row.holderFile)))) {
@@ -621,7 +631,33 @@ namespace QuestSync
 					wanted.push_back(want);
 				}
 			}
-			if (wanted.empty()) {
+			return wanted;
+		}
+		bool IsOneOf(RE::Actor* a_actor, std::span<const HostileHold::Wanted> a_wanted)
+		{
+			const auto npc = a_actor->GetNPC();
+			const auto base = npc ? npc->GetFormID() : 0u;
+			const auto placedAs = PlacedAs(a_actor);
+			return std::ranges::any_of(a_wanted, [&](const HostileHold::Wanted& a_want) { return HostileHold::IsWanted(a_want, a_actor->GetFormID(), base, placedAs); });
+		}
+
+		// Whether an actor a friend's stage turns on the player by itself (its StageRules::HOSTILE_ACTORS rows: StartCombat
+		// on the player, its Aggression raised, a PlayerEnemy faction it is put in) is near this player now, as FactionNear
+		// asks of a faction's people. The actor is the reference the row's alias holds in this game, or while the alias is
+		// empty (that quest isn't running here: Sierra's starts with the stage that turns her) the one the row says the
+		// alias is filled from: a placed reference, or a unique actor by its NPC_ (HostileHold::IsWanted), its own or, for
+		// one built from a leveled list (Paladin Brandis), the one it was placed as (PlacedAs). It counts when
+		// FactionNear would count it: in the game's high process, alive, not disabled, not following a player, not a
+		// friend's stand-in, within RANGE. The actors are looked for by form ID among the high process's, so nothing is
+		// read through the alias's reference once it is let go. The first near is named (FactionNearby::faction is its
+		// form ID, actor set), with how many are.
+		FactionNearby ActorNear(std::span<const StageRules::HostileActor> a_rows)
+		{
+			FactionNearby result;
+			const auto    player = RE::PlayerCharacter::GetSingleton();
+			const auto    lists = RE::ProcessLists::GetSingleton();
+			const auto    wanted = WantedOf(a_rows);
+			if (!player || !lists || wanted.empty()) {
 				return result;
 			}
 			const auto& me = player->data.location;
@@ -631,10 +667,7 @@ namespace QuestSync
 				if (!actor || actor->IsPlayerRef() || Puppets::IsPuppet(actor)) {
 					continue;
 				}
-				const auto npc = actor->GetNPC();
-				const auto base = npc ? npc->GetFormID() : 0u;
-				const auto placedAs = PlacedAs(actor);
-				if (std::ranges::none_of(wanted, [&](const HostileHold::Wanted& a_want) { return HostileHold::IsWanted(a_want, actor->GetFormID(), base, placedAs); })) {
+				if (!IsOneOf(actor, wanted)) {
 					continue;
 				}
 				if (!HostileHold::Counts(!actor->IsDead(false), actor->IsDisabled(), NpcSync::IsOurCompanion(actor) || Companions::FollowsFriend(actor->GetFormID()))) {
@@ -1036,6 +1069,8 @@ namespace QuestSync
 				return "the quest ran here before and was stopped; starting it again would start it over";
 			case StageLog::Wait::kStart:
 				return "the quest isn't started here; they start it for the session once the stages that came before them are set";
+			case StageLog::Wait::kScript:
+				return "the friend's run of it has just started here and the game is still setting up its script";
 			default:
 				return "";
 			}
@@ -1073,16 +1108,18 @@ namespace QuestSync
 			here.opening = Story::InOpening();
 			here.running = (quest->data.flags & QUEST_RUNNING) != 0;
 			here.started = SessionStarted(quest);
-			here.busy = busy;
+			here.busy = busy && a_quest != throughTalk;  // a friend fights the people of this quest's talk (TalkFight)
 			here.inSession = inSession && Shared(quest);
 			here.ranBefore = !here.running && RanBefore(quest);
 			here.startedHere = startedHere.contains(a_quest) || RadiantSync::Shares(a_quest) || EncounterRuns::Shares(a_quest);  // a shared run: started here for the session
+			here.scriptOwed = RadiantSync::ScriptOwed(a_quest);
 			const auto wait = StageLog::WaitsFor(here);
 			if (wait == StageLog::Wait::kNone) {
 				waitLogged.erase(a_quest);
 				return StageLog::Quest::kReady;
 			}
-			if (wait != StageLog::Wait::kBusy || !here.running || !(here.started || here.startedHere)) {
+			// A moment's wait for the script is no news to the player.
+			if (wait != StageLog::Wait::kScript && (wait != StageLog::Wait::kBusy || !here.running || !(here.started || here.startedHere))) {
 				waited.insert(a_quest);
 			}
 			if (wait != StageLog::Wait::kLoading && waitLogged[a_quest] != wait) {
@@ -1095,15 +1132,48 @@ namespace QuestSync
 			return wait == StageLog::Wait::kStart ? StageLog::Quest::kStart : StageLog::Quest::kWait;
 		}
 
+		// An objective's state here (QUEST_OBJECTIVE_STATE: 0 not shown yet, 1 shown, above that done or failed).
+		std::int8_t ObjectiveState(const RE::TESQuest* a_quest, std::uint16_t a_objective)
+		{
+			for (const auto objective : a_quest->objectives) {
+				if (objective && objective->index == a_objective) {
+					return static_cast<std::int8_t>(objective->state);
+				}
+			}
+			return 0;
+		}
+
+		// One of several goals that can be done in any order (StageRules::OPEN_GOALS: the Grand Tour's flags), whose objective is
+		// still open in this game: a friend did it after this game did a higher-numbered one.
+		bool OpenGoal(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
+			return file && StageRules::IsOpenGoal(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, [&](std::uint16_t a_objective) {
+				return ObjectiveState(a_quest, a_objective) == StageRules::OBJECTIVE_SHOWN;
+			});
+		}
+
+		// ... or closed in this game, done or failed.
+		bool ClosedGoal(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
+			return file && StageRules::IsClosedGoal(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage,
+				[&](std::uint16_t a_objective) { return ObjectiveState(a_quest, a_objective) > StageRules::OBJECTIVE_SHOWN; });
+		}
+
 		// A stage this quest goes on to after it went back in this game (StageRules::GOES_BACK): a stage done here, the
 		// Detective Case Files' 99, set a lower one by its script, its 5, and the quest's next steps are numbered from
 		// there, the next case's 10 to 60. The quest's current stage says nothing about those. Only the stages that follow
 		// (the table's rows): the other case's 65 to 98, done before 99, and a branch to the higher stage this game didn't
 		// take (MS09's 1260 in a game that did 1275) are still passed, live or caught up on. So is a lower stage that play
 		// sets after a higher one done here (StageRules::SETS_AFTER: MQ204's 5, which Amari's wake-up scene sets after
-		// its 10, enabling Virgil), until the row's last stage is done here.
+		// its 10, enabling Virgil), until the row's last stage is done here. And one a friend's own play did after the higher
+		// one, by the order of their reports (StageLog::PlayedBack), while the quest runs here, unless it is a goal closed here (ClosedGoal).
 		bool WentBack(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
+			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage) && !ClosedGoal(a_quest, a_stage)) {
+				return true;
+			}
 			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
 			if (!file) {
 				return false;
@@ -1119,7 +1189,7 @@ namespace QuestSync
 		// have the entrance scene's 400 without the 32, 40 and 100 that open the gate and end it), so only
 		// a stage done here is. Nor a silent quest's (Unordered), nor a stage the quest goes on to after it went
 		// back here (WentBack): before that rule a friend's first case of the Detective Case Files after the office
-		// visit was dropped as passed.
+		// visit was dropped as passed. Nor one of several goals done in any order while that goal is open here (OpenGoal).
 		bool IsSettled(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
@@ -1132,7 +1202,7 @@ namespace QuestSync
 			if (hold && QuestStageLayout::IsStageDone(quest, hold->takes)) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
-			if (Unordered(quest) || WentBack(quest, a_stage)) {
+			if (Unordered(quest) || WentBack(quest, a_stage) || OpenGoal(quest, a_stage)) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
 			return a_stage <= quest->currentStage || QuestStageLayout::IsStageDone(quest, a_stage);
@@ -1566,6 +1636,7 @@ namespace QuestSync
 				known->second.digest.reset();  // read again at the next look, whether it reads done by then or not
 			}
 			remoteStageAt[id] = Clock::now();
+			quickSteps.Set(id, a_stage);
 			StageChanged(id, Clock::now());  // its quest XP is ours, not kill XP
 			sceneHold.StageSet(id, Clock::now());  // its script may start a scene with the player in it: the session's
 			menuGuard.StageSet(Clock::now());  // ... or open a menu in front of them (CatchUpMenus)
@@ -1592,6 +1663,7 @@ namespace QuestSync
 			}
 			knownStages[id] = a_quest->currentStage;
 			remoteStageAt[id] = Clock::now();
+			quickSteps.Set(id, a_stage);
 			friendMoved.insert(id);
 			return true;
 		}
@@ -2450,6 +2522,110 @@ namespace QuestSync
 			}
 		}
 
+		// Whether a scene of this quest plays here now: BGSScene::SetSceneActive (+6376D0, ID 2206845) sets bit 0 of its flags at
+		// +28 as it begins and clears it as it ends.
+		bool PlaysScene(const RE::TESQuest* a_quest)
+		{
+			static_assert(offsetof(RE::BGSScene, niFlags) == 0x28);
+			return std::ranges::any_of(a_quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && (a_scene->niFlags.flags & 1) != 0; });
+		}
+
+		// ---- a friend fights the people our player is talking to (TalkFight.h) ----
+
+		// Calls a_do(actor, what the game does with the scene when that actor fights) for the people of a scene who are here,
+		// alive and nobody's stand-in. A scene made from a template has its actors and their behaviour there, as the engine
+		// reads them (+636070, ID 2206828; +6373B0, ID 2206843).
+		template <class Do>
+		void ForScenePeople(RE::BGSScene* a_scene, Do a_do)
+		{
+			const auto quest = a_scene ? a_scene->parentQuest : nullptr;
+			auto       record = a_scene;
+			while (record && record->templateScene) {
+				record = record->templateScene;
+			}
+			if (!quest || !record) {
+				return;
+			}
+			const auto count = (std::min)(record->actors.size(), record->actorProgressionFlags.size());
+			for (std::uint32_t i = 0; i < count; ++i) {
+				const auto ref = quest->GetAliasedRef(record->actors[i]).get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (actor && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor) && !actor->IsDead(false) && !actor->IsDisabled()) {
+					a_do(actor, TalkFight::OnCombat(record->actorProgressionFlags[i]));
+				}
+			}
+		}
+
+		// The quest whose waiting stages go through the talk our player is held in (0: none, as nearly always): a friend
+		// beside them turned the people of that very talk on them. Looked at each poll of play in which stages wait for the
+		// player's talk; the rest waits for the talk's end as before.
+		void LookAtTalk(Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = busy && player ? player->GetCurrentScene() : nullptr;
+			const auto quest = scene ? scene->parentQuest : nullptr;
+			const auto file = quest && Official::IsOfficialForm(quest) ? FileOf(quest) : std::nullopt;
+			const auto id = quest ? quest->GetFormID() : 0u;
+			if (!file || !waiting.Contains(id)) {
+				throughTalk = talkFight.Update(0, 0, std::nullopt, a_now);
+				return;
+			}
+			const auto                    local = id & 0x00FFFFFF;
+			std::vector<TalkFight::Stage> stages;
+			for (const auto number : waiting.Waiting(id)) {
+				if (IsSettled(id, number)) {
+					continue;
+				}
+				const auto       rule = StageRules::Find(*file, local, number);
+				const auto       flags = rule ? rule->flags : std::uint8_t{ 0 };
+				TalkFight::Stage stage{ .stage = number, .moves = (flags & StageRules::kMoves) != 0 };
+				auto             rows = StageRules::HostileRows(*file, local, number, {});
+				if (const auto came = carriedValues.find(Key(id, number)); !rows.empty() && came != carriedValues.end()) {
+					rows = StageRules::HostileWith(std::move(rows), came->second, id);
+				}
+				std::erase_if(rows, [](const StageRules::Hostile& a_row) { return AlreadyEnemy(a_row) || hostilityMade.contains(MadeKey(a_row)); });
+				const auto actors = StageRules::HostileActorRows(*file, local, number, {});
+				stage.hostile = !rows.empty() || !actors.empty();
+				if (stage.hostile) {
+					const auto wanted = WantedOf(actors);
+					ForScenePeople(scene, [&](RE::Actor* a_actor, TalkFight::InCombat a_does) {
+						stage.breaksTalk = stage.breaksTalk || (a_does != TalkFight::InCombat::kGoesOn &&
+																   (IsOneOf(a_actor, wanted) || std::ranges::any_of(rows, [&](const StageRules::Hostile& a_row) {
+																	   const auto faction = FactionOf(a_row);
+																	   return faction && a_actor->IsInFaction(faction);
+																   })));
+					});
+					stage.besideDoer = BesideDoer(id, number);
+				}
+				stages.push_back(stage);
+			}
+			const auto was = throughTalk;
+			throughTalk = talkFight.Update(scene->GetFormID(), id, TalkFight::StageOf(stages), a_now);
+			if (throughTalk != 0 && was != throughTalk) {
+				REX::INFO("QuestSync: a friend beside our player fights the people of their talk (scene {:08X} of {:08X}); its stages go through the talk, which the game ends itself",
+					scene->GetFormID(), id);
+			}
+		}
+
+		// A talk let go for a fight that still goes on: a person of it is hostile to our player, and the game hasn't ended it
+		// (that person's AI doesn't run here). Stopped as the game would (Scene.Stop sets the bit the fight sets).
+		void StopFoughtTalk(Clock::time_point a_now)
+		{
+			if (talkFight.Broken() == 0) {
+				return;
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = player ? player->GetCurrentScene() : nullptr;
+			bool       ends = false;
+			ForScenePeople(scene, [&](RE::Actor* a_actor, TalkFight::InCombat a_does) {
+				ends = ends || (a_does == TalkFight::InCombat::kEnds && a_actor->GetHostileToActor(player));
+			});
+			if (talkFight.Stops(scene ? scene->GetFormID() : 0u, ends, a_now)) {
+				REX::INFO("QuestSync: stopping scene {:08X}: its people fight our player and it still holds them in the talk", scene->GetFormID());
+				Papyrus::CallMethod(scene, "Scene", "Stop", true);
+			}
+		}
+
 		// Sets another player's stage here, if it is this player's to have (see StageRules::Judge). That
 		// runs the stage's script, as it did in their game (an achievement in it too, where the game
 		// awards them), and starts a quest from wherever the player is; it can pull a new character out
@@ -2570,7 +2746,7 @@ namespace QuestSync
 			}
 			// The follow offer: made once while the stage is live, open for OFFER_FOR, for the friend who did it.
 			const auto offer = offers.find(Key(a_quest, a_stage));
-			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live != liveAt.end() ? live->second.playerId : 0u;
+			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live != liveAt.end() ? live->second.playerId : doers.Of(Key(a_quest, a_stage));
 			// A teleport to that friend still on its way (their cell loading): not beside them until it lands (its cell's load
 			// can put the player there a frame before), and the offer's time stands still meanwhile.
 			const bool teleporting = friendId != 0 && Party::TeleportingTo(friendId);
@@ -2587,6 +2763,8 @@ namespace QuestSync
 			if (rule && (rule->flags & (StageRules::kMoves | StageRules::kHostile)) && (now.live || (now.offered && *now.offered < StageRules::OFFER_FOR))) {
 				now.nearFriend = !teleporting && NearFriend(friendId);
 			}
+			// One that turns people on the player and waited here is judged by where the friend who did it is now.
+			now.besideDoer = rule && (rule->flags & StageRules::kHostile) && !(rule->flags & StageRules::kMoves) && BesideDoer(a_quest, a_stage);
 			// A faction turned on the player: who of it is near (not asked beside the friend who did it: set at once then). Only
 			// the rows whose hostility isn't here yet hold or are made (pending: a stage that comes again after a rejoin or a load
 			// of a save past it, or behind a stage that turned the faction already, neither waits nor says it turned); for a
@@ -2605,7 +2783,7 @@ namespace QuestSync
 				}
 			}
 			FactionNearby nearby;
-			const bool    withFriend = now.live && now.nearFriend;
+			const bool    withFriend = (now.live && now.nearFriend) || now.besideDoer;
 			if (!pending.empty() && !withFriend) {
 				nearby = FactionNear(pending);
 				now.factionNear = nearby.Near();
@@ -3057,6 +3235,7 @@ namespace QuestSync
 				REX::INFO("QuestSync: set {:08X} '{}' stage {} (was {}){}{}{}{}{}", a_quest, name ? name : "", a_stage, quest->currentStage, liveHere ? "" : " (catching up)",
 					starting ? " (starting the quest here for the session)" : "", ranByStart ? " (by the quest's start)" : "", followed, hostileNote);
 			}
+			talkFight.Set(a_quest, throughTalk, a_stage, a_now);
 			carriedValues.erase(Key(a_quest, a_stage));
 			carryWaitLogged.erase(Key(a_quest, a_stage));
 			friendMoved.insert(a_quest);  // however it was set here: a friend's stage
@@ -3249,6 +3428,21 @@ namespace QuestSync
 				const auto file = FileOf(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest));
 				return file && StageRules::SetsAnother(*file, a_quest & 0x00FFFFFF, a_stage);
 			}
+			// The stages of other quests it sets (StageTargets), by their form IDs here; not those of an add-on that isn't installed.
+			template <class Fn>
+			void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn) const
+			{
+				const auto file = FileOf(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest));
+				const auto handler = file ? RE::TESDataHandler::GetSingleton() : nullptr;
+				if (!handler) {
+					return;
+				}
+				for (const auto& row : StageTargets::Of(static_cast<std::uint8_t>(*file), a_quest & 0x00FFFFFF, a_stage)) {
+					if (const auto to = handler->LookupForm<RE::TESQuest>(row.toQuest, StageRules::FileName(static_cast<StageRules::File>(row.toFile)))) {
+						a_fn(to->GetFormID(), row.toStage);
+					}
+				}
+			}
 		};
 
 		// An older version set only the highest stage of a friend's quest. MQ104 went straight to 1000,
@@ -3357,6 +3551,62 @@ namespace QuestSync
 					ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective));
 					++repaired;
 				}
+			}
+		}
+
+		// A quest that was cut short here while a friend did the stage that completes it. Saves made before a catch-up kept its
+		// order have Out of Time (0001CC2A) so: stopped by DialogueConcordArea's 200, at its 1000, its 65 (Complete Quest) never
+		// done, so it stands in the Pip-Boy as an open quest for good. StageLog::StoppedAs says which quests, by their own data.
+		// The quest is completed as its 65 would have, once, its scripts not run. `completequest` (+5CB920, ID 2204650) calls
+		// TESQuest::SetCompleted (+66ACE0, ID 2207732), which takes a stopped quest: it sets the completed flag, clears the active
+		// one, gives the quest's own XP (+D60580, ID 2232995) and does nothing if the flag is set. Flag and XP are saved together.
+		// Its goal stays as it was, shown and not ticked: the objective's setter (+629BC0, ID 2206662) does nothing on a quest
+		// that isn't running. The Pip-Boy lists it as a finished quest (+B61080, ID 2225734: by the completed flag), and the map
+		// (+B56DC0, ID 2225549) and the compass (+9D0900, ID 2220616) mark active quests' goals only.
+		std::set<std::pair<std::uint32_t, StageLog::Stopped>> stoppedLogged;
+		void CompleteStopped(Clock::time_point a_now)
+		{
+			const auto news = stoppedShort.TakeNews();
+			if (!news) {
+				return;
+			}
+			for (const auto& [id, missed] : *news) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!quest || (quest->data.flags & (QUEST_RUNNING | QUEST_COMPLETED | QUEST_FAILED)) || !Shared(quest)) {
+					continue;
+				}
+				const auto                          player = RE::PlayerCharacter::GetSingleton();
+				std::vector<StageLog::StoppedStage> stages;
+				for (const auto stage : quest->stages) {
+					if (!stage) {
+						continue;
+					}
+					const auto&            mirror = *QuestStageLayout::Of(stage);
+					StageLog::StoppedStage each{ .index = mirror.data.index, .done = QuestStageLayout::IsDone(mirror),
+						.shutsDown = mirror.data.flags.all(RE::QUEST_STAGE_DATA::Flags::kShutDown) };
+					for (const auto item : QuestStageLayout::ItemsOf(quest, each.index)) {
+						each.fails = each.fails || (item->flags & QuestStageLayout::Item::kFails);
+						if (item->flags & QuestStageLayout::Item::kCompletes) {
+							each.completes = true;
+							each.completesHere = each.completesHere || (player && QuestStageLayout::Holds(*item, player, quest));
+						}
+					}
+					stages.push_back(each);
+				}
+				const auto as = StageLog::StoppedAs(stages, missed, (quest->data.flags & QUEST_RUN_ONCE) != 0, quest->data.questType);
+				if (as == StageLog::Stopped::kNothing || !stoppedLogged.emplace(id, as).second) {
+					continue;
+				}
+				const char* name = quest->GetFullName();
+				if (as != StageLog::Stopped::kComplete) {
+					REX::INFO("QuestSync: {:08X} '{}' was stopped here uncompleted and a friend completed it: left as it is ({})", id, name ? name : "", StageLog::Text(as));
+					continue;
+				}
+				remoteStageAt[id] = a_now;  // a friend's doing: not told to the others as ours
+				StageChanged(id, a_now);    // the quest's XP, not kill XP to share
+				REX::INFO("QuestSync: {:08X} '{}' was cut short here and a friend did the stage that completes it: completing it, none of its skipped scripts run", id, name ? name : "");
+				ConsoleQueue::Run(std::format("completequest {:08X}", id));
+				++repaired;
 			}
 		}
 
@@ -3677,7 +3927,13 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
-		Queue(a_stage, a_live);
+		if (a_live) {
+			playedBack.Report(a_stage.playerId, a_stage.quest, a_stage.stage);
+		}
+		quickSteps.Told(a_stage.quest, a_stage.stage);
+		firstReports.Told(a_stage.quest, a_stage.stage);
+		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
+		Queue(a_stage, a_live && a_stage.playerId != 0);
 	}
 
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
@@ -3721,7 +3977,18 @@ namespace QuestSync
 			}
 			return;
 		}
-		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags) || IsSettled(a_stage.quest, a_stage.stage)) {
+		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags)) {
+			return;
+		}
+		if (IsSettled(a_stage.quest, a_stage.stage)) {
+			// A run that ended here is RadiantSync's and EncounterRuns' to close.
+			const bool run = RadiantSync::IsRadiant(a_stage.quest) || EncounterRuns::Shares(a_stage.quest);
+			if (!run && !Unordered(quest) && !IsOpeningStage(quest, a_stage.stage) && !IsDebugStage(quest, a_stage.stage) && QuestStageLayout::Has(quest, a_stage.stage) &&
+				stoppedShort.Told(a_stage.quest, a_stage.stage, (quest->data.flags & QUEST_RUNNING) != 0, RanBefore(quest), QuestStageLayout::IsStageDone(quest, a_stage.stage))) {
+				const char* name = quest->GetFullName();
+				REX::INFO("QuestSync: {:08X} '{}' was stopped here at {} and a friend's stage {} was never done here: not set, as the quest is over (logged once per quest)", a_stage.quest,
+					name ? name : "", quest->currentStage, a_stage.stage);
+			}
 			return;
 		}
 		// The opening is every player's own (Vault 111): a friend's stage of it, from an older version's report or a
@@ -3772,6 +4039,7 @@ namespace QuestSync
 		if (a_live) {
 			liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ Clock::now(), a_stage.playerId };
 			cameLive.insert(Key(a_stage.quest, a_stage.stage));
+			doers.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId);
 			heldMoves.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId, Clock::now());
 		}
 		// What came with it, kept until it is set (SetHere writes them first) or skipped.
@@ -3884,7 +4152,12 @@ namespace QuestSync
 			} else {
 				CheckSkippedStarts(now);
 			}
+			if (!paused) {
+				LookAtTalk(now);
+				StopFoughtTalk(now);
+			}
 			const auto gaveUpNow = waiting.Poll(now, game, paused);
+			doers.Keep([&](std::uint64_t a_key) { return waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); });
 			// A held stage whose quest went away (dropped, done by the player, the quest finished): no longer held.
 			hostileWaits.Keep([&](std::uint64_t a_key) { return waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); });
 			// ... and a stage that waited for the player's own ride: done here by it, as it should be (or dropped).
@@ -3905,6 +4178,11 @@ namespace QuestSync
 			// waited for nor left to set.
 			std::erase_if(eventStartedFor, [&](std::uint64_t a_key) { return !waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); });
 			std::erase_if(eventStartWaits, [&](const auto& a_entry) { return !waiting.Contains(a_entry.first); });
+			// Only stages left that each pass another quest's (StageLog::Queue::Forced): the one that passes the fewest was set.
+			for (const auto& setter : waiting.Forced()) {
+				REX::INFO("QuestSync: {:08X} stage {} sets a stage of another quest past {} of its stages still waiting, and so would every other stage left: set, so none waits for good",
+					setter.quest, setter.stage, setter.passed);
+			}
 			// A stage that was to start its quest, and the quest still isn't running here: the game didn't start it (some
 			// start only where their place is loaded: Rotten Landfill's fight, Diamond City's entrance scene). The rest of
 			// its stages were dropped (StageLog::Queue); the next catch-up (a load, a rejoin) or a friend's live stage of
@@ -3995,10 +4273,17 @@ namespace QuestSync
 		if (a_hosting && a_inSession && report && !Story::InOpening() && !baselineQueued) {
 			baselineQueued = true;
 			QueueBaseline();
+			hostStarts.Begin();
+			for (const auto quest : AllQuests()) {
+				if (quest && Shareable(quest) && (SessionStarted(quest) || (quest->data.flags & QUEST_COMPLETED))) {
+					hostStarts.Know(quest->GetFormID());
+				}
+			}
 		}
 		while (!baseline.empty() && outgoing.Size() < BASELINE_BATCH) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(baseline.front().quest);
-			const auto stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			auto       stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			stage.playerId = Protocol::QUEST_STAGE_EARLIER;
 			outgoing.Add(Protocol::Encode(stage, Protocol::MessageType::kReportQuestStage), baseline.front().story, baseline.front().safe, true);
 			baseline.pop_front();
 			++baselined;
@@ -4030,6 +4315,7 @@ namespace QuestSync
 		}
 		// Whatever the story's setting: Sanctuary's quest is a side quest, its stages every game's.
 		if (a_inSession && report) {
+			CompleteStopped(now);
 			KeepWorkshopObjectives(now);
 		}
 
@@ -4047,14 +4333,21 @@ namespace QuestSync
 				continue;
 			}
 			const auto id = quest->GetFormID();
+			const auto remote = remoteStageAt.find(id);
+			const auto remoteAt = remote != remoteStageAt.end() ? std::optional{ remote->second } : std::nullopt;
+			// The end of a talk the game ended for a fight (TalkFight) can set a stage by its own script, as the stage that began the
+			// fight did a moment before: that is this player's talk, which no other game had, so it is reported.
+			const bool reaction = remoteAt && now - *remoteAt < SCRIPT_REACTION_WINDOW && !talkFight.JustOver(id, now);
+			if (reaction && PlaysScene(quest)) {
+				quickSteps.SceneSeen(id);
+			}
 
 			// Completed here, not because of another player's stage: tell the others who did it.
 			const bool done = (quest->data.flags & QUEST_COMPLETED) != 0;
 			const auto [doneIt, firstLook] = knownDone.try_emplace(id, done);
 			if (!firstLook && doneIt->second != done) {
 				doneIt->second = done;
-				const auto remote = remoteStageAt.find(id);
-				const bool byOther = remote != remoteStageAt.end() && now - remote->second < REMOTE_COMPLETION_WINDOW;
+				const bool byOther = remoteAt && now - *remoteAt < REMOTE_COMPLETION_WINDOW;
 				const char* name = quest->GetFullName();
 				// Not one that a console quickstart finished here (its current stage is one the quickstart's script set): that is
 				// this game's only, as the stage is, and the friends get no "completed" line for it.
@@ -4112,14 +4405,12 @@ namespace QuestSync
 						RenewBodies(quest, *companionFile, stage);  // her own play's new body: what we kept of her old one goes
 					}
 				}
-			} else if (!unstarted.Has(id)) {
+			} else if (!unstarted.Has(id) && !quickSteps.Has(id)) {
 				continue;
 			}
 			// Only of quests this player has started: the game moves some quests along in the background,
 			// and a new game sets up many while the player is still in the opening. What it reached just
 			// before it was started goes once it is (StageLog::Unstarted).
-			const auto remote = remoteStageAt.find(id);
-			const bool reaction = remote != remoteStageAt.end() && now - remote->second < SCRIPT_REACTION_WINDOW;
 			// The story's stages whatever the story is now while the connection is being remade: it is the
 			// player's own then (Story::SetShared(false)), and these stages are seen done only now. The outbox
 			// sends them only if the welcome says the session shares the story (StageLog::Outbox).
@@ -4133,8 +4424,18 @@ namespace QuestSync
 				}
 				continue;
 			}
-			if (!report || reaction || (id >> 24) == 0xFF || !Shareable(quest) || (story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared()) ||
+			if (!report || (id >> 24) == 0xFF || !Shareable(quest) || (story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared()) ||
 				Story::InOpening()) {
+				continue;
+			}
+			// Moments after a friend's stage: its script's doing, or this player's own next step (StageLog::QuickSteps).
+			const bool held = quickSteps.Has(id);
+			fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+			if (held && !fresh.empty()) {
+				REX::INFO("QuestSync: {:08X} stage {} done here moments after a friend's: no friend has it, so it is this player's own and is reported ({} in all)", id,
+					fresh.front(), fresh.size());
+			}
+			if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 				continue;
 			}
 			if (!SessionStarted(quest) && !startedHere.contains(id)) {
@@ -4142,6 +4443,43 @@ namespace QuestSync
 				continue;
 			}
 			fresh = unstarted.Take(id, std::move(fresh), now);
+			// The host's player has just started it: all it has done goes, not only what WINDOW kept (StageLog::HostStarts). But
+			// for the stages that move the player: long over for the host, no friend is to be taken along now. Nor does a reward go
+			// out for them, as none does with a catch-up.
+			StageLog::Stages early;
+			if (a_hosting && a_inSession) {
+				if (startedHere.contains(id)) {
+					hostStarts.Know(id);
+				} else if (hostStarts.News(id)) {
+					for (const auto stage : known->second.stages) {
+						const auto rule = RuleFor(id, stage);
+						if (!std::ranges::contains(fresh, stage) && !(rule && (rule->flags & StageRules::kMoves))) {
+							StageLog::Insert(fresh, stage);
+							StageLog::Insert(early, stage);
+						}
+					}
+					if (!early.empty()) {
+						REX::INFO("QuestSync: {:08X} started here since the session began: {} stage(s) done in it before are told too", id, early.size());
+					}
+				}
+			}
+			// A joiner ahead of the session in this quest: what they did before goes first (StageLog::FirstReports). Not a quest
+			// whose stages are no steps in order (Unordered), nor a companion's, whose stages are its owner's; not a stage
+			// that moves the player, nor any reward for those stages, long since taken.
+			if (!a_hosting && a_inSession && !Unordered(quest) && !IsCompanion(quest)) {
+				const auto chain = ChainOf(quest);  // nor what this game's own copy of Kellogg's memory set (OthersMemory)
+				early = firstReports.Below(id, fresh, known->second.stages);
+				std::erase_if(early, [&](std::uint16_t a_stage) {
+					const auto rule = RuleFor(id, a_stage);
+					return (rule && (rule->flags & StageRules::kMoves)) || StageRules::OthersMemory(chain.row, a_stage, chain.wayInDone);
+				});
+				for (const auto stage : early) {
+					StageLog::Insert(fresh, stage);
+				}
+				if (!early.empty()) {
+					REX::INFO("QuestSync: {:08X}: this player's first step in it in this session, reported with the {} stage(s) done below it", id, early.size());
+				}
+			}
 			for (const auto stage : fresh) {
 				if (IsOpeningStage(quest, stage)) {
 					continue;  // the opening is every player's own: a stage of it done here (the vault's 110 outside) isn't reported
@@ -4164,7 +4502,7 @@ namespace QuestSync
 					continue;  // ScriptDoors reports it
 				}
 				// A scene of the quest was stopped here lately (a friend's game plays it): a stage its end set is not progress.
-				if (Dialogue::StageHeldBack(id, remote != remoteStageAt.end() ? std::optional{ remote->second } : std::nullopt)) {
+				if (Dialogue::StageHeldBack(id, remoteAt)) {
 					REX::INFO("QuestSync: not reporting {:08X} stage {}: set here as a scene of the quest was stopped (another game plays that scene)", id, stage);
 					continue;
 				}
@@ -4183,10 +4521,14 @@ namespace QuestSync
 					}
 					continue;
 				}
-				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
+				auto msg = WithCarried(quest, stage);
+				if (std::ranges::binary_search(early, stage)) {
+					msg.playerId = Protocol::QUEST_STAGE_EARLIER;  // the friends catch up on it: not just done
+				}
+				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards). A stage that is that player's own (kOwn, the same bit) is no payment.
-				if (const auto rule = RuleFor(id, stage); rule && StageRules::IsPayment(*rule) && a_inSession) {
+				if (const auto rule = RuleFor(id, stage); rule && StageRules::IsPayment(*rule) && a_inSession && !std::ranges::binary_search(early, stage)) {
 					QuestRewards::OnOwnStage(id, stage, rule->flags);
 				}
 				++reported;
@@ -4227,6 +4569,11 @@ namespace QuestSync
 		outgoing.NewSession();
 	}
 
+	void OnPlayerLeft(std::uint32_t a_playerId)
+	{
+		doers.Left(a_playerId);
+	}
+
 	void OnSessionEnded()
 	{
 		// Nothing of the session reaches a solo game: no stage still waiting is set, and what other players
@@ -4250,6 +4597,9 @@ namespace QuestSync
 		dismissalsWarned.Clear();
 		caughtUpNames.clear();
 		warnedAt.reset();
+		doers.Clear();
+		talkFight.Clear();
+		throughTalk = 0;
 		sceneHold.Clear();  // what was set is forgotten; a scene of the session's the player is still in stays the session's (a reconnect)
 		sessionSceneLogged = 0;
 		lockWaitLogged.clear();
@@ -4271,7 +4621,12 @@ namespace QuestSync
 		workshopObjectivesMet.Clear();
 		virgilTries = 0;
 		waitLogged.clear();
+		stoppedShort.Clear();
+		stoppedLogged.clear();
 		remoteStageAt.clear();
+		quickSteps.Clear();
+		firstReports.Clear();
+		playedBack.Clear();
 		startedHere.clear();
 		friendMoved.clear();
 		catchingUp.clear();
@@ -4285,6 +4640,7 @@ namespace QuestSync
 		// A host's game reports its progress again once its server welcomes it back (QueueBaseline).
 		baseline.clear();
 		baselineQueued = false;
+		hostStarts.Clear();
 		// Reporting goes on without a new settle (not reportFrom.reset): a stage done while the connection is
 		// remade is reported once it is back (outgoing), and playing alone the reports are dropped.
 	}
@@ -4311,6 +4667,9 @@ namespace QuestSync
 		miscStages.clear();
 		knownDone.clear();
 		remoteStageAt.clear();
+		quickSteps.Clear();
+		firstReports.Clear();
+		playedBack.Clear();
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();
@@ -4320,6 +4679,9 @@ namespace QuestSync
 		heldMoves.Clear();
 		caughtUpNames.clear();
 		warnedAt.reset();
+		doers.Clear();
+		talkFight.Clear();
+		throughTalk = 0;
 		sceneHold.Clear();
 		sessionSceneLogged = 0;
 		lockWaitLogged.clear();
@@ -4346,6 +4708,8 @@ namespace QuestSync
 		mirrorCounts.clear();  // counted again from the loaded game's clock
 		mirrorSet.clear();
 		waitLogged.clear();
+		stoppedShort.Clear();
+		stoppedLogged.clear();
 		unstarted.Clear();
 		hostileWaits.Clear();  // a held stage comes again with the loaded save's catch-up, and holds again if the faction is still near
 		ownHolds.Clear();      // ... and one held for the player's own ride, if they still haven't boarded in the loaded save
@@ -4364,6 +4728,7 @@ namespace QuestSync
 		carryWaitLogged.clear();
 		baseline.clear();  // a host's game reports the loaded save's progress instead
 		baselineQueued = false;
+		hostStarts.Clear();
 		RadiantSync::Rebaseline();
 		EncounterRuns::Clear();
 		EncounterRuns::ForgetStops();  // a stop put off at the last session's end is the world before the load's

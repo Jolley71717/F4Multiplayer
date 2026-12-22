@@ -64,6 +64,7 @@
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
@@ -6442,6 +6443,7 @@ namespace DevCommands
 			Entry{ "draw", Draw },
 			Entry{ "quests", Quests },
 			Entry{ "objectives", Objectives },
+			Entry{ "goals", [](std::string_view) { return SettlementGoals::Describe(); } },
 			Entry{ "stages", Stages },
 			Entry{ "questlog", QuestLog },
 			Entry{ "aliases", Aliases },
