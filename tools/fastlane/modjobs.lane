@@ -19,9 +19,11 @@ wait 3
 dev net host
 expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
-log JOB game 'StoryShare: shares ([0-9A-F]{8}) AmericaRising2.esm [0-9A-F]+ .AR_RQ01'
+set JOB 'quests edid:AR_RQ01' '([0-9A-F]{8}) AR_RQ01 '
+set SHORT 'quests edid:AR_RQ01' '0*([1-9A-F][0-9A-F]+) AR_RQ01 '
 bot kay --run-again $JOB:1000 --seconds 900
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+expect bot:kay has 'story plan [0-9]+: $SHORT with' -- the job is in the plan
 
 step first-run
 need game
