@@ -314,6 +314,38 @@ namespace PutAway
 		return SettlerOfHost(a_facts) && a_facts.persistent;
 	}
 
+	// The settlers seen waiting, for the log: each is said once, and once more when one said as calm gets into a fight. The rig
+	// tells by it whether a run had a fight in it at all (repro/castle-siege.sh garrison).
+	class Awaiting
+	{
+	public:
+		enum class Say : std::uint8_t
+		{
+			kNothing,
+			kFirst,  // not seen waiting before
+			kFight,  // said before as calm, in a fight now
+		};
+
+		Say Note(std::uint32_t a_id, bool a_fighting)
+		{
+			const auto [it, first] = said.try_emplace(a_id, a_fighting);
+			if (first) {
+				return Say::kFirst;
+			}
+			if (a_fighting && !it->second) {
+				it->second = true;
+				return Say::kFight;
+			}
+			return Say::kNothing;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return said.size(); }
+		void                      Clear() { said.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, bool> said;  // whether it was said to be in a fight
+	};
+
 	// Closer than this to our player it counts as seen, wherever the camera looks (units; about 14 m).
 	inline constexpr float SEEN_NEAR = 1000.0f;
 	// How far past the screen's edge a settler still counts as on it, a part of the screen: a body is wider than its spot.

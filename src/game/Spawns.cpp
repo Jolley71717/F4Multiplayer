@@ -170,7 +170,8 @@ namespace Spawns
 		std::uint32_t                     settlersShared = 0, settlersHeld = 0, settlersReceived = 0, settlersPlaced = 0, settlersVetoed = 0;
 		std::unordered_set<std::uint32_t> settlersHeldNoted;
 		std::uint32_t                     awaitingKept = 0;  // a friend's game: our own settlers never offered while they wait to be put away (WorkshopSync::AwaitsPutAway)
-		std::unordered_set<std::uint32_t> awaitingNoted;     // ... each noted once
+		std::uint32_t                     awaitingLogged = 0;
+		PutAway::Awaiting                 awaitingNoted;  // ... each noted once, and once more as it gets into a fight
 		// Our runtime actors that are workshop pieces (a turret, a robot: ours, or our copy of a friend's), never offered as
 		// spawns (BuiltWalk::PieceActor): each noted once.
 		std::uint32_t                     piecesKept = 0;
@@ -2453,12 +2454,15 @@ namespace Spawns
 		// A settler of our own world at the host's settlement, waiting to be put away (PutAway::SettlerAwaits): the session has
 		// the host's settlers there. No id, so one shared before it was linked to its workbench is let go (NpcSync releases it).
 		if (WorkshopSync::AwaitsPutAway(*a_actor)) {
-			if (awaitingNoted.size() >= MAX_BLOCKED_NOTED) {
-				awaitingNoted.clear();
+			if (awaitingNoted.Size() >= MAX_BLOCKED_NOTED) {
+				awaitingNoted.Clear();
 			}
-			if (awaitingNoted.insert(local).second && ++awaitingKept <= LOGGED) {
+			const bool fighting = a_actor->IsInCombat();
+			const auto say = awaitingNoted.Note(local, fighting);
+			awaitingKept += say == PutAway::Awaiting::Say::kFirst;
+			if (say != PutAway::Awaiting::Say::kNothing && ++awaitingLogged <= LOGGED * 2) {
 				const auto was = ours.IdOf(local);
-				REX::INFO("Spawns: {:08X}, our own settler at the host's settlement, waits to be put away: friends' games do not see it{}", local,
+				REX::INFO("Spawns: {:08X}, our own settler at the host's settlement, waits to be put away{}: friends' games do not see it{}", local, fighting ? ", in a fight" : "",
 					was != 0 ? std::format(" (let go of, shared as {:08X} before)", was) : std::string{});
 			}
 			return 0;
@@ -3456,7 +3460,7 @@ namespace Spawns
 		shareSettle.Clear();
 		calmHeldNoted.clear();
 		settlersHeldNoted.clear();
-		awaitingNoted.clear();
+		awaitingNoted.Clear();
 		ledOffered.clear();  // the loaded world's ids name other NPCs
 		ledHeldNoted.clear();
 		ledMissNoted.clear();
@@ -3552,7 +3556,7 @@ namespace Spawns
 		shareSettle.Clear();
 		calmHeldNoted.clear();
 		settlersHeldNoted.clear();
-		awaitingNoted.clear();
+		awaitingNoted.Clear();
 		ledOffered.clear();
 		ledHeldNoted.clear();
 		ledMissNoted.clear();

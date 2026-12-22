@@ -218,6 +218,22 @@ TEST("put away settlers: one that waits to be put away is never the session's, w
 	CHECK(!PutAway::SettlerAwaits(companion));
 }
 
+TEST("put away settlers: one that waits is said once, and once more when it gets into a fight after it was said as calm")
+{
+	using Say = PutAway::Awaiting::Say;
+	PutAway::Awaiting said;
+	CHECK(said.Note(0xFF000001, false) == Say::kFirst);
+	CHECK(said.Note(0xFF000001, false) == Say::kNothing);
+	CHECK(said.Note(0xFF000001, true) == Say::kFight);
+	CHECK(said.Note(0xFF000001, false) == Say::kNothing);
+	CHECK(said.Note(0xFF000001, true) == Say::kNothing);
+	CHECK(said.Note(0xFF000002, true) == Say::kFirst);  // in a fight as it appears: its first line says so
+	CHECK(said.Note(0xFF000002, true) == Say::kNothing);
+	CHECK(said.Size() == 2);
+	said.Clear();
+	CHECK(said.Note(0xFF000001, true) == Say::kFirst);
+}
+
 TEST("put away settlers: a fight holds one up only where our player may see it; a talk or a command always")
 {
 	CHECK(!PutAway::SettlerBusy(false, false, true));  // calm: goes in plain sight

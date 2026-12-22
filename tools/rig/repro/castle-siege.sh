@@ -121,6 +121,7 @@ if [ "$1" = garrison ]; then
 	# The VM's own defenders by its log, whatever became of each: put away, waiting for it, or shared as a settler of the Castle
 	went() { rsince vm quest | sed -nE "s/.*our settler ([0-9A-F]{8}) .*at workbench $CASTLE_BENCH is put away for the session.*/\1/p" | sort -u; }
 	waited() { rsince vm quest | sed -nE "s/.*Spawns: ([0-9A-F]{8}), our own settler at the host's settlement, waits to be put away.*/\1/p" | sort -u; }
+	fought() { rsince vm quest | sed -nE "s/.*Spawns: ([0-9A-F]{8}), our own settler at the host's settlement, waits to be put away, in a fight.*/\1/p" | sort -u; }
 	let_go() { rsince vm quest | sed -nE 's/.*waits to be put away.*let go of, shared as ([0-9A-F]{8}) before.*/\1/p' | sort -u; }
 	# shares: "<its id> <the session's id>" of each defender shared
 	shares() {
@@ -130,18 +131,18 @@ if [ "$1" = garrison ]; then
 	}
 	busy() { echo $(($(away settlersWaits) - WAITS0)); }
 	sleep "$SETTLE"   # the fight as it is, nobody touched
-	say "[garrison] $SETTLE s into the fight: $(went | wc -l) of the VM's defenders put away, $(waited | wc -l) kept from the session while they waited, $(busy) looks found one busy, $(shares | wc -l) shared"
+	say "[garrison] $SETTLE s into the fight: $(went | wc -l) of the VM's defenders put away, $(waited | wc -l) kept from the session while they waited ($(fought | wc -l) of them in a fight), $(busy) looks found one busy, $(shares | wc -l) shared"
 	calm_castle || verdict VOID "enemies are still at the Castle after 40 looks: host $(seen host | head -2 | cut -c1-90), vm $(seen vm | head -2 | cut -c1-90)"
 	_gone() { [ $(($(away settlersPutAway) - AWAY0)) -ge "$AWAY_MIN" ] && [ -z "$(comm -23 <(waited) <(went))" ]; }
 	wait_for "$((SETTLE * 2))" _gone
-	got=$(($(away settlersPutAway) - AWAY0)); temp=$(($(away settlersTemporary) - TEMP0)); left=$(comm -23 <(waited) <(went) | wc -l); looks=$(busy); kept=$(waited | wc -l)
+	got=$(($(away settlersPutAway) - AWAY0)); temp=$(($(away settlersTemporary) - TEMP0)); left=$(comm -23 <(waited) <(went) | wc -l); looks=$(busy); kept=$(waited | wc -l); fights=$(fought | wc -l)
 	kept_shared=$(shares | awk 'NR == FNR { g[$1] = 1; next } !($2 in g)' <(let_go; echo -) -); theirs=$(field "$(dc host 'net status')" settlersTheirs)
 	n=$(grep -c . <<<"$kept_shared"); on_host=0
 	for id in $(awk '{ print $2 }' <<<"$kept_shared"); do [ "$(count_since host quest "Spawns: player [0-9]+ shares $id ")" != 0 ] && on_host=$((on_host + 1)); done
-	say "[garrison] the fight over: $got of the VM's defenders put away, $left still waiting, $temp temporary; $kept kept from the session, $(let_go | wc -l) shared and let go again, $n left shared ($on_host of them told to the host); the host's book holds ${theirs:-?} settlers of the VM's"
+	say "[garrison] the fight over: $got of the VM's defenders put away, $left still waiting, $temp temporary; $kept kept from the session, $fights of them seen in a fight, $(let_go | wc -l) shared and let go again, $n left shared ($on_host of them told to the host); the host's book holds ${theirs:-?} settlers of the VM's"
 	rkeep host castle-garrison; rkeep vm castle-garrison
 	[ "$n" = 0 ] || verdict YES "the friend's own defenders were shared while they fought, a second garrison in the host's game: $(paste -sd, - <<<"$kept_shared")"
-	[ "$looks" -gt 0 ] || [ "$kept" -gt 0 ] || verdict VOID "none of the VM's defenders was ever found in a fight or waiting, so the run says nothing about one that is"
+	[ "$looks" -gt 0 ] || [ "$fights" -gt 0 ] || verdict VOID "none of the VM's defenders was seen in a fight ($kept waited, all calm), so the run says nothing about one that is"
 	[ -n "$theirs" ] && [ "$theirs" -le "${THEIRS0:-0}" ] || verdict YES "the host's book holds ${theirs:-no count of} settlers of the VM's game, ${THEIRS0:-0} before the siege"
 	[ "$got" -ge "$AWAY_MIN" ] && [ "$left" = 0 ] && [ "$temp" = 0 ] ||
 		verdict YES "the friend's own garrison still stands after the fight: $got put away (at least $AWAY_MIN wanted), $left waiting, $temp temporary"
