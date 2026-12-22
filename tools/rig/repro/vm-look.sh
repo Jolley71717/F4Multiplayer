@@ -1,29 +1,32 @@
 #!/bin/bash
-# vm-look.sh <copy> <name> [<host's ref>] [pictures]: how the friend's game (the VM's) draws a copy, beside how the host's game draws the
-# original: `standin` in both games (culled, fade, children drawn, how far the 3D is from the reference) and a picture of the friend's
-# screen, some times over, the friend's player turning to the copy the whole time; `nodes` once in each; one picture of the host's
-# screen turned to its own. For a person to read: always exit 0. The turning goes on through each picture: one taken 3 s after a single
-# turn showed empty sky, and could not say whether a flying vertibird had left the frame or was not drawn (2026-12-21).
+# vm-look.sh <copy> <name> [<host's ref>]: how the friend's game (the VM's) draws a copy: `standin` in both games (culled, fade, children
+# drawn, how far the 3D is from the reference), and a burst of pictures of the friend's screen, one a second for 25 s, while the friend's
+# player is turned to the copy about once a second. For a person to look at: always exit 0. The burst runs by itself in the VM's desktop
+# session, and the dev channel is asked one thing at a time: turning in a loop beside other questions held each picture back by 30 s, when
+# the vertibird it was meant for had flown off (2026-12-21).
 cd "$(dirname "$0")" || exit 0
 . ../env.sh >/dev/null 2>&1
-R=$1; N=$2; H=$3; C=${4:-4}; O=${PLAN_OUT:-/tmp}; P='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+R=$1; N=$2; H=$3; O=${PLAN_OUT:-/tmp}/$N; mkdir -p "$O"
 say() { echo "$(date +%T) $*"; }
-follow() { while [ -e "$O/.look-$1" ]; do dc "$1" "turnto $2 150 aim 0" >/dev/null; sleep 0.1; done; }
-dc vm "draw off" >/dev/null; [ -z "$H" ] || dc host "draw off" >/dev/null
-for i in $(seq 1 "$C"); do
-	dc vm "turnto $R 300 aim 0" >/dev/null; sleep 0.4
-	say "$i friend: $(dc vm "standin $R")"; [ -z "$H" ] || say "$i host:   $(dc host "standin $H")"
-	say "$i friend at: $(dc vm "refinfo $R" | cut -c1-230)"
-	[ "$i" != 1 ] || { say "nodes friend: $(dc vm "nodes $R")"; [ -z "$H" ] || say "nodes host: $(dc host "nodes $H")"; }
-	: > "$O/.look-vm"; follow vm "$R" & sleep 0.6
-	vmssh "& C:\\F4MP\\in-vm-run.ps1 -Name F4MP-LookShot -Exe '$P' -Arguments '-WindowStyle Hidden -NoProfile -File C:\\F4MP\\vmshot.ps1 -Out C:\\F4MP\\look-shot.png'" >/dev/null; sleep 1.5
-	rm -f "$O/.look-vm"; wait; say "$i friend, after the picture: $(dc vm "turnto $R 150 aim 0" | cut -c1-160)"
-	scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/look-shot.png" "$O/$N-$i.png" 2>/dev/null
-	vmssh "Remove-Item C:\\F4MP\\look-shot.png -EA 0; Unregister-ScheduledTask -TaskName F4MP-LookShot -Confirm:\$false -EA 0" >/dev/null
-	[ -s "$O/$N-$i.png" ] && echo "picture: $O/$N-$i.png" || echo "no picture $i"
-	[ "$i" = 1 ] && [ -n "$H" ] || continue
-	: > "$O/.look-host"; follow host "$H" & sleep 1
-	powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$m=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; \$g=[System.Drawing.Graphics]::FromImage(\$m); \$g.CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$m.Save('$(cygpath -w "$O/$N-host.png")')" >/dev/null 2>&1
-	rm -f "$O/.look-host"; wait; [ -s "$O/$N-host.png" ] && echo "picture: $O/$N-host.png" || echo "no picture of the host's"
-done
+cat > "$O/burst.ps1" <<'PS'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$d = 'C:\F4MP\look'; New-Item -ItemType Directory -Force $d | Out-Null; Get-ChildItem $d -Filter *.jpg | Remove-Item
+for ($i = 0; $i -lt 25; $i++) {
+	$t = Get-Date; $b = New-Object System.Drawing.Bitmap 1280, 720; $g = [System.Drawing.Graphics]::FromImage($b)
+	$g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$d\$($t.ToString('HHmmss')).jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $b.Dispose()
+	$left = 1000 - ((Get-Date) - $t).TotalMilliseconds; if ($left -gt 0) { Start-Sleep -Milliseconds $left }
+}
+PS
+scp -q -i "$VM_KEY" -o LogLevel=ERROR "$O/burst.ps1" "$VM_SSH:C:/F4MP/look-burst.ps1"
+dc vm "draw off" >/dev/null; dc vm "turnto $R 200 aim 0" >/dev/null
+vmssh "& C:\\F4MP\\in-vm-run.ps1 -Name F4MP-Look -Exe 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -Arguments '-WindowStyle Hidden -NoProfile -File C:\\F4MP\\look-burst.ps1'" >/dev/null &
+end=$((SECONDS + 28)); n=0
+while [ $SECONDS -lt $end ]; do
+	t=$(dc vm "turnto $R 200 aim 0"); say "turned: $(grep -oE 'pitch [-0-9.]+|dist=[0-9]+' <<<"$t" | tr '\n' ' ')"; n=$((n + 1))
+	[ $((n % 5)) != 1 ] || { say "friend: $(dc vm "standin $R")"; [ -z "$H" ] || say "host:   $(dc host "standin $H")"; }
+	sleep 0.4
+done; wait; sleep 1
+scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/look/*.jpg" "$O/" 2>/dev/null
+vmssh "Unregister-ScheduledTask -TaskName F4MP-Look -Confirm:\$false -EA 0; Remove-Item C:\\F4MP\\look -Recurse -EA 0; Remove-Item C:\\F4MP\\look-burst.ps1 -EA 0" >/dev/null
+say "$(ls "$O"/*.jpg 2>/dev/null | wc -l) pictures in $O"
 exit 0
