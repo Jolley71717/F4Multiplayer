@@ -1282,14 +1282,14 @@ namespace
 	// has another entry.
 	std::vector<QuestClassifier::Goal> GoalsOf(const std::vector<std::pair<int, std::string>>& a_stages, const std::string& a_functions = {}, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr)
 	{
-		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\ntype ::Friend_var actor\ntype ::Talk_var scene\ntype ::Note_var message\ntype ::Ding_var sound\ntype ::Spot_var referencealias\ntype ::Word_var keyword\ntype ::Other_var quest\n";
+		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\ntype ::Friend_var actor\ntype ::Talk_var scene\ntype ::Note_var message\ntype ::Ding_var sound\ntype ::Spot_var referencealias\ntype ::Word_var keyword\ntype ::Other_var quest\ntype ::Lost_var Lost\n";
 		std::map<int, int> items;
 		for (const auto& [stage, code] : a_stages) {
 			text += std::format("function - Fragment_Stage_{:04}_Item_{:02}\nlocal ::temp0 actor\nlocal ::temp1 Bool\nlocal ::temp2 Int\nlocal ::nonevar None\n{}", stage, items[stage]++, code);
 		}
 		text += a_functions;
 		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\nprop 07000800 Hero 00000014\n", { text });
-		for (const auto native : { "Debug", "Utility", "Message", "Sound", "ReferenceAlias", "Keyword" }) {
+		for (const auto native : { "Debug", "Utility", "Message", "Sound", "ReferenceAlias", "Keyword", "Actor", "Scene" }) {
 			shaped.scripts[native] = PexText{ std::format("script {} ScriptObject\n", native) }.Bytes();
 		}
 		std::vector<int> stages;
@@ -1441,6 +1441,15 @@ TEST("quest goals: a late goal whose scripts go deeper than is read is refused, 
 	CHECK(dropped[0].why.find("late by its quest's own order, but it can't be read in full: ") != std::string::npos);
 	const auto goals = GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") + Calls("Deep0") }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, "" } }, COUNT + deep);
 	CHECK(std::ranges::any_of(goals, [](const auto& g) { return g.stage == 111 && g.rule == COUNTED; }));
+	// nor can a script that isn't there be read
+	dropped.clear();
+	CHECK(GoalsOf({ { 30, Closes(1) + "i 23 Help ::Lost_var ::nonevar\n" }, { 40, Shows(1) } }, {}, &dropped).empty());
+	REQUIRE(dropped.size() == 1);
+	CHECK(dropped[0].why.find("a call into Lost, which could not be read") != std::string::npos);
+	// one that was read stays, though it sets a stage the code names by a value only the game knows, as Vault 88's desk does
+	dropped.clear();
+	CHECK((GoalsOf({ { 30, Closes(1) + "i 23 SetStage self ::temp1 Count\n" }, { 40, Shows(1) } }, {}, &dropped) == std::vector<QuestClassifier::Goal>{ { 30, 1, 40, QuestClassifier::GoalRule::kOwnOrder, { 40 } } }));
+	CHECK(dropped.empty());
 }
 
 TEST("quest goals: one of a count that kills or ends the quest each time is refused, and what only the full count does is the count's")

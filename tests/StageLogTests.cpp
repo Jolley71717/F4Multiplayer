@@ -1780,7 +1780,7 @@ TEST("stage queue: a stage its quest has done after a higher one waits for that 
 	auto            now = Start();
 	game.quests[SIDE];
 	game.after = { { 40, { 100 } } };
-	for (const std::uint16_t stage : { 20, 40, 100, 200 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 40, 100, 200 }) {
 		CHECK(queue.Add(SIDE, stage));
 	}
 	game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) {
@@ -1847,7 +1847,7 @@ TEST("stage queue: while a goal waits for the script of the player's own stage, 
 		game.scripts = { { SIDE, 100 } };
 		game.after = { { 40, { 100 } } };
 		game.until = { { 40, 150 } };
-		for (const std::uint16_t stage : { 40, 120, 200 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 40, 120, 200 }) {
 			queue.Add(SIDE, stage);
 		}
 		queue.Add(MQ103, 10);

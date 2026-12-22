@@ -3915,7 +3915,7 @@ TEST("sim quests: a player's own 100 still runs its script when friends' 40 and 
 	auto&   host = s.Host();
 	auto&   bob = s.Player("Bob");
 	auto&   cara = s.Player("Cara");
-	host.GiveQuest(CHARGES, LateGoal(20s));
+	host.GiveQuest(CHARGES, LateGoal(40s));
 	bob.GiveQuest(CHARGES, LateGoal(1s));
 	cara.GiveQuest(CHARGES, LateGoal(1s));
 	for (const auto player : { &host, &bob, &cara }) {
@@ -3923,13 +3923,13 @@ TEST("sim quests: a player's own 100 still runs its script when friends' 40 and 
 	}
 	Settled(s);
 	host.Stage(CHARGES, 100);  // by themselves, not through the queue
-	s.PlayFor(3s);
+	s.PlayFor(8s);  // past the moments in which a step of Bob's own is held back as the script's (StageLog::QuickSteps)
 	bob.Stage(CHARGES, 40);
-	s.PlayFor(1s);
+	s.PlayFor(8s);
 	cara.Stage(CHARGES, 200);
-	s.PlayFor(5s);
+	s.PlayFor(8s);
 	CHECK(!host.Quests().Has(CHARGES, 200));
-	s.PlayFor(25s);
+	s.PlayFor(40s);
 	for (const auto player : { &host, &bob, &cara }) {
 		CHECK((Order(*player, CHARGES) == std::vector<std::uint16_t>{ 100, 40, 200 }));
 		CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 20 }));
@@ -3943,14 +3943,14 @@ TEST("sim quests: a save loaded while the script that shows a goal's objective r
 	auto&   host = s.Host();
 	auto&   bob = s.Player("Bob");
 	host.GiveQuest(CHARGES, LateGoal(1s));
-	bob.GiveQuest(CHARGES, LateGoal(20s));
+	bob.GiveQuest(CHARGES, LateGoal(40s));
 	REQUIRE(host.Join());
 	REQUIRE(bob.Join());
 	Settled(s);
 	bob.Stage(CHARGES, 100);
-	s.PlayFor(3s);
+	s.PlayFor(8s);
 	host.Stage(CHARGES, 40);
-	s.PlayFor(3s);
+	s.PlayFor(8s);
 	REQUIRE(!bob.Quests().Has(CHARGES, 40));
 	REQUIRE(bob.Quests().WaitingCount() == 1);
 	bob.LoadGame(bob.SaveGame());

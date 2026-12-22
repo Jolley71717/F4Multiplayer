@@ -813,6 +813,7 @@ namespace QuestClassifier
 		int                        deepest = 0;
 		std::optional<std::string> stopped;
 		std::optional<std::string> unsure;
+		std::optional<std::string> unread;   // why a script wasn't read to its end, stopped or not there: unsure alone was read, but a value in it can't be told
 		// every cut so far, of any walk: a cycle cut, a step refused, an unsure one. A none found with none below it is
 		// the same on any path, so it is kept (Walk::Final)
 		int                        cuts = 0;
@@ -872,6 +873,15 @@ namespace QuestClassifier
 				unsure = std::string{ a_why };
 				Say(a_why);
 			}
+		}
+
+		// unsure because a script, or what says which there are, could not be read at all
+		void Unread(std::string_view a_why)
+		{
+			if (!unread) {
+				unread = std::string{ a_why };
+			}
+			Unsure(a_why);
 		}
 
 		// SureOf a call, kept by its function and arguments
@@ -965,7 +975,7 @@ namespace QuestClassifier
 			std::set<std::string_view, QuestFacts::CaseLess> walked;
 			for (const auto* s = world.ScriptOf(f.script); s; s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
 				if (walked.size() >= kParents || !walked.insert(s->name).second) {
-					Unsure(std::format("{}'s parents go round or more than {} deep", f.script, kParents));
+					Unread(std::format("{}'s parents go round or more than {} deep", f.script, kParents));
 					return std::nullopt;
 				}
 				if (const auto it = s->types.find(a_var); it != s->types.end()) {
@@ -975,7 +985,7 @@ namespace QuestClassifier
 					return it->second;
 				}
 				if (!s->parent.empty() && !world.ScriptOf(s->parent) && world.unread.contains(s->parent)) {
-					Unsure(std::format("{}, which {} extends, could not be read", s->parent, s->name));
+					Unread(std::format("{}, which {} extends, could not be read", s->parent, s->name));
 					return std::nullopt;
 				}
 			}
@@ -990,12 +1000,12 @@ namespace QuestClassifier
 				const auto* s = world.ScriptOf(a_type);
 				if (!s) {
 					if (world.unread.contains(a_type)) {
-						Unsure(std::format("a call into {}, which could not be read", a_type));
+						Unread(std::format("a call into {}, which could not be read", a_type));
 					}
 					return nullptr;
 				}
 				if (up >= kParents) {
-					Unsure(std::format("{}'s parents go round or more than {} deep", a_type, kParents));
+					Unread(std::format("{}'s parents go round or more than {} deep", a_type, kParents));
 					return nullptr;
 				}
 				if (const auto it = s->first.find(a_name); it != s->first.end()) {
@@ -1459,7 +1469,7 @@ namespace QuestClassifier
 				const auto* script = c.world.ScriptOf(a_script);
 				if (!script) {
 					if (c.world.unread.contains(a_script)) {
-						c.Unsure(std::format("{}'s script {} could not be read", a_whose, a_script));
+						c.Unread(std::format("{}'s script {} could not be read", a_whose, a_script));
 					}
 					return std::nullopt;
 				}
@@ -1568,11 +1578,11 @@ namespace QuestClassifier
 				const int cutsBefore = c.cuts;
 				// fragments the facts lack: none found here is then no proof of none
 				if (!c.world.scriptsBound) {
-					c.Unsure(std::format("{}'s scripts were not bound yet when the facts were read", Named(a_quest)));
+					c.Unread(std::format("{}'s scripts were not bound yet when the facts were read", Named(a_quest)));
 				} else {
 					for (const auto& s : a_quest.scripts) {
 						if (c.world.unread.contains(s)) {
-							c.Unsure(std::format("{}'s script {} could not be read", Named(a_quest), s));
+							c.Unread(std::format("{}'s script {} could not be read", Named(a_quest), s));
 							break;
 						}
 					}
@@ -2127,6 +2137,7 @@ namespace QuestClassifier
 			deepest = 0;
 			stopped.reset();
 			unsure.reset();
+			unread.reset();
 		}
 
 		void Finish(Verdict& a_verdict) const
@@ -2357,8 +2368,9 @@ namespace QuestClassifier
 						drop(a_goal.stage, "late by its quest's own order, but it does " + told(harms));
 						break;
 					}
-					if (c.stopped || c.unsure) {  // what wasn't read may do any of it
-						drop(a_goal.stage, "late by its quest's own order, but it can't be read in full: " + (c.stopped ? *c.stopped : *c.unsure));
+					// What wasn't read may do any of it. A script that was read, but for a value it can't tell, stays: the walk has logged it.
+					if (c.stopped || c.unread) {
+						drop(a_goal.stage, "late by its quest's own order, but it can't be read in full: " + (c.stopped ? *c.stopped : *c.unread));
 						break;
 					}
 				}
