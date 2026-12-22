@@ -101,7 +101,7 @@
 # decision inputs and verdicts (the calls it reaches with the forms they touch, unordered; the verdicts), written to
 # tests/data/QuestVerdicts.txt (or -Out). FactScan in tools/questscan.cs says what is recorded.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
-	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$WorkshopObjectives, [switch]$Imods,
+	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Holds, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$WorkshopObjectives, [switch]$Imods,
 	[switch]$Facts, [switch]$Verdicts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
@@ -141,6 +141,7 @@ if ($Globals) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); 
 if ($StoryEvents) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [StoryEventScan]::Run($radiants, (Join-Path $PSScriptRoot '..\common\AttackBook.h'), ($Quests -join '|')); return }
 if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
 if ($Safe -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
+if ($Holds) { [HoldScan]::Run($Data); return }
 if ($Own) { [RuleScan]::OwnStages($Data); return }
 if ($Hostile) { [HostileScan]::Run($Data); return }
 if ($HostileActors) { [ActorScan]::Run($Data); return }
