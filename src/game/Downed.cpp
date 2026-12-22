@@ -1048,6 +1048,32 @@ namespace Downed
 		return hooked != 0;
 	}
 
+	namespace
+	{
+		// The movement keys and the jump off while our player gets up after a down (DownRules::Self::HoldsStill). The
+		// engine's end of the down gives the controls back at once (+C83990's release of its input layer, +4FE860), so a
+		// player holding a key walked off while the get-up still played, and in the friends' games their stand-in slid
+		// along the ground in the downed pose (GitHub #681). A layer of our own, as the engine's is gone by then. No save
+		// is made meanwhile (HoldsSaves). Main thread.
+		void HoldStill(bool a_hold)
+		{
+			static bool                                        held = false;
+			static RE::BSTSmartPointer<RE::BSInputEnableLayer> layer;
+			if (held == a_hold) {
+				return;
+			}
+			const auto manager = RE::BSInputEnableManager::GetSingleton();
+			if (!manager || (!layer && !manager->AllocateNewLayer(layer, "F4Multiplayer get-up")) || !layer) {
+				return;
+			}
+			using User = RE::UserEvents::USER_EVENT_FLAG;
+			constexpr auto user = static_cast<User>(std::to_underlying(User::kMovement) | std::to_underlying(User::kJumping));
+			manager->EnableUserEvent(layer->layerID, user, !a_hold, RE::UserEvents::SENDER_ID::kScript);
+			held = a_hold;
+			REX::INFO("Downed: movement {} the get-up", a_hold ? "held for" : "given back after");
+		}
+	}
+
 	void Frame(bool a_withFriends)
 	{
 		const auto player = Player();
@@ -1106,6 +1132,7 @@ namespace Downed
 			}
 		}
 		Apply(player, step);
+		HoldStill(self.HoldsStill(facts.dead));
 		// A script's "not essential" left on our character outweighs the flag Apply sets: taken away once it has stood.
 		if (notEssentialLeft.Frame(essential && !Dying(player), essentialOverride, now)) {
 			ClearNotEssential(player);
@@ -1306,6 +1333,7 @@ namespace Downed
 
 	void Reset()
 	{
+		HoldStill(false);
 		helper.Clear();
 		farDownTold.clear();
 		outgoing.clear();
