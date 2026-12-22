@@ -1,6 +1,3 @@
-			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current)) {
-				return it->second.done.contains(a_stage);
-			}
 #pragma once
 
 // One player's quests, for the sim (tests/sim/Sim.h): what QuestSync does in that player's game, run on a
@@ -594,6 +591,9 @@ namespace Sim
 					StageRules::SetAfterHigher(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, done)) {
 					return it->second.done.contains(a_stage);
 				}
+			}
+			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current)) {
+				return it->second.done.contains(a_stage);
 			}
 			return it == quests.end() || a_stage <= it->second.current || it->second.done.contains(a_stage);
 		}
