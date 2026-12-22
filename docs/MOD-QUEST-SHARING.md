@@ -202,6 +202,27 @@ who sat for ten minutes is still warned and then taken along. The warning says w
 If a new move comes while one waits, the last place wins. If the doer dies or leaves before landing, the others stay where
 they are and are told. After landing, they are taken to the place itself, wherever the doer is by then.
 
+## Goals in any order
+
+A quest often shows several goals at once, and two players do them in different orders. The five charges of `AR_MQ307` are
+such goals. By number one of them is always lower than another, and a lower stage is otherwise taken as passed. So the plan
+lists the goals of each quest, found in the mod's own scripts, and a friend's lower stage is set while its goal is still open
+here. That holds live and for somebody who joins later, also when the joiner's own quest is further on. The game sets a stage
+once, so a goal two players did counts once in every game.
+
+A stage is a goal in one of two ways.
+
+- **One of several of one count.** One stage shows their objectives together, each is closed by a stage of its own, and those
+  stages call the same function or set the same stage. Or they all call one function that counts or asks after several stages
+  or objectives. Or each asks after the others and they set the same stage. With no objective it is open until the stage all
+  of them lead to is done.
+- **Harmless late.** It closes an objective and shows none. Its script was read to the end and takes nothing from the player,
+  moves nobody, turns nobody on the player and ends no quest.
+
+Every other lower stage is dropped. A stage that shows the next objective is a step and no goal. One that takes an item is
+left out as well, since the player who is past it may need what it takes. The log names each stage it drops, with the reason,
+and says which of the two ways applied to one it sets.
+
 ## Choices
 
 One choice counts for the session, whoever makes it. In America Rising 2's first quest a player joins (70), refuses (80) or
@@ -217,9 +238,10 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
   written only by a scene or a line and read by a stage or a quest script: `AR_EnclavePlayerRank` (read by `AR_MQ105` 200,
   `AR_MQ204` 160 and the kick-out), and flags read by `AR_MQ301` 100, `AR_MQ305` 100 and `AR_MQ105` 87 and 88. The loadout
   picked in `AR_MQ205` is each player's own. `carries` is reserved for this and does nothing yet.
-- **A lower stage after a higher one.** The others take it as passed. `AR_MQ206Enclave` 1500, `AR_MQ207` 2051 and `AR_MQ306`
-  600 set one themselves, and that script runs in every game, so nothing is lost. For a mod that does it by play, `any-order`
-  says so.
+- **A lower stage after a higher one, that is no goal the plan could find.** The others take it as passed and it doesn't
+  happen there (see "Goals in any order"). The log names each one with the reason. `AR_MQ206Enclave` 1500, `AR_MQ207` 2051
+  and `AR_MQ306` 600 are set by the higher stage's own script, which runs in every game, so nothing is lost with those. For
+  a mod where something is lost, `any-order` in a rules file has every lower stage of the quest set.
 - **Two different choices in the same second.** Both reach both games. Nothing prevents that today either.
 - **A move from a script's timer or a custom event** (a known limit). A timer a shared stage starts runs in every game and
   moves each player there. One that only the doer's game started brings nobody along, and the log says so. The same goes for
