@@ -881,17 +881,15 @@ namespace RadiantSync
 			}
 		}
 
-		// Whether the quest's script is this run's own by now, so what is written into it stays (QuestStartRules::ScriptsReady).
-		bool ScriptReady(RE::TESQuest* a_quest, const RE::BSScript::Object& a_script)
+		// Whether the quest's script is this run's own by now, so what is written into it stays: QuestStartRules::ScriptsReady.
+		QuestStartRules::ScriptFacts FactsOf(RE::TESQuest* a_quest, const RE::BSScript::Object& a_script)
 		{
 			QuestStartRules::ScriptFacts facts;
 			facts.running = (a_quest->data.flags & QUEST_RUNNING) != 0;
-			facts.promoting = a_quest->promoteTask.get() != nullptr;
-			facts.startUpDone = std::ranges::any_of(QuestStageLayout::StartUps(a_quest), [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(a_quest, a_stage); });
-			// Bit 0 of +18. CommonLibF4 names it constructed. The engine sets it as it queues the object for a reset and
-			// takes it off once the reset is made (+20E9FE0 and +20EA010, IDs 2314442 and 2314443).
-			facts.resetPending = a_script.constructed != 0;
-			return QuestStartRules::ScriptsReady(facts);
+			facts.startPending = QuestStart::InitPending(a_quest);  // before the mark: the event sets it
+			static_assert(offsetof(RE::BSScript::Object, lockStructure) == QuestStartRules::SCRIPT_LOCK_WORD);
+			facts.resetPending = QuestStartRules::ResetPending(&a_script);
+			return facts;
 		}
 
 		// What a friend's run has written into this game's script of its quest: how the job was given (SetIntro) and, for a
@@ -902,7 +900,7 @@ namespace RadiantSync
 			if (!a_quest || (!a_owned && (a_intro & Protocol::RADIANT_INTRO_MASK) == 0)) {
 				return;
 			}
-			if (const auto script = ScriptOf(a_quest, RadiantRules::INTRO_SCRIPT); script && !ScriptReady(a_quest, *script)) {
+			if (const auto script = ScriptOf(a_quest, RadiantRules::INTRO_SCRIPT); script && !QuestStartRules::ScriptsReady(FactsOf(a_quest, *script))) {
 				scriptsOwed.Owe(a_quest->GetFormID(), a_run, a_owned, a_intro, a_stages);
 				return;
 			}
@@ -911,6 +909,8 @@ namespace RadiantSync
 			}
 			SetIntro(a_quest, a_run, a_intro, a_stages);
 		}
+
+		void HoldSettlers(RE::TESQuest* a_quest, bool a_first);  // defined below
 
 		// The scripts still owed something, looked at with every poll. A run no longer shared here (a_sharing false, or the
 		// book knows it no more) or a quest that stopped is owed nothing.
@@ -923,20 +923,27 @@ namespace RadiantSync
 					continue;
 				}
 				const auto script = ScriptOf(quest, RadiantRules::INTRO_SCRIPT);
-				const bool ready = script && ScriptReady(quest, *script);
+				const auto facts = script ? FactsOf(quest, *script) : QuestStartRules::ScriptFacts{};
+				const bool ready = script && QuestStartRules::ScriptsReady(facts);
 				const auto due = scriptsOwed.Due(id, ready, GameStop::Now());
 				if (!due) {
 					continue;
 				}
 				if (!ready) {
 					++scriptsLate;
-					REX::WARN("RadiantSync: {:08X} '{}': its script never read ready after the start (flags {:04X}, promotion {}); what player {}'s run {} sets in it is written now all the same", id,
-						QuestName(quest), quest->data.flags, quest->promoteTask.get() ? "pending" : "done", due->run.origin, due->run.serial);
+					REX::WARN("RadiantSync: {:08X} '{}': its script never read ready after the start (script {}, flags {:04X}, promotion {}, init event {}, reset {}); what player {}'s run {} sets in it is written now all the same", id,
+						QuestName(quest), script ? "bound" : "missing", quest->data.flags, quest->promoteTask.get() ? "pending" : "done", facts.startPending ? "not sent" : "sent",
+						facts.resetPending ? "pending" : "done", due->run.origin, due->run.serial);
 				}
 				if (due->owned) {
 					SetStartsOwned(quest);
 				}
 				SetIntro(quest, due->run, due->intro, due->stages);
+				// The reset took the held settlers' size too (HoldAttack raised it as the start returned): raised again now, not at
+				// the next push up to ATTACK_TIMER_EVERY later.
+				if (attacksHeld.contains(id)) {
+					HoldSettlers(quest, false);
+				}
 			}
 		}
 

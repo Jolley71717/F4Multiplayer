@@ -6,7 +6,10 @@
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 
+#include <array>
+#include <cstring>
 #include <map>
+#include <span>
 
 namespace
 {
@@ -3178,6 +3181,7 @@ namespace
 		int           resetAt = 0;     // the poll the VM makes the reset at
 		bool          mine = false;    // the settlement is this player's
 		int           poll = 0;
+		std::uint16_t flags = 0x8001;  // the rig's: running, with dialogue data
 		bool          startsOwned = false;
 		bool          preston = false;
 		ScriptsOwed   owed;
@@ -3187,7 +3191,17 @@ namespace
 
 		[[nodiscard]] QuestStartRules::ScriptFacts Facts() const
 		{
-			return { true, poll < promotedAt, poll >= promotedAt, poll >= promotedAt && poll < resetAt };
+			// The script object as the engine keeps it: constructed and valid (+0) before, through and after the reset, and
+			// the reset's mark in the lock's word (+18).
+			const int                              form = 0;  // the quest, in the story teller's list of starts until its init event is sent
+			const std::array<const int*, 1>        listed{ &form };
+			alignas(8) std::array<std::byte, 0x30> object{};
+			const std::uint32_t                    state = 0b101;
+			const std::uint64_t                    lock = poll >= promotedAt && poll < resetAt ? 1 : 0;
+			std::memcpy(object.data(), &state, sizeof(state));
+			std::memcpy(object.data() + 0x18, &lock, sizeof(lock));
+			return { true, QuestStartRules::StartPending<const int>(poll < promotedAt ? std::span<const int* const>{ listed } : std::span<const int* const>{}, &form, flags),
+				QuestStartRules::ResetPending(object.data()) };
 		}
 
 		void Poll(bool a_paused = false)
@@ -3247,6 +3261,48 @@ TEST("radiant scripts: what is written into a job's script waits for the start's
 	CHECK(third.startsOwned);  // written before the reset, it read false for good (the rig, 2026-11-16)
 	CHECK(third.read == std::vector<bool>{ true });
 	CHECK(!third.owed.Waits(JOB));
+}
+
+TEST("radiant scripts: the rig's run of 2026-12-22, four players: the value comes with the reset's end and not by the time limit, and a late joiner's at once")
+{
+	constexpr std::uint32_t JOB = 0x000A1412;  // MinRadiantOwned01
+	const Run               run{ 1, 1797956669 };
+	const auto              start = [&](FriendsGame& a_game) {
+		a_game.owed.Owe(JOB, run, true, Protocol::RADIANT_INTRO_PRESTON, {});
+		for (const std::uint16_t stage : { 10, 20, 70, 100 }) {
+			a_game.stages.push_back(stage);
+			a_game.owed.Taken(JOB, stage);
+		}
+	};
+	// Player 1 runs the job. Players 2 and 3 start it here, their resets one poll and eleven polls after their promotions.
+	FriendsGame second{ JOB, 1, 2, true };
+	FriendsGame third{ JOB, 4, 15, true };
+	start(second);
+	start(third);
+	second.Poll();
+	CHECK(second.read.empty());  // "the game is still setting up its script"
+	CHECK(second.owed.Waits(JOB));
+	second.Poll();
+	CHECK(second.startsOwned);  // the poll the reset is over at, 18 polls before the time limit
+	CHECK(second.read == std::vector<bool>(4, true));
+	for (int i = 0; i < 14; ++i) {
+		third.Poll();
+	}
+	CHECK(third.read.empty());  // marked still: written now, it would be lost
+	third.Poll();
+	CHECK(third.startsOwned);
+	CHECK(third.read == std::vector<bool>(4, true));
+	for (int i = 0; i < 30; ++i) {
+		second.Poll();
+		third.Poll();
+	}
+	CHECK(second.startsOwned);
+	CHECK(third.startsOwned);
+
+	// Player 4 joins with the job running in their own save already: nothing is reset, so nothing waits.
+	FriendsGame fourth{ JOB, 0, 0, true };
+	fourth.poll = 100;
+	CHECK(QuestStartRules::ScriptsReady(fourth.Facts()));
 }
 
 TEST("radiant scripts: a script that never reads ready is written after its polls, and a paused game's polls don't count")
