@@ -809,3 +809,26 @@ TEST("story book: what is set aside of other versions has a bound, the oldest go
 	REQUIRE(book.Aside().size() == 1);
 	CHECK(book.Aside()[0].quest == 0x05000900);
 }
+
+TEST("story book: versions nobody has can't push out the one the session was played in")
+{
+	StoryBook  book;
+	const auto plan = [](std::uint64_t a_print) { return StoryQuest{ 1, 0, 1, 0x05000800, a_print }; };
+	const auto did = [](int a_count) {
+		std::vector<Protocol::QuestStage> stages;
+		for (int n = 1; n <= a_count; ++n) {
+			stages.push_back({ 0x05000800, static_cast<std::uint16_t>(n) });
+		}
+		return stages;
+	};
+	static_cast<void>(book.Turn(plan(1), {}));
+	static_cast<void>(book.Turn(plan(2), did(9)));  // 1 is the real one, with nine stages
+	for (std::uint64_t print = 3; print < 20; ++print) {
+		const auto turned = book.Turn(plan(print), did(1));
+		CHECK(turned.forgotten.size() == (print < 6 ? 0u : 1u));
+		CHECK(turned.forgotten.empty() || turned.forgotten[0].fingerprint == print - 4);  // the oldest of those with one stage
+	}
+	const auto back = book.Turn(plan(1), {});
+	REQUIRE(back.back.has_value());
+	CHECK(back.back->stages == did(9));
+}
