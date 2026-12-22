@@ -36,6 +36,8 @@ dc vm traps probe on
 
 # ---- 2. the host walks onto the mine --------------------------------------------------------------------------------------------
 step blow
+dc vm turnto 00181801 300 aim -- the friend looks at the mine
+run repro/vm-burst.sh start 45 -- pictures of the friend's HUD, before and after it goes
 walk host 4775 46966 0.6 30 60 soft -- the host steps onto the mine
 waitfor host 'Traps: 00181801 .*went off here: reported' 30 -- it went off in the host's game, and was reported
 wait 6
@@ -43,6 +45,7 @@ dc host traps probe off
 dc vm traps probe off
 expect vm has 'Traps: (00181801 \(mine\) spent here while counting .*off the HUD.s mine warning|probe 00181801 gone=true)' -- the friend's copy is gone: the report spent it while it counted (the fix's own path) or, counting with the host's timer, it went off by itself first (2026-12-21: 60 ms after the report). Either way no mine is left to warn of; which one is in the report below
 expect vm none 'Traps: 00181801 .*went off here: reported' -- the friend's game did not set it off on its own first
+run repro/vm-burst.sh fetch friend-hud
 report vm 'Traps: probe 00181801'
 report both 'Traps: 00181801'
 
