@@ -1763,6 +1763,16 @@ namespace RadiantRules
 		std::uint32_t    ours = 0;
 	};
 
+	// The friend's fill as this game's form, for an alias that holds a_ours here. A placed reference that isn't loaded can stand in
+	// an alias and still not be found by its id: the game makes a stand-in with that id, which its list of forms leaves out until the
+	// real one is read (PlacePickRules.h). The alias holding the very id is told first, so that it is no other target.
+	template <class Resolve>
+	std::optional<std::uint32_t> TheirsHere(Kind a_kind, std::uint32_t a_form, std::uint32_t a_ours, Resolve&& a_resolve)
+	{
+		const bool sameEverywhere = a_form != 0 && a_form != Protocol::RADIANT_UNSHARED_REF && !Protocol::IsSpawnRef(a_form);
+		return sameEverywhere && a_form == a_ours ? std::optional{ a_form } : a_resolve(a_kind, a_form);
+	}
+
 	// After the start, or for a quest that already runs here: the fills of this game (a_here(kind, alias), 0 when empty)
 	// that differ from the friend's. Only those this game can name (a fill made at runtime in each game is each game's).
 	// a_unforced: after a start, the plan's (Plan::unforced): one of them that differs while a place of the run is the
@@ -1795,7 +1805,7 @@ namespace RadiantRules
 			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced && !player;
 			std::uint32_t theirs = 0;
 			if (fill->form != 0) {
-				const std::optional<std::uint32_t> local = a_resolve(alias.kind, fill->form);
+				const std::optional<std::uint32_t> local = TheirsHere(alias.kind, fill->form, ours, a_resolve);
 				if (!local || *local == 0) {
 					if (alias.fill == Fill::kSource || alias.kind == Kind::kLoc) {
 						out.push_back({ alias.id, alias.name, true, fill->form, ours });

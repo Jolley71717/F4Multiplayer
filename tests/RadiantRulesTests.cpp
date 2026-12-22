@@ -887,6 +887,26 @@ TEST("radiants: a settler of the friend's settlement that isn't loaded here at t
 	CHECK(!SameTargets(Compare(bosr05, fills, resolve, ours, plan.unforced)));
 }
 
+TEST("radiants: a marker the game made a stand-in for, which no look-up by its id finds, is the friend's when the alias holds that very id")
+{
+	constexpr std::uint32_t MARKER = 0x0001A2B3, OTHER = 0x0001A2B4;
+	const std::vector<Alias> job{ { 1, LOC, Fill::kSource, false, "Dungeon" }, { 8, REF, Fill::kSource, false, "marker" } };
+	const std::vector<RadiantFill> fills{ { 1, 1, CORVEGA }, { 8, 0, MARKER } };
+	const auto unfound = [](Kind a_kind, std::uint32_t a_form) { return a_kind == REF ? std::nullopt : Resolve(a_kind, a_form); };
+	std::uint32_t held = MARKER;
+	const auto    here = [&](Kind a_kind, std::uint32_t) { return a_kind == LOC ? CORVEGA : held; };
+	CHECK(Compare(job, fills, unfound, here).empty());
+	held = OTHER;
+	CHECK(!SameTargets(Compare(job, fills, unfound, here)));
+	held = 0;
+	CHECK(!SameTargets(Compare(job, fills, unfound, here)));
+
+	// An id each game gives by itself says nothing when it is the same here.
+	const std::vector<RadiantFill> runtime{ { 1, 1, CORVEGA }, { 8, 0, RUNTIME_NPC } };
+	held = RUNTIME_NPC;
+	CHECK(!SameTargets(Compare(job, runtime, unfound, here)));
+}
+
 TEST("radiants: a friend's run whose start failed on a needed alias this game can't force (the host's spokesman, no settler here) is asked again with that alias alone loosened")
 {
 	// MinRadiantOwned01's aliases (some of them), as Fallout4.esm 1.11.240 files them: SettlementSpokesman (6, flags 0xC08)

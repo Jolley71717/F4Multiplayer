@@ -313,6 +313,14 @@ TEST("hand over: started by the game itself in two at once, which nothing holds,
 	CHECK((late.said == std::vector<Word>{ Word::kDiffers }));
 }
 
+TEST("hand over: a pick this game holds is everybody's by its id alone, found here by that id or not (a marker the game made a stand-in for)")
+{
+	const std::vector<RadiantFill> theirs{ { 1, 1, PLACE }, { 4, 0, 0x05000201 } };
+	const auto                     unfound = [](const RadiantFill&) { return std::optional<std::uint32_t>{}; };
+	CHECK(!HandOver::Differs(theirs, theirs, unfound));
+	CHECK(HandOver::Differs(theirs, { { 1, 1, PLACE }, { 4, 0, 0x05000202 } }, unfound) == 4u);
+}
+
 TEST("hand over: when nobody's picks come for a friend's stage, one of those who wait picks for all")
 {
 	Session s{ 3 };

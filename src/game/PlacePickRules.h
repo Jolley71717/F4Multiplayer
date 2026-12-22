@@ -14,6 +14,13 @@
 // (+67632F). It looks that one up by its form ID (+67641B), and when it is not in memory it makes a reference (+6764B1) with that same
 // form ID, as it does for every pick of its own in a place that is not loaded.
 //
+// That reference is a stand-in. It has the temporary flag (0x4000), and a form with it isn't put into the game's list of forms when it
+// gets its ID (SetFormID, +3135D0, ID 2193151), so nothing finds it by its ID. The alias holds it all the same. The game changes it for
+// the real one by itself, soon after the start and wherever the player is: the start queues a task (+66E340, ID 2207784) that reads
+// the real reference from the plugin, and at its end (+673C00, ID 2207833) each stand-in's alias gets the real one, or is emptied if
+// there is none. A save made in between keeps the stand-in as one (+67A080, ID 2207878), and the load makes it again and queues the
+// same task (+66CA40, ID 2207767).
+//
 // So with that list cut to the friend's marker, the game takes that very one, loaded or not, by its own way and under its own
 // checks. Nothing the rest of the game reads is changed.
 namespace PlacePickRules
