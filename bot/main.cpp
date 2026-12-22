@@ -10,6 +10,7 @@
 //           [--voice-echo 1]  (sends every piece of voice it hears back as its own)
 //           [--voice-silence 1]  (talks: Steam voice packets holding 100 ms of silence, 10 a second)
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
+//           [--quest QUESTHEX:STAGE] [--story-move QUESTHEX:SOURCEHEX]  (reports a stage once welcomed; says a scene or a line of that quest took the bot to where it stands)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -131,6 +132,8 @@ int main(int argc, char* argv[])
 	std::uint64_t identity = 0;           // Hello::identity: the same value comes back as the same player
 	bool          voiceEcho = false;
 	bool          voiceSilence = false;
+	Protocol::StoryMove storyMove;  // report that a scene or a line takes the bot away (source 0 = none): begun once welcomed, landed 5 s later
+	std::optional<std::chrono::steady_clock::time_point> storyLands;
 	std::uint32_t markerRef = 0;
 	std::uint64_t voiceBytes = 0;
 	std::uint32_t reviveTarget = 0;
@@ -220,6 +223,10 @@ int main(int argc, char* argv[])
 			// quest:stage, hex:decimal
 			const auto colon = value.find(':');
 			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), questStage.quest, 16) && ParseNumber(value.substr(colon + 1), questStage.stage);
+		} else if (key == "--story-move") {
+			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), storyMove.quest, 16) && ParseNumber(value.substr(colon + 1), storyMove.source, 16);
 		} else if (key == "--talk") {
 			ok = ParseNumber(value, talkRef, 16);
 		} else if (key == "--say") {
@@ -439,6 +446,13 @@ int main(int argc, char* argv[])
 							}
 							if (questDone) {
 								Net::Send(peer, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
+							}
+							if (storyMove.source) {
+								storyMove.serial = 1;
+								storyMove.step = Protocol::StoryStep::kBegun;
+								Net::Send(peer, Protocol::Encode(storyMove, Protocol::MessageType::kReportStoryMove), true);
+								storyLands = Clock::now() + std::chrono::seconds(5);
+								std::cout << "story move begun" << std::endl;
 							}
 							if (questStage.quest) {
 								std::cout << "reporting quest stage\n";
@@ -699,6 +713,18 @@ int main(int argc, char* argv[])
 				return 1;
 			}
 			continue;
+		}
+
+		if (welcomed && storyLands && now >= *storyLands) {
+			storyLands.reset();
+			storyMove.step = Protocol::StoryStep::kLanded;
+			storyMove.cell = cell;
+			storyMove.worldspace = cell ? 0 : worldspace;
+			storyMove.x = cx;
+			storyMove.y = cy;
+			storyMove.z = cz;
+			Net::Send(peer, Protocol::Encode(storyMove, Protocol::MessageType::kReportStoryMove), true);
+			std::cout << "story move landed" << std::endl;
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change

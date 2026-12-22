@@ -75,6 +75,7 @@
 #include "game/Spawns.h"
 #include "game/EnableParents.h"
 #include "game/Story.h"
+#include "game/StoryShare.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
 #include "game/StandInSeat.h"
@@ -3086,6 +3087,21 @@ namespace DevCommands
 			}
 			const auto id = ParseHex(a_args);
 			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex> | run";
+		}
+
+		// stories [on | off | ini]: the stories of quest mods shared (StoryShare). on and off stand for the host's bShareModQuests in
+		// this run of the game alone, from the next start of hosting (net stophost, net host): nothing is written, so a test has
+		// nothing to put back. ini: the file's value again.
+		std::string Stories(std::string_view a_args)
+		{
+			if (!a_args.empty()) {
+				if (a_args != "on" && a_args != "off" && a_args != "ini") {
+					return "error: usage: stories [on | off | ini]";
+				}
+				StoryShare::SetForThisRun(a_args == "ini" ? std::nullopt : std::optional{ a_args == "on" });
+				return std::format("set={}, from the next start of hosting", a_args);
+			}
+			return StoryShare::Describe();
 		}
 
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked
@@ -6443,6 +6459,7 @@ namespace DevCommands
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
 			Entry{ "questverdicts", QuestVerdicts },
+			Entry{ "stories", Stories },
 			Entry{ "global", Global },
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },

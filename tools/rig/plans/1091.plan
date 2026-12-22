@@ -1,13 +1,13 @@
 # 1091.plan: the rig recipe of the pull request "Share the stories of quest mods", its Vault 88 half. Run on the Intel PC:
 #     bash tools/rig/runplan.sh 1091
-# Before the run, set bShareModQuests = true in the HOST's F4Multiplayer.ini only (the friend's stays false: the host decides),
-# and back to false after it. The plan's own backup is taken with it on, so its restore leaves it on.
+# The plan turns bShareModQuests on by the dev command `stories on`, for that run of the host's game alone, and hosts again. Nothing
+# is written, so there is nothing to put back.
 # Vault-Tec Workshop (DLCworkshop03.esm) in both games. Its first quest is DLC06MQ01: 100 the radio signal, 110 the vault on the
 # map, 125 and 130 the intercom's scene, 150 the end (it starts DLC06MQ02 at 50).
 # Set-up by console, said so: the host's console sets the stages, and the friend is taken to Diamond City for the far half.
 # This is the first run in which two games compare their files of a plan.
 # Not covered: a stage or a scene that moves the players. No main quest of Vault 88 has one (read in its scripts), so the warning,
-# the holds and the arriving together need America Rising 2.
+# the holds and the arriving together have a plan of their own, 1091-moves, with the repository's test plugin.
 
 title  the first quest of Vault 88 shared with a friend who is near, far, and joining later
 pr     1091
@@ -18,6 +18,14 @@ timeline both 'StoryShare|DLC06MQ0'
 # ---- 1. the host's plan reaches the friend, and both have the same files ---------------------------------------------------
 step plan
 need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
 log QUEST host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ01'
 log NEXT host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ02'

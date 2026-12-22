@@ -190,6 +190,14 @@ if (Get-ChildItem $stage -Recurse -File -Filter 'F4Multiplayer.ini') {
 	throw 'The package holds an F4Multiplayer.ini: it would replace a player''s settings on every update (the plugin writes the file itself)'
 }
 
+# No game plugin, archive or script: the test plugin (tools\rig\testmod) never ships.
+Assert-GamePluginScanWorks
+$plugins = @(Find-GamePlugins $stage)
+if ($plugins) {
+	Remove-Item -Recurse -Force $stage
+	throw "The package holds game plugins, archives or scripts: $($plugins -join ', ')"
+}
+
 # Nothing in the zip may name this PC or its user.
 Assert-LeakScanWorks
 $patterns = @(Get-LeakPatterns)

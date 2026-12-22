@@ -4,6 +4,7 @@
 #include "StoryWire.h"
 #include "game/StoryRules.h"
 
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -45,4 +46,7 @@ namespace StoryShare
 
 	// For net status and the lanes: "stories: plan=3 shared=8 pending=0 differs=0 lacks=0 kept=0 ..."
 	[[nodiscard]] std::string Describe();
+
+	// The host's setting for this run of the game only, whatever the ini says; none: the ini's again. Read as hosting starts.
+	void SetForThisRun(std::optional<bool> a_on);
 }

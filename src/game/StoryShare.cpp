@@ -71,6 +71,7 @@ namespace StoryShare
 		// the host's
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
 		bool                                             making = false, wasHosting = false, hostOn = false, sent = false;
+		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
 		Clock::time_point                                nextAsk{};
 
@@ -348,7 +349,7 @@ namespace StoryShare
 	{
 		const auto now = Clock::now();
 		if (a_hosting && !wasHosting) {
-			hostOn = Config::Get().shareModQuests;  // for the session: read as the hosting starts
+			hostOn = forThisRun.value_or(Config::Get().shareModQuests);  // for the session: read as the hosting starts
 		}
 		wasHosting = a_hosting;
 		if (!a_inSession) {
@@ -494,6 +495,11 @@ namespace StoryShare
 		outgoing.clear();
 		unknownSaid = false;
 		nextAsk = {};
+	}
+
+	void SetForThisRun(std::optional<bool> a_on)
+	{
+		forThisRun = a_on;
 	}
 
 	std::string Describe()

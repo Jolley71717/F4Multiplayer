@@ -1,13 +1,19 @@
 # Vault 88's quests shared with a friend (docs/MOD-QUEST-SHARING.md): the game hosts with the setting on, makes its plan and
 # sends it, and a friend's stage of the first quest is set here. About a minute.
 #   tools\fastlane.ps1 vault88
-# Before the game starts, set bShareModQuests = true, sStory = shared, bDevChannel = true and bHost = false in
+# The setting goes on by `stories on`, for this run of the game alone. Before the game starts, set sStory = shared, bDevChannel = true and bHost = false in
 # F4Multiplayer.ini. A save out of the opening where DLC06MQ01 isn't at stage 110 yet, with Vault-Tec Workshop installed.
 title the host shares Vault 88's quests, and a friend's stage of the first one is set here
 host game
 
 step plan
 need game
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
 wait until game 'StoryShare: the plan: [0-9]+ quests, ' 60 -- the plan is made on a worker
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 10 -- and goes to the server
 log QUEST game 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ01'

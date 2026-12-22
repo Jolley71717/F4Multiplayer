@@ -116,6 +116,7 @@ check_words() {
 	title) [ $n -ge 2 ] || { echo "title wants text"; return; } ;;
 	pr) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[0-9]+$ ]] || { echo "pr wants a pull request number"; return; } ;;
 	cell | restore) [ $n = 2 ] || { echo "$d wants one word"; return; } ;;
+	testmod) [ $n = 1 ] || { echo "testmod takes nothing"; return; } ;;
 	timeline) [ $n = 3 ] && _who_ok "${TOK[1]}" || { echo "timeline wants <host|vm|both> <regex>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	step) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "step wants one name (letters, digits, . _ -)"; return; } ;;
 	final) [ $n = 1 ] || { echo "final takes nothing"; return; } ;;
@@ -172,7 +173,7 @@ check_expect() {
 # laid out; the header in PLAN_* . Errors to stdout, one a line; returns 1 if any.
 plan_load() {
 	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label inuntil=0 declared=" "
-	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TIMELINES=()
+	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TESTMOD=0; PLAN_TIMELINES=()
 	PLAN_NAME=$(basename "$f" .plan)
 	[ -f "$f" ] || { echo "$f: no such plan"; return 1; }
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -187,9 +188,9 @@ plan_load() {
 		[ -n "$err" ] && { echo "$f:$ln: $err"; bad=1; continue; }
 		case "${TOK[0]}" in set | log) declared+="${TOK[1]} " ;; esac
 		case "${TOK[0]}" in
-		title | pr | cell | restore | timeline)
+		title | pr | cell | restore | timeline | testmod)
 			[ $steps = 0 ] || { echo "$f:$ln: ${TOK[0]} belongs before the first step"; bad=1; continue; }
-			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};;
+			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};; testmod) PLAN_TESTMOD=1;;
 			timeline) PLAN_TIMELINES+=("${TOK[1]}"$'\x1e'"${TOK[2]}");; esac
 			continue ;;
 		step | final)
@@ -433,6 +434,7 @@ n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL"; do [ -n "$x" ] && n=$((n + 1)); 
 . "$RIG_DIR/crashlib.sh"
 . "$RIG_DIR/guard.sh"
 . "$RIG_DIR/extra.sh"
+. "$RIG_DIR/testmod.sh"
 . "$RIG_DIR/rigops.sh"
 [ "$HELD" = 1 ] || [ "$FETCH_ONLY" = 1 ] || [ -f "$STAGE/rigq.sh" ] || die "no rigq.sh in $STAGE: the rig can't be taken"
 
@@ -545,7 +547,7 @@ else
 	export F4MP_RIG_OWNER=$OWNER
 	LOCKED=1
 fi
-STARTED=0; INSTALLED=0; EXTRA_IN=0; BACKED=""; FINISHED=0; T_START=$SECONDS
+STARTED=0; INSTALLED=0; EXTRA_IN=0; TESTMOD_IN=0; BACKED=""; FINISHED=0; T_START=$SECONDS
 if [ -n "$OUT_DIR" ]; then mkdir -p "$OUT_DIR" || die "--out: $OUT_DIR could not be made"; A_OUT=$(cd "$OUT_DIR" && pwd); fi
 a_init "plan-$PLAN_NAME"
 trap 'record FAIL "run interrupted" "stopped by a signal before the end: the checks after it were not made"; exit 130' INT TERM
@@ -764,6 +766,10 @@ finish() {
 			ops_stop > /dev/null 2>&1
 			if x=$(extra_remove 2>&1); then pass "remove $EXTRA_NAME" "off both machines"; else fail_mod "remove $EXTRA_NAME" "$x"; fi
 		fi
+		if [ "$TESTMOD_IN" = 1 ]; then
+			ops_stop > /dev/null 2>&1
+			if x=$(testmod_remove 2>&1); then pass "remove the test plugin" "off both machines, load orders back"; else fail_mod "remove the test plugin" "$x"; fi
+		fi
 		if [ -n "$BACKED" ]; then
 			ops_stop > /dev/null 2>&1
 			(cd "$RIG_DIR" && bash backup.sh restore "$BACKED") > "$A_OUT/backup-restore.txt" 2>&1 && pass "backup restore" "$BACKED" || fail_mod "backup restore" "see backup-restore.txt"
@@ -843,6 +849,13 @@ if [ -n "$EXTRA_NAME" ]; then
 	EXTRA_IN=1   # from here the put back takes it off again, even after a half install
 	if extra_install > "$A_OUT/install-extra.txt" 2>&1; then pass "install $EXTRA_NAME" "${EXTRA_SHA:0:16} on both"
 	else rig_fault setup "install $EXTRA_NAME" "$(tail -1 "$A_OUT/install-extra.txt")"; exit 3; fi
+fi
+if [ "$PLAN_TESTMOD" = 1 ]; then
+	x=$(testmod_absent) || { rig_fault setup "the test plugin" "$x before the run: not overwritten (take it out by hand first)"; exit 3; }
+	testmod_find > "$A_OUT/testmod-find.txt" || { rig_fault setup "the test plugin" "$(tail -1 "$A_OUT/testmod-find.txt")"; exit 3; }
+	TESTMOD_IN=1
+	if testmod_install > "$A_OUT/install-testmod.txt" 2>&1; then pass "install the test plugin" "$(tail -1 "$A_OUT/install-testmod.txt")"
+	else rig_fault setup "install the test plugin" "$(tail -1 "$A_OUT/install-testmod.txt")"; exit 3; fi
 fi
 ops_start > "$A_OUT/start.txt" 2>&1 || { rig_fault setup "start" "$(tail -1 "$A_OUT/start.txt")"; exit 3; }
 ops_join "$PLAN_CELL" > "$A_OUT/join.txt" 2>&1 || { rig_fault setup "join" "$(tail -1 "$A_OUT/join.txt")"; exit 3; }

@@ -72,6 +72,21 @@ function Assert-LeakScanWorks {
 	}
 }
 
+# No game plugin, archive or script goes into a release: we ship none, and the test plugin (tools\rig\testmod) is for the rig
+# alone. Gives the offending files' names.
+function Find-GamePlugins([string]$Folder) {
+	@(Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object { $_.Extension -in '.esp', '.esm', '.esl', '.ba2', '.bsa', '.pex', '.psc' -or $_.Name -like 'F4MPTest*' } | ForEach-Object Name)
+}
+
+function Assert-GamePluginScanWorks {
+	$probe = Join-Path ([IO.Path]::GetTempPath()) ('f4mp-plugin-scan-' + [guid]::NewGuid())
+	try {
+		New-Item -ItemType Directory -Force (Join-Path $probe 'Scripts\F4MPTest') | Out-Null
+		foreach ($f in 'F4MPTest.esp', 'F4MPTest - Main.ba2', 'Scripts\F4MPTest\StoryQuest.pex', 'fine.txt') { [IO.File]::WriteAllText((Join-Path $probe $f), 'x') }
+		if (@(Find-GamePlugins $probe).Count -ne 3) { throw 'The scan for game plugins missed one in its own self-test' }
+	} finally { Remove-Item -Recurse -Force $probe -ErrorAction SilentlyContinue }
+}
+
 # A version as xmake.lua, the tags and dist\RELEASE-*.md name it ("0.8.9" or "0.8.9-rc2") as four
 # numbers to compare, or $null for anything else. A release counts as the rc after all of its rcs.
 function ConvertTo-ReleaseVersion([string]$Text) {

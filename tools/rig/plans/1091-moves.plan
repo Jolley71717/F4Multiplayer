@@ -1,0 +1,172 @@
+# 1091-moves.plan: "Share the stories of quest mods", the moves of a mission, with the repository's own test plugin
+# (tools/rig/testmod) in both games. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1091-moves
+# The host does each thing by console, said so: it sets a stage of F4MPTestStory, or has its scene or line played (cqf). The friend is
+# near, far, and busy in each way a player can be. Whoever the mission moves, the friend must end in the same place.
+# 00001E47 is DmndValentines01, 00001E5D the Dugout Inn, 0002A728 Vault 81, 0002263E the Third Rail.
+# The setting is turned on for this run of the host's game alone (`stories on`).
+# Set-up by the dev channel and not a player's press: the chair, Ellie and the frame are used with `activate`, the friend is put down
+# by a console damageav.
+
+title   the moves of a mission bring the friend along, near, far and busy
+pr      1091
+cell    DmndValentines01
+restore latest
+testmod
+timeline both 'StoryShare|QuestSync: .*F4MPTest'
+
+step plan
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestStory'
+expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestChoice'
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect vm none 'StoryShare: [0-9A-F]{8} of F4MPTest.esp differs here'
+
+step near
+dc host console setstage F4MPTestStory 10
+wait 5
+dc host console setstage F4MPTestStory 20
+wait 25
+need host status 'cell=00001E5D' -- the mission took the host to the Dugout Inn
+dc vm status
+expect reply 'cell=00001E5D' -- and the friend
+
+step far
+coc vm SanctuaryExt
+wait 5
+dc host console setstage F4MPTestStory 21
+wait 40
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- a friend across the map comes along to Vault 81
+
+step seated
+coc host DmndValentines01
+coc vm DmndValentines01
+wait 5
+dc vm activate 00138FAB
+wait 6
+need vm paused 'sit=[1-9]' -- the friend sits
+dc host console setstage F4MPTestStory 22
+waitfor vm 'waits: .*get up to join them' 25
+wait 50
+dc vm status
+expect reply 'cell=00001E5D' -- taken along after 30 s though they never got up
+
+step armor
+coc host DmndValentines01
+coc vm SanctuaryExt
+wait 5
+dc vm console player.placeatme 0004A9C1
+wait 3
+set FRAME vm 'refs 42 300' '([0-9A-F]{8}) base=0004A9C1'
+dc vm activate $FRAME
+wait 12
+need vm pa 'extraPA=true' -- the friend is in power armor
+dc host console setstage F4MPTestStory 23
+wait 40
+dc vm status
+expect reply 'cell=0002A728' -- goes in the armor
+dc vm pa
+expect reply 'extraPA=true'
+
+step talking
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc vm activate 000222A4
+wait 4
+need vm paused 'scene=true' -- the friend talks to Ellie
+dc host console setstage F4MPTestStory 24
+waitfor vm 'waits: .*once this conversation is over' 25
+dc vm status
+expect reply 'cell=00001E47' -- not pulled out of the conversation
+until vm paused 'scene=false' 30
+dc vm key 0x0F 100
+wait 3
+enduntil
+wait 40
+dc vm status
+expect reply 'cell=00001E5D' -- and brought once it is over
+
+step down
+coc host DmndValentines01
+coc vm SanctuaryExt
+wait 5
+dc vm god off
+dc vm console player.damageactorvalue health 9000
+wait 6
+need vm rules 'down=(true|1)' -- the friend is down
+dc host console setstage F4MPTestStory 25
+waitfor vm 'waits: .*back on your feet' 25
+wait 120
+dc vm god on
+dc vm status
+expect reply 'cell=0002A728' -- after they are up again or have reloaded
+
+step scene
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc host console cqf F4MPTestStory RunScene
+waitfor host 'StoryShare: our move [0-9]+ of ' 20
+wait 40
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- a move no stage says
+expect vm none 'StoryShare: our move ' -- and none sent back
+
+step line
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc host console cqf F4MPTestStory RunLine
+waitfor host 'StoryShare: our move [0-9]+ of ' 20
+wait 40
+need host status 'cell=0002263E'
+dc vm status
+expect reply 'cell=0002263E'
+
+step alone
+coc host SanctuaryExt
+wait 20
+dc vm status
+expect reply 'cell=0002263E' -- the console's coc brings nobody along
+
+step two-in-a-row
+dc host console setstage F4MPTestStory 70
+wait 2
+dc host console setstage F4MPTestStory 80
+wait 60
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- both at the last place
+
+step hostile
+dc vm console setstage F4MPTestStory 50
+wait 6
+dc host console setstage F4MPTestStory 60
+waitfor vm 'F4MPTestStory. stage 60 turns [0-9A-F]{8} on the player, and [1-9][0-9]* of them near; waiting' 20
+set STORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
+wait 60
+dc vm stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*60(,| )' -- set once none of them is near, never skipped
+
+step choice
+dc vm console setstage F4MPTestChoice 20
+wait 10
+set CHOICE host 'quests edid:F4MPTestChoice' '([0-9A-F]{8})'
+dc host stages $CHOICE
+expect reply 'done\([0-9]+\)=([0-9]+,)*20(,| )' -- the friend's choice counts for both
+
+final
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'QuestSync: .*F4MPTest.* offer to follow'

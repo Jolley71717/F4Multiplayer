@@ -1,0 +1,31 @@
+# The test plugin
+
+`F4MPTest.esp` is a small quest plugin of ours, for tests of `bShareModQuests` (docs/MOD-QUEST-SHARING.md) that need no
+one's mod. It is built from this folder and never ships: `tools/package.ps1` refuses a package with any game plugin, archive
+or script in it. It holds nothing of the game. It names a few records of `Fallout4.esm` by id.
+
+```
+tools\rig\testmod\build.ps1      # into build\testmod: F4MPTest.esp and "F4MPTest - Main.ba2"
+```
+
+That needs the Creation Kit's Papyrus compiler and the game's script sources. On a rig PC without them, put the two built
+files in `$STAGE/testmod`. A plan with the header line `testmod` has `runplan.sh` install them on both machines and take them
+off again, load order included (`testmod.sh`).
+
+`F4MPTestStory` is filed under no quest type and runs once:
+
+| Stage | What it does |
+|---|---|
+| 10 | the objective and a journal entry |
+| 20, 22, 24 | moves the player to the Dugout Inn |
+| 21, 23, 25 | moves the player to Vault 81 |
+| 50 | puts a cat of the faction `F4MPTestFoes` beside the player for 40 s |
+| 60 | turns that faction on the player |
+| 70, 80 | two moves in a row: the Dugout Inn, then Vault 81 |
+| 100 | the end |
+
+Two of its functions move the player with no stage, called from the console. `cqf F4MPTestStory RunScene` plays the scene
+`F4MPTestScene`, whose script moves the player to Vault 81. `cqf F4MPTestStory RunLine` says the line of `F4MPTestTopic`, whose
+script moves the player to the Third Rail.
+
+`F4MPTestChoice` has one choice: stage 20 or stage 30.
