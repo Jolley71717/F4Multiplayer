@@ -847,6 +847,50 @@ TEST("radiants: the targets are the same when the fills each game picks are; a s
 	CHECK(!SameTargets(Compare(RECRUIT01, withPlace, Resolve, ours)));
 }
 
+TEST("radiants: a settlement's own job is the same run in three games that each came to it another way, and another settlement's never is")
+{
+	// Out of the Fire (DN121) as the game files it: two optional ways to the farm's workbench, both pushed into Workshop.
+	const std::vector<Alias> dn121{
+		{ 20, REF, Fill::kSource, true, "FoundWorkshop" },
+		{ 22, REF, Fill::kSource, true, "EventWorkshop" },
+		{ 17, REF, Fill::kByOthers, false, "Workshop" },
+		{ 13, LOC, Fill::kDerived, true, "ActualLocation" },
+	};
+	using Game = std::map<std::pair<Kind, std::uint32_t>, std::uint32_t>;
+	const std::uint32_t bench = TENPINES_WORKSHOP;
+	const auto game = [&](std::uint32_t a_found, std::uint32_t a_event, std::uint32_t a_workshop, std::uint32_t a_place) {
+		return Game{ { { REF, 20 }, a_found }, { { REF, 22 }, a_event }, { { REF, 17 }, a_workshop }, { { LOC, 13 }, a_place } };
+	};
+	const auto sent = [&](const Game& a_game) {
+		std::vector<RadiantFill> fills;
+		for (const auto& [alias, form] : a_game) {
+			fills.push_back({ static_cast<decltype(RadiantFill::alias)>(alias.second), static_cast<std::uint8_t>(alias.first), form });
+		}
+		return fills;
+	};
+	const auto same = [&](const Game& a_theirs, const Game& a_ours) {
+		return SameTargets(Compare(dn121, sent(a_theirs), Resolve, [&](Kind a_kind, std::uint32_t a_alias) {
+			const auto it = a_ours.find({ a_kind, a_alias });
+			return it != a_ours.end() ? it->second : 0u;
+		}));
+	};
+	const Game preston = game(bench, 0, bench, CORVEGA);  // sent there by Preston
+	const Game ironworks = game(0, bench, bench, CORVEGA);  // walked into the Ironworks, too many jobs running for the first way
+	const Game both = game(bench, bench, bench, CORVEGA);  // walked in, with both ways open
+	for (const auto theirs : { &preston, &ironworks, &both }) {
+		for (const auto ours : { &preston, &ironworks, &both }) {
+			CHECK(same(*theirs, *ours));
+		}
+	}
+
+	// Another settlement's workbench, in the target alias or in the pick alone, is another job.
+	const std::uint32_t other = TENPINES_WORKSHOP + 1;
+	CHECK(!same(preston, game(0, other, other, CORVEGA)));
+	CHECK(!same(preston, game(other, 0, bench, CORVEGA)));
+	CHECK(!same(preston, game(0, 0, 0, CORVEGA)));       // no target here at all
+	CHECK(!same(preston, game(0, bench, bench, LEXINGTON)));  // the same bench in another place
+}
+
 TEST("radiants: a settler of the friend's settlement that isn't loaded here at the start is left to the others, and only noted if it differs")
 {
 	// BoSR05's aliases (some of them): the settlement's workshop, owned or not, pushed into Workshop; its settlers from it.
