@@ -260,6 +260,12 @@ TEST("catch-up order: whatever way a host played the quests that set each other'
 			if (!missed.empty() || !joiner.forced.empty()) {
 				std::printf("setter %08X seed %u: %zu missed (first %08X %u), %zu forced\n", quest, seed, missed.size(), missed.empty() ? 0u : missed.front().first,
 					missed.empty() ? 0u : static_cast<unsigned>(missed.front().second), joiner.forced.size());
+				if (missedNow + forced == 0) {  // the first: how the host played it
+					for (const auto& [did, stage] : host.order) {
+						std::printf(" %06X:%u", did, stage);
+					}
+					std::printf("\n");
+				}
 			}
 			missedNow += missed.size();
 			forced += joiner.forced.size();
@@ -324,4 +330,21 @@ TEST("catch-up order: two quests that each wait on the other don't wait for good
 	REQUIRE(!loop.order.empty());
 	CHECK((loop.order.front() == Stage{ 2, 10 }));  // passes one, the other would pass two
 	CHECK(loop.done.contains({ 2, 20 }));
+}
+
+TEST("catch-up order: of two stages that wait on each other, the one that sets for itself what it passes goes first, and nothing is lost")
+{
+	// BoS203's 0 sets BoS202's 255 and 300, and that 255 sets BoS203's 10, past the 0. (The 0 is a developer's own way in, so
+	// only the console gives a host both.)
+	constexpr std::uint32_t BOS202 = 0x0537FF;
+	constexpr std::uint32_t BOS203 = 0x09FF4E;
+	for (const bool first : { true, false }) {
+		std::vector<Stage> baseline{ { BOS202, 255 }, { BOS202, 300 } };
+		baseline.insert(first ? baseline.end() : baseline.begin(), { { BOS203, 0 }, { BOS203, 10 } });
+		Joiner joiner;
+		REQUIRE(joiner.CatchUp(baseline));
+		CHECK(joiner.Missed(baseline).empty());
+		CHECK(joiner.forced.empty());
+		CHECK((!joiner.order.empty() && joiner.order.front() == Stage{ BOS203, 0 }));
+	}
 }

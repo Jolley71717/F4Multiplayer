@@ -481,8 +481,9 @@ namespace StageLog
 			std::erase_if(setters, [&](const auto& a_setter) {
 				const auto& [from, id] = a_setter;
 				const auto& entry = quests.at(id);
-				if (const auto passed = Passes(a_game, id, entry.stages.begin()->first)) {
-					passing.emplace_back(passed, from, id);
+				if (Passes(a_game, id, entry.stages.begin()->first, true)) {
+					// Its own stages it sets itself aren't lost to it: were every quest left to wait on another, that says which can go.
+					passing.emplace_back(Passes(a_game, id, entry.stages.begin()->first, false), from, id);
 					return true;
 				}
 				if (entry.goesOn) {
@@ -493,7 +494,9 @@ namespace StageLog
 			if (pendingFrom == NONE && !passing.empty()) {
 				const auto [passed, from, id] = std::ranges::min(passing);
 				setters.emplace_back(from, id);
-				forced.push_back({ id, quests.at(id).stages.begin()->first, passed });
+				if (passed) {
+					forced.push_back({ id, quests.at(id).stages.begin()->first, passed });
+				}
 			}
 
 			for (const auto& [from, id] : starts) {
@@ -668,28 +671,43 @@ namespace StageLog
 		// quest's waiting stages below it (that quest's stages only move forward), and one more for a script of that quest's
 		// that still runs. On through what those stages set in turn. Not its own quest's (waiting would bring none of them),
 		// nor those of a quest that takes none now, which may wait for good (one stopped here, one held back at its turn).
+		// With a_all, those a_stage sets itself too: they are best taken at their own turn first, while they can be. Without,
+		// only the ones that would be lost: BoS203's (0009FF4E) 0 sets both BoS202's (000537FF) 255 and 300, so its 255 isn't
+		// lost to the 300, while the 255 set first takes BoS203 to 10, past that 0.
 		template <class Game>
-		std::size_t Passes(Game& a_game, std::uint32_t a_quest, std::uint16_t a_stage) const
+		std::size_t Passes(Game& a_game, std::uint32_t a_quest, std::uint16_t a_stage, bool a_all) const
 		{
-			std::size_t                                    passed = 0;
-			std::set<std::pair<std::uint32_t, std::uint16_t>> seen{ { a_quest, a_stage } };
+			std::set<std::pair<std::uint32_t, std::uint16_t>>    seen{ { a_quest, a_stage } };
+			std::vector<std::pair<std::uint32_t, std::uint16_t>> reached;  // what it sets, directly or not, that isn't done here
 			std::vector<std::pair<std::uint32_t, std::uint16_t>> todo{ { a_quest, a_stage } };
 			while (!todo.empty()) {
 				const auto [from, stage] = todo.back();
 				todo.pop_back();
 				a_game.ForTargets(from, stage, [&](std::uint32_t a_to, std::uint16_t a_toStage) {
-					if (a_to == a_quest || !seen.emplace(a_to, a_toStage).second || a_game.Settled(a_to, a_toStage)) {
-						return;
-					}
-					todo.emplace_back(a_to, a_toStage);
-					const auto it = quests.find(a_to);
-					if (it != quests.end() && it->second.goesOn) {
-						passed += static_cast<std::size_t>(std::distance(it->second.stages.begin(), it->second.stages.lower_bound(a_toStage)));
-						passed += lastPoll && *lastPoll < it->second.holdUntil ? 1 : 0;
+					if (a_to != a_quest && seen.emplace(a_to, a_toStage).second && !a_game.Settled(a_to, a_toStage)) {
+						todo.emplace_back(a_to, a_toStage);
+						reached.emplace_back(a_to, a_toStage);
 					}
 				});
 			}
-			return passed;
+			std::set<std::pair<std::uint32_t, std::uint16_t>> passed;
+			std::size_t                                       running = 0;
+			for (const auto& [to, toStage] : reached) {
+				const auto it = quests.find(to);
+				if (it == quests.end() || !it->second.goesOn) {
+					continue;
+				}
+				for (const auto& waiting : it->second.stages) {
+					if (waiting.first >= toStage) {
+						break;
+					}
+					if (a_all || !seen.contains({ to, waiting.first })) {
+						passed.emplace(to, waiting.first);
+					}
+				}
+				running += lastPoll && *lastPoll < it->second.holdUntil ? 1 : 0;
+			}
+			return passed.size() + running;
 		}
 
 		// A quest's place in the order: when the first of its waiting stages came.
