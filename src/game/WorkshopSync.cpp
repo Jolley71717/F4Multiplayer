@@ -1232,8 +1232,8 @@ namespace WorkshopSync
 		std::uint32_t            wiresUntied = 0;     // wires of ours strung to a copy, removed with it
 		std::uint32_t            audits = 0;
 		std::uint32_t            stuckWarned = 0;
-		std::unordered_set<std::uint32_t> retired;   // copies switched off and kept: the game kept them tied in
-		std::unordered_set<std::uint32_t> keptTied;  // copies an audit could not take off: the session's audit tries them no more
+		RefSet                   retired;            // copies switched off and kept: the game kept them tied in
+		RefSet                   keptTied;           // copies an audit could not take off: the session's audit tries them no more
 		std::uint32_t            auditSkips = 0;     // ... skipped by it since
 		std::set<std::uint32_t>  powerBenches;       // workbenches seen in loaded cells, and ones a copy was linked to
 		std::uint64_t            frameNumber = 0;
@@ -1371,6 +1371,13 @@ namespace WorkshopSync
 		}
 
 		// The game, as WorkshopPower asks it about our copies.
+		// The handle of the reference that has this ID now, 0 for none (RefSet).
+		std::uint32_t HandleOf(std::uint32_t a_id)
+		{
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
+			return ref ? ref->GetHandle().get_handle() : 0;
+		}
+
 		struct PowerEngine
 		{
 			WorkshopPower::Links LinksOf(std::uint32_t a_id)
@@ -1438,7 +1445,7 @@ namespace WorkshopSync
 				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
 					ref->Disable();
 				}
-				retired.insert(a_id);
+				retired.Add(a_id, HandleOf(a_id));
 				REX::WARN("WorkshopSync: copy {:08X} is still tied into our power after taking it off: switched off and kept, not deleted", a_id);
 			}
 
@@ -1491,11 +1498,14 @@ namespace WorkshopSync
 			// re-run each time, to no end); before a save, and by hand, every copy is tried.
 			const bool  session = a_when == "session";
 			const auto  stuck = WorkshopPower::Audit(engine, untied, [&](std::uint32_t a_id) {
-				const bool skip = session && (keptTied.contains(a_id) || retired.contains(a_id));
+				const auto handle = HandleOf(a_id);
+				const bool skip = session && (keptTied.Has(a_id, handle) || retired.Has(a_id, handle));
 				auditSkips += skip;
 				return skip;
 			});
-			keptTied.insert(stuck.begin(), stuck.end());
+			for (const auto id : stuck) {
+				keptTied.Add(id, HandleOf(id));
+			}
 			if (untied.found != before) {
 				REX::WARN("WorkshopSync: {}: {} copies were tied into our power; {} still are", a_when, untied.found - before, stuck.size());
 			}
@@ -3520,7 +3530,7 @@ namespace WorkshopSync
 				if (!ref->IsDisabled()) {
 					return ref;
 				}
-				if (retired.contains(ref->GetFormID())) {
+				if (retired.Has(ref->GetFormID(), HandleOf(ref->GetFormID()))) {
 					return {};  // the power audit switched it off (Retire): never back on, whatever its damage
 				}
 				switch (Destructibles::TakenAwayByDamage(ref.get())) {
@@ -4295,7 +4305,7 @@ namespace WorkshopSync
 
 		SharedWorkshop::Requests requests;  // ours, waiting for the host's answer
 		SharedWorkshop::Benches  taught;    // what the answers taught
-		std::set<std::uint32_t>  madeHere;  // our pieces adopted as copies, and our wires taken off: no grid of ours may name them
+		RefSet                   madeHere;  // our pieces adopted as copies, and our wires taken off: no grid of ours may name them
 		// A move: the copy our player holds in workshop mode (followed from the grab key to the frame the engine lets go of
 		// it), whether the engine's placed event for it was seen (its drop and its cancel both place it), the moves waiting
 		// for the host's answer by copy (where the copy stood, and where it was asked to), and the host's reports of the
@@ -5825,7 +5835,7 @@ namespace WorkshopSync
 			if (a_bench) {
 				RecountBench(*a_bench);
 			}
-			madeHere.insert(a_wire.GetFormID());
+			madeHere.Add(a_wire.GetFormID(), a_wire.GetHandle().get_handle());
 			++wiresDetached;
 		}
 
@@ -5936,7 +5946,7 @@ namespace WorkshopSync
 			copies.emplace(a_key, copy);
 			NoteCopy(copy, a_pending.bench, a_key.first);
 			BlockInteraction(*ref);
-			madeHere.insert(a_piece);
+			madeHere.Add(a_piece, HandleOf(a_piece));
 			++adoptedHere;
 			++counts.adopted;
 			// The engine's own placed event already ran Papyrus for the piece as ours, and a save would keep that for a reference
@@ -5958,7 +5968,7 @@ namespace WorkshopSync
 			// stays standing for the session (PutAway.h): it is not a piece from before it. How it stands now: a late answer takes
 			// it over only as it is (KeptStateOf).
 			keptOwnPieces.insert_or_assign(a_pending.piece,
-				ref ? SharedWorkshop::KeptAs{ TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref), HasStackChildren(*ref) } : SharedWorkshop::KeptAs{});
+				ref ? SharedWorkshop::KeptAs{ TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref), HasStackChildren(*ref), HandleOf(a_pending.piece) } : SharedWorkshop::KeptAs{});
 			if (ref && bench && !ref->IsDeleted() && !ref->IsDisabled() && ReportRef(ref, bench, Protocol::WorkshopOp::kPlaced)) {
 				SettleLater(ref, bench);
 			}
@@ -5973,7 +5983,7 @@ namespace WorkshopSync
 				return SharedWorkshop::KeptNow::kGone;
 			}
 			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_piece);
-			if (!ref || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref) || BenchOf(*ref) == nullptr) {
+			if (!ref || !SharedWorkshop::StillThat(kept->second, HandleOf(a_piece)) || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref) || BenchOf(*ref) == nullptr) {
 				return SharedWorkshop::KeptNow::kGone;
 			}
 			return SharedWorkshop::ChangedSinceKept(kept->second, TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref), HasStackChildren(*ref)) ?
@@ -6618,7 +6628,7 @@ namespace WorkshopSync
 				RecountBench(*bench);
 			}
 			BlockInteraction(a_copy);
-			madeHere.insert(a_copy.GetFormID());  // the stray audit nets a grid that names it after all
+			madeHere.Add(a_copy.GetFormID(), a_copy.GetHandle().get_handle());  // the stray audit nets a grid that names it after all
 			if (a_placed) {
 				NotifyDestroyed(bench, a_copy);
 			}
@@ -8314,11 +8324,11 @@ namespace WorkshopSync
 		// that does is taken off again, and said. With the copy audit, before every save and every few seconds.
 		void AuditStrays(std::string_view a_when)
 		{
-			if (madeHere.empty()) {
+			if (madeHere.Empty()) {
 				return;
 			}
 			PowerEngine engine;
-			const auto  named = SharedWorkshop::Strays(engine.Grids(), madeHere);
+			const auto  named = SharedWorkshop::Strays(engine.Grids(), madeHere.Ids(HandleOf));  // never a piece built since that has the ID of one gone
 			for (const auto id : named) {
 				++straysFound;
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
@@ -8417,7 +8427,7 @@ namespace WorkshopSync
 				std::scoped_lock l{ copyIdsLock };
 				notOwnedBenches.clear();
 			}
-			madeHere.clear();
+			madeHere.Clear();
 			for (auto& item : making) {
 				if (const auto ref = item.ref.get()) {
 					Bury(*ref);
@@ -8480,7 +8490,7 @@ namespace WorkshopSync
 				}
 			}
 			making.clear();
-			madeHere.clear();
+			madeHere.Clear();
 			ClearGrab();
 			heldBack.clear();
 			movesWaiting.clear();
@@ -11697,7 +11707,7 @@ namespace WorkshopSync
 		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapAllRefused={} scrapAllRun={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} wiresOffUncounted={} wiresCountedAtRemoval={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
 			HostRules::Get().sharedWorkshop, EditAllowed(), sharedDev ? (*sharedDev ? "on" : "off") : "host", hostId.load(), hostGone, HandsOver(), Serves(), picksInstalled, pickRuns.load(), pickCopyHits.load(), pickCopyRefused.load(), filterAdmitted.load(), filterOtherBench.load(), standInsPassed.load(), picksAdmitted.load(), wirePickRuns.load(), wireTargets.load(), wireFilterCopyYes.load(), wireFilterCopyNo.load(), grabsRefused.load(),
 			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapAllRefused.load(), scrapAllRun.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
-			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted, wiresOffUncounted, wiresCountedAtRemoval,
+			adoptsDeferred, adoptMissing, taught.Size(), madeHere.Size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted, wiresOffUncounted, wiresCountedAtRemoval,
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
 		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={} wiresReportedAgain={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
 				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost, wiresReportedAgain);
@@ -12996,7 +13006,7 @@ namespace WorkshopSync
 		TakeResourcesOff("leaving");
 		resources.Clear();
 		theirResources.Clear();
-		keptTied.clear();
+		keptTied.Clear();
 		powerBenches.clear();
 		benchWorld = 0;
 		ResetShared();
@@ -13605,7 +13615,7 @@ namespace WorkshopSync
 	{
 		return std::format("power: block={} blocked={} audits={} found={} detached={} retired={} wiresRemoved={} benches={} tracked={} sent={} received={} mirrored={} shown={} showCalls={} givenUp={} redrawsCapped={} hushed={} lightLapses={} beltsSwitched={} graphRefused={} graphAlready={} graphWaits={} mirrorDropped={} keptTied={} auditSkips={} strays={} strayHushed={} strayGivenUp={} hushLast={}/{} hushMsLast={:.2f} hushMsMax={:.2f} hushLog={} pollMsMax={:.2f} buried={} buriedNoRecord={} recordsKept={} buriedPersistent={} basesDropped={} buriedWatched={} reburied={} reburyGivenUp={} savedCopies={} savedLoaded={} savedRemoved={} savedKept={} savedNotOurs={} savedGone={}",
 			blockCopies, copiesBlocked, audits, untied.found, untied.detached, untied.retired, wiresUntied, powerBenches.size(), reporter.Size(), powerSent, powerReceived, mirror.Size(),
-			mirror.Shown(), powerShown, mirror.GivenUp(), mirror.RedrawsCapped(), mirror.Hushed(), mirror.Lapses(), beltsSwitched, graphRefused, graphAlready, graphWaits, mirror.Dropped(), keptTied.size(), auditSkips,
+			mirror.Shown(), powerShown, mirror.GivenUp(), mirror.RedrawsCapped(), mirror.Hushed(), mirror.Lapses(), beltsSwitched, graphRefused, graphAlready, graphWaits, mirror.Dropped(), keptTied.Size(), auditSkips,
 			strays.Size(), strays.Hushed(), strays.GivenUp(), mirror.LastHush().hushed, mirror.LastHush().powered, static_cast<double>(hushUsLast) / 1000.0,
 			static_cast<double>(hushUsMax) / 1000.0, hushLogEach ? "on" : "off", static_cast<double>(pollUsMax) / 1000.0, recordsDropped, recordsNone, recordsKept, recordsPersistent, basesDropped, buriedBook.Size(), reburied, reburyGivenUp,
 			savedCopies.Size(), savedCopies.Loaded(), savedCopies.Removed(), savedCopies.KeptBySession(), savedCopies.NotOurs(), savedCopies.AlreadyGone());

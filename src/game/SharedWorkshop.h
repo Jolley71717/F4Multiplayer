@@ -157,7 +157,15 @@ namespace SharedWorkshop
 		bool                    tied = false;   // on a power grid already (snapped to a powered piece as it was placed)
 		bool                    links = false;  // with wires already
 		bool                    stacked = false;  // with pieces snapped onto it already
+		std::uint32_t           handle = 0;       // its reference's: another may have its ID once it is gone (RefSet.h)
 	};
+
+	// Whether the reference with the ID of a piece kept as ours is that piece still (a_handle: the one that has it now's, 0 for
+	// none): scrapped, its ID goes to a piece built later, which the host's late answer isn't about.
+	[[nodiscard]] constexpr bool StillThat(const KeptAs& a_kept, std::uint32_t a_handle)
+	{
+		return a_handle != 0 && a_kept.handle == a_handle;
+	}
 
 	// Whether a piece kept as ours has been made more of ours since: moved or turned, wired (a wire, or a grid that names it,
 	// that it didn't have when it was kept), or built on (pieces snapped onto it). Such a piece is not taken over by the host's
