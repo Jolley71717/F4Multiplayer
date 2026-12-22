@@ -22,6 +22,7 @@ namespace
 	using Protocol::StoryMove;
 	using Protocol::StoryQuest;
 	using Protocol::StoryStage;
+	using Protocol::StoryTalk;
 	using Protocol::StoryStep;
 	using QuestFacts::Form;
 
@@ -53,7 +54,8 @@ namespace
 					return it == verdicts.end() ? QuestClassifier::Verdict{} : it->second;
 				},
 				[](const CoopRules::Record& r, std::string_view) -> std::optional<Form> { return r.editorId == "Gone" ? std::nullopt : std::optional<Form>{ r.local.value_or(0x05000F00) }; },
-				[](Form f) { return std::format("Big.esm {:06X}", f & 0xFFFFFF); } });
+				[](Form f) { return std::format("Big.esm {:06X}", f & 0xFFFFFF); },
+				[](std::string_view p, std::uint32_t l) { return p == "Big.esm" ? std::optional<Form>{ 0x05000000 | l } : std::nullopt; } });
 		}
 	};
 
@@ -150,9 +152,10 @@ BG_None * share
 	CHECK(At(q, 40)->flags == StoryStage::kOnlyDoer);  // the file says what it is: no longer "can't be read"
 	CHECK(At(q, 50)->flags == StoryStage::kOwnChoice);
 	CHECK(At(q, 0)->factions == std::vector<std::uint32_t>{ 0xA01 });
-	REQUIRE(q.talks.size() == 2);
-	CHECK(q.talks[0].form == 0x05000B00);
-	CHECK(q.talks[1].form == 0x05000C01 && q.talks[1].warn == 0);
+	REQUIRE(q.talks.size() == 3);
+	CHECK(q.talks[0].form == 0x05000B00 && !q.talks[0].stays);
+	CHECK(q.talks[1].form == 0x05000C00 && q.talks[1].stays);
+	CHECK(q.talks[2].form == 0x05000C01 && q.talks[2].warn == 0 && !q.talks[2].stays);
 	CHECK(Noted(plan, "stage 10: the test's file line 5: no-move (only a door bar)"));
 	CHECK(Noted(plan, "stage 30: the test's file line 7: not-hostile"));
 	CHECK(Noted(plan, "run nothing of it"));
@@ -167,10 +170,33 @@ TEST("story plan: share on a stage that moves keeps its warning, dont-share keep
 	w.Rule("Big.esm", "BG_Main01 10 share\nBG_Main01 scene:BG_Scene no-move\n");
 	const auto kept = w.Make();
 	CHECK(At(kept.quests.at(0), 10)->flags == StoryStage::kMoves);
-	CHECK(kept.quests[0].talks.empty());
+	// listed as ones that stay: a scene or line that isn't listed counts as it plays
+	REQUIRE(!kept.quests[0].talks.empty());
+	CHECK(std::ranges::all_of(kept.quests[0].talks, &StoryTalk::stays));
+	CHECK(kept.quests[0].TalkOf(0x05000B00).stays);
+	CHECK(!kept.quests[0].TalkOf(0x05000B77).stays && kept.quests[0].TalkOf(0x05000B77).warn == 10);
 	auto out = Big();
 	out.Rule("Big.esm", "BG_Main01 * dont-share\n");
 	CHECK(out.Make().quests.empty());
+}
+
+TEST("story plan: a rule on a scene or line the game hasn't loaded yet holds by its ID, and says so when it can't")
+{
+	auto w = Big();
+	w.talks.clear();  // what a host sees whose quest's scenes come with its start
+	w.Rule("Big.esm", "BG_Main01 scene:0x000B00 no-move\nBG_Main01 line:0x000C01 everyone-moves warn=0\nBG_Main01 scene:BG_Scene no-move\n");
+	const auto  plan = w.Make();
+	const auto& q = plan.quests.at(0);
+	REQUIRE(q.talks.size() == 2);
+	CHECK(q.TalkOf(0x05000B00).stays);
+	CHECK(!q.TalkOf(0x05000C01).stays && q.TalkOf(0x05000C01).warn == 0 && q.TalkOf(0x05000C01).line);
+	CHECK(Noted(plan, "name it by its ID"));
+	auto all = Big();
+	all.talks.clear();
+	all.Rule("Big.esm", "BG_Main01 * no-move\nBG_Main01 scene:0x000B00 everyone-moves\n");
+	const auto still = all.Make().quests.at(0);
+	CHECK(still.TalkOf(0x05000B01).stays);   // no scene of it, whichever the game loads later
+	CHECK(!still.TalkOf(0x05000B00).stays);  // but the one named
 }
 
 TEST("story plan: another plugin's rules are laid over, if it has the quest's as a master; the base game's quests take none")
@@ -208,7 +234,15 @@ TEST("story book: only the host's plan, in order, never a master's quest; it let
 	CHECK(book.Judge(0x05000800, big, 10, false) == StageAuthority::Refusal::kNone);
 	CHECK(book.Judge(0x05000900, big, 10, false) == StageAuthority::Refusal::kNotOfficial);
 	CHECK(book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B00 }));
-	CHECK(!book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B01 }));
+	// not in the list: the host's game may not have had it in memory when it made the plan
+	CHECK(book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B01 }));
+	CHECK(!book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000900, 0x05000B00 }));  // no quest of the plan
+	auto still = quest(0, 1, 0x05000800);
+	still.talks = { { 0x05000B02, false, 10, true } };
+	StoryBook ruled;
+	CHECK(ruled.Take(still, "Big.esm", true) == Took::kYes);
+	CHECK(!ruled.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B02 }));
+	CHECK(ruled.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B03 }));
 	CHECK(book.ForJoiner().size() == 2);  // the end hasn't come yet
 	CHECK(book.Take(StoryQuest{ 1, 1, 2 }, "", true) == Took::kOrder);
 	CHECK(book.Take(StoryQuest{ 1, 2, 2 }, "", true) == Took::kYes);
@@ -242,7 +276,7 @@ TEST("story wire: what no plan or move can hold is refused")
 	bad([](StoryQuest& q) { q.count = 0; });
 	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
 	bad([](StoryQuest& q) { q.quest = 0; });
-	bad([](StoryQuest& q) { q.flags = 2; });
+	bad([](StoryQuest& q) { q.flags = 4; });
 	bad([](StoryQuest& q) { q.stages[1].stage = 10; });
 	bad([](StoryQuest& q) { q.stages[1].flags = 64; });
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });

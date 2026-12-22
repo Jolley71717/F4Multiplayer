@@ -93,6 +93,8 @@ namespace StoryPlanner
 		// A faction by its ID within a plugin or by its editor ID (a plugin's own first); none if there is no such one.
 		std::function<std::optional<Form>(const CoopRules::Record&, std::string_view)> faction;
 		std::function<std::string(Form)>                              pluginId;  // "Plugin.esm 0012AB", for the log
+		// A record of a loaded plugin by its ID there, whether or not the game has read it: a scene's comes with its quest
+		std::function<std::optional<Form>(std::string_view, std::uint32_t)> formOf;
 	};
 
 	struct Plan
@@ -213,6 +215,10 @@ namespace StoryPlanner
 			out.fingerprint = quest.fingerprint;
 			out.flags = std::ranges::any_of(whole, [](const Rule* r) { return r->word == Word::kAnyOrder; }) ? Protocol::StoryQuest::kAnyOrder : std::uint8_t{ 0 };
 
+			if (const auto* r = Of(whole, Group::kMoving); r && r->word != Word::kEveryoneMoves) {
+				out.flags |= Protocol::StoryQuest::kTalksStay;
+			}
+
 			auto stages = quest.stages;
 			std::ranges::sort(stages);
 			stages.erase(std::ranges::unique(stages).begin(), stages.end());
@@ -319,9 +325,38 @@ namespace StoryPlanner
 				if (r && !moves && talk.travels) {
 					note(std::format("{} {} {}: {}, so nobody goes with the player it moves", name, talk.line ? "line" : "scene", id, Said(*r, *rules.From(r))));
 				}
-				if (moves && out.talks.size() < Protocol::MAX_STORY_TALKS) {
-					out.talks.push_back({ talk.form, talk.line, static_cast<std::uint8_t>(r ? r->warn.value_or(10) : 10) });
+				// one that a rule keeps still is listed for that: else its script's move would count as it plays
+				const bool stays = r && !moves && r->part.kind != PartKind::kAll;
+				if (moves || stays) {
+					out.talks.push_back({ talk.form, talk.line, static_cast<std::uint8_t>(r ? r->warn.value_or(10) : 10), stays });
 				}
+			}
+			// A rule on a scene or a line the game hasn't read yet: by its ID, it holds all the same.
+			for (std::size_t n = rules.rules.size(); n-- > 0;) {  // the last read wins
+				const auto& rule = rules.rules[n];
+				if ((rule.part.kind != PartKind::kScene && rule.part.kind != PartKind::kLine) || CoopRules::InfoOf(rule.word).group != Group::kMoving) {
+					continue;
+				}
+				const auto& record = rule.part.talk;
+				const auto  plugin = record.plugin.empty() ? std::string_view{ quest.plugin } : std::string_view{ record.plugin };
+				const auto  form = record.local && a_in.formOf ? a_in.formOf(plugin, *record.local) : std::nullopt;
+				const bool  read = std::ranges::any_of(*a_in.talks, [&](const Talk& t) {
+                    return t.quest == quest.form && (form ? t.form == *form : !record.local && !t.editorId.empty() && CoopRules::Detail::Same(t.editorId, record.editorId));
+				});
+				if (read) {
+					continue;
+				}
+				if (!form) {
+					note(std::format("{}: {}: the game hasn't loaded that {} yet, so the rule does nothing: name it by its ID", name, Said(rule, *rules.from[n]), rule.part.kind == PartKind::kLine ? "line" : "scene"));
+				} else if (std::ranges::find(out.talks, *form, &Protocol::StoryTalk::form) == out.talks.end()) {
+					out.talks.push_back({ *form, rule.part.kind == PartKind::kLine, static_cast<std::uint8_t>(rule.warn.value_or(10)), rule.word != Word::kEveryoneMoves });
+				}
+			}
+			if (out.talks.size() > Protocol::MAX_STORY_TALKS) {
+				// what is only known to move counts as it plays, listed or not: the rules' own stay
+				std::ranges::stable_partition(out.talks, [](const Protocol::StoryTalk& t) { return t.stays || t.warn != 10; });
+				note(std::format("{}: {} scenes and lines are too many to list, so {} of them are told as they play", name, out.talks.size(), out.talks.size() - Protocol::MAX_STORY_TALKS));
+				out.talks.resize(Protocol::MAX_STORY_TALKS);
 			}
 			plan.quests.push_back(std::move(out));
 		}

@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "MainThread.h"
 #include "Platform.h"
+#include "PluginTalks.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
@@ -845,6 +846,7 @@ namespace QuestClassifierGame
 			}
 			g->world.scenesRead = g->dialogue;
 			g->world.dialogueRead = g->dialogue;
+			g->world.scenesComeLate = true;
 			std::map<std::string, std::set<Form>, QuestFacts::CaseLess> attached;  // script -> the quests it is bound to
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
 				if (!quest) {
@@ -926,6 +928,46 @@ namespace QuestClassifierGame
 			return g;
 		}
 
+		// On a worker: which quests have the player answer in a scene. From the scenes the game holds, and, for a quest
+		// of another plugin that only this makes a story, from the plugin's file: its scenes may come with its start
+		// (common/PluginTalks.h), and what is shared must not hang on the player's other mods.
+		void NoteTalks(Gathered& a_g)
+		{
+			for (const auto& [form, scene] : a_g.world.scenes) {
+				if (const auto it = a_g.quests.find(scene.quest); it != a_g.quests.end() && std::ranges::any_of(scene.actions, [](const QuestFacts::SceneAction& a) { return a.kind == QuestFacts::ActionKind::kPlayerDialogue; })) {
+					it->second.untyped.talks = true;
+				}
+			}
+			std::map<std::string, std::vector<QuestInfo*>> asked;
+			for (auto& [form, info] : a_g.quests) {
+				if (info.master >= 0 || info.plugin.empty() || info.untyped.talks || QuestFilter::IsUntypedStory(info.untyped)) {
+					continue;
+				}
+				auto answered = info.untyped;
+				answered.type = 0;
+				answered.talks = true;
+				if (QuestFilter::IsUntypedStory(answered)) {
+					asked[info.plugin].push_back(&info);
+				}
+			}
+			for (const auto& [plugin, quests] : asked) {
+				if (stopping) {
+					return;
+				}
+				std::ifstream in{ Platform::GamePath("Data/" + plugin), std::ios::binary };
+				const auto    found = PluginTalks::Read(in);
+				if (!found.whole) {
+					REX::WARN("QuestClassifier: {} couldn't be read for its conversations: a quest of it with no journal, whose scenes aren't loaded yet, isn't taken for a story", plugin);
+				}
+				for (auto* info : quests) {
+					if (found.quests.contains(info->local)) {
+						info->untyped.talks = true;
+						REX::INFO("QuestClassifier: {} {:06X} {}: the player answers in its scenes, which the game hasn't loaded yet", plugin, info->local, info->editorId);
+					}
+				}
+			}
+		}
+
 		// A script's .pex as the game's script loader opens it (+10DCEB0): "Scripts/<name>.pex", ':' made '\'. None with
 		// a_why empty: no such file; with a_why: there, but not read.
 		std::optional<std::vector<std::byte>> ReadScript(std::string_view a_name, std::string& a_why)
@@ -1002,11 +1044,7 @@ namespace QuestClassifierGame
 			const auto start = Clock::now();
 			const auto deadline = start + TIME_BUDGET;
 			QuestReading::Reader reader{ g.world, g.sources, { MAX_SCRIPTS, MAX_HELD } };
-			for (const auto& [form, scene] : g.world.scenes) {
-				if (const auto it = g.quests.find(scene.quest); it != g.quests.end() && std::ranges::any_of(scene.actions, [](const QuestFacts::SceneAction& a) { return a.kind == QuestFacts::ActionKind::kPlayerDialogue; })) {
-					it->second.untyped.talks = true;
-				}
-			}
+			NoteTalks(g);
 			for (auto& [form, info] : g.quests) {
 				info.story = !info.shared && QuestFilter::IsUntypedStory(info.untyped);
 			}
@@ -1574,11 +1612,7 @@ namespace QuestClassifierGame
 			const auto begin = Clock::now();
 			const auto deadline = begin + TIME_BUDGET;
 			const auto rules = ReadRules(plugins);
-			for (const auto& [form, scene] : g->world.scenes) {
-				if (const auto it = g->quests.find(scene.quest); it != g->quests.end() && std::ranges::any_of(scene.actions, [](const QuestFacts::SceneAction& a) { return a.kind == QuestFacts::ActionKind::kPlayerDialogue; })) {
-					it->second.untyped.talks = true;
-				}
-			}
+			NoteTalks(*g);
 			// A story by its own content, whatever type its author filed it under: the same test, the type aside.
 			std::vector<StoryPlanner::Quest>    quests;
 			std::set<Form>                      judged;
@@ -1664,7 +1698,15 @@ namespace QuestClassifierGame
 					}
 					return std::nullopt;
 				},
-				[&](Form a_form) { return PluginId(*g, *files, a_form); } });
+				[&](Form a_form) { return PluginId(*g, *files, a_form); },
+				[&](std::string_view a_plugin, std::uint32_t a_local) -> std::optional<Form> {
+					for (const auto& [index, file] : *files) {
+						if (CoopRules::Detail::Same(file, a_plugin)) {
+							return index >= 0xFE000 ? (a_local <= 0xFFF ? std::optional<Form>{ index << 12 | a_local } : std::nullopt) : std::optional<Form>{ index << 24 | (a_local & 0xFFFFFF) };
+						}
+					}
+					return std::nullopt;
+				} });
 			for (const auto& note : plan.notes) {
 				REX::INFO("StoryShare: {}", note);
 			}

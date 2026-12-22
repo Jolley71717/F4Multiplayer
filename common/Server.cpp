@@ -5961,7 +5961,7 @@ void Server::Run()
 			return;
 		}
 		if (!stories.TakesMove(*move)) {
-			refusedOnce(a_player, "story move (no scene or line of the host's plan)", std::format("{:08X} of {:08X}", move->source, move->quest));
+			refusedOnce(a_player, "story move (not of a quest of the host's plan, or a rules file keeps the others)", std::format("{:08X} of {:08X}", move->source, move->quest));
 			return;
 		}
 		move->playerId = a_player.id;

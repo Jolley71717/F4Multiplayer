@@ -48,4 +48,6 @@ names each such line, each quest that is shared, and each stage it couldn't read
 - Keep a choice in a stage. A choice kept only in a script variable or a global stays in the game of the player who made it.
 - Move the player from a stage's, a scene's or a line's own script. A move from a timer can't be traced back, so the others
   stay behind.
+- In a rules file, name a scene by its id (`scene:0x00539F`). The game often reads a quest's scenes only when the quest
+  starts, and until then a scene can't be found by its editor id.
 - Name stages with plain numbers in scripts. A stage number worked out at run time can't be read ahead.

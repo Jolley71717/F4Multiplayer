@@ -49,6 +49,19 @@ A scene or a line can move the player too, with no stage. The doer's game sees i
 line that made it. It tells the others at once (they are warned), and again when the doer has landed (they are brought
 there). Nobody is brought along by fast travel, the teleport key, a door, the console or another mod's script.
 
+The game doesn't hold every quest's scenes and lines. It leaves out those of a quest that doesn't start with the game, reads
+them when the quest starts and drops them when it stops (+2E9FA0, +673430, +673900). It looks that quest up by the ID
+written in the file, not by the one the load order gives it, so whether a mod's scenes are there early depends on which
+plugin loads second. The plan therefore never relies on having seen them:
+
+- A move counts by the call itself. The scene or line is asked for its quest as its script runs, and it doesn't have to be in
+  the plan's list. The list is for the log and for what a rules file says.
+- A quest with no journal is a story if the player answers in its scenes. That is read from the plugin's file when the
+  scenes aren't in memory (`common/PluginTalks.h`).
+- A stage that starts a scene that isn't in memory is one that can't be read in full.
+- A rules file's line on such a scene holds if it names the scene by its ID. By its name it can't be found yet, and the log
+  says so.
+
 The controls a stage takes come back by something at the doer's side, an elevator that stops or a scene that ends. A friend
 across the map may never see it, so they keep them.
 

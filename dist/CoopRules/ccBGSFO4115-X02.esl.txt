@@ -1,0 +1,8 @@
+coop-rules 1
+game fallout4
+plugin "ccBGSFO4115-X02.esl"
+
+# F4Multiplayer's own rules for the Creation X-02. Only what the reader of its scripts gets wrong: everything else is read
+# off the add-on itself. How to write one: docs/COOP-RULES.md of github.com/Jolley71717/F4Multiplayer.
+
+ccBGSFO4115_DM_Quest 100 no-move # opens a gate, nobody is taken through it

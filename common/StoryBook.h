@@ -76,11 +76,12 @@ public:
 		return refusal == StageAuthority::Refusal::kNotOfficial && Find(a_id) ? StageAuthority::Refusal::kNone : refusal;
 	}
 
-	// A move is relayed only if the plan says that scene or line makes one.
+	// A move is relayed for a planned quest, unless a rules file keeps the others where they are. Whether the scene or line is
+	// that quest's own, the games tell (StoryShare::OnMove): the server knows no records.
 	bool TakesMove(const Protocol::StoryMove& a_move) const
 	{
 		const auto* quest = Find(a_move.quest);
-		return quest && std::ranges::contains(quest->talks, a_move.source, &Protocol::StoryTalk::form);
+		return quest && a_move.source != 0 && !quest->TalkOf(a_move.source).stays;
 	}
 
 	const std::vector<Protocol::StoryQuest>& Quests() const { return _quests; }

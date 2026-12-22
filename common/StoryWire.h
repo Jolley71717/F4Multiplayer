@@ -39,12 +39,15 @@ namespace Protocol
 		bool operator==(const StoryStage&) const = default;
 	};
 
-	// A scene or a line whose own script takes the player somewhere, with no stage doing it: everyone goes with them.
+	// A scene or a line whose own script takes the player somewhere, with no stage doing it: everyone goes with them. The
+	// plan lists those the host's game could read, and what a rules file says of one. One it doesn't list counts all the
+	// same once its script moves a player (common/PluginTalks.h: the game loads a quest's scenes as late as its start).
 	struct StoryTalk
 	{
 		std::uint32_t form = 0;
 		bool          line = false;
 		std::uint8_t  warn = 10;
+		bool          stays = false;  // a rules file: nobody goes with the player it moves
 
 		bool operator==(const StoryTalk&) const = default;
 	};
@@ -54,7 +57,9 @@ namespace Protocol
 	// quest's plugin never gets that quest (FormTranslate), and tells by the end how many it lacks.
 	struct StoryQuest
 	{
-		static constexpr std::uint8_t kAnyOrder = 1;  // a rules file: a lower stage after a higher one is news
+		static constexpr std::uint8_t kAnyOrder = 1;    // a rules file: a lower stage after a higher one is news
+		static constexpr std::uint8_t kTalksStay = 2;   // a rules file: nobody goes with a player its scenes and lines move, but for those listed
+		static constexpr std::uint8_t kAll = 3;
 
 		std::uint32_t           plan = 0;
 		std::uint16_t           index = 0;
@@ -66,6 +71,20 @@ namespace Protocol
 		std::vector<StoryTalk>  talks;
 
 		bool IsEnd() const { return quest == 0; }
+
+		// What the plan says of a scene or line of this quest whose script moves a player.
+		StoryTalk TalkOf(std::uint32_t a_form) const
+		{
+			for (const auto& t : talks) {
+				if (t.form == a_form) {
+					return t;
+				}
+			}
+			StoryTalk unlisted;
+			unlisted.form = a_form;
+			unlisted.stays = (flags & kTalksStay) != 0;
+			return unlisted;
+		}
 
 		bool operator==(const StoryQuest&) const = default;
 	};
@@ -121,7 +140,7 @@ namespace Protocol
 		w.U16(static_cast<std::uint16_t>(talks));
 		for (std::size_t i = 0; i < talks; ++i) {
 			w.U32(a_msg.talks[i].form);
-			w.U8(a_msg.talks[i].line ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((a_msg.talks[i].line ? 1 : 0) | (a_msg.talks[i].stays ? 2 : 0)));
 			w.U8(a_msg.talks[i].warn);
 		}
 		return w.Data();
@@ -139,7 +158,7 @@ namespace Protocol
 		msg.fingerprint = r.U64();
 		msg.flags = r.U8();
 		const auto stages = r.U16();
-		if (!r.Ok() || msg.count > MAX_STORY_QUESTS || msg.index > msg.count || (msg.index == msg.count) != msg.IsEnd() || (msg.flags & ~StoryQuest::kAnyOrder) != 0 ||
+		if (!r.Ok() || msg.count > MAX_STORY_QUESTS || msg.index > msg.count || (msg.index == msg.count) != msg.IsEnd() || (msg.flags & ~StoryQuest::kAll) != 0 ||
 			stages > MAX_STORY_STAGES || (msg.IsEnd() && stages != 0)) {
 			return std::nullopt;
 		}
@@ -165,10 +184,11 @@ namespace Protocol
 		for (std::uint16_t i = 0; i < talks && r.Ok(); ++i) {
 			StoryTalk  t;
 			t.form = r.U32();
-			const auto line = r.U8();
-			t.line = line != 0;
+			const auto bits = r.U8();
+			t.line = (bits & 1) != 0;
+			t.stays = (bits & 2) != 0;
 			t.warn = r.U8();
-			if (!r.Ok() || t.form == 0 || line > 1 || t.warn > MAX_STORY_WARN) {
+			if (!r.Ok() || t.form == 0 || bits > 3 || t.warn > MAX_STORY_WARN) {
 				return std::nullopt;
 			}
 			msg.talks.push_back(t);

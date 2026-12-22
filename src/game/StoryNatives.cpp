@@ -51,7 +51,8 @@ namespace StoryNatives
 		std::mutex                                                              lock;
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point>    leftOut;  // a stage -> until when
 		Clock::time_point                                                       setOffUntil{}, movesUntil{};  // for what those stages set off; its moves too
-		std::set<std::uint32_t>                                                 quests, talks;
+		std::set<std::uint32_t>                                                 quests;
+		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
 		std::vector<Seen>                                                       seen;
 		std::uint32_t                                                           leftOutCalls = 0;
 
@@ -82,6 +83,7 @@ namespace StoryNatives
 		{
 			StoryRules::Root root = StoryRules::Root::kOther;
 			std::uint32_t    form = 0;
+			std::uint32_t    quest = 0;  // a scene's or a line's
 			std::uint16_t    stage = 0;
 		};
 
@@ -121,6 +123,14 @@ namespace StoryNatives
 			if (caller.root == StoryRules::Root::kStage) {
 				caller.stage = StageOf(name);
 			}
+			// It runs, so the game holds it now, whenever it was loaded.
+			if (caller.form != 0 && caller.root == StoryRules::Root::kScene) {
+				const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(caller.form);
+				caller.quest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0;
+			} else if (caller.form != 0 && caller.root == StoryRules::Root::kLine) {
+				const auto line = RE::TESForm::GetFormByID<RE::TESTopicInfo>(caller.form);
+				caller.quest = line && line->parentTopic && line->parentTopic->ownerQuest ? line->parentTopic->ownerQuest->GetFormID() : 0;
+			}
 			if (caller.form == 0) {
 				caller.root = StoryRules::Root::kOther;
 			}
@@ -132,10 +142,11 @@ namespace StoryNatives
 		{
 			const auto            now = Clock::now();
 			const std::lock_guard l{ lock };
-			if (quests.empty() && talks.empty()) {
+			if (quests.empty()) {
 				return false;
 			}
-			const bool talk = a_caller.root == StoryRules::Root::kScene || a_caller.root == StoryRules::Root::kLine;
+			const bool talk = (a_caller.root == StoryRules::Root::kScene || a_caller.root == StoryRules::Root::kLine) && quests.contains(a_caller.quest) &&
+							  !(stays && stays(a_caller.quest, a_caller.form));
 			const bool moves = a_call == Call::kMoveTo || a_call == Call::kFastTravel;
 			const auto offUntil = moves ? movesUntil : setOffUntil;
 			bool       leave = false;
@@ -143,15 +154,15 @@ namespace StoryNatives
 				const auto it = leftOut.find({ a_caller.form, a_caller.stage });
 				leave = (!moves && it != leftOut.end() && now < it->second) || (now < offUntil && quests.contains(a_caller.form));
 			} else if (talk) {
-				leave = now < offUntil && talks.contains(a_caller.form);
+				leave = now < offUntil;
 			}
 			if (leave) {
 				++leftOutCalls;
 				return true;
 			}
 			if (moves && seen.size() < MAX_SEEN) {
-				if (talk && talks.contains(a_caller.form)) {
-					seen.push_back({ a_caller.form, a_caller.root == StoryRules::Root::kLine, true });
+				if (talk) {
+					seen.push_back({ a_caller.form, a_caller.quest, a_caller.root == StoryRules::Root::kLine, true });
 				} else if (a_caller.root == StoryRules::Root::kOther) {
 					seen.push_back({});  // nobody is moved by it: said in the log
 				}
@@ -270,11 +281,11 @@ namespace StoryNatives
 		}
 	}
 
-	void SetPlan(std::vector<std::uint32_t> a_quests, std::vector<std::uint32_t> a_talks)
+	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t, std::uint32_t)> a_stays)
 	{
 		const std::lock_guard l{ lock };
 		quests = { a_quests.begin(), a_quests.end() };
-		talks = { a_talks.begin(), a_talks.end() };
+		stays = std::move(a_stays);
 	}
 
 	std::vector<Seen> Take()
@@ -296,7 +307,7 @@ namespace StoryNatives
 		setOffUntil = {};
 		movesUntil = {};
 		quests.clear();
-		talks.clear();
+		stays = nullptr;
 		seen.clear();
 	}
 }

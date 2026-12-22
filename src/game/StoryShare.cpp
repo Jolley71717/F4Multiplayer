@@ -76,7 +76,7 @@ namespace StoryShare
 		Clock::time_point                                nextAsk{};
 
 		// the moves of scenes and lines
-		std::map<std::uint32_t, std::pair<std::uint32_t, Protocol::StoryTalk>> talks;  // a scene or a line -> its quest and what it needs
+		std::size_t                                                            talksKnown = 0;  // that move the players, as the plan lists them
 		StoryRules::Own                                                        own;
 		StoryRules::Followed                                                   followed;
 		StoryRules::Seat                                                       seat;
@@ -115,30 +115,47 @@ namespace StoryShare
 			return place;
 		}
 
+		// Whether a scene or line is a quest's. One this game hasn't loaded, since the quest hasn't started here, may be: the
+		// doer's game saw it run.
+		bool MayBeOf(std::uint32_t a_source, std::uint32_t a_quest)
+		{
+			const auto form = RE::TESForm::GetFormByID(a_source);
+			if (!form) {
+				return true;
+			}
+			const RE::TESQuest* owner = nullptr;
+			if (const auto scene = form->As<RE::BGSScene>()) {
+				owner = scene->parentQuest;
+			} else if (const auto line = form->As<RE::TESTopicInfo>(); line && line->parentTopic) {
+				owner = line->parentTopic->ownerQuest;
+			}
+			return owner && owner->GetFormID() == a_quest;
+		}
+
 		// What the hooks go by, from the quests shared here now.
 		void Watch()
 		{
-			talks.clear();
-			std::vector<std::uint32_t> quests, sources;
+			talksKnown = 0;
+			std::vector<std::uint32_t>                       quests;
+			std::map<std::uint32_t, Protocol::StoryQuest>    shared;  // its own copy: asked on the script VM's threads
 			for (const auto& [form, entry] : entries) {
 				if (entry.state != State::kShared) {
 					continue;
 				}
 				quests.push_back(form);
-				for (const auto& talk : entry.quest.talks) {
-					if (talk.form != 0) {
-						talks.emplace(talk.form, std::pair{ form, talk });
-						sources.push_back(talk.form);
-					}
-				}
+				talksKnown += static_cast<std::size_t>(std::ranges::count_if(entry.quest.talks, [](const Protocol::StoryTalk& t) { return !t.stays; }));
+				shared.emplace(form, entry.quest);
 			}
-			StoryNatives::SetPlan(std::move(quests), std::move(sources));
+			StoryNatives::SetPlan(std::move(quests), [shared = std::move(shared)](std::uint32_t a_quest, std::uint32_t a_talk) {
+				const auto it = shared.find(a_quest);
+				return it != shared.end() && it->second.TalkOf(a_talk).stays;
+			});
 		}
 
 		void ForgetPlan()
 		{
 			entries.clear();
-			talks.clear();
+			talksKnown = 0;
 			kept.clear();
 			count = 0;
 			whole = false;
@@ -252,8 +269,8 @@ namespace StoryShare
 		void OwnMoves(const RE::PlayerCharacter* a_player, bool a_steady, Clock::time_point a_now)
 		{
 			for (const auto& seen : StoryNatives::Take()) {
-				const auto it = seen.known ? talks.find(seen.source) : talks.end();
-				if (it == talks.end()) {
+				const auto* quest = seen.known ? Find(seen.quest) : nullptr;
+				if (!quest) {
 					++unknownMoves;
 					if (!std::exchange(unknownSaid, true)) {
 						REX::INFO("StoryShare: a script moved our player, and it is no fragment of a scene, a line or a stage: nobody is brought along (logged once)");
@@ -267,8 +284,11 @@ namespace StoryShare
 				if (seen.source == QuestSync::SessionScene()) {
 					continue;  // a scene a friend's stage started here: theirs is the move, and ours goes with it
 				}
-				if (const auto move = own.Called(it->second.first, seen.source, PlaceNow(a_player), a_now)) {
+				if (const auto move = own.Called(seen.quest, seen.source, PlaceNow(a_player), a_now)) {
 					++ownMoves;
+					if (std::ranges::find(quest->talks, seen.source, &Protocol::StoryTalk::form) == quest->talks.end()) {
+						REX::INFO("StoryShare: {:08X} wasn't in the plan as one that moves the player: told as it played", seen.source);
+					}
 					Send(*move);
 				}
 			}
@@ -411,18 +431,20 @@ namespace StoryShare
 
 	void OnMove(const Protocol::StoryMove& a_move)
 	{
-		if (!Shares(a_move.quest)) {
+		const auto* quest = Find(a_move.quest);
+		if (!quest) {
 			return;
 		}
-		const auto it = talks.find(a_move.source);
-		if (it == talks.end()) {
+		const auto talk = quest->TalkOf(a_move.source);
+		if (talk.stays || !MayBeOf(a_move.source, a_move.quest)) {
+			REX::INFO("StoryShare: player {}'s move of {:08X} ({:08X}) isn't followed: {}", a_move.playerId, a_move.source, a_move.quest, talk.stays ? "a rules file" : "that is no scene or line of the quest");
 			return;
 		}
 		REX::INFO("StoryShare: player {}'s move {} of {:08X} ({:08X}) {}", a_move.playerId, a_move.serial, a_move.source, a_move.quest,
 			a_move.step == StoryStep::kBegun ? "begins" : a_move.step == StoryStep::kLanded ? "landed" : "ended");
 		followedQuest = a_move.quest;
-		if (followed.Heard(a_move, it->second.second.warn, Clock::now())) {
-			Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(a_move.playerId) }, { "n", static_cast<int>(it->second.second.warn) } }));
+		if (followed.Heard(a_move, talk.warn, Clock::now())) {
+			Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(a_move.playerId) }, { "n", static_cast<int>(talk.warn) } }));
 		}
 	}
 
@@ -509,6 +531,6 @@ namespace StoryShare
 			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : differs);
 		}
 		return std::format("stories: plan={} count={} shared={} pending={} differs={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
-			differs, kept.size(), making, talks.size(), StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut);
+			differs, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut);
 	}
 }

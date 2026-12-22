@@ -202,6 +202,9 @@ namespace QuestFacts
 		// whether the scenes are here with their fragments and the stages their phases set (the fixtures); false for the game's
 		// facts, which have none yet: a scene a stage starts then makes its verdict unknown
 		bool scenesRead = true;
+		// the game's facts: a quest that hasn't started may have scenes that aren't in memory (common/PluginTalks.h), so a
+		// stage that starts a scene that isn't here is unknown, not without effect
+		bool scenesComeLate = false;
 		// whether the quests' scripts are known (the fixtures read them from the plugins); false for the game's facts gathered
 		// before the engine bound any: every stage a verdict reaches is then unknown
 		bool scriptsBound = true;

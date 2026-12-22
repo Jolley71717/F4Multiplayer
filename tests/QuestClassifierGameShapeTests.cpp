@@ -7,6 +7,7 @@
 #include "game/StageRules.h"
 
 #include "PexReader.h"
+#include "PluginTalks.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
@@ -866,4 +867,36 @@ TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plu
 	}
 	Test::Print("  %zu quests: %zu stages, %zu move, %zu hostile, %zu maybe hostile, %zu wait, %zu set by talking, %zu by watching or untold, %zu unknown\n", ours.size(), total[0], total[1], total[2],
 		total[3], total[4], total[5], total[6], total[7]);
+}
+
+TEST("quest classifier: the conversations read from a plugin's file are the ones questfacts.cs reads, for every plugin installed")
+{
+	std::string why;
+	const auto  data = GameFiles::Data(why);
+	const auto  in = LoadOrder(why);
+	if (!data || !in) {
+		Test::Print("  skipped: %s\n", why.c_str());
+		return;
+	}
+	std::map<std::string, std::set<std::uint32_t>> talk;
+	std::set<std::string>                          plugins;
+	for (const auto& [form, q] : in->quests) {
+		plugins.insert(q.plugin);
+		if (q.untyped.talks) {
+			talk[q.plugin].insert((form >> 24) == 0xFE ? form & 0xFFF : form & 0xFFFFFF);
+		}
+	}
+	std::size_t quests = 0;
+	for (const auto& plugin : plugins) {
+		std::ifstream file{ *data / plugin, std::ios::binary };
+		const auto    found = PluginTalks::Read(file);
+		CHECK(found.whole);
+		quests += found.quests.size();
+		if (plugin.find("Fallout4.esm") == std::string::npos) {  // the add-ons lay scenes under its quests
+			CHECK(found.quests == talk[plugin]);
+		} else {
+			CHECK(std::ranges::includes(talk[plugin], found.quests));
+		}
+	}
+	Test::Print("  %zu quests of %zu plugins\n", quests, plugins.size());
 }

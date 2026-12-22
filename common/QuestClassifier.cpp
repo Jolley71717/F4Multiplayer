@@ -1027,6 +1027,9 @@ namespace QuestClassifier
 						}
 						const auto* scene = c.SceneOf(f, code, n, a_quest);
 						if (!scene) {
+							if (c.world.scenesComeLate) {
+								c.Unsure(std::format("{}.{} starts a scene the game hasn't loaded yet", f.script, f.name));
+							}
 							continue;
 						}
 						sure = false;  // what a scene runs, it runs later, and only as far as the scene gets

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -36,6 +37,7 @@ namespace StoryNatives
 	struct Seen
 	{
 		std::uint32_t source = 0;  // the scene, or the line (TESTopicInfo)
+		std::uint32_t quest = 0;   // whose it is, one of the plan's
 		bool          line = false;
 		bool          known = false;  // the bottom of the stack told: else source is 0, and nobody is moved by it
 	};
@@ -51,8 +53,10 @@ namespace StoryNatives
 	// a_moves: its moves too; else only what takes the controls or the screen, so no other move of the player's is lost.
 	void LeaveOut(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_until, bool a_moves);
 
-	// Which quests, scenes and lines are the plan's (the calls of others are never left out nor told). Empty: none.
-	void SetPlan(std::vector<std::uint32_t> a_quests, std::vector<std::uint32_t> a_talks);
+	// Which quests are the plan's, and which of their scenes and lines a rules file keeps the others out of. The calls of
+	// others are never left out nor told. A scene or line is asked for its quest as it makes its call, so one the game
+	// loaded after the plan was made counts too. Empty: none.
+	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t a_quest, std::uint32_t a_talk)> a_stays);
 
 	// The moves seen since the last call, in order. Main thread.
 	std::vector<Seen> Take();
