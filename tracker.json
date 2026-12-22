@@ -1,7 +1,7 @@
 {
- "release": "0.34.0",
+ "release": "0.34.1",
  "known_issues": [],
- "updated": "2026-12-22T15:27:18+00:00",
+ "updated": "2026-12-22T17:49:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -598,6 +598,14 @@
   {
    "id": "1zyv",
    "title": "nexus-upload.yml has no owner-only guard: a collaborator with write access could dispatch a Nexus upload",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "21wcs",
+   "title": "CommonLibF4: comments and compiled offsets that differ (none read by us wrongly), and a check for it",
    "kind": "feature",
    "priority": 3,
    "stage": 0,
@@ -5151,8 +5159,8 @@
    "title": "A friend's MS02 7 (submarine warhead) places the nuclear blast on our player; DialogueRailroad 250 takes 10/11 of their health",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.1"
   },
   {
    "id": "kp0i",
@@ -6203,6 +6211,14 @@
    "pr": 667
   },
   {
+   "id": "p6wga",
+   "title": "Known in 0.34.1: after a fight ends Covenant's test, a long talk can open the gate early",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "p6z4r",
    "title": "Workshop: two players moving the same piece at once can leave the games apart, settle reports bouncing",
    "kind": "bug",
@@ -6386,6 +6402,14 @@
    "title": "A stand-in in chameleon gear can shimmer out of sight when its friend sneaks and stands still",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "q68ig",
+   "title": "Quests: a friend held in a boss's talk stays at peace with the room while the others are fought",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -6695,8 +6719,8 @@
    "title": "A friend's move held here past 30 s is never offered: the friend stays behind without a word",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.1"
   },
   {
    "id": "rgxx",
@@ -7030,8 +7054,8 @@
    "title": "Controls taken by a friend's quest stage are never given back (MS17 150, MS19 60, DLC03MQ03 210)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.1"
   },
   {
    "id": "svbw",
@@ -7870,6 +7894,14 @@
    "title": "Synth Curie recruited by a friend who mirrored her whole quest cannot be healed with a stimpak",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "wa2vt",
+   "title": "Fast lane: record the game's exit code in every lane, and F4SE's own crash dumps",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
