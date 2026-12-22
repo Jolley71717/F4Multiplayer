@@ -103,7 +103,7 @@ namespace QuestClassifier
 	{
 		kCounted,   // one of several goals that lead to the same count, the same "are all done" check or the same next stage
 		kHarmless,  // it closes an objective, and its script makes no call but those known to do no harm late
-		kOwnOrder,  // the stage that shows its objective is a higher one, or sets one: it comes late in every game, the doer's too
+		kOwnOrder,  // its objective is shown only once the quest is at a higher stage: it comes late in every game, the doer's too
 	};
 
 	struct Goal
@@ -113,6 +113,7 @@ namespace QuestClassifier
 		int      next = -1;       // ... then news while this stage, which all of them lead to, isn't done. With an objective
 		                          // (kOwnOrder): the highest stage its own order has it done at, news up to that one
 		GoalRule rule = GoalRule::kCounted;
+		std::vector<int> after{};  // kOwnOrder: the higher stages it comes after, ascending: it waits while a friend's of them do
 
 		bool operator==(const Goal&) const = default;
 	};
@@ -158,7 +159,9 @@ namespace QuestClassifier
 		// the same function or next stage as the others. Beyond it, stages that all call one function which counts or asks
 		// after several stages or objectives, or which ask after each other and set the same next stage. The rest that close an
 		// objective and show none are kHarmless, if every call their scripts make, to the end, is one known to do no harm late.
-		// These are calls of the game's own, so no mod is named. A stage that ends the quest is no goal.
+		// These are calls of the game's own, so no mod is named. A stage that ends the quest is no goal, nor is one of a count that
+		// kills somebody or ends the quest whenever it is done, nor one late by its quest's own order that kills, takes an item of
+		// the player's or starts or ends a quest.
 		// a_dropped: those that close an objective and are none, and why. a_harms: what a goal of a count takes, moves, kills or starts.
 		std::vector<Goal> Goals(Form a_quest, std::vector<int> a_stages, std::vector<NoGoal>* a_dropped = nullptr, std::vector<NoGoal>* a_harms = nullptr);
 

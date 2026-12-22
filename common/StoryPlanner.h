@@ -417,6 +417,7 @@ namespace StoryPlanner
 
 			if (a_in.goals && !over) {
 				std::set<int> counted, harmless, ownOrder;
+				std::size_t   afterAll = 0;
 				std::vector<QuestClassifier::NoGoal> dropped, harms;
 				for (const auto& goal : a_in.goals(quest.form, std::vector<int>{ stages.begin(), stages.end() }, dropped, harms)) {
 					// neither fits a plan's 16 bits: left out, never cut to another's number
@@ -433,9 +434,14 @@ namespace StoryPlanner
 						note(std::format("{}: more goals than a plan holds ({}): the rest count as passed once a higher stage is done", name, Protocol::MAX_STORY_GOALS));
 						break;
 					}
+					if (goal.after.size() > 0xFF || afterAll + goal.after.size() > Protocol::MAX_STORY_AFTER || (!goal.after.empty() && goal.after.back() >= Protocol::StoryGoal::kNone)) {
+						note(std::format("{} stage {} comes after {} stages, more than a plan holds: a friend's counts as passed once a higher one is done", name, goal.stage, goal.after.size()));
+						continue;
+					}
+					afterAll += goal.after.size();
 					const bool counts = goal.rule == QuestClassifier::GoalRule::kCounted;
 					out.goals.push_back({ static_cast<std::uint16_t>(goal.stage), goal.objective < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.objective),
-						goal.next < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.next), counts });
+						goal.next < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.next), counts, { goal.after.begin(), goal.after.end() } });
 					(counts ? counted : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? ownOrder : harmless).insert(goal.stage);
 				}
 				const auto listed = [](const std::vector<QuestClassifier::NoGoal>& a_list) {

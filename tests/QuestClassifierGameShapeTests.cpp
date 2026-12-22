@@ -1278,12 +1278,14 @@ TEST("quest classifier: the conversations read from a plugin's file are the ones
 
 namespace
 {
-	// The goals found in a quest whose stages run these, each "stage: code", its own functions after them.
+	// The goals found in a quest whose stages run these, each "stage: code", its own functions after them. A stage given again
+	// has another entry.
 	std::vector<QuestClassifier::Goal> GoalsOf(const std::vector<std::pair<int, std::string>>& a_stages, const std::string& a_functions = {}, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr)
 	{
-		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\ntype ::Friend_var actor\ntype ::Talk_var scene\ntype ::Note_var message\ntype ::Ding_var sound\ntype ::Spot_var referencealias\ntype ::Word_var keyword\n";
+		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\ntype ::Friend_var actor\ntype ::Talk_var scene\ntype ::Note_var message\ntype ::Ding_var sound\ntype ::Spot_var referencealias\ntype ::Word_var keyword\ntype ::Other_var quest\n";
+		std::map<int, int> items;
 		for (const auto& [stage, code] : a_stages) {
-			text += std::format("function - Fragment_Stage_{:04}_Item_00\nlocal ::temp0 actor\nlocal ::temp1 Bool\nlocal ::temp2 Int\nlocal ::nonevar None\n{}", stage, code);
+			text += std::format("function - Fragment_Stage_{:04}_Item_{:02}\nlocal ::temp0 actor\nlocal ::temp1 Bool\nlocal ::temp2 Int\nlocal ::nonevar None\n{}", stage, items[stage]++, code);
 		}
 		text += a_functions;
 		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\nprop 07000800 Hero 00000014\n", { text });
@@ -1291,8 +1293,10 @@ namespace
 			shaped.scripts[native] = PexText{ std::format("script {} ScriptObject\n", native) }.Bytes();
 		}
 		std::vector<int> stages;
+		items.clear();
 		for (const auto& [stage, code] : a_stages) {
-			shaped.sources[0x07000800].fragments.push_back({ stage, 0, "MyFragments", std::format("Fragment_Stage_{:04}_Item_00", stage) });
+			const int item = items[stage]++;
+			shaped.sources[0x07000800].fragments.push_back({ stage, item, "MyFragments", std::format("Fragment_Stage_{:04}_Item_{:02}", stage, item) });
 			stages.push_back(stage);
 		}
 		shaped.Read({ 0x07000800 });
@@ -1359,15 +1363,15 @@ TEST("quest goals: one that takes something, moves somebody, ends the quest or s
 	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 SendCustomEvent self ::nonevar \"Done\" None\n" } }).empty());  // what that does, the walk can't tell
 }
 
-TEST("quest goals: a stage whose objective is shown only at a higher stage, or by one that sets a higher one, is a goal whatever it calls")
+TEST("quest goals: a stage whose objective is shown only at a higher stage, or by an entry that sets a higher one, is a goal that comes after those")
 {
 	using Goals = std::vector<QuestClassifier::Goal>;
 	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
 	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
-	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN } }));
-	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, Sets(50) }, { 50, "" } }) == Goals{ { 30, 1, 50, OWN } }));
-	CHECK((GoalsOf({ { 30, Closes(1) + costs }, { 40, Shows(1) } }) == Goals{ { 30, 1, 40, OWN } }));
-	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Shows(2) }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN } }));  // the next step, shown in no other way
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN, { 40 } } }));
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, Sets(50) }, { 50, "" } }) == Goals{ { 30, 1, 50, OWN, { 40 } } }));
+	CHECK((GoalsOf({ { 30, Closes(1) + costs }, { 40, Shows(1) } }) == Goals{ { 30, 1, 40, OWN, { 40 } } }));
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Shows(2) }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN, { 40 } } }));  // the next step, shown in no other way
 	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) }, { 40, "" } }) == Goals{ { 30, 1, -1, HARMLESS } }));
 	std::vector<QuestClassifier::NoGoal> dropped;
 	CHECK(GoalsOf({ { 20, Shows(1) + Sets(25) }, { 25, "" }, { 30, Closes(1) + costs }, { 40, "" } }, {}, &dropped).empty());  // 40 is a step after it
@@ -1377,6 +1381,82 @@ TEST("quest goals: a stage whose objective is shown only at a higher stage, or b
 	CHECK(GoalsOf({ { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, Shows(1) } }).empty());
 	CHECK(GoalsOf({ { 20, Shows(1) + Sets(30) }, { 30, Closes(1) + Sets(40) + costs }, { 40, "" } }).empty());
 	CHECK(GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Calls("Stop") }, { 40, "" } }).empty());  // it ends the quest
+}
+
+TEST("quest goals: a higher stage set by another entry, or only on a condition, doesn't make the stage that closes the objective a late one")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
+	// AR_SQ02 420: one entry shows the objective, the other sets 440, and their conditions are never both true
+	CHECK(GoalsOf({ { 20, Shows(1) }, { 20, Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Sets(40) }, { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Asks(10) + Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(40) }, { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());  // one entry shows it with no more
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 20, Shows(1) + Sets(50) }, { 30, Closes(1) + costs }, { 40, "" }, { 50, "" } }) == Goals{ { 30, 1, 50, OWN, { 40, 50 } } }));
+}
+
+TEST("quest goals: a late goal's order reaches as far as the stages that set the one which shows its objective, on whatever condition")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
+	// DLC06MQ03: 150 sets 145 unless 110 is done, and 145 shows what 110 closes
+	CHECK((GoalsOf({ { 110, Closes(60) + costs }, { 145, Shows(60) }, { 150, Asks(110) + Sets(145) } }) == Goals{ { 110, 60, 150, OWN, { 145, 150 } } }));
+	CHECK((GoalsOf({ { 110, Closes(60) + costs }, { 145, Shows(60) }, { 150, Calls("Look") }, { 160, Sets(150) } }, "function - Look\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Asks(110) + Sets(145)) ==
+		   Goals{ { 110, 60, 160, OWN, { 145, 150, 160 } } }));
+	// one that sets it and is lower is no stage to wait for, nor is the closing one itself
+	CHECK((GoalsOf({ { 100, Sets(145) }, { 110, Closes(60) + costs + Sets(145) }, { 145, Shows(60) } }) == Goals{ { 110, 60, 145, OWN, { 145 } } }));
+}
+
+TEST("quest goals: a late goal that kills somebody, takes an item of the player's, or starts or ends a quest is refused with what it does, and one that starts a scene is not")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const auto     late = [](const std::string& a_does, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr) {
+        return GoalsOf({ { 30, Closes(1) + a_does }, { 40, Shows(1) }, { 60, Calls("Stop") } }, "function - Over\nlocal ::nonevar None\n" + Calls("Stop"), a_dropped);
+	};
+	for (const std::string does : { "i 23 Start ::Talk_var ::nonevar\n", "i 23 Stop ::Talk_var ::nonevar\n", "i 23 MoveTo ::Friend_var ::nonevar ::Hero_var 0.0 0.0 0.0 True\n" }) {
+		CHECK((late(does) == Goals{ { 30, 1, 40, OWN, { 40 } } }));
+	}
+	for (const std::string does : { "i 23 Kill ::Friend_var ::nonevar None\n", "i 23 RemoveItem ::Hero_var ::nonevar ::Caps_var 5 False None\n", "i 23 Start ::Other_var ::temp1\n", "i 23 Stop ::Other_var ::nonevar\n",
+			 "i 23 Over self ::nonevar\n", "i 23 SetStage self ::temp1 60\n" }) {
+		std::vector<QuestClassifier::NoGoal> dropped;
+		CHECK(late(does, &dropped).empty());
+		REQUIRE(dropped.size() == 1);
+		CHECK(dropped[0].stage == 30);
+		CHECK(dropped[0].why.find("late by its quest's own order") != std::string::npos);
+	}
+}
+
+TEST("quest goals: one of a count that kills or ends the quest each time is refused, and what only the full count does is the count's")
+{
+	const auto of = [](const std::string& a_first, const std::string& a_next, const std::string& a_functions = COUNT, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr) {
+		const auto goals = GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") + a_first }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, a_next }, { 130, Calls("Stop") } },
+			a_functions, a_dropped);
+		std::vector<int> counted;
+		for (const auto& goal : goals) {
+			if (goal.rule == COUNTED) {
+				counted.push_back(goal.stage);
+			}
+		}
+		return counted;
+	};
+	const std::vector<int> all{ 111, 112 };
+	const std::string      kill = "i 23 Kill ::Friend_var ::nonevar None\n";
+	CHECK(of("", "") == all);
+	CHECK(of("", Calls("Stop")) == all);  // the count's own end (AR_MQ207)
+	CHECK(of("", kill) == all);
+	std::vector<QuestClassifier::NoGoal> dropped;
+	CHECK((of(kill, "", COUNT, &dropped) == std::vector<int>{ 112 }));
+	CHECK(std::ranges::any_of(dropped, [](const auto& d) { return d.stage == 111 && d.why.find("Kill Friend") != std::string::npos; }));
+	CHECK((of(Sets(130), "") == std::vector<int>{ 112 }));  // a stage only it sets ends the quest
+	// in the function they share: each time, or once something holds
+	const std::string head = "function - Placed\nlocal ::temp2 Int\nlocal ::nonevar None\nlocal ::temp1 Bool\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n" + Sets(120);
+	CHECK(of("", "", head + kill).empty());
+	CHECK(of("", "", head + Calls("Stop")).empty());
+	CHECK(of("", "", head + Asks(120) + kill) == all);
+	CHECK(of("", "", head + Asks(120) + Calls("Stop")) == all);
 }
 
 TEST("quest goals: only calls known to do no harm late make a harmless goal, and every other one is dropped with its name")

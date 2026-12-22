@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -385,14 +386,27 @@ TEST("story wire: what no plan or move can hold is refused")
 	over.stages[1].flags = StoryStage::kRowMoves | StoryStage::kCalm;
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
 	auto goals = good;
-	goals.goals = { { 10, 3, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, false }, { 15, 5, 40, false }, { 20, Protocol::StoryGoal::kNone, 50, true } };
+	goals.goals = { { 10, 3, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, false }, { 15, 5, 40, false, { 20, 40 } }, { 20, Protocol::StoryGoal::kNone, 50, true } };
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(goals, MT::kStoryPlan)) == goals);
 	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true }, { 10, 3, Protocol::StoryGoal::kNone, true } }; });  // out of order
 	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, true } }; });  // twice
 	bad([](StoryQuest& q) { q.goals = { { 10 } }; });                                                                                    // open until nothing
 	bad([](StoryQuest& q) { q.goals = { { 10, Protocol::StoryGoal::kNone, 50, false } }; });
 	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, true } }; });   // a count's goes by its objective alone
-	bad([](StoryQuest& q) { q.goals = { { 10, 4, 10, false } }; });  // never done late
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 10, false, { 10 } } }; });  // never done late
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false } }; });          // late, and after nothing
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 60 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 40, 40 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 40, 30 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 10, 50 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true, { 40 } } }; });
+	bad([](StoryQuest& q) {  // more in all than a plan holds
+		std::vector<std::uint16_t> many(200);
+		std::ranges::iota(many, std::uint16_t{ 100 });
+		for (std::uint16_t objective = 0; objective < 6; ++objective) {
+			q.goals.push_back({ 10, objective, 500, false, many });
+		}
+	});
 	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows; q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true } }; });
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });
 	bad([](StoryQuest& q) { q.talks = { {} }; });
@@ -806,7 +820,12 @@ TEST("story rules: a stage lower than the quest's is news only while its goal is
 	CHECK(judge(20) == Lower::kHarmless);  // one of the two it closes is open
 	CHECK(judge(30) == Lower::kCounted);
 	CHECK(judge(40) == Lower::kNoGoal);
-	quest.goals.push_back({ 43, 7, 45, false });  // 42 shows its objective and sets 45
+	quest.goals.push_back({ 43, 7, 45, false, { 44, 45 } });  // 42 shows its objective and sets 45
+	quest.goals.push_back({ 43, 8, 48, false, { 45, 48 } });
+	CHECK((ComesAfter(quest, 43) == std::vector<std::uint16_t>{ 44, 45, 48 }));  // whichever it closes
+	CHECK(ComesAfter(quest, 10).empty());
+	CHECK(ComesAfter(quest, 99).empty());
+	quest.goals.pop_back();
 	CHECK(judge(43) == Lower::kPassed);
 	state[7] = 1;
 	CHECK(judge(43) == Lower::kOwnOrder);
@@ -874,14 +893,14 @@ TEST("story plan: a quest's goals go into its plan, but for one a rules file mak
 		a_harms = { { 30, "Start Talk" } };
 		// 0x10001 and 0xFFFF cut to 16 bits would be another's objective, and none
 		return std::vector<QuestClassifier::Goal>{ { 10, 1, -1, GoalRule::kCounted }, { 10, 0x10001, -1, GoalRule::kCounted }, { 10, 0xFFFF, -1, GoalRule::kCounted }, { 20, 2, -1, GoalRule::kHarmless },
-			{ 20, 3, 40, GoalRule::kOwnOrder }, { 20, 4, 0x10032, GoalRule::kOwnOrder },  // it moves the player, as it does in the doer's game
+			{ 20, 3, 40, GoalRule::kOwnOrder, { 30, 40 } }, { 20, 4, 0x10032, GoalRule::kOwnOrder, { 0x10032 } },  // it moves the player, as it does in the doer's game
 			{ 30, -1, 40, GoalRule::kCounted }, { 40, -1, 0x10032, GoalRule::kCounted } };
 	};
 	const auto plan = StoryPlanner::Make(in);
 	CHECK((asked == std::vector<int>{ 10, 20, 30, 40 }));
 	REQUIRE(plan.quests.size() == 1);
 	constexpr auto NONE = Protocol::StoryGoal::kNone;
-	CHECK((plan.quests[0].goals == std::vector<Protocol::StoryGoal>{ { 10, 1, NONE, true }, { 20, 3, 40, false }, { 30, NONE, 40, true } }));
+	CHECK((plan.quests[0].goals == std::vector<Protocol::StoryGoal>{ { 10, 1, NONE, true }, { 20, 3, 40, false, { 30, 40 } }, { 30, NONE, 40, true } }));
 	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("stages 20 close an objective that the quest shows only after a higher stage"); }));
 	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("stages 10, 30 are goals of one count or check"); }));
 	CHECK(std::ranges::count_if(plan.notes, [](const std::string& n) { return n.contains("a number no plan holds"); }) == 4);

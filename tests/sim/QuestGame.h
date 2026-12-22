@@ -94,6 +94,8 @@ namespace Sim
 		// time one runs, which sets afterCount at countTo.
 		std::optional<Protocol::StoryQuest> plan;
 		std::set<std::uint16_t>             adds;
+		// A stage's script that takes its time: what it closes, shows, sets and counts comes that long after the stage reads done.
+		std::map<std::uint16_t, std::chrono::steady_clock::duration> takes;
 		int                                 count = 0;
 		int                                 countTo = 0;
 	};
@@ -182,6 +184,17 @@ namespace Sim
 			if (const auto scene = quest.stopsScene.find(a_stage); scene != quest.stopsScene.end() && scene->second == playerScene) {
 				LeaveScene();
 			}
+			if (const auto takes = quest.takes.find(a_stage); takes != quest.takes.end()) {
+				scripts.push_back({ a_id, a_stage, now + takes->second });
+			} else {
+				Script(a_id, a_stage);
+			}
+		}
+
+		// What a stage's script does to its objectives and to other stages.
+		void Script(std::uint32_t a_id, std::uint16_t a_stage)
+		{
+			auto& quest = quests.at(a_id);
 			if (const auto goals = quest.closes.find(a_stage); goals != quest.closes.end()) {
 				for (const auto objective : goals->second) {
 					quest.open.erase(objective);
@@ -200,6 +213,11 @@ namespace Sim
 			if (quest.counted.contains(a_stage) && std::ranges::all_of(quest.counted, [&](std::uint16_t a_one) { return quest.done.contains(a_one); })) {
 				Do(a_id, quest.afterCount);
 			}
+		}
+
+		[[nodiscard]] bool Scripted(std::uint32_t a_id, std::uint16_t a_stage) const
+		{
+			return std::ranges::any_of(scripts, [&](const auto& s) { return s.quest == a_id && s.stage == a_stage; });
 		}
 
 		// The player walks into a scene of their own (a forcegreet), or out of the one they are in.
@@ -238,7 +256,13 @@ namespace Sim
 			quickSteps.Told(a_stage.quest, a_stage.stage);
 			firstReports.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
-			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
+			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second))) {
+				return;
+			}
+			// QuestSync's stillToCome: one it comes after waits here, or runs its script
+			const bool stillToCome = !it->second.done.contains(a_stage.stage) && it->second.plan &&
+			                         std::ranges::any_of(StoryRules::ComesAfter(*it->second.plan, a_stage.stage), [&](std::uint16_t s) { return waiting.Contains(a_stage.quest, s) || Scripted(a_stage.quest, s); });
+			if (Settled(a_stage.quest, a_stage.stage) && !stillToCome) {
 				return;
 			}
 			// The opening is every player's own (Vault 111): dropped, as QuestSync drops one an older version reported.
@@ -278,6 +302,13 @@ namespace Sim
 				quests[a_show.first].started = true;  // the stage's script has run
 				return true;
 			});
+			for (const auto& script : std::exchange(scripts, {})) {
+				if (script.ends > now) {
+					scripts.push_back(script);
+				} else {
+					Script(script.quest, script.stage);
+				}
+			}
 			friendAt = a_friendAt;
 			if (loading) {
 				Game game{ *this };
@@ -566,6 +597,13 @@ namespace Sim
 				}
 				return StageRules::Hold(StageRules::Find(StageRules::File::kFallout4, a_quest & 0x00FFFFFF, a_stage));
 			}
+			std::vector<std::uint16_t> After(std::uint32_t a_quest, std::uint16_t a_stage) const
+			{
+				const auto it = self.quests.find(a_quest);
+				return it != self.quests.end() && it->second.plan ? StoryRules::ComesAfter(*it->second.plan, a_stage) : std::vector<std::uint16_t>{};
+			}
+			bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return self.Scripted(a_quest, a_stage); }
+			bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const { return self.Scripted(a_quest, a_stage); }
 			bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) const
 			{
 				return (a_quest >> 24) == 0 && StageRules::SetsAnother(StageRules::File::kFallout4, a_quest & 0x00FFFFFF, a_stage);
@@ -974,6 +1012,13 @@ namespace Sim
 		std::map<std::uint32_t, Clock::time_point>          remoteStageAt;
 		std::optional<Clock::time_point>                    reportFrom;
 		std::vector<std::pair<std::uint32_t, std::uint16_t>> console;  // set, to run at the end of the poll
+		struct Running
+		{
+			std::uint32_t     quest = 0;
+			std::uint16_t     stage = 0;
+			Clock::time_point ends{};
+		};
+		std::vector<Running>                                     scripts;  // stages' scripts that take their time (Quest::takes)
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later
 		StageLog::Unstarted                                 unstarted;
 		StageLog::HostStarts                                hostStarts;

@@ -208,6 +208,21 @@ namespace StoryRules
 		return passed;
 	}
 
+	// The stages a goal late by its quest's own order comes after (StoryGoal::after): none for any other stage. While one of
+	// them waits here or its script runs, the goal waits too, though its number is the lowest (StageLog::Queue).
+	inline std::vector<std::uint16_t> ComesAfter(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		std::vector<std::uint16_t> after;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			for (const auto stage : goal.after) {
+				if (const auto at = std::ranges::lower_bound(after, stage); at == after.end() || *at != stage) {
+					after.insert(at, stage);
+				}
+			}
+		}
+		return after;
+	}
+
 	// Whether a friend's lower stage is set for having been played after a higher one, by the order they reported them
 	// (StageLog::PlayedBack). a_story: the verdict above for a mod's story, which goes by that alone: a friend who loads an older
 	// save plays its lower stages again, and nobody has looked at those as at the game's own quests. a_closedGoal: one of the

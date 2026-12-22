@@ -4,6 +4,8 @@
 # F4MPTestGoals shows three goals at once and counts them, and goes on to 50 at the third. Each of the two games does one, in a
 # different order, then the friend misses one and gets it when it joins again. 50 is done only where all three counted, once each.
 # The goals are done by console, said so: a stage set in one game, as a script of that game would.
+# The last two steps are Vault 88's DLC06MQ03 (Vault-Tec Workshop in both games), begun here out of its place in the story: 150 sets 145
+# by its script, which shows what 110 closes, so a friend's 110 counts at 150. 100 comes after 125, 110 and 150, for who joins late too.
 # The setting is turned on for this run of the host's game alone (`stories on`).
 # Not covered: a third player (tests/SimQuestTests.cpp does five goals with three players).
 
@@ -12,7 +14,7 @@ pr      1140
 cell    DmndValentines01
 restore latest
 testmod
-timeline both 'StoryShare|QuestSync: .*F4MP test'
+timeline both 'StoryShare|QuestSync: .*(F4MP test|DLC06MQ03)'
 
 step plan
 need vm 'net status' 'status=joined' rejoin
@@ -27,6 +29,8 @@ waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins
 expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestGoals'
 expect host has 'F4MPTestGoals.*: stages 20, 30 are goals of one count or check'
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect host has 'DLC06MQ03.*: stages 100, 110 close an objective that the quest shows only after a higher stage'
+set VAULT host 'quests edid:DLC06MQ03' '([0-9A-F]{8}) DLC06MQ03 '
 set Q host 'quests edid:F4MPTestGoals' '([0-9A-F]{8}) F4MPTestGoals '
 
 step orders
@@ -65,3 +69,42 @@ until vm 'stages $Q' 'done\([0-9]+\)=10,12,20,30,40,50( |$)' 90 -- it catches up
 wait 1
 enduntil
 need vm 'stages $Q' 'done\([0-9]+\)=10,12,20,30,40,50( |$)'
+
+step vault
+need vm 'net status' 'status=joined' rejoin
+need host 'quests edid:DLC06MQ03' 'running=false'
+need vm 'quests edid:DLC06MQ03' 'running=false' -- begun in neither game
+dc host console setstage DLC06MQ03 125 -- console set-up
+wait 5
+dc host console setstage DLC06MQ03 150 -- its script sets 145
+until vm 'stages $VAULT' 'done\([0-9]+\)=([0-9]+,)*125,([0-9]+,)*145,150(,| |$)' 40
+wait 1
+enduntil
+wait 5
+need host 'objectives $VAULT' '; 60 state=1 '
+need vm 'objectives $VAULT' '; 60 state=1 ' -- both games show the goal
+dc vm console setstage DLC06MQ03 110 -- the friend does it
+until host 'stages $VAULT' 'done\([0-9]+\)=([0-9]+,)*110,125,' 30 -- the host was past it by number
+wait 1
+enduntil
+wait 5
+dc host objectives $VAULT
+expect reply '; 60 state=[23] '
+expect reply '; 75 state=1 ' -- the next goal is open for the host
+
+step vault-late
+need host 'objectives $VAULT' '; 75 state=1 '
+dc vm net leave
+wait 6
+dc host console setstage DLC06MQ03 100 -- while the friend is away
+wait 5
+need host 'objectives $VAULT' '; 75 state=[23] '
+need vm 'net status' 'status=joined' rejoin -- the friend comes back
+until vm 'stages $VAULT' 'done\([0-9]+\)=([0-9]+,)*100,110,125,' 90
+wait 1
+enduntil
+wait 5
+dc vm objectives $VAULT
+expect reply '; 50 state=[23] '
+expect reply '; 75 state=[23] '
+expect reply '; 100 state=1 ' -- at the host's goal, with none open that is over

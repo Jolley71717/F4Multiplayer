@@ -224,10 +224,23 @@ A stage is a goal in one of three ways.
   the stages of its quest it sets, and every call in it is known to do no harm late. It may ask, wait, say or play something,
   give the player something, or close an objective of its quest. Any other call rules it out, and so does a stage it sets
   that shows an objective, which would open again for whoever is past it. These are the game's own calls, so no mod is named.
-- **Late by the quest's own order.** Every stage that shows its objective is a higher one, or leads to a higher one by itself. Then the
-  closing stage is a lower one in every game, the doer's too, and what its script does is what the quest means it to do. In
-  `AR_SQ02` stage 420 shows an objective and sets 440, and 430 closes it. A friend's counts while the objective is open and the
-  quest is no further than the order has it (440 here).
+- **Late by the quest's own order.** Whatever shows its objective is a higher stage, or sets a higher one in the same go,
+  every time. Then the closing stage comes late in every game, the doer's too, and what its script does is what the quest
+  means it to do. In `AR_RQ02` stage 100 shows an objective and 40 closes it. A stage can have several entries, each with a
+  condition of its own, so each is judged by itself. `AR_SQ02` 420 shows an objective in one entry and sets 440 in another,
+  and the two never both run, so 430 is an ordinary step there. A higher stage that is set only if something holds proves
+  nothing either. A friend's goal counts while the objective is open and the quest is no further than the order has it. A
+  stage that sets the one which shows the objective belongs to that order. `DLC06MQ03` 150 sets 145, which shows what 110
+  closes, so 110 counts at 150.
+
+  Such a goal comes after the higher stages of its order, whatever its number. While one of those still waits here, or its
+  script runs, the goal waits too, for a minute of play at most. So a late joiner's quest does 100 and then 40 as the doer's
+  did.
+
+  One is refused all the same if it kills somebody, takes an item of the player's, or starts or ends a quest, itself or
+  through a function or a stage it sets. A scene may start. One of a count is refused if it kills somebody or ends the quest
+  each time it is done. What only the full count does belongs to the count. Where the scripts don't tell the two apart it
+  counts, and the log names what it does.
 
 A friend who loads an older save plays its lower stages again. Of those too only the open goals are set, where a quest of the
 game's own takes any that was played after a higher one.

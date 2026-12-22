@@ -1163,6 +1163,13 @@ namespace QuestSync
 			return a_stage <= quest->currentStage || QuestStageLayout::IsStageDone(quest, a_stage);
 		}
 
+		// The stages of its quest that a friend's stage of a quest mod's story comes after though they are higher (StoryRules::ComesAfter).
+		std::vector<std::uint16_t> After(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto story = StoryShare::Find(a_quest);
+			return story ? StoryRules::ComesAfter(*story, a_stage) : std::vector<std::uint16_t>{};
+		}
+
 		// A friend's stage of a quest mod's story that this game won't set, as its quest is past it by number: said once.
 		void NoteLowerDropped(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
@@ -3378,6 +3385,9 @@ namespace QuestSync
 				}
 				return StageRules::Hold(RuleFor(a_quest, a_stage));
 			}
+			// What a goal late by its quest's own order comes after, and whether the script of one of those runs, whoever set it.
+			std::vector<std::uint16_t> After(std::uint32_t a_quest, std::uint16_t a_stage) const { return QuestSync::After(a_quest, a_stage); }
+			bool                       Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return StoryNatives::Running(a_quest, a_stage); }
 			// The script of a quest mod's stage, by the game's own word (StoryRuns.h).
 			bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const
 			{
@@ -3946,7 +3956,13 @@ namespace QuestSync
 			}
 			return;
 		}
-		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags) || IsSettled(a_stage.quest, a_stage.stage)) {
+		// Passed by number, but one it comes after still waits here or runs its script: what shows its objective is still to come,
+		// so the queue asks again after that.
+		const auto stillToCome = [&] {
+			return !QuestStageLayout::IsStageDone(quest, a_stage.stage) &&
+			       std::ranges::any_of(After(a_stage.quest, a_stage.stage), [&](std::uint16_t s) { return waiting.Contains(a_stage.quest, s) || StoryNatives::Running(a_stage.quest, s); });
+		};
+		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags) || (IsSettled(a_stage.quest, a_stage.stage) && !stillToCome())) {
 			if (quest && Shared(quest)) {
 				NoteLowerDropped(quest, a_stage.stage);
 			}

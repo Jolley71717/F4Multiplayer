@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -20,6 +21,7 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_STARTS = 128;     // other quests one starts
 	inline constexpr std::size_t MAX_STORY_FACTIONS = 8;     // one stage turns on the player
 	inline constexpr std::size_t MAX_STORY_GOALS = 1024;     // of one quest
+	inline constexpr std::size_t MAX_STORY_AFTER = 1024;     // of one quest: the stages its goals come after, all its goals' together
 	inline constexpr std::uint8_t MAX_STORY_WARN = 30;       // seconds
 
 	// What a stage of a planned quest needs of a game it is set in from another's.
@@ -77,6 +79,7 @@ namespace Protocol
 		std::uint16_t next = kNone;       // with no objective: open until this stage, which all the goals lead to, is done. With
 		                                  // one: open only up to this stage, the last the quest's own order has it done at
 		bool          counted = false;    // one of several that lead to one count or check; else, with no `next`, its script does no harm late
+		std::vector<std::uint16_t> after{};  // with an objective and `next`: the higher stages it comes after, ascending. While one of them waits here, it does
 
 		auto Key() const { return std::pair{ stage, objective }; }
 		bool operator==(const StoryGoal&) const = default;
@@ -210,6 +213,11 @@ namespace Protocol
 			w.U16(a_msg.goals[i].objective);
 			w.U16(a_msg.goals[i].next);
 			w.U8(a_msg.goals[i].counted ? 1 : 0);
+			const auto after = (std::min)(a_msg.goals[i].after.size(), std::size_t{ 0xFF });
+			w.U8(static_cast<std::uint8_t>(after));
+			for (std::size_t k = 0; k < after; ++k) {
+				w.U16(a_msg.goals[i].after[k]);
+			}
 		}
 		return w.Data();
 	}
@@ -289,6 +297,7 @@ namespace Protocol
 		if (!r.Ok() || goals > MAX_STORY_GOALS || (msg.IsEnd() && goals != 0)) {
 			return std::nullopt;
 		}
+		std::size_t afterAll = 0;
 		for (std::uint16_t i = 0; i < goals && r.Ok(); ++i) {
 			StoryGoal g;
 			g.stage = r.U16();
@@ -296,6 +305,17 @@ namespace Protocol
 			g.next = r.U16();
 			const auto bits = r.U8();
 			g.counted = bits == 1;
+			const auto after = r.U8();
+			for (std::uint8_t k = 0; k < after && r.Ok(); ++k) {
+				g.after.push_back(r.U16());
+			}
+			afterAll += g.after.size();
+			// only one late by its quest's own order comes after others, and it always does: all of them higher, none past `next`
+			const bool own = g.objective != StoryGoal::kNone && g.next != StoryGoal::kNone;
+			if (!r.Ok() || afterAll > MAX_STORY_AFTER || own == g.after.empty() ||
+				(own && (g.after.front() <= g.stage || g.after.back() > g.next || std::ranges::adjacent_find(g.after, std::greater_equal{}) != g.after.end()))) {
+				return std::nullopt;
+			}
 			// one with no objective is a count's, and says which stage the count sets
 			const bool told = g.objective != StoryGoal::kNone ? g.next == StoryGoal::kNone || (!g.counted && g.next > g.stage) : g.counted && g.next != StoryGoal::kNone;
 			if (!r.Ok() || bits > 1 || !told || (!msg.goals.empty() && g.Key() <= msg.goals.back().Key())) {

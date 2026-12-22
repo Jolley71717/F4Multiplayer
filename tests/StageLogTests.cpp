@@ -138,6 +138,43 @@ namespace
 		}
 	};
 
+	// One whose stages come after higher ones of their quest (Poll's After). Those read settled only once done, as their
+	// objective is open by then.
+	struct LateGame : FakeGame
+	{
+		std::map<std::uint16_t, std::vector<std::uint16_t>> after;
+
+		std::vector<std::uint16_t> After(std::uint32_t, std::uint16_t a_stage) const
+		{
+			const auto it = after.find(a_stage);
+			return it != after.end() ? it->second : std::vector<std::uint16_t>{};
+		}
+		bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return scripts.contains({ a_quest, a_stage }); }
+		bool Settled(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto& quest = quests.at(a_quest);
+			const auto  it = after.find(a_stage);
+			const bool  open = it != after.end() && std::ranges::any_of(it->second, [&](std::uint16_t s) { return quest.done.contains(s) && !scripts.contains({ a_quest, s }); });
+			return quest.done.contains(a_stage) || (a_stage <= quest.current && !open);
+		}
+		void Turns(StageLog::Queue& a_queue, Clock::time_point& a_now, int a_polls)
+		{
+			for (int i = 0; i < a_polls; ++i) {
+				a_queue.Poll(a_now, *this);
+				Tick();
+				a_now += 500ms;
+			}
+		}
+		std::vector<std::uint16_t> Order() const
+		{
+			std::vector<std::uint16_t> stages;
+			for (const auto& s : set) {
+				stages.push_back(s.stage);
+			}
+			return stages;
+		}
+	};
+
 	Clock::time_point Start()
 	{
 		return Clock::time_point{} + std::chrono::hours(1);
@@ -1727,4 +1764,66 @@ TEST("stage log: what friends report can't grow the lower stages' tables past th
 		back.Report(1, SIDE, static_cast<std::uint16_t>(stage + 100));
 	}
 	CHECK(back.Size() <= 2 * StageLog::PlayedBack::MAX_KEPT);
+}
+
+TEST("stage queue: a stage its quest has done after a higher one waits for that one and its script, whatever its number")
+{
+	using Order = std::vector<std::uint16_t>;
+	LateGame        game;
+	StageLog::Queue queue;
+	auto            now = Start();
+	game.quests[SIDE];
+	game.after = { { 40, { 100 } } };
+	for (const std::uint16_t stage : { 20, 40, 100, 200 }) {
+		CHECK(queue.Add(SIDE, stage));
+	}
+	game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) {
+		if (a_stage == 100) {
+			game.scripts.insert({ a_quest, a_stage });
+		}
+	};
+	game.Turns(queue, now, 20);
+	CHECK((game.Order() == Order{ 20, 100 }));
+	CHECK(queue.Contains(SIDE, 40));  // passed by number, and its objective not shown yet: it is kept all the same
+	game.scripts.clear();
+	game.Turns(queue, now, 10);
+	CHECK((game.Order() == Order{ 20, 100, 40, 200 }));
+	CHECK(queue.Size() == 0);
+}
+
+TEST("stage queue: stages that come after each other go lowest first, and a script that never ends holds one that comes after it a minute of play")
+{
+	using Order = std::vector<std::uint16_t>;
+	{
+		LateGame        game;
+		StageLog::Queue queue;
+		auto            now = Start();
+		game.quests[SIDE];
+		game.after = { { 40, { 100 } }, { 100, { 40 } } };
+		queue.Add(SIDE, 100);
+		queue.Add(SIDE, 40);
+		game.Turns(queue, now, 10);
+		CHECK((game.Order() == Order{ 40, 100 }));
+		CHECK(queue.Size() == 0);
+	}
+	LateGame        game;
+	StageLog::Queue queue;
+	auto            now = Start();
+	game.quests[SIDE].done = { 100 };  // the player's own
+	game.quests[SIDE].current = 100;
+	game.quests[MQ103];
+	game.scripts = { { SIDE, 100 } };
+	game.after = { { 40, { 100 } } };
+	queue.Add(SIDE, 40);
+	queue.Add(MQ103, 10);
+	game.Turns(queue, now, 60);
+	CHECK((game.Order() == Order{ 10 }));  // another quest's goes on
+	queue.Poll(now, game, true);           // a menu open for an hour is no play
+	now += std::chrono::hours(1);
+	queue.Poll(now, game, true);
+	game.Turns(queue, now, 40);
+	CHECK(queue.Contains(SIDE, 40));
+	game.Turns(queue, now, 40);
+	CHECK(queue.Size() == 0);  // given up: it reads settled
+	CHECK((game.Order() == Order{ 10 }));
 }

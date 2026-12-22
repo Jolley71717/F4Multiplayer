@@ -3786,14 +3786,14 @@ TEST("sim quests: a friend who loads an older save of a mod's quest and plays it
 
 TEST("sim quests: a mod's stage that its own quest has done after a higher one reaches four players, and no game that is further on")
 {
-	// 20 shows an objective and sets 40, and 30 closes it: it comes after 40 in the doer's own game (AR_SQ02 420, 440, 430)
+	// 20 shows an objective and sets 40, and 30 closes it: it comes after 40 in the doer's own game
 	const auto make = [] {
 		auto quest = Started({ 10, 20, 30, 40, 50 });
 		quest.shows = { { 20, { 1 } }, { 30, { 2 } } };
 		quest.closes = { { 30, { 1 } } };
 		quest.starts = { { 20, { CHARGES, 40 } } };
 		quest.plan = Protocol::StoryQuest{};
-		quest.plan->goals = { { 30, 1, 40, false } };
+		quest.plan->goals = { { 30, 1, 40, false, { 40 } } };
 		return quest;
 	};
 	Session s;
@@ -3825,6 +3825,156 @@ TEST("sim quests: a mod's stage that its own quest has done after a higher one r
 	s.PlayFor(15s);
 	CHECK((Done(dave, CHARGES) == Stages{ 10, 20, 40, 50 }));
 	CHECK(dave.Quests().WaitingCount() == 0);
+}
+
+TEST("sim quests: a goal that a mod's quest has done after a higher stage comes after it for whoever joins late or is still loading, with slow scripts")
+{
+	// AR_RQ02: 100 shows an objective, 40 closes it and shows the next. In number order 100 would open it again for good.
+	const auto make = [] {
+		auto quest = Started({ 5, 20, 30, 40, 90, 100, 200 });
+		quest.shows = { { 100, { 10 } }, { 40, { 20 } } };
+		quest.closes = { { 40, { 10 } } };
+		quest.takes = { { 100, 4s } };
+		quest.plan = Protocol::StoryQuest{};
+		quest.plan->goals = { { 40, 10, 100, false, { 100 } } };
+		return quest;
+	};
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	auto&   dave = s.Player("Dave");
+	for (const auto player : { &host, &bob, &cara, &dave }) {
+		player->GiveQuest(CHARGES, make());
+	}
+	for (const auto player : { &host, &bob, &dave }) {
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	host.Stage(CHARGES, 5);
+	s.PlayFor(5s);
+	bob.Quests().loading = true;  // both stages wait for him
+	host.Stage(CHARGES, 100);
+	s.PlayFor(5s);
+	dave.Stage(CHARGES, 40);
+	s.PlayFor(5s);
+	bob.Quests().loading = false;
+	REQUIRE(cara.Join());
+	s.PlayFor(30s);
+	for (const auto player : { &host, &bob, &cara, &dave }) {
+		CHECK((Order(*player, CHARGES) == std::vector<std::uint16_t>{ 5, 100, 40 }));
+		CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 20 }));
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+}
+
+TEST("sim quests: a friend's goal that comes while the script which shows it still runs here is kept until it ends")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	for (const auto player : { &host, &bob }) {
+		auto quest = Started({ 40, 100 });
+		quest.shows = { { 100, { 10 } } };
+		quest.closes = { { 40, { 10 } } };
+		quest.takes = { { 100, player == &host ? 20s : 1s } };
+		quest.plan = Protocol::StoryQuest{};
+		quest.plan->goals = { { 40, 10, 100, false, { 100 } } };
+		player->GiveQuest(CHARGES, std::move(quest));
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	host.Stage(CHARGES, 100);  // the host's own, no friend's stage
+	s.PlayFor(5s);
+	bob.Stage(CHARGES, 40);
+	s.PlayFor(5s);
+	CHECK(!host.Quests().Has(CHARGES, 40));
+	s.PlayFor(20s);
+	CHECK(host.Quests().Has(CHARGES, 40));
+	CHECK(host.Quests().Of(CHARGES).open.empty());
+}
+
+TEST("sim quests: Vault 88's 110 counts after its 150, whose script sets the stage that shows it, live and for one who joins late")
+{
+	// DLC06MQ03: 150 sets 145, which shows 60, and 110 closes it. 125 and 150 show what 100 closes.
+	const auto make = [] {
+		auto quest = Started({ 50, 100, 110, 125, 145, 150, 200 });
+		quest.shows = { { 100, { 100 } }, { 110, { 75 } }, { 125, { 50 } }, { 145, { 60 } }, { 150, { 75 } } };
+		quest.closes = { { 100, { 50, 75 } }, { 110, { 60 } }, { 150, { 50 } } };
+		quest.starts = { { 150, { CHARGES, 145 } } };
+		quest.takes = { { 145, 2s }, { 150, 2s } };
+		quest.plan = Protocol::StoryQuest{};
+		quest.plan->goals = { { 100, 50, 125, false, { 125 } }, { 100, 75, 150, false, { 110, 150 } }, { 110, 60, 150, false, { 145, 150 } } };
+		return quest;
+	};
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	for (const auto player : { &host, &bob, &cara }) {
+		player->GiveQuest(CHARGES, make());
+	}
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(CHARGES, 125);
+	s.PlayFor(5s);
+	host.Stage(CHARGES, 150);
+	s.PlayFor(10s);
+	bob.Stage(CHARGES, 110);
+	s.PlayFor(5s);
+	CHECK(host.Quests().Has(CHARGES, 110));
+	host.Stage(CHARGES, 100);
+	s.PlayFor(5s);
+	REQUIRE(cara.Join());
+	s.PlayFor(30s);
+	for (const auto player : { &host, &bob, &cara }) {
+		CHECK((Done(*player, CHARGES) == Stages{ 100, 110, 125, 145, 150 }));
+		CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 100 }));
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+}
+
+TEST("sim quests: America Rising 2's bomb is an ordinary step where the Railroad's headquarters stands: a friend gets 430 near, far and joining late")
+{
+	// AR_SQ02 there: 420 shows the bomb, 430 closes it and shows the leaders, 440 comes once they are dead. The plan has no goal of
+	// it (QuestClassifierGameShapeTests: a higher stage set by another entry).
+	const auto make = [] {
+		auto quest = Started({ 410, 420, 430, 440 });
+		quest.shows = { { 420, { 420 } }, { 430, { 421, 422 } }, { 440, { 430 } } };
+		quest.closes = { { 430, { 420 } }, { 440, { 421, 422 } } };
+		quest.plan = Protocol::StoryQuest{};
+		return quest;
+	};
+	Session s;
+	auto&   host = s.Host();
+	auto&   nearby = s.Player("Near");
+	auto&   far = s.Player("Far");
+	auto&   late = s.Player("Late");
+	for (const auto player : { &host, &nearby, &far, &late }) {
+		player->GiveQuest(CHARGES, make());
+		player->Stage(CHARGES, 410);
+	}
+	host.Move(0.0f, 0.0f);
+	nearby.Move(100.0f, 0.0f);
+	far.Move(90000.0f, 90000.0f);
+	for (const auto player : { &host, &nearby, &far }) {
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	host.Stage(CHARGES, 420);
+	s.PlayFor(5s);
+	nearby.Stage(CHARGES, 430);
+	s.PlayFor(5s);
+	REQUIRE(late.Join());
+	s.PlayFor(15s);
+	for (const auto player : { &host, &nearby, &far, &late }) {
+		CHECK((Order(*player, CHARGES) == std::vector<std::uint16_t>{ 410, 420, 430 }));
+		CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 421, 422 }));
+	}
+	far.Stage(CHARGES, 440);
+	s.PlayFor(5s);
+	CHECK(host.Quests().Has(CHARGES, 440));
 }
 
 TEST("sim quests: a mod's lower stage with no goal the plan could tell stays dropped, and one that does no harm late is taken while its objective is open")
