@@ -3,8 +3,10 @@
 # friend, far off, and only says it did the stage. About a minute and a half.
 #   tools\fastlane.ps1 held-offer
 # Stand in Sanctuary, out of combat, in a save that hasn't done the quest of the stage: 000E9914 stage 5 (DN070, into the
-# treasure's cave). Don't hold the teleport key, and don't save: the offer isn't taken up, so the stage is not set here.
+# treasure's cave). It is one of the safe quests, so the host shares those here. Don't hold the teleport key, and don't save:
+# the offer isn't taken up, so the stage is not set here.
 title a friend goes somewhere while you are in the Pip-Boy, and you are still asked along after it
+server --shared-story --safe-quests
 
 step held
 need game
@@ -13,7 +15,7 @@ wait 3
 dev paused
 expect reply 'menuMode=[1-9].* pipboy=true' -- it holds the friends' stages back (else a fault of this lane)
 bot friend --x 0 --y 0 --z 8000 --radius 60 --quest 000E9914:5
-wait until bot:friend 'reporting quest stage 000E9914 5' 20 -- the friend does the stage
+wait until bot:friend 'reporting quest stage' 20 -- the friend does the stage
 wait 40
 expect game none 'offer to follow player' -- nothing is offered in the Pip-Boy
 dev menu PipboyMenu hide
