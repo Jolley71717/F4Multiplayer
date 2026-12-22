@@ -31,6 +31,11 @@ lines still run, so a scenario can be checked for the bot's side alone.
 Exit code 0 when nothing failed, 1 on a FAIL, 2 when the lane could not run. The logs (server, each bot) are kept in a
 temp folder after a FAIL or with `-KeepLogs`.
 
+A script that puts a test build in the player's game for a lane must put their own files back before anyone else starts the
+game. Call `tools\fastlane-restore.ps1 -Backup <folder> -Plugins <Plugins folder> -OnRestored { <let go of the game> }`
+in its `finally`. It waits until the game is gone, copies the backup back until every file matches it, and only then runs
+`-OnRestored`. `tools\fastlane\restore-selftest.ps1` tries it on folders of its own.
+
 ## The format
 
 One directive a line, the words split on blanks. `'...'` is one word (`''` inside it is one `'`). A line may end with
