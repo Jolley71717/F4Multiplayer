@@ -403,7 +403,7 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC="" PARTNER_DIR=""; PARTNER_COMMIT=""; PARTNER_SHA=""
+BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC=""; PARTNER_DIR=""; PARTNER_COMMIT=""; PARTNER_SHA=""
 while [ $# -gt 0 ]; do
 	case "$1" in --owner | --restore | --pr | --run | --release | --out | --extra | --partner | --commit | --sha256) [ $# -ge 2 ] || die "$1 wants a value";; esac
 	case "$1" in
@@ -414,7 +414,7 @@ while [ $# -gt 0 ]; do
 	--out) OUT_DIR=$2; shift 2;; --held) HELD=1; shift;; --fetch-only) FETCH_ONLY=1; shift;; --extra) EXTRA_SPEC=$2; shift 2;;
 	--partner) PARTNER_DIR=$2; shift 2;; --commit) [[ $2 =~ ^[0-9a-f]{40}$ ]] || die "--commit wants a full 40-hex commit"; PARTNER_COMMIT=$2; shift 2;;
 	--sha256) [[ ${2,,} =~ ^[0-9a-f]{64}$ ]] || die "--sha256 wants the DLL's 64-hex sha256"; PARTNER_SHA=${2,,}; shift 2;;
-	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
+	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), or one the owner's other PC made of a pushed commit (--partner <dir> --commit <sha> --sha256 <dll sha256>)";;
 	*) die "unknown option $1";;
 	esac
 done
@@ -431,8 +431,9 @@ OWNER=${OWNER:-runplan-$PLAN_NAME}
 n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL" "$PARTNER_DIR"; do [ -n "$x" ] && n=$((n + 1)); done
 [ $n -le 1 ] || die "--pr, --run, --release and --partner each name the build: give one at most"
 [ -z "$PARTNER_DIR" ] || { [ -n "$PARTNER_COMMIT" ] && [ -n "$PARTNER_SHA" ]; } || die "--partner wants --commit <sha> and --sha256 <the DLL's sha256> with it"
+[ -n "$PARTNER_DIR" ] || [ -z "$PARTNER_COMMIT$PARTNER_SHA" ] || die "--commit and --sha256 go with --partner <dir>: without it the plan's own build would be tested, not the one meant"
 [ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
-[ -n "$PLAN_PR$RUN_ID$TEST_REL" ] || die "no build: the plan names no pr (give --pr, --run or --release)"
+[ -n "$PLAN_PR$RUN_ID$TEST_REL$PARTNER_DIR" ] || die "no build: the plan names no pr (give --pr, --run, --release or --partner)"
 [ "$HELD" = 1 ] && { [ -n "$F4MP_RIG_OWNER" ] && [ "$OWNER" = "$F4MP_RIG_OWNER" ] || die "--held: export F4MP_RIG_OWNER as the name the rig was taken with (and --owner, if given, the same)"; }
 
 . "$RIG_DIR/assert.sh"
@@ -546,6 +547,9 @@ elif [ -n "$PARTNER_DIR" ]; then
 	[ -f "$DLL" ] && [ -f "$PDB" ] || die "--partner $PARTNER_DIR holds no F4Multiplayer.dll and .pdb"
 	hd=$(sha_host "$DLL"); hp=$(sha_host "$PDB")
 	[ "$hd" = "$PARTNER_SHA" ] || die "REFUSED: the partner DLL's sha256 $hd is not the $PARTNER_SHA its builder sent"
+	# only the DLL decides what is tested; another build's PDB would make this run's crash logs name wrong functions
+	x=$(find "$PARTNER_DIR" -name BUILD.txt | head -1); [ -z "$x" ] || x=$(tr -d '\r' < "$x" | grep -i 'pdb' | grep -oiE '[0-9a-f]{64}' | head -1)
+	[ -z "$x" ] || [ "${x,,}" = "$hp" ] || echo "runplan: WARNING: the PDB's sha256 $hp is not the one BUILD.txt names (${x,,}): a crash log of this run would be read wrong"
 	mkdir -p "$(dirname "$DLL_LOCK")"
 	grep -qE "^$hd " "$DLL_LOCK" 2>/dev/null || echo "$hd dll partner commit=$PARTNER_COMMIT pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
 	grep -qE "^$hp " "$DLL_LOCK" 2>/dev/null || echo "$hp pdb partner commit=$PARTNER_COMMIT pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
