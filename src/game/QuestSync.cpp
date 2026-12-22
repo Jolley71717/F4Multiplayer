@@ -4029,21 +4029,22 @@ namespace QuestSync
 			}
 			fresh = unstarted.Take(id, std::move(fresh), now);
 			// The host's player has just started it: all it has done goes, not only what WINDOW kept (StageLog::HostStarts). But
-			// for the stages that move the player: long over for the host, no friend is to be taken along now.
+			// for the stages that move the player: long over for the host, no friend is to be taken along now. Nor does a reward go
+			// out for them, as none does with a catch-up.
+			StageLog::Stages early;
 			if (a_hosting && a_inSession) {
 				if (startedHere.contains(id)) {
 					hostStarts.Know(id);
 				} else if (hostStarts.News(id)) {
-					std::size_t early = 0;
 					for (const auto stage : known->second.stages) {
 						const auto rule = RuleFor(id, stage);
 						if (!std::ranges::contains(fresh, stage) && !(rule && (rule->flags & StageRules::kMoves))) {
 							StageLog::Insert(fresh, stage);
-							++early;
+							StageLog::Insert(early, stage);
 						}
 					}
-					if (early > 0) {
-						REX::INFO("QuestSync: {:08X} started here since the session began: {} stage(s) done in it before are told too", id, early);
+					if (!early.empty()) {
+						REX::INFO("QuestSync: {:08X} started here since the session began: {} stage(s) done in it before are told too", id, early.size());
 					}
 				}
 			}
@@ -4091,7 +4092,7 @@ namespace QuestSync
 				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
-				if (const auto rule = RuleFor(id, stage); rule && a_inSession) {
+				if (const auto rule = RuleFor(id, stage); rule && a_inSession && !std::ranges::binary_search(early, stage)) {
 					QuestRewards::OnOwnStage(id, stage, rule->flags);
 				}
 				++reported;
