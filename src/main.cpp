@@ -634,6 +634,7 @@ namespace
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
 			SettlementGoals::OnDataReady();  // before any save: the targets as the plugins have them
+			Downed::OnDataReady();  // a Stimpak's test for a companion is not to take our player for one
 			QuestClassifierGame::OnDataReady();  // shadow mode (bQuestClassifierShadow): only counts the quests with scripts bound yet
 			Session::Initialize();
 			gameDataReady = true;

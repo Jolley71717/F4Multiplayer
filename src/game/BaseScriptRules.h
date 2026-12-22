@@ -85,6 +85,7 @@ namespace BaseScriptRules
 		"DefaultSetPlayerOnElevator",         // no OnActivate (trigger enter and leave only)
 		"DLC05:DLC05WorkshopJunkMortar",      // no OnActivate (it fires on power)
 		"DLC04:DLC04_AnimatronicControlOTScript",  // plays an animation, and only when the player presses
+		"DLC05:DLC05WorkshopElevatorButtonScript",  // sends its elevator to a floor (a part the car's script places, BuiltWant::kPart)
 	};
 
 	// Whether a press of an activator whose base carries a_names may act on whoever pressed it, which is so when some script on it isn't
