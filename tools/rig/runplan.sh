@@ -119,6 +119,7 @@ check_words() {
 	title) [ $n -ge 2 ] || { echo "title wants text"; return; } ;;
 	pr) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[0-9]+$ ]] || { echo "pr wants a pull request number"; return; } ;;
 	cell | restore) [ $n = 2 ] || { echo "$d wants one word"; return; } ;;
+	hostini) [ $n = 3 ] && [[ ${TOK[1]} =~ ^[a-z][A-Za-z0-9]+$ ]] && [ "${TOK[1]}" != bDevChannel ] && [[ ${TOK[2]} =~ ^[A-Za-z0-9.]+$ ]] || { echo "hostini wants <key> <value> (one word; the dev channel is runplan's own)"; return; } ;;
 	timeline) [ $n = 3 ] && _who_ok "${TOK[1]}" || { echo "timeline wants <host|vm|both> <regex>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	step) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "step wants one name (letters, digits, . _ -)"; return; } ;;
 	final) [ $n = 1 ] || { echo "final takes nothing"; return; } ;;
@@ -175,7 +176,7 @@ check_expect() {
 # laid out; the header in PLAN_* . Errors to stdout, one a line; returns 1 if any.
 plan_load() {
 	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label inuntil=0 declared=" "
-	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TIMELINES=()
+	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TIMELINES=(); PLAN_INI=()
 	PLAN_NAME=$(basename "$f" .plan)
 	[ -f "$f" ] || { echo "$f: no such plan"; return 1; }
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -190,9 +191,9 @@ plan_load() {
 		[ -n "$err" ] && { echo "$f:$ln: $err"; bad=1; continue; }
 		case "${TOK[0]}" in set | log) declared+="${TOK[1]} " ;; esac
 		case "${TOK[0]}" in
-		title | pr | cell | restore | timeline)
+		title | pr | cell | restore | timeline | hostini)
 			[ $steps = 0 ] || { echo "$f:$ln: ${TOK[0]} belongs before the first step"; bad=1; continue; }
-			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};;
+			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};; hostini) PLAN_INI+=("${TOK[1]} ${TOK[2]}");;
 			timeline) PLAN_TIMELINES+=("${TOK[1]}"$'\x1e'"${TOK[2]}");; esac
 			continue ;;
 		step | final)
@@ -227,6 +228,7 @@ plan_print() {  # what --check says
 	echo "plan $PLAN_NAME: ${PLAN_TITLE:-(no title)}"
 	local b="none named (give --pr, --run or --release)"; [ -n "$PLAN_PR" ] && b="the CI build of PR #$PLAN_PR"
 	echo "  build: $b; cell $PLAN_CELL; restores $PLAN_RESTORE after"
+	[ ${#PLAN_INI[@]} = 0 ] || echo "  the host's F4Multiplayer.ini for this run: ${PLAN_INI[*]}"
 	for i in "${!PL_WORDS[@]}"; do
 		words "${PL_WORDS[i]}"
 		case "${TOK[0]}" in step | final) ns=$((ns + 1)); echo "  step ${TOK[1]:-final}";; expect) nc=$((nc + 1));; *) na=$((na + 1));; esac
@@ -847,6 +849,12 @@ if ! grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*true' "$HOST_IN
 	grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=' "$HOST_INI" || { rig_fault setup "dev channel" "the host's F4Multiplayer.ini has no bDevChannel line to turn on"; exit 3; }
 	sed -i -E 's/^([[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*).*/\1true/I' "$HOST_INI"   # backup.sh restore puts the file back byte for byte
 fi
+# the plan's `hostini` lines: a setting only a new session reads, set before the game starts (the same restore puts it back)
+for x in "${PLAN_INI[@]}"; do
+	k=${x%% *}; v=${x#* }
+	[ "$(grep -ciE "^[[:blank:]]*${k}[[:blank:]]*=" "$HOST_INI")" = 1 ] || { rig_fault setup "hostini $k" "the host's F4Multiplayer.ini has not exactly one $k line"; exit 3; }
+	sed -i -E "s/^([[:blank:]]*${k}[[:blank:]]*=[[:blank:]]*)[^[:space:]]*/\1${v}/I" "$HOST_INI"
+done
 CR_H0=$(crash_list_host); CR_V0=$(crash_list_vm)
 
 section "install"

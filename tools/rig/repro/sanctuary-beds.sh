@@ -45,7 +45,7 @@ BEDS=1000
 BEDS_DONE=1010
 NEED=${NEED:-5}                     # Min01BedTotal
 BEDPATH=${BEDPATH:-"FURNITURE BEDS"}
-run_cap 3600
+run_cap 1500   # 25 minutes; longer is a finding
 DIRS=${1:-host}
 case "$DIRS" in host|vm) ;; *) echo "usage: sanctuary-beds.sh [host|vm] [plan] (one direction per session, from fresh coc characters)"; exit 2;; esac
 need_session

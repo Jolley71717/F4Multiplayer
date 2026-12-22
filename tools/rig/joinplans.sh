@@ -23,6 +23,7 @@ for spec in "$@"; do
 	[ -z "$cell" ] || [ "$cell" = "$c" ] || die "$name wants the cell $c, the ones before it $cell"
 	[ -z "$restore" ] || [ "$restore" = "$r" ] || die "$name puts $r back, the ones before it $restore"
 	cell=$c; restore=$r
+	! grep -qE '^[[:blank:]]*hostini[[:blank:]]' "$f" || die "$name sets the host's ini before the games start: run it by itself"
 	for s in ${want//,/ }; do
 		awk -v s="$s" '{ sub(/\r$/, "") } $1 == "step" && $2 == s { ok = 1 } END { exit !ok }' "$f" || die "$name has no step $s"
 	done

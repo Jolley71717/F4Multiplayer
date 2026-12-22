@@ -53,6 +53,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes); `--run <id>` on a `build.yml` run's build, `--release <version>` on a locked release (the regression gate). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
 | `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
 | `restore <version>` | the release put back afterwards: `latest` (the default) is the newest release in `releases.lock` |
+| `hostini <key> <value>` | a setting in the host's F4Multiplayer.ini for this run, for one only a new session reads. Set before the games start, put back after with the rest |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
 
 ### Steps

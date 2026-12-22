@@ -1,0 +1,12 @@
+# beds-friend.plan: Sanctuary's five beds, built by the friend (repro/sanctuary-beds.sh, whose header says the whole test).
+# The host builds them in 1106.plan, and beds-own.plan is the host with the shared workshop off. Each needs its own start of
+# the games: Sanctuary's quest (Min01, 0005DEE4) runs once in a game, and a console reset never starts it again.
+title  Beds at Sanctuary: the friend builds the five, and both games have the goal met
+cell   SanctuaryExt
+restore latest
+
+step beds
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+need host rules 'sharedWorkshop=true' -- the shared workshop is on, as by default
+run repro/sanctuary-beds.sh vm plan
+expect exit 0 -- both games read the same percent after each bed and stay at 100% (1 is a fault, 2 a step it could not do or 25 minutes)
