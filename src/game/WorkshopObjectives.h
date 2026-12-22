@@ -44,7 +44,8 @@
 // the last done stage (1410) kept bAllObjectivesComplete false, and Preston's wrap-up line never came there (rig,
 // 2026-12-07). The quest's stage, which every
 // game takes, decides: whichever game's own count gets there first meets it for all. Nothing is added to any count: the
-// settlers' beds, the Pip-Boy and the daily update stay each game's own, as before. Out of a session the game's own count
+// settlers' beds, the Pip-Boy and the daily update stay each game's own, as before. (How far along a goal reads
+// before it is met: GoalCounts.h.) Out of a session the game's own count
 // is vanilla's again (a save from a session that went on alone counts its own beds). Each ModObjectiveGlobal that takes
 // one back shows "Build beds 1/5" a moment before it is completed again.
 //
