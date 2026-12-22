@@ -8,13 +8,14 @@
 # must be over with the controls and the camera back, by the game's own way (Scene.Stop from us is only the net, and shown).
 # Stage 290 starts the same talk in the other game too (no conditions). Its people are run by the first game, so it is stopped there
 # if it takes that player in (ForeignScene). That is waited for and shown, and nothing below depends on it.
-# DN121 runs once in a game: this needs a fresh start of both games. Set-up by console: the placements, the objective shown, the stage.
+# DN121 runs once in a game: this needs a fresh start of both games and a new session. Set-up by console: the placements, the objective shown, the stage.
 # Not asserted: a real shot, the fight itself, the picture.
 
 title  A friend in a talk joins the fight the host starts beside them
 pr     1143
 cell   SanctuaryExt
 restore latest
+newsession -- Out of the Fire runs once in a session
 
 step setup
 need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
