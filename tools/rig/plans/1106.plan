@@ -1,0 +1,42 @@
+title Settlement goals: a friend reads the percent of the host at the host-owned Sanctuary (Min01 beds), and 100 once it is met
+pr 1106
+cell SanctuaryExt
+restore latest
+# Min01's beds goal (0005DEE4, objective 1000, done stage 1010, target 5) at the host's Sanctuary (workbench 000250FE).
+# Set-up by console or the dev channel, said so: Sanctuary made the host's, Min01 brought to the beds goal by its stage 250
+# in both games, and the host's beds put on its workbench's base value (wsres mod), as the game's own recount sets it. No bed is built
+# here: tools/rig/repro/sanctuary-beds.sh builds them with real input, and is the run to add for the script's own recount.
+# Min01 must not be past its beds in the rig's save. Reads: the goals command. The host never saves.
+
+step set-up
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+dc host console setstage 0005DEE4 250 -- set-up: Preston's "help Sanctuary"
+dc vm console setstage 0005DEE4 250 -- the same in the friend's game, if the session's hasn't come yet
+wait 15
+need host goals '0005DEE4 objective=1000 bench=000250FE [^;]*started=true done=false' -- the host's game is at the beds goal
+need vm goals '0005DEE4 objective=1000 bench=000250FE [^;]*started=true done=false' -- so is the friend's
+
+step the-hosts-beds
+dc host wsres mod 000250FE beds base 3 -- set-up: three beds on the host's workbench
+waitfor vm 'SettlementGoals: 0005DEE4 .* objective 1000 reads 60% here now' 20
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*percent=60 target=5 fixed=true own=0 session=3' -- the friend reads 60%, its own workbench untouched
+
+step a-save-keeps-its-own
+dc vm console save F4MPRigGoals -- the friend's throwaway save
+waitfor vm 'SettlementGoals: before the save or load: this game.s own percent back on [1-9]' 20
+wait 5
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*percent=60 ' -- the session's again after the save
+
+step met
+dc host console setstage 0005DEE4 1010 -- set-up: the host's game meets it
+wait 15
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' -- met in the friend's game, 100% (Sturges' next line)
+dc host goals
+expect reply '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' -- and in the host's
+
+final
+expect both none '\[E\].*SettlementGoals'
+report both 'SettlementGoals:'
