@@ -387,4 +387,45 @@ namespace RE
 		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
 	};
 	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
+
+	// The head of BGSStoryTeller (one, pointer +30E88B8, ID 4796298; its lists under the spin lock +326CB98, ID 4800802).
+	// Only the lists read so far, so not its whole size. For reading only. Plugin: src/game/QuestStart.cpp.
+	struct BGSStoryTellerHead_F4MP
+	{
+		std::byte           pad00[0x40];  // 00
+		BSTArray<TESQuest*> starting;     // 40 quests begun and not done with (+7FF280, ID 2214209 adds; +8011F0, ID 2214231 sends their init event and takes them out)
+		BSTArray<TESQuest*> running;      // 58 quests whose start is done (+8011F0 adds; +7FF4E0, ID 2214211 takes out those no longer enabled)
+		std::byte           pad70[0x18];  // 70
+		BSTArray<TESQuest*> stopping;     // 88 quests looked at by +7FF4E0 until their stop is done
+	};
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, starting) == 0x40);
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, running) == 0x58);
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, stopping) == 0x88);
+	static_assert(sizeof(BGSStoryTellerHead_F4MP) == 0xA0);
+
+	// Overlays BSInputEnableManager, what is on and off for the player's input. CommonLibF4's class names the same fields, but
+	// compiles with everything from +110 to +12F 4 bytes too low (an empty singleton base, then members that need only
+	// 4-byte alignment). Plugin: src/game/InputLayersLayout.h.
+	struct BSInputEnableManager_F4MP
+	{
+		std::byte     pad000[0x110];     // 000
+		std::uint32_t cacheLockOwner;    // 110 the masks' lock: a thread id (+1668C20, ID 2268248, takes it and tests the masks)
+		std::uint32_t cacheLockCount;    // 114
+		std::uint32_t cachedUserEvents;  // 118 the layers in use ANDed together (+166AB60, ID 2268269)
+		std::uint32_t cachedOtherEvents;  // 11C the same (+166AB60)
+		std::uint32_t forcedUserEvents;  // 120 set and cleared by +1668E20 (ID 2268250); wins over the layers (+1668C20)
+		std::uint32_t forcedOtherEvents;  // 124 set and cleared by +1668F20 (ID 2268251)
+		std::uint32_t layerLockOwner;    // 128 the layers' lock (+166A510, ID 2268262), taken before the masks' (+166AFE0, ID 2268274)
+		std::uint32_t layerLockCount;    // 12C
+		std::byte     pad130[0x50];      // 130 the layers' masks, their holders (+148), their names (+160): right in CommonLibF4
+	};
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockOwner) == 0x110);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockCount) == 0x114);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedUserEvents) == 0x118);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedOtherEvents) == 0x11C);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedUserEvents) == 0x120);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedOtherEvents) == 0x124);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockOwner) == 0x128);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockCount) == 0x12C);
+	static_assert(sizeof(BSInputEnableManager_F4MP) == 0x180);
 }

@@ -1,0 +1,86 @@
+# 1103-broken.plan: a save an older version left broken, put right at the next join. Run on the Intel PC after 1103.plan, with
+# games started fresh:
+#     bash tools/rig/runplan.sh 1103-broken
+# The friend's game, alone, has Out of Time (0001CC2A) at 25 and then ended by Concord's 200 (000179F3), as an older catch-up
+# left it: stopped, its objective 20 shown. The host is past Concord with every stage done. At the join the friend's game
+# completes the quest and runs none of the skipped stages. The goal stays unticked under the finished quest: the game's own
+# setter does nothing on a quest that isn't running. An open quest is one not completed (0002) and marked active (0800).
+# Set-up by console, said so.
+
+title  Quest catch-up: Out of Time left open by an older version is completed at the next join
+pr     1103
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+timeline vm '0001CC2A|000179F3'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc vm net leave
+wait 5
+dc vm console setstage 0001CC2A 10 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 15 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 20 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 22 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 25 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 000179F3 200 -- console set-up: ended out of turn, as the older catch-up did
+dc host console setstage 0001CC2A 10 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 15 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 20 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 22 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 25 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 30 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 32 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 34 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 36 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 38 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 40 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 50 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 60 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 65 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 70 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 75 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 80 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 85 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 000179F3 5 -- console set-up: Concord's talk
+wait 2
+dc host console setstage 000179F3 50 -- console set-up: Concord's talk
+wait 2
+dc host console setstage 000179F3 100 -- console set-up: Concord's talk
+wait 2
+dc host console setstage 000179F3 200 -- console set-up: Concord's talk
+wait 2
+need vm 'objectives 0001CC2A' '^stage=1000 flags=[0-9A-F]*[014589CD]; .*20 state=1 ' -- the friend's quest is over, not completed, its goal open
+
+step join
+need vm 'net status' 'status=joined' rejoin -- the friend joins
+waitfor vm '0001CC2A .* was cut short here and a friend did the stage that completes it: completing it' 120
+wait 15
+dc vm objectives 0001CC2A
+expect reply '^stage=1000 flags=[0-9A-F]*[0-7][0-9A-F][2367ABEF](;|$)' -- completed, and no longer active
+dc vm stages 0001CC2A
+expect reply 'done\([0-9]+\)=([0-9]+,)*25,' -- it is still past 25
+expect vm none 'QuestSync: set 0001CC2A .* stage 30 ' -- none of the skipped scripts ran

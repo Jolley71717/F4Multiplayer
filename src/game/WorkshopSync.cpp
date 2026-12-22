@@ -3735,6 +3735,8 @@ namespace WorkshopSync
 		WorkshopNumbers::Heard numbersHeard;        // under numbersLock
 		std::size_t            numbersLeftOut = 0;  // workbenches the last Apply left out of the mirror: the host's figures show there (under numbersLock)
 
+		std::map<std::uint32_t, ResourceMirror::Values> friendsWorth;  // what friends' pieces count for at each workbench, as last applied (FriendsWorth)
+
 		void PutResourcesOn(Clock::time_point a_now)
 		{
 			nextResourceApply = a_now + ResourceMirror::APPLY_EVERY;
@@ -3748,6 +3750,7 @@ namespace WorkshopSync
 				std::scoped_lock n{ numbersLock };
 				numbersLeftOut = WorkshopNumbers::WithoutHosts(totals, numbersHeard);
 			}
+			friendsWorth = totals;
 			if (const auto changed = onBenches.Apply(benches, totals, a_now); changed > 0) {
 				resourceChanges += static_cast<std::uint32_t>(changed);
 				NoteResourcesOn();
@@ -8787,6 +8790,12 @@ namespace WorkshopSync
 		return numbersHeard.Of(a_bench);
 	}
 
+	std::array<float, Protocol::RESOURCE_KINDS> FriendsWorth(std::uint32_t a_bench)
+	{
+		const auto it = friendsWorth.find(a_bench);
+		return it != friendsWorth.end() ? it->second : ResourceMirror::Values{};
+	}
+
 	void SetBarForDev(bool a_on)
 	{
 		barShown.store(a_on);
@@ -13019,6 +13028,7 @@ namespace WorkshopSync
 		TakeResourcesOff("leaving");
 		resources.Clear();
 		theirResources.Clear();
+		friendsWorth.clear();
 		keptTied.clear();
 		powerBenches.clear();
 		benchWorld = 0;
