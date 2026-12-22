@@ -8693,7 +8693,9 @@ dev commands), with three vanilla crops, a placed crop, water pump, bed and smal
   can't produce now: food base 2.00, damage -2.00 (four unassigned crops at 0.5), water base 3.00 (the pump needs no
   worker), beds base 1.00 damage -1.00 (unassigned), power base 3.00. So it is the engine, not a script, that zeroes
   an unassigned crop: its `CanProduceForWorkshop` condition, summed over the pieces, gave exactly the workbench's
-  numbers for every kind (`wsres sum`).
+  numbers for every kind (`wsres sum`). In the engine: the recount (+386240, ID 2194984) adds each piece's base value to the
+  workbench's base whatever the piece's state (+3B5670, ID 2195481), then takes it off by the damage modifier if the
+  piece can't produce (+3868C0, ID 2194986, which the condition function +59D610, ID 2203798, asks too).
 - It leaves the permanent and temporary modifiers alone: +5 food (permanent) and +3 water (temporary) came through
   the recount, a workshop mode visit and a piece placed and linked.
 - The Pip-Boy's workshop data (`PipboyDataManager::workshopData`) and the workshop scripts (`GetValue`: the daily
@@ -8706,7 +8708,8 @@ dev commands), with three vanilla crops, a placed crop, water pump, bed and smal
 **What is sent.** Each game tracks its own pieces that count for anything (made at runtime, linked to one of its
 workbenches as a workshop item, standing, no copy; `TrackOwnResources` every 2 s) and polls them once a second
 (`ResourceMirror::Reporter`): each one's value of each kind if the engine's test says it produces now, else nothing,
-as its own recount counts it. A change goes at once, all of them every 30 s and to a joiner, a piece whose cell isn't
+as its own recount counts it. Beds are the exception (`ResourceMirror::NEEDS_PRODUCE`): a settlement's beds are read from
+the base alone, which holds every bed, so a bed goes by its base value whether anyone is assigned to it or not. A change goes at once, all of them every 30 s and to a joiner, a piece whose cell isn't
 loaded as last sent. A piece that is no longer one of ours (scrapped, or disabled, deleted or unlinked with no scrap
 report, which a script may do) goes once as counting for nothing, so the friend's total leaves it out though its copy
 stays. The reports go reliably; one the full send queue refuses goes again at the next poll as its piece counts then
@@ -8768,7 +8771,8 @@ writes the permanent one, the recount the base and damage). What it added it alo
   game sets the modifier back at all (if it does, the take-off is never needed).
 
 Not beds: a modifier on beds would show in the scripts' `GetValue` as beds the settlement doesn't have in the Pip-Boy
-or in the daily update's count. They are sent and kept, and put on no workbench (`ResourceMirror::APPLIED`).
+or in the daily update's count. They are sent and kept, and put on no workbench (`ResourceMirror::APPLIED`). Only the
+settlement goals read them (below).
 
 **A settlement's quest objectives** (src/game/WorkshopObjectives.h, QuestSync's `KeepWorkshopObjectives`). Sanctuary's
 "build beds, water, food and defense" (Min01 1000, 1200, 1300, 1400) and Nuka-World's outposts (DLC04MQ04 300, 310, 320)
@@ -8810,7 +8814,7 @@ once it is met. Before that each game showed its own count, so at the host's San
 
 - At a settlement whose figures the host's game tells ("The host's settlement figures"), the host's count over the goal's
   target. Elsewhere each game's own rating with friends' pieces: their food, water, defense and power are on our workbench
-  already, their beds are added here and nowhere else. No friend's piece there leaves the game's own percent alone.
+  already, their beds are added here and nowhere else, slept in or not, as the goal's own script counts ours. No friend's piece there leaves the game's own percent alone.
 - A goal whose done stage is done reads 100 in every game. Sturges' lines after the beds, the water and the food wait for it
   (`GetGlobalValue` of the percent, at least 100), and a friend who only took the stage never had them.
 - The count global is never written. `UpdateWorkshopObjectivesSpecific` does nothing while the game's own rating equals it, so
@@ -8833,7 +8837,10 @@ the script's struct reads 0 for a missing one, and none of the game's own goals 
 in play from the game's own settlement (the Minutemen's food, water and power jobs, told by a target that isn't the
 plugin's) keeps each game's own percent at the host's settlement, since the host's target isn't told. The happiness of
 Nuka-World's outposts isn't a count of pieces and shows no percent. A game whose own save has enough pieces at the host's settlement still
-meets the goal for everyone. Dev command `goals`. The rig plan is tools/rig/plans/1106.plan. Not tested in a game yet.
+meets the goal for everyone. Dev command `goals` (`own` is this game's rating, `friends` what friends' pieces add, `session` the count gone by). The rig plan is
+tools/rig/plans/1106.plan. On the rig (2026-12-22) both games read the same percent with the shared workshop on. With it off
+the friend read 0% for the host's beds 1 to 4, because a bed nobody was assigned to was sent as no bed. That is fixed, and not
+run in a game again yet.
 
 Trade-offs and limits:
 
@@ -8852,7 +8859,7 @@ Trade-offs and limits:
 On the rig (2026-11-04, Sanctuary, both directions, pieces placed with `wsreport place` and linked with `wslink`):
 the host's water pump (3) and small generator (3) showed in the VM's game as temporary +3 water and +3 power on its
 workbench and as Water 3 and PowerGenerated 3 in its Pip-Boy; the host's unassigned crop and bed (the engine says they
-don't produce) added nothing; the host scrapping the pump took the VM's water to 0 within 3 s. The VM's pump and
+don't produce) added nothing (such a bed is sent since 0.35.0, and still put on no workbench); the host scrapping the pump took the VM's water to 0 within 3 s. The VM's pump and
 generator did the same in the host's game (Pip-Boy Water 6, PowerGenerated 6: its own 3 and 3, and the VM's). Saves
 in session on both took the values off for the save and put them back; loading those saves in session showed them
 again once the copies were found, and out of session showed none (temporary 0 for every kind). The VM leaving took the

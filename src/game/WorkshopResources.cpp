@@ -206,6 +206,20 @@ namespace WorkshopResources
 		// The ActorValue member of each kind, in ResourceMirror::Kind's order.
 		constexpr std::array<RE::ActorValueInfo* RE::ActorValue::*, ResourceMirror::KINDS> KIND_VALUES{ &RE::ActorValue::resourceFood, &RE::ActorValue::resourceWater,
 			&RE::ActorValue::resourceSafety, &RE::ActorValue::resourceBed, &RE::ActorValue::powerGenerated, &RE::ActorValue::powerRequired };
+
+		// The piece's values. Whether it can produce is left to the caller: the engine's test costs more than the reads.
+		ResourceMirror::Piece ReadPiece(RE::TESObjectREFR& a_ref)
+		{
+			ResourceMirror::Piece out;
+			const auto&           owner = static_cast<const RE::ActorValueOwner&>(a_ref);
+			for (std::size_t k = 0; k < ResourceMirror::KINDS; ++k) {
+				if (const auto av = ValueOf(static_cast<ResourceMirror::Kind>(k))) {
+					out.now[k] = owner.GetActorValue(*av);
+					out.base[k] = owner.GetBaseActorValue(*av);
+				}
+			}
+			return out;
+		}
 	}
 
 	RE::ActorValueInfo* ValueOf(ResourceMirror::Kind a_kind)
@@ -230,28 +244,14 @@ namespace WorkshopResources
 
 	ResourceMirror::Values Counts(RE::TESObjectREFR& a_ref)
 	{
-		ResourceMirror::Values out{};
-		if (!CanProduce(a_ref).value_or(false)) {
-			return out;
-		}
-		const auto& owner = static_cast<const RE::ActorValueOwner&>(a_ref);
-		for (std::size_t k = 0; k < ResourceMirror::KINDS; ++k) {
-			if (const auto av = ValueOf(static_cast<ResourceMirror::Kind>(k))) {
-				out[k] = owner.GetActorValue(*av);
-			}
-		}
-		return ResourceMirror::Clean(out);
+		auto piece = ReadPiece(a_ref);
+		piece.produces = CanProduce(a_ref).value_or(false);
+		return ResourceMirror::Worth(piece);
 	}
 
 	bool CountsForAnything(RE::TESObjectREFR& a_ref)
 	{
-		const auto& owner = static_cast<const RE::ActorValueOwner&>(a_ref);
-		for (std::size_t k = 0; k < ResourceMirror::KINDS; ++k) {
-			if (const auto av = ValueOf(static_cast<ResourceMirror::Kind>(k)); av && owner.GetActorValue(*av) > 0.0f) {
-				return true;
-			}
-		}
-		return false;
+		return ResourceMirror::MayCount(ReadPiece(a_ref));
 	}
 
 	bool AddToBench(std::uint32_t a_bench, ResourceMirror::Kind a_kind, float a_delta)

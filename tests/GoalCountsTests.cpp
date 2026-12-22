@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstdint>
 #include <future>
+#include <initializer_list>
+#include <map>
 #include <optional>
 
 namespace
@@ -181,6 +183,159 @@ TEST("settlement goals: where each game builds its own, three players' beds add 
 	CHECK(countIn(0) == 3.0f);
 	games[0].Look(countIn(0));
 	CHECK(games[0].percent == 60.0f);
+}
+
+namespace
+{
+	// The pieces one player built, as their game reads them, and what it reports of them (WorkshopSync's TrackOwnResources
+	// and ResourceReporterEngine: a piece that may count is tracked, and told by its worth).
+	struct Builder
+	{
+		std::uint32_t                                  id = 0;
+		std::map<std::uint32_t, ResourceMirror::Piece> pieces;
+		ResourceMirror::Reporter                       reporter;
+
+		ResourceMirror::Look Look(std::uint32_t a_ref)
+		{
+			const auto it = pieces.find(a_ref);
+			return it != pieces.end() ? ResourceMirror::Look{ ResourceMirror::Look::State::kHere, ResourceMirror::Worth(it->second) } : ResourceMirror::Look{};
+		}
+
+		void Build(std::uint32_t a_ref, const ResourceMirror::Piece& a_piece) { pieces[a_ref] = a_piece; }
+
+		// One poll, sent to those games.
+		void Tell(GoalCounts::Clock::time_point a_now, std::initializer_list<ResourceMirror::Tally*> a_to)
+		{
+			for (const auto& [ref, piece] : pieces) {
+				if (!reporter.Tracks(ref) && ResourceMirror::MayCount(piece)) {
+					CHECK(reporter.Track(ref));
+				}
+			}
+			for (const auto& entry : reporter.Poll(*this, a_now)) {
+				for (const auto to : a_to) {
+					CHECK(to->Set(id, entry));
+				}
+			}
+		}
+
+		// The workbench's base value: every linked bed, whoever sleeps in it.
+		[[nodiscard]] float Beds() const
+		{
+			float beds = 0.0f;
+			for (const auto& [ref, piece] : pieces) {
+				beds += piece.base[ResourceMirror::kBeds];
+			}
+			return beds;
+		}
+	};
+
+	// A bed, and whether a settler is assigned to it: the engine says one with nobody can't produce.
+	ResourceMirror::Piece Bed(bool a_assigned)
+	{
+		const Values one{ 0, 0, 0, 1.0f, 0, 0 };
+		return { one, one, a_assigned };
+	}
+
+	Values FriendsAt(const ResourceMirror::Tally& a_tally)
+	{
+		Copies     copies;
+		const auto totals = a_tally.Totals(copies);
+		const auto it = totals.find(SANCTUARY);
+		return it != totals.end() ? it->second : Values{};
+	}
+
+	std::optional<float> BedsIn(const Builder& a_player, const ResourceMirror::Tally& a_tally)
+	{
+		return GoalCounts::Count(ResourceMirror::kBeds, std::nullopt, true, a_player.Beds(), FriendsAt(a_tally));
+	}
+}
+
+TEST("settlement goals: with the shared workshop off, a friend's beds count with nobody assigned to them, for three players of whom one joins late")
+{
+	std::array<Builder, 3>               players;
+	std::array<ResourceMirror::Tally, 3> tallies;  // what each game was told
+	std::array<Game, 3>                  games;
+	for (std::uint32_t i = 0; i < players.size(); ++i) {
+		players[i].id = i + 1;
+	}
+	auto now = GoalCounts::Clock::time_point{} + 1h;
+
+	// The first player builds four beds one by one, nobody to sleep in any: the second reads the same percent after each.
+	for (std::uint32_t bed = 1; bed <= 4; ++bed) {
+		players[0].Build(0xFF00'0100u + bed, Bed(false));
+		games[0].own = players[0].Beds();
+		games[0].WorkshopEvent();
+		now += ResourceMirror::POLL;
+		players[0].Tell(now, { &tallies[1] });
+		const auto count = BedsIn(players[1], tallies[1]);
+		CHECK(count == static_cast<float>(bed));  // the fault: no count, and 0% to the fourth
+		games[1].Look(count);
+		CHECK(std::abs(games[1].percent - games[0].percent) < 0.001f);
+	}
+	CHECK(games[1].percent == 80.0f);
+	CHECK(games[1].count == 0.0f);  // never its own count
+
+	// The second builds the fifth. No game counts five of its own, and both read the goal as met.
+	players[1].Build(0xFF00'0101u, Bed(false));
+	now += ResourceMirror::POLL;
+	players[1].Tell(now, { &tallies[0] });
+	CHECK(BedsIn(players[0], tallies[0]) == 5.0f);
+	CHECK(BedsIn(players[1], tallies[1]) == 5.0f);
+
+	// The third joins now: everyone tells everything again.
+	CHECK(!BedsIn(players[2], tallies[2]));
+	players[0].reporter.SendAll();
+	players[1].reporter.SendAll();
+	now += ResourceMirror::POLL;
+	players[0].Tell(now, { &tallies[1], &tallies[2] });
+	players[1].Tell(now, { &tallies[0], &tallies[2] });
+	for (std::size_t i = 0; i < players.size(); ++i) {
+		CHECK(BedsIn(players[i], tallies[i]) == 5.0f);
+		games[i].Look(BedsIn(players[i], tallies[i]));
+		CHECK(games[i].percent == 100.0f);
+	}
+}
+
+TEST("settlement goals: a friend's bed counts the same assigned and not, and no more once it is scrapped")
+{
+	constexpr std::uint32_t BED = 0xFF00'0101u;
+	Builder                 builder;
+	Builder                 other;
+	ResourceMirror::Tally   told;
+	builder.id = 1;
+	auto       now = GoalCounts::Clock::time_point{} + 1h;
+	const auto after = [&] {
+		now += ResourceMirror::POLL;
+		builder.Tell(now, { &told });
+		return BedsIn(other, told);
+	};
+	builder.Build(BED, Bed(false));
+	CHECK(after() == 1.0f);
+	builder.Build(BED, Bed(true));
+	CHECK(after() == 1.0f);
+	builder.Build(BED, Bed(false));
+	CHECK(after() == 1.0f);
+	builder.pieces.erase(BED);
+	CHECK(!after());
+	CHECK(told.Size() == 0u);
+}
+
+TEST("settlement goals: a friend's crop with nobody to work it still counts for nothing, and counts once it has somebody")
+{
+	constexpr std::uint32_t CROP = 0xFF00'0201u;
+	const Values            half{ 0.5f, 0, 0, 0, 0, 0 };
+	Builder                 builder;
+	ResourceMirror::Tally   told;
+	builder.id = 1;
+	auto now = GoalCounts::Clock::time_point{} + 1h;
+	builder.Build(CROP, { half, half, false });
+	builder.Tell(now, { &told });
+	CHECK(builder.reporter.Tracks(CROP));  // watched, for when it does
+	CHECK(!ResourceMirror::Any(FriendsAt(told)));
+	builder.Build(CROP, { half, half, true });
+	now += ResourceMirror::POLL;
+	builder.Tell(now, { &told });
+	CHECK(FriendsAt(told) == half);
 }
 
 TEST("settlement goals: only the settlement the host's figures name is theirs, and a target worked out in play is each game's own")
