@@ -46,6 +46,7 @@ step job
 need game
 stop bot:kay
 stop bot:max
+wait until game 'server: player [0-9]+ left' 40 -- a place is free again: a stopped bot says no goodbye, and the game takes four players
 bot rae --run-stage $JOB:40
 wait until bot:rae 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend is there, whose 40 comes two seconds after the job begins
 dev queststart $JOB

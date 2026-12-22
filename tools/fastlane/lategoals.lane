@@ -15,7 +15,6 @@ dev net leave
 wait 3
 dev net connect 127.0.0.1:$PORT
 wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
-expect game has 'StoryShare: .*DLC06MQ03.*: stages 100, 110 close an objective that the quest shows only after a higher stage'
 set VAULT 'quests edid:DLC06MQ03' '([0-9A-F]{8}) DLC06MQ03 '
 bot kay --seconds 600
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
@@ -37,4 +36,6 @@ expect reply '; 50 state=[23] '
 expect reply '; 60 state=[23] '
 expect reply '; 75 state=[23] ' -- none that is over is open again
 expect reply '; 100 state=1 ' -- and the last one is open
+expect game has 'QuestSync: set $VAULT .*stage 110 \(was 150\).*after its 150 here' -- 110 came after 150, by the quest's own order
+expect game has 'QuestSync: set $VAULT .*stage 100 \(was 150\).*after its 150 here' -- and so did 100
 expect game none 'QuestSync: .*stage.* given up'
