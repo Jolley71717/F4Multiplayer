@@ -71,6 +71,9 @@ namespace NpcSync
 	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
 	void OnRemoteDeath(std::uint32_t a_refId);
 
+	// A friend's game shares a new spawn under a_spawnId: what we knew of an older one's gear under that ID is not its.
+	void ForgetSpawn(std::uint32_t a_spawnId);
+
 	// What an NPC was rolled as in its owner's world (a leveled one's templates and level, a spawn's factions): our copy
 	// is made that roll while we mirror it (NpcRoll.h).
 	void ApplyIdentity(const Protocol::NpcIdentity& a_identity);
