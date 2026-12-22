@@ -16,14 +16,16 @@ dev net host
 expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
 set JOB 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set JOBLOW 'quests edid:AR_RQ02' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_RQ02 '
 bot lee
 wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
-bot rae --run-stage $JOB:40
+log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+bot rae --run-stage $SJOB:40
 wait until bot:rae 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend is there, whose 40 comes two seconds after the job begins
 dev queststart $JOB
 expect reply '^ok' -- set-up: the job begins, with the game's own pick
 dev console setstage AR_RQ02 100 -- our player's own
-wait until bot:lee 'job $JOB run [0-9]+/[0-9]+( stage 100 by player|: .*; stages.* 100)' 30 -- the friends hear of it
+wait until bot:lee 'job 0*$SJOB run [0-9]+/[0-9]+( stage 100 by player|: .*; stages.* 100)' 30 -- the friends hear of it
 wait until game 'QuestSync: set $JOB .*stage 40 \(was 100\).*after its 100 here' 40 -- the friend's 40, lower than 100, is taken
 wait 5
 dev stages $JOB

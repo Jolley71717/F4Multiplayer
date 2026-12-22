@@ -20,12 +20,16 @@ expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
 set BOMB 'quests edid:AR_SQ02' '([0-9A-F]{8}) AR_SQ02 '
 set DEPOT 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+set BOMBLOW 'quests edid:AR_SQ02' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_SQ02 '
+set DEPOTLOW 'quests edid:AR_MQ203' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ203 '
 bot lee --seconds 900
 wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a third player is there all along
+log SBOMB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$BOMBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+log SDEPOT bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$DEPOTLOW) with'
 
 step bomb
 need game
-bot kay --quest $BOMB:420
+bot kay --quest $SBOMB:420
 wait 20
 dev stages $BOMB
 expect reply 'stage=420 .*done\([0-9]+\)=([0-9]+,)*420(,| )' -- the friend's 420 is done here, and the headquarters stands
@@ -35,7 +39,7 @@ dev console coc RailroadHQ01
 wait 15
 dev status
 expect reply 'cell=00092B21' -- our player is in the headquarters, where the bomb goes
-bot max --quest $BOMB:430
+bot max --quest $SBOMB:430
 wait until game 'QuestSync: set $BOMB .*stage 430 ' 60 -- another friend plants it
 wait 5
 dev stages $BOMB
@@ -52,11 +56,11 @@ stop bot:kay
 stop bot:max
 wait until game 'server: player [0-9]+ left' 40 -- a stopped bot says no goodbye, so the game keeps its place for some seconds
 wait until game 'server: player [0-9]+ left' 40 -- and the other one is gone too
-bot ned --quest $DEPOT:60
+bot ned --quest $SDEPOT:60
 wait 20
 dev objectives $DEPOT
 expect reply '; 50 state=1 '
-bot ola --quest $DEPOT:75
+bot ola --quest $SDEPOT:75
 wait 20
 dev stages $DEPOT
 expect reply 'done\([0-9]+\)=([0-9]+,)*60,([0-9]+,)*75(,| )'
@@ -64,7 +68,7 @@ dev objectives $DEPOT
 expect reply '; 60 state=[23] ' -- a goal the player is past
 stop bot:ned
 wait until game 'server: player [0-9]+ left' 40 -- a place for the next
-bot pia --quest $DEPOT:70
+bot pia --quest $SDEPOT:70
 wait until game 'QuestSync: not setting $DEPOT .* stage 70: the quest is at [0-9]+ here' 30 -- a third friend's late 70 is dropped, with its line
 wait 5
 dev stages $DEPOT
