@@ -113,6 +113,18 @@ namespace
 
 		bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) { return setsAnother.contains({ a_quest, a_stage }); }
 
+		// what each of those sets, where the test says
+		std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::pair<std::uint32_t, std::uint16_t>>> targets;
+		template <class Fn>
+		void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn)
+		{
+			if (const auto it = targets.find({ a_quest, a_stage }); it != targets.end()) {
+				for (const auto& [quest, stage] : it->second) {
+					a_fn(quest, stage);
+				}
+			}
+		}
+
 		std::vector<Stage> Poll(StageLog::Queue& a_queue, Clock::time_point a_now, bool a_paused = false) { return a_queue.Poll(a_now, *this, a_paused); }
 
 		// Polls and runs the console until nothing is waiting (or a_polls run out).
@@ -952,6 +964,8 @@ TEST("stage log: a friend's stages say why they wait: a quest not running or not
 	CHECK(StageLog::WaitsFor(quest) == Wait::kNotStarted);  // Vault 81 at its door: running, no objective shown
 	quest.started = true;
 	CHECK(StageLog::WaitsFor(quest) == Wait::kNone);
+	quest.scriptOwed = true;
+	CHECK(StageLog::WaitsFor(quest) == Wait::kScript);  // a friend's run just started here
 	quest.busy = true;
 	CHECK(StageLog::WaitsFor(quest) == Wait::kBusy);
 	quest.inWorld = false;
@@ -1607,4 +1621,110 @@ TEST("stage log: a conditional entry followed by a fallback logs both when the c
 	// Entries made exclusive by their own conditions (one on a stage done, the next on it not done): the one that holds.
 	CHECK((plan({ CONDITION_HOLDS, CONDITION_FAILS }) == Plan{ 0 }));
 	CHECK((plan({ CONDITION_FAILS, CONDITION_HOLDS }) == Plan{ 1 }));
+}
+
+TEST("stage log: a quest the host's player starts is news once, unless the catch-up had it or a friend began it, and only while hosting")
+{
+	StageLog::HostStarts starts;
+	CHECK(!starts.News(SIDE));  // not hosting
+	starts.Know(MQ102);         // nor is anything known yet
+	starts.Begin();
+	starts.Know(MQ103);
+	CHECK(starts.News(MQ102));
+	CHECK(!starts.News(MQ102));
+	CHECK(!starts.News(MQ103));
+	starts.Begin();  // a load: the next catch-up
+	CHECK(starts.News(MQ103));
+	starts.Clear();
+	CHECK(!starts.News(SIDE));
+}
+
+TEST("stage log: a stage done moments after a friend's is held, and reported only if no friend has it, went on past it, or a scene played")
+{
+	const auto start = StageLog::Clock::time_point{} + std::chrono::hours(1);
+	const auto later = start + StageLog::QuickSteps::ANSWER;
+	// a_held: in doubt at first. One a friend has already is answered at once.
+	const auto run = [&](auto&& a_before, auto&& a_after, bool a_held = true) {
+		StageLog::QuickSteps steps;
+		steps.Told(SIDE, 10);
+		steps.Set(SIDE, 10);
+		a_before(steps);
+		CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
+		CHECK(steps.Has(SIDE) == a_held);
+		a_after(steps);
+		CHECK(steps.Step(SIDE, {}, false, later - std::chrono::seconds(1)).empty());
+		CHECK(steps.Step(SIDE, {}, true, later).empty());  // another friend's stage was just set: later
+		const auto out = steps.Step(SIDE, {}, false, later);
+		CHECK(!steps.Has(SIDE));
+		return out;
+	};
+	const auto nothing = [](StageLog::QuickSteps&) {};
+	CHECK((run(nothing, nothing) == StageLog::Stages{ 20 }));                                                    // the player's own
+	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }).empty());                  // the friend's script set it too
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }, nothing, false).empty());                  // ... or the session's list had it
+	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 15); }).empty());                  // the friend's script went another way
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.SceneSeen(SIDE); }, nothing).empty());                 // this game's copy of a scene
+	CHECK((run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(MQ102, 20); }) == StageLog::Stages{ 20 }));  // another quest's says nothing
+
+	// With no friend's stage about, nothing is held.
+	StageLog::QuickSteps steps;
+	CHECK((steps.Step(SIDE, { 10, 20 }, false, start) == StageLog::Stages{ 10, 20 }));
+	// One done while another is held goes after it, whatever becomes of that one.
+	steps.Set(SIDE, 10);
+	CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
+	CHECK(steps.Step(SIDE, { 30 }, false, start + std::chrono::seconds(4)).empty());
+	CHECK((steps.Step(SIDE, {}, false, later) == StageLog::Stages{ 20, 30 }));
+}
+
+TEST("stage log: a quest's first report in a session brings the stages done below it, once")
+{
+	StageLog::FirstReports reports;
+	CHECK(reports.Below(SIDE, {}, { 10, 20 }).empty());  // nothing to report yet: not its first
+	CHECK((reports.Below(SIDE, { 30 }, { 10, 20, 30, 50 }) == StageLog::Stages{ 10, 20 }));
+	CHECK(reports.Below(SIDE, { 40 }, { 10, 20, 30, 40, 50 }).empty());
+	CHECK((reports.Below(MQ102, { 20, 40 }, { 10, 20, 30, 40 }) == StageLog::Stages{ 10, 30 }));
+	reports.Told(MQ103, 10);  // the session has it
+	CHECK((reports.Below(MQ103, { 30 }, { 10, 20, 30 }) == StageLog::Stages{ 20 }));
+	reports.Clear();  // another session, or a load
+	CHECK((reports.Below(SIDE, { 40 }, { 30, 40 }) == StageLog::Stages{ 30 }));
+}
+
+TEST("stage log: a stage a player reports below one they reported before comes after it, while the quest is no further here")
+{
+	StageLog::PlayedBack back;
+	back.Report(1, SIDE, 30);
+	back.Report(2, SIDE, 10);  // another player's says nothing of the first's
+	CHECK(!back.ComesAfter(SIDE, 10, 30));
+	back.Report(1, SIDE, 20);
+	CHECK(back.ComesAfter(SIDE, 20, 30));
+	CHECK(!back.ComesAfter(SIDE, 20, 40));
+	CHECK(!back.ComesAfter(MQ102, 20, 30));
+	back.Report(1, SIDE, 40);  // on again
+	back.Report(1, SIDE, 35);
+	CHECK(back.ComesAfter(SIDE, 35, 40));
+	back.Report(0, SIDE, 40);  // nobody's: told late, not just done
+	back.Report(0, SIDE, 25);
+	CHECK(!back.ComesAfter(SIDE, 25, 30));
+	back.Clear();
+	CHECK(!back.ComesAfter(SIDE, 35, 40));
+}
+
+TEST("stage log: what friends report can't grow the lower stages' tables past their bound, and what is in them goes on working")
+{
+	StageLog::PlayedBack back;
+	back.Report(1, SIDE, 30);
+	for (std::uint32_t quest = 1; quest <= StageLog::PlayedBack::MAX_KEPT + 10; ++quest) {
+		back.Report(2, 0x01000000 + quest, 30);
+	}
+	CHECK(back.Size() == StageLog::PlayedBack::MAX_KEPT);
+	back.Report(2, 0x01000000 + StageLog::PlayedBack::MAX_KEPT + 10, 20);  // not remembered: passed as before
+	CHECK(!back.ComesAfter(0x01000000 + StageLog::PlayedBack::MAX_KEPT + 10, 20, 30));
+	back.Report(1, SIDE, 20);
+	CHECK(back.ComesAfter(SIDE, 20, 30));
+	for (std::uint32_t stage = 0; stage < StageLog::PlayedBack::MAX_KEPT + 10; ++stage) {
+		back.Report(3, MQ102, static_cast<std::uint16_t>(60000));
+		back.Report(1, SIDE, static_cast<std::uint16_t>(50000));
+		back.Report(1, SIDE, static_cast<std::uint16_t>(stage + 100));
+	}
+	CHECK(back.Size() <= 2 * StageLog::PlayedBack::MAX_KEPT);
 }

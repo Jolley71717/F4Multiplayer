@@ -33,6 +33,7 @@
 #include "game/SceneHold.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
+#include "game/StageTargets.h"
 
 #include <algorithm>
 #include <chrono>
@@ -76,9 +77,18 @@ namespace Sim
 		std::map<std::uint16_t, std::pair<std::uint32_t, std::uint16_t>> starts;
 		std::set<std::uint16_t>                                          finishes;
 		std::set<std::uint16_t>                                          stops;
+		std::set<std::uint16_t>                                          hostile;  // stages that turn a faction on the player (StageRules::HOSTILE)
 		std::map<std::uint16_t, std::string>                             awards;
 		std::map<std::uint16_t, std::pair<std::uint32_t, std::uint32_t>> startsScene;
 		std::map<std::uint16_t, std::uint32_t>                           stopsScene;
+		// Its objectives, where a test looks at them: which each stage's script shows and closes, and which are open. A
+		// stage which counts sets another of the quest once every stage of the count is done (FFDiamondCity06's 50).
+		std::map<std::uint16_t, std::set<std::uint16_t>> shows;
+		std::map<std::uint16_t, std::set<std::uint16_t>> closes;
+		std::set<std::uint16_t>                          open;
+		std::set<std::uint16_t>                          closed;
+		std::set<std::uint16_t>                          counted;
+		std::uint16_t                                    afterCount = 0;
 	};
 
 	// What a save keeps of the quests: the quests, the achievements and whether the player can move.
@@ -165,8 +175,20 @@ namespace Sim
 			if (const auto scene = quest.stopsScene.find(a_stage); scene != quest.stopsScene.end() && scene->second == playerScene) {
 				LeaveScene();
 			}
+			if (const auto goals = quest.closes.find(a_stage); goals != quest.closes.end()) {
+				for (const auto objective : goals->second) {
+					quest.open.erase(objective);
+					quest.closed.insert(objective);
+				}
+			}
+			if (const auto newGoals = quest.shows.find(a_stage); newGoals != quest.shows.end()) {
+				quest.open.insert(newGoals->second.begin(), newGoals->second.end());
+			}
 			if (const auto start = quest.starts.find(a_stage); start != quest.starts.end()) {
 				Do(start->second.first, start->second.second);
+			}
+			if (quest.counted.contains(a_stage) && std::ranges::all_of(quest.counted, [&](std::uint16_t a_one) { return quest.done.contains(a_one); })) {
+				Do(a_id, quest.afterCount);
 			}
 		}
 
@@ -190,6 +212,7 @@ namespace Sim
 		bool paused = false;    // a menu is open (UI::menuMode)
 		bool talking = false;   // in a conversation (DialogueMenu)
 		bool fighting = false;  // in combat
+		bool factionNear = false;  // one of the faction a hostile stage turns on the player is near (HostileHold)
 		bool opening = false;   // a new character still in Vault 111 (Story::InOpening)
 		bool story = false;     // the host shares the story (Story::Shared: the welcome's, false out of a session)
 		bool safeShared = false;  // ... and its sQuests = safe (QuestSync's SafeShared: the welcome's, false out of a session)
@@ -199,6 +222,11 @@ namespace Sim
 		// A stage from another player: live (they just did it), or from the session (a WorldState).
 		void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 		{
+			if (a_live) {
+				playedBack.Report(a_stage.playerId, a_stage.quest, a_stage.stage);
+			}
+			quickSteps.Told(a_stage.quest, a_stage.stage);
+			firstReports.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
 			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
 				return;
@@ -220,7 +248,7 @@ namespace Sim
 			if (!waiting.Add(a_stage.quest, a_stage.stage)) {
 				return;
 			}
-			if (a_live) {
+			if (a_live && a_stage.playerId != 0) {
 				liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ now, a_stage.playerId };
 			}
 		}
@@ -274,6 +302,12 @@ namespace Sim
 			// QuestSync::QueueBaseline: the host's progress so far, once its own server has welcomed it.
 			if (a_hosting && a_inSession && report && !opening && !baselineQueued) {
 				baselineQueued = true;
+				hostStarts.Begin();
+				for (const auto& [id, quest] : quests) {
+					if (Started(id, quest) || quest.completed) {
+						hostStarts.Know(id);
+					}
+				}
 				for (const auto& [id, quest] : quests) {
 					if (Shared(quest) && (Started(id, quest) || quest.completed)) {
 						for (const auto stage : quest.done) {
@@ -285,7 +319,7 @@ namespace Sim
 				}
 			}
 			while (!baseline.empty() && outbox.Size() < BASELINE_BATCH) {
-				outbox.Add(Protocol::Encode(Protocol::QuestStage{ baseline.front().quest, baseline.front().stage }, Protocol::MessageType::kReportQuestStage),
+				outbox.Add(Protocol::Encode(Protocol::QuestStage{ baseline.front().quest, baseline.front().stage, Protocol::QUEST_STAGE_EARLIER }, Protocol::MessageType::kReportQuestStage),
 					baseline.front().story, baseline.front().safe);
 				baseline.pop_front();
 				++baselined;
@@ -314,9 +348,16 @@ namespace Sim
 				auto       fresh = StageLog::NewlyDone(known->second, std::move(done));
 				const auto remote = remoteStageAt.find(id);
 				const bool reaction = remote != remoteStageAt.end() && now - remote->second < SCRIPT_REACTION_WINDOW;
+				if (reaction && playerScene != 0 && playerSceneQuest == id) {
+					quickSteps.SceneSeen(id);
+				}
 				// The story's too while not welcomed, whatever the story is then (the outbox sends them if the welcome shares it).
-				if ((fresh.empty() && !unstarted.Has(id)) || !report || reaction || ((quest.story || quest.safe) && a_inSession && !story) ||
+				if ((fresh.empty() && !unstarted.Has(id) && !quickSteps.Has(id)) || !report || ((quest.story || quest.safe) && a_inSession && !story) ||
 					(quest.safe && a_inSession && !safeShared) || opening) {
+					continue;
+				}
+				fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+				if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 					continue;
 				}
 				if (!Started(id, quest) && !startedHere.contains(id)) {
@@ -324,6 +365,31 @@ namespace Sim
 					continue;
 				}
 				fresh = unstarted.Take(id, std::move(fresh), now);
+				StageLog::Stages early;
+				if (a_hosting && a_inSession) {
+					if (startedHere.contains(id)) {
+						hostStarts.Know(id);
+					} else if (hostStarts.News(id)) {
+						for (const auto stage : known->second) {
+							const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
+							if (!rule || !(rule->flags & StageRules::kMoves)) {
+								if (!std::ranges::binary_search(fresh, stage)) {
+									StageLog::Insert(early, stage);
+									StageLog::Insert(fresh, stage);
+								}
+							}
+						}
+					}
+				}
+				if (!a_hosting && a_inSession && !quest.dialogue) {
+					for (const auto stage : firstReports.Below(id, fresh, known->second)) {
+						const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
+						if ((!rule || !(rule->flags & StageRules::kMoves)) && !OthersMemory(id, stage)) {
+							StageLog::Insert(early, stage);
+							StageLog::Insert(fresh, stage);
+						}
+					}
+				}
 				for (const auto stage : fresh) {
 					if (Opening(id, stage)) {
 						continue;  // the opening is every player's own (the vault's 110 outside)
@@ -339,7 +405,7 @@ namespace Sim
 						++othersMemory;
 						continue;  // the memory's, whose player isn't this one: this game's copy of its scenes set it
 					}
-					outbox.Add(Protocol::Encode(Protocol::QuestStage{ id, stage }, Protocol::MessageType::kReportQuestStage), quest.story || quest.safe, quest.safe);
+					outbox.Add(Protocol::Encode(Protocol::QuestStage{ id, stage, std::ranges::binary_search(early, stage) ? Protocol::QUEST_STAGE_EARLIER : 0u }, Protocol::MessageType::kReportQuestStage), quest.story || quest.safe, quest.safe);
 					++reported;
 				}
 			}
@@ -359,11 +425,15 @@ namespace Sim
 			offers.clear();
 			warnedAt.reset();
 			remoteStageAt.clear();
+			quickSteps.Clear();
+			firstReports.Clear();
+			playedBack.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
 			baseline.clear();
 			baselineQueued = false;
+			hostStarts.Clear();
 			story = false;
 			safeShared = false;
 			sceneHold.Clear();
@@ -381,6 +451,9 @@ namespace Sim
 			doneStages.clear();
 			knownDone.clear();
 			remoteStageAt.clear();
+			quickSteps.Clear();
+			firstReports.Clear();
+			playedBack.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -397,6 +470,7 @@ namespace Sim
 			startHolds.clear();
 			baseline.clear();
 			baselineQueued = false;
+			hostStarts.Clear();
 			sceneHold.Clear();
 			LeaveScene();  // the save says what scene the player is in: none, in these tests
 		}
@@ -485,6 +559,13 @@ namespace Sim
 			bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) const
 			{
 				return (a_quest >> 24) == 0 && StageRules::SetsAnother(StageRules::File::kFallout4, a_quest & 0x00FFFFFF, a_stage);
+			}
+			template <class Fn>
+			void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn) const
+			{
+				for (const auto& row : StageTargets::Of(static_cast<std::uint8_t>(a_quest >> 24), a_quest & 0x00FFFFFF, a_stage)) {
+					a_fn((static_cast<std::uint32_t>(row.toFile) << 24) | row.toQuest, row.toStage);
+				}
 			}
 		};
 
@@ -586,6 +667,14 @@ namespace Sim
 					StageRules::SetAfterHigher(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, done)) {
 					return it->second.done.contains(a_stage);
 				}
+				// QuestSync's OpenGoal (StageRules::OPEN_GOALS): one of several goals done in any order, still open here.
+				if (StageRules::IsOpenGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, [&](std::uint16_t a_objective) { return it->second.open.contains(a_objective); })) {
+					return it->second.done.contains(a_stage);
+				}
+			}
+			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current) &&
+				!((a_id >> 24) == 0 && StageRules::IsClosedGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, [&](std::uint16_t a_objective) { return it->second.closed.contains(a_objective); }))) {
+				return it->second.done.contains(a_stage);
 			}
 			return it == quests.end() || a_stage <= it->second.current || it->second.done.contains(a_stage);
 		}
@@ -622,6 +711,7 @@ namespace Sim
 				StageLog::Insert(known->second, a_stage);
 			}
 			remoteStageAt[a_id] = now;
+			quickSteps.Set(a_id, a_stage);
 			sceneHold.StageSet(a_id, now);  // its script may start a scene with the player in it: the session's
 			++applied;
 		}
@@ -637,6 +727,7 @@ namespace Sim
 				StageLog::Insert(known->second, a_stage);
 			}
 			remoteStageAt[a_id] = now;
+			quickSteps.Set(a_id, a_stage);
 		}
 
 		// startquest: the quest runs, and starting it runs its start-up stage (its 0), where the model has one.
@@ -678,7 +769,13 @@ namespace Sim
 			const bool  starting = !quest.running || (!Started(a_id, quest) && !startedHere.contains(a_id));
 			// The model's start-up stage is its 0 (Do), where the quest has one: QuestStageLayout::StartUps.
 			const auto  startUps = !quest.running && quest.stages.contains(0) ? std::vector<std::uint16_t>{ 0 } : std::vector<std::uint16_t>{};
-			const auto  judged = StageRules::Starting(StageRules::File::kFallout4, local, a_stage, startUps);
+			auto         judged = StageRules::Starting(StageRules::File::kFallout4, local, a_stage, startUps);
+			if (quest.hostile.contains(a_stage)) {
+				if (!judged) {
+					judged.emplace();
+				}
+				judged->flags |= StageRules::kHostile;
+			}
 			const auto  rule = judged ? &*judged : nullptr;
 			const auto  lock = StageRules::FindLock(StageRules::File::kFallout4, local, a_stage);
 			const auto releaseId = lock ? (a_id & 0xFF000000) | lock->releaseQuest : 0u;
@@ -690,6 +787,7 @@ namespace Sim
 			const bool unlocking = Unlocking(a_id);
 			situation.held = combatHold && !unlocking;
 			situation.opening = opening;
+			situation.factionNear = factionNear && quest.hostile.contains(a_stage);
 			if (lock) {
 				situation.releaseComing = waiting.Contains(releaseId, lock->releaseStage) || Has(releaseId, lock->releaseStage);
 			}
@@ -713,7 +811,7 @@ namespace Sim
 			}
 			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live != liveAt.end() ? live->second.playerId : 0u;
 			situation.followable = friendId != 0 && friendAt && friendAt(friendId).has_value();
-			if (rule && (rule->flags & StageRules::kMoves) && (situation.live || (situation.offered && *situation.offered < StageRules::OFFER_FOR))) {
+			if (rule && (rule->flags & (StageRules::kMoves | StageRules::kHostile)) && (situation.live || (situation.offered && *situation.offered < StageRules::OFFER_FOR))) {
 				situation.nearFriend = NearFriend(friendId);
 			}
 			// QuestSync's SOLO reads: a memory's way out, whether this player is in it (its way in done here), and its door.
@@ -856,6 +954,10 @@ namespace Sim
 		std::vector<std::pair<std::uint32_t, std::uint16_t>> console;  // set, to run at the end of the poll
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later
 		StageLog::Unstarted                                 unstarted;
+		StageLog::HostStarts                                hostStarts;
+		StageLog::QuickSteps                                quickSteps;
+		StageLog::FirstReports                              firstReports;
+		StageLog::PlayedBack                                playedBack;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)

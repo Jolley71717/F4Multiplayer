@@ -268,6 +268,10 @@ namespace RadiantSync
 		// (SweepIntros). Kept in the save's record (SaveRecord, Rebaseline).
 		RadiantRules::IntroSet intros;
 		std::uint32_t          introsCleared = 0, introsReleased = 0;
+		// What the friends' runs just started here still have to have written into their scripts (ScriptFrame), and those
+		// written though the script never read ready.
+		RadiantRules::ScriptsOwed scriptsOwed;
+		std::uint32_t             scriptsLate = 0;
 
 		// The run's owner's stages of a run this game follows, held here at once (RadiantRules::Holds): defined below.
 		void HoldOwnersStages(std::uint32_t a_quest);
@@ -714,8 +718,8 @@ namespace RadiantSync
 		// A friend's run just started here had no story event, so its script's OnStoryScript never ran
 		// (RadiantRules::OWNED_*): startsOwned is set as the handler would have set it, from this game's own workbench.
 		// Its readers are the fragments of later stages (the timeout's 20, 80 and 100, the refusal's 90, the success's
-		// 400), which run here as the owner's stages are set after this; the start-up stage, run by now, reads nothing
-		// of it.
+		// 400), which run here as the owner's stages are set, after this; the start-up stage, run by now, reads nothing
+		// of it. Only once the script is ready (WriteScript): the start resets it a moment after it returns.
 		void SetStartsOwned(RE::TESQuest* a_quest)
 		{
 			for (const auto name : RadiantRules::OWNED_SCRIPTS) {
@@ -912,6 +916,65 @@ namespace RadiantSync
 				}
 				ClearIntro(quest, intros.Release(id), "its run is shared here no more and the job was not taken");
 				++introsReleased;
+			}
+		}
+
+		// Whether the quest's script is this run's own by now, so what is written into it stays (QuestStartRules::ScriptsReady).
+		bool ScriptReady(RE::TESQuest* a_quest, const RE::BSScript::Object& a_script)
+		{
+			QuestStartRules::ScriptFacts facts;
+			facts.running = (a_quest->data.flags & QUEST_RUNNING) != 0;
+			facts.promoting = a_quest->promoteTask.get() != nullptr;
+			facts.startUpDone = std::ranges::any_of(QuestStageLayout::StartUps(a_quest), [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(a_quest, a_stage); });
+			// Bit 0 of +18. CommonLibF4 names it constructed. The engine sets it as it queues the object for a reset and
+			// takes it off once the reset is made (+20E9FE0 and +20EA010, IDs 2314442 and 2314443).
+			facts.resetPending = a_script.constructed != 0;
+			return QuestStartRules::ScriptsReady(facts);
+		}
+
+		// What a friend's run has written into this game's script of its quest: how the job was given (SetIntro) and, for a
+		// run started here (a_owned), whose settlement it is (SetStartsOwned). At once where the script is ready, else as soon
+		// as it is (ScriptFrame), the run's stages waiting with it. a_stages: those about to be set here with the run.
+		void WriteScript(RE::TESQuest* a_quest, const Run& a_run, bool a_owned, std::uint8_t a_intro, std::span<const std::uint16_t> a_stages)
+		{
+			if (!a_quest || (!a_owned && (a_intro & Protocol::RADIANT_INTRO_MASK) == 0)) {
+				return;
+			}
+			if (const auto script = ScriptOf(a_quest, RadiantRules::INTRO_SCRIPT); script && !ScriptReady(a_quest, *script)) {
+				scriptsOwed.Owe(a_quest->GetFormID(), a_run, a_owned, a_intro, a_stages);
+				return;
+			}
+			if (a_owned) {
+				SetStartsOwned(a_quest);
+			}
+			SetIntro(a_quest, a_run, a_intro, a_stages);
+		}
+
+		// The scripts still owed something, looked at with every poll. A run no longer shared here (a_sharing false, or the
+		// book knows it no more) or a quest that stopped is owed nothing.
+		void ScriptFrame(bool a_sharing)
+		{
+			for (const auto id : scriptsOwed.Quests()) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!a_sharing || !quest || !(quest->data.flags & QUEST_RUNNING) || !book.Shares(id)) {
+					scriptsOwed.Forget(id);
+					continue;
+				}
+				const auto script = ScriptOf(quest, RadiantRules::INTRO_SCRIPT);
+				const bool ready = script && ScriptReady(quest, *script);
+				const auto due = scriptsOwed.Due(id, ready, GameStop::Now());
+				if (!due) {
+					continue;
+				}
+				if (!ready) {
+					++scriptsLate;
+					REX::WARN("RadiantSync: {:08X} '{}': its script never read ready after the start (flags {:04X}, promotion {}); what player {}'s run {} sets in it is written now all the same", id,
+						QuestName(quest), quest->data.flags, quest->promoteTask.get() ? "pending" : "done", due->run.origin, due->run.serial);
+				}
+				if (due->owned) {
+					SetStartsOwned(quest);
+				}
+				SetIntro(quest, due->run, due->intro, due->stages);
 			}
 		}
 
@@ -1852,6 +1915,7 @@ namespace RadiantSync
 					continue;
 				}
 				if (book.Accept(a_quest, a_run, stage)) {
+					scriptsOwed.Taken(a_quest, stage);
 					// The job is taken or over with this stage: Preston's offer, where this game set it, is cleared before
 					// the stage's fragment runs here (the end's asks for his next job only in the owner's game).
 					const std::uint16_t one[]{ stage };
@@ -1949,13 +2013,12 @@ namespace RadiantSync
 				}
 				return;
 			}
-			// Before their stages are set here: the fragments of those stages read it, each as it is set (the start-up
-			// stage's, queued by the start, does not).
-			SetStartsOwned(quest);
 			auto stages = start.start.stages;
 			stages.insert(stages.end(), start.stages.begin(), start.stages.end());
 			intros.Forget(start.quest);  // a run started now: what was set for the last one went with its script's state
-			SetIntro(quest, start.run, start.start.intro, stages);
+			// Before their stages are set here: the fragments of those stages read it, each as it is set (the start-up
+			// stage's, queued by the start, does not). The game resets the script first, so both wait for that.
+			WriteScript(quest, start.run, true, start.start.intro, stages);
 			Share(start.quest, start.run, std::move(stages), "started here with their fills", start.newerFills ? *start.newerFills : start.start.fills);
 			if (followed.Follows(start.quest)) {
 				placeBook.Started(start.quest);  // made by this game's start, now: our player has met none of its actors (AlignPlaces)
@@ -2381,7 +2444,7 @@ namespace RadiantSync
 				// their game has now: an actor made at runtime shared since (its spawn id in place of none), to force our copy in.
 				// And how the job was given, which their script's handler may have set since the first send.
 				// Followed first: its owner's stages are held here before any of its stages is taken (Follow).
-				SetIntro(quest, run, a_start.intro, a_start.stages);
+				WriteScript(quest, run, false, a_start.intro, a_start.stages);
 				if (Spawned(a_start.quest)) {
 					Follow(a_start.quest, run, a_start.fills);
 				}
@@ -2403,7 +2466,7 @@ namespace RadiantSync
 						if (yielded && OursRun(a_start.quest)) {
 							gaveWay.insert(a_start.quest);  // ours gave way and follows theirs: the owner's stages are held here too (FollowsRun)
 						}
-						SetIntro(quest, run, a_start.intro, a_start.stages);
+						WriteScript(quest, run, false, a_start.intro, a_start.stages);
 						Share(a_start.quest, run, a_start.stages, "it runs here with the same targets", a_start.fills);
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
@@ -3612,6 +3675,7 @@ namespace RadiantSync
 			SweepHollow(now);  // a hollow job of ours is nobody's, in or out of a session
 		}
 		HoldAttacks(now);  // the host's attack the only one: ours held back while theirs is shared here, let go after
+		ScriptFrame(a_inSession && Enabled());  // what a run started here still has to have in its script, before its stages
 		SweepIntros(a_inSession && Enabled());  // Preston's offer set here for a friend's job: cleared as it is taken, or shared no more
 
 		if (!a_inSession || !Enabled() || self == 0 || Story::InOpening()) {
@@ -3687,11 +3751,17 @@ namespace RadiantSync
 
 	void FrameUnsynced()
 	{
+		scriptsOwed.Clear();  // no run is shared with quest sync off
 		if (!WorldSync::InWorld() || (attacksHeld.empty() && !attacksLoaded && settlersOwed.empty() && intros.Empty())) {
 			return;
 		}
 		HoldAttacks(Clock::now());  // nothing is shared with quest sync off (Enabled), so every one held is let go
 		SweepIntros(false);         // and what was set here of how a friend's job was given is cleared
+	}
+
+	bool ScriptOwed(std::uint32_t a_quest)
+	{
+		return scriptsOwed.Waits(a_quest);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -3723,6 +3793,7 @@ namespace RadiantSync
 		stopped.clear();
 		introSent.Clear();
 		gaveWay.clear();  // followed no more: the holds are let go (HeldFrame)
+		scriptsOwed.Clear();
 		// What this game set of how friends' jobs were given (intros) is cleared in their scripts by the next poll
 		// (SweepIntros: no run is shared any more), for the jobs not taken; back in the session it is set again.
 		inSession = false;
@@ -3740,6 +3811,7 @@ namespace RadiantSync
 		sentFills.clear();
 		stopped.clear();
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
+		scriptsOwed.Clear();
 		gaveWay.clear();
 		outgoing.clear();
 		session = 0;
@@ -3766,6 +3838,7 @@ namespace RadiantSync
 		sentFills.clear();
 		hollow.Clear();  // counted from the load
 		introSent.Clear();
+		scriptsOwed.Clear();  // the loaded world's scripts are past their starts, and theirs send their runs again
 		attacksHeld.clear();
 		settlersHeld.clear();
 		settlersOwed.clear();  // the loaded world's held sizes are given back by its let-go (attacksLoaded)
@@ -3840,8 +3913,8 @@ namespace RadiantSync
 			book.Size(), begun, joined, declined, sent, taken, pending.size(), restarted, restored, book.Finished(), followed.Size(), unfollowed, refilled, refillsFailed, refillsRetried,
 			refillsHeld, refillsGivenUp, forceCallsRan.load(), forceCallsCancelled.load(), forceDirect, forceWaits, resentFills,
 			hollowRestarted, attacksHeld.size(), attackHolds, attacksLet, attacksResumed, attackTimersCancelled, settlersHeld.size(), settlersRaised, settlersLet, settlersOwed.size(), ownedSet, placesAsked, placesAligned, placesWaiting, placesGivenUp, placeActorsMoved, starting ? " starting" : "") +
-		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={}; ", introSent.Size(), introsResent, introsSet,
-				   intros.Size(), introsCleared, introsReleased) +
+		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={} scriptsOwed={} scriptsLate={}; ", introSent.Size(), introsResent, introsSet,
+				   intros.Size(), introsCleared, introsReleased, scriptsOwed.Quests().size(), scriptsLate) +
 		       std::format("triggerYields={} triggerKept={} triggerStops={} triggerStopped={} triggerRearms={} triggerSwept={} onRadiantCleared={} ownersHeld={} ownersHeldNow={} "
 						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={} holdersStopped={}; ",
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),

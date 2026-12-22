@@ -1,7 +1,9 @@
 #include "Test.h"
 
 #include "game/QuestFilter.h"
+#include "game/QuestStartRules.h"
 #include "game/RadiantRules.h"
+#include "game/StageLog.h"
 #include "game/StageRules.h"
 
 #include <map>
@@ -845,6 +847,50 @@ TEST("radiants: the targets are the same when the fills each game picks are; a s
 	const std::vector<RadiantFill> withPlace{ { 9, 0, TENPINES_WORKSHOP }, { 2, 1, LEXINGTON }, { 4, 1, CORVEGA } };
 	here[{ LOC, 2 }] = CORVEGA;
 	CHECK(!SameTargets(Compare(RECRUIT01, withPlace, Resolve, ours)));
+}
+
+TEST("radiants: a settlement's own job is the same run in three games that each came to it another way, and another settlement's never is")
+{
+	// Out of the Fire (DN121) as the game files it: two optional ways to the farm's workbench, both pushed into Workshop.
+	const std::vector<Alias> dn121{
+		{ 20, REF, Fill::kSource, true, "FoundWorkshop" },
+		{ 22, REF, Fill::kSource, true, "EventWorkshop" },
+		{ 17, REF, Fill::kByOthers, false, "Workshop" },
+		{ 13, LOC, Fill::kDerived, true, "ActualLocation" },
+	};
+	using Game = std::map<std::pair<Kind, std::uint32_t>, std::uint32_t>;
+	const std::uint32_t bench = TENPINES_WORKSHOP;
+	const auto game = [&](std::uint32_t a_found, std::uint32_t a_event, std::uint32_t a_workshop, std::uint32_t a_place) {
+		return Game{ { { REF, 20 }, a_found }, { { REF, 22 }, a_event }, { { REF, 17 }, a_workshop }, { { LOC, 13 }, a_place } };
+	};
+	const auto sent = [&](const Game& a_game) {
+		std::vector<RadiantFill> fills;
+		for (const auto& [alias, form] : a_game) {
+			fills.push_back({ static_cast<decltype(RadiantFill::alias)>(alias.second), static_cast<std::uint8_t>(alias.first), form });
+		}
+		return fills;
+	};
+	const auto same = [&](const Game& a_theirs, const Game& a_ours) {
+		return SameTargets(Compare(dn121, sent(a_theirs), Resolve, [&](Kind a_kind, std::uint32_t a_alias) {
+			const auto it = a_ours.find({ a_kind, a_alias });
+			return it != a_ours.end() ? it->second : 0u;
+		}));
+	};
+	const Game preston = game(bench, 0, bench, CORVEGA);  // sent there by Preston
+	const Game ironworks = game(0, bench, bench, CORVEGA);  // walked into the Ironworks, too many jobs running for the first way
+	const Game both = game(bench, bench, bench, CORVEGA);  // walked in, with both ways open
+	for (const auto theirs : { &preston, &ironworks, &both }) {
+		for (const auto ours : { &preston, &ironworks, &both }) {
+			CHECK(same(*theirs, *ours));
+		}
+	}
+
+	// Another settlement's workbench, in the target alias or in the pick alone, is another job.
+	const std::uint32_t other = TENPINES_WORKSHOP + 1;
+	CHECK(!same(preston, game(0, other, other, CORVEGA)));
+	CHECK(!same(preston, game(other, 0, bench, CORVEGA)));
+	CHECK(!same(preston, game(0, 0, 0, CORVEGA)));       // no target here at all
+	CHECK(!same(preston, game(0, bench, bench, LEXINGTON)));  // the same bench in another place
 }
 
 TEST("radiants: a settler of the friend's settlement that isn't loaded here at the start is left to the others, and only noted if it differs")
@@ -3164,4 +3210,139 @@ TEST("radiants: a friend's run whose settlement a job of ours holds here: only a
 	CHECK(!ReservationBlocks(0x000002));
 	CHECK(!ReservationBlocks(0x000200));
 	CHECK(!ReservationBlocks(0x001002));
+}
+
+// ---- What a friend's run has written into this game's script (ScriptsOwed) ----------------------------------------------
+
+namespace
+{
+	// One friend's game as a run of a settlement job starts there: the script's startsOwned and PrestonIntroOn, which the
+	// engine gives their first values again some polls after the start (QuestStartRules::ScriptsReady), and a stage's
+	// fragment that reads startsOwned as it is set (MinRecruit00's 400).
+	struct FriendsGame
+	{
+		std::uint32_t quest = 0;
+		int           promotedAt = 0;  // the poll the promotion of the references ends at
+		int           resetAt = 0;     // the poll the VM makes the reset at
+		bool          mine = false;    // the settlement is this player's
+		int           poll = 0;
+		bool          startsOwned = false;
+		bool          preston = false;
+		ScriptsOwed   owed;
+
+		std::vector<std::uint16_t> stages;  // the owner's, waiting
+		std::vector<bool>          read;    // startsOwned as each stage's fragment read it
+
+		[[nodiscard]] QuestStartRules::ScriptFacts Facts() const
+		{
+			return { true, poll < promotedAt, poll >= promotedAt, poll >= promotedAt && poll < resetAt };
+		}
+
+		void Poll(bool a_paused = false)
+		{
+			if (!a_paused) {
+				++poll;
+				if (poll == resetAt) {
+					startsOwned = false;
+					preston = false;
+				}
+			}
+			if (const auto due = owed.Due(quest, QuestStartRules::ScriptsReady(Facts()), a_paused)) {
+				if (due->owned) {
+					startsOwned = mine;
+				}
+				preston = (due->intro & Protocol::RADIANT_INTRO_PRESTON) != 0;
+			}
+			StageLog::QuestHere here;
+			here.running = here.inSession = here.startedHere = true;
+			here.scriptOwed = owed.Waits(quest);
+			while (!stages.empty() && StageLog::WaitsFor(here) == StageLog::Wait::kNone) {
+				read.push_back(startsOwned);
+				stages.erase(stages.begin());
+			}
+		}
+	};
+}
+
+TEST("radiant scripts: what is written into a job's script waits for the start's reset, and the job's stages wait with it, in each of three players' games")
+{
+	constexpr std::uint32_t JOB = 0x0011B36E;  // MinRecruit00
+	const Run               run{ 1, 7 };
+	// Player 1's game owns the run. Players 2 and 3 start it, each at their own pace: the settlement is player 3's alone.
+	FriendsGame second{ JOB, 2, 3, false };
+	FriendsGame third{ JOB, 4, 9, true };
+	for (auto game : { &second, &third }) {
+		game->owed.Owe(JOB, run, true, Protocol::RADIANT_INTRO_PRESTON, {});
+		game->stages = { 400 };
+		game->owed.Taken(JOB, 400);
+	}
+	for (int i = 0; i < 3; ++i) {
+		second.Poll();
+		third.Poll();
+	}
+	CHECK(second.preston);  // its reset is over: written, and it stays
+	CHECK(second.read == std::vector<bool>{ false });
+	CHECK(!third.preston);  // still waiting
+	CHECK(third.owed.Waits(JOB));
+	CHECK(third.read.empty());
+	for (int i = 0; i < 10; ++i) {
+		second.Poll();
+		third.Poll();
+	}
+	CHECK(second.preston);
+	CHECK(!second.startsOwned);
+	CHECK(third.preston);
+	CHECK(third.startsOwned);  // written before the reset, it read false for good (the rig, 2026-11-16)
+	CHECK(third.read == std::vector<bool>{ true });
+	CHECK(!third.owed.Waits(JOB));
+}
+
+TEST("radiant scripts: a script that never reads ready is written after its polls, and a paused game's polls don't count")
+{
+	constexpr std::uint32_t JOB = 0x00098136;
+	const Run               run{ 2, 1 };
+	ScriptsOwed             owed;
+	const std::uint16_t     first[]{ 20 };
+	owed.Owe(JOB, run, true, 0, first);
+	for (int i = 0; i < 100; ++i) {
+		CHECK(!owed.Due(JOB, false, true));
+	}
+	for (std::uint32_t i = 1; i < SCRIPT_POLLS; ++i) {
+		CHECK(!owed.Due(JOB, false, false));
+	}
+	const auto due = owed.Due(JOB, false, false);
+	REQUIRE(due.has_value());
+	CHECK(due->owned);
+	CHECK(due->stages == std::vector<std::uint16_t>{ 20 });
+	CHECK(!owed.Waits(JOB));
+	CHECK(!owed.Due(JOB, true, false));  // once
+}
+
+TEST("radiant scripts: the same run sent again adds to what its script is owed, and another run takes its place")
+{
+	constexpr std::uint32_t JOB = 0x00098136, OTHER = 0x00099848;
+	ScriptsOwed             owed;
+	owed.Owe(JOB, { 1, 1 }, true, 0, {});
+	const std::uint16_t taken[]{ 20 };
+	owed.Owe(JOB, { 1, 1 }, false, Protocol::RADIANT_INTRO_PRESTON, taken);  // its owner's script said Preston gave it
+	owed.Taken(OTHER, 20);                                                   // a quest whose script is owed nothing
+	CHECK(!owed.Waits(OTHER));
+	auto due = owed.Due(JOB, true, false);
+	REQUIRE(due.has_value());
+	CHECK(due->owned);
+	CHECK(due->intro == Protocol::RADIANT_INTRO_PRESTON);
+	CHECK(due->stages == std::vector<std::uint16_t>{ 20 });
+
+	owed.Owe(JOB, { 1, 1 }, true, Protocol::RADIANT_INTRO_PRESTON, taken);
+	owed.Owe(JOB, { 3, 4 }, false, Protocol::RADIANT_INTRO_RADIO, {});  // a third player's run of it
+	due = owed.Due(JOB, true, false);
+	REQUIRE(due.has_value());
+	CHECK((due->run == Run{ 3, 4 }));
+	CHECK(!due->owned);
+	CHECK(due->intro == Protocol::RADIANT_INTRO_RADIO);
+	CHECK(due->stages.empty());
+
+	owed.Owe(JOB, { 1, 2 }, true, 0, {});
+	owed.Forget(JOB);
+	CHECK(owed.Quests().empty());
 }

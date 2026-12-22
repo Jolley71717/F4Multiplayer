@@ -57,6 +57,7 @@
 #include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
 #include "game/MemoryLounger.h"
@@ -661,6 +662,7 @@ namespace
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
 			Downed::OnDataReady();  // a Stimpak's test for a companion is not to take our player for one
+			SettlementGoals::OnDataReady();  // before any save: the targets as the plugins have them
 			QuestClassifierGame::OnDataReady();  // shadow mode (bQuestClassifierShadow): only counts the quests with scripts bound yet
 			Session::Initialize();
 			gameDataReady = true;
