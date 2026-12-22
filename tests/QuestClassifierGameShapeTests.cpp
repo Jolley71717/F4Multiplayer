@@ -1287,6 +1287,9 @@ namespace
 		}
 		text += a_functions;
 		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\nprop 07000800 Hero 00000014\n", { text });
+		for (const auto native : { "Debug", "Utility", "Message", "Sound", "ReferenceAlias", "Keyword" }) {
+			shaped.scripts[native] = PexText{ std::format("script {} ScriptObject\n", native) }.Bytes();
+		}
 		std::vector<int> stages;
 		for (const auto& [stage, code] : a_stages) {
 			shaped.sources[0x07000800].fragments.push_back({ stage, 0, "MyFragments", std::format("Fragment_Stage_{:04}_Item_00", stage) });
@@ -1361,20 +1364,26 @@ TEST("quest goals: only calls known to do no harm late make a harmless goal, and
 	using Goals = std::vector<QuestClassifier::Goal>;
 	const Goals harmless{ { 10, 1, -1, HARMLESS } };
 	for (const auto call : { "i 25 game GetPlayer ::temp0\ni 23 AddItem ::temp0 ::nonevar ::Caps_var 5 False", "i 23 GetValue ::Friend_var ::temp0 ::Caps_var", "i 23 IsDead ::Friend_var ::temp1",
-			 "i 25 debug Trace ::nonevar \"late\" 0", "i 25 utility Wait ::nonevar 1.0", "i 23 Show ::Note_var ::temp2", "i 23 Play ::Ding_var ::temp2 ::Hero_var",
-			 "i 23 SetObjectiveFailed self ::nonevar 2 True", "i 23 SetObjectiveDisplayed self ::nonevar 2 False False" }) {
+			 "i 25 debug Trace ::nonevar \"late\" 0", "i 25 utility Wait ::nonevar 1.0", "i 23 Show ::Note_var ::temp2", "i 23 Play ::Ding_var ::temp2 ::Hero_var" }) {
 		CHECK(GoalsOf({ { 10, Closes(1) + call + "\n" } }) == harmless);
+	}
+	for (const auto call : { "i 23 SetObjectiveFailed self ::nonevar 2 True", "i 23 SetObjectiveDisplayed self ::nonevar 2 False False" }) {  // closes a second one
+		CHECK((GoalsOf({ { 10, Closes(1) + call + "\n" } }) == Goals{ { 10, 1, -1, HARMLESS }, { 10, 2, -1, HARMLESS } }));
 	}
 	for (const auto call : { "i 23 Disable ::Friend_var ::nonevar False", "i 23 Enable ::Friend_var ::nonevar False", "i 23 Delete ::Friend_var ::nonevar", "i 23 Reset ::Friend_var ::nonevar None",
 			 "i 23 SetValue ::Friend_var ::nonevar ::Caps_var 1.0", "i 23 ForceRefTo ::Spot_var ::nonevar ::Friend_var", "i 23 Clear ::Spot_var ::nonevar",
 			 "i 23 SendStoryEvent ::Word_var ::nonevar None None None 0 0", "i 23 SetPlayerTeammate ::Friend_var ::nonevar True False False", "i 23 SetEssential ::Friend_var ::nonevar True",
 			 "i 23 AddToFaction ::Friend_var ::nonevar ::Caps_var", "i 23 StartTimer self ::nonevar 5.0 1", "i 23 KillActors ::Friend_var ::nonevar", "i 23 AddItem ::Friend_var ::nonevar ::Caps_var 5 False",
-			 "i 23 SomethingNew ::Friend_var ::nonevar", "i 25 game FadeOutGame ::nonevar True True 0.0 1.0 False", "i 23 Show ::Friend_var ::nonevar", "i 23 SetObjectiveCompleted self ::nonevar 2 False",
+			 "i 23 SomethingNew ::Friend_var ::nonevar", "i 23 Show ::Friend_var ::nonevar", "i 23 SetObjectiveCompleted self ::nonevar 2 False",
 			 "i 29 Open ::Friend_var True" }) {
 		std::vector<QuestClassifier::NoGoal> dropped;
 		CHECK(GoalsOf({ { 10, Closes(1) + call + "\n" } }, {}, &dropped).empty());
-		CHECK(dropped.size() == 1 && dropped[0].stage == 10 && !dropped[0].why.empty());
+		REQUIRE(dropped.size() == 1);
+		CHECK(dropped[0].stage == 10);
+		const std::string_view named = std::string_view{ call }.substr(5);  // the log names the call, so it is dropped for that and not as one that can't be read
+		CHECK(dropped[0].why.find(named.substr(0, named.find(' '))) != std::string::npos);
 	}
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 25 game FadeOutGame ::nonevar True True 0.0 1.0 False\n" } }).empty());
 	// in a function it calls, and in a stage it sets
 	CHECK(GoalsOf({ { 10, Closes(1) + Calls("Tidy") } }, "function - Tidy\nlocal ::nonevar None\ni 23 Disable ::Friend_var ::nonevar False\n").empty());
 	CHECK(GoalsOf({ { 10, Closes(1) + Sets(20) }, { 20, "i 23 Disable ::Friend_var ::nonevar False\n" } }).empty());
