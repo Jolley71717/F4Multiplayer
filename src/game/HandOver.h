@@ -206,6 +206,14 @@ namespace HandOver
 
 		// How a kStart went: it can't be taken here now (it stays held), or never.
 		void CannotYet(std::uint32_t a_quest) { _quests[a_quest].notYet = true; }
+		// A script here asks for it anew. What was given up on with nobody's picks known is tried again: the game may start it by
+		// now. With everybody's picks it stays refused, as something of theirs isn't in this game.
+		void AskedAnew(std::uint32_t a_quest)
+		{
+			if (const auto it = _quests.find(a_quest); it != _quests.end() && !Known(a_quest)) {
+				it->second.refused = false;
+			}
+		}
 		void Refuse(std::uint32_t a_quest)
 		{
 			_quests[a_quest].refused = true;
@@ -559,6 +567,7 @@ namespace HandOver
 				if (jobs.contains(held.quest)) {
 					continue;
 				}
+				book.AskedAnew(held.quest);
 				if (book.Refused(held.quest)) {
 					LetGo(held.quest, false);
 				} else {
@@ -648,6 +657,7 @@ namespace HandOver
 					continue;
 				}
 				wanted.Ask(held.quest, held.stage, a_now);
+				book.AskedAnew(held.quest);
 				if (!book.Refused(held.quest)) {
 					book.Hold(held.quest, a_now, true);
 				}
@@ -747,9 +757,10 @@ namespace HandOver
 			if (stages.empty() || game.StateOf(a_quest) == State::kOver) {
 				return;
 			}
-			const auto done = game.Done(a_quest);
+			auto done = game.Done(a_quest);
 			for (const auto stage : stages) {
 				if (std::ranges::find(done, stage) == done.end()) {
+					done.push_back(stage);  // asked for more than once
 					game.SetStage(a_quest, stage);
 				}
 			}
@@ -890,8 +901,8 @@ namespace HandOver
 				} else if (++tries[quest] < MOST_TRIES) {
 					game.Log(std::format("{} didn't start here, tried again in {} s: {}", game.Name(quest), TRY_AGAIN.count(), why), false);
 				} else {
-					// Another's picks, or another load, begin it anew: what was asked for and the friends' stages wait for that.
-					game.Log(std::format("{} didn't start here in {} tries, and isn't tried again until another game's picks for it come: {}", game.Name(quest), MOST_TRIES, why), true);
+					// A script's next start of it, another's picks or another load begin it anew: what was asked for and the friends' stages wait for that.
+					game.Log(std::format("{} didn't start here in {} tries, and isn't tried again until a script here starts it once more, or another game's picks for it come: {}", game.Name(quest), MOST_TRIES, why), true);
 					tries.erase(quest);
 					nextTry.erase(quest);
 					book.Refuse(quest);

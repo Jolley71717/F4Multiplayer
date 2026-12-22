@@ -558,7 +558,7 @@ namespace Protocol
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
 		kStoryPlan = 222,         // one quest of the host's plan (StoryQuest; 0.35.0)
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
-		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does (StoryOffer; 0.35.0)
+		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
 	};
 

@@ -91,6 +91,9 @@ than one reference in its place has. A guard's position or a patrol marker fits 
 everyone gets that set, those who join later too. The session's file keeps it, so one who joins after the server was restarted
 gets those picks, whatever the quest holds by then.
 
+**A quest the game won't start** is tried six times, 10 s apart, and then left alone. The next time a script here starts it, it
+is tried again. Another game's picks for it, or a load, begin it anew as well.
+
 **Two who start it at once make one start.** A script's start of such a quest is held in every game, the player's own play
 included, until the server has said whose picks count, which takes as long as one message there and back. The first who asked
 picks, and the others start theirs with those picks. Nothing can hold a quest the game starts by itself, from an event for one.
@@ -178,7 +181,7 @@ holds for as long as the script runs, however long it waits, and over a save. Th
 stage's script has ended (its stage item events, +683860 and +682A80), so nothing is guessed from the script's own waits. A
 stage can have several entries, each with its own conditions and script. Each is followed by itself, since the game tells only
 the end of one whose conditions fail. The
-stages it sets of its own quest and the scenes it starts are kept off the player with it. A script that keeps asking whether
+stages it sets, of its own quest or another, the quests it starts and the scenes that begin with them are kept off the player with it. A script that keeps asking whether
 something is loaded, which it never will be for someone who wasn't taken there, is told that it is from the fifth time on. A late joiner isn't dragged through every
 old scene, and can go to their friends with the teleport key. If the game's script functions can't be watched (another
 plugin took them), nothing is left out and the stage is warned of and set like a live one.
@@ -260,6 +263,12 @@ session's rules or its file. A host with the setting off sends no plan, and with
 stages as it does today. Stages of such quests in the session's file stay in the file, and count again once a plan has their
 quest, for those already here as well as for those who join later.
 
-The session's file has the picks of these quests (layout 52, written only when there are any).
+The session's file has the picks of these quests and the version of each quest its stages and picks are of, as the plan's
+fingerprint (layout 52, written only when there are any).
+
+**A mod updated between two plays of a session.** A stage's number may stand for something else in the new version. When the
+plan comes, a quest whose fingerprint isn't the file's loses the stages and picks the session kept of it, and so does a mod's
+quest in a file that says no version. The players are told how many quests that is, in one line. Their own games keep their
+progress, and the host's game tells its own anew.
 
 The numbers 217 to 220 belong to the built machines, so these are 221 to 228.

@@ -195,6 +195,7 @@ story.host_shares = 與好友共享的任務模組劇情：{n}
 story.shares = 你與主機共享的任務模組劇情：{n}
 story.differs = {mod} 與主機的版本不同。不與你共享：{quests}
 story.lacks = 主機共享但你沒有的模組任務：{n}
+story.changed = 自上次遊玩此連線進度以來已變更、因此從頭開始的模組任務：{n}
 story.picks_wait = 你接近任務地點後，{quest} 會為你開始
 story.picks_refused = {quest} 不會與你共享：你的遊戲中沒有它使用的地點或人物
 story.picks_differ = {quest} 不會與你共享：它在你的遊戲中已以其他地點或人物進行

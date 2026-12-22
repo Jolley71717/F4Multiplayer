@@ -24,7 +24,7 @@ namespace StoryNatives
 		using PlayerCalls::Kind;
 
 		constexpr auto&         NATIVES = PlayerCalls::CALLS;
-		// ... and the two starts of a quest, held for a friend's picks.
+		// ... and the two starts of a quest: held for a friend's picks, and told of when a script kept off our player makes them.
 		constexpr std::array STARTS{ PlayerCalls::Call{ "Quest", "Start" }, PlayerCalls::Call{ "Quest", "SetCurrentStageID" } };
 		constexpr std::size_t   START = NATIVES.size(), SET_STAGE = START + 1;
 		constexpr std::size_t   CALLS = NATIVES.size() + STARTS.size();
@@ -311,6 +311,42 @@ namespace StoryNatives
 			return true;
 		}
 
+		std::vector<std::uint32_t> Playing(const RE::TESQuest* a_quest)
+		{
+			std::vector<std::uint32_t> playing;
+			for (const auto scene : a_quest->scenes) {
+				if (scene && (scene->niFlags.flags & 1) != 0) {  // active, as Scene.IsPlaying and the scene's own update read it (+633840, ID 2206794, bit 0 of byte 28)
+					playing.push_back(scene->GetFormID());
+				}
+			}
+			return playing;
+		}
+
+		// A stage's script or a scene that is kept off our player sets a stage of a quest (a_stage), or starts one (-1): what that
+		// does is kept off them too. Said before the call: a running quest's stage begins inside it (+11862C0, ID 2254380), a
+		// stopped one starts first, with its own first stages (+11864E0, ID 2254381).
+		void NoteSets(const RE::BSScript::Variable& a_self, int a_stage, const RE::BSScript::StackFrame& a_frame)
+		{
+			if (!active.load(std::memory_order_relaxed)) {
+				return;
+			}
+			const auto form = FormOf(a_self);
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
+			if (!quest) {
+				return;
+			}
+			const auto            caller = CallerOf(a_frame);
+			const auto            playing = Playing(quest);
+			const auto            now = Clock::now();
+			const std::lock_guard l{ lock };
+			if ((quest->data.flags & 1) == 0) {
+				runs.Sets(caller, { form, StoryRuns::Book::ANY }, now, playing);
+			}
+			if (a_stage >= 0 && a_stage < StoryRuns::Book::ANY) {
+				runs.Sets(caller, { form, static_cast<std::uint16_t>(a_stage) }, now, playing);
+			}
+		}
+
 		template <std::size_t I>
 			requires(I >= START)
 		bool Dispatched(const NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm, std::uint32_t a_stackId, RE::BSScript::Variable& a_ret,
@@ -323,6 +359,7 @@ namespace StoryNatives
 					stage = argument.is<std::int32_t>() ? (std::max)(RE::BSScript::get<std::int32_t>(argument), 0) : 0;
 				}
 			}
+			NoteSets(a_self, stage, a_frame);
 			if (HoldStart(a_self, a_stackId, stage, a_frame)) {
 				a_ret = true;  // the wake will come (LetGo)
 				return true;
@@ -452,17 +489,6 @@ namespace StoryNatives
 			static REL::Relocation<RE::BSTEventSource<ItemDoneEvent>* (*)()> doneSource{ REL::ID{ 2201863 } };  // +532CF0
 			doneSource()->RegisterSink(&doneSink);
 			runSource()->RegisterSink(&runSink);
-		}
-
-		std::vector<std::uint32_t> Playing(const RE::TESQuest* a_quest)
-		{
-			std::vector<std::uint32_t> playing;
-			for (const auto scene : a_quest->scenes) {
-				if (scene && (scene->niFlags.flags & 1) != 0) {  // active, as Scene.IsPlaying and the scene's own update read it (+633840, ID 2206794, bit 0 of byte 28)
-					playing.push_back(scene->GetFormID());
-				}
-			}
-			return playing;
 		}
 
 		template <std::size_t... I>
@@ -628,30 +654,16 @@ namespace StoryNatives
 
 	std::vector<std::uint8_t> SaveRecord()
 	{
-		const std::lock_guard     l{ lock };
-		std::vector<std::uint8_t> bytes;
-		for (const auto& [of, index] : runs.Kept()) {
-			const auto [quest, stage] = of;
-			for (int k = 0; k < 4; ++k) {
-				bytes.push_back(static_cast<std::uint8_t>(quest >> (8 * k)));
-			}
-			bytes.push_back(static_cast<std::uint8_t>(stage));
-			bytes.push_back(static_cast<std::uint8_t>(stage >> 8));
-			bytes.push_back(index);
-		}
-		return bytes;
+		const std::lock_guard l{ lock };
+		return StoryRuns::Pack(runs.Kept());
 	}
 
-	void LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
+	void LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
 	{
 		const std::lock_guard l{ lock };
-		for (std::size_t at = 0; at + 7 <= a_bytes.size(); at += 7) {
-			std::uint32_t quest = 0;
-			for (int k = 0; k < 4; ++k) {
-				quest |= static_cast<std::uint32_t>(a_bytes[at + k]) << (8 * k);
-			}
-			if (const auto here = a_resolve(quest)) {
-				runs.Restore({ { *here, static_cast<std::uint16_t>(a_bytes[at + 4] | a_bytes[at + 5] << 8) }, a_bytes[at + 6] }, Clock::now());
+		for (const auto& [of, index] : StoryRuns::Unpack(a_version, a_bytes)) {
+			if (const auto here = a_resolve(of.quest)) {
+				runs.Restore({ { *here, of.stage }, index }, Clock::now());
 				active = true;
 			}
 		}

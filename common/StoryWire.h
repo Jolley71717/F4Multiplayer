@@ -311,19 +311,29 @@ namespace Protocol
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
-	// A dedicated server has no game to read the mods with, so a player's makes the plan: kStoryOffer, kStoryAsk. Nothing in it.
+	// A dedicated server has no game to read the mods with, so a player's makes the plan: kStoryOffer, kStoryAsk. Any server's
+	// kStoryAsk with a number asks for nothing: so many quests of the plan are another version's than when the session was last
+	// played, and what it had of them is dropped.
 	struct StoryOffer
 	{
+		std::uint16_t changed = 0;
+
 		bool operator==(const StoryOffer&) const = default;
 	};
 
-	inline std::vector<std::uint8_t> Encode(const StoryOffer&, MessageType a_type) { return Writer{ a_type }.Data(); }
+	inline std::vector<std::uint8_t> Encode(const StoryOffer& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U16(a_msg.changed);
+		return w.Data();
+	}
 
 	inline std::optional<StoryOffer> DecodeStoryOffer(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
 		r.U8();
-		return r.AtEnd() ? std::optional{ StoryOffer{} } : std::nullopt;
+		const StoryOffer msg{ r.U16() };
+		return r.AtEnd() && msg.changed <= MAX_STORY_QUESTS ? std::optional{ msg } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const StoryPicks& a_msg, MessageType a_type)

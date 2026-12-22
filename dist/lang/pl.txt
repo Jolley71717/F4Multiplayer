@@ -197,6 +197,7 @@ story.host_shares = Historie z modów z zadaniami dzielone ze znajomymi: {n}
 story.shares = Historie z modów z zadaniami dzielone z gospodarzem: {n}
 story.differs = {mod} różni się od wersji gospodarza. Nie są z tobą dzielone: {quests}
 story.lacks = Zadania z modów, których nie masz, a które dzieli gospodarz: {n}
+story.changed = Zadania z modów, które zmieniły się od ostatniej gry w tej sesji i zaczynają się w niej od nowa: {n}
 story.picks_wait = {quest} rozpocznie się u ciebie, gdy będziesz blisko miejsca
 story.picks_refused = {quest} nie jest z tobą dzielone: twoja gra nie może mieć miejsca lub osoby z tego zadania
 story.picks_differ = {quest} nie jest z tobą dzielone: w twojej grze trwa już z innymi miejscami lub osobami

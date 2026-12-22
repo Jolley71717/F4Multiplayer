@@ -2,6 +2,7 @@
 // story has begun. Nothing in it may count on there being one friend.
 
 #include "ServerFixture.h"
+#include "SessionFile.h"
 #include "StoryWire.h"
 
 using namespace TestServer;
@@ -273,10 +274,10 @@ namespace
 
 	constexpr std::uint32_t TOWER = 0x01000F00, OTHER_TOWER = 0x01000F01, DUNGEON = 0x01000F02;
 
-	// A plan of one quest with a place and a reference to hand over.
-	void PlanWithPicks(Fixture& a_f, std::uint8_t a_flags = 0)
+	// A plan of one quest with a place and a reference to hand over. a_print: which version of the mod the host has.
+	void PlanWithPicks(Fixture& a_f, std::uint8_t a_flags = 0, std::uint64_t a_print = 7)
 	{
-		StoryQuest quest{ 1, 0, 1, MAIN, 7, a_flags };
+		StoryQuest quest{ 1, 0, 1, MAIN, a_print, a_flags };
 		quest.picks = { { 1, true }, { 4 } };
 		a_f.fake->Deliver(HOST, Protocol::Encode(quest, MT::kReportStoryPlan));
 		a_f.fake->Deliver(HOST, Protocol::Encode(StoryQuest{ 1, 1, 1 }, MT::kReportStoryPlan));
@@ -391,6 +392,90 @@ TEST("mod story: the first picks are kept with the session, and one who joins af
 	const auto picks = Picks(Received(f, CAROL));
 	REQUIRE(picks.size() == 1);
 	CHECK(picks[0].fills.size() == 2 && picks[0].fills[1].form == TOWER);
+}
+
+// The numbers of stages, and the aliases, may stand for something else in a mod's next version.
+TEST("mod story: a mod updated between two sessions has its old stages and picks dropped, all four players are told in one line, and it goes on from there")
+{
+	constexpr PeerId DAVE = 4;
+	TempSessionFile  file;
+	auto             options = WithHost();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		PlanWithPicks(f);
+		Pick(f, HOST, TOWER);
+		f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+		Sync(f, HOST);
+	}
+	const auto has = [](const Packets& a_packets, std::uint16_t a_stage) {
+		return std::ranges::any_of(WorldStates(a_packets), [&](const auto& w) { return std::ranges::any_of(w.questStages, [&](const QuestStage& s) { return s.quest == MAIN && s.stage == a_stage; }); });
+	};
+	const auto lines = [](const Packets& a_packets) { return Decoded(a_packets, MT::kStoryAsk, [](auto d) { return Protocol::DecodeStoryOffer(d); }); };
+	for (int run = 0; run < 3; ++run) {  // the same version, another, and that one again
+		const std::uint64_t print = run == 0 ? 7 : 8;
+		Fixture             f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		JoinWithMod(f, BOB, "Bob");
+		JoinWithMod(f, CAROL, "Carol");
+		PlanWithPicks(f, 0, print);
+		Sync(f, HOST);
+		JoinWithMod(f, DAVE, "Dave");
+		const bool changed = run == 1;
+		for (const auto peer : { HOST, BOB, CAROL }) {
+			const auto seen = Received(f, peer);
+			CHECK(has(seen, 10) == (run == 0));
+			CHECK(lines(seen).size() == (changed ? 1u : 0u));
+			CHECK(!changed || lines(seen).front().changed == 1);
+		}
+		CHECK(has(Received(f, DAVE), 10) == (run == 0));
+		CHECK(Picks(Received(f, DAVE)).size() == (changed ? 0u : 1u));
+		CHECK(f.Logged("is another version's than when the session was last played: 1 stage(s) and the picks") == changed);
+		if (changed) {  // played on in the new version: picks and stages are of it from here
+			Pick(f, HOST, OTHER_TOWER);
+			f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 20 }, MT::kReportQuestStage));
+			Sync(f, HOST);
+			CHECK(Stages(Received(f, DAVE)).size() == 1);
+		} else if (run == 2) {
+			CHECK(has(Received(f, DAVE), 20));
+			CHECK(Picks(Received(f, DAVE)).front().fills[1].form == OTHER_TOWER);
+		}
+	}
+}
+
+TEST("mod story: stages of a file that says no version are dropped with the plan, as an update since can't be told, but an official add-on's stay")
+{
+	for (const bool official : { false, true }) {
+		const std::string plugin = official ? "DLCworkshop03.esm" : "Big.esm";
+		TempSessionFile   file;
+		auto              options = WithHost();
+		options.sessionFile = file.path.string();
+		{
+			Fixture f{ options };
+			f.fake->SetLocal(HOST);
+			JoinWithMod(f, HOST, "Host", plugin);
+			PlanWithPicks(f);
+			f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+			Sync(f, HOST);
+		}
+		auto saved = SessionFile::Load(file.path);
+		REQUIRE(saved && saved->storyPrints == (std::vector<std::pair<std::uint32_t, std::uint64_t>>{ { MAIN, 7 } }));
+		saved->storyPrints.clear();
+		REQUIRE(SessionFile::Save(file.path, *saved));
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host", plugin);
+		JoinWithMod(f, BOB, "Bob", plugin);
+		PlanWithPicks(f);
+		Sync(f, HOST);
+		JoinWithMod(f, CAROL, "Carol", plugin);
+		const auto worlds = WorldStates(Received(f, CAROL));
+		CHECK(std::ranges::any_of(worlds, [](const auto& w) { return !w.questStages.empty(); }) == official);
+		CHECK(f.Logged("doesn't say which version its stages are of") == !official);
+	}
 }
 
 TEST("mod stories: the host's plan sent again tells no stage a second time, but to one who came before it was whole")

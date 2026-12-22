@@ -68,6 +68,7 @@
 #include "game/Storage.h"
 #include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
+#include "game/StoryRuns.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -327,8 +328,8 @@ namespace
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
 	constexpr std::uint32_t STORY_RECORD = 'STRY';
-	constexpr std::uint32_t STORY_VERSION = 1;
-	constexpr std::uint32_t STORY_MAX_LENGTH = 6 * 4096;
+	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
+	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
 	// The quests a plan held here as a script asked for them, and the stages (HandOver::Wanted).
 	constexpr std::uint32_t STARTS_RECORD = 'STRW';
 	constexpr std::uint32_t STARTS_VERSION = 1;
@@ -478,7 +479,7 @@ namespace
 			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					StoryNatives::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+					StoryNatives::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == STARTS_RECORD && version == STARTS_VERSION && length <= STARTS_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);

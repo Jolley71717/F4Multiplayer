@@ -933,6 +933,26 @@ TEST("session file: a layout 42 file (0.12.0's) loads with its pickups, none wit
 	CHECK(SessionFile::Encode(*out) == bytes);
 }
 
+TEST("session file: the picks of quest mods and the version each quest is of take layout 52, and an older file holding either is damaged")
+{
+	auto in = MakeSnapshot();
+	CHECK(SessionFile::Encode(in)[4] < SessionFile::STORY_PICKS);
+	in.storyPrints = { { 0x05000800, 0x1122334455667788ull }, { 0x05000900, 0 } };
+	for (const bool picks : { false, true }) {
+		if (picks) {
+			in.storyPicks = { { 1, 0x05000800, { { 4, 0, 0x05000201 } } } };
+		}
+		auto bytes = SessionFile::Encode(in);
+		CHECK(bytes[4] == SessionFile::STORY_PICKS);
+		const auto out = SessionFile::Decode(bytes);
+		REQUIRE(out);
+		CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks);
+		CHECK(SessionFile::Encode(*out) == bytes);
+		bytes[4] = SessionFile::BUILT_CONTENTS;
+		CHECK(!SessionFile::Decode(bytes));
+	}
+}
+
 TEST("session file: what machines left in built containers takes layout 50, and an older file holding it is damaged")
 {
 	auto in = MakeSnapshot();

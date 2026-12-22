@@ -24,6 +24,9 @@
 // latent, and each wakes the script with what it returns, at once or once the quest has started. So a start held here is a
 // script that sleeps until LetGo makes the call or answers it.
 //
+// Quest.Start and Quest.SetCurrentStageID are watched too, for what a script kept off our player starts or sets of another
+// quest is kept off them as well (StoryRuns::Book::Sets).
+//
 // The caller is read off the call's own stack (StackFrame::previousFrame): the frame at its bottom is what the engine
 // started. A fragment's script is run unbound, on an object bound to the handle of its scene, line or quest (+10ED9E0, ID 2251346,
 // through DispatchUnboundMethodCall +211D060, ID 2315169), so that frame's self says which one it is. Only a fragment of a scene, a line or a quest's stage is told apart; a trigger, a timer, another mod's script,
@@ -76,7 +79,7 @@ namespace StoryNatives
 
 	// The co-save's record: the stages whose scripts a save keeps running with their calls left out. A load brings its own.
 	std::vector<std::uint8_t> SaveRecord();
-	void                      LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
+	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
 	void                      RevertRecord();
 
 	// Which quests are the plan's, and which of their scenes and lines a rules file keeps the others out of. The calls of

@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The server's copy of the host's plan of quest mods' stories (docs/MOD-QUEST-SHARING.md): kept for those who join later,
@@ -89,6 +91,15 @@ private:
 			return Took::kOrder;
 		}
 		_quests.push_back(Checked(a_quest, a_plugin));
+		_last = Is::kSame;
+		if ((a_quest.flags & Protocol::StoryQuest::kOverRows) == 0) {
+			const auto [print, fresh] = _prints.try_emplace(a_quest.quest, a_quest.fingerprint);
+			_last = fresh ? Is::kUnknown : print->second == a_quest.fingerprint ? Is::kSame : Is::kChanged;
+			print->second = a_quest.fingerprint;
+			if (_last == Is::kChanged) {
+				std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return p.quest == a_quest.quest; });
+			}
+		}
 		if (a_quest.index + 1 == a_quest.count) {
 			std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return !Find(p.quest); });  // the same host's plan again keeps the rest
 		}
@@ -159,6 +170,21 @@ public:
 	}
 
 	const std::vector<Protocol::StoryPicks>& AllPicks() const { return _picks; }
+
+	// ---- a mod updated between two plays of a session ----
+
+	// The quest last taken, beside the one of that number the session's stages and picks are of.
+	enum class Is : std::uint8_t
+	{
+		kSame,
+		kUnknown,  // nothing says which version those were of: no plan had it before
+		kChanged,  // another version: the numbers may mean something else now, and its picks are dropped
+	};
+	Is LastIs() const { return _last; }
+
+	// Each quest's fingerprint in the last plan that had it, for the session's file.
+	const std::map<std::uint32_t, std::uint64_t>& Prints() const { return _prints; }
+	void RestorePrints(const std::vector<std::pair<std::uint32_t, std::uint64_t>>& a_prints) { _prints = { a_prints.begin(), a_prints.end() }; }
 
 	// Those made, for the session's file: who is to pick is nobody after a restart.
 	std::vector<Protocol::StoryPicks> MadePicks() const
@@ -244,4 +270,6 @@ private:
 	std::chrono::steady_clock::time_point _asked{};
 	std::vector<Protocol::StoryQuest> _quests;
 	std::vector<Protocol::StoryPicks> _picks;  // by quest, the first set each
+	std::map<std::uint32_t, std::uint64_t> _prints;
+	Is                                _last = Is::kSame;
 };

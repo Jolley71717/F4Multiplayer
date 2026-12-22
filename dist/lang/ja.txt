@@ -212,6 +212,7 @@ story.host_shares = フレンドと共有するクエストMODのストーリー
 story.shares = ホストと共有するクエストMODのストーリー：{n}
 story.differs = {mod}がホストのものと異なります。共有されないクエスト：{quests}
 story.lacks = ホストが共有する、あなたが持っていないMODのクエスト：{n}
+story.changed = このセッションを前回プレイしてから変更され、セッションでは最初からになるMODのクエスト：{n}
 story.picks_wait = {quest}は、その場所に近づくと始まります
 story.picks_refused = {quest}は共有されません：使われる場所か人物があなたのゲームにありません
 story.picks_differ = {quest}は共有されません：あなたのゲームでは別の場所か人物ですでに進行中です

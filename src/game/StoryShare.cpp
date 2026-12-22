@@ -587,6 +587,12 @@ namespace StoryShare
 		}
 	}
 
+	void OnChanged(std::uint16_t a_quests)
+	{
+		REX::INFO("StoryShare: {} quests changed since the session was last played: what it had of them is dropped", a_quests);
+		Hud::Notify(Text::Format("story.changed", { { "n", a_quests } }));
+	}
+
 	void OnPicks(const Protocol::StoryPicks& a_picks)
 	{
 		StoryHandOver::OnPicks(a_picks);
