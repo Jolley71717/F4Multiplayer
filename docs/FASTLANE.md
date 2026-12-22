@@ -114,7 +114,10 @@ anywhere plays where the game stands.
 | `elevator` | your game's copy of a friend's elevator has its buttons, a press on one reaches the friend, and they go when it does | Sanctuary, flat open ground to the east, all DLCs |
 | `stimpak-rads` | a Stimpak heals and leaves the radiation while a friend is in the session (GitHub #1073), after RadAway has taken the same radiation off | anywhere in a save, unhurt |
 | `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
-| `vault88` | the host's game shares Vault 88's quests with the setting on for the run: the plan is made and sent, and a friend's stage of the first quest starts it here |
+| `vault88` | the host's game shares Vault 88's quests with the setting on for the run: the plan is made and sent, a friend's stage of the first quest starts it here, and a resumed session catches up on such stages | anywhere in a save, DLC06MQ01 not at stage 110, no kept test session |
+| `ar2` | America Rising 2: a friend's stages are done here, a third player gets the same plan, and a stage that moves the player warns first | the mod installed |
+| `modjobs` | its repeatable job AR_RQ01 twice: the friends get the picks, one ends it for all, and the second run starts clean | the mod installed |
+| `friendjob` | the same job started by a friend begins here with the friend's picks | the mod installed |
 | `storymoves` | a mission's moves bring the player along: near, sitting, and a scene's own move. Needs the test plugin (tools/rig/testmod) |
 | `questclassifier` | the quest classifier's shadow mode reads the game's own quest data, finds the moves and hostile factions the hand tables know, and applies nothing ([QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md)). Set `bQuestClassifierShadow = true` before the game starts | anywhere in a save, or the console's `coc` |
 

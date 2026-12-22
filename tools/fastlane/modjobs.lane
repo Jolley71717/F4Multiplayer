@@ -1,13 +1,12 @@
-# A quest mod's repeatable job, run three times in one session (docs/MOD-QUEST-SHARING.md): America Rising 2's AR_RQ01, which finds
+# A quest mod's repeatable job, run twice in one session (docs/MOD-QUEST-SHARING.md): America Rising 2's AR_RQ01, which finds
 # a dungeon of its own each time. Bots are the friends: kay from the start, max who comes during the first run and ends it, lee
-# who comes between the first and the second. The third run is a friend's (kay's), in a place neither run before had. About four minutes.
+# who comes between the first and the second. A run that a friend starts is friendjob.lane's. About three minutes.
 #   tools\fastlane.ps1 modjobs
 # Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
 # starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening.
 # Set-up, said so: `queststart` starts the job as the game's own start does, since the one who gives it stands far into the
 # mod's story. The dungeon is the game's own pick. Stage 1000 is the job done (0 and 5 its start, 1500 given up); it is set
-# with no dungeon cleared. The friend's place is Sanctuary Hills' location, 0001F228, the rest of its picks the first run's: with all of
-# them the same it would rightly be taken for the run just over, shared again (Book::SAME_RUN_WINDOW, 15 minutes).
+# with no dungeon cleared.
 title a quest mod's repeatable job goes to the friends with its picks, ends for all, and starts clean the next time
 host game
 
@@ -22,7 +21,7 @@ expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
 set JOB 'quests edid:AR_RQ01' '([0-9A-F]{8}) AR_RQ01 '
 set SHORT 'quests edid:AR_RQ01' '0*([1-9A-F][0-9A-F]+) AR_RQ01 '
-bot kay --run-again $JOB:1000 --run-again-fill 1:0001F228 --seconds 900
+bot kay --seconds 900
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
 expect bot:kay has 'story plan [0-9]+: $SHORT with' -- the job is in the plan
 
@@ -67,14 +66,3 @@ wait until bot:kay 'job $JOB run [0-9]+/[0-9]+ stage 1000 by player' 30 -- both 
 wait until bot:lee 'job $JOB run [0-9]+/[0-9]+ stage 1000 by player' 30
 wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60
 
-step friends-run
-need game
-wait until bot:kay 'job $JOB: given by the bot' 40
-wait until game 'RadiantSync: sharing player [0-9]+.s run 1 of $JOB' 60 -- a friend's job begins in our game
-dev aliases $JOB
-expect reply ' 1 Dungeon [^|]*here=0001F228' -- with the friend's place, not one of its own
-dev stages $JOB
-expect reply 'done\([0-9]+\)=(?!([0-9]+,)*1000)' -- and none of the runs before in it
-dev console setstage AR_RQ01 1000 -- set-up
-wait until bot:kay 'job $JOB run [0-9]+/1 stage 1000 by player' 30 -- ended here, it is ended for the friend who gave it
-wait until bot:lee 'job $JOB run [0-9]+/1 stage 1000 by player' 30 -- and for the other

@@ -12,8 +12,8 @@
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
 //           [--quest QUESTHEX:STAGE] [--story-move QUESTHEX:SOURCEHEX]  (reports a stage once welcomed; says a scene or a line of that quest took the bot to where it stands)
 //           [--run-stage QUESTHEX:STAGE]  (reports that stage of the first run of that repeatable quest it is told of, 2 s after)
-//           [--run-again QUESTHEX:STAGE]  (15 s after that stage of the second run it was told of, gives the job itself, with the first run's picks)
-//           [--run-again-fill ALIAS:FORMHEX]  (but with this in that alias: the very picks of a run just over are taken for that run shared again)
+//           [--run-give QUESTHEX:ALIAS=LFORMHEX,ALIAS=RFORMHEX,...]  (once it has the plan, gives that repeatable job itself, with these picks: L a
+//                location, R a reference, form 0 an alias left empty. All a real run has, or a game rightly stops it: aliases may fill each other)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -174,11 +174,10 @@ int main(int argc, char* argv[])
 	Protocol::RefState doorState;     // report this door state once welcomed (refId 0 = none)
 	Protocol::QuestStage questStage;  // report this quest stage once welcomed (quest 0 = none)
 	Protocol::QuestStage runStage;    // report this stage of the first run told of that repeatable quest (quest 0 = none)
-	Protocol::QuestStage runAgain;    // after this stage of the second run told of, give the job with the first one's picks (quest 0 = none)
 	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
 	std::optional<std::chrono::steady_clock::time_point> runStageAt;
-	std::optional<std::chrono::steady_clock::time_point> runAgainAt;
-	Protocol::RadiantFill      runAgainFill;  // what the given job has in this alias instead (form 0 = nothing)
+	Protocol::RadiantStart     runGive;       // the job to give, with its picks (quest 0 = none)
+	std::optional<std::chrono::steady_clock::time_point> runGiveAt;
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -258,15 +257,26 @@ int main(int argc, char* argv[])
 			// quest:stage, hex:decimal
 			const auto colon = value.find(':');
 			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), questStage.quest, 16) && ParseNumber(value.substr(colon + 1), questStage.stage);
-		} else if (key == "--run-stage" || key == "--run-again") {
+		} else if (key == "--run-stage") {
 			// quest:stage, hex:decimal
-			auto&      wanted = key == "--run-stage" ? runStage : runAgain;
 			const auto colon = value.find(':');
-			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), wanted.quest, 16) && ParseNumber(value.substr(colon + 1), wanted.stage);
-		} else if (key == "--run-again-fill") {
-			// alias:form, decimal:hex
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runStage.quest, 16) && ParseNumber(value.substr(colon + 1), runStage.stage);
+		} else if (key == "--run-give") {
+			// quest:alias=Lform,..., the quest and forms hex, the aliases decimal
 			const auto colon = value.find(':');
-			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runAgainFill.alias) && ParseNumber(value.substr(colon + 1), runAgainFill.form, 16);
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runGive.quest, 16);
+			for (auto rest = ok ? value.substr(colon + 1) : std::string_view{}; ok && !rest.empty();) {
+				const auto comma = rest.find(',');
+				const auto pick = rest.substr(0, comma);
+				const auto equals = pick.find('=');
+				Protocol::RadiantFill fill;
+				ok = equals != std::string_view::npos && equals + 2 < pick.size() && (pick[equals + 1] == 'L' || pick[equals + 1] == 'R') && ParseNumber(pick.substr(0, equals), fill.alias) &&
+				     ParseNumber(pick.substr(equals + 2), fill.form, 16);
+				fill.kind = ok && pick[equals + 1] == 'L' ? 1 : 0;
+				runGive.fills.push_back(fill);
+				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			}
+			ok = ok && !runGive.fills.empty();
 		} else if (key == "--story-move") {
 			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
 			const auto colon = value.find(':');
@@ -636,6 +646,9 @@ int main(int argc, char* argv[])
 							std::cout << (msg->IsEnd() ? std::format("story plan {}: {} quests in all", msg->plan, msg->count) :
 							                             std::format("story plan {}: {:x} with {} stages and {} scenes and lines", msg->plan, msg->quest, msg->stages.size(), msg->talks.size()))
 									  << std::endl;
+							if (msg->IsEnd() && runGive.quest != 0) {
+								runGiveAt = Clock::now() + std::chrono::seconds(3);
+							}
 						}
 						break;
 					case Protocol::MessageType::kRadiantStarted:
@@ -661,11 +674,6 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kRadiantStage:
 						if (const auto msg = Protocol::DecodeRadiantStage(data)) {
 							std::cout << std::format("job {:08X} run {}/{} stage {} by player {}", msg->quest, msg->origin, msg->serial, msg->stage, msg->playerId) << std::endl;
-							std::vector<Protocol::RadiantStart> ofIt;
-							std::ranges::copy_if(runs, std::back_inserter(ofIt), [&](const auto& run) { return run.quest == msg->quest; });
-							if (msg->quest == runAgain.quest && msg->stage == runAgain.stage && ofIt.size() == 2 && ofIt[1].playerId == msg->origin && ofIt[1].serial == msg->serial) {
-								runAgainAt = Clock::now() + std::chrono::seconds(15);
-							}
 						}
 						break;
 					case Protocol::MessageType::kStoryMove:
@@ -913,20 +921,12 @@ int main(int argc, char* argv[])
 			std::cout << std::format("job {:08X} run {}/{}: stage {} reported", run->quest, run->playerId, run->serial, runStage.stage) << std::endl;
 			runStage.quest = 0;
 		}
-		if (welcomed && runAgainAt && now >= *runAgainAt) {
-			runAgainAt.reset();
-			auto given = *std::ranges::find(runs, runAgain.quest, &Protocol::RadiantStart::quest);
-			given.playerId = 0;
-			given.serial = 1;
-			given.stages.clear();
-			for (auto& fill : given.fills) {
-				if (runAgainFill.form != 0 && fill.alias == runAgainFill.alias) {
-					fill.form = runAgainFill.form;
-				}
-			}
-			Net::Send(peer, Protocol::Encode(given, Protocol::MessageType::kReportRadiantStart), true);
-			std::cout << std::format("job {:08X}: given by the bot with the first run's picks", given.quest) << std::endl;
-			runAgain.quest = 0;
+		if (welcomed && runGiveAt && now >= *runGiveAt) {
+			runGiveAt.reset();
+			runGive.serial = 1;
+			Net::Send(peer, Protocol::Encode(runGive, Protocol::MessageType::kReportRadiantStart), true);
+			std::cout << std::format("job {:08X}: given by the bot", runGive.quest) << std::endl;
+			runGive.quest = 0;
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change
