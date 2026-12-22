@@ -245,3 +245,23 @@ TEST("quest start: run-once handlers that act on this game's world are never sta
 	CHECK(!NotFromFriend(1, 0x004CD5));
 	CHECK(!NotFromFriend(2, 0x0423D6));
 }
+
+TEST("quest starts: a script is ready once the start-up stage is done and its reset is over, not as the start returns")
+{
+	using QuestStartRules::ScriptFacts;
+	using QuestStartRules::ScriptsReady;
+	ScriptFacts facts;
+	CHECK(!ScriptsReady(facts));
+	facts.running = true;
+	facts.promoting = true;
+	CHECK(!ScriptsReady(facts));  // as the start returns: enabled, its references still being promoted
+	facts.promoting = false;
+	CHECK(!ScriptsReady(facts));  // promoted, the init event not sent yet: nothing marks the reset that is still to come
+	facts.startUpDone = true;
+	facts.resetPending = true;
+	CHECK(!ScriptsReady(facts));  // the event sent, the reset asked for
+	facts.resetPending = false;
+	CHECK(ScriptsReady(facts));
+	facts.running = false;
+	CHECK(!ScriptsReady(facts));
+}

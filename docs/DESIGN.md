@@ -2156,7 +2156,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   100) switch the job's timeout on only for an owned settlement (`SetTimeOutStatus`; the script's `DailyUpdate` then
   fails the job once `timeoutDays` have passed), the refusal (90; MinRecruit02's 85) lowers an owned settlement's
   happiness modifier by 10, and the success (400) raises it by 10 (another settlement's is set to 0). A friend's run
-  is started here with no story event, so the handler never runs: right after the start, before the owner's stages
+  is started here with no story event, so the handler never runs: before the owner's stages
   are set here (their fragments run here as each is set), `startsOwned` is set as the handler would have, from this
   game's own workbench (`RadiantSync`'s `SetStartsOwned`, `RadiantRules::OWNED_*`; `net status`:
   `radiants: ... startsOwnedSet=`; the log says which way). Each game's timeout is its own: for a settlement the
@@ -2164,7 +2164,15 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   is shared as any stage of the run is. Nothing reads `startsOwned` in the jobs for a settlement that is the
   player's already (MinRadiantOwned*, whose scripts extend this one: the write changes nothing there) nor in Far
   Harbor's two (`DLC03:WorkshopRadiantOwnedScript`: not written). `scriptvars <job> MinRecruitQuestScript
-  startsOwned timeoutActive` reads both in either game. Not seen in a game.
+  startsOwned timeoutActive` reads both in either game.
+  *When the script can be written.* The game resets the scripts of a quest that can run again a moment after its start:
+  it promotes the quest's references first, then sends the init event, whose handler queues the reset, and only then
+  runs the script's own events. What was written as the start returned was therefore lost (the rig read `startsOwned`
+  false one to two seconds after it was set, 2026-11-16). So this and `PrestonIntroOn` below are written once the script
+  is ready (`QuestStartRules::ScriptsReady`: a start-up stage done, no promotion pending, no reset pending on the script),
+  and the job's stages wait in QuestSync until then (`RadiantRules::ScriptsOwed`, `StageLog::Wait::kScript`). After ten
+  seconds of play they are written all the same, with a warning. `net status`: `scriptsOwed= scriptsLate=`. Not tested
+  in a game.
   The handler also keeps how the job was given, from the event's first value: `PrestonIntroOn` (Preston offers it) or
   `RadioIntroOn` (Radio Freedom sends the player). `PrestonIntroOn` is read by the job's daily update (a job not taken
   yet shuts itself down after its days unless Preston is to offer it), by its end (`FinishQuest`: Preston's next job

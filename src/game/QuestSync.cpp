@@ -994,6 +994,8 @@ namespace QuestSync
 				return "the quest ran here before and was stopped; starting it again would start it over";
 			case StageLog::Wait::kStart:
 				return "the quest isn't started here; they start it for the session once the stages that came before them are set";
+			case StageLog::Wait::kScript:
+				return "the friend's run of it has just started here and the game is still setting up its script";
 			default:
 				return "";
 			}
@@ -1035,12 +1037,14 @@ namespace QuestSync
 			here.inSession = inSession && Shared(quest);
 			here.ranBefore = !here.running && RanBefore(quest);
 			here.startedHere = startedHere.contains(a_quest) || RadiantSync::Shares(a_quest) || EncounterRuns::Shares(a_quest);  // a shared run: started here for the session
+			here.scriptOwed = RadiantSync::ScriptOwed(a_quest);
 			const auto wait = StageLog::WaitsFor(here);
 			if (wait == StageLog::Wait::kNone) {
 				waitLogged.erase(a_quest);
 				return StageLog::Quest::kReady;
 			}
-			if (wait != StageLog::Wait::kBusy || !here.running || !(here.started || here.startedHere)) {
+			// A moment's wait for the script is no news to the player.
+			if (wait != StageLog::Wait::kScript && (wait != StageLog::Wait::kBusy || !here.running || !(here.started || here.startedHere))) {
 				waited.insert(a_quest);
 			}
 			if (wait != StageLog::Wait::kLoading && waitLogged[a_quest] != wait) {

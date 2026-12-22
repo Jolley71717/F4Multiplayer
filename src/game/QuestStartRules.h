@@ -159,6 +159,32 @@ namespace QuestStartRules
 		return "unknown";
 	}
 
+	// ---- When a started quest's scripts can be written ----------------------------------------------------------------
+	//
+	// A start leaves the quest enabled before its scripts are its new run's (1.11.240). BeginStartUpQuest only queues the
+	// promotion of the quest's references. Once that is over (promoteTask null) the story teller's update (+8011F0, ID
+	// 2214231) sends the quest's init event (+52DDC0) and, in the same step, sets its start-up stages done (+66B230). The
+	// event's handler (GameVM's, +1195180, ID 2254630) asks for every script of the quest and of its aliases to be reset,
+	// unless the quest runs once (flag 0x100), and only then queues OnQuestInit, OnInit and the story event. The reset
+	// (VirtualMachine::ResetAllBoundObjects, +211ADC0, ID 2315155) marks each script object (bit 0 of +18) and queues it.
+	// The VM's next updates give it its first values again and take the mark off (+2125B10, ID 2315236).
+	//
+	// So a script variable written right after the start is lost a moment later, on every job that can run again. Written
+	// once the scripts are ready, it stays. The start-up stage is the sign that the event was sent: ResetQuest (+66BB30)
+	// takes its done mark off as the start is made.
+	struct ScriptFacts
+	{
+		bool running = false;       // enabled
+		bool promoting = false;     // promoteTask set
+		bool startUpDone = false;   // one of its start-up stages is done in this run
+		bool resetPending = false;  // the script object still waits for its reset (bit 0 of +18)
+	};
+
+	constexpr bool ScriptsReady(const ScriptFacts& a_facts)
+	{
+		return a_facts.running && !a_facts.promoting && a_facts.startUpDone && !a_facts.resetPending;
+	}
+
 	// ---- A friend's stage of a quest the story manager starts from an event -------------------------------------------
 	//
 	// A friend's stage of a stopped quest is set through the console's `setstage`, which starts the quest as it sets the

@@ -1,7 +1,9 @@
 #include "Test.h"
 
 #include "game/QuestFilter.h"
+#include "game/QuestStartRules.h"
 #include "game/RadiantRules.h"
+#include "game/StageLog.h"
 #include "game/StageRules.h"
 
 #include <map>
@@ -3160,4 +3162,139 @@ TEST("radiants: a friend's run whose settlement a job of ours holds here: only a
 	CHECK(!ReservationBlocks(0x000002));
 	CHECK(!ReservationBlocks(0x000200));
 	CHECK(!ReservationBlocks(0x001002));
+}
+
+// ---- What a friend's run has written into this game's script (ScriptsOwed) ----------------------------------------------
+
+namespace
+{
+	// One friend's game as a run of a settlement job starts there: the script's startsOwned and PrestonIntroOn, which the
+	// engine gives their first values again some polls after the start (QuestStartRules::ScriptsReady), and a stage's
+	// fragment that reads startsOwned as it is set (MinRecruit00's 400).
+	struct FriendsGame
+	{
+		std::uint32_t quest = 0;
+		int           promotedAt = 0;  // the poll the promotion of the references ends at
+		int           resetAt = 0;     // the poll the VM makes the reset at
+		bool          mine = false;    // the settlement is this player's
+		int           poll = 0;
+		bool          startsOwned = false;
+		bool          preston = false;
+		ScriptsOwed   owed;
+
+		std::vector<std::uint16_t> stages;  // the owner's, waiting
+		std::vector<bool>          read;    // startsOwned as each stage's fragment read it
+
+		[[nodiscard]] QuestStartRules::ScriptFacts Facts() const
+		{
+			return { true, poll < promotedAt, poll >= promotedAt, poll >= promotedAt && poll < resetAt };
+		}
+
+		void Poll(bool a_paused = false)
+		{
+			if (!a_paused) {
+				++poll;
+				if (poll == resetAt) {
+					startsOwned = false;
+					preston = false;
+				}
+			}
+			if (const auto due = owed.Due(quest, QuestStartRules::ScriptsReady(Facts()), a_paused)) {
+				if (due->owned) {
+					startsOwned = mine;
+				}
+				preston = (due->intro & Protocol::RADIANT_INTRO_PRESTON) != 0;
+			}
+			StageLog::QuestHere here;
+			here.running = here.inSession = here.startedHere = true;
+			here.scriptOwed = owed.Waits(quest);
+			while (!stages.empty() && StageLog::WaitsFor(here) == StageLog::Wait::kNone) {
+				read.push_back(startsOwned);
+				stages.erase(stages.begin());
+			}
+		}
+	};
+}
+
+TEST("radiant scripts: what is written into a job's script waits for the start's reset, and the job's stages wait with it, in each of three players' games")
+{
+	constexpr std::uint32_t JOB = 0x0011B36E;  // MinRecruit00
+	const Run               run{ 1, 7 };
+	// Player 1's game owns the run. Players 2 and 3 start it, each at their own pace: the settlement is player 3's alone.
+	FriendsGame second{ JOB, 2, 3, false };
+	FriendsGame third{ JOB, 4, 9, true };
+	for (auto game : { &second, &third }) {
+		game->owed.Owe(JOB, run, true, Protocol::RADIANT_INTRO_PRESTON, {});
+		game->stages = { 400 };
+		game->owed.Taken(JOB, 400);
+	}
+	for (int i = 0; i < 3; ++i) {
+		second.Poll();
+		third.Poll();
+	}
+	CHECK(second.preston);  // its reset is over: written, and it stays
+	CHECK(second.read == std::vector<bool>{ false });
+	CHECK(!third.preston);  // still waiting
+	CHECK(third.owed.Waits(JOB));
+	CHECK(third.read.empty());
+	for (int i = 0; i < 10; ++i) {
+		second.Poll();
+		third.Poll();
+	}
+	CHECK(second.preston);
+	CHECK(!second.startsOwned);
+	CHECK(third.preston);
+	CHECK(third.startsOwned);  // written before the reset, it read false for good (the rig, 2026-11-16)
+	CHECK(third.read == std::vector<bool>{ true });
+	CHECK(!third.owed.Waits(JOB));
+}
+
+TEST("radiant scripts: a script that never reads ready is written after its polls, and a paused game's polls don't count")
+{
+	constexpr std::uint32_t JOB = 0x00098136;
+	const Run               run{ 2, 1 };
+	ScriptsOwed             owed;
+	const std::uint16_t     first[]{ 20 };
+	owed.Owe(JOB, run, true, 0, first);
+	for (int i = 0; i < 100; ++i) {
+		CHECK(!owed.Due(JOB, false, true));
+	}
+	for (std::uint32_t i = 1; i < SCRIPT_POLLS; ++i) {
+		CHECK(!owed.Due(JOB, false, false));
+	}
+	const auto due = owed.Due(JOB, false, false);
+	REQUIRE(due.has_value());
+	CHECK(due->owned);
+	CHECK(due->stages == std::vector<std::uint16_t>{ 20 });
+	CHECK(!owed.Waits(JOB));
+	CHECK(!owed.Due(JOB, true, false));  // once
+}
+
+TEST("radiant scripts: the same run sent again adds to what its script is owed, and another run takes its place")
+{
+	constexpr std::uint32_t JOB = 0x00098136, OTHER = 0x00099848;
+	ScriptsOwed             owed;
+	owed.Owe(JOB, { 1, 1 }, true, 0, {});
+	const std::uint16_t taken[]{ 20 };
+	owed.Owe(JOB, { 1, 1 }, false, Protocol::RADIANT_INTRO_PRESTON, taken);  // its owner's script said Preston gave it
+	owed.Taken(OTHER, 20);                                                   // a quest whose script is owed nothing
+	CHECK(!owed.Waits(OTHER));
+	auto due = owed.Due(JOB, true, false);
+	REQUIRE(due.has_value());
+	CHECK(due->owned);
+	CHECK(due->intro == Protocol::RADIANT_INTRO_PRESTON);
+	CHECK(due->stages == std::vector<std::uint16_t>{ 20 });
+
+	owed.Owe(JOB, { 1, 1 }, true, Protocol::RADIANT_INTRO_PRESTON, taken);
+	owed.Owe(JOB, { 3, 4 }, false, Protocol::RADIANT_INTRO_RADIO, {});  // a third player's run of it
+	due = owed.Due(JOB, true, false);
+	REQUIRE(due.has_value());
+	CHECK((due->run == Run{ 3, 4 }));
+	CHECK(!due->owned);
+	CHECK(due->intro == Protocol::RADIANT_INTRO_RADIO);
+	CHECK(due->stages.empty());
+
+	owed.Owe(JOB, { 1, 2 }, true, 0, {});
+	owed.Forget(JOB);
+	CHECK(owed.Quests().empty());
 }
