@@ -2613,8 +2613,11 @@ story), is held while the host's run is on or the host's game has said the Castl
 session, as a siege waits for its fight far longer than a word or a live run is kept, until the host's game says otherwise
 or leaves). Held: its 150 is marked
 done without its fragment (QuestStageLayout::MarkDone), so neither its timer nor its 120 begins its fight, and the
-host's waves, copies of the host's runtime actors, are the only ones. Objective 30 is shown while the host's fight is
-on with the friend's player and the host's attackers' copies at the Castle, hidden when either leaves. When the host's
+host's waves are the only ones. They are placed actors out of TheCastleAttackersHoldingCell, the same ids in every game, so
+NpcSync mirrors them and Spawns never copies them. Objective 30 is shown while the host's fight is on with the friend's
+player and an attacker at the Castle (`AttackBook::IsAttacker`: a living NPC hostile to the player that any game of the
+session runs), hidden when either leaves. Counting only Spawns' copies had it follow a copied defender and a hatchling, and
+never a wave (rig, 2026-12-21). When the host's
 200 comes (defended, live or told over since), the friend's game completes 20 and hides 10 as 150 would have, and sets
 its own 200 with its fragment: its end stage, once, and from it its own Post scenes and its own 400 reward, once. A
 siege of its own that began before the host's word is left to run (never stopped mid-fight). A hold is let go (150
