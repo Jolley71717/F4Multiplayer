@@ -41,6 +41,9 @@ namespace StageRules
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
 	// names each one, so a row with the bit can be told for what it is (IsOwn; WhySkipped's log line).
+	// And what harms the player who chose it: the submarine's warhead set off on the player (MS02 7) and Tinker Tom's
+	// injection (DialogueRailroad 250). tools/questscan.ps1 -Harms lists every stage that places something on the player,
+	// kills or hurts them or casts on them, for a look at each new game version.
 	inline constexpr std::uint8_t kOwn = kPays;
 
 	// The game files the rules are for (where a quest's form comes from). The values are tools/questscan.cs's indexes
@@ -295,7 +298,8 @@ namespace StageRules
 		{ 0, 0x0229EE, 855, kMoves | kBridge, 1 },  // the ending's slides
 		{ 0, 0x0229F6, 0, kMoves, 20 },  // MS01
 		{ 0, 0x0229F6, 1050, 0, 50 },
-		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02: MS02Script.Freeze takes the controls
+		{ 0, 0x0229F7, 7, kOwn, 0 },  // MS02, each player's own: its script places the submarine's nuclear blast on the player (EXPL 0019C0D7: damage 100000, radius 19000, through walls)
+		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02Script.Freeze takes the controls
 		{ 0, 0x0229FC, 0, kDebug, 0 },  // MS07: a developer's quickstart (MoveTo TestMQ201PlayerMarker)
 		{ 0, 0x0229FC, 50, 0, 10 },
 		{ 0, 0x0229FC, 99, 0, 30 },
@@ -427,6 +431,7 @@ namespace StageRules
 		{ 0, 0x055BE4, 1, kDebug, 0 },  // [a quickstart]
 		{ 0, 0x055BE4, 1500, 0, 10 },  // MinVsInst
 		{ 0, 0x05BC93, 1, kDebug, 0 },  // [a quickstart]
+		{ 0, 0x05BC93, 250, kOwn, 0 },  // DialogueRailroad, each player's own: Tinker Tom's injection takes nine tenths of the player's health
 		{ 0, 0x05DDAB, 0, kMoves | kDebug, 20 },  // BoS100: MoveTo BoS00Start [a quickstart]
 		{ 0, 0x05DEE4, 0, kStory, 0 },  // Min01
 		{ 0, 0x05DEE4, 1, kStory, 0 },
@@ -1441,6 +1446,8 @@ namespace StageRules
 		std::uint16_t stage;
 	};
 	inline constexpr OwnStage OWN_STAGES[] = {
+		{ 0, 0x0229F7, 7 },  // MS02: a nuclear blast placed on the player, the submarine's warhead set off by their own choice
+		{ 0, 0x05BC93, 250 },  // DialogueRailroad: nine tenths of the player's health taken, their own injection
 		{ 3, 0x00CBD0, 20 }, { 3, 0x00CBD0, 21 }, { 3, 0x00CBD0, 22 }, { 3, 0x00CBD0, 23 }, { 3, 0x00CBD0, 24 }, { 3, 0x00CBD0, 25 }, { 3, 0x00CBD0, 26 }, { 3, 0x00CBD0, 27 },  // DLC04DialogueHubologists: the rads cast on the player in the extraction chair
 		{ 3, 0x00CBD0, 40 }, { 3, 0x00CBD0, 41 },  // the donation's objective shown
 		{ 3, 0x00CBD0, 50 }, { 3, 0x00CBD0, 51 }, { 3, 0x00CBD0, 52 }, { 3, 0x00CBD0, 53 }, { 3, 0x00CBD0, 54 }, { 3, 0x00CBD0, 55 }, { 3, 0x00CBD0, 56 }, { 3, 0x00CBD0, 57 },  // the rank's global and its bonus spell (50 the robes too), the objective completed
@@ -1455,6 +1462,13 @@ namespace StageRules
 			}
 		}
 		return false;
+	}
+
+	// Whether a row is a payment, something handed in that QuestRewards may share with the friends (their games mark such a
+	// stage done). An own stage has the same bit and is none: marked done in a friend's game, their own choice would be gone.
+	[[nodiscard]] constexpr bool IsPayment(const Rule& a_rule)
+	{
+		return (a_rule.flags & kPays) != 0 && !IsOwn(static_cast<File>(a_rule.file), a_rule.quest, a_rule.stage);
 	}
 
 	// Why a stage Judge skipped is not set, for the log ("QuestSync: not setting <quest> stage <n>: <this>"). A payment

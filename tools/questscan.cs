@@ -3249,6 +3249,8 @@ public static class RuleScan
     // (kPays) and no own stage: OwnStages lists it.
     class Own { public string Quest; public int From; public int To; public string What; }
     static readonly Own[] OWN = {
+        new Own { Quest = "MS02", From = 7, To = 7, What = "a nuclear blast placed on the player, the submarine's warhead set off by their own choice" },
+        new Own { Quest = "DialogueRailroad", From = 250, To = 250, What = "nine tenths of the player's health taken, their own injection" },
         new Own { Quest = "DLC04DialogueHubologists", From = 20, To = 27, What = "the rads cast on the player in the extraction chair" },
         new Own { Quest = "DLC04DialogueHubologists", From = 40, To = 41, What = "the donation's objective shown" },
         new Own { Quest = "DLC04DialogueHubologists", From = 50, To = 57, What = "the rank's global and its bonus spell (50 the robes too), the objective completed" },
@@ -6844,6 +6846,97 @@ public static class FactScan
                 foreach (var kv in GearScan.Ba2(Path.Combine(a_data, m.Ba2), want.Contains))
                     File.WriteAllBytes(Path.Combine(a_pexOut, Path.GetFileName(kv.Key)), kv.Value);
         }
+        return sb.ToString();
+    }
+}
+
+// Every quest stage that harms the player or puts something at them (-Harms): what is placed at the player (PlaceAtMe,
+// PlaceActorAtMe: an explosion, a hazard, creatures), what kills or damages them, and what is
+// cast on them or by them. Each stage is walked as -Moves walks it. One line per call:
+//   stage <file> <quest> <stage> <editor id> <shared> <call> <what> <by> <always|maybe>
+//   other <script.function> <call> <what>          (no stage reaches it: a trigger, a timer, a line of dialogue)
+// What it does not see is as -Moves.
+public static class HarmScan
+{
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+    static string Bare(string a_var) { var n = a_var.Replace("::", ""); return n.EndsWith("_var", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n; }
+
+    public class Call { public string Name; public string What; public GearScan.Instr At; }
+
+    // The variable or property a temp was last given before a_at (a layer's name, an effect's).
+    static string Source(GearScan.Func f, int a_at, string a_var)
+    {
+        var v = a_var;
+        for (int depth = 0; depth < 6 && v.StartsWith("::temp", StringComparison.OrdinalIgnoreCase); depth++)
+        {
+            string from = null;
+            for (int k = a_at - 1; k >= 0 && from == null; k--)
+            {
+                var i = f.Code[k];
+                if ((i.Op == 13 || i.Op == 14) && i.Args.Count > 1 && Is(i.Args[0], v)) { from = i.Args[1]; a_at = k; }
+                else if (i.Op == 28 && i.Args.Count > 2 && Is(i.Args[2], v)) { from = i.Args[0]; a_at = k; }
+                else if (i.Op == 25 && i.Args.Count > 2 && Is(i.Args[2], v)) return i.Args[0] + "." + i.Args[1] + "()";
+                else if (i.Op == 23 && i.Args.Count > 2 && Is(i.Args[2], v)) return Bare(Source(f, k, i.Args[1])) + "." + i.Args[0] + "()";
+            }
+            if (from == null) return v;
+            v = from;
+        }
+        return Bare(v);
+    }
+
+    static bool Player(string a_source) { return a_source.IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0; }
+
+    static readonly string[] ON_PLAYER = { "PlaceAtMe", "PlaceActorAtMe", "Kill", "KillEssential", "KillSilent", "DamageValue", "DamageObject", "ModValue", "SetValue", "StartCombat", "DoCombatSpellApply", "PushActorAway", "ApplyHavokImpulse", "EquipItem", "AddSpell", "AddPerk", "SendAssaultAlarm", "TrapSoul", "DispelAllSpells" };
+
+    public static List<Call> Calls(GearScan.Func f)
+    {
+        var list = new List<Call>();
+        for (int k = 0; k < f.Code.Count; k++)
+        {
+            var i = f.Code[k];
+            if (i.Op != 23 || i.Args.Count < 2) continue;
+            var name = i.Args[0];
+            var self = Source(f, k, i.Args[1]);
+            var args = string.Join(", ", i.Args.Skip(3).Select(a => Source(f, k, a)).ToArray());
+            if (ON_PLAYER.Any(n => Is(n, name)) && Player(self)) list.Add(new Call { Name = name, What = self + "(" + args + ")", At = i });
+            else if ((Is(name, "Cast") || Is(name, "RemoteCast") || Is(name, "Fire") || Is(name, "StartCombat") || Is(name, "PlaceAtMe") || Is(name, "MoveTo")) && i.Args.Skip(3).Any(a => Player(Source(f, k, a))) && !Player(self))
+                list.Add(new Call { Name = name + " at player", What = self + "(" + args + ")", At = i });
+        }
+        return list;
+    }
+
+    public static string Run(string data)
+    {
+        MoveScan.Load(data);
+        var sb = new StringBuilder();
+        var cache = new Dictionary<GearScan.Func, List<Call>>();
+        Func<GearScan.Func, List<Call>> calls = f => { List<Call> c; if (!cache.TryGetValue(f, out c)) cache[f] = c = Calls(f); return c; };
+        var reached = new HashSet<GearScan.Func>();
+        for (int file = 0; file < MoveScan.perFile.Count; file++)
+            foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id))
+                foreach (var st in MoveScan.Fragments(file, quest.Id).Keys.OrderBy(s => s))
+                {
+                    var lines = new Dictionary<string, bool>();
+                    var order = new List<string>();
+                    var walk = new MoveScan.Walk { Direct = code => null, Scenes = true, Once = true };
+                    walk.VisitIn = (f, code, q, sure, always) =>
+                    {
+                        reached.Add(f);
+                        foreach (var c in calls(f))
+                        {
+                            if (!code.Contains(c.At)) continue;
+                            var line = c.Name + "\t" + c.What + "\t" + f.Obj + "." + f.Name;
+                            bool s = sure(c.At), was;
+                            if (lines.TryGetValue(line, out was)) { lines[line] = was || s; continue; }
+                            lines[line] = s;
+                            order.Add(line);
+                        }
+                    };
+                    walk.Stage(file, quest, st);
+                    foreach (var l in order) sb.AppendLine(string.Format("stage\t{0}\t{1:X6}\t{2}\t{3}\t{4}\t{5}\t{6}", file, quest.Id & 0xFFFFFF, st, quest.Edid, QuestScan.Shared(quest, file), l, lines[l] ? "always" : "maybe"));
+                }
+        foreach (var f in MoveScan.AllFunctions().Where(f => !reached.Contains(f)).OrderBy(f => f.Obj + "." + f.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var c in calls(f)) sb.AppendLine("other\t" + f.Obj + "." + f.Name + "\t" + c.Name + "\t" + c.What);
         return sb.ToString();
     }
 }

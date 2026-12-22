@@ -4064,8 +4064,8 @@ namespace QuestSync
 				}
 				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
-				// reward (QuestRewards).
-				if (const auto rule = RuleFor(id, stage); rule && a_inSession) {
+				// reward (QuestRewards). A stage that is that player's own (kOwn, the same bit) is no payment.
+				if (const auto rule = RuleFor(id, stage); rule && StageRules::IsPayment(*rule) && a_inSession) {
 					QuestRewards::OnOwnStage(id, stage, rule->flags);
 				}
 				++reported;
