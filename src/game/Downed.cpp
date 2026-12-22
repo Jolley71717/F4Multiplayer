@@ -139,7 +139,7 @@ namespace Downed
 			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), ESSENTIAL_CONDITION.address()), "Downed: the IsEssential condition");
 			originalEssential = function->conditionFunction;  // set before the patch, so the hook never finds none
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&EssentialConditionHook));
-					}
+		}
 
 		// The longest the game's own essential down lasts with the game running: its time in a fight (fEssentialDeathTime)
 		// or out of one (fEssentialCompanionDeathTime), whichever is longer (DownRules::Self, a down a script keeps essential).
