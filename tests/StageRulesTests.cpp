@@ -1165,6 +1165,7 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 
 TEST("stage rules: a goal that can be done in any order is taken from a friend while it is open here, whatever goal was done first (OPEN_GOALS: the Grand Tour's flags)")
 {
+	using namespace StageRules;
 	const auto key = [](const OpenGoal& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage, a_row.objective }; };
 	CHECK(std::ranges::is_sorted(OPEN_GOALS, {}, key));
 	CHECK(std::ranges::adjacent_find(OPEN_GOALS, {}, key) == std::end(OPEN_GOALS));
