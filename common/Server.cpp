@@ -6099,12 +6099,13 @@ void Server::Run()
 		}
 		// Kept without a reporter: a WorldState (and so the session file) carries none, and a stage caught
 		// up from the session moves nobody along with whoever did it.
+		const bool earlier = stage->playerId == Protocol::QUEST_STAGE_EARLIER;
 		stage->playerId = 0;
 		questStages.push_back(*stage);
 		questStageKeys.insert(questKey(*stage));
 		// Who did it, stamped whatever the sender said: a stage that moves the player is only followed by a
-		// friend standing with the one who did it.
-		stage->playerId = a_player.id;
+		// friend standing with the one who did it. Nobody did an earlier one just now.
+		stage->playerId = earlier ? 0 : a_player.id;
 		++budgetOf(a_player).added[kQuestStages];
 		noteFill(kQuestStages, questStages.size());
 		touched();

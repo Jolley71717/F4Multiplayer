@@ -442,6 +442,9 @@ public static class QuestScan
     // The radiants (src/game/RadiantRules.h, by file and form ID in it) and QuestFilter.h's PER_GAME, once
     // SafeScan.Load has read them (null: not read). Quests shared by their type that no friend's stage is ever set on.
     public static HashSet<Tuple<int, uint>> Radiants;
+    // ... and those of them shared by their run (Share::kShared): their stages are set in a friend's game under the run,
+    // so -Hostile and -HostileActors walk them as they walk a shared quest's (HeldKind).
+    public static HashSet<Tuple<int, uint>> SharedRadiants;
     public static HashSet<Tuple<int, uint>> PerGame;
 
     // Whether a stage set in one game is set on this quest in a friend's: shared by its type, finale or dialogue quest
@@ -455,6 +458,14 @@ public static class QuestScan
         if (Radiants != null && Radiants.Contains(Tuple.Create(a_file, local))) return false;
         if (PerGame != null && PerGame.Contains(Tuple.Create(a_file, local))) return false;
         return true;
+    }
+
+    // How a quest whose stages the hostile hold judges reaches a friend's game: "shared (radiant)" for a job shared by its
+    // run, as Shared says for a quest that ReachesFriend, null for any other.
+    public static string HeldKind(GearScan.Quest q, int a_file)
+    {
+        if (SharedRadiants != null && SharedRadiants.Contains(Tuple.Create(a_file, q.Id & 0xFFFFFF))) return "shared (radiant)";
+        return ReachesFriend(q, a_file) ? Shared(q, a_file) : null;
     }
 
     public static string Shared(GearScan.Quest q, int a_file)
@@ -551,7 +562,19 @@ public static class QuestScan
 
 public static class CrossScan
 {
-    public static string Run(string data)
+    // The quest a property of the quest's scripts holds, by its value in the VMAD (pMQ03 of DialogueConcordArea is MQ102, which its
+    // name doesn't say), or null.
+    static Tuple<GearScan.Quest, int> ByValue(GearScan.Quest a_owner, string a_name, List<Dictionary<uint, GearScan.Quest>> a_perFile)
+    {
+        List<uint> ids; GearScan.Quest q;
+        if (!a_owner.Props.TryGetValue(a_name, out ids) || ids.Count != 1) return null;
+        int file = (int)(ids[0] >> 24);
+        return file < a_perFile.Count && a_perFile[file].TryGetValue(ids[0] & 0xFFFFFF, out q) ? Tuple.Create(q, file) : null;
+    }
+
+    // a_targets: src/game/StageTargets.h's rows instead (file, quest, stage, then the target's file, quest and stage), only those
+    // whose quest was found.
+    public static string Run(string data, bool a_targets = false)
     {
         var sb = new StringBuilder();
         var files = GearScan.MASTERS;
@@ -581,10 +604,11 @@ public static class CrossScan
                 // per stage: the own stages it sets, the other quests' stages it sets
                 var self = new Dictionary<int, List<int>>();
                 var other = new Dictionary<int, List<string>>();
+                var rows = new Dictionary<int, List<string>>();  // the same as StageTargets.h has them
                 foreach (var f in funcs)
                 {
                     int stage; if (!GearScan.StageOf(quest, f, out stage)) continue;
-                    if (!self.ContainsKey(stage)) { self[stage] = new List<int>(); other[stage] = new List<string>(); }
+                    if (!self.ContainsKey(stage)) { self[stage] = new List<int>(); other[stage] = new List<string>(); rows[stage] = new List<string>(); }
                     var kmy = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "self", "kmyQuest", "__temp" };
                     foreach (var i in f.Code)
                     {
@@ -593,18 +617,21 @@ public static class CrossScan
                         var val = i.Args.Count > 3 ? i.Args[3] : "?";
                         if (kmy.Contains(obj)) { int s; if (int.TryParse(val, out s)) self[stage].Add(s); continue; }
                         var n = obj.Replace("::", ""); if (n.EndsWith("_var")) n = n.Substring(0, n.Length - 4);
-                        Tuple<GearScan.Quest, int> t;
-                        if (!byEdid.TryGetValue(n, out t) && n.StartsWith("p")) byEdid.TryGetValue(n.Substring(1), out t);
+                        var t = ByValue(quest, n, perFile);
+                        if (t == null && !byEdid.TryGetValue(n, out t) && n.StartsWith("p")) byEdid.TryGetValue(n.Substring(1), out t);
                         if (t == null) { other[stage].Add(n + "(?) " + val); continue; }
-                        if (QuestScan.Shared(t.Item1, t.Item2) != "not shared") other[stage].Add(t.Item1.Edid + " " + val);
+                        if (QuestScan.Shared(t.Item1, t.Item2) == "not shared" || (t.Item1.Id & 0xFFFFFF) == (quest.Id & 0xFFFFFF) && t.Item2 == file) continue;
+                        other[stage].Add(t.Item1.Edid + " " + val);
+                        int to; if (int.TryParse(val, out to)) rows[stage].Add(string.Format("{0}, 0x{1:X6}, {2}", t.Item2, t.Item1.Id & 0xFFFFFF, to));
                     }
                 }
                 foreach (var st in self.Keys)
                 {
                     // follow its own quest's stages it sets
-                    var seen = new HashSet<int>(); var todo = new Stack<int>(); todo.Push(st); var hits = new List<string>();
-                    while (todo.Count > 0) { var s = todo.Pop(); if (!seen.Add(s) || !self.ContainsKey(s)) continue; hits.AddRange(other[s].Select(h => s == st ? h : h + " (via " + s + ")")); foreach (var n in self[s]) todo.Push(n); }
+                    var seen = new HashSet<int>(); var todo = new Stack<int>(); todo.Push(st); var hits = new List<string>(); var to = new SortedSet<string>();
+                    while (todo.Count > 0) { var s = todo.Pop(); if (!seen.Add(s) || !self.ContainsKey(s)) continue; to.UnionWith(rows[s]); hits.AddRange(other[s].Select(h => s == st ? h : h + " (via " + s + ")")); foreach (var n in self[s]) todo.Push(n); }
                     if (hits.Count == 0) continue;
+                    if (a_targets) { foreach (var r in to) lines.Add(string.Format("\t\t{{ {0}, 0x{1:X6}, {2,5}, {3} }},", file, quest.Id & 0xFFFFFF, st, r)); continue; }
                     lines.Add(string.Format("{0} {1:X6} {2,5} {3,-34} -> {4}", file, quest.Id & 0xFFFFFF, st, quest.Edid, string.Join("; ", hits.Distinct().ToArray())));
                 }
             }
@@ -788,7 +815,7 @@ public static class MoveScan
 
     static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
     static string Bare(string a_var) { var n = a_var.Replace("::", ""); return n.EndsWith("_var", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n; }
-    static bool Own(string a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
+    public static bool Own(string a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
 
     // The function a call of a_func on a script of type a_type runs (its own or a parent's, a_owner the script that has it), or null.
     public static GearScan.Func Find(string a_type, string a_func, out string a_owner)
@@ -3639,9 +3666,82 @@ public static class OrderScan
     }
 }
 
+// src/game/StageRules.h's OPEN_GOALS rows. Goals that can be done in any order: one stage shows several objectives at
+// once, each is closed by a stage of its own, and those stages all ask the same thing next, a count of the quest's own
+// script (DLC04MQ03's FlagCount) or the same next stage of the quest (BoS201B's 255), which goes on only once every
+// goal is done. A game that did the higher-numbered goal first is past the lower ones by its current stage, so a
+// friend's lower one was dropped as passed and the count never came out. A row is a stage which closes only goals of
+// such a group and shows none, below another such stage of the group which closes others and asks the same. A stage
+// which completes every objective or stops the quest is no goal's. Read from the fragments alone: what a script closes
+// elsewhere is not seen. Endings which exclude each other (MS01's reunion against its sale) ask nothing in common and
+// get no row, and neither do steps in order.
+public static class GoalScan
+{
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+    // The functions every quest has: calling one of them on itself is no count of the quest's own script.
+    static readonly HashSet<string> NATIVE = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "GetStage", "GetStageDone", "GetCurrentStageID", "IsStageDone", "IsRunning", "IsCompleted", "IsActive", "SetActive",
+        "Start", "IsStarting", "IsStopping", "IsStopped", "GetAlias", "IsObjectiveDisplayed", "IsObjectiveCompleted", "IsObjectiveFailed", "SetObjectiveSkipped", "UpdateCurrentInstanceGlobal", "StartTimer", "CancelTimer",
+        "RegisterForRemoteEvent", "UnregisterForRemoteEvent", "GetPropertyValue", "SetPropertyValue", "GotoState" };
+    class Goal { public int Stage; public SortedSet<int> Closes = new SortedSet<int>(); public SortedSet<int> Shows = new SortedSet<int>(); public HashSet<string> Asks = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public bool All; }
+
+    static Goal Read(int file, uint quest, int stage)
+    {
+        var goal = new Goal { Stage = stage };
+        foreach (var i in MoveScan.FragmentCode(file, quest, stage))
+        {
+            if (i.Op != 23 || i.Args.Count < 2 || !MoveScan.Own(i.Args[1])) continue;  // callmethod, on the quest itself
+            var name = i.Args[0];
+            int number = 0;
+            bool off = i.Args.Count > 4 && Is(i.Args[4], "False");
+            bool known = i.Args.Count > 3 && int.TryParse(i.Args[3], out number);
+            if (Is(name, "SetObjectiveCompleted") || Is(name, "SetObjectiveFailed")) { if (known && !off) goal.Closes.Add(number); }
+            else if (Is(name, "SetObjectiveDisplayed")) { if (known) (off ? goal.Closes : goal.Shows).Add(number); }
+            else if (Is(name, "CompleteAllObjectives") || Is(name, "FailAllObjectives") || Is(name, "Stop") || Is(name, "CompleteQuest")) goal.All = true;
+            else if (Is(name, "SetStage")) { if (known) goal.Asks.Add("stage " + number); }
+            else if (!NATIVE.Contains(name)) goal.Asks.Add(name);
+        }
+        return goal;
+    }
+
+    public static string Run(string data)
+    {
+        MoveScan.Load(data);
+        var sb = new StringBuilder();
+        int rows = 0, looked = 0;
+        var quests = new HashSet<string>();
+        for (int file = 0; file < MoveScan.perFile.Count; file++)
+            foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
+            {
+                var kind = QuestScan.Shared(quest, file);
+                bool radiant = QuestScan.Radiants != null && QuestScan.Radiants.Contains(Tuple.Create(file, quest.Id & 0xFFFFFF));
+                if (!radiant && (kind == "shared (dialogue)" || kind == "shared (silent)" || !QuestScan.ReachesFriend(quest, file))) continue;
+                looked++;
+                var goals = quest.StageIds.Distinct().OrderBy(s => s).Where(s => !RuleScan.IsQuickstart(file, quest, s)).Select(s => Read(file, quest.Id, s)).ToList();
+                var closing = goals.Where(g => !g.All && g.Shows.Count == 0 && g.Closes.Count > 0 && !quest.Startup.Contains(g.Stage)).ToList();
+                foreach (var goal in closing)
+                {
+                    // the first group, with the first higher stage of it that asks the same
+                    var found = goals.Where(g => g.Shows.Count > 1 && goal.Closes.IsSubsetOf(g.Shows)).SelectMany(g => closing.Where(o =>
+                        o.Stage > goal.Stage && o.Closes.IsSubsetOf(g.Shows) && !o.Closes.Overlaps(goal.Closes) && o.Asks.Overlaps(goal.Asks)).Select(o => Tuple.Create(g, o))).FirstOrDefault();
+                    if (found == null) continue;
+                    var asks = goal.Asks.Where(a => found.Item2.Asks.Contains(a)).OrderBy(a => a, StringComparer.Ordinal).First();
+                    foreach (var objective in goal.Closes)
+                    {
+                        sb.AppendLine(string.Format("\t\t{{ {0}, 0x{1:X6}, {2}, {3} }},  // {4}: shown with others by {5}; {6} may come first, both ask {7}", file, quest.Id & 0xFFFFFF, goal.Stage, objective, quest.Edid,
+                            found.Item1.Stage, found.Item2.Stage, asks));
+                        rows++;
+                    }
+                    quests.Add(quest.Edid);
+                }
+            }
+        sb.AppendLine(string.Format("# {0} rows in {1} quests, of {2} looked at (a friend's stage set on them, stages in order)", rows, quests.Count, looked));
+        return sb.ToString();
+    }
+}
+
 // The rows of src/game/StageRules.h's HOSTILE: every stage of every quest a friend's stage is set on (shared by its type,
-// a finale, a dialogue quest, and with SafeScan loaded QuestFilter.h's SAFE and SILENT; radiants and PER_GAME quests are
-// never set here) that makes the player a faction's enemy, itself or through what it calls and sets (SafeScan.StageHostile,
+// a finale, a dialogue quest, and with SafeScan loaded QuestFilter.h's SAFE and SILENT and the jobs shared by their run,
+// RadiantRules.h's Share::kShared; PER_GAME quests and the other radiants are never set here) that makes the player a faction's enemy, itself or through what it calls and sets (SafeScan.StageHostile,
 // walked as -Moves walks: its fragment, the script functions it calls, the stages it sets or starts of any quest), with
 // the faction: the property its script names (SafeScan.HostileFaction), resolved to a form ID in the VMAD of the quest
 // whose fragment or script makes the call (the last quest the chain names, else the stage's own; GearScan.Quest.Props),
@@ -3806,8 +3906,8 @@ public static class HostileScan
         {
             foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
             {
-                var shared = QuestScan.Shared(quest, file);
-                if (shared == "not shared" || !QuestScan.ReachesFriend(quest, file)) continue;
+                var shared = QuestScan.HeldKind(quest, file);
+                if (shared == null) continue;
                 bool first = true, firstDismissal = true;
                 foreach (var stage in MoveScan.Fragments(file, quest.Id).Keys.OrderBy(k => k))
                 {
@@ -4187,8 +4287,8 @@ public static class ActorScan
         {
             foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
             {
-                var shared = QuestScan.Shared(quest, file);
-                if (shared == "not shared" || !QuestScan.ReachesFriend(quest, file)) continue;
+                var shared = QuestScan.HeldKind(quest, file);
+                if (shared == null) continue;
                 bool first = true;
                 foreach (var stage in MoveScan.Fragments(file, quest.Id).Keys.OrderBy(k => k))
                 {
@@ -5298,6 +5398,8 @@ public static class SafeScan
         runsOnce = Table(a_questFilter, "RUNS_ONCE");
         dataPath = data;
         QuestScan.Radiants = radiants;
+        QuestScan.SharedRadiants = new HashSet<Tuple<int, uint>>(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(a_radiantRules), "Entry\\{\\s*(\\d),\\s*0x([0-9A-Fa-f]+),\\s*\"\\w+\",\\s*Share::kShared")
+            .Cast<System.Text.RegularExpressions.Match>().Select(m => Tuple.Create(int.Parse(m.Groups[1].Value), Convert.ToUInt32(m.Groups[2].Value, 16) & 0xFFFFFF)));
         QuestScan.PerGame = perGame;
         var denied = Table(a_questFilter, "DENIED");
         var verdicts = new SortedDictionary<Tuple<int, uint>, string>();

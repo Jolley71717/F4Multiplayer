@@ -310,3 +310,52 @@ TEST("held controls: three players, the friend stays past 4 min; the held one is
 	CHECK(cat.gave.empty());
 	CHECK(!cat.taken);
 }
+
+TEST("held controls: a test a fight ends gives them back without its stage, and a long talk later sets nothing")
+{
+	// Ben is in Covenant's test when Ann, beside him, turns the town (90). The fight ends his scene, whose end unlocks him, and
+	// the test's own 175 never comes. A talk of his later can have the movement off too.
+	const auto fought = [] {
+		Game ben;
+		ben.session = { { 1, "Ann" }, { 3, "Cat" } };
+		ben.Hear(File::kFallout4, MS17, 150, 1, true, true);
+		ben.playing = { MS17 };
+		ben.Play(30s);
+		ben.playing.clear();
+		ben.taken = false;  // the scene's end fragment
+		return ben;
+	};
+	for (const bool annStays : { true, false }) {
+		auto ben = fought();
+		if (!annStays) {
+			ben.session.erase(1);
+		}
+		ben.Play(HeldControls::FREE_FOR + 1s);
+		ben.taken = true;  // a talk that has it off, or a script's own lock
+		ben.Play(20min);
+		CHECK(ben.gave.empty());
+		CHECK(!ben.Done(MS17, 175));
+	}
+	// The same after a load, when whose stage took them isn't known any more.
+	auto loaded = fought();
+	loaded.watch.Clear();
+	loaded.Play(HeldControls::FREE_FOR + 1s);
+	loaded.taken = true;
+	loaded.Play(20min);
+	CHECK(loaded.gave.empty());
+	// A moment able to move is no end of it: the script that takes them can run a little after its stage reads done.
+	Game late;
+	late.done[{ MS17, 150 }] = true;
+	late.Play(3s);
+	late.taken = true;
+	late.Play(HeldControls::NOBODY_FOR + 1s);
+	CHECK(late.gave.size() == 1);
+	// And a scene that ends without giving them back is still made up for.
+	Game stuck;
+	stuck.Set(File::kFallout4, MS17, 150);
+	stuck.playing = { MS17 };
+	stuck.Play(30s);
+	stuck.playing.clear();
+	stuck.Play(HeldControls::NOBODY_FOR + 1s);
+	CHECK(!stuck.taken);
+}

@@ -388,6 +388,21 @@ namespace RE
 	};
 	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
 
+	// The head of BGSStoryTeller (one, pointer +30E88B8, ID 4796298; its lists under the spin lock +326CB98, ID 4800802).
+	// Only the lists read so far, so not its whole size. For reading only. Plugin: src/game/QuestStart.cpp.
+	struct BGSStoryTellerHead_F4MP
+	{
+		std::byte           pad00[0x40];  // 00
+		BSTArray<TESQuest*> starting;     // 40 quests begun and not done with (+7FF280, ID 2214209 adds; +8011F0, ID 2214231 sends their init event and takes them out)
+		BSTArray<TESQuest*> running;      // 58 quests whose start is done (+8011F0 adds; +7FF4E0, ID 2214211 takes out those no longer enabled)
+		std::byte           pad70[0x18];  // 70
+		BSTArray<TESQuest*> stopping;     // 88 quests looked at by +7FF4E0 until their stop is done
+	};
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, starting) == 0x40);
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, running) == 0x58);
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, stopping) == 0x88);
+	static_assert(sizeof(BGSStoryTellerHead_F4MP) == 0xA0);
+
 	// Overlays BSInputEnableManager, what is on and off for the player's input. CommonLibF4's class names the same fields, but
 	// compiles with everything from +110 to +12F 4 bytes too low (an empty singleton base, then members that need only
 	// 4-byte alignment). Plugin: src/game/InputLayersLayout.h.

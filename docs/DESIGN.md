@@ -2156,7 +2156,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   100) switch the job's timeout on only for an owned settlement (`SetTimeOutStatus`; the script's `DailyUpdate` then
   fails the job once `timeoutDays` have passed), the refusal (90; MinRecruit02's 85) lowers an owned settlement's
   happiness modifier by 10, and the success (400) raises it by 10 (another settlement's is set to 0). A friend's run
-  is started here with no story event, so the handler never runs: right after the start, before the owner's stages
+  is started here with no story event, so the handler never runs: before the owner's stages
   are set here (their fragments run here as each is set), `startsOwned` is set as the handler would have, from this
   game's own workbench (`RadiantSync`'s `SetStartsOwned`, `RadiantRules::OWNED_*`; `net status`:
   `radiants: ... startsOwnedSet=`; the log says which way). Each game's timeout is its own: for a settlement the
@@ -2164,7 +2164,18 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   is shared as any stage of the run is. Nothing reads `startsOwned` in the jobs for a settlement that is the
   player's already (MinRadiantOwned*, whose scripts extend this one: the write changes nothing there) nor in Far
   Harbor's two (`DLC03:WorkshopRadiantOwnedScript`: not written). `scriptvars <job> MinRecruitQuestScript
-  startsOwned timeoutActive` reads both in either game. Not seen in a game.
+  startsOwned timeoutActive` reads both in either game.
+  *When the script can be written.* The game resets the scripts of a quest that can run again a moment after its start:
+  it promotes the quest's references first, then sends the init event, whose handler queues the reset, and only then
+  runs the script's own events. What was written as the start returned was therefore lost (the rig read `startsOwned`
+  false one to two seconds after it was set, 2026-11-16). So this and `PrestonIntroOn` below are written once the script
+  is ready (`QuestStartRules::ScriptsReady`: no longer in the story teller's list of quests it is starting, or its flag 0x80 set, and no reset mark on the script object, bit 0 of its lock word at +18),
+  and the job's stages wait in QuestSync until then (`RadiantRules::ScriptsOwed`, `StageLog::Wait::kScript`). After ten
+  seconds of play they are written all the same, with a warning that names what was missing. `net status`: `scriptsOwed=
+  scriptsLate=`. A start-up stage done would not do as the sign: 31 of the 32 jobs with
+  this script have one, Feeding the Troops (BoSR05) has none. The first form read the mark from the wrong word
+  (`constructed`, always set), so every job came through by the time limit (the rig, 2026-12-22). The settlers' size of a held attack goes
+  with the same reset and is raised again as the script reads ready. Not yet seen in a game with the right word.
   The handler also keeps how the job was given, from the event's first value: `PrestonIntroOn` (Preston offers it) or
   `RadioIntroOn` (Radio Freedom sends the player). `PrestonIntroOn` is read by the job's daily update (a job not taken
   yet shuts itself down after its days unless Preston is to offer it), by its end (`FinishQuest`: Preston's next job
@@ -4598,7 +4609,7 @@ A few stages take the player's controls with an input layer and a later stage of
 cures nothing: the save keeps the layers (its global data 9, written at +16692C0 and read back at +16696C0). Set beside
 the friend who did it, the taking stage took our player's controls too, and the giving one was judged as a mover, so it
 was skipped for a player who was no longer near, or who joined after it. tools/questscan.ps1 -HoldRows writes the pairs
-(HOLDS) from the scripts, and names every such stage that nothing gives back. Three rules:
+(HOLDS) from the scripts, and names every such stage that nothing gives back. Four rules:
 
 - Where the taking stage is done here, the giving one is set, live or caught up, near or far (`Situation::gives`). None
   of the giving stages moves the player. A player who joins again already stuck is freed by the session's stage, even with later stages of the
@@ -4611,6 +4622,11 @@ was skipped for a player who was no longer near, or who joined after it. tools/q
   reported as any stage, so two things can come early for that friend. Covenant's gate opens during their test (MS17 180), and
   a terminal entry of Faraday's shows (DLC03MQ03 300). Their scene still ends as usual, since the game runs a stage that isn't
   done yet after a later one (TESQuest::SetStage, +66B550).
+- A player who could move for 10 s of play with the taking stage done (`FREE_FOR`) has been given them back without the stage:
+  Covenant's test ended by a fight (MS17 90) unlocks in its end fragment, and 175 never comes. What has the movement off later is
+  something else. Scripts of doctors and rides do that, so does the robot workbench, and a talk can (+BB0430, ID 2227152, as a scene's
+  action makes someone its speaker). Slag's talk had the movement on when read (scene 00133D1E, one reading 25 s in, rig 2026-12-22), and the
+  callers don't say which talks keep it off. Without this, a minute of any of them set 175 and opened the gate.
 - A stage that takes and is never followed by a giving one is the player's own (kOwn): MS02 17, whose script's UnFreeze
   nothing calls. So is BoS202 30, which makes the vertibird's passenger a ghost without fast travel until their own
   flight ends: a friend who followed by the teleport key has no flight to end it.
@@ -4747,6 +4763,14 @@ DN053's 60 disables him and only its 45 kills him (MQ206's end starts DN053, whi
 DiMA's memories, the Institute's teleport (MQ206's), MQ00 and the factions' background starters, whose stages were never
 reported and have never been read for a friend's game.
 
+Goals done in any order: some quests show several objectives at once, each closed by a stage of its own, and go on when
+all are done (the Grand Tour's five flags, DLC04MQ03 110 to 510). The numbers are no order there. A game that did a
+higher-numbered goal first dropped a friend's lower one as passed, and its count never came out. StageRules::OPEN_GOALS
+(generated, `tools/questscan.ps1 -Safe -Goals`) lists such stages with the objective each closes, and QuestSync's
+IsSettled takes a friend's one while the quest runs and that objective is still open here. Closed here in any way, the
+friend's stage is passed as before. Only goals which ask the same count or next stage get a row, so endings that exclude
+each other get none. Not seen in a game.
+
 The memory's stages go one way: from the game whose player went in to the others, never back. In a friend's game MQ203
 runs because the friend's 100 started it, so its stages' scripts start that game's own copies of the memory's scenes
 (Amari's voice-over, IntroDone, InitializeAllScenes, each memory's MakeMemoryVisible), with nobody in them, and those set
@@ -4861,7 +4885,83 @@ host's event). With a dedicated server no game hosts, so no timer stage crosses 
 tools/questscan.ps1 -Safe reads the table: a stage a friend's game never sets never counts as stopping the quest early
 (StopsEarly).
 
+### A catch-up keeps the story's order (StageLog::Queue::Poll, src/game/StageTargets.h)
+
+The host's story goes to a joiner quest by quest, in the order the game holds its quests, not in the order it was played.
+Some stages set a stage of another quest (StageRules::SETS_ANOTHER), and a quest's stages only move forward, so one of
+those set too early takes the other quest past stages still waiting, whose scripts then never run. The queue already held
+such a stage back until its own quest's stages were the oldest waiting. That is right for live play and wrong for a
+catch-up. DialogueConcordArea (000179F3) comes before Out of Time (0001CC2A). Its 5 sets Out of Time's 89 and its 200 sets
+the 200 that stops it. A joiner at 25 went to 89 and then to the end. 30 to 88 were dropped, 65 among them, which
+completes objective 20, and 90 on waited for good on a stopped quest (live play on 0.30.0, 2026-12-14).
+
+StageTargets.h says what each such stage sets (tools/questscan.ps1 -Safe -SetsOther -Targets). However it came, a stage
+now also waits while anything it sets, directly or through what that sets, would pass stages still waiting of that quest.
+A quest that takes no stages now doesn't count, since it may wait for good. While a stage waits this way it holds up no
+other. When every stage left would pass another quest's, the one that would lose the fewest goes, the oldest of those. What it sets
+itself isn't lost. The log says so where any is, so nothing waits for good. tests/CatchUpOrderTests.cpp runs the rule over the whole table.
+
+A save already broken this way has Out of Time stopped and never completed, so it stands in the Pip-Boy as an open quest for
+good. The host's catch-up comes again at each join. Stopping the quest ran its last stage (1000), so the session's stages all
+count as passed and are not queued. Those never done here are kept (StageLog::StoppedShort), and QuestSync's CompleteStopped
+completes the quest once (`completequest`), with its own XP, if its completing stage is among them. The skipped scripts are not
+run, since setting a stage would start the quest over. Its goal stays unticked under the finished quest: the game's own setter
+does nothing on a quest that isn't running. Which quests get this is read from their data (StageLog::StoppedAs): a run-once
+main quest that can't fail, with one completing stage, which this game went past. In the game and its add-ons that is Out of
+Time alone. Any other may have ended here on purpose, by a faction's kick-out or another ending, and is left as it is, with a line in the log.
+
+### A quest the host starts late reaches friends whole (StageLog::HostStarts)
+
+Stages are reported only once the player has started the quest, which the game shows by the first objective. What the
+game did in a quest before that is not told, except for the last 60 s (StageLog::Unstarted), which holds the stages of the
+talk that starts it (Vault 81's intercom). That keeps out what the game moves on by itself in the background, and it stays.
+
+It also lost stages the host's player had played. Sanctuary (0005DEE4) shows its first objective at 1000, long after its 100
+(the settlers join the workshop) and its 230 (Preston's talk over), which its people's lines ask for. A friend in the
+session got them only with the host's next catch-up, after a load or a new session, since a catch-up sends every stage
+done of a started quest. Now the first time the host's player has a quest started that the last catch-up lacked, all of
+its stages go, as that next catch-up would send them. They are reported as done earlier (Protocol::QUEST_STAGE_EARLIER), as the
+host's catch-up is, and the server relays them with no player. So a friend's game takes them as it takes the session's list,
+with the same holds, in order and ahead of the stage that started the quest, and no reward goes out for them. Stages that move the player are left out. A quest a friend's stage
+started here stays as it was. The friend's game runs each stage's script, so a scene an early stage starts begins there and
+is ended by the stage that ended it, as in any catch-up.
+
+### A step done moments after a friend's (StageLog::QuickSteps)
+
+A stage seen done here within 3 s of a friend's stage of the same quest being set here is most often that stage's script
+going on. Every game does that by itself, so it was never reported (SCRIPT_REACTION_WINDOW). But a player who did their own
+next step in those 3 s was taken for it as well, and the friends never got that step (found by specs/tla's
+`QuestStage_Quick`). Such a stage is now held for 5 s, and the friends tell which it was: the game the stage came from ran
+the same script and reports what it set. It is reported if no friend has it by then. It isn't where the friends have a
+stage past the one set here (their script went another way, or their play went on), nor where a scene of the quest played
+here in between, since this game's copy of a scene can end long before theirs. Those two stay as they were, so an own step
+that falls there is still lost. Stages done while one is held wait behind it. A stage the script
+set in this game alone, by a condition true only here, is reported as this player's, as one set after the 3 s always was.
+
+### A joiner ahead of the session (StageLog::FirstReports)
+
+A joiner's progress before joining stays theirs. But their next stage of such a quest was set in every friend's game, which
+took those past the stages between, whose scripts then never ran there (found by specs/tla's `QuestStage_Ahead`). So the
+first stage a joiner reports of a quest in a session is reported with the stages done below it in their game, in order. The
+session's own stages are left out, and a game takes those its quest isn't past. Left out are quests whose stages are no
+steps in order (dialogue, silent), companions' own quests and stages that move the player, and no reward goes out for them.
+They are reported as done earlier (Protocol::QUEST_STAGE_EARLIER), so a friend's game holds them as it holds a catch-up.
+
+### A lower stage a friend did after a higher one (StageLog::PlayedBack)
+
+A quest's stages mostly only move forward, so a friend's stage below the quest's current one is taken for passed. GOES_BACK
+and SETS_AFTER hold the exceptions the game's data shows. Where a line, a scene or a trigger sets a lower stage later, no
+table has it, and the friends' games never ran its script. The reports themselves say so: a game reports its stages as it
+does them, so a live stage below one the same player reported earlier was done after it. It is then taken here as well, if
+the quest runs here and is no further than theirs was. A stage relayed with no player was done earlier and only told now, so it says
+nothing of the order. A goal of OPEN_GOALS whose objectives are closed
+here stays passed even so, since this game settled it its own way. Nothing is added on the wire. The session's list names no player, so
+a late joiner who is already past the stage still doesn't get it. One who isn't gets both, in ascending order.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
+
+The jobs shared by their run (RadiantRules, Share::kShared) are held the same way. Their stages pass through the same judge, and the
+scan reads their scripts too. Out of the Fire's 450 waits for the boss room's people, its 457 for Jake, and Colette's 210 for Colette.
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on
 the player as its fight begins: 318 rows of 265 stages over every shared quest, generated by tools/questscan.ps1
@@ -4967,6 +5067,44 @@ The rows: a scan of every quest's alias scripts for the boarding scripts that ac
 The Vertibird Signal's rides are a misc quest, every game's own. More of the class (a shared quest's scene that waits on
 the player and sets a stage) is found the same way: scenes whose phase conditions read the player (IsPlayerRiding, a
 trigger, a distance) and the stages those phases or the scene's end set. No protocol change: each game decides alone.
+
+### A friend fights the people our player is talking to (src/game/TalkFight.h, QuestSync.cpp)
+
+Friends' stages wait while our player is in a talk, however long its menu stays open (SceneHold). Slag's talk in the Saugus
+Ironworks (DN121, scene 00133D1E) can only be answered, not left, and a friend who shot Slag beside our player fought the whole
+room (450) while in our game it stood by and talked on. After the talk the stage could wait on as well, because "the friend is
+near" counted for 30 s only (LIVE_FOR).
+
+Now the friend who did a live stage is remembered for as long as it waits here (`TalkFight::Doers`, by player id, forgotten as they
+leave), and a stage that turns people on the player is judged by where they are as it is set: in the session, on their feet, within
+NEAR_FRIEND, and not at the other end of our player's own teleport. Beside them it is set, as a live one is, however long it waited.
+Otherwise, and for a stage caught up with (nobody is named), the hostile hold is as it was. A stage that also moves the player keeps
+the 30 s and its offer.
+
+The stage goes through the talk when all of this has held for 2 s: it belongs to the quest of the scene our player is in, it turns
+a living person of that scene on the player (a HOSTILE faction they are in, or a HOSTILE_ACTORS row that names them), that
+person's fight ends or pauses the scene by the scene's own record, and the friend who did it is beside our player. The quest's
+earlier waiting stages go with it, in order, unless one of them moves the player or waits for a reason of its own. No other
+quest's talk is touched.
+
+The mod doesn't end the talk. The game does, by the scene's own record: each actor of a scene has Death, Combat and Dialogue
+"Pause" and "End" (BGSScene::actorProgressionFlags; Slag's three have Death End and Combat End). An actor that starts to fight marks
+its scene to end (+CCFD30, ID 2231078; +6374D0, ID 2206844), the scene's update queues its end fragment, lets its actors go and
+closes the talk (+636620, ID 2206836; +BB0720, ID 2227155, which drops the talk's input layer and closes the menu), and the dialogue
+camera leaves on its own update once the player has no scene (+82E9E0, ID 2214872, calls +D5FD30, ID 2232981). A controls lock a
+quest's script took is given back by the scene's end fragment, which runs because the scene ends the game's way (Covenant's test
+scene). Setting the stage first keeps the order of a game played alone, and the end fragments read it: Eddie Winter's talk starts
+Nick's scene unless 240 is done. Scene.Stop, which sets the same mark, is only the net: a person of the talk is hostile to our player and
+the talk still holds them 5 s after the stage, up to 3 times. If nobody of it is hostile, the talk goes on.
+A quest that also takes the controls (HOLDS) ends the same way: of the five, only MS07c and MS17 have such a talk and such a stage.
+The stop ends a scene and GiveControlsBack sets a stage, so neither does the other's work: Covenant's test unlocks in its end
+fragment, and if it did not, its 175 is set after 60 s, or 4 min with the friend here.
+
+What a talk's end sets is this player's own progress, so a stage of that quest seen done within 3 s of the end is reported, although
+a friend's stage was set just before (SCRIPT_REACTION_WINDOW). The choice the player had not made is lost, as it is in a game
+played alone. Read in the game's data: 520 player talks of 81 quests with such a stage have a person whose fight ends them, 35 pause,
+and 100 have neither and are left alone. No stage found that only such a talk can set and that a shared quest needs later without
+the friend's game having it: what is left is payments and choices that are each player's own.
 
 ### A scene another game's NPCs play is stopped here (src/game/ForeignScene.h, Dialogue.cpp)
 
@@ -8603,7 +8741,9 @@ dev commands), with three vanilla crops, a placed crop, water pump, bed and smal
   can't produce now: food base 2.00, damage -2.00 (four unassigned crops at 0.5), water base 3.00 (the pump needs no
   worker), beds base 1.00 damage -1.00 (unassigned), power base 3.00. So it is the engine, not a script, that zeroes
   an unassigned crop: its `CanProduceForWorkshop` condition, summed over the pieces, gave exactly the workbench's
-  numbers for every kind (`wsres sum`).
+  numbers for every kind (`wsres sum`). In the engine: the recount (+386240, ID 2194984) adds each piece's base value to the
+  workbench's base whatever the piece's state (+3B5670, ID 2195481), then takes it off by the damage modifier if the
+  piece can't produce (+3868C0, ID 2194986, which the condition function +59D610, ID 2203798, asks too).
 - It leaves the permanent and temporary modifiers alone: +5 food (permanent) and +3 water (temporary) came through
   the recount, a workshop mode visit and a piece placed and linked.
 - The Pip-Boy's workshop data (`PipboyDataManager::workshopData`) and the workshop scripts (`GetValue`: the daily
@@ -8616,7 +8756,8 @@ dev commands), with three vanilla crops, a placed crop, water pump, bed and smal
 **What is sent.** Each game tracks its own pieces that count for anything (made at runtime, linked to one of its
 workbenches as a workshop item, standing, no copy; `TrackOwnResources` every 2 s) and polls them once a second
 (`ResourceMirror::Reporter`): each one's value of each kind if the engine's test says it produces now, else nothing,
-as its own recount counts it. A change goes at once, all of them every 30 s and to a joiner, a piece whose cell isn't
+as its own recount counts it. Beds are the exception (`ResourceMirror::NEEDS_PRODUCE`): a settlement's beds are read from
+the base alone, which holds every bed, so a bed goes by its base value whether anyone is assigned to it or not. A change goes at once, all of them every 30 s and to a joiner, a piece whose cell isn't
 loaded as last sent. A piece that is no longer one of ours (scrapped, or disabled, deleted or unlinked with no scrap
 report, which a script may do) goes once as counting for nothing, so the friend's total leaves it out though its copy
 stays. The reports go reliably; one the full send queue refuses goes again at the next poll as its piece counts then
@@ -8678,7 +8819,8 @@ writes the permanent one, the recount the base and damage). What it added it alo
   game sets the modifier back at all (if it does, the take-off is never needed).
 
 Not beds: a modifier on beds would show in the scripts' `GetValue` as beds the settlement doesn't have in the Pip-Boy
-or in the daily update's count. They are sent and kept, and put on no workbench (`ResourceMirror::APPLIED`).
+or in the daily update's count. They are sent and kept, and put on no workbench (`ResourceMirror::APPLIED`). Only the
+settlement goals read them (below).
 
 **A settlement's quest objectives** (src/game/WorkshopObjectives.h, QuestSync's `KeepWorkshopObjectives`). Sanctuary's
 "build beds, water, food and defense" (Min01 1000, 1200, 1300, 1400) and Nuka-World's outposts (DLC04MQ04 300, 310, 320)
@@ -8707,12 +8849,46 @@ gets there first meets it for everyone; nothing is added to any count, so the se
 update stay each game's own, the reason beds aren't mirrored. Counting a friend's beds where the objective reads them
 was the other way, and isn't possible without the base value, which those read too. Limits: a rollback still shows
 "Build beds 1/5" for a moment before it is completed again; in a session where each game builds its own pieces, beds
-count per builder (three of the host's and two of a friend's meet nothing; five of either meet it for both); out of a
+count per builder in each game's own count (the next paragraphs add them up); out of a
 session the game's own count is vanilla's again. Not kept: the objectives whose done stage completes them and that never
 roll back (the attacks' defense, MinRadiantOwned06/07, RRR04, the Castle's): the stage settles those in every game; the
 uncounted ones (no target global: Min03's artillery, MinRecruit06, MQ206's parts), which nothing takes back; and Far
 Harbor's DLC03FarHarborS01Defend 0, whose done stage, the attack's start, its 150 sets too when the attack comes before
 the defense is built. The rig repro is tools/rig/repro/sanctuary-beds.sh.
+
+**How far along a settlement goal reads** (src/game/GoalCounts.h, src/game/SettlementGoals.cpp). The rule above settles a goal
+once it is met. Before that each game showed its own count, so at the host's Sanctuary the host read 60% where a friend read
+0%. Now the percent global (`percentComplete`, what the objective's text shows) is the session's in every game:
+
+- At a settlement whose figures the host's game tells ("The host's settlement figures"), the host's count over the goal's
+  target. Elsewhere each game's own rating with friends' pieces: their food, water, defense and power are on our workbench
+  already, their beds are added here and nowhere else, slept in or not, as the goal's own script counts ours. No friend's piece there leaves the game's own percent alone.
+- A goal whose done stage is done reads 100 in every game. Sturges' lines after the beds, the water and the food wait for it
+  (`GetGlobalValue` of the percent, at least 100), and a friend who only took the stage never had them.
+- The count global is never written. `UpdateWorkshopObjectivesSpecific` does nothing while the game's own rating equals it, so
+  our percent stands until that game's own rating changes. Then the script writes its own percent and the next look (once a
+  second) puts the session's back.
+- When the session's count is at the target and no game has set the done stage for 10 s (three players with two beds each, or
+  a host whose quest isn't at the goal), the quest's own script object is called to set it, as the counting script would.
+  Never for a radiant, whose stages are its run's owner's (RadiantSync).
+- The game's own percent goes back before every save, when the link drops or the session ends, and when the settlement's
+  figures go. A goal already met keeps its 100, as it keeps its stage. A quest's saved text can still hold the session's
+  percent, so the text is brought up to date once after each load (`Quest.UpdateCurrentInstanceGlobal`).
+- The script can set the very percent on loan (its own beds come up to the session's count). The count global tells that: when it
+  has moved, the game's own percent is worked out from it by the script's own formula before it goes back.
+- The put-back before a load can run on the load's own thread beside a late frame, so one lock covers each look and its write,
+  and no look writes once a save or load has begun (`SaveLoadHold`).
+
+The goals are read from the running quests' own scripts (a `WorkshopObjectives` array of the game's structs, the workbench by
+the `Alias_Workshop` or `Workshop` property), so another mod's quest is one too. A goal that names no done stage is left alone:
+the script's struct reads 0 for a missing one, and none of the game's own goals has stage 0. Limits: a goal whose target is worked out
+in play from the game's own settlement (the Minutemen's food, water and power jobs, told by a target that isn't the
+plugin's) keeps each game's own percent at the host's settlement, since the host's target isn't told. The happiness of
+Nuka-World's outposts isn't a count of pieces and shows no percent. A game whose own save has enough pieces at the host's settlement still
+meets the goal for everyone. Dev command `goals` (`own` is this game's rating, `friends` what friends' pieces add, `session` the count gone by). The rig plan is
+tools/rig/plans/1106.plan. On the rig (2026-12-22) both games read the same percent with the shared workshop on. With it off
+the friend read 0% for the host's beds 1 to 4, because a bed nobody was assigned to was sent as no bed. That is
+fixed, and the same run passed on the rig later that day (beds-own.plan).
 
 Trade-offs and limits:
 
@@ -8731,7 +8907,7 @@ Trade-offs and limits:
 On the rig (2026-11-04, Sanctuary, both directions, pieces placed with `wsreport place` and linked with `wslink`):
 the host's water pump (3) and small generator (3) showed in the VM's game as temporary +3 water and +3 power on its
 workbench and as Water 3 and PowerGenerated 3 in its Pip-Boy; the host's unassigned crop and bed (the engine says they
-don't produce) added nothing; the host scrapping the pump took the VM's water to 0 within 3 s. The VM's pump and
+don't produce) added nothing (such a bed is sent since 0.35.0, and still put on no workbench); the host scrapping the pump took the VM's water to 0 within 3 s. The VM's pump and
 generator did the same in the host's game (Pip-Boy Water 6, PowerGenerated 6: its own 3 and 3, and the VM's). Saves
 in session on both took the values off for the save and put them back; loading those saves in session showed them
 again once the copies were found, and out of session showed none (temporary 0 for every kind). The VM leaving took the

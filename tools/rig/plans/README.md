@@ -130,6 +130,10 @@ go back to the cell. A plan's header says which quests it uses up. A crash loses
 
 ### A bot in the session
 
+A bot sends the session's form numbers and doesn't translate a game's. They are the same for the base game's forms only. For an
+add-on's or a mod's quest, start a bot that listens, set a stage in a game, and take the number it heard:
+`log SQ bot:Ear 'quest stage: ([0-9a-f]+) 510'`, then `bot start Rig --quest $SQ:110` (three-flag.plan).
+
 `bot start Rig --quest 00022A02:410 --quest 00022A02:310 --quest-gap 8` adds a third player. The runner starts `F4MPBot.exe`,
 answers the host's "Waiting to join" question in the game's own menu, and goes on once the bot is in. A bot that never gets in,
 or that ends by itself later, is a RIG and never a pass.
