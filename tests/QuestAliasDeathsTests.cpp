@@ -10,6 +10,7 @@
 #include "game/QuestAliasDeaths.h"
 
 #include <cstring>
+#include <limits>
 
 using namespace TestServer;
 
@@ -530,4 +531,227 @@ TEST("quest alias deaths: the host's own stay its own after the server restarts"
 		JoinAs(f, 2, "Bob", 0xB0B);
 		CHECK(LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01 });
 	}
+}
+
+// ---- a creature that died without being shared (kReportQuestAliasDeath) ----------------------------------------------
+
+namespace
+{
+	// A game's word that its creature of a_key died with no spawn to say so, near the fight's place unless said.
+	std::vector<std::uint8_t> DiedUnshared(Key a_key, std::uint32_t a_spawnId = 0, float a_x = 1000.0f, float a_y = 2000.0f)
+	{
+		return Protocol::Encode(Protocol::QuestAliasDeath{ a_key, a_spawnId, a_x, a_y, 100.0f });
+	}
+
+	// The owners told of a_ref, in order.
+	std::vector<std::uint32_t> OwnersOf(const std::vector<std::vector<std::uint8_t>>& a_packets, std::uint32_t a_ref)
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& list : Decoded(a_packets, MT::kActorOwners, [](auto a_data) { return Protocol::DecodeOwners(a_data); })) {
+			for (const auto& entry : list) {
+				if (entry.refId == a_ref) {
+					out.push_back(entry.playerId);
+				}
+			}
+		}
+		return out;
+	}
+}
+
+TEST("quest alias deaths: a death nothing else tells is reported, one the session's own word caused never is")
+{
+	using QuestAliasDeaths::Fallen;
+	using QuestAliasDeaths::Reports;
+	using QuestAliasDeaths::ToReport;
+	CHECK(Reports(Fallen{ .inSession = true }));
+	CHECK(!Reports(Fallen{}));  // no session to tell
+	CHECK(!Reports(Fallen{ .inSession = true, .held = true }));  // killed here because it is on the list: never told back
+	CHECK(!Reports(Fallen{ .inSession = true, .killedForReport = true }));
+	CHECK(!Reports(Fallen{ .inSession = true, .shared = true }));  // its spawn's death says it
+	CHECK(!Reports(Fallen{ .inSession = true, .friends = true }));  // a friend's spawn it stands for
+
+	// Under the alias it would have been shared by (the lowest of its keys), and only when that one is judged.
+	CHECK(ToReport(Of(MOLERAT01, DN119_FLAGS)) == MOLERAT01);
+	CHECK(!ToReport(Of(MOLERAT01, REPEATABLE_FLAGS)));
+	CHECK(!ToReport({}));
+	const std::vector<Held> two{ { MIRELURK26, true }, { MOLERAT01, true } };
+	CHECK(ToReport(two) == MOLERAT01);
+	const std::vector<Held> lowestNotJudged{ { MIRELURK26, true }, { MOLERAT01, false } };
+	CHECK(!ToReport(lowestNotJudged));
+}
+
+TEST("quest alias deaths: an unshared death reads back, and one of no plugin's quest, no spawn's id, no place or a wrong length is refused")
+{
+	const Protocol::QuestAliasDeath sent{ MOLERAT01, SPAWN, 1000.0f, 2000.0f, 100.0f };
+	const auto                      packet = Protocol::Encode(sent);
+	const auto                      read = Protocol::DecodeQuestAliasDeath(packet);
+	REQUIRE(read);
+	CHECK(*read == sent);
+	CHECK(Protocol::DecodeQuestAliasDeath(DiedUnshared(MOLERAT01)).has_value());  // never reported as a spawn
+	auto longer = packet;
+	longer.push_back(0);
+	CHECK(!Protocol::DecodeQuestAliasDeath(longer));
+	CHECK(!Protocol::DecodeQuestAliasDeath(std::span{ packet }.first(packet.size() - 1)));
+	CHECK(!Protocol::DecodeQuestAliasDeath(DiedUnshared({ 0xFF000001, 1 })));
+	CHECK(!Protocol::DecodeQuestAliasDeath(DiedUnshared({ 0, 1 })));
+	CHECK(!Protocol::DecodeQuestAliasDeath(DiedUnshared(MOLERAT01, 0x0001A2B3)));  // a plugin's reference is no spawn
+	CHECK(!Protocol::DecodeQuestAliasDeath(DiedUnshared(MOLERAT01, 0, std::numeric_limits<float>::infinity())));
+}
+
+TEST("quest alias deaths: a friend's one-shot kill of a creature nobody shared holds for a third player who joins after the fight")
+{
+	Fixture f{ Hosted() };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, At(1, 1500.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, 1000.0f, 2000.0f));
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(2, DiedUnshared(MOLERAT01));  // dead before it turned hostile: never a spawn
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT01 });
+	CHECK(LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01 });
+
+	JoinAs(f, 3, "Carol", 0xCA7);
+	const auto toCarol = LastList(Received(f, 3));
+	REQUIRE(toCarol);
+	CHECK(*toCarol == std::vector<Key>{ MOLERAT01 });
+	// Her game's catch-up makes the molerat anew: killed there, not shared. The one still alive is a fight's as before.
+	Book carol;
+	carol.Heard(*toCarol);
+	CHECK(carol.Judge(Of(MOLERAT01, DN119_FLAGS)) == Verdict::kHold);
+	CHECK(carol.Judge(Of(MOLERAT02, DN119_FLAGS)) == Verdict::kShare);
+
+	// The same said twice changes nothing, and a respawn of the fight, shared, takes it off for everyone.
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(2, DiedUnshared(MOLERAT01));
+	CHECK(Lists(Received(f, 1)).empty());
+	f.fake->Deliver(2, Report(Molerat(SPAWN, 3)));
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{});
+}
+
+TEST("quest alias deaths: a creature past its player's share of spawns is refused, and its death still holds for a joiner")
+{
+	Fixture f;
+	f.HoldClock();
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, 1500.0f, 2000.0f));
+	for (std::uint32_t i = 0; i < Protocol::MAX_SPAWNS_PER_PLAYER; ++i) {
+		f.fake->Deliver(1, Report(Molerat(0xFF100000 + i, 0, 0)));
+	}
+	f.Advance(std::chrono::seconds(5));  // the pace allows another: only the room is missing
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	CHECK(OwnersOf(Received(f, 1), SPAWN) == std::vector<std::uint32_t>{ 0 });  // refused: no room
+
+	f.fake->Deliver(1, DiedUnshared(MOLERAT01, SPAWN));
+	CHECK(LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01 });
+	JoinAs(f, 3, "Carol");
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{ MOLERAT01 });
+}
+
+TEST("quest alias deaths: a creature that died before its game heard the server's answer ends as a spawn in every game")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, 1500.0f, 2000.0f));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	f.fake->Deliver(1, DiedUnshared(MOLERAT01, SPAWN));  // granted by now, which her game had not heard
+	const auto toBob = Received(f, 2);
+	const auto owners = OwnersOf(toBob, SPAWN);
+	REQUIRE(!owners.empty());
+	CHECK(owners.back() == 0);  // his copy of it is over
+	CHECK(LastList(toBob) == std::vector<Key>{ MOLERAT01 });
+	CHECK(Decoded(toBob, MT::kActorDied, [](auto a_data) { return Protocol::DecodeActorDeath(a_data); }).size() == 1);
+	JoinAs(f, 3, "Carol");
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{ MOLERAT01 });
+}
+
+TEST("quest alias deaths: an unshared death doesn't count while another game's live spawn of that alias stands")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, 1500.0f, 2000.0f));
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	Sync(f, 1);
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(2, DiedUnshared(MOLERAT01));
+	f.fake->Deliver(2, DiedUnshared(MOLERAT01, SPAWN));  // nor by naming hers
+	Sync(f, 2);
+	const auto toCarol = Received(f, 3);
+	CHECK(Lists(toCarol).empty());
+	CHECK(OwnersOf(toCarol, SPAWN).empty());  // hers lives on
+	f.fake->Deliver(1, Died(SPAWN));
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{ MOLERAT01 });
+}
+
+TEST("quest alias deaths: the host's own unshared kill, seen by no friend, isn't told to its game, and one a friend stood near is")
+{
+	Fixture f{ Hosted() };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob", 0xB0B);
+	JoinAs(f, 3, "Carol", 0xCA7);
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, FAR_AWAY, 0.0f));
+	f.fake->Deliver(3, At(1, FAR_AWAY, 0.0f));
+	Sync(f, 2);
+	Sync(f, 3);
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, DiedUnshared(MOLERAT01));
+	CHECK(LastList(Received(f, 3)) == std::vector<Key>{ MOLERAT01 });
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{});
+
+	f.fake->Deliver(3, At(2, 1500.0f, 2000.0f));  // Carol comes to the fight
+	Sync(f, 3);
+	f.fake->Deliver(1, DiedUnshared(MOLERAT02));
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{ MOLERAT02 });
+	CHECK((LastList(Received(f, 2)) == std::vector<Key>{ MOLERAT01, MOLERAT02 }));
+}
+
+TEST("quest alias deaths: a player's unshared deaths far from them, or past their share of the list, are refused, and a friend's still count")
+{
+	Fixture f;
+	f.HoldClock();
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	f.fake->Deliver(2, At(1, 1000.0f, 2000.0f));
+	Sync(f, 1);
+	Sync(f, 2);
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, DiedUnshared(MOLERAT01, 0, FAR_AWAY, 0.0f));
+	CHECK(Lists(Received(f, 3)).empty());
+
+	// One quest after another, at a pace the budget of deaths allows: a quarter of the list, and no more.
+	constexpr std::uint32_t SHARE = Protocol::MAX_QUEST_ALIAS_DEATHS / 4;
+	for (std::uint32_t i = 0; i < SHARE + 5; ++i) {
+		f.fake->Deliver(1, DiedUnshared({ 0x00100000 + i, 1 }));
+		f.Advance(std::chrono::milliseconds(500));
+	}
+	Sync(f, 1);
+	auto list = LastList(Received(f, 3));
+	REQUIRE(list);
+	CHECK(list->size() == SHARE);
+	f.fake->Deliver(2, DiedUnshared(MOLERAT01));
+	list = LastList(Received(f, 3));
+	REQUIRE(list);
+	CHECK(list->size() == SHARE + 1);
+	CHECK(list->back() == MOLERAT01);
+
+	// Said over and over in one moment, two in turn: no more than the budget of deaths is passed on to the others.
+	f.Advance(std::chrono::seconds(30));
+	Clear(f, { 3 });
+	for (int i = 0; i < 90; ++i) {
+		f.fake->Deliver(2, DiedUnshared(i % 2 ? MOLERAT01 : MOLERAT02));
+	}
+	Sync(f, 2);
+	CHECK(Lists(Received(f, 3)).size() <= 60);
 }
