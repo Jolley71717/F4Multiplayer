@@ -19,8 +19,10 @@ dev net connect 127.0.0.1:$PORT
 wait until server 's game is asked for the plan of quest mods' 60 -- a server with no game asks ours
 wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- and gets the plan
 set STORY 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
+set STORYLOW 'quests edid:F4MPTestStory' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) F4MPTestStory '
 bot kay --seconds 900
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- the friend who stays has it from the server
+log SSTORY bot:kay 'story plan [0-9]+: ([0-9a-f]{1,2}0*$STORYLOW) with' -- a bot sends the session's numbers, which may differ from this game's
 
 step late
 need game
@@ -28,9 +30,9 @@ dev console coc DmndValentines01
 wait 12
 dev net leave -- away until it joins again
 wait 5
-bot max --quest $STORY:90
+bot max --quest $SSTORY:90
 wait 10
-bot lee --quest $STORY:95
+bot lee --quest $SSTORY:95
 wait 10
 dev net connect 127.0.0.1:$PORT
 wait until game 'the script of [0-9A-F]{8} stage 90 came to its end, kept off our player' 150 -- the loop ended too
@@ -51,9 +53,9 @@ dev console coc DmndValentines01
 wait 12
 dev net leave -- away again: a stage with three entries, of which the game refuses the first and the last
 wait 5
-bot ned --quest $STORY:96
+bot ned --quest $SSTORY:96
 wait 10
-bot ola --quest $STORY:97
+bot ola --quest $SSTORY:97
 wait 10
 dev net connect 127.0.0.1:$PORT
 wait until game 'entry 2 of [0-9A-F]{8} stage 96 is done, and another.s script still runs, kept off our player' 90 -- the last one's end says nothing of the second
@@ -69,7 +71,7 @@ expect reply 'faderMenu=false'
 
 step after
 need game
-bot ann --quest $STORY:98
+bot ann --quest $SSTORY:98
 wait 45
 dev status
 expect reply 'cell=0002A728' -- and the next live move takes our player along
