@@ -231,6 +231,12 @@ namespace SettlerRequests
 		bool pieceKnown = false;      // the piece is a reference of the host's game, neither deleted nor disabled
 		bool pieceOfBench = false;    // ...one of that workbench's own pieces (no copy of a friend's, not the bench)
 		bool assignable = false;      // ...a bed, or something a settler works at (the script assigns nothing else)
+		bool scripted = false;        // ...carrying the workshop's object script (WorkshopObjectScript or one extending it):
+		                              // the script's assignment takes no other piece
+		bool registered = false;      // ...that script holding a workbench's number (workshopID): AssignActorToObject
+		                              // leaves a piece still at -1 unassigned, and says nothing
+		bool playerAssignable = false;  // ...and its bAllowPlayerAssignment: the game's own command refuses a piece the data
+		                                // marks off-limits (Mama Murphy's chair, a store's counter, the Castle's transmitter)
 	};
 
 	// Why the host's game refuses the request, or nothing: it assigns. In this order.
@@ -251,7 +257,7 @@ namespace SettlerRequests
 		if (!a_facts.pieceKnown || !a_facts.pieceOfBench) {
 			return Why::kNoSuchPiece;
 		}
-		if (!a_facts.assignable) {
+		if (!a_facts.assignable || !a_facts.scripted || !a_facts.registered || !a_facts.playerAssignable) {
 			return Why::kNotAssignable;
 		}
 		return std::nullopt;

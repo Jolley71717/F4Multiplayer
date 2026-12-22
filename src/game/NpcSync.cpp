@@ -11,6 +11,7 @@
 #include "game/CreatureGait.h"
 #include "game/EffectHold.h"
 #include "game/EffectWatch.h"
+#include "game/CompanionRules.h"
 #include "game/Companions.h"
 #include "game/Dialogue.h"
 #include "game/EnableParents.h"
@@ -24,6 +25,7 @@
 #include "game/HandOffClaim.h"
 #include "game/Hud.h"
 #include "game/LinkedTargets.h"
+#include "game/LoadingNotice.h"
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
 #include "game/MirrorGait.h"
@@ -123,12 +125,15 @@ namespace NpcSync
 			// Let go to its own AI (UpdateMirrors: the owner's copy silent, far or elsewhere) since then: when it is mirrored
 			// again, how far it walked off meanwhile is the jump its owner's next state puts it through (snapBacks).
 			std::optional<Clock::time_point> fellBackAt;
-			// Held still at its owner's last state since then (UpdateMirrors: the owner's game silent, stopped by a menu;
-			// NpcPlace::WhileSilent), until their states come back or the hold runs out.
+			// Held still at its owner's last state since then (UpdateMirrors: the owner's game silent, stopped by a menu or
+			// loading; NpcPlace::WhileSilent), until their states come back or the hold runs out.
 			std::optional<Clock::time_point> heldAt;
-			// While held: when its owner's status last named a menu that stops their game. Once it no longer does, the
-			// hold lasts NpcPlace::RESUME_GRACE past this (the status can land before the states it is followed by).
+			// While held: when its owner's status last named a menu that stops their game, or their game was last loading
+			// (their notice, LoadingNotice.h). Once neither holds, the hold lasts NpcPlace::RESUME_GRACE past this (the status,
+			// or the state that ends the load, can land before the NPC states that follow it).
 			std::optional<Clock::time_point> stoppedSeenAt;
+			// What stopped the owner's game as the hold began, for its logs: "stopped by a menu", "loading (a load door)".
+			std::string heldFor;
 			// Its spell on its own AI is counted and logged (NoteFallback): once a spell, whether or not it was ever
 			// mirrored. One never mirrored (the owner's copy far or elsewhere from its first state on) was let go silently,
 			// so a copy left standing where it was showed in no log line and no counter.
@@ -143,9 +148,15 @@ namespace NpcSync
 			Puppets::GaitGraph graph;  // which locomotion graph it has (Puppets::GaitGraphOf), asked again while it had none
 			Clock::time_point  ranSince{};  // when the server gave it to us (FriendlyHandOff::SETTLED)
 			AmbushShare::Seat  seat;        // the ambush furniture it lay in at the last look (WatchSeats)
+			// Our companion waiting where our player left it, its 3D unloaded here: kept, and said standing at its last state
+			// (CompanionRules::KeepsUnloaded, Standing).
+			std::optional<Protocol::ActorState> lastState;  // the last state sent while it was loaded
+			bool                                leftWaiting = false;
+			Clock::time_point                   standingSentAt{};
 		};
 
 		std::uint32_t localId = 0;
+		std::uint32_t waitingKept = 0;  // our companions kept, waiting, after their 3D unloaded here (KeepWaiting)
 
 		std::unordered_map<std::uint32_t, std::uint32_t>     owners;     // NPC -> player (absent = nobody)
 		NpcClaims::Book                                      claimBook;  // claims awaiting an answer, companion claims refused, and what our hits asked for
@@ -190,6 +201,7 @@ namespace NpcSync
 		// how many holds, how many ran out (their statuses stopped coming, or a fight began, so let go after all), and the longest.
 		std::uint32_t                                        holds = 0;
 		std::uint32_t                                        holdsRanOut = 0;
+		std::uint32_t                                        holdsForLoad = 0;  // holds for an owner whose game is loading (their notice)
 		float                                                holdMax = 0.0f;
 		// Who runs each NPC and how often that changes (NpcHands.h): each change restarts its AI somewhere.
 		NpcHands::Book                                       hands;
@@ -455,7 +467,10 @@ namespace NpcSync
 		// Frames our game made (0xFF......), shared as spawns (FrameShare::SharesMade, Spawns::ShareFrame), by their ids here.
 		constexpr std::size_t                        MAX_MADE_SEEN = 64;  // standing ones looked at, and our player's own kept, at most
 		std::unordered_set<std::uint32_t>            standingMade;        // found standing, loaded, by the last walk
-		std::unordered_set<std::uint32_t>            usedMade;            // our player got into or out of, or had left last
+		std::unordered_set<std::uint32_t>            usedMade;            // our player got into or out of, had left last, or put a piece on
+		// Containers our game made that our player put something into, as the event said it (OnPlayerPutInMade), for the next scan.
+		std::mutex                                   putInMadeLock;
+		std::vector<std::uint32_t>                   putInMade;
 		std::uint32_t                                wornFrame = 0;    // the frame our player was in at the last scan (0: none)
 		struct SentFrame
 		{
@@ -496,6 +511,38 @@ namespace NpcSync
 			}
 			const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 			return actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D() && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor) ? actor : nullptr;
+		}
+
+		// The game's wait for a companion (FollowersScript.FollowerWait, read off the game's scripts): its FollowerState
+		// actor value set to the global iFollower_Com_Wait. FollowerState is one of the engine's own actor values, made in
+		// code (+6F9400 ID 2209707 registers it at index 0x88; the ActorValueInfo it makes, +6FD1E0 ID 2209711, takes the
+		// form id 700 past its index), so its id is the same in every game; the global is Fallout4.esm's, read as it is.
+		constexpr std::uint32_t FOLLOWER_STATE_AV = 0x00000344;
+		constexpr std::uint32_t FOLLOWER_WAIT_GLOBAL = 0x0002A107;  // iFollower_Com_Wait
+
+		// Our companion, told to wait, whose 3D unloaded here as our player walked off (CompanionRules::KeepsUnloaded): kept
+		// ours to run rather than released, said standing where its last state had it (SendOwnedStates), so a friend's game
+		// near it neither claims it as nobody's nor lets its copy run its own AI, and it stays put there too. The NPC itself
+		// is read (not its 3D): an unloaded persistent reference keeps its actor values and factions, and the Actor's
+		// GetActorValue (+CC93D0 ID 2230980) reads the stored value whether or not it has a process (it uses the process's
+		// cache only when there is one).
+		bool KeepWaiting(std::uint32_t a_id, Owned& a_track)
+		{
+			static const auto followerState = RE::TESForm::GetFormByID<RE::ActorValueInfo>(FOLLOWER_STATE_AV);
+			static const auto waitGlobal = RE::TESForm::GetFormByID<RE::TESGlobal>(FOLLOWER_WAIT_GLOBAL);
+			const auto        local = LocalId(a_id);
+			const auto        actor = local != 0 && !Protocol::IsSpawnRef(a_id) ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+			const bool        usable = actor && !actor->IsDeleted() && !actor->IsDisabled() && !actor->IsDead(false) && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor);
+			const float       state = usable && followerState ? static_cast<RE::ActorValueOwner*>(actor)->GetActorValue(*followerState) : -1.0f;
+			const bool        keep = usable && waitGlobal && CompanionRules::KeepsUnloaded(IsOurCompanion(actor), state, waitGlobal->value, true, a_track.lastState.has_value());
+			if (keep && !a_track.leftWaiting) {
+				++waitingKept;
+				REX::INFO("NpcSync: our companion {:08X} waits where our player left it, its 3D unloaded here: still ours to run, said standing there ({} such so far)", a_id, waitingKept);
+			} else if (!keep && a_track.leftWaiting) {
+				REX::INFO("NpcSync: our companion {:08X}, kept waiting while unloaded, no longer waits here (told to follow, dismissed, or gone): let go", a_id);
+			}
+			a_track.leftWaiting = keep;
+			return keep;
 		}
 
 		// NPCs we can share: loaded, alive, from a plugin file, and not a player or a stand-in.
@@ -688,7 +735,7 @@ namespace NpcSync
 				if (!info.state || std::pair{ info.state->cell, info.state->worldspace } != space) {
 					continue;
 				}
-				if (PauseHandOff::Stopped(info.menu) || handOffBook.BackedOff(a_id, info.id)) {
+				if (PauseHandOff::Stopped(info.menu, info.loading) || handOffBook.BackedOff(a_id, info.id)) {
 					continue;
 				}
 				const float theirs = at.GetDistance(RE::NiPoint3{ info.state->x, info.state->y, info.state->z });
@@ -932,9 +979,9 @@ namespace NpcSync
 					continue;
 				}
 				if (!offers) {
-					friends.push_back({ RemoteEdits::SpotOf(*info.state), info.menu });
+					friends.push_back({ RemoteEdits::SpotOf(*info.state), info.menu, info.loading });
 				}
-				friendsNear.push_back({ { .at = RemoteEdits::SpotOf(*info.state), .menu = info.menu, .id = info.id }, info.actor });
+				friendsNear.push_back({ { .at = RemoteEdits::SpotOf(*info.state), .menu = info.menu, .loading = info.loading, .id = info.id }, info.actor });
 			}
 			std::unordered_set<std::uint32_t> loaded;
 			std::vector<Protocol::ActorClaim> claims;
@@ -1026,6 +1073,15 @@ namespace NpcSync
 							friendlyOff.push_back({ id, beside });
 						} else if (!offers && PauseHandOff::Decide(stoppedFor, PauseFactsOf(actor, id, a_now), friends) == PauseHandOff::Why::kRelease) {
 							pausedOff.push_back(id);
+						} else if (offers) {
+							// Our companion now, run here already for another reason (talked to before the recruit): claimed again
+							// as a companion, once, so no friend's talk or hit takes it over (NpcClaims::Book::Offer).
+							const bool essential = WorldSync::IsEssential(actor);
+							if (const auto reason = claimBook.Offer(id, owner, localId, IsOurCompanion(actor), WorldSync::MayClaim(id, essential), a_now)) {
+								claims.push_back({ id, *reason, essential });
+								REX::INFO("NpcSync: {:08X}, which our game runs, is our companion now: claimed as one, so a friend's talk or hit can't take it over ({} such so far)", id,
+									claimBook.CompanionUpgrades());
+							}
 						}
 						continue;
 					}
@@ -1101,6 +1157,10 @@ namespace NpcSync
 						++it;
 						continue;
 					}
+					if (KeepWaiting(it->first, it->second)) {
+						++it;
+						continue;
+					}
 					hold.Forget(it->first);
 					released.push_back(it->first);
 					letGoAt[it->first] = a_now;
@@ -1115,6 +1175,12 @@ namespace NpcSync
 			}
 
 			SendList(claims, [](const std::vector<Protocol::ActorClaim>& a) { return Protocol::Encode(a); }, true);
+			// What each one lost here since our last report of it goes ahead of the release, while the server still has us
+			// running it and passes it on: after it, our game shares it no more (a friend's grenade dealt as our player went
+			// through a door was lost so: specs/tla/NpcBlow.tla, NpcBlow_ReleaseWear).
+			for (auto& packet : WorldSync::LastWords(released)) {
+				outgoing.push_back({ std::move(packet), true });
+			}
 			SendList(released, [](const std::vector<std::uint32_t>& a) { return Protocol::EncodeRelease(a); }, true);
 		}
 
@@ -1242,6 +1308,14 @@ namespace NpcSync
 					// A power armor frame we run: its state goes among the NPCs' when it is due (FrameShare::Due).
 					if (auto state = FrameState(id, a_now)) {
 						states.push_back(*state);
+					} else if ((track.leftWaiting || KeepWaiting(id, track)) && track.lastState && a_now - track.standingSentAt >= CompanionRules::STANDING_EVERY) {
+						// Asked here too, the moment its 3D goes: the claim pass asks only once it leaves the high process list (`loaded`),
+						// which can be seconds later, and a friend's copy left NpcPlace::LOST_AFTER (3 s) without a state runs its own AI
+						// (rig 2026-12-19: 7.7 s from the last state to the first standing one).
+						// Our companion waiting where our player left it (KeepWaiting): standing there, said often enough that
+						// the friends' copies never go a NpcPlace::LOST_AFTER without a state.
+						track.standingSentAt = a_now;
+						states.push_back(CompanionRules::Standing(*track.lastState, Protocol::SentMs(FrameClock::StampAt(a_now))));
 					}
 					continue;
 				}
@@ -1317,6 +1391,8 @@ namespace NpcSync
 				// left out of this send: friends' games refuse a whole list for one such state, every NPC's in it with it.
 				if (state.IsFinite()) {
 					states.push_back(state);
+					track.lastState = state;
+					track.leftWaiting = false;  // loaded here again: its own states go
 				}
 			}
 			fastNpcs = fast;
@@ -2325,6 +2401,27 @@ namespace NpcSync
 				}
 			}
 			wornFrame = wornId;
+			// One our game made is shared as our player begins to get into it, not only once they are out: friends' games need a
+			// copy of it standing there for the stand-in to climb into.
+			if (const auto entered = Equipment::FrameEntered(player)) {
+				const auto made = MadeFrameRef(entered->GetFormID());
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(made->GetFormID()).second) {
+					REX::INFO("NpcSync: our player gets into frame {:08X}, made in our game; it is shared as a spawn until they are in", made->GetFormID());
+				}
+			}
+			// One our game made that our player put a piece on is theirs as well, so its pieces show in friends' games
+			// (FrameKit.h). Only putting on counts. Taking a piece off a stranger's frame met in the world leaves it a stranger's.
+			std::vector<std::uint32_t> putIn;
+			{
+				std::scoped_lock l{ putInMadeLock };
+				putIn.swap(putInMade);
+			}
+			for (const auto local : putIn) {
+				const auto made = MadeFrameRef(local);
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(local).second) {
+					REX::INFO("NpcSync: our player put a piece on frame {:08X}, made in our game; it is shared as a spawn while it stands", local);
+				}
+			}
 			ShareMade(a_loaded);
 
 			std::unordered_set<std::uint32_t> candidates = standingFrames;
@@ -2703,35 +2800,51 @@ namespace NpcSync
 		}
 
 		// Whether a hand-off that came back from a player unclaimed is no strike against them (HandOffClaim::Book::Ours):
-		// their status names a menu that stops their game now (it claims nothing meanwhile), or they are gone. A game that
-		// is loading is not told apart from one that runs (no status says so): the two strikes are for that.
+		// their status names a menu that stops their game now, or their game is loading (their notice): it claims nothing
+		// meanwhile. Or they are gone. A load a game from before 0.33.0 makes is not told apart from a game that runs: the
+		// two strikes are for that.
 		bool ClaimExcused(std::uint32_t a_player)
 		{
 			for (const auto& info : RemotePlayers::List()) {
 				if (info.id == a_player) {
-					return PauseHandOff::Stopped(info.menu);
+					return PauseHandOff::Stopped(info.menu, info.loading);
 				}
 			}
 			return true;
 		}
 
-		// Whether the owner's status names a menu that stops their game (PauseHandOff::Stopped): their world stands still.
+		// Whether the owner's game is stopped (PauseHandOff::Stopped): their status names a menu that stops it, or it is
+		// loading (their notice, LoadingNotice.h). Their world stands still.
 		bool OwnerStopped(std::uint32_t a_owner)
 		{
 			for (const auto& info : RemotePlayers::List()) {
 				if (info.id == a_owner) {
-					return PauseHandOff::Stopped(info.menu);
+					return PauseHandOff::Stopped(info.menu, info.loading);
 				}
 			}
 			return false;
 		}
 
-		// Each friend's menu as their status names it, and when their latest status came, read once a frame for every copy
-		// gone silent (RemotePlayers::List copies the list).
+		// What stops the owner's game, for the logs: "loading (a load door)", "stopped by a menu", or "running".
+		std::string HowStopped(std::uint32_t a_owner)
+		{
+			for (const auto& info : RemotePlayers::List()) {
+				if (info.id == a_owner) {
+					return info.loading                    ? std::format("loading ({})", LoadingNotice::KindName(info.loadingKind))
+					       : PauseHandOff::Stopped(info.menu) ? std::string{ "stopped by a menu" }
+														   : std::string{ "running" };
+				}
+			}
+			return "gone";
+		}
+
+		// Each friend's menu as their status names it, whether their game is loading (their notice), and when their latest
+		// status came, read once a frame for every copy gone silent (RemotePlayers::List copies the list).
 		struct OwnerMenu
 		{
 			std::uint32_t     id = 0;
-			bool              stopped = false;  // the menu stops their game (PauseHandOff::Stopped)
+			bool              stopped = false;  // the menu or a load stops their game (PauseHandOff::Stopped)
+			bool              loading = false;  // their game is loading: no status comes meanwhile, and the notice runs out at LoadingNotice::LIMIT
 			Clock::time_point statusAt{};
 		};
 
@@ -2739,7 +2852,7 @@ namespace NpcSync
 		{
 			std::vector<OwnerMenu> menus;
 			for (const auto& info : RemotePlayers::List()) {
-				menus.push_back({ info.id, PauseHandOff::Stopped(info.menu), info.statusAt });
+				menus.push_back({ info.id, PauseHandOff::Stopped(info.menu, info.loading), info.loading, info.statusAt });
 			}
 			return menus;
 		}
@@ -2759,9 +2872,14 @@ namespace NpcSync
 				return;
 			}
 			a_mirror.heldAt = a_now;
+			a_mirror.heldFor = HowStopped(a_owner);
 			++holds;
-			if (MoveSync::Loggable(holds)) {
-				REX::INFO("NpcSync: {:08X} is held still: player {}'s copy is silent and their game stopped by a menu ({} holds so far)", a_id, a_owner, holds);
+			// A load's holds are counted and logged on their own too: a few doors would otherwise go unlogged after the menus.
+			const bool forLoad = a_mirror.heldFor.starts_with("loading");
+			holdsForLoad += forLoad;
+			if (MoveSync::Loggable(holds) || (forLoad && MoveSync::Loggable(holdsForLoad))) {
+				REX::INFO("NpcSync: {:08X} is held still: player {}'s copy is silent and their game {} ({} holds so far, {} for a load)", a_id, a_owner, a_mirror.heldFor, holds,
+					holdsForLoad);
 			}
 		}
 
@@ -2774,14 +2892,16 @@ namespace NpcSync
 			a_mirror.stoppedSeenAt.reset();
 			holdMax = (std::max)(holdMax, held);
 			holdsRanOut += a_ranOut;
-			if (MoveSync::Loggable(holds)) {
-				REX::INFO("NpcSync: {:08X} was held still {:.1f} s while player {}'s game was stopped by a menu; {} (the longest hold {:.1f} s, {} ran out)",
-					a_id, held, a_owner, a_ranOut ? "let go to its own AI after all" : "mirrored again", holdMax, holdsRanOut);
+			const bool forLoad = a_mirror.heldFor.starts_with("loading");
+			if (MoveSync::Loggable(holds) || (forLoad && MoveSync::Loggable(holdsForLoad))) {
+				REX::INFO("NpcSync: {:08X} was held still {:.1f} s while player {}'s game was {}; {} (the longest hold {:.1f} s, {} ran out)",
+					a_id, held, a_owner, a_mirror.heldFor, a_ranOut ? "let go to its own AI after all" : "mirrored again", holdMax, holdsRanOut);
 			}
+			a_mirror.heldFor.clear();
 		}
 
 		// A mirrored copy let go to its own AI (UpdateMirrors): why, counted and logged the first few times and every 50th.
-		// Which reason keeps coming back, and whether the owner's game was stopped by a menu meanwhile, says what the
+		// Which reason keeps coming back, and whether the owner's game was stopped by a menu or loading meanwhile, says what the
 		// copies' own walks and the jumps after them (NoteSnapBack) are from: `net status`, fallbackWhy=, fallbacksPaused=.
 		void NoteFallback(std::uint32_t a_id, std::uint32_t a_owner, const RE::Actor* a_actor, const Snapshot* a_latest, NpcPlace::Lost a_lost, Clock::time_point a_now)
 		{
@@ -2795,7 +2915,7 @@ namespace NpcSync
 			const float age = a_latest ? std::chrono::duration<float>(a_now - a_latest->received).count() : 0.0f;
 			const float distance = a_latest ? a_actor->data.location.GetDistance({ a_latest->state.x, a_latest->state.y, a_latest->state.z }) : 0.0f;
 			REX::INFO("NpcSync: {:08X} runs its own AI here for now: player {}'s copy is {} (last state {:.1f} s ago, {:.0f} units from ours{}; {} fallbacks so far)", a_id, a_owner,
-				NpcPlace::LostName(a_lost), age, distance, stopped ? ", their game stopped by a menu" : "", localFallbacks);
+				NpcPlace::LostName(a_lost), age, distance, stopped ? std::format(", their game {}", HowStopped(a_owner)) : std::string{}, localFallbacks);
 		}
 
 		// The copy is mirrored again after a spell on its own AI: how far its owner's state now puts it from where its own
@@ -2878,20 +2998,23 @@ namespace NpcSync
 				}
 				const auto lost = !latest ? NpcPlace::Lost::kSilent : NpcPlace::LostWhy(SpotOf(actor), RemoteEdits::SpotOf(latest->state), a_now - latest->received);
 				if (lost != NpcPlace::Lost::kNo) {
-					// Silent because their game is stopped by a menu: a mirrored copy is held still at their last state (Sample
-					// gives it with no speed past STALE_AFTER) rather than let go, out of a fight and for as long as the menu
-					// stays open (NpcPlace::WhileSilent). Those a friend's game can take on are handed over by theirs meanwhile
+					// Silent because their game is stopped by a menu or loading (their notice): a mirrored copy is held still at their
+					// last state (Sample gives it with no speed past STALE_AFTER) rather than let go, out of a fight, for as long as
+					// the menu stays open or until the load ends or its notice runs out (NpcPlace::WhileSilent). Those a friend's game
+					// can take on are handed over by theirs meanwhile
 					// (PauseHandOff), which ends the mirror (ApplyOwners).
 					if (lost == NpcPlace::Lost::kSilent && latest && mirror.registered == actor) {
 						if (!ownerMenus) {
 							ownerMenus = OwnerMenus();
 						}
-						// Held and their status no longer names the menu: their states are on their way (the status can land
-						// first), so it stays held for NpcPlace::RESUME_GRACE after it last did.
+						// Held and their game no longer stopped (the menu closed, or they are back from the load): its states are on
+						// their way (the status, or the player state that ends the load, can land first), so it stays held for
+						// NpcPlace::RESUME_GRACE after their game was last seen stopped.
 						const auto menu = std::ranges::find(*ownerMenus, owner, &OwnerMenu::id);
 						const bool ownerStopped = menu != ownerMenus->end() && menu->stopped;
-						// Held while their statuses keep coming, however long the menu stays open (NpcPlace::STATUS_STALE).
-						const auto statusAge = menu != ownerMenus->end() ? a_now - menu->statusAt : Clock::duration::max();
+						// Held while their statuses keep coming, however long the menu stays open (NpcPlace::STATUS_STALE). A loading
+						// game sends none: its hold is bounded by its notice instead (LoadingNotice::LIMIT, RemotePlayers' loading).
+						const auto statusAge = menu == ownerMenus->end() ? Clock::duration::max() : menu->loading ? Clock::duration::zero() : a_now - menu->statusAt;
 						std::optional<Clock::duration> sinceStopped;
 						if (mirror.heldAt && mirror.stoppedSeenAt) {
 							sinceStopped = a_now - *mirror.stoppedSeenAt;
@@ -3699,6 +3822,10 @@ namespace NpcSync
 		usedFrames.clear();
 		standingMade.clear();
 		usedMade.clear();
+		{
+			std::scoped_lock l{ putInMadeLock };
+			putInMade.clear();
+		}
 		wornFrame = 0;
 		sentFrames.clear();
 		frameBrings.Clear();
@@ -3750,6 +3877,17 @@ namespace NpcSync
 		REX::INFO("NpcSync: our frame {:08X}, given back, is brought to ({:.0f},{:.0f},{:.0f}) in {:08X} (onto {:08X}), {:.0f} units from where it stood", id, a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace,
 			anchor.value_or(0), distance);
 		return OwnFrameMove::kBrought;
+	}
+
+	void OnPlayerPutInMade(std::uint32_t a_container)
+	{
+		if (!Protocol::IsSpawnRef(a_container)) {
+			return;
+		}
+		std::scoped_lock l{ putInMadeLock };
+		if (putInMade.size() < MAX_MADE_SEEN && std::ranges::find(putInMade, a_container) == putInMade.end()) {
+			putInMade.push_back(a_container);
+		}
 	}
 
 	bool InFrame(const RE::TESObjectREFR* a_frame)
@@ -3938,18 +4076,21 @@ namespace NpcSync
 		// fallbackWhy: elsewhere/silent/far (NpcPlace::Lost); hands: changes of hands/within 10 s of the last (NpcHands.h);
 		// snapBacks: jumps of a body's length or more as a copy is mirrored again, and the longest; holds: copies held
 		// still while their owner's game was stopped by a menu/of them let go after all, and the longest hold in seconds.
-		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtBusy={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
+		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} holdsForLoad={} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtBusy={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
 			fastNpcs, mirrors.size(), puppeted, owners.size(), talkingTo, conversations, talksRefused, talksForced, localFallbacks, fallbackWhy[std::to_underlying(NpcPlace::Lost::kElsewhere)], fallbackWhy[std::to_underlying(NpcPlace::Lost::kSilent)],
-			fallbackWhy[std::to_underlying(NpcPlace::Lost::kFar)], fallbacksPaused, snapBacks, snapBackMax, holds, holdsRanOut, holdMax, hands.Changes(), hands.Quick(), ownedBlocked.size(), fightingStandIns,
+			fallbackWhy[std::to_underlying(NpcPlace::Lost::kFar)], fallbacksPaused, snapBacks, snapBackMax, holds, holdsRanOut, holdMax, holdsForLoad, hands.Changes(), hands.Quick(), ownedBlocked.size(), fightingStandIns,
 			broughtOver, broughtIn, switchedOn, switchedOnParents, handOffs, handOffsCameBack, friendlyHandOffs, friendlyCameBack, handOffBook.BackedOffCount(), handOffsExcused, pauseHandOffs, std::chrono::duration<float>(stoppedFor).count(), minDelay, maxDelay, gearSent, gearApplied, rollsSent, rolls.Size(), rollsWritten, rollsKept, factionsSet, claimBook.Refusals(), switchOns.GaveUp(), bringIns.GaveUp(), meter.Last(), meter.Most(), meter.BusyFrames(), meter.Registrations(), meter.Releases(),
 			keptOffStory, notBroughtOwnerFar, notBroughtBusy, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), effectHolds, effectHold.Size(), effectsBooked, EffectWatch::Activations(), EffectWatch::TerminalActors(), EffectWatch::Hacks(), EffectWatch::Effects(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
+		       // waitingKept: our companions kept, told to wait, once unloaded here (KeepWaiting); companionClaims: companions we ran
+		       // already, claimed again as companions (NpcClaims::Book::Offer).
 		       // companionGear: items lent to copies of friends' companions/given back/of their own put away/loans now/loans whose copy was gone/lent items taken
 		       // from our copies, never lent again/lent copies dressed again (CompanionGear.h, CheckLoans).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} companionGear={}/{}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
-				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, loanLends, loanGivenBack, loanPutAway,
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={} waitingKept={} companionClaims={} companionGear={}/{}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn,
+				   rolledBook.GaveUp(), rolledUndone, Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept, waitingKept, claimBook.CompanionUpgrades(),
+				   loanLends, loanGivenBack, loanPutAway,
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
 				   loansRedressed);

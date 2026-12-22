@@ -315,7 +315,7 @@ rig_input_ready() {
 	dc "$w" focus >/dev/null
 	while :; do
 		m=$(dc "$w" menus | grep -oE 'open=[^ ]*'); [ -n "$m" ] || break
-		open=$(tr ',' '\n' <<<"${m#open=}" | cut -d: -f1 | grep -vxE 'HUDMenu|CursorMenu|PowerArmorHUDMenu|none' | tr '\n' ' '); open=${open% }
+		open=$(tr ',' '\n' <<<"${m#open=}" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|CursorMenu|PowerArmorHUDMenu|none' | tr '\n' ' '); open=${open% }
 		[ -z "$open" ] && break
 		if [ $((SECONDS - t0)) -ge "$limit" ]; then INPUT_READY="${did:+closed$did; }${waited:+waited for$waited; }still open after $limit s: $open"; return 1; fi
 		dc "$w" focus >/dev/null

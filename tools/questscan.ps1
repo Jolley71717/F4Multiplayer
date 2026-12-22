@@ -108,7 +108,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.cs')) -ReferencedAssemblies System.Core -Language CSharp
 if ($DisabledParents) {
 	$result = [ParentScan]::Run($Data)
-	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $result.Header)  # ASCII, CRLF
+	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $result.Header)  # ASCII, LF, as the repository keeps it
 	$result.Report
 	"# wrote $($result.Count) entries to $([IO.Path]::GetFullPath($Out))"
 	return

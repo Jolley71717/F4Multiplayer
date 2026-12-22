@@ -4,8 +4,11 @@
 #
 #   bash tools/rig/runplan.sh <plan> [--build] [--pr <n> | --run <id> | --release <version>] [--owner <name>]
 #                             [--restore <version>] [--out <dir>] [--held] [--fetch-only] [--extra <owner/repo>#<pr>]
+#                             [--partner <dir> --commit <sha> --sha256 <dll sha256>]
 #      --pr: the build of that PR in place of the plan's own: a batch PR that merges several fixes runs each fix's plan
 #      --run: that build.yml run's build; its commit must belong to one of the repository owner's own PRs (checked)
+#      --partner: a build the owner's other PC made of a pushed commit (iteration only, never a release): the commit must be
+#               in one of the owner's own PRs, and the DLL's sha256 the one its builder sent (--sha256); written to the lock
 #      --release: a release in releases.lock is the build tested, its zip checked as the restore's is (baseline.sh's base run)
 #      --out: the run folder, in place of $STAGE/checks/plan-<name>-<time>
 #      --held: the caller holds rig.lock already, as $F4MP_RIG_OWNER (checked): not taken and not freed here (baseline.sh)
@@ -38,6 +41,8 @@
 RIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EVAL="$RIG_DIR/planeval.awk"
 WHO_RE='^(host|vm)$'
+# a reference an aim or a press names: a form id, a $NAME (0 while a plan is read), or name:<text> (src/game/AimCheck.h)
+AIM_RE='^([0-9A-Fa-f]{1,8}|name:.+)$'
 
 die() { echo "runplan: $*" >&2; exit 2; }
 
@@ -98,6 +103,15 @@ is_op() { [[ $1 =~ ^(==|!=|<|<=|>|>=)$ ]]; }
 re_ok() { RE="$1" awk 'BEGIN { x = ("" ~ ENVIRON["RE"]); exit 0 }' 2>/dev/null; }
 _who_ok() { [[ $1 =~ $WHO_RE || $1 == both ]]; }
 
+# walk_opts <i>: "" when TOK's speed, radius and timeout (from word i on, each may be left out) are ones the game's walkto takes, else
+# why not. It refuses a speed over 1 at the walk itself: 1070.plan's 150 (2026-12-21) passed --check and nobody walked
+walk_opts() {
+	local s=${TOK[$1]} r=${TOK[$1 + 1]} t=${TOK[$1 + 2]}
+	[ -z "$s" ] || { is_num "$s" && awk -v s="$s" 'BEGIN { exit !(s >= 0 && s <= 1) }'; } || { echo "${TOK[0]}'s speed is 0 to 1 (got '$s')"; return; }
+	[[ -z $r || $r =~ ^[0-9]+$ ]] || { echo "${TOK[0]}'s radius is a whole number (got '$r')"; return; }
+	[[ -z $t || $t =~ ^[0-9]+$ ]] || echo "${TOK[0]}'s timeout is a whole number of seconds (got '$t')"
+}
+
 # check_words: "" when TOK (one plan line, label cut off) is a well-formed directive, else why not
 check_words() {
 	local d=${TOK[0]} n=${#TOK[@]} r
@@ -112,8 +126,9 @@ check_words() {
 	need) [ $n -ge 4 ] && [ $n -le 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "need wants <host|vm> <command> <regex> [rejoin]"; return; }
 		re_ok "${TOK[3]}" || { echo "bad regex"; return; }; [ $n = 4 ] || [ "${TOK[4]}" = rejoin ] || { echo "need's last word can only be rejoin"; return; } ;;
 	run) [ $n -ge 2 ] && [ -f "$RIG_DIR/${TOK[1]}" ] || { echo "run wants a script under tools/rig (no such file: ${TOK[1]})"; return; } ;;
-	walk) _soft; n=${#TOK[@]}; [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout] [soft]"; return; } ;;
-	walkrel) _soft; n=${#TOK[@]}; [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius] [soft]"; return; } ;;
+	walk) _soft; n=${#TOK[@]}; [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 4 ;;
+	walkrel) _soft; n=${#TOK[@]}; [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius] [soft]"; return; }
+		[[ -z ${TOK[5]} || ${TOK[5]} =~ ^[0-9]+$ ]] || { echo "walkrel's radius is a whole number (got '${TOK[5]}')"; return; } ;;
 	wait) [ $n = 2 ] && is_num "${TOK[1]}" || { echo "wait wants seconds"; return; } ;;
 	waitfor) [ $n = 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[3]}" || { echo "waitfor wants <host|vm> <regex> <seconds>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	window) [[ ${TOK[1]} =~ $WHO_RE ]] && { { [ $n = 4 ] && [ "${TOK[2]}" = after ] && re_ok "${TOK[3]}"; } || { [ $n = 3 ] && [ "${TOK[2]}" = reset ]; }; } || { echo "window wants <host|vm> after <regex>, or <host|vm> reset"; return; } ;;
@@ -123,7 +138,9 @@ check_words() {
 		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;
 	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "log wants <NAME> <host|vm> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
-	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; } ;;
+	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
+	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
+	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
 	enduntil) [ $n = 1 ] || { echo "enduntil takes nothing"; return; } ;;
 	repeat) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[1-9][0-9]*$ ]] || { echo "repeat wants a count"; return; } ;;
@@ -346,6 +363,9 @@ dc vm 'walkto $REF'
 enduntil
 expect same REF COUNT
 expect differ REF COUNT -- they aren't the same
+aim vm $REF
+aim host 'name:Nick Valentine' 3 -- the friend's NPC
+press vm $REF pad button a -- the talk press
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
 	tt "label with an apostrophe" "${PL_LABEL[1]}" "the friend's crate"
@@ -358,6 +378,16 @@ PLAN
 	nobad "until inside until" "$(printf "until vm a b 2\nuntil vm a b 2\nenduntil\nenduntil")" 'until inside an until'
 	nobad "expect same with \$" 'expect same $A $B' 'has no value here'
 	nobad "walkto to a name" 'walkto vm crate' 'walkto wants'
+	nobad "a walk at speed 150" 'walk host 10 20 150 30 60 soft' "walk's speed is 0 to 1"
+	nobad "a walkto at speed 150" 'walkto vm 0001CA7D 150 60' "walkto's speed is 0 to 1"
+	nobad "a walk at speed 1.01" 'walk host 10 20 1.01' "walk's speed is 0 to 1"
+	nobad "a walk at a negative speed" 'walk host 10 20 -0.5' "walk's speed is 0 to 1"
+	nobad "a walk's radius in words" 'walk host 10 20 0.6 near' "walk's radius is a whole number"
+	nobad "a walkto's timeout of 1.5" 'walkto vm 0001CA7D 0.6 60 1.5' "walkto's timeout is a whole number"
+	nobad "a walkrel's radius of 1.5" 'walkrel vm host 300 90 1.5' "walkrel's radius is a whole number"
+	nobad "aim at an editor id" 'aim vm NickValentineREF' 'aim wants'
+	nobad "press with no command" 'press vm 00002F25' 'press wants'
+	nobad "aim with no tries" 'aim vm 00002F25 0' 'aim wants'
 	for f in "$RIG_DIR"/plans/*.plan; do [ -e "$f" ] || continue; if plan_load "$f" >"$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $(basename "$f") does not read:"; cat "$d/plan.err"; fi; done
 	rm -rf "$d"
 	echo "runplan selftest: $ok ok, $bad bad"; [ $bad = 0 ]
@@ -373,16 +403,18 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC=""
+BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""; RUN_ID=""; TEST_REL=""; OUT_DIR=""; HELD=0; FETCH_ONLY=0; EXTRA_SPEC=""; PARTNER_DIR=""; PARTNER_COMMIT=""; PARTNER_SHA=""
 while [ $# -gt 0 ]; do
-	case "$1" in --owner | --restore | --pr | --run | --release | --out | --extra) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in --owner | --restore | --pr | --run | --release | --out | --extra | --partner | --commit | --sha256) [ $# -ge 2 ] || die "$1 wants a value";; esac
 	case "$1" in
 	--owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;;
 	--pr) [[ $2 =~ ^[0-9]+$ ]] || die "--pr wants a pull request number"; PR_OVER=$2; shift 2;;
 	--run) [[ $2 =~ ^[0-9]+$ ]] || die "--run wants a build.yml run id"; RUN_ID=$2; shift 2;;
 	--release) [[ $2 =~ ^v?[0-9]+(\.[0-9]+)+$ ]] || die "--release wants a version in releases.lock (0.29.10)"; TEST_REL=${2#v}; shift 2;;
 	--out) OUT_DIR=$2; shift 2;; --held) HELD=1; shift;; --fetch-only) FETCH_ONLY=1; shift;; --extra) EXTRA_SPEC=$2; shift 2;;
-	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
+	--partner) PARTNER_DIR=$2; shift 2;; --commit) [[ $2 =~ ^[0-9a-f]{40}$ ]] || die "--commit wants a full 40-hex commit"; PARTNER_COMMIT=$2; shift 2;;
+	--sha256) [[ ${2,,} =~ ^[0-9a-f]{64}$ ]] || die "--sha256 wants the DLL's 64-hex sha256"; PARTNER_SHA=${2,,}; shift 2;;
+	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), or one the owner's other PC made of a pushed commit (--partner <dir> --commit <sha> --sha256 <dll sha256>)";;
 	*) die "unknown option $1";;
 	esac
 done
@@ -396,10 +428,12 @@ OWNER=${OWNER:-runplan-$PLAN_NAME}
 # "latest": the newest release releases.lock names (tools/promote.ps1 writes each release's line)
 [ "$RESTORE" = latest ] && RESTORE=$(tr -d '\r' < "$RIG_DIR/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | grep -v -- '-rc' | sort -V | tail -1)   # an rc's line (its gate) is never the restore point
 [ -n "$RESTORE" ] || die "tools/rig/releases.lock names no release to put back"
-n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL"; do [ -n "$x" ] && n=$((n + 1)); done
-[ $n -le 1 ] || die "--pr, --run and --release each name the build: give one at most"
+n=0; for x in "$PR_OVER" "$RUN_ID" "$TEST_REL" "$PARTNER_DIR"; do [ -n "$x" ] && n=$((n + 1)); done
+[ $n -le 1 ] || die "--pr, --run, --release and --partner each name the build: give one at most"
+[ -z "$PARTNER_DIR" ] || { [ -n "$PARTNER_COMMIT" ] && [ -n "$PARTNER_SHA" ]; } || die "--partner wants --commit <sha> and --sha256 <the DLL's sha256> with it"
+[ -n "$PARTNER_DIR" ] || [ -z "$PARTNER_COMMIT$PARTNER_SHA" ] || die "--commit and --sha256 go with --partner <dir>: without it the plan's own build would be tested, not the one meant"
 [ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
-[ -n "$PLAN_PR$RUN_ID$TEST_REL" ] || die "no build: the plan names no pr (give --pr, --run or --release)"
+[ -n "$PLAN_PR$RUN_ID$TEST_REL$PARTNER_DIR" ] || die "no build: the plan names no pr (give --pr, --run, --release or --partner)"
 [ "$HELD" = 1 ] && { [ -n "$F4MP_RIG_OWNER" ] && [ "$OWNER" = "$F4MP_RIG_OWNER" ] || die "--held: export F4MP_RIG_OWNER as the name the rig was taken with (and --owner, if given, the same)"; }
 
 . "$RIG_DIR/assert.sh"
@@ -502,6 +536,25 @@ if [ -n "$TEST_REL" ]; then
 	rel_verify "$TEST_REL"; TR_ZIP=$RV_ZIP; TR_PDB=$RV_PDB; BUILD_SHA=$RV_DLL_SHA
 	[ -n "$BUILD_SHA" ] || die "tools/rig/releases.lock's line for $TEST_REL has no dll="
 	BUILD_SAID="release $TEST_REL (its zip checked against releases.lock and GitHub's digest)"
+elif [ -n "$PARTNER_DIR" ]; then
+	# A build the owner's other PC made of a pushed commit (the owner's call, 2026-12-20: iteration without waiting on CI;
+	# releases still come only from CI). The commit must be on GitHub in one of the owner's own PRs (no fork), and the DLL
+	# must have the sha256 its builder sent with it; it is written to the lock as partner=, so rigops installs it.
+	owner=$(gh repo view --json owner -q .owner.login); [ -n "$owner" ] || die "gh could not read the repository's owner"
+	PLAN_PR=$(gh api "repos/{owner}/{repo}/commits/$PARTNER_COMMIT/pulls" -q ".[] | select(.user.login == \"$owner\" and .head.repo.full_name == .base.repo.full_name) | .number" | head -1)
+	[ -n "$PLAN_PR" ] || die "--commit ${PARTNER_COMMIT:0:10} is in no pull request the repository's owner opened from this repository (pushed?)"
+	DLL=$(find "$PARTNER_DIR" -name F4Multiplayer.dll | head -1); PDB=$(find "$PARTNER_DIR" -name F4Multiplayer.pdb | head -1)
+	[ -f "$DLL" ] && [ -f "$PDB" ] || die "--partner $PARTNER_DIR holds no F4Multiplayer.dll and .pdb"
+	hd=$(sha_host "$DLL"); hp=$(sha_host "$PDB")
+	[ "$hd" = "$PARTNER_SHA" ] || die "REFUSED: the partner DLL's sha256 $hd is not the $PARTNER_SHA its builder sent"
+	# only the DLL decides what is tested; another build's PDB would make this run's crash logs name wrong functions
+	x=$(find "$PARTNER_DIR" -name BUILD.txt | head -1); [ -z "$x" ] || x=$(tr -d '\r' < "$x" | grep -i 'pdb' | grep -oiE '[0-9a-f]{64}' | head -1)
+	[ -z "$x" ] || [ "${x,,}" = "$hp" ] || echo "runplan: WARNING: the PDB's sha256 $hp is not the one BUILD.txt names (${x,,}): a crash log of this run would be read wrong"
+	mkdir -p "$(dirname "$DLL_LOCK")"
+	grep -qE "^$hd " "$DLL_LOCK" 2>/dev/null || echo "$hd dll partner commit=$PARTNER_COMMIT pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
+	grep -qE "^$hp " "$DLL_LOCK" 2>/dev/null || echo "$hp pdb partner commit=$PARTNER_COMMIT pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
+	BUILD_SAID="PR #$PLAN_PR at ${PARTNER_COMMIT:0:10} (partner build, sha256 as its builder sent it)"
+	BUILD_SHA=$hd
 else
 	get_build
 fi
@@ -637,6 +690,24 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		if bash "$RIG_DIR/walkto.sh" "$who" "${TOK[2]}" "${TOK[3]:-1}" "${TOK[4]:-60}" "${TOK[5]:-120}" > "$A_OUT/walk.txt" 2>&1 ||
 			bash "$RIG_DIR/walkto.sh" "$who" "${TOK[2]}" "${TOK[3]:-1}" "${TOK[4]:-60}" "${TOK[5]:-120}" > "$A_OUT/walk.txt" 2>&1; then dc "$who" "pad unplug" >/dev/null
 		else dc "$who" "pad unplug" >/dev/null; walk_failed "$who" "$(_label "walkto ${TOK[2]}" "$lab")" "$soft"; fi ;;
+	aim)
+		# the player turned to face the reference (dev aimat: the middle of its 3D from the eye, then a little off it each try),
+		# until the activate pick names it (dev crosshair). Never on it: the plan's aim is wrong, not the mod (RIG), and the step
+		# stops before a press that would hit something else (a talk press on the door beside the NPC)
+		local tries=${TOK[3]:-6} n
+		echo "  $who aims at ${TOK[2]}"
+		for ((n = 0; n < tries; n++)); do
+			got=$(dc "$who" "aimat ${TOK[2]} 300 try $n"); [[ $got == error* ]] && break
+			sleep 1; got=$(dc "$who" "crosshair ${TOK[2]}"); LAST_REPLY=$got
+			[[ $got == ok* ]] && break
+		done
+		if [[ $got == ok* ]]; then pass "$who: $(_label "aim ${TOK[2]}" "$lab")" "try $n: ${got:0:140}"
+		else setup_fault "$who: $(_label "aim ${TOK[2]}" "$lab")" "${got:0:200}"; stop_step "the crosshair never came onto ${TOK[2]}"; fi ;;
+	press)
+		# a press made only with the crosshair on the reference it means (dev crosshair <ref>), else refused naming what it is on
+		got=$(dc "$who" "crosshair ${TOK[2]}")
+		if [[ $got == ok* ]]; then LAST_REPLY=$(dc "$who" "${TOK[*]:3}"); echo "  $who> ${TOK[*]:3} (on ${TOK[2]}): ${LAST_REPLY:0:160}"
+		else LAST_REPLY=$got; setup_fault "$who: $(_label "press ${TOK[2]}" "$lab")" "refused: ${got:0:200}"; stop_step "a press was not on its reference"; fi ;;
 	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
 	waitfor)
 		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"

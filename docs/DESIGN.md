@@ -948,6 +948,33 @@
   A dead copy keeps the game's Search, and one let go to its own AI here is the game's own. The activation hooks go in
   with the first puppet of either kind.
 
+### A friend's load (src/game/LoadingNotice.h, LoadStart.cpp; 0.33.0)
+
+While a game loads (a load door, a fast travel, a coc, a save's load) its main thread is stopped and it sends nothing.
+Up to 0.32 a friend's game could not tell that from a game gone quiet: 3 s in, it ran the loader's NPCs on its own AI
+(`NpcPlace::LOST_AFTER`), and their stand-in stood frozen at the door until their next state. Now the loader's game says
+so first, and its next state says it is back:
+
+- The engine's moves of the player are queued in `PlayerCharacter::queuedTargetLoc` (a door's Activate, the fast travel,
+  the console's coc, a queued task's move all go through +D579C0, ID 2232913), and made in the job
+  `PlayerCharacter_HandlePositionPlayerRequest` (+D56330, ID 2232905) that `PositionPlayerJob::Run` (+C3B030, ID 2228998)
+  hands the engine's job threads from `Main::OnIdle` (+C339D0, ID 2228917), every frame; the main thread pumps window
+  messages until the job ends, and the loading screen comes up inside it. Right before that call, on the main thread
+  (TextureWait's hook), `LoadStart` reads the queue and, once per queued move the handler will make now (not one it
+  leaves queued under a message box, nor a marker's it drops from a cell with form flag 0x10: +D56330's first two
+  tests), tells the others (`kReportLoading`: what kind of load, and the number of our last state). A save's load is
+  told from `Session::OnBeforeLoad` (F4SE's kPreLoadGame). The message is only queued there: the network thread sends
+  it while the main thread is stopped.
+- The server passes it on to the others as the sender's (`kPlayerLoading`, reliable) and keeps nothing.
+- Each friend's game takes the loader's stand-in away at once (`they are loading (a load door)` in `net status`; the
+  next state places it where they arrive) and holds the NPCs the loader's game runs still, as for a menu that stops
+  their game ("Shared NPC AI"; `PauseHandOff::Stopped`), and hands none of its own to the loader meanwhile. One of their
+  states numbered after the notice's ends it; so does `LoadingNotice::LIMIT` (60 s, the hold's own limit) for a game
+  that hung or crashed in its load (a dropped connection ends it sooner: they leave). Counted in `net status`
+  (`friendLoads=` heard/back/ran out, `loadStandInsGone=`, `loadLongest=`, `loadsTold=`, `holdsForLoad=`).
+- A game from before 0.33.0 drops both message types unread (its dispatch has no case for them), and never joins a
+  0.33.0 session.
+
 ## Shared NPC AI (src/game/NpcSync.cpp)
 
 - Every loaded, living NPC from a plugin file has one owner, whose game runs its AI. The server decides:
@@ -1036,6 +1063,11 @@
   go after 3 s of it: the dismissed companion's copy beside a friend whose game had never had the companion's first
   meeting started that meeting there, a conversation of the friend's own the friend could not leave (rig, 2026-11-20:
   Codsworth's). Held still for the list, the copy starts nothing.
+  A load holds the same way from 0.33.0: an owner whose game told it is loading (a load door, a fast travel, a coc, a
+  save's load: "A friend's load" below) counts as stopped until a state of theirs from after the load comes, so their
+  NPCs' copies are held still through the loading screen, not let go to their own AI 3 s into it (`holdsForLoad=`; the
+  log names the load). Before it, a waiting companion's copy walked off in the friend's game while its owner went
+  through a door (rig, 2026-12-13: all three NPCs the host's game ran, 3 s after the host's door press).
   Every change of hands restarts the NPC's AI in the game that takes it (from where that game's copy stood, a delay
   behind) and makes a copy of the game that had it, which jumps to the new runner's: `hands=` counts the changes and
   those within 10 s of the last (`NpcHands.h`, game-free and tested; a hit takes an NPC over, 5 s apart at most, and
@@ -1360,8 +1392,9 @@
   The owner can't tell which, so one strike costs nothing but the 30 s; two in a row (none where their game ran it
   in between) and it is handed off for that player neither this way nor the next for 5 min, then tried once more.
   Another player near it is still handed it. A return while that player's status names a menu that stops their game
-  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place; a game that is
-  loading says nothing the owner can read, which the two strikes are for. Up to 0.18 the owner waited 10 s and let
+  (the Pip-Boy, a container) is no strike, and such a player is not handed an NPC in the first place. Nor is a return
+  while their game is loading, from 0.33.0 (its notice: "A friend's load" below); a load the owner hears nothing of (a
+  queued move the engine makes some other way) is what the two strikes are for. Up to 0.18 the owner waited 10 s and let
   go of it again every 30 s, so an NPC a friend's game could not run stood still a third of the time; now it stands
   2 s twice, then 2 s every 5 min. The friend's side: their copy of such an NPC is kept
   for 4 s while nobody runs it (`SpawnBook::UNRUN_GRACE`, `Theirs::Unrun`), no longer deleted at the owner of 0 and
@@ -1547,15 +1580,16 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   owner's game.
 - Power armor frames a game made at runtime (0xFF......, placed by a script, a quest or an encounter rather than a plugin)
   are shared the same way (`FrameShare::SharesMade`, `SpawnBook::Theirs::DecideFrame`): the owner's frame walk (NpcSync,
-  every 2 s) finds its player's own (got into or out of in the session, or left last as it began) wherever its world
+  every 2 s) finds its player's own (got into or out of in the session, left last as it began, or had a piece put on by
+  its player, from 0.33.0: the container-changed event, `NpcSync::OnPlayerPutInMade`) wherever its world
   still has them, and, in the host's game only, any standing loaded (a joiner's world makes its own frames, and its
   stranger's would stand beside the host's own), and reports each as a spawn whose base is the frame's furniture; its state
   goes as a pre-placed frame's does (once a second, at once when it moved). Never one somebody is in (the engine disables
   a worn frame; the wearer's stand-in shows it), nor a copy the session placed (a friend's stand-in's, parked or shared
   frame). One that stops being shared (worn, gone, a stranger's left in a cell since unloaded) is let go, which ends
   it everywhere; it is reported again, under the same id once the book's 10 s wait is over, where it stands next. At
-  most 12 frames of a game's 32 spawns, its player's own first. The others place an empty copy of the frame (as the copy a
-  stand-in gets into: each game's pieces are its own loot) wherever its owner is, while the spot is in the area their
+  most 12 frames of a game's 32 spawns, its player's own first. The others place a copy of the frame, with copies of
+  the pieces the owner's frame holds from 0.33.0 (below; up to 0.32 it stood empty), wherever its owner is, while the spot is in the area their
   engine draws, as a friend's parked frame is: moved in place when the owner's game has it a unit or a hundredth of a
   turn off, placed again when it is 256 units off or in another place, gone out of sight, before saves and loads, and
   when it is over. A copy somebody there gets into is theirs from then on (neither moved nor deleted). None while a frame
@@ -1566,6 +1600,23 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   instead, see Party's power armor). `net status`:
   `framesMade=` shared/standing/our player's own, `ghostsCleared=` (npcs), `frames: ours= reported= placed= moved= taken=
   oursThere=` (spawns).
+- The pieces on such a frame (`src/game/FrameKit.h`, game-free and tested; 0.33.0). Up to 0.32 the copy stood empty, so
+  a frame the host placed during play stood bare in a friend's game, and a joiner's frame was never shared at all unless
+  its player had been in it. Now the owner's game reads what each frame it shares holds every 0.5 s, as a loan reads its
+  kit (`FrameLoans::KitOf`, the pieces and one core, each with its mods, name and condition), and sends it once the spawn
+  is granted and again whenever it changed (`kReportFrameKit`: the spawn id and the kit). The server keeps the latest of
+  each spawn while that spawn lasts (a kit from anyone but the spawn's owner is dropped), passes it on to the others
+  (`kFrameKit`, reliable) and sends it to a joiner right after the spawns. Each other game keeps the latest kit of each
+  friend's frame and puts copies of its pieces (never the core) on its copy (`Equipment::FillFrameCopy`, with their mods,
+  as a stand-in's frame copy is filled), not while anyone is in it, getting in or being sent out, nor while it is lent to
+  its player (the loan fills it with its own kit). A copy already holding those pieces (one taken over from a stand-in's
+  parked frame) is left as it is. A frame's 3D shows what it held as it loaded, so a copy filled after its 3D is in has
+  the engine draw its pieces again, with the task the engine queues itself once a piece goes on a frame (+988CD0, ID 2219433,
+  ends by queueing +C4B890, ID 2229293, with the frame and 1), which the task queue's unpack runs as
+  `PowerArmor_SyncFurnitureVisualsToInventory` (+98C470, ID 2219453; `Equipment::RedrawFramePieces`). The copies are
+  only for show: our player is kept out of a friend's frame copy, its Transfer menu included (`FriendFrame`).
+  `net status`: `kits: kitsSent= kitsHeard= kitsFilled= kitsAlreadyOn=` (spawns). A game from before 0.33.0 drops both
+  message types unread, and never joins a 0.33.0 session.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
@@ -2413,10 +2464,50 @@ aliases hold is logged with where it stands to our player, and each friend's com
 stands to its owner's stand-in. The line names the cell or worldspace, whether its AI runs a follow package
 (Actor::IsFollowing, +C82660 ID 2230013) and whether our game runs it. `net status` has `followChecks= oursAlong=
 oursLeft= friendsWithOwner= friendsApart=`, and `companions` lists each friend's companion with `withOwner=`,
-`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it. Known
-limits, seen in the code only: a refused recruit leaves the friend with no companion, as SetCompanion dismissed their
-previous one first. A companion told to wait and left behind can be claimed by another game nearby, which runs its own
-packages there, so it wanders there until its owner comes back.
+`following=` and `runsHere=`. Nothing is changed by it. The rig plan tools/rig/plans/1004.plan reads it.
+
+**A refused recruit gives the previous companion back** (CompanionRules::Restore, Companions::Restore). The game's
+recruit dismisses the companion before it: FollowersScript.SetCompanion runs DismissDogmeatCompanion(True, False) and,
+with someone in the Companion alias who is not the recruit, DismissCompanion(them, True) (the dismiss message, and the
+settlement list if the player owns a workshop), which ends in ClearCompanion, before Companion.ForceRefTo(the recruit).
+SetDogmeatCompanion dismisses the Companion alias's the same way. So a recruit the server refused left the friend with
+nobody. Our game now notes the last companion the server said was ours that the aliases let go of. A recruit first held
+within CompanionRules::SWITCH_WINDOW (3 s) of that let-go took its place. Refused, and its own dismissal taken, the
+previous one is recruited again a second later, the game's own way and with nothing of ours packed as an actor: the
+Companion slot by Actor.SetCompanion(True, True) called on the companion's own bound script object (found, never made:
+the VM's FindBoundObject, +211A650 ID 2315153, matches a parent type, so asking for "Actor" finds its
+CompanionActorScript), which runs Followers.SetCompanion(Self), as TIF_COMPrestonGarvey_000B1BA1's
+akSpeaker.SetCompanion() does. The Dogmeat slot is given back by FollowersScript.SetDogmeatCompanion(None), as DogmeatQuest's stage 80
+calls it. It is made only with both aliases empty, so SetCompanion dismisses nobody and no message or list shows a
+second time, and only when the game is not stopped, the companion is loaded, up and not in a conversation. Dropped once
+the aliases hold anyone else, once the server says the previous one is another player's, or after RESTORE_WAIT (2 min),
+and tried once. It changes no affinity (CompanionActorScript's with-player timer starts again, as on any recruit), sets
+no COM stage (the game's own switch sets none either), and puts the follow distance back to medium. The switch's
+dismiss message, and a home picked in its settlement list, stay as they were. The restored companion is reported
+recruited as any recruit. If that is refused too (someone took it in between) it is dismissed, and nothing is given
+back after it. `companions: switches= restores=<due>/<called>/<dropped>` and `restoreCalls=<ran>/<cancelled>/<refused>`
+count them.
+
+**A companion told to wait stays its owner's** (CompanionRules::KeepsUnloaded and Standing, NpcSync's KeepWaiting).
+The game's wait (FollowersScript.FollowerWait) sets the companion's FollowerState actor value to iFollower_Com_Wait (2)
+and leaves it in the alias and CurrentCompanionFaction. FollowerState is an engine actor value made in code (+6F9400 ID
+2209707 registers it at index 0x88, +6FD1E0 ID 2209711 gives it the form id 700 past that, 0x344). Its 3D unloaded once
+its owner left the cell, the owner's game released it as any NPC no longer loaded, a friend's game near it claimed it as
+nobody's and ran its own AI, and it wandered off there. The owner's game now keeps one of its own companions that
+waits, alive and enabled, as its own to run while unloaded, and says it stands still where its last state had it,
+every second (STANDING_EVERY, under NpcPlace::LOST_AFTER), so the friends' copies stay mirrored there. Back in its
+3D, its states go as before; told to follow, dismissed, dead or taken over, it is let go as before. And a companion
+the owner's game already ran before the recruit (after a talk, a kUnowned or kInteract claim) is claimed once more as
+a companion (NpcClaims::Book::Offer): the server raises a runner's reason on its own claim, and refuses a friend's
+talk or hit (kInteract) a takeover from a companion's runner. `net status` has `waitingKept=` and `companionClaims=`.
+No wire change. The rig plan of this change shows both.
+
+Known limits: a friend's copy that their own world placed away from the waiting spot is not moved there (NpcPlace
+kOwnerAway, the owner's stand-in being elsewhere). While the owner's game is in a loading screen it sends no states, so
+a friend's copy can run its own AI for a moment and is put back after. A wait set through the AllFollowerState global
+rather than the actor value (no base companion's topic does that) is not seen. The owner leaving the session releases
+the companion as before. SetDogmeatCompanion(None) takes the game's DogmeatRef, so a mod's dog in the DogmeatCompanion
+alias would not be the one given back.
 
 ## Settlement attacks (src/game/SettlementAttacks.cpp, common/AttackBook.h)
 
@@ -2428,7 +2519,8 @@ WorkshopSynthAttackScript, which extends WorkshopAttackScript with the same stag
 settlement's infiltrator settlers, an alias filled by conditions, into their Synths collection and their 20 turns them
 hostile, so a mirror, defused before its 20, leaves them settlers and never removes them: they weren't made by its
 aliases), Far Harbor's trappers, Automatron's four robot and rust-devil attacks and
-Nuka-World's six on the raider outposts (the Minutemen's and the Brotherhood's), all WorkshopAttackScript and REScript
+Nuka-World's six on the raider outposts (the Minutemen's and the Brotherhood's), Wasteland Workshop's eleven (the same event
+under a branch of its own, rolled where a settlement's cages lure their kind), all WorkshopAttackScript and REScript
 with the same aliases and stages (read off their files, none overriding the script's start and done stages;
 AttackBook::ATTACKS names each by its file and ID there). Stage 10 starts a 24 game-hour timer; its end begins the attack
 (stage 20: the created Attackers are enabled, and with the settlement unloaded and the player's, the "under attack"
@@ -2705,6 +2797,12 @@ shared at all. That game deals every blow itself, a copy's too, reported as its 
 | A suicider's nuke (its script's `FatManExplosion` with no owner; a Fat Man's, the same base, names its shooter and is a missile's case) | every game's copy sets its own off: on the rig, armed and swinging at a friend's stand-in, it went off in both games, the copy's replayed swing setting off its own, and named no owner. Killed outright (a console kill) it went off in neither | never (`deathBlasts=`) | the NPC's own game's (`Fate::kEachOwn`) |
 | A stand-in's | never here: its shots that may go off and its throws are held. One that goes off anyway is not reported (`standInExplosions=`) | never | nobody's: given back |
 
+- A script's shot for our player: a launch by no actor whose actor cause names our player (the Minutemen's artillery,
+  whose strike activator's script sets its cause to the player and fires the artillery's weapon from itself) arms the
+  shot watch, as a shell of ours does, so its blast, which names our player its owner, is reported (GitHub #1065,
+  `causedWatched=`, `InertShot::WatchesCausedLaunch`). Without it a strike came long after the smoke's throw watch
+  ended and reached the friends' games only when a shell hit a car first. A joiner's smoke goes off in the host's game
+  too, and the host's game, which has the guns, fires the strike there: before this the joiner never saw it.
 - Sure to arrive: our game sends a report only when `RemoteEdits::ReportGate` says the server passes it on: within 7000
   units of the nearest player, ours or a friend in our space (the server's 8000 less a state's age), a radius in
   (0, 1024], and a budget of 8 at once, then 3 a second (the server's 16 and 4, less two seconds of a burst bunching up
@@ -5517,7 +5615,22 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`ArmorFrames::Remedy`): its graph set up afresh whatever the engine says of its subgraphs, then the
   engine's own update for 1 s. Only then is it replaced (a try); with no try left it is kept in its frame,
   never shown out of its armor for it. The log says at each step whether the engine had the setup queued
-  and the subgraphs loaded. Out of power armor, the status also carries the frame they got out of last
+  and the subgraphs loaded. The switch is at once, so it is the fallback: while a friend climbs in or out, their stand-in climbs
+  too, with the game's own animations (`StandInClimb.h`, the rules; `RemotePlayers::UpdateClimb`; `Equipment::Climb...`,
+  the engine's furniture entry and exit run a step at a time). The status says they are in power armor from the moment
+  they begin to climb in, and its leaving-armor flag says they have begun to climb out (off only once they are out; an older
+  version neither sends nor reads it, and its friends are switched as before). Getting in, the copy is placed where the frame
+  they get into stands, solid and drawn, holding its pieces before its 3D loads (the 3D shows what it held then): the frame
+  they left parked with the pieces they wore last, else our own reference of it or our copy of one their game made, with what
+  that holds. The stand-in is put at its entry point once they are by it, and held for the furniture, so the clips move it.
+  Their game tells the pieces with their gear as they begin to get in, and shares a frame it made itself then too, so a first climb has both.
+  Our copy of that shared frame is hidden from the moment the one in its spot has its 3D, which is drawn in full at once (a new model
+  otherwise fades in, +217CEE0, and no suit stood there meanwhile), and the pieces stay on it until their gear names what they wear.
+  A stand-in dressed a moment before is waited for: a change of clothes told as they begin to get in no longer costs the climb.
+  Getting out it climbs out of the copy under it, and is out from then on whatever the status still says; that copy, pieces and all, becomes our copy of the frame their game shares again. Meanwhile
+  nothing else dresses it, moves it, gives it a target or seats it. It is switched at once instead when the frame isn't known here
+  within two seconds, the stand-in is out of sight, far off, down or busy, another friend's is climbing, or a step takes too long;
+  one stopped half way is taken out and placed again. Out of power armor, the status also carries the frame they got out of last
   (`lastUsedPowerArmor`, once the engine has it enabled in the world again; protocol 30): its base,
   its reference when every game has it, its cell or worldspace, position (to the unit) and heading.
   A pre-placed frame is shared as an NPC is besides (see Shared NPC AI): the receiver's own reference
@@ -6874,6 +6987,151 @@ workshop's reset has run, as it does when the player enters the settlement; unti
 now assigned" yet assigns nobody, so a test that loads straight into a settlement it then owns by console runs
 `cqf WorkshopParent ResetWorkshop <bench>` first).
 
+## Using what someone built (src/game/BuiltUse.h, WorkshopSync.cpp)
+
+Every built piece is a reference its builder's game made at runtime, with an id that means nothing in another game, and
+every other game holds a copy of it (`WorkshopSync`). WorldSync shares presses on the world's own activators only
+(`Protocol::IsShareableRef`), so a friend's E on a copy of the host's switch flipped the copy in the friend's game and
+nothing else. The grid that lights the lamps and opens the powered doors is the builder's, so only the builder could use
+a switch.
+
+**What the engine does (1.11.240).** A copy carries `WorkshopBlockInteractionKeyword`, which keeps workshop mode from
+picking it (+39D180, ID 2195179) but not E. The activation test (`TESObjectREFR::IsActivationBlocked`, +514430, ID 2201146)
+reads only the default object `ActivationBlockedKeywordObject`'s keyword (`BlockPlayerActivation`) and the BlockActivation
+flag. So a copy is activated in its holder's game like any reference. The switch test (+45B320, ID 2198378) is an ACTI or
+FURN whose keywords hold the default object `ActivatorIsSwitch`'s (`WorkshopSwitchActivatorKeyword`). A switch's on and off
+is its open state (`BGSOpenCloseForm`, the extra flag bit 4), and open is off, as the grid reads it (+38D300, ID 2195063).
+The open-close forms' activation handler (+304B40, ID 2192791), which `TESObjectACTI::Activate` (+45B600, ID 2198384) and
+a door's activation call, toggles the flag (through the Open and Close sequences when the 3D has them) and, for a workshop
+item, sends `TESOpenCloseEvent` (+52DA30, ID 2201671). The workbench's sink of it (+37CE00, ID 2194871) queues the grid's
+recompute (+C4C280, ID 2229304), and the grid powers or cuts what hangs off the switch. `BGSOpenCloseForm::SetOpenState`
+(+305A90, ID 2192798) sets the flag and plays the animation without the event, so it never moves a grid.
+
+**Inputs travel, each engine derives the rest.**
+
+- A press on a copy goes to the builder's game alone. `kReportActivation` of a runtime reference carries the piece's key
+  (the builder as the session keeps the piece, `Activation::builder`) and what the press asks (`Activation::want`). The
+  server sends it as `kActivation` to the builder only, and only for a piece `WorkshopStore` keeps under that key, never
+  one of the sender's own, never to a builder who isn't there or whose piece is of another world of theirs.
+- A plain press (`Use::kPress`, a bell, a speaker, a radio) is pressed again in the builder's game by the presser's
+  stand-in (`ActivateRef`), as WorldSync does a world button. It needs the stand-in there with its 3D and the piece
+  loaded. Only a press whose effect is on the piece or the world is sent so. A copy is not blocked, so the presser's own
+  game already ran the copy's press for its own player, and a press that acts on whoever pressed it (a drink, an item, a
+  message, a menu) would be given to the stand-in again in the builder's game. That press is each player's own
+  (`Use::kOwn`), and nothing is sent.
+- A piece with a state (`Use::kState`, a switch, a generator, a built door) carries the state the press left the copy in
+  (`BuiltWant::kOpen` or `kClosed`). The builder's game makes its piece so only if it isn't so already
+  (`BuiltUse::Decide`), by the stand-in's press when it stands there, else by the game's handler alone (+304B40 with no
+  activator, which needs no 3D and runs no script). A press made on a copy that was behind never flips the real one the
+  wrong way. Either way the grid moves in the builder's game, and its power report (Settlement power) lights or darkens
+  the copies everywhere.
+- The builder's game reports the open state of each of its switches and built doors (`BuiltUse::Reporter`,
+  `kReportBuiltStates` 209, relayed as `kBuiltStates` 210 and not kept). It sends what changed every half second, all of
+  them every 30 s and when someone joins or a save is loaded, and a piece's state again after a friend pressed it. Every
+  other game sets its copies so (`BuiltUse::Mirror`, through `SetOpenState`), once their 3D is in the scene. A copy our
+  player pressed is left as the press made it for 3 s, the builder's answer's time, and after that shows what the builder's
+  game says, so a press refused there is undone here. A copy whose own script keeps setting it back is set four times for
+  one want and then let be.
+- A press from far away is refused (1500 units, as for world activators), and so is one on a piece the builder's game
+  doesn't find to be its own built piece at a workbench.
+
+**The rule (`BuiltUse::UseOf`), from the game's data alone.** No form id list. A mod's piece gets its use the same way.
+
+| The piece | Use | What happens |
+|---|---|---|
+| A workbench (any form) | elsewhere | the shared workshop and shared storage |
+| CONT, NPC_ (turrets, armor racks), FLOR (crops) | elsewhere | containers, NPCs and flora are shared by their own systems |
+| FURN, TERM | own | each player's own use in their own game, nothing sent |
+| DOOR, activation not blocked | state | set in the builder's game, mirrored on the copies |
+| ACTI with the switch keyword, activation not blocked | state | as a door |
+| any other ACTI, activation not blocked, its press for the presser | own | each player's own, nothing sent |
+| any other ACTI, activation not blocked | press | pressed again by the presser's stand-in |
+| anything whose activation is blocked, LIGH, STAT, SCOL, MSTT, MISC | none | nothing to use |
+
+Every switch (a FURN one too) and every built door reports its state, blocked or not (`BuiltUse::ReportsState`).
+
+**Whose is a press (`Facts::forPresser`).** The engine's activator press (`TESObjectACTI::Activate`, +45B600, ID 2198384)
+does four things. It plays the base's activate sound at the piece, has the base's water type act on the presser (its
+vtable slot 0x40 with the activator, a drink), runs the open-close handler (+304B40) on the piece, and toggles a radio
+(flag 0x10) at the piece. Only the water acts on the presser. Then the VM runs the OnActivate of each script the base
+carries (read as the VM binds them, `BaseScripts`). The game's script sources were read for every script on a built
+activator. Those whose OnActivate acts only on the piece, its linked refs or the world, or does nothing for anyone but
+the player, are `BaseScriptRules::WORLD_ONLY`: `Default1StateActivator` (an animation), `Default2StateActivator` (its own
+open state), `WorkshopSendEventOnActivateScript` (a story event at its location), `WorkshopLightboxScript` (its own
+colour), `NukaColaMachineScript` (its open or close animation), `DefaultBlockActivationOnLoad` (a trace),
+`WorkshopObjectScript` (only for the player), `DLC04:DLC04_AnimatronicControlOTScript` (an animation, only for the
+player), and four with no OnActivate (`WorkshopPoweredSpeakerScript`, `DLC05:DLC05WorkshopElevatorScript`,
+`DefaultSetPlayerOnElevator`, `DLC05:DLC05WorkshopJunkMortar`). A press is the presser's when the base has a water type
+or carries any script not on that list, by its own name, so a script that extends one of them, and every mod's script
+nobody read, makes it the presser's. Sending nothing is the safe side.
+
+**The sweep.** Every form a workshop recipe builds in Fallout4.esm and the six DLCs (read from the game's data on the
+maintainer's PC with xEdit, form lists expanded), 2294 in all.
+
+| Kind | Count | Use | Examples |
+|---|---|---|---|
+| ACTI, switch | 44 | state | switch box, delayed and interval switches, switched pylons, generators (small, medium, large, fusion, the Vault-Tec ones), fusebox and circuit breakers, siren, recruitment beacon, TVs and jukeboxes, pressure plate, laser tripwires, conveyor tripwires, ball track triggers, basketball hoop switches, conduit floor switch, power armor displays, decontamination arch, relaxation siren, the raider radio transmitter, the NOT gate |
+| ACTI, switch, blocked | 4 | none (state reported) | power counter, tame siren, the two firing targets |
+| ACTI, other, for the world | 167 | press | bells, powered speakers, lightboxes, nixie tube, marquee arrows and posters, display cases, Nuka-Cola and Vim machines, radios, water purifiers and pumps, Eat-o-Tronics, the animatronic trainer, the actuator, the crib, the logic gates, lamps that switch, the elevators, the Vault gear door |
+| ACTI, other, for the presser | 4 | own | the Vault sink and the Vault water fountain (`drinkFromFountainScript` casts the drink on the player), the Nuka-World token dispenser (`DLC04ArcadeTokenMachine` takes the player's money, gives tokens, shows a message), the summoning bell of the Creation Club's Vault workshops (`VRWorkshopSummonObjectScript` starts its summon for the player) |
+| ACTI, blocked | 390 | none | lights, conduits, wires, pylons, most decorations |
+| DOOR | 39 | state | painted wood, shack, metal, mesh and junk doors, fence gates, barn, warehouse and greenhouse doors, boxcar doors, the Vault sliding door |
+| FURN | 208 | own | seats, beds, workstations, the 5 Vault-Tec power bikes (switches, their state reported) |
+| TERM | 3 | own | the workshop terminal, the resource scanner, the overseer's terminal |
+| CONT | 133 | elsewhere | storage, display racks, vending machines |
+| NPC_ | 10 | elsewhere | turrets, armor racks |
+| FLOR | 10 | elsewhere | crops |
+| LIGH, STAT, SCOL, MSTT, MISC | 1286 | none | lights, walls, floors, decorations |
+
+**Not covered, or unsure.**
+
+- *Elevators (Contraptions).* The car blocks its own activation while it runs, and its buttons are references its script
+  places at runtime (`PlaceAtNode`), not built pieces, so no game has a key for them. A friend rides only their own game's
+  copy. Unclassable by this rule.
+- *Pressure plates and tripwires.* They are switches, but stepped on or crossed, not pressed. A friend's step on a copy
+  triggers it in the friend's game only, and the builder's mirror sets the copy back. A real fix sends the trigger itself.
+- *Terminals that switch lights.* A workshop terminal is each player's own (its menu runs in its own game), so its light
+  toggles reach nobody.
+- *Display cases and other `Default2StateActivator` pieces* are pressed again, which toggles the builder's piece. A
+  state for them is not reported, so two presses at once could leave them apart. Unsure.
+- *Radios* are pressed again, which starts or stops the builder's radio. Each game plays its own radio station.
+- *The recruitment beacon (a built workshop radio).* The bookkeeping script keeps its station's on and off itself
+  (`WorkshopObjectScript.OnActivate`, Base/WorkshopObjectScript.psc). When the player presses a piece whose base has
+  `WorkshopParent.WorkshopRadioObject`, it flips `bRadioOn` and has `WorkshopParent.UpdateRadioObject(self)` start the
+  station if `bRadioOn` and the piece is powered, else stop it. It does so for the player alone. A friend's press,
+  pressed again by their stand-in or set by the game's handler, toggles the switch and left `bRadioOn` behind, so the
+  builder's next press, the bookkeeping's later updates and the save read it wrong. So after a friend's press on one,
+  the builder's game sets `bRadioOn` as the player's press would have (`BuiltUse::RadioOnAfter`: on exactly when the
+  switch is closed, as the player's presses keep them from the piece's start, or flipped for a radio that isn't a switch)
+  and queues the parent's own `UpdateRadioObject(self)` (`SetRadioOn` in WorkshopSync.cpp). The keyword is matched as
+  the script's own `HasKeyword` does, by the property's VM handle. Only the script by its own name, so the Nuka-World
+  raider transmitter, whose script extends it and updates its station for anyone, is left to its own press. The
+  friend's copy is consistent as it is. Its base carries only the bookkeeping script, so the copy starts no scripts
+  and keeps no station of its own in the friend's game. The other scripts on built switches, built doors and
+  `WORLD_ONLY` keep no player-only state. The player's comment (`PlayerComment`) is left out on purpose, and the
+  Nuka-World animatronic trainer animates in the builder's game only for the builder's own press (a look, not a state).
+- *Power bikes* are furniture. Riding one is each player's own, and what it powers is the builder's, so the pedaling
+  friend powers nothing in the builder's game.
+- *Powered doors* are vanilla doors with a mod's script, or the Vault gear door (an ACTI). The grid's power reaches them
+  in the builder's game, and their state reaches the copies as a door's. A mod's door that opens by power alone, with no
+  open state, shows as its copy's own.
+- *Pieces that look like the presser's and aren't, by the data.* The Nuka-Cola and Vim machines a workshop builds are
+  empty machines whose script only plays their open or close animation. The Eat-o-Tronics carry no script and no water
+  type, so the engine's press gives only its sound and animation. The water purifiers and pumps carry only the
+  bookkeeping script, which acts for the player alone, and their water is the settlement's, not the press's. The
+  display cases toggle their own open state. So they are pressed again, and their stand-in is given nothing.
+- *Unsure.* No script on a built activator in the game's data was left unread, so none is the presser's for want of
+  knowing. A mod's activator with a script is, until its script is read and added to `WORLD_ONLY`.
+- *Builder away = old state.* The server does not keep states (`kBuiltStates` is relayed, never stored). A joiner sees
+  the old state of a switch or door, the one their copy was made with, until the builder's game is back and sends
+  everything (it does when anyone joins).
+
+Dev: `wsuse` (counters: presses sent, local, unread, friends' presses pressed, set, already so, refused, states tracked,
+sent, received, mirrored, set, dropped), `wsuse <ref>` (its use, whether it's a switch, whether its press is the
+presser's, blocked, its open state, and for a
+copy its builder's key and the open state and power its builder's game said, for our piece whether it's tracked and
+powered), `wsuse copy <theirRef>` (our copy of a piece by its builder's id).
+
 ## Shared workshop (src/game/SharedWorkshop.h, WorkshopSync.cpp)
 
 **The ask.** Two players want to build one settlement: a friend's light on the host's generator, a friend's conveyor
@@ -7618,9 +7876,15 @@ player's current companion, or not what the host's own workshop mode offers Comm
 roster's test: a turret, a brahmin or anything else linked to the workbench is never handed to the script) (`no_such_settler`);
 the piece is unknown, not linked to that workbench, the workbench itself, an
 actor or a friend's copy (`no_such_piece`); the piece is neither a bed nor something a settler works at (`not_assignable`: the
-bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own two tests). With nothing wrong the host's game
-runs the workshop's script through the console (`cqf WorkshopParent "WorkshopParentScript.AssignActorToObjectPUBLIC" <settler>
-<piece>`), marks the settler as one its player dealt with (so its game runs it), and answers applied with the piece. The script
+bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own two tests), or the piece's own script would
+turn it down (also `not_assignable`): no WorkshopObjectScript bound (the script's assignment takes no other piece), its
+`workshopID` still -1 (AssignActorToObject leaves such a piece alone and says nothing), or its `bAllowPlayerAssignment` off, as
+the game's own command checks (WorkshopObjectScript.ActivatedByWorkshopActor; the data turns it off on a few pieces: Mama
+Murphy's chair, the stores' counters, the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
+Workshop's). With nothing wrong the host's game runs the workshop's script through the console (`cqf WorkshopParent
+"WorkshopParentScript.AssignActorToObjectPUBLIC" <settler> <piece>`), starts the settler's "just assigned" state as the game's
+own command does (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its 120-second timer, the package
+looked at again), marks the settler as one its player dealt with (so its game runs it), and answers applied with the piece. The script
 reports nothing back: a refusal inside the script (a settler it won't move, a job it can't hold) reads as applied, and the friend
 sees the settler not go. `wsmode hold` (the dev hold on answers) is not honoured for settlers. Each request served runs a
 workshop script, so the host's game serves a friend's settler requests at most four at once and two a second after
@@ -8451,6 +8715,8 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
 | `kKillMove` | the game that runs the attacker (its player, or an NPC it runs) | the event budget; an NPC attacker only from its owner; a victim not dead, within 4096 units of the reporter where another game that ran it last had it (`KILL_MOVE_REACH`); an actor id, never the attacker, and a plugin file's idle | played only on our copies of both, loaded, alive, within 1024 units of each other and in no pair already; the victim's death waits at most 8 s for it | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
+| `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
+| `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
 | `kNpcIdentity` | the player running the NPC | owner only; the first runner's report stands (a later runner's is ignored) until the NPC dies, nobody runs it or that player leaves; an actor id, a level of at most 1000, slots only with the NPC it was placed as, at most 32 factions, none 0 or twice | only for our copy of an NPC another game runs, while we mirror it: a roll only when ours is leveled, was placed as the same NPC and every one of the roll's NPCs is one our lists can give; factions only on our copy of a friend's spawn, never PlayerFaction or our companion's; 3 tries; a plugin NPC's vendor list (any game's word) only the factions with a merchant container, a store's, that are nobody's enemy (`NpcRoll::KeepVendorFactions`, `NpcRoll::KeptFromFriend`), so no game puts a companion or a settler in a hostile faction | no (a plugin NPC made their roll goes into our save as it) |
 | `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
 | `kReportPickup` | any game, of an item lying in the world (or a plant) its player picked up | the event budget; a plugin's reference, once in the session (the first picker kept), at most 15000 per player; a place, when given, is an interior cell or a worldspace and a position in the world (else the report is dropped); the sender stamped as the picker (`RefPickedUp::playerId`), the place passed on as said. Not judged by distance here: a pickup kept through a lost link (LinkOutbox) comes after its picker has moved on | live only with the picker's last state within 2048 units of our copy of the item, in the same space, or of the place their game said when we have no copy (`RemoteEdits::PickupNear`); otherwise taken as a catch-up's: no weapon or armor (`pickupsFar=`). Personal and quest items stay, and per-player loot leaves every pickup alone | yes (the picker too, never sent their own) |

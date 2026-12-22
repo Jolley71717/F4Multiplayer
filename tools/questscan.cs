@@ -2630,7 +2630,7 @@ public static class ParentScan
         h.AppendLine("\t\treturn std::ranges::binary_search(RESETS, key, less);");
         h.AppendLine("\t}");
         h.AppendLine("}");
-        return new Result { Header = h.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n"), Report = report.ToString(), Count = table.Count };
+        return new Result { Header = h.ToString().Replace("\r\n", "\n"), Report = report.ToString(), Count = table.Count };
     }
 
     // ---------------- -NeverSet ----------------
