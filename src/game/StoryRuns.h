@@ -20,8 +20,8 @@
 // script waits: a Utility.Wait whose time is a variable, a loop, or a wait inside a function it calls all end when they end.
 //
 // A stage set for a friend long after or far away (Set with a_stays) has the calls that would move this player, or take
-// their controls or screen (PlayerCalls), left out for as long as its script lives, and so have the stages it sets of its own
-// quest and the scenes of its quest that begin because of it. A script that then asks again and again whether something is
+// their controls or screen (PlayerCalls), left out for as long as its script lives, and so have the stages it sets, of its own
+// quest or another (Book::Sets), the quests it starts, and the scenes that begin because of it. A script that then asks again and again whether something is
 // loaded that only loads where the others are is told that it is, or it would never end.
 namespace StoryRuns
 {
@@ -34,6 +34,11 @@ namespace StoryRuns
 	inline constexpr int     ASKS = 4;        // so often the same script hears that a reference isn't loaded; a wait for one to unload ends at the first
 	inline constexpr seconds FORGOTTEN{ 600 };
 	inline constexpr std::size_t MAX_ASKS = 256;
+
+	// The co-save's record (Pack): a quest, a stage and the entry's index each. 1 (unreleased builds) had no index.
+	inline constexpr std::uint32_t RECORD_VERSION = 2;
+	inline constexpr std::size_t   RECORD_SIZE = 7;
+	inline constexpr std::size_t   MAX_RECORDS = 4096;
 	inline constexpr std::chrono::milliseconds ONE_RUN{ 250 };  // an entry with no script is told done and then begun in one go: no more than this between the two
 
 	// What the script goes on with where a call of its is left out.
@@ -80,6 +85,38 @@ namespace StoryRuns
 		std::uint16_t    stage = 0;
 	};
 
+	inline std::vector<std::uint8_t> Pack(std::span<const Entry> a_kept)
+	{
+		std::vector<std::uint8_t> bytes;
+		for (const auto& [of, index] : a_kept.first((std::min)(a_kept.size(), MAX_RECORDS))) {
+			for (int k = 0; k < 4; ++k) {
+				bytes.push_back(static_cast<std::uint8_t>(of.quest >> (8 * k)));
+			}
+			bytes.push_back(static_cast<std::uint8_t>(of.stage));
+			bytes.push_back(static_cast<std::uint8_t>(of.stage >> 8));
+			bytes.push_back(index);
+		}
+		return bytes;
+	}
+	// None: another version's, or damaged.
+	inline std::vector<Entry> Unpack(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes)
+	{
+		std::vector<Entry> kept;
+		if (a_version != RECORD_VERSION || a_bytes.size() % RECORD_SIZE != 0 || a_bytes.size() > RECORD_SIZE * MAX_RECORDS) {
+			return kept;
+		}
+		for (std::size_t at = 0; at < a_bytes.size(); at += RECORD_SIZE) {
+			Entry entry;
+			for (int k = 0; k < 4; ++k) {
+				entry.stage.quest |= static_cast<std::uint32_t>(a_bytes[at + k]) << (8 * k);
+			}
+			entry.stage.stage = static_cast<std::uint16_t>(a_bytes[at + 4] | a_bytes[at + 5] << 8);
+			entry.index = a_bytes[at + 6];
+			kept.push_back(entry);
+		}
+		return kept;
+	}
+
 	class Book
 	{
 	public:
@@ -110,6 +147,12 @@ namespace StoryRuns
 			if (const auto it = runs.find(a_stage); it != runs.end()) {
 				return;
 			}
+			for (const auto& of : { Stage{ a_stage }, Stage{ a_stage.quest, ANY } }) {
+				if (const auto it = passed.find(of); it != passed.end() && a_now < it->second.until) {
+					runs[a_stage] = Run{ true, it->second.moves, a_now + SETS_OFF, a_now };
+					return;
+				}
+			}
 			for (const auto& [key, run] : runs) {
 				if (key.quest == a_stage.quest && run.stays && a_now - run.setAt < PASSES_ON && Alive(key, run, a_now)) {
 					const auto from = run;  // set by that script: it is no more this player's than the script that sets it
@@ -126,6 +169,33 @@ namespace StoryRuns
 			} else {
 				now.ended = a_now;
 			}
+		}
+
+		// A script here is about to set a stage of a quest, or to start one (a_stage ANY: whichever stages it begins with). Set by
+		// a script kept off the player, or by a scene that one began, it is kept off them too, whosever quest it is.
+		// a_playing: that quest's scenes now.
+		static constexpr std::uint16_t ANY = 0xFFFF;
+		bool Sets(const Caller& a_caller, Stage a_stage, Clock::time_point a_now, std::span<const std::uint32_t> a_playing = {})
+		{
+			bool moves = true;
+			if (a_caller.root == StoryRules::Root::kStage) {
+				const auto it = runs.find({ a_caller.form, a_caller.stage });
+				if (it == runs.end() || !it->second.stays || !Alive(it->first, it->second, a_now)) {
+					return false;
+				}
+				moves = it->second.moves;
+			} else {
+				const auto it = staged.find(a_caller.quest);
+				if (a_caller.root != StoryRules::Root::kScene || it == staged.end() || !it->second.contains(a_caller.form)) {
+					return false;
+				}
+			}
+			passed[a_stage] = Passed{ moves, a_now + (a_stage.stage == ANY ? SETS_OFF : PASSES_ON) };
+			if (const auto it = runs.find(a_stage); it != runs.end() && !Alive(it->first, it->second, a_now)) {
+				runs.erase(it);  // done once more: this run of it is that script's
+			}
+			before[a_stage.quest].insert(a_playing.begin(), a_playing.end());
+			return true;
 		}
 
 		bool Running(Stage a_stage) const
@@ -232,6 +302,7 @@ namespace StoryRuns
 		void Tidy(Clock::time_point a_now)
 		{
 			std::erase_if(open, [](const auto& o) { return o.second.scripts == 0; });  // main thread: no stage is being set
+			std::erase_if(passed, [&](const auto& s) { return a_now >= s.second.until; });
 			std::erase_if(runs, [&](const auto& r) { return !Alive(r.first, r.second, a_now) && a_now - r.second.setAt >= FORGOTTEN; });
 			if (runs.empty()) {
 				asks.clear();
@@ -264,6 +335,12 @@ namespace StoryRuns
 			Clock::time_point until{}, setAt{};
 		};
 
+		struct Passed
+		{
+			bool              moves = false;
+			Clock::time_point until{};
+		};
+
 		struct Open
 		{
 			int                              scripts = 0;  // begun and not ended
@@ -274,6 +351,7 @@ namespace StoryRuns
 
 		std::map<Stage, Run>                                  runs;
 		std::map<Entry, Open>                                 open;
+		std::map<Stage, Passed>                               passed;  // a script kept off the player sets it, or starts the quest: not begun yet
 		std::map<std::uint32_t, std::set<std::uint32_t>>      before, staged;  // a quest's scenes: playing before the stage, begun because of it
 		std::map<std::pair<std::uint32_t, std::uint32_t>, int> asks;
 		Clock::time_point                                     setOffUntil{}, movesUntil{};

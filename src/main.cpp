@@ -66,6 +66,7 @@
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
 #include "game/StoryNatives.h"
+#include "game/StoryRuns.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -325,8 +326,8 @@ namespace
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
 	constexpr std::uint32_t STORY_RECORD = 'STRY';
-	constexpr std::uint32_t STORY_VERSION = 1;
-	constexpr std::uint32_t STORY_MAX_LENGTH = 6 * 4096;
+	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
+	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
 	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
@@ -469,7 +470,7 @@ namespace
 			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					StoryNatives::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+					StoryNatives::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == BODY_RECORD && version == BODY_VERSION && length <= BODY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);

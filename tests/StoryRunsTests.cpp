@@ -24,7 +24,7 @@ namespace
 	using StoryRules::Root;
 	using Clock = StoryRuns::Clock;
 
-	constexpr std::uint32_t   QUEST = 0x07000800, OTHER = 0x07000801, SCENE = 0x07000900, LINE = 0x07000901, VERTIBIRD = 0x07000A00;
+	constexpr std::uint32_t   QUEST = 0x07000800, OTHER = 0x07000801, THIRD = 0x07000802, SCENE = 0x07000900, LINE = 0x07000901, VERTIBIRD = 0x07000A00;
 	const Clock::time_point   T0{ 1h };
 
 	Caller StageOf(std::uint16_t a_stage, std::uint32_t a_quest = QUEST) { return { Root::kStage, a_quest, a_quest, a_stage }; }
@@ -136,6 +136,61 @@ TEST("story runs: what a caught-up script sets of its own quest, and the scene i
 	book.Scenes(QUEST, before, T0 + 301s);
 	CHECK(!book.Leaves(Kind::kTakes, SceneOf(), true, T0 + 302s));
 	CHECK(book.WantsScenes().empty());
+}
+
+TEST("story runs: what a caught-up script sets of another quest, and a quest it starts, are kept off the player too, for as long as those run")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ { QUEST, 110 } }, T0);
+	// Four minutes on, long past what its waits foretold, the script sets another quest's stage, which moves the player.
+	CHECK(book.Sets(StageOf(110), { OTHER, 5 }, T0 + 240s));
+	book.Began({ { OTHER, 5 } }, T0 + 240s);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(5, OTHER), true, T0 + 600s));
+	const std::vector<std::uint32_t> its{ SCENE };
+	book.Scenes(OTHER, its, T0 + 241s);  // and that one's scene
+	CHECK(book.Leaves(Kind::kTakes, { Root::kScene, SCENE, OTHER, 0 }, true, T0 + 600s));
+	book.Ended({ { OTHER, 5 } }, T0 + 600s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(5, OTHER), true, T0 + 601s));  // done again by this player's own play
+
+	// It starts a quest: whichever stage that begins with, and what the scene sets.
+	CHECK(book.Sets(StageOf(110), { THIRD, Book::ANY }, T0 + 700s));
+	book.Began({ { THIRD, 10 } }, T0 + 702s);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(10, THIRD), true, T0 + 900s));
+	book.Began({ { THIRD, 20 } }, T0 + 720s);  // and what this player does there afterwards is theirs
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(20, THIRD), true, T0 + 721s));
+	CHECK(book.Sets({ Root::kScene, SCENE, OTHER, 0 }, { THIRD, 30 }, T0 + 730s));
+	book.Began({ { THIRD, 30 } }, T0 + 730s);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(30, THIRD), true, T0 + 900s));
+
+	// This player's own scripts, and a friend's live stage, pass nothing on.
+	CHECK(!book.Sets(StageOf(50, OTHER), { THIRD, 40 }, T0 + 731s));
+	CHECK(!book.Sets({ Root::kOther, 0, 0, 0 }, { THIRD, 40 }, T0 + 731s));
+	book.Set({ OTHER, 60 }, false, true, 0s, T0 + 731s);
+	book.Began({ { OTHER, 60 } }, T0 + 731s);
+	CHECK(!book.Sets(StageOf(60, OTHER), { THIRD, 40 }, T0 + 732s));
+	book.Began({ { THIRD, 40 } }, T0 + 732s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(40, THIRD), true, T0 + 733s));
+}
+
+TEST("story runs: a save's record of the scripts it keeps reads back whole, up to its most, and another version's is not read")
+{
+	std::vector<Entry> kept;
+	for (std::size_t k = 0; k < MAX_RECORDS; ++k) {
+		kept.push_back({ { QUEST + static_cast<std::uint32_t>(k), static_cast<std::uint16_t>(k * 7) }, static_cast<std::uint8_t>(k) });
+	}
+	const auto bytes = Pack(kept);
+	CHECK(bytes.size() == RECORD_SIZE * MAX_RECORDS);
+	CHECK(Unpack(RECORD_VERSION, bytes) == kept);
+	kept.push_back({ { OTHER, 1 }, 0 });
+	CHECK(Unpack(RECORD_VERSION, Pack(kept)).size() == MAX_RECORDS);  // one too many costs that one, not the record
+	// Seven of an unreleased build's six-byte entries are as long as six of these.
+	CHECK(Unpack(1, std::vector<std::uint8_t>(42, 1)).empty());
+	CHECK(Unpack(RECORD_VERSION, std::vector<std::uint8_t>(43, 1)).empty());
+	// The game's own reading goes by the same two numbers.
+	const auto main = SourceTree::Read(*SourceTree::Root() / "src/main.cpp");
+	CHECK(main.contains("STORY_VERSION = StoryRuns::RECORD_VERSION;"));
+	CHECK(main.contains("StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS"));
 }
 
 TEST("story runs: a stage this player does while an old script loops is theirs")
