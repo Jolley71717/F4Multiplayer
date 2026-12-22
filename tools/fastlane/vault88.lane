@@ -2,7 +2,7 @@
 # sends it, and a friend's stage of the first quest is set here. About a minute.
 #   tools\fastlane.ps1 vault88
 # Before the game starts, set bShareModQuests = true, sStory = shared, bDevChannel = true and bHost = false in
-# F4Multiplayer.ini. A save out of the opening where DLC06MQ01 isn't past stage 10, with Vault-Tec Workshop installed.
+# F4Multiplayer.ini. A save out of the opening where DLC06MQ01 isn't at stage 110 yet, with Vault-Tec Workshop installed.
 title the host shares Vault 88's quests, and a friend's stage of the first one is set here
 host game
 
@@ -17,7 +17,9 @@ expect reply 'watching=true' -- the scripts' moves are watched
 
 step friend
 need game
-bot kay --quest $QUEST:10
+bot kay --quest $QUEST:110
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend who joins gets the whole plan
-wait until game 'QuestSync: set $QUEST .* stage 10 ' 30 -- the friend's stage is set here
+wait 15
+dev stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the friend's stage (the vault marked on the map) is done here
 expect game none 'QuestSync: .*stage.* given up'

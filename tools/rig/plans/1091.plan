@@ -1,0 +1,65 @@
+# 1091.plan: the rig recipe of the pull request "Share the stories of quest mods", its Vault 88 half. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1091
+# Before the run, set bShareModQuests = true in the HOST's F4Multiplayer.ini only (the friend's stays false: the host decides),
+# and back to false after it. The plan's own backup is taken with it on, so its restore leaves it on.
+# Vault-Tec Workshop (DLCworkshop03.esm) in both games. Its first quest is DLC06MQ01: 100 the radio signal, 110 the vault on the
+# map, 125 and 130 the intercom's scene, 150 the end (it starts DLC06MQ02 at 50).
+# Set-up by console, said so: the host's console sets the stages, and the friend is taken to Diamond City for the far half.
+# This is the first run in which two games compare their files of a plan.
+# Not covered: a stage or a scene that moves the players. No main quest of Vault 88 has one (read in its scripts), so the warning,
+# the holds and the arriving together need America Rising 2.
+
+title  the first quest of Vault 88 shared with a friend who is near, far, and joining later
+pr     1091
+cell   SanctuaryExt
+restore latest
+timeline both 'StoryShare|DLC06MQ0'
+
+# ---- 1. the host's plan reaches the friend, and both have the same files ---------------------------------------------------
+step plan
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+log QUEST host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ01'
+log NEXT host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ02'
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect vm none 'StoryShare: [0-9A-F]{8} of DLCworkshop03.esm differs here' -- the same files, the same fingerprints
+expect host none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is in it
+dc vm net status
+expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0'
+
+# ---- 2. near: a stage set by the host is set at the friend's side ----------------------------------------------------------
+step near
+need vm 'stages $QUEST' 'stage=([0-9]|[1-9][0-9]|100) ' -- the friend's quest is not past the radio signal in the rig's save
+dc host console setstage DLC06MQ01 100 -- console set-up
+wait 10
+dc host console setstage DLC06MQ01 110 -- console set-up
+wait 15
+dc vm stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the vault is on the friend's map too
+
+# ---- 3. far: the friend in Diamond City gets the end of the quest, and nobody is moved -------------------------------------
+step far
+coc vm DmndValentines01
+wait 10
+dc host console setstage DLC06MQ01 150 -- console set-up: the quest ends and starts the next
+wait 20
+dc vm stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*150(,| )' -- done at the friend's side, across the map
+dc vm stages $NEXT
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- the second quest started there
+dc vm status
+expect reply 'interior=true' -- the friend is still in the agency
+expect vm none 'StoryShare: our player couldn.t be brought'
+
+# ---- 4. a friend who joins again is given the plan and what was done -------------------------------------------------------
+step rejoin
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin -- joined again
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+dc vm stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*150(,| )'
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------
+final
+expect both none 'StoryShare: more than [0-9]+ stages came before'
