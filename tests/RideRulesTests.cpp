@@ -145,3 +145,126 @@ TEST("ride rules: our waiting bird stands for theirs until a copy of theirs may 
 {
 	CHECK(PAD_RANGE > SpawnBook::VEHICLE_CLEARANCE + SpawnBook::VEHICLE_MARGIN);
 }
+
+namespace
+{
+	// A stand-in as the engine would hold it: what is taken of it now, and what the engine agrees to.
+	struct FakeBody
+	{
+		bool engine = true;
+		bool fix = true;
+		bool ownKeyword = false;
+
+		bool keyword = ownKeyword;
+		bool held = false;
+		bool resting = false;
+		bool interacting = false;
+		bool fixedOn = false;
+
+		bool GiveKeyword()
+		{
+			const bool give = !keyword;
+			keyword = true;
+			return give;
+		}
+		void TakeKeyword() { keyword = false; }
+		void Hold(bool a_hold) { held = a_hold; }
+		bool Engine()
+		{
+			interacting = true;  // a refused way in leaves its interaction behind too
+			return engine;
+		}
+		void LeaveEngine() { interacting = false; }
+		void Rest(bool a_rest) { resting = a_rest; }
+		bool Fix() { return fixedOn = fix; }
+		void Unfix() { fixedOn = false; }
+
+		bool Untouched() const { return keyword == ownKeyword && !held && !resting && !interacting && !fixedOn; }
+	};
+
+	constexpr Who STAND_IN{ 0xFF001234, 0x00100001 };
+	constexpr Who BIRD{ 0xFF000042, 0x00200002 };
+	constexpr Who OTHER_BIRD{ 0xFF000043, 0x00200003 };
+
+	Rider AtPassenger(const Who& a_who = STAND_IN) { return { .who = a_who, .bird = BIRD, .seat = Seat::kPassenger }; }
+}
+
+TEST("ride book: every way in and out of a seat leaves nothing behind on the stand-in")
+{
+	for (int bits = 0; bits < 32; ++bits) {
+		const bool tryEngine = bits & 1;
+		const bool tryFixed = bits & 2;
+		const bool own = bits & 16;
+		FakeBody   body{ .engine = (bits & 4) != 0, .fix = (bits & 8) != 0, .ownKeyword = own, .keyword = own };
+		SeatBook   book;
+		const auto how = book.Sit(AtPassenger(), body, tryEngine, tryFixed);
+		const auto want = tryEngine && body.engine ? How::kEngine : tryFixed && body.fix ? How::kFixed : How::kNot;
+		CHECK(how == want);
+		CHECK(book.Holds(BIRD) == (want != How::kNot));
+		if (want == How::kNot) {
+			CHECK(body.Untouched());  // held, it would stand where the last try left it once its friend gets off
+			CHECK(book.Empty());
+			CHECK(!book.Out(STAND_IN, body));
+		} else {
+			CHECK(body.held && body.keyword);
+			CHECK(body.interacting == (want == How::kEngine));
+			CHECK(body.fixedOn == (want == How::kFixed) && body.resting == body.fixedOn);
+			CHECK(book.Taken(BIRD, Seat::kPassenger) && !book.Taken(BIRD, Seat::kCopilot) && !book.Taken(OTHER_BIRD, Seat::kPassenger));
+			const auto was = book.Out(STAND_IN, body);
+			CHECK(was && was->how == want);
+		}
+		CHECK(body.Untouched());
+		CHECK(book.Empty());
+	}
+}
+
+TEST("ride book: five refused tries, and the friend who gets off is followed again")
+{
+	FakeBody body{ .engine = false, .fix = false };
+	SeatBook book;
+	auto     facts = Riding();
+	facts.sinceTry = TRY_EVERY;
+	while (Choose(facts) == Act::kSeat) {
+		CHECK(book.Sit(AtPassenger(), body, true, true) == How::kNot);
+		++facts.tries;
+	}
+	CHECK(facts.tries == MAX_TRIES);
+	facts.rides = false;
+	facts.in = book.Find(STAND_IN) != nullptr;
+	CHECK(Choose(facts) == Act::kFollow);
+	CHECK(!body.held);
+}
+
+TEST("ride book: a stand-in given a gone one's form ID is neither seated nor hidden")
+{
+	const Who next{ STAND_IN.id, STAND_IN.handle + 1 };
+	for (const bool engine : { true, false }) {
+		FakeBody body{ .engine = engine };
+		SeatBook book;
+		book.Sit(AtPassenger(), body, true, true);
+		book.Hide(STAND_IN);  // then the game takes it away under us: nobody calls Out
+		CHECK(book.Hidden(STAND_IN) && !book.Hidden(next));
+		CHECK(!book.Find(next));
+		CHECK(!book.Holds(BIRD));
+		CHECK(!book.Show(next));
+		CHECK(book.Empty());
+	}
+}
+
+TEST("ride book: one the game took away keeps no seat, and the others keep theirs")
+{
+	const Who other{ 0xFF005678, 0x00300003 };
+	FakeBody  body;
+	SeatBook  book;
+	book.Sit(AtPassenger(), body, true, true);
+	book.Hide(STAND_IN);
+	auto copilot = AtPassenger(other);
+	copilot.seat = Seat::kCopilot;
+	book.Sit(copilot, body, true, true);
+	book.Hide(other);
+	book.Sweep([&](const Who& a_who) { return a_who == other; });
+	CHECK(!book.Taken(BIRD, Seat::kPassenger) && book.Taken(BIRD, Seat::kCopilot));
+	CHECK(!book.Hidden(STAND_IN) && book.Hidden(other));
+	book.Sweep([](const Who&) { return false; });
+	CHECK(book.Empty());
+}

@@ -3,9 +3,11 @@
 #include "Protocol.h"
 #include "game/QuestActors.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string_view>
 
@@ -217,5 +219,170 @@ namespace RideRules
 		}
 
 		[[nodiscard]] double Mean() const { return frames ? sum / frames : 0.0; }
+	};
+
+	// ---- the seats we gave ------------------------------------------------------------------------------------------
+
+	enum class How : std::uint8_t
+	{
+		kNot,
+		kEngine,  // a passenger as any (the engine's interaction, its pose, its controller)
+		kFixed,   // on the seat's node by the engine's controller alone, in its standing pose
+	};
+
+	// Which reference: its form ID and its handle. The engine gives a temporary's form ID again once it is gone (its cell
+	// unloaded under a stand-in, say), and never the handle with it.
+	struct Who
+	{
+		std::uint32_t id = 0;
+		std::uint32_t handle = 0;
+
+		friend bool operator==(const Who&, const Who&) = default;
+	};
+
+	struct Rider
+	{
+		Who           who;
+		Who           bird;
+		Seat          seat = Seat::kNone;
+		How           how = How::kNot;
+		bool          given = false;  // the seat's keyword is ours to take back
+		Gap           gap;
+		float         longest = 0.0f;  // the longest step its seat was drawn going in one frame
+		std::array<float, 3> at{};  // where the seat was drawn last
+	};
+
+	// Who we put in a seat, and who we keep from being drawn. Everything a seating takes hold of on a body is taken here and
+	// given back here, whichever way it ends. A Body is one stand-in as the engine has it (Rides.cpp), or a test's:
+	//   bool GiveKeyword()   the seat's keyword, false when it carries it already
+	//   void TakeKeyword()
+	//   void Hold(bool)      neither placed nor driven by us (Puppets::Hold)
+	//   bool Engine()        the engine's instant way in
+	//   void LeaveEngine()   out of it, and of what a refused one left behind
+	//   void Rest(bool)      its character controller stays out of it
+	//   bool Fix()           the engine's controller alone, on the seat's node
+	//   void Unfix()
+	class SeatBook
+	{
+	public:
+		template <class Body>
+		How Sit(const Rider& a_rider, Body& a_body, bool a_engine, bool a_fixed)
+		{
+			auto entry = a_rider;
+			entry.given = a_body.GiveKeyword();
+			a_body.Hold(true);
+			if (a_engine) {
+				if (a_body.Engine()) {
+					entry.how = How::kEngine;
+				} else {
+					a_body.LeaveEngine();
+				}
+			}
+			if (entry.how == How::kNot && a_fixed) {
+				a_body.Rest(true);
+				if (a_body.Fix()) {
+					entry.how = How::kFixed;
+				} else {
+					a_body.Rest(false);
+				}
+			}
+			if (entry.how == How::kNot) {
+				GiveBack(entry, a_body);
+			} else {
+				riders.insert_or_assign(entry.who.id, entry);
+			}
+			return entry.how;
+		}
+
+		// Out of its seat. What it was, none when it sat in none of ours.
+		template <class Body>
+		std::optional<Rider> Out(const Who& a_who, Body& a_body)
+		{
+			const auto found = Find(a_who);
+			if (!found) {
+				return std::nullopt;
+			}
+			const auto entry = *found;
+			riders.erase(a_who.id);
+			if (entry.how == How::kEngine) {
+				a_body.LeaveEngine();
+			} else {
+				a_body.Unfix();
+				a_body.Rest(false);
+			}
+			GiveBack(entry, a_body);
+			return entry;
+		}
+
+		// Its entry. One another reference left under its form ID is dropped: that one is gone, with all it was given.
+		Rider* Find(const Who& a_who)
+		{
+			const auto it = riders.find(a_who.id);
+			if (it == riders.end()) {
+				return nullptr;
+			}
+			if (it->second.who != a_who) {
+				riders.erase(it);
+				return nullptr;
+			}
+			return &it->second;
+		}
+
+		[[nodiscard]] bool Taken(const Who& a_bird, Seat a_seat) const
+		{
+			return std::ranges::any_of(riders, [&](const auto& a_entry) { return a_entry.second.bird == a_bird && a_entry.second.seat == a_seat; });
+		}
+
+		[[nodiscard]] bool Holds(const Who& a_bird) const
+		{
+			return std::ranges::any_of(riders, [&](const auto& a_entry) { return a_entry.second.bird == a_bird; });
+		}
+
+		void Hide(const Who& a_who) { hidden.insert_or_assign(a_who.id, a_who.handle); }
+
+		// Whether that very one was hidden, till now.
+		bool Show(const Who& a_who)
+		{
+			const bool was = Hidden(a_who);
+			hidden.erase(a_who.id);
+			return was;
+		}
+
+		[[nodiscard]] bool Hidden(const Who& a_who) const
+		{
+			const auto it = hidden.find(a_who.id);
+			return it != hidden.end() && it->second == a_who.handle;
+		}
+
+		// Forgets the ones the game took away under us, so no seat or bird stays taken for them. a_there(Who): it still is.
+		template <class There>
+		void Sweep(There a_there)
+		{
+			std::erase_if(riders, [&](const auto& a_entry) { return !a_there(a_entry.second.who); });
+			std::erase_if(hidden, [&](const auto& a_entry) { return !a_there(Who{ a_entry.first, a_entry.second }); });
+		}
+
+		void Clear()
+		{
+			riders.clear();
+			hidden.clear();
+		}
+
+		[[nodiscard]] bool Empty() const { return riders.empty() && hidden.empty(); }
+
+		[[nodiscard]] const std::map<std::uint32_t, Rider>& Riders() const { return riders; }
+
+	private:
+		template <class Body>
+		static void GiveBack(const Rider& a_entry, Body& a_body)
+		{
+			if (a_entry.given) {
+				a_body.TakeKeyword();
+			}
+			a_body.Hold(false);
+		}
+
+		std::map<std::uint32_t, Rider>         riders;  // by the stand-in's form ID
+		std::map<std::uint32_t, std::uint32_t> hidden;  // the stand-ins not drawn: their handles by form ID
 	};
 }
