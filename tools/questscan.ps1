@@ -15,7 +15,8 @@
 # that is each player's own, OWN there, gets kOwn, and -Own prints src/game/StageRules.h's OWN_STAGES rows, the same
 # stages, by which the plugin tells an own stage from a payment). With -Harms: every stage
 # that places something at the player (an explosion, creatures), kills or hurts them or casts on them, as -Moves walks
-# them, tab-separated, for the stages OWN names (HarmScan's header says what each column is). With -PerGame:
+# them, tab-separated, for the stages OWN names (HarmScan's header says what each column is). With -Holds: what every quest
+# stage takes from the player (controls, sight, a spell) and gives back, and with -HoldRows: src/game/StageRules.h's HOLDS. With -PerGame:
 # the quests shared by their type that the story manager starts with targets each game picks itself,
 # src/game/QuestFilter.h's PER_GAME. With -Safe: src/game/QuestFilter.h's SAFE (the quests the host's sQuests = safe
 # shares, by the rule there; the quests in ALLOW_OUTCOMES in tools/questscan.cs pass it with stages that turn a faction

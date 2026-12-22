@@ -3134,9 +3134,9 @@ namespace QuestSync
 					facts.given = QuestStageLayout::IsStageDone(quest, a_row.gives);
 					facts.held = taken;
 					if (a_row.scene) {
-						// Bit 0 of the scene's flags: it plays (BGSScene::SetSceneActive, +6376D0).
+						// kActive, which BGSScene::SetSceneActive sets and clears (+6376D0); `flags` at +B8 is the record's, not this.
 						const auto scene = handler->LookupForm<RE::BGSScene>(a_row.scene, StageRules::FileName(static_cast<StageRules::File>(a_row.file)));
-						facts.playing = scene && (scene->flags & 1) != 0;
+						facts.playing = scene && (scene->niFlags.flags & static_cast<std::uint32_t>(RE::BGSScene::BOOL_BITS::kActive)) != 0;
 					}
 					return facts;
 				},

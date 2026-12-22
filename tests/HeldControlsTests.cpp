@@ -233,12 +233,14 @@ TEST("held controls: one who joins again already stuck is freed, by the session'
 
 TEST("held controls: a player in the scene themselves is left to it, and one who can move is left alone")
 {
-	Game own;  // their own test or eavesdropping, however long it takes
+	Game own;  // their own test or eavesdropping, which takes a few minutes
 	own.Set(File::kCoast, DLC03MQ03, 210);
 	own.playing = { DLC03MQ03 };
-	own.Play(30min);
+	own.Play(HeldControls::SCENE_AT_MOST - 10s);
 	CHECK(own.gave.empty());
 	CHECK(own.taken);
+	own.Play(20s);  // a scene that never ends here holds nobody for good
+	CHECK(!own.taken);
 
 	Game free;  // an old save past it, whose giving stage was never set: nothing is taken
 	free.done[{ MS17, 150 }] = true;

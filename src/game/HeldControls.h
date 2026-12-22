@@ -28,6 +28,9 @@ namespace HeldControls
 	// The friend who took them is still here, and nothing has given them back in this much play. MS17's test is nine
 	// questions long, the eavesdropping of DLC03MQ03 about as long.
 	inline constexpr auto AT_MOST = std::chrono::minutes(4);
+	// No friend is known to have taken them, and the scene that gives them back plays here: the player's own, left to it, but
+	// not for good (a scene saved while a friend's game ran its people may never end here).
+	inline constexpr auto SCENE_AT_MOST = std::chrono::minutes(10);
 
 	// What this game has at a poll, for one row.
 	struct Facts
@@ -46,7 +49,7 @@ namespace HeldControls
 		{
 			std::size_t     row = 0;
 			std::string     from;      // the friend whose stage took them; empty: taken in play here, or before a load
-			bool            gone = false;  // nobody is left to give them back (else: AT_MOST is over)
+			bool            gone = false;  // nobody is left to give them back (else: AT_MOST or SCENE_AT_MOST is over)
 			Clock::duration played{};  // since they were taken, or found taken
 		};
 
@@ -99,7 +102,7 @@ namespace HeldControls
 				row->played += gap;
 				row->alone = here || facts.playing ? Clock::duration::zero() : row->alone + gap;
 				const bool gone = row->alone >= NOBODY_FOR;
-				if (gone || (!row->from.empty() && row->played >= AT_MOST)) {
+				if (gone || row->played >= (row->from.empty() ? SCENE_AT_MOST : AT_MOST)) {
 					due.push_back({ i, row->from, gone, row->played });
 					row->played = row->alone = Clock::duration::zero();  // not again at the next look, while the stage is on its way
 				}
