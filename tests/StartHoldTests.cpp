@@ -16,7 +16,7 @@ namespace
 	using StartHold::Verdict;
 
 	constexpr std::uint32_t QUINCY = 0x001D5BD8;  // DN109
-	constexpr std::uint32_t CLINT = 0x000193E0;
+	constexpr std::uint32_t CLINT = 0x0008AC7A;
 	constexpr std::uint32_t CLINT_FLAGS = 0x280;  // Allow Disabled, Allow Reserved
 	constexpr auto          LOOK = 100ms;
 
