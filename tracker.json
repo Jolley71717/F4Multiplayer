@@ -1,7 +1,7 @@
 {
  "release": "0.33.0",
  "known_issues": [],
- "updated": "2026-12-22T00:34:22+00:00",
+ "updated": "2026-12-22T13:00:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -9,7 +9,7 @@
   "Reviewed",
   "Rig-tested",
   "Merged",
-  "Long playtest",
+  "Test build",
   "Shipped"
  ],
  "items": [
@@ -57,6 +57,14 @@
    "pr": 561
   },
   {
+   "id": "03r7l",
+   "title": "Quest mods: a story without Run Once that picks places by chance is shared run by run, so a late joiner misses its past stages",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "04l0",
    "title": "A host's console quickstart still reaches the friend through the stages it sets (BoSM04Postquest stage 1 moves two BoS quests on; MS07 stage 0 sets a Diamond City dialogue stage that moves a main quest on)",
    "kind": "bug",
@@ -89,6 +97,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Queued again: not being worked on now"
+  },
+  {
+   "id": "076mn",
+   "title": "A joiner's own unseen fight: after a reload of an older save its killed enemies drop dead again",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "07ybc",
@@ -228,6 +244,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 489
+  },
+  {
+   "id": "0sg0k",
+   "title": "A friend's Freezing, staggering or crippling bullet does nothing to an NPC another game keeps running",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0smu",
@@ -548,6 +572,14 @@
    "pr": 962
   },
   {
+   "id": "1xu91",
+   "title": "A quest creature that dies without being shared comes back for a friend who joins later",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "1yxy",
    "title": "A full co-op playthrough with two players, from Vault 111 to the ending",
    "kind": "feature",
@@ -800,6 +832,14 @@
    "priority": 2,
    "stage": 1,
    "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it"
+  },
+  {
+   "id": "33bqw",
+   "title": "BoS203 stage 0 is a debug stage but our stage table doesn't mark it as one",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "34t0z",
@@ -1074,6 +1114,14 @@
    "pr": 647
   },
   {
+   "id": "4axns",
+   "title": "Before 0.34.0-rc1: Rogue Robot's vertibird out of sight and back, and its picture",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "4bzbk",
    "title": "Stand-in replaced 2 s before a coc never gets its disable: only a SaveGuard 'record dropped' line follows",
    "kind": "bug",
@@ -1100,6 +1148,14 @@
    "priority": 2,
    "stage": 0,
    "note": "From a Nexus report; needs logs or a rig test"
+  },
+  {
+   "id": "4e3iz",
+   "title": "A friend's VATS kill sometimes starts the kill cam on the other player's screen too (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4fss",
@@ -1382,8 +1438,8 @@
    "id": "5gjpw",
    "title": "A Stimpak heals all radiation while hosting a session (GitHub 1073, 0.32.1)",
    "kind": "bug",
-   "priority": 2,
-   "stage": 0,
+   "priority": 1,
+   "stage": 6,
    "note": ""
   },
   {
@@ -1528,8 +1584,8 @@
    "title": "When another player's game takes over an NPC, the last hits on it can be undone",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed and reviewed; its test in the game is next",
+   "stage": 6,
+   "note": "Merged, in 0.33.1",
    "pr": 908
   },
   {
@@ -1548,6 +1604,14 @@
    "stage": 7,
    "note": "Merged; its own scene still needs a look in a running game",
    "pr": 482
+  },
+  {
+   "id": "67h95",
+   "title": "Quest mods: the cost of the classifier's Flow on a crafted function",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "67n9f",
@@ -1608,6 +1672,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 462
+  },
+  {
+   "id": "6j9ue",
+   "title": "With friendly fire off, a friend's heavy melee swing may still stagger our player",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "6k2ms",
@@ -1750,6 +1822,14 @@
    "pr": 463
   },
   {
+   "id": "6wnup",
+   "title": "Mod quests: spoken lines, quest-made enemies and the needed-alive check only follow official files",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "6wran",
    "title": "Turrets and robots a terminal or a hacker holotape shuts down, frenzies or turns to the player's side stay so only in that player's game",
    "kind": "bug",
@@ -1848,6 +1928,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 689
+  },
+  {
+   "id": "7flkv",
+   "title": "Elevator copy scrapped while its script stands still for 15 s can leave one button behind",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "7fp2k",
@@ -2684,7 +2772,7 @@
    "title": "Contraptions ammo manufacturer: off for friends, output not shown, input still there for friends lets materials be duplicated (Nexus)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 6,
    "note": "Reported on Nexus: the ammo machine is not shared, and it can duplicate materials"
   },
   {
@@ -2954,6 +3042,14 @@
    "pr": 915
   },
   {
+   "id": "ch1lx",
+   "title": "Finch Farm: a friend's stage 400 after this game's own 450 is dropped as passed",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "cjbac",
    "title": "A friend's companion never shows up when our own story has her in a scene (Piper at the Diamond City gate)",
    "kind": "bug",
@@ -3206,6 +3302,14 @@
    "pr": 919
   },
   {
+   "id": "dbvnd",
+   "title": "Creatures: an ended spawn's gear and builds stay in the game and on the server",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "dcvg",
    "title": "Door open/closed states don't sync between players",
    "kind": "bug",
@@ -3287,8 +3391,8 @@
    "title": "Settlement power switches only work for the host: a friend can't turn a generator's circuit or an electric door on or off with a switch",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; waits for 0.31.0 and a rig run",
+   "stage": 5,
+   "note": "Merged, in 0.34.0",
    "pr": 1014
   },
   {
@@ -3694,6 +3798,14 @@
    "pr": 886
   },
   {
+   "id": "f1xo3",
+   "title": "Quest mods: a left-out script that sets another quest's stage passes the move on",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "f6ah",
    "title": "Settlement attacks: an attack's resolve stage rolls damage in each game where the settlement isn't loaded; a friend's game must not roll its own for a host settlement",
    "kind": "bug",
@@ -3854,7 +3966,7 @@
    "title": "Rogue Robot: the Brotherhood's assault is not shared by its run",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 6,
    "note": ""
   },
   {
@@ -3939,7 +4051,7 @@
    "title": "Built pieces: a friend's press on the host's switch, generator or built door does not reach the host's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 6,
    "note": ""
   },
   {
@@ -4015,7 +4127,7 @@
    "title": "A joiner's artillery strike shows only in the joiner's game (GitHub #1065)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 6,
    "note": ""
   },
   {
@@ -4234,8 +4346,8 @@
    "title": "Settlements: a friend could assign a settler to pieces the game keeps off-limits, and Wasteland Workshop attacks were not shared",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "",
+   "stage": 6,
+   "note": "Works in both games, waiting for its last review",
    "pr": 988
   },
   {
@@ -4366,6 +4478,14 @@
    "pr": 788
   },
   {
+   "id": "i3w25",
+   "title": "Creatures: a kill of ours that gave up stays noted, so the next one with its ID is taken for killed",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "i4vz",
    "title": "Build: follow-ups to the unoptimised test build (an optimised test run somewhere, slow tests)",
    "kind": "feature",
@@ -4466,6 +4586,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 890
+  },
+  {
+   "id": "ikvcf",
+   "title": "The Molecular Level: each player's markers for the teleporter parts can point to different places (known, harmless)",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ikwn",
@@ -4831,6 +4959,14 @@
    "note": ""
   },
   {
+   "id": "jy2vh",
+   "title": "Defender flags the Nexus download as Trojan:Script/Wacatac.H!ml for a player",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "jyqm",
    "title": "Workshop: a friend's generator copy deleted by us comes back when its cell reloads",
    "kind": "bug",
@@ -4863,14 +4999,6 @@
    "stage": 7,
    "note": "Shipped in 0.30.0",
    "pr": 999
-  },
-  {
-   "id": "k122r",
-   "title": "Stimpak clears all of the host's radiation while hosting (Nexus bug report, 0.32.1)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "k3mpe",
@@ -4928,6 +5056,14 @@
    "title": "A lower quest stage that play sets after a higher one, with no stage script between them, is still dropped in a friend's game",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "kb04c",
+   "title": "Mod quests: a mod's repeatable jobs (AR2's AR_RQ01-04) were left out of the plan with nothing in the log",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -5001,6 +5137,22 @@
    "stage": 1,
    "note": "Needs a look in two running games; the rig step for it is in PR 479",
    "pr": 479
+  },
+  {
+   "id": "kmc5t",
+   "title": "Workshop: retired, kept and own pieces are looked up by a run-time ID used again",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "kooxm",
+   "title": "A friend's MS02 7 (submarine warhead) places the nuclear blast on our player; DialogueRailroad 250 takes 10/11 of their health",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "kp0i",
@@ -5426,6 +5578,14 @@
    "pr": 869
   },
   {
+   "id": "mcwou",
+   "title": "PR 912 (a returning player's id kept for their Steam account) must take session file layout 51",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "mh10",
    "title": "A crowd of friends' stand-ins can trap a player, and push players off ledges (GH #714)",
    "kind": "bug",
@@ -5549,6 +5709,14 @@
    "pr": 337
   },
   {
+   "id": "mq8h1",
+   "title": "Mod quests: a resumed session's Vault 88 stages are dropped by the host and friends who were there before the plan",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "mr658",
    "title": "NPC health could differ between the two games after a fight",
    "kind": "bug",
@@ -5642,6 +5810,14 @@
    "pr": 194,
    "partial": "0.9.1 and 0.9.2",
    "desc": "One player's game showed an enemy as a hostile scavenger while the host's showed a friendly settler, and the host's shots healed it. 0.9.2 makes such an enemy the same in every game, and 0.9.1 fixed a heal-back after a takeover. The fixes have not been tried in a real game, and an enemy already in the world whose side differs between games is not covered."
+  },
+  {
+   "id": "n2zyq",
+   "title": "Quest mods: a load during the plan's Gather",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "n8xoc",
@@ -5943,6 +6119,14 @@
    "pr": 788
   },
   {
+   "id": "onlwz",
+   "title": "Quests: stages before a quest's first objective never reach a joiner unless done in the last 60 s",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ont9",
    "title": "DLC radiant side quests are shared by type though each game fills them differently",
    "kind": "bug",
@@ -6178,6 +6362,14 @@
    "title": "Shared bench: a build found short only after the host adopted it still stands short (needs a host-side unbuild)",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "q1qfa",
+   "title": "Settlement goals (beds, food, water, defense) are counted by each game, only the finished stage is shared",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -6472,6 +6664,14 @@
    "pr": 209
   },
   {
+   "id": "rflbw",
+   "title": "Hand over a shared quest's random picks (places, people) so every game has the same",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "rg6a",
    "title": "A friend doesn't see the Prydwen arrive",
    "kind": "bug",
@@ -6489,6 +6689,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.10",
    "pr": 673
+  },
+  {
+   "id": "rgn5t",
+   "title": "A friend's move held here past 30 s is never offered: the friend stays behind without a word",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "rgxx",
@@ -6633,6 +6841,14 @@
    "note": "Fixed for the next release; a plain piece and power armor pieces weren't tested.",
    "pr": 163,
    "desc": "Armor on friends looked right except the Raider chest piece, which was armored in one game and plain in another because a friend's game rolled its own mods onto it. The next release sends a plain piece as plain. A modded chest piece and a leather swap matched in testing on two real games."
+  },
+  {
+   "id": "s45qc",
+   "title": "Quests: a loaded NPC is killed before the quest that starts at its place (Quincy's custom items lost)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "s5ax",
@@ -6808,6 +7024,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 918
+  },
+  {
+   "id": "su1z5",
+   "title": "Controls taken by a friend's quest stage are never given back (MS17 150, MS19 60, DLC03MQ03 210)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "svbw",
@@ -7277,6 +7501,14 @@
    "pr": 219
   },
   {
+   "id": "v5w68",
+   "title": "Creatures: gear, shares and kills are looked up by a run-time ID the game uses again",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "v6h7u",
    "title": "Host's game finds no voice file for Codsworth's lines said in a joiner's conversation (0005687B, voice 00019FE3)",
    "kind": "bug",
@@ -7572,6 +7804,14 @@
    "note": ""
   },
   {
+   "id": "w4ryz",
+   "title": "Drops: the dropped item is picked by a run-time ID that was used before, so it isn't shared",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "w4zhk",
    "title": "A power armor frame made at runtime is missing (joiner's) or bare (host's, copies spawn empty) in the other game",
    "kind": "bug",
@@ -7641,6 +7881,14 @@
    "stage": 7,
    "note": "",
    "pr": 281
+  },
+  {
+   "id": "we34c",
+   "title": "Radiant build jobs (MinRadiantOwned06/07): target worked out per game, percent differs between players",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "we8g",
@@ -7761,6 +8009,14 @@
    "note": ""
   },
   {
+   "id": "x86oj",
+   "title": "Quest mods: a timer's or custom event's move isn't left out for a player who joins late",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "x9d3",
    "title": "Workshop: a friend's light bulb copy loses its light after a save (every other save on the VM)",
    "kind": "bug",
@@ -7818,6 +8074,14 @@
    "title": "Shared workshop: the no_grab notice in the non-English language files still says 'or scrap it'",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "xgkoi",
+   "title": "Shared jobs have no hostile hold (DN121 450, MS13CookeDies 210)",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -7944,6 +8208,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Planned for 0.18.0: a friend can repair the host's destroyed turret; the settlement's workbench pays"
+  },
+  {
+   "id": "xwd2p",
+   "title": "The First Step: a friend's settlers won't give the talk, spokesman may differ per game",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "xzjtt",
@@ -8082,6 +8354,14 @@
    "stage": 7,
    "note": "shipped in 0.21.2",
    "pr": 564
+  },
+  {
+   "id": "ygb99",
+   "title": "Quests: the kill that waits for a quest's start misses aliases filled by location ref type (Swan's Pond)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ygna",
