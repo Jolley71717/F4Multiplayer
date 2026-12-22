@@ -303,6 +303,8 @@ namespace WorkshopSync
 	void ApplyBuiltPress(const Protocol::Activation& a_press);
 	// The open state of another player's switches and built doors in their game.
 	void ApplyBuiltStates(const Protocol::BuiltStates& a_states);
+	// The animation events another player's built machines were last given in their game (MachineShare.h).
+	void ApplyBuiltAnims(const Protocol::BuiltAnims& a_anims);
 	// Dev (`wsuse`): the counters, and what a reference is to this (its use, its state, a copy's key and want).
 	[[nodiscard]] std::string DescribeBuiltUse();
 	[[nodiscard]] std::string DescribeBuiltUseOf(RE::TESObjectREFR* a_ref);
