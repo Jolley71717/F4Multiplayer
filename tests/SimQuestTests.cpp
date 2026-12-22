@@ -1871,7 +1871,7 @@ TEST("sim quests: the host's talk at Vault 81's intercom and the vault door it o
 	s.PlayFor(8s);
 
 	CHECK(host.Quests().Achievements().contains(VAULT_DOOR_OPENS));
-	CHECK(host.Quests().reported == 5);
+	CHECK(host.Quests().reported == 7);  // with the 10 and 15 done before, which the others' games have
 	CHECK((Order(bob, V81) == std::vector<std::uint16_t>{ 20, 30, 50, 51, 55 }));
 	CHECK(bob.Quests().Achievements().contains(VAULT_DOOR_OPENS));
 	CHECK(bob.Quests().WaitingCount() == 0);
@@ -2051,7 +2051,7 @@ TEST("sim quests: with a shared story, a friend who joins after the host opened 
 	CHECK(bob.Quests().WaitingCount() == 0);
 }
 
-TEST("sim quests: what your game did in a quest just before you started it reaches your friends, and what it did in the background long before doesn't")
+TEST("sim quests: what your game did in a quest just before you started it reaches your friends, and what it did in the background long before only once you start it")
 {
 	Session s;
 	auto&   host = s.Host();
@@ -2066,9 +2066,10 @@ TEST("sim quests: what your game did in a quest just before you started it reach
 
 	host.Stage(SIDE2, 5);  // the game moves it on in the background
 	s.PlayFor(2min);
+	CHECK(Done(bob, SIDE2).empty());  // nobody has started it: nobody is told
 	host.Stage(SIDE2, 10);  // the host starts it, minutes later
 	s.PlayFor(5s);
-	CHECK((Order(bob, SIDE2) == std::vector<std::uint16_t>{ 10 }));
+	CHECK((Order(bob, SIDE2) == std::vector<std::uint16_t>{ 5, 10 }));  // whole, as the host's next catch-up would send it
 
 	auto quick = NotStarted({ 5, 10, 20, 30, 40 });
 	quick.quiet = { 5, 10 };
@@ -3045,4 +3046,188 @@ TEST("sim quests: with each player's own story, a friend's Codsworth search neve
 	CHECK(PastTheVault(host).empty());  // the host talks to Codsworth and follows him around Sanctuary themselves
 	CHECK(Done(host, CODSWORTH).empty());
 	CHECK(host.Quests().WaitingCount() == 0);
+}
+
+// ---- a quest the host starts long after its first stages ------------------------------------------------
+
+namespace
+{
+	// Sanctuary (Min01, 0005DEE4) as the game shows it: no objective before 1000. Its 100 puts the settlers in the workshop
+	// and its 230 is Preston's talk over; its people's lines ask for both.
+	Quest SanctuaryFromTheMuseum()
+	{
+		Quest quest;
+		quest.stages = { 50, 100, 110, 200, 205, 230, 250, 1000, 1010 };
+		quest.quiet = { 50, 100, 110, 200, 205, 230, 250 };
+		quest.running = true;
+		return quest;
+	}
+}
+
+TEST("sim quests: when the host's player starts a quest whose first stages are long done, friends get those too, a late joiner as well, and nothing before the start")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(MIN01, SanctuaryFromTheMuseum());
+	}
+	host.Stage(MIN01, 50);  // before the session
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 100, 110, 200, 205, 230 }) {
+		host.Stage(MIN01, stage);
+	}
+	s.PlayFor(90s);  // the host walks about: longer than StageLog::Unstarted keeps a stage
+	CHECK(Done(bob, MIN01).empty());  // the game's own doing so far, as far as the session knows
+
+	host.Stage(MIN01, 250);
+	host.Stage(MIN01, 1000);
+	s.PlayFor(20s);
+	const Stages all{ 50, 100, 110, 200, 205, 230, 250, 1000 };
+	CHECK(Done(bob, MIN01) == all);
+	CHECK((Order(bob, MIN01) == std::vector<std::uint16_t>{ 50, 100, 110, 200, 205, 230, 250, 1000 }));
+
+	REQUIRE(carol.Join());
+	s.PlayFor(20s);
+	CHECK(Done(carol, MIN01) == all);
+
+	host.Stage(MIN01, 1010);
+	s.PlayFor(5s);
+	CHECK(bob.Quests().Has(MIN01, 1010));
+	CHECK(carol.Quests().Has(MIN01, 1010));
+}
+
+TEST("sim quests: a quest a friend starts doesn't bring the friends what the host's game had done in it by itself")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(MIN01, SanctuaryFromTheMuseum());
+	}
+	host.Stage(MIN01, 50);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+	s.PlayFor(90s);
+	bob.Stage(MIN01, 1000);
+	s.PlayFor(10s);
+	CHECK(host.Quests().Has(MIN01, 1000));
+	host.Stage(MIN01, 1010);
+	s.PlayFor(10s);
+	CHECK((Done(bob, MIN01) == Stages{ 1000, 1010 }));
+	CHECK((Done(carol, MIN01) == Stages{ 1000, 1010 }));
+}
+
+namespace
+{
+	// The host does the quest's first two stages long before its third starts it, with Bob in the session and Carol joining after.
+	// Bob's game must then stand where Carol's does, whose stages are a catch-up from the session's list.
+	void EarlyStages(Session& a_session, Client& host, Client& bob, Client& carol, std::uint32_t a_id, const Quest& a_quest)
+	{
+		for (const auto player : { &host, &bob, &carol }) {
+			player->GiveQuest(a_id, a_quest);
+		}
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(a_session);
+		auto it = a_quest.stages.begin();
+		host.Stage(a_id, *it++);
+		host.Stage(a_id, *it++);
+		a_session.PlayFor(90s);
+		CHECK(Done(bob, a_id).empty());
+		host.Stage(a_id, *it);
+		a_session.PlayFor(20s);
+		REQUIRE(carol.Join());
+		a_session.PlayFor(20s);
+	}
+
+	Quest EarlyQuest(std::initializer_list<std::uint16_t> a_stages)
+	{
+		auto quest = NotStarted(a_stages);
+		quest.running = true;
+		quest.quiet = { *a_stages.begin(), *(a_stages.begin() + 1) };
+		return quest;
+	}
+}
+
+TEST("sim quests: an early stage that takes something from the player is never set in a friend's game, there from the start or late")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	constexpr std::uint32_t V81_03 = 0x00033527;  // its 3 takes caps or items (StageRules: kPays)
+	EarlyStages(s, host, bob, carol, V81_03, EarlyQuest({ 3, 20, 30 }));
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, V81_03) == std::vector<std::uint16_t>{ 20, 30 }));
+		CHECK(player->Quests().paid == 0);
+	}
+	CHECK(host.Quests().paid == 1);
+}
+
+TEST("sim quests: an early stage that turns a faction on the player waits while any of it is near, though the host stands right there")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	auto    quest = EarlyQuest({ 5, 10, 20 });
+	quest.hostile = { 10 };
+	bob.Quests().factionNear = true;
+	carol.Quests().factionNear = true;
+	EarlyStages(s, host, bob, carol, SIDE2, quest);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Done(*player, SIDE2) == Stages{ 5 }));  // the quest waits with it
+		player->Quests().factionNear = false;
+	}
+	s.PlayFor(20s);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, SIDE2) == std::vector<std::uint16_t>{ 5, 10, 20 }));
+	}
+}
+
+TEST("sim quests: an early stage that ends the quest leaves a friend in the session where a catch-up leaves a late one")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	auto    quest = EarlyQuest({ 5, 10, 20 });
+	quest.stops = { 10 };  // the quest failed, and the host took it up again at 20
+	EarlyStages(s, host, bob, carol, SIDE2, quest);
+	CHECK(Order(bob, SIDE2) == Order(carol, SIDE2));
+	CHECK(bob.Quests().Of(SIDE2).running == carol.Quests().Of(SIDE2).running);
+	CHECK(bob.Quests().WaitingCount() == carol.Quests().WaitingCount());
+	CHECK((Order(bob, SIDE2) == std::vector<std::uint16_t>{ 5, 10 }));  // not started over
+}
+
+TEST("sim quests: a quest that only ran in the background, which the host never took up, reaches nobody, a late friend neither")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(SIDE2, EarlyQuest({ 5, 10, 20 }));
+	}
+	host.Stage(SIDE2, 5);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(SIDE2, 10);
+	s.PlayFor(3min);
+	REQUIRE(carol.Join());
+	s.PlayFor(20s);
+	CHECK(Done(bob, SIDE2).empty());
+	CHECK(Done(carol, SIDE2).empty());
+	CHECK(host.Quests().reported == 0);
 }

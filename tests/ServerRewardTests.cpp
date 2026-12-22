@@ -299,3 +299,20 @@ TEST("server rewards: a player's rewards go at a turn-in's pace, and the same li
 	f.fake->Deliver(2, Report(RewardKind::kLine, INFO + 0x300, 5));
 	CHECK(Rewards(f, 1).size() == 1);
 }
+
+TEST("server: a stage reported as done earlier goes to the others with no player, one just done with who did it, and both are kept once")
+{
+	Fixture    f;
+	const auto host = JoinAs(f, 1, "Host", 0x11);
+	JoinAs(f, 2, "Bob", 0x22);
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestStage{ QUEST, 10, Protocol::QUEST_STAGE_EARLIER }, MT::kReportQuestStage));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestStage{ QUEST, 20 }, MT::kReportQuestStage));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestStage{ QUEST, 20, Protocol::QUEST_STAGE_EARLIER }, MT::kReportQuestStage));
+	const auto got = Decoded(Received(f, 2), MT::kQuestStage, [](auto a_data) { return Protocol::DecodeQuestStage(a_data); });
+	REQUIRE(got.size() == 2);
+	CHECK(got[0].stage == 10);
+	CHECK(got[0].playerId == 0);
+	CHECK(got[1].stage == 20);
+	CHECK(got[1].playerId == host);
+}

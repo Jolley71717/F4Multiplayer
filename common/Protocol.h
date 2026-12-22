@@ -2949,7 +2949,11 @@ namespace Protocol
 	// Globals one stage may carry (StageRules::CARRIES's longest row is six).
 	inline constexpr std::size_t MAX_STAGE_GLOBALS = 8;
 
-	// playerId is ignored client -> server (the server stamps who reported it), and not kept in a WorldState.
+	// playerId is ignored client -> server (the server stamps who reported it), and not kept in a WorldState. But for one value:
+	// a stage the sender's game did some time ago, told now (the host's catch-up, a quest's early stages), is reported with
+	// QUEST_STAGE_EARLIER, and relayed with playerId 0. The others' games take it as caught up from the session, not as just
+	// done by a friend. A server that doesn't know the value stamps the reporter, as for any stage.
+	inline constexpr std::uint32_t QUEST_STAGE_EARLIER = 0xFFFFFFFF;
 	struct QuestStage
 	{
 		std::uint32_t            quest = 0;

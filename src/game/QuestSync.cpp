@@ -186,6 +186,7 @@ namespace QuestSync
 		std::unordered_set<std::uint32_t>                waited;   // quests whose stages waited for the quest to start here
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
+		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -3608,7 +3609,8 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
-		Queue(a_stage, a_live);
+		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
+		Queue(a_stage, a_live && a_stage.playerId != 0);
 	}
 
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
@@ -3926,10 +3928,17 @@ namespace QuestSync
 		if (a_hosting && a_inSession && report && !Story::InOpening() && !baselineQueued) {
 			baselineQueued = true;
 			QueueBaseline();
+			hostStarts.Begin();
+			for (const auto quest : AllQuests()) {
+				if (quest && Shareable(quest) && (SessionStarted(quest) || (quest->data.flags & QUEST_COMPLETED))) {
+					hostStarts.Know(quest->GetFormID());
+				}
+			}
 		}
 		while (!baseline.empty() && outgoing.Size() < BASELINE_BATCH) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(baseline.front().quest);
-			const auto stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			auto       stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			stage.playerId = Protocol::QUEST_STAGE_EARLIER;
 			outgoing.Add(Protocol::Encode(stage, Protocol::MessageType::kReportQuestStage), baseline.front().story, baseline.front().safe, true);
 			baseline.pop_front();
 			++baselined;
@@ -4074,6 +4083,26 @@ namespace QuestSync
 				continue;
 			}
 			fresh = unstarted.Take(id, std::move(fresh), now);
+			// The host's player has just started it: all it has done goes, not only what WINDOW kept (StageLog::HostStarts). But
+			// for the stages that move the player: long over for the host, no friend is to be taken along now. Nor does a reward go
+			// out for them, as none does with a catch-up.
+			StageLog::Stages early;
+			if (a_hosting && a_inSession) {
+				if (startedHere.contains(id)) {
+					hostStarts.Know(id);
+				} else if (hostStarts.News(id)) {
+					for (const auto stage : known->second.stages) {
+						const auto rule = RuleFor(id, stage);
+						if (!std::ranges::contains(fresh, stage) && !(rule && (rule->flags & StageRules::kMoves))) {
+							StageLog::Insert(fresh, stage);
+							StageLog::Insert(early, stage);
+						}
+					}
+					if (!early.empty()) {
+						REX::INFO("QuestSync: {:08X} started here since the session began: {} stage(s) done in it before are told too", id, early.size());
+					}
+				}
+			}
 			for (const auto stage : fresh) {
 				if (IsOpeningStage(quest, stage)) {
 					continue;  // the opening is every player's own: a stage of it done here (the vault's 110 outside) isn't reported
@@ -4115,10 +4144,14 @@ namespace QuestSync
 					}
 					continue;
 				}
-				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
+				auto msg = WithCarried(quest, stage);
+				if (std::ranges::binary_search(early, stage)) {
+					msg.playerId = Protocol::QUEST_STAGE_EARLIER;  // the friends catch up on it: not just done
+				}
+				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
-				if (const auto rule = RuleFor(id, stage); rule && a_inSession) {
+				if (const auto rule = RuleFor(id, stage); rule && a_inSession && !std::ranges::binary_search(early, stage)) {
 					QuestRewards::OnOwnStage(id, stage, rule->flags);
 				}
 				++reported;
@@ -4216,6 +4249,7 @@ namespace QuestSync
 		// A host's game reports its progress again once its server welcomes it back (QueueBaseline).
 		baseline.clear();
 		baselineQueued = false;
+		hostStarts.Clear();
 		// Reporting goes on without a new settle (not reportFrom.reset): a stage done while the connection is
 		// remade is reported once it is back (outgoing), and playing alone the reports are dropped.
 	}
@@ -4293,6 +4327,7 @@ namespace QuestSync
 		carryWaitLogged.clear();
 		baseline.clear();  // a host's game reports the loaded save's progress instead
 		baselineQueued = false;
+		hostStarts.Clear();
 		RadiantSync::Rebaseline();
 		EncounterRuns::Clear();
 		EncounterRuns::ForgetStops();  // a stop put off at the last session's end is the world before the load's
