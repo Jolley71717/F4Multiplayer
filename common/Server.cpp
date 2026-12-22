@@ -864,7 +864,7 @@ void Server::Run()
 	std::optional<std::size_t>                            changesReadBack;
 	std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 	std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
-	StoryBook                                             stories;      // the host's plan of quest mods' stories (0.34.0)
+	StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
 	std::vector<Protocol::QuestStage>                     storyStagesKept;  // read from the session file, of quests only a plan shares: until one does
 	std::unordered_set<std::uint64_t>                     questStageKeys;
 	std::unordered_map<std::uint32_t, std::uint32_t>      containersAuthored;  // player id -> changes they made this session
