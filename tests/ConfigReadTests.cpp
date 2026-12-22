@@ -116,6 +116,9 @@ TEST("Config: the settings file is read line by line, the last line of a key cou
 	CHECK(ReadText("bHost = true\nbHost = false\n").host == false);
 	CHECK(ReadText("bHost = false\nbHost = true\n").host == true);
 	CHECK(ReadText("sIgnoredPlugins = a.esp, b.esp\nsIgnoredPlugins =\n").ignoredPlugins.empty());
+	CHECK(ReadText("").questModsLeftOut.empty());
+	CHECK((ReadText("sQuestModsLeftOut = My Quests.esp , b.esm\n").questModsLeftOut == std::vector<std::string>{ "My Quests.esp", "b.esm" }));
+	CHECK(ReadText("sQuestModsLeftOut = b.esm\n").ignoredPlugins.empty());
 	CHECK((ReadText("sIgnoredPlugins = a.esp , b.esp\n").ignoredPlugins == std::vector<std::string>{ "a.esp", "b.esp" }));
 }
 

@@ -188,10 +188,15 @@ namespace StoryShare
 			sent = true;
 			ForgetPlan();
 			plan = ++planNumber;
-			count = static_cast<std::uint16_t>(made->size());
+			// The plan itself stands for the whole run of the game, and what is left out of it may be another list by the next session.
+			auto toShare = StoryPlanner::LeaveOut(*made, Config::Get().questModsLeftOut, PluginOf);
+			for (const auto& [name, n] : toShare.plugins) {
+				REX::INFO("StoryShare: {} is left out by sQuestModsLeftOut: {}", name, n ? std::format("{} quests stay each player's own", n) : std::string{ "no quest of the plan is of it" });
+			}
+			count = static_cast<std::uint16_t>(toShare.quests.size());
 			whole = true;
 			std::vector<std::uint32_t> ids;
-			for (auto quest : *made) {
+			for (auto& quest : toShare.quests) {
 				quest.plan = plan;
 				outgoing.push_back(Protocol::Encode(quest, MessageType::kReportStoryPlan));
 				ids.push_back(quest.quest);

@@ -8,7 +8,15 @@ story is told apart is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). What an au
 
 Every plugin's stories are judged and shared the same way, the Creations' included. There is no list of mods. Vault 88 and
 America Rising 2 are only the ones tested first, and neither needs a rules file. The host can keep a quest out with a
-`dont-share` line in the plugin's rules file ([COOP-RULES.md](COOP-RULES.md)), one line for each quest.
+`dont-share` line in the plugin's rules file ([COOP-RULES.md](COOP-RULES.md)), one line for each quest. A whole plugin is
+left out by its name in the ini's `sQuestModsLeftOut`.
+
+## What goes with a shared quest
+
+What belongs to a quest of the plan counts as the game's own (`src/game/PlannedQuests.h`). A friend's line of it is heard in
+its recording, a mod's own voices included. The enemies it makes are paired across the games. A friend's kill waits while our
+game's run of the quest still needs that person to start. A quest that isn't in the plan keeps none of this. Its lines come as
+text, and its enemies are each game's own.
 
 ## Who decides
 

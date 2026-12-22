@@ -59,6 +59,9 @@ namespace Config
 		// Workshop's), are shared too, by a plan the host's game makes (StoryShare). The host's, read as hosting starts.
 		bool shareModQuests = false;
 
+		// ... but those of these plugins (comma-separated file names), which each player keeps to themselves. The host's.
+		std::vector<std::string> questModsLeftOut;
+
 		// When hosting: plugins that may differ between players (comma-separated file names).
 		std::vector<std::string> ignoredPlugins;
 

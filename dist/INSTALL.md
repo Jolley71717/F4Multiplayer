@@ -153,7 +153,7 @@ you pick another.
   clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
-`sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
+`sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
 `iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
@@ -196,6 +196,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   react to what a shared quest does, as to the story's quests, and a quest's reward item is given in each game.
   `story` (the default) shares the story's quests only.
   The F1 menu's *More quests* switch sets it. The dedicated server takes it as `--safe-quests`.
+- `sQuestModsLeftOut` (empty): with `bShareModQuests`, the quest mods to leave out, comma-separated plugin names. Each
+  player keeps their own story of them. The host's, from the next session hosted.
 - `sIgnoredPlugins` (empty): plugins, comma-separated, that guests may have different. A guest is not told about
   them when their mods differ from the host's.
 - `bSaveSession` (true): the host's game keeps the shared world on disk and carries on with it next time that

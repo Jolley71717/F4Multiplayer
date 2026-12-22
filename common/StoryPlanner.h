@@ -104,6 +104,38 @@ namespace StoryPlanner
 		std::vector<std::string>          notes;   // for the log
 	};
 
+	// A plan without the plugins the host leaves out (sQuestModsLeftOut), numbered anew, and how many quests each named plugin
+	// had in it: 0 for a name that is of no quest of the plan.
+	struct LeftOut
+	{
+		std::vector<Protocol::StoryQuest>                quests;
+		std::vector<std::pair<std::string, std::size_t>> plugins;
+	};
+
+	inline LeftOut LeaveOut(std::vector<Protocol::StoryQuest> a_quests, const std::vector<std::string>& a_plugins, const std::function<std::string(Form)>& a_pluginOf)
+	{
+		LeftOut result;
+		for (const auto& name : a_plugins) {
+			if (std::ranges::none_of(result.plugins, [&](const auto& p) { return CoopRules::Detail::Same(p.first, name); })) {
+				result.plugins.emplace_back(name, 0);
+			}
+		}
+		for (auto& quest : a_quests) {
+			const auto plugin = a_pluginOf(quest.quest);
+			const auto it = std::ranges::find_if(result.plugins, [&](const auto& p) { return CoopRules::Detail::Same(p.first, plugin); });
+			if (it != result.plugins.end()) {
+				++it->second;
+				continue;
+			}
+			quest.index = static_cast<std::uint16_t>(result.quests.size());
+			result.quests.push_back(std::move(quest));
+		}
+		for (auto& quest : result.quests) {
+			quest.count = static_cast<std::uint16_t>(result.quests.size());
+		}
+		return result;
+	}
+
 	namespace Detail
 	{
 		using CoopRules::PartKind;
