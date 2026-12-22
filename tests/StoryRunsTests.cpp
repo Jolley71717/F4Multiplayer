@@ -155,12 +155,14 @@ TEST("story runs: what a caught-up script sets of another quest, and a quest it 
 
 	// It starts a quest: whichever stage that begins with, and what the scene sets.
 	CHECK(book.Sets(StageOf(110), { THIRD, Book::ANY }, T0 + 700s));
-	book.Began({ { THIRD, 10 } }, T0 + 702s);
+	book.Began({ { THIRD, 10 } }, T0 + 730s);  // the game takes its time to start it
+	book.Began({ { THIRD, 11 } }, T0 + 732s);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(11, THIRD), true, T0 + 900s));
 	CHECK(book.Leaves(Kind::kMoves, StageOf(10, THIRD), true, T0 + 900s));
-	book.Began({ { THIRD, 20 } }, T0 + 720s);  // and what this player does there afterwards is theirs
-	CHECK(!book.Leaves(Kind::kMoves, StageOf(20, THIRD), true, T0 + 721s));
-	CHECK(book.Sets({ Root::kScene, SCENE, OTHER, 0 }, { THIRD, 30 }, T0 + 730s));
-	book.Began({ { THIRD, 30 } }, T0 + 730s);
+	book.Began({ { THIRD, 20 } }, T0 + 745s);  // and what this player does there afterwards is theirs
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(20, THIRD), true, T0 + 746s));
+	CHECK(book.Sets({ Root::kScene, SCENE, OTHER, 0 }, { THIRD, 30 }, T0 + 750s));
+	book.Began({ { THIRD, 30 } }, T0 + 750s);
 	CHECK(book.Leaves(Kind::kMoves, StageOf(30, THIRD), true, T0 + 900s));
 
 	// This player's own scripts, and a friend's live stage, pass nothing on.

@@ -149,6 +149,7 @@ namespace StoryRuns
 			}
 			for (const auto& of : { Stage{ a_stage }, Stage{ a_stage.quest, ANY } }) {
 				if (const auto it = passed.find(of); it != passed.end() && a_now < it->second.until) {
+					it->second.until = (std::min)(it->second.until, a_now + SETS_OFF);  // the started quest's other first stages, and then it is the player's own
 					runs[a_stage] = Run{ true, it->second.moves, a_now + SETS_OFF, a_now };
 					return;
 				}
@@ -190,7 +191,7 @@ namespace StoryRuns
 					return false;
 				}
 			}
-			passed[a_stage] = Passed{ moves, a_now + (a_stage.stage == ANY ? SETS_OFF : PASSES_ON) };
+			passed[a_stage] = Passed{ moves, a_now + PASSES_ON };
 			if (const auto it = runs.find(a_stage); it != runs.end() && !Alive(it->first, it->second, a_now)) {
 				runs.erase(it);  // done once more: this run of it is that script's
 			}
