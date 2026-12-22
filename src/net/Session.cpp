@@ -563,9 +563,12 @@ namespace Session
 					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
 					return;
 				}
+				WorldSync::Sent(a_packet);
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
 					a_packet = std::move(result.packet);
 				}
+			} else {
+				WorldSync::Sent(a_packet);
 			}
 			client->Send(std::move(a_packet), a_reliable);
 		}
@@ -1158,6 +1161,16 @@ namespace Session
 					WorkshopSync::ApplyPower(*msg);
 				}
 				break;
+			case MessageType::kBuiltContents:
+				if (const auto msg = Protocol::DecodeBuiltContents(a_data)) {
+					WorldSync::ApplyBuiltContents(*msg);
+				}
+				break;
+			case MessageType::kBuiltAnims:
+				if (const auto msg = Protocol::DecodeBuiltAnims(a_data)) {
+					WorkshopSync::ApplyBuiltAnims(*msg);
+				}
+				break;
 			case MessageType::kBuiltStates:
 				if (const auto msg = Protocol::DecodeBuiltStates(a_data)) {
 					WorkshopSync::ApplyBuiltStates(*msg);
@@ -1575,6 +1588,9 @@ namespace Session
 			}
 			for (auto& packet : out) {
 				SendOut(std::move(packet), true);
+			}
+			if (welcomed && worldOut.Size() == 0) {
+				WorldSync::AllSent();
 			}
 		}
 	}

@@ -117,6 +117,9 @@ namespace QuestSync
 	// For `stages`.
 	[[nodiscard]] std::string DriveText(RE::TESQuest* a_quest);
 
+	// Whether an input layer (a quest's script, mostly) has the player's movement off. For `controls`.
+	[[nodiscard]] bool MovementOff();
+
 	// When a stage change of a quest that gives XP (shared and misc quests) was last seen here.
 	[[nodiscard]] std::chrono::steady_clock::time_point LastStageChange();
 	// ... and whose stage that was (0 before any).

@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "game/StageLog.h"
+#include "game/StageRules.h"
 
 #include <algorithm>
 #include <functional>
@@ -1563,4 +1564,32 @@ TEST("stage log: a conditional entry followed by a fallback logs both when the c
 	// Entries made exclusive by their own conditions (one on a stage done, the next on it not done): the one that holds.
 	CHECK((plan({ CONDITION_HOLDS, CONDITION_FAILS }) == Plan{ 0 }));
 	CHECK((plan({ CONDITION_FAILS, CONDITION_HOLDS }) == Plan{ 1 }));
+}
+
+TEST("stage queue: a friend blows up the submarine, our player's own blast never comes, and the quest goes on")
+{
+	constexpr std::uint32_t MS02 = 0x000229F7;  // Here There Be Monsters
+	// Live beside the friend, live far from them, and caught up by a player who joins (or loads a save) after it.
+	for (const auto& situation : { StageRules::Situation{ .sharedStory = true, .live = true, .nearFriend = true },
+			 StageRules::Situation{ .sharedStory = true, .live = true }, StageRules::Situation{ .sharedStory = true } }) {
+		FakeGame game;
+		game.quests[MS02].current = 5;
+		int blasts = 0;
+		game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) { blasts += a_quest == MS02 && a_stage == 7 ? 1 : 0; };
+		StageLog::Queue queue;
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 1000, 7, 900 }) {
+			const auto verdict = StageRules::Judge(StageRules::Find(StageRules::File::kFallout4, MS02, stage), situation);
+			game.verdicts[{ MS02, stage }] = verdict == StageRules::Verdict::kSkip ? StageLog::Set::kSkipped : StageLog::Set::kSet;
+			CHECK(queue.Add(MS02, stage));
+		}
+		auto now = Start();
+		game.Run(queue, now);
+		CHECK(blasts == 0);
+		CHECK((game.set == std::vector<Stage>{ { MS02, 900 }, { MS02, 1000 } }));
+		CHECK(queue.Size() == 0);
+		// Not marked done either: our own player can still make the same choice.
+		CHECK(!game.quests[MS02].done.contains(7));
+		game.SetStage(MS02, 7);
+		CHECK(blasts == 1);
+	}
 }

@@ -663,6 +663,23 @@ TEST("shares: a junk flood of pickups doesn't stop an honest friend's being shar
 	CHECK(!f.Logged("% full"));
 }
 
+// The item is in the picker's pockets before the report is sent: one dropped for the second's events would leave a second
+// one lying in every friend's world.
+TEST("budget: a pickup in a second full of other events still reaches the friends")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+	for (std::uint32_t i = 0; i < 600; ++i) {
+		f.fake->Deliver(1, Loot(CHEST, ITEM + i, -1));
+	}
+	f.fake->Deliver(1, Pickup(0x00040001));
+	const auto toBob = Received(f, 2);
+	CHECK(Count(toBob, MT::kContainerChanged) < 600);  // the second's budget is spent
+	CHECK(Count(toBob, MT::kRefPickedUp) == 1);
+}
+
 // The host's world is the session's: everything their game does is kept, loot and building included,
 // however much it is. A friend with the same limits is held to them.
 TEST("shares: the host's own game has no share limit")

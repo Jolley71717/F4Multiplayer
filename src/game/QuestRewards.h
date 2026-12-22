@@ -89,7 +89,8 @@ namespace QuestRewards
 	void Frame(bool a_inSession);
 
 	// A stage of a quest the session shares, done here by our player (not a friend's set here), seen now: a turn-in if
-	// its StageRules row is a payment (kPays), which the friends' games never set, and its quest no companion's nor one
+	// its StageRules row is a payment (kPays), which the friends' games never set (the caller leaves the kOwn rows out,
+	// StageRules::IsPayment), and its quest no companion's nor one
 	// of each player's own sessions (OWN_SESSIONS).
 	void OnOwnStage(std::uint32_t a_quest, std::uint16_t a_stage, std::uint8_t a_ruleFlags);
 
