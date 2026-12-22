@@ -15,7 +15,7 @@ timeline both 'QuestSync: .*DLC04MQ03'
 
 step set-up
 need vm 'net status' 'status=joined' rejoin
-set Q host 'quests edid:DLC04MQ03' '([0-9A-F]{8})'
+set Q host 'quests edid:DLC04MQ03' '([0-9A-F]{8}) DLC04MQ03 '
 need host 'stages $Q' 'shared=story ' -- the session knows it as a story quest
 dc host console setstage $Q 10 -- set-up: the quest handed out, all five goals shown
 until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*10(,| )' 30 -- the friend's game has it too
