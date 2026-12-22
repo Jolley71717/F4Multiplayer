@@ -252,7 +252,7 @@ namespace
 	Hour RunHour(std::uint32_t a_machines)
 	{
 		constexpr std::uint32_t STORAGE = 0x1000;  // each machine's storage: its id and this
-		constexpr std::uint32_t STEEL = 0x000731A4;
+		constexpr std::uint32_t SECOND = 0x000731A3;   // any other item than LEAD
 		ScriptedMoves                                                                moves;
 		Hour                                                                         out;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, Clock::time_point> since;  // the oldest not told of, by key
@@ -260,7 +260,7 @@ namespace
 			const auto now = T0 + tick * 100ms;
 			if (tick % 100 == 0) {
 				for (std::uint32_t i = 0; i < a_machines; ++i) {
-					for (const auto item : { LEAD, STEEL }) {
+					for (const auto item : { LEAD, SECOND }) {
 						moves.Add(MACHINE + i, item, -1, now);
 						since.try_emplace({ MACHINE + i, item }, now);
 					}
