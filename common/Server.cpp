@@ -188,6 +188,10 @@ namespace
 	// can't put every place on everyone's map. The host's own game has none, as for quest stages.
 	constexpr double MARKER_BURST = 64.0;
 	constexpr double MARKERS_PER_SECOND = 0.25;
+	// Moves of a quest mod's scenes and lines (handleStoryMove), begun and landed each: no mission has more than a few in a minute.
+	constexpr double STORY_MOVE_BURST = 12;
+	constexpr double STORY_MOVES_PER_SECOND = 0.2;
+	constexpr float  STORY_LANDING = 2048.0f;  // how far the one who landed may be from it: they stood there two seconds, and may walk on
 	// All joiners together, on top of each one's own: a client that leaves and comes back as someone new
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
@@ -325,6 +329,7 @@ namespace
 		TokenBucket stageExplosions;  // destructible stages' own, relayed with the stage (handleDestruction)
 		TokenBucket questStages;      // new quest stages a joiner's game adds to the session (handleQuestStage)
 		TokenBucket markers;          // map markers (or their flags) new to the session from a joiner's game (handleMarkers)
+		TokenBucket storyMoves;       // moves that take the others along (handleStoryMove)
 
 		RateBudget() :
 			RateBudget(1.0)
@@ -332,7 +337,8 @@ namespace
 		explicit RateBudget(double a_share) :
 			explosions(a_share * EXPLOSION_BURST, a_share * EXPLOSIONS_PER_SECOND), deaths(a_share * DEATH_BURST, a_share * DEATHS_PER_SECOND),
 			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND),
-			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND), markers(a_share * MARKER_BURST, a_share * MARKERS_PER_SECOND)
+			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND), markers(a_share * MARKER_BURST, a_share * MARKERS_PER_SECOND),
+			storyMoves(a_share * STORY_MOVE_BURST, a_share * STORY_MOVES_PER_SECOND)
 		{}
 	};
 
@@ -6086,6 +6092,15 @@ void Server::Run()
 		}
 		if (!stories.TakesMove(*move)) {
 			refusedOnce(a_player, "story move (not of a quest of the host's plan, or a rules file keeps the others)", std::format("{:08X} of {:08X}", move->source, move->quest));
+			return;
+		}
+		// Everyone is taken to where it landed: that is where the one who sends it stands, and nowhere else.
+		if (move->step == Protocol::StoryStep::kLanded && !nearLately(a_player, move->cell, move->worldspace, move->x, move->y, move->z, STORY_LANDING)) {
+			refusedOnce(a_player, "story move (its landing isn't where they are)", std::format("{:08X} of {:08X}: cell {:08X}, worldspace {:08X}", move->source, move->quest, move->cell, move->worldspace));
+			return;
+		}
+		if (!a_player.local && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
+			refusedOnce(a_player, "story moves past their budget", std::format("{:08X} of {:08X} (and any more until it refills)", move->source, move->quest));
 			return;
 		}
 		move->playerId = a_player.id;

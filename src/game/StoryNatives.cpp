@@ -1,6 +1,6 @@
 #include "game/StoryNatives.h"
 
-#include "game/StoryRules.h"
+#include "game/StoryRuns.h"
 
 #include <algorithm>
 #include <array>
@@ -20,21 +20,17 @@ namespace StoryNatives
 		using RE::BSScript::NF_util::NativeFunctionBase;
 		using Marshall = bool (*)(const NativeFunctionBase*, RE::BSScript::Variable&, RE::BSScript::Internal::VirtualMachine&, std::uint32_t, RE::BSScript::Variable&, const RE::BSScript::StackFrame&);
 
-		constexpr std::size_t   CALLS = static_cast<std::size_t>(Call::kCount);
+		using PlayerCalls::Kind;
+
+		constexpr auto&         NATIVES = PlayerCalls::CALLS;
+		constexpr std::size_t   CALLS = NATIVES.size();
 		constexpr std::size_t   SLOTS = 0x17;           // those NativeFunctionBase declares, 0x00 to 0x16
 		constexpr std::size_t   MARSHALL_SLOT = 0x16;   // MarshallAndDispatch
 		constexpr std::size_t   FRAMES = 32;            // a stack deeper than this isn't told
 		constexpr std::size_t   MAX_SEEN = 64;
 		constexpr auto          LOOK_EVERY = std::chrono::seconds(10);
 		constexpr std::uint32_t PLAYER = 0x14;
-
-		struct Native
-		{
-			std::string_view type, name;
-			bool             global;
-		};
-		constexpr std::array<Native, CALLS> NATIVES{ { { "ObjectReference", "MoveTo", false }, { "Game", "FastTravel", true }, { "Game", "FadeOutGame", true },
-			{ "InputEnableLayer", "DisablePlayerControls", false } } };
+		constexpr std::uint32_t CAPS = 0xF;  // Caps001, Fallout4.esm
 
 		struct Watch
 		{
@@ -49,8 +45,10 @@ namespace StoryNatives
 
 		// Read on the script VM's threads.
 		std::mutex                                                              lock;
-		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point>    leftOut;  // a stage -> until when
-		Clock::time_point                                                       setOffUntil{}, movesUntil{};  // for what those stages set off; its moves too
+		StoryRuns::Book                                                         runs;
+		StoryRuns::Bound                                                        bound;
+		std::atomic<bool>                                                       active{ false };  // runs.Active(), asked by every call
+		std::atomic<bool>                                                       planned{ false };  // quests isn't empty
 		std::set<std::uint32_t>                                                 quests;
 		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
 		std::vector<Seen>                                                       seen;
@@ -79,13 +77,7 @@ namespace StoryNatives
 			return tag == 0 || tag == 0xFFFF ? static_cast<std::uint32_t>(handle) : 0;
 		}
 
-		struct Caller
-		{
-			StoryRules::Root root = StoryRules::Root::kOther;
-			std::uint32_t    form = 0;
-			std::uint32_t    quest = 0;  // a scene's or a line's
-			std::uint16_t    stage = 0;
-		};
+		using StoryRuns::Caller;
 
 		std::uint16_t StageOf(std::string_view a_function)
 		{
@@ -122,6 +114,7 @@ namespace StoryNatives
 			Caller     caller{ StoryRules::RootOf(base, name), FormOf(bottom->self) };
 			if (caller.root == StoryRules::Root::kStage) {
 				caller.stage = StageOf(name);
+				caller.quest = caller.form;
 			}
 			// It runs, so the game holds it now, whenever it was loaded.
 			if (caller.form != 0 && caller.root == StoryRules::Root::kScene) {
@@ -137,57 +130,252 @@ namespace StoryNatives
 			return caller;
 		}
 
-		// What becomes of a call: true, leave it out.
-		bool Judge(Call a_call, const Caller& a_caller)
+		// With the lock held.
+		bool Planned(const Caller& a_caller)
 		{
-			const auto            now = Clock::now();
+			const bool talk = a_caller.root == StoryRules::Root::kScene || a_caller.root == StoryRules::Root::kLine;
+			return quests.contains(a_caller.quest) && (!talk || !(stays && stays(a_caller.quest, a_caller.form)));
+		}
+
+		// What becomes of a call on this player: true, leave it out.
+		bool Judge(const PlayerCalls::Call& a_call, const Caller& a_caller)
+		{
+			using StoryRules::Root;
 			const std::lock_guard l{ lock };
-			if (quests.empty()) {
-				return false;
-			}
-			const bool talk = (a_caller.root == StoryRules::Root::kScene || a_caller.root == StoryRules::Root::kLine) && quests.contains(a_caller.quest) &&
-							  !(stays && stays(a_caller.quest, a_caller.form));
-			const bool moves = a_call == Call::kMoveTo || a_call == Call::kFastTravel;
-			const auto offUntil = moves ? movesUntil : setOffUntil;
-			bool       leave = false;
-			if (a_caller.root == StoryRules::Root::kStage) {
-				const auto it = leftOut.find({ a_caller.form, a_caller.stage });
-				leave = (!moves && it != leftOut.end() && now < it->second) || (now < offUntil && quests.contains(a_caller.form));
-			} else if (talk) {
-				leave = now < offUntil;
-			}
-			if (leave) {
+			const bool            plan = Planned(a_caller);
+			if (runs.Leaves(a_call.kind, a_caller, plan, Clock::now())) {
 				++leftOutCalls;
 				return true;
 			}
-			if (moves && seen.size() < MAX_SEEN) {
-				if (talk) {
-					seen.push_back({ a_caller.form, a_caller.quest, a_caller.root == StoryRules::Root::kLine, true });
-				} else if (a_caller.root == StoryRules::Root::kOther) {
+			if (a_call.travels && !quests.empty() && seen.size() < MAX_SEEN) {
+				if (plan && a_caller.root != Root::kStage) {
+					seen.push_back({ a_caller.form, a_caller.quest, a_caller.root == Root::kLine, true });
+				} else if (a_caller.root == Root::kOther) {
 					seen.push_back({});  // nobody is moved by it: said in the log
 				}
 			}
 			return false;
 		}
 
+		const RE::BSScript::Variable* FirstOf(const RE::BSScript::StackFrame& a_frame)
+		{
+			return a_frame.size > 0 ? &a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame()) : nullptr;
+		}
+
+		// Whether the call is one that does to this player what its row says.
+		bool Counts(const PlayerCalls::Call& a_call, const RE::BSScript::Variable& a_self, const RE::BSScript::StackFrame& a_frame)
+		{
+			const auto* first = FirstOf(a_frame);
+			if (a_call.on == PlayerCalls::On::kSelf && FormOf(a_self) != PLAYER) {
+				return false;
+			}
+			if (a_call.on == PlayerCalls::On::kFirst) {
+				if (!first || FormOf(*first) != PLAYER) {
+					return false;
+				}
+				// an item picked up by a script is the player's to have
+				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(FormOf(a_self));
+				const auto base = ref ? ref->GetObjectReference() : nullptr;
+				if (!base) {
+					return false;
+				}
+				switch (base->GetFormType()) {
+				case RE::ENUM_FORM_ID::kWEAP:
+				case RE::ENUM_FORM_ID::kARMO:
+				case RE::ENUM_FORM_ID::kAMMO:
+				case RE::ENUM_FORM_ID::kMISC:
+				case RE::ENUM_FORM_ID::kALCH:
+				case RE::ENUM_FORM_ID::kBOOK:
+				case RE::ENUM_FORM_ID::kKEYM:
+				case RE::ENUM_FORM_ID::kNOTE:
+				case RE::ENUM_FORM_ID::kINGR:
+				case RE::ENUM_FORM_ID::kFLOR:
+					return false;
+				default:
+					return true;
+				}
+			}
+			if (a_call.kind == Kind::kGives) {
+				return first && FormOf(*first) == CAPS;
+			}
+			if (a_call.when != PlayerCalls::When::kAlways) {
+				return first && first->is<bool>() && RE::BSScript::get<bool>(*first) == (a_call.when == PlayerCalls::When::kTrue);
+			}
+			return true;
+		}
+
+		struct Flags
+		{
+			std::uint32_t user = 0, other = 0;
+		};
+
+		// What each layer of the controls lets through now.
+		std::vector<Flags> Layers()
+		{
+			std::vector<Flags> all;
+			if (const auto manager = RE::BSInputEnableManager::GetSingleton()) {
+				RE::BSAutoLock l{ manager->layerLock };
+				for (const auto& layer : manager->layers) {
+					all.push_back({ layer.inputUserEvents.underlying(), layer.otherInputEvents.underlying() });
+				}
+			}
+			return all;
+		}
+
+		// The script goes on with this. A latent call's stack sleeps already: it is woken here, as the game's own do when they
+		// can't begin (see the header).
+		bool Answer(const NativeFunctionBase* a_this, RE::BSScript::Internal::VirtualMachine& a_vm, std::uint32_t a_stackId, RE::BSScript::Variable& a_ret)
+		{
+			const auto set = [](RE::BSScript::Variable& a_var, bool a_true) {
+				if (a_true) {
+					a_var = true;
+				} else {
+					a_var = nullptr;
+				}
+			};
+			const auto answer = StoryRuns::LeftOut(a_this->isLatent, a_this->retType.GetRawType() == RE::BSScript::TypeInfo::RawType::kBool, [&](bool a_true) {
+				RE::BSScript::Variable wakes;
+				set(wakes, a_true);
+				a_vm.ReturnFromLatent(a_stackId, wakes);
+			});
+			set(a_ret, answer == StoryRuns::Answer::kTrue);
+			return true;
+		}
+
 		template <std::size_t I>
 		bool Dispatched(const NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm, std::uint32_t a_stackId, RE::BSScript::Variable& a_ret,
 			const RE::BSScript::StackFrame& a_frame)
 		{
-			constexpr auto CALL = static_cast<Call>(I);
-			// MoveTo is every reference's: only our player's counts
-			if ((CALL != Call::kMoveTo || FormOf(a_self) == PLAYER) && Judge(CALL, CallerOf(a_frame))) {
-				if constexpr (CALL == Call::kMoveTo) {
-					a_ret = true;  // it returns whether the reference was moved
-				} else {
-					a_ret = nullptr;
+			constexpr const auto& CALL = NATIVES[I];
+			const auto            call = [&] { return watches[I].original(a_this, a_self, a_vm, a_stackId, a_ret, a_frame); };
+			if constexpr (CALL.kind == Kind::kAsks) {
+				if (!active.load(std::memory_order_relaxed)) {
+					return call();
 				}
-				return true;
+				const auto form = FormOf(a_self);
+				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(form);
+				if (!ref || ref->Get3D()) {
+					return call();
+				}
+				const auto caller = CallerOf(a_frame);
+				bool       told = false;
+				{
+					const std::lock_guard l{ lock };
+					told = runs.Asked(a_stackId, form, caller, Planned(caller), Clock::now());
+				}
+				return told ? Answer(a_this, a_vm, a_stackId, a_ret) : call();
+			} else {
+				if (!(active.load(std::memory_order_relaxed) || (CALL.travels && planned.load(std::memory_order_relaxed))) || !Counts(CALL, a_self, a_frame)) {
+					return call();
+				}
+				const auto caller = CallerOf(a_frame);
+				if (Judge(CALL, caller)) {
+					return Answer(a_this, a_vm, a_stackId, a_ret);
+				}
+				if constexpr (CALL.type == "InputEnableLayer") {
+					bool friends = false;
+					{
+						const std::lock_guard l{ lock };
+						friends = caller.quest != 0 && runs.Friends(caller.quest);
+					}
+					if (friends) {
+						const auto was = Layers();
+						const bool done = call();
+						const auto is = Layers();
+						const std::lock_guard l{ lock };
+						for (std::size_t k = 0; k < (std::min)(was.size(), is.size()); ++k) {
+							if (const Flags took{ was[k].user & ~is[k].user, was[k].other & ~is[k].other }; took.user || took.other) {
+								bound.Take({ caller.quest, static_cast<std::uint32_t>(k), took.user, took.other });
+							}
+						}
+						return done;
+					}
+				}
+				return call();
 			}
-			return watches[I].original(a_this, a_self, a_vm, a_stackId, a_ret, a_frame);
 		}
 
-		constexpr std::array<Marshall, CALLS> HOOKS{ &Dispatched<0>, &Dispatched<1>, &Dispatched<2>, &Dispatched<3> };
+		// The game's two events of a stage's script (StoryRuns.h). CommonLibF4 has neither.
+		struct ItemRunEvent
+		{
+			void*         callback;  // 00
+			std::uint32_t quest;     // 08
+			std::uint16_t stage;     // 0C
+			std::uint8_t  item;      // 0E
+		};
+		static_assert(sizeof(ItemRunEvent) == 0x10);
+
+		struct ItemDoneEvent
+		{
+			std::uint32_t quest;  // 00
+			std::uint16_t stage;  // 04
+			std::uint8_t  item;   // 06
+		};
+		static_assert(sizeof(ItemDoneEvent) == 0x08);
+
+		void Note(std::uint32_t a_quest, std::uint16_t a_stage, bool a_began)
+		{
+			const std::lock_guard l{ lock };
+			if (a_began) {
+				runs.Began({ a_quest, a_stage }, Clock::now());
+			} else {
+				if (runs.Running({ a_quest, a_stage }) && runs.Stays({ a_quest, a_stage })) {
+					REX::INFO("StoryShare: the script of {:08X} stage {} came to its end, kept off our player until now", a_quest, a_stage);
+				}
+				runs.Ended({ a_quest, a_stage });
+			}
+		}
+
+		class RunSink : public RE::BSTEventSink<ItemRunEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const ItemRunEvent& a_event, RE::BSTEventSource<ItemRunEvent>*) override
+			{
+				Note(a_event.quest, a_event.stage, true);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		} runSink;
+
+		class DoneSink : public RE::BSTEventSink<ItemDoneEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const ItemDoneEvent& a_event, RE::BSTEventSource<ItemDoneEvent>*) override
+			{
+				Note(a_event.quest, a_event.stage, false);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		} doneSink;
+
+		bool listening = false;
+
+		void Listen()
+		{
+			if (std::exchange(listening, true)) {
+				return;
+			}
+			static REL::Relocation<RE::BSTEventSource<ItemRunEvent>* (*)()>  runSource{ REL::ID{ 2201862 } };   // +532C20
+			static REL::Relocation<RE::BSTEventSource<ItemDoneEvent>* (*)()> doneSource{ REL::ID{ 2201863 } };  // +532CF0
+			doneSource()->RegisterSink(&doneSink);
+			runSource()->RegisterSink(&runSink);
+		}
+
+		std::vector<std::uint32_t> Playing(const RE::TESQuest* a_quest)
+		{
+			std::vector<std::uint32_t> playing;
+			for (const auto scene : a_quest->scenes) {
+				if (scene && (scene->niFlags.flags & 1) != 0) {  // active, as Scene.IsPlaying and the scene's own update read it (+633840, ID 2206794, bit 0 of byte 28)
+					playing.push_back(scene->GetFormID());
+				}
+			}
+			return playing;
+		}
+
+		template <std::size_t... I>
+		constexpr std::array<Marshall, CALLS> HooksOf(std::index_sequence<I...>)
+		{
+			return { &Dispatched<I>... };
+		}
+		const auto HOOKS = HooksOf(std::make_index_sequence<CALLS>{});
 
 		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> LinkedType(std::string_view a_name)
 		{
@@ -203,7 +391,7 @@ namespace StoryNatives
 			return it != impl->objectTypeMap.end() && it->second && it->second->IsLinked() ? it->second : RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo>{};
 		}
 
-		RE::BSScript::IFunction* Find(const Native& a_native)
+		RE::BSScript::IFunction* Find(const PlayerCalls::Call& a_native)
 		{
 			const auto type = LinkedType(a_native.type);
 			if (!type) {
@@ -229,10 +417,11 @@ namespace StoryNatives
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
+		Listen();
 		std::array<RE::BSScript::IFunction*, CALLS> functions{};
 		for (std::size_t k = 0; k < CALLS; ++k) {
 			functions[k] = Find(NATIVES[k]);
-			if (!functions[k]) {
+			if (!functions[k] && k < PlayerCalls::NEEDED) {
 				if (watching.exchange(false) || !std::exchange(said, true)) {
 					const auto& function = NATIVES[k].name;
 					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", NATIVES[k].type, function);
@@ -242,6 +431,9 @@ namespace StoryNatives
 		}
 		std::size_t made = 0;
 		for (std::size_t k = 0; k < CALLS; ++k) {
+			if (!functions[k]) {
+				continue;  // no script that calls it is loaded yet
+			}
 			auto&      watch = watches[k];
 			auto&      slot = *reinterpret_cast<std::uintptr_t**>(functions[k]);
 			const auto vtable = std::atomic_ref<std::uintptr_t*>{ slot }.load();
@@ -256,36 +448,121 @@ namespace StoryNatives
 				watch.original = reinterpret_cast<Marshall>(vtable[MARSHALL_SLOT]);
 				watch.vtable[1 + MARSHALL_SLOT] = reinterpret_cast<std::uintptr_t>(HOOKS[k]);
 			} else if (vtable[MARSHALL_SLOT] != reinterpret_cast<std::uintptr_t>(watch.original)) {
-				watching = false;  // another plugin's since: left to it
-				return;
+				if (k < PlayerCalls::NEEDED) {
+					watching = false;  // another plugin's since: left to it
+					return;
+				}
+				continue;
 			}
 			watch.function = functions[k];
 			std::atomic_ref<std::uintptr_t*>{ slot }.store(&watch.vtable[1]);
 			++made;
 		}
 		if (made) {
-			REX::INFO("StoryShare: the scripts' moves, fades and control locks of the player are watched ({} natives)", CALLS);
+			REX::INFO("StoryShare: the scripts' moves, fades and control locks of the player are watched ({} more of {} natives)", made, CALLS);
 		}
 		watching = true;
 	}
 
-	bool Watching() { return watching.load(); }
+	bool Watching() { return watching.load() && listening; }
 
-	void LeaveOut(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_until, bool a_moves)
+	void SetHere(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_stays, bool a_moves, Clock::duration a_for)
+	{
+		const auto            playing = Playing(a_quest);
+		const std::lock_guard l{ lock };
+		runs.Set({ a_quest->GetFormID(), a_stage }, a_stays, a_moves, a_for, Clock::now(), playing);
+		active = true;
+	}
+
+	bool Running(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
 		const std::lock_guard l{ lock };
-		std::erase_if(leftOut, [now = Clock::now()](const auto& a_entry) { return a_entry.second < now; });
-		leftOut[{ a_quest, a_stage }] = a_until;
-		setOffUntil = (std::max)(setOffUntil, a_until);
-		if (a_moves) {
-			movesUntil = (std::max)(movesUntil, a_until);
+		return runs.Running({ a_quest, a_stage });
+	}
+
+	bool Poll(Clock::duration a_played, const std::function<bool(std::uint32_t)>& a_waits)
+	{
+		if (!active) {
+			return false;
 		}
+		const auto                 now = Clock::now();
+		std::vector<std::uint32_t> wanted;
+		{
+			const std::lock_guard l{ lock };
+			runs.Tidy(now);
+			wanted = runs.WantsScenes();
+		}
+		for (const auto id : wanted) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+			const auto playing = quest ? Playing(quest) : std::vector<std::uint32_t>{};
+			const std::lock_guard l{ lock };
+			runs.Scenes(id, playing, now);
+		}
+		std::vector<StoryRuns::Bound::Layer> back;
+		{
+			const auto            layers = Layers();
+			const std::lock_guard l{ lock };
+			back = bound.Poll(
+				a_played, [&](const StoryRuns::Bound::Layer& t) { return t.layer < layers.size() && ((t.user & ~layers[t.layer].user) || (t.other & ~layers[t.layer].other)); },
+				[&](std::uint32_t q) {
+					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(q);
+					return runs.AnyRunning(q) || a_waits(q) || (quest && !Playing(quest).empty());
+				});
+			active = runs.Active() || bound.Any();
+		}
+		const auto manager = RE::BSInputEnableManager::GetSingleton();
+		for (const auto& t : back) {
+			REX::WARN("StoryShare: a script of {:08X} took the player's controls (layer {}, {:X} and {:X}), and nothing has given them back in {} s of play; giving them back", t.quest, t.layer, t.user, t.other,
+				StoryRuns::Bound::HOLDS.count());
+			// as InputEnableLayer's own natives do (+112D330, ID 2252674, for a script)
+			manager->EnableUserEvent(t.layer, static_cast<RE::UserEvents::USER_EVENT_FLAG>(t.user), true, RE::UserEvents::SENDER_ID::kScript);
+			manager->EnableOtherEvent(t.layer, static_cast<RE::OtherInputEvents::OTHER_EVENT_FLAG>(t.other), true, RE::UserEvents::SENDER_ID::kScript);
+		}
+		return !back.empty();
+	}
+
+	std::vector<std::uint8_t> SaveRecord()
+	{
+		const std::lock_guard     l{ lock };
+		std::vector<std::uint8_t> bytes;
+		for (const auto& [quest, stage] : runs.Kept()) {
+			for (int k = 0; k < 4; ++k) {
+				bytes.push_back(static_cast<std::uint8_t>(quest >> (8 * k)));
+			}
+			bytes.push_back(static_cast<std::uint8_t>(stage));
+			bytes.push_back(static_cast<std::uint8_t>(stage >> 8));
+		}
+		return bytes;
+	}
+
+	void LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
+	{
+		const std::lock_guard l{ lock };
+		for (std::size_t at = 0; at + 6 <= a_bytes.size(); at += 6) {
+			std::uint32_t quest = 0;
+			for (int k = 0; k < 4; ++k) {
+				quest |= static_cast<std::uint32_t>(a_bytes[at + k]) << (8 * k);
+			}
+			if (const auto here = a_resolve(quest)) {
+				runs.Restore({ *here, static_cast<std::uint16_t>(a_bytes[at + 4] | a_bytes[at + 5] << 8) }, Clock::now());
+				active = true;
+			}
+		}
+	}
+
+	void RevertRecord()
+	{
+		const std::lock_guard l{ lock };
+		runs.Clear();
+		bound.Clear();
+		active = false;
 	}
 
 	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t, std::uint32_t)> a_stays)
 	{
 		const std::lock_guard l{ lock };
 		quests = { a_quests.begin(), a_quests.end() };
+		planned = !quests.empty();
 		stays = std::move(a_stays);
 	}
 
@@ -304,10 +581,8 @@ namespace StoryNatives
 	void Clear()
 	{
 		const std::lock_guard l{ lock };
-		leftOut.clear();
-		setOffUntil = {};
-		movesUntil = {};
 		quests.clear();
+		planned = false;
 		stays = nullptr;
 		seen.clear();
 	}

@@ -50,6 +50,14 @@ Function Fragment_Stage_0080_Item_00()
 	Game.GetPlayer().MoveTo(PlaceB)
 EndFunction
 
+Function Fragment_Stage_0090_Item_00()
+	((self as Quest) as F4MPTest:StoryQuest).RunMission()
+EndFunction
+
+Function Fragment_Stage_0095_Item_00()
+	((self as Quest) as F4MPTest:StoryQuest).EndMission()
+EndFunction
+
 Function Fragment_Stage_0100_Item_00()
 	CompleteAllObjectives()
 EndFunction

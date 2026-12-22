@@ -4,15 +4,17 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
 // Who moves the player, or takes their controls or screen, among the scripts of a planned story (docs/MOD-QUEST-SHARING.md).
 //
-// Four Papyrus natives are watched: ObjectReference.MoveTo and Game.FastTravel (+1121790, ID 2252425: it queues the
-// player's fast travel), Game.FadeOutGame and InputEnableLayer.DisablePlayerControls. None is latent, so the VM's native
-// call (BSScript::Internal::NativeFunctionBase::Call, +21012A0, ID 2314780) takes `true` from the function object's
-// MarshallAndDispatch (slot 0x16) as done and the script goes on with what a_ret holds: a call left out is a call that did
-// nothing. Each function object is given its own copy of its vtable with that slot wrapped, as Achievements.cpp and
+// The Papyrus natives of PlayerCalls::CALLS are watched. The VM's native call (BSScript::Internal::NativeFunctionBase::Call,
+// +21012A0, ID 2314780) takes `true` from the function object's MarshallAndDispatch (slot 0x16) as done, and the script goes
+// on with what a_ret holds: a call left out is a call that did nothing. Not so for a latent one (ObjectReference.MoveTo,
+// its isLatent flag set): the VM has put its stack to sleep before the call (+2124200, ID 2315229), and
+// `true` there says that the wake will come. Left out, it is woken at once with ReturnFromLatent, from inside the call, as
+// MoveTo itself does when it can't move (+1158DC0, ID 2253492). Each function object is given its own copy of its vtable with that slot wrapped, as Achievements.cpp and
 // WorkshopSync.cpp do for theirs; no code is written.
 //
 // The caller is read off the call's own stack (StackFrame::previousFrame): the frame at its bottom is what the engine
@@ -23,15 +25,6 @@
 namespace StoryNatives
 {
 	using Clock = std::chrono::steady_clock;
-
-	enum class Call : std::uint8_t
-	{
-		kMoveTo,
-		kFastTravel,
-		kFadeOut,
-		kDisableControls,
-		kCount,
-	};
 
 	// A move of our player that a scene's or a line's own script asked for.
 	struct Seen
@@ -45,13 +38,26 @@ namespace StoryNatives
 	// Main thread, in the world, while a plan is on: makes the watch once the script types are linked, and keeps it.
 	void Keep();
 
-	// Whether all four are watched now: only then can a caught-up stage's calls be left out.
+	// Whether the first four (PlayerCalls::NEEDED) are watched now, and the game's two events of a stage's script heard: only
+	// then can a caught-up stage's calls be left out.
 	bool Watching();
 
-	// From now until a_until, the calls above from the fragments of this stage, and of the planned stages, scenes and lines
-	// it sets off here, are left out: they are a friend's stage's, set here long after or far away.
-	// a_moves: its moves too; else only what takes the controls or the screen, so no other move of the player's is lost.
-	void LeaveOut(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_until, bool a_moves);
+	// A friend's stage of the plan is about to be set here (StoryRuns::Book::Set). a_stays: it was done long ago or far away,
+	// so the calls above are left out of its script for as long as that runs, and of what it sets off.
+	void SetHere(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_stays, bool a_moves, Clock::duration a_for);
+
+	// The script of this stage runs here now, by the game's own word.
+	bool Running(std::uint32_t a_quest, std::uint16_t a_stage);
+
+	// Each poll in the world: the scenes the stages began, and the controls a friend's stage took and nothing gave back
+	// (StoryRuns::Bound). a_played: play since the last. a_waits: whether stages of a quest wait to be set here. True: the
+	// controls were given back now.
+	bool Poll(Clock::duration a_played, const std::function<bool(std::uint32_t)>& a_waits);
+
+	// The co-save's record: the stages whose scripts a save keeps running with their calls left out. A load brings its own.
+	std::vector<std::uint8_t> SaveRecord();
+	void                      LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
+	void                      RevertRecord();
 
 	// Which quests are the plan's, and which of their scenes and lines a rules file keeps the others out of. The calls of
 	// others are never left out nor told. A scene or line is asked for its quest as it makes its call, so one the game
@@ -64,5 +70,6 @@ namespace StoryNatives
 	// Calls left out since the last call, for the log.
 	std::uint32_t TakeLeftOut();
 
+	// The plan is gone. What scripts still run here with their calls left out stay so.
 	void Clear();
 }

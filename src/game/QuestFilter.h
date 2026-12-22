@@ -604,11 +604,20 @@ namespace QuestFilter
 		return std::ranges::binary_search(COMPANION_QUESTS, std::pair{ a_file, a_quest }, {}, [](const Local& a_local) { return std::pair{ a_local.file, a_local.quest }; });
 	}
 
+	// A live quest's flags (QUEST_DATA::flags) as its record has them. In memory bit 0x1 says that the quest runs (+66A910,
+	// ID 2207727, sets it at a start and clears it at a stop), and the record's own 0x1, "starts with the game", is kept at
+	// 0x10 (+66ED10, ID 2207785, reads it there). Read as the record's, 0x1 made a quest another one while it ran.
+	inline constexpr std::uint16_t RecordFlags(std::uint16_t a_live)
+	{
+		constexpr std::uint16_t STARTS_WITH_GAME = 0x1, STARTS_WITH_GAME_LIVE = 0x10;
+		return static_cast<std::uint16_t>((a_live & ~STARTS_WITH_GAME) | ((a_live & STARTS_WITH_GAME_LIVE) != 0 ? STARTS_WITH_GAME : 0));
+	}
+
 	// What says that a quest the game files under no type (0) is a story all the same, read off the quest itself.
 	struct Untyped
 	{
 		std::int8_t   type = 0;
-		std::uint16_t flags = 0;       // QUEST_DATA::flags
+		std::uint16_t flags = 0;       // the record's (RecordFlags of a live quest's)
 		std::size_t   objectives = 0;
 		bool          journal = false;  // a stage of it writes in the journal (a log entry with text)
 		bool          talks = false;    // a scene of it has the player pick a line

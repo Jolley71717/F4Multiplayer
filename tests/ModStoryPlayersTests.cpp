@@ -98,6 +98,18 @@ namespace
 		return Protocol::Encode(Protocol::Spawn{ 0, a_id, RAIDER, 0, WORLD, 1000.0f, 2000.0f, 100.0f, 0.5f, MAIN, 12, Protocol::SpawnKind::kQuestActor }, MT::kReportSpawn);
 	}
 
+	void Stand(Fixture& f, std::uint32_t a_peer, std::uint32_t a_sequence, std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y, float a_z)
+	{
+		Protocol::PlayerState state;
+		state.sequence = a_sequence;
+		state.cell = a_cell;
+		state.worldspace = a_world;
+		state.x = a_x;
+		state.y = a_y;
+		state.z = a_z;
+		f.fake->Deliver(a_peer, Protocol::Encode(state));
+	}
+
 	struct Three
 	{
 		Fixture       f{ WithHost() };
@@ -168,6 +180,7 @@ TEST("mod stories, three players: a scene that moves one of them is told to both
 	const auto carol = JoinWithMod(f, CAROL, "Carol");
 	Clear(f, { HOST, BOB, CAROL });
 
+	Stand(f, CAROL, 1, 0, WORLD, 1.0f, 2.0f, 3.0f);
 	f.fake->Deliver(CAROL, Protocol::Encode(StoryMove{ 0, 1, StoryStep::kBegun, MAIN, SCENE }, MT::kReportStoryMove));
 	f.fake->Deliver(CAROL, Protocol::Encode(StoryMove{ 0, 1, StoryStep::kLanded, MAIN, SCENE, 0, WORLD, 1.0f, 2.0f, 3.0f }, MT::kReportStoryMove));
 	f.fake->Deliver(CAROL, Protocol::Encode(Protocol::Line{ 0, 0x01000F00, "Hello there", LINE, 1, VOICE }, MT::kReportLine));
@@ -183,6 +196,32 @@ TEST("mod stories, three players: a scene that moves one of them is told to both
 		CHECK(lines[0].info == LINE && lines[0].voiceType == VOICE && lines[0].playerId == carol);
 	}
 	CHECK(Moves(Received(f, CAROL)).empty());
+}
+
+TEST("mod stories, three players: a move lands where the one who sends it stands, or takes nobody anywhere, and there are only so many of them")
+{
+	Three t;
+	auto& f = t.f;
+	Plan(f, HOST);
+	JoinWithMod(f, CAROL, "Carol");
+	Clear(f, { HOST, BOB, CAROL });
+	const auto land = [&](std::uint32_t a_serial, std::uint32_t a_cell, float a_x) {
+		f.fake->Deliver(CAROL, Protocol::Encode(StoryMove{ 0, a_serial, StoryStep::kLanded, MAIN, SCENE, a_cell, a_cell ? 0 : WORLD, a_x, 2.0f, 3.0f }, MT::kReportStoryMove));
+		Sync(f, CAROL);
+		return Moves(Received(f, BOB)).size();
+	};
+	CHECK(land(1, 0, 1.0f) == 0);  // nowhere yet
+	Stand(f, CAROL, 1, 0, WORLD, 1.0f, 2.0f, 3.0f);
+	CHECK(land(2, 0x0002A728, 1.0f) == 0);
+	CHECK(land(3, 0, 90000.0f) == 0);
+	CHECK(land(4, 0, 500.0f) == 1);  // they walked on a little
+	for (std::uint32_t k = 5; k < 105; ++k) {
+		f.fake->Deliver(CAROL, Protocol::Encode(StoryMove{ 0, k, StoryStep::kLanded, MAIN, SCENE, 0, WORLD, 1.0f, 2.0f, 3.0f }, MT::kReportStoryMove));
+	}
+	Sync(f, CAROL);
+	const auto passed = Moves(Received(f, BOB)).size();
+	CHECK(passed > 0);
+	CHECK(passed < 20);
 }
 
 TEST("mod stories, three players: a planned quest's enemy is one for all three, whoever reports it, and the late one hears whose it is")

@@ -160,6 +160,33 @@ wait 60
 dc vm stages $STORY
 expect reply 'done\([0-9]+\)=([0-9]+,)*60(,| )' -- set once none of them is near, never skipped
 
+# The friend is away while the host does a whole mission: stage 90 waits a time nobody can read off its script, takes the
+# controls, holds the screen black, moves the player, loops until the place has loaded, and sets 95, which gives it all back.
+step late
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc vm net leave -- away until it joins again
+dc host console setstage F4MPTestStory 90
+wait 30
+set STORY host 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
+dc host stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*95(,| )' -- the host's mission is over
+need vm 'net status' 'status=joined' rejoin
+waitfor vm 'StoryShare: the script of [0-9A-F]{8} stage 90 came to its end, kept off our player' 90 -- the loop ended too
+wait 10
+dc vm stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*90,95(,| )'
+dc vm status
+expect reply 'cell=00001E47' -- not moved
+dc vm net status
+expect reply 'leftOut=[1-9]' -- the controls, the screen and the move were left out
+expect vm none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
+dc host console setstage F4MPTestStory 21
+wait 40
+dc vm status
+expect reply 'cell=0002A728' -- and the next live move brings them along
+
 step choice
 dc vm console setstage F4MPTestChoice 20
 wait 10

@@ -65,6 +65,7 @@
 #include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
+#include "game/StoryNatives.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -323,6 +324,9 @@ namespace
 	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
+	constexpr std::uint32_t STORY_RECORD = 'STRY';
+	constexpr std::uint32_t STORY_VERSION = 1;
+	constexpr std::uint32_t STORY_MAX_LENGTH = 6 * 4096;
 	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
@@ -378,6 +382,10 @@ namespace
 		// The friends' rewards our game judged (QuestRewards): a game restarted with this save knows them when they are sent again.
 		if (const auto rewards = QuestRewards::SaveRecord(); !rewards.empty() && a_intfc->OpenRecord(REWARD_RECORD, REWARD_VERSION)) {
 			a_intfc->WriteRecordData(rewards.data(), static_cast<std::uint32_t>(rewards.size()));
+		}
+		// The scripts of friends' stages this save keeps running with their calls on our player left out (StoryNatives): so they stay.
+		if (const auto story = StoryNatives::SaveRecord(); !story.empty() && a_intfc->OpenRecord(STORY_RECORD, STORY_VERSION)) {
+			a_intfc->WriteRecordData(story.data(), static_cast<std::uint32_t>(story.size()));
 		}
 		// A companion's new body under way in this game (QuestSync's NewBody: a few seconds, in a game that mirrors her quest):
 		// the game that loads this save carries it on from the step it is in.
@@ -458,6 +466,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					QuestRewards::LoadRecord(bytes);
 				}
+			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					StoryNatives::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			} else if (type == BODY_RECORD && version == BODY_VERSION && length <= BODY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -488,6 +501,7 @@ namespace
 		Rolls::RevertVendorRecord();
 		QuestSync::RevertBodyRecord();
 		WorldClock::RevertRecord();
+		StoryNatives::RevertRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its

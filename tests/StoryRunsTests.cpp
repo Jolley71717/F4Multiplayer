@@ -1,0 +1,304 @@
+#include "Test.h"
+
+#include "PlayerCalls.h"
+#include "SourceTree.h"
+#include "game/QuestFilter.h"
+#include "game/ShareWork.h"
+#include "game/Slices.h"
+#include "game/StoryRuns.h"
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// What a quest mod's stage set here for a friend may do to this player while its script runs, however long that is
+// (src/game/StoryRuns.h). The quests are made up. The scripts' shapes are those mods have: a wait nobody can read off the
+// script, a loop on something that only loads where the others are, controls that a later stage gives back.
+
+namespace
+{
+	using namespace std::chrono_literals;
+	using namespace StoryRuns;
+	using StoryRules::Root;
+	using Clock = StoryRuns::Clock;
+
+	constexpr std::uint32_t   QUEST = 0x07000800, OTHER = 0x07000801, SCENE = 0x07000900, LINE = 0x07000901, VERTIBIRD = 0x07000A00;
+	const Clock::time_point   T0{ 1h };
+
+	Caller StageOf(std::uint16_t a_stage, std::uint32_t a_quest = QUEST) { return { Root::kStage, a_quest, a_quest, a_stage }; }
+	Caller SceneOf(std::uint32_t a_scene = SCENE) { return { Root::kScene, a_scene, QUEST, 0 }; }
+}
+
+TEST("story runs: a caught-up stage's script is kept off the player for as long as it runs, not for a time guessed from it")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ QUEST, 110 }, T0);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 1s));
+	// The wait was a property's: four minutes. Then it takes the controls, fades out and moves the player.
+	CHECK(book.Running({ QUEST, 110 }));
+	for (const auto kind : { Kind::kMoves, Kind::kTakes }) {
+		CHECK(book.Leaves(kind, StageOf(110), true, T0 + 240s));
+	}
+	CHECK(book.Leaves(Kind::kMoves, StageOf(110), false, T0 + 240s));  // the session is over: the script isn't
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(110, OTHER), true, T0 + 240s));
+	book.Ended({ QUEST, 110 });
+	CHECK(!book.Running({ QUEST, 110 }));
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 241s));  // done again by this player's own play
+}
+
+TEST("story runs: a stage with no script is told done before it is told begun, and doesn't count as running")
+{
+	Book book;
+	book.Set({ QUEST, 10 }, true, false, 0s, T0);
+	book.Ended({ QUEST, 10 });
+	book.Began({ QUEST, 10 }, T0);
+	CHECK(!book.Running({ QUEST, 10 }));
+	// Two entries, one with a script.
+	book.Ended({ QUEST, 20 });
+	book.Began({ QUEST, 20 }, T0);
+	book.Began({ QUEST, 20 }, T0);
+	CHECK(book.Running({ QUEST, 20 }));
+	// The end of a script of an earlier game doesn't hide the next one's.
+	book.Ended({ QUEST, 30 });
+	book.Tidy(T0);
+	book.Began({ QUEST, 30 }, T0 + 1s);
+	CHECK(book.Running({ QUEST, 30 }));
+}
+
+TEST("story runs: what a caught-up script sets of its own quest, and the scene it starts, are kept off the player too, and end with themselves")
+{
+	Book                             book;
+	const std::vector<std::uint32_t> before{ 0x07000990 };  // a scene the player is in already
+	book.Set({ QUEST, 110 }, true, true, 10s, T0, before);
+	book.Began({ QUEST, 110 }, T0);
+	book.Began({ QUEST, 120 }, T0 + 30s);  // the script's own SetStage(120)
+	CHECK(book.Leaves(Kind::kTakes, StageOf(120), true, T0 + 200s));
+	book.Began({ OTHER, 5 }, T0 + 30s);
+	CHECK(!book.Leaves(Kind::kTakes, StageOf(5, OTHER), true, T0 + 200s));
+
+	const std::vector<std::uint32_t> both{ 0x07000990, SCENE };
+	book.Scenes(QUEST, both, T0 + 31s);
+	book.Ended({ QUEST, 110 });
+	book.Ended({ QUEST, 120 });
+	CHECK(book.Leaves(Kind::kTakes, SceneOf(), true, T0 + 300s));  // it plays on, its next phase fades the screen
+	CHECK(book.Leaves(Kind::kMoves, { Root::kLine, LINE, QUEST, 0 }, true, T0 + 300s));
+	CHECK(!book.Leaves(Kind::kTakes, SceneOf(0x07000990), true, T0 + 300s));
+	CHECK(!book.Leaves(Kind::kTakes, SceneOf(), false, T0 + 300s));  // a rules file leaves it be
+	book.Scenes(QUEST, before, T0 + 301s);
+	CHECK(!book.Leaves(Kind::kTakes, SceneOf(), true, T0 + 302s));
+	CHECK(book.WantsScenes().empty());
+}
+
+TEST("story runs: a stage this player does while an old script loops is theirs")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ QUEST, 110 }, T0);
+	book.Began({ QUEST, 130 }, T0 + PASSES_ON + 1s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(130), true, T0 + PASSES_ON + 2s));
+	CHECK(book.Leaves(Kind::kMoves, StageOf(110), true, T0 + PASSES_ON + 2s));
+	// A live one of a friend's is let run, though the caught-up one before it still does.
+	book.Set({ QUEST, 140 }, false, true, 0s, T0 + 90s);
+	book.Began({ QUEST, 140 }, T0 + 90s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(140), true, T0 + 91s));
+}
+
+TEST("story runs: a loop on something that loads only where the others are is told it has, and a wait for one to go ends by itself")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ QUEST, 110 }, T0);
+	// While !Vertibird.Is3DLoaded(), Wait(0.5): the player was never moved to it.
+	int rounds = 0;
+	while (!book.Asked(77, VERTIBIRD, StageOf(110), true, T0 + 500ms * rounds)) {
+		REQUIRE(++rounds < 20);
+	}
+	CHECK(rounds == ASKS);  // the real answer first: a loop until something is gone has ended at the first
+	CHECK(book.Asked(77, VERTIBIRD, StageOf(110), true, T0 + 1h));
+	CHECK(!book.Asked(78, VERTIBIRD, StageOf(110), true, T0 + 1h));  // another script's count is its own
+	// Nobody else's script hears anything but the truth.
+	for (int k = 0; k < 20; ++k) {
+		CHECK(!book.Asked(90, VERTIBIRD, StageOf(110, OTHER), true, T0 + 1h));
+		CHECK(!book.Asked(91, VERTIBIRD, { Root::kOther, 5, 0, 0 }, false, T0 + 1h));
+	}
+}
+
+TEST("story runs: a stage's caps are paid by the one who did it, live and beside them too, and the player's own payments stand")
+{
+	Book book;
+	book.Set({ QUEST, 40 }, false, false, 0s, T0);
+	book.Began({ QUEST, 40 }, T0);
+	CHECK(book.Leaves(Kind::kGives, StageOf(40), true, T0));
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(40), true, T0));
+	book.Began({ QUEST, 50 }, T0);  // this player's own
+	CHECK(!book.Leaves(Kind::kGives, StageOf(50), true, T0));
+	CHECK(!book.Leaves(Kind::kGives, SceneOf(), true, T0));
+}
+
+TEST("story runs: a save keeps which scripts are kept off the player, and the load carries on")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ QUEST, 110 }, T0);
+	book.Set({ QUEST, 40 }, false, false, 0s, T0);
+	book.Began({ QUEST, 40 }, T0);
+	const auto kept = book.Kept();
+	REQUIRE(kept.size() == 1);
+	Book loaded;
+	loaded.Restore(kept[0], T0 + 1h);
+	CHECK(loaded.Leaves(Kind::kMoves, StageOf(110), false, T0 + 2h));
+	loaded.Ended({ QUEST, 110 });
+	CHECK(!loaded.Leaves(Kind::kMoves, StageOf(110), false, T0 + 2h));
+}
+
+TEST("story runs: a call left out that sleeps its script wakes it, and one that doesn't only answers")
+{
+	int  woken = 0;
+	bool with = false;
+	const auto wake = [&](bool a_true) {
+		++woken;
+		with = a_true;
+	};
+	CHECK(LeftOut(true, false, wake) == Answer::kTrue);  // MoveTo: latent, answers nothing. `true` says it began
+	CHECK(woken == 1);
+	CHECK(!with);
+	CHECK(LeftOut(true, true, wake) == Answer::kTrue);  // WaitFor3DLoad: latent, answers true
+	CHECK(woken == 2);
+	CHECK(with);
+	CHECK(LeftOut(false, false, wake) == Answer::kNone);  // FadeOutGame
+	CHECK(LeftOut(false, true, wake) == Answer::kTrue);  // SnapIntoInteraction
+	CHECK(woken == 2);
+}
+
+TEST("story runs: controls a friend's stage took and nothing gave back are given back, once nothing of its quest runs here")
+{
+	Bound bound;
+	bound.Take({ QUEST, 3, 0x401, 0x2 });
+	std::uint32_t still = 0x401;
+	bool          busy = true;
+	const auto    poll = [&](Clock::duration a_played) {
+        return bound.Poll(a_played, [&](const Bound::Layer& l) { return (l.user & still) != 0; }, [&](std::uint32_t) { return busy; });
+	};
+	CHECK(poll(200s).empty());  // its scene plays: it gives them back itself
+	busy = false;
+	CHECK(poll(60s).empty());
+	busy = true;
+	CHECK(poll(1s).empty());
+	busy = false;
+	CHECK(poll(89s).empty());
+	const auto back = poll(1s);
+	REQUIRE(back.size() == 1);
+	CHECK(back[0].layer == 3 && back[0].user == 0x401 && back[0].other == 0x2);
+	CHECK(!bound.Any());
+	bound.Take({ QUEST, 3, 0x401, 0x2 });
+	still = 0;  // given back by the quest
+	CHECK(poll(100s).empty());
+	CHECK(!bound.Any());
+}
+
+TEST("player calls: one list for the classifier and the hooks, and the first four are the ones that must be watched")
+{
+	CHECK(PlayerCalls::Find("moveto", false));
+	CHECK(PlayerCalls::Find("SnapIntoInteraction", false)->kind == PlayerCalls::Kind::kMoves);
+	CHECK(PlayerCalls::Find("EnableMovement", false)->when == PlayerCalls::When::kFalse);
+	CHECK(PlayerCalls::Find("FadeOutGame", true));
+	CHECK(!PlayerCalls::Find("FadeOutGame", false));
+	CHECK(!PlayerCalls::Find("GetPlayer", true));
+	for (std::size_t k = 0; k < PlayerCalls::NEEDED; ++k) {
+		CHECK(PlayerCalls::CALLS[k].kind != PlayerCalls::Kind::kAsks);
+	}
+}
+
+TEST("quest filter: a live quest's flags are read as its record's: running says nothing of how it starts")
+{
+	using QuestFilter::RecordFlags;
+	constexpr std::uint16_t RUNNING = 0x1, DONE = 0x2, REPEATS = 0x8, STARTS = 0x10, ONCE = 0x100;
+	// The same quest before its start, while it runs and once it is over is the same one: its fingerprint, its kind.
+	for (const std::uint16_t record : { std::uint16_t{ 0 }, ONCE, REPEATS, static_cast<std::uint16_t>(STARTS), static_cast<std::uint16_t>(STARTS | ONCE) }) {
+		const auto before = RecordFlags(record);
+		CHECK((RecordFlags(record | RUNNING) & 0x109) == (before & 0x109));
+		CHECK((RecordFlags(record | DONE) & 0x109) == (before & 0x109));
+		const auto story = [&](std::uint16_t a_live) { return QuestFilter::IsUntypedStory({ 0, RecordFlags(a_live), 3, true, false }); };
+		CHECK(story(record | RUNNING) == story(record));
+	}
+	CHECK((RecordFlags(STARTS) & 0x1) != 0);
+	CHECK((RecordFlags(RUNNING) & 0x1) == 0);
+	CHECK(!QuestFilter::IsUntypedStory({ 0, RecordFlags(RUNNING), 3, true, false }));  // a job someone has now
+	CHECK(QuestFilter::IsUntypedStory({ 0, RecordFlags(STARTS | RUNNING), 3, true, false }));
+	// Nothing in the classifier's game half reads them past it.
+	const auto  source = SourceTree::Read("src/game/QuestClassifierGame.cpp");
+	std::size_t reads = 0;
+	for (auto at = source.find("data.flags"); at != std::string::npos; at = source.find("data.flags", at + 1)) {
+		++reads;
+		const auto line = source.rfind('\n', at);
+		CHECK(source.substr(line, at - line).find("RecordFlags(") != std::string::npos);
+	}
+	CHECK(reads > 0);
+}
+
+TEST("share work: work that throws is said to have failed, and is asked for again")
+{
+	std::string said;
+	const auto  log = [&](const char* a_what) { said = a_what; };
+	CHECK(ShareWork::Guarded([] {}, log));
+	CHECK(!ShareWork::Guarded([] { throw std::runtime_error{ "a bad file" }; }, log));
+	CHECK(said == "a bad file");
+	CHECK(!ShareWork::Guarded([] { throw 5; }, log));
+
+	ShareWork::Asking asking;
+	CHECK(asking.Due(T0));
+	asking.Asked(true, T0);
+	CHECK(!asking.Due(T0 + 1h));  // under way
+	asking.Failed(T0 + 1s);
+	CHECK(!asking.Due(T0 + 2s));
+	CHECK(asking.Due(T0 + 6s));
+	asking.Asked(false, T0 + 6s);  // couldn't begin
+	CHECK(asking.Due(T0 + 11s));
+	for (int k = 0; k < 50; ++k) {
+		asking.Failed(T0);
+	}
+	CHECK(asking.Due(T0 + ShareWork::Asking::LONGEST));
+}
+
+TEST("slices: work on the main thread is left at a yield once its share of the frame is used, and goes on in the next")
+{
+	struct Ticks
+	{
+		using duration = std::chrono::milliseconds;
+		using time_point = std::chrono::time_point<Ticks, duration>;
+		static time_point& At()
+		{
+			static time_point at;
+			return at;
+		}
+		static time_point now() { return At(); }
+	};
+	std::vector<int> done;
+	const auto       make = [](std::vector<int>& a_done) -> Slices::Work {
+		for (int k = 0; k < 5; ++k) {
+			a_done.push_back(k);
+			Ticks::At() += 1ms;
+			co_yield Slices::Next{};
+		}
+	};
+	auto work = make(done);
+	CHECK(!work.Run<Ticks>(2ms));
+	CHECK(done.size() == 2);
+	CHECK(!work.Run<Ticks>(2ms));
+	CHECK(work.Run<Ticks>(2ms));
+	CHECK((done == std::vector<int>{ 0, 1, 2, 3, 4 }));
+	CHECK(work.Done());
+	const auto bad = []() -> Slices::Work {
+		co_yield Slices::Next{};
+		throw std::runtime_error{ "torn" };
+	};
+	auto torn = bad();
+	bool threw = false;
+	try {
+		torn.Run(1s);
+	} catch (const std::runtime_error&) {
+		threw = true;
+	}
+	CHECK(threw);
+}

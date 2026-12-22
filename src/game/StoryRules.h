@@ -191,8 +191,10 @@ namespace StoryRules
 		if ((a_stage.flags & StoryStage::kHostile) && a_now.factionNear && !together) {
 			return Verdict::kHostileWaits;
 		}
+		// what the host's game couldn't read may do any of it
+		const bool stays = !a_now.live && a_now.callsLeftOut;
 		if (a_stage.flags & StoryStage::kMoves) {
-			if (!a_now.live && a_now.callsLeftOut) {
+			if (stays) {
 				// Caught up: the story went on from there long ago, so its moves are history. Where the others are now is a key away.
 				return Verdict::kSetStaying;
 			}
@@ -211,6 +213,9 @@ namespace StoryRules
 				return Verdict::kSetStaying;
 			}
 			return a_now.hold == Hold::kNone ? Verdict::kSet : Verdict::kWaits;
+		}
+		if ((a_stage.flags & StoryStage::kUnreadable) && stays) {
+			return Verdict::kSetStaying;
 		}
 		return Verdict::kSet;
 	}

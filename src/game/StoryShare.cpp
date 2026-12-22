@@ -10,6 +10,7 @@
 #include "game/QuestClassifierGame.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/ShareWork.h"
 #include "game/Story.h"
 #include "game/StoryNatives.h"
 #include "game/WorldSync.h"
@@ -30,7 +31,6 @@ namespace StoryShare
 		using Protocol::MessageType;
 		using Protocol::StoryStep;
 
-		constexpr auto        ASK_EVERY = 5s;        // the plan or the check, while the engine has bound no script yet
 		constexpr auto        POLL_EVERY = 250ms;    // the moves
 		constexpr std::size_t MAX_KEPT = 8192;       // stages kept until their quest is checked
 		constexpr int         MAX_TRIES = 5;         // to bring our player beside a doer who landed
@@ -65,16 +65,17 @@ namespace StoryShare
 		std::uint32_t                  plan = 0;
 		std::uint32_t                  revision = 0;  // Revision()
 		std::uint16_t                  count = 0;  // the plan's quests, those this game lacks included
-		bool                           whole = false, checking = false;
+		bool                           whole = false;
+		ShareWork::Asking              checking;
 		std::vector<Kept>              kept;
 		std::size_t                    keptDropped = 0;
 
 		// the host's
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
-		bool                                             making = false, wasHosting = false, hostOn = false, sent = false;
+		bool                                             wasHosting = false, hostOn = false, sent = false;
 		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
-		Clock::time_point                                nextAsk{};
+		ShareWork::Asking                                making;
 
 		// the moves of scenes and lines
 		std::size_t                                                            talksKnown = 0;  // that move the players, as the plan lists them
@@ -83,7 +84,7 @@ namespace StoryShare
 		StoryRules::Seat                                                       seat;
 		std::optional<Goal>                                                    goal;
 		std::uint32_t                                                          followedQuest = 0;
-		Clock::time_point                                                      nextPoll{};
+		Clock::time_point                                                      nextPoll{}, nextWatch{}, watchedAt{};
 		bool                                                                   unknownSaid = false;
 		std::uint32_t                                                          ownMoves = 0, followedMoves = 0, unknownMoves = 0, callsLeftOut = 0;
 
@@ -161,7 +162,7 @@ namespace StoryShare
 			kept.clear();
 			count = 0;
 			whole = false;
-			checking = false;
+			checking.Reset();
 			waitsSaid.clear();
 			own.Clear();
 			followed.Clear();
@@ -172,12 +173,14 @@ namespace StoryShare
 		void HostFrame(Clock::time_point a_now)
 		{
 			if (!made) {
-				if (!making && a_now >= nextAsk && WorldSync::InWorld()) {
-					nextAsk = a_now + ASK_EVERY;
-					making = QuestClassifierGame::MakePlan([](StoryPlanner::Plan a_plan) {
-						made = std::move(a_plan.quests);
-						making = false;
-					});
+				if (making.Due(a_now) && WorldSync::InWorld()) {
+					making.Asked(QuestClassifierGame::MakePlan(
+									 [](StoryPlanner::Plan a_plan) {
+										 made = std::move(a_plan.quests);
+										 making.Came();
+									 },
+									 [] { making.Failed(Clock::now()); }),
+						a_now);
 				}
 				return;
 			}
@@ -212,10 +215,10 @@ namespace StoryShare
 
 		void Checked(std::uint32_t a_plan, const std::map<std::uint32_t, std::uint64_t>& a_here)
 		{
-			if (a_plan != plan || !checking) {
+			if (a_plan != plan || !checking.UnderWay()) {
 				return;  // another plan came since
 			}
-			checking = false;
+			checking.Came();
 			// A mod in another version is another story: none of its quests is shared if one of them differs.
 			std::set<std::string> differs;
 			for (const auto& [form, entry] : entries) {
@@ -256,15 +259,21 @@ namespace StoryShare
 
 		void FriendFrame(Clock::time_point a_now)
 		{
-			if (!whole || checking || a_now < nextAsk || !WorldSync::InWorld() || std::ranges::none_of(entries, [](const auto& e) { return e.second.state == State::kPending; })) {
+			if (!whole || !checking.Due(a_now) || !WorldSync::InWorld() || std::ranges::none_of(entries, [](const auto& e) { return e.second.state == State::kPending; })) {
 				return;
 			}
-			nextAsk = a_now + ASK_EVERY;
 			std::vector<std::uint32_t> ids;
 			for (const auto& [form, entry] : entries) {
 				ids.push_back(form);
 			}
-			checking = QuestClassifierGame::Fingerprints(ids, [number = plan](std::map<std::uint32_t, std::uint64_t> a_here) { Checked(number, a_here); });
+			checking.Asked(QuestClassifierGame::Fingerprints(
+							   ids, [number = plan](std::map<std::uint32_t, std::uint64_t> a_here) { Checked(number, a_here); },
+							   [number = plan] {
+								   if (number == plan) {
+									   checking.Failed(Clock::now());
+								   }
+							   }),
+				a_now);
 		}
 
 		void Send(const Protocol::StoryMove& a_move)
@@ -395,6 +404,16 @@ namespace StoryShare
 			hostOn = forThisRun.value_or(Config::Get().shareModQuests);  // for the session: read as the hosting starts
 		}
 		wasHosting = a_hosting;
+		QuestClassifierGame::Frame();
+		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended.
+		if (now >= nextWatch) {
+			const bool plays = WorldSync::InWorld() && !Hud::LoadingScreenUp() && !GameStop::Now();
+			if (plays && StoryNatives::Poll((std::min)(Clock::duration{ now - watchedAt }, Clock::duration{ 2 * POLL_EVERY }), [](std::uint32_t q) { return !QuestSync::Waiting(q).empty(); })) {
+				Hud::Notify(Text::Get("quest.controls_back"));
+			}
+			watchedAt = now;
+			nextWatch = now + POLL_EVERY;
+		}
 		if (!a_inSession) {
 			return;
 		}
@@ -446,7 +465,7 @@ namespace StoryShare
 			return;
 		}
 		whole = true;
-		nextAsk = {};
+		checking.Reset();
 		if (entries.empty()) {  // none of the host's mods is here: nothing to check
 			REX::INFO("StoryShare: the host shares {} quests of plugins this game hasn't loaded", count);
 			Hud::Notify(Text::Format("story.lacks", { { "n", count } }));
@@ -540,7 +559,7 @@ namespace StoryShare
 		sent = false;
 		outgoing.clear();
 		unknownSaid = false;
-		nextAsk = {};
+		making = making.UnderWay() ? making : ShareWork::Asking{};
 	}
 
 	void SetForThisRun(std::optional<bool> a_on)
@@ -555,6 +574,6 @@ namespace StoryShare
 			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : differs);
 		}
 		return std::format("stories: plan={} count={} shared={} pending={} differs={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
-			differs, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut);
+			differs, kept.size(), making.UnderWay(), talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut);
 	}
 }

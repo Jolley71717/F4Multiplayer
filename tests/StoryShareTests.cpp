@@ -316,6 +316,11 @@ TEST("story rules: a stage that moves the player is warned of, then set, whereve
 	}
 	// caught up: set without the move where the calls can be left out, else as a live one
 	CHECK(Judge(moves, Situation{ .callsLeftOut = true }) == Verdict::kSetStaying);
+	// One the host's game couldn't read may do any of it: as it is when live, kept off the player when caught up.
+	const StoryStage unread{ .stage = 90, .flags = StoryStage::kUnreadable };
+	CHECK(Judge(unread, { .live = true, .callsLeftOut = true }) == Verdict::kSet);
+	CHECK(Judge(unread, { .callsLeftOut = true }) == Verdict::kSetStaying);
+	CHECK(Judge(unread, {}) == Verdict::kSet);
 	CHECK(Judge(moves, Situation{}) == Verdict::kWarn);
 }
 
