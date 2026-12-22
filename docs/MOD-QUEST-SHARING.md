@@ -6,8 +6,9 @@ another plugin is shared too when it passes the same test (an objective, a journ
 story is told apart is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). What an author can say about their own quests is in
 [COOP-RULES.md](COOP-RULES.md), and a short page for them is [QUEST-MOD-AUTHORS.md](QUEST-MOD-AUTHORS.md).
 
-Vault 88 goes first. It is an official add-on, so there is no mod to install. America Rising 2 follows, and the five Creations
-with a story of this kind once one of them has been seen working with two players. None of them needs a rules file.
+Every plugin's stories are judged and shared the same way, the Creations' included. There is no list of mods. Vault 88 and
+America Rising 2 are only the ones tested first, and neither needs a rules file. The host can keep a quest out with a
+`dont-share` line in the plugin's rules file ([COOP-RULES.md](COOP-RULES.md)), one line for each quest.
 
 ## Who decides
 

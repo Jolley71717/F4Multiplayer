@@ -108,7 +108,7 @@ namespace StoryShare
 			if (const auto cell = a_player->GetParentCell()) {
 				if (cell->IsInterior()) {
 					place.cell = cell->GetFormID();
-				} else if (const auto world = a_player->GetWorldspace()) {
+				} else if (const auto world = cell->worldSpace) {
 					place.worldspace = world->GetFormID();
 				}
 			}

@@ -232,8 +232,8 @@ namespace Protocol
 			return std::nullopt;
 		}
 		// Landed somewhere: a cell or a worldspace, and no farther than a map goes.
-		constexpr float FAR = 1.0e7f;
-		if (msg.step == StoryStep::kLanded && ((msg.cell == 0 && msg.worldspace == 0) || std::abs(msg.x) > FAR || std::abs(msg.y) > FAR || std::abs(msg.z) > FAR)) {
+		constexpr float MAP_EDGE = 1.0e7f;
+		if (msg.step == StoryStep::kLanded && ((msg.cell == 0 && msg.worldspace == 0) || std::abs(msg.x) > MAP_EDGE || std::abs(msg.y) > MAP_EDGE || std::abs(msg.z) > MAP_EDGE)) {
 			return std::nullopt;
 		}
 		return msg;
