@@ -564,9 +564,12 @@ namespace Session
 					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
 					return;
 				}
+				WorldSync::Sent(a_packet);
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
 					a_packet = std::move(result.packet);
 				}
+			} else {
+				WorldSync::Sent(a_packet);
 			}
 			client->Send(std::move(a_packet), a_reliable);
 		}
@@ -904,7 +907,11 @@ namespace Session
 				break;
 			case MessageType::kActivation:
 				if (const auto msg = Protocol::DecodeActivation(a_data)) {
-					WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					if (msg->builder != 0) {
+						WorkshopSync::ApplyBuiltPress(*msg);  // a friend pressed their copy of one of our built pieces
+					} else {
+						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					}
 				}
 				break;
 			case MessageType::kActorDied:
@@ -1178,6 +1185,21 @@ namespace Session
 			case MessageType::kWorkshopPower:
 				if (const auto msg = Protocol::DecodePowerStates(a_data)) {
 					WorkshopSync::ApplyPower(*msg);
+				}
+				break;
+			case MessageType::kBuiltContents:
+				if (const auto msg = Protocol::DecodeBuiltContents(a_data)) {
+					WorldSync::ApplyBuiltContents(*msg);
+				}
+				break;
+			case MessageType::kBuiltAnims:
+				if (const auto msg = Protocol::DecodeBuiltAnims(a_data)) {
+					WorkshopSync::ApplyBuiltAnims(*msg);
+				}
+				break;
+			case MessageType::kBuiltStates:
+				if (const auto msg = Protocol::DecodeBuiltStates(a_data)) {
+					WorkshopSync::ApplyBuiltStates(*msg);
 				}
 				break;
 			case MessageType::kWorkshopDamage:
@@ -1593,6 +1615,9 @@ namespace Session
 			}
 			for (auto& packet : out) {
 				SendOut(std::move(packet), true);
+			}
+			if (welcomed && worldOut.Size() == 0) {
+				WorldSync::AllSent();
 			}
 		}
 	}

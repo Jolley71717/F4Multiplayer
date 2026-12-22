@@ -1,0 +1,183 @@
+# contraptions.plan: the rig recipe of the pull request "Machines players build run in one game". Run on the Intel PC:
+#     bash tools/rig/runplan.sh contraptions
+# The bug on main, with the same plan:
+#     bash tools/rig/runplan.sh contraptions --release <the newest release>
+# There the steps machine-uses and storage-fills fail: the friend's copy keeps the steel and the fertilizer the machine used
+# (4 of each, for a friend to take and hand back), and the storage's copy stays empty. Those two steps use only commands
+# every release has. The later steps ask for wsuse, which came with pull request 1014: on a release they say nothing.
+# The host builds an ammunition plant (Contraptions Workshop), a container its conveyors end in (the storage hopper), an
+# elevator of two floors and two large generators at Sanctuary, then puts 4 steel and 4 fertilizer in the plant. Its script
+# uses 2 steel and 1 fertilizer a batch (every 10 s) until the steel runs out: it is built set to .38 rounds (currentItemIndex 3). Asserted: the friend's copy first shows the
+# materials, then exactly what the host's plant has left. Its animation runs and halts on the copy. What a script puts in
+# the storage is on its copy. The friend's press on an elevator button reaches the host's elevator, and the friend's copy
+# is given the floor the host's car was sent to. Then the friend leaves and joins again, and its new copy shows the same.
+# Form ids: DLCworkshop02.esm is at load index 3 on both rig machines (Fallout4, DLCRobot, DLCCoast, DLCworkshop02).
+# 03000D38 DLC05WorkshopBuilderAmmo01 (needs 8 power), 03000ED8 DLC05WorkshopHopper03, 03000BD1 DLC05ElevatorCar2 (needs 5),
+# 03000BE2 its second floor's button, 0011E2C5 a large generator (10 power), 000731A4 steel, 001BF730 fertilizer,
+# 0001F276 a 10mm round.
+# Set-up by console or the dev channel, said so: Sanctuary made the host's, the pieces placed with the engine's own finish
+# (as 1014.plan does), the materials given to the host's player and moved into the plant with ObjectReference.RemoveItem
+# (the move a player's Transfer makes), the storage's rounds put in with ObjectReference.AddItem (the call its own
+# OnTriggerEnter makes for what a belt drops in it). The friend's player is put in the car by console, and presses its button with
+# the pad: a console's activate runs on the main thread, a real press doesn't, and a fault of the second passed the first.
+# No movement is injected. The walks are real (walkto.sh, the pad).
+
+title  Machines players build: one game runs them, and every copy shows what it did
+pr     1081
+cell   SanctuaryExt
+restore latest
+timeline both 'WorkshopSync: (our player pressed|player [0-9]+.s press on|friend.s machine)'
+
+# ---- 0. set-up: the host builds at Sanctuary -----------------------------------------------------------------------------------
+step build
+need vm 'net status' 'status=joined' rejoin
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+dc host workshop enter 000250FE -- the host opens Sanctuary's workshop once, so its workshop data exists (set-up)
+expect reply 'entering at 000250FE'
+until host 'workshop' 'menu=true' 25 -- the host is in workshop mode
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- a first-time workshop message, if one is up
+dc host workshop exit
+until host 'workshop' 'menu=false' 15 -- and out of it
+wait 1
+enduntil
+set G host 'wsreport place 0011E2C5 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $G 000250FE' '^finished' 10 -- a large generator is built
+wait 1
+enduntil
+walkrel host host 300 90
+set M host 'wsreport place 03000D38 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $M 000250FE' '^finished' 10 -- the ammunition plant is built
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- Contraptions Workshop's own message on the first builder ever built (DLC05Init's stage 30): the game stands still while it is up, so the host can't walk and the plant's timer doesn't run (set-up)
+wait 1
+need host 'paused' 'menuMode=0 ' -- set-up: no menu holds the host's game still
+walkrel host host 300 90
+set H host 'wsreport place 03000ED8 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $H 000250FE' '^finished' 10 -- the storage is built
+wait 1
+enduntil
+dc host wswire $G $M
+expect reply '^wire' -- generator to plant
+until host 'wsinfo $M' 'powered=yes' 15 -- the plant has power
+wait 2
+enduntil
+walkrel vm host 200 180 250 soft -- the friend near the pieces, so the list of containers below stays short
+until vm 'refs 31 1200' 'FF[0-9A-F]{6} base=03000D38' 15 -- the friend has a copy of the plant
+wait 2
+enduntil
+until vm 'refs 31 1200' 'FF[0-9A-F]{6} base=03000ED8' 15 -- and of the storage
+wait 2
+enduntil
+set MC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000D38'
+set HC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000ED8'
+
+dc host scriptvars $M DLC05:WorkshopBuilderScript bFiringTimerRunning -- for a look: false at times before the plant has materials (2026-12-21), so it is no condition; the next step checks that the plant worked
+
+# ---- 1. the plant uses its materials: they are gone from the friend's copy too -----------------------------------------------------
+step machine-uses
+dc host console 'player.additem 000731A4 4' -- (set-up)
+dc host console 'player.additem 001BF730 4' -- (set-up)
+wait 1
+dc host console 'player.cf "ObjectReference.RemoveItem" 000731A4 4 1 $M' -- 4 steel put in the plant
+dc host console 'player.cf "ObjectReference.RemoveItem" 001BF730 4 1 $M' -- 4 fertilizer
+until vm 'contents $MC' '(000731A4|001BF730)x[1-4]' 10 -- the friend's copy shows materials (main does too)
+wait 1
+enduntil
+wait 40
+need host 'contents $M' '^[0-9A-F]{8}: 001BF730x2 [(]' -- set-up: the plant itself worked until its steel ran out (two batches of 2 steel and 1 fertilizer)
+set LEFT host 'contents $M' '^[0-9A-F]{8}:(.*) [(]'
+until vm 'contents $MC' '^[0-9A-F]{8}:$LEFT [(]' 10 -- the friend's copy holds exactly what the plant has left: nothing used up can be taken again
+wait 1
+enduntil
+dc host net status
+expect reply 'machines=sent:[1-9]' -- the host's game told the session what the script took
+
+# ---- 2. the copy shows the plant at work ----------------------------------------------------------------------------------------
+step machine-runs
+dc host console 'player.additem 000731A4 4' -- (set-up)
+dc host console 'player.additem 001BF730 4' -- (set-up)
+wait 1
+dc host console 'player.cf "ObjectReference.RemoveItem" 000731A4 4 1 $M'
+dc host console 'player.cf "ObjectReference.RemoveItem" 001BF730 4 1 $M'
+waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$M given "Manufacture" here: took' 30
+waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$M given "Halt" here: took' 60
+
+# ---- 3. what a script puts in a container is there for the friend -----------------------------------------------------------------
+step storage-fills
+dc host console '$H.cf "ObjectReference.AddItem" 0001F276 10 1' -- ten rounds, as the storage's own script adds what falls in it
+until vm 'contents $HC' '0001F276x10' 15 -- the friend's copy holds them
+wait 1
+enduntil
+
+# ---- 4. the friend calls the elevator ---------------------------------------------------------------------------------------------
+step elevator
+walkrel host host 500 0
+set G2 host 'wsreport place 0011E2C5 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $G2 000250FE' '^finished' 10 -- a second generator is built
+wait 1
+enduntil
+walkrel host host 400 0
+set E host 'wsreport place 03000BD1 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $E 000250FE' '^finished' 10 -- the elevator is built
+wait 1
+enduntil
+dc host wswire $G2 $E
+expect reply '^wire' -- generator to elevator
+until host 'wsuse $E' 'ours .*powered=true' 15 -- the elevator has power
+wait 2
+enduntil
+until vm 'wsuse copy $E' 'copy=[0-9A-F]{8}' 15
+wait 2
+enduntil
+set EC vm 'wsuse copy $E' 'copy=([0-9A-F]{8})'
+until vm 'wsuse $EC' 'wantPowered=yes' 15
+wait 2
+enduntil
+walkto vm $EC 0.8 300 90
+until vm 'scriptvars $EC DLC05:DLC05WorkshopElevatorScript buttonsPlaced' 'buttonsPlaced=true' 10 -- the copy's script ran its OnCellAttach or OnWorkshopObjectPlaced, which place the buttons
+wait 2
+enduntil
+until vm 'wsuse $EC' 'parts=\[( [0-9A-F]{8}:03000BE[12]@[-0-9,]+){6} \]' 10 -- the copy's script placed its buttons, one set
+wait 2
+enduntil
+set BC vm 'wsuse $EC' ' ([0-9A-F]{8}):03000BE2@[0-9],8[0-9],[0-9]+ ' -- the second floor's button, in the car
+dc vm console 'player.moveto $EC' -- into the car, 90 units in front of it
+wait 3
+aim vm $BC 8 -- the friend's crosshair finds the button
+dc vm pad stick l 0 0 300 -- the pad is plugged in a moment before its first button, or the game misses it
+wait 1
+press vm $BC pad button a -- a real press: the game activates it off the main thread, which a console's activate doesn't show
+wait 1
+dc vm pad unplug
+waitfor host 'WorkshopSync: player [0-9]+.s press on part [0-9A-F]{8} \(base 03000BE2\) of our $E: pressed by their stand-in' 15
+waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$E given "[^"]+" here: took' 20
+expect vm has 'WorkshopSync: our player pressed $BC \(base 03000BE2\), a part of our copy of [0-9A-F]{8}.s $E' -- the press went to the host's game, not to the copy's scripts
+
+# ---- 5. late: the friend leaves and joins again -----------------------------------------------------------------------------------
+step late
+dc vm net leave
+wait 6
+need vm 'net status' 'status=joined' rejoin
+until vm 'wsuse copy $M' 'copy=[0-9A-F]{8}' 15
+wait 2
+enduntil
+set MC2 vm 'wsuse copy $M' 'copy=([0-9A-F]{8})'
+set HC2 vm 'wsuse copy $H' 'copy=([0-9A-F]{8})'
+set LEFT2 host 'contents $M' '^[0-9A-F]{8}:(.*) [(]'
+until vm 'contents $MC2' '^[0-9A-F]{8}:$LEFT2 [(]' 15 -- the new copy holds what the plant holds
+wait 1
+enduntil
+until vm 'contents $HC2' '0001F276x10' 15 -- and the storage's its rounds
+wait 1
+enduntil
+
+final
+expect both none 'press on our [0-9A-F]{8} refused' -- no press refused
+report vm 'WorkshopSync: friend.s machine'
+report host 'WorldSync: our move at built container'

@@ -127,14 +127,14 @@ namespace QuestFilter
 	// (StealCache, DefendCache) make their attackers and defenders at runtime, roll the enemy faction in each game (its 11
 	// turns that one on the player) and turn a random encounter's trigger off and on; the raids take the raided settlement
 	// from the player at their 20 (all four, SetOwnedByPlayer(False)) and set their gang up only from the story event's
-	// value (OnStoryScript), which a run started with forced fills never has. Eight more are RadiantRules's since:
+	// value (OnStoryScript), which a run started with forced fills never has. Nine more are RadiantRules's since:
 	// Automatron's Rogue Robot jobs, shared by their run with the owner's robots standing in every game (Entry::spawned)
-	// and one run per trigger (RadiantRules::TRIGGERED). The others make NPCs at runtime (the Brotherhood's robot
-	// assault, whose vertibird a scene flies; the raids' raiders and defenders), as the attacks
-	// RadiantRules leaves alone. Far Harbor's other two settlement requests (DLC03WorkshopRadiantOwned01 and 03) are
-	// RadiantRules's since too: settlement attacks, shared from the session's host only (Entry::attack).
+	// and one run per trigger (RadiantRules::TRIGGERED), the Brotherhood's robot assault the last of them (its vertibird,
+	// pilot and gunner the owner's too, as its soldiers are). The others make NPCs at runtime (the raids' raiders and
+	// defenders), as the attacks RadiantRules leaves alone. Far Harbor's other two settlement requests
+	// (DLC03WorkshopRadiantOwned01 and 03) are RadiantRules's since too: settlement attacks, shared from the session's host
+	// only (Entry::attack).
 	inline constexpr Local PER_GAME[] = {
-		{ 2, 0x00AF51 },  // DLC01MQPostQuestRadiantAssault05_BOS: event SCPT; aliases 22 by conditions, 12 made at runtime
 		{ 3, 0x00DB37 },  // DLC04RaidWipeOut: event SCPT; aliases 1 by conditions, 2 from the event, 8 made at runtime
 		{ 3, 0x014352 },  // DLC04RaidChaseOff: event SCPT; aliases 3 by conditions, 2 from the event, 3 made at runtime
 		{ 3, 0x016E18 },  // DLC04RaidSubdue: event SCPT; aliases 2 by conditions, 2 from the event, 8 made at runtime

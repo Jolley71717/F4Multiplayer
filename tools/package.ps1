@@ -190,6 +190,13 @@ if (Get-ChildItem $stage -Recurse -File -Filter 'F4Multiplayer.ini') {
 	throw 'The package holds an F4Multiplayer.ini: it would replace a player''s settings on every update (the plugin writes the file itself)'
 }
 
+# Players' text files get CRLF, as they always had: the checkout has LF (.gitattributes).
+$latin1 = [Text.Encoding]::GetEncoding(28591)  # byte for byte: nothing but the line ends changes
+foreach ($file in Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.txt', '.md', '.ps1' -or $_.Name -eq 'LICENSE' }) {
+	$text = $latin1.GetString([IO.File]::ReadAllBytes($file.FullName))
+	[IO.File]::WriteAllBytes($file.FullName, $latin1.GetBytes(($text -replace '\r?\n', "`r`n")))
+}
+
 # No game plugin, archive or script: the test plugin (tools\rig\testmod) never ships.
 Assert-GamePluginScanWorks
 $plugins = @(Find-GamePlugins $stage)
