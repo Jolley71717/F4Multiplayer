@@ -72,6 +72,9 @@ saves_diff() {
 		}
 		END { for (n in os) if (!(n in seen)) print "MISSING", n, os[n], ot[n] }' "$1" "$2" "$3" | LC_ALL=C sort -t$'\t' -k2,2
 }
+# The rig's own scratch saves on the VM, which smoke.sh's churn and shared workshop steps write anew each run (steps.sh: f4mpchurn,
+# SWS_*_SAVE). One changed or new is said and is no failure; one missing is, and so is one of that name on the host.
+SCRATCH_RE='^f4mp(churn|_sharedws(_[a-z]+)?)\.(fos|f4se)$'
 # saves_say <host|vm> <diff>: the diff for a person, a line a save; 1 when a save changed or is missing
 saves_say() {
 	local who=$1 k n s0 t0 s t how bad=0
@@ -79,7 +82,8 @@ saves_say() {
 		case "$k" in
 		NEW) echo "SAVES $who NEW $n: $s0 bytes, $(when "$t0")" ;;
 		MISSING) echo "SAVES $who MISSING $n: was $s0 bytes, $(when "$t0")"; bad=1 ;;
-		CHANGED) echo "SAVES $who CHANGED $n ($how): $s0 bytes, $(when "$t0") -> $s bytes, $(when "$t")"; bad=1 ;;
+		CHANGED) if [ "$who" = vm ] && [[ $n =~ $SCRATCH_RE ]]; then echo "saves $who: $n is the rig's own scratch save, written anew ($(when "$t0") -> $(when "$t"))"; continue; fi
+			echo "SAVES $who CHANGED $n ($how): $s0 bytes, $(when "$t0") -> $s bytes, $(when "$t")"; bad=1 ;;
 		TOUCHED) echo "saves $who: $n has a new time, the same content ($(when "$t0") -> $(when "$t"))" ;;
 		esac
 	done <<<"$2"
@@ -116,6 +120,11 @@ $(printf '%s\t' CHANGED Save1_D.fos 400 4000 401 4000; echo "its size or time (n
 	expect "a changed or missing save fails" "$rc $(grep -c '^SAVES vm \(CHANGED\|MISSING\)' "$T/say")" "1 3"
 	expect "a new save and a touched slot are said, not failed" "$(grep -c '^SAVES vm NEW Autosave1_F.fos: 700 bytes' "$T/say") $(grep -c 'Autosave3_C.fos has a new time, the same content' "$T/say")" "1 1"
 	cut -f1-3 "$T/old.list" > "$T/same.list"
+	s1=$(printf '%s\t' CHANGED f4mp_sharedws_assign.fos 400 4000 401 4100; echo "its size or time")
+	saves_say vm "$s1" > "$T/scr"; expect "the rig's own scratch save changed on the VM is no failure, and is said" "$? $(grep -c "own scratch save" "$T/scr")" "0 1"
+	saves_say host "$s1" > /dev/null; expect "a save of that name changed on the host is one" "$?" 1
+	saves_say vm "$(printf '%s\t' MISSING f4mpchurn.fos 400; echo 4000)" > /dev/null; expect "a scratch save gone from the VM is one" "$?" 1
+	saves_say vm "$(printf '%s\t' CHANGED myf4mpchurn.fos 400 4000 401 4100; echo x)" > /dev/null; expect "a player's save with such a name inside it is one" "$?" 1
 	d=$(saves_diff "$T/old.list" "$T/old.sha256" "$T/same.list"); saves_say host "$d" >/dev/null; rc=$?
 	expect "the same saves: nothing differs, no failure" "${d:-nothing} $rc" "nothing 0"
 	printf '%s\t%s\t%s\t%s\n' Autosave2_B.fos 200 2000 "$H2" > "$T/slot.list"; printf '%s\t%s\t%s\n' Autosave2_B.fos 200 2000 > "$T/slot.old"

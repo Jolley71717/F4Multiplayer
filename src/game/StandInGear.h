@@ -243,6 +243,20 @@ namespace StandInGear
 		a_gear.fixes = 0;
 	}
 
+	// It climbed out of its frame in the clothes it had under it: they are put on over what it wears, never emptied first
+	// (Equipment::Apply showed it naked for a frame). Its gun is drawn again: its 3D is new.
+	inline void ClimbedOut(Gear& a_gear)
+	{
+		a_gear.dress = ArmorFrames::Dress::kClothes;
+		a_gear.dressed = true;
+		a_gear.changed = true;
+		a_gear.worn.clear();
+		a_gear.wornMods.clear();
+		a_gear.wornAt = {};
+		a_gear.fixes = 0;
+		a_gear.regiveAt.reset();
+	}
+
 	// The dressing just done took a gun away to give its new copy later (TakeAwayFirst): what they have on is put on again
 	// REGIVE_GAP from now, whatever else is due.
 	inline void TookAway(Gear& a_gear, Clock::time_point a_now)

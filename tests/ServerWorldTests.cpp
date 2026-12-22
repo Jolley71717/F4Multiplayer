@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 #include "SessionFile.h"
+#include "TakeoverWord.h"
 #include "WorkshopPace.h"
 
 #include "game/DeathReports.h"
@@ -1626,10 +1627,20 @@ TEST("server world: an NPC's health is said by the game that runs it; the last w
 	CHECK(Count(Received(f, 2), MT::kActorHealth) == 1);
 
 	// Bob's shot takes it over. Alice's game had a report on its way, sent before it heard: in Bob's game, now the one
-	// that runs it, it set the NPC back to 0.9, undoing the shot (and his game then shared that as where it stood).
+	// that runs it, it set the NPC back to 0.9, undoing the shot (and his game then shared that as where it stood). Now
+	// it goes to Bob's game alone, for TakeoverWord::WINDOW, as her game's last word: his game takes off only what it says
+	// beyond his own reading (HandOverWord), never sets the NPC by it. Nobody else hears it.
 	f.Advance(5100ms);  // TAKEOVER_COOLDOWN
 	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
 	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	Clear(f, { 2 });
+	f.fake->Deliver(1, Health(NPC, 0.9f));
+	const auto word = Decoded(Received(f, 2), MT::kActorHealth, Protocol::DecodeActorHealth);
+	REQUIRE(word.size() == 1);
+	CHECK(word[0].health == 0.9f);
+	CHECK(f.Logged(std::format("health of {:08X} from player {}, who ran it until it was taken over, sent to player {} alone", NPC, alice, bob)));
+	// After the window her report is stale only: dropped.
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(TakeoverWord::WINDOW));
 	Clear(f, { 2 });
 	f.fake->Deliver(1, Health(NPC, 0.9f));
 	CHECK(Count(Received(f, 2), MT::kActorHealth) == 0);
@@ -5278,4 +5289,50 @@ TEST("server world: a player's kill move is their fight with the victim, so its 
 	const auto other = Decoded(Received(f, 2), MT::kActorDied, Protocol::DecodeActorDeath);
 	REQUIRE(other.size() == 1);
 	CHECK(Protocol::KillerOf(other[0]) == 0);
+}
+
+TEST("server workshop: a press on a copy of a built piece goes to its builder alone, as the presser's; one on nothing built, or on their own, goes nowhere")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Built(Wall(0xFF001234)));
+	Clear(f, { 1, 2, 3 });
+
+	using Protocol::BuiltWant;
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 999, 0xFF001234, alice, BuiltWant::kOpen }, MT::kReportActivation));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF009999, alice, BuiltWant::kPress }, MT::kReportActivation));  // nothing built
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, bob, BuiltWant::kPress }, MT::kReportActivation));    // not Bob's piece
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, Protocol::BUILT_ELSEWHERE, BuiltWant::kPress }, MT::kReportActivation));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, alice, BuiltWant::kPress }, MT::kReportActivation));  // Alice's own
+	Sync(f, 2);
+	Sync(f, 1);
+
+	const auto presses = Decoded(Received(f, 1), MT::kActivation, Protocol::DecodeActivation);
+	REQUIRE(presses.size() == 1);
+	CHECK(presses[0].playerId == bob);
+	CHECK(presses[0].refId == 0xFF001234);
+	CHECK(presses[0].builder == alice);  // her own piece, as her game keys it
+	CHECK(presses[0].want == BuiltWant::kOpen);
+	CHECK(Count(Received(f, 2), MT::kActivation) == 0);
+	CHECK(Count(Received(f, 3), MT::kActivation) == 0);
+
+	// A plugin's reference is still everyone's, as before.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0x000A1B2C }, MT::kReportActivation));
+	Sync(f, 2);
+	CHECK(Count(Received(f, 1), MT::kActivation) == 1);
+	CHECK(Count(Received(f, 3), MT::kActivation) == 1);
+}
+
+TEST("server workshop: a press on a built piece whose builder has left goes nowhere")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Built(Wall(0xFF001234)));
+	Clear(f, { 1, 2 });
+	f.fake->Drop(1);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ 0, 0xFF001234, alice, Protocol::BuiltWant::kClosed }, MT::kReportActivation));
+	CHECK(Count(Received(f, 2), MT::kActivation) == 0);
 }

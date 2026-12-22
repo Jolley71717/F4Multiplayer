@@ -286,3 +286,24 @@ TEST("InertShot: a launch the engine itself asks for always gets a projectile; o
 	CHECK(!InertShot::MayComeBackEmpty(false));
 	CHECK(InertShot::MayComeBackEmpty(true));
 }
+
+TEST("InertShot: a launch by no actor that goes off for our player (its actor cause) arms the shot watch, nothing else does (GitHub #1065)")
+{
+	using namespace InertShot;
+	constexpr std::uint32_t player = 0x00100014;  // our player's handle, as the handle manager gave it
+	constexpr std::uint32_t other = 0x00200321;   // another actor's
+	// The Minutemen's artillery shell: an activator's launch, its actor cause our player.
+	CHECK(WatchesCausedLaunch(false, true, player, player));
+	// An actor's own launch is watched by its gun already.
+	CHECK(!WatchesCausedLaunch(true, true, player, player));
+	// A launch that goes off nowhere has no blast to report.
+	CHECK(!WatchesCausedLaunch(false, false, player, player));
+	// A cause naming another actor, or none, is not ours.
+	CHECK(!WatchesCausedLaunch(false, true, other, player));
+	CHECK(!WatchesCausedLaunch(false, true, 0, player));
+	// No handle of our player (none read): nothing matches, not even a cause of none.
+	CHECK(!WatchesCausedLaunch(false, true, 0, 0));
+	// The layout read from the engine: the handle first, 0x18 bytes in all.
+	CHECK(offsetof(ActorCauseLayout, actor) == 0);
+	CHECK(sizeof(ActorCauseLayout) == 0x18);
+}

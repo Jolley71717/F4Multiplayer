@@ -14,6 +14,7 @@
 #include "game/EngineRefs.h"
 #include "game/Equipment.h"
 #include "game/FrameLoan.h"
+#include "game/FrameKit.h"
 #include "game/FrameLoans.h"
 #include "game/FrameShare.h"
 #include "game/LedCreatures.h"
@@ -265,6 +266,26 @@ namespace Spawns
 		// Power armor frames our game made that it reports or shares (answered or not), by their ids here: no more than
 		// FrameShare::MAX_MADE at once.
 		std::unordered_set<std::uint32_t> ownFrames;
+
+		// The pieces on frames (FrameKit.h, 0.33.0). For ours, the last kit sent under each spawn id of ours, and when our
+		// frames were read last. For a friend's, the latest kit heard for each spawn of theirs (numbered as it came), and which
+		// copy of ours shows which of those, by spawn id.
+		std::unordered_map<std::uint32_t, FrameKit::Kit> kitsSent;
+		Clock::time_point                                kitsReadAt{};
+		struct KitHeard
+		{
+			FrameKit::Kit kit;
+			std::uint32_t number = 0;
+		};
+		std::unordered_map<std::uint32_t, KitHeard> kitsHeard;
+		struct KitShown
+		{
+			std::uint32_t local = 0;
+			std::uint32_t number = 0;
+		};
+		std::unordered_map<std::uint32_t, KitShown> kitsShown;
+		std::uint32_t                               kitsNumbered = 0;
+		std::uint32_t                               kitsSentCount = 0, kitsHeardCount = 0, kitsFilled = 0, kitsAlreadyOn = 0;
 
 		std::uint32_t reported = 0, granted = 0, refused = 0, received = 0;
 		std::uint32_t copiesPlaced = 0, placeFailed = 0, copiesDiscarded = 0, copiesLost = 0, copiesKilled = 0, oursKilled = 0;
@@ -2006,9 +2027,87 @@ namespace Spawns
 			return NpcSync::InFrame(a_frame);
 		}
 
-		// Our copy of a frame a friend's game made (SpawnBook::Theirs::DecideFrame): an empty frame of its base, as the
-		// copies a stand-in gets into are (a frame's pieces are each game's own loot), standing where their game has it
-		// while that is in our sight. a_cell: our player's.
+		// The latest kit heard of a friend's frame goes on our copy of it (FrameKit::Fills), and the engine draws it. A copy
+		// that holds those pieces already (one taken over from their stand-in's parked frame) is left as it is. One
+		// this filled before with an older kit is filled again, since a mod changed on a piece keeps its base.
+		void ShowKit(std::uint32_t a_id, RE::TESObjectREFR* a_copy, const SpawnBook::FrameFacts& a_facts)
+		{
+			if (a_facts.lent) {
+				kitsShown.erase(a_id);  // the loan fills it with the lent kit. Once it is back, ours is looked at afresh.
+				return;
+			}
+			const auto heard = kitsHeard.find(a_id);
+			const auto shown = kitsShown.find(a_id);
+			const bool known = heard != kitsHeard.end();
+			const bool there = a_facts.copyThere && a_copy;
+			const bool same = there && shown != kitsShown.end() && shown->second.local == a_copy->GetFormID();
+			const FrameKit::CopyFacts facts{ .known = known,
+				.there = there,
+				.lent = a_facts.lent,
+				.occupied = a_facts.occupied,
+				.leaving = a_facts.leaving,
+				.done = known && same && shown->second.number == heard->second.number };
+			if (!FrameKit::Fills(facts)) {
+				return;
+			}
+			const auto pieces = FrameKit::PiecesOf(heard->second.kit);
+			kitsShown[a_id] = { a_copy->GetFormID(), heard->second.number };
+			if (!same && FrameKit::Holds(Equipment::FramePieceBases(a_copy), pieces.items)) {
+				++kitsAlreadyOn;
+				REX::INFO("Spawns: our copy {:08X} of player {}'s frame {:08X} holds its {} pieces already", a_copy->GetFormID(), theirs.Find(a_id) ? theirs.Find(a_id)->spawn.playerId : 0, a_id,
+					pieces.items.size());
+				return;
+			}
+			Equipment::FillFrameCopy(a_copy, pieces.items, pieces.mods);
+			Equipment::RedrawFramePieces(a_copy);
+			++kitsFilled;
+			REX::INFO("Spawns: our copy {:08X} of player {}'s frame {:08X} shows its {} pieces now (its 3D {})", a_copy->GetFormID(), theirs.Find(a_id) ? theirs.Find(a_id)->spawn.playerId : 0, a_id,
+				pieces.items.size(), a_copy->Get3D() ? "drawn again" : "not loaded yet, drawn with them as it loads");
+		}
+
+		// Our frames shared as spawns: what each holds goes to the others when it changed (FrameKit::Due), read every
+		// FrameKit::READ_INTERVAL. A frame whose cell is not loaded here has no inventory to read, and waits.
+		void SendFrameKits(Clock::time_point a_now)
+		{
+			if (a_now - kitsReadAt < FrameKit::READ_INTERVAL) {
+				return;
+			}
+			kitsReadAt = a_now;
+			std::erase_if(kitsSent, [](const auto& a_entry) { return ours.LocalOf(a_entry.first) == 0; });
+			for (const auto local : ownFrames) {
+				const auto id = ours.IdOf(local);
+				const auto frame = id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(local) : nullptr;
+				if (!frame || frame->IsDeleted()) {
+					continue;
+				}
+				// A frame nobody looked into yet has no inventory list, and holds what its base's container holds (a loot
+				// frame's suit). Its list is made from that container as the engine makes it the first time one is read
+				// (+4F6BB0, ID 2200760, which calls CreateInventoryList with the base's container), so its suit is told too.
+				if (!frame->inventoryList) {
+					const auto furniture = frame->GetObjectReference() ? frame->GetObjectReference()->As<RE::TESFurniture>() : nullptr;
+					if (const auto container = furniture ? furniture->GetContainer() : nullptr) {
+						frame->CreateInventoryList(container);
+					}
+				}
+				auto kit = FrameLoans::KitOf(frame);
+				if (!kit) {
+					continue;
+				}
+				const auto sent = kitsSent.find(id);
+				if (!FrameKit::Due(sent != kitsSent.end() ? std::optional<FrameKit::Kit>{ sent->second } : std::nullopt, *kit)) {
+					continue;
+				}
+				outgoing.push_back(Protocol::Encode(Protocol::FrameKit{ 0, id, *kit }, Protocol::MessageType::kReportFrameKit));
+				++kitsSentCount;
+				REX::INFO("Spawns: our frame {:08X} ({:08X}) holds {} pieces{}; the others' copies are told", local, id, FrameKit::PiecesOf(*kit).items.size(),
+					std::ranges::any_of(*kit, &Protocol::LentItem::core) ? " and a core" : "");
+				kitsSent[id] = std::move(*kit);
+			}
+		}
+
+		// Our copy of a frame a friend's game made (SpawnBook::Theirs::DecideFrame): a frame of its base, as the copies a
+		// stand-in gets into are (a frame's pieces are each game's own loot), with copies of the pieces their game says it
+		// holds (ShowKit), standing where their game has it while that is in our sight. a_cell: our player's.
 		void UpdateFrameCopy(std::uint32_t a_id, RE::TESObjectCELL* a_cell, Clock::time_point a_now, int& a_placedNow)
 		{
 			const auto copy = theirs.Find(a_id);
@@ -2068,6 +2167,7 @@ namespace Spawns
 					}
 				}
 			}
+			ShowKit(a_id, ref.get(), facts);  // before anything below may take the copy away (the kit then waits for the next one)
 			const auto playerId = copy->spawn.playerId;
 			const auto base = copy->spawn.base;
 			const auto at = copy->at;
@@ -2075,7 +2175,7 @@ namespace Spawns
 			switch (theirs.DecideFrame(a_id, facts, a_now)) {
 			case SpawnBook::Act::kPlace:
 				{
-					if (a_placedNow >= PLACE_PER_FRAME) {
+					if (a_placedNow >= PLACE_PER_FRAME || RemotePlayers::ClimbsOutAt(playerId, base, at)) {
 						break;
 					}
 					++a_placedNow;
@@ -2703,12 +2803,17 @@ namespace Spawns
 		return 0;  // not until the server grants it
 	}
 
-	bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
+	RE::NiPointer<RE::TESObjectREFR> FrameCopyOf(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
 	{
 		const auto id = theirs.FrameAt(a_owner, a_parked.base, { a_parked.cell, a_parked.worldspace, a_parked.x, a_parked.y, a_parked.z }, a_radius);
 		const auto it = id != 0 ? placed.find(id) : placed.end();
 		const auto ref = it != placed.end() ? it->second.handle.get() : RE::NiPointer<RE::TESObjectREFR>{};
-		return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->GetParentCell();
+		return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->GetParentCell() ? ref : nullptr;
+	}
+
+	bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius)
+	{
+		return FrameCopyOf(a_owner, a_parked, a_radius) != nullptr;
 	}
 
 	std::uint32_t FrameCopyOwnerOf(std::uint32_t a_local)
@@ -2997,6 +3102,18 @@ namespace Spawns
 		return copy && !copy->dead && !copy->gone;
 	}
 
+	void OnFrameKit(const Protocol::FrameKit& a_kit)
+	{
+		const auto copy = theirs.Find(a_kit.spawnId);
+		if (!copy || copy->spawn.playerId != a_kit.playerId || !Equipment::IsPowerArmorFrame(RE::TESForm::GetFormByID(copy->spawn.base))) {
+			REX::INFO("Spawns: player {}'s pieces for frame {:08X} name no frame of theirs we know; dropped", a_kit.playerId, a_kit.spawnId);
+			return;
+		}
+		++kitsHeardCount;
+		kitsHeard[a_kit.spawnId] = { a_kit.kit, ++kitsNumbered };
+		REX::INFO("Spawns: player {}'s frame {:08X} holds {} pieces now; our copy shows them as it may", a_kit.playerId, a_kit.spawnId, FrameKit::PiecesOf(a_kit.kit).items.size());
+	}
+
 	bool GivenBack(const Protocol::FrameReturn& a_return)
 	{
 		if (FrameLoan::ChoosePlace(a_return) != FrameLoan::Place::kMove) {
@@ -3132,8 +3249,12 @@ namespace Spawns
 			CheckRuns(Clock::now());
 			TakeHits();
 			RemoveFollowed();
+			SendFrameKits(Clock::now());
 		}
 		TryKills();
+		// A friend's frame no longer shared takes its kit with it.
+		std::erase_if(kitsHeard, [](const auto& a_entry) { return !theirs.Knows(a_entry.first); });
+		std::erase_if(kitsShown, [](const auto& a_entry) { return !kitsHeard.contains(a_entry.first); });
 		if (theirs.Size() == 0) {
 			unplacedWhy.clear();  // none left to have no copy (`net status` counts these)
 			return;
@@ -3460,6 +3581,7 @@ namespace Spawns
 		const auto released = ours.Ids();
 		ours.Clear();
 		ownFrames.clear();
+		kitsSent.clear();
 		if (LocalPlayer() == 0) {
 			return;
 		}
@@ -3504,6 +3626,9 @@ namespace Spawns
 		raises.Clear();
 		ours.Clear();
 		ownFrames.clear();
+		kitsSent.clear();
+		kitsHeard.clear();
+		kitsShown.clear();
 		oursThere.clear();
 		keptClear.clear();
 		killedHere.clear();
@@ -3676,6 +3801,8 @@ namespace Spawns
 		       // Our companions made at run time (MadeCompanions.h), as the led ones; friends' ones with a copy here, and how often one was blocked.
 		       std::format(" made: madeOurs={} madeShared={} madeHeld={} madeTheirs={} madeBlocked={}",
 			       std::ranges::count_if(madeOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), madeShared, madeHeld, companionCopies.size(), companionCopiesBlocked) +
+		       // The pieces on shared frames (FrameKit.h). Every field's name is this segment's own.
+		       std::format(" kits: kitsSent={} kitsHeard={} kitsFilled={} kitsAlreadyOn={}", kitsSentCount, kitsHeardCount, kitsFilled, kitsAlreadyOn) +
 		       // Quest aliases whose creature died in the session (QuestAliasDeaths.h): the list's size, whether it came since the
 		       // welcome or the load, the aliases whose creature died here, our creatures killed for it, and those that waited.
 		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),

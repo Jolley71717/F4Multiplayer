@@ -396,6 +396,35 @@ TEST("form translate: a lent frame's piece whose base or mod the other side lack
 	CHECK(heard->kit[0].base == SHARED);
 }
 
+TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
+{
+	FrameKit kit{ 0, RUNTIME_REF, {} };
+	kit.kit.push_back(LentItem{ .slot = 0, .base = SHARED, .health = 0.5f });
+	kit.kit.push_back(LentItem{ .slot = 1, .base = MINE, .health = 0.5f });                                // a piece of a plugin they lack
+	kit.kit.push_back(LentItem{ .slot = 2, .base = SHARED, .mods = { { MINE, 0, 0 } }, .health = 0.5f });  // with a mod they lack
+	kit.kit.push_back(LentItem{ .slot = 3, .base = SHARED, .mods = { { SHARED, 1, 0 } } });
+	Result     out;
+	const auto there = After(Encode(kit, MT::kReportFrameKit), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto sent = DecodeFrameKit(*there);
+	REQUIRE(sent);
+	CHECK(sent->spawnId == RUNTIME_REF);
+	REQUIRE(sent->kit.size() == 2);
+	CHECK(sent->kit[0].base == SESSION_SHARED);
+	CHECK(sent->kit[1].slot == 3);
+	CHECK(sent->kit[1].mods[0].mod == SESSION_SHARED);
+	CHECK(out.entries == 2);
+
+	// Coming in, the same.
+	const FrameKit theirs{ 3, RUNTIME_REF, { LentItem{ .slot = 0, .base = THEIRS }, LentItem{ .slot = 1, .base = SESSION_SHARED } } };
+	const auto     here = After(Encode(theirs, MT::kFrameKit), MISSING, Way::kToLocal);
+	REQUIRE(here);
+	const auto heard = DecodeFrameKit(*here);
+	REQUIRE(heard);
+	REQUIRE(heard->kit.size() == 1);
+	CHECK(heard->kit[0].base == SHARED);
+}
+
 TEST("form translate: a return to a place the other side lacks comes with no place, and is kept")
 {
 	const FrameReturn back{ 2, 3, RUNTIME_REF, false, THEIRS, 0, 10.0f, 20.0f, 30.0f, 0.5f, { { 0, true, 0.5f } } };

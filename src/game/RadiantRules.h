@@ -246,8 +246,18 @@ namespace RadiantRules
 		// friend's own removed as they come, and the Enemies, Raiders and RaiderBots collections (which can't be forced)
 		// go the same way. Their 200 counts the job towards Headhunting in each game (TRIGGERED, below: one run per
 		// trigger, so no game counts two). Never started again here: only the giver's event starts them
-		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, flies a vertibird with its pilot and gunner by a scene,
-		// as High Ground's: each player's own (QuestFilter::PER_GAME).
+		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, also makes a vertibird, its pilot and gunner and two more
+		// soldiers at a start marker by conditions (VertibirdStartLocation, 78), all disabled; its 30 (the player near the
+		// box) enables the vertibird and starts DLC01MQPostQuestRadiantAssault05VertibirdScene, which sets its 15 (the
+		// passengers enabled) and 16 as it flies them in; its 40 (the robots dead) sends the bird home
+		// (REVertibirdLandAirport). Unlike High Ground's (RRR11, left alone) no player ever sits in it, so it is one more
+		// actor the start makes: the owner's bird and crew stand in every game as its soldiers do (Entry::spawned). A
+		// friend's own, made by its start of the run, is removed as any actor of a followed run is once it loads
+		// (Spawns' FollowedRadiantOf: one its own scene flies in, after its 30 there, too), and a friend's game's copy of
+		// the owner's is a puppet whose AI is off, so no scene there flies the owner's bird. Its 15 and 16 are the owner's
+		// flight's (OWNER_STAGES, UNTAKEN): never set by the owner's in a friend's game, where they would enable only that
+		// game's own passengers at the start marker, nor reported from it. Read in DLCRobot.esm and its fragment
+		// (QF_DLC01MQPostQuestRadiantAs_0100AF51) for 1.11.240.
 		Entry{ 2, 0x003E8A, "DLC01MQPostQuestRadiantAssault01", Share::kShared, false, true },      // a robot and the five settlers it attacks
 		Entry{ 2, 0x003E8F, "DLC01MQPostQuestRadiantScene01", Share::kShared, false, true },        // a robot and its enemies
 		Entry{ 2, 0x003E90, "DLC01MQPostQuestRadiantTravel01", Share::kShared, false, true },       // a travelling robot
@@ -255,6 +265,7 @@ namespace RadiantRules
 		Entry{ 2, 0x00AF4C, "DLC01MQPostQuestRadiantAssault04_Inst", Share::kShared, false, true },  // robots and the Institute's synths
 		Entry{ 2, 0x00AF4D, "DLC01MQPostQuestRadiantAssault02", Share::kShared, false, true },      // three robots and five settlers
 		Entry{ 2, 0x00AF50, "DLC01MQPostQuestRadiantAssault03_Min", Share::kShared, false, true },  // robots and the Minutemen
+		Entry{ 2, 0x00AF51, "DLC01MQPostQuestRadiantAssault05_BOS", Share::kShared, false, true },  // robots and the Brotherhood, flown in by vertibird
 		Entry{ 2, 0x00D5FC, "DLC01MQPostQuestRadiantScene02", Share::kShared, false, true },        // a robot and its enemies by a dungeon
 		// Nuka-World's gang jobs on one person (DLC04:DLC04_RQ_QuestScript; a raider's, RAIDER_JOBS): DLC04_RQ_Manager sends
 		// DLC04_RQ_Start with the giver (Mags, Nisha or Mason) as a giver comes near, and the story manager rolls one job;
@@ -320,8 +331,12 @@ namespace RadiantRules
 	// theirs, DLC03:WorkshopTimedAttackScript for 01, starts the attack): their 130 and 300 too. 03 then sends the player
 	// to the trappers' dungeon with the settlement's spokesman: its 415 makes the spokesman the player's teammate
 	// (SetPlayerTeammate: the escort) and its 418 starts the spokesman's scene at the dungeon, each game's own, as the
-	// Brotherhood's escorts are their owner's alone. Rows by file and form ID there (file 0, Fallout4.esm, unless named: an
-	// add-on's runtime form ID carries its load index, so RadiantSync looks its rows up by file).
+	// Brotherhood's escorts are their owner's alone. Automatron's Brotherhood assault's 15 and 16 are set by its vertibird's
+	// scene as the owner's bird flies in (15 enables its pilot, gunner and the two soldiers it carries, TryToEnable on
+	// their aliases): in a friend's game following the run those aliases hold its own, or the owner's copies, and its own
+	// passengers enabled by the owner's flight would stand at the start marker as a second crew. Rows by file and form ID
+	// there (file 0, Fallout4.esm, unless named: an add-on's runtime form ID carries its load index, so RadiantSync looks
+	// its rows up by file).
 	struct Untaken
 	{
 		std::uint32_t quest;
@@ -353,6 +368,8 @@ namespace RadiantRules
 		Untaken{ 0x039953, 300, 1 },
 		Untaken{ 0x039953, 415, 1 },  // the spokesman made the player's teammate: the owner's escort
 		Untaken{ 0x039953, 418, 1 },  // the spokesman's scene at the trappers' dungeon
+		Untaken{ 0x00AF51, 15, 2 },   // DLC01MQPostQuestRadiantAssault05_BOS: the passengers enabled by the owner's flight
+		Untaken{ 0x00AF51, 16, 2 },   // the owner's flight's next phase
 	};
 
 	// Whether a friend's stage of a shared radiant is set here, by the quest's file and its form ID there.
@@ -383,6 +400,8 @@ namespace RadiantRules
 	// game sets its own as they happen there (its settlers, its settlement's damage), but its arrival never starts the
 	// host's attack while the host is away, and its own count never ends the host's. The reward (400) is either player's
 	// turn-in, as any job's. Far Harbor's two settlement attacks the same (their rows by file: Untaken::file).
+	// Automatron's Brotherhood assault's 15 and 16 (UNTAKEN, above): a friend's game whose own scene flew its own bird
+	// before the owner's copies came (its player near the box first) never sets the owner's passengers out early.
 	inline constexpr std::array OWNER_STAGES{
 		Untaken{ 0x000C8675, 45 },  // BoSR03
 		Untaken{ 0x000CF3E2, 65 },  // BoSR04
@@ -418,6 +437,8 @@ namespace RadiantRules
 		Untaken{ 0x039953, 200, 1 },
 		Untaken{ 0x039953, 290, 1 },
 		Untaken{ 0x039953, 310, 1 },
+		Untaken{ 0x00AF51, 15, 2 },  // DLC01MQPostQuestRadiantAssault05_BOS: the owner's flight
+		Untaken{ 0x00AF51, 16, 2 },
 	};
 
 	// Whether a stage of a run shared here is reported to the friends: every stage of our own run, and of a friend's run
@@ -468,6 +489,7 @@ namespace RadiantRules
 		Filed{ 2, 0x00AF4C },  // DLC01MQPostQuestRadiantAssault04_Inst
 		Filed{ 2, 0x00AF4D },  // DLC01MQPostQuestRadiantAssault02
 		Filed{ 2, 0x00AF50 },  // DLC01MQPostQuestRadiantAssault03_Min
+		Filed{ 2, 0x00AF51 },  // DLC01MQPostQuestRadiantAssault05_BOS
 		Filed{ 2, 0x00D5FC },  // DLC01MQPostQuestRadiantScene02
 		Filed{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss: the giver from the event, which rolls a new one as it comes near
 		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
@@ -563,7 +585,7 @@ namespace RadiantRules
 	// its aliases made (Spawns::StopQuestRun); to the same quest, it is followed as any spawned radiant (its actors removed
 	// as the owner's come). Either way the one run left counts once in each game, the chooser's outcome for both.
 	inline constexpr std::uint8_t           TRIGGERED_FILE = 2;  // DLCRobot.esm
-	inline constexpr std::array<std::uint32_t, 8> TRIGGERED{
+	inline constexpr std::array<std::uint32_t, 9> TRIGGERED{
 		0x003E8A,  // DLC01MQPostQuestRadiantAssault01
 		0x003E8F,  // DLC01MQPostQuestRadiantScene01
 		0x003E90,  // DLC01MQPostQuestRadiantTravel01
@@ -571,9 +593,10 @@ namespace RadiantRules
 		0x00AF4C,  // DLC01MQPostQuestRadiantAssault04_Inst
 		0x00AF4D,  // DLC01MQPostQuestRadiantAssault02
 		0x00AF50,  // DLC01MQPostQuestRadiantAssault03_Min
+		0x00AF51,  // DLC01MQPostQuestRadiantAssault05_BOS
 		0x00D5FC,  // DLC01MQPostQuestRadiantScene02
 	};
-	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all eight
+	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all nine (DLCRobot.esm 1.11.240)
 	// Stages that say the player is in the job: 30 the assault begun (the player near: REScript's distance check), 35
 	// the player took part (an assault's 40 puts its settlers in REDialogueRescued only where 35 is done), 40 and 50 the
 	// assault over, 200 the job done, 500 its end.
@@ -675,13 +698,11 @@ namespace RadiantRules
 		return done(ON_RADIANT_SET) && !done(ON_RADIANT_CLEARED);
 	}
 
-	// The Brotherhood's assault (DLC01MQPostQuestRadiantAssault05_BOS) is no shared run (QuestFilter::PER_GAME: its vertibird
-	// flies by a scene), but the same triggers roll it and it sets and clears the same global (its 20 and 500): one running
-	// here, handed out, holds DLC01PlayerOnRadiant as any of the family does, and no stop of ours sets it back meanwhile.
-	inline constexpr std::uint32_t ON_RADIANT_BOS = 0x00AF51;
+	// The quests that set and clear DLC01PlayerOnRadiant (their 20 and 500): the family, the Brotherhood's assault among them
+	// since it is shared by its run too.
 	inline bool SetsOnRadiant(std::uint8_t a_file, std::uint32_t a_quest)
 	{
-		return IsTriggered(a_file, a_quest) || (a_file == TRIGGERED_FILE && a_quest == ON_RADIANT_BOS);
+		return IsTriggered(a_file, a_quest);
 	}
 
 	// ---- A run of the family this mod stops (RadiantSync's TriggerStop) ---------------------------------

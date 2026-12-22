@@ -1,0 +1,88 @@
+# 908.plan: the rig recipe of the pull request "NPC hand-off: what the old runner dealt since its last share is not lost".
+# Run on the Intel PC:
+#     bash tools/rig/runplan.sh 908
+# Both games at Corvega, the host's first, so its game runs the raider there.
+#   1. Takeover (the PR's steps 1 to 4): the friend (the VM) throws a frag at the raider and shoots it as the frag goes off. The
+#      shot takes the raider over while the host still has blows it has not shared. The server must send the host's report
+#      to the friend's game alone, and the raider's health must agree in both games and stand no higher than that report.
+#   2. Release (steps 5 and 6): the friend throws, and the host's game loads away as the frag hurts the raider there. The
+#      host's last reading must go ahead of its release, and the friend's game must run the raider at that health.
+# The timed tries are in repro/takeover-blows.sh, as a plan has no loop that can tell a missed timing from a failure: up to 20
+# takeovers until 3 are well timed, up to 6 releases until 1 is. Its header says where every number comes from.
+# Three things differ from the PR's words:
+# - The raider is 0007BCF4, one of Corvega's own (as 1007.plan has him), moved in front of the friend for the test. One made by
+#   placeatme never changes hands (the server leaves a runtime NPC with the game that made it), so it can't test this.
+#   Each try starts with his health full and the host's game running him, taken back by a real shot of the host's.
+# - The host's companion is replaced by console blows on the raider in the host's game (damageav, 10 health every 100 ms round
+#   the blast). Like a companion's, they are the runner's own and reach the friend only by a health share.
+# - The host leaves by a console coc, not a door: the frag's drop is read in the host's game and the coc sent at once.
+# Set-up by console, said so: god mode, the cell, the raider's health, place and hold (setrestrained), guns and frags.
+# The plan's `aim` step is not used: it wants the activate pick on the raider, which reaches 180 units, and he stands about
+# 300 off. The script looks at him with the same dev command (aimat).
+# A blast missing in both games is the PR's finding 5: the script notes it and tries again. It is no failure.
+
+title  NPC hand-off: what the old runner dealt since its last share reaches the new one
+pr     908
+cell   SanctuaryExt
+restore latest
+
+# ---- 0. set-up ------------------------------------------------------------------------------------------------------------------
+step set-up
+need vm 'net status' 'status=joined' rejoin
+set HOST host 'net status' ' id=([0-9]+) '
+set FRIEND vm 'net status' ' id=([0-9]+) '
+need vm 'net status' 'oldRunnerWords=[0-9]+/' -- the build has the fix's counters
+dc host god on
+dc vm god on
+dc host console player.addtofaction 0001CBED 1 -- set-up: the host in the raiders' faction, so they leave the host alone
+coc host CorvegaAssemblyPlant01
+wait 20
+coc vm CorvegaAssemblyPlant01
+wait 10
+need host 'flags 0007BCF4' 'lifeState=0 .*dead=false' -- the raider stands
+need host 'refinfo 0007BCF4' ' owner=$HOST ' -- the host's game runs him
+need vm 'refinfo 0007BCF4' ' owner=$HOST ' -- and the friend's game says so too
+dc host console 0007BCF4.removeitem 0010C3C6 100 -- set-up: his molotovs taken, in both games
+dc vm console 0007BCF4.removeitem 0010C3C6 100
+dc host console 0007BCF4.setrestrained 1 -- set-up: he holds still
+dc vm console 0007BCF4.setrestrained 1
+dc host console 0007BCF4.modav health 900 -- set-up: he lives through a frag and a burst, the same in both games
+dc vm console 0007BCF4.modav health 900
+dc host console 0007BCF4.restoreav health 10000
+dc host console player.additem 00004822 1 -- set-up: a 10mm pistol each
+dc host console player.additem 0001F276 300
+dc host console player.equipitem 00004822
+dc vm console player.additem 00004822 1
+dc vm console player.additem 0001F276 300
+dc vm console player.equipitem 00004822
+wait 3
+dc host draw on
+dc vm draw on
+wait 2
+need host 'equipped 00000014' '00004822' -- the host holds the pistol
+need vm 'equipped 00000014' '00004822' -- the friend holds the pistol
+run repro/takeover-blows.sh place
+need vm 'enemies 1500' '0007BCF4 [^;]* los=true ' -- the raider stands in the friend's sight
+need host 'refinfo 0007BCF4' ' hp=[0-9]{3,}[.0-9]* .* owner=$HOST dead=false' -- alive, and still the host's
+dc host log level debug
+dc vm log level debug
+
+# ---- 1. takeover -----------------------------------------------------------------------------------------------------------------
+step takeover
+run repro/takeover-blows.sh takeover
+need vm 'count 00000014 000EEBED' '^1$' -- a try was timed right (the script leaves one frag then, none if no try was: the rig's)
+expect exit 0 -- no blow lost, the raider's health the same in both games (1: a blow was lost)
+expect host has 'server: health of 0007BCF4 from player $HOST, who ran it until it was taken over, sent to player $FRIEND alone'
+expect vm has 'WorldSync: player $HOST''s game, which ran 0007BCF4 until our hit took it over, has it at [0-9]+%'
+expect host none 'server: health of 0007BCF4 from player $HOST not passed on: player $FRIEND runs it' -- the host's last report never dropped
+expect vm none 'WorldSync: a report of [0-9]+% for 0007BCF4, which our game runs, with no takeover of ours waiting'
+expect vm counter oldRunnerWords/1 >= 1 -- the takeovers were booked
+report vm 'which ran 0007BCF4 until our hit took it over, .* taken off here'
+
+# ---- 2. release ------------------------------------------------------------------------------------------------------------------
+step release
+run repro/takeover-blows.sh release
+need vm 'count 00000014 000EEBED' '^1$' -- a release was timed right (as above)
+expect exit 0 -- the friend's game runs the raider at the health the blast left him (1: above it)
+expect host has 'WorldSync: 0007BCF4 stands at [0-9]+% here, not yet reported, as our game lets it go: reported now'
+expect host counter lastWords >= 1
