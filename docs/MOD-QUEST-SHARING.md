@@ -152,4 +152,4 @@ New messages: the plan both ways, and a scene's move both ways. That needs a new
 session's rules or its file. A host with the setting off sends no plan, and without one the server refuses these quests'
 stages as it does today, and drops any that an earlier session kept.
 
-The numbers 217 and 218 belong to the built machines' animations, so these are 219 to 222.
+The numbers 217 to 220 belong to the built machines, so these are 221 to 224.
