@@ -9005,7 +9005,7 @@ any row of src/game/TerminalRules.h, set only near its terminal and by its race 
   on this PC, catches the game with `tools/hangcatch.ps1 -Now`. `tools/hangcatch.ps1`: when the game stops
   answering for 10 s, a debugger writes every thread's stack and a minidump.
 - `F4MPBot.exe`: a fake player that walks in a circle and can report kills, loot, pickups, doors,
-  quest stages and hits, take over an NPC (`--own`), shoot (`--shoot <weapon>`, its own or the
+  quest stages (`--quest`, one after another with `--quest-gap`) and hits, take over an NPC (`--own`), shoot (`--shoot <weapon>`, its own or the
   NPC's), report a status, ping and kill XP (`--status-health`, `--opening`, `--ping`, `--xp`), come back as the same player (`--identity`), set the session
   time (`--time`, `--weather`, `--time-step` to move it forward), complete a quest (`--quest-done`), be down or help someone up
   (`--downed`, `--revive`), hit a player as a player (`--hit-player id:damage:p`), talk (`--voice-silence`:
