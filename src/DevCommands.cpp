@@ -4951,7 +4951,8 @@ namespace DevCommands
 		// proj <projectileHex|actorHex>: a projectile record (an actor's: what its gun fires), its flags, explosion, speed and
 		// model, and whether InertShots holds an inert copy of it (a stand-in's or a copy's shot of it flies with no blast).
 		// For an actor also whether its gun carries an enchantment that lands on a hit (enchantedOnHit: a stand-in's shots of
-		// such a gun are held; the rig's trails step rolls another copy).
+		// such a gun are held; the rig's trails step rolls another copy) and how many shots a second the
+		// engine says it fires (shotsPerSecond).
 		std::string Proj(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
@@ -4965,7 +4966,7 @@ namespace DevCommands
 			return std::format("projectile={:08X} '{}' flags={:X} motion={:X} explosion={:08X} proximity={:.1f} timer={:.2f} speed={:.0f} range={:.0f} force={:.1f} lifetime={:.1f} model='{}' goesOff={} inertCopy={} enchantmentExplodes={} enchantedOnHit={}",
 				projectile->GetFormID(), projectile->GetFullName() ? projectile->GetFullName() : "", data.flags, (data.flags >> 16) & 0x7F, data.explosionType ? data.explosionType->GetFormID() : 0,
 				data.explosionProximity, data.explosionTimer, data.speed, data.range, data.force, data.lifetime, projectile->GetModel() ? projectile->GetModel() : "",
-				data.explosionType != nullptr || (data.flags & 0x2) != 0, InertShots::HasCopy(projectile), actor && MuzzleFlash::GunEnchantmentExplodes(actor), actor && MuzzleFlash::GunEnchanted(actor)) + (actor ? " " + MuzzleFlash::DescribeLoad(actor) : "");
+				data.explosionType != nullptr || (data.flags & 0x2) != 0, InertShots::HasCopy(projectile), actor && MuzzleFlash::GunEnchantmentExplodes(actor), actor && MuzzleFlash::GunEnchanted(actor)) + (actor ? std::format(" shotsPerSecond={:.2f} ", MuzzleFlash::GunRate(actor)) + MuzzleFlash::DescribeLoad(actor) : "");
 		}
 
 		std::string WeapSound(std::string_view a_args)
