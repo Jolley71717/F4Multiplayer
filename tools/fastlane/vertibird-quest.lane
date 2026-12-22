@@ -34,8 +34,9 @@ expect engine FFB07101 3d != true -- no second bird beside ours (the friend's ha
 
 step gets-off
 need game
-expect engine $BIRD x > 55185 240 -- our bird is at the Prydwen's dock
-wait 25
+expect engine $BIRD z > 4030 240 -- our bird is up at the height of the Prydwen's dock (it passes far below it once)
+wait 40
+expect engine $BIRD x > 55185 -- and stands at the dock
 dev rideseat $RIDER
 expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- the friend sat beside us all the way
 dev aliases 0002BF21
@@ -44,3 +45,7 @@ dev crosshair $BIRD -- what the crosshair is on, for the log
 dev key 45 150 -- a real press of E
 expect reply 'front=yes' -- the game was in front to get it
 wait until game 'Rides: we ride nothing now' 12 -- it got our player off (GitHub issue 693)
+dev rideseat $RIDER
+expect reply 'sit=3 .*in=$BIRD .*attached=1' -- the friend, who hasn't got off, still sits in it
+dev aimat $RIDER -- the player looks at the friend (for a picture)
+wait 5
