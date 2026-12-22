@@ -51,6 +51,7 @@
 #include "Replay.h"
 #include "StoryWire.h"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -64,6 +65,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -177,6 +179,8 @@ int main(int argc, char* argv[])
 	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
 	std::optional<std::chrono::steady_clock::time_point> runStageAt;
 	Protocol::RadiantStart     runGive;       // the job to give, with its picks (quest 0 = none)
+	std::uint32_t                         me = 0;    // our player number, from the welcome
+	std::optional<Protocol::RadiantStart> runGiven;  // the job given, with the stages done since: sent again when somebody joins, as a game does
 	std::optional<std::chrono::steady_clock::time_point> runGiveAt;
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
@@ -506,6 +510,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeWelcome(data)) {
 							std::cout << "welcomed as player " << msg->playerId << " in session " << std::hex << msg->sessionId << std::dec << (msg->friendlyFire ? " (friendly fire)" : "") << (msg->sharedStory ? " (shared story)" : "") << std::endl;
 							welcomed = true;
+							me = msg->playerId;
 							everWelcomed = true;
 							if (shootWeapon) {
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
@@ -586,6 +591,10 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
+							if (runGiven) {
+								Net::Send(peer, Protocol::Encode(*runGiven, Protocol::MessageType::kReportRadiantStart), true);
+								std::cout << std::format("job {:08X}: given again, with {} stage(s)", runGiven->quest, runGiven->stages.size()) << std::endl;
+							}
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
@@ -673,6 +682,10 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kRadiantStage:
 						if (const auto msg = Protocol::DecodeRadiantStage(data)) {
+							if (runGiven && msg->quest == runGiven->quest && msg->origin == me && msg->serial == runGiven->serial && !std::ranges::contains(runGiven->stages, msg->stage)) {
+								// By number, as a game sends the stages done in it (QuestStageLayout::Done), not in the order they were done.
+								runGiven->stages.insert(std::ranges::upper_bound(runGiven->stages, msg->stage), msg->stage);
+							}
 							std::cout << std::format("job {:08X} run {}/{} stage {} by player {}", msg->quest, msg->origin, msg->serial, msg->stage, msg->playerId) << std::endl;
 						}
 						break;
@@ -926,7 +939,7 @@ int main(int argc, char* argv[])
 			runGive.serial = 1;
 			Net::Send(peer, Protocol::Encode(runGive, Protocol::MessageType::kReportRadiantStart), true);
 			std::cout << std::format("job {:08X}: given by the bot", runGive.quest) << std::endl;
-			runGive.quest = 0;
+			runGiven = std::exchange(runGive, {});
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change

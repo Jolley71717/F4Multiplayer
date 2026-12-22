@@ -455,4 +455,28 @@ namespace RE
 	static_assert(offsetof(TESQuestStageItemDoneEvent, stage) == 0x04);
 	static_assert(offsetof(TESQuestStageItemDoneEvent, item) == 0x06);
 	static_assert(sizeof(TESQuestStageItemDoneEvent) == 0x08);
+	// One reference of a location by its kind (BGSLocation::specialRefs, +80, whose element CommonLibF4 only names, and the list
+	// a reference alias's fill collects). Read by +67AD80 (ID 2207884). Plugin: src/game/PlacePickRules.h (PlaceRef).
+	struct SpecialRefData_F4MP
+	{
+		void*         refType;  // 00: BGSLocationRefType
+		std::uint32_t ref;      // 08: form ID, loaded or not
+		std::byte     pad0C[12];
+	};
+	static_assert(offsetof(SpecialRefData_F4MP, ref) == 0x08);
+	static_assert(sizeof(SpecialRefData_F4MP) == 0x18);
+
+	// What a reference alias filled from a location asks it with (made on its stack by +675D60, ID 2207851, fill type 2; read by
+	// +67AD80, ID 2207884, and +67E3D0, ID 2207948). The four flags are the alias's own.
+	struct LocationRefFinder_F4MP
+	{
+		void*     found;           // 00: BSTArray of SpecialRefData_F4MP
+		void*     refType;         // 08: BGSLocationRefType
+		void*     alias;           // 10: BGSRefAlias
+		bool      allowFlags[4];   // 18: 1A allows a reserved reference
+		std::byte pad1C[4];        // 1C
+	};
+	static_assert(offsetof(LocationRefFinder_F4MP, alias) == 0x10);
+	static_assert(offsetof(LocationRefFinder_F4MP, allowFlags) == 0x18);
+	static_assert(sizeof(LocationRefFinder_F4MP) == 0x20);
 }

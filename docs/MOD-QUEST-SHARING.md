@@ -120,6 +120,14 @@ as soon as it runs. If a friend's stage would start the same job here too, that 
 A run at the same place as the one before is a new run if its game saw it start. One found running after a load is taken for the
 last one shared again for 15 minutes, so it isn't paid twice.
 
+**A job a friend's game can't start.** The game can refuse a job, for example while another quest holds its place. The base game's
+jobs and the mods' are treated alike (`RadiantWaits`). It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
+somebody joins. It then starts with the stages the session has by that time. A job that has ended is never started. One that can
+never work here, as its place isn't in this game, isn't asked again. The player is told once, after the second refusal. The log
+names the places and people that couldn't be filled. A place's marker that this game hasn't loaded is no reason to refuse. The game
+takes that very marker from the place's own list, as the friend's game did (`PlacePick`). In the base game's jobs a place's boss or map
+marker is taken the same way, and if the friend's is held by another quest there, the game picks one itself as before.
+
 A quest that could run again, but picks nothing and is started by no event, is no job. Its author left "runs once" off a story.
 It is shared as a story is, so one who joins late gets its stages.
 
