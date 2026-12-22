@@ -8558,12 +8558,38 @@ gets there first meets it for everyone; nothing is added to any count, so the se
 update stay each game's own, the reason beds aren't mirrored. Counting a friend's beds where the objective reads them
 was the other way, and isn't possible without the base value, which those read too. Limits: a rollback still shows
 "Build beds 1/5" for a moment before it is completed again; in a session where each game builds its own pieces, beds
-count per builder (three of the host's and two of a friend's meet nothing; five of either meet it for both); out of a
+count per builder in each game's own count (the next paragraphs add them up); out of a
 session the game's own count is vanilla's again. Not kept: the objectives whose done stage completes them and that never
 roll back (the attacks' defense, MinRadiantOwned06/07, RRR04, the Castle's): the stage settles those in every game; the
 uncounted ones (no target global: Min03's artillery, MinRecruit06, MQ206's parts), which nothing takes back; and Far
 Harbor's DLC03FarHarborS01Defend 0, whose done stage, the attack's start, its 150 sets too when the attack comes before
 the defense is built. The rig repro is tools/rig/repro/sanctuary-beds.sh.
+
+**How far along a settlement goal reads** (src/game/GoalCounts.h, src/game/SettlementGoals.cpp). The rule above settles a goal
+once it is met. Before that each game showed its own count, so at the host's Sanctuary the host read 60% where a friend read
+0%. Now the percent global (`percentComplete`, what the objective's text shows) is the session's in every game:
+
+- At a settlement whose figures the host's game tells ("The host's settlement figures"), the host's count over the goal's
+  target. Elsewhere each game's own rating with friends' pieces: their food, water, defense and power are on our workbench
+  already, their beds are added here and nowhere else. No friend's piece there leaves the game's own percent alone.
+- A goal whose done stage is done reads 100 in every game. Sturges' lines after the beds, the water and the food wait for it
+  (`GetGlobalValue` of the percent, at least 100), and a friend who only took the stage never had them.
+- The count global is never written. `UpdateWorkshopObjectivesSpecific` does nothing while the game's own rating equals it, so
+  our percent stands until that game's own rating changes. Then the script writes its own percent and the next look (once a
+  second) puts the session's back.
+- When the session's count is at the target and no game has set the done stage for 10 s (three players with two beds each, or
+  a host whose quest isn't at the goal), the quest's own script object is called to set it, as the counting script would.
+  Never for a radiant, whose stages are its run's owner's (RadiantSync).
+- The game's own percent goes back before every save, when the link drops or the session ends, and when the settlement's
+  figures go. A goal already met keeps its 100, as it keeps its stage. A quest's saved text can still hold the session's
+  percent, so the text is brought up to date once after each load (`Quest.UpdateCurrentInstanceGlobal`).
+
+The goals are read from the running quests' own scripts (a `WorkshopObjectives` array of the game's structs, the workbench by
+the `Alias_Workshop` or `Workshop` property), so another mod's quest is one too. Limits: a goal whose target is worked out
+in play from the game's own settlement (the Minutemen's food, water and power jobs, told by a target that isn't the
+plugin's) keeps each game's own percent at the host's settlement, since the host's target isn't told. The happiness of
+Nuka-World's outposts isn't a count of pieces and shows no percent. A game whose own save has enough pieces at the host's settlement still
+meets the goal for everyone. Dev command `goals`. Not tested in a game yet.
 
 Trade-offs and limits:
 
