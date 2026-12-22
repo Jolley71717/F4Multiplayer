@@ -33,7 +33,9 @@ namespace HeldControls
 	inline constexpr auto SCENE_AT_MOST = std::chrono::minutes(10);
 	// They could move for this much play with the taking stage done and the giving one not: what the quest took is given back, its
 	// stage or not. Covenant's test ended by a fight (MS17 90) does that: the scene's end fragment unlocks, and 175 never comes. What
-	// holds them later is something else, a talk or a Pip-Boy (a talk's own layer has the movement off, +BB0430, ID 2227152).
+	// holds them later is something else. In play that is a talk (its layer, +BB0430, ID 2227152), the robot workbench (+99B020, ID 2219608) or a
+	// script's own lock (a doctor, a barber, a ride). A seat, a workbench or a terminal has it off only until the player is in it
+	// (+D5D6B0, ID 2232956, takes it, +DFD0B0, ID 2235286, gives it back).
 	inline constexpr auto FREE_FOR = std::chrono::seconds(10);
 
 	// What this game has at a poll, for one row.
