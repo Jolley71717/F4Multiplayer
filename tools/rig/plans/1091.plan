@@ -27,8 +27,12 @@ expect reply 'hosting'
 wait 5
 need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
-log QUEST host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ01'
-log NEXT host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ02'
+set QUEST host 'quests edid:DLC06MQ01' '([0-9A-F]{8}) DLC06MQ01 '
+dc host stages $QUEST
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+set NEXT host 'quests edid:DLC06MQ02' '([0-9A-F]{8}) DLC06MQ02 '
+dc host stages $NEXT
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
 expect vm none 'StoryShare: [0-9A-F]{8} of DLCworkshop03.esm differs here' -- the same files, the same fingerprints
 expect host none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is in it

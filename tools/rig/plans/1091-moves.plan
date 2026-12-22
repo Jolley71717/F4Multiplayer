@@ -25,8 +25,12 @@ expect reply 'hosting'
 wait 5
 need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
-expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestStory'
-expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestChoice'
+set STORYID host 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory '
+dc host stages $STORYID
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+set CHOICEID host 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice '
+dc host stages $CHOICEID
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
 expect vm none 'StoryShare: [0-9A-F]{8} of F4MPTest.esp differs here'
 
