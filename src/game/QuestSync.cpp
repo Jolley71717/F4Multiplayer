@@ -185,6 +185,7 @@ namespace QuestSync
 		std::unordered_set<std::uint32_t>                waited;   // quests whose stages waited for the quest to start here
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
+		StageLog::PlayedBack                             playedBack;  // friends' lower stages done after a higher one
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -1053,9 +1054,13 @@ namespace QuestSync
 		// (the table's rows): the other case's 65 to 98, done before 99, and a branch to the higher stage this game didn't
 		// take (MS09's 1260 in a game that did 1275) are still passed, live or caught up on. So is a lower stage that play
 		// sets after a higher one done here (StageRules::SETS_AFTER: MQ204's 5, which Amari's wake-up scene sets after
-		// its 10, enabling Virgil), until the row's last stage is done here.
+		// its 10, enabling Virgil), until the row's last stage is done here. And one a friend's own play did after the higher
+		// one, by the order of their reports (StageLog::PlayedBack), while the quest runs here.
 		bool WentBack(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
+			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage)) {
+				return true;
+			}
 			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
 			if (!file) {
 				return false;
@@ -3561,6 +3566,9 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
+		if (a_live) {
+			playedBack.Report(a_stage.playerId, a_stage.quest, a_stage.stage);
+		}
 		Queue(a_stage, a_live);
 	}
 
@@ -4150,6 +4158,7 @@ namespace QuestSync
 		virgilTries = 0;
 		waitLogged.clear();
 		remoteStageAt.clear();
+		playedBack.Clear();
 		startedHere.clear();
 		friendMoved.clear();
 		catchingUp.clear();
@@ -4189,6 +4198,7 @@ namespace QuestSync
 		miscStages.clear();
 		knownDone.clear();
 		remoteStageAt.clear();
+		playedBack.Clear();
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();

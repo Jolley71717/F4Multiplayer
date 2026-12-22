@@ -4827,6 +4827,15 @@ host's event). With a dedicated server no game hosts, so no timer stage crosses 
 tools/questscan.ps1 -Safe reads the table: a stage a friend's game never sets never counts as stopping the quest early
 (StopsEarly).
 
+### A lower stage a friend did after a higher one (StageLog::PlayedBack)
+
+A quest's stages mostly only move forward, so a friend's stage below the quest's current one is taken for passed. GOES_BACK
+and SETS_AFTER hold the exceptions the game's data shows. Where a line, a scene or a trigger sets a lower stage later, no
+table has it, and the friends' games never ran its script. The reports themselves say so: a game reports its stages as it
+does them, so a live stage below one the same player reported earlier was done after it. It is then taken here as well, if
+the quest runs here and is no further than theirs was. Nothing is added on the wire. The session's list names no player, so
+a late joiner who is already past the stage still doesn't get it. One who isn't gets both, in ascending order.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on

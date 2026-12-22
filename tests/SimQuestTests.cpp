@@ -2984,3 +2984,40 @@ TEST("sim quests: with each player's own story, a friend's Codsworth search neve
 	CHECK(Done(host, CODSWORTH).empty());
 	CHECK(host.Quests().WaitingCount() == 0);
 }
+
+// ---- a lower stage play sets after a higher one ---------------------------------------------------------
+
+TEST("sim quests: a lower stage a player did after a higher one is done in the others' games too, but not where the quest is further on")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(SIDE, Started({ 10, 20, 30, 40, 50 }));
+	}
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+
+	bob.Stage(SIDE, 30);
+	s.PlayFor(8s);
+	bob.Stage(SIDE, 10);  // a talk he had left for later
+	s.PlayFor(8s);
+	CHECK((Order(host, SIDE) == std::vector<std::uint16_t>{ 30, 10 }));
+
+	REQUIRE(carol.Join());
+	s.PlayFor(20s);
+	CHECK((Done(carol, SIDE) == Stages{ 10, 30 }));  // late: both, from the session
+
+	// The host and Carol are at 40, further than Bob's own reports went (30): his 20 is passed there.
+	host.Stage(SIDE, 40);
+	s.PlayFor(8s);
+	bob.Stage(SIDE, 20);
+	s.PlayFor(8s);
+	CHECK(!host.Quests().Has(SIDE, 20));
+	CHECK(!carol.Quests().Has(SIDE, 20));
+	CHECK(host.Quests().WaitingCount() == 0);
+	CHECK(carol.Quests().WaitingCount() == 0);
+}

@@ -1564,3 +1564,20 @@ TEST("stage log: a conditional entry followed by a fallback logs both when the c
 	CHECK((plan({ CONDITION_HOLDS, CONDITION_FAILS }) == Plan{ 0 }));
 	CHECK((plan({ CONDITION_FAILS, CONDITION_HOLDS }) == Plan{ 1 }));
 }
+
+TEST("stage log: a stage a player reports below one they reported before comes after it, while the quest is no further here")
+{
+	StageLog::PlayedBack back;
+	back.Report(1, SIDE, 30);
+	back.Report(2, SIDE, 10);  // another player's says nothing of the first's
+	CHECK(!back.ComesAfter(SIDE, 10, 30));
+	back.Report(1, SIDE, 20);
+	CHECK(back.ComesAfter(SIDE, 20, 30));
+	CHECK(!back.ComesAfter(SIDE, 20, 40));
+	CHECK(!back.ComesAfter(MQ102, 20, 30));
+	back.Report(1, SIDE, 40);  // on again
+	back.Report(1, SIDE, 35);
+	CHECK(back.ComesAfter(SIDE, 35, 40));
+	back.Clear();
+	CHECK(!back.ComesAfter(SIDE, 35, 40));
+}

@@ -1,3 +1,6 @@
+			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current)) {
+				return it->second.done.contains(a_stage);
+			}
 #pragma once
 
 // One player's quests, for the sim (tests/sim/Sim.h): what QuestSync does in that player's game, run on a
@@ -199,6 +202,9 @@ namespace Sim
 		// A stage from another player: live (they just did it), or from the session (a WorldState).
 		void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 		{
+			if (a_live) {
+				playedBack.Report(a_stage.playerId, a_stage.quest, a_stage.stage);
+			}
 			const auto it = quests.find(a_stage.quest);
 			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
 				return;
@@ -359,6 +365,7 @@ namespace Sim
 			offers.clear();
 			warnedAt.reset();
 			remoteStageAt.clear();
+			playedBack.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -381,6 +388,7 @@ namespace Sim
 			doneStages.clear();
 			knownDone.clear();
 			remoteStageAt.clear();
+			playedBack.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -856,6 +864,7 @@ namespace Sim
 		std::vector<std::pair<std::uint32_t, std::uint16_t>> console;  // set, to run at the end of the poll
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later
 		StageLog::Unstarted                                 unstarted;
+		StageLog::PlayedBack                                playedBack;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)
