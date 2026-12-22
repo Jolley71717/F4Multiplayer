@@ -3795,9 +3795,9 @@ namespace QuestSync
 		// Friends' stages are only set during a session (OnSessionEnded drops the rest), except what
 		// gives the player their controls back after a lock stage set here.
 		if (a_inSession || locked) {
+			KeepHeldMovesLive(now);
 			busy = PlayerBusy(now);
 			combatHold = CombatHold(now);
-			KeepHeldMovesLive(now);
 			std::erase_if(liveAt, [&](const auto& a_entry) { return now - a_entry.second.at >= LIVE_FOR; });
 			// Offers whose stage was never judged again (its quest went away): long out of date.
 			std::erase_if(offers, [&](const auto& a_entry) { return now - a_entry.second.seen >= 5min; });
