@@ -4713,6 +4713,14 @@ DN053's 60 disables him and only its 45 kills him (MQ206's end starts DN053, whi
 DiMA's memories, the Institute's teleport (MQ206's), MQ00 and the factions' background starters, whose stages were never
 reported and have never been read for a friend's game.
 
+Goals done in any order: some quests show several objectives at once, each closed by a stage of its own, and go on when
+all are done (the Grand Tour's five flags, DLC04MQ03 110 to 510). The numbers are no order there. A game that did a
+higher-numbered goal first dropped a friend's lower one as passed, and its count never came out. StageRules::OPEN_GOALS
+(generated, `tools/questscan.ps1 -Safe -Goals`) lists such stages with the objective each closes, and QuestSync's
+IsSettled takes a friend's one while the quest runs and that objective is still open here. Closed here in any way, the
+friend's stage is passed as before. Only goals which ask the same count or next stage get a row, so endings that exclude
+each other get none. Not seen in a game.
+
 The memory's stages go one way: from the game whose player went in to the others, never back. In a friend's game MQ203
 runs because the friend's 100 started it, so its stages' scripts start that game's own copies of the memory's scenes
 (Amari's voice-over, IntroDone, InitializeAllScenes, each memory's MakeMemoryVisible), with nobody in them, and those set

@@ -2984,3 +2984,94 @@ TEST("sim quests: with each player's own story, a friend's Codsworth search neve
 	CHECK(Done(host, CODSWORTH).empty());
 	CHECK(host.Quests().WaitingCount() == 0);
 }
+
+// ---- goals done in any order ----------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t RELICS = 0x00035D03;  // FFDiamondCity06: a ball (20), a mitt (30) and a card (40), then 50
+
+	// Three goals shown at once by 10, each closed by its own stage, and the next step once all three are done here: the
+	// Grand Tour's flags work the same way.
+	Quest Relics()
+	{
+		auto quest = Started({ 10, 20, 30, 40, 50 });
+		quest.shows = { { 10, { 10, 20, 30 } } };
+		quest.closes = { { 20, { 10 } }, { 30, { 20 } }, { 40, { 30 } } };
+		quest.counted = { 20, 30, 40 };
+		quest.afterCount = 50;
+		return quest;
+	}
+}
+
+TEST("sim quests: three players each do one of three goals, the last-numbered first, and every game counts all three")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	for (const auto player : { &host, &bob, &cara }) {
+		player->GiveQuest(RELICS, Relics());
+		player->Stage(RELICS, 10);
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+
+	cara.Stage(RELICS, 40);
+	s.PlayFor(5s);
+	REQUIRE(Done(host, RELICS).contains(40));
+	REQUIRE(Done(bob, RELICS).contains(40));
+	bob.Stage(RELICS, 20);  // below the stage every game stands at
+	s.PlayFor(5s);
+	CHECK(Done(host, RELICS).contains(20));
+	CHECK(Done(cara, RELICS).contains(20));
+	host.Stage(RELICS, 30);
+	s.PlayFor(5s);
+	for (const auto player : { &host, &bob, &cara }) {
+		CHECK((Done(*player, RELICS) == Stages{ 10, 20, 30, 40, 50 }));
+		CHECK(player->Quests().Of(RELICS).open.empty());
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+}
+
+TEST("sim quests: a friend's lower goal is still passed in a game that settled that goal another way")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto    settles = Relics();
+	settles.closes[40] = { 10, 30 };  // here 40 closes the ball's goal as well
+	host.GiveQuest(RELICS, std::move(settles));
+	bob.GiveQuest(RELICS, Relics());
+	for (const auto player : { &host, &bob }) {
+		player->Stage(RELICS, 10);
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+
+	host.Stage(RELICS, 40);
+	s.PlayFor(5s);
+	bob.Stage(RELICS, 20);
+	s.PlayFor(5s);
+	CHECK(!Done(host, RELICS).contains(20));
+	CHECK(host.Quests().WaitingCount() == 0);
+}
+
+TEST("sim quests: a friend who joins past a goal the host has done, with that goal still open, catches up on it")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	for (const auto player : { &host, &bob }) {
+		player->GiveQuest(RELICS, Relics());
+		player->Stage(RELICS, 10);
+	}
+	host.Stage(RELICS, 20);
+	bob.Stage(RELICS, 40);  // before they met, or in an older version
+	REQUIRE(host.Join());
+	s.PlayFor(10s);
+	REQUIRE(bob.Join());
+	s.PlayFor(15s);
+	CHECK(Done(bob, RELICS).contains(20));
+	CHECK((bob.Quests().Of(RELICS).open == std::set<std::uint16_t>{ 20 }));
+}

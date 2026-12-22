@@ -788,7 +788,7 @@ public static class MoveScan
 
     static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
     static string Bare(string a_var) { var n = a_var.Replace("::", ""); return n.EndsWith("_var", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n; }
-    static bool Own(string a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
+    public static bool Own(string a_var) { return Is(a_var, "self") || Is(a_var, "kmyQuest") || Is(a_var, "__temp"); }
 
     // The function a call of a_func on a script of type a_type runs (its own or a parent's, a_owner the script that has it), or null.
     public static GearScan.Func Find(string a_type, string a_func, out string a_owner)
@@ -3631,6 +3631,79 @@ public static class OrderScan
         foreach (var w in unread) sb.AppendLine("#   " + w);
         sb.AppendLine(string.Format("# {0} NEXT entries wrong:", wrong.Count));
         foreach (var w in wrong) sb.AppendLine("#   " + w);
+        return sb.ToString();
+    }
+}
+
+// src/game/StageRules.h's OPEN_GOALS rows. Goals that can be done in any order: one stage shows several objectives at
+// once, each is closed by a stage of its own, and those stages all ask the same thing next, a count of the quest's own
+// script (DLC04MQ03's FlagCount) or the same next stage of the quest (BoS201B's 255), which goes on only once every
+// goal is done. A game that did the higher-numbered goal first is past the lower ones by its current stage, so a
+// friend's lower one was dropped as passed and the count never came out. A row is a stage which closes only goals of
+// such a group and shows none, below another such stage of the group which closes others and asks the same. A stage
+// which completes every objective or stops the quest is no goal's. Read from the fragments alone: what a script closes
+// elsewhere is not seen. Endings which exclude each other (MS01's reunion against its sale) ask nothing in common and
+// get no row, and neither do steps in order.
+public static class GoalScan
+{
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+    // The functions every quest has: calling one of them on itself is no count of the quest's own script.
+    static readonly HashSet<string> NATIVE = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "GetStage", "GetStageDone", "GetCurrentStageID", "IsStageDone", "IsRunning", "IsCompleted", "IsActive", "SetActive",
+        "Start", "IsStarting", "IsStopping", "IsStopped", "GetAlias", "IsObjectiveDisplayed", "IsObjectiveCompleted", "IsObjectiveFailed", "SetObjectiveSkipped", "UpdateCurrentInstanceGlobal", "StartTimer", "CancelTimer",
+        "RegisterForRemoteEvent", "UnregisterForRemoteEvent", "GetPropertyValue", "SetPropertyValue", "GotoState" };
+    class Goal { public int Stage; public SortedSet<int> Closes = new SortedSet<int>(); public SortedSet<int> Shows = new SortedSet<int>(); public HashSet<string> Asks = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public bool All; }
+
+    static Goal Read(int file, uint quest, int stage)
+    {
+        var goal = new Goal { Stage = stage };
+        foreach (var i in MoveScan.FragmentCode(file, quest, stage))
+        {
+            if (i.Op != 23 || i.Args.Count < 2 || !MoveScan.Own(i.Args[1])) continue;  // callmethod, on the quest itself
+            var name = i.Args[0];
+            int number = 0;
+            bool off = i.Args.Count > 4 && Is(i.Args[4], "False");
+            bool known = i.Args.Count > 3 && int.TryParse(i.Args[3], out number);
+            if (Is(name, "SetObjectiveCompleted") || Is(name, "SetObjectiveFailed")) { if (known && !off) goal.Closes.Add(number); }
+            else if (Is(name, "SetObjectiveDisplayed")) { if (known) (off ? goal.Closes : goal.Shows).Add(number); }
+            else if (Is(name, "CompleteAllObjectives") || Is(name, "FailAllObjectives") || Is(name, "Stop") || Is(name, "CompleteQuest")) goal.All = true;
+            else if (Is(name, "SetStage")) { if (known) goal.Asks.Add("stage " + number); }
+            else if (!NATIVE.Contains(name)) goal.Asks.Add(name);
+        }
+        return goal;
+    }
+
+    public static string Run(string data)
+    {
+        MoveScan.Load(data);
+        var sb = new StringBuilder();
+        int rows = 0, looked = 0;
+        var quests = new HashSet<string>();
+        for (int file = 0; file < MoveScan.perFile.Count; file++)
+            foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
+            {
+                var kind = QuestScan.Shared(quest, file);
+                bool radiant = QuestScan.Radiants != null && QuestScan.Radiants.Contains(Tuple.Create(file, quest.Id & 0xFFFFFF));
+                if (!radiant && (kind == "shared (dialogue)" || kind == "shared (silent)" || !QuestScan.ReachesFriend(quest, file))) continue;
+                looked++;
+                var goals = quest.StageIds.Distinct().OrderBy(s => s).Where(s => !RuleScan.IsQuickstart(file, quest, s)).Select(s => Read(file, quest.Id, s)).ToList();
+                var closing = goals.Where(g => !g.All && g.Shows.Count == 0 && g.Closes.Count > 0 && !quest.Startup.Contains(g.Stage)).ToList();
+                foreach (var goal in closing)
+                {
+                    // the first group, with the first higher stage of it that asks the same
+                    var found = goals.Where(g => g.Shows.Count > 1 && goal.Closes.IsSubsetOf(g.Shows)).SelectMany(g => closing.Where(o =>
+                        o.Stage > goal.Stage && o.Closes.IsSubsetOf(g.Shows) && !o.Closes.Overlaps(goal.Closes) && o.Asks.Overlaps(goal.Asks)).Select(o => Tuple.Create(g, o))).FirstOrDefault();
+                    if (found == null) continue;
+                    var asks = goal.Asks.Where(a => found.Item2.Asks.Contains(a)).OrderBy(a => a, StringComparer.Ordinal).First();
+                    foreach (var objective in goal.Closes)
+                    {
+                        sb.AppendLine(string.Format("\t\t{{ {0}, 0x{1:X6}, {2}, {3} }},  // {4}: shown with others by {5}; {6} may come first, both ask {7}", file, quest.Id & 0xFFFFFF, goal.Stage, objective, quest.Edid,
+                            found.Item1.Stage, found.Item2.Stage, asks));
+                        rows++;
+                    }
+                    quests.Add(quest.Edid);
+                }
+            }
+        sb.AppendLine(string.Format("# {0} rows in {1} quests, of {2} looked at (a friend's stage set on them, stages in order)", rows, quests.Count, looked));
         return sb.ToString();
     }
 }
