@@ -376,6 +376,7 @@ namespace WorkshopSync
 		std::mutex                        litLock;
 		std::unordered_set<std::uint32_t> litCopies;
 
+		CopyParts::Pressable pressable;      // copies whose parts our player may press for their builder's game
 		CopyParts::Book copyParts;           // copies whose script is to place its parts (an elevator's buttons)
 		std::uint32_t   copyPartsGiven = 0;  // ...told their cell attached
 		std::uint32_t   copyPartsGone = 0;   // parts deleted with their copy
@@ -398,6 +399,7 @@ namespace WorkshopSync
 		{
 			if (a_copy.id != 0) {
 				copyParts.Forget(a_copy.id);
+				pressable.Forget(a_copy.id);
 				{
 					std::scoped_lock l{ copyIdsLock };
 					copyIds.erase(a_copy.id);
@@ -412,6 +414,7 @@ namespace WorkshopSync
 		void ForgetAllCopies()
 		{
 			copyParts.ForgetAll();
+			pressable.Publish({});
 			{
 				std::scoped_lock l{ copyIdsLock };
 				copyIds.clear();
@@ -11820,7 +11823,7 @@ namespace WorkshopSync
 				MainThread::Post([id] { OpenHostBench(id); });
 				return;
 			}
-			if (a_target && a_by && a_by->IsPlayerRef() && MainThread::IsMain() && TakesPartPress(*a_target)) {
+			if (a_target && a_by && a_by->IsPlayerRef() && TakesPartPress(*a_target)) {
 				return;
 			}
 			originalSendActivate(a_target, a_by);
@@ -12194,29 +12197,47 @@ namespace WorkshopSync
 			return BuiltUse::UseOf(FactsOf(a_part)) == BuiltUse::Use::kPress;
 		}
 
-		// Our player pressed a_part. If its piece is a copy its builder's game says is powered, the press goes to that game,
-		// and the copy's own scripts don't hear it: they would find the copy unpowered (IsPowered, MachineShare.h) and say the
-		// machine needs power. An unpowered one is left to them: what they say is right.
-		bool TakesPartPress(RE::TESObjectREFR& a_part)
+		// The main thread, after our player's press on a part of our copy a_copy was kept from the copy's scripts: sent to the
+		// builder's game. If the copy went in between, or its power did, the press does nothing, as the builder's game would
+		// refuse it: the player presses again.
+		void SendPartPress(std::uint32_t a_part, std::uint32_t a_base, std::uint32_t a_copy, const Key& a_key)
 		{
-			const auto piece = PieceOfPart(a_part);
-			const auto key = piece ? KeyOfCopy(piece->GetFormID()) : std::nullopt;
-			if (!key || !mirror.Wanted(*key).value_or(false) || !PartShared(a_part)) {
-				return false;
-			}
-			const auto base = a_part.GetObjectReference()->GetFormID();
-			{
+			const bool still = KeyOfCopy(a_copy) == a_key && mirror.Wanted(a_key).value_or(false);
+			if (still) {
 				std::scoped_lock l{ outLock };
-				if (!outgoing.Push({ Protocol::Encode(Protocol::Activation{ 0, key->second, key->first, Protocol::BuiltWant::kPart, base }, Protocol::MessageType::kReportActivation), 0 })) {
-					return false;
+				if (outgoing.Push({ Protocol::Encode(Protocol::Activation{ 0, a_key.second, a_key.first, Protocol::BuiltWant::kPart, a_base }, Protocol::MessageType::kReportActivation), 0 })) {
+					++partsSent;
 				}
 			}
-			++partsSent;
 			if (UseLogDue()) {
-				REX::INFO("WorkshopSync: our player pressed {:08X} (base {:08X}), a part of our copy of {:08X}'s {:08X}: sent to its builder's game", a_part.GetFormID(), base, key->first,
-					key->second);
+				REX::INFO("WorkshopSync: our player pressed {:08X} (base {:08X}), a part of our copy of {:08X}'s {:08X}: {}", a_part, a_base, a_key.first, a_key.second,
+					still ? "sent to its builder's game" : "it is gone or without power by now, nothing sent");
 			}
-			return true;
+		}
+
+		// TakePress's engine: on the thread the engine activates on, with the part held by it. Only ids go to the main thread.
+		struct PartPressEngine
+		{
+			std::uint32_t PieceOf(RE::TESObjectREFR& a_part)
+			{
+				const auto piece = PieceOfPart(a_part);
+				return piece ? piece->GetFormID() : 0;
+			}
+			bool Shared(RE::TESObjectREFR& a_part) { return PartShared(a_part); }
+			void Ask(RE::TESObjectREFR& a_part, std::uint32_t a_copy, const Key& a_key)
+			{
+				MainThread::Post([part = a_part.GetFormID(), base = a_part.GetObjectReference()->GetFormID(), a_copy, a_key] { SendPartPress(part, base, a_copy, a_key); });
+			}
+		};
+
+		// Our player pressed a_part. If its piece is a copy its builder's game says is powered, the press goes to that game,
+		// and the copy's own scripts don't hear it: they would find the copy unpowered (IsPowered, MachineShare.h) and say the
+		// machine needs power. An unpowered one is left to them: what they say is right. On whatever thread the engine
+		// activates (a real press isn't on the main one), so the copy and its power are read as published (CopyParts::Pressable).
+		bool TakesPartPress(RE::TESObjectREFR& a_part)
+		{
+			PartPressEngine engine;
+			return CopyParts::TakePress(engine, pressable, a_part);
 		}
 
 		// The part of our own piece with that base nearest a_from, or none.
@@ -12480,6 +12501,15 @@ namespace WorkshopSync
 		void BuiltUseFrame(Clock::time_point a_now)
 		{
 			SendPresses(a_now);
+			if (pressable.Due(a_now)) {
+				std::unordered_map<std::uint32_t, Key> powered;
+				for (const auto& [key, copy] : copies) {
+					if (copy.id != 0 && mirror.Wanted(key).value_or(false)) {
+						powered.emplace(copy.id, key);
+					}
+				}
+				pressable.Publish(std::move(powered));
+			}
 			CopyPartsGiver giver;
 			copyParts.Look(giver, a_now);
 			MachineFrame(a_now);

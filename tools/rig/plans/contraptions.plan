@@ -18,8 +18,8 @@
 # Set-up by console or the dev channel, said so: Sanctuary made the host's, the pieces placed with the engine's own finish
 # (as 1014.plan does), the materials given to the host's player and moved into the plant with ObjectReference.RemoveItem
 # (the move a player's Transfer makes), the storage's rounds put in with ObjectReference.AddItem (the call its own
-# OnTriggerEnter makes for what a belt drops in it), and the elevator's button pressed with the console's activate as the
-# friend's player: two floors' buttons of one base stand in and beside the car, so none can be named for a crosshair press.
+# OnTriggerEnter makes for what a belt drops in it). The friend's player is put in the car by console, and presses its button with
+# the pad: a console's activate runs on the main thread, a real press doesn't, and a fault of the second passed the first.
 # No movement is injected. The walks are real (walkto.sh, the pad).
 
 title  Machines players build: one game runs them, and every copy shows what it did
@@ -143,11 +143,18 @@ walkto vm $EC 0.8 300 90
 until vm 'scriptvars $EC DLC05:DLC05WorkshopElevatorScript buttonsPlaced' 'buttonsPlaced=true' 10 -- the copy's script ran its OnCellAttach or OnWorkshopObjectPlaced, which place the buttons
 wait 2
 enduntil
-until vm 'refs 27 1500' 'FF[0-9A-F]{6} base=03000BE2' 10 -- the copy's script placed its buttons
+until vm 'wsuse $EC' 'parts=\[( [0-9A-F]{8}:03000BE[12]@[-0-9,]+){6} \]' 10 -- the copy's script placed its buttons, one set
 wait 2
 enduntil
-set BC vm 'refs 27 1500' '(FF[0-9A-F]{6}) base=03000BE2'
-dc vm console '$BC.activate 00000014' -- the friend's player presses the second floor's button (by console, see above)
+set BC vm 'wsuse $EC' ' ([0-9A-F]{8}):03000BE2@[0-9],8[0-9],[0-9]+ ' -- the second floor's button, in the car
+dc vm console 'player.moveto $EC' -- into the car, 90 units in front of it
+wait 3
+aim vm $BC 8 -- the friend's crosshair finds the button
+dc vm pad stick l 0 0 300 -- the pad is plugged in a moment before its first button, or the game misses it
+wait 1
+press vm $BC pad button a -- a real press: the game activates it off the main thread, which a console's activate doesn't show
+wait 1
+dc vm pad unplug
 waitfor host 'WorkshopSync: player [0-9]+.s press on part [0-9A-F]{8} \(base 03000BE2\) of our $E: pressed by their stand-in' 15
 waitfor vm 'WorkshopSync: friend.s machine [0-9A-F]{8}/$E given "[^"]+" here: took' 20
 expect vm has 'WorkshopSync: our player pressed $BC \(base 03000BE2\), a part of our copy of [0-9A-F]{8}.s $E' -- the press went to the host's game, not to the copy's scripts

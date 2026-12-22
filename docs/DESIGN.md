@@ -7214,7 +7214,8 @@ copies a save holds, `SavedCopies.h`), and both go together after its load. The 
 it unpowered.
 
 A press on one that belongs to a copy its builder's game says has power is taken from the copy's scripts (at
-`ActivateRef`'s activate event, +5144B0 at +0x42B) and sent as the piece's key and the button's base (`BuiltWant::kPart`,
+`ActivateRef`'s activate event, +5144B0 at +0x42B, on whatever thread the engine activates: a real press isn't on the main one,
+a console's activate is) and sent as the piece's key and the button's base (`BuiltWant::kPart`,
 `Activation::part`). The builder's game presses its own part of that base nearest to the friend, by their stand-in, if the
 machine has power and the friend is within 1500 units. Only a part whose scripts are on `WORLD_ONLY` is pressed so. The
 car then moves in the builder's game, and its floor animation moves each copy under whoever stands on it.

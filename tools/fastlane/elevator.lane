@@ -29,6 +29,7 @@ dev wsuse $EC
 expect reply 'parts=\[( [0-9A-F]{8}:04000BE[12]@[-0-9,]+){6} \]' -- one set: six buttons
 expect reply ':04000BE1@-11[0-9],-10[0-9],[0-9]+ ' -- the first floor's call button is at its place on the shaft
 set BTN 'wsuse $EC' ' ([0-9A-F]{8}):04000BE1@-11[0-9],-10[0-9],[0-9]+ '
+set UP 'wsuse $EC' ' ([0-9A-F]{8}):04000BE2@[0-9],8[0-9],[0-9]+ ' -- the second floor's in the car
 
 step press
 need game
@@ -37,6 +38,22 @@ dev pad stick l 0 0 300 -- the pad is plugged in a moment before its first butto
 wait 1
 press $BTN pad button a -- our player presses it
 wait until bot:friend 'own piece pressed: by player [0-9]+ want [0-9]+ part 04000BE1' 10 -- the friend whose elevator it is hears of the press
+wait 3
+expect bot:friend count 'own piece pressed' == 1 -- once
+press $BTN pad button a -- pressed again
+wait 3
+expect bot:friend count 'own piece pressed' == 2 -- the friend hears of that one too, once
+dev pad unplug
+
+step press-in-car
+need game
+dev console 'player.moveto $EC' -- into the car, where the second floor's button is
+wait 3
+aim $UP 8 -- the crosshair finds the second floor's button in the car
+dev pad stick l 0 0 300
+wait 1
+press $UP pad button a -- our player presses it
+wait until bot:friend 'own piece pressed: by player [0-9]+ want [0-9]+ part 04000BE2' 10 -- the friend hears of the press
 dev pad unplug
 
 step trip

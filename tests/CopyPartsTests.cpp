@@ -6,7 +6,9 @@
 #include "game/CopyPartsRules.h"
 
 #include <map>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -194,6 +196,55 @@ TEST("copy parts: an answer to an earlier copy of the same id settles nothing")
 	book.Look(game, T0 + 1s);
 	book.Ran(old.first, old.second);
 	CHECK(book.Placing(0xFF000001, T0 + 1s));
+}
+
+TEST("copy parts: a press is judged on another thread than the main one, by what the main one last said")
+{
+	CopyParts::Pressable pressable;
+	CHECK(pressable.Due(T0));
+	CHECK(!pressable.Due(T0 + 1ms));
+	const auto ask = [&](std::uint32_t a_copy) {
+		std::optional<CopyParts::Pressable::Key> key;
+		std::thread{ [&] { key = pressable.Of(a_copy); } }.join();
+		return key;
+	};
+	CHECK(!ask(0xFF000001));
+	pressable.Publish({ { 0xFF000001, { 2, 0xFF00B071 } }, { 0xFF000002, { 3, 0xFF00B071 } } });
+	CHECK((ask(0xFF000001) == CopyParts::Pressable::Key{ 2, 0xFF00B071 }));
+	CHECK((ask(0xFF000002) == CopyParts::Pressable::Key{ 3, 0xFF00B071 }));  // the same reference ID in another builder's world
+	pressable.Forget(0xFF000001);
+	CHECK(!ask(0xFF000001));
+	pressable.Publish({ { 0xFF000001, { 2, 0xFF00B071 } } });  // the other lost its power
+	CHECK(!ask(0xFF000002));
+}
+
+TEST("copy parts: a real press, off the main thread, is asked of the builder's game, once a press")
+{
+	struct Engine
+	{
+		bool                                                              shared = true;
+		std::vector<std::pair<std::uint32_t, CopyParts::Pressable::Key>> asked;
+		std::uint32_t PieceOf(int& a_part) { return a_part == 1 ? 0xFF000001 : a_part == 2 ? 0xFF000002 : 0; }  // 3: no part of anything
+		bool          Shared(int&) { return shared; }
+		void          Ask(int&, std::uint32_t a_copy, CopyParts::Pressable::Key a_key) { asked.emplace_back(a_copy, a_key); }
+	} engine;
+	CopyParts::Pressable pressable;
+	pressable.Publish({ { 0xFF000001, { 2, 0xFF00B071 } } });
+	const auto press = [&](int a_part) {
+		bool taken = false;
+		std::thread{ [&] { taken = CopyParts::TakePress(engine, pressable, a_part); } }.join();
+		return taken;
+	};
+	CHECK(press(1));
+	CHECK(engine.asked.size() == 1);
+	CHECK(press(1));
+	REQUIRE(engine.asked.size() == 2);
+	CHECK((engine.asked[1] == std::pair{ std::uint32_t{ 0xFF000001 }, CopyParts::Pressable::Key{ 2, 0xFF00B071 } }));
+	CHECK(!press(2));  // no power: the copy's own scripts say so
+	CHECK(!press(3));
+	engine.shared = false;
+	CHECK(!press(1));
+	CHECK(engine.asked.size() == 2);
 }
 
 TEST("copy parts: as a copy goes, every link goes before any part")

@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 // The parts a piece's own script places at it, on a copy of another player's piece: an elevator's buttons.
@@ -162,6 +165,68 @@ namespace CopyParts
 		std::uint32_t                  tokens = 0;
 		Clock::time_point              nextLook{};
 	};
+
+	// The copies whose builder's game says they have power, with the piece's key (its builder, their reference), as the main
+	// thread last said: a press on one's part goes to that game. The engine activates what the player presses on another thread
+	// than the main one (a console's activate comes on the main one), and what the press does must be settled there and then,
+	// so the press is judged by this and never by the main thread's own lists.
+	class Pressable
+	{
+	public:
+		using Key = std::pair<std::uint32_t, std::uint32_t>;
+
+		// Main thread, now and then (Due): all of them.
+		void Publish(std::unordered_map<std::uint32_t, Key> a_copies)
+		{
+			std::scoped_lock l{ lock };
+			copies.swap(a_copies);
+		}
+
+		[[nodiscard]] bool Due(Clock::time_point a_now)
+		{
+			if (a_now < next) {
+				return false;
+			}
+			next = a_now + LOOK_EVERY;
+			return true;
+		}
+
+		// Any thread.
+		[[nodiscard]] std::optional<Key> Of(std::uint32_t a_copy) const
+		{
+			std::scoped_lock l{ lock };
+			const auto       it = copies.find(a_copy);
+			return it == copies.end() ? std::nullopt : std::optional{ it->second };
+		}
+
+		void Forget(std::uint32_t a_copy)
+		{
+			std::scoped_lock l{ lock };
+			copies.erase(a_copy);
+		}
+
+	private:
+		mutable std::mutex                     lock;
+		std::unordered_map<std::uint32_t, Key> copies;
+		Clock::time_point                      next{};
+	};
+
+	// Our player pressed a_part, on whatever thread the engine activates. Whether the press is taken from the copy's scripts and
+	// asked of the builder's game, told to a_engine once if so. a_engine:
+	//   std::uint32_t PieceOf(Ref&)                         the piece whose script placed it (0: no part)
+	//   bool          Shared(Ref&)                          its press acts on the machine alone
+	//   void          Ask(Ref&, std::uint32_t copy, Key)    the main thread sends it
+	template <class Engine, class Ref>
+	bool TakePress(Engine& a_engine, const Pressable& a_pressable, Ref& a_part)
+	{
+		const auto copy = a_engine.PieceOf(a_part);
+		const auto key = copy != 0 ? a_pressable.Of(copy) : std::nullopt;
+		if (!key || !a_engine.Shared(a_part)) {
+			return false;
+		}
+		a_engine.Ask(a_part, copy, *key);
+		return true;
+	}
 
 	// Takes a copy's parts away before the copy is deleted. a_engine:
 	//   std::vector<Part> Of(Ref&)     its parts
