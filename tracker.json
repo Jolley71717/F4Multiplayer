@@ -1,7 +1,7 @@
 {
- "release": "0.32.1",
+ "release": "0.33.0",
  "known_issues": [],
- "updated": "2026-12-21T21:39:13+00:00",
+ "updated": "2026-12-22T00:34:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -500,8 +500,8 @@
    "title": "Contributor PR 307: Voice page and talk icon, test and merge right away",
    "kind": "feature",
    "priority": 1,
-   "stage": 6,
-   "note": "Passed its game test, now in 0.33.0's long test",
+   "stage": 7,
+   "note": "Shipped in 0.33.0",
    "pr": 1051
   },
   {
@@ -1161,8 +1161,8 @@
    "title": "Copies of a few settlement pieces leave furniture markers in the friend's save",
    "kind": "bug",
    "priority": 3,
-   "stage": 6,
-   "note": "In 0.33.0's long test",
+   "stage": 7,
+   "note": "Shipped in 0.33.0",
    "pr": 989
   },
   {
@@ -2047,8 +2047,8 @@
    "title": "A companion told to wait and left behind can be taken over by another player's game nearby, where it wanders until its owner returns",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": "In 0.33.0's long test",
+   "stage": 7,
+   "note": "Shipped in 0.33.0",
    "pr": 1005
   },
   {
@@ -2506,8 +2506,8 @@
    "title": "Power armor climbs: one bare-frame frame on exit, one or two upright frames on entry (PR 1074)",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": "In 0.33.0's long test",
+   "stage": 7,
+   "note": "Shipped in 0.33.0",
    "pr": 1074
   },
   {
@@ -3094,6 +3094,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Planned for 1.0"
+  },
+  {
+   "id": "cxatq",
+   "title": "Menu log: the talk icon (F4MPTalkHud) is not in ALWAYS_UP, so it can count as the longest open menu",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "cxvh",
@@ -4869,8 +4877,8 @@
    "title": "If the server refuses a friend's recruit, the friend ends up with no companion: the game already dismissed their previous one",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": "In 0.33.0's long test",
+   "stage": 7,
+   "note": "Shipped in 0.33.0",
    "pr": 1005
   },
   {
@@ -7568,8 +7576,8 @@
    "title": "A power armor frame made at runtime is missing (joiner's) or bare (host's, copies spawn empty) in the other game",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": "In 0.33.0's long test",
+   "stage": 7,
+   "note": "Shipped in 0.33.0",
    "pr": 1076
   },
   {
@@ -8295,6 +8303,14 @@
    "stage": 7,
    "note": "Shipped in 0.20.1.",
    "pr": 504
+  },
+  {
+   "id": "z99dk",
+   "title": "Vault 88's story quests (Vault-Tec Workshop) are not shared: they have no quest type",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "zaf8j",
