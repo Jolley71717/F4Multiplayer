@@ -5231,6 +5231,10 @@ alias that needs it alive (RemoteEdits::KillWaitsForStart: its unique actor or f
 allowing the dead), and so is an enable parent that would switch it on with the one to be killed (EnableChain::Verdict::kStartWaits:
 the caravan's marker switches Porter and Hurtz with the Mechanist's robots, and a robot's death switched it on, the two with it, on
 the rig's first try of the fix). That quest's own start switches them on here, and the kills go ahead as they load.
+A quest can also take its NPC by a type in a place it names, not by who it is (the alias fill's kind 2, +675D60, ID 2207851, goes
+through the location's typed references): Swan is the Boss of Swan's Pond to DN131. Such an NPC's kill waits the same way,
+while no other of that type there is left for the alias to take (`LocTypeAliases.h`). A place only known as the quest starts
+(from its event) is not looked at.
 
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is

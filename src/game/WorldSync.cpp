@@ -38,6 +38,7 @@
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
 #include "game/LootScope.h"
+#include "game/LocTypeAliases.h"
 #include "game/LootSync.h"
 #include "game/MachineShare.h"
 #include "game/Destructibles.h"
@@ -568,8 +569,9 @@ namespace WorldSync
 		}
 
 		// The reference aliases of the game's own quests that name an actor: its unique actor (the NPC_ it was placed as, for
-		// one built from a leveled list: Automatron's caravan robots) or its forced reference. Indexed once, by the NPC_ a
-		// unique actor names and the reference a forced one does (the quests' definitions don't change in play), so a marker's
+		// one built from a leveled list: Automatron's caravan robots), its forced reference, or the references of a type in a
+		// location the quest names (LocTypeAliases.h: Swan). Indexed once, by the NPC_ a unique actor names and the reference
+		// the others do (the quests' definitions don't change in play), so a marker's
 		// children are looked up without a pass over every quest each (EnableParents::WaitingForStartUnder).
 		struct NamingAlias
 		{
@@ -581,6 +583,7 @@ namespace WorldSync
 			bool                                                        built = false;
 			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byUniqueActor;  // by the NPC_
 			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byForced;       // by the reference
+			LocTypeAliases::Index                                       byLocType;      // by the reference
 		};
 		NamingIndex namingIndex;
 
@@ -599,6 +602,35 @@ namespace WorldSync
 				}
 			}
 			return 0;
+		}
+
+		// The references of a_ref's type in the location it names, when it takes one so and the location is one the plugin names (not
+		// one its quest is started with, which only its start knows); none otherwise.
+		std::vector<std::uint32_t> RefsOfLocType(const RE::TESQuest& a_quest, const RE::BGSRefAlias& a_ref)
+		{
+			std::vector<std::uint32_t> refs;
+			const auto                 type = FormOfWord(a_ref.fillData.data[1]);
+			if (a_ref.fillType != LocTypeAliases::REF_BY_LOC_TYPE || type == 0) {
+				return refs;
+			}
+			const auto locationAlias = static_cast<std::uint32_t>(a_ref.fillData.data[0]);
+			for (const auto alias : a_quest.aliases) {
+				const char* kind = alias && alias->aliasID == locationAlias ? alias->QType().c_str() : nullptr;
+				if (!kind || std::string_view{ kind } != RE::BGSLocAlias::TYPE || alias->fillType != LocTypeAliases::LOC_SPECIFIC) {
+					continue;
+				}
+				const auto place = static_cast<const RE::BGSLocAlias*>(alias)->forcedLoc;
+				if (!place) {
+					break;
+				}
+				for (const auto& special : place->specialRefs) {
+					if (special.type && special.type->GetFormID() == type && special.refData.refID != 0) {
+						refs.push_back(special.refData.refID);
+					}
+				}
+				break;
+			}
+			return refs;
 		}
 
 		const NamingIndex& Naming()
@@ -631,6 +663,8 @@ namespace WorldSync
 						if (const auto id = ForcedRefOfWord(word); id != 0) {
 							namingIndex.byForced[id].push_back(entry);
 						}
+					} else if (auto refs = RefsOfLocType(*quest, *ref); !refs.empty()) {
+						namingIndex.byLocType.Add(entry.quest, entry.flags, std::move(refs));
 					}
 				}
 			}
@@ -642,8 +676,8 @@ namespace WorldSync
 			for (const auto& [id, aliases] : namingIndex.byForced) {
 				forced += aliases.size();
 			}
-			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) and {} reference(s) by forced alias ({} aliases)",
-				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced);
+			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) {} reference(s) by forced alias ({} aliases) and {} by type in a location ({} aliases)",
+				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced, namingIndex.byLocType.Refs(), namingIndex.byLocType.Aliases());
 			return namingIndex;
 		}
 
@@ -655,17 +689,21 @@ namespace WorldSync
 			const auto  leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
 			const auto  base = a_actor->GetObjectReference();
 			const auto  placedAs = leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : base ? base->GetFormID() : 0u;
-			const auto  waits = [](const std::vector<NamingAlias>& a_aliases) -> RE::TESQuest* {
-				for (const auto& alias : a_aliases) {
-					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(alias.quest);
-					if (!quest) {
-						continue;
-					}
+			const auto  questWaits = [](std::uint32_t a_quest, std::uint32_t a_flags) -> RE::TESQuest* {
+				if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
 					const auto flags = quest->data.flags;
-					if (RemoteEdits::KillWaitsForStart({ .flags = alias.flags,
+					if (RemoteEdits::KillWaitsForStart({ .flags = a_flags,
 							.running = (flags & StageLog::QUEST_RUNNING) != 0,
 							.anyStageDone = !QuestStageLayout::Done(quest).empty(),
 							.completed = (flags & StageLog::QUEST_COMPLETED) != 0 })) {
+						return quest;
+					}
+				}
+				return nullptr;
+			};
+			const auto waits = [&](const std::vector<NamingAlias>& a_aliases) -> RE::TESQuest* {
+				for (const auto& alias : a_aliases) {
+					if (const auto quest = questWaits(alias.quest, alias.flags)) {
 						return quest;
 					}
 				}
@@ -677,7 +715,21 @@ namespace WorldSync
 				}
 			}
 			if (const auto forced = index.byForced.find(a_actor->GetFormID()); forced != index.byForced.end()) {
-				return waits(forced->second);
+				if (const auto quest = waits(forced->second)) {
+					return quest;
+				}
+			}
+			// One of a type in a place: needed only while no other of that type there is left to take. One not loaded here stands
+			// unless the session has it dead.
+			for (const auto& row : index.byLocType.Of(a_actor->GetFormID())) {
+				const auto quest = questWaits(row.quest, row.flags);
+				if (quest && index.byLocType.OnlyOne(row, a_actor->GetFormID(), [&](std::uint32_t a_ref) {
+						const auto other = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+						return !dead.Contains(a_ref) && (!other || (!other->IsDeleted() && !other->IsDead(false) &&
+																	   ((row.flags & RemoteEdits::ALIAS_ALLOW_DISABLED) != 0 || !other->IsDisabled())));
+					})) {
+					return quest;
+				}
 			}
 			return nullptr;
 		}
