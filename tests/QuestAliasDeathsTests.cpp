@@ -640,6 +640,7 @@ TEST("quest alias deaths: a creature past its player's share of spawns is refuse
 	for (std::uint32_t i = 0; i < Protocol::MAX_SPAWNS_PER_PLAYER; ++i) {
 		f.fake->Deliver(1, Report(Molerat(0xFF100000 + i, 0, 0)));
 	}
+	Sync(f, 1);
 	f.Advance(std::chrono::seconds(5));  // the pace allows another: only the room is missing
 	Clear(f, { 1, 2 });
 	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
@@ -734,6 +735,7 @@ TEST("quest alias deaths: a player's unshared deaths far from them, or past thei
 	constexpr std::uint32_t SHARE = Protocol::MAX_QUEST_ALIAS_DEATHS / 4;
 	for (std::uint32_t i = 0; i < SHARE + 5; ++i) {
 		f.fake->Deliver(1, DiedUnshared({ 0x00100000 + i, 1 }));
+		Sync(f, 1);  // taken before the clock moves on
 		f.Advance(std::chrono::milliseconds(500));
 	}
 	Sync(f, 1);
