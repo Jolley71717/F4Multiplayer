@@ -75,9 +75,20 @@ namespace Equipment
 		constexpr REL::ID GET_EXTRA_DATA{ 2190936 };           // ExtraDataList::GetExtraData(uchar) (+2A0350), under the list's lock
 		constexpr std::uint8_t EXTRA_ANIM_GRAPH_PRELOAD = 0xCE; // its graphs loaded on the background loader thread
 		constexpr REL::ID POWER_ARMOR_EXIT_FINISH{ 2219449 };  // (Actor*, level) (+98B8C0): above level 0, no exit animation; ExtraPowerArmor gone
+		// PowerArmor_SyncFurnitureVisualsToInventory (TESObjectREFR*, bool, void*, bool) (+98C470): a frame's 3D given the pieces
+		// it holds, each one's model demanded at once (+990C70 -> +4350D0, BSModelDB::Demand). Run by the engine as a frame's 3D
+		// is set (+4F65C0) and by task 0x6A (TaskQueueInterface's unpack, +C4D320), which the exit's transfer queues.
+		constexpr REL::ID SYNC_FRAME_VISUALS{ 2219453 };
 		constexpr REL::ID UPDATE_3D_MODEL{ 2231882 };          // AIProcess::Update3dModel(Actor*, bool) (+D02600)
 		constexpr REL::ID REMOVE_EXTRA{ 2190971 };             // ExtraDataList::RemoveExtra(uchar), as the switch-in removes its preload extra
 		constexpr REL::ID SET_OWNER{ 2202623 };               // TESObjectREFR::SetOwner(TESForm*) (+562380)
+		// (TaskQueueInterface*, TESObjectREFR*, uchar, void*, uchar, uchar) (+C4B890): queues task 0x6A for the frame, which the
+		// queue's unpack (+C4D320) runs as PowerArmor_SyncFurnitureVisualsToInventory(frame, the uchar, the pointer, ...)
+		// (+98C470, ID 2219453), the frame's 3D given the pieces it holds. Called on the queue's own thread, or with the queue
+		// off, it runs at once instead.
+		// The engine's own put-a-piece-on-a-frame (+988CD0, ID 2219433, from the container menu's transfers) queues it with
+		// the frame, 1 and no pointer as its last step, and so does the transfer of a power armor exit (+98D8C0).
+		constexpr REL::ID QUEUE_FRAME_VISUALS{ 2229293 };
 		// What the engine asks before it lets our player into furniture (see FrameUse.h).
 		constexpr REL::ID GET_MARKER_ENABLED{ 2198041 };      // TESFurniture::GetMarkerEnabled(uint) (+44C590)
 		constexpr REL::ID GET_MARKER_USER{ 2202566 };         // TESObjectREFR::GetMarkerUser(ActorHandle&, uint, bool) (+55EA40)
@@ -2243,6 +2254,42 @@ namespace Equipment
 		}
 	}
 
+	void RedrawFramePieces(RE::TESObjectREFR* a_frame)
+	{
+		if (!a_frame || a_frame->IsDeleted() || !a_frame->Get3D() || !IsPowerArmorFrame(a_frame->GetObjectReference()) || !MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
+			return;
+		}
+		MainThread::Assert("Equipment::RedrawFramePieces");
+		const auto tasks = RE::TaskQueueInterface::GetSingleton();
+		if (!tasks) {
+			return;
+		}
+		// As +988CD0 queues it after a piece goes on a frame, with the frame, 1, no pointer and neither flag.
+		static REL::Relocation<void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, std::uint8_t, void*, std::uint8_t, std::uint8_t)> queue{ QUEUE_FRAME_VISUALS };
+		queue(tasks, a_frame, 1, nullptr, 0, 0);
+	}
+
+	std::vector<std::uint32_t> FramePieceBases(RE::TESObjectREFR* a_frame)
+	{
+		std::vector<std::uint32_t> bases;
+		const auto list = a_frame ? a_frame->inventoryList : nullptr;
+		if (!list) {
+			return bases;
+		}
+		RE::BSAutoReadLock l{ list->rwLock };
+		for (auto& entry : list->data) {
+			if (!entry.object || !IsPowerArmorPiece(entry.object) || IsFrameItem(entry.object)) {
+				continue;
+			}
+			for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+				for (std::uint32_t i = 0; i < stack->count && bases.size() < Protocol::MAX_LENT_ITEMS * 2; ++i) {
+					bases.push_back(entry.object->GetFormID());
+				}
+			}
+		}
+		return bases;
+	}
+
 	bool PowerArmorPreloadPending(RE::Actor* a_actor)
 	{
 		if (!a_actor || !a_actor->extraList) {
@@ -3952,7 +3999,18 @@ namespace Equipment
 			if (shown || late) {
 				static REL::Relocation<void (*)(RE::Actor*, std::int32_t)> step{ POWER_ARMOR_EXIT_STEP };
 				step(actor, 4);
-				REX::INFO("Equipment: climb {:08X}: exit stepped ({}): {}", climbWatch.actor, shown ? "the frame shown" : "the frame's 3D not back in time", ClimbStates(actor));
+				// The step's transfer (+98D8C0, ID 2219466) moves the pieces off the actor into the frame (+993880, ID 2219529),
+				// unequipping them, and leaves the frame's 3D bare until the task it queues for it (0x6A, through +C4B890, ID
+				// 2229293) runs that 3D's sync in the engine's next task drain: drawn in between, the stand-in stepped out of a
+				// bare frame for one frame. The sync is run here at once on the frame's 3D as the task runs it (no culling
+				// change); the task's own run then builds the same again.
+				const bool moved = frame && frame->Get3D() && PowerArmorState(actor) >= 5;
+				if (moved) {
+					static REL::Relocation<void (*)(RE::TESObjectREFR*, bool, void*, bool)> syncVisuals{ SYNC_FRAME_VISUALS };
+					syncVisuals(frame.get(), false, nullptr, false);
+				}
+				REX::INFO("Equipment: climb {:08X}: exit stepped ({}{}): {}", climbWatch.actor, shown ? "the frame shown" : "the frame's 3D not back in time",
+					moved ? ", its pieces drawn on it at once" : "", ClimbStates(actor));
 			}
 		}
 		// State 6: the exit's finish (+98B8C0, run by the engine's own update from state 5) left an actor at level 0 seated in

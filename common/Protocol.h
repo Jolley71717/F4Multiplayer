@@ -206,6 +206,8 @@ namespace Protocol
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
 	// 0.33.0: a game starting a load says so first (kReportLoading 207, kPlayerLoading 208: Loading), and its next state
 	// says it is back. New message ids only, no welcome bytes, no session layout change.
+	// Also in 0.33.0, the pieces on a power armor frame a game made and shares as a spawn go with it (kReportFrameKit 215,
+	// kFrameKit 216, FrameKit), so every copy shows the suit. New message ids only.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -361,7 +363,8 @@ namespace Protocol
 	//   207, 208  the loading notice (kReportLoading, kPlayerLoading)
 	//   209, 210  using what someone built (switches, built doors)
 	//   211-214   moving a body by hand, renumbered from its first 203-206
-	//   215       the next free value. The type is one byte, so 255 is the last.
+	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
+	//   217       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -442,6 +445,7 @@ namespace Protocol
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
+		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -530,6 +534,7 @@ namespace Protocol
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
+		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2784,6 +2789,25 @@ namespace Protocol
 		std::vector<ReturnedItem> items;
 
 		bool operator==(const FrameReturn&) const = default;
+	};
+
+	// The pieces on a power armor frame a game made at runtime and shares as a spawn (0.33.0, src/game/FrameKit.h). Up to
+	// 0.32 every copy of such a frame was placed empty. A frame's pieces stay each player's own loot (LootScope), and a
+	// spawn names only the frame's base, so the host's new frame stood bare in a friend's game until a stand-in climbed in.
+	// Now the owner's game sends what its frame holds (its pieces and core, as a loan's kit) once the spawn is granted, and
+	// again whenever that changes. Every other game puts copies of the pieces on its copy, never the core. The copies only
+	// show the suit. A copy of a friend's frame keeps our player out, its Transfer too (FriendFrame), so none of it can be
+	// taken. kReportFrameKit has playerId ignored (the server puts the sender's), and only the spawn's owner's word counts.
+	// kFrameKit names whose frame it is. The server keeps the latest kit with its spawn and tells it to a joiner after the
+	// spawn. Slots are numbered as a loan's (each once, below MAX_LENT_ITEMS) and mean nothing more here. Trailing bytes
+	// are let be, for fields a later version adds.
+	struct FrameKit
+	{
+		std::uint32_t         playerId = 0;
+		std::uint32_t         spawnId = 0;
+		std::vector<LentItem> kit;
+
+		bool operator==(const FrameKit&) const = default;
 	};
 
 	// playerId: whose clock it is (ignored client -> server).
@@ -8228,6 +8252,47 @@ namespace Protocol
 			msg.items.push_back(item);
 		}
 		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportFrameKit or kFrameKit. At most MAX_LENT_ITEMS items go, the rest are left off.
+	inline std::vector<std::uint8_t> Encode(const FrameKit& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.spawnId);
+		const auto count = (std::min)(a_msg.kit.size(), MAX_LENT_ITEMS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			detail::WriteLent(w, a_msg.kit[i]);
+		}
+		return w.Data();
+	}
+
+	// A spawn id and a kit of at most MAX_LENT_ITEMS whose slots are each named once. An empty kit is a frame with nothing on it.
+	inline std::optional<FrameKit> DecodeFrameKit(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		FrameKit msg;
+		msg.playerId = r.U32();
+		msg.spawnId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_LENT_ITEMS || !IsSpawnRef(msg.spawnId)) {
+			return std::nullopt;
+		}
+		std::uint32_t slots = 0;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			auto item = detail::ReadLent(r);
+			if (!item || (slots & (1u << item->slot)) != 0) {
+				return std::nullopt;
+			}
+			slots |= 1u << item->slot;
+			msg.kit.push_back(std::move(*item));
+		}
+		if (!r.Ok()) {
 			return std::nullopt;
 		}
 		return msg;

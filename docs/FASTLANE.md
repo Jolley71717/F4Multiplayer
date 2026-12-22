@@ -67,7 +67,7 @@ project's own.
 | `expect exit bot:<name> <code>` | waits for the bot to end, with that exit code |
 
 A source is `game` (the game's F4Multiplayer.log), `server`, or `bot:<name>` (its output). A step's window is what a
-source wrote after the step began. A `<ref>` is a form id in hex, a `$NAME`, or `name:<text>` (the nearest loaded
+source wrote after the step began. The first step's window also holds what was written as the game joined. A `<ref>` is a form id in hex, a `$NAME`, or `name:<text>` (the nearest loaded
 reference whose base's name holds it; references keep no editor id at run time, so an editor id can't name one).
 
 ### Judged from the engine, logs as a fallback
@@ -101,6 +101,13 @@ a circle. The file is one sample a line (`bot/Replay.h`):
 A line may stop after z. The fields it leaves out keep the line before's. The bot sends, at its own 30 Hz, the newest
 sample whose time has come. `--replay-offset 1` moves the whole path so it starts at `--x --y --z`, so a path recorded
 anywhere plays where the game stands.
+
+## Scenarios
+
+| Scenario | What it checks | Where to stand |
+|---|---|---|
+| `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
+| `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
 
 ## Follow-ups
 

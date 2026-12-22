@@ -1,0 +1,183 @@
+# 1005.plan: the rig recipe of the pull request "Companions: a refused recruit gives the previous companion back, and a
+# waiting companion stays its owner's". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1005
+# Both games in Valentine's office in Diamond City, as 1004.plan has them.
+#   1. The friend (the VM) takes on Nick, the host takes on Piper, then the friend recruits Piper too: the game's
+#      recruit lets the friend's Nick go first, the server refuses the recruit (Piper is the host's), the friend's Piper
+#      is dismissed, and Nick is recruited again in the friend's game, ours again at the server.
+#   2. The host takes on Nick and tells him to wait, and goes out through the office's door. The host's game keeps Nick,
+#      unloaded there, as its own to run and says him standing. In the friend's game, still in the office, his copy stays
+#      the host's and mirrored, and never runs its own AI. The friend talks to him and then punches him (real press and
+#      clicks), and he stays the host's (whether the punches hurt him is watched, not judged). Then the host tells him to follow
+#      from outside: let go.
+# Set-up by console or the dev channel, said so: both players in god mode (dev god), Nick (00002F25) and
+# Piper (00002F1F) enabled and moved to each player by console (moveto) in both games,
+# as npc-power-armor-hold.sh does. The recruits, the wait, the follow and the dismissals are the console's calls of the
+# game's own FollowersScript functions (SetCompanion, FollowerWait, FollowerFollow, DismissCompanion), the ones their
+# replies run: the rig's dialogue replies are not reliable to script (1004.plan). The recruit of Piper in step 1 is
+# SetCompanion with the dismiss message on (1 1 0), as a reply has it, so the switch runs its message as in play. The
+# rig's worlds own no settlement, so no settlement list opens; a message box it shows is closed by Enter (the rig's
+# own close of a box, state.sh). The host's walk to the door is real (walkto.sh, the pad), and the door is opened by a
+# real press of the pad's A while the host faces it (turnto), as 1004.plan does.
+
+title  Companions: a refused recruit gives the previous companion back, and a waiting companion stays with its owner
+pr     1005
+cell   DmndValentines01
+restore latest
+timeline both 'Companions: |NpcSync: .*00002F25|00002F25|00002F1F'
+
+# ---- 0. set-up ----------------------------------------------------------------------------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin
+need host companions 'aliases empty' -- the host has no companion
+need vm companions 'aliases empty' -- nor the friend
+dc host god on
+dc vm god on
+dc host console '00002F25.enable' -- Nick, in both games (set-up)
+dc vm console '00002F25.enable'
+dc host console '00002F1F.enable' -- Piper, in both games (set-up)
+dc vm console '00002F1F.enable'
+wait 2
+dc host console '00002F1F.moveto player' -- Piper brought to each player (set-up)
+dc vm console '00002F1F.moveto player'
+dc host console '00002F25.moveto player' -- and Nick: his placed ref is not in the office (1004.plan's first run found him elsewhere)
+dc vm console '00002F25.moveto player'
+wait 3
+set VCELL vm status 'cell=([0-9A-F]{8}) '
+need vm 'refinfo 00002F25' 'cell=$VCELL 3d=true deleted=false disabled=false' -- set-up: Nick stands loaded in the friend's own cell
+set HCELL host status 'cell=([0-9A-F]{8}) '
+need host 'refinfo 00002F25' 'cell=$HCELL 3d=true deleted=false disabled=false' -- and in the host's
+
+# ---- 1. the friend's refused recruit gives Nick back ----------------------------------------------------------------------------
+step restore
+dc vm console 'cqf Followers "FollowersScript.SetCompanion" 00002F25 1 1 1' -- the friend takes on Nick
+until vm companions 'Companion=00002F25 .* ours=true' 5 -- set-up: the friend's alias holds Nick
+wait 2
+enduntil
+waitfor vm 'Companions: 00002F25 \(.*\) is ours' 20
+dc host console 'cqf Followers "FollowersScript.SetCompanion" 00002F1F 1 1 1' -- the host takes on Piper
+until host companions 'Companion=00002F1F .* ours=true' 5 -- set-up: the host's alias holds Piper
+wait 2
+enduntil
+waitfor host 'Companions: 00002F1F \(.*\) is ours' 20
+waitfor vm 'Companions: 00002F1F \(.*\) is player [0-9]+.s' 20
+wait 2
+dc vm console 'cqf Followers "FollowersScript.SetCompanion" 00002F1F 1 1 0' -- the friend recruits Piper too: the switch
+waitfor vm 'Companions: our aliases let go of 00002F25' 20
+waitfor vm 'Companions: 00002F1F \(.*\) is player [0-9]+.s.*our recruit is refused' 20
+wait 3
+dc vm key 0x0D 60 -- Enter, closing the switch's dismiss message if it is a box
+waitfor vm 'Companions: dismissing 00002F1F' 30
+waitfor vm 'Companions: our aliases let go of 00002F1F' 30
+waitfor vm 'Companions: 00002F25 \(.*\) recruited again by Actor.SetCompanion: our recruit of 00002F1F' 20
+waitfor vm 'Companions: the VM ran Actor.SetCompanion for 00002F25' 20
+expect vm has 'Companions: our aliases hold 00002F25' -- the aliases may take him just before the VM's SetCompanion line (half a second apart on the rig), so looked for in the whole step, not after it
+expect vm has 'Companions: 00002F25 \(.*\) is ours' -- like the aliases' line, it can come just before the VM's SetCompanion line (02:44:46.796 then 02:44:47.248 on the rig), so looked for in the whole step
+dc vm companions
+expect reply 'Companion=00002F25 .*ours=true' -- the friend has Nick back
+expect reply 'restores=1/1/0' -- one due, one called, none dropped
+dc host companions
+expect reply 'Companion=00002F1F .*ours=true' -- the host keeps Piper
+expect vm none 'Companions: the VM cancelled' -- none of ours cancelled
+expect vm none 'no companion recruited again' -- not dropped
+
+# ---- 2. clear: both let their companions go -------------------------------------------------------------------------------------
+step clear
+dc vm console 'cqf Followers "FollowersScript.DismissCompanion" 00002F25 0 1' -- the friend lets Nick go (quiet)
+waitfor host 'Companions: 00002F25 \(.*\) is free' 20
+dc host console 'cqf Followers "FollowersScript.DismissCompanion" 00002F1F 0 1' -- the host lets Piper go (quiet)
+waitfor vm 'Companions: 00002F1F \(.*\) is free' 20
+need host companions 'aliases empty'
+need vm companions 'aliases empty'
+
+# ---- 3. the host's Nick waits in the office while the host goes out ------------------------------------------------------------
+step wait
+dc host console 'cqf Followers "FollowersScript.SetCompanion" 00002F25 1 1 1' -- the host takes on Nick
+until host companions 'Companion=00002F25 .* ours=true' 5 -- set-up: the host's alias holds Nick
+wait 2
+enduntil
+waitfor host 'Companions: 00002F25 \(.*\) is ours' 20
+waitfor vm 'Companions: 00002F25 \(.*\) is player [0-9]+.s' 20
+wait 5
+dc host mirror 00002F25
+expect reply 'owned=true' -- the host's game runs him
+report host 'which our game runs, is our companion now: claimed as one'
+dc host console 'cqf Followers "FollowersScript.FollowerWait" 00002F25' -- the host tells him to wait
+wait 3
+walkto host 000022CB 0.8 120 60
+dc host pad stick l 0 0 300
+wait 2
+until host status 'interior=false' 3
+dc host turnto 000022CB 300 aim
+wait 1
+dc host pad button a -- a real press at the office's door
+wait 10
+enduntil
+dc host pad unplug
+waitfor host 'NpcSync: our companion 00002F25 waits where our player left it' 30
+wait 30
+dc host mirror 00002F25
+expect reply 'owned=true' -- still the host's to run, unloaded there
+dc vm mirror 00002F25
+expect reply 'owner=[1-9][0-9]* owned=false mirror=true' -- the friend's copy is the host's, mirrored
+expect vm none 'NpcSync: 00002F25 runs its own AI here' -- the friend's copy never ran its own AI
+expect host none 'NpcSync: our companion 00002F25, kept waiting while unloaded, no longer waits' -- kept the whole time
+dc host 'net status'
+expect reply 'waitingKept=[1-9]'
+# (b) the friend talks to him while he waits unloaded in the host's game: the friend's talk can't take him over
+walkto vm 00002F25 0.8 100 60 -- the friend walks up to Nick first (14:45 run: from where it stood the crosshair found nothing)
+dc vm pad stick l 0 0 300
+wait 1
+until vm 'controls' 'pick=00002F25' 10 -- set-up check: the crosshair is on Nick, not the office door beside him (14:02 run: the press opened 000022CB)
+dc vm turnto 00002F25 300 aim
+wait 1
+enduntil
+wait 1
+dc vm pad button a -- the friend's real press on Nick (talk)
+wait 4
+report vm 'NpcSync: (not )?talking to 00002F25'
+dc vm dialogue
+dc vm pad button b -- the friend backs out of what the press opened
+wait 2
+dc vm pad unplug
+wait 3
+dc vm mirror 00002F25
+expect reply 'owner=[1-9][0-9]* owned=false mirror=true' -- after the friend's talk, still the host's
+dc host mirror 00002F25
+expect reply 'owned=true' -- the host's game still runs him
+# (a) the friend hits him (fists, real clicks): does the damage land on a companion kept by a game that has him unloaded,
+# and does he stay the host's? Watched, not judged. A hit that leaves him stuck or unhurt is a follow-up, not this PR's fail
+dc vm flags 00002F25
+dc vm draw on
+wait 2
+repeat 3
+dc vm turnto 00002F25 300 aim
+dc vm click 80 -- the friend's real punch
+wait 1
+endrepeat
+wait 2
+dc vm flags 00002F25
+report vm 'NpcSync: .*00002F25'
+report host 'NpcSync: .*00002F25|CombatReactions: .*00002F25'
+dc vm draw off
+dc vm mirror 00002F25
+expect reply 'owner=[1-9][0-9]* owned=false mirror=true' -- after the friend's punches, still the host's
+dc host mirror 00002F25
+expect reply 'owned=true' -- the host's game still runs him
+expect host none 'NpcSync: our companion 00002F25, kept waiting while unloaded, no longer waits' -- kept through the talk and the punches
+
+# ---- 4. told to follow from outside: let go ------------------------------------------------------------------------------------
+step follow
+dc host console 'cqf Followers "FollowersScript.FollowerFollow" 00002F25' -- the host calls him along
+waitfor host 'NpcSync: our companion 00002F25, kept waiting while unloaded, no longer waits here' 20
+report vm 'NpcSync: .*00002F25'
+dc host console 'cqf Followers "FollowersScript.DismissCompanion" 00002F25 0 1' -- the host lets him go (quiet)
+waitfor vm 'Companions: 00002F25 \(.*\) is free' 30
+dc host god off
+dc vm god off
+
+final
+expect both none 'Companions: .* still in our aliases after' -- no dismissal given up on
+expect both none 'Companions: the VM cancelled' -- none of ours cancelled
+report both 'Companions: .*recruited again|no companion recruited again'
+report both 'NpcSync: our companion'

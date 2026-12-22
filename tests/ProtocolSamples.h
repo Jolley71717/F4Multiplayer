@@ -492,6 +492,13 @@ namespace ProtocolSamples
 			lent.kit.push_back(LentItem{ .slot = 7, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameLending", Encode(lent, type), D(DecodeFrameLending) });
 		}
+		for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+			FrameKit kit{ 3, RUNTIME_REF, {} };
+			kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 1, .mods = { { 0x0018ADA6, 0, 1 }, { REF_B, 1, 0 } }, .health = 0.5f });
+			kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154AC5, .health = 1.0f, .name = "Old Faithful" });
+			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
+			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
+		}
 		for (const auto type : { MT::kReturnFrame, MT::kFrameReturned }) {
 			s.push_back({ "FrameReturn", Encode(FrameReturn{ 2, 3, RUNTIME_REF, false, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, { { 0, true, 0.25f }, { 3, false, -1.0f }, { 7, true, 0.0f } } }, type), D(DecodeFrameReturn) });
 		}
@@ -570,6 +577,7 @@ namespace ProtocolSamples
 		case MT::kBorrowFrame:
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
+		case MT::kReportFrameKit:
 		case MT::kWelcome:
 		case MT::kChallenge:
 		case MT::kJoinWait:
@@ -673,6 +681,7 @@ namespace ProtocolSamples
 		case MT::kLoanAsked:
 		case MT::kFrameLent:
 		case MT::kFrameReturned:
+		case MT::kFrameKit:
 			return true;
 		}
 		return false;

@@ -171,6 +171,12 @@ namespace Trace::Probes
 	//   Only when the flag changed, it performs ActionSwimStart_DO or ActionSwimStop_DO (+32172A8, +32172E0) with the action
 	//   data Actor_PerformAction builds; called by the water step of Actor's update (+C648A0: +C656F2, +C6591E, +C65CBF)
 	//   and by +D584CB.
+	// - VM_DispatchMethodCall: the VM's DispatchMethodCall on a script object, IVirtualMachine slot 0x2D in VirtualMachine's
+	//   vtable (+28FB520), +211D030 (2315168): a 29-byte thunk that passes a false flag on to +2129210 (2315262), the queued
+	//   call itself. Probed at the thunk, not at +2129210, which the VM's SendEvent (slot 0x2B, +211C500) also calls for every
+	//   script an event reaches. A native or a plugin queues a method this way (Papyrus.h's CallOn and CallMethod); the
+	//   thunk's only references are data (the slot at +28FB688, and +40B9FA8), none a jump into it. Counted, not ordered.
+	//   sub rsp,38h; mov rax,[rsp+60h] (9 bytes: the stub runs the stack read at the caller's rsp).
 	// - Actor_Subgraph_CB3560 +CB3560 (2230557), Actor_WeaponSubgraph_CB37A0 +CB37A0 (2230558): (actor, bool): the actor's
 	//   graph and weapon subgraph steps (AIProcess_IsWeaponSubgraphFinishedLoading in the second). push rbp; push rbx;
 	//   push rdi; lea rbp,[rsp-47h].
@@ -206,6 +212,11 @@ namespace Trace::Probes
 	//   while the sky has no weather). The cell change's pick runs on the thread that moves the player into the cell,
 	//   since PlayerCharacter::SetParentCell (+D5C4D0, 2232940) sends the event. On a walk over a cell's edge the rig
 	//   counted it off the main thread. Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
+	// - TESObjectREFR_SetDelete +4FAAE0 (2200787): (reference, bool): TESForm's SetDelete (slot 0x28) in the vtables of
+	//   TESObjectREFR, Hazard, Explosion and the projectiles; Actor's own (+C81450) calls it first. ObjectReference.Delete's
+	//   native (+11546B0, 2253403) calls the slot, as does the plugin's deletion of a copy (WorkshopSync's Bury). Direct
+	//   callers +2FEF35, +B9C2C9, +C81460; nothing jumps inside its first bytes. Counted, not ordered (a projectile goes
+	//   through it). Tag: the reference; extra: deleted or not. push rsi; push rdi; sub rsp,78h (7 bytes).
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
 	// - Console_RunQueuedCommands +1036880 (2248538): the console queue's walk, once a frame from Main::OnIdle's call at
@@ -335,6 +346,7 @@ namespace Trace::Probes
 		Entry("Actor_ApplyMovementDelta", 2230460, 0xCAB070, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, true, false, "an actor's movement applied"),
 		Entry("Actor_SetPosition", 2229706, 0xC60B50, { 0x40, 0x53, 0x56, 0x48, 0x83, 0xEC, 0x28 }, RCX_FORM, NONE, true, false, "an actor placed"),
 		Entry("Actor_Swim", 2230399, 0xCA5F90, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's swimming set or cleared"),
+		Entry("VM_DispatchMethodCall", 2315168, 0x211D030, { 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x44, 0x24, 0x60 }, NONE, NONE, false, false, "a method call on a script object queued in the VM"),
 		Entry("Actor_Subgraph_CB3560", 2230557, 0xCB3560, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's graph step"),
 		Entry("Actor_WeaponSubgraph_CB37A0", 2230558, 0xCB37A0, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's weapon subgraph step"),
 		Entry("Actor_PerformAction", 2231177, 0xCD6C60, { 0x40, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00 }, RCX_FORM, Arg{ From::kRdx, As::kForm }, true, true,
@@ -350,6 +362,7 @@ namespace Trace::Probes
 		Entry("Sky_SetWeather", 2208859, 0x6BFB60, { 0x48, 0x83, 0x79, 0x48, 0x00 }, RDX_FORM, R8_INT, false, true, "the sky's weather set or changed to (tag: the weather; extra: forced)"),
 		Entry("Regions_Pick_DA6DD0", 2233969, 0xDA6DD0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, false, true,
 			"the regions over a position picked, the weather region among them (tag: the cell)"),
+		Entry("TESObjectREFR_SetDelete", 2200787, 0x4FAAE0, { 0x40, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x78 }, RCX_FORM, RDX_INT, false, false, "a reference marked deleted or not (extra: which)"),
 		Entry("Budget_AddObject", 2195107, 0x3903E0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object added"),
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
 		Entry("Console_RunQueuedCommands", 2248538, 0x1036880, { 0x48, 0x8B, 0xC4, 0x48, 0x81, 0xEC, 0x78, 0x04, 0x00, 0x00 }, NONE, NONE, false, true,
