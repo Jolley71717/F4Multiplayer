@@ -5,19 +5,21 @@
 # park's, then the friend the first park's, then the host the second's, and both games must hold all three with their
 # objectives closed.
 # Set-up by console, said so: the quest is started and its flags' stages are set by console, standing for the flagpoles
-# (their script sets the stage). Needs a host whose session shares the story (sStory = shared), read first.
+# (their script sets the stage). The quest is shared only with the host's sQuests = safe ("More quests" in F1). With the default
+# each player raises their own flags. So this plan sets it before the games start, and runs by itself (joinplans.sh refuses it).
 
 title  QuestSync: a friend's goal done after a later-numbered one here is taken (the Grand Tour's flags)
 pr     1112
 cell   SanctuaryExt
 restore latest
+hostini sQuests safe
 newsession -- the plan counts on quests no earlier run has touched
 timeline both 'QuestSync: .*DLC04MQ03'
 
 step set-up
 need vm 'net status' 'status=joined' rejoin
 set Q host 'quests edid:DLC04MQ03' '([0-9A-F]{8}) DLC04MQ03 '
-need host 'stages $Q' 'shared=story ' -- the session knows it as a story quest
+need host 'stages $Q' 'shared=safe \(shared with the story' -- the session shares it
 dc host console setstage $Q 10 -- set-up: the quest handed out, all five goals shown
 until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*10(,| )' 30 -- the friend's game has it too
 wait 2
