@@ -4601,12 +4601,14 @@ was skipped for a player who was no longer near, or who joined after it. tools/q
 (HOLDS) from the scripts, and names every such stage that nothing gives back. Three rules:
 
 - Where the taking stage is done here, the giving one is set, live or caught up, near or far (`Situation::gives`). None
-  of the giving stages moves the player. A player who joins again already stuck is freed by the session's stage.
+  of the giving stages moves the player. A player who joins again already stuck is freed by the session's stage, even with later stages of the
+  quest done here already (IsSettled).
 - When no friend's stage will come, the game sets it itself: after 60 s of play with nobody left who took them
   (`NOBODY_FOR`; a friend who connects again within that has not left, told by name since their id is new), after 4 min
   with that friend still here (`AT_MOST`), or, for controls found taken (after a load, or by the player's own scene),
   after 60 s in which the scene that gives them back doesn't play, 10 min if it does. Only while the player's movement is
-  off. It isn't reported, since the friend may still be in the scene.
+  off. It isn't reported, since the friend may still be in the scene, and neither is what its script goes on to set
+  (MS17 175 opens Covenant's gate, 180) until the friend's own giving stage has come, or for 5 min (HeldControls::Early).
 - A stage that takes and is never followed by a giving one is the player's own (kOwn): MS02 17, whose script's UnFreeze
   nothing calls. So is BoS202 30, which makes the vertibird's passenger a ghost without fast travel until their own
   flight ends: a friend who followed by the teleport key has no flight to end it.

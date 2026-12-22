@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/StageLog.h"
 #include "game/StageRules.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -131,5 +133,67 @@ namespace HeldControls
 
 		std::array<std::optional<Held>, std::size(StageRules::HOLDS)> held{};
 		std::optional<Clock::time_point>                              last;
+	};
+
+	// After this game gave the controls back before the friend's did, their scene may still run in their game. The giving
+	// stage isn't reported, but what its script starts goes on here: MS17 175 plays the scene that opens Covenant's gate,
+	// whose 180 would come to the friend in the middle of their test and open the town. So the quest's stages done here
+	// wait to be reported until the friend's own giving stage has come, and for no longer than QUIET_FOR (they left, or never
+	// finish it). None is lost: they are all reported then, and the friend's giving stage, done here already, sets nothing.
+	class Early
+	{
+	public:
+		static constexpr auto QUIET_FOR = std::chrono::minutes(5);
+
+		void Began(std::uint32_t a_quest, std::uint16_t a_gives, Clock::time_point a_now) { quests[a_quest] = Kept{ a_gives, a_now, {}, false }; }
+
+		// A friend's stage came, whether or not it is set here.
+		void Came(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (const auto it = quests.find(a_quest); it != quests.end() && it->second.gives == a_stage) {
+				it->second.over = true;
+			}
+		}
+
+		// Whether stages kept for a_quest are to be reported now, though none is new.
+		[[nodiscard]] bool Due(std::uint32_t a_quest, Clock::time_point a_now) const
+		{
+			const auto it = quests.find(a_quest);
+			return it != quests.end() && !it->second.stages.empty() && Over(it->second, a_now);
+		}
+
+		// The stages newly done here, a_fresh, about to be reported: kept (none returned) while the friend's scene may run,
+		// else all of them with those kept before, ascending.
+		StageLog::Stages Report(std::uint32_t a_quest, StageLog::Stages a_fresh, Clock::time_point a_now)
+		{
+			const auto it = quests.find(a_quest);
+			if (it == quests.end()) {
+				return a_fresh;
+			}
+			for (const auto stage : a_fresh) {
+				StageLog::Insert(it->second.stages, stage);
+			}
+			if (!Over(it->second, a_now)) {
+				return {};
+			}
+			auto stages = std::move(it->second.stages);
+			quests.erase(it);
+			return stages;
+		}
+
+		void Clear() { quests.clear(); }
+
+	private:
+		struct Kept
+		{
+			std::uint16_t     gives = 0;
+			Clock::time_point since{};
+			StageLog::Stages  stages;
+			bool              over = false;
+		};
+
+		static bool Over(const Kept& a_kept, Clock::time_point a_now) { return a_kept.over || a_now - a_kept.since >= QUIET_FOR; }
+
+		std::map<std::uint32_t, Kept> quests;
 	};
 }

@@ -222,6 +222,7 @@ namespace QuestSync
 		};
 		std::optional<Locked>                            locked;
 		HeldControls::Watch                              heldControls;  // the controls a friend's stage took here, until they are given back (StageRules::HOLDS)
+		HeldControls::Early                              givenEarly;    // ... and given back here before the friend's own: what follows isn't reported yet
 		std::unordered_set<std::uint64_t>                lockWaitLogged;  // lock stages logged as waiting for their release
 		std::unordered_set<std::uint64_t>                openingWaitLogged;  // stages logged as waiting for the opening to end
 		std::unordered_set<std::uint64_t>                trapWaitLogged;     // stages logged as waiting for the player to leave a trap's cells (StageRules::TRAPS)
@@ -1080,6 +1081,12 @@ namespace QuestSync
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			if (!quest) {
 				return true;
+			}
+			// What gives back what a stage took here is never passed: later stages may have come first (it was skipped, HOLDS).
+			const auto file = FileOf(quest);
+			const auto hold = file ? StageRules::HoldGiving(*file, a_quest & 0x00FFFFFF, a_stage) : nullptr;
+			if (hold && QuestStageLayout::IsStageDone(quest, hold->takes)) {
+				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
 			if (Unordered(quest) || WentBack(quest, a_stage)) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
@@ -3153,6 +3160,7 @@ namespace QuestSync
 					quest->GetFormID(), name ? name : "", row.takes, back.from.empty() ? "in this game or before the last load" : "a friend's",
 					std::chrono::duration_cast<std::chrono::seconds>(back.played).count(), back.gone ? "nobody is left to" : "the friend is still here", row.gives);
 				SetStageHere(quest, row.gives);
+				givenEarly.Began(quest->GetFormID(), row.gives, a_now);
 				++released;
 				Hud::Notify(Text::Get("quest.controls_back"));
 			}
@@ -3661,6 +3669,7 @@ namespace QuestSync
 		if (!Config::Get().syncQuests) {
 			return;
 		}
+		givenEarly.Came(a_stage.quest, a_stage.stage);
 		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest);
 		// A side quest whose targets each game picks itself (an older game's report, or a session file's from before).
 		if (quest && Official::IsOfficialForm(quest) && PerGame(quest)) {
@@ -4059,7 +4068,7 @@ namespace QuestSync
 						RenewBodies(quest, *companionFile, stage);  // her own play's new body: what we kept of her old one goes
 					}
 				}
-			} else if (!unstarted.Has(id)) {
+			} else if (!unstarted.Has(id) && !givenEarly.Due(id, now)) {
 				continue;
 			}
 			// Only of quests this player has started: the game moves some quests along in the background,
@@ -4089,6 +4098,8 @@ namespace QuestSync
 				continue;
 			}
 			fresh = unstarted.Take(id, std::move(fresh), now);
+			// Controls given back here while the friend's scene may still run (HeldControls::Early): not yet.
+			fresh = givenEarly.Report(id, std::move(fresh), now);
 			for (const auto stage : fresh) {
 				if (IsOpeningStage(quest, stage)) {
 					continue;  // the opening is every player's own: a stage of it done here (the vault's 110 outside) isn't reported
@@ -4299,6 +4310,7 @@ namespace QuestSync
 		hostilityMade.clear();  // the loaded save's factions say what holds (AlreadyEnemy); a call made after it was saved is made again
 		hostileCallTries.clear();
 		heldControls.Clear();  // ... and what is still taken in it is found again (GiveControlsBack)
+		givenEarly.Clear();
 		locked.reset();  // the save says whether the player has their controls (waiting.Clear drops the queue's)
 		outgoing.Clear();  // progress of the game before the load
 		startedHere.clear();

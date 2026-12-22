@@ -114,7 +114,7 @@ TEST("held controls: what gives them back is set wherever the taking stage is do
 		const auto rule = StageRules::Find(static_cast<File>(row.file), row.quest, row.gives);
 		for (const bool live : { true, false }) {
 			for (const bool nearFriend : { true, false }) {
-				CHECK(StageRules::Judge(rule, { .sharedStory = true, .live = live, .nearFriend = nearFriend, .followable = live, .gives = true }) == Verdict::kSet);
+				CHECK(StageRules::Judge(rule, { .sharedStory = true, .live = live, .nearFriend = nearFriend, .gives = true, .followable = live }) == Verdict::kSet);
 				CHECK(StageRules::Judge(rule, { .sharedStory = true, .live = live, .nearFriend = nearFriend, .held = true, .gives = true }) == Verdict::kSet);
 			}
 		}
@@ -275,4 +275,56 @@ TEST("held controls: Show No Mercy's flight makes only its own passenger a ghost
 	game.taken = true;
 	game.Play(30min);
 	CHECK(game.gave.empty());
+}
+
+TEST("held controls: three players, the held one freed early: the friend's scene goes on to its own end, and the third hears of nothing before it")
+{
+	// Ann is in her test (MS17 150) and takes longer than AT_MOST; Ben is held beside her; Cat is far. Ben's game gives his
+	// controls back (175), whose script plays the gate's scene, which sets 180 there about 10 s later (longer than the 3 s in
+	// which a script's reaction isn't reported). What Ben's game reports goes to the others at once.
+	Game ben;
+	ben.session = { { 1, "Ann" }, { 3, "Cat" } };
+	HeldControls::Early early;
+	std::vector<std::uint16_t> reported;
+	const auto report = [&](StageLog::Stages a_fresh) {
+		for (const auto stage : early.Report(MS17, std::move(a_fresh), ben.now)) {
+			reported.push_back(stage);
+		}
+	};
+	CHECK(ben.Hear(File::kFallout4, MS17, 150, 1, true, true) == Verdict::kSet);
+	ben.Play(HeldControls::AT_MOST + 1s);
+	REQUIRE(ben.gave.size() == 1);
+	early.Began(MS17, 175, ben.now);
+	ben.Play(10s);
+	ben.Set(File::kFallout4, MS17, 180);
+	report({ 180 });
+	CHECK(reported.empty());
+	ben.Play(60s);
+	CHECK(!early.Due(MS17, ben.now));
+	early.Came(MS17, 160);  // a stage of hers on the way is not the end of it
+	CHECK(!early.Due(MS17, ben.now));
+	// Another quest's stages go as ever.
+	CHECK((early.Report(MS19, { 80 }, ben.now) == StageLog::Stages{ 80 }));
+	// Her test ends: her own 175 comes, is done here already and sets nothing again, and what waited is reported.
+	early.Came(MS17, 175);
+	CHECK(early.Due(MS17, ben.now));
+	report({});
+	CHECK((reported == std::vector<std::uint16_t>{ 180 }));
+	CHECK(ben.gave.size() == 1);
+	CHECK(!ben.taken);
+	// From then on Ben's own progress is reported at once.
+	report({ 200 });
+	CHECK((reported == std::vector<std::uint16_t>{ 180, 200 }));
+}
+
+TEST("held controls: freed early, and the friend never finishes: what waited is reported after a while, none lost")
+{
+	HeldControls::Early early;
+	early.Began(DLC03MQ03, 220, START);
+	CHECK(early.Report(DLC03MQ03, { 300 }, START + 7s).empty());
+	CHECK(early.Report(DLC03MQ03, { 250 }, START + 60s).empty());
+	CHECK(!early.Due(DLC03MQ03, START + HeldControls::Early::QUIET_FOR - 1s));
+	CHECK(early.Due(DLC03MQ03, START + HeldControls::Early::QUIET_FOR));
+	CHECK((early.Report(DLC03MQ03, {}, START + HeldControls::Early::QUIET_FOR) == StageLog::Stages{ 250, 300 }));
+	CHECK(!early.Due(DLC03MQ03, START + 1h));
 }
