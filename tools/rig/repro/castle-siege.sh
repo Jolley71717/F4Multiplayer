@@ -45,6 +45,7 @@ LOOK=${LOOK:-90}                     # s, the first part of the fight, nobody ki
 AWAY_MIN=${AWAY_MIN:-5}              # the friend's own defenders to be put away before the fight (rig, 2026-12-21: its 10 made 6)
 NEAR=7800; FAR=8600                  # units from the workbench: surely in the marker's reach (8192), and surely out of it
 CASTLE_BENCH=00066EB6
+SIEGE_RAIDER=${SIEGE_RAIDER:-001AE38D}  # a plain raider
 # The Castle's own creatures, which Taking Independence has the player clear, its queen among them
 MIRELURKS="0012BAB8 0012BABA 0012BABB 0012BAC2 0012BAC3 0012BAC8 0012BAD1 0012BAD2 0012BADA 0012BAED 0012BAF3 0012BAF5 001184F1"
 # and the egg clutches that hatch when someone comes near (base 0016579B)
@@ -116,7 +117,19 @@ if [ "$1" = garrison ]; then
 	AWAY0=$(away settlersPutAway); WAITS0=$(away settlersWaits); TEMP0=$(away settlersTemporary)
 	THEIRS0=$(field "$(dc host 'net status')" settlersTheirs)
 	rmark host quest; rmark vm quest
-	start_siege host; start_siege vm
+	start_siege host
+	# The garrison appears out of the mirelurks' sight, so its men are calm and put away within seconds (rig, 2026-12-22, two runs).
+	# The friend stands there among raiders when its own men appear: seen from near and in a fight, they have to wait.
+	D=""
+	_garrison() { D=$(rsince host quest | grep -E "Spawns: sharing [0-9A-F]{8} .*our settler of workbench $CASTLE_BENCH" | sed -E 's/.*sharing ([0-9A-F]{8}).*/\1/' | tail -1); [ -n "$D" ] && [ -n "$(field "$(info host "$D")" z)" ]; }
+	scene_live "the host has its own garrison" 60 _garrison
+	at=$(info host "$D")
+	for a in x y z; do dc vm "console player.setpos $a $(field "$at" $a)" >/dev/null; done; sleep 3
+	foes=$(dc vm "spawnenemies $SIEGE_RAIDER 5 400" | grep -oE 'ids=[^ ]*' | cut -d= -f2 | tr ',' ' ')
+	[ -n "$foes" ] || verdict VOID "no raider could be made beside the VM's player"
+	for a in $foes; do dc vm "console $a.modav health 3000" >/dev/null; done
+	say "set-up: the VM put where the host's garrison is ($D, now $(pos_of vm), console setpos), $(wc -w <<<"$foes") raiders made round it (dev spawnenemies, 3000 health more by console)"
+	start_siege vm
 	say "set-up: the siege started by console (startquest $QUEST, setstage 70) in both, the host's first"
 	# The VM's own defenders by its log, whatever became of each: put away, waiting for it, or shared as a settler of the Castle
 	went() { rsince vm quest | sed -nE "s/.*our settler ([0-9A-F]{8}) .*at workbench $CASTLE_BENCH is put away for the session.*/\1/p" | sort -u; }
@@ -133,20 +146,23 @@ if [ "$1" = garrison ]; then
 	sleep "$SETTLE"   # the fight as it is, nobody touched
 	say "[garrison] $SETTLE s into the fight: $(went | wc -l) of the VM's defenders put away, $(waited | wc -l) kept from the session while they waited ($(fought | wc -l) of them in a fight), $(busy) looks found one busy, $(shares | wc -l) shared"
 	calm_castle || verdict VOID "enemies are still at the Castle after 40 looks: host $(seen host | head -2 | cut -c1-90), vm $(seen vm | head -2 | cut -c1-90)"
-	_gone() { [ $(($(away settlersPutAway) - AWAY0)) -ge "$AWAY_MIN" ] && [ -z "$(comm -23 <(waited) <(went))" ]; }
+	# A defender the raiders killed while it waited is no longer one of a garrison: dead by the game, or by its log once the body is gone
+	fell() { local r; for r in $(comm -23 <(waited) <(went)); do { dead vm "$r" || rsince vm quest | grep -qE "DeathDrops: $r dropped .* as it died"; } && echo "$r"; done; }
+	stays() { comm -23 <(comm -23 <(waited) <(went)) <(fell); }
+	_gone() { [ $(($(away settlersPutAway) - AWAY0 + $(fell | wc -l))) -ge "$AWAY_MIN" ] && [ -z "$(stays)" ]; }
 	wait_for "$((SETTLE * 2))" _gone
-	got=$(($(away settlersPutAway) - AWAY0)); temp=$(($(away settlersTemporary) - TEMP0)); left=$(comm -23 <(waited) <(went) | wc -l); looks=$(busy); kept=$(waited | wc -l); fights=$(fought | wc -l)
+	got=$(($(away settlersPutAway) - AWAY0)); temp=$(($(away settlersTemporary) - TEMP0)); left=$(stays | wc -l); lost=$(fell | wc -l); looks=$(busy); kept=$(waited | wc -l); fights=$(fought | wc -l)
 	kept_shared=$(shares | awk 'NR == FNR { g[$1] = 1; next } !($2 in g)' <(let_go; echo -) -); theirs=$(field "$(dc host 'net status')" settlersTheirs)
 	n=$(grep -c . <<<"$kept_shared"); on_host=0
 	for id in $(awk '{ print $2 }' <<<"$kept_shared"); do [ "$(count_since host quest "Spawns: player [0-9]+ shares $id ")" != 0 ] && on_host=$((on_host + 1)); done
-	say "[garrison] the fight over: $got of the VM's defenders put away, $left still waiting, $temp temporary; $kept kept from the session, $fights of them seen in a fight, $(let_go | wc -l) shared and let go again, $n left shared ($on_host of them told to the host); the host's book holds ${theirs:-?} settlers of the VM's"
+	say "[garrison] the fight over: $got of the VM's defenders put away, $lost killed while they waited, $left still waiting, $temp temporary; $kept kept from the session, $fights of them seen in a fight, $(let_go | wc -l) shared and let go again, $n left shared ($on_host of them told to the host); the host's book holds ${theirs:-?} settlers of the VM's"
 	rkeep host castle-garrison; rkeep vm castle-garrison
 	[ "$n" = 0 ] || verdict YES "the friend's own defenders were shared while they fought, a second garrison in the host's game: $(paste -sd, - <<<"$kept_shared")"
 	[ "$looks" -gt 0 ] || [ "$fights" -gt 0 ] || verdict VOID "none of the VM's defenders was seen in a fight ($kept waited, all calm), so the run says nothing about one that is"
 	[ -n "$theirs" ] && [ "$theirs" -le "${THEIRS0:-0}" ] || verdict YES "the host's book holds ${theirs:-no count of} settlers of the VM's game, ${THEIRS0:-0} before the siege"
-	[ "$got" -ge "$AWAY_MIN" ] && [ "$left" = 0 ] && [ "$temp" = 0 ] ||
-		verdict YES "the friend's own garrison still stands after the fight: $got put away (at least $AWAY_MIN wanted), $left waiting, $temp temporary"
-	verdict NO "the friend's own defenders fought and none stayed shared; all were put away, and the host has its own garrison alone"
+	[ "$got" -gt 0 ] && [ $((got + lost)) -ge "$AWAY_MIN" ] && [ "$left" = 0 ] && [ "$temp" = 0 ] ||
+		verdict YES "the friend's own garrison still stands after the fight: $got put away and $lost killed (at least $AWAY_MIN together wanted), $left waiting, $temp temporary"
+	verdict NO "the friend's own defenders fought and none stayed shared; all left alive were put away, and the host has its own garrison alone"
 fi
 
 # 0. the set-up: the Castle taken and cleared in both games before any quest of it starts
