@@ -863,16 +863,16 @@ TEST("npc roll: a runner's roll of an NPC another game told vendor factions of i
 // out before the list is kept. A roll's own factions (a spawn's) and the store factions stay as they are.
 TEST("npc roll: a friend's vendor list keeps only store factions, never a hostile one or a companion's mark")
 {
-	constexpr std::uint32_t GENERAL_STORE = 0x00062555;
-	constexpr std::uint32_t ARMOR_STORE = 0x00062556;
+	constexpr std::uint32_t SHOP_FACTION = 0x00062555;
+	constexpr std::uint32_t ARMS_FACTION = 0x00062556;
 	constexpr std::uint32_t RAIDERS = 0x0001CBED;
-	const auto              vendor = [](std::uint32_t a_faction) { return a_faction == GENERAL_STORE || a_faction == ARMOR_STORE; };
+	const auto              vendor = [](std::uint32_t a_faction) { return a_faction == SHOP_FACTION || a_faction == ARMS_FACTION; };
 
 	NpcIdentity list;
 	list.refId = 0x0001A4D7;  // a plugin's settler
-	NpcRoll::SetVendorFactions(list, { { ARMOR_STORE, 0 }, { RAIDERS, 0 }, { GENERAL_STORE, 1 }, { NpcRoll::CURRENT_COMPANION_FACTION, 0 } });
+	NpcRoll::SetVendorFactions(list, { { ARMS_FACTION, 0 }, { RAIDERS, 0 }, { SHOP_FACTION, 1 }, { NpcRoll::CURRENT_COMPANION_FACTION, 0 } });
 	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 2);
-	CHECK((list.factions == std::vector<FactionRank>{ { ARMOR_STORE, 0 }, { GENERAL_STORE, 1 } }));
+	CHECK((list.factions == std::vector<FactionRank>{ { ARMS_FACTION, 0 }, { SHOP_FACTION, 1 } }));
 	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 0);  // an honest list is left whole
 
 	// An empty list (the store unassigned) stays empty, and still says so.
@@ -898,13 +898,13 @@ TEST("npc roll: a friend's vendor list never names a store faction that fights a
 	CHECK(!NpcRoll::KeptFromFriend({ .merchant = false, .fights = true }));   // a raider faction
 	CHECK(!NpcRoll::KeptFromFriend({ .merchant = false, .fights = false }));  // a plain faction (a town's, the companions')
 
-	constexpr std::uint32_t GENERAL_STORE = 0x00062555;
+	constexpr std::uint32_t SHOP_FACTION = 0x00062555;
 	constexpr std::uint32_t TURNED_STORE = 0x00062557;
-	const std::map<std::uint32_t, NpcRoll::VendorLook> looks{ { GENERAL_STORE, { true, false } }, { TURNED_STORE, { true, true } } };
+	const std::map<std::uint32_t, NpcRoll::VendorLook> looks{ { SHOP_FACTION, { true, false } }, { TURNED_STORE, { true, true } } };
 	const auto vendor = [&](std::uint32_t a_faction) { return looks.contains(a_faction) && NpcRoll::KeptFromFriend(looks.at(a_faction)); };
 	NpcIdentity list;
 	list.refId = 0x0001A4D7;
-	NpcRoll::SetVendorFactions(list, { { GENERAL_STORE, 0 }, { TURNED_STORE, 0 } });
+	NpcRoll::SetVendorFactions(list, { { SHOP_FACTION, 0 }, { TURNED_STORE, 0 } });
 	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 1);
-	CHECK((list.factions == std::vector<FactionRank>{ { GENERAL_STORE, 0 } }));
+	CHECK((list.factions == std::vector<FactionRank>{ { SHOP_FACTION, 0 } }));
 }

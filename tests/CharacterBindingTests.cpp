@@ -492,12 +492,12 @@ TEST("world key: a load is the world the server last heard of only when its key 
 	world.Started(true, SOLO, 0xE);
 	CHECK(!world.SameAsTold());
 	// Its record told, it is the server's world; a load of the first one then isn't.
-	world.Tell(0);
+	(void)world.Tell(0);
 	CHECK(world.SameAsTold());
 	AfterLoad(world, save, SOLO, 0xF);
 	CHECK(!world.SameAsTold());
 	// A session that ended told nothing to the next one's server.
-	world.Tell(0);
+	(void)world.Tell(0);
 	world.Untold();
 	CHECK(!world.SameAsTold());
 }

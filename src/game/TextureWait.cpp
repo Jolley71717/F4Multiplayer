@@ -2,6 +2,9 @@
 
 #include "HangWatch.h"
 #include "game/Drops.h"
+#include "game/ConsoleQueue.h"
+#include "game/HookChain.h"
+#include "game/LoadStart.h"
 #include "game/TextureFlush.h"
 
 #include <array>
@@ -358,6 +361,13 @@ namespace TextureWait
 			} catch (...) {
 				REX::ERROR("Texture wait: our drops before a move failed");
 			}
+			// A move the engine makes now (a door, a fast travel, a coc) stops the main thread in runPump: the others are
+			// told first (LoadingNotice.h).
+			try {
+				LoadStart::BeforeMove();
+			} catch (...) {
+				REX::ERROR("Texture wait: telling the others of a move before it failed");
+			}
 			return runPump();
 		}
 	}
@@ -366,9 +376,8 @@ namespace TextureWait
 	{
 		const auto& e = Game();
 		const auto  site = REL::ID(2228917).address() + PUMP_CALL;  // Main::OnIdle
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != e.pump) {
+		// The game's PositionPlayerJob::Run, or another plugin's hook of the call (ours goes in front of it and calls it).
+		if (!HookChain::Note(HookChain::AtCall(site, e.pump), "Texture wait: Main::OnIdle's PositionPlayerJob::Run")) {
 			REX::WARN("Texture wait: Main::OnIdle doesn't call PositionPlayerJob::Run where 1.11.240 does (another plugin's patch?); no hand-over before a move");
 			return false;
 		}
@@ -433,7 +442,7 @@ namespace TextureWait
 			if (!rest.empty() && !out.starts_with("error")) {
 				const std::string command{ rest };
 				REX::INFO("Texture wait: strand, then console {} (dev)", command);
-				RE::Console::ExecuteCommand(command.c_str());
+				ConsoleQueue::Run(command);
 				out += "; then " + command;
 			}
 			return out;

@@ -1,4 +1,5 @@
 #include "game/RadiantSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 
 #include "Config.h"
@@ -167,7 +168,7 @@ namespace RadiantSync
 		{
 			std::optional<std::size_t> index;
 			for (std::size_t i = 0; i < a_quest->aliases.size(); ++i) {
-				if (const auto alias = a_quest->aliases[i]; alias && alias->aliasID == a_alias) {
+				if (const auto alias = a_quest->aliases[static_cast<std::uint32_t>(i)]; alias && alias->aliasID == a_alias) {
 					index = i;
 					break;
 				}
@@ -181,15 +182,15 @@ namespace RadiantSync
 					}
 				}
 			}
-			std::string held;
+			std::string listed;
 			for (const auto& handle : handles) {
 				const auto ref = handle.get();
-				held += std::format("{}{:08X}{}", held.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
+				listed += std::format("{}{:08X}{}", listed.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
 			}
 			const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(a_copy);
 			const auto cell = copy ? copy->GetParentCell() : nullptr;
 			return std::format("alias at {} holds {} handle(s) [{}]; quest flags {:04X}, promotion {}; copy {}", index ? std::to_string(*index) : std::string{ "none" }, handles.size(),
-				held, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
+				listed, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
 				copy ? std::format("{}{}{} in {:08X}", copy->IsDeleted() ? "deleted " : "", copy->IsDisabled() ? "disabled " : "", copy->Get3D() ? "3D" : "no 3D", cell ? cell->GetFormID() : 0u) :
 					   std::string{ "gone" });
 		}
@@ -648,37 +649,13 @@ namespace RadiantSync
 			return found;
 		}
 
-		// A script variable of the object by name (PlayerIsWaiting is one, not a property): the object's variables hold its
-		// types' in turn, the oldest parent's first.
-		RE::BSScript::Variable* VariableOf(RE::BSScript::Object& a_object, std::string_view a_name)
-		{
-			std::vector<const RE::BSScript::ObjectTypeInfo*> chain;
-			for (const RE::BSScript::ObjectTypeInfo* type = a_object.type.get(); type; type = type->GetParent()) {
-				chain.insert(chain.begin(), type);
-			}
-			const std::string plain{ a_name };
-			const std::string mangled = std::format("::{}_var", a_name);
-			std::uint32_t     offset = 0;
-			for (const auto type : chain) {
-				const auto infos = type->GetVariableIter();
-				for (std::uint32_t i = 0; infos && i < type->GetNumVariables(); ++i) {
-					const char* name = infos[i].name.c_str();
-					if (name && (_stricmp(name, plain.c_str()) == 0 || _stricmp(name, mangled.c_str()) == 0)) {
-						return std::addressof(a_object.variables[offset + i]);
-					}
-				}
-				offset += type->GetNumVariables();
-			}
-			return nullptr;
-		}
-
 		// The reference in the alias of the quest that a script's ReferenceAlias property names (a_property), or null: the
 		// property's script object is matched to the quest's own aliases by its VM handle. Nothing is made in the VM.
 		RE::NiPointer<RE::TESObjectREFR> AliasRefOf(RE::TESQuest* a_quest, RE::BSScript::Object& a_script, std::string_view a_property)
 		{
 			const auto game = RE::GameVM::GetSingleton();
 			const auto vm = game ? game->GetVM() : nullptr;
-			const auto property = VariableOf(a_script, a_property);
+			const auto property = Papyrus::Variable(a_script, a_property);
 			if (!vm || !a_quest || !property || !property->is<RE::BSScript::Object>()) {
 				return {};
 			}
@@ -708,7 +685,7 @@ namespace RadiantSync
 				if (!script) {
 					continue;
 				}
-				const auto owned = VariableOf(*script, RadiantRules::OWNED_VARIABLE);
+				const auto owned = Papyrus::Variable(*script, RadiantRules::OWNED_VARIABLE);
 				const auto workshop = AliasRefOf(a_quest, *script, RadiantRules::OWNED_WORKSHOP);
 				if (!owned || !owned->is<bool>() || !workshop) {
 					if (ownedUnread.insert(a_quest->GetFormID()).second) {
@@ -745,15 +722,15 @@ namespace RadiantSync
 			if (!script) {
 				return std::nullopt;
 			}
-			const auto preston = VariableOf(*script, RadiantRules::INTRO_PRESTON);
-			const auto radio = VariableOf(*script, RadiantRules::INTRO_RADIO);
+			const auto preston = Papyrus::Variable(*script, RadiantRules::INTRO_PRESTON);
+			const auto radio = Papyrus::Variable(*script, RadiantRules::INTRO_RADIO);
 			if (!preston || !preston->is<bool>() || !radio || !radio->is<bool>()) {
 				return std::nullopt;
 			}
 			IntroVars                 out{ std::move(script), preston, radio, std::nullopt };
 			RadiantRules::IntroStages marks{};
 			for (std::size_t i = 0; i < RadiantRules::INTRO_STAGES.size(); ++i) {
-				const auto mark = VariableOf(*out.script, RadiantRules::INTRO_STAGES[i]);
+				const auto mark = Papyrus::Variable(*out.script, RadiantRules::INTRO_STAGES[i]);
 				if (!mark || !mark->is<std::int32_t>()) {
 					return out;
 				}
@@ -829,10 +806,10 @@ namespace RadiantSync
 					a_run.origin, a_run.serial, id, QuestName(a_quest), RadiantRules::INTRO_SCRIPT, RadiantRules::INTRO_STAGES[0], RadiantRules::INTRO_STAGES[1],
 					RadiantRules::INTRO_STAGES[2]);
 			}
-			const bool taken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
+			const bool introTaken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
 			                   RadiantRules::IntroTaken(*vars->marks, TakenHere(id, a_stages));
 			const auto ours = RadiantRules::Intro(RE::BSScript::get<bool>(*vars->preston), RE::BSScript::get<bool>(*vars->radio));
-			const auto set = RadiantRules::IntroToSet(a_intro, ours, taken);
+			const auto set = RadiantRules::IntroToSet(a_intro, ours, introTaken);
 			if (set == 0) {
 				return;
 			}
@@ -846,7 +823,7 @@ namespace RadiantSync
 			if (introsSet++ < LOGGED) {
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' was given by {} in their game: {} set in this game's {} too (it held {} here{})", a_run.origin,
 					a_run.serial, id, QuestName(a_quest), RadiantRules::IntroText(a_intro), RadiantRules::IntroText(set), RadiantRules::INTRO_SCRIPT, RadiantRules::IntroText(ours),
-					taken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
+					introTaken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
 			}
 		}
 
@@ -920,7 +897,7 @@ namespace RadiantSync
 
 		std::optional<SettlersGroup> SettlersGroupOf(RE::BSScript::Object& a_script)
 		{
-			const auto groups = VariableOf(a_script, RadiantRules::RE_DEAD_GROUPS);
+			const auto groups = Papyrus::Variable(a_script, RadiantRules::RE_DEAD_GROUPS);
 			if (!groups || !groups->is<RE::BSScript::Array>()) {
 				return std::nullopt;
 			}
@@ -1081,7 +1058,7 @@ namespace RadiantSync
 		{
 			const bool first = !attacksHeld.contains(a_quest->GetFormID());
 			const auto script = ScriptOf(a_quest, RadiantRules::ATTACK_SCRIPT);
-			const auto waiting = script ? VariableOf(*script, RadiantRules::ATTACK_WAITING) : nullptr;
+			const auto waiting = script ? Papyrus::Variable(*script, RadiantRules::ATTACK_WAITING) : nullptr;
 			if (!waiting || !waiting->is<bool>()) {
 				if (attacksHeld.insert(a_quest->GetFormID()).second) {
 					REX::WARN("RadiantSync: {:08X} '{}': no {}.{} to hold its own attack back with", a_quest->GetFormID(), QuestName(a_quest), RadiantRules::ATTACK_SCRIPT,
@@ -1125,7 +1102,7 @@ namespace RadiantSync
 		{
 			LetSettlersGo(a_quest);
 			const auto script = ScriptOf(a_quest, RadiantRules::ATTACK_SCRIPT);
-			const auto waiting = script ? VariableOf(*script, RadiantRules::ATTACK_WAITING) : nullptr;
+			const auto waiting = script ? Papyrus::Variable(*script, RadiantRules::ATTACK_WAITING) : nullptr;
 			if (!waiting || !waiting->is<bool>()) {
 				return;
 			}
@@ -1375,8 +1352,7 @@ namespace RadiantSync
 		// in a session (every actor their aliases made removed first), again while it still runs, by the console out of one
 		// or when the booked stop never comes. Kept until the quest has actually stopped (or the stop is given up): never
 		// handed out (Begin), never judged at its trigger, and a friend's run at the same trigger or of the same quest waits
-		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family (or the
-		// Brotherhood's) holds it.
+		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family holds it.
 		struct TriggerStop
 		{
 			std::uint32_t                    quest = 0;
@@ -1430,7 +1406,7 @@ namespace RadiantSync
 			triggerStops.push_back(std::move(stop));
 		}
 
-		// Whether a run of the family (or the Brotherhood's) other than a_except holds DLC01PlayerOnRadiant here
+		// Whether a run of the family other than a_except holds DLC01PlayerOnRadiant here
 		// (RadiantRules::HoldsOnRadiant, SetsOnRadiant).
 		bool OtherHoldsOnRadiant(std::uint32_t a_except);
 
@@ -1479,7 +1455,7 @@ namespace RadiantSync
 					++it;
 					continue;
 				case RadiantRules::StopStep::kRearm:
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM).c_str());
+					ConsoleQueue::Run(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM));
 					it->rearmed = true;
 					it->stopAt = a_now + RadiantRules::STOP_REARM_WAIT;
 					++triggerRearms;
@@ -1510,7 +1486,7 @@ namespace RadiantSync
 					if (a_booksHere && !it->actors.empty()) {
 						Spawns::RemoveRunActors(it->quest, it->actors);
 					}
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", it->quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", it->quest));
 					it->directAt = a_now;
 					++triggerStoppedDirect;
 					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", it->quest,
@@ -1927,7 +1903,7 @@ namespace RadiantSync
 					// again after a plain stop. Stopped as the family's are (settled, its 1000, its made actors removed).
 					StopTriggered(quest, std::format("player {}'s run {} of it started here with other markers ({})", start.run.origin, start.run.serial, FirstDecisive(mismatches)));
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", start.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", start.quest));
 				}
 				Decline(start.quest, start.run, std::format("started here, it picked other targets ({}), so it was stopped again", FirstDecisive(mismatches)));
 				if (start.replaced) {
@@ -2158,7 +2134,7 @@ namespace RadiantSync
 					next.holders.push_back(holder.quest);
 					REX::INFO("RadiantSync: {:08X} '{}', a job of ours never given to this player, holds a target of player {}'s run {} of {:08X} '{}': stopped for theirs",
 						holder.quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(holder.quest)), a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest));
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", holder.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", holder.quest));
 				}
 				++holdersStopped;
 				next.stopping = true;
@@ -2299,7 +2275,7 @@ namespace RadiantSync
 				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
 				return;
 			}
-			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
+			ConsoleQueue::Run(std::format("stopquest {:08X}", a_start.quest));
 		}
 
 		// A friend's run, its turn come: started here with its fills, compared with this game's run of it (that run
@@ -2477,9 +2453,9 @@ namespace RadiantSync
 		void ResendChangedFills()
 		{
 			for (const auto& [id, run] : book.Ours(self)) {
-				const auto sent = sentFills.find(id);
+				const auto sentBefore = sentFills.find(id);
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-				if (sent == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sent->second) {
+				if (sentBefore == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sentBefore->second) {
 					continue;
 				}
 				SendAgain(id, run);
@@ -2529,7 +2505,7 @@ namespace RadiantSync
 				if (!placeBook.Moves(id, alias, local)) {
 					continue;
 				}
-				RE::Console::ExecuteCommand(std::format("{:08X}.moveto {:08X}", local, a_place.theirs).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.moveto {:08X}", local, a_place.theirs));
 				if (placeActorsMoved++ < LOGGED) {
 					REX::INFO("{}: this game's own {:08X} (alias {}) moved to their reference {:08X} (alias {}): this game's marker leads to where their actor stands", a_who, local,
 						alias, a_place.theirs, a_place.at);
@@ -2895,8 +2871,8 @@ namespace RadiantSync
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
 				return a_id != a_except && quest && (quest->data.flags & QUEST_RUNNING) && !StoppingTriggered(a_id) && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
 			};
-			// The Brotherhood's assault, each game's own (not in RADIANTS): in DLCRobot.esm, as a_except is.
-			return std::ranges::any_of(TriggeredHere(), holding) || holding((a_except & 0xFF000000u) | RadiantRules::ON_RADIANT_BOS);
+			// The Brotherhood's assault is one of the family (TRIGGERED) since it is shared by its run.
+			return std::ranges::any_of(TriggeredHere(), holding);
 		}
 
 		// Preston's attacks of the host's runs shared here, held back every poll (RadiantRules::HoldsAttack: the script may
@@ -3001,7 +2977,7 @@ namespace RadiantSync
 					// set back as it stops, or no job would roll at that trigger, or at all, here again.
 					StopTriggered(quest, "it was left hollow");
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", id));
 				}
 				RestartOwn(id, "it was left hollow (nothing stands for its objective)");
 				const char* name = QuestName(quest);

@@ -204,6 +204,10 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
+	// 0.33.0: a game starting a load says so first (kReportLoading 207, kPlayerLoading 208: Loading), and its next state
+	// says it is back. New message ids only, no welcome bytes, no session layout change.
+	// Also in 0.33.0, the pieces on a power armor frame a game made and shares as a spawn go with it (kReportFrameKit 215,
+	// kFrameKit 216, FrameKit), so every copy shows the suit. New message ids only.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -320,6 +324,12 @@ namespace Protocol
 		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
 	}
 
+	// A reference a game made at runtime (what a player builds): the only pieces whose power is reported.
+	[[nodiscard]] constexpr bool IsRuntimeRef(std::uint32_t a_id)
+	{
+		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
+	}
+
 	// An NPC the session can name: one from a plugin file, or a spawn.
 	[[nodiscard]] constexpr bool IsActorRef(std::uint32_t a_id)
 	{
@@ -330,8 +340,11 @@ namespace Protocol
 	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 32;
 	// ...and beside them, the settlers the host's game made at run time and shares calm (SpawnKind::kSettler,
 	// src/game/SettlerSpawns.h): places of their own, so a full settlement takes none of a fight's and a fight none of a
-	// settlement's. A large settlement has twenty-odd settlers.
-	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 32;
+	// settlement's. A settlement grows well past twenty with its beacon and the player's recruits, and a game can have
+	// several loaded, so 128. A friend on an older patch holds 160 friends' spawns (SpawnBook::Theirs::MAX, then 128 + 32),
+	// so 128 settlers and a fight still fit there, and an older dedicated server stops at 32 and refuses the rest gracefully,
+	// as it refuses any spawn past a full share.
+	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 128;
 
 	// Largest item count a single container change may move.
 	inline constexpr std::int32_t MAX_ITEM_COUNT = 1'000'000;
@@ -341,6 +354,17 @@ namespace Protocol
 	inline constexpr std::uint8_t CHANNEL_STATE = 1;  // unreliable, sequenced
 	inline constexpr std::uint8_t CHANNEL_COUNT = 2;
 
+	// Ids taken on other branches and open pull requests, so two never pick the same value. Main is merged into next-1.0
+	// after every merge, so a clash breaks one of them. Take the next free value, add it here in the same pull request, and
+	// drop a line once its change is merged on main (the enum then holds it).
+	//   203, 204  next-1.0, kill moves (kReportKillMove, kKillMove)
+	//   205       quest alias deaths (kQuestAliasDeaths)
+	//   206       free
+	//   207, 208  the loading notice (kReportLoading, kPlayerLoading)
+	//   209, 210  using what someone built (switches, built doors)
+	//   211-214   moving a body by hand, renumbered from its first 203-206
+	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
+	//   217       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -418,7 +442,10 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
+		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
+		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
+		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -504,7 +531,10 @@ namespace Protocol
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
+		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
+		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
+		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -1240,7 +1270,9 @@ namespace Protocol
 	// settlement reachable by supply lines, not the bench itself). Only those of settlements the keeper owns. The host's game
 	// sends one as it lists the workbench and whenever its supply lines change; the server keeps the latest per workbench
 	// from its keeper alone and tells the others (a joiner, all of them after the owner table). None: no supply lines there.
-	inline constexpr std::size_t MAX_BENCH_LINKS = 64;  // a settlement's supply-line network (the game has some 40 settlements)
+	// A settlement's supply-line network: never more than the other settlements, some fifty in the base game and its DLC and
+	// more with settlement mods. 64 up to 0.30, 256 from 0.31.0 (as many as MAX_HOST_SETTLEMENTS).
+	inline constexpr std::size_t MAX_BENCH_LINKS = 256;
 
 	struct BenchLinks
 	{
@@ -1576,22 +1608,30 @@ namespace Protocol
 	// parts (hair, eyes, beard, scars, ...), the complexion, sculpting sliders (by region and by
 	// morph), bone sculpting, make-up and skin tints, and the body shape triangle. The others build
 	// their stand-in's look from it.
-	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 24;
+	// Head parts: a vanilla face has about a dozen, and hair, scar and face-extra mods add more. 24 up to 0.30, 64 from 0.31.0.
+	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 64;
 	inline constexpr std::size_t MAX_FACE_SLIDERS = 256;
 	inline constexpr std::size_t MAX_FACE_MORPHS = 256;
 	inline constexpr std::size_t MAX_FACE_BONES = 256;
-	inline constexpr std::size_t MAX_FACE_TINTS = 96;
+	// A face's tint layers (makeup, skin details). A makeup mod (LooksMenu Customization Compendium) gives a race hundreds
+	// of templates, and a face edited with it holds a layer for many of them. Up to 0.30 the count was one byte and the
+	// limit 96, which cut such a face's makeup off. From 0.31.0 the count is two bytes and the limit
+	// 512 (twelve bytes a layer, 6 KB at most). A game from before it never joins one that sends them.
+	inline constexpr std::size_t MAX_FACE_TINTS = 512;
 	// LooksMenu's body sliders (F4EE body morphs), for players who have it: a morph's name as BodySlide
 	// built it into the body's meshes, and its strength. Only that many, with names that long, travel; a
 	// value is brought into the range below (LooksMenu's own sliders stay well inside it), so a modified
-	// game cannot stretch a friend's stand-in out of shape in every game.
-	inline constexpr std::size_t MAX_BODY_MORPHS = 128;
+	// game cannot stretch a friend's stand-in out of shape in every game. CBBE alone has some 120 sliders and outfit mods add
+	// their own, so up to 0.30's 128 (a one-byte count) a heavily edited body lost the last ones by name. From 0.31.0
+	// the count is two bytes and the limit 512 (about 35 KB at most).
+	inline constexpr std::size_t MAX_BODY_MORPHS = 512;
 	inline constexpr std::size_t MAX_BODY_MORPH_NAME = 64;
 	inline constexpr float       MAX_BODY_MORPH_VALUE = 2.0f;
 	// LooksMenu's overlays (tattoos, face and body paint: F4EE overlays), for players who have it: a template's ID as an
 	// overlay mod's json names it, laid over the skin at a priority with a tint and a placement. Only that many, with IDs
-	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it).
-	inline constexpr std::size_t MAX_OVERLAYS = 64;
+	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it). 64 with
+	// a one-byte count up to 0.30, 256 with a two-byte count from 0.31.0 (about 45 KB at most).
+	inline constexpr std::size_t MAX_OVERLAYS = 256;
 	inline constexpr std::size_t MAX_OVERLAY_TEMPLATE = 128;
 	inline constexpr float       MAX_OVERLAY_UV = 10.0f;
 
@@ -1636,16 +1676,57 @@ namespace Protocol
 		bool operator==(const Explosion&) const = default;
 	};
 
+	// What a press on someone's built piece asks of its builder's game (Activation::want). Press it, or set it open or
+	// closed (a switch, a generator, a built door, src/game/BuiltUse.h). Open is a switch's "off".
+	enum class BuiltWant : std::uint8_t
+	{
+		kPress = 0,
+		kOpen = 1,
+		kClosed = 2,
+	};
+
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives
 	// (a door, an elevator, a light) happens in their games too. Only activators travel; doors,
 	// containers and pickups have their own messages.
+	//
+	// A piece someone built is a reference their game made at runtime, and every other game holds a copy of its own
+	// (WorkshopSync). A press on a copy names the piece as its builder's game knows it. refId is that game's reference,
+	// builder whose it is (the session's key, as for a built container), and want what the press asks for. The server
+	// sends it to the builder's game alone, which presses its own piece (src/game/BuiltUse.h). The two fields are written
+	// only for a runtime reference. A game from before them refuses that (a runtime reference was never shareable), so it
+	// presses nothing.
 	struct Activation
 	{
 		std::uint32_t playerId = 0;  // who pressed it (set by the server)
 		std::uint32_t refId = 0;
+		std::uint32_t builder = 0;   // a built piece's builder (the session's key going up, the builder's own id coming down)
+		BuiltWant     want = BuiltWant::kPress;
 
 		bool operator==(const Activation&) const = default;
 	};
+
+	// One of the sender's own switches or built doors (a reference their game made at runtime) and whether it stands open
+	// (a switch's "off": the game's power grid breaks at an open switch).
+	struct BuiltState
+	{
+		std::uint32_t refId = 0;
+		bool          open = false;
+
+		bool operator==(const BuiltState&) const = default;
+	};
+
+	// kReportBuiltStates / kBuiltStates: what changed, or all of them (a snapshot), MAX_BUILT_STATE_ENTRIES at most a
+	// packet. Not kept by the server. The builder's game sends them all again when someone joins, after a load, and now
+	// and then.
+	struct BuiltStates
+	{
+		std::uint32_t           playerId = 0;  // stamped by the server
+		std::vector<BuiltState> entries;
+
+		bool operator==(const BuiltStates&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_BUILT_STATE_ENTRIES = 255;
 
 	// A world trap from a plugin (a placed mine, a tripwire, a tension trigger, a grenade bouquet or another of the game's
 	// TrapBase traps, a bear trap) that is spent in the sender's game: it went off, a player disarmed it, or a player took it
@@ -2441,7 +2522,12 @@ namespace Protocol
 		inline constexpr std::uint8_t kCheer = 7;
 		inline constexpr std::uint8_t kClap = 8;
 		inline constexpr std::uint8_t kThrow = 9;  // a grenade or mine thrown (the stand-in throws whatever grenade it holds)
-		inline constexpr std::uint8_t kMax = kThrow;
+		// A player drinks from water (a sink, a pump, open water), and no longer does: the start is said again about every
+		// second while the drink lasts, and a stand-in drinks only a moment past the last one it heard (ActionState.h). Players
+		// only. They arrive with the 0.30.0 minor release, and a game from before it never joins one that sends them.
+		inline constexpr std::uint8_t kDrinkStart = 10;
+		inline constexpr std::uint8_t kDrinkStop = 11;
+		inline constexpr std::uint8_t kMax = kDrinkStop;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,
@@ -2569,6 +2655,10 @@ namespace Protocol
 		// A spawn id (IsSpawnRef) for a friend's frame lent to them (FrameLending): the hearer hides its own of that
 		// spawn, the owner's real frame or a copy of it, while they wear it.
 		std::uint32_t powerArmorFrameRef = 0;
+		// Climbing out of it now: powerArmor stays true until the game has let go of the frame, seconds after the climb out
+		// begins, so a stand-in that waited for that would start its own climb out as theirs ends. Flag bit 128, which
+		// older builds neither set nor read: they show the friend out once powerArmor goes, as before. Only with powerArmor.
+		bool leavingArmor = false;
 		// Out of power armor: the frame they got out of last, where it stands now (none while they are in one).
 		std::optional<ParkedFrame> parked;
 		// The furniture they are in or getting into (protocol 31); none while they stand, and in power armor.
@@ -2588,6 +2678,33 @@ namespace Protocol
 		std::uint32_t talkingTo = 0;
 
 		bool operator==(const PlayerStatus&) const = default;
+	};
+
+	// What a player's game is loading (Loading::kind). A value a game doesn't know is still a load, named "a load".
+	namespace LoadingKind
+	{
+		inline constexpr std::uint8_t kOther = 0;         // a move the game queued with no door and no marker (a console coc, a script's move)
+		inline constexpr std::uint8_t kDoor = 1;          // a load door: the queued move names the door walked through
+		inline constexpr std::uint8_t kFastTravel = 2;    // a fast travel: the queued move names a map marker
+		inline constexpr std::uint8_t kSaveLoad = 3;      // a save being loaded
+		inline constexpr std::uint8_t kMax = kSaveLoad;
+	}
+
+	// A player's game starts a load (0.33.0): its main thread is about to stop in the engine's move of the player (a load
+	// door, a fast travel, a coc) or in a save's load, and it sends nothing until that is over. Said once, before the
+	// stop, from the main thread; the network thread sends it while the game loads (NetClient, SteamClient). No message
+	// says the load ended: the sender's next player state, numbered after lastSequence, does. kReportLoading: playerId is
+	// ignored (the server puts the sender's). kPlayerLoading: whose game it is. Friends' games hold the NPCs that game
+	// runs still instead of running them, and take its stand-in away at once (src/game/LoadingNotice.h). A game from
+	// before 0.33.0 drops both types unread (neither its client's nor its server's dispatch has a case for them), and
+	// never joins a 0.33.0 session anyway (common/VersionCheck.h). Trailing bytes are let be, for fields a later version adds.
+	struct Loading
+	{
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = LoadingKind::kOther;  // LoadingKind; a value past kMax (a later version's kind) is kept as it came
+		std::uint32_t lastSequence = 0;            // PlayerState::sequence of the last state the sender sent before the load (0: none yet)
+
+		bool operator==(const Loading&) const = default;
 	};
 
 	// ---- power armor lent between players (protocol 55) ----------------------------------------------
@@ -2672,6 +2789,25 @@ namespace Protocol
 		std::vector<ReturnedItem> items;
 
 		bool operator==(const FrameReturn&) const = default;
+	};
+
+	// The pieces on a power armor frame a game made at runtime and shares as a spawn (0.33.0, src/game/FrameKit.h). Up to
+	// 0.32 every copy of such a frame was placed empty. A frame's pieces stay each player's own loot (LootScope), and a
+	// spawn names only the frame's base, so the host's new frame stood bare in a friend's game until a stand-in climbed in.
+	// Now the owner's game sends what its frame holds (its pieces and core, as a loan's kit) once the spawn is granted, and
+	// again whenever that changes. Every other game puts copies of the pieces on its copy, never the core. The copies only
+	// show the suit. A copy of a friend's frame keeps our player out, its Transfer too (FriendFrame), so none of it can be
+	// taken. kReportFrameKit has playerId ignored (the server puts the sender's), and only the spawn's owner's word counts.
+	// kFrameKit names whose frame it is. The server keeps the latest kit with its spawn and tells it to a joiner after the
+	// spawn. Slots are numbered as a loan's (each once, below MAX_LENT_ITEMS) and mean nothing more here. Trailing bytes
+	// are let be, for fields a later version adds.
+	struct FrameKit
+	{
+		std::uint32_t         playerId = 0;
+		std::uint32_t         spawnId = 0;
+		std::vector<LentItem> kit;
+
+		bool operator==(const FrameKit&) const = default;
 	};
 
 	// playerId: whose clock it is (ignored client -> server).
@@ -3763,6 +3899,30 @@ namespace Protocol
 		return msg;
 	}
 
+	// kReportLoading or kPlayerLoading.
+	inline std::vector<std::uint8_t> Encode(const Loading& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.lastSequence);
+		return w.Data();
+	}
+
+	inline std::optional<Loading> DecodeLoading(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Loading msg;
+		msg.playerId = r.U32();
+		msg.kind = r.U8();
+		msg.lastSequence = r.U32();
+		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const Rename& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -3896,9 +4056,15 @@ namespace Protocol
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
 		w.U32(a_msg.refId);
+		if (IsRuntimeRef(a_msg.refId)) {
+			w.U32(a_msg.builder);
+			w.U8(static_cast<std::uint8_t>(a_msg.want));
+		}
 		return w.Data();
 	}
 
+	// A press on a world activator (a plugin's reference), or on a built piece (a runtime reference, with its builder,
+	// never 0, and a want there is). None otherwise.
 	inline std::optional<Activation> DecodeActivation(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -3906,6 +4072,15 @@ namespace Protocol
 		Activation msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
+		if (r.Ok() && IsRuntimeRef(msg.refId)) {
+			msg.builder = r.U32();
+			const auto want = r.U8();
+			if (!r.Ok() || !r.AtEnd() || msg.builder == 0 || want > static_cast<std::uint8_t>(BuiltWant::kClosed)) {
+				return std::nullopt;
+			}
+			msg.want = static_cast<BuiltWant>(want);
+			return msg;
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId)) {
 			return std::nullopt;
 		}
@@ -4428,7 +4603,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.links.size(), MAX_BENCH_LINKS);
 		w.U32(a_msg.bench);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.links[i]);
 		}
@@ -4442,12 +4617,12 @@ namespace Protocol
 		r.U8();
 		BenchLinks msg;
 		msg.bench = r.U32();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || !IsShareableRef(msg.bench) || count > MAX_BENCH_LINKS) {
 			return std::nullopt;
 		}
 		msg.links.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto link = r.U32();
 			if (!r.Ok() || !IsShareableRef(link) || link == msg.bench || std::ranges::find(msg.links, link) != msg.links.end()) {
 				return std::nullopt;
@@ -4954,12 +5129,6 @@ namespace Protocol
 		return w.Data();
 	}
 
-	// A reference a game made at runtime (what a player builds): the only pieces whose power is reported.
-	[[nodiscard]] constexpr bool IsRuntimeRef(std::uint32_t a_id)
-	{
-		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
-	}
-
 	// None if it names no piece, or one no game made at runtime.
 	inline std::optional<PowerStates> DecodePowerStates(std::span<const std::uint8_t> a_data)
 	{
@@ -4979,6 +5148,46 @@ namespace Protocol
 				return std::nullopt;
 			}
 			entry.powered = powered == 1;
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Up to MAX_BUILT_STATE_ENTRIES entries (any more are left off, the sender splits them: BuiltUse::Chunks).
+	inline std::vector<std::uint8_t> Encode(const BuiltStates& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_BUILT_STATE_ENTRIES);
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].refId);
+			w.U8(a_msg.entries[i].open ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	// None if it names no piece, or one no game made at runtime.
+	inline std::optional<BuiltStates> DecodeBuiltStates(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BuiltStates msg;
+		msg.playerId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0) {
+			return std::nullopt;
+		}
+		msg.entries.resize(count);
+		for (auto& entry : msg.entries) {
+			entry.refId = r.U32();
+			const auto open = r.U8();
+			if (!r.Ok() || open > 1 || !IsRuntimeRef(entry.refId)) {
+				return std::nullopt;
+			}
+			entry.open = open == 1;
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -5413,7 +5622,7 @@ namespace Protocol
 			}
 		}
 		const auto tints = (std::min)(a_msg.tints.size(), MAX_FACE_TINTS);
-		w.U8(static_cast<std::uint8_t>(tints));
+		w.U16(static_cast<std::uint16_t>(tints));
 		for (std::size_t i = 0; i < tints; ++i) {
 			const auto& t = a_msg.tints[i];
 			w.U16(t.templateId);
@@ -5432,7 +5641,7 @@ namespace Protocol
 				morphs.push_back(&m);
 			}
 		}
-		w.U8(static_cast<std::uint8_t>(morphs.size()));
+		w.U16(static_cast<std::uint16_t>(morphs.size()));
 		for (const auto m : morphs) {
 			w.Str(m->name, MAX_BODY_MORPH_NAME);
 			w.F32(m->value);
@@ -5445,7 +5654,7 @@ namespace Protocol
 				overlays.push_back(&o);
 			}
 		}
-		w.U8(static_cast<std::uint8_t>(overlays.size()));
+		w.U16(static_cast<std::uint16_t>(overlays.size()));
 		for (const auto o : overlays) {
 			w.Str(o->templateId, MAX_OVERLAY_TEMPLATE);
 			w.U32(static_cast<std::uint32_t>(o->priority));
@@ -5518,11 +5727,11 @@ namespace Protocol
 			}
 			msg.bones.push_back(b);
 		}
-		const auto tints = r.U8();
+		const auto tints = r.U16();
 		if (tints > MAX_FACE_TINTS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < tints && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < tints && r.Ok(); ++i) {
 			FaceTint t;
 			t.templateId = r.U16();
 			t.type = r.U8();
@@ -5537,11 +5746,11 @@ namespace Protocol
 		for (auto& v : msg.bodyTint) {
 			v = r.U8();
 		}
-		const auto morphs = r.U8();
+		const auto morphs = r.U16();
 		if (morphs > MAX_BODY_MORPHS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < morphs && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < morphs && r.Ok(); ++i) {
 			BodyMorph m;
 			m.name = r.Str(MAX_BODY_MORPH_NAME);
 			m.value = r.F32();
@@ -5552,11 +5761,11 @@ namespace Protocol
 			msg.bodyMorphs.push_back(std::move(m));
 		}
 		msg.skin = r.U32();
-		const auto overlays = r.U8();
+		const auto overlays = r.U16();
 		if (overlays > MAX_OVERLAYS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < overlays && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < overlays && r.Ok(); ++i) {
 			Overlay o;
 			o.templateId = r.Str(MAX_OVERLAY_TEMPLATE);
 			o.priority = static_cast<std::int32_t>(r.U32());
@@ -5635,15 +5844,15 @@ namespace Protocol
 				w.U32(item);
 			}
 			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
-			std::vector<const ItemMods*> mods;
+			std::vector<const ItemMods*> worn;
 			for (const auto& entry : a_msg.mods) {
-				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
-					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-					mods.push_back(&entry);
+				if (worn.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(worn, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					worn.push_back(&entry);
 				}
 			}
-			w.U8(static_cast<std::uint8_t>(mods.size()));
-			for (const auto entry : mods) {
+			w.U8(static_cast<std::uint8_t>(worn.size()));
+			for (const auto entry : worn) {
 				w.U32(entry->item);
 				w.U16(entry->templateIndex);
 				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
@@ -6318,7 +6527,9 @@ namespace Protocol
 	// the others each change and a joiner all of them, and forgets them all when the host's game leaves or loads (bench 0).
 	// A friend's game offers workshop mode's Command on those at that settlement (a job for one is a request the host's
 	// game judges: SettlerRequests.h), not only on the settlers its own save holds.
-	inline constexpr std::size_t MAX_BENCH_SETTLERS = 64;  // a settlement holds about twenty; more is cut (in the host's order)
+	// A settlement holds about twenty in the base game, and population mods raise that past a hundred. 64 up to 0.30, 512 from 0.31.0
+	// (2 KB at most). More is cut, in the host's order.
+	inline constexpr std::size_t MAX_BENCH_SETTLERS = 512;
 
 	struct BenchSettlers
 	{
@@ -6333,7 +6544,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.settlers.size(), MAX_BENCH_SETTLERS);
 		w.U32(a_msg.bench);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.settlers[i]);
 		}
@@ -6348,12 +6559,12 @@ namespace Protocol
 		r.U8();
 		BenchSettlers msg;
 		msg.bench = r.U32();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || count > MAX_BENCH_SETTLERS || (msg.bench != 0 && !IsShareableRef(msg.bench)) || (msg.bench == 0 && count != 0)) {
 			return std::nullopt;
 		}
 		msg.settlers.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto settler = r.U32();
 			if (!r.Ok() || !IsActorRef(settler) || settler == msg.bench || std::ranges::find(msg.settlers, settler) != msg.settlers.end()) {
 				return std::nullopt;
@@ -6371,7 +6582,9 @@ namespace Protocol
 	// joiner, and has them forget it (none) when the host's game leaves. A friend's game at a settlement the host's game runs
 	// shows those settlements in the caravan menu (a supply line's or a move's list), and the host's rank where workshop mode
 	// asks for its player's (a supply line needs Local Leader): the host's game does the work, so its player's perk counts.
-	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 128;  // the base game and its DLC have about fifty
+	// The base game and its DLC have about fifty, and settlement mods add their own. 128 with a one-byte count up to 0.30,
+	// 256 with a two-byte count from 0.31.0 (as many as the server's tables keep, SettlerRoster::MAX_BENCHES).
+	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 256;
 
 	struct HostSettlements
 	{
@@ -6386,7 +6599,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.benches.size(), MAX_HOST_SETTLEMENTS);
 		w.U8(a_msg.localLeader);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.benches[i]);
 		}
@@ -6400,12 +6613,12 @@ namespace Protocol
 		r.U8();
 		HostSettlements msg;
 		msg.localLeader = r.U8();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
 			return std::nullopt;
 		}
 		msg.benches.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto bench = r.U32();
 			if (!r.Ok() || !IsShareableRef(bench) || (!msg.benches.empty() && bench <= msg.benches.back())) {
 				return std::nullopt;
@@ -6793,7 +7006,7 @@ namespace Protocol
 		w.U8(a_msg.health);
 		w.U16(a_msg.level);
 		w.U8(static_cast<std::uint8_t>((a_msg.downed ? 1 : 0) | (a_msg.opening ? 2 : 0) | (a_msg.light ? 4 : 0) | (a_msg.powerArmor ? 8 : 0) | (a_msg.parked ? 16 : 0) |
-		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0)));
+		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0) | (a_msg.powerArmor && a_msg.leavingArmor ? 128 : 0)));
 		w.U32(a_msg.powerArmorFrame);
 		w.U32(a_msg.powerArmorFrameRef);
 		if (a_msg.parked) {
@@ -6838,6 +7051,7 @@ namespace Protocol
 		msg.light = (flags & 4) != 0;
 		msg.powerArmor = (flags & 8) != 0;
 		msg.lends = (flags & 64) != 0;
+		msg.leavingArmor = msg.powerArmor && (flags & 128) != 0;
 		msg.powerArmorFrame = r.U32();
 		msg.powerArmorFrameRef = r.U32();
 		if ((flags & 16) != 0) {
@@ -8038,6 +8252,47 @@ namespace Protocol
 			msg.items.push_back(item);
 		}
 		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportFrameKit or kFrameKit. At most MAX_LENT_ITEMS items go, the rest are left off.
+	inline std::vector<std::uint8_t> Encode(const FrameKit& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.spawnId);
+		const auto count = (std::min)(a_msg.kit.size(), MAX_LENT_ITEMS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			detail::WriteLent(w, a_msg.kit[i]);
+		}
+		return w.Data();
+	}
+
+	// A spawn id and a kit of at most MAX_LENT_ITEMS whose slots are each named once. An empty kit is a frame with nothing on it.
+	inline std::optional<FrameKit> DecodeFrameKit(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		FrameKit msg;
+		msg.playerId = r.U32();
+		msg.spawnId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_LENT_ITEMS || !IsSpawnRef(msg.spawnId)) {
+			return std::nullopt;
+		}
+		std::uint32_t slots = 0;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			auto item = detail::ReadLent(r);
+			if (!item || (slots & (1u << item->slot)) != 0) {
+				return std::nullopt;
+			}
+			slots |= 1u << item->slot;
+			msg.kit.push_back(std::move(*item));
+		}
+		if (!r.Ok()) {
 			return std::nullopt;
 		}
 		return msg;

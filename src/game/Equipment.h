@@ -5,8 +5,10 @@
 #include <utility>
 
 #include "Protocol.h"
+#include "game/CompanionGear.h"
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
+#include "game/Puppets.h"
 
 // Equipped armor and weapons: read from the local player, copied onto puppets. Main thread only.
 namespace Equipment
@@ -47,6 +49,9 @@ namespace Equipment
 	// the reference is a plugin's that our player picked up this session and dropped (Drops' note), which the engine can't
 	// tell.
 	[[nodiscard]] bool MayMakeWay(RE::TESObjectREFR* a_ref, bool a_pickedUp);
+
+	// A save is about to load. Every actor waits for its 3D to settle again before item work (ItemWork::Book::Forget).
+	void BeforeLoad();
 
 	// A session starts (its welcome): the refusals' counts and log budgets start again.
 	void OnSessionStart();
@@ -131,6 +136,31 @@ namespace Equipment
 	// owner's. nullopt: it could not be done now (dead, its items not ready: try again later); else how many items went.
 	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
 
+	// What one LendCompanionGear did.
+	struct Lent
+	{
+		bool          ready = false;  // the actor could be dressed now (else nothing was done: try again later)
+		std::uint32_t lent = 0;
+		std::uint32_t givenBack = 0;
+		std::uint32_t putAway = 0;
+		std::uint32_t equipped = 0;  // equips of the owner's items it issued
+	};
+
+	// Our copy of a friend's companion lent what their companion wears and ours lacks, built with their mods, and what it
+	// wears of its own that theirs does not put away (CompanionGear.h). a_loan is what is on loan to it, kept by the caller
+	// and given back with GiveBackCompanionGear before we stop mirroring it. It puts the owner's items on too (what Wear does),
+	// all in one item work: a copy dressed so needs no Wear after.
+	// a_whole: the report says all it wears (NpcEquipment::rolledRead). Without it nothing is given back or stripped.
+	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// Whether our copy of a friend's companion wears what theirs does as far as this game can show it: nullopt when a pass would
+	// change nothing and it wears each of their items it carries, else what differs (the gear dev command's match).
+	[[nodiscard]] std::optional<std::string> CompanionMatch(RE::Actor* a_actor, const CompanionGear::Loan* a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole);
+
+	// The loan given back: every lent item it still holds taken out, and what it put away of its own put on again. The loan
+	// keeps only what was taken from it (CompanionGear::Returned). How many lent items went.
+	std::uint32_t GiveBackCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan);
+
 	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, no
 	// 3D; in a frame only its hands are compared), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
 	// rolls an actor's outfit again when it holds none of its outfit's items (RolledGear.h), and puts its outfit's items back
@@ -164,6 +194,15 @@ namespace Equipment
 	// (InventoryStacks), so nothing of the removal can land after the new copy is given: true then, and its new copy is
 	// given by a later call (StandInGear::TookAway).
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// Whether the actor's biped holds every piece of armor in a_items with its model (BIPOBJECT::part, the model the
+	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it
+	// wearing. Weapons and other items are not looked at. False with no biped.
+	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
+
+	// Sends the game's load event (TESObjectLoadedEvent, loaded) for the actor, through the engine's own send
+	// (+52D9A0, ID 2201668), as the engine sends it when a reference comes into an attached cell. See StandInLoaded.h.
+	void SendLoaded(RE::Actor* a_actor);
 
 	// Whether the engine has the actor in power armor: the ExtraPowerArmor it puts on an actor as the actor gets
 	// into a frame and takes off as it gets out. (The engine's own PlayerInPowerArmor said false on a player
@@ -222,6 +261,20 @@ namespace Equipment
 	// The actor's power armor state as the engine has it (ExtraPowerArmor: 1 getting in, 2 in, 3 to 6 getting out), 7 with none.
 	[[nodiscard]] std::uint8_t PowerArmorState(const RE::Actor* a_actor);
 
+	// The frame the actor is getting into: the furniture it occupies, until the engine has it in (then PowerArmorFrameOf).
+	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> FrameEntered(const RE::Actor* a_actor);
+	// The power armor pieces in a frame, and the mods on them, as ReadMods says a worn one's (a frame item, and a form made
+	// at runtime, left out).
+	struct FramePieces
+	{
+		std::vector<std::uint32_t>      items;
+		std::vector<Protocol::ItemMods> mods;
+	};
+	[[nodiscard]] FramePieces PiecesIn(const RE::TESObjectREFR* a_frame);
+	// Our player's gear with the pieces in the frame they are getting into: a friend's stand-in climbs into a copy that
+	// shows them. The engine puts them on our player only seconds later, as the climb ends.
+	void AddEnteredPieces(const RE::Actor* a_actor, Protocol::Equipment& a_gear);
+
 	// Whether an anim graph preload of the actor's (ExtraAnimGraphPreload) is still loading on the background loader thread.
 	[[nodiscard]] bool PowerArmorPreloadPending(RE::Actor* a_actor);
 
@@ -258,6 +311,43 @@ namespace Equipment
 	// on it turned back on. Only once our player is out of the suit. What it found and did, for the log; empty when nothing
 	// was left. Main thread.
 	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
+
+	// The engine's own animated climb into a frame and out of it, run step by step on a puppet for the dev channel's
+	// paclimb (an experiment: a friend's stand-in climbing in and out as their player does, rather than switched at once).
+	// 1.11.240, read in its code. In: a furniture package sets the actor's current furniture (+D3A110), picks the nearest
+	// free marker and its entry point (+D37400), walks the actor there and starts the furniture (+D34EB0 -> +D34950), which
+	// plays the entry idle (EnterFromStand) and calls the begin-enter (+989C00). The idle's graph event reaches
+	// ChairEnterHandler (+DFCE60), which switches the actor in (+989D90 with 1). Out: the exit's begin (+98BE40) and its
+	// step (+98B580) to state 5, the actor human again and still sitting in the frame; the get-up (ExitToStand) stands it
+	// up, and with interactingState 0 the finish (+98B8C0) lets go of the frame (the engine's update, +98CF80).
+	// Each says what it did; "error: ..." when it was refused. Only a puppet, only a power armor frame. Main thread.
+	std::string ClimbSetUp(RE::Actor* a_actor, RE::TESObjectREFR* a_frame);  // current furniture and marker; the entry point
+	std::string ClimbStart(RE::Actor* a_actor);                               // the furniture start, once (tried again until sitting)
+	std::string ClimbOutBegin(RE::Actor* a_actor);                            // begin and step to state 5
+	std::string ClimbGetUp(RE::Actor* a_actor);                               // Actor::InitiateGetUpPackage (vfunc 0xF9)
+	std::string ClimbOutFinish(RE::Actor* a_actor);                           // the finish, once the get-up is done
+	std::string ClimbStatus(RE::Actor* a_actor);
+	[[nodiscard]] bool ClimbRefused(std::string_view a_answer);              // one of the above said "error: ..."
+	// What a friend's stand-in climbs by (StandInClimb). One climb is watched at a time.
+	[[nodiscard]] std::optional<Puppets::Motion> ClimbEntry(const RE::Actor* a_actor);  // the entry point it was set up for
+	[[nodiscard]] bool ClimbHolds(const RE::Actor* a_actor);                  // started and not yet let go, in or out
+	[[nodiscard]] bool ClimbHoldsAnother(const RE::Actor* a_actor);           // another actor's climb runs
+	void               ClimbStop(RE::Actor* a_actor);                        // over, or given up: let go where it stands, no longer watched
+
+	// The frame copy a stand-in climbs into, given these power armor pieces, built as a stand-in's are (their mods, without
+	// the effects that would act here), in place of what it held. A frame's 3D shows what it held as it loaded: filled as it
+	// is placed, it is drawn with them. Emptied again later, it is still drawn with them. Only a copy of ours. Main thread.
+	void FillFrameCopy(RE::TESObjectREFR* a_frame, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+	void EmptyFrameCopy(RE::TESObjectREFR* a_frame);
+	// Has the engine draw what a frame copy of ours holds on its 3D again, as it does after a piece goes on a frame. A copy
+	// filled after its 3D loaded (FrameKit) is drawn with what it held then until this runs. Nothing for one with no 3D,
+	// which is drawn with what it holds as its 3D loads. Main thread.
+	void RedrawFramePieces(RE::TESObjectREFR* a_frame);
+	// The bases of the power armor pieces a frame holds, one entry for each piece (FrameKit::Holds). Main thread.
+	[[nodiscard]] std::vector<std::uint32_t> FramePieceBases(RE::TESObjectREFR* a_frame);
+	// Each frame: the watched climb's states logged as they change, and the frame's 3D dropped once the actor is switched
+	// in (as SwitchIntoPowerArmor does). Nothing when no climb is watched.
+	void ClimbFrame();
 
 	// Whether the actor's 3D is built on the power armor skeleton: the one the switch-in's queued rebuild gives an actor
 	// in a frame, which has bones its own skeleton has not. Power armor pieces are modelled for those bones.

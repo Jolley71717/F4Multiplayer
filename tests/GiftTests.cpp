@@ -899,6 +899,57 @@ TEST("gifts: a workbench, a merchant's chest and a companion aren't gift places,
 	NoFailures({ &alice, &bob });
 }
 
+TEST("gifts: a gun put in a weapon rack stays in it for the rack's script, and one given there before is still there to take")
+{
+	constexpr std::uint32_t RACK = 0x03000BC5;
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+
+	// Alice's version knows racks: her gun stays in the rack, its menu closed, for the script to hang up.
+	alice.holderFacts[RACK] = { .kind = LootScope::Holder::kContainer, .ownPuts = true };
+	alice.Give(PLAYER, Gun());
+	alice.Open(f, RACK);
+	CHECK(!alice.gifts.Viewing());
+	CHECK(!alice.gifts.Gives(RACK));
+	REQUIRE(alice.Put(f, RACK, gun));
+	alice.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.In(RACK, gun) == 1);
+	CHECK(alice.gifts.Counters().ownPuts == 1);
+	CHECK(alice.gifts.Counters().reported == 0);
+	CHECK(bob.gifts.Lying().empty());
+
+	// Bob's is an older one (his facts don't say so): his gun goes in as a gift. Alice finds it there, and takes it.
+	const auto other = ClassOf(Gun("Bob's"));
+	bob.Give(PLAYER, Gun("Bob's"));
+	bob.Open(f, RACK);
+	REQUIRE(bob.Put(f, RACK, other));
+	SettleAll(f, { &bob, &alice });
+	bob.Close(f);
+	SettleAll(f, { &bob, &alice });
+	REQUIRE(alice.gifts.Lying().size() == 1);
+	alice.Open(f, RACK);
+	CHECK(alice.gifts.Viewing() == RACK);
+	CHECK(alice.In(RACK, other) == 1);
+	// With his gift shown, a gun she puts in beside it is still the rack's own.
+	alice.Give(PLAYER, Gun("Spare"));
+	REQUIRE(alice.Put(f, RACK, ClassOf(Gun("Spare"))));
+	REQUIRE(alice.Take(f, RACK, other));
+	SettleAll(f, { &alice, &bob });
+	alice.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.In(PLAYER, other) == 1);
+	CHECK(alice.In(RACK, gun) == 1);
+	CHECK(alice.In(RACK, ClassOf(Gun("Spare"))) == 1);
+	CHECK(alice.gifts.Counters().reported == 0);
+	CHECK(Total(other, { &alice, &bob }, bob) == 1);
+	NoFailures({ &alice, &bob });
+}
+
 TEST("gifts: no save holds a copy, and a gift whose mod a game lacks shows there not at all")
 {
 	Fixture    f{ Gifts() };

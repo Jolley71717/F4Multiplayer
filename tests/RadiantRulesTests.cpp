@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "game/QuestFilter.h"
 #include "game/RadiantRules.h"
 #include "game/StageRules.h"
 
@@ -27,6 +28,8 @@ namespace
 	constexpr std::uint32_t BOSR05 = 0x000D1EB2;             // Feeding the Troops
 	constexpr std::uint32_t MQ104 = 0x0001F25E;              // Unlikely Valentine (the main story)
 	constexpr std::uint32_t MIN01 = 0x0005DEE4;              // When Freedom Calls (a side quest)
+	// DLCRobot.esm.
+	constexpr std::uint32_t ASSAULT05_BOS = 0x00AF51;  // DLC01MQPostQuestRadiantAssault05_BOS: Rogue Robot, the Brotherhood's
 
 	constexpr std::uint32_t SANCTUARY_WORKSHOP = 0x000250FE;
 	constexpr std::uint32_t TENPINES_WORKSHOP = 0x0001F0C9;
@@ -355,10 +358,10 @@ TEST("radiants: the Brotherhood's escort goes home (the squire's 45, the scribe'
 	// stays with the owner), and reports the rest (the dungeon cleared, the reward) as any shared radiant's.
 	CHECK(!Reports(BOSR03, 45, false));
 	CHECK(!Reports(BOSR04, 65, false));
-	for (const std::uint16_t stage : { 20, 25, 30, 40, 50, 255 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 25, 30, 40, 50, 255 }) {
 		CHECK(Reports(BOSR03, stage, false));
 	}
-	for (const std::uint16_t stage : { 10, 30, 40, 50, 60, 70, 80, 255 }) {
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 30, 40, 50, 60, 70, 80, 255 }) {
 		CHECK(Reports(BOSR04, stage, false));
 	}
 	// The other jobs with actors made at runtime have no such stage.
@@ -447,7 +450,7 @@ TEST("radiants: an attack the host already ended is never fought again in the fr
 {
 	using Stages = std::vector<std::uint16_t>;
 	// The host's end of it is taken here (its 130 never is): the session over before the turn-in, the attack is over here too.
-	for (const std::uint16_t ended : { ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
+	for (const std::uint16_t ended : std::initializer_list<std::uint16_t>{ ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
 		CHECK(!ResumesAttackClock(Stages{ 10, 20, 50, 100, 70, ended }));        // the player had arrived
 		CHECK(!ResumesAttackClock(Stages{ 10, 20, 50, 100, 120, ended }));       // the defences built
 		CHECK(!ResumesAttackClock(Stages{ 10, 20, 50, 100, 70, 120, ended }));
@@ -535,7 +538,7 @@ TEST("radiants: a held job's settlers given back recheck the count only on a run
 	CHECK(!SettlersRecheck(false, Stages{ 10, 20, 50, 100, 70 }));
 	CHECK(!SettlersRecheck(false, Stages{}));
 	// Begun or over here: a recheck could fail a job already won or lost.
-	for (const std::uint16_t ended : { ATTACK_STARTED, ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
+	for (const std::uint16_t ended : std::initializer_list<std::uint16_t>{ ATTACK_STARTED, ATTACK_WON, ATTACK_SETTLERS_DEAD, ATTACK_RESOLVED, ATTACK_FAILED }) {
 		CHECK(!SettlersRecheck(true, Stages{ 10, 20, 50, 100, 70, ended }));
 	}
 	CHECK(ATTACK_WORKSHOP_ALIAS == 9);
@@ -607,16 +610,16 @@ TEST("radiants: the attack's start and its damage roll are never taken from the 
 		CHECK(!Takes(quest, ATTACK_STARTED));
 		CHECK(!Takes(quest, 300));
 		// The offer, the take, the defences built, the attackers dead, the failure and the reward come from the host.
-		for (const std::uint16_t stage : { 10, 20, 50, 70, 100, 120, 150, 200, 290, 310, 400, 450, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 20, 50, 70, 100, 120, 150, 200, 290, 310, 400, 450, 500 }) {
 			CHECK(Takes(quest, stage));
 		}
 		// A friend's arrival never starts the host's attack's clock, and a friend's own count never ends it: the host's.
-		for (const std::uint16_t stage : { ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
 			CHECK(!Reports(quest, stage, false));
 			CHECK(Reports(quest, stage, true));
 		}
 		// The rest is reported by whoever reaches it: the defences built, the reward (either player's turn-in).
-		for (const std::uint16_t stage : { 50, 100, 120, 150, 400, 450, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 50, 100, 120, 150, 400, 450, 500 }) {
 			CHECK(Reports(quest, stage, false));
 		}
 		// Never run again here (never stopped for a friend's run, never hollow), so not listed with those that aren't.
@@ -631,14 +634,14 @@ TEST("radiants: Far Harbor's settlement attacks follow Preston's stage rules by 
 	for (const auto quest : FAR_HARBOR) {
 		CHECK(!Takes(COAST, quest, ATTACK_STARTED));
 		CHECK(!Takes(COAST, quest, 300));
-		for (const std::uint16_t stage : { 10, 20, 50, 70, 100, 110, 120, 200, 290, 310, 400, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 20, 50, 70, 100, 110, 120, 200, 290, 310, 400, 500 }) {
 			CHECK(Takes(COAST, quest, stage));
 		}
-		for (const std::uint16_t stage : { ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
 			CHECK(!Reports(COAST, quest, stage, false));
 			CHECK(Reports(COAST, quest, stage, true));
 		}
-		for (const std::uint16_t stage : { 50, 100, 110, 120, 400, 500 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 50, 100, 110, 120, 400, 500 }) {
 			CHECK(Reports(COAST, quest, stage, false));
 		}
 		CHECK(Restarts(COAST, quest));
@@ -1182,8 +1185,9 @@ TEST("radiants: a friend's Rogue Robot run lifts the conditions of every alias i
 		CHECK(!LiftsConditions(false, IsTriggered(0, quest)));
 		CHECK(LiftsConditions(true, IsTriggered(0, quest)));
 	}
-	// The Brotherhood's vertibird job, each game's own, isn't of the family.
-	CHECK(!IsTriggered(TRIGGERED_FILE, ON_RADIANT_BOS));
+	// The Brotherhood's vertibird job is of the family since it is shared by its run: its markers lifted as the rest's.
+	CHECK(IsTriggered(TRIGGERED_FILE, ASSAULT05_BOS));
+	CHECK(LiftsConditions(false, IsTriggered(TRIGGERED_FILE, ASSAULT05_BOS)));
 	// Lifting conditions never passes a reservation for a needed alias (ForcedFlags reads the optional pick alone).
 	CHECK((ForcedFlags(0, false) & ALIAS_ALLOW_RESERVED) == 0);
 }
@@ -1935,7 +1939,7 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 		CHECK(IsTriggered(TRIGGERED_FILE, quest));
 		CHECK(!IsTriggered(0, quest));
 	}
-	CHECK(Find(2, 0x00AF51) == nullptr);  // DLC01MQPostQuestRadiantAssault05_BOS: the Brotherhood's vertibird, kept in PER_GAME
+	CHECK(Find(2, ASSAULT05_BOS) != nullptr);  // DLC01MQPostQuestRadiantAssault05_BOS: the Brotherhood's vertibird, of TRIGGERED since
 	CHECK(Find(3, 0x00DB37) == nullptr);  // DLC04RaidWipeOut
 	// The replacement rules, keyed by runtime ID, never match an add-on's quest (its ID carries its load index).
 	CHECK(!Replaces(0x0200EB51u, false, false, false));
@@ -2699,7 +2703,7 @@ TEST("radiants: every Rogue Robot job's owner's stage is held in a follower's ga
 			CHECK((stage == 20 || stage == 40));
 			CHECK(StageRules::IsEach(StageRules::File::kRobot, quest, stage));
 		}
-		for (const std::uint16_t plain : { std::uint16_t{ 10 }, std::uint16_t{ 200 }, std::uint16_t{ 500 }, STOP_REARM }) {
+		for (const std::uint16_t plain : std::initializer_list<std::uint16_t>{ std::uint16_t{ 10 }, std::uint16_t{ 200 }, std::uint16_t{ 500 }, STOP_REARM }) {
 			CHECK(!StageRules::IsEach(StageRules::File::kRobot, quest, plain));
 		}
 	}
@@ -3086,18 +3090,44 @@ TEST("radiants: a Rogue Robot run started here with other markers is stopped as 
 	}
 	CHECK(!StopsByTrigger(0, 0x00098136));  // MinRecruit01, Fallout4.esm
 	CHECK(!StopsByTrigger(0, 0x003E8A));    // the same id in another file
-	CHECK(!StopsByTrigger(TRIGGERED_FILE, ON_RADIANT_BOS));  // never shared (QuestFilter::PER_GAME), never stopped by us
+	CHECK(StopsByTrigger(TRIGGERED_FILE, ASSAULT05_BOS));  // the Brotherhood's, of the family since it is shared by its run
 	// Just started (its 10 alone done): its 1000 due and the global (its 20 not set yet: writing 0 does nothing).
 	const auto started = StopStepsOf(std::vector<std::uint16_t>{ 10 });
 	CHECK(started.rearm);
 	CHECK(started.clearOnRadiant);
 	CHECK(STOP_SETTLE_WAIT > std::chrono::seconds{ 0 });
 
-	// The Brotherhood's assault sets and clears the same global from the same triggers: counted among those that hold it.
-	CHECK(SetsOnRadiant(TRIGGERED_FILE, ON_RADIANT_BOS));
-	CHECK(!SetsOnRadiant(0, ON_RADIANT_BOS));
+	// The Brotherhood's assault sets and clears the same global from the same triggers: one of the family, which hold it.
+	CHECK(SetsOnRadiant(TRIGGERED_FILE, ASSAULT05_BOS));
+	CHECK(!SetsOnRadiant(0, ASSAULT05_BOS));
 	CHECK(!SetsOnRadiant(TRIGGERED_FILE, 0x001234));
-	CHECK(!IsTriggered(TRIGGERED_FILE, ON_RADIANT_BOS));
+}
+
+TEST("radiants: Automatron's Brotherhood assault is shared by its run, its vertibird and crew the owner's, and its flight's stages the owner's")
+{
+	const auto entry = Find(TRIGGERED_FILE, ASSAULT05_BOS);
+	REQUIRE(entry != nullptr);
+	CHECK(entry->share == Share::kShared);
+	CHECK(entry->spawned);  // the vertibird, pilot, gunner and soldiers its start makes: the owner's stand in every game
+	CHECK(!entry->replace);
+	CHECK(!entry->attack);
+	CHECK(!Restarts(TRIGGERED_FILE, ASSAULT05_BOS));  // only the giver's event starts it
+	CHECK(!QuestFilter::IsPerGame(TRIGGERED_FILE, ASSAULT05_BOS));
+	// 15 (the passengers enabled) and 16, set by the vertibird's scene as the owner's bird flies in: never taken from the
+	// owner (a friend's own passengers would stand at the start marker), never reported by a friend's game.
+	for (const std::uint16_t stage : { std::uint16_t{ 15 }, std::uint16_t{ 16 } }) {
+		CHECK(!Takes(TRIGGERED_FILE, ASSAULT05_BOS, stage));
+		CHECK(!Reports(TRIGGERED_FILE, ASSAULT05_BOS, stage, false));
+		CHECK(Reports(TRIGGERED_FILE, ASSAULT05_BOS, stage, true));
+	}
+	// The rest of its stages go by the run as the other assaults' do: the hand-out, the assault begun, its end and count.
+	for (const std::uint16_t stage : { std::uint16_t{ 10 }, std::uint16_t{ 20 }, std::uint16_t{ 30 }, std::uint16_t{ 40 }, std::uint16_t{ 50 }, std::uint16_t{ 200 }, std::uint16_t{ 500 }, std::uint16_t{ 1000 } }) {
+		CHECK(Takes(TRIGGERED_FILE, ASSAULT05_BOS, stage));
+		CHECK(Reports(TRIGGERED_FILE, ASSAULT05_BOS, stage, false));
+	}
+	// The other assaults' 15 and 16 (none has such a stage) are untouched.
+	CHECK(Takes(TRIGGERED_FILE, 0x00AF50, 15));
+	CHECK(Reports(TRIGGERED_FILE, 0x00AF50, 15, false));
 }
 
 TEST("radiants: a friend's run whose settlement a job of ours holds here: only a job never given to this player gives way")

@@ -84,6 +84,8 @@ namespace SessionFile
 	// written as before (47 or older); a file before 48 never holds one, and its drops read as they always did.
 	inline constexpr std::uint16_t FORMAT = 48;
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
+	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
+	// 49 quest alias deaths. The next free one is 50.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;

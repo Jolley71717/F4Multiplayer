@@ -1,0 +1,5 @@
+0.30 and 0.31 games can't join each other, so everyone in a session updates together.
+A character built with a big mod list now looks the same in your friend's game, with far more makeup layers, head parts, body sliders and overlays sent.
+A big settlement now shows in full in your friend's game, with up to 512 settlers per workbench, 256 supply lines and 256 settlements.
+Items you drop no longer vanish when you drop a lot of them. A player can have 1024 lying around at once (256 before).
+When something still passes one of these limits, the mod's log now says what was left out.

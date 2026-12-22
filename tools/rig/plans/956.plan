@@ -1,0 +1,130 @@
+# 956.plan: the rig recipe of the pull request "NPCs: a friend's kill, a takeover mid-fight, the first E and the end of a talk".
+#     bash tools/rig/runplan.sh 956
+# One step per bug. Each says what the released version did, so a run on it (runplan.sh 956 --release <version>) fails there.
+# Set-up by console or the dev channel, said so: the raiders are placed (dev spawnenemies), NPCs are held where they stand
+# (setrestrained), players are brought near by coc. The presses, the shots and the goodbye are real input.
+# The virtual pad is unplugged before a press: with it in, the dialogue shows the pad's icons and the keyboard does nothing.
+# Not covered here: an alert NPC nobody fought, taken over by a sneaking player, and a quest scene over 60 s.
+
+title  NPCs run by a friend: the first E talks, a goodbye frees them, a takeover mid-fight does not heal, a held kill lands
+pr     956
+cell   SanctuaryExt
+restore latest
+timeline both 'NpcSync: (0001CA7D|00002CB9)|came to us mid-fight|held its regen|under a deferred kill|Dialogue:'
+
+# ---- 1. Codsworth: an activate on a friend's copy starts the talk (before: granted, and no talk) ---------------------------
+step codsworth-activate
+dc host dialogue reset
+dc vm dialogue reset
+dc host console 0001CA7D.setrestrained 1
+set HOST host 'net status' ' id=([0-9]+) '
+run walkto.sh host 0001CA7D 1 300 40
+run walkto.sh vm 0001CA7D 1 200 40
+dc host pad unplug
+dc vm pad unplug
+need vm 'refinfo 0001CA7D' 'owner=$HOST ' -- the host's game runs him
+need vm 'dialogue' 'open=false' -- no talk open yet
+dc vm turnto 0001CA7D 300 aim
+wait 2
+dc vm activate 0001CA7D
+waitfor vm 'NpcSync: our E on 0001CA7D came while another player' 6 -- the press is played again once he is ours
+waitfor vm 'NpcSync: talking to 0001CA7D' 6 -- the talk starts from one activate
+expect vm none 'our E on 0001CA7D is not played again'
+dc vm dialogue reset
+wait 3
+dc host console 0001CA7D.setrestrained 0
+
+# ---- 2. Arturo: the first real E starts the talk (before: nothing, the second worked) ----------------------------------------
+step first-press
+coc host DiamondCityExt
+coc vm DiamondCityExt
+dc host console player.moveto 00002CB9
+wait 6
+dc vm console player.moveto 00002CB9
+wait 6
+dc host dialogue reset
+dc vm dialogue reset
+dc host console 00002CB9.setrestrained 1
+dc vm pad unplug
+dc host pad unplug
+set HOST host 'net status' ' id=([0-9]+) '
+need vm 'refinfo 00002CB9' 'owner=$HOST ' -- the host's game runs him
+aim vm 00002CB9
+press vm 00002CB9 key 0x45 100
+waitfor vm 'NpcSync: talking to 00002CB9' 8 -- one press, one talk
+expect vm has 'NpcSync: our E on 00002CB9 came while another player' -- and it is the replay that started it
+wait 2
+dc vm dialogue
+expect reply 'open=true' -- the menu is up
+
+# ---- 3. The joiner's talk ended by a real goodbye: the host can talk to him (before: refused for about 18 minutes) -------------
+step real-goodbye
+need vm 'dialogue' 'open=true' -- the talk of the step before is still open
+dc vm key 0x09 100 -- Tab, the player's own way out of a talk
+wait 6
+dc vm dialogue
+expect reply 'open=false' -- it closed
+wait 20
+aim host 00002CB9
+press host 00002CB9 key 0x45 100
+waitfor host 'NpcSync: talking to 00002CB9' 10 -- the host's talk starts within a minute of the goodbye
+expect host none 'NpcSync: not talking to 00002CB9'
+walkrel vm vm 150 180 -- the joiner walks again after the talk
+dc host key 0x09 100
+wait 6
+
+# ---- 4. The same, ended by the mod (dev dialogue reset): the way the report ended it ------------------------------------------
+step forced-end
+aim vm 00002CB9
+press vm 00002CB9 key 0x45 100
+waitfor vm 'NpcSync: talking to 00002CB9' 10
+dc vm dialogue reset
+wait 3
+expect vm counter endedEngineWay >= 1 -- ended through the game's own end
+wait 20
+aim host 00002CB9
+press host 00002CB9 key 0x45 100
+waitfor host 'NpcSync: talking to 00002CB9' 10 -- the host's talk starts
+expect host none 'NpcSync: not talking to 00002CB9'
+dc host key 0x09 100
+wait 4
+dc host console 00002CB9.setrestrained 0
+
+# ---- 5. A raider taken over mid-fight does not heal (before: 209 to 329 in 7 s) ---------------------------------------------
+step takeover-regen
+coc host SanctuaryExt
+coc vm SanctuaryExt
+dc host god on
+dc vm god on
+set RAIDER host 'spawnenemies 000CE987 1 500' 'ids=([0-9A-F]+)'
+wait 6
+dc host console $RAIDER.setrestrained 1
+dc vm console $RAIDER.setrestrained 1
+dc host console $RAIDER.restoreav health 10000
+dc host console $RAIDER.modav health 2000
+wait 2
+dc host console $RAIDER.damageav health 1500
+wait 4
+dc vm turnto $RAIDER 300 aim
+dc vm click 80
+waitfor vm '$RAIDER came to us mid-fight' 15 -- the joiner's hit takes it over
+set BEFORE vm 'av $RAIDER 2D4' '^([0-9]+)'
+wait 7
+dc vm av $RAIDER 2D4
+expect reply '^$BEFORE([.]|$)' -- its health did not climb in 7 s
+report vm '$RAIDER held its regen'
+expect vm has '$RAIDER held its regen until its AI joined the fight' -- it was in the fight before the hold ran out
+
+# ---- 6. A copy a script holds under a deferred kill dies for the host's kill (before: only staggered) -------------------------
+step deferred-kill
+set HELD host 'spawnenemies 000CE987 1 500' 'ids=([0-9A-F]+)'
+wait 6
+need vm 'refinfo $HELD' 'dead=false'
+dc vm console '$HELD.cf "Actor.StartDeferredKill"'
+wait 2
+dc host console $HELD.kill 14
+waitfor vm '$HELD was under a deferred kill here' 15
+wait 4
+dc vm refinfo $HELD
+expect reply 'dead=true' -- dead at the first try
+expect vm none '$HELD still stood here'

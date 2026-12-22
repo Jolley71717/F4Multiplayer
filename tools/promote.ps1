@@ -5,6 +5,9 @@
 #
 #   tools\promote.ps1 -Rc v0.8.6-rc3
 #
+# At its end it closes the issues the release ships (tools\close-shipped-issues.ps1) once the GitHub release is
+# published; -NoIssueClose skips that.
+#
 # Needs, in dist\out: the rc's zip and manifest from tools\package.ps1 -Label rc3, and the rc's soak
 # verdict (soak-verdict.txt, see docs\RELEASING.md) naming the same commit and DLL with verdict=PASS.
 # The tag v0.8.6-rc3 must point at the manifest's commit. Writes F4Multiplayer-0.8.6.zip and
@@ -12,7 +15,8 @@
 param(
 	[Parameter(Mandatory = $true)][string]$Rc,
 	[string]$OutDir = '',  # where the rc's files are and the release's go (dist\out)
-	[string]$Verdict = ''  # the soak verdict (<OutDir>\soak-verdict.txt)
+	[string]$Verdict = '',  # the soak verdict (<OutDir>\soak-verdict.txt)
+	[switch]$NoIssueClose  # skip the closing of the issues the release ships (tools\close-shipped-issues.ps1)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +40,7 @@ $releaseNotes = Join-Path $root "dist\RELEASE-$version.md"
 foreach ($path in $rcZip, $manifestPath, $Verdict, $releaseNotes) {
 	if (-not (Test-Path -LiteralPath $path)) { throw "Missing $path" }
 }
+if (-not (Test-CodeSigningPolicyLink $releaseNotes)) { throw "$releaseNotes has no '$CodeSigningPolicyLink' line (the notes become the release page, docs\RELEASING.md)" }
 
 # The rc is the one that was packaged, from a commit, and that commit is the tag.
 $manifest = Read-KeyValues $manifestPath
@@ -123,3 +128,31 @@ if ((Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'F4MP-VM\stage')) -and (
 "  gh release create v$version `"$zip`" `"$nexusZip`" --title $version --notes-file dist/RELEASE-$version.md"
 "Nexus, when you decide (dist/NEXUS-$version.txt holds its changelog, one line per entry):"
 "  gh workflow run nexus-upload.yml -f tag=v$version"
+
+# Closes the issues this release ships (tools\close-shipped-issues.ps1), once the GitHub release exists: an issue closes
+# when its fix ships, not when it merges. A failure here warns and never fails the promotion; run it by hand later.
+if ($NoIssueClose) {
+	"Issues: skipped (-NoIssueClose)"
+} else {
+	$releaseTag = "v$version"
+	try {
+		# Windows PowerShell 5.1 turns a native command's stderr into a terminating error under 'Stop', and gh writes
+		# "release not found" there: asked under 'Continue', so an unpublished release is told apart from a failure.
+		$published = $false
+		$eap = $ErrorActionPreference
+		$ErrorActionPreference = 'Continue'
+		try {
+			gh release view $releaseTag --json tagName 2>$null | Out-Null
+			$published = ($LASTEXITCODE -eq 0)
+		} finally {
+			$ErrorActionPreference = $eap
+		}
+		if (-not $published) {
+			Write-Warning "$releaseTag is not published yet, so no issue is closed. After publishing: tools\close-shipped-issues.ps1 -Tag $releaseTag -Apply"
+		} else {
+			& (Join-Path $PSScriptRoot 'close-shipped-issues.ps1') -Tag $releaseTag -Apply
+		}
+	} catch {
+		Write-Warning "Closing the shipped issues failed: $($_.Exception.Message). Run tools\close-shipped-issues.ps1 -Tag $releaseTag -Apply by hand."
+	}
+}

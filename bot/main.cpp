@@ -21,26 +21,40 @@
 //                                                       00A00000; give each flooding bot its own) killed, looted
 //                                                       (one taken from each), picked up or claimed, 10 a send (300 a second;
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
+//           [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recorded path instead of the circle,
+//                               Replay.h; with offset, moved so it starts at --x --y --z)
+//           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
+//                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
+//                               ITEM is a base in hex or core:HEX; FrameArgs.h)
+//           [--press-built BASEHEX:open|closed|press:SECONDS[,...]]  (presses a piece another player built, that long after
+//                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
 // Exit codes: 0 ok, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out.
 
+#include "BuiltPress.h"
+#include "FrameArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
+#include "Replay.h"
 
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <format>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <numbers>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -102,6 +116,25 @@ int main(int argc, char* argv[])
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150, pitch = 0;
 	int           seconds = 0;  // 0 = run until killed
 	bool          jump = false;  // jump once during each standing phase
+	// --replay: a recorded path sent in place of the circle (Replay.h)
+	std::vector<Replay::Sample> replay;
+	bool                        replayLoop = false;
+	bool                        replayOffset = false;
+	bool                        replayToldDone = false;
+	// --frame, --frame-kit, --frame-kit-later: a power armor frame made during play, shared with its pieces (FrameArgs.h)
+	std::optional<FrameArgs::Frame>                frame;
+	std::optional<std::vector<Protocol::LentItem>> frameKit;
+	std::optional<FrameArgs::LaterKit>             frameKitLater;
+	// --press-built: presses on pieces others built, and when each is due once its piece is heard of (BuiltPress.h)
+	struct DuePress
+	{
+		BuiltPress::Press                                    press;
+		Protocol::Activation                                 say;
+		std::optional<std::chrono::steady_clock::time_point> at;
+		bool                                                 done = false;
+	};
+	std::vector<DuePress> builtPresses;
+	std::optional<std::chrono::steady_clock::time_point> frameSharedAt;  // when the frame went, for the later kit
 	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it twice a second while standing
 	int           statusHealth = 100;
 	bool          statusDowned = false;
@@ -296,6 +329,37 @@ int main(int argc, char* argv[])
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
 		} else if (key == "--rejoin-loop") {
 			ok = ParseNumber(value, rejoins) && rejoins >= 0;
+		} else if (key == "--replay") {
+			std::ifstream file{ std::string(value), std::ios::binary };
+			std::stringstream text;
+			text << file.rdbuf();
+			auto parsed = Replay::Parse(text.str());
+			if (!file || !parsed.error.empty()) {
+				std::cerr << "replay " << value << ": " << (file ? parsed.error : "can't be read") << '\n';
+				return 2;
+			}
+			replay = std::move(parsed.samples);
+		} else if (key == "--frame") {
+			frame = FrameArgs::ParseFrame(value);
+			ok = frame.has_value();
+		} else if (key == "--frame-kit") {
+			frameKit = FrameArgs::ParseKit(value);
+			ok = frameKit.has_value();
+		} else if (key == "--frame-kit-later") {
+			frameKitLater = FrameArgs::ParseLaterKit(value);
+			ok = frameKitLater.has_value();
+		} else if (key == "--press-built") {
+			if (const auto presses = BuiltPress::Parse(value)) {
+				for (const auto& press : *presses) {
+					builtPresses.push_back({ .press = press });
+				}
+			} else {
+				ok = false;
+			}
+		} else if (key == "--replay-loop") {
+			replayLoop = value == "1";
+		} else if (key == "--replay-offset") {
+			replayOffset = value == "1";
 		} else {
 			ok = false;
 		}
@@ -324,6 +388,19 @@ int main(int argc, char* argv[])
 	}
 
 	using Clock = std::chrono::steady_clock;
+	// A built piece heard of: the first of a --press-built's base is the one it presses, that many seconds from now.
+	const auto hearBuilt = [&](const Protocol::WorkshopItem& a_item) {
+		if (a_item.op != Protocol::WorkshopOp::kPlaced) {
+			return;
+		}
+		for (auto& due : builtPresses) {
+			if (!due.at && due.press.base == a_item.base) {
+				due.say = { .playerId = 0, .refId = a_item.refId, .builder = a_item.playerId, .want = due.press.want };
+				due.at = Clock::now() + std::chrono::seconds(due.press.seconds);
+				std::cout << std::format("built piece heard: player {} ref {:08X} base {:08X}", a_item.playerId, a_item.refId, a_item.base) << std::endl;
+			}
+		}
+	};
 	const auto start = Clock::now();
 	auto       nextSend = start;
 	auto       nextVoice = start;
@@ -374,6 +451,17 @@ int main(int argc, char* argv[])
 							}
 							if (sendPing) {
 								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
+							}
+							// A frame made during play, as a game shares one (src/game/Spawns.cpp): its spawn, then its kit, both
+							// reliable on one channel, so the server holds the spawn before the kit naming it comes.
+							if (frame) {
+								Net::Send(peer, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
+								std::cout << std::format("frame shared: spawn {:08X} base {:08X}", frame->spawnId, frame->base) << std::endl;
+								frameSharedAt = Clock::now();
+								if (frameKit) {
+									Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, *frameKit }, Protocol::MessageType::kReportFrameKit), true);
+									std::cout << "frame kit sent: " << frameKit->size() << " items" << std::endl;
+								}
 							}
 							if (xpGain > 0.0f) {
 								Net::Send(peer, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
@@ -578,6 +666,42 @@ int main(int argc, char* argv[])
 							std::cout << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kSpawned:
+						if (const auto msg = Protocol::DecodeSpawn(data)) {
+							std::cout << std::format("spawned: player {} ref {:08X} base {:08X}", msg->playerId, msg->refId, msg->base) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kFrameKit:
+						if (const auto msg = Protocol::DecodeFrameKit(data)) {
+							// pieces: the kit without its core, as a game counts them (FrameKit::PiecesOf)
+							std::string items;
+							std::size_t pieces = 0;
+							for (const auto& item : msg->kit) {
+								items += std::format(" {:08X}{}", item.base, item.core ? "(core)" : "");
+								pieces += item.core ? 0 : 1;
+							}
+							std::cout << std::format("frame kit: player {} frame {:08X} pieces {}:{}", msg->playerId, msg->spawnId, pieces, items) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kWorkshopItem:
+						if (const auto msg = Protocol::DecodeWorkshopItem(data)) {
+							hearBuilt(*msg);
+						}
+						break;
+					case Protocol::MessageType::kWorkshopItems:
+						if (const auto items = Protocol::DecodeWorkshopItems(data)) {
+							for (const auto& item : *items) {
+								hearBuilt(item);
+							}
+						}
+						break;
+					case Protocol::MessageType::kBuiltStates:
+						if (const auto msg = Protocol::DecodeBuiltStates(data)) {
+							for (const auto& entry : msg->entries) {
+								std::cout << std::format("built state: player {} ref {:08X} {}", msg->playerId, entry.refId, entry.open ? "open" : "closed") << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							std::cout << "player left: " << msg->playerId << std::endl;
@@ -614,6 +738,21 @@ int main(int argc, char* argv[])
 				return 1;
 			}
 			continue;
+		}
+
+		for (auto& due : builtPresses) {
+			if (welcomed && !due.done && due.at && now >= *due.at) {
+				due.done = true;
+				Net::Send(peer, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
+				std::cout << std::format("pressed built: player {} ref {:08X} want {}", due.say.builder, due.say.refId, static_cast<int>(due.say.want)) << std::endl;
+			}
+		}
+
+		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change
+		if (welcomed && frame && frameKitLater && frameSharedAt && now - *frameSharedAt >= std::chrono::seconds(frameKitLater->seconds)) {
+			Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, frameKitLater->kit }, Protocol::MessageType::kReportFrameKit), true);
+			std::cout << "frame kit sent: " << frameKitLater->kit.size() << " items (later)" << std::endl;
+			frameKitLater.reset();
 		}
 
 		if (welcomed && voiceSilence && now >= nextVoice) {
@@ -660,6 +799,25 @@ int main(int argc, char* argv[])
 			state.speed = walking ? walkSpeed : 0.0f;
 			// ActorState::moveMode: 0x01 forward, 0x40 walking, 0x80 running.
 			state.moveMode = walking ? (walkSpeed > 200.0f ? 0x81 : 0x41) : 0;
+			// --replay: the recording's sample instead of the circle, the whole of it (flags too: a recorded jump is its own)
+			if (!replay.empty()) {
+				const auto playedMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count());
+				const auto s = *Replay::At(replay, playedMs, replayLoop);
+				const auto& first = replay.front();
+				state.x = replayOffset ? cx + (s.x - first.x) : s.x;
+				state.y = replayOffset ? cy + (s.y - first.y) : s.y;
+				state.z = replayOffset ? cz + (s.z - first.z) : s.z;
+				state.heading = s.headingDeg * std::numbers::pi_v<float> / 180.0f;
+				state.speed = s.speed;
+				state.moveMode = s.moveMode;
+				state.flags = s.flags;
+				state.direction = s.direction;
+				state.pitch = Protocol::PackPitch(s.pitchDeg);
+				if (!replayToldDone && Replay::Done(replay, playedMs, replayLoop)) {
+					replayToldDone = true;
+					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
+				}
+			}
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);

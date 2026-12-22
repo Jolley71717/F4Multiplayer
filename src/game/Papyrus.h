@@ -25,6 +25,7 @@ namespace Papyrus
 		constexpr std::size_t CREATE_STRUCT_SLOT = 0x18;          // CreateStruct(name, out)
 		constexpr std::size_t DISPATCH_STATIC_SLOT = 0x2C;         // DispatchStaticCall(script, function, ...)
 		constexpr std::size_t DISPATCH_METHOD_OBJECT_SLOT = 0x2D;  // DispatchMethodCall(object, ...)
+		constexpr std::size_t GET_VARIABLE_OBJECT_SLOT = 0x25;     // GetVariableValue(object, index, out): +211BDC0 (ID 2315160)
 
 		inline std::uintptr_t Slot(void* a_object, std::size_t a_index)
 		{
@@ -48,6 +49,14 @@ namespace Papyrus
 		{
 			using fn_t = bool (*)(RE::BSScript::IVirtualMachine*, const RE::BSTSmartPointer<RE::BSScript::Object>&, const RE::BSFixedString&, const ArgsFn&, const Callback&);
 			return reinterpret_cast<fn_t>(Slot(a_vm, DISPATCH_METHOD_OBJECT_SLOT))(a_vm, a_self, a_function, a_args, a_callback);
+		}
+
+		// A copy of a script object's variable by its index (a property's autoVarIndex), as the VM copies one: false for an
+		// object no longer valid or an index past its type's variables.
+		inline bool GetVariableValue(RE::BSScript::IVirtualMachine* a_vm, const RE::BSTSmartPointer<RE::BSScript::Object>& a_object, std::uint32_t a_index, RE::BSScript::Variable& a_out)
+		{
+			using fn_t = bool (*)(RE::BSScript::IVirtualMachine*, const RE::BSTSmartPointer<RE::BSScript::Object>&, std::uint32_t, RE::BSScript::Variable&);
+			return reinterpret_cast<fn_t>(Slot(a_vm, GET_VARIABLE_OBJECT_SLOT))(a_vm, a_object, a_index, a_out);
 		}
 
 		inline bool DispatchStaticCall(RE::BSScript::IVirtualMachine* a_vm, const RE::BSFixedString& a_script, const RE::BSFixedString& a_function, const ArgsFn& a_args, const Callback& a_callback)
@@ -214,5 +223,30 @@ namespace Papyrus
 	bool CallMethod(T* a_object, std::string_view a_scriptName, std::string_view a_function, bool a_create, Args... a_args)
 	{
 		return CallMethodThen({}, a_object, a_scriptName, a_function, a_create, a_args...);
+	}
+
+	// A script variable of the object by name, a property's too (an auto property keeps its value in "::<name>_var"), or
+	// null. The object's variables hold its types' in turn, the oldest parent's first. Read and written on the main thread,
+	// as the game's own save does.
+	inline RE::BSScript::Variable* Variable(RE::BSScript::Object& a_object, std::string_view a_name)
+	{
+		std::vector<const RE::BSScript::ObjectTypeInfo*> chain;
+		for (const RE::BSScript::ObjectTypeInfo* type = a_object.type.get(); type; type = type->GetParent()) {
+			chain.insert(chain.begin(), type);
+		}
+		const std::string plain{ a_name };
+		const std::string mangled = std::format("::{}_var", a_name);
+		std::uint32_t     offset = 0;
+		for (const auto type : chain) {
+			const auto infos = type->GetVariableIter();
+			for (std::uint32_t i = 0; infos && i < type->GetNumVariables(); ++i) {
+				const char* name = infos[i].name.c_str();
+				if (name && (_stricmp(name, plain.c_str()) == 0 || _stricmp(name, mangled.c_str()) == 0)) {
+					return std::addressof(a_object.variables[offset + i]);
+				}
+			}
+			offset += type->GetNumVariables();
+		}
+		return nullptr;
 	}
 }

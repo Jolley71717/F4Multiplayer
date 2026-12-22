@@ -1,0 +1,160 @@
+# 961.plan: the rig recipe of the pull request "Weather: the weather region is the game's own pick". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 961
+# What it shows: the friend's weather follows the host's when the friend walks into the host's weather region (and only then),
+# the region each game reports is the one the game itself picked on entering the cell (the player's region state, +30EB310's
+# state + 0x48, set by the region pick +DA6DD0, ID 2233969, from the cell-change sink +DA6930, ID 2233963), and a forced
+# weather, which clears that pick (Sky::ForceWeather +6BFCE0, ID 2208861), does not lose the region for the rest of the cell.
+# Net status gives each game's region three ways: region= (the plugin's, what the follower uses), gameRegion= (the game's
+# stored pick as it is now) and pickedRegion= (the pick made where the player stands, which the game does not do).
+# The scene: the Commonwealth's only weather region near Sanctuary is AudioBlastedForest (0013625A), south of a line running
+# from about (-41853,48650) to (-83485,71508). Walden Pond (its travel marker 00066240) is inside it; Abernathy Farm (its travel
+# marker 0006FA8B, about 24700 units away) is outside. The friend walks south from Abernathy, in its cell column (x -77824 to
+# -73728), into the region: the first cell it enters (y 61440 to 65536) is entered north of the line, so the game's pick there is
+# none, though the walk ends about 800 units inside the region's area; the next one (y 57344 to 61440) is entered inside it.
+# The walk into that one ends about 300 units past its north edge, at (-74670, 61150), on the line the last run's walk took
+# before it stuck about 570 units farther south (at -74354, 60584). So it crosses only ground that walk crossed. There the
+# friend is about 17700 units from the host, farther than the three cells the follower uses when a region can't be read, so
+# only the regions can put the friend with the host.
+# Set-up by console, said so. Both games are placed by player.moveto on the travel markers (step place), both players are in god
+# mode (Walden Pond's raiders), and the host's weather is changed by its own console with `fw <weather> 1`, forced (rain, then
+# fog). The console's fw (+5D1430, ID 2204793) takes override as its optional second parameter. A bare `fw <weather>` sets
+# only the default weather, and the sky runs the region's own weathers in place of a default one once the game picks a region
+# again (Sky::UpdateWeather +6BC5E0, ID 2208848, looks at the region only with no override weather). So the host's fog would
+# have gone at its cell change in step host-new-cell, which is likely what failed the last run's "still with the host" check
+# there. The walks are real (the pad). The host never saves.
+# Each net status check reads one field, after a `set` that writes the reply's weather and region fields to the notes. A
+# `report` reads only log lines, and a failed `expect reply` shows only the reply's first 160 characters.
+# Not asserted: the weather as drawn (the plugin reads the sky's records; no screenshots). The pick made where the player stands
+# (pickedRegion) is only reported in the first cell: the region's edge was read from the game's data by hand, not from the game.
+# Nor the thread of the game's region pick, which runs on the thread that moves the player into the cell, since
+# PlayerCharacter::SetParentCell (+D5C4D0, ID 2232940) sends the event. It was off the main thread on the last run's walk, and
+# the dump is reported.
+
+title  Weather follows the host into its weather region, the region being the one the game itself picked
+pr     961
+cell   SanctuaryExt
+restore latest
+timeline both 'WorldClock: weather'
+
+# ---- 1. the host in the region, the friend out of it -------------------------------------------------------------------------------
+step place
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on -- Walden Pond's raiders
+dc vm god on
+dc host console player.moveto 00066240
+dc vm console player.moveto 0006FA8B
+wait 20
+set HOST_AT_POND host 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=0013625A ' -- the host at Walden Pond is in AudioBlastedForest
+expect reply ' gameRegion=0013625A ' -- the game's own pick
+expect reply ' pickedRegion=0013625A' -- the pick where it stands agrees
+set VM_AT_FARM vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=00000000 ' -- the friend at Abernathy is in no weather region
+expect reply ' hostRegion=0013625A ' -- and knows the host's
+expect reply ' gameRegion=00000000 ' -- the game picked none
+expect reply ' pickedRegion=00000000' -- nor is there one where it stands
+dc host console fw 001CA7E4 1
+wait 8
+set HOST_RAIN host 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' weather=001CA7E4 ' -- the host's rain, at once
+expect reply ' forced=001CA7E4 ' -- forced (fw's override)
+expect reply ' region=0013625A ' -- its region is kept for the cell
+expect reply ' gameRegion=00000000 ' -- the forced rain cleared the game's pick
+expect vm has 'WorldClock: weather out of the host.s weather region \(ours 00000000, the host.s 0013625A' -- the friend out of it
+set VM_FARM_RAIN vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' hostWeather=001CA7E4 ' -- the friend knows the host's rain
+expect reply ' following=00000000 ' -- and does not follow it
+set VMW vm 'net status' ' weather=([0-9A-F]{8})'
+set HW host 'net status' ' weather=([0-9A-F]{8})'
+expect differ VMW HW -- the friend's own sky is not the host's: walking in has a change to make
+
+# ---- 2. the friend into a cell entered outside the region: none, though it stands in the region's area --------------------------
+step midcell
+dc vm enginetrace on Regions_Pick_DA6DD0,Sky_ForceWeather,Sky_SetWeather,f4mp_frame
+dc vm enginetrace ring Sky_ForceWeather,Sky_SetWeather,f4mp_frame
+dc vm enginetrace clear
+walk vm -74885 62201 1 60 240
+wait 8
+set VM_MIDCELL vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=00000000 ' -- the game picked none on entering the cell, and the plugin says so
+expect reply ' gameRegion=00000000 ' -- the game's stored pick is none
+expect reply ' following=00000000 ' -- not with the host
+report vm 'WorldClock: weather (in|out of) the host'
+set PICKED vm 'net status' 'pickedRegion=([0-9A-F]{8})' -- reported, not checked: the pick where the friend stands (the region's area, by the hand-read edge)
+
+# ---- 3. on into the next cell, entered inside it: the region, the host's weather follows ---------------------------------------
+step walk-in
+walk vm -74670 61150 1 60 240
+until vm 'net status' ' following=001CA7E4 ' 20
+wait 3
+enduntil
+set VM_IN vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=0013625A ' -- the game's pick on entering the cell is the host's region
+expect reply ' hostRegion=0013625A ' -- the host's
+expect reply ' gameRegion=0013625A ' -- the game's own pick, not ours
+expect vm has 'WorldClock: weather in the host.s weather region \(ours 0013625A, the host.s 0013625A, 1[4-9][0-9]{3} units apart\)' -- with the host by region, though farther than three cells
+expect vm has 'WorldClock: weather (a transition to 001CA7E4, forced|forced 001CA7E4, which it showed)' -- walked in: a change to the host's rain, not a snap
+until vm 'net status' ' weather=001CA7E4 forced=001CA7E4 ' 40
+wait 3
+enduntil
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'EngineTrace: Regions_Pick_DA6DD0 on calls=[1-9][0-9]* ' -- the game picked the regions on the cell changes (on any thread)
+report vm 'EngineTrace: Regions_Pick_DA6DD0 on ' -- which threads picked
+expect vm has 'EngineTrace: Sky_SetWeather on calls=[1-9][0-9]* main=[1-9]' -- the follower's change set the weather
+expect vm has 'EngineTrace: Sky_ForceWeather on calls=0 ' -- walking in forced nothing at once (which would clear the game's pick)
+dc vm enginetrace between f4mp_frame Sky_SetWeather
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 ' -- set in our frame work
+set VM_FOLLOWED vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=0013625A ' -- a forced change (SetWeather with override) keeps the region
+expect reply ' gameRegion=0013625A ' -- and the game's pick
+
+# ---- 4. the host's weather changed at once: the friend's at once too, and its region kept --------------------------------------
+step host-forces
+dc vm enginetrace on Sky_ForceWeather,Sky_SetWeather
+dc vm enginetrace clear
+dc host console fw 001C3473 1
+until vm 'net status' ' weather=001C3473 forced=001C3473 ' 20
+wait 2
+enduntil
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm has 'EngineTrace: Sky_ForceWeather on calls=[1-9][0-9]* main=[1-9]' -- the host's change came at once
+expect vm has 'WorldClock: weather set 001C3473 at once, forced' -- a snap
+set HOST_FOG host 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' forced=001C3473 ' -- the host's fog, forced
+set VM_SNAPPED vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=0013625A ' -- the region the game picked for the cell is kept
+expect reply ' hostRegion=0013625A ' -- the host's
+expect reply ' gameRegion=00000000 ' -- the snap cleared the game's pick
+expect reply ' following=001C3473 ' -- still with the host
+
+# ---- 5. the host into another cell of the region: the game picks again ------------------------------------------------------------
+# Walden Pond's marker stands about 300 units east of its cell's west edge (x -69632): the host walks west over it. Its fog is
+# forced, so the region its game picks again does not bring the region's own weathers in.
+step host-new-cell
+dc host enginetrace on Regions_Pick_DA6DD0
+dc host enginetrace clear
+walk host -70300 44242 1 60 120
+wait 8
+dc host enginetrace off
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect host has 'EngineTrace: Regions_Pick_DA6DD0 on calls=[1-9][0-9]* ' -- the game picked on the host's cell change (on any thread)
+report host 'EngineTrace: Regions_Pick_DA6DD0 on ' -- which thread picked
+set HOST_NEW_CELL host 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=0013625A ' -- the same region
+expect reply ' gameRegion=0013625A ' -- picked again, which the host's forced fog had cleared in the last cell
+expect reply ' weather=001C3473 forced=001C3473 ' -- the forced fog stays over the new pick
+set VM_STILL vm 'net status' '(weather=[^ ]+ forced=[0-9A-F]{8} .*pickedRegion=[0-9A-F]{8})'
+expect reply ' region=0013625A ' -- the friend's region
+expect reply ' hostRegion=0013625A ' -- the host's, after its cell change
+expect reply ' following=001C3473 ' -- the friend still with the host
+dc host god off
+dc vm god off
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'WorldClock: the host.s weather [0-9A-F]{8} is no weather in this game' -- every weather known in both games
+report both 'WorldClock: weather (in|out of) the host'

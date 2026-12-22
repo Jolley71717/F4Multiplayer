@@ -30,7 +30,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. |
 | Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
-| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. |
+| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. A frame placed during play shows the pieces on it in friends' games, and a piece put on or taken off follows. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
@@ -72,7 +72,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Conversations | Partly | A conversation plays in one game. Friends nearby see its subtitles and hear its lines (their own `bSpokenLines`). Its choices reach the others when they move a quest on. |
 | Companions | Partly | One owner each: the first to recruit a companion keeps them, and a second player's recruit of the same one is dismissed with a notice. A companion walks with their owner in every game. Dogmeat too. |
 | Companion affinity, romance, inventory | Your own | Each game keeps its own. |
-| Robots built at a robot workbench | Partly | Their parts and paint look the same for everyone. Each is its builder's. |
+| Robots built at a robot workbench | Partly | Each is its builder's, and friends see it with its parts and paint, following or not. Friends can't talk to it or recruit it, and a name you give it isn't shown to them. Up to 8 that aren't following are shown at once. |
 | Vendors and trading | Your own | Each game's vendors have their own stock and caps. |
 | Pickpocketing, an NPC's inventory | Your own | |
 | Dead NPCs coming back | Partly | They stay dead for everyone until the host's game resets that area. On a dedicated server they stay dead for the whole session. |

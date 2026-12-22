@@ -475,7 +475,7 @@ TEST("frame loan: the LOAN record keeps the forfeits, reads an older build's, an
 	CHECK(!Decode(longName));
 	// Whatever any byte is, the record reads within its bytes (and a loan with no copy is never read).
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		for (const std::uint8_t value : { std::uint8_t{ 0 }, std::uint8_t{ 1 }, std::uint8_t{ 0x7F }, std::uint8_t{ 0xFF } }) {
+		for (const std::uint8_t value : std::initializer_list<std::uint8_t>{ std::uint8_t{ 0 }, std::uint8_t{ 1 }, std::uint8_t{ 0x7F }, std::uint8_t{ 0xFF } }) {
 			auto changed = bytes;
 			changed[i] = value;
 			const auto read = Decode(changed);

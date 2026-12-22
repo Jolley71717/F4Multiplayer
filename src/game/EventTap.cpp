@@ -1,6 +1,7 @@
 #include "game/EventTap.h"
 
 #include "game/EventTapRules.h"
+#include "game/HookChain.h"
 
 #include <algorithm>
 #include <array>
@@ -221,12 +222,21 @@ namespace EventTap
 			at[i] = bases[i] + EventTapRules::SITES[i].offset;
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
+		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
+		// front of it at each and calls it (the calls share one original).
+		std::array<HookChain::Found, std::tuple_size_v<decltype(at)>> found{};
+		for (std::size_t i = 0; i < found.size(); ++i) {
+			found[i] = HookChain::AtCall(at[i], NOTIFY.address());
+		}
 		const auto sites = EventTapRules::Check(bytes, at, NOTIFY.address());
-		if (!sites.All()) {
+		if (!HookChain::Common(found)) {
 			REX::WARN("EventTap: {} of the {} calls that send a hit event are not where 1.11.240 has them (another plugin's patch?); none patched, so a hit another plugin's sink "
 			          "stops before ours is not seen",
 				sites.total - sites.calling, sites.total);
 			return false;
+		}
+		for (const auto& one : found) {
+			HookChain::Note(one, "EventTap: a send of a hit event");
 		}
 		for (const auto site : at) {
 			// The same function at both: the first patch's answer is the original.

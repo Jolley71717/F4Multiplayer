@@ -70,6 +70,9 @@ if ($Build) {
 	$inc = "/I`"$CommonLib\include`" /I`"$CommonLib\lib\commonlib-shared\include`" /I`"$($spdlog.Directory.Parent.FullName)`""
 	$flags = '/nologo /c /std:c++latest /EHsc /utf-8 /MT /Zc:preprocessor /permissive- /DSPDLOG_COMPILED_LIB /DSPDLOG_USE_STD_FORMAT /DSPDLOG_WCHAR_TO_UTF8_SUPPORT /DWIN32_LEAN_AND_MEAN /DNOMINMAX'
 	$headers = "#include `"F4SE/Impl/PCH.h`"`r`n#include `"RE/Fallout.h`"`r`n"
+	# Then the plugin's own mapped structures (types\F4MPTypes.h): the habit in the README, "Adding a structure".
+	$ours = Join-Path $PSScriptRoot 'types'
+	if (Test-Path (Join-Path $ours 'F4MPTypes.h')) { $headers += "#include `"$ours\F4MPTypes.h`"`r`n" }
 
 	# Pass 1: every class the headers define, as the compiler lays it out.
 	Set-Content -LiteralPath (Join-Path $Out 'all.cpp') -Encoding ascii -Value $headers
@@ -112,7 +115,7 @@ if ($Build) {
 	}
 	$trusted = @{}
 	$asserts = 0
-	foreach ($h in Get-ChildItem -Path (Join-Path $CommonLib 'include\RE'), (Join-Path $CommonLib 'include\Scaleform') -Recurse -Filter *.h) {
+	foreach ($h in Get-ChildItem -Path (Join-Path $CommonLib 'include\RE'), (Join-Path $CommonLib 'include\Scaleform'), (Join-Path $PSScriptRoot 'types') -Recurse -Filter *.h) {
 		$ns = 'RE'
 		foreach ($l in [IO.File]::ReadLines($h.FullName)) {
 			if ($l -match '^\s*namespace\s+([A-Za-z_][A-Za-z_0-9:]*)') { $ns = $Matches[1] }
@@ -135,6 +138,7 @@ if ($Build) {
 	# so its full layout goes into the debug info; a line the compiler refuses is dropped and the rest compiled again.
 	$touch = New-Object System.Collections.Generic.List[string]
 	$touch.Add($headers + 'template <class T> void F4MPTouch(T*) {}')
+	$head = ($touch[0] -split "`n").Count
 	# (the report's "class RE::X" in a template's arguments is not C++ for a template template argument: names are
 	# written without the keywords, all of them qualified)
 	foreach ($n in $sizes.Keys) {
@@ -147,10 +151,10 @@ if ($Build) {
 		$rc = Invoke-Msvc "cl $flags $inc /Z7 /Od touch.cpp" (Join-Path $Out 'touch.txt')
 		if ($rc -eq 0) { break }
 		$bad = Select-String -LiteralPath (Join-Path $Out 'touch.txt') -Pattern 'touch\.cpp\((\d+)\)' -AllMatches |
-			ForEach-Object { $_.Matches } | ForEach-Object { [int]$_.Groups[1].Value } | Where-Object { $_ -gt 3 } | Sort-Object -Unique -Descending
+			ForEach-Object { $_.Matches } | ForEach-Object { [int]$_.Groups[1].Value } | Where-Object { $_ -gt $head } | Sort-Object -Unique -Descending
 		if (-not $bad -or $try -ge 8) { throw "types: touch.cpp doesn't compile: see $Out\touch.txt" }
-		# (lines 1-3 are the includes and the template, all in $touch[0]: line n is $touch[n - 3])
-		foreach ($b in $bad) { $touch.RemoveAt($b - 3) }
+		# (the includes and the template are all in $touch[0], $head lines: line n is $touch[n - $head])
+		foreach ($b in $bad) { $touch.RemoveAt($b - $head) }
 	}
 	$rc = Invoke-Msvc "link /nologo /DLL /NOENTRY /DEBUG:FULL /OPT:NOREF /FORCE:UNRESOLVED /OUT:CommonLibF4.dll /PDB:CommonLibF4.pdb touch.obj" (Join-Path $Out 'link.txt')
 	if (-not (Test-Path -LiteralPath $pdb)) { throw "types: no PDB: see $Out\link.txt" }

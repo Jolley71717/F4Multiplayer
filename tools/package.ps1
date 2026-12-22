@@ -51,6 +51,7 @@ if ($compiled) { $problems += "untracked files that would be compiled in:`n  $($
 if ($Label) {
 	$notes = "dist/RELEASE-$version-$Label.md"
 	if (-not (git ls-files -- $notes)) { $problems += "$notes is not committed (the rc's commit carries its notes)" }
+	if (-not (Test-CodeSigningPolicyLink (Join-Path $root $notes))) { $problems += "$notes has no '$CodeSigningPolicyLink' line (the notes become the release page, docs\RELEASING.md)" }
 }
 # set_version is bumped by hand, so notes for a newer version mean it was missed: an rc was once
 # packaged as 0.8.7-rc1 that way. A release's own notes are written alongside its rcs, so they don't
@@ -183,6 +184,13 @@ Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'F4Multiplayer')
 if (Get-ChildItem $stage -Recurse -File -Filter 'F4Multiplayer.ini') {
 	Remove-Item -Recurse -Force $stage
 	throw 'The package holds an F4Multiplayer.ini: it would replace a player''s settings on every update (the plugin writes the file itself)'
+}
+
+# Players' text files get CRLF, as they always had: the checkout has LF (.gitattributes).
+$latin1 = [Text.Encoding]::GetEncoding(28591)  # byte for byte: nothing but the line ends changes
+foreach ($file in Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.txt', '.md', '.ps1' -or $_.Name -eq 'LICENSE' }) {
+	$text = $latin1.GetString([IO.File]::ReadAllBytes($file.FullName))
+	[IO.File]::WriteAllBytes($file.FullName, $latin1.GetBytes(($text -replace '\r?\n', "`r`n")))
 }
 
 # Nothing in the zip may name this PC or its user.

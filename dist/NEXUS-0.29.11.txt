@@ -1,0 +1,8 @@
+Crash fix: two likely causes of a crash, leaving the main menu's Creations check before it answers and quitting to the desktop, are fixed.
+Crash fix: saving or loading from the console while in a session no longer crashes the game.
+Crash fix: a friend who faded out, for example after the party teleport, no longer stays invisible for minutes, and their character is no longer rebuilt while faded, a likely cause of a crash.
+A friend who switches weapons with the weapon out now holds and fires the new one in your game, and power armor you lent a friend is left where they got out of it.
+A friend's higher level now counts for the loot in chests and on bodies, the same in both games.
+A container menu open on a container the host scraps now closes, so nothing put in it is lost, and a friend's stash in the host's locker stays there after a load.
+A friend's armor shows on their character without its mods' effects, and a friend wearing only armor pieces no longer shows up in a settler's clothes.
+Workshop: a friend's new wire no longer throws off the build budget, the console's ScrapAll is refused on a friend's game, and a repair that fails gives back what it cost.

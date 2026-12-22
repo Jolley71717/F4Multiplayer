@@ -221,7 +221,7 @@ TEST("server session: a copy at 0.23 or older (the old protocol number) is refus
 {
 	const auto ours = VersionCheck::Format(*VersionCheck::Parse(VersionCheck::OWN));
 	// As 0.23's hello: magic, its number, then its own layout (the server reads no further).
-	for (const std::uint16_t number : { std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
+	for (const std::uint16_t number : std::initializer_list<std::uint16_t>{ std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
 		Fixture f;
 		Protocol::Writer old{ Protocol::MessageType::kHello };
 		old.U32(Protocol::MAGIC);

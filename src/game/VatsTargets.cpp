@@ -2,8 +2,10 @@
 
 #include "Config.h"
 #include "game/Companions.h"
+#include "game/HookChain.h"
 #include "game/Puppets.h"
 #include "game/SaveGuard.h"
+#include "game/Spawns.h"
 #include "game/VatsTargetRules.h"
 
 #include <array>
@@ -207,11 +209,20 @@ namespace VatsTargets
 			at[i] = SITE_FUNCTIONS[i]->address() + VatsTargetRules::SITES[i].offset;
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
+		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
+		// front of it at each and calls it (the calls share one original).
+		std::array<HookChain::Found, std::tuple_size_v<decltype(at)>> found{};
+		for (std::size_t i = 0; i < found.size(); ++i) {
+			found[i] = HookChain::AtCall(at[i], IS_VALID_TARGET.address());
+		}
 		const auto sites = VatsTargetRules::Check(bytes, at, IS_VALID_TARGET.address());
-		if (!sites.All()) {
+		if (!HookChain::Common(found)) {
 			REX::WARN("VatsTargets: {} of the {} calls to VATS's target check are not where 1.11.240 has them (another plugin's patch?); none patched, so VATS can pick friends' stand-ins",
 				sites.total - sites.calling, sites.total);
 			return false;
+		}
+		for (const auto& one : found) {
+			HookChain::Note(one, "VatsTargets: a call of VATS's target check");
 		}
 		for (const auto site : at) {
 			// The same function at each site: the first patch's answer is the original.
@@ -247,7 +258,10 @@ namespace VatsTargets
 		std::vector<VatsTargetRules::Companion> found;
 		if (skipCompanions.load(std::memory_order_relaxed)) {
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			for (const auto id : Companions::FriendsCompanions()) {
+			// A companion a friend's game made at run time (a built robot) is in no list of the server's: our copy of it is.
+			auto ids = Companions::FriendsCompanions();
+			ids.append_range(Spawns::CompanionCopies());
+			for (const auto id : ids) {
 				// The engine is asked only of one that is here (deleted, disabled or with no 3D, VATS can't list it anyway): a
 				// friend's companion held while they are away can be in any cell, unloaded.
 				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
@@ -289,7 +303,7 @@ namespace VatsTargets
 			if (const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr) {
 				if (Puppets::IsPuppet(actor)) {
 					row.kind = VatsTargetRules::Kind::kFriend;
-				} else if (Companions::FollowsFriend(actor->GetFormID())) {
+				} else if (Companions::FollowsFriend(actor->GetFormID()) || std::ranges::contains(Spawns::CompanionCopies(), actor->GetFormID())) {
 					row.kind = VatsTargetRules::Kind::kFriendsCompanion;
 				}
 			}

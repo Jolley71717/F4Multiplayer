@@ -204,6 +204,8 @@ TEST("settler spawns: our book holds a settlement's settlers beside a fight's sp
 
 	// A friend's game's book has room for the server's spawns and the host's settlers beside them.
 	CHECK(SpawnBook::Theirs::MAX == 128 + Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER);
+	// A friend on an older patch holds 160 (128 and the old 32 settlers), so the host's full settler share and its own fight still fit there.
+	CHECK(Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER + Protocol::MAX_SPAWNS_PER_PLAYER <= 128 + 32);
 }
 
 // ---- the wire ----------------------------------------------------------------------------------------------------

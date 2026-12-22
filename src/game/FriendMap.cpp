@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "game/Compass.h"
 #include "game/Hud.h"
+#include "game/HookChain.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
 #include "MainThread.h"
@@ -776,6 +777,7 @@ namespace FriendMap
 			MainThread::Assert("FriendMap::HookPipboy");
 			const auto vtable = RE::VTABLE::PipboyMenu[0].address();
 			const auto slot = vtable + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "FriendMap: the Pip-Boy's update");
 			originalAdvance = *reinterpret_cast<AdvanceFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PipboyAdvance));
 			hookedVtable = vtable;

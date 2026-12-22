@@ -1,6 +1,6 @@
 #include "game/ExitInventory.h"
 
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 
 #include <array>
 #include <atomic>
@@ -69,10 +69,8 @@ namespace ExitInventory
 			REX::WARN("ExitInventory: the inventory list's destructor doesn't load the inventory interface where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;
 		}
-		const auto                  site = destructor + CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != REMOVE_ALL_AGENTS.address()) {
+		const auto site = destructor + CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, REMOVE_ALL_AGENTS.address()), "ExitInventory: the inventory list destructor's RemoveAllAgents")) {
 			REX::WARN("ExitInventory: the inventory list's destructor doesn't call RemoveAllAgents where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;
 		}

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -452,6 +453,13 @@ namespace DoorShare
 		void Clear() { known.clear(); }
 
 		[[nodiscard]] std::size_t Size() const { return known.size(); }
+
+		// What the session last said of a reference (or we told it), if anything.
+		[[nodiscard]] std::optional<RefState> Known(std::uint32_t a_refId) const
+		{
+			const auto it = known.find(a_refId);
+			return it != known.end() ? std::optional{ it->second } : std::nullopt;
+		}
 
 	private:
 		std::unordered_map<std::uint32_t, RefState> known;

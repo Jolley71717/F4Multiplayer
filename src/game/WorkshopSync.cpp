@@ -1,10 +1,14 @@
 #include "game/WorkshopSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 
 #include "game/ActorTemplates.h"
+#include "game/BaseScripts.h"
+#include "game/BuiltUse.h"
 #include "game/BuiltWalk.h"
 #include "game/BuriedPieces.h"
 #include "game/ClickWatch.h"
+#include "game/CopyCleanup.h"
 #include "game/CraftingWorkshop.h"
 #include "game/Drops.h"
 #include "game/EngineRefs.h"
@@ -52,9 +56,10 @@
 #include "game/Puppets.h"
 #include "game/Storage.h"
 #include "game/Story.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "MainThread.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 // A grid's links are kept in sets (BSTSet<PowerUtils::GridConnection>), which CommonLibF4 gives no equality: the same
 // connection to the same piece, through the same connector.
@@ -82,6 +87,7 @@ namespace WorkshopSync
 			Clock::time_point           placedAt;
 			std::uint32_t               id = 0;
 			std::uint32_t               base = 0;
+			std::uint32_t               heir = 0;  // the copy kept of the same piece: what our player kept in this one goes into it (DiscardInto)
 			mutable Clock::time_point   missedAt{};  // Live's last look under its ID that found nothing (its cell unloaded)
 		};
 
@@ -198,6 +204,8 @@ namespace WorkshopSync
 		bool IsWorkshopObject(const RE::TESObjectREFR* a_ref);
 		void ForgetGraphTold(std::uint32_t a_copy);
 		void Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted);
+		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref);  // a wire of ours not counted yet, at its destroyed event (below)
+		void UnlinkFromBench(RE::TESObjectREFR& a_ref);           // off its workbench as the engine unlinks a piece (below)
 		// The shared workshop (defined with it, below): a piece our workshop mode placed taken as a request of the host, and
 		// whether a piece of ours waits for the host's answer (its moves and scraps are not reported meanwhile).
 		bool HandOver(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench);
@@ -324,8 +332,13 @@ namespace WorkshopSync
 		std::unordered_set<std::uint32_t> badAnchorsWarned;
 		constexpr std::size_t             MAX_BAD_ANCHORS_WARNED = 64;
 		std::uint32_t itemsRescued = 0;   // copies of containers that held what we kept in them, emptied into our inventory first
+		std::uint32_t itemsHandedOn = 0;  // ...of those, emptied into the copy kept of the same piece instead (DiscardInto)
 		std::unordered_set<std::uint32_t> stockedBases;  // container bases refused for what they hold (logged once each)
 		std::uint32_t                     unplaceable = 0;  // reports of a base we don't have, or that workshop mode doesn't build
+		std::uint32_t                     scriptsAtCreate = 0;       // pieces Create made with their scripts started there (a copy whose base runs some)
+		std::uint32_t                     scriptsAtFinish = 0;       // the host's pieces for a friend, made with their scripts left to the finish
+		std::uint32_t                     copiesWithoutScripts = 0;  // copies made with none started: only the bookkeeping script (CopyStartsScripts)
+		std::unordered_set<std::uint32_t> inertBases;                // those copies' bases (logged once each)
 		std::unordered_set<std::uint32_t> unplaceableBases;  // logged once each
 		std::int64_t  applyUsMax = 0;     // the longest frame's placing, in microseconds
 
@@ -909,6 +922,10 @@ namespace WorkshopSync
 				// inside it (one from another thread was never in step with that read).
 				if (MainThread::IsMain()) {
 					destroyedHere = a_event.objectDestroyed ? a_event.objectDestroyed->GetFormID() : 0;
+					// Before the engine's own Budget::RemoveObject, which Workshop::DestroyItem runs right after this event.
+					if (a_event.objectDestroyed) {
+						CountBeforeEngineRemoves(*a_event.objectDestroyed);
+					}
 				}
 				// A destroyed piece is disabled or deleted by now: judged again only as the same form of the same base.
 				OnMain("destroyed", a_event.objectDestroyed, a_event.workshop, false, OnDestroyed);
@@ -1231,11 +1248,6 @@ namespace WorkshopSync
 		std::unordered_set<std::uint32_t> settlersTemporarySeen;  // ours there but temporary references: left standing (logged once each)
 		std::unordered_map<std::uint32_t, Clock::time_point> settlersGameDisabling;  // the game's Disable calls lately (the lock)
 
-		RE::BGSKeyword* WorkshopItemKeyword()
-		{
-			return RE::TESForm::GetFormByID<RE::BGSKeyword>(WORKSHOP_ITEM_KEYWORD);
-		}
-
 		// Gives a copy the keyword that keeps workshop mode from picking it. Saved with the copy, so one left in a save
 		// (a crash) stays out of reach too.
 		void BlockInteraction(RE::TESObjectREFR& a_copy)
@@ -1392,9 +1404,7 @@ namespace WorkshopSync
 				if (HasPowerLinks(*copy)) {
 					disconnect(*copy);
 				}
-				if (const auto keyword = WorkshopItemKeyword(); keyword && bench) {
-					copy->SetLinkedRef(nullptr, keyword);
-				}
+				UnlinkFromBench(*copy);
 				gridNamedFrame = ~0ull;  // the grids changed
 				REX::WARN("WorkshopSync: copy {:08X} was tied into our power (workbench {:08X}): taken off its grid, wires and workbench", a_id, bench ? bench->GetFormID() : 0);
 			}
@@ -1492,7 +1502,15 @@ namespace WorkshopSync
 		// Deletes a copy. What we kept in a copy of a friend's container comes to us first: it would have
 		// gone with the copy (their scrap, a move to another cell, or the session ending). Only a
 		// container's (WorkshopApply::Rescues): a turret or a robot holds its own gear. a_why says, in the log, what removed it.
-		void Delete(RE::TESObjectREFR* a_ref, const char* a_why)
+		// a_heir: the copy kept of the same piece (made again, or kept beside a leftover): what we kept goes into it instead,
+		// where our player left it, if it still stands as one of our copies; else to the pockets as before.
+		RE::TESObjectREFR* HeirOf(std::uint32_t a_heir, const RE::TESObjectREFR* a_going)
+		{
+			const auto heir = a_heir != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(a_heir) : nullptr;
+			return heir && heir != a_going && !heir->IsDeleted() && !heir->IsDisabled() && IsCopy(heir) && KindOf(heir) == WorkshopApply::Kind::kContainer ? heir : nullptr;
+		}
+
+		void DeleteNow(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir)
 		{
 			// A copy of a container someone built shows the session's loot of the piece (BuiltHolders): that is in the piece,
 			// in its builder's game, and comes out first. Only what our player kept in it beyond that comes to them.
@@ -1505,15 +1523,35 @@ namespace WorkshopSync
 				const auto [stacks, items] = HeldCount(a_ref);
 				const auto base = a_ref->GetObjectReference();
 				const auto cell = a_ref->GetParentCell();
-				REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items",
-					a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items);
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()).c_str());
-				Hud::Notify(Text::Get("workshop.rescued"));
-				++itemsRescued;
+				// A move between two of our copies is no move of the player's: WorldSync reports none (only moves to or from our
+				// player, or at a workbench), so the session's loot isn't had twice; what is the book's came out above.
+				if (const auto heir = HeirOf(a_heir, a_ref)) {
+					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went into the copy kept of its piece, {:08X}: {} stacks, {} items",
+						a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, heir->GetFormID(), stacks, items);
+					InventoryStacks::MoveAll(a_ref, heir);  // there and then: the copy is deleted below
+					++itemsHandedOn;
+				} else {
+					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items{}",
+						a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items,
+						a_heir != 0 ? std::format(" (the copy kept, {:08X}, is gone)", a_heir) : std::string{});
+					InventoryStacks::MoveAll(a_ref, RE::PlayerCharacter::GetSingleton());  // there and then: the copy is deleted below
+					Hud::Notify(Text::Get("workshop.rescued"));
+					++itemsRescued;
+				}
 			}
 			// Taken off our power grid first if it is on one; one the game keeps on it is never deleted.
 			PowerEngine engine;
 			WorkshopPower::Remove(engine, a_ref->GetFormID(), untied);
+		}
+
+		// Every copy that goes is deleted here (Remove, the graveyard's sweep, a save's copies after a load), so its scripts'
+		// cleanup is run here first: a copy whose bound scripts hold the settlement's bookkeeping script gets its
+		// HandleDeletion queued, as the game's scrap calls it, and the furniture markers and damage helper its scripts placed
+		// in our game go with it (CopyCleanupRules). One the game keeps tied into our power is switched off and kept, not
+		// deleted (Retire): its markers go all the same.
+		void Delete(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir = 0)
+		{
+			CopyCleanup::Remove(*a_ref, [&] { DeleteNow(a_ref, a_why, a_heir); });
 		}
 
 		// Into the graveyard, once (WorkshopGraveyard::List::Admit: a copy removed again waits once, its newer entry in place).
@@ -1539,7 +1577,7 @@ namespace WorkshopSync
 				a_copy.placedAt = Clock::now();  // made again with its cell just now: its 3D may still be loading (DeferredDelete)
 			}
 			if (DeferredDelete::Safe(ref->Get3D() != nullptr, Clock::now() - a_copy.placedAt)) {
-				Delete(ref.get(), a_why);
+				Delete(ref.get(), a_why, a_copy.heir);
 			} else {
 				Bury(a_copy);
 			}
@@ -1573,7 +1611,7 @@ namespace WorkshopSync
 				if (!DeferredDelete::Safe(ref->Get3D() != nullptr, a_now - a_copy.placedAt)) {
 					return false;
 				}
-				Delete(ref.get(), "buried earlier, its cell back");
+				Delete(ref.get(), "buried earlier, its cell back", a_copy.heir);
 				return true;
 			});
 		}
@@ -1927,8 +1965,8 @@ namespace WorkshopSync
 			}
 			const auto emptied = InventoryStacks::RemoveAllBut(&a_ref, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); });
 			if (!a_ref.inventoryList) {
-				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the console instead", a_ref.GetFormID());
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_ref.GetFormID()).c_str());
+				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the engine's RemoveAllItems instead (its base's list made, then cleared)", a_ref.GetFormID());
+				InventoryStacks::MoveAll(&a_ref);
 			}
 			return emptied;
 		}
@@ -1961,7 +1999,32 @@ namespace WorkshopSync
 			return WorkshopApply::Placeable::kYes;
 		}
 
-		std::optional<Copy> Create(const Protocol::WorkshopItem& a_item)
+		// When a piece Create makes starts its scripts (OnInit, OnLoad, its power, activate and damage events).
+		enum class Scripts
+		{
+			kByData,    // a copy of another game's piece: not started if its base carries only the bookkeeping script (CopyScripts)
+			kAtFinish,  // the host's piece built for a friend: started once by the finish (FinishPiece), as the workshop starts one
+		};
+
+		// Whether a copy of a_base starts its scripts (BaseScriptRules::OnlyBookkeeping, read from the base's data). A copy is
+		// another game's piece: the bookkeeping script on it would count it in our game's settlement too (its resources, a
+		// settler's bed or job, its damage), where the game that built it already counts it. Any other script is the piece's
+		// own working, and starts as before: a trap fires, a weapon rack takes a weapon (RackDisplays finds the rack), a door
+		// or a gate opens, a mod's object works.
+		bool CopyStartsScripts(const RE::TESBoundObject& a_base)
+		{
+			const auto names = BaseScripts::Of(&a_base);
+			if (!names || !BaseScriptRules::OnlyBookkeeping(*names)) {
+				return true;
+			}
+			if (inertBases.insert(a_base.GetFormID()).second) {
+				REX::INFO("WorkshopSync: {:08X} carries only the settlement's bookkeeping script ({}): its copies start no scripts", a_base.GetFormID(),
+					BaseScriptRules::BOOKKEEPING);
+			}
+			return false;
+		}
+
+		std::optional<Copy> Create(const Protocol::WorkshopItem& a_item, Scripts a_scripts = Scripts::kByData)
 		{
 			const auto cell = CellFor(a_item);
 			const auto base = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_item.base);
@@ -1975,11 +2038,20 @@ namespace WorkshopSync
 			data.interior = cell->IsInterior() ? cell : nullptr;
 			data.world = cell->IsInterior() ? nullptr : cell->worldSpace;
 			data.clearStillLoadingFlag = true;
+			// CreateReferenceAtLocation (+2E5110) sends the script init (+5050C0, TESInitScriptEvent, which binds the scripts:
+			// +10EB930) only when initializeScripts (+0x6C) is set (+2E59B9). The workshop's own build makes its piece with it
+			// at 0 (+392540, ID 2195118) and starts the scripts once, at placement: MakeReferenceStatic (+38C3B0) calls +5050C0
+			// for a new piece (+38C51B). The host's piece for a friend does the same (its finish's static step, under
+			// NewItemScope), so it gets one start, not two. A copy starts them here, unless its base carries only the
+			// bookkeeping script (CopyStartsScripts). What the engine starts on its own whatever this says: a leveled actor's
+			// (+309B10, at +30A1D1).
+			data.initializeScripts = a_scripts == Scripts::kByData && CopyStartsScripts(*base);
 			const auto handle = EngineRefs::CreateReferenceAtLocation(data);
 			const auto ref = handle.get();
 			if (!ref) {
 				return std::nullopt;
 			}
+			++(data.initializeScripts ? scriptsAtCreate : (a_scripts == Scripts::kAtFinish ? scriptsAtFinish : copiesWithoutScripts));
 			if (const auto scale = RemoteEdits::ScaleToApply(a_item, 1.0f)) {
 				ref->SetScale(*scale);
 			}
@@ -1990,7 +2062,7 @@ namespace WorkshopSync
 			// workbench's scripts; a copy has none of that and would fire on us. It goes in the player's
 			// faction (rank 0: rank 1 marks a stand-in, SaveStrays::StandInFaction).
 			if (ref->As<RE::Actor>()) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.addtofaction {:08X} 0", ref->GetFormID(), SaveStrays::STAND_IN_FACTION).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} 0", ref->GetFormID(), SaveStrays::STAND_IN_FACTION));
 			}
 			return MakeCopy(handle, Clock::now());
 		}
@@ -2104,7 +2176,7 @@ namespace WorkshopSync
 			}
 			Gifts::ContainerGoing(ref->GetFormID());  // our copies of the gifts in it leave it first: none goes to the workbench
 			if (HoldsItems(ref)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems {:08X}", ref->GetFormID(), workshop->GetFormID()).c_str());
+				InventoryStacks::MoveAll(ref, workshop);  // as ScrapReference gives the workbench a piece's contents, now
 				REX::INFO("WorkshopSync: a friend scrapped {:08X}; what it held here went to workbench {:08X}", ref->GetFormID(), workshop->GetFormID());
 			}
 			if (takeOut) {
@@ -2161,7 +2233,14 @@ namespace WorkshopSync
 				}
 			}
 			WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item) { return WorkshopSync::CanPlace(a_item); }
-			std::optional<Copy>      Create(const Protocol::WorkshopItem& a_item) { return WorkshopSync::Create(a_item); }
+			std::optional<Copy>      Create(const Protocol::WorkshopItem& a_item)
+			{
+				auto made = WorkshopSync::Create(a_item);
+				if (made) {
+					Trace::Mark(Trace::MarkId::kWsCopy, made->id, a_item.refId);
+				}
+				return made;
+			}
 			// Destroys what the copy holds (its base's things: it was just made), as the workshop's own build does: there and
 			// then (EmptyNow), before the book's share of the piece goes in.
 			void Empty(const Copy& a_copy)
@@ -2174,9 +2253,21 @@ namespace WorkshopSync
 
 			void Discard(const Copy& a_copy)
 			{
+				Trace::Mark(Trace::MarkId::kWsCopyGone, a_copy.id);
 				ForgetCopy(a_copy);
 				auto copy = a_copy;
 				Remove(copy, "discarded: scrapped, moved, made again or the session ended");
+			}
+
+			// The same, but what our player kept in it goes into a_heir, the copy kept of the same piece (WorkshopApply::Place):
+			// now, or when the graveyard deletes it (Copy::heir, looked up again then).
+			void DiscardInto(const Copy& a_copy, const Copy& a_heir)
+			{
+				Trace::Mark(Trace::MarkId::kWsCopyGone, a_copy.id, a_heir.id);
+				ForgetCopy(a_copy);
+				auto copy = a_copy;
+				copy.heir = a_heir.id;
+				Remove(copy, "made again, or a leftover beside the copy kept");
 			}
 
 			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) != nullptr; }
@@ -2933,7 +3024,7 @@ namespace WorkshopSync
 		// that graph after the 3D, on its own.
 		bool NamesGraph(const RE::NiAVObject& a_model)
 		{
-			static const RE::BSFixedString bged{ "BGED" };
+			static const RE::BSFixedString& bged = *new RE::BSFixedString{ "BGED" };
 			return a_model.HasExtraData(bged);
 		}
 
@@ -3036,8 +3127,8 @@ namespace WorkshopSync
 
 		Took ShowPoweredHow(RE::TESObjectREFR& a_copy, bool a_on, bool a_forSave = false)
 		{
-			static const RE::BSFixedString        powered{ "Powered" };
-			static const RE::BSFixedString        unpowered{ "Unpowered" };
+			static const RE::BSFixedString&       powered = *new RE::BSFixedString{ "Powered" };
+			static const RE::BSFixedString&       unpowered = *new RE::BSFixedString{ "Unpowered" };
 			using switch_t = void (*)(RE::TESObjectREFR&, bool);
 			static REL::Relocation<switch_t>      switchLight{ SWITCH_LIGHT };
 			WorkshopPower::ShowParts parts;
@@ -3269,6 +3360,7 @@ namespace WorkshopSync
 		std::atomic<std::uint32_t> repairsNotAsked{ 0 };  // ...not asked (the host's setting off, something asked of that piece already; counted on the UI's thread too)
 		std::uint32_t            repairsServed = 0;    // the host's side: pieces repaired for a friend, paid from the workbench
 		std::uint32_t            repairsUnpaid = 0;    // ...refused: the workbench lacked the materials
+		std::uint32_t            repairsRefunded = 0;  // ...served, but the engine left the piece wrecked: the payment given back
 		constexpr std::uint32_t  DAMAGE_LOG_MAX = 40;
 
 		// A piece of ours whose damage is ours to tell: one we built (made at runtime), standing, one of a workbench's
@@ -3988,6 +4080,14 @@ namespace WorkshopSync
 		constexpr REL::ID WORKSHOP_GET_RECIPE{ 2194980 };
 		constexpr REL::ID PLACED_EVENT_SOURCE{ 2195289 };      // Workshop::QSource<Workshop::ItemPlacedEvent>()
 		constexpr REL::ID ADD_CONNECTION{ 2194998 };           // Workshop::ExtraData::AddConnection(TESObjectREFR&, TESObjectREFR&, TESObjectREFR* wire)
+		// The workshop's wire shaping (+38DB50, ID 2195071; 1.11.240, read statically): (context, wire, end A, its connect node,
+		// end B, its connect node). Each end's point is read from its WorkshopConnectPoints node (+38D4F0; the reference's own
+		// place while it has no 3D), the wire is put at their midpoint (SetLocationOnReference), its spline set from the half
+		// vector with a thickness from its length (SetBendableSplineInfo +2915A0), its 3D rebuild queued; then, with a context,
+		// a check against workshop mode's placement (+38C8A0), skipped with none, and the length check (+38CED0, which also
+		// writes workshop mode's wire status byte, written again by its own update each frame). Workshop::PlaceCurrentReference
+		// calls it for a placed wire (+399465), and through +38DD30 for the wires of a moved piece (+39BD07).
+		constexpr REL::ID SHAPE_WIRE{ 2195071 };
 		// PowerUtils::UpdateMovingWirelessItem(TESObjectREFR&, Workshop::ExtraData&) (1.11.240, read statically): on a radiator
 		// (the PowerRadiation value), GatherPotentialConnectionsAroundRadiator, and ConnectToRadiator for each receiver in its
 		// range it doesn't reach yet; then, only on a receiver (ItemIsPowerReceiver), its wireless link read again (RemoveConnection,
@@ -4133,6 +4233,8 @@ namespace WorkshopSync
 		std::atomic<std::uint32_t> scrapsRefused{ 0 };  // and XButton (Scrap) on a copy (the host's setting off, or its scrap asked already)
 		std::atomic<std::uint32_t> scrapsAsked{ 0 };    // the scrap confirmation's Yes on a copy: asked of the host, nothing scrapped here
 		std::atomic<std::uint32_t> storesAsked{ 0 };    // the store box's Yes on a copy: asked of the host, nothing stored here
+		std::atomic<std::uint32_t> scrapAllRefused{ 0 };  // the console's ScrapAll refused (InstallScrapAll: a friend's game in a session)
+		std::atomic<std::uint32_t> scrapAllRun{ 0 };      // ...and run as the game does (the host's game, or out of a session)
 		// A move (SharedMove). Picking a copy up is on (the rig proved the engine's grab on a copy, sharedws-move); wsmode grab off is the
 		// dev switch that refuses the grab key on a copy as it was before the move.
 		std::atomic<bool>          grabsCopies{ true };
@@ -4241,9 +4343,51 @@ namespace WorkshopSync
 		std::vector<WireToCount> wiresToCount;
 		std::uint32_t            wiresCounted = 0;
 		std::uint32_t            wiresUncounted = 0;  // drawn, but the budget's AddObject added nothing for them by WIRE_COUNT_GIVE_UP
+		std::uint32_t            wiresOffUncounted = 0;      // taken off by us before they were counted: nothing taken out of the budget (Unbuild)
+		std::uint32_t            wiresCountedAtRemoval = 0;  // ...by the engine's DestroyItem: counted at its destroyed event, before its removal
 		constexpr auto           WIRE_COUNT_GIVE_UP = std::chrono::seconds(10);
 		std::set<std::uint32_t>  unopenedTold;  // workbenches the host was told to open once (a notice each)
 		std::set<std::uint32_t>  awayTold;      // players whose request came from away from its settlement (said once each, AskerAway)
+
+		// The wire our RemoveWire is removing, while it runs (its own destroyed event leaves it to Unbuild). The main thread.
+		const RE::TESObjectREFR* removingOurs = nullptr;
+
+		// Whether the wire still waits to be counted in the budget (CountWiresLater): if so, the wait dropped. The main thread.
+		bool TakeUncounted(const RE::TESObjectREFR& a_wire)
+		{
+			const auto before = wiresToCount.size();
+			std::erase_if(wiresToCount, [&](const WireToCount& a_one) { return a_one.wire.get().get() == &a_wire; });
+			return wiresToCount.size() != before;
+		}
+
+		// The destroyed event of a host's wire for a friend that CountWiresLater has not counted yet. Workshop::DestroyItem
+		// (+393220, ID 2195122: the engine's scrap and store of a piece take its wires with it through +393660, ID 2195123)
+		// notifies the event and then runs Workshop::Budget::RemoveObject (+3905A0, ID 2195108) on the wire, which takes off what
+		// its drawn 3D holds though Budget::AddObject (+3903E0, ID 2195107) never added it. So it is added now, in the very totals
+		// that removal uses, and the two net to nothing (SharedWorkshop::Uncount, kCountFirst). No BudgetScope: AddObject and
+		// RemoveObject both change the four budget globals and write them to the current workbench (+3903E0, +3905A0), so the add
+		// must land in the totals the engine's removal right after takes from (its own, or the scrap's or store's scope for a
+		// friend); a scope of ours would add to the bench's stored totals, then the engine's removal would write its own over
+		// them. Our own RemoveWire raises the event too, for the wire it is removing (removingOurs): that wire is left waiting
+		// for its Unbuild's kSkip (SharedWorkshop::CountsAtDestroyed). The main thread.
+		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref)
+		{
+			if (wiresToCount.empty() || &a_ref == removingOurs) {
+				return;
+			}
+			const bool waiting = TakeUncounted(a_ref);
+			if (!SharedWorkshop::CountsAtDestroyed(waiting, false)) {
+				return;
+			}
+			using ref_t = void (*)(RE::TESObjectREFR&);
+			static REL::Relocation<ref_t> budget{ BUDGET_ADD_OBJECT };
+			if (a_ref.Get3D()) {
+				budget(a_ref);
+			}
+			++wiresCountedAtRemoval;
+			REX::INFO("WorkshopSync: our wire {:08X} for a friend goes before it was counted in the budget: counted now, so the engine's removal of it takes out only that",
+				a_ref.GetFormID());
+		}
 
 		bool RuleOn()
 		{
@@ -5393,6 +5537,7 @@ namespace WorkshopSync
 				}
 				return;
 			}
+			Trace::Mark(Trace::MarkId::kWsRequest, a_request.target != 0 ? a_request.target : a_request.base, a_request.op);  // the engine trace's ring, when it records
 			PushShared(Protocol::Encode(a_request, Protocol::MessageType::kReportWorkshopRequest));
 		}
 
@@ -5548,11 +5693,27 @@ namespace WorkshopSync
 			gridNamedFrame = ~0ull;
 		}
 
+		// Off the workbench it is linked to, as the engine unlinks a piece: Workshop::SetIsWorkshopItem(ref, false, bench)
+		// (+3859F0, ID 2194972) drops the WorkshopItem link and, given the bench, takes the reference off the special refs of the
+		// bench's location (+49F140, ID 2199648; DestroyItem does the same two). A bare SetLinkedRef(nullptr, WorkshopItem) did
+		// the first half only, leaving the location naming a reference that is no longer the workbench's (or gone).
+		void UnlinkFromBench(RE::TESObjectREFR& a_ref)
+		{
+			using link_t = void (*)(RE::TESObjectREFR&, bool, RE::TESObjectREFR*);
+			static REL::Relocation<link_t> link{ SET_IS_WORKSHOP_ITEM };
+			if (const auto bench = BenchOf(a_ref)) {
+				link(a_ref, false, bench);
+			}
+		}
+
 		// Takes a piece off our workshop: off every grid that names it, its power links, its workbench and, a_budgeted, its
 		// budget. For a piece of ours adopted as the host's copy, and for a wire of ours taken off the moment it was strung
 		// (both counted in the budget by the engine's placement: taken out again), and for a copy the engine's wiring tied in
 		// (never counted: a wire's placement adds only the wire, and links the ends; the budget is left alone). Not a word of
-		// the power audit's warnings: this is the rule's own doing.
+		// the power audit's warnings: this is the rule's own doing. A host's wire for a friend that CountWiresLater has not counted
+		// yet (a friend's scrap or store of it at once, or a neighbour's PowerOff) is never in the budget: Budget::RemoveObject
+		// (+3905A0, ID 2195108) would take it off all the same, so it is not asked, and the wait to count it is dropped (a wire
+		// strung again after, PowerOn, waits anew) (SharedWorkshop::Uncount, kSkip).
 		void Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted)
 		{
 			using remove_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&);
@@ -5573,13 +5734,15 @@ namespace WorkshopSync
 					removeItem(WorkshopDataOf(other), a_ref);
 				}
 			}
-			if (a_budgeted && a_bench && a_ref.Get3D()) {
+			const auto uncount = SharedWorkshop::Uncount(a_budgeted && TakeUncounted(a_ref), false);
+			if (uncount == SharedWorkshop::WireUncount::kSkip) {
+				++wiresOffUncounted;
+				REX::INFO("WorkshopSync: our wire {:08X} for a friend taken off before it was counted in the budget: nothing taken out of it", id);
+			} else if (a_budgeted && a_bench && a_ref.Get3D()) {
 				BudgetScope scope{ *a_bench };  // the bench's own totals, less this piece, written to the bench
 				budgetRemove(a_ref);
 			}
-			if (const auto keyword = WorkshopItemKeyword(); keyword && BenchOf(a_ref)) {
-				a_ref.SetLinkedRef(nullptr, keyword);
-			}
+			UnlinkFromBench(a_ref);
 			gridNamedFrame = ~0ull;  // the grids changed
 		}
 
@@ -5603,9 +5766,7 @@ namespace WorkshopSync
 					Unbuild(*end, a_bench, false);  // ...and only linked the ends: never counted, so never taken out
 				}
 			}
-			if (const auto keyword = WorkshopItemKeyword(); keyword && BenchOf(a_wire)) {
-				a_wire.SetLinkedRef(nullptr, keyword);
-			}
+			UnlinkFromBench(a_wire);
 			Bury(a_wire);
 			// Our bench's power rating and resources once more without it (as Adopt does): the engine's placement counted the
 			// copy ends as powered through the wire, which our grid no longer holds.
@@ -5705,6 +5866,7 @@ namespace WorkshopSync
 				ReportRef(ref.get(), bench, Protocol::WorkshopOp::kScrapped);
 				keptOwnPieces.erase(a_piece);
 			}
+			Trace::Mark(Trace::MarkId::kWsAdopt, a_piece, a_key.second);
 			Unbuild(*ref, bench, true);  // the engine's placement counted it in the budget
 			if (bench) {
 				RecountBench(*bench);
@@ -6806,8 +6968,19 @@ namespace WorkshopSync
 			return std::format("{:08X}(radiates {:.0f}: its receivers gathered)", a_end.GetFormID(), radiation);
 		}
 
+		// The wire given its shape between its two ends by the workshop's own shaping (SHAPE_WIRE, +38DB50), with no context
+		// (the path the engine's code allows: its placement check skipped) and node 0 at both ends, as ConnectSpline is given.
+		// The argument order is PlaceCurrentReference's (+399465): the wire, then the end it was strung to, then the first.
+		// Whether the workshop's own check (+38CED0) passed it; it is shaped either way.
+		bool ShapeBetweenEnds(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to)
+		{
+			using shape_t = bool (*)(void*, RE::TESObjectREFR*, RE::TESObjectREFR*, std::uint32_t, RE::TESObjectREFR*, std::uint32_t);
+			static REL::Relocation<shape_t> shape{ SHAPE_WIRE };
+			return shape(nullptr, &a_wire, &a_to, 0, &a_from, 0);
+		}
+
 		// A wire between two of our pieces, strung with SharedWorkshop::StringWire's steps: as wswire strings one (SplineUtils::
-		// ConnectSpline, Workshop::ExtraData::AddConnection, the bench link, the spline rebuilt), plus the radiator ends'
+		// ConnectSpline, the workshop's shaping, Workshop::ExtraData::AddConnection, the bench link, the spline rebuilt), plus the radiator ends'
 		// receivers gathered, the wire static, the bench's totals and the placed event. Nothing after the connection decides an
 		// end's power again (SharedWorkshop.h, WireStep). The engine's own wiring (Workshop::PlaceCurrentReference) runs
 		// PowerUtils::UpdateMovingWirelessItem on both ends after AddConnection, but inside workshop mode; this path runs outside
@@ -6843,6 +7016,11 @@ namespace WorkshopSync
 					break;
 				case SharedWorkshop::WireStep::kSpline:
 					RE::SplineUtils::ConnectSpline(&from, 0, &to, 0, &wire);
+					break;
+				case SharedWorkshop::WireStep::kShape:
+					if (!ShapeBetweenEnds(wire, from, to)) {
+						log += "(shaped; the workshop's wire check says no)";
+					}
 					break;
 				case SharedWorkshop::WireStep::kConnect:
 					addConnection(&data, from, to, &wire);  // the grids merged and evaluated: the ends' power decided here
@@ -7210,6 +7388,12 @@ namespace WorkshopSync
 			const RE::NiPointer<RE::TESObjectREFR> held{ &a_wire };
 			std::string                            log;
 			{
+				// Its destroyed event (below) leaves a wire not counted yet to its Unbuild (kSkip): never added, never taken out.
+				struct Removing
+				{
+					const RE::TESObjectREFR* before;
+					~Removing() { removingOurs = before; }
+				} const removing{ std::exchange(removingOurs, &a_wire) };
 				BenchScope bench{ a_bench };
 				log += SharedWorkshop::Name(SharedWorkshop::ScrapStep::kBench);
 				BudgetScope totals{ a_bench };
@@ -7255,6 +7439,7 @@ namespace WorkshopSync
 				return;
 			}
 			const auto base = target->GetObjectReference();
+			Trace::Mark(Trace::MarkId::kWsServe, a_request.target, a_request.op);
 			const auto steps = IsWire(base) ? RemoveWire(*target, *bench) : ScrapPiece(*target, *bench);
 			const bool gone = target->IsDisabled() || target->IsDeleted();
 			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} scrapped for player {}'s request {}: {}{}", a_request.target, base ? base->GetFormID() : 0, a_request.workshop,
@@ -7337,6 +7522,7 @@ namespace WorkshopSync
 			destroyedHere = 0;
 			// A wire has no stored entry to make (nothing makes it, and nothing is yielded): a store of one is the engine's scrap of it,
 			// RemoveWire (its ends, the grids and the budget).
+			Trace::Mark(Trace::MarkId::kWsServe, a_request.target, a_request.op);
 			const auto steps = IsWire(base) ? RemoveWire(*target, *bench) : StorePiece(*target, *bench);
 			const auto after = StoredCount(*bench, baseId);
 			const bool gone = destroyedHere == a_request.target || target->IsDisabled() || target->IsDeleted();
@@ -7789,7 +7975,8 @@ namespace WorkshopSync
 		// A friend's repair of one of our pieces: checked again now, the cost worked out as workshop mode's Repair does (each
 		// line of the piece's recipe times fWorkshopRepairComponentMult, one at least) and taken from this workbench alone
 		// (the shared pile: never the host's pockets, and never a friend's), then the engine's own repair of the piece.
-		// Nothing is taken unless all of it can be. The mended piece is told to the friends as any damage is (SendDamage).
+		// Nothing is taken unless all of it can be, and nothing is kept for a piece the engine left wrecked. The mended piece
+		// is told to the friends as any damage is (SendDamage).
 		void ServeRepair(const Protocol::WorkshopRequest& a_request)
 		{
 			MainThread::Assert("WorkshopSync::ServeRepair");
@@ -7829,10 +8016,19 @@ namespace WorkshopSync
 			static REL::Relocation<repair_t> repair{ WORKSHOP_REPAIR };
 			repair(*target);
 			const bool whole = !Destructibles::PieceNeedsRepair(*target);
+			// Workshop::Repair (+37DD40, ID 2194899) takes nothing itself and says nothing of how it went: a piece it left wrecked
+			// is answered kFailed, and what was paid for it goes back to the workbench whole (WorkshopDamage::Refund).
+			std::string refunded;
+			if (!whole) {
+				refunded = PayFromBench(*bench, WorkshopDamage::Refund(*payment));
+				Storage::BenchChanged(a_request.workshop);
+				++repairsRefunded;
+			}
 			++repairsServed;
 			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} repaired for player {}'s request {}: paid {}{} | repaired{}", a_request.target,
 				base ? base->GetFormID() : 0, a_request.workshop, a_request.playerId, a_request.seq, paid,
-				payment->lost != 0 ? std::format(" ({} spare parts with no loose item lost)", payment->lost) : std::string{}, whole ? "" : " (the engine left it wrecked)");
+				payment->lost != 0 ? std::format(" ({} spare parts with no loose item lost)", payment->lost) : std::string{},
+				whole ? std::string{} : std::format(" (the engine left it wrecked: refunded {})", refunded));
 			AnswerRepair(a_request, whole ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed);
 		}
 
@@ -7896,6 +8092,7 @@ namespace WorkshopSync
 						SayWireRefused(request, *why);
 						return true;
 					}
+					Trace::Mark(Trace::MarkId::kWsServe, request.wireFrom, request.op);
 					const auto made = MakeWire(*SaveGuard::LookUp<RE::TESObjectREFR>(request.wireFrom), *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireTo), *bench);
 					Answer(request, made ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, made ? made->GetFormID() : 0);
 					if (!made) {
@@ -7903,6 +8100,7 @@ namespace WorkshopSync
 					}
 					return true;
 				}
+				Trace::Mark(Trace::MarkId::kWsServe, ref->GetFormID(), request.op);
 				const auto steps = FinishPiece(*ref, *bench);
 				REX::INFO("WorkshopSync: {:08X} (base {:08X}) built for player {} at workbench {:08X}: {}", ref->GetFormID(), request.base, request.playerId, request.workshop, steps);
 				Answer(request, Protocol::WorkshopAnswer::Why::kApplied, ref->GetFormID());
@@ -8481,12 +8679,13 @@ namespace WorkshopSync
 			return;
 		}
 		// Every call as 1.11.240 has it, or none is patched: a bar with some figures the host's and some ours would lie.
-		const auto fill = BAR_FILL.address();
-		for (const auto& site : BAR_SITES) {
-			const auto                  where = fill + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-			if (TextureFlush::CallTarget(bytes, where) != site.target.address()) {
+		// Each call may hold the game's function or another plugin's hook of it, and ours then goes in front of it and calls it.
+		const auto                                     fill = BAR_FILL.address();
+		std::array<HookChain::Found, BAR_SITES.size()> found{};
+		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
+			const auto& site = BAR_SITES[i];
+			found[i] = HookChain::AtCall(fill + site.offset, site.target.address());
+			if (!found[i].Chains()) {
 				REX::WARN("WorkshopSync: the workshop bar doesn't ask for {} ({:X}+{:X}) where 1.11.240 does (another plugin's patch?); the bar is not patched: at the host's settlement it shows this game's own figures, and the host's are said in a line",
 					site.figure, fill, site.offset);
 				return;
@@ -8500,7 +8699,8 @@ namespace WorkshopSync
 		}
 		// Each call's own target is known (just checked): set before the patch, so a hook never finds none.
 		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
-			barOriginals[i] = reinterpret_cast<BarGetter>(BAR_SITES[i].target.address());
+			HookChain::Note(found[i], std::format("WorkshopSync: the workshop bar's {}", BAR_SITES[i].figure));
+			barOriginals[i] = reinterpret_cast<BarGetter>(found[i].target);
 		}
 		const auto hooks = BarHooks(std::make_index_sequence<WorkshopNumbers::BARS>{});
 		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
@@ -8615,11 +8815,17 @@ namespace WorkshopSync
 		} };
 		// Every site as 1.11.240 has it (a call to the function the plugin expects), or none is patched: the hooks only make
 		// sense together (a copy picked but not refused at the gates could be scrapped for free).
-		for (const auto& site : sites) {
-			const auto                  where = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-			if (TextureFlush::CallTarget(bytes, where) != site.target.address()) {
+		// A site may hold another plugin's hook of the call instead (ours then goes in front of it and calls it). Sites that
+		// keep one original between them must reach the same function, or that original would be wrong for one of them.
+		std::array<HookChain::Found, 11> found{};
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			const auto& site = sites[i];
+			found[i] = HookChain::AtCall(site.function.address() + site.offset, site.target.address());
+			bool shared = true;
+			for (std::size_t j = 0; j < i; ++j) {
+				shared = shared && (sites[j].original != site.original || found[j].function == found[i].function);
+			}
+			if (!found[i].Chains() || !shared) {
 				REX::WARN("WorkshopSync: {} ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); the shared workshop's picks are not patched, so the host's pieces can't be wired by friends",
 					site.what, site.function.address(), site.offset);
 				return;
@@ -8640,13 +8846,22 @@ namespace WorkshopSync
 			{ PICK_WIRE, PICK_SORT_CALL, PICK_SORT, reinterpret_cast<void*>(&PickSortHook), at(originalPickSort), "the wire pick's cast" },
 			{ PICK_WIRE, PICK_FILTER_CALL, WIRE_FILTER, reinterpret_cast<void*>(&WireFilterHook), at(originalWireFilter), "the wire filter" },
 		} };
+		// Each the game's call or another plugin's hook of it. The sites that keep one original between them (both casts, both
+		// hits) go in only where they reach the same function (HookChain::Pick, the game's where either still calls it).
+		std::array<HookChain::Found, 8> watchFound{};
+		for (std::size_t i = 0; i < watch.size(); ++i) {
+			watchFound[i] = HookChain::AtCall(watch[i].function.address() + watch[i].offset, watch[i].target.address());
+		}
 		std::array<bool, 8> watchable{};
 		for (std::size_t i = 0; i < watch.size(); ++i) {
-			const auto&                 site = watch[i];
-			const auto                  where = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-			watchable[i] = TextureFlush::CallTarget(bytes, where) == site.target.address();
+			const auto&                   site = watch[i];
+			std::vector<HookChain::Found> group;
+			for (std::size_t j = 0; j < watch.size(); ++j) {
+				if (watch[j].original == site.original) {
+					group.push_back(watchFound[j]);
+				}
+			}
+			watchable[i] = HookChain::Joins(watchFound[i], HookChain::Pick(group, site.target.address()));
 			if (!watchable[i]) {
 				REX::WARN("WorkshopSync: {} ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); not watched", site.what, site.function.address(), site.offset);
 			}
@@ -8657,7 +8872,9 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the shared workshop's hooks ({} bytes free); the host's pieces can't be wired by friends", trampoline.free_size());
 			return;
 		}
-		for (const auto& site : sites) {
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			const auto& site = sites[i];
+			HookChain::Note(found[i], std::format("WorkshopSync: {}", site.what));
 			const auto original = trampoline.write_call<5>(site.function.address() + site.offset, site.hook);
 			if (!*site.original) {
 				*site.original = reinterpret_cast<void*>(original);
@@ -8666,6 +8883,7 @@ namespace WorkshopSync
 		std::size_t watched = 0;
 		for (std::size_t i = 0; i < watch.size(); ++i) {
 			if (watchable[i]) {
+				HookChain::Note(watchFound[i], std::format("WorkshopSync: {}", watch[i].what));
 				const auto original = trampoline.write_call<5>(watch[i].function.address() + watch[i].offset, watch[i].hook);
 				if (!*watch[i].original) {
 					*watch[i].original = reinterpret_cast<void*>(original);
@@ -8785,7 +9003,7 @@ namespace WorkshopSync
 		std::copy(a_request.position.begin(), a_request.position.end(), item.position);
 		std::copy(a_request.rotation.begin(), a_request.rotation.end(), item.rotation);
 		item.scale = a_request.scale;
-		const auto made = Create(item);
+		const auto made = Create(item, Scripts::kAtFinish);  // its scripts started by its finish (MakeRequests), once
 		if (!made || !made->ref.get()) {
 			Answer(a_request, Protocol::WorkshopAnswer::Why::kFailed, 0);
 			return;
@@ -8995,6 +9213,8 @@ namespace WorkshopSync
 		SettlerRoster::Book                roster;      // a friend's game: the host's settlers, as the server told them (main thread)
 		SettlerRoster::Reporter            rosterSent;  // the host's game: what it told of its settlements (main thread)
 		Clock::time_point                  nextRosterRound{};
+		std::size_t                        settlementsCutWarned = 0;  // the owned count last warned as over MAX_HOST_SETTLEMENTS
+		std::unordered_set<std::uint32_t>  settlersCutWarned;         // workbenches warned as over MAX_BENCH_SETTLERS (once each)
 		Clock::time_point                  nextOffer{};
 		std::vector<std::uint32_t>         offeredHere;  // the main thread's copy of `offered`
 		// What the slot's hook reads, on whatever thread the engine asks: the keyword (null while nothing is offered) and the
@@ -9212,6 +9432,10 @@ namespace WorkshopSync
 				if (OwnBench(bench.get())) {
 					owned.push_back(bench->GetFormID());
 				}
+			}
+			if (owned.size() > Protocol::MAX_HOST_SETTLEMENTS && owned.size() != settlementsCutWarned) {
+				settlementsCutWarned = owned.size();
+				REX::WARN("WorkshopSync: we own {} settlements, {} over the limit of {} are not told to friends", owned.size(), owned.size() - Protocol::MAX_HOST_SETTLEMENTS, Protocol::MAX_HOST_SETTLEMENTS);
 			}
 			if (const auto told = settlementsSent.Round(std::move(owned), OurLocalLeader())) {
 				REX::INFO("WorkshopSync: our settlements told to friends: {} (Local Leader {})", told->benches.size(), told->localLeader);
@@ -10149,7 +10373,13 @@ namespace WorkshopSync
 				SettlementsRound(a_now);
 				if (a_now >= nextRosterRound) {
 					nextRosterRound = a_now + ROSTER_EVERY;
-					for (auto& list : rosterSent.Round(OurSettlers(), a_now)) {
+					auto ours = OurSettlers();
+					for (const auto& [bench, settlers] : ours) {
+						if (settlers.size() > Protocol::MAX_BENCH_SETTLERS && settlersCutWarned.insert(bench).second) {
+							REX::WARN("WorkshopSync: workbench {:08X} has {} settlers, {} over the limit of {} are not named to friends", bench, settlers.size(), settlers.size() - Protocol::MAX_BENCH_SETTLERS, Protocol::MAX_BENCH_SETTLERS);
+						}
+					}
+					for (auto& list : rosterSent.Round(std::move(ours), a_now)) {
 						REX::INFO("WorkshopSync: our settlers at workbench {:08X} told to friends: {}", list.bench, list.settlers.size());
 						PushShared(Protocol::Encode(list, Protocol::MessageType::kReportSettlers));
 					}
@@ -10600,10 +10830,12 @@ namespace WorkshopSync
 				{ CARAVAN_MENU_CALL.address() + CARAVAN_FILTER_CALL, CARAVAN_FILTER.address(), "the caravan menu's list calls its filter" },
 				{ CARAVAN_MENU_CALL.address() + CARAVAN_TRANSFER_CALL, SEND_TRANSFER_EVENT.address(), "the caravan menu's pick sends the transfer event" },
 			} };
-			for (const auto& site : sites) {
-				std::array<std::uint8_t, 5> bytes{};
-				std::memcpy(bytes.data(), reinterpret_cast<const void*>(site.at), bytes.size());
-				if (TextureFlush::CallTarget(bytes, site.at) != site.target) {
+			// Each the game's call or another plugin's hook of it (ours then goes in front of it and calls it).
+			std::array<HookChain::Found, 3> found{};
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				const auto& site = sites[i];
+				found[i] = HookChain::AtCall(site.at, site.target);
+				if (!found[i].Chains()) {
 					REX::WARN("WorkshopSync: {} ({:X}) isn't as 1.11.240 has it (another plugin's patch?); a friend's supply line or move at the host's settlement is not asked of the host",
 						site.what, site.at);
 					return;
@@ -10617,7 +10849,9 @@ namespace WorkshopSync
 			}
 			const auto slot = REF_VALUE_VTABLE.address() + sizeof(void*) * GET_VALUE_SLOT;
 			const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
-			if (current != REF_GET_VALUE.address()) {
+			// The game's, or another plugin's hook of the slot. Ours calls it and changes only its answer.
+			const auto value = HookChain::AtSlot(current, REF_GET_VALUE.address());
+			if (!value.Chains()) {
 				REX::WARN("WorkshopSync: a reference's GetActorValue (slot {} of {:X}) is {:X}, not 1.11.240's {:X}; a friend's supply line or move at the host's settlement is not asked of the host",
 					GET_VALUE_SLOT, REF_VALUE_VTABLE.address(), current, REF_GET_VALUE.address());
 				return;
@@ -10627,6 +10861,10 @@ namespace WorkshopSync
 				REX::WARN("WorkshopSync: no room for the supply lines' hooks ({} bytes free); a friend's supply line or move at the host's settlement is not asked of the host",
 					trampoline.free_size());
 				return;
+			}
+			HookChain::Note(value, "WorkshopSync: a reference's GetActorValue");
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				HookChain::Note(found[i], std::format("WorkshopSync: {}", sites[i].what));
 			}
 			originalRefGetValue = reinterpret_cast<GetValueFn>(current);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&RefGetValueHook));
@@ -10692,6 +10930,32 @@ namespace WorkshopSync
 			const auto values = RE::ActorValue::GetSingleton();
 			const auto beds = values ? values->resourceBed : nullptr;
 			return beds && a_piece.GetBaseActorValue(*beds) > 0.0f;
+		}
+
+		// What the workshop's object script says of a piece (WorkshopObjectScript, or a script extending it, as a turret's
+		// workshopObjectActorScript): bound at all, registered with a workbench (workshopID, -1 until the script's
+		// AssignObjectToWorkshop), and open to the player's command (bAllowPlayerAssignment, which the data turns off on a
+		// few pieces). Read on the main thread, as the game's own command reads them.
+		struct PieceScript
+		{
+			bool scripted = false;
+			bool registered = false;
+			bool playerAssignable = false;
+		};
+
+		PieceScript ReadPieceScript(RE::TESObjectREFR& a_piece)
+		{
+			PieceScript said;
+			const auto object = Papyrus::BoundObject(&a_piece, "WorkshopObjectScript", false, false);
+			if (!object) {
+				return said;
+			}
+			said.scripted = true;
+			const auto id = object->GetProperty(RE::BSFixedString{ "workshopID" });
+			said.registered = id && id->is<std::int32_t>() && RE::BSScript::get<std::int32_t>(*id) > -1;
+			const auto allowed = object->GetProperty(RE::BSFixedString{ "bAllowPlayerAssignment" });
+			said.playerAssignable = allowed && allowed->is<bool>() && RE::BSScript::get<bool>(*allowed);
+			return said;
 		}
 
 		// A friend's supply line or move for one of our settlers (kSupplyLine, kTransfer). What our game finds of it decides
@@ -10813,6 +11077,14 @@ namespace WorkshopSync
 			// workbench, and no actor (a settler is linked to the bench like a piece).
 			facts.pieceOfBench = facts.pieceKnown && bench && piece != bench && BenchOf(*piece) == bench && !IsCopy(piece) && !IsWorkbenchAnchor(piece) && !piece->As<RE::Actor>();
 			facts.assignable = facts.pieceOfBench && TakesSettler(*piece);
+			if (facts.assignable) {
+				// What the game's own command reads of the piece's script before it assigns (WorkshopObjectScript.
+				// ActivatedByWorkshopActor, WorkshopParentScript.AssignActorToObject).
+				const auto script = ReadPieceScript(*piece);
+				facts.scripted = script.scripted;
+				facts.registered = script.registered;
+				facts.playerAssignable = script.playerAssignable;
+			}
 			Protocol::WorkshopItem spot;
 			spot.workshop = a_request.workshop;
 			if (const auto at = facts.pieceKnown ? piece : bench) {
@@ -10826,7 +11098,15 @@ namespace WorkshopSync
 				AnswerSettler(a_request, *why);
 				return;
 			}
-			RE::Console::ExecuteCommand(SettlerRequests::AssignCommand(actor->GetFormID(), piece->GetFormID()).c_str());
+			Trace::Mark(Trace::MarkId::kWsServe, piece->GetFormID(), a_request.op);  // the job queued for the console's walk
+			ConsoleQueue::Run(SettlerRequests::AssignCommand(actor->GetFormID(), piece->GetFormID()));
+			// The rest of the game's own command (WorkshopObjectScript.ActivatedByWorkshopActor): the settler's "just assigned"
+			// state (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its timer, the package looked at
+			// again, which the script's assignment does only for a work object, not a bed). Its own call, so it may run before the
+			// console's assignment (which waits for the workshop's edit lock): nothing in it reads the assignment, and the AI looks at
+			// the settler's packages again on its own (at once for a work object, whose assignment asks for it). Not the command's message or the settler's line: those
+			// are our player's, and the friend has the answer's notice.
+			Papyrus::CallMethod(actor, "WorkshopNPCScript", "StartAssignmentTimer", false, true);
 			NpcSync::OnLocalInteraction(a_request.settler);
 			AnswerSettler(a_request, Protocol::WorkshopAnswer::Why::kApplied);
 		}
@@ -10838,10 +11118,8 @@ namespace WorkshopSync
 			return;
 		}
 		InstallSettlersAway();  // our own runtime settlers at the host's settlements put away (PutAway::Settlers)
-		const auto                  where = GIVE_COMMAND.address() + GIVE_COMMAND_EVENT_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
-		if (TextureFlush::CallTarget(bytes, where) != SEND_GIVE_COMMAND.address()) {
+		const auto where = GIVE_COMMAND.address() + GIVE_COMMAND_EVENT_CALL;
+		if (!HookChain::Note(HookChain::AtCall(where, SEND_GIVE_COMMAND.address()), "WorkshopSync: command mode's give-command event")) {
 			REX::WARN("WorkshopSync: the give-command's event ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); not patched, so a friend's job for one of the host's settlers is not asked of the host",
 				GIVE_COMMAND.address(), GIVE_COMMAND_EVENT_CALL);
 			return;
@@ -10861,11 +11139,15 @@ namespace WorkshopSync
 		const auto                  current = *reinterpret_cast<const std::uintptr_t*>(slot);
 		std::array<std::uint8_t, 4> adjust{};
 		std::memcpy(adjust.data(), reinterpret_cast<const void*>(REF_HAS_KEYWORD.address() + REF_HAS_KEYWORD_ADJUST), adjust.size());
-		if (current != REF_HAS_KEYWORD.address() || adjust != std::array<std::uint8_t, 4>{ 0x48, 0x83, 0xC1, 0xB0 }) {
+		// The slot may hold another plugin's hook instead of the game's thunk (ours then calls it). The offset the hook takes off
+		// is the thunk's own, read from the game's code either way.
+		const auto found = HookChain::AtSlot(current, REF_HAS_KEYWORD.address());
+		if (!found.Chains() || adjust != std::array<std::uint8_t, 4>{ 0x48, 0x83, 0xC1, 0xB0 }) {
 			REX::WARN("WorkshopSync: Actor's HasKeyword (slot {} of {:X}) is {:X}, not 1.11.240's {:X} as read (another plugin's hook?); Command is offered on our own save's settlers alone",
 				HAS_KEYWORD_SLOT, ACTOR_KEYWORD_VTABLE.address(), current, REF_HAS_KEYWORD.address());
 			return;
 		}
+		HookChain::Note(found, "WorkshopSync: Actor's HasKeyword");
 		originalActorHasKeyword = reinterpret_cast<HasKeywordFn>(current);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ActorHasKeywordHook));
 		REX::INFO("WorkshopSync: Actor's HasKeyword hooked (slot {} of {:X}): in workshop mode at a settlement the host's game runs, Command is offered on the settlers its game named there",
@@ -11359,10 +11641,10 @@ namespace WorkshopSync
 
 	std::string DescribeShared()
 	{
-		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
+		return std::format("shared workshop: rule={} edit={} dev={} hostId={} hostGone={} handsOver={} serves={} hooks={} pickRuns={} pickCopyHits={} pickCopyRefused={} filterAdmitted={} filterOtherBench={} standInsPassed={} picksAdmitted={} wirePickRuns={} wireTargets={} wireFilterCopyYes={} wireFilterCopyNo={} grabsRefused={} storesRefused={} scrapsRefused={} scrapsAsked={} storesAsked={} scrapAllRefused={} scrapAllRun={} scrapKeys={} scrapKeyNo={} requestsSent={} requestsHeld={} buildsTakenBack={} wiresAsked={} wiresMixed={} wiresDetached={} pending={} dropped={} answersApplied={} answersRefused={} answersLate={} answersUnknown={} adopted={} adoptsDeferred={} adoptMissing={} benchesTaught={} made={} strays={} | host: served={} refused={} making={} held={} finished={} steps={} wiresMade={} wiresCounted={} wiresUncounted={} wiresOffUncounted={} wiresCountedAtRemoval={} scrapsServed={} storesServed={} eventsPosted={} eventsDropped={}",
 			HostRules::Get().sharedWorkshop, EditAllowed(), sharedDev ? (*sharedDev ? "on" : "off") : "host", hostId.load(), hostGone, HandsOver(), Serves(), picksInstalled, pickRuns.load(), pickCopyHits.load(), pickCopyRefused.load(), filterAdmitted.load(), filterOtherBench.load(), standInsPassed.load(), picksAdmitted.load(), wirePickRuns.load(), wireTargets.load(), wireFilterCopyYes.load(), wireFilterCopyNo.load(), grabsRefused.load(),
-			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
-			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted,
+			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapAllRefused.load(), scrapAllRun.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
+			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted, wiresOffUncounted, wiresCountedAtRemoval,
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
 		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={} wiresReportedAgain={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
 				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost, wiresReportedAgain);
@@ -11378,10 +11660,8 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the light maker's hook ({} bytes free); a friend's light bulb glows but casts no light here", trampoline.free_size());
 			return;
 		}
-		const auto                  site = GENERATE_LIGHT.address() + GENERATE_LIGHT_IS_POWERED_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != IS_POWERED.address()) {
+		const auto site = GENERATE_LIGHT.address() + GENERATE_LIGHT_IS_POWERED_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, IS_POWERED.address()), "WorkshopSync: the light maker's IsPowered")) {
 			REX::WARN("WorkshopSync: the light maker doesn't ask Workshop::IsPowered where 1.11.240 does (another plugin's patch?); a friend's light bulb glows but casts no light here");
 			return;
 		}
@@ -11511,10 +11791,8 @@ namespace WorkshopSync
 		if (originalSendActivate) {
 			return;
 		}
-		const auto                  site = ACTIVATE_REF.address() + ACTIVATE_REF_EVENT_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != SEND_ACTIVATE.address()) {
+		const auto site = ACTIVATE_REF.address() + ACTIVATE_REF_EVENT_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, SEND_ACTIVATE.address()), "WorkshopSync: ActivateRef's activate event")) {
 			REX::WARN("WorkshopSync: ActivateRef ({:X}+{:X}) doesn't send the activate event where 1.11.240 does (another plugin's patch?); not patched, so a friend's E at a workbench of the host's settlement their game doesn't own is refused as in vanilla",
 				ACTIVATE_REF.address(), ACTIVATE_REF_EVENT_CALL);
 			return;
@@ -11530,8 +11808,7 @@ namespace WorkshopSync
 			ACTIVATE_REF.address(), ACTIVATE_REF_EVENT_CALL);
 
 		const auto keySite = FIND_NEARBY_WORKSHOP.address() + FIND_NEARBY_BLOCKED_CALL;
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(keySite), bytes.size());
-		if (TextureFlush::CallTarget(bytes, keySite) != IS_ACTIVATION_BLOCKED.address()) {
+		if (!HookChain::Note(HookChain::AtCall(keySite, IS_ACTIVATION_BLOCKED.address()), "WorkshopSync: the workshop key search's IsActivationBlocked")) {
 			REX::WARN("WorkshopSync: the workshop key's search ({:X}+{:X}) doesn't ask IsActivationBlocked where 1.11.240 does (another plugin's patch?); not patched, so the workshop key at the host's settlement is refused as in vanilla (E still opens it)",
 				FIND_NEARBY_WORKSHOP.address(), FIND_NEARBY_BLOCKED_CALL);
 			return;
@@ -11544,6 +11821,57 @@ namespace WorkshopSync
 		originalNearbyBlocked = reinterpret_cast<BlockedFn>(trampoline.write_call<5>(keySite, &NearbyBlockedHook));
 		REX::INFO("WorkshopSync: the workshop key's search hooked ({:X}+{:X}): it opens workshop mode at the host's settlement too", FIND_NEARBY_WORKSHOP.address(),
 			FIND_NEARBY_BLOCKED_CALL);
+	}
+
+	namespace
+	{
+		// The console's ScrapAll: its command table entry (+2F03FA0) names its execute, +5FA9A0 (ID 2205648), which runs
+		// +37D070 (ID 2194876): the nearest workbench made current, and every scrappable reference in the loaded cells scrapped
+		// (Workshop::ScrapReference, +393F30) or stored (Workshop::DestroyItem, +393220), none of it through workshop mode's
+		// keys, so none of our scrap or store hooks hears it. On a friend's game in a session it would scrap or store every copy
+		// of the host's pieces there, in that game alone (SharedWorkshop::RefusesScrapAll): refused there, said in the console
+		// and the log. The command's execute pointer is swapped for ours, as the table holds it.
+		constexpr REL::ID SCRAP_ALL_EXECUTE{ 2205648 };
+
+		RE::SCRIPT_FUNCTION::ExecuteFunction_t* originalScrapAll = nullptr;
+
+		bool ScrapAllHook(const RE::SCRIPT_PARAMETER* a_parameters, const char* a_compiledParams, RE::TESObjectREFR* a_refObject, RE::TESObjectREFR* a_container,
+			RE::Script* a_script, RE::ScriptLocals* a_scriptLocals, float& a_returnValue, std::uint32_t& a_offset)
+		{
+			// Console commands run on the main thread, where hosting is set (SharedFrame).
+			if (SharedWorkshop::RefusesScrapAll(HostRules::InSession(), hosting)) {
+				scrapAllRefused.fetch_add(1);
+				REX::INFO("WorkshopSync: the console's ScrapAll refused: in a session on a friend's game it would scrap or store the copies of the host's pieces here alone");
+				if (const auto console = RE::ConsoleLog::GetSingleton()) {
+					console->AddString("ScrapAll is off in a multiplayer session on a friend's game: it would scrap the host's pieces in this game only.\n");
+				}
+				return true;
+			}
+			scrapAllRun.fetch_add(1);
+			return originalScrapAll(a_parameters, a_compiledParams, a_refObject, a_container, a_script, a_scriptLocals, a_returnValue, a_offset);
+		}
+	}
+
+	void InstallScrapAll()
+	{
+		if (originalScrapAll) {
+			return;
+		}
+		const auto command = RE::SCRIPT_FUNCTION::LocateConsoleCommand("ScrapAll");
+		if (!command) {
+			REX::WARN("WorkshopSync: the console's ScrapAll not found; not watched, so in a session on a friend's game it would scrap the host's pieces there");
+			return;
+		}
+		// The game's execute, or another plugin's in its place (ours then calls it). A command table entry is called whole.
+		const auto current = reinterpret_cast<std::uintptr_t>(command->executeFunction);
+		if (!HookChain::Note(HookChain::AtSlot(current, SCRAP_ALL_EXECUTE.address()), "WorkshopSync: the console's ScrapAll")) {
+			REX::WARN("WorkshopSync: the console's ScrapAll runs {:X}, not 1.11.240's {:X} (another plugin's patch?); not watched, so in a session on a friend's game it would scrap the host's pieces there",
+				current, SCRAP_ALL_EXECUTE.address());
+			return;
+		}
+		originalScrapAll = command->executeFunction;
+		REL::WriteSafeData(reinterpret_cast<std::uintptr_t>(&command->executeFunction), reinterpret_cast<std::uintptr_t>(&ScrapAllHook));
+		REX::INFO("WorkshopSync: the console's ScrapAll watched ({:X}): refused in a session on a friend's game", current);
 	}
 
 	std::string DescribeBenchUse()
@@ -11562,10 +11890,8 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the crafting menus' hook ({} bytes free); a friend's crafting station reads only our player's things", trampoline.free_size());
 			return;
 		}
-		const auto                  site = WORKBENCH_GATHER.address() + CraftingWorkshop::GET_WORKSHOP_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != GET_WORKSHOP.address()) {
+		const auto site = WORKBENCH_GATHER.address() + CraftingWorkshop::GET_WORKSHOP_CALL;
+		if (!HookChain::Note(HookChain::AtCall(site, GET_WORKSHOP.address()), "WorkshopSync: the crafting menus' GetWorkshop")) {
 			REX::WARN("WorkshopSync: the crafting menus' gather doesn't ask Workshop::GetWorkshop where 1.11.240 does (another plugin's patch?); a friend's crafting station reads only "
 					  "our player's things");
 			return;
@@ -11575,12 +11901,476 @@ namespace WorkshopSync
 			CraftingWorkshop::GET_WORKSHOP_CALL);
 	}
 
+	// ---- Using what someone built (BuiltUse.h) --------------------------------------------------------------------------
+	//
+	// Our player's E on a copy reaches the copy's builder's game, which presses its own piece, and our own switches' and
+	// built doors' open state reaches the others' copies. The game's own functions, read in 1.11.240's code:
+	namespace
+	{
+		// The switch test (+45B320): the base is an ACTI or a FURN whose keywords hold the form of the default object
+		// ActivatorIsSwitch (the default object at +30FA9A0, ID 4797868; its form at +20, ID 4797869). The grid's own
+		// readers ask it (+38D300 "breaks power", the propagation +3A6050, the event sink +37CE00).
+		constexpr REL::ID IS_SWITCH{ 2198378 };
+		// The open-close forms' activation handler (+304B40), what TESObjectACTI::Activate (+45B600, ID 2198384) calls
+		// after its sound. With no 3D, or one without the Open/Close sequences, it toggles the open flag (the extra flag
+		// bit 4) and, for a workshop item, sends TESOpenCloseEvent (+52DA30, ID 2201671) with the workbench's sink
+		// (+37CE00, ID 2194871) recomputing the grid for a switch (task +C4C280, ID 2229304). With them, it plays them and
+		// toggles the flag the same. Called with no activator, it runs no actor's part and no script's OnActivate.
+		constexpr REL::ID OPEN_CLOSE_ACTIVATE{ 2192791 };
+		// A press is taken from a friend standing at the piece (WorldSync's ACTIVATION_REACH): a report naming a piece far
+		// away would use it on their say-so.
+		constexpr float   PRESS_REACH = 1500.0f;
+		constexpr std::size_t MAX_PRESSES_QUEUED = 64;
+		constexpr auto    USE_TRACK_EVERY = std::chrono::seconds(5);
+		constexpr std::uint32_t USE_LOG_MAX = 40;
+
+		BuiltUse::Reporter usedReporter;  // our switches and built doors, their open state sent
+		BuiltUse::Mirror   usedMirror;    // friends' ones, their copies set as their games have them
+		std::mutex                 pressLock;
+		std::vector<std::uint32_t> pressInbox;  // our player's activations of runtime references, from the event's thread (under pressLock)
+		Clock::time_point          nextUseTrack{};
+		std::uint32_t              pressesSent = 0;      // presses on copies sent to their builder's game
+		std::uint32_t              pressesLocal = 0;     // presses on a copy whose use is each player's own (a seat, a terminal) or shared elsewhere
+		std::uint32_t              pressesUnread = 0;    // presses on a state piece's copy whose state couldn't be read: not sent
+		std::uint32_t              replaysPressed = 0;   // friends' presses on our pieces pressed by their stand-in
+		std::uint32_t              replaysToggled = 0;   // ...set to what their copy showed (through the game's handler)
+		std::uint32_t              radiosSet = 0;        // ...of which on a built radio, its station set (SetRadioOn)
+		std::uint32_t              replaysAlready = 0;   // ...that stood so already
+		std::uint32_t              replaysRefused = 0;   // ...refused (no piece of ours, a use that isn't shared, too far, no stand-in)
+		std::uint32_t              usedStatesSent = 0;
+		std::uint32_t              usedStatesReceived = 0;
+		std::uint32_t              usedLogged = 0;
+
+		class UseWatcher :
+			public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent& a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				const auto& target = a_event.objectActivated;
+				const auto& by = a_event.actionRef;
+				// The event is sent for every activation, before the game reads whether it's blocked (ActivateRef +5144B0 at
+				// +0x42B, ID 2201147): FactsOf reads that.
+				if (target && by && by->IsPlayerRef() && Protocol::IsRuntimeRef(target->GetFormID())) {
+					std::scoped_lock l{ pressLock };
+					if (pressInbox.size() < MAX_PRESSES_QUEUED) {
+						pressInbox.push_back(target->GetFormID());
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		UseWatcher useWatcher;
+
+		BuiltUse::Form FormOf(const RE::TESForm& a_base)
+		{
+			switch (a_base.GetFormType()) {
+			case RE::ENUM_FORM_ID::kACTI:
+				return BuiltUse::Form::kActivator;
+			case RE::ENUM_FORM_ID::kDOOR:
+				return BuiltUse::Form::kDoor;
+			case RE::ENUM_FORM_ID::kFURN:
+				return BuiltUse::Form::kFurniture;
+			case RE::ENUM_FORM_ID::kTERM:
+				return BuiltUse::Form::kTerminal;
+			case RE::ENUM_FORM_ID::kCONT:
+				return BuiltUse::Form::kContainer;
+			case RE::ENUM_FORM_ID::kLIGH:
+				return BuiltUse::Form::kLight;
+			case RE::ENUM_FORM_ID::kFLOR:
+				return BuiltUse::Form::kFlora;
+			case RE::ENUM_FORM_ID::kNPC_:
+				return BuiltUse::Form::kActor;
+			default:
+				return BuiltUse::Form::kOther;
+			}
+		}
+
+		bool IsSwitchBase(const RE::TESForm* a_base)
+		{
+			using is_switch_t = bool (*)(const RE::TESForm*);
+			static REL::Relocation<is_switch_t> isSwitch{ IS_SWITCH };
+			return a_base && isSwitch(a_base);
+		}
+
+		// What the game's data says of a reference (a copy's base is its piece's). a_presser false skips Facts::forPresser, which
+		// reads the base's scripts, for a caller that asks only ReportsState.
+		BuiltUse::Facts FactsOf(RE::TESObjectREFR& a_ref, bool a_presser = true)
+		{
+			BuiltUse::Facts facts;
+			const auto      base = a_ref.GetObjectReference();
+			if (!base) {
+				return facts;
+			}
+			facts.form = FormOf(*base);
+			facts.isSwitch = IsSwitchBase(base);
+			facts.blocked = ActivationBlocked(&a_ref);
+			facts.workbench = IsWorkbenchAnchor(&a_ref);
+			if (facts.form == BuiltUse::Form::kActivator && a_presser) {
+				// The engine's activator press (TESObjectACTI::Activate, +45B600, ID 2198384) has the base's water type act
+				// on the presser (its vtable slot 0x40 with the activator, a drink). Its other parts, the activate sound,
+				// the open-close handler (+304B40) and the radio toggle (flag 0x10), act on the piece. The base's scripts
+				// are read as the VM binds them (BaseScripts), and a script that may act on the presser makes the press
+				// each player's own.
+				const auto acti = base->As<RE::TESObjectACTI>();
+				const bool water = acti && acti->waterForm != nullptr;
+				const auto names = BaseScripts::Of(base);
+				facts.forPresser = BuiltUse::ForPresser(water, names ? *names : std::vector<std::string>{});
+			}
+			return facts;
+		}
+
+		std::optional<bool> OpenOf(const RE::TESObjectREFR& a_ref)
+		{
+			return BuiltUse::IsOpen(static_cast<std::uint32_t>(std::to_underlying(RE::BGSOpenCloseForm::GetOpenState(&a_ref))));
+		}
+
+		void OpenCloseActivate(RE::TESObjectREFR& a_ref)
+		{
+			using activate_t = void (*)(RE::TESObjectREFR*, RE::TESObjectREFR*);
+			static REL::Relocation<activate_t> activate{ OPEN_CLOSE_ACTIVATE };
+			activate(&a_ref, nullptr);
+		}
+
+		// A built workshop radio of ours after a friend's press (a_replay, a_want), as BuiltUse::RadioOnAfter says. Its bookkeeping
+		// script's RADIO_ON is set, and its WorkshopParent's own UpdateRadioObject(self) queued to start or stop the station, as
+		// WorkshopObjectScript.OnActivate does for the player. Only a piece whose bound bookkeeping script has a WorkshopParent
+		// whose WorkshopRadioObject keyword is on the base, as the script itself tests (HasKeyword). The keyword is matched by
+		// its VM handle, as the script's property holds it. What RADIO_ON was set to, or none for no such radio, no script for
+		// it in the VM, or a press that changed nothing.
+		std::optional<bool> SetRadioOn(RE::TESObjectREFR& a_ref, BuiltUse::Replay a_replay, Protocol::BuiltWant a_want)
+		{
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			const auto base = a_ref.GetObjectReference();
+			const auto keywords = base ? base->As<RE::BGSKeywordForm>() : nullptr;
+			if (!vm || !keywords) {
+				return std::nullopt;
+			}
+			// The bound bookkeeping script by its own name, as the VM's ForEachBoundObject visits the piece's scripts
+			// (FindBoundObject misses workshop scripts, see the dev command scriptvars). A script extending it is left be: it
+			// may press its radio its own way (the Nuka-World raider transmitter does, for anyone).
+			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto  handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESObjectREFR>(), &a_ref);
+			RE::BSTSmartPointer<RE::BSScript::Object>                                                 self;
+			const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object* a_object) {
+				const auto  type = a_object ? a_object->type.get() : nullptr;
+				const char* name = type ? type->GetName() : nullptr;
+				if (name && ScriptNames::Same(name, BuiltUse::RADIO_SCRIPT)) {
+					self = RE::BSTSmartPointer<RE::BSScript::Object>{ a_object };
+					return Papyrus::BOUND_DONE;
+				}
+				return Papyrus::BOUND_NEXT;
+			} };
+			if (handle == handles.EmptyHandle()) {
+				return std::nullopt;
+			}
+			vm->ForEachBoundObject(handle, visit);
+			const auto radioOn = self ? Papyrus::Variable(*self, BuiltUse::RADIO_ON) : nullptr;
+			const auto parentVar = self ? Papyrus::Variable(*self, BuiltUse::RADIO_PARENT) : nullptr;
+			if (!radioOn || !radioOn->is<bool>() || !parentVar || !parentVar->is<RE::BSScript::Object>()) {
+				return std::nullopt;
+			}
+			const auto parent = RE::BSScript::get<RE::BSScript::Object>(*parentVar);
+			const auto keywordVar = parent ? Papyrus::Variable(*parent, BuiltUse::RADIO_KEYWORD) : nullptr;
+			const auto keyword = keywordVar && keywordVar->is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(*keywordVar) : nullptr;
+			if (!keyword) {
+				return std::nullopt;
+			}
+			bool        radio = false;
+			keywords->ForEachKeyword([&](RE::BGSKeyword* a_keyword) {
+				radio = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::BGSKeyword>(), a_keyword) == keyword->handle;
+				return radio ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+			});
+			if (!radio) {
+				return std::nullopt;
+			}
+			const auto on = BuiltUse::RadioOnAfter(a_replay, a_want, RE::BSScript::get<bool>(*radioOn));
+			if (!on) {
+				return std::nullopt;
+			}
+			*radioOn = *on;
+			const bool queued = Papyrus::CallOn(parent, BuiltUse::RADIO_UPDATE, [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
+				a_out[0] = self;
+			});
+			if (!queued) {
+				REX::WARN("WorkshopSync: our radio {:08X}: {} set, but its {} could not be queued", a_ref.GetFormID(), BuiltUse::RADIO_ON, BuiltUse::RADIO_UPDATE);
+			}
+			return on;
+		}
+
+		bool UseLogDue()
+		{
+			if (usedLogged >= USE_LOG_MAX) {
+				return false;
+			}
+			++usedLogged;
+			return true;
+		}
+
+		// Our player's presses on copies, sent to their builder's game.
+		void SendPresses(Clock::time_point a_now)
+		{
+			std::vector<std::uint32_t> presses;
+			{
+				std::scoped_lock l{ pressLock };
+				presses.swap(pressInbox);
+			}
+			for (const auto id : presses) {
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
+				if (!ref) {
+					continue;
+				}
+				const auto key = KeyOfCopy(id);
+				const auto facts = FactsOf(*ref);
+				if (!key) {
+					// One of ours (our own game uses it), or nobody's: a state piece of ours is told to the others at the next poll.
+					if (BuiltUse::ReportsState(facts) && OwnPiece(*ref)) {
+						usedReporter.Track(id);
+					}
+					continue;
+				}
+				const auto use = BuiltUse::UseOf(facts);
+				const auto want = BuiltUse::WantOf(use, OpenOf(*ref));
+				if (!want) {
+					++(use == BuiltUse::Use::kState ? pressesUnread : pressesLocal);
+					continue;
+				}
+				const Protocol::Activation press{ 0, key->second, key->first, *want };
+				{
+					std::scoped_lock l{ outLock };
+					if (!outgoing.Push({ Protocol::Encode(press, Protocol::MessageType::kReportActivation), 0 })) {
+						continue;
+					}
+				}
+				if (use == BuiltUse::Use::kState) {
+					usedMirror.Pressed(*key, a_now);
+				}
+				++pressesSent;
+				if (UseLogDue()) {
+					REX::INFO("WorkshopSync: our player pressed {:08X}, a copy of {:08X}'s {:08X} ({}, want {}): sent to its builder's game", id, key->first, key->second,
+						BuiltUse::NameOf(use), static_cast<int>(*want));
+				}
+			}
+		}
+
+		// Our switches and built doors, from the workshop items each workbench lists.
+		void TrackOwnUsed()
+		{
+			for (const auto bench : PowerBenches()) {
+				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				if (!children) {
+					continue;
+				}
+				std::vector<std::uint32_t> ids;
+				for (const auto& child : children->linkedChildren) {
+					const auto ref = child.REFR.get();
+					if (ref && child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD && Protocol::IsRuntimeRef(ref->GetFormID()) && !usedReporter.Tracks(ref->GetFormID())) {
+						ids.push_back(ref->GetFormID());
+					}
+				}
+				for (const auto id : ids) {
+					if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) }; ref && OwnPiece(*ref) && BuiltUse::ReportsState(FactsOf(*ref, false))) {
+						usedReporter.Track(id);
+					}
+				}
+			}
+		}
+
+		struct UsedReporterEngine
+		{
+			std::optional<bool> Open(std::uint32_t a_id)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				if (!ref || !OwnPiece(*ref) || !BuiltUse::ReportsState(FactsOf(*ref, false))) {
+					return std::nullopt;
+				}
+				return OpenOf(*ref);
+			}
+		};
+
+		struct UsedMirrorEngine
+		{
+			RE::NiPointer<RE::TESObjectREFR> CopyOf(const BuiltUse::Key& a_key)
+			{
+				const auto it = copies.find(a_key);
+				auto       ref = it != copies.end() ? Live(it->second) : RE::NiPointer<RE::TESObjectREFR>{};
+				if (!ref || !IsCopy(ref.get()) || ref->IsDisabled() || !ref->Get3D() || !ref->GetParentCell() || !ref->GetParentCell()->IsAttached()) {
+					return {};
+				}
+				return ref;
+			}
+
+			std::optional<bool> Open(const BuiltUse::Key& a_key)
+			{
+				const auto ref = CopyOf(a_key);
+				return ref ? OpenOf(*ref) : std::nullopt;
+			}
+
+			// Plays its animation and sets its flag, and sends no event: no grid moves (+305A90, ID 2192798).
+			bool SetOpen(const BuiltUse::Key& a_key, bool a_open)
+			{
+				const auto ref = CopyOf(a_key);
+				if (!ref) {
+					return false;
+				}
+				RE::BGSOpenCloseForm::SetOpenState(ref.get(), a_open, false);
+				return true;
+			}
+		};
+
+		void BuiltUseFrame(Clock::time_point a_now)
+		{
+			SendPresses(a_now);
+			if (a_now >= nextUseTrack) {
+				nextUseTrack = a_now + USE_TRACK_EVERY;
+				TrackOwnUsed();
+			}
+			UsedReporterEngine reporterEngine;
+			for (auto& chunk : BuiltUse::Chunks(usedReporter.Poll(reporterEngine, a_now))) {
+				const auto count = chunk.size();
+				std::scoped_lock l{ outLock };
+				if (outgoing.Push({ Protocol::Encode(Protocol::BuiltStates{ 0, std::move(chunk) }, Protocol::MessageType::kReportBuiltStates), 0 })) {
+					usedStatesSent += static_cast<std::uint32_t>(count);
+				}
+			}
+			UsedMirrorEngine mirrorEngine;
+			usedMirror.Refresh(mirrorEngine, a_now);
+		}
+	}
+
+	void ApplyBuiltPress(const Protocol::Activation& a_press)
+	{
+		MainThread::Assert("WorkshopSync::ApplyBuiltPress");
+		const auto refuse = [&](std::string_view a_why) {
+			++replaysRefused;
+			if (UseLogDue()) {
+				REX::INFO("WorkshopSync: player {}'s press on our {:08X} refused: {}", a_press.playerId, a_press.refId, a_why);
+			}
+		};
+		const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_press.refId) };
+		if (a_press.builder == Protocol::BUILT_ELSEWHERE || !ref || !OwnPiece(*ref)) {
+			refuse("no piece we built at a workbench");
+			return;
+		}
+		const auto facts = FactsOf(*ref);
+		const auto use = BuiltUse::UseOf(facts);
+		const auto open = OpenOf(*ref);
+		const auto replay = BuiltUse::Decide(use, a_press.want, open);
+		if (BuiltUse::ReportsState(facts)) {
+			// Whatever comes of it, the presser's copy hears how ours stands at the next poll.
+			usedReporter.Track(a_press.refId);
+			usedReporter.Resend(a_press.refId);
+		}
+		if (replay == BuiltUse::Replay::kRefuse) {
+			refuse(std::format("its use is {} and the press asks for {}", BuiltUse::NameOf(use), static_cast<int>(a_press.want)));
+			return;
+		}
+		if (replay == BuiltUse::Replay::kAlready) {
+			++replaysAlready;
+			return;
+		}
+		const auto senderAt = RemotePlayers::PositionIn(a_press.playerId, ref->GetParentCell());
+		if (!senderAt || senderAt->GetDistance(ref->data.location) > PRESS_REACH) {
+			refuse("the presser isn't at it");
+			return;
+		}
+		// Their stand-in presses it, never our player: a script acts on whoever pressed it.
+		const RE::NiPointer<RE::Actor> standIn{ SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(a_press.playerId)) };
+		const bool standInHere = standIn && !standIn->IsDeleted() && standIn->Get3D() && standIn->GetParentCell() && ref->Get3D();
+		if (replay == BuiltUse::Replay::kPress) {
+			if (!standInHere) {
+				refuse("no stand-in of theirs at it");
+				return;
+			}
+			ref->ActivateRef(standIn.get(), nullptr, 0, false, false, false);
+			++replaysPressed;
+		} else {
+			// A state piece: the stand-in's press where it stands at it (the game's whole activation), else the game's own
+			// handler alone, which needs no 3D and runs no script. Either toggles it, and the grid follows.
+			if (standInHere) {
+				ref->ActivateRef(standIn.get(), nullptr, 0, false, false, false);
+			} else {
+				OpenCloseActivate(*ref);
+			}
+			++replaysToggled;
+		}
+		// Neither the stand-in's press nor the handler runs the bookkeeping script's radio part, which is the player's
+		// alone, so a built radio is set here.
+		if (const auto on = SetRadioOn(*ref, replay, a_press.want)) {
+			++radiosSet;
+			if (UseLogDue()) {
+				REX::INFO("WorkshopSync: player {}'s press on our radio {:08X}, its station set {}", a_press.playerId, a_press.refId, *on ? "on" : "off");
+			}
+		}
+		if (UseLogDue()) {
+			const auto after = OpenOf(*ref);
+			REX::INFO("WorkshopSync: player {}'s press on our {:08X} ({}) {}, open {} -> {}", a_press.playerId, a_press.refId, BuiltUse::NameOf(use),
+				replay == BuiltUse::Replay::kPress ? "pressed by their stand-in" : standInHere ? "set by their stand-in's press" : "set by the game's handler",
+				open ? (*open ? "yes" : "no") : "?", after ? (*after ? "yes" : "no") : "?");
+		}
+	}
+
+	void ApplyBuiltStates(const Protocol::BuiltStates& a_states)
+	{
+		for (const auto& entry : a_states.entries) {
+			usedMirror.Set(a_states.playerId, entry);
+		}
+		usedStatesReceived += static_cast<std::uint32_t>(a_states.entries.size());
+	}
+
+	std::string DescribeBuiltUse()
+	{
+		return std::format("builtUse: presses sent={} local={} unread={} | friends' presses pressed={} set={} radios={} already={} refused={} | states tracked={} sent={} received={} "
+						   "mirrored={} set={} dropped={}",
+			pressesSent, pressesLocal, pressesUnread, replaysPressed, replaysToggled, radiosSet, replaysAlready, replaysRefused, usedReporter.Size(), usedStatesSent, usedStatesReceived,
+			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped());
+	}
+
+	std::string DescribeBuiltUseOf(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref) {
+			return "error: no such reference";
+		}
+		const auto facts = FactsOf(*a_ref);
+		const auto open = OpenOf(*a_ref);
+		auto       out = std::format("{:08X}: use={} switch={} presser={} blocked={} open={}", a_ref->GetFormID(), BuiltUse::NameOf(BuiltUse::UseOf(facts)), facts.isSwitch, facts.forPresser,
+				  facts.blocked, open ? (*open ? "yes" : "no") : "none");
+		if (const auto key = KeyOfCopy(a_ref->GetFormID())) {
+			const auto want = usedMirror.WantOf(*key);
+			const auto power = mirror.Wanted(*key);
+			out += std::format(" copy of {:08X}'s {:08X} wantOpen={} wantPowered={}", key->first, key->second, want ? (*want ? "yes" : "no") : "none",
+				power ? (*power ? "yes" : "no") : "none");
+		} else if (OwnPiece(*a_ref)) {
+			using powered_t = bool (*)(RE::TESObjectREFR&);
+			static REL::Relocation<powered_t> isPowered{ IS_POWERED };
+			out += std::format(" ours tracked={} powered={}", usedReporter.Tracks(a_ref->GetFormID()), isPowered(*a_ref));
+		}
+		return out;
+	}
+
+	// Our copy of a piece of anyone's (its builder's reference ID), for the rig: the friend's game presses it.
+	std::string FindCopyForDev(std::uint32_t a_theirRef)
+	{
+		for (const auto& [key, copy] : copies) {
+			if (key.second == a_theirRef) {
+				return std::format("copy={:08X} builder={:08X}", copy.id, key.first);
+			}
+		}
+		return "error: no copy of that piece here";
+	}
+
 	void Install()
 	{
 		if (installed) {
 			return;
 		}
 		installed = true;
+		if (const auto source = RE::TESActivateEvent::GetEventSource()) {
+			source->RegisterSink(&useWatcher);
+		}
 		RE::Workshop::RegisterForItemPlaced(&placedSink);
 		RE::Workshop::RegisterForItemMoved(&movedSink);
 		RE::Workshop::RegisterForItemDestroyed(&destroyedSink);
@@ -11646,6 +12436,7 @@ namespace WorkshopSync
 		PutAwayFrame(now);
 		SettlersAwayFrame(now);
 		PowerFrame(now);
+		BuiltUseFrame(now);
 		DamageFrame(now);
 		ResourceFrame(now);
 		AuditFrame(now);
@@ -11774,6 +12565,11 @@ namespace WorkshopSync
 		return std::format("requested seq={} wire between player {}'s {:08X} and {:08X} at workbench {:08X}", *seq, from->first, from->second, to->second, benchId);
 	}
 
+	bool ShapeWireForDev(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to)
+	{
+		return ShapeBetweenEnds(a_wire, a_from, a_to);
+	}
+
 	std::string GatherAtRadiatorsForDev(RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to, RE::TESObjectREFR& a_bench)
 	{
 		const auto data = WorkshopDataOf(&a_bench);
@@ -11828,6 +12624,12 @@ namespace WorkshopSync
 		refusedLive.clear();
 		reporter.Clear();
 		mirror.Clear();
+		usedReporter.Clear();
+		usedMirror.Clear();
+		{
+			std::scoped_lock l{ pressLock };
+			pressInbox.clear();
+		}
 		// The host's settlement figures were the session's: our workshop bar shows our own world's again.
 		numbersReporter.Forget();
 		numbersAnnouncer = {};
@@ -11944,6 +12746,8 @@ namespace WorkshopSync
 		// found or made after the load. The workbenches are looked for again.
 		reporter.SendAll();
 		mirror.Invalidate();
+		usedReporter.SendAll();
+		usedMirror.Invalidate();
 		damageReporter.SendAll();
 		damageMirror.Invalidate();
 		copiesLost.clear();
@@ -11990,6 +12794,8 @@ namespace WorkshopSync
 		reporter.Clear();
 		mirror.Invalidate();
 		damageReporter.Clear();
+		usedReporter.Clear();
+		usedMirror.Invalidate();
 		damageMirror.Invalidate();
 		copiesLost.clear();
 		graphsTold.Clear();  // the copies' graphs are made anew, and an address may come back for another
@@ -12069,9 +12875,9 @@ namespace WorkshopSync
 
 	std::string DescribeDamage()
 	{
-		return std::format("workshop damage: mirror={} tracked={} sent={} received={} mirrored={} wrecked={} mended={} failed={} capped={} deferred={} back={} lost={} dropped={} repairs={} repairsAsked={} repairsNotAsked={} repairsServed={} repairsUnpaid={}",
+		return std::format("workshop damage: mirror={} tracked={} sent={} received={} mirrored={} wrecked={} mended={} failed={} capped={} deferred={} back={} lost={} dropped={} repairs={} repairsAsked={} repairsNotAsked={} repairsServed={} repairsUnpaid={} repairsRefunded={}",
 			damageMirrorOn ? "on" : "off", damageReporter.Size(), damageSent, damageReceived, damageMirror.Size(), damageMirror.Lowered(), damageMirror.Mended(), damageMirror.Failed(),
-			damageMirror.Capped(), damageMirror.Deferred(), copiesBack, copiesLost.size(), damageMirror.Dropped(), repairsOn ? "on" : "off", repairsAsked, repairsNotAsked.load(), repairsServed, repairsUnpaid);
+			damageMirror.Capped(), damageMirror.Deferred(), copiesBack, copiesLost.size(), damageMirror.Dropped(), repairsOn ? "on" : "off", repairsAsked, repairsNotAsked.load(), repairsServed, repairsUnpaid, repairsRefunded);
 	}
 
 	std::string DescribeDamageOf(RE::TESObjectREFR* a_ref)
@@ -12117,6 +12923,7 @@ namespace WorkshopSync
 		reporter.SendAll();
 		damageReporter.SendAll();
 		resources.SendAll();
+		usedReporter.SendAll();
 	}
 
 	void OnPlayerLeft(std::uint32_t a_playerId)
@@ -12508,6 +13315,11 @@ namespace WorkshopSync
 		return out + std::format("; copies named={} gone named={}", copiesNamed, gone);
 	}
 
+	std::uint32_t CopiesMade()
+	{
+		return scriptsAtCreate + scriptsAtFinish + copiesWithoutScripts;
+	}
+
 	std::string Describe()
 	{
 		std::uint32_t droppedNow = 0;
@@ -12517,14 +13329,15 @@ namespace WorkshopSync
 			droppedNow = dropped;
 			unsent = outgoing.Size();
 		}
-		return std::format("workshop: reported={} unsent={} dropped={} copies={} placed={} moved={} recreated={} baseMismatch={} scrapped={} rescued={} worldScrapped={} adopted={} oursThere={} leftovers={} twinned={} untwinned={} twins={} refused={} emptied={} pending={} inbox={} applyMsMax={:.1f}", reported, unsent, droppedNow, copies.size(),
-			       counts.placed, counts.moved, counts.recreated, counts.baseMismatch, counts.scrapped, itemsRescued, worldScrapped, counts.adopted, counts.oursThere, counts.leftovers, counts.twinned,
+		return std::format("workshop: reported={} unsent={} dropped={} copies={} placed={} moved={} recreated={} baseMismatch={} scrapped={} rescued={} handedOn={} worldScrapped={} adopted={} oursThere={} leftovers={} twinned={} untwinned={} twins={} refused={} emptied={} pending={} inbox={} applyMsMax={:.1f}", reported, unsent, droppedNow, copies.size(),
+			       counts.placed, counts.moved, counts.recreated, counts.baseMismatch, counts.scrapped, itemsRescued, itemsHandedOn, worldScrapped, counts.adopted, counts.oursThere, counts.leftovers, counts.twinned,
 			       counts.untwinned, twins.size(), counts.refused, counts.emptied, inbox.Pending().Size(), inbox.Queued(), static_cast<double>(applyUsMax) / 1000.0) +
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
-		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, graveyard.size()) +
+		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
-		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) + [] {
+		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) +
+		       std::format(" copyCleanup({})", CopyCleanup::Status()) + [] {
 			       std::scoped_lock a{ auditLock };
 			       TakeReported();  // what it says it looks for leaves out what we have reported
 			       std::uint32_t unheard = 0;

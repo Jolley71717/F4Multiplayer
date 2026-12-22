@@ -176,8 +176,23 @@ toggled (only that line changes; comments and the rest of the file stay):
 | Lend power armor | `bLendPowerArmor` | the next time a friend asks |
 | VATS skips friends | `bVatsSkipsFriends` | the next time VATS looks for targets |
 | VATS skips friends' companions | `bVatsSkipsFriendsCompanions` | the next time VATS looks for targets |
+| [beta] New movement for other players | `bEngineMovement` | at once |
+| [beta] Quest classifier | `bQuestClassifierShadow` | the next game loaded |
+
+The two *[beta]* switches are experimental and off by default. *New movement for other players* (Friends you see)
+has friends' characters and the NPCs mirrored from their games walk with the game's own movement step instead of
+being put on their path every frame (docs/DESIGN.md, "Engine-driven movement"); it is only how your game draws
+others, nothing is sent, so friends need not turn it on. *Quest classifier* (Game) is the classifier's shadow mode:
+once a start of the game, at the next game loaded, it judges your other mods' quests and logs its verdicts; it
+changes nothing yet.
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*.
+
+The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Talk icon* (`bTalkHud`),
+*Output device* (`sVoiceOutput`, the system's default and then each device by name, a press moving to the next) and, in
+the panel, *Mic test*. The mic test plays you back and shows your level above the rows, sending nothing to friends, and
+stops when the page closes. With voice chat off, the page's other rows are greyed out and do nothing. The microphone
+itself is the one chosen in Steam's voice settings, since Steam's voice calls take no device.
 
 **Session options**, a row of Settings: the rules of a session you host, which everyone in it plays
 by. They are kept apart from your own switches because they do nothing in someone else's session:

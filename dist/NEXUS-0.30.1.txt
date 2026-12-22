@@ -1,0 +1,6 @@
+A friend who wears High Heels now stands at their real height in your game, and other mods that change a character as it appears should see your friend fully dressed.
+Makeup made with LooksMenu Customization Compendium now shows on your friend's character.
+When your friend's game stalls for a few seconds, their character stays put instead of vanishing, and enemies keep fighting them.
+A supply line's pack brahmin now walks with its provisioner in your friend's game.
+In When Freedom Calls, the manhole the Deathclaw bursts out of in Concord now opens in every player's game.
+A weapons or armor workbench's menu no longer closes by itself when your friend's quest moves on as you walk up to it.

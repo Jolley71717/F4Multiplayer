@@ -269,7 +269,7 @@ reference's inventory is made or reset from its base by ID 2200961 (+504D80): a 
 and a cell's respawn, a vendor's restock, and the leveled actor resolver's call. The integer random functions (IDs
 2267949 and 2267951) use another generator, which the list code never reads.
 
-**What every game does now.** Hooks at the calls that start a holder's roll (41 calls, eight hook functions, each call
+**What every game does now.** Hooks at the calls that start a holder's roll (43 calls, ten hook functions, each call
 checked to be 1.11.240's before anything is written) arm a context on that thread for the holder:
 
 - **The seed** is the session's id, the holder's stable key (its plugin's file name and its id there, as an NPC's
@@ -285,7 +285,11 @@ checked to be 1.11.240's before anything is written) arm a context on that threa
   this roll read it), and what follows it (the items' mods) from another. A list that one game's mods change, and so
   draws more or less, changes that list's items alone.
 - **The level** is the session's (`sNpcLevel`): the calc level through the holder's zone (`SharedRoll::ListLevel`,
-  the same zone read as an NPC's pick), and an NPC's level times its multiplier (`SharedRoll::NpcLevel`). With `own`,
+  the same zone read as an NPC's pick), and an NPC's level times its multiplier (`SharedRoll::NpcLevel`). Inside the
+  list code the engine also reads its own player's level (`Actor::GetLevel`, ID 2229734, +C633E0): the pick-one helper
+  (ID 2193273, +319310, at +31939B) caps the list's level at it (every call we hook asks for that cap) and feeds it to
+  the epic loot reshape (+31A210), as the use-all branch of +317630 does (at +317960). Both reads are the session's
+  level too (`ItemRoll::Context::PlayerLevel`), so a level-5 and a level-30 player read a list the same. With `own`,
   the dice are the session's and the level is each game's own, so a list whose entries start at different levels can
   still give different items. Under any other rule nothing is seeded until the session's level has come (it follows the
   welcome by a moment): in between a holder gets the engine's own roll, as an NPC's pick does then
@@ -293,7 +297,8 @@ checked to be 1.11.240's before anything is written) arm a context on that threa
 
 A nested call for the same holder and kind (the inventory's start calls its leveled entries) goes on with the same
 roll; the outfit put on inside the inventory's start is a roll of its own. `net status` shows `itemRolls=` (hooked,
-off, unhooked), `itemRollsSeeded=`, `itemDraws=`, `itemLists=`, `itemLevels=`, `itemRollsUnkeyed=`, `itemRollsNoLevel=`
+off, unhooked), `itemRollsSeeded=`, `itemDraws=`, `itemLists=`, `itemLevels=`, `itemPickLevels=` and
+`itemUseAllLevels=` (the player's level read as the session's, at each site), `itemRollsUnkeyed=`, `itemRollsNoLevel=`
 and `itemEpoch=`;
 the first 16 seeded rolls of a session are logged.
 
