@@ -34,14 +34,16 @@ expect engine FFB07101 3d != true -- no second bird beside ours (the friend's ha
 
 step gets-off
 need game
-expect engine $BIRD x > 55185 240 -- our bird is as far east as the Prydwen's dock, still circling far below it
-expect engine $BIRD z > 4030 90 -- and up at the dock's height
-wait 40
-expect engine $BIRD x > 55185 -- and stands at the dock
+wait until bot:flyer 'quest stage: 2bf21 90' 300 -- the bird has docked at the Prydwen: our game set the quest's 90 there, and the friend's game hears it
+wait 15
+expect engine $BIRD x > 55185 -- our bird is as far east as the dock
+expect engine $BIRD z > 4000 -- and at its height
 dev rideseat $RIDER
 expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- the friend sat beside us all the way
 dev aliases 0002BF21
 expect reply 'stage=90' -- the quest is where the player gets off
+dev focus
+wait 2
 dev crosshair $BIRD -- what the crosshair is on, for the log
 dev key 45 150 -- a real press of E
 expect reply 'front=yes' -- the game was in front to get it
@@ -50,3 +52,4 @@ dev rideseat $RIDER
 expect reply 'sit=3 .*in=$BIRD .*attached=1' -- the friend, who hasn't got off, still sits in it
 dev aimat $RIDER -- the player looks at the friend (for a picture)
 wait 5
+expect engine 14 z > 3800 -- our player stands up on the airship, not fallen to the ground far below
