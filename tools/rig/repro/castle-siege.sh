@@ -13,6 +13,9 @@
 #      game gets a second garrison (rig, 2026-12-21). With no such set-up a game not at its 70 is VOID.
 #      Before the fight, the friend's own defenders put away (dev wsputaway: at least $AWAY_MIN more than before the quest, none
 #      temporary) and none of them shared with the host. One found in a fight (settlersWaits) is the set-up's, VOID.
+#   `castle-siege.sh garrison` is a run of its own for that fight: the Castle made the player's, nothing cleared, the quest
+#      started among the mirelurks. Whatever the friend's defenders do, none may stay shared with the host, and all must be put away
+#      by the fight's end. REPRO: YES when one stays shared or stands. VOID when none of them was ever in a fight.
 #   2. The host's fight begins: console setstage 000BDB04 150 on the host (it stands for the 2 game-hour timer that its 70 started).
 #      Within $SETTLE s the VM's game must hold its own (its log: "our siege 000BDB04 ... is held"), its 150 done with no fight of its
 #      own (its log has no "began before the host's word"), and the first wave reaches it: enemies of its player near the Castle's
@@ -81,6 +84,69 @@ at_castle() {
 	dc "$1" focus >/dev/null; dc "$1" "console coc $CASTLE_CELL" >/dev/null; sleep 12; wait_ingame "$1" 60
 }
 away() { field "$(dc vm wsputaway)" "$1"; }
+own_castle() { dc "$1" "console $CASTLE_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; }
+god_on() { dc "$1" status | grep -q "god=true" || { on_end dc "$1" "console tgm"; dc "$1" "console tgm" >/dev/null; }; }   # off again at the end
+start_siege() {
+	running "$1" || { dc "$1" "console startquest $QUEST" >/dev/null; sleep 3; }
+	dc "$1" "console setstage $QUEST 70" >/dev/null; sleep 2
+}
+# calm_castle: every enemy near either player killed by console, until none was seen for 5 looks
+calm_castle() {
+	local i w a left calm=0
+	for i in $(seq 1 40); do
+		left=0
+		for w in host vm; do for a in $(seen $w | cut -c1-8); do left=1; say "set-up: $w's enemy $a killed (console kill): $(seen $w | grep "^$a" | cut -c1-90)"; dc $w "console $a.kill" >/dev/null; done; done
+		[ $left = 0 ] && calm=$((calm + 1)) || calm=0
+		[ $calm -ge 5 ] && return 0
+		sleep 1
+	done
+	return 1
+}
+
+# garrison: the siege started among the mirelurks, so the friend's own defenders are in a fight as they appear. Judged on them alone.
+if [ "$1" = garrison ]; then
+	for w in host vm; do running $w && verdict VOID "$w's MinDefendCastle runs already ($(dc $w "stages $QUEST" | cut -c1-120)): the set-up is for a save without it"; done
+	for w in host vm; do at_castle $w $CASTLE_BENCH; god_on $w; own_castle $w; done
+	bench_at $CASTLE_BENCH
+	[ -n "$BX" ] && [ -n "$BZ" ] || verdict VOID "the Castle's workbench $CASTLE_BENCH has no place in the host's game: $(info host $CASTLE_BENCH | cut -c1-160)"
+	[ "$(away settlersReady)" = true ] || verdict VOID "the VM's game can't put settlers away: $(dc vm wsputaway | cut -c1-300)"
+	_lurks() { [ -n "$(reach vm $NEAR)" ]; }
+	scene_live "enemies at the Castle in the VM's game before the quest starts" 30 _lurks
+	say "set-up: both games own the Castle (console SetOwnedByPlayer), nothing cleared: $(reach host $NEAR | wc -l) enemies near the workbench on the host, $(reach vm $NEAR | wc -l) on the VM"
+	AWAY0=$(away settlersPutAway); WAITS0=$(away settlersWaits); TEMP0=$(away settlersTemporary)
+	THEIRS0=$(field "$(dc host 'net status')" settlersTheirs)
+	rmark host quest; rmark vm quest
+	start_siege host; start_siege vm
+	say "set-up: the siege started by console (startquest $QUEST, setstage 70) in both, the host's first"
+	# The VM's own defenders by its log, whatever became of each: put away, waiting for it, or shared as a settler of the Castle
+	went() { rsince vm quest | sed -nE "s/.*our settler ([0-9A-F]{8}) .*at workbench $CASTLE_BENCH is put away for the session.*/\1/p" | sort -u; }
+	waited() { rsince vm quest | sed -nE "s/.*Spawns: ([0-9A-F]{8}), our own settler at the host's settlement, waits to be put away.*/\1/p" | sort -u; }
+	let_go() { rsince vm quest | sed -nE 's/.*waits to be put away.*let go of, shared as ([0-9A-F]{8}) before.*/\1/p' | sort -u; }
+	# shares: "<its id> <the session's id>" of each defender shared
+	shares() {
+		{ went; waited; } | sort -u > "$REPRO_OUT/defenders"
+		rsince vm quest | grep -E 'Spawns: sharing [0-9A-F]{8} ' | sed -E 's/.*sharing ([0-9A-F]{8}) \(base [0-9A-F]+\) as ([0-9A-F]{8})(.*)/\1 \2 \3/' |
+			awk -v f="$REPRO_OUT/defenders" -v b="our settler of workbench $CASTLE_BENCH" 'BEGIN { while ((getline l < f) > 0) d[l] = 1 } ($1 in d) || index($0, b) { print $1, $2 }' | sort -u
+	}
+	busy() { echo $(($(away settlersWaits) - WAITS0)); }
+	sleep "$SETTLE"   # the fight as it is, nobody touched
+	say "[garrison] $SETTLE s into the fight: $(went | wc -l) of the VM's defenders put away, $(waited | wc -l) kept from the session while they waited, $(busy) looks found one busy, $(shares | wc -l) shared"
+	calm_castle || verdict VOID "enemies are still at the Castle after 40 looks: host $(seen host | head -2 | cut -c1-90), vm $(seen vm | head -2 | cut -c1-90)"
+	_gone() { [ $(($(away settlersPutAway) - AWAY0)) -ge "$AWAY_MIN" ] && [ -z "$(comm -23 <(waited) <(went))" ]; }
+	wait_for "$((SETTLE * 2))" _gone
+	got=$(($(away settlersPutAway) - AWAY0)); temp=$(($(away settlersTemporary) - TEMP0)); left=$(comm -23 <(waited) <(went) | wc -l); looks=$(busy); kept=$(waited | wc -l)
+	kept_shared=$(shares | awk 'NR == FNR { g[$1] = 1; next } !($2 in g)' <(let_go; echo -) -); theirs=$(field "$(dc host 'net status')" settlersTheirs)
+	n=$(grep -c . <<<"$kept_shared"); on_host=0
+	for id in $(awk '{ print $2 }' <<<"$kept_shared"); do [ "$(count_since host quest "Spawns: player [0-9]+ shares $id ")" != 0 ] && on_host=$((on_host + 1)); done
+	say "[garrison] the fight over: $got of the VM's defenders put away, $left still waiting, $temp temporary; $kept kept from the session, $(let_go | wc -l) shared and let go again, $n left shared ($on_host of them told to the host); the host's book holds ${theirs:-?} settlers of the VM's"
+	rkeep host castle-garrison; rkeep vm castle-garrison
+	[ "$n" = 0 ] || verdict YES "the friend's own defenders were shared while they fought, a second garrison in the host's game: $(paste -sd, - <<<"$kept_shared")"
+	[ "$looks" -gt 0 ] || [ "$kept" -gt 0 ] || verdict VOID "none of the VM's defenders was ever found in a fight or waiting, so the run says nothing about one that is"
+	[ -n "$theirs" ] && [ "$theirs" -le "${THEIRS0:-0}" ] || verdict YES "the host's book holds ${theirs:-no count of} settlers of the VM's game, ${THEIRS0:-0} before the siege"
+	[ "$got" -ge "$AWAY_MIN" ] && [ "$left" = 0 ] && [ "$temp" = 0 ] ||
+		verdict YES "the friend's own garrison still stands after the fight: $got put away (at least $AWAY_MIN wanted), $left waiting, $temp temporary"
+	verdict NO "the friend's own defenders fought and none stayed shared; all were put away, and the host has its own garrison alone"
+fi
 
 # 0. the set-up: the Castle taken and cleared in both games before any quest of it starts
 AWAY0=""
@@ -88,21 +154,13 @@ if [ "$CASTLE_SETUP" = 1 ]; then
 	for w in host vm; do running $w && verdict VOID "$w's MinDefendCastle runs already ($(dc $w "stages $QUEST" | cut -c1-120)): the set-up is for a save without it"; done
 	for w in host vm; do
 		at_castle $w $CASTLE_BENCH
-		dc $w "console $CASTLE_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null
+		own_castle $w
 		for r in $MIRELURKS $EGGS; do dc $w "console $r.disable" >/dev/null; done
 		say "set-up: $w has the Castle (console SetOwnedByPlayer), its $(wc -w <<<"$MIRELURKS") mirelurks and $(wc -w <<<"$EGGS") hatching eggs taken out (console disable)"
 	done
 	bench_at $CASTLE_BENCH
 	[ -n "$BX" ] && [ -n "$BZ" ] || verdict VOID "the Castle's workbench $CASTLE_BENCH has no place in the host's game: $(info host $CASTLE_BENCH | cut -c1-160)"
-	calm=0
-	for i in $(seq 1 40); do
-		left=0
-		for w in host vm; do for a in $(seen $w | cut -c1-8); do left=1; say "set-up: $w's enemy $a killed (console kill): $(seen $w | grep "^$a" | cut -c1-90)"; dc $w "console $a.kill" >/dev/null; done; done
-		[ $left = 0 ] && calm=$((calm + 1)) || calm=0
-		[ $calm -ge 5 ] && break
-		sleep 1
-	done
-	[ $calm -ge 5 ] || verdict VOID "enemies are still at the Castle after 40 looks: host $(seen host | head -2 | cut -c1-90), vm $(seen vm | head -2 | cut -c1-90)"
+	calm_castle || verdict VOID "enemies are still at the Castle after 40 looks: host $(seen host | head -2 | cut -c1-90), vm $(seen vm | head -2 | cut -c1-90)"
 	say "set-up: no enemy near either player for 5 looks"
 	AWAY0=$(away settlersPutAway); WAITS0=$(away settlersWaits); TEMP0=$(away settlersTemporary)
 	[ "$(away settlersReady)" = true ] || verdict VOID "the VM's game can't put settlers away: $(dc vm wsputaway | cut -c1-300)"
@@ -114,8 +172,7 @@ for w in host vm; do
 	if ! running $w || ! done_has $w 70; then
 		[ "$CASTLE_SETUP" = 1 ] || verdict VOID "$w's MinDefendCastle isn't running at its 70 ($(dc $w "stages $QUEST" | cut -c1-120)): load a save with the siege started (or CASTLE_SETUP=1)"
 		say "set-up: $w's siege started by console (startquest $QUEST, setstage $QUEST 70)"
-		running $w || { dc $w "console startquest $QUEST" >/dev/null; sleep 3; }
-		dc $w "console setstage $QUEST 70" >/dev/null; sleep 2
+		start_siege $w
 	fi
 	# The friend's 150 is marked done at once when the host's run is already booked: that is the hold, not a fight
 	if done_has $w 150 && ! { [ $w = vm ] && field "$(siege_entry vm)" held | grep -qx true; }; then
@@ -133,7 +190,7 @@ for w in host vm; do
 	say "set-up: $w at $(pos_of $w), a 10mm and 300 rounds (console additem); its siege: $(dc $w "stages $QUEST" | cut -c1-140)"
 done
 bench_at "$BENCH"
-for w in host vm; do dc $w status | grep -q "god=true" || { on_end dc $w "console tgm"; dc $w "console tgm" >/dev/null; }; done   # both players survive the waves; off again at the end
+for w in host vm; do god_on $w; done   # both players survive the waves
 if [ -n "$AWAY0" ]; then
 	_away() { [ $(($(away settlersPutAway) - AWAY0)) -ge "$AWAY_MIN" ]; }
 	wait_for "$SETTLE" _away; got=$(($(away settlersPutAway) - AWAY0)); waits=$(($(away settlersWaits) - WAITS0)); temp=$(($(away settlersTemporary) - TEMP0))
