@@ -237,6 +237,7 @@ namespace QuestSync
 		// Stages logged as never done in time, once each while the game runs; gaveUp counts the rest. A stage that was to
 		// start its quest, which didn't start (000190BC's 0, Diamond City's entrance scene, at each load away from Diamond
 		// City), is logged as that instead (StageLog::Queue::FailedStarts), once per quest.
+		std::unordered_set<std::uint64_t>                lowerLogged;  // lower stages of mods' stories not set here (NoteLowerDropped)
 		std::unordered_set<std::uint64_t>                gaveUpLogged;
 		std::unordered_set<std::uint32_t>                startFailedLogged;  // quests a friend's stage didn't start here, logged once each
 		// Event-scoped quests a friend's stage starts through the game's own start (StartsFromFriend): how many polls a stop of
@@ -1104,6 +1105,17 @@ namespace QuestSync
 				[&](std::uint16_t a_objective) { return ObjectiveState(a_quest, a_objective) > StageRules::OBJECTIVE_SHOWN; });
 		}
 
+		// What becomes of a friend's stage of a quest mod's story that this quest is past by number (StoryRules::JudgeLower).
+		std::optional<StoryRules::Lower> LowerOf(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto story = StoryShare::Find(a_quest->GetFormID());
+			if (!story) {
+				return std::nullopt;
+			}
+			return StoryRules::JudgeLower(*story, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, [&](std::uint16_t a_objective) { return ObjectiveState(a_quest, a_objective); },
+				[&](std::uint16_t a_other) { return QuestStageLayout::IsStageDone(a_quest, a_other); });
+		}
+
 		// A stage this quest goes on to after it went back in this game (StageRules::GOES_BACK): a stage done here, the
 		// Detective Case Files' 99, set a lower one by its script, its 5, and the quest's next steps are numbered from
 		// there, the next case's 10 to 60. The quest's current stage says nothing about those. Only the stages that follow
@@ -1114,7 +1126,7 @@ namespace QuestSync
 		// one, by the order of their reports (StageLog::PlayedBack), while the quest runs here, unless it is a goal closed here (ClosedGoal).
 		bool WentBack(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
-			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage) && !ClosedGoal(a_quest, a_stage)) {
+			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage) && !ClosedGoal(a_quest, a_stage) && LowerOf(a_quest, a_stage) != StoryRules::Lower::kClosed) {
 				return true;
 			}
 			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
@@ -1139,12 +1151,29 @@ namespace QuestSync
 			if (!quest) {
 				return true;
 			}
+			if (const auto lower = a_stage <= quest->currentStage ? LowerOf(quest, a_stage) : std::nullopt; lower && StoryRules::IsNews(*lower)) {
+				return QuestStageLayout::IsStageDone(quest, a_stage);
+			}
 			const auto shared = StoryShare::Find(a_quest);
 			const auto story = shared ? shared : StoryShare::Over(a_quest);
 			if (Unordered(quest) || WentBack(quest, a_stage) || OpenGoal(quest, a_stage) || (story && (story->flags & Protocol::StoryQuest::kAnyOrder))) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
 			return a_stage <= quest->currentStage || QuestStageLayout::IsStageDone(quest, a_stage);
+		}
+
+		// A friend's stage of a quest mod's story that this game won't set, as its quest is past it by number: said once.
+		void NoteLowerDropped(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			if (!a_quest || QuestStageLayout::IsStageDone(a_quest, a_stage)) {
+				return;
+			}
+			const auto lower = LowerOf(a_quest, a_stage);
+			if (lower && lowerLogged.insert(Key(a_quest->GetFormID(), a_stage)).second) {
+				const char* name = a_quest->GetFullName();
+				REX::INFO("QuestSync: not setting {:08X} '{}' stage {}: the quest is at {} here, and {}", a_quest->GetFormID(), name ? name : "", a_stage, a_quest->currentStage,
+					StoryRules::Why(*lower));
+			}
 		}
 
 		void NoteCaughtUp(const char* a_name, Clock::time_point a_now)
@@ -2704,6 +2733,9 @@ namespace QuestSync
 			// A quest mod's story (StoryShare) goes by the host's plan: warned, held, marked or left out here, or set below as any
 			// stage. So does a stage of another quest that a mod's rules file is laid over, before what our own rows still say of it.
 			std::string storyNote;
+			if (const auto lower = a_stage < quest->currentStage ? LowerOf(quest, a_stage) : std::nullopt) {
+				storyNote += std::format(" (after its {} here: {})", quest->currentStage, StoryRules::IsNews(*lower) ? StoryRules::Why(*lower) : "a friend did it after a higher one");
+			}
 			if (const auto held = file && !over ? std::nullopt : JudgeStory(quest, a_stage, wasStopped ? QuestStageLayout::StartUps(quest) : std::vector<std::uint16_t>{}, startedForIt, a_now, storyNote)) {
 				return *held;
 			}
@@ -3914,6 +3946,9 @@ namespace QuestSync
 			return;
 		}
 		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags) || IsSettled(a_stage.quest, a_stage.stage)) {
+			if (quest && Shared(quest)) {
+				NoteLowerDropped(quest, a_stage.stage);
+			}
 			return;
 		}
 		// The opening is every player's own (Vault 111): a friend's stage of it, from an older version's report or a
@@ -4144,6 +4179,9 @@ namespace QuestSync
 			// the Museum of Freedom at its 1 and When Freedom Calls at its 20), or the player did: dropped, never set from here.
 			// Said, or the log has them waiting for good; and a later wait of the quest is logged again.
 			const auto& alreadyDone = waiting.AlreadyDone();
+			for (const auto& stage : alreadyDone) {
+				NoteLowerDropped(RE::TESForm::GetFormByID<RE::TESQuest>(stage.quest), stage.stage);
+			}
 			for (auto it = alreadyDone.begin(); it != alreadyDone.end();) {
 				const auto id = it->quest;
 				const auto first = it->stage;
@@ -4474,6 +4512,7 @@ namespace QuestSync
 	{
 		outgoing.NewSession();
 		cameLive.clear();  // another session: its stages are its own catch-up
+		lowerLogged.clear();
 		RadiantSync::OnServerChanged();
 		EncounterRuns::Clear();
 		PlacedScenes::OnServerChanged();

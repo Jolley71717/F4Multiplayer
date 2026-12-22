@@ -384,6 +384,14 @@ TEST("story wire: what no plan or move can hold is refused")
 	over.flags = StoryQuest::kOverRows;
 	over.stages[1].flags = StoryStage::kRowMoves | StoryStage::kCalm;
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
+	auto goals = good;
+	goals.goals = { { 10, 3, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, false }, { 20, Protocol::StoryGoal::kNone, 50, true } };
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(goals, MT::kStoryPlan)) == goals);
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true }, { 10, 3, Protocol::StoryGoal::kNone, true } }; });  // out of order
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, true } }; });  // twice
+	bad([](StoryQuest& q) { q.goals = { { 10 } }; });                                                                                    // open until nothing
+	bad([](StoryQuest& q) { q.goals = { { 10, Protocol::StoryGoal::kNone, 50, false } }; });
+	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows; q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true } }; });
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });
 	bad([](StoryQuest& q) { q.talks = { {} }; });
 	const StoryMove landed{ 1, 1, StoryStep::kLanded, 5, 6, 0x3C, 0, 1.0f, 2.0f, 3.0f };
@@ -778,4 +786,68 @@ TEST("mod stories: a quest that differs here is left out with those a stage of w
 	CHECK(StoryRules::LeftOutHere(all, [](const StoryQuest&) { return true; }).empty());
 	CHECK(StoryRules::Named({ "One", "Two" }) == "One, Two");
 	CHECK(StoryRules::Named({ "One", "Two", "Three", "Four", "Five" }) == "One, Two, Three +2");
+}
+
+TEST("story rules: a stage lower than the quest's is news only while its goal is open here")
+{
+	constexpr auto NONE = Protocol::StoryGoal::kNone;
+	StoryQuest     quest{ 1, 0, 1, 0x05000800 };
+	quest.goals = { { 10, 1, NONE, true }, { 20, 2, NONE, false }, { 20, 3, NONE, false }, { 30, NONE, 50, true } };
+	std::map<int, int> state;
+	std::set<int>      done;
+	bool               running = true;
+	const auto         judge = [&](std::uint16_t a_stage) { return JudgeLower(quest, a_stage, running, [&](std::uint16_t a) { return state[a]; }, [&](std::uint16_t a) { return done.contains(a); }); };
+	CHECK(judge(10) == Lower::kPassed);  // its objective was never shown here
+	state = { { 1, 1 }, { 2, 2 }, { 3, 1 } };
+	CHECK(judge(10) == Lower::kCounted);
+	CHECK(judge(20) == Lower::kHarmless);  // one of the two it closes is open
+	CHECK(judge(30) == Lower::kCounted);
+	CHECK(judge(40) == Lower::kNoGoal);
+	state = { { 1, 2 }, { 2, 2 }, { 3, 3 } };
+	done = { 50 };
+	CHECK(judge(10) == Lower::kClosed);
+	CHECK(judge(20) == Lower::kPassed);
+	CHECK(judge(30) == Lower::kClosed);  // the count is through
+	state[1] = 1;
+	running = false;
+	CHECK(judge(10) == Lower::kNotRunning);
+	for (const auto lower : { Lower::kCounted, Lower::kHarmless, Lower::kClosed, Lower::kPassed, Lower::kNoGoal, Lower::kNotRunning }) {
+		CHECK(!Why(lower).empty());
+		CHECK(IsNews(lower) == (lower == Lower::kCounted || lower == Lower::kHarmless));
+	}
+}
+
+TEST("story plan: a quest's goals go into its plan, but for one a rules file makes each player's own and a harmless one the plan says more of")
+{
+	std::vector<StoryPlanner::Quest> quests(1);
+	quests[0].form = 0x05000800;
+	quests[0].plugin = "Big.esm";
+	quests[0].editorId = "BigQuest";
+	quests[0].story = true;
+	quests[0].stages = { 40, 10, 20, 30 };
+	const std::vector<StoryPlanner::Talk>  talks;
+	const std::vector<StoryPlanner::Rules> rules;
+	StoryPlanner::Inputs                   in;
+	in.quests = &quests;
+	in.talks = &talks;
+	in.rules = &rules;
+	in.judge = [](Form, std::uint16_t a_stage) {
+		QuestClassifier::Verdict verdict;
+		if (a_stage == 20) {
+			verdict.travels = "MoveTo";
+		}
+		return verdict;
+	};
+	using QuestClassifier::GoalRule;
+	std::vector<int> asked;
+	in.goals = [&](Form, const std::vector<int>& a_stages) {
+		asked = a_stages;
+		return std::vector<QuestClassifier::Goal>{ { 10, 1, -1, GoalRule::kCounted }, { 20, 2, -1, GoalRule::kHarmless }, { 30, -1, 40, GoalRule::kCounted } };
+	};
+	const auto plan = StoryPlanner::Make(in);
+	CHECK((asked == std::vector<int>{ 10, 20, 30, 40 }));
+	REQUIRE(plan.quests.size() == 1);
+	constexpr auto NONE = Protocol::StoryGoal::kNone;
+	CHECK((plan.quests[0].goals == std::vector<Protocol::StoryGoal>{ { 10, 1, NONE, true }, { 30, NONE, 40, true } }));
+	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("stages 10, 30 are goals of one count or check"); }));
 }

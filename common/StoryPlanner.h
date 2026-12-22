@@ -111,6 +111,7 @@ namespace StoryPlanner
 		// A record of a loaded plugin by its ID there, whether or not the game has read it: a scene's comes with its quest
 		std::function<std::optional<Form>(std::string_view, std::uint32_t)> formOf;
 		std::function<std::set<Form>(Form, std::uint16_t)>                  starts;  // the other quests a stage starts or sets (Classifier::Starts)
+		std::function<std::vector<QuestClassifier::Goal>(Form, const std::vector<int>&)> goals;  // of these stages (Classifier::Goals)
 	};
 
 	struct Plan
@@ -411,6 +412,35 @@ namespace StoryPlanner
 			}
 			if (unlisted) {
 				note(std::format("{}: {} stages that need care are more than a plan holds ({}), so nobody is warned of the last {}", name, out.stages.size() + unlisted, Protocol::MAX_STORY_STAGES, unlisted));
+			}
+
+			if (a_in.goals && !over) {
+				std::set<int> counted, harmless;
+				for (const auto& goal : a_in.goals(quest.form, std::vector<int>{ stages.begin(), stages.end() })) {
+					const auto care = std::ranges::find(out.stages, static_cast<std::uint16_t>(goal.stage), &Protocol::StoryStage::stage);
+					// what a rules file says of the stage comes before what the walk found of it
+					if (care != out.stages.end() && (care->flags & (goal.rule == QuestClassifier::GoalRule::kCounted ? Protocol::StoryStage::kOwnChoice : ~std::uint8_t{ 0 }))) {
+						continue;
+					}
+					if (out.goals.size() == Protocol::MAX_STORY_GOALS) {
+						note(std::format("{}: more goals than a plan holds ({}): the rest count as passed once a higher stage is done", name, Protocol::MAX_STORY_GOALS));
+						break;
+					}
+					const bool counts = goal.rule == QuestClassifier::GoalRule::kCounted;
+					out.goals.push_back({ static_cast<std::uint16_t>(goal.stage), goal.objective < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.objective),
+						goal.objective < 0 ? static_cast<std::uint16_t>(goal.next) : Protocol::StoryGoal::kNone, counts });
+					(counts ? counted : harmless).insert(goal.stage);
+				}
+				if (!counted.empty()) {
+					std::string list;
+					for (const int stage : counted) {
+						list += std::format("{}{}", list.empty() ? "" : ", ", stage);
+					}
+					note(std::format("{}: stages {} are goals of one count or check, done in any order", name, list));
+				}
+				if (!harmless.empty()) {
+					note(std::format("{}: {} stages close an objective and do no harm late, so a friend's counts while it is open", name, harmless.size()));
+				}
 			}
 
 			for (const auto& talk : *a_in.talks) {

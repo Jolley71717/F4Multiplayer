@@ -142,6 +142,59 @@ namespace StoryRules
 		Clock::time_point _since{}, _asked{};
 	};
 
+	// ---- a stage lower than the one the quest is at -------------------------------------------------------------------
+
+	// What becomes of a friend's stage that is lower than this game's own by number. News only where the plan has a goal of it
+	// (StoryGoal) that is open here; whoever did it, and whether live or caught up on.
+	enum class Lower : std::uint8_t
+	{
+		kCounted,     // news: one of several goals of one count or check, open here
+		kHarmless,    // news: its objective is open here, and its script does no harm late
+		kClosed,      // passed: this game settled that goal of a count its own way, even if the friend did it after a higher stage
+		kPassed,      // passed: a stage that does no harm late, its objective not open here
+		kNoGoal,      // passed: no goal the plan could tell, or one whose script may take something, move somebody or end the quest
+		kNotRunning,  // passed: the quest doesn't run here
+	};
+
+	inline bool IsNews(Lower a_lower) { return a_lower == Lower::kCounted || a_lower == Lower::kHarmless; }
+
+	inline std::string_view Why(Lower a_lower)
+	{
+		switch (a_lower) {
+		case Lower::kCounted:
+			return "one of several goals that can be done in any order, and open here";
+		case Lower::kHarmless:
+			return "its objective is open here, and its script takes nothing and moves nobody";
+		case Lower::kClosed:
+			return "its goal is settled here already";
+		case Lower::kPassed:
+			return "its objective isn't open here";
+		case Lower::kNoGoal:
+			return "no goal of its own is known, or its script may take something, move somebody or end the quest";
+		case Lower::kNotRunning:
+			return "the quest doesn't run here";
+		}
+		return "";
+	}
+
+	// a_state(objective): its state here (0 not shown, 1 shown, above that done or failed); a_done(stage): done here.
+	template <class State, class Done>
+	Lower JudgeLower(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage, bool a_running, State&& a_state, Done&& a_done)
+	{
+		if (!a_running) {
+			return Lower::kNotRunning;
+		}
+		auto passed = Lower::kNoGoal;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			const auto state = goal.objective == Protocol::StoryGoal::kNone ? (a_done(goal.next) ? 2 : 1) : static_cast<int>(a_state(goal.objective));
+			if (state == 1) {
+				return goal.counted ? Lower::kCounted : Lower::kHarmless;
+			}
+			passed = goal.counted && state > 1 ? Lower::kClosed : Lower::kPassed;
+		}
+		return passed;
+	}
+
 	// ---- a stage -----------------------------------------------------------------------------------------------------
 
 	// A stage with the start-up stages the game runs first when it starts the quest: the stricter of them.

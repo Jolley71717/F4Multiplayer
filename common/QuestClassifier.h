@@ -98,6 +98,23 @@ namespace QuestClassifier
 		std::optional<std::string> travels;
 	};
 
+	// Why a stage lower than the one a game's quest is at is still news to it (Classifier::Goals).
+	enum class GoalRule : std::uint8_t
+	{
+		kCounted,   // one of several goals that lead to the same count, the same "are all done" check or the same next stage
+		kHarmless,  // it closes an objective, and its script takes nothing, moves nobody, turns nobody on the player and ends nothing
+	};
+
+	struct Goal
+	{
+		int      stage = 0;
+		int      objective = -1;  // that it closes: news while that one is open. -1: it closes none
+		int      next = -1;       // ... then news while this stage, which all of them lead to, isn't done
+		GoalRule rule = GoalRule::kCounted;
+
+		bool operator==(const Goal&) const = default;
+	};
+
 	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a
 	// step), more than kSteps functions, stages and scenes entered, or more than kWork instructions read (a function's code
 	// each time it is entered, so a big function entered again and again through cycles counts each time) stops the walk
@@ -125,6 +142,14 @@ namespace QuestClassifier
 		// the other quests a stage's own fragment starts or sets a stage of, itself or through its quest's own functions: not
 		// what those quests' stages do in turn
 		std::set<Form> Starts(Form a_quest, int a_stage);
+
+		// The stages of a_quest, of a_stages, that a player may do after a higher one, from its fragments: a row for each
+		// objective one closes, by stage and objective. What GoalScan (tools/questscan.cs) finds in the game's own quests
+		// (StageRules::OPEN_GOALS): goals that one stage shows together, each closed by a stage of its own that shows none and asks
+		// the same function or next stage as the others. Beyond it, stages that all call one function which counts or asks
+		// after several stages or objectives, or which ask after each other and set the same next stage. The rest that close an
+		// objective and show none are kHarmless, where the walk can tell they are. A stage that ends the quest is no goal.
+		std::vector<Goal> Goals(Form a_quest, std::vector<int> a_stages);
 
 		// a scene (BGSScene) or a line (TESTopicInfo) by its form; one not in the facts gets an empty verdict
 		Talk JudgeScene(Form a_scene);

@@ -3667,3 +3667,116 @@ TEST("sim quests: a goal a friend does after a higher one stays passed where it 
 	CHECK(cara.Quests().Has(RELICS, 30));
 	CHECK(cara.Quests().Has(RELICS, 50));  // all three counted
 }
+
+// ---- the goals of a quest mod's story -------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t CHARGES = 0x00123456;  // no row of ours names it: what is known of its goals is the plan's
+
+	// Five charges shown at once by 110, each placed by a stage of its own (111 to 115) whose script counts one, and 120 at
+	// five. 60 closes an objective of its own and does no harm late, 65 closes one and takes something, so the plan has no goal of it.
+	Quest Charges()
+	{
+		using Protocol::StoryGoal;
+		auto quest = Started({ 10, 60, 65, 110, 111, 112, 113, 114, 115, 120 });
+		quest.shows = { { 10, { 6, 7 } }, { 110, { 21, 22, 23, 24, 25 } } };
+		quest.closes = { { 60, { 6 } }, { 65, { 7 } }, { 111, { 21 } }, { 112, { 22 } }, { 113, { 23 } }, { 114, { 24 } }, { 115, { 25 } } };
+		quest.adds = { 111, 112, 113, 114, 115 };
+		quest.afterCount = 120;
+		quest.countTo = 5;
+		quest.plan = Protocol::StoryQuest{};
+		quest.plan->goals = { { 60, 6, StoryGoal::kNone, false }, { 111, 21, StoryGoal::kNone, true }, { 112, 22, StoryGoal::kNone, true }, { 113, 23, StoryGoal::kNone, true },
+			{ 114, 24, StoryGoal::kNone, true } };
+		return quest;
+	}
+
+	const Stages ALL_CHARGES{ 10, 110, 111, 112, 113, 114, 115, 120 };
+}
+
+TEST("sim quests: a mod's five goals done by three players in another order each, one of them joining after three, count five in every game")
+{
+	const std::vector<std::vector<std::uint16_t>> orders{ { 115, 113, 111, 114, 112 }, { 114, 112, 115, 111, 113 }, { 113, 115, 112, 111, 114 }, { 111, 112, 113, 114, 115 } };
+	for (const auto& order : orders) {
+		Session s;
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		auto&   cara = s.Player("Cara");
+		for (const auto player : { &host, &bob, &cara }) {
+			player->GiveQuest(CHARGES, Charges());
+			player->Stage(CHARGES, 10);
+			player->Stage(CHARGES, 110);
+		}
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
+		host.Stage(CHARGES, order[0]);
+		s.PlayFor(5s);
+		bob.Stage(CHARGES, order[1]);
+		s.PlayFor(5s);
+		host.Stage(CHARGES, order[2]);
+		s.PlayFor(5s);
+		// Cara placed one by herself that the others have as well: it counts once
+		cara.Stage(CHARGES, order[0]);
+		REQUIRE(cara.Join());
+		s.PlayFor(15s);
+		CHECK(cara.Quests().Of(CHARGES).count == 3);
+		cara.Stage(CHARGES, order[3]);
+		s.PlayFor(5s);
+		bob.Stage(CHARGES, order[4]);
+		s.PlayFor(5s);
+		for (const auto player : { &host, &bob, &cara }) {
+			CHECK(Done(*player, CHARGES) == ALL_CHARGES);
+			CHECK(player->Quests().Of(CHARGES).count == 5);
+			CHECK((player->Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 6, 7 }));
+			CHECK(player->Quests().WaitingCount() == 0);
+		}
+	}
+}
+
+TEST("sim quests: one goal of a mod's that two players do in the same moment counts once in every game")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	for (const auto player : { &host, &bob, &cara }) {
+		player->GiveQuest(CHARGES, Charges());
+		player->Stage(CHARGES, 10);
+		player->Stage(CHARGES, 110);
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	host.Stage(CHARGES, 114);
+	bob.Stage(CHARGES, 114);
+	s.PlayFor(5s);
+	host.Stage(CHARGES, 112);
+	bob.Stage(CHARGES, 112);
+	s.PlayFor(5s);
+	for (const auto player : { &host, &bob, &cara }) {
+		CHECK((Done(*player, CHARGES) == Stages{ 10, 110, 112, 114 }));
+		CHECK(player->Quests().Of(CHARGES).count == 2);
+	}
+}
+
+TEST("sim quests: a mod's lower stage with no goal the plan could tell stays dropped, and one that does no harm late is taken while its objective is open")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	for (const auto player : { &host, &bob }) {
+		player->GiveQuest(CHARGES, Charges());
+		player->Stage(CHARGES, 10);
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	host.Stage(CHARGES, 110);
+	s.PlayFor(5s);
+	bob.Stage(CHARGES, 65);
+	s.PlayFor(5s);
+	bob.Stage(CHARGES, 60);
+	s.PlayFor(5s);
+	CHECK((Done(host, CHARGES) == Stages{ 10, 60, 110 }));
+	CHECK((host.Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 7, 21, 22, 23, 24, 25 }));
+	CHECK(host.Quests().WaitingCount() == 0);
+}

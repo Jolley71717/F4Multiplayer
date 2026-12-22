@@ -1231,3 +1231,71 @@ TEST("quest classifier: the conversations read from a plugin's file are the ones
 	}
 	Test::Print("  %zu quests of %zu plugins\n", quests, plugins.size());
 }
+
+namespace
+{
+	// The goals found in a quest whose stages run these, each "stage: code", its own functions after them.
+	std::vector<QuestClassifier::Goal> GoalsOf(const std::vector<std::pair<int, std::string>>& a_stages, const std::string& a_functions = {})
+	{
+		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\n";
+		for (const auto& [stage, code] : a_stages) {
+			text += std::format("function - Fragment_Stage_{:04}_Item_00\nlocal ::temp0 actor\nlocal ::temp1 Bool\nlocal ::temp2 Int\nlocal ::nonevar None\n{}", stage, code);
+		}
+		text += a_functions;
+		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\nprop 07000800 Hero 00000014\n", { text });
+		std::vector<int> stages;
+		for (const auto& [stage, code] : a_stages) {
+			shaped.sources[0x07000800].fragments.push_back({ stage, 0, "MyFragments", std::format("Fragment_Stage_{:04}_Item_00", stage) });
+			stages.push_back(stage);
+		}
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Goals(0x07000800, stages);
+	}
+
+	std::string Shows(int a_objective) { return std::format("i 23 SetObjectiveDisplayed self ::nonevar {} True False\n", a_objective); }
+	std::string Closes(int a_objective) { return std::format("i 23 SetObjectiveCompleted self ::nonevar {} True\n", a_objective); }
+	std::string Sets(int a_stage) { return std::format("i 23 SetStage self ::temp1 {}\n", a_stage); }
+	std::string Calls(std::string_view a_function) { return std::format("i 23 {} self ::nonevar\n", a_function); }
+	std::string Asks(int a_stage) { return std::format("i 23 GetStageDone self ::temp1 {}\ni 22 ::temp1 2\n", a_stage); }
+
+	constexpr auto COUNTED = QuestClassifier::GoalRule::kCounted;
+	constexpr auto HARMLESS = QuestClassifier::GoalRule::kHarmless;
+	const std::string COUNT = "function - Placed\nlocal ::temp2 Int\nlocal ::nonevar None\nlocal ::temp1 Bool\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n" + Sets(120);
+}
+
+TEST("quest goals: goals one stage shows together, each closed by a stage that leads to the same count, but the last")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	CHECK((GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, "" } }, COUNT) ==
+		   Goals{ { 111, 21, -1, COUNTED }, { 112, 22, -1, COUNTED }, { 113, 23, -1, HARMLESS } }));
+	// shown together and setting the same next stage, with no function between
+	const auto next = GoalsOf({ { 10, Shows(1) + Shows(2) }, { 20, Closes(1) + Sets(40) }, { 30, Closes(2) + Sets(40) }, { 40, "" } });
+	REQUIRE(!next.empty());
+	CHECK((next[0] == QuestClassifier::Goal{ 20, 1, -1, COUNTED }));
+}
+
+TEST("quest goals: a count or a check that several stages lead to is one, though no stage shows them together or they show nothing")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	CHECK((GoalsOf({ { 10, Calls("Placed") }, { 20, Calls("Placed") }, { 120, "" } }, COUNT) == Goals{ { 10, -1, 120, COUNTED } }));
+	const std::string both = "function - Both\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Asks(10) + Asks(20) + Sets(50);
+	CHECK((GoalsOf({ { 10, Calls("Both") }, { 20, Calls("Both") }, { 50, "" } }, both) == Goals{ { 10, -1, 50, COUNTED } }));
+	CHECK((GoalsOf({ { 10, Asks(20) + Sets(50) }, { 20, Asks(10) + Sets(50) }, { 50, "" } }) == Goals{ { 10, -1, 50, COUNTED } }));
+	// a function that only does one thing after another counts nothing, nor do steps that ask nothing of each other
+	CHECK(GoalsOf({ { 10, Calls("Next") }, { 20, Calls("Next") }, { 50, "" } }, "function - Next\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Sets(50)).empty());
+	CHECK(GoalsOf({ { 10, Sets(50) }, { 20, Sets(50) }, { 50, "" } }).empty());
+}
+
+TEST("quest goals: one that takes something, moves somebody, ends the quest or shows the next step is no harmless one")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	CHECK((GoalsOf({ { 10, Closes(1) } }) == Goals{ { 10, 1, -1, HARMLESS } }));
+	CHECK(GoalsOf({ { 10, Closes(1) + Shows(2) } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + Calls("Stop") } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + Sets(20) }, { 20, Calls("Stop") } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 RemoveItem ::Hero_var ::nonevar ::Caps_var 5 False None\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 25 game GetPlayer ::temp0\ni 23 RemoveAllItems ::temp0 ::nonevar None False False\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 MoveTo ::Hero_var ::nonevar ::Hero_var 0.0 0.0 0.0 True\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 SendCustomEvent self ::nonevar \"Done\" None\n" } }).empty());  // what that does, the walk can't tell
+}

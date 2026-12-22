@@ -80,6 +80,7 @@ namespace Pex
 	inline constexpr std::array<std::uint8_t, 47> ARGS = { 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 1, 2, 2, 3, 2, 3, 1, 3, 3, 3, 2, 2, 3, 3, 4, 4, 3, 1, 3,
 		3, 5, 5, 3, 3, 1, 3, 1 };
 
+	inline constexpr std::uint8_t kIAdd = 1, kFAdd = 2, kPropSet = 29;
 	inline constexpr std::uint8_t kNot = 10, kAssign = 13, kCast = 14, kCmpEq = 15, kJmp = 20, kJmpT = 21, kJmpF = 22, kCallMethod = 23, kCallParent = 24,
 								  kCallStatic = 25, kReturn = 26, kPropGet = 28, kArrayFind = 34, kArrayRFind = 35, kArrayFindStruct = 40, kArrayRFindStruct = 41;
 

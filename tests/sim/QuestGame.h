@@ -34,6 +34,7 @@
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 #include "game/StageTargets.h"
+#include "game/StoryRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -89,6 +90,12 @@ namespace Sim
 		std::set<std::uint16_t>                          closed;
 		std::set<std::uint16_t>                          counted;
 		std::uint16_t                                    afterCount = 0;
+		// A quest mod's story: the plan's goals of it (StoryRules::JudgeLower), and a count its goals' scripts add to, one each
+		// time one runs, which sets afterCount at countTo.
+		std::optional<Protocol::StoryQuest> plan;
+		std::set<std::uint16_t>             adds;
+		int                                 count = 0;
+		int                                 countTo = 0;
 	};
 
 	// What a save keeps of the quests: the quests, the achievements and whether the player can move.
@@ -186,6 +193,9 @@ namespace Sim
 			}
 			if (const auto start = quest.starts.find(a_stage); start != quest.starts.end()) {
 				Do(start->second.first, start->second.second);
+			}
+			if (quest.adds.contains(a_stage) && ++quest.count == quest.countTo) {
+				Do(a_id, quest.afterCount);
 			}
 			if (quest.counted.contains(a_stage) && std::ranges::all_of(quest.counted, [&](std::uint16_t a_one) { return quest.done.contains(a_one); })) {
 				Do(a_id, quest.afterCount);
@@ -653,11 +663,23 @@ namespace Sim
 			return wait == StageLog::Wait::kStart ? StageLog::Quest::kStart : StageLog::Quest::kWait;
 		}
 
+		static StoryRules::Lower LowerOf(const Quest& a_quest, std::uint16_t a_stage)
+		{
+			return StoryRules::JudgeLower(*a_quest.plan, a_stage, a_quest.running,
+				[&](std::uint16_t a_objective) { return a_quest.open.contains(a_objective) ? 1 : a_quest.closed.contains(a_objective) ? 2 : 0; },
+				[&](std::uint16_t a_other) { return a_quest.done.contains(a_other); });
+		}
+
 		bool Settled(std::uint32_t a_id, std::uint16_t a_stage) const
 		{
 			const auto it = quests.find(a_id);
 			if (it != quests.end() && it->second.dialogue) {
 				return it->second.done.contains(a_stage);  // a dialogue quest's: only a stage done here
+			}
+			// QuestSync's LowerOf: a goal of a quest mod's story, still open here
+			const auto lower = it != quests.end() && it->second.plan ? std::optional{ LowerOf(it->second, a_stage) } : std::nullopt;
+			if (lower && a_stage <= it->second.current && StoryRules::IsNews(*lower)) {
+				return it->second.done.contains(a_stage);
 			}
 			// QuestSync's WentBack (Fallout4.esm's): a stage the quest goes on to after it went back here, or one play sets
 			// after a higher stage done here (StageRules::SETS_AFTER), only once it is done here.
@@ -672,7 +694,7 @@ namespace Sim
 					return it->second.done.contains(a_stage);
 				}
 			}
-			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current) &&
+			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current) && lower != StoryRules::Lower::kClosed &&
 				!((a_id >> 24) == 0 && StageRules::IsClosedGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, [&](std::uint16_t a_objective) { return it->second.closed.contains(a_objective); }))) {
 				return it->second.done.contains(a_stage);
 			}
