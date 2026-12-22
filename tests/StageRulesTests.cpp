@@ -421,7 +421,7 @@ TEST("stage rules: a stage that moves the player through another quest it sets (
 	CHECK(FlagsOf(0x01CBFA, 1, File::kCoast) == kMoves);   // DLC03MQ04_01: into DiMA's memories
 	CHECK(FlagsOf(0x01E3FE, 350, File::kCoast) == kMoves); // DLC03MQ04_05: out of them
 	CHECK(FlagsOf(0x036763, 548, File::kCoast) == kMoves); // DLC03_V118_Quest: the date
-	CHECK(FlagsOf(0x0229F7, 17) == kMoves);                // MS02: controls frozen
+	CHECK(FlagsOf(0x0229F7, 17) == kOwn);                  // MS02: controls frozen, and never given back
 	CHECK(FlagsOf(0x022A0A, 60) == kMoves);                // MS19: controls frozen
 	// MQ101TVStation: would start MQ101, the pre-war opening, again, whose start-up stage also empties the inventory
 	CHECK(FlagsOf(0x0BA4F2, 150) == (kMoves | kPays));
@@ -1161,6 +1161,36 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 	// 149, BoSM01 2 to 9, the Nucleus's 1, the stage 0s of BoS100Fight, BoSM01Postquest, DLC01MQ01, DLC04MS02, DLC01Lair
 	// and DLC03MQ02Fight and the last two's 1): 200 in the scan's DEBUG list; SafeScan.QuickStart's four stage 0s; and DN053 0, by hand (Virgil's lab is SAFE's, and the scan can't rule out that CustomItemQuest's struct sets it): 205.
 	CHECK(quickstarts == 205);
+}
+
+TEST("stage rules: a goal that can be done in any order is taken from a friend while it is open here, whatever goal was done first (OPEN_GOALS: the Grand Tour's flags)")
+{
+	using namespace StageRules;
+	const auto key = [](const OpenGoal& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage, a_row.objective }; };
+	CHECK(std::ranges::is_sorted(OPEN_GOALS, {}, key));
+	CHECK(std::ranges::adjacent_find(OPEN_GOALS, {}, key) == std::end(OPEN_GOALS));
+	CHECK(std::size(OPEN_GOALS) == 50);
+	for (const auto& row : OPEN_GOALS) {
+		CHECK(row.file <= static_cast<std::uint8_t>(File::kNukaWorld));
+		CHECK(!IsDebug(static_cast<File>(row.file), row.quest, row.stage));
+	}
+
+	const std::uint32_t tour = 0x000803;  // DLC04MQ03
+	const auto openHere = [&](std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_open, bool a_running = true, File a_file = File::kNukaWorld) {
+		return IsOpenGoal(a_file, tour, a_stage, a_running, [&](std::uint16_t a_objective) { return std::ranges::find(a_open, a_objective) != a_open.end(); });
+	};
+	CHECK(openHere(110, { 10 }));  // the Galactic Zone's flag, while the zone is still to be claimed here
+	CHECK(openHere(110, { 20 }));  // and once it is cleared
+	CHECK(openHere(410, { 70 }));
+	CHECK(!openHere(110, { 30, 90 }));  // other parks' objectives say nothing about this one
+	CHECK(!openHere(110, {}));          // closed here: passed, as before
+	CHECK(!openHere(110, { 10 }, false));  // never starts a quest that is over here
+	CHECK(!openHere(100, { 10 }));         // no goal's stage
+	CHECK(!openHere(510, { 90 }));         // the last goal, which nothing can come before
+	CHECK(!openHere(110, { 10 }, true, File::kFallout4));
+
+	// Endings which exclude each other are no goals of one count: The Lost Boy (MS01) sold to Bullet or taken home.
+	CHECK(std::ranges::none_of(OPEN_GOALS, [](const OpenGoal& a_row) { return a_row.file == 0 && a_row.quest == 0x0229F6; }));
 }
 
 namespace
@@ -2072,7 +2102,7 @@ TEST("stage rules: each player's own stages are told from payments (OWN_STAGES, 
 	// kOwn is kPays's bit, so OWN_STAGES names the own stages: sorted, none twice, each with a RULES row whose only flag
 	// is that bit (a table made again without the scan's OWN list would lose the rows: caught here).
 	const auto key = [](const OwnStage& a_own) { return std::tuple{ a_own.file, a_own.quest, a_own.stage }; };
-	CHECK(std::size(OWN_STAGES) == 19);
+	CHECK(std::size(OWN_STAGES) == 23);
 	CHECK(std::ranges::is_sorted(OWN_STAGES, {}, key));
 	CHECK(std::ranges::adjacent_find(OWN_STAGES, {}, key) == std::end(OWN_STAGES));
 	for (const auto& own : OWN_STAGES) {
@@ -2110,6 +2140,37 @@ TEST("stage rules: each player's own stages are told from payments (OWN_STAGES, 
 	CHECK(std::string_view{ WhySkipped(nullptr) }.find("moves the player") != std::string_view::npos);
 }
 
+TEST("stage rules: nothing a friend does sets off a blast at our player or takes our player's health (tools/questscan.ps1 -Harms)")
+{
+	using namespace StageRules;
+	// Every shared stage of the base game and the add-ons whose script harms the player it runs for, by the scan: the
+	// submarine's nuclear blast placed on the player (Here There Be Monsters 7, and 17, the controls taken with it), Tinker Tom's injection (nine tenths of
+	// the health) and the Hubologists' rads. Never set from a friend's, live or caught up, beside them or far away.
+	struct Harm
+	{
+		File          file;
+		std::uint32_t quest;
+		std::uint16_t first;
+		std::uint16_t last;
+	};
+	for (const auto& harm : { Harm{ File::kFallout4, 0x0229F7, 7, 7 }, Harm{ File::kFallout4, 0x0229F7, 17, 17 }, Harm{ File::kFallout4, 0x05BC93, 250, 250 }, Harm{ File::kNukaWorld, 0x00CBD0, 20, 27 } }) {
+		for (auto stage = harm.first; stage <= harm.last; ++stage) {
+			const auto rule = Find(harm.quest, stage, harm.file);
+			CHECK(IsOwn(harm.file, harm.quest, stage));
+			for (const bool sharedStory : { true, false }) {
+				for (const bool nearFriend : { true, false }) {
+					CHECK(Judge(rule, { .sharedStory = sharedStory, .live = true, .nearFriend = nearFriend, .followable = true }) == Verdict::kSkip);
+					CHECK(Judge(rule, { .sharedStory = sharedStory, .live = false, .nearFriend = nearFriend }) == Verdict::kSkip);
+				}
+			}
+		}
+	}
+	// The captain turning on the player (10) and the warhead installed (900) come from a friend as before.
+	CHECK(Judge(Find(0x0229F7, 900), { .sharedStory = true, .live = true }) == Verdict::kSet);
+	CHECK(!IsOwn(File::kFallout4, 0x0229F7, 10));
+	CHECK(!IsOwn(File::kFallout4, 0x05BC93, 260));
+}
+
 TEST("stage rules: the add-ons' other faction outcomes, Combat Zone's and The Big Dig's end (tools/questscan.ps1 -Safe -Rules, -Hostile)")
 {
 	using namespace StageRules;
@@ -2122,7 +2183,7 @@ TEST("stage rules: the add-ons' other faction outcomes, Combat Zone's and The Bi
 		CHECK(Judge(Find(0x00CBD0, stage, File::kNukaWorld), { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);
 		CHECK(Judge(Find(0x00CBD0, stage, File::kNukaWorld), { .sharedStory = true, .live = false }) == Verdict::kSkip);
 	}
-	// Which of the two a row is, OWN_STAGES says (kOwn is kPays's bit): the 19 own stages, never a donation.
+	// Which of the two a row is, OWN_STAGES says (kOwn is kPays's bit): their 19 own stages, never a donation.
 	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 21, 22, 23, 24, 25, 26, 27, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 100 }) {
 		CHECK(IsOwn(File::kNukaWorld, 0x00CBD0, stage));
 		CHECK(!IsOwn(File::kFallout4, 0x00CBD0, stage));  // the file counts
@@ -3764,4 +3825,18 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	}
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 60));
+}
+
+TEST("stage rules: a goal is closed here only when every objective its stage closes is, and a stage of no such goal never is")
+{
+	using namespace StageRules;
+	constexpr std::uint32_t TOUR = 0x000803;  // DLC04MQ03: 110 closes 10 and 20
+	const auto closed = [](std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_closed) {
+		return IsClosedGoal(File::kNukaWorld, a_quest, a_stage, [&](std::uint16_t a_objective) { return std::ranges::find(a_closed, a_objective) != a_closed.end(); });
+	};
+	CHECK(closed(TOUR, 110, { 10, 20 }));
+	CHECK(!closed(TOUR, 110, { 10 }));
+	CHECK(!closed(TOUR, 110, {}));
+	CHECK(!closed(TOUR, 600, { 10, 20 }));  // no goal's stage
+	CHECK(!closed(0x000001, 110, { 10, 20 }));
 }

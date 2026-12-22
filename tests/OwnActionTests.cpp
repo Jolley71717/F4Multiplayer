@@ -295,6 +295,9 @@ namespace
 
 		Clock::duration Hold(std::uint32_t, std::uint16_t) { return Clock::duration::zero(); }
 		bool            SetsAnother(std::uint32_t, std::uint16_t) { return false; }
+		template <class Fn>
+		void ForTargets(std::uint32_t, std::uint16_t, Fn&&)
+		{}
 
 		void Polls(StageLog::Queue& a_queue, Clock::time_point& a_now, int a_polls, Clock::duration a_step = 1s)
 		{

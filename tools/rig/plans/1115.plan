@@ -1,0 +1,62 @@
+# PR 1115: a friend's game keeps what it writes into a shared settlement job's script (startsOwned, PrestonIntroOn).
+#
+# The host's console starts MinRadiantOwned01 (000A1412) for Sanctuary, as smoke.sh's radiant-min step does. The VM's game starts the
+# same run. Sanctuary is the VM player's too, so its script's startsOwned must read true, and must still read true later. Before
+# the fix it was written as the start returned and the game's reset of the script put it back to false.
+# Set-up by console, all of it: who owns Sanctuary, a settler in each game (the job needs a spokesman), the job's start, its 100.
+# Not asserted: the happiness and the timeout that follow from startsOwned (MinRecruit jobs read it, this one only holds it).
+
+title  Settlement jobs: whose settlement it is stays set in the script of a friend after the job starts there
+pr     1115
+cell   SanctuaryExt
+restore latest
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+dc vm console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- and the VM player's (set-up)
+wait 3
+need host 'scriptvars 000250FE WorkshopScript OwnedByPlayer' 'OwnedByPlayer=true' -- set-up: Sanctuary is the host's
+need vm 'scriptvars 000250FE WorkshopScript OwnedByPlayer' 'OwnedByPlayer=true' -- set-up: Sanctuary is the VM player's
+set HS host 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
+dc host console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $HS 000250FE' -- a settler of the host's (set-up)
+set VS vm 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
+dc vm console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $VS 000250FE' -- a settler of the VM's (set-up)
+# the workshop script waits for its own lock before it adds the settler, and makes it the settlement's Boss (the job's spokesman) a little after that
+until host 'scriptvars $HS WorkshopNPCScript workshopID' 'workshopID=[0-9]' 20
+wait 3
+enduntil
+need host 'scriptvars $HS WorkshopNPCScript workshopID' 'workshopID=[0-9]' -- set-up: the settler belongs to Sanctuary in the host's game
+until vm 'scriptvars $VS WorkshopNPCScript workshopID' 'workshopID=[0-9]' 20
+wait 3
+enduntil
+wait 10
+
+step start
+dc host radiantstart 000A1412 000250FE - 23=000250FE 21=$HS 3=0004BE7A 14=000A3772 -- both stay in Sanctuary, where the settler is loaded (one made by console is gone once its cell unloads); the settler named as the Boss, who is the spokesman the job needs
+expect reply '^ok' -- the host's game starts the job for Sanctuary
+wait 3
+dc host console 'setstage 000A1412 100' -- the job taken (set-up)
+waitfor host 'RadiantSync: sharing our run [0-9]+ of 000A1412' 30
+waitfor vm 'RadiantSync: sharing player [0-9]+.s run [0-9]+ of 000A1412' 60
+waitfor vm 'RadiantSync: 000A1412 .*startsOwned is set from this game.s workbench 000250FE: this player.s settlement' 20
+dc vm scriptvars 000A1412 MinRecruitQuestScript startsOwned PrestonIntroOn
+expect reply 'startsOwned=true' -- set in the VM's game
+until vm 'stages 000A1412' 'done\([0-9]+\)=([0-9]+,)*100[, ]' 5
+wait 2
+enduntil
+dc vm stages 000A1412
+expect reply 'done\([0-9]+\)=([0-9]+,)*100[, ]' -- the host's 100 is done there too, after the wait
+wait 10
+dc vm scriptvars 000A1412 MinRecruitQuestScript startsOwned PrestonIntroOn
+expect reply 'startsOwned=true' -- and it is still set ten seconds later: the reset was over
+expect vm none 'its script never read ready' -- found ready by the engine's own signs, not by the time limit
+expect vm counter scriptsOwed == 0 -- nothing is still owed
+expect vm counter scriptsLate == 0
+
+final
+report vm 'RadiantSync: .*000A1412.*loosened'
+report vm 'QuestSync: .*000A1412.*still setting up its script'
+report vm 'RadiantSync: .*000A1412'

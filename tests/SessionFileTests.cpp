@@ -932,3 +932,19 @@ TEST("session file: a layout 42 file (0.12.0's) loads with its pickups, none wit
 	// Written again with nobody known: the same layout, byte for byte.
 	CHECK(SessionFile::Encode(*out) == bytes);
 }
+
+TEST("session file: what machines left in built containers takes layout 50, and an older file holding it is damaged")
+{
+	auto in = MakeSnapshot();
+	CHECK(SessionFile::Encode(in)[4] < SessionFile::BUILT_CONTENTS);
+	in.builtContents = { { 1, 0xFF000900, 4, true, 0, { { 0x0001F276, 12 } } }, { 1, 0xFF000901, 4, true, 0, {} } };
+	auto bytes = SessionFile::Encode(in);
+	CHECK(bytes[4] == SessionFile::BUILT_CONTENTS);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->builtContents == in.builtContents);
+	CHECK(SessionFile::Encode(*out) == bytes);
+	bytes[4] = SessionFile::BUILT_GIFTS;
+	CHECK(!SessionFile::Decode(bytes));
+	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS));
+}

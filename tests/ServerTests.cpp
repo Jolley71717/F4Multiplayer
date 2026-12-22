@@ -341,3 +341,25 @@ TEST("server: the weapons a player's racks show go to the others as theirs, not 
 	REQUIRE(f.Join(3, Fixture::MakeHello("Carol", 0xCA201)));
 	CHECK(Count(Received(f, 3), MT::kRackWeapons) == 0u);  // Alice's game sends it all again for her
 }
+
+TEST("server: the animation a player's built machines were last given goes to the others as theirs, not back to them, and is not kept")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Bob", 0xB0B)));
+	const auto alice = f.Join(2, Fixture::MakeHello("Alice", 0xA11CE));
+	REQUIRE(alice);
+	TakeAliceJoined(f);
+
+	const Protocol::BuiltAnims anims{ 99, { { 0xFF000042, true, "Manufacture" }, { 0xFF000043, false, "Level02" } } };  // claims to be someone else's
+	f.fake->Deliver(2, Protocol::Encode(anims, MT::kReportBuiltAnims));
+	const auto packet = f.fake->WaitFor(1, Type(MT::kBuiltAnims));
+	REQUIRE(packet);
+	const auto relayed = Protocol::DecodeBuiltAnims(*packet);
+	REQUIRE(relayed);
+	CHECK(relayed->playerId == alice->playerId);
+	CHECK(relayed->entries == anims.entries);
+	CHECK(Count(Received(f, 2), MT::kBuiltAnims) == 0u);
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol", 0xCA201)));
+	CHECK(Count(Received(f, 3), MT::kBuiltAnims) == 0u);  // Alice's game sends them all again for her
+}
