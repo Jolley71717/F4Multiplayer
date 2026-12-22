@@ -11,8 +11,8 @@
 
 // A friend riding a vertibird, shown the way the game itself seats a passenger. The engine's facts these rules rest on
 // (1.11.240; docs/DESIGN.md "Riding a vertibird" has the whole of it):
-// - a vertibird is an actor whose base carries hasPassengerMounts. Its seats are nodes of its skeleton named as a keyword
-//   is (p-AttachPassenger, ...), and a rider sits at the one whose keyword it carries (+984630, ID 2219354; +985610, ID
+// - a vertibird is an actor whose base carries hasPassengerMounts. Its seats are connect points of its model named as
+//   a keyword is (p-AttachPassenger, ...), and a rider sits at the one whose keyword it carries (+984630, ID 2219354; +985610, ID
 //   2219367). They are no furniture markers.
 // - a seated rider is carried by a controller on its own 3D (TESObjectREFRSync::REFRSyncController, +569050, ID 2202735)
 //   that puts the 3D and the reference on the seat's node as the scene graph updates. No AI is in it, so a body whose AI

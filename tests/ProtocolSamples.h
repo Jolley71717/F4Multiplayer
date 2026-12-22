@@ -333,6 +333,9 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportWorkshopPower, MT::kWorkshopPower }) {
 			s.push_back({ "PowerStates", Encode(PowerStates{ 2, { { 0xFF000042, true }, { RUNTIME_REF, false } } }, type), D(DecodePowerStates) });
 		}
+		for (const auto type : { MT::kReportBuiltStates, MT::kBuiltStates }) {
+			s.push_back({ "BuiltStates", Encode(BuiltStates{ 2, { { 0xFF000042, true }, { RUNTIME_REF, false } } }, type), D(DecodeBuiltStates) });
+		}
 		for (const auto type : { MT::kReportWorkshopDamage, MT::kWorkshopDamage }) {
 			s.push_back({ "PieceDamages", Encode(PieceDamages{ 2, { { 0xFF000042, 120.0f, true }, { RUNTIME_REF, NO_PIECE_HEALTH, false } } }, type), D(DecodePieceDamages) });
 		}
@@ -351,6 +354,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportActivation, MT::kActivation }) {
 			s.push_back({ "Activation", Encode(Activation{ 2, 0x000A1B2C }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kOpen }, type), D(DecodeActivation) });
 		}
 		s.push_back({ "TrapState", Encode(TrapState{ 2, 0x00181819, TrapState::kFired, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f }), D(DecodeTrapState) });
 		s.push_back({ "TrapStates(live)", Encode(TrapStates{ true, { TrapState{ 2, 0x00181819, TrapState::kDisarmed, 0x0001A2B3, 0, 120.0f, -40.5f, 6.0f } } }), D(DecodeTrapStates) });
@@ -672,6 +676,8 @@ namespace ProtocolSamples
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
 		case MT::kRackWeapons:
+		case MT::kReportBuiltStates:
+		case MT::kBuiltStates:
 		case MT::kReportTimeScale:
 		case MT::kTimeScales:
 		case MT::kReportQuestReward:

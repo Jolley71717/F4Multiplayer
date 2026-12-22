@@ -324,6 +324,12 @@ namespace Protocol
 		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
 	}
 
+	// A reference a game made at runtime (what a player builds): the only pieces whose power is reported.
+	[[nodiscard]] constexpr bool IsRuntimeRef(std::uint32_t a_id)
+	{
+		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
+	}
+
 	// An NPC the session can name: one from a plugin file, or a spawn.
 	[[nodiscard]] constexpr bool IsActorRef(std::uint32_t a_id)
 	{
@@ -359,8 +365,9 @@ namespace Protocol
 	//   211-214   moving a body by hand, renumbered from its first 203-206
 	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
 	//   217, 218  built pieces' animations
-	//   219, 220  what a player rides (kReportRide, kPlayerRide)
-	//   221       the next free value. The type is one byte, so 255 is the last.
+	//   219 to 228 other open pull requests
+	//   229, 230  what a player rides (kReportRide, kPlayerRide)
+	//   231       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -438,10 +445,11 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
+		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
-		kReportRide = 219,        // the sender's player rides a vertibird, at which seat, or rides nothing now (Ride; 0.34.0)
+		kReportRide = 229,        // the sender's player rides a vertibird, at which seat, or rides nothing now (Ride; 0.35.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -527,10 +535,11 @@ namespace Protocol
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
+		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
-		kPlayerRide = 220,        // what another player rides now (Ride, with the server's id): their stand-in sits there (0.34.0)
+		kPlayerRide = 230,        // what another player rides now (Ride, with the server's id): their stand-in sits there (0.35.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -1672,16 +1681,57 @@ namespace Protocol
 		bool operator==(const Explosion&) const = default;
 	};
 
+	// What a press on someone's built piece asks of its builder's game (Activation::want). Press it, or set it open or
+	// closed (a switch, a generator, a built door, src/game/BuiltUse.h). Open is a switch's "off".
+	enum class BuiltWant : std::uint8_t
+	{
+		kPress = 0,
+		kOpen = 1,
+		kClosed = 2,
+	};
+
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives
 	// (a door, an elevator, a light) happens in their games too. Only activators travel; doors,
 	// containers and pickups have their own messages.
+	//
+	// A piece someone built is a reference their game made at runtime, and every other game holds a copy of its own
+	// (WorkshopSync). A press on a copy names the piece as its builder's game knows it. refId is that game's reference,
+	// builder whose it is (the session's key, as for a built container), and want what the press asks for. The server
+	// sends it to the builder's game alone, which presses its own piece (src/game/BuiltUse.h). The two fields are written
+	// only for a runtime reference. A game from before them refuses that (a runtime reference was never shareable), so it
+	// presses nothing.
 	struct Activation
 	{
 		std::uint32_t playerId = 0;  // who pressed it (set by the server)
 		std::uint32_t refId = 0;
+		std::uint32_t builder = 0;   // a built piece's builder (the session's key going up, the builder's own id coming down)
+		BuiltWant     want = BuiltWant::kPress;
 
 		bool operator==(const Activation&) const = default;
 	};
+
+	// One of the sender's own switches or built doors (a reference their game made at runtime) and whether it stands open
+	// (a switch's "off": the game's power grid breaks at an open switch).
+	struct BuiltState
+	{
+		std::uint32_t refId = 0;
+		bool          open = false;
+
+		bool operator==(const BuiltState&) const = default;
+	};
+
+	// kReportBuiltStates / kBuiltStates: what changed, or all of them (a snapshot), MAX_BUILT_STATE_ENTRIES at most a
+	// packet. Not kept by the server. The builder's game sends them all again when someone joins, after a load, and now
+	// and then.
+	struct BuiltStates
+	{
+		std::uint32_t           playerId = 0;  // stamped by the server
+		std::vector<BuiltState> entries;
+
+		bool operator==(const BuiltStates&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_BUILT_STATE_ENTRIES = 255;
 
 	// A world trap from a plugin (a placed mine, a tripwire, a tension trigger, a grenade bouquet or another of the game's
 	// TrapBase traps, a bear trap) that is spent in the sender's game: it went off, a player disarmed it, or a player took it
@@ -2662,7 +2712,7 @@ namespace Protocol
 		bool operator==(const Loading&) const = default;
 	};
 
-	// Where a player sits in a vertibird (0.34.0), by the seat's own keyword (Fallout4.esm's p-AttachGunner, ...;
+	// Where a player sits in a vertibird (0.35.0), by the seat's own keyword (Fallout4.esm's p-AttachGunner, ...;
 	// src/game/RideRules.h). kNone: they ride nothing.
 	enum class RideSeat : std::uint8_t
 	{
@@ -2676,7 +2726,7 @@ namespace Protocol
 	};
 	inline constexpr std::uint8_t MAX_RIDE_SEAT = static_cast<std::uint8_t>(RideSeat::kSlot2);
 
-	// What a player rides, said when it changes and kept by the server for who joins later (0.34.0). Two names for the bird,
+	// What a player rides, said when it changes and kept by the server for who joins later (0.35.0). Two names for the bird,
 	// each when there is one: the reference every game has or the spawn id their game shares it under, and the quest alias
 	// that holds it, which in a friend's game holds that game's own bird of the same flight. No place in it: the seat says that,
 	// and the friend's game puts their stand-in in the seat of its own bird.
@@ -4077,9 +4127,15 @@ namespace Protocol
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
 		w.U32(a_msg.refId);
+		if (IsRuntimeRef(a_msg.refId)) {
+			w.U32(a_msg.builder);
+			w.U8(static_cast<std::uint8_t>(a_msg.want));
+		}
 		return w.Data();
 	}
 
+	// A press on a world activator (a plugin's reference), or on a built piece (a runtime reference, with its builder,
+	// never 0, and a want there is). None otherwise.
 	inline std::optional<Activation> DecodeActivation(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -4087,6 +4143,15 @@ namespace Protocol
 		Activation msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
+		if (r.Ok() && IsRuntimeRef(msg.refId)) {
+			msg.builder = r.U32();
+			const auto want = r.U8();
+			if (!r.Ok() || !r.AtEnd() || msg.builder == 0 || want > static_cast<std::uint8_t>(BuiltWant::kClosed)) {
+				return std::nullopt;
+			}
+			msg.want = static_cast<BuiltWant>(want);
+			return msg;
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId)) {
 			return std::nullopt;
 		}
@@ -5135,12 +5200,6 @@ namespace Protocol
 		return w.Data();
 	}
 
-	// A reference a game made at runtime (what a player builds): the only pieces whose power is reported.
-	[[nodiscard]] constexpr bool IsRuntimeRef(std::uint32_t a_id)
-	{
-		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
-	}
-
 	// None if it names no piece, or one no game made at runtime.
 	inline std::optional<PowerStates> DecodePowerStates(std::span<const std::uint8_t> a_data)
 	{
@@ -5160,6 +5219,46 @@ namespace Protocol
 				return std::nullopt;
 			}
 			entry.powered = powered == 1;
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Up to MAX_BUILT_STATE_ENTRIES entries (any more are left off, the sender splits them: BuiltUse::Chunks).
+	inline std::vector<std::uint8_t> Encode(const BuiltStates& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_BUILT_STATE_ENTRIES);
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].refId);
+			w.U8(a_msg.entries[i].open ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	// None if it names no piece, or one no game made at runtime.
+	inline std::optional<BuiltStates> DecodeBuiltStates(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BuiltStates msg;
+		msg.playerId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0) {
+			return std::nullopt;
+		}
+		msg.entries.resize(count);
+		for (auto& entry : msg.entries) {
+			entry.refId = r.U32();
+			const auto open = r.U8();
+			if (!r.Ok() || open > 1 || !IsRuntimeRef(entry.refId)) {
+				return std::nullopt;
+			}
+			entry.open = open == 1;
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

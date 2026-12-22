@@ -4449,7 +4449,7 @@ namespace RemotePlayers
 				// (Their face on its way, none is placed yet: FACE_GRACE.)
 				const auto heard = (std::max)(a_remote.states.arrived, a_remote.states.refusedAt);
 				facts.away = there.GetDistance(a_player->data.location);
-				facts.wanted = facts.away <= StandInDraw::NEAR && a_now - heard <= StateBuffer::STALE_AFTER && (a_remote.face || a_now - a_remote.knownAt >= FACE_GRACE);
+				facts.wanted = !Rides::Hidden(actor) && facts.away <= StandInDraw::NEAR && a_now - heard <= StateBuffer::STALE_AFTER && (a_remote.face || a_now - a_remote.knownAt >= FACE_GRACE);
 				facts.placed = actor != nullptr;
 				facts.spawnFailed = a_remote.spawnFailed;
 				if (actor) {

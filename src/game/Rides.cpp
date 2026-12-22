@@ -75,6 +75,39 @@ namespace Rides
 			return a_keyword && static_cast<const RE::IKeywordFormBase&>(*a_actor).HasKeyword(a_keyword);
 		}
 
+		// A connect point of a model (tools/engine-audit/types/F4MPTypes.h). A model's own are its "CPA" extra data, a
+		// BSConnectPoint::Parents, read as the engine reads a mount's seats (+984630, ID 2219354).
+		struct ConnectPoint
+		{
+			std::uint32_t     refCount;  // 00
+			std::uint32_t     pad04;     // 04
+			std::uint64_t     pad08;     // 08
+			RE::BSFixedString name;      // 10
+		};
+		static_assert(offsetof(ConnectPoint, name) == 0x10);
+
+		struct ConnectPoints : RE::NiExtraData
+		{
+			ConnectPoint** points;  // 18
+			std::uint64_t  pad20;   // 20
+			std::uint32_t  count;   // 28
+		};
+		static_assert(offsetof(ConnectPoints, points) == 0x18 && offsetof(ConnectPoints, count) == 0x28);
+
+		// Whether the bird has that seat. Its node is no sign of it: the engine makes one when somebody first sits there.
+		bool HasSeat(RE::Actor* a_bird, Seat a_seat)
+		{
+			const auto info = RideRules::InfoOf(a_seat);
+			const auto root = a_bird && info ? a_bird->Get3D() : nullptr;
+			const auto points = root ? static_cast<ConnectPoints*>(root->GetExtraData(RE::BSFixedString("CPA"))) : nullptr;
+			if (!points || !points->points) {
+				return false;
+			}
+			const RE::BSFixedString name(info->node.data());
+			return std::ranges::any_of(points->points, points->points + points->count, [&](const ConnectPoint* a_point) { return a_point && a_point->name == name; });
+		}
+
+		// The seat's node, null while nobody has sat there yet.
 		RE::NiAVObject* SeatNode(RE::Actor* a_bird, Seat a_seat)
 		{
 			const auto info = RideRules::InfoOf(a_seat);
@@ -82,12 +115,25 @@ namespace Rides
 			return root ? root->GetObjectByName(RE::BSFixedString(info->node.data())) : nullptr;
 		}
 
+		// The seat's node, made as the engine makes it for a rider when there is none (+186EFA0, ID 2277627, with the callback that
+		// hangs it from the model through the task queue, +9859D0, ID 2219370; from +985F00, ID 2219374).
+		RE::NiAVObject* MakeSeatNode(RE::Actor* a_bird, Seat a_seat)
+		{
+			if (const auto node = SeatNode(a_bird, a_seat)) {
+				return node;
+			}
+			static REL::Relocation<RE::NiAVObject* (*)(RE::NiNode*, const RE::BSFixedString&, const char*, RE::NiNode*, void*)> make{ REL::ID(2277627) };
+			static REL::Relocation<std::uintptr_t>                                                                             hang{ REL::ID(2219370) };
+			const auto root = HasSeat(a_bird, a_seat) ? a_bird->Get3D()->IsNode() : nullptr;
+			return root ? make(root, RE::BSFixedString(RideRules::InfoOf(a_seat)->node.data()), nullptr, root, reinterpret_cast<void*>(hang.address())) : nullptr;
+		}
+
 		// Whether nobody rides that seat of it, by the engine's own list of its riders (+984710, ID 2219355).
 		bool SeatFree(RE::Actor* a_rider, RE::Actor* a_bird, Seat a_seat)
 		{
 			static REL::Relocation<bool (*)(RE::Actor*, RE::Actor*, const RE::BGSKeyword*)> func{ REL::ID(2219355) };
 			const auto                                                                      keyword = KeywordOf(a_seat);
-			return keyword && SeatNode(a_bird, a_seat) && func(a_rider, a_bird, keyword);
+			return keyword && HasSeat(a_bird, a_seat) && func(a_rider, a_bird, keyword);
 		}
 
 		RE::NiPointer<RE::TESObjectREFR> OccupiedBy(const RE::Actor* a_actor)
@@ -194,7 +240,7 @@ namespace Rides
 				if (a_engine) {
 					a_rider->StopInteractingQuick(true, false, true);  // the interaction it was given, and its extra data
 				}
-				if (a_fixed && FixToNode(a_rider, a_bird, SeatNode(a_bird, a_seat))) {
+				if (a_fixed && FixToNode(a_rider, a_bird, MakeSeatNode(a_bird, a_seat))) {
 					entry.how = How::kFixed;
 				}
 			}
@@ -523,6 +569,8 @@ namespace Rides
 		const auto bird = PickBird(it->second.ride, {});
 		return OurPlayerRides(bird) ? std::optional{ bird->data.location } : std::nullopt;
 	}
+
+	bool Hidden(const RE::Actor* a_standIn) { return a_standIn && hidden.contains(a_standIn->GetFormID()); }
 
 	void LetGo(RE::Actor* a_standIn)
 	{

@@ -408,6 +408,20 @@ namespace RE
 	// The size: its maker allocates 0x28 bytes for it (+CDD3C0).
 	static_assert(sizeof(PassengerInteraction) == 0x28);
 
+	// One of a model's connect points, in the list a BSConnectPoint::Parents holds (the "CPA" extra data: the list's data at
+	// +18, its count at +28). A vertibird's seats are such points. Counted. No RTTI name, so a name of ours.
+	struct ConnectPoint_F4MP
+	{
+		std::uint32_t refCount;     // 00 (+186EFA0, ID 2277627)
+		std::uint32_t pad04;        // 04
+		std::byte     pad08[0x08];  // 08
+		void*         name;         // 10 BSFixedString (+984630, ID 2219354; +186ECF0, ID 2277623)
+		std::byte     pad18[0x20];  // 18
+	};
+	static_assert(offsetof(ConnectPoint_F4MP, name) == 0x10);
+	// The size: freed as 0x38 bytes (+186EFA0).
+	static_assert(sizeof(ConnectPoint_F4MP) == 0x38);
+
 	// TESObjectREFRSync::REFRSyncController (RTTI, vtable +24A6228), the NiTimeController on a passenger's 3D that carries it:
 	// its Update (+569050, ID 2202735) puts the 3D and the reference on the node. Made by +569600 (ID 2202739), put on by
 	// +568CB0 (ID 2202729), taken off by +568E10 (ID 2202730). A nested class, so the entry has a name of ours.

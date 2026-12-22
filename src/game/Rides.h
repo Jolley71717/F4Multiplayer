@@ -33,6 +33,9 @@ namespace Rides
 	// path apart in time, and the friend is with us all the same.
 	[[nodiscard]] std::optional<RE::NiPoint3> SpotInOurRide(std::uint32_t a_player);
 
+	// A stand-in kept from being drawn here: nothing is to take that for one that fails to show (StandInDraw).
+	[[nodiscard]] bool Hidden(const RE::Actor* a_standIn);
+
 	// The stand-in is about to be deleted: out of its seat first.
 	void LetGo(RE::Actor* a_standIn);
 

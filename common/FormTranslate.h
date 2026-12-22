@@ -260,7 +260,7 @@ namespace FormTranslate
 			return true;
 		}
 
-		// What a player rides (0.34.0). A bird or a quest of a plugin the other side lacks is left unnamed (a spawn id stays): they
+		// What a player rides (0.35.0). A bird or a quest of a plugin the other side lacks is left unnamed (a spawn id stays): they
 		// ride something no game here has.
 		inline bool MapRide(Context& a_ctx, Protocol::Ride& a_msg)
 		{
@@ -812,6 +812,13 @@ namespace FormTranslate
 		case MessageType::kWorkshopPower:
 			Apply<PowerStates>(a_packet, ctx, DecodePowerStates, [&](PowerStates& m) {
 				ctx.Entries(m.entries, [&](PowerState& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportBuiltStates:
+		case MessageType::kBuiltStates:
+			Apply<BuiltStates>(a_packet, ctx, DecodeBuiltStates, [&](BuiltStates& m) {
+				ctx.Entries(m.entries, [&](BuiltState& a_entry) { return ctx.Key(a_entry.refId); });
 				return true;
 			}, typed);
 			break;
