@@ -110,6 +110,9 @@ namespace WorkshopSync
 	// For an actor our game made at run time (Spawns::Share); a plugin's settler is every game's and NpcSync's. The main
 	// thread.
 	[[nodiscard]] std::uint32_t SettlerBenchToShare(RE::Actor& a_actor);
+	// A friend's game: whether that actor of ours is a settler of our own world at one of the host's settlements, waiting to be
+	// put away for the session (PutAway::SettlerAwaits). Never shared meanwhile (Spawns::Share). The main thread.
+	[[nodiscard]] bool AwaitsPutAway(RE::Actor& a_actor);
 	// Dev (wsmode): the settlers' counts.
 	[[nodiscard]] std::string DescribeSettlers();
 

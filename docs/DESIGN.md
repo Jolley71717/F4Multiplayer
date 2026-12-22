@@ -8100,7 +8100,13 @@ linked there.
 
 **How.** Disabled (the reference's `Disable`): an actor's 3D culled would still think, talk, fight and be shot. Not deleted,
 moved, unlinked or unassigned: its job, home and workshop link are its own world's and come back with it. One our player talks
-to or commands, or one in a fight, waits for a later look (never taken out of a fight). Actor's `Disable` queues the disable
+to or commands, or one in a fight they may see, waits for a later look (never taken out of a fight they watch). Out of their
+sight (more than 1000 units away and off the screen, walls left out) a fight is no reason to wait. While it waits, it is not
+shared with anyone (`WorkshopSync::AwaitsPutAway`, asked by `Spawns::Share`), and one shared in the moment before it was linked
+to the workbench is let go. Before, one that fought was shared as any runtime NPC in a fight, and the host's game got a second
+garrison at the Castle (rig, 2026-12-21). Meanwhile it can come to no lasting harm from the fight: the game's recruits
+and the Castle's Defenders have the Protected flag on their records, so in the friend's own world only the friend's own player can
+kill one, and anything else only knocks it down. Actor's `Disable` queues the disable
 (the flag is set a moment later); a look that still sees it on gives our disable six looks (3 s) to land before asking again.
 One let go before our disable landed (the session ends, its cell detaches, in that moment) stays in the book, covered by the
 save and detach steps below, and is enabled as soon as the disable lands (checked before every frame's game work, in a session or
