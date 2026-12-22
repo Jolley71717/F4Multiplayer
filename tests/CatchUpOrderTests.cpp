@@ -25,6 +25,7 @@ namespace
 	constexpr std::uint32_t CONCORD = 0x0179F3;    // DialogueConcordArea
 	constexpr std::uint32_t MQ102 = 0x01CC2A;      // Out of Time
 	constexpr std::uint32_t CODSWORTH = 0x01E64E;  // DialogueCodsworthPostWar
+	constexpr std::uint32_t MIN00 = 0x1A001C;      // When Freedom Calls
 
 	StageRules::File FileOf(std::uint32_t a_quest) { return static_cast<StageRules::File>(a_quest >> 24); }
 
@@ -40,6 +41,7 @@ namespace
 		std::vector<Stage>                     commands;
 		std::vector<StageLog::Queue::ForcedSetter> forced;
 		bool                                   knowsTargets;
+		bool                                   fightsTold = false;  // Out of Time's two fights, 122 and 123, as their scripts have them
 
 		template <class Fn>
 		static void Targets(const Stage& a_stage, Fn&& a_fn)
@@ -56,6 +58,10 @@ namespace
 			}
 			order.push_back(a_stage);
 			current[a_stage.first] = (std::max)(current[a_stage.first], a_stage.second);
+			// The table has what a script may set. These two set Out of Time's 130 only once both fights are won.
+			if (fightsTold && ((a_stage == Stage{ MIN00, 70 } && !done.contains({ MQ102, 123 })) || (a_stage == Stage{ MIN00, 75 } && !done.contains({ MQ102, 122 })))) {
+				return;
+			}
 			Targets(a_stage, [&](std::uint32_t a_quest, std::uint16_t a_to) { Run({ a_quest, a_to }); });
 		}
 
@@ -123,21 +129,77 @@ namespace
 		return stages;
 	}
 
-	// The host's baseline with that quest first and the ones it sets after it: the worst order the game can hold them in.
-	std::vector<Stage> SetterFirst(const std::map<std::uint32_t, std::set<std::uint16_t>>& a_stages, std::uint32_t a_setter)
+	// The quests a setter's stages reach, itself first.
+	std::vector<std::uint32_t> Group(const std::map<std::uint32_t, std::set<std::uint16_t>>& a_stages, std::uint32_t a_setter)
 	{
-		std::vector<Stage>      baseline;
-		std::set<std::uint32_t> targets;
+		std::vector<std::uint32_t> group{ a_setter };
 		for (const auto stage : a_stages.at(a_setter)) {
-			baseline.emplace_back(a_setter, stage);
-			Joiner::Targets({ a_setter, stage }, [&](std::uint32_t a_quest, std::uint16_t) { targets.insert(a_quest); });
+			Joiner::Targets({ a_setter, stage }, [&](std::uint32_t a_quest, std::uint16_t) {
+				if (std::ranges::find(group, a_quest) == group.end()) {
+					group.push_back(a_quest);
+				}
+			});
 		}
-		targets.erase(a_setter);
-		for (const auto quest : targets) {
-			for (const auto stage : a_stages.at(quest)) {
-				baseline.emplace_back(quest, stage);
+		return group;
+	}
+
+	// Whether play can do that stage now: it and all it sets move their quests on. (The table also has stages a script sets only
+	// where they make sense, so one that would go back is a play that doesn't happen.)
+	bool Forward(const Joiner& a_host, const Stage& a_stage)
+	{
+		auto       after = a_host.current;
+		bool       forward = true;
+		const auto play = [&](auto&& a_play, const Stage& a_next) -> void {
+			if (a_host.done.contains(a_next) || !forward) {
+				return;
+			}
+			const auto [it, first] = after.try_emplace(a_next.first, a_next.second);
+			if (!first && a_next.second <= it->second) {
+				forward = false;
+				return;
+			}
+			it->second = a_next.second;
+			Joiner::Targets(a_next, [&](std::uint32_t a_quest, std::uint16_t a_to) { a_play(a_play, Stage{ a_quest, a_to }); });
+		};
+		play(play, a_stage);
+		return forward;
+	}
+
+	// A host who played those quests side by side, some stages left out as play does, in an order that differs with each seed.
+	Joiner Host(const std::map<std::uint32_t, std::set<std::uint16_t>>& a_stages, const std::vector<std::uint32_t>& a_group, std::uint32_t a_seed)
+	{
+		Joiner        host;
+		std::uint32_t random = a_seed * 2654435761u + 1;
+		const auto    roll = [&](std::size_t a_below) {
+			random = random * 1664525u + 1013904223u;
+			return static_cast<std::size_t>(random >> 16) % a_below;
+		};
+		std::map<std::uint32_t, std::vector<std::uint16_t>> left;
+		for (const auto quest : a_group) {
+			const auto& stages = a_stages.at(quest);
+			left[quest].assign(stages.rbegin(), stages.rend());  // the next one last
+		}
+		while (!left.empty()) {
+			const auto it = std::next(left.begin(), static_cast<std::ptrdiff_t>(roll(left.size())));
+			if (it->second.empty()) {
+				left.erase(it);
+				continue;
+			}
+			const Stage stage{ it->first, it->second.back() };
+			it->second.pop_back();
+			if (roll(8) != 0 && Forward(host, stage)) {
+				host.Run(stage);
 			}
 		}
+		return host;
+	}
+
+	// What that host's catch-up sends, with the setter's quest first: the worst order the game can hold them in.
+	std::vector<Stage> Baseline(const Joiner& a_host, std::uint32_t a_first)
+	{
+		std::vector<Stage> baseline;
+		std::ranges::copy_if(a_host.done, std::back_inserter(baseline), [&](const Stage& a_stage) { return a_stage.first == a_first; });
+		std::ranges::copy_if(a_host.done, std::back_inserter(baseline), [&](const Stage& a_stage) { return a_stage.first != a_first; });
 		return baseline;
 	}
 }
@@ -151,15 +213,21 @@ TEST("catch-up order: Concord's stages, first in the host's catch-up, don't take
 	for (const auto stage : std::initializer_list<std::uint16_t>{ 50, 100, 200 }) {
 		baseline.emplace_back(CODSWORTH, stage);
 	}
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 20, 25, 27, 30, 35, 40, 45, 47, 50, 60, 65, 70, 75, 80, 90 }) {
+		baseline.emplace_back(MIN00, stage);
+	}
 
 	Joiner before{ false };  // by the order they came alone, as before: what the maintainer's game had
 	REQUIRE(before.CatchUp(baseline));
 	CHECK(!before.done.contains({ MQ102, 65 }));  // completes "Talk to Codsworth"
 
 	Joiner joiner;
+	joiner.fightsTold = true;
 	REQUIRE(joiner.CatchUp(baseline));
+	for (const auto& [quest, stage] : joiner.Missed(baseline)) {
+		std::printf("Concord first: %08X %u missed\n", quest, stage);
+	}
 	CHECK(joiner.Missed(baseline).empty());
-	CHECK(joiner.forced.empty());
 	std::vector<std::uint16_t> outOfTime;
 	for (const auto& [quest, stage] : joiner.order) {
 		if (quest == MQ102) {
@@ -169,27 +237,87 @@ TEST("catch-up order: Concord's stages, first in the host's catch-up, don't take
 	CHECK(std::ranges::is_sorted(outOfTime));
 }
 
-TEST("catch-up order: with every quest whose stages set another's first in the catch-up, the joiner still runs all of the host's stages")
+TEST("catch-up order: whatever way a host played the quests that set each other's stages, the joiner ends with every stage the host has done")
 {
 	const auto  stages = StagesByQuest();
-	std::size_t setters = 0, missedBefore = 0, missedNow = 0, forced = 0;
+	std::size_t setters = 0, played = 0, missedBefore = 0, missedNow = 0, forced = 0;
 	for (const auto& [quest, own] : stages) {
-		if (std::ranges::none_of(own, [&](std::uint16_t a_stage) { return !StageTargets::Of(static_cast<std::uint8_t>(quest >> 24), quest & 0x00FFFFFF, a_stage).empty(); })) {
+		const auto group = Group(stages, quest);
+		if (group.size() < 2) {
 			continue;
 		}
 		++setters;
-		const auto baseline = SetterFirst(stages, quest);
-		Joiner     before{ false };
-		CHECK(before.CatchUp(baseline));
-		missedBefore += before.Missed(baseline).size();
-		Joiner joiner;
-		CHECK(joiner.CatchUp(baseline));  // nothing waits for good
-		const auto missed = joiner.Missed(baseline);
-		missedNow += missed.size();
-		forced += joiner.forced.size();
-		for (const auto& [q, s] : missed) {
-			std::printf("setter %08X: %08X %u missed (forced %zu)\n", quest, q, s, joiner.forced.size());
+		for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+			const auto host = Host(stages, group, seed);
+			const auto baseline = Baseline(host, quest);
+			played += baseline.size();
+			Joiner before{ false };  // by the order the stages came alone, as before
+			CHECK(before.CatchUp(baseline));
+			missedBefore += before.Missed(baseline).size();
+			Joiner joiner;
+			CHECK(joiner.CatchUp(baseline));  // nothing waits for good
+			const auto missed = joiner.Missed(baseline);
+			if (!missed.empty() || !joiner.forced.empty()) {
+				std::printf("setter %08X seed %u: %zu missed (first %08X %u), %zu forced\n", quest, seed, missed.size(), missed.empty() ? 0u : missed.front().first,
+					missed.empty() ? 0u : static_cast<unsigned>(missed.front().second), joiner.forced.size());
+			}
+			missedNow += missed.size();
+			forced += joiner.forced.size();
 		}
 	}
-	std::printf("setters %zu missed before %zu now %zu forced %zu\n", setters, missedBefore, missedNow, forced);
+	std::printf("catch-up order: %zu setters, %zu stages, missed before %zu, now %zu, forced %zu\n", setters, played, missedBefore, missedNow, forced);
+	CHECK(setters > 100);
+	CHECK(missedBefore > 0);  // the fault the rule is for
+	CHECK(missedNow == 0);
+	CHECK(forced == 0);  // the host's own order is always one way through
+}
+
+TEST("catch-up order: two quests that each wait on the other don't wait for good, and the stage that passes the fewest goes")
+{
+	// No real pair: 1's 50 sets 2's 60, past its 10 and 20; 2's 10 sets 1's 90, past its 50.
+	struct Loop
+	{
+		std::set<Stage>    done;
+		std::vector<Stage> order;
+
+		StageLog::Quest Quest(std::uint32_t) const { return StageLog::Quest::kReady; }
+		bool            Settled(std::uint32_t a_quest, std::uint16_t a_stage) const
+		{
+			return std::ranges::any_of(done, [&](const Stage& a_done) { return a_done.first == a_quest && a_done.second >= a_stage; });
+		}
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			order.emplace_back(a_quest, a_stage);
+			done.emplace(a_quest, a_stage);
+			ForTargets(a_quest, a_stage, [&](std::uint32_t a_to, std::uint16_t a_toStage) { done.emplace(a_to, a_toStage); });
+			return StageLog::Set::kSet;
+		}
+		Clock::duration Hold(std::uint32_t, std::uint16_t) const { return Clock::duration::zero(); }
+		bool            SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) const { return (a_quest == 1 && a_stage == 50) || (a_quest == 2 && a_stage == 10); }
+		template <class Fn>
+		void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn) const
+		{
+			if (a_quest == 1 && a_stage == 50) {
+				a_fn(2u, static_cast<std::uint16_t>(60));
+			} else if (a_quest == 2 && a_stage == 10) {
+				a_fn(1u, static_cast<std::uint16_t>(90));
+			}
+		}
+	};
+	Loop            loop;
+	StageLog::Queue queue;
+	queue.Add(1, 50);
+	queue.Add(2, 10);
+	queue.Add(2, 20);
+	std::size_t forced = 0;
+	auto        now = Clock::time_point{} + 1h;
+	for (int poll = 0; poll < 100 && queue.Size() > 0; ++poll, now += 500ms) {
+		queue.Poll(now, loop);
+		forced += queue.Forced().size();
+	}
+	CHECK(queue.Size() == 0);
+	CHECK(forced == 1);
+	REQUIRE(!loop.order.empty());
+	CHECK((loop.order.front() == Stage{ 2, 10 }));  // passes one, the other would pass two
+	CHECK(loop.done.contains({ 2, 20 }));
 }
