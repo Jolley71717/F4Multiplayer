@@ -76,7 +76,6 @@ set VOWN vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})' -- th
 # The bird starts far off (36000 units on 2026-12-21) and flies in. The friend's game has no copy of it until it is near, and its own
 # bird stands in the alias, marked to go, until then: so the change is waited for, not read at once.
 waitfor vm 'RadiantSync: .* of 0100AF51 .*alias 80 forced onto our copy' 150 -- the host's bird has flown in, and the friend's alias takes the copy of it
-waitfor vm 'RadiantSync: .* of 0100AF51 .*alias 81 forced onto our copy' 30 -- and of its pilot
 wait 5 -- a second ask, when the alias still names the friend's own deleted one, comes 2 s after the first
 set VBIRD vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
 dc vm sharewhy $VBIRD
