@@ -4327,6 +4327,11 @@ namespace QuestSync
 		PlacedScenes::Rebaseline();
 	}
 
+	bool MovementOff()
+	{
+		return MovementTaken();
+	}
+
 	std::string DriveText(RE::TESQuest* a_quest)
 	{
 		const auto file = a_quest && Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;

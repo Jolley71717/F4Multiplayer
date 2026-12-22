@@ -200,7 +200,8 @@ The commands it uses:
 - `input <userEvent> [hold=<ms>]`: a button press handed straight to the game's input receivers (the
   menus' and the player's controls) and released after the hold. `key` goes through Windows,
   DirectInput and the control map first. When a key does nothing, `input` with the same user event
-  tells a menu that ignores input from input that never got to it. `controls [context]` lists the
+  tells a menu that ignores input from input that never got to it. `controls` also says `movement=off`
+  while a quest's script has the player's movement taken. `controls [context]` lists the
   control map's input contexts and their user events and keys.
 - `syncmark [set]`: the player's synced-animation mark (on, the player gets no input) and its guard, which
   clears a mark with no synced animation behind it at each game's start. `set` turns the mark on, to make a stuck

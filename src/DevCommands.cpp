@@ -5893,8 +5893,8 @@ namespace DevCommands
 					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
 			}
 			const auto& d = controls->data;
-			return std::format("player: polling={} held={} block={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
-				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
+			return std::format("player: polling={} held={} block={} movement={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
+				held.empty() ? "none" : held, controls->blockPlayerInput, QuestSync::MovementOff() ? "off" : "on", off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
 		}
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
