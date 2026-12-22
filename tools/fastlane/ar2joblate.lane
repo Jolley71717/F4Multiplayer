@@ -51,7 +51,7 @@ wait 5
 expect game count 'QuestSync: set $JOB .*stage 100 ' == 1 -- 100 is set once, before it
 dev aliases $JOB
 expect reply ' 1 Dungeon [^|]*here=0004D135' -- the friend's place is ours
-expect reply ' 10 Dungeon_ExclBoSAndInst [^|]*here=0004D135' -- and the place of its kind
+expect reply ' 10 Dungeon_ExclBoSAndInst (?:(?! here=).)* here=0004D135' -- and the place of its kind
 expect reply ' 8 marker [^|]*here=00124330' -- the friend's place for the eyebot
 expect reply ' 9 DungeonMapMarker [^|]*here=0002C1DB' -- and the friend's mark on the map
 expect reply ' 0 questgiver [^|]*here=(?!00000000)' -- the giver is there in our game
