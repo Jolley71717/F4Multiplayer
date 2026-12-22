@@ -4091,7 +4091,11 @@ namespace QuestSync
 					}
 					continue;
 				}
-				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
+				auto msg = WithCarried(quest, stage);
+				if (std::ranges::binary_search(early, stage)) {
+					msg.playerId = Protocol::QUEST_STAGE_EARLIER;  // the friends catch up on it: not just done
+				}
+				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
 				if (const auto rule = RuleFor(id, stage); rule && a_inSession && !std::ranges::binary_search(early, stage)) {

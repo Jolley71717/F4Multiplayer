@@ -4837,7 +4837,9 @@ It also lost stages the host's player had played. Sanctuary (0005DEE4) shows its
 (the settlers join the workshop) and its 230 (Preston's talk over), which its people's lines ask for. A friend in the
 session got them only with the host's next catch-up, after a load or a new session, since a catch-up sends every stage
 done of a started quest. Now the first time the host's player has a quest started that the last catch-up lacked, all of
-its stages go, as that next catch-up would send them. Stages that move the player are left out. A quest a friend's stage
+its stages go, as that next catch-up would send them. They are reported as done earlier (Protocol::QUEST_STAGE_EARLIER), as the
+host's catch-up is, and the server relays them with no player. So a friend's game takes them as it takes the session's list,
+with the same holds, in order and ahead of the stage that started the quest, and no reward goes out for them. Stages that move the player are left out. A quest a friend's stage
 started here stays as it was. The friend's game runs each stage's script, so a scene an early stage starts begins there and
 is ended by the stage that ended it, as in any catch-up.
 

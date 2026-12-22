@@ -76,6 +76,7 @@ namespace Sim
 		std::map<std::uint16_t, std::pair<std::uint32_t, std::uint16_t>> starts;
 		std::set<std::uint16_t>                                          finishes;
 		std::set<std::uint16_t>                                          stops;
+		std::set<std::uint16_t>                                          hostile;  // stages that turn a faction on the player (StageRules::HOSTILE)
 		std::map<std::uint16_t, std::string>                             awards;
 		std::map<std::uint16_t, std::pair<std::uint32_t, std::uint32_t>> startsScene;
 		std::map<std::uint16_t, std::uint32_t>                           stopsScene;
@@ -190,6 +191,7 @@ namespace Sim
 		bool paused = false;    // a menu is open (UI::menuMode)
 		bool talking = false;   // in a conversation (DialogueMenu)
 		bool fighting = false;  // in combat
+		bool factionNear = false;  // one of the faction a hostile stage turns on the player is near (HostileHold)
 		bool opening = false;   // a new character still in Vault 111 (Story::InOpening)
 		bool story = false;     // the host shares the story (Story::Shared: the welcome's, false out of a session)
 		bool safeShared = false;  // ... and its sQuests = safe (QuestSync's SafeShared: the welcome's, false out of a session)
@@ -330,6 +332,7 @@ namespace Sim
 					continue;
 				}
 				fresh = unstarted.Take(id, std::move(fresh), now);
+				StageLog::Stages early;
 				if (a_hosting && a_inSession) {
 					if (startedHere.contains(id)) {
 						hostStarts.Know(id);
@@ -337,7 +340,10 @@ namespace Sim
 						for (const auto stage : known->second) {
 							const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
 							if (!rule || !(rule->flags & StageRules::kMoves)) {
-								StageLog::Insert(fresh, stage);
+								if (!std::ranges::binary_search(fresh, stage)) {
+									StageLog::Insert(early, stage);
+									StageLog::Insert(fresh, stage);
+								}
 							}
 						}
 					}
@@ -357,7 +363,7 @@ namespace Sim
 						++othersMemory;
 						continue;  // the memory's, whose player isn't this one: this game's copy of its scenes set it
 					}
-					outbox.Add(Protocol::Encode(Protocol::QuestStage{ id, stage }, Protocol::MessageType::kReportQuestStage), quest.story || quest.safe, quest.safe);
+					outbox.Add(Protocol::Encode(Protocol::QuestStage{ id, stage, std::ranges::binary_search(early, stage) ? Protocol::QUEST_STAGE_EARLIER : 0u }, Protocol::MessageType::kReportQuestStage), quest.story || quest.safe, quest.safe);
 					++reported;
 				}
 			}
@@ -698,7 +704,13 @@ namespace Sim
 			const bool  starting = !quest.running || (!Started(a_id, quest) && !startedHere.contains(a_id));
 			// The model's start-up stage is its 0 (Do), where the quest has one: QuestStageLayout::StartUps.
 			const auto  startUps = !quest.running && quest.stages.contains(0) ? std::vector<std::uint16_t>{ 0 } : std::vector<std::uint16_t>{};
-			const auto  judged = StageRules::Starting(StageRules::File::kFallout4, local, a_stage, startUps);
+			auto         judged = StageRules::Starting(StageRules::File::kFallout4, local, a_stage, startUps);
+			if (quest.hostile.contains(a_stage)) {
+				if (!judged) {
+					judged.emplace();
+				}
+				judged->flags |= StageRules::kHostile;
+			}
 			const auto  rule = judged ? &*judged : nullptr;
 			const auto  lock = StageRules::FindLock(StageRules::File::kFallout4, local, a_stage);
 			const auto releaseId = lock ? (a_id & 0xFF000000) | lock->releaseQuest : 0u;
@@ -710,6 +722,7 @@ namespace Sim
 			const bool unlocking = Unlocking(a_id);
 			situation.held = combatHold && !unlocking;
 			situation.opening = opening;
+			situation.factionNear = factionNear && quest.hostile.contains(a_stage);
 			if (lock) {
 				situation.releaseComing = waiting.Contains(releaseId, lock->releaseStage) || Has(releaseId, lock->releaseStage);
 			}
@@ -733,7 +746,7 @@ namespace Sim
 			}
 			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live != liveAt.end() ? live->second.playerId : 0u;
 			situation.followable = friendId != 0 && friendAt && friendAt(friendId).has_value();
-			if (rule && (rule->flags & StageRules::kMoves) && (situation.live || (situation.offered && *situation.offered < StageRules::OFFER_FOR))) {
+			if (rule && (rule->flags & (StageRules::kMoves | StageRules::kHostile)) && (situation.live || (situation.offered && *situation.offered < StageRules::OFFER_FOR))) {
 				situation.nearFriend = NearFriend(friendId);
 			}
 			// QuestSync's SOLO reads: a memory's way out, whether this player is in it (its way in done here), and its door.

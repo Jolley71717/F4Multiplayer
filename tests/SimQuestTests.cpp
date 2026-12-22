@@ -3064,3 +3064,106 @@ TEST("sim quests: a quest a friend starts doesn't bring the friends what the hos
 	CHECK((Done(bob, MIN01) == Stages{ 1000, 1010 }));
 	CHECK((Done(carol, MIN01) == Stages{ 1000, 1010 }));
 }
+
+namespace
+{
+	// The host does the quest's first two stages long before its third starts it, with Bob in the session and Carol joining after.
+	// Bob's game must then stand where Carol's does, whose stages are a catch-up from the session's list.
+	void EarlyStages(Session& a_session, Client& bob, Client& carol, std::uint32_t a_id, const Quest& a_quest)
+	{
+		auto& host = a_session.Host();
+		for (const auto player : { &host, &bob, &carol }) {
+			player->GiveQuest(a_id, a_quest);
+		}
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(a_session);
+		auto it = a_quest.stages.begin();
+		host.Stage(a_id, *it++);
+		host.Stage(a_id, *it++);
+		a_session.PlayFor(90s);
+		CHECK(Done(bob, a_id).empty());
+		host.Stage(a_id, *it);
+		a_session.PlayFor(20s);
+		REQUIRE(carol.Join());
+		a_session.PlayFor(20s);
+	}
+
+	Quest EarlyQuest(std::initializer_list<std::uint16_t> a_stages)
+	{
+		auto quest = NotStarted(a_stages);
+		quest.running = true;
+		quest.quiet = { *a_stages.begin(), *(a_stages.begin() + 1) };
+		return quest;
+	}
+}
+
+TEST("sim quests: an early stage that takes something from the player is never set in a friend's game, there from the start or late")
+{
+	Session s;
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	constexpr std::uint32_t V81_03 = 0x00033527;  // its 3 takes caps or items (StageRules: kPays)
+	EarlyStages(s, bob, carol, V81_03, EarlyQuest({ 3, 20, 30 }));
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, V81_03) == std::vector<std::uint16_t>{ 20, 30 }));
+		CHECK(player->Quests().paid == 0);
+	}
+	CHECK(s.Host().Quests().paid == 1);
+}
+
+TEST("sim quests: an early stage that turns a faction on the player waits while any of it is near, though the host stands right there")
+{
+	Session s;
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	auto    quest = EarlyQuest({ 5, 10, 20 });
+	quest.hostile = { 10 };
+	bob.Quests().factionNear = true;
+	carol.Quests().factionNear = true;
+	EarlyStages(s, bob, carol, SIDE2, quest);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Done(*player, SIDE2) == Stages{ 5 }));  // the quest waits with it
+		player->Quests().factionNear = false;
+	}
+	s.PlayFor(20s);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, SIDE2) == std::vector<std::uint16_t>{ 5, 10, 20 }));
+	}
+}
+
+TEST("sim quests: an early stage that ends the quest leaves a friend in the session where a catch-up leaves a late one")
+{
+	Session s;
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	auto    quest = EarlyQuest({ 5, 10, 20 });
+	quest.stops = { 10 };  // the quest failed, and the host took it up again at 20
+	EarlyStages(s, bob, carol, SIDE2, quest);
+	CHECK(Order(bob, SIDE2) == Order(carol, SIDE2));
+	CHECK(bob.Quests().Of(SIDE2).running == carol.Quests().Of(SIDE2).running);
+	CHECK(bob.Quests().WaitingCount() == carol.Quests().WaitingCount());
+	CHECK((Order(bob, SIDE2) == std::vector<std::uint16_t>{ 5, 10 }));  // not started over
+}
+
+TEST("sim quests: a quest that only ran in the background, which the host never took up, reaches nobody, a late friend neither")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(SIDE2, EarlyQuest({ 5, 10, 20 }));
+	}
+	host.Stage(SIDE2, 5);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(SIDE2, 10);
+	s.PlayFor(3min);
+	REQUIRE(carol.Join());
+	s.PlayFor(20s);
+	CHECK(Done(bob, SIDE2).empty());
+	CHECK(Done(carol, SIDE2).empty());
+	CHECK(host.Quests().reported == 0);
+}
