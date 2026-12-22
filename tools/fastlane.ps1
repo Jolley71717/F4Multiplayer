@@ -426,6 +426,29 @@ try {
 		$vars['HASH'] = '2C42CB18'; $vars['X'] = '-80352'; $vars['Y'] = '89600'; $vars['Z'] = '7790'; $vars['CELL'] = '0'; $vars['WS'] = '0000003C'
 	}
 
+	# The buttons of the game's multiplayer menu, as `mpmenu` says them; one of them pressed by its label, waited for up to 8 s.
+	function Get-MenuButtons { if ((Dev 'mpmenu') -match "buttons='(.*)' body='") { return , $Matches[1].Split('|') }; return , @() }
+	function Push-MenuButton([string]$label) {
+		for ($try = 0; $try -lt 16; $try++) {
+			$labels = Get-MenuButtons
+			for ($i = 0; $i -lt $labels.Count; $i++) {
+				if ($labels[$i] -match $label) { [void](Dev "mpmenu press $i"); Start-Sleep -Milliseconds 800; return $true }
+			}
+			Start-Sleep -Milliseconds 500
+		}
+		return $false
+	}
+	# A game that hosts asks its player before anyone who joins by address gets in. For a bot of this lane that is answered in the
+	# game's own menu, as tools/rig does it. Only the row with that bot's name is pressed: anyone else who waits goes on waiting.
+	function Approve-Bot([string]$name) {
+		[void](Dev 'mpmenu close'); Start-Sleep -Milliseconds 500
+		[void](Dev 'mpmenu panel'); Start-Sleep -Milliseconds 800
+		$n = [regex]::Escape($name)
+		$ok = (Push-MenuButton '^Host controls$') -and (Push-MenuButton '^Waiting to join: [0-9]+$') -and (Push-MenuButton "^$n`$") -and (Push-MenuButton "^Let $n in`$")
+		[void](Dev 'mpmenu close')
+		return $ok
+	}
+
 	# Each source's text since the lane began, as lines.
 	function Lines-Of([string]$src) {
 		if ($src -eq 'server') { $text = Read-Text $serverLog }
@@ -503,9 +526,20 @@ try {
 				$argv += $given
 				if ($bots[$name] -and -not $bots[$name].Run.Process.HasExited) { $bots[$name].Run.Close() }
 				$log = Join-Path $logDir "bot-$name.log"
+				$logFrom = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
 				$bots[$name] = [pscustomobject]@{ Run = [FastLaneChild]::Start($botExe, (($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '), $log); Log = $log }
 				$windowFrom["bot:$name"] = 0; $cursor["bot:$name"] = 0
 				Write-Host "        bot $name`: F4MPBot $($argv -join ' ')"
+				if ($gameHosts -and $gameUp) {
+					$deadline = (Get-Date).AddSeconds(45); $in = $false; $next = (Get-Date).AddSeconds(1)
+					while (-not $in -and (Get-Date) -lt $deadline -and -not $bots[$name].Run.Process.HasExited) {
+						if ((Get-Date) -ge $next) { [void](Approve-Bot $name); $next = (Get-Date).AddSeconds(8) }
+						Start-Sleep -Milliseconds 500
+						$in = (Read-Text $log $logFrom) -match '(?m)^welcomed as player '
+					}
+					if ($in) { Write-Host "        bot $name is in the session" }
+					else { Say 'FAIL' "bot $name gets into the game's session" "$(((Read-Text $log $logFrom).Trim() -split '\r?\n')[-1])"; $stopped = "the bot isn't in the session" }
+				}
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]
