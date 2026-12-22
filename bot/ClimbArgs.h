@@ -5,12 +5,13 @@
 //
 //   --climb IN:STAY          with --frame and --frame-kit: stands off the frame, walks up to it, gets in IN seconds after it
 //                            was welcomed, stays in it STAY seconds, gets out and stands by it
-//   --climb-gun HEX          this gun in hand and drawn, from the start
-//   --climb-grenade HEX      this grenade equipped a second before it gets in
+//   --climb-gun HEX          this gun in hand, holstered
+//   --climb-drawn 1          ... or drawn
+//   --climb-grenade HEX      this grenade equipped just before it gets in, so told with the frame's pieces
 //
 // What is told, in which order and when, is a real game's, read in its code (Party::SampleStatus, Session's gear check,
-// NpcSync::ShareMade, Spawns' kits) and timed by two real climbs in and out, each game's log beside the other's. A gun
-// drawn stays drawn: a real friend's was, and their climb began 0.2 s after their E.
+// NpcSync::ShareMade, Spawns' kits) and timed by two real climbs in and out, each game's log beside the other's. The gear
+// comes a moment before the status: it is told at once, the status at most every quarter second (STATUS_MIN_GAP).
 
 #include "FrameArgs.h"
 #include "Protocol.h"
@@ -40,6 +41,7 @@ namespace ClimbArgs
 	{
 		std::uint32_t gun = 0;
 		std::uint32_t grenade = 0;
+		bool          drawn = false;
 	};
 	inline constexpr std::uint32_t VAULT_SUIT = 0x0001EED7;
 	inline constexpr std::uint32_t PIP_BOY = 0x00021B3B;
@@ -87,8 +89,7 @@ namespace ClimbArgs
 	enum class Tell
 	{
 		kGear,          // what it has on, at the start
-		kGrenade,       // the grenade too
-		kGearEntering,  // the frame's pieces too: told at once as the climb begins (Equipment::AddEnteredPieces)
+		kGearEntering,  // the grenade and the frame's pieces too: told at once as the climb begins (Equipment::AddEnteredPieces)
 		kIn,            // status: in power armor, the frame's base (no reference: every game has another), as the climb begins
 		kKitEmpty,      // the frame's kit with no pieces: they are on the player
 		kFrameGone,     // the frame let go of: worn, it is no spawn
@@ -106,6 +107,7 @@ namespace ClimbArgs
 		Tell tell;
 	};
 
+	inline constexpr Ms STATUS_AFTER{ 150 };  // the gear with the pieces, then the status
 	inline constexpr Ms CLIMB_IN{ 8600 };   // from the first status that says so to being in it
 	inline constexpr Ms CLIMB_OUT{ 3450 };  // from the exit's begin to the first status that says out
 
@@ -118,17 +120,14 @@ namespace ClimbArgs
 		return InAt(a_plan) + CLIMB_IN + std::chrono::seconds(a_plan.stay);
 	}
 
-	inline std::vector<Step> Script(const Plan& a_plan, bool a_grenade)
+	inline std::vector<Step> Script(const Plan& a_plan)
 	{
 		const auto        in = InAt(a_plan);
 		const auto        out = OutAt(a_plan);
 		std::vector<Step> steps{ { Ms{ 0 }, Tell::kGear } };
-		if (a_grenade) {
-			steps.push_back({ in - Ms{ 1000 }, Tell::kGrenade });
-		}
 		steps.insert(steps.end(), {
 									  { in, Tell::kGearEntering },
-									  { in, Tell::kIn },
+									  { in + STATUS_AFTER, Tell::kIn },
 									  { in + Ms{ 8450 }, Tell::kKitEmpty },
 									  { in + Ms{ 8580 }, Tell::kFrameGone },
 									  { in + Ms{ 9150 }, Tell::kGearIn },

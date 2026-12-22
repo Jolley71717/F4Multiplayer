@@ -26,7 +26,7 @@
 //           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
 //                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
 //                               ITEM is a base in hex or core:HEX; FrameArgs.h)
-//           [--climb IN:STAY [--climb-gun HEX] [--climb-grenade HEX]]  (with --frame and --frame-kit: gets into that frame
+//           [--climb IN:STAY [--climb-gun HEX [--climb-drawn 1]] [--climb-grenade HEX]]  (with --frame and --frame-kit: gets into that frame
 //                               IN seconds after the welcome and out STAY seconds later, telling what a game tells;
 //                               ClimbArgs.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
@@ -355,6 +355,8 @@ int main(int argc, char* argv[])
 			const auto item = ClimbArgs::ParseItem(value);
 			ok = item.has_value();
 			(key == "--climb-gun" ? climbGear.gun : climbGear.grenade) = item.value_or(0);
+		} else if (key == "--climb-drawn") {
+			climbGear.drawn = value == "1";
 		} else if (key == "--replay-loop") {
 			replayLoop = value == "1";
 		} else if (key == "--replay-offset") {
@@ -368,8 +370,8 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	if ((climb && (!frame || !frameKit || frameKitLater || !replay.empty() || ownRef || shootWeapon)) || (!climb && (climbGear.gun || climbGear.grenade))) {
-		std::cerr << "--climb wants --frame and --frame-kit, and none of --frame-kit-later, --replay, --own and --shoot; --climb-gun and --climb-grenade want --climb\n";
+	if ((climb && (!frame || !frameKit || frameKitLater || !replay.empty() || ownRef || shootWeapon)) || (!climb && (climbGear.gun || climbGear.grenade || climbGear.drawn))) {
+		std::cerr << "--climb wants --frame and --frame-kit, and none of --frame-kit-later, --replay, --own and --shoot; the other --climb- flags want --climb\n";
 		return 2;
 	}
 
@@ -439,7 +441,7 @@ int main(int argc, char* argv[])
 							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
 							if (climb) {
 								climbStatus = { 0, 0x0001F228, cell, static_cast<std::uint8_t>(statusHealth), 7 };
-								climbSteps = ClimbArgs::Script(*climb, climbGear.grenade != 0);
+								climbSteps = ClimbArgs::Script(*climb);
 								climbFrom = climbStatusAt = climbFrameAt = Clock::now();
 							}
 							if (reviveTarget) {
@@ -742,7 +744,6 @@ int main(int argc, char* argv[])
 				};
 				switch (tell) {
 				case Tell::kGear:
-				case Tell::kGrenade:
 				case Tell::kGearEntering:
 				case Tell::kGearIn:
 				case Tell::kGearOut:
@@ -872,7 +873,7 @@ int main(int argc, char* argv[])
 				state.heading = 0.0f;
 				state.speed = place.walking ? ClimbArgs::WALK : 0.0f;
 				state.moveMode = place.walking ? 0x41 : 0;
-				state.flags = climbGear.gun ? Protocol::kWeaponDrawn : Protocol::kNone;
+				state.flags = climbGear.drawn ? Protocol::kWeaponDrawn : Protocol::kNone;
 			}
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
 			if (timeHour >= 0.0f && sequence % 150 == 1) {

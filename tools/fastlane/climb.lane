@@ -40,9 +40,9 @@ expect game none 'climb into its frame \(' -- none was given up for the switch a
 expect exit bot:plain 0 -- the friend leaves
 wait until server 'server: player [0-9]+ left' 10 -- set-up: the server sees them go
 
-step armed
-bot armed --frame 0004A9C1:FFB07002 --frame-kit 00154ABD,00154ABE,00154AC0,00154AC1,00154AC2,core:00075FE4 --climb 25:8 --climb-gun 00004822 --climb-grenade 000EEBED --seconds 52
-wait until bot:armed 'frame kit sent: 6 items' 15 -- set-up: the friend shares a frame and its pieces
+step grenade
+bot grenade --frame 0004A9C1:FFB07002 --frame-kit 00154ABD,00154ABE,00154AC0,00154AC1,00154AC2,core:00075FE4 --climb 25:8 --climb-gun 00004822 --climb-grenade 000EEBED --seconds 52
+wait until bot:grenade 'frame kit sent: 6 items' 15 -- set-up: the friend shares a frame and its pieces
 need game
 dev menu MessageBoxMenu hide
 wait until game 'RemotePlayers: spawned [0-9A-F]{8} .* for player' 20 -- set-up: the friend's stand-in is placed
@@ -51,11 +51,8 @@ expect engine $WHO 3d == true 15 -- set-up: the stand-in is drawn
 expect engine $WHO pa == 7 -- set-up: out of power armor
 expect engine FFB07002 3d == true 15 -- set-up: the frame stands, drawn
 expect engine FFB07002 items == 5 5 -- set-up: with its five pieces
-wait 5
-dev equipped $WHO
-expect reply 'drawn=true.*00004822' -- set-up: its gun is drawn
-wait until game 'throwable 000EEBED on $WHO .*accepted=true' 25 -- set-up: the grenade is equipped
-wait until bot:armed 'climb: getting in' 5 -- set-up: the friend gets in a second later
+wait until bot:grenade 'climb: getting in' 25 -- set-up: the friend gets in
+wait until game 'throwable 000EEBED on $WHO .*accepted=true' 3 -- set-up: the grenade is equipped as they get in
 wait until game 'climb set up for [0-9A-F]{8} into' 5 -- the stand-in is put at the frame's entry point
 log SI game 'climb set up for ([0-9A-F]{8}) into'
 expect engine $SI sit ~ '^[234]$' 3 -- the climb in plays within 3 s
@@ -64,11 +61,45 @@ wait until game 'stand-in $SI climbed into its frame' 3 -- it got there by climb
 wait 2
 dev equipped $SI
 expect reply '00154ABD.*00154ABE.*00154AC0.*00154AC1.*00154AC2' -- in the suit's five pieces
-wait until bot:armed 'climb: getting out' 20 -- set-up: the friend gets out
+wait until bot:grenade 'climb: getting out' 20 -- set-up: the friend gets out
 expect engine $SI sit ~ '^[34]$' 5 -- the climb out plays
 expect engine $SI pa == 7 10 -- the stand-in is out of the suit
 wait until game 'stand-in $SI climbed out of its frame' 3 -- it got there by climbing
 expect engine $SI sit == 0 3 -- and stands
 expect engine FFB07002 items == 5 15 -- the frame stands there again with its pieces
+expect game none 'was stopped climbing' -- no climb was stopped half way
+expect game none 'climb into its frame \(' -- none was given up for the switch at once
+expect exit bot:grenade 0 -- the friend leaves
+wait until server 'server: player [0-9]+ left' 10 -- set-up: the server sees them go
+
+step drawn
+bot drawn --frame 0004A9C1:FFB07003 --frame-kit 00154ABD,00154ABE,00154AC0,00154AC1,00154AC2,core:00075FE4 --climb 25:8 --climb-gun 00004822 --climb-drawn 1 --climb-grenade 000EEBED --seconds 52
+wait until bot:drawn 'frame kit sent: 6 items' 15 -- set-up: the friend shares a frame and its pieces
+need game
+dev menu MessageBoxMenu hide
+wait until game 'RemotePlayers: spawned [0-9A-F]{8} .* for player' 20 -- set-up: the friend's stand-in is placed
+log WHO game 'RemotePlayers: spawned ([0-9A-F]{8}) .* for player'
+expect engine $WHO 3d == true 15 -- set-up: the stand-in is drawn
+expect engine $WHO pa == 7 -- set-up: out of power armor
+expect engine FFB07003 3d == true 15 -- set-up: the frame stands, drawn
+expect engine FFB07003 items == 5 5 -- set-up: with its five pieces
+wait 5
+dev equipped $WHO
+expect reply 'drawn=true.*00004822' -- set-up: its gun is drawn
+wait until bot:drawn 'climb: getting in' 25 -- set-up: the friend gets in
+wait until game 'climb set up for [0-9A-F]{8} into' 5 -- the stand-in is put at the frame's entry point
+log SI game 'climb set up for ([0-9A-F]{8}) into'
+expect engine $SI sit ~ '^[234]$' 3 -- the climb in plays within 3 s
+expect engine $SI pa == 2 15 -- the stand-in is in the suit within 15 s
+wait until game 'stand-in $SI climbed into its frame' 3 -- it got there by climbing
+wait 2
+dev equipped $SI
+expect reply '00154ABD.*00154ABE.*00154AC0.*00154AC1.*00154AC2' -- in the suit's five pieces
+wait until bot:drawn 'climb: getting out' 20 -- set-up: the friend gets out
+expect engine $SI sit ~ '^[34]$' 5 -- the climb out plays
+expect engine $SI pa == 7 10 -- the stand-in is out of the suit
+wait until game 'stand-in $SI climbed out of its frame' 3 -- it got there by climbing
+expect engine $SI sit == 0 3 -- and stands
+expect engine FFB07003 items == 5 15 -- the frame stands there again with its pieces
 expect game none 'was stopped climbing' -- no climb was stopped half way
 expect game none 'climb into its frame \(' -- none was given up for the switch at once
