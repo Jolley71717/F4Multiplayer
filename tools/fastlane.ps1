@@ -48,7 +48,8 @@ if (-not (Test-Path $path)) { $path = Join-Path $laneDir "$Scenario.lane" }
 if (-not (Test-Path $path)) { Write-Host "fastlane: no scenario $Scenario (looked for $path)"; exit 2 }
 
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------
-# Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok.
+# Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok. A ' opens a
+# quote only at a word's start, so an apostrophe inside a word (a title's "player's") is a letter.
 function Split-Words([string]$s) {
 	$words = New-Object System.Collections.Generic.List[string]
 	$w = ''; $q = $false; $have = $false
@@ -58,7 +59,7 @@ function Split-Words([string]$s) {
 			if ($c -eq "'") {
 				if ($i + 1 -lt $s.Length -and $s[$i + 1] -eq "'") { $w += "'"; $i++ } else { $q = $false }
 			} else { $w += $c }
-		} elseif ($c -eq "'") { $q = $true; $have = $true }
+		} elseif ($c -eq "'" -and -not $have) { $q = $true; $have = $true }
 		elseif ($c -eq ' ' -or $c -eq "`t") { if ($have) { $words.Add($w) }; $w = ''; $have = $false }
 		else { $w += $c; $have = $true }
 	}
@@ -72,7 +73,9 @@ function Split-Label([string]$s) {
 	$q = $false
 	for ($i = 0; $i -lt $s.Length; $i++) {
 		$c = $s[$i]
-		if ($c -eq "'") { $q = -not $q }
+		# as Split-Words: a quote opens only at a word's start, and '' inside one is a letter
+		if ($q -and $c -eq "'") { if ($i + 1 -lt $s.Length -and $s[$i + 1] -eq "'") { $i++ } else { $q = $false } }
+		elseif (-not $q -and $c -eq "'" -and ($i -eq 0 -or $s[$i - 1] -match '\s')) { $q = $true }
 		elseif (-not $q -and $i + 1 -lt $s.Length -and $s.Substring($i, 2) -eq '--' -and ($i -eq 0 -or $s[$i - 1] -match '\s') -and ($i + 2 -eq $s.Length -or $s[$i + 2] -match '\s')) {
 			return @($s.Substring(0, $i), $s.Substring($i + 2).Trim())
 		}
@@ -260,10 +263,14 @@ public class FastLaneChild
 '@
 }
 
-function Read-Text([string]$p) {
+# From a byte offset when given (a log's length taken earlier), so the text before it is skipped by bytes, not by
+# characters: a cut by characters went past the lines written while the game joined whenever the log held any
+# non-ASCII text before. A file shorter than the offset (started again) is read whole.
+function Read-Text([string]$p, [long]$fromByte = 0) {
 	try {
 		$fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
-		$reader = New-Object IO.StreamReader($fs)
+		if ($fromByte -gt 0 -and $fromByte -le $fs.Length) { [void]$fs.Seek($fromByte, 'Begin') }
+		$reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
 		$text = $reader.ReadToEnd()
 		$reader.Close()
 		return $text
@@ -291,13 +298,22 @@ function Open-Dev {
 	$writer.WriteLine("auth $((Get-Content $tokenPath -Raw).Trim())")
 	if ($reader.ReadLine() -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
 	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
+	$script:devUsed = Get-Date
 	return ''
 }
+# The channel hangs up on a client that says nothing for 15 s (src/DevChannel.cpp), as in a long wait on the server or a bot.
+# So a connection idle for 10 s is opened again before the command, never after it: a command must not run twice.
 function Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
+	if (((Get-Date) - $script:devUsed).TotalSeconds -gt 10) {
+		$script:dev.Client.Close()
+		$why = Open-Dev
+		if ($why) { return "error: $why" }
+	}
 	try {
 		$script:dev.Writer.WriteLine($command)
 		$reply = $script:dev.Reader.ReadLine()
+		$script:devUsed = Get-Date
 		if ($null -eq $reply) { return 'error: the dev channel closed' }
 		return $reply
 	} catch { return "error: the dev channel did not answer ($($_.Exception.Message))" }
@@ -395,8 +411,7 @@ try {
 		elseif ($src -eq 'game') {
 			if (-not $gameUp) { return $null }
 			[void](Dev 'log flush')
-			$text = Read-Text $gameLog
-			if ($text.Length -ge $gameLogFrom) { $text = $text.Substring([int]$gameLogFrom) }
+			$text = Read-Text $gameLog $gameLogFrom
 		} else {
 			$b = $bots[$src.Substring(4)]
 			if (-not $b) { return @() }
@@ -407,6 +422,7 @@ try {
 
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
 	$windowFrom = @{}   # each source's first line in this step's window
+	$firstStep = $true
 	$cursor = @{}       # each source's line after the last waitfor's find
 	$lastReply = $null  # $null after a dc that was skipped
 	$stopped = ''
@@ -417,9 +433,11 @@ try {
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
-				$windowFrom[$src] = if ($ls) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
+				# The first step's window holds the join too: what the server and the game wrote as the game joined.
+				$windowFrom[$src] = if ($ls -and -not $firstStep) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
 				$cursor[$src] = $windowFrom[$src]
 			}
+			$firstStep = $false
 			continue
 		}
 		if ($stopped) { continue }
@@ -456,7 +474,7 @@ try {
 			}
 			'bot' {
 				$name = $t[1]
-				$given = $t[2..($t.Count - 1)]
+				$given = @($t | Select-Object -Skip 2)  # not $t[2..1]: with no flags that range counts down and gives the name again
 				$defaults = [ordered]@{ '--server' = "127.0.0.1:$Port"; '--name' = $name; '--content-hash' = $vars['HASH']; '--seconds' = '300';
 					'--cell' = $vars['CELL']; '--worldspace' = $vars['WS']; '--x' = $vars['X']; '--y' = $vars['Y']; '--z' = $vars['Z'] }
 				$argv = @()
@@ -564,7 +582,8 @@ try {
 					}
 				} else {
 					$src = $t[1]
-					$ls = @(Lines-Of $src | Select-Object -Skip $windowFrom[$src])
+					$all = Lines-Of $src  # held first: piped as it comes it is one object (an array), and a -Skip drops the whole of it
+					$ls = @($all | Select-Object -Skip $windowFrom[$src])
 					$n = @($ls | Where-Object { $_ -match $t[3] }).Count
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
 					switch ($t[2]) {

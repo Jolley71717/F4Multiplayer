@@ -65,7 +65,23 @@ namespace InertShots
 		std::uint32_t              aliveLogged = 0;
 		std::atomic<std::uint32_t> unownedLogged{ 0 };
 		std::atomic<std::uint32_t> leftLogged{ 0 };
+		std::atomic<std::uint32_t> causedWatched{ 0 };  // launches by no actor for our player (its actor cause) that armed the shot watch
+		std::atomic<std::uint32_t> causedLogged{ 0 };
 		std::uint32_t              expectLogged = 0;
+
+		// Whether a launch by no actor is our player's shot by its actor cause (InertShot::WatchesCausedLaunch: the
+		// Minutemen's artillery shell, whose shooter's script names Game.GetPlayer()). The shooter's GetActorCause (slot
+		// 102, +562C60, ID 2202634) is what Projectile::Launch (+E421E0) reads for the projectile; its first word is the
+		// actor's handle (InertShot::ActorCauseLayout). Any thread: Launch runs on the script threads too.
+		bool CausedByOurPlayer(RE::TESObjectREFR* a_shooter, bool a_shooterIsActor, bool a_goesOff)
+		{
+			if (!a_shooter || a_shooterIsActor || !a_goesOff) {
+				return false;
+			}
+			const auto cause = reinterpret_cast<const InertShot::ActorCauseLayout*>(a_shooter->GetActorCause());
+			auto       player = RE::PlayerCharacter::GetPlayerHandle();
+			return cause && InertShot::WatchesCausedLaunch(a_shooterIsActor, a_goesOff, cause->actor, player ? player.get_handle() : 0u);
+		}
 
 		using Clock = std::chrono::steady_clock;
 
@@ -411,7 +427,17 @@ namespace InertShots
 				return result;
 			}
 			if (!puppets && !spawned) {
-				if (InertShot::GoesOff(base->data.flags, base->data.explosionType != nullptr) && leftLogged++ < 30) {
+				const bool goesOff = InertShot::GoesOff(base->data.flags, base->data.explosionType != nullptr);
+				if (CausedByOurPlayer(shooter, actor != nullptr, goesOff)) {
+					// A script's shot for our player (GitHub #1065): its blast is ours, looked for as a shell of ours is.
+					WeaponFire::ArmShotWatch();
+					causedWatched.fetch_add(1, std::memory_order_relaxed);
+					if (causedLogged.fetch_add(1) < 20) {
+						REX::INFO("InertShots: a launch of {:08X} by {:08X} (no actor) for our player (its actor cause): the shot watch is armed, so its blast is reported",
+							base->GetFormID(), shooter->GetFormID());
+					}
+				}
+				if (goesOff && leftLogged++ < 30) {
 					REX::INFO("InertShots: a launch of {:08X} (goes off) left to the engine: shooter {}{}", base->GetFormID(), shooter ? std::format("{:08X}", shooter->GetFormID()) : "none",
 						actor ? (actor == RE::PlayerCharacter::GetSingleton() ? " (our player)" : " (an actor)") : shooter ? " (no actor)" : "");
 				}
@@ -1163,10 +1189,10 @@ namespace InertShots
 			std::scoped_lock l{ liveLock };
 			flying = live.size();
 		}
-		return std::format("inert={}/{} trails={} trailTracers={} inertRefused={} inertCopies={} inertOffMain={} inertLive={} inertEnded={}/{} inertHanded={} inertDropped={} inertRefusedFull={} inertSpawned={} standInsAimed={} trailsDirect={} trailsDirectNone={} trailsDirectRefused={} shotAims={} sentRecords={} sentRecordsLeft={} sentCopies={}/{} sentCopiesFull={} trailPassThrough={} neutralLaunched={} neutralListed={} neutralListFull={} neutralPassThrough={}", swapped.load(), launches.load(), trails.load(), trailsTraced.load(), refused.load(), made, offMain.load(),
+		return std::format("inert={}/{} trails={} trailTracers={} inertRefused={} inertCopies={} inertOffMain={} inertLive={} inertEnded={}/{} inertHanded={} inertDropped={} inertRefusedFull={} inertSpawned={} standInsAimed={} trailsDirect={} trailsDirectNone={} trailsDirectRefused={} shotAims={} sentRecords={} sentRecordsLeft={} sentCopies={}/{} sentCopiesFull={} trailPassThrough={} neutralLaunched={} neutralListed={} neutralListFull={} neutralPassThrough={} causedWatched={}", swapped.load(), launches.load(), trails.load(), trailsTraced.load(), refused.load(), made, offMain.load(),
 			flying, endedStale, endedForSave, handedToLoad, dropped, refusedFull.load(), spawnedSwapped.load(), standInsAimed.load(), trailsDirect.load(), trailsDirectNone.load(), directRefused.load(), shotAims.load(), sentRecords.load(), sentRecordsLeft.load(),
 			forSent, InertShot::MAX_SENT_COPIES, sentCopiesFull.load(), impactsInstalled ? std::to_string(passedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"),
 			neutralLaunched.load(std::memory_order_relaxed), flyingListed.load(std::memory_order_relaxed), flyingEvicted.load(std::memory_order_relaxed),
-			impactsInstalled ? std::to_string(flyingPassedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"));
+			impactsInstalled ? std::to_string(flyingPassedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"), causedWatched.load(std::memory_order_relaxed));
 	}
 }

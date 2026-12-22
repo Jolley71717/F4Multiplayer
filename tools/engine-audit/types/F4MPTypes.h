@@ -367,6 +367,25 @@ namespace RE
 	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
 	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
 
+	// ActorCause, the counted structure that names who a projectile or an explosion is for (Projectile::actorCause +1A0,
+	// Explosion::actorCause +5A0; a reference's own through ExtraActorCause, read by TESObjectREFR's GetActorCause, slot
+	// 102, +562C60, ID 2202634). No RTTI, and CommonLibF4 only declares the class, so the entry has a name of ours.
+	// Projectile::Launch (+E421E0, ID 2236958) gives the projectile its shooter's, or makes one of an actor shooter with
+	// none. Plugin: src/game/InertShot.h (ActorCauseLayout).
+	struct ActorCause_F4MP
+	{
+		std::uint32_t actor;     // 00 the actor's handle: its constructor (+6F7DB0, ID 2209667) writes the actor's, or the null handle
+		float         at[3];     // 04 the actor's data.location (actor +D0) when made (+6F7DB0)
+		std::uint32_t serial;    // 10 the next value of a global counter (+6F7DB0)
+		std::uint32_t refCount;  // 14 the count: its release (+6F7F80, ID 2209669) takes one off and frees it at none
+	};
+	static_assert(offsetof(ActorCause_F4MP, actor) == 0x00);
+	static_assert(offsetof(ActorCause_F4MP, at) == 0x04);
+	static_assert(offsetof(ActorCause_F4MP, serial) == 0x10);
+	static_assert(offsetof(ActorCause_F4MP, refCount) == 0x14);
+	// The size: Projectile::Launch allocates 0x18 bytes for the one it makes (+E421E0).
+	static_assert(sizeof(ActorCause_F4MP) == 0x18);
+
 	// MovementPlannerAgentWarp (RTTI, vtables +2570CF8 and its IMovementSetWarp part +2570CB8 at 0x20): an actor's warp after
 	// failed paths. 200 bytes: allocated so by its factory (+DD58B0, ID 2234673). Equipment.cpp's NoPathFailureWarp sets
 	// noFailureWarp through the IMovementSetWarp part (+0xA1 from it). For reading only.
@@ -399,4 +418,13 @@ namespace RE
 	};
 	static_assert(offsetof(BGSRefAliasFill_F4MP, refHandle) == 0x00);
 	static_assert(sizeof(BGSRefAliasFill_F4MP) == 0x18);
+
+	// Bits of Projectile::flags (0x260, a plain std::uint64_t in CommonLibF4). Only the two the HUD's mine and grenade
+	// warning tests (+9C51C0, ID 2220413). Plugin: src/game/TrapRules.h (MINE_TURNED_OFF, MINE_KILLED).
+	enum ProjectileFlags_F4MP : std::uint64_t
+	{
+		kProjectileTurnedOff = 0x200,      // set by TurnOff (vtable slot 0xD7, +E471F0, ID 2237010); cleared by +E45860 (ID 2236984)
+		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
+	};
+	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
 }
