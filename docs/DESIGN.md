@@ -2199,8 +2199,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the player's own companion and no script reads, stays each game's own. `net status`: `radiants: ...
   introsWatched= introsResent= introsSet= introsKept= introsCleared= introsReleased=`; the log says who gave the
   job, what this game held, and each clear with its reason. Not seen in a game.
-- Automatron's Rogue Robot jobs (the eight `DLC01MQPostQuestRadiant` quests but the Brotherhood's vertibird,
-  `Assault05_BOS`, still each game's own: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
+- Automatron's Rogue Robot jobs (the nine `DLC01MQPostQuestRadiant` quests: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
   radiants are: the giver's story event (Ada or the Mechanist: DLC01MQ03's StartRadiantQuest) starts one in the game
   whose player takes the job, its trigger box (TRIGGER: an RETrigger box of its kind over 5000 units from that player;
   the boxes are placed disabled) and markers picked by conditions; once it is handed out (20) the run goes to the
@@ -2245,13 +2244,21 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one that stops by itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it
   ran, removed all the same (CleanupAssault only clears the script's references to them). A friend's run at the same
   trigger or of the same quest starts here only once the stop is over (`RadiantRules::StartWaits`), and only then is
-  `DLC01PlayerOnRadiant` set back to 0, unless another job holds it (the Brotherhood's vertibird job too, which sets
-  and clears it from the same triggers), or no job would roll at that trigger, or at all, again. Never started again
+  `DLC01PlayerOnRadiant` set back to 0, unless another job of the family holds it, or no job would roll at that
+  trigger, or at all, again. Never started again
   by this game (NOT_RESTARTED: only the giver's event rolls them). Sharing tables changed, not the protocol or the save.
   `net status`: `radiants: ... triggerYields= triggerKept= triggerStops= triggerStopped= triggerRearms=
   triggerSwept= onRadiantCleared= ownersHeld= ownersHeldNow= ownersSet= ownersOwed= ownersReleased= ownersLate=
   ownersAdopted= ownersRepaired= triggerRebooked= triggerStoppedDirect= triggerGivenUp= triggerRearmedDirect=`. Tested by unit
   tests, and on the rig (tools/rig/repro/rogue-robot.sh, an assault at Drumlin Diner, 2026-11-28): the friend starts and follows the owner's run, the count +1 in each game, the owner's 40 held, a rescued settler's copy offers nothing in the friend's game; the clash steps met only a scene artifact (both players at one box), so the give-way itself is seen in unit tests only.
+  The Brotherhood's assault (`Assault05_BOS`) joined the family later: its start also makes a vertibird, its pilot and
+  gunner and two soldiers at a start marker (all disabled); its 30 enables the bird and starts its flight scene, which
+  sets 15 (the passengers enabled) and 16; its 40 sends the bird home. No player rides it (High Ground's, RRR11, where
+  one does, stays left alone), so the bird and crew are the owner's as its soldiers are (`Entry::spawned`): a friend's
+  own bird and crew, made by its start of the run, are removed once they load as any followed run's own actors are
+  (one its own flight scene flies in too), and a copy's AI is off, so no flight scene there flies the owner's bird. Its 15 and 16 are the owner's flight's (`UNTAKEN` and `OWNER_STAGES`), so a friend's game never sets out
+  its own passengers for the owner's flight, nor the owner's early for its own. Its 40 is held (kEach) and its 20 taken
+  after its 30 (SETS_AFTER), as the other assaults'. Not seen in a game.
 - Fly Fishing (FFDiamondCity05, a misc quest that runs once; Diamond City's giver hands it out) is shared by its run
   as the spawned radiants are: its Dungeon is picked by conditions in the game whose player took it, the bloatfly is
   made at that dungeon's edge marker as it starts (Entry::spawned: the owner's stands in every game, a friend's own
@@ -2512,7 +2519,8 @@ WorkshopSynthAttackScript, which extends WorkshopAttackScript with the same stag
 settlement's infiltrator settlers, an alias filled by conditions, into their Synths collection and their 20 turns them
 hostile, so a mirror, defused before its 20, leaves them settlers and never removes them: they weren't made by its
 aliases), Far Harbor's trappers, Automatron's four robot and rust-devil attacks and
-Nuka-World's six on the raider outposts (the Minutemen's and the Brotherhood's), all WorkshopAttackScript and REScript
+Nuka-World's six on the raider outposts (the Minutemen's and the Brotherhood's), Wasteland Workshop's eleven (the same event
+under a branch of its own, rolled where a settlement's cages lure their kind), all WorkshopAttackScript and REScript
 with the same aliases and stages (read off their files, none overriding the script's start and done stages;
 AttackBook::ATTACKS names each by its file and ID there). Stage 10 starts a 24 game-hour timer; its end begins the attack
 (stage 20: the created Attackers are enabled, and with the settlement unloaded and the player's, the "under attack"
@@ -7953,9 +7961,15 @@ player's current companion, or not what the host's own workshop mode offers Comm
 roster's test: a turret, a brahmin or anything else linked to the workbench is never handed to the script) (`no_such_settler`);
 the piece is unknown, not linked to that workbench, the workbench itself, an
 actor or a friend's copy (`no_such_piece`); the piece is neither a bed nor something a settler works at (`not_assignable`: the
-bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own two tests). With nothing wrong the host's game
-runs the workshop's script through the console (`cqf WorkshopParent "WorkshopParentScript.AssignActorToObjectPUBLIC" <settler>
-<piece>`), marks the settler as one its player dealt with (so its game runs it), and answers applied with the piece. The script
+bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own two tests), or the piece's own script would
+turn it down (also `not_assignable`): no WorkshopObjectScript bound (the script's assignment takes no other piece), its
+`workshopID` still -1 (AssignActorToObject leaves such a piece alone and says nothing), or its `bAllowPlayerAssignment` off, as
+the game's own command checks (WorkshopObjectScript.ActivatedByWorkshopActor; the data turns it off on a few pieces: Mama
+Murphy's chair, the stores' counters, the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
+Workshop's). With nothing wrong the host's game runs the workshop's script through the console (`cqf WorkshopParent
+"WorkshopParentScript.AssignActorToObjectPUBLIC" <settler> <piece>`), starts the settler's "just assigned" state as the game's
+own command does (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its 120-second timer, the package
+looked at again), marks the settler as one its player dealt with (so its game runs it), and answers applied with the piece. The script
 reports nothing back: a refusal inside the script (a settler it won't move, a job it can't hold) reads as applied, and the friend
 sees the settler not go. `wsmode hold` (the dev hold on answers) is not honoured for settlers. Each request served runs a
 workshop script, so the host's game serves a friend's settler requests at most four at once and two a second after

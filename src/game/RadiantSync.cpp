@@ -1352,8 +1352,7 @@ namespace RadiantSync
 		// in a session (every actor their aliases made removed first), again while it still runs, by the console out of one
 		// or when the booked stop never comes. Kept until the quest has actually stopped (or the stop is given up): never
 		// handed out (Begin), never judged at its trigger, and a friend's run at the same trigger or of the same quest waits
-		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family (or the
-		// Brotherhood's) holds it.
+		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family holds it.
 		struct TriggerStop
 		{
 			std::uint32_t                    quest = 0;
@@ -1407,7 +1406,7 @@ namespace RadiantSync
 			triggerStops.push_back(std::move(stop));
 		}
 
-		// Whether a run of the family (or the Brotherhood's) other than a_except holds DLC01PlayerOnRadiant here
+		// Whether a run of the family other than a_except holds DLC01PlayerOnRadiant here
 		// (RadiantRules::HoldsOnRadiant, SetsOnRadiant).
 		bool OtherHoldsOnRadiant(std::uint32_t a_except);
 
@@ -2872,8 +2871,8 @@ namespace RadiantSync
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
 				return a_id != a_except && quest && (quest->data.flags & QUEST_RUNNING) && !StoppingTriggered(a_id) && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
 			};
-			// The Brotherhood's assault, each game's own (not in RADIANTS): in DLCRobot.esm, as a_except is.
-			return std::ranges::any_of(TriggeredHere(), holding) || holding((a_except & 0xFF000000u) | RadiantRules::ON_RADIANT_BOS);
+			// The Brotherhood's assault is one of the family (TRIGGERED) since it is shared by its run.
+			return std::ranges::any_of(TriggeredHere(), holding);
 		}
 
 		// Preston's attacks of the host's runs shared here, held back every poll (RadiantRules::HoldsAttack: the script may

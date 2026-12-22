@@ -55,6 +55,11 @@ early can run it and say whether it holds. In this order:
 4. `gh release create vX.Y.Z-rcN dist/out/F4Multiplayer-X.Y.Z-rcN.zip --prerelease --title X.Y.Z-rcN
    --notes-file dist/RELEASE-X.Y.Z-rcN.md`.
 
+A published release can't be changed (GitHub's release immutability, on since 2026-12-21, rcs included): its files and its tag
+are fixed, and a tag name can't be used again. So check the zips before `gh release create`, give it every file in that one
+command, and never `gh release upload` afterwards. An rc that turns out bad is followed by the next rcN, never replaced. The
+notes can still be edited.
+
 Gate for an rc, every time, on the packaged zip installed on both machines (not a plain build DLL):
 
 1. the unit tests pass (`tools/package.ps1` runs them; `xmake build` builds them with everything else);
