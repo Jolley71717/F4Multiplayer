@@ -57,6 +57,7 @@ expect reply ' 9 DungeonMapMarker [^|]*here=0002C1DB' -- and the friend's mark o
 expect reply ' 0 questgiver [^|]*here=(?!00000000)' -- the giver is there in our game
 dev stages $JOB
 expect reply 'done\([0-9]+\)=([0-9]+,)*40,([0-9]+,)*100(,| )' -- both are done
+dev refinfo 00124330 -- for the log: the game has read the real marker by now, wherever our player is
 dev objectives $JOB
 expect reply '; 10 state=[2-5] ' -- the first goal is over, not open again
 expect reply '; 20 state=1 ' -- and the next one is open

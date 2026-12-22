@@ -1763,6 +1763,16 @@ namespace RadiantRules
 		std::uint32_t    ours = 0;
 	};
 
+	// The friend's fill as this game's form, for an alias that holds a_ours here. A placed reference that isn't loaded can stand in
+	// an alias and still not be found by its id: the game makes a stand-in with that id, which its list of forms leaves out until the
+	// real one is read (PlacePickRules.h). The alias holding the very id is told first, so that it is no other target.
+	template <class Resolve>
+	std::optional<std::uint32_t> TheirsHere(Kind a_kind, std::uint32_t a_form, std::uint32_t a_ours, Resolve&& a_resolve)
+	{
+		const bool sameEverywhere = a_form != 0 && a_form != Protocol::RADIANT_UNSHARED_REF && !Protocol::IsSpawnRef(a_form);
+		return sameEverywhere && a_form == a_ours ? std::optional{ a_form } : a_resolve(a_kind, a_form);
+	}
+
 	// The target that a quest's optional picks push into another alias as they fill, held the same in both games. Finch
 	// Farm's Out of the Fire (DN121) and Graygarden's Troubled Waters (DN151) each file two ways to their settlement's
 	// workbench, FoundWorkshop (its conditions: not owned yet, few jobs running) and EventWorkshop (the start's event, which
@@ -1784,7 +1794,7 @@ namespace RadiantRules
 			if (!fill || fill->form == 0) {
 				return false;
 			}
-			const std::optional<std::uint32_t> local = a_resolve(a_other.kind, fill->form);
+			const std::optional<std::uint32_t> local = TheirsHere(a_other.kind, fill->form, a_pick, a_resolve);
 			return local && *local == a_pick;
 		});
 	}
@@ -1821,10 +1831,11 @@ namespace RadiantRules
 			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced && !player;
 			std::uint32_t theirs = 0;
 			if (fill->form != 0) {
-				const std::optional<std::uint32_t> local = a_resolve(alias.kind, fill->form);
+				const std::optional<std::uint32_t> local = TheirsHere(alias.kind, fill->form, ours, a_resolve);
 				if (!local || *local == 0) {
 					if (alias.fill == Fill::kSource || alias.kind == Kind::kLoc) {
-						out.push_back({ alias.id, alias.name, true, fill->form, ours });
+						const bool wayIn = ours == 0 && OnlyAnotherWayIn(a_aliases, a_fills, alias, fill->form, a_resolve, a_here);
+						out.push_back({ alias.id, alias.name, !wayIn, fill->form, ours });
 					}
 					continue;
 				}
