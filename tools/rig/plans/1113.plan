@@ -6,7 +6,7 @@
 # Set-up by console, said so: the quest reset and started in each game with the dev channel's starts. A friend's game that
 # owns Finch Farm already, or runs too many recruitment jobs, can't start it by its conditions: RIG, not a fault of the mod.
 
-title  RadiantSync: Finch Farm's quest is shared however each player got it
+title  RadiantSync: the job at Finch Farm is shared however each player got it
 pr     1113
 cell   SanctuaryExt
 restore latest
