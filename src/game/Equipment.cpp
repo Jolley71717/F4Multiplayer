@@ -13,7 +13,7 @@
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
-#include "game/SneakKey.h"
+#include "game/InputLayers.h"
 #include "game/Puppets.h"
 #include "game/RolledGear.h"
 #include "game/SaveGuard.h"
@@ -2425,23 +2425,17 @@ namespace Equipment
 		constexpr std::string_view EXIT_LAYER{ "SwitchFromPowerArmor" };
 		constexpr std::string_view POWER_ARMOR_HUD{ "PowerArmorHUDMenu" };
 
-		// That layer's slot while something besides the manager holds it (SneakKey::LayerCounts), or none. Read under the
-		// lock the engine grows the layers with (see LayersWithActivateOff), and let go of before anything is asked of it.
+		// That layer's slot while something besides the manager holds it, or none. The layers' lock is let go of before anything
+		// is asked of the layer.
 		std::optional<std::uint32_t> HeldExitLayer()
 		{
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return std::nullopt;
-			}
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-				if (name && std::string_view{ name }.starts_with(EXIT_LAYER) && holder && SneakKey::LayerCounts(holder->refCount)) {
-					return i;
+			std::optional<std::uint32_t> held;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+				if (!held && a_layer.held && std::string_view{ a_layer.name }.starts_with(EXIT_LAYER)) {
+					held = a_layer.index;
 				}
-			}
-			return std::nullopt;
+			});
+			return held;
 		}
 	}
 
@@ -2879,20 +2873,12 @@ namespace Equipment
 		std::string LayersWithActivateOff()
 		{
 			std::string out;
-			const auto  enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return out;
-			}
-			// The engine grows the layers under this lock as a script makes one (InputEnableLayer.Create, on the VM's
-			// thread): read under it too, or the walk could read a buffer just let go.
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				if (!name || !*name || enable->layers[i].inputUserEvents.any(RE::UserEvents::USER_EVENT_FLAG::kActivate)) {
-					continue;  // a free slot, or one that leaves Activate on
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+				if (!*a_layer.name || (a_layer.user & static_cast<std::uint32_t>(RE::UserEvents::USER_EVENT_FLAG::kActivate)) != 0) {
+					return;  // a free slot, or one that leaves Activate on
 				}
-				out += std::format("{}{}'{}'", out.empty() ? "" : ",", i, name);
-			}
+				out += std::format("{}{}'{}'", out.empty() ? "" : ",", a_layer.index, a_layer.name);
+			});
 			return out;
 		}
 

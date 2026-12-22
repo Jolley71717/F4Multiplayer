@@ -557,6 +557,9 @@ loses or ignores the report leaves the item in the picker's inventory and in the
   budget too, or answer a dropped one to its sender. Repro: not on the rig (no real play reaches the limits); a server
   test as in `tests/ServerBudgetTests.cpp` ("shares: a junk flood of pickups ...") that checks what the picker's game is
   told shows it.
+  Fixed in part (server only): a pickup is no longer counted against the event budget ("budget: a pickup in a second
+  full of other events still reaches the friends"). The share and the full table still drop one, so the model still
+  violates its invariant.
 
 <!-- JoinSync and ContainerDoor: their own block, so other specs' sections merge around it. -->
 
