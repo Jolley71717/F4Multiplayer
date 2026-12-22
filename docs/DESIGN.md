@@ -4988,6 +4988,8 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
   pose for that body. The gunner's seat of a bird our own player may board is kept for our player.
 - **Held.** Seated, nothing of ours places the stand-in. When the engine's way in refuses, the controller alone holds it on the
   node in its standing pose. With no bird or no seat it is not drawn, never left walking in the air.
+- **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's
+  form ID again. A seating that does not take gives back the hold, the keyword and the rested controller at once, as getting out does.
 - **One bird, not two.** A friend's bird gets no copy beside the one our player rides that stands for it, nor within 1772 units
   of another living vehicle here (`SpawnBook::VehicleWhy`: two half-diagonals of 822 and 128 to get off), and a copy that
   comes to be there goes. Withheld from 256 units farther than taken, so none comes and goes at the edge. A copy with our
