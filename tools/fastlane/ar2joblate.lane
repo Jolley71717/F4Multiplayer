@@ -27,9 +27,9 @@ log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sen
 step there
 need game
 dev refinfo 00124330
-expect reply 'base=' -- the place for the eyebot is in our game
+expect reply 'ref=00124330 .*deleted=false' -- the place for the eyebot is in our game
 dev refinfo 0002C1DB
-expect reply 'base=' -- and so is the mark on the map
+expect reply 'ref=0002C1DB .*deleted=false' -- and so is the mark on the map
 
 step late
 need game
