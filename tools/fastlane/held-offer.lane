@@ -18,6 +18,9 @@ bot friend --x 0 --y 0 --z 8000 --radius 60 --quest 000E9914:5
 wait until bot:friend 'reporting quest stage' 20 -- the friend does the stage
 wait 40
 expect game none 'offer to follow player' -- nothing is offered in the Pip-Boy
-dev menu PipboyMenu hide
+dev menu PipboyMenu force -- a plain hide only starts the arm's animation (+AE4090), and the menu opened by command stays open
+wait 2
+dev paused
+expect reply 'menuMode=0 .* pipboy=false' -- it is closed (else a fault of this lane)
 wait until game 'offer to follow player [0-9]+ into 000E9914 ' 10 -- they are asked along once it is closed
 expect game none 'not setting 000E9914 ' -- and the stage was not left out
