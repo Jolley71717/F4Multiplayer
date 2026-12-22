@@ -43,6 +43,7 @@
 #include "game/Spawns.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
+#include "game/StageTargets.h"
 #include "game/Story.h"
 #include "game/WorkshopObjectives.h"
 #include "game/WorldSync.h"
@@ -3133,6 +3134,21 @@ namespace QuestSync
 				const auto file = FileOf(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest));
 				return file && StageRules::SetsAnother(*file, a_quest & 0x00FFFFFF, a_stage);
 			}
+			// The stages of other quests it sets (StageTargets), by their form IDs here; not those of an add-on that isn't installed.
+			template <class Fn>
+			void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn) const
+			{
+				const auto file = FileOf(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest));
+				const auto handler = file ? RE::TESDataHandler::GetSingleton() : nullptr;
+				if (!handler) {
+					return;
+				}
+				for (const auto& row : StageTargets::Of(static_cast<std::uint8_t>(*file), a_quest & 0x00FFFFFF, a_stage)) {
+					if (const auto to = handler->LookupForm<RE::TESQuest>(row.toQuest, StageRules::FileName(static_cast<StageRules::File>(row.toFile)))) {
+						a_fn(to->GetFormID(), row.toStage);
+					}
+				}
+			}
 		};
 
 		// An older version set only the highest stage of a friend's quest. MQ104 went straight to 1000,
@@ -3239,6 +3255,37 @@ namespace QuestSync
 					REX::INFO("QuestSync: {:08X} '{}' is completed here, and its objective {} is shown again (a stage taken after a higher one showed it): completing it",
 						quest->GetFormID(), name ? name : "", row.objective);
 					ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective));
+					++repaired;
+				}
+			}
+		}
+
+		// A quest that ran here and was stopped with a friend's stages still waiting for it (StageLog::Wait::kStopped: they wait for
+		// good, as setting one would start it over) ended before this game got as far as the session did. No play completes what it
+		// still shows, so its objectives shown here are completed. Saves made before a catch-up kept its order have Out of Time
+		// (0001CC2A) so: stopped by DialogueConcordArea's 200 with its 20 ("talk to him") shown, 30 to 88 never run. The host's
+		// catch-up comes at each join, so the next one mends it. Asked as CompleteLeftShown asks.
+		void CompleteStoppedShown(Clock::time_point a_now)
+		{
+			for (const auto& [id, wait] : waitLogged) {
+				const auto quest = wait == StageLog::Wait::kStopped && waiting.Contains(id) ? RE::TESForm::GetFormByID<RE::TESQuest>(id) : nullptr;
+				if (!quest || (quest->data.flags & QUEST_RUNNING) || !Shared(quest)) {
+					continue;
+				}
+				for (const auto objective : quest->objectives) {
+					if (!objective || static_cast<std::int8_t>(objective->state) != StageRules::OBJECTIVE_SHOWN) {
+						continue;
+					}
+					auto& asked = leftShownAsked[Key(id, static_cast<std::uint16_t>(objective->index))];
+					if (asked.tries >= LEFT_SHOWN_TRIES || (asked.tries > 0 && a_now - asked.at < LEFT_SHOWN_RETRY)) {
+						continue;
+					}
+					++asked.tries;
+					asked.at = a_now;
+					const char* name = quest->GetFullName();
+					REX::INFO("QuestSync: {:08X} '{}' was stopped here with a friend's stages still to come, and its objective {} is still shown: completing it", id, name ? name : "",
+						objective->index);
+					ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", id, objective->index));
 					++repaired;
 				}
 			}
@@ -3787,6 +3834,11 @@ namespace QuestSync
 			// waited for nor left to set.
 			std::erase_if(eventStartedFor, [&](std::uint64_t a_key) { return !waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); });
 			std::erase_if(eventStartWaits, [&](const auto& a_entry) { return !waiting.Contains(a_entry.first); });
+			// Only stages left that each pass another quest's (StageLog::Queue::Forced): the one that passes the fewest was set.
+			for (const auto& setter : waiting.Forced()) {
+				REX::INFO("QuestSync: {:08X} stage {} sets a stage of another quest past {} of its stages still waiting, and so would every other stage left: set, so none waits for good",
+					setter.quest, setter.stage, setter.passed);
+			}
 			// A stage that was to start its quest, and the quest still isn't running here: the game didn't start it (some
 			// start only where their place is loaded: Rotten Landfill's fight, Diamond City's entrance scene). The rest of
 			// its stages were dropped (StageLog::Queue); the next catch-up (a load, a rejoin) or a friend's live stage of
@@ -3909,6 +3961,7 @@ namespace QuestSync
 		}
 		// Whatever the story's setting: Sanctuary's quest is a side quest, its stages every game's.
 		if (a_inSession && report) {
+			CompleteStoppedShown(now);
 			KeepWorkshopObjectives(now);
 		}
 

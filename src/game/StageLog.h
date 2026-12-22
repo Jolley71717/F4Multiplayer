@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -310,6 +311,15 @@ namespace StageLog
 	// dropped as behind it, their scripts never run here: a friend's Out of Time caught up all at once lost the search
 	// of Sanctuary's houses (its 32 to 40) to Codsworth's 200, which sets its 50. Not the lock's quests: nothing holds
 	// them up.
+	//
+	// Not in a catch-up, though: the host's story comes quest by quest in the order the game holds its quests, so what came
+	// first there isn't what was played first, and a setter can be the oldest of all with the stages of the quest it sets
+	// still behind it. DialogueConcordArea's 5 (Out of Time's 89) and 200 (Out of Time's 200, which stops it) come before all
+	// of Out of Time's: a joiner at its 25 went to 89, then to its end, 30 to 88 dropped, "Talk to Codsworth" shown for good.
+	// So, however it came, a setter also waits while a stage it sets would pass stages still to be set of that quest
+	// (Passes; StageTargets.h), and while it does it holds up neither the starts nor the other setters: they may be what it
+	// waits for. Where only such setters are left (each would pass another's), the one that passes the fewest stages goes, the
+	// oldest of those (Forced), so nothing waits for good.
 	class Queue
 	{
 	public:
@@ -340,6 +350,16 @@ namespace StageLog
 			bool operator==(const FailedStart&) const = default;
 		};
 
+		// A setter set though it passes stages still waiting, as only such setters were left.
+		struct ForcedSetter
+		{
+			std::uint32_t quest = 0;
+			std::uint16_t stage = 0;
+			std::size_t   passed = 0;  // the waiting stages it passes
+
+			bool operator==(const ForcedSetter&) const = default;
+		};
+
 		// A stage from another player. False if it is already waiting, or the queue is full.
 		bool Add(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
@@ -357,7 +377,8 @@ namespace StageLog
 		// One poll. a_game has Quest(quest) -> Quest; Settled(quest, stage): the stage needs nothing
 		// more here (done, or the quest is already past it); Set(quest, stage) -> Set; Hold(quest,
 		// stage) -> Clock::duration: how long its script may run on once it reads done; SetsAnother(quest, stage): its
-		// script sets a stage of another quest (StageRules::SetsAnother). A ready quest's
+		// script sets a stage of another quest (StageRules::SetsAnother); ForTargets(quest, stage, fn): fn(quest, stage) for
+		// each stage of another quest it is known to set (StageTargets::Of). A ready quest's
 		// settled stages are dropped (AlreadyDone), and all of a quest that is gone. Returns the stages given up on:
 		// set, but not done TIMEOUT later. While the game is paused nothing is set, and the time since
 		// the last poll doesn't count against any hold or timeout, nor the lock's.
@@ -368,6 +389,7 @@ namespace StageLog
 			lastPoll = a_now;
 			failedStarts.clear();
 			alreadyDone.clear();
+			forced.clear();
 			if (a_paused) {
 				for (auto& [id, entry] : quests) {
 					entry.since += sinceLast;
@@ -431,16 +453,18 @@ namespace StageLog
 					it = quests.erase(it);
 					continue;
 				}
+				entry.goesOn = holding || entry.setting || (goesOn && (!entry.questWaits || entry.holdsStarts));
+				const bool setter = state == Quest::kReady && !entry.setting && !holding && !entry.stages.empty() && !Locks(id) && a_game.SetsAnother(id, entry.stages.begin()->first);
 				if (holding) {
 					pendingFrom = (std::min)(pendingFrom, entry.holdFrom);
 				}
 				// A quest whose next stage waits counts as pending only when that stage starts a quest (Set::kStartsWait): what it
 				// starts must not be started here first, nor a stage that sets another quest's overtake it.
-				if (!entry.stages.empty() && (entry.setting || (goesOn && (!entry.questWaits || entry.holdsStarts)))) {
+				if (!setter && !entry.stages.empty() && (entry.setting || (goesOn && (!entry.questWaits || entry.holdsStarts)))) {
 					pendingFrom = (std::min)(pendingFrom, First(entry));
 				}
 				if (goesOn && !entry.setting && !holding && !entry.stages.empty()) {
-					if (state == Quest::kReady && !Locks(id) && a_game.SetsAnother(id, entry.stages.begin()->first)) {
+					if (setter) {
 						setters.emplace_back(First(entry), id);
 					} else if (state == Quest::kReady) {
 						ready.emplace_back(!Locks(id), First(entry), id);
@@ -449,6 +473,27 @@ namespace StageLog
 					}
 				}
 				++it;
+			}
+
+			// The setters once every quest's stages are known: one that passes none counts among what is pending (unless its
+			// quest waits, as above), one that passes some waits for them.
+			std::vector<std::tuple<std::size_t, std::uint64_t, std::uint32_t>> passing;  // (stages passed, when its first stage came, quest)
+			std::erase_if(setters, [&](const auto& a_setter) {
+				const auto& [from, id] = a_setter;
+				const auto& entry = quests.at(id);
+				if (const auto passed = Passes(a_game, id, entry.stages.begin()->first)) {
+					passing.emplace_back(passed, from, id);
+					return true;
+				}
+				if (entry.goesOn) {
+					pendingFrom = (std::min)(pendingFrom, from);
+				}
+				return false;
+			});
+			if (pendingFrom == NONE && !passing.empty()) {
+				const auto [passed, from, id] = std::ranges::min(passing);
+				setters.emplace_back(from, id);
+				forced.push_back({ id, quests.at(id).stages.begin()->first, passed });
 			}
 
 			for (const auto& [from, id] : starts) {
@@ -557,6 +602,9 @@ namespace StageLog
 		// Calls at its 20), or the player did. Not the one being set, which reads done as it should.
 		[[nodiscard]] const std::vector<Stage>& AlreadyDone() const { return alreadyDone; }
 
+		// The setter let through at the last poll though it passes stages still waiting (Forced): at most one.
+		[[nodiscard]] const std::vector<ForcedSetter>& Forced() const { return forced; }
+
 		// Stages set and not yet done.
 		[[nodiscard]] std::size_t Setting() const
 		{
@@ -604,6 +652,7 @@ namespace StageLog
 			std::uint64_t                          holdFrom = 0;
 			bool                                   questWaits = false;   // its next stage waited at its last turn (Set::kQuestWaits, kStartsWait)
 			bool                                   holdsStarts = false;  // ... and holds the starts and the setters behind it (Set::kStartsWait)
+			bool                                   goesOn = false;       // its stages are being set, or can be (at the last poll)
 		};
 
 		struct LockState
@@ -614,6 +663,34 @@ namespace StageLog
 		};
 
 		[[nodiscard]] bool Locks(std::uint32_t a_quest) const { return lock && (a_quest == lock->quest || a_quest == lock->release); }
+
+		// How many waiting stages the other quests' stages that a_stage sets would pass: for each of them not settled here, its
+		// quest's waiting stages below it (that quest's stages only move forward), and one more for a script of that quest's
+		// that still runs. On through what those stages set in turn. Not its own quest's (waiting would bring none of them),
+		// nor those of a quest that takes none now, which may wait for good (one stopped here, one held back at its turn).
+		template <class Game>
+		std::size_t Passes(Game& a_game, std::uint32_t a_quest, std::uint16_t a_stage) const
+		{
+			std::size_t                                    passed = 0;
+			std::set<std::pair<std::uint32_t, std::uint16_t>> seen{ { a_quest, a_stage } };
+			std::vector<std::pair<std::uint32_t, std::uint16_t>> todo{ { a_quest, a_stage } };
+			while (!todo.empty()) {
+				const auto [from, stage] = todo.back();
+				todo.pop_back();
+				a_game.ForTargets(from, stage, [&](std::uint32_t a_to, std::uint16_t a_toStage) {
+					if (a_to == a_quest || !seen.emplace(a_to, a_toStage).second || a_game.Settled(a_to, a_toStage)) {
+						return;
+					}
+					todo.emplace_back(a_to, a_toStage);
+					const auto it = quests.find(a_to);
+					if (it != quests.end() && it->second.goesOn) {
+						passed += static_cast<std::size_t>(std::distance(it->second.stages.begin(), it->second.stages.lower_bound(a_toStage)));
+						passed += lastPoll && *lastPoll < it->second.holdUntil ? 1 : 0;
+					}
+				});
+			}
+			return passed;
+		}
 
 		// A quest's place in the order: when the first of its waiting stages came.
 		static std::uint64_t First(const Entry& a_entry)
@@ -633,5 +710,6 @@ namespace StageLog
 		Clock::time_point                lastSettled{};  // when a stage set here last read done
 		std::vector<FailedStart>         failedStarts;   // at the last poll
 		std::vector<Stage>               alreadyDone;    // at the last poll
+		std::vector<ForcedSetter>        forced;         // at the last poll
 	};
 }

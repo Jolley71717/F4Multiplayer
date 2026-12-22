@@ -551,7 +551,19 @@ public static class QuestScan
 
 public static class CrossScan
 {
-    public static string Run(string data)
+    // The quest a property of the quest's scripts holds, by its value in the VMAD (pMQ03 of DialogueConcordArea is MQ102, which its
+    // name doesn't say), or null.
+    static Tuple<GearScan.Quest, int> ByValue(GearScan.Quest a_owner, string a_name, List<Dictionary<uint, GearScan.Quest>> a_perFile)
+    {
+        List<uint> ids; GearScan.Quest q;
+        if (!a_owner.Props.TryGetValue(a_name, out ids) || ids.Count != 1) return null;
+        int file = (int)(ids[0] >> 24);
+        return file < a_perFile.Count && a_perFile[file].TryGetValue(ids[0] & 0xFFFFFF, out q) ? Tuple.Create(q, file) : null;
+    }
+
+    // a_targets: src/game/StageTargets.h's rows instead (file, quest, stage, then the target's file, quest and stage), only those
+    // whose quest was found.
+    public static string Run(string data, bool a_targets = false)
     {
         var sb = new StringBuilder();
         var files = GearScan.MASTERS;
@@ -581,10 +593,11 @@ public static class CrossScan
                 // per stage: the own stages it sets, the other quests' stages it sets
                 var self = new Dictionary<int, List<int>>();
                 var other = new Dictionary<int, List<string>>();
+                var rows = new Dictionary<int, List<string>>();  // the same as StageTargets.h has them
                 foreach (var f in funcs)
                 {
                     int stage; if (!GearScan.StageOf(quest, f, out stage)) continue;
-                    if (!self.ContainsKey(stage)) { self[stage] = new List<int>(); other[stage] = new List<string>(); }
+                    if (!self.ContainsKey(stage)) { self[stage] = new List<int>(); other[stage] = new List<string>(); rows[stage] = new List<string>(); }
                     var kmy = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "self", "kmyQuest", "__temp" };
                     foreach (var i in f.Code)
                     {
@@ -593,18 +606,21 @@ public static class CrossScan
                         var val = i.Args.Count > 3 ? i.Args[3] : "?";
                         if (kmy.Contains(obj)) { int s; if (int.TryParse(val, out s)) self[stage].Add(s); continue; }
                         var n = obj.Replace("::", ""); if (n.EndsWith("_var")) n = n.Substring(0, n.Length - 4);
-                        Tuple<GearScan.Quest, int> t;
-                        if (!byEdid.TryGetValue(n, out t) && n.StartsWith("p")) byEdid.TryGetValue(n.Substring(1), out t);
+                        var t = ByValue(quest, n, perFile);
+                        if (t == null && !byEdid.TryGetValue(n, out t) && n.StartsWith("p")) byEdid.TryGetValue(n.Substring(1), out t);
                         if (t == null) { other[stage].Add(n + "(?) " + val); continue; }
-                        if (QuestScan.Shared(t.Item1, t.Item2) != "not shared") other[stage].Add(t.Item1.Edid + " " + val);
+                        if (QuestScan.Shared(t.Item1, t.Item2) == "not shared" || (t.Item1.Id & 0xFFFFFF) == (quest.Id & 0xFFFFFF) && t.Item2 == file) continue;
+                        other[stage].Add(t.Item1.Edid + " " + val);
+                        int to; if (int.TryParse(val, out to)) rows[stage].Add(string.Format("{0}, 0x{1:X6}, {2}", t.Item2, t.Item1.Id & 0xFFFFFF, to));
                     }
                 }
                 foreach (var st in self.Keys)
                 {
                     // follow its own quest's stages it sets
-                    var seen = new HashSet<int>(); var todo = new Stack<int>(); todo.Push(st); var hits = new List<string>();
-                    while (todo.Count > 0) { var s = todo.Pop(); if (!seen.Add(s) || !self.ContainsKey(s)) continue; hits.AddRange(other[s].Select(h => s == st ? h : h + " (via " + s + ")")); foreach (var n in self[s]) todo.Push(n); }
+                    var seen = new HashSet<int>(); var todo = new Stack<int>(); todo.Push(st); var hits = new List<string>(); var to = new SortedSet<string>();
+                    while (todo.Count > 0) { var s = todo.Pop(); if (!seen.Add(s) || !self.ContainsKey(s)) continue; to.UnionWith(rows[s]); hits.AddRange(other[s].Select(h => s == st ? h : h + " (via " + s + ")")); foreach (var n in self[s]) todo.Push(n); }
                     if (hits.Count == 0) continue;
+                    if (a_targets) { foreach (var r in to) lines.Add(string.Format("\t\t{{ {0}, 0x{1:X6}, {2,5}, {3} }},", file, quest.Id & 0xFFFFFF, st, r)); continue; }
                     lines.Add(string.Format("{0} {1:X6} {2,5} {3,-34} -> {4}", file, quest.Id & 0xFFFFFF, st, quest.Edid, string.Join("; ", hits.Distinct().ToArray())));
                 }
             }

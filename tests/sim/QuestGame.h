@@ -33,6 +33,7 @@
 #include "game/SceneHold.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
+#include "game/StageTargets.h"
 
 #include <algorithm>
 #include <chrono>
@@ -485,6 +486,13 @@ namespace Sim
 			bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) const
 			{
 				return (a_quest >> 24) == 0 && StageRules::SetsAnother(StageRules::File::kFallout4, a_quest & 0x00FFFFFF, a_stage);
+			}
+			template <class Fn>
+			void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn) const
+			{
+				for (const auto& row : StageTargets::Of(static_cast<std::uint8_t>(a_quest >> 24), a_quest & 0x00FFFFFF, a_stage)) {
+					a_fn((static_cast<std::uint32_t>(row.toFile) << 24) | row.toQuest, row.toStage);
+				}
 			}
 		};
 

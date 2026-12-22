@@ -4827,6 +4827,26 @@ host's event). With a dedicated server no game hosts, so no timer stage crosses 
 tools/questscan.ps1 -Safe reads the table: a stage a friend's game never sets never counts as stopping the quest early
 (StopsEarly).
 
+### A catch-up keeps the story's order (StageLog::Queue::Poll, src/game/StageTargets.h)
+
+The host's story goes to a joiner quest by quest, in the order the game holds its quests, not in the order it was played.
+Some stages set a stage of another quest (StageRules::SETS_ANOTHER), and a quest's stages only move forward, so one of
+those set too early takes the other quest past stages still waiting, whose scripts then never run. The queue already held
+such a stage back until its own quest's stages were the oldest waiting. That is right for live play and wrong for a
+catch-up. DialogueConcordArea (000179F3) comes before Out of Time (0001CC2A). Its 5 sets Out of Time's 89 and its 200 sets
+the 200 that stops it. A joiner at 25 went to 89 and then to the end. 30 to 88 were dropped, 65 among them, which
+completes objective 20, and 90 on waited for good on a stopped quest (live play on 0.30.0, 2026-12-14).
+
+StageTargets.h says what each such stage sets (tools/questscan.ps1 -Safe -SetsOther -Targets). However it came, a stage
+now also waits while anything it sets, directly or through what that sets, would pass stages still waiting of that quest.
+A quest that takes no stages now doesn't count, since it may wait for good. While a stage waits this way it holds up no
+other. When every stage left would pass another quest's, the one that passes the fewest goes, the oldest of those, and the
+log says so, so nothing waits for good. tests/CatchUpOrderTests.cpp runs the rule over the whole table.
+
+A save already broken this way has the quest stopped with an objective shown that no play completes. The host's catch-up
+comes again at each join, and its later stages wait for the stopped quest. QuestSync's CompleteStoppedShown then completes
+what the quest still shows. The skipped scripts are not run, since setting a stage would start the quest over.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on

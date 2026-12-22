@@ -5,7 +5,8 @@
 # session shares the quest (what it does not see, such as calls through kmyQuest or a player alias, is listed in
 # src/game/StageRules.h). src/game/StageRules.h's kPays rules (stages a friend's game never sets here) were checked
 # against it; tests/StageRulesTests.cpp and QuestFilterTests.cpp hold what it found. With -SetsOther: the shared quests'
-# stages whose fragment sets a stage of another quest, what src/game/StageRules.h's SETS_ANOTHER was made from. With
+# stages whose fragment sets a stage of another quest, what src/game/StageRules.h's SETS_ANOTHER was made from. With -Targets too:
+# src/game/StageTargets.h's rows, what each of those sets (made with -Safe). With
 # -Moves: the shared quests' stages that move the player, by their own fragment, a script it calls or a stage of any
 # quest it sets or starts (MQ202 300 sets MQ203 10, Kellogg's memories) or a scene it starts (the scene's fragments and
 # the stages its phases set; MQ302Min 1600's charge-planted scene), what src/game/StageRules.h's kMoves is checked
@@ -100,7 +101,7 @@
 # build folder); -PexOut <folder> copies the recorded scripts' .pex there too. With -Verdicts as well, only each stage's
 # decision inputs and verdicts (the calls it reaches with the forms they touch, unordered; the verdicts), written to
 # tests/data/QuestVerdicts.txt (or -Out). FactScan in tools/questscan.cs says what is recorded.
-param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
+param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Targets, [switch]$Moves, [switch]$Rules,
 	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$WorkshopObjectives, [switch]$Imods,
 	[switch]$Facts, [switch]$Verdicts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
@@ -148,7 +149,7 @@ if ($Quickstarts) { [QuickstartScan]::Run($Data); return }
 if ($GoesBack) { [OrderScan]::Run($Data); return }
 if ($NeverSet) { [ParentScan]::NeverSet($Data, $Show); return }
 if ($Moves) { [MoveScan]::Run($Data) }
-elseif ($SetsOther) { [CrossScan]::Run($Data) }
+elseif ($SetsOther) { [CrossScan]::Run($Data, [bool]$Targets) }
 elseif ($Rules) { [RuleScan]::Run($Data, [int[]]($Files -split ','), [bool]$Safe) }  # split: under powershell -File, -Files 0,1,2,3 is one string (as int[] it reads 123)
 elseif ($PerGame) { [PerGameScan]::Run($Data, $radiants) }
 elseif ($Achievements) { [AchievementScan]::Run($Data) }
