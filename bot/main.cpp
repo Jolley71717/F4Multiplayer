@@ -30,6 +30,9 @@
 //           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
 //                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
 //                               ITEM is a base in hex or core:HEX; FrameArgs.h)
+//           [--climb IN:STAY [--climb-gun HEX [--climb-drawn 1]] [--climb-grenade HEX]]  (with --frame and --frame-kit: gets into that frame
+//                               IN seconds after the welcome and out STAY seconds later, telling what a game tells;
+//                               ClimbArgs.h)
 //           [--press-built BASEHEX:open|closed|press:SECONDS[,...]]  (presses a piece another player built, that long after
 //                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
 //           [--own-piece BASEHEX:BENCHHEX:X:Y:Z[:MOVE_SECONDS:MOVE_X:SCRAP_SECONDS]]  (a powered piece this bot built at that offset from its place, moved and
@@ -41,6 +44,7 @@
 // before --seconds ran out.
 
 #include "BuiltPress.h"
+#include "ClimbArgs.h"
 #include "OwnPiece.h"
 #include "FrameArgs.h"
 #include "JoinProof.h"
@@ -146,6 +150,14 @@ int main(int argc, char* argv[])
 	};
 	std::vector<DuePress> builtPresses;
 	std::optional<std::chrono::steady_clock::time_point> frameSharedAt;  // when the frame went, for the later kit
+	// --climb: into that frame and out of it (ClimbArgs.h)
+	std::optional<ClimbArgs::Plan>                       climb;
+	ClimbArgs::Gear                                      climbGear;
+	std::vector<ClimbArgs::Step>                         climbSteps;  // still to tell
+	std::chrono::steady_clock::time_point                climbFrom{};   // the welcome
+	std::chrono::steady_clock::time_point                climbStatusAt{};
+	std::chrono::steady_clock::time_point                climbFrameAt{};
+	Protocol::PlayerStatus                               climbStatus;
 	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it twice a second while standing
 	int           statusHealth = 100;
 	bool          statusDowned = false;
@@ -381,6 +393,15 @@ int main(int argc, char* argv[])
 		} else if (key == "--frame-kit-later") {
 			frameKitLater = FrameArgs::ParseLaterKit(value);
 			ok = frameKitLater.has_value();
+		} else if (key == "--climb") {
+			climb = ClimbArgs::ParseClimb(value);
+			ok = climb.has_value();
+		} else if (key == "--climb-gun" || key == "--climb-grenade") {
+			const auto item = ClimbArgs::ParseItem(value);
+			ok = item.has_value();
+			(key == "--climb-gun" ? climbGear.gun : climbGear.grenade) = item.value_or(0);
+		} else if (key == "--climb-drawn") {
+			climbGear.drawn = value == "1";
 		} else if (key == "--own-piece") {
 			ownPiece = OwnPiece::Parse(value);
 			ok = ownPiece.has_value();
@@ -403,6 +424,11 @@ int main(int argc, char* argv[])
 			std::cerr << "bad argument: " << key << ' ' << value << '\n';
 			return 2;
 		}
+	}
+
+	if ((climb && (!frame || !frameKit || frameKitLater || !replay.empty() || ownRef || shootWeapon)) || (!climb && (climbGear.gun || climbGear.grenade || climbGear.drawn))) {
+		std::cerr << "--climb wants --frame and --frame-kit, and none of --frame-kit-later, --replay, --own and --shoot; the other --climb- flags want --climb\n";
+		return 2;
 	}
 
 	if (!Net::Initialize()) {
@@ -494,6 +520,11 @@ int main(int argc, char* argv[])
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
 							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
+							if (climb) {
+								climbStatus = { 0, 0x0001F228, cell, static_cast<std::uint8_t>(statusHealth), 7 };
+								climbSteps = ClimbArgs::Script(*climb);
+								climbFrom = climbStatusAt = climbFrameAt = Clock::now();
+							}
 							if (reviveTarget) {
 								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
 							}
@@ -849,6 +880,81 @@ int main(int argc, char* argv[])
 			frameKitLater.reset();
 		}
 
+		// --climb: what is due of it, then the status every 2 s and the frame's state every second while it stands shared
+		if (welcomed && climb) {
+			const auto at = std::chrono::duration_cast<ClimbArgs::Ms>(now - climbFrom);
+			while (!climbSteps.empty() && climbSteps.front().at <= at) {
+				using ClimbArgs::Tell;
+				const auto tell = climbSteps.front().tell;
+				climbSteps.erase(climbSteps.begin());
+				const auto sendStatus = [&](std::string_view a_said) {
+					Net::Send(peer, Protocol::Encode(climbStatus, Protocol::MessageType::kReportStatus), true);
+					climbStatusAt = now;
+					std::cout << "climb: " << a_said << std::endl;
+				};
+				const auto sendKit = [&](std::vector<Protocol::LentItem> a_kit) {
+					std::cout << "frame kit sent: " << a_kit.size() << " items (climb)" << std::endl;
+					Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, std::move(a_kit) }, Protocol::MessageType::kReportFrameKit), true);
+				};
+				switch (tell) {
+				case Tell::kGear:
+				case Tell::kGearEntering:
+				case Tell::kGearIn:
+				case Tell::kGearOut:
+					{
+						const auto items = ClimbArgs::Items(climbGear, *frameKit, tell);
+						Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, items }, Protocol::MessageType::kEquipment), true);
+						std::cout << "climb: gear told, " << items.size() << " items" << std::endl;
+					}
+					break;
+				case Tell::kIn:
+					climbStatus.powerArmor = true;
+					climbStatus.powerArmorFrame = frame->base;
+					sendStatus("getting in");
+					break;
+				case Tell::kKitEmpty:
+					sendKit(ClimbArgs::CoreOnly(*frameKit));
+					break;
+				case Tell::kFrameGone:
+					Net::Send(peer, Protocol::EncodeRelease({ frame->spawnId }), true);
+					std::cout << "climb: in, the frame let go of" << std::endl;
+					break;
+				case Tell::kLeaving:
+					climbStatus.leavingArmor = true;
+					sendStatus("getting out");
+					break;
+				case Tell::kOut:
+					climbStatus.powerArmor = climbStatus.leavingArmor = false;
+					climbStatus.powerArmorFrame = 0;
+					climbStatus.parked = Protocol::ParkedFrame{ frame->base, 0, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f };
+					sendStatus("out");
+					break;
+				case Tell::kFrameAgain:
+					Net::Send(peer, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
+					std::cout << std::format("frame shared: spawn {:08X} base {:08X} (climb)", frame->spawnId, frame->base) << std::endl;
+					break;
+				case Tell::kKitAgain:
+					sendKit(*frameKit);
+					break;
+				}
+			}
+			if (now - climbStatusAt >= std::chrono::seconds(2)) {
+				climbStatusAt = now;
+				Net::Send(peer, Protocol::Encode(climbStatus, Protocol::MessageType::kReportStatus), true);
+			}
+			if (ClimbArgs::Shared(*climb, at) && now - climbFrameAt >= std::chrono::seconds(1)) {
+				climbFrameAt = now;
+				Protocol::ActorState stands;
+				stands.refId = frame->spawnId;
+				stands.cell = cell;
+				stands.worldspace = cell ? 0 : worldspace;
+				stands.x = cx + 150.0f;
+				stands.y = cy;
+				stands.z = cz;
+				Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorState>{ stands }, Protocol::MessageType::kActorStates), false);
+			}
+		}
+
 		if (welcomed && voiceSilence && now >= nextVoice) {
 			nextVoice = now + std::chrono::milliseconds(100);
 			Net::Send(peer, Protocol::Encode(Protocol::VoiceData{ 0, SilencePacket(2400) }, Protocol::MessageType::kVoice), false);
@@ -911,6 +1017,17 @@ int main(int argc, char* argv[])
 					replayToldDone = true;
 					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
 				}
+			}
+			// --climb: by the frame, which faces north at --x + 150
+			if (climb) {
+				const auto place = ClimbArgs::Where(*climb, std::chrono::duration_cast<ClimbArgs::Ms>(now - climbFrom));
+				state.x = cx + 150.0f;
+				state.y = cy - place.behind;
+				state.z = cz;
+				state.heading = 0.0f;
+				state.speed = place.walking ? ClimbArgs::WALK : 0.0f;
+				state.moveMode = place.walking ? 0x41 : 0;
+				state.flags = climbGear.drawn ? Protocol::kWeaponDrawn : Protocol::kNone;
 			}
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
 			if (timeHour >= 0.0f && sequence % 150 == 1) {

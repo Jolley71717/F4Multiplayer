@@ -31,6 +31,14 @@ lines still run, so a scenario can be checked for the bot's side alone.
 Exit code 0 when nothing failed, 1 on a FAIL, 2 when the lane could not run. The logs (server, each bot) are kept in a
 temp folder after a FAIL or with `-KeepLogs`.
 
+A script that puts a test build in the player's game for a lane must put their own files back before anyone else starts the
+game. Call `tools\fastlane-restore.ps1 -Backup <folder> -Plugins <Plugins folder> -GameId <id> -GameStarted <start time>
+-OnRestored { <let go of the game> }` in its `finally`, with the process id and start time of the game the script started.
+It stops that game and no other, copies the backup back until every file matches it, and only then runs `-OnRestored`.
+Any other running game may be the player's own, so it waits until that one is closed before it copies. Leave both values
+out when the script started no game. `tools\restart-game.ps1` closes whatever game runs, so a lane's script starts its
+game itself, after checking that none runs. `tools\fastlane\restore-selftest.ps1` tries it on folders of its own.
+
 ## The format
 
 One directive a line, the words split on blanks. `'...'` is one word (`''` inside it is one `'`). A line may end with
@@ -76,7 +84,8 @@ reference whose base's name holds it; references keep no editor id at run time, 
 own bookkeeping of it: `x y z rz` (its place), `3dx 3dy 3dz` (where its 3D is drawn), `3d` (true when its 3D is
 loaded), `disabled`, `deleted`, `cell`, `space` (its interior cell or worldspace), `base`, `stacks` and `items` (what its
 own inventory list holds, and a power armor frame's pieces are its inventory), and for an actor its health, `dead`,
-`moveMode`, `vel`. A spawn id names the game's copy of that spawn. Values compare as numbers when both are numbers,
+`moveMode`, `vel`, `pa` (its power armor state, 7 not in it, 2 in it, below 2 getting in, 3 to 6 getting out) and `sit` (0 not
+in furniture, 1 only wanting to be, 2 getting in, 3 in it, 4 getting up). A spawn id names the game's copy of that spawn. Values compare as numbers when both are numbers,
 else as text. `~` is a regex.
 
 Write a check as `expect engine` when the engine has the answer, and as `expect log` only when it does not (a message
@@ -108,6 +117,7 @@ anywhere plays where the game stands.
 |---|---|---|
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
+| `climb` | a friend's stand-in climbs into power armor with them and out again: a gun holstered and a grenade just equipped, unarmed, a gun drawn. The bot (`--climb IN:STAY`, `--climb-gun`, `--climb-drawn`, `--climb-grenade`, with `--frame` and `--frame-kit`) tells what a game tells, in its order and timing (`bot/ClimbArgs.h`). Judged by the stand-in's `pa` and `sit`: the entry plays within 3 s, in the suit within 15 s with its pieces, out again. A line named `set-up` that fails is the lane's fault, not the mod's | outdoors on level ground with room to the east, Sanctuary's street for one |
 | `machines` | what a built ammunition plant uses, and what a script puts in a storage, reaches the friend bot | Sanctuary, the settlement yours, open ground around, all DLCs |
 | `elevator` | your game's copy of a friend's elevator has its buttons, a press on one reaches the friend, and they go when it does | Sanctuary, flat open ground to the east, all DLCs |
 | `stimpak-rads` | a Stimpak heals and leaves the radiation while a friend is in the session (GitHub #1073), after RadAway has taken the same radiation off | anywhere in a save, unhurt |
@@ -117,6 +127,6 @@ anywhere plays where the game stands.
 
 - A recorder that writes a real session's states to a `--replay` file. The engine trace (`trace start <hz> probe`) of a player
   has these columns, so this is a short converter. Not written yet.
-- `describe` does not yet say who sits in a piece of furniture or a power armor frame.
+- `describe` says whether an actor sits or is in power armor (`sit`, `pa`), not yet who sits in a given piece of furniture.
 - `expect smooth` samples over the dev channel. A frame-exact version would start the engine trace for the span and
   run `jitter.awk` on it.
