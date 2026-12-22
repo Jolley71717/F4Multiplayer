@@ -363,7 +363,8 @@ namespace Protocol
 	//   217, 218  contraptions
 	//   219-222   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
 	//   223, 224  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
-	//   225       the next free value. The type is one byte, so 255 is the last.
+	//   225, 226  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
+	//   227       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -446,6 +447,7 @@ namespace Protocol
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
 		kReportStoryPlan = 219,   // the host's game: one quest of the plan of the quest mods' stories it shares (StoryQuest, common/StoryWire.h; 0.34.0)
 		kReportStoryMove = 221,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.34.0)
+		kStoryOffer = 225,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.34.0)
 		kReportStoryPicks = 223,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.34.0)
 
 		// server -> client
@@ -537,6 +539,7 @@ namespace Protocol
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
 		kStoryPlan = 220,         // one quest of the host's plan (StoryQuest; 0.34.0)
 		kStoryMove = 222,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.34.0)
+		kStoryAsk = 226,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does (StoryOffer; 0.34.0)
 		kStoryPicks = 224,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.34.0)
 	};
 

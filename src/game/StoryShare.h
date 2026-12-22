@@ -37,6 +37,7 @@ namespace StoryShare
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	void OnPlan(const Protocol::StoryQuest& a_quest);
+	void OnAsk();  // a dedicated server's: our game makes the plan, as a host's does
 	void OnMove(const Protocol::StoryMove& a_move);
 	void OnPicks(const Protocol::StoryPicks& a_picks);
 	void SetLocalPlayer(std::uint32_t a_player);

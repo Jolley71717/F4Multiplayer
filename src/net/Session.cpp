@@ -957,6 +957,11 @@ namespace Session
 					StoryShare::OnPlan(*msg);
 				}
 				break;
+			case MessageType::kStoryAsk:
+				if (Protocol::DecodeStoryOffer(a_data)) {
+					StoryShare::OnAsk();
+				}
+				break;
 			case MessageType::kStoryMove:
 				if (const auto msg = Protocol::DecodeStoryMove(a_data)) {
 					StoryShare::OnMove(*msg);

@@ -79,6 +79,7 @@ namespace StoryShare
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
 		std::map<std::uint32_t, std::set<std::string>>   laidBy;  // with it: whose rules are laid over a quest of the game
 		bool                                             making = false, wasHosting = false, hostOn = false, sent = false;
+		bool                                             offered = false, maker = false;  // where no game hosts: ours would make the plan, and does (OnAsk)
 		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
 		Clock::time_point                                nextAsk{};
@@ -466,7 +467,12 @@ namespace StoryShare
 			if (hostOn) {
 				HostFrame(now);
 			}
+		} else if (maker) {
+			HostFrame(now);
 		} else {
+			if (!std::exchange(offered, true) && forThisRun.value_or(Config::Get().shareModQuests)) {
+				outgoing.push_back(Protocol::Encode(Protocol::StoryOffer{}, MessageType::kStoryOffer));  // a hosted session's server takes no notice
+			}
 			FriendFrame(now);
 		}
 		if (entries.empty()) {
@@ -501,7 +507,7 @@ namespace StoryShare
 
 	void OnPlan(const Protocol::StoryQuest& a_quest)
 	{
-		if (wasHosting) {
+		if (wasHosting || maker) {
 			return;
 		}
 		if (a_quest.plan != plan || (whole && a_quest.count != 0)) {
@@ -525,6 +531,16 @@ namespace StoryShare
 			Hud::Notify(Text::Format("story.lacks", { { "n", count } }));
 		}
 		Watch();  // what is laid over our rows needs no check
+	}
+
+	void OnAsk()
+	{
+		if (!wasHosting && !maker) {
+			REX::INFO("StoryShare: no game hosts this session, and the server asks ours for the plan of the quest mods' stories");
+			maker = true;
+			sent = false;
+			nextAsk = {};
+		}
 	}
 
 	void OnMove(const Protocol::StoryMove& a_move)
@@ -660,6 +676,8 @@ namespace StoryShare
 		ForgetPlan();
 		plan = 0;
 		sent = false;
+		offered = false;
+		maker = false;
 		outgoing.clear();
 		unknownSaid = false;
 		nextAsk = {};

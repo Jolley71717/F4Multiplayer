@@ -268,6 +268,21 @@ namespace Protocol
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
+	// A dedicated server has no game to read the mods with, so a player's makes the plan: kStoryOffer, kStoryAsk. Nothing in it.
+	struct StoryOffer
+	{
+		bool operator==(const StoryOffer&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const StoryOffer&, MessageType a_type) { return Writer{ a_type }.Data(); }
+
+	inline std::optional<StoryOffer> DecodeStoryOffer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		return r.AtEnd() ? std::optional{ StoryOffer{} } : std::nullopt;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const StoryPicks& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };

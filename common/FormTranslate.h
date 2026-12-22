@@ -442,6 +442,8 @@ namespace FormTranslate
 		case MessageType::kJoinWait:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
+		case MessageType::kStoryOffer:
+		case MessageType::kStoryAsk:
 		case MessageType::kPlayerReloaded:
 		case MessageType::kPartyXp:
 		case MessageType::kHeartbeatAck:

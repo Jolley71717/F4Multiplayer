@@ -328,3 +328,92 @@ TEST("mod story: picks that aren't the plan's, or of a job that runs again, are 
 	Pick(f, HOST, TOWER);
 	CHECK(Picks(Received(f, BOB)).size() == 1);
 }
+
+TEST("mod stories, a dedicated server: the first who offers makes the plan, it stays when they go, and nobody else's is taken")
+{
+	Server::Options options;
+	options.sharedStory = true;
+	Fixture    f{ options };
+	const auto offer = Protocol::Encode(Protocol::StoryOffer{}, MT::kStoryOffer);
+	const auto asked = [&](PeerId a_peer) { return !Decoded(Received(f, a_peer), MT::kStoryAsk, [](auto d) { return Protocol::DecodeStoryOffer(d); }).empty(); };
+	JoinWithMod(f, HOST, "Ann");
+	JoinWithMod(f, BOB, "Bob");
+	Clear(f, { HOST, BOB });
+
+	Plan(f, BOB);  // not asked
+	Sync(f, BOB);
+	CHECK(Plans(Received(f, HOST)).empty());
+	f.fake->Deliver(BOB, offer);
+	REQUIRE(f.fake->WaitFor(BOB, Type(MT::kStoryAsk)));
+	f.fake->Deliver(HOST, offer);
+	Sync(f, HOST);
+	CHECK(!asked(HOST));
+
+	// Bob goes before he has sent it: the next is asked.
+	f.fake->Drop(BOB);
+	REQUIRE(f.fake->WaitFor(HOST, Type(MT::kStoryAsk)));
+	Plan(f, HOST);
+	Sync(f, HOST);
+
+	// She goes too, and her plan stays for whoever comes.
+	const auto carol = JoinWithMod(f, CAROL, "Carol");
+	CHECK(carol != 0 && WholePlan(Plans(Received(f, CAROL))));
+	f.fake->Drop(HOST);
+	JoinWithMod(f, BOB, "Bob");
+	CHECK(WholePlan(Plans(Received(f, BOB))));
+	Clear(f, { BOB, CAROL });
+	f.fake->Deliver(BOB, offer);
+	Plan(f, BOB, 2);
+	f.fake->Deliver(BOB, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+	Sync(f, BOB);
+	CHECK(!asked(BOB));
+	const auto got = Received(f, CAROL);
+	CHECK(Plans(got).empty());
+	CHECK(Stages(got).size() == 1);
+}
+
+TEST("mod stories, a hosted session: an offer is nobody's to answer, the host's game makes the plan or none does")
+{
+	Three t;
+	t.f.fake->Deliver(BOB, Protocol::Encode(Protocol::StoryOffer{}, MT::kStoryOffer));
+	Sync(t.f, BOB);
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));  // a few ticks
+	CHECK(!t.f.fake->WaitFor(BOB, Type(MT::kStoryAsk), std::chrono::milliseconds(50)));
+}
+
+TEST("mod stories: the stages a session's file holds come back with the plan, to those here and those who join later")
+{
+	TempSessionFile file;
+	auto            options = WithHost();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		Plan(f, HOST);
+		f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+		Sync(f, HOST);
+	}
+	const auto has = [](const Packets& a_packets) {
+		std::size_t n = 0;
+		for (const auto& world : WorldStates(a_packets)) {
+			n += static_cast<std::size_t>(std::ranges::count_if(world.questStages, [](const QuestStage& s) { return s.quest == MAIN && s.stage == 10; }));
+		}
+		return n;
+	};
+	for (int run = 0; run < 2; ++run) {  // the first without a plan (the setting off): the file keeps them all the same
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		JoinWithMod(f, BOB, "Bob");
+		CHECK(has(Received(f, HOST)) == 0 && has(Received(f, BOB)) == 0);
+		if (run == 0) {
+			continue;
+		}
+		Plan(f, HOST);
+		Sync(f, HOST);
+		CHECK(has(Received(f, HOST)) == 1 && has(Received(f, BOB)) == 1);
+		JoinWithMod(f, CAROL, "Carol");
+		CHECK(has(Received(f, CAROL)) == 1);
+	}
+}

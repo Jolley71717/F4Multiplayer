@@ -28,14 +28,18 @@ The host's game does, once, for everyone.
 2. The plan goes to the host's server, which checks it and sends it to every player before the quests' stages.
 3. A friend's game doesn't judge anything. It checks the plan against its own files and follows it.
 
-A dedicated server has no game to read, so it shares none of these quests. They go with the story, so nothing of them is
-shared with `sStory` set to each player's own.
+A dedicated server has no game to read. It asks the first player whose own `bShareModQuests` is on, whose game makes the plan
+and sends it as a host's would, and checks it the same way. If that player leaves, the plan stays. If they leave before it is
+whole, take more than three minutes, or have no such quest, the next one with the setting on is asked.
 
-**The same files.** The plan carries a fingerprint of each quest: the plugin's record count, the quest's type, flags, stages
-and objectives, and the script files bound to it and run by its stages. A friend's game works out its own. If one quest of a
-mod differs, none of that mod's quests is shared with that friend, in either direction, and they are told by name on screen
-and in the log. A translated plugin has the same record count, so it matches as long as its scripts are the same.
-A friend without the mod shares none of it and is told so. The rest of the session goes on as before.
+These quests go with the story, so nothing of them is shared with `sStory` set to each player's own.
+
+**The same files.** The plan carries a fingerprint of each quest: its type, flags, stages, objectives and aliases, and the
+script files bound to it and run by its stages. A friend's game works out its own. A quest that differs isn't shared with that
+friend, in either direction, and neither is a quest with a stage that starts it or sets one of its stages, one step back and no
+further. The rest of the mod stays shared. The friend is told which quests on screen, and the log says why for each. A
+translated plugin matches as long as its scripts are the same. A friend without the mod shares none of it and is told so. The
+rest of the session goes on as before.
 
 **Different load orders are fine.** What is compared is the plugin's name and each quest's ID within that plugin, never the
 full ID the game runs with, whose first digits are the plugin's place in one player's load order. Every ID in a message is
@@ -190,6 +194,7 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
 
 New messages: the plan both ways, and a scene's move both ways. That needs a new minor version. Nothing is added to the
 session's rules or its file. A host with the setting off sends no plan, and without one the server refuses these quests'
-stages as it does today, and drops any that an earlier session kept.
+stages as it does today. Stages of such quests in the session's file stay in the file, and count again once a plan has their
+quest, for those already here as well as for those who join later.
 
-The numbers 217 and 218 belong to the built machines' animations, so these are 219 to 222.
+The numbers 217 and 218 belong to the built machines' animations, so these are 219 to 226.

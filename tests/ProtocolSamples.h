@@ -185,6 +185,9 @@ namespace ProtocolSamples
 											  type), D(DecodeStoryQuest) });
 			s.push_back({ "StoryQuest none", Encode(StoryQuest{ 8 }, type), D(DecodeStoryQuest) });
 		}
+		for (const auto type : { MT::kStoryOffer, MT::kStoryAsk }) {
+			s.push_back({ "StoryOffer", Encode(StoryOffer{}, type), D(DecodeStoryOffer) });
+		}
 		for (const auto type : { MT::kReportStoryPicks, MT::kStoryPicks }) {
 			s.push_back({ "StoryPicks", Encode(StoryPicks{ 2, 0x05000800, { { 2, 1, 0x05000200 }, { 3, 0, 0x0001ABCD }, { 9, 0, RADIANT_UNSHARED_REF }, { 11, 0, 0 } } }, type), D(DecodeStoryPicks) });
 			s.push_back({ "StoryPicks asked", Encode(StoryPicks{ 2, 0x05000800 }, type), D(DecodeStoryPicks) });
@@ -606,6 +609,8 @@ namespace ProtocolSamples
 		case MT::kStoryPlan:
 		case MT::kReportStoryMove:
 		case MT::kStoryMove:
+		case MT::kStoryOffer:
+		case MT::kStoryAsk:
 		case MT::kReportStoryPicks:
 		case MT::kStoryPicks:
 		case MT::kPlayerLoading:

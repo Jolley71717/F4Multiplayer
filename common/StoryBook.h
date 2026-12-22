@@ -4,13 +4,15 @@
 #include "StoryWire.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 // The server's copy of the host's plan of quest mods' stories (docs/MOD-QUEST-SHARING.md): kept for those who join later,
 // and what lets a stage of another plugin's quest through (StageAuthority takes none without it). Only the host's game's
-// plan is taken. A quest with hand rows is in one only as what a mod's rules file lays over them (StoryQuest::kOverRows).
+// plan is taken, or on a dedicated server the one player's it asked (Ask). A quest with hand rows is in one only as what a mod's rules file lays over them (StoryQuest::kOverRows).
 class StoryBook
 {
 public:
@@ -131,9 +133,48 @@ public:
 
 	const std::vector<Protocol::StoryPicks>& AllPicks() const { return _picks; }
 
-	// A player left: a quest they were to pick for, and haven't, is anyone's to pick for again.
+	// ---- who makes the plan where no game hosts ----
+
+	static constexpr std::chrono::minutes MAKES_WITHIN{ 3 };  // the one asked: past it another is, if one offered
+
+	// A player's game would make it.
+	void Offer(std::uint32_t a_player)
+	{
+		if (a_player != _maker && std::ranges::find(_offers, a_player) == _offers.end()) {
+			_offers.push_back(a_player);
+		}
+	}
+
+	// Whom to ask now, once each: the first who offered, while there is no plan with a quest in it and nobody is at it.
+	std::optional<std::uint32_t> Ask(std::chrono::steady_clock::time_point a_now)
+	{
+		if (_offers.empty() || (_whole && !_quests.empty()) || (_maker != 0 && !_whole && a_now - _asked < MAKES_WITHIN)) {
+			return std::nullopt;
+		}
+		_maker = _offers.front();
+		_offers.erase(_offers.begin());
+		_asked = a_now;
+		_whole = false;
+		_quests.clear();
+		return _maker;
+	}
+
+	// The one whose game's plan is taken besides the host's.
+	bool Makes(std::uint32_t a_player) const { return a_player != 0 && a_player == _maker; }
+
+	bool Whole() const { return _whole; }
+
+	// A player left: a quest they were to pick for, and haven't, is anyone's to pick for again. A plan of theirs stays, but
+	// for half of one, which the next who offered makes anew.
 	void Left(std::uint32_t a_player)
 	{
+		std::erase(_offers, a_player);
+		if (a_player == _maker) {
+			_maker = 0;
+			if (!_whole) {
+				_quests.clear();
+			}
+		}
 		std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return p.playerId == a_player && p.fills.empty(); });
 	}
 
@@ -153,6 +194,9 @@ public:
 private:
 	std::uint32_t                     _plan = 0;
 	bool                              _whole = false;
+	std::uint32_t                     _maker = 0;    // no game hosts: whose game was asked for the plan
+	std::vector<std::uint32_t>        _offers;       // ... and who else would, in the order they said so
+	std::chrono::steady_clock::time_point _asked{};
 	std::vector<Protocol::StoryQuest> _quests;
 	std::vector<Protocol::StoryPicks> _picks;  // by quest, the first set each
 };
