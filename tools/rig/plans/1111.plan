@@ -5,6 +5,7 @@
 # The setting goes on by the dev command `stories on`, for that run of the host's game alone. Nothing is written.
 # Set-up by console, said so: both players are placed on the vault's marker (001BE4 of DLCworkshop03.esm), and the host's console
 # starts the quest and sets its stages. The vault's story before it isn't played.
+# The test plugin (tools/rig/testmod) is there for its one function that starts the quest from a script, as a mod's would.
 # Not covered: a third player (the rig has two games; tools/fastlane/vault88.lane and ar2.lane do that with bots), and a job that
 # runs again (tests/ModJobTests.cpp).
 
@@ -12,6 +13,7 @@ title  the fourth quest of Vault 88 runs with the picks of the host in both game
 pr     1111
 cell   SanctuaryExt
 restore latest
+testmod
 timeline both 'StoryShare|StoryHandOver|DLC06MQ04'
 
 # ---- 1. the plan, as in 1091.plan ------------------------------------------------------------------------------------------
@@ -45,18 +47,43 @@ waitfor vm 'StoryHandOver: $QUEST .* starts once its places and people are loade
 dc vm quests edid:DLC06MQ04
 expect reply 'running=false' -- it hasn't begun with picks of the friend's own
 
-# ---- 3. the friend comes to the vault: the quest begins with the host's picks, and the stage kept is set -------------------
+# ---- 3. a script of the friend's asks for it too, and the friend saves and loads with that start held -----------------------
+step saved
+dc host console setstage F4MPTestStory 10 -- console set-up: its script is there in both games
+wait 5
+dc vm console 'cqf F4MPTestStory StartVaultQuest' -- the script calls Quest.Start
+waitfor vm 'StoryHandOver: a script.s start of .*DLC06MQ04.* waits for everybody.s picks' 15
+dc vm console save F4MPRigHeldStart -- a throwaway save, while the script still waits
+wait 8
+dc vm net leave
+wait 6
+dc vm console load F4MPRigHeldStart
+wait 15
+until vm status 'ingame=true' 20
+wait 3
+enduntil
+need vm 'net status' 'status=joined' rejoin -- the friend joins again, its start asked for before the save
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+wait 10
+dc vm net status
+expect reply 'wanted=1 ' -- the save remembers what the script asked for
+dc vm quests edid:DLC06MQ04
+expect reply 'running=false' -- and nothing started it with picks of the friend's own
+
+# ---- 4. the friend comes to the vault: the quest begins with the host's picks, and the stage kept is set -------------------
 step there
 dc vm console player.moveto ${PLUG}001BE4 -- console set-up
 waitfor vm 'StoryHandOver: $QUEST .* started here with everybody.s picks' 90
 wait 15
 dc vm stages $QUEST
 expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- the stage reached while the friend was away
+dc vm net status
+expect reply 'wanted=0 ' -- and what the script asked for is done with
 expect vm none 'StoryHandOver: $QUEST .* runs here with another pick'
 dc host aliases $QUEST -- the two lists, for the reader
 dc vm aliases $QUEST
 
-# ---- 4. joined again, the friend keeps the same run ------------------------------------------------------------------------
+# ---- 5. joined again, the friend keeps the same run ------------------------------------------------------------------------
 step rejoin
 dc vm net drop
 wait 10

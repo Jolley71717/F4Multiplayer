@@ -419,6 +419,44 @@ TEST("story rules: a stage that moves the player is warned of, then set, whereve
 	CHECK(Judge(moves, Situation{}) == Verdict::kWarn);
 }
 
+TEST("story rules: a live move held longer than a stage counts as live is still made, with its warning, and beside the doer still told as beside them")
+{
+	constexpr std::uint64_t KEY = 0x07000800ull << 16 | 20;
+	constexpr auto          LIVE = 30s;  // StageRules::LIVE_FOR
+	const StoryStage        moves{ 20, StoryStage::kMoves, 10 };
+	for (const auto held : { 5s, 29s, 31s, 600s }) {
+		LiveStages                           live;
+		Clock::time_point                    now{ 1h };
+		const auto                           came = now;
+		std::optional<Clock::time_point>     warnedAt;
+		std::optional<Verdict>               set;
+		bool                                 waits = true;
+		live.Came(KEY, 3, now);
+		for (; now < came + held + 60s && !set; now += 1s) {
+			live.Age(now, LIVE, [&](std::uint64_t a_key) { return a_key == KEY && waits; });
+			Situation here{ .live = live.Find(KEY) != nullptr, .callsLeftOut = true };
+			here.hold = now < came + held ? Hold::kSeated : Hold::kNone;
+			if (warnedAt) {
+				here.warned = now - *warnedAt;
+			}
+			const auto verdict = Judge(moves, here);
+			if (verdict == Verdict::kWarn) {
+				warnedAt = now;
+			} else if (verdict != Verdict::kWaits) {
+				set = verdict;
+			}
+		}
+		CHECK(warnedAt && *warnedAt == came + held);
+		CHECK(set == Verdict::kSet);  // not kSetStaying: they were told they're taken along
+		REQUIRE(live.Find(KEY));
+		CHECK(live.Find(KEY)->playerId == 3);
+		// Set: it ages as any other, and the same stage caught up later is history.
+		waits = false;
+		live.Age(came + held + 60s, LIVE, [&](std::uint64_t) { return waits; });
+		CHECK(!live.Find(KEY));
+	}
+}
+
 TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and Survival don't")
 {
 	CHECK(HoldOf({}) == Hold::kNone);  // no field for them at all

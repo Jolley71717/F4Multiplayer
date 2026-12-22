@@ -192,7 +192,6 @@ story.wait_seated = 好友的任務在繼續：站起來即可加入，否則 30
 story.wait_menu = 好友的任務在繼續：關閉選單即可加入
 story.unread = {quest}：部分內容無法讀取，因此在您趕上進度時會略過其中的移動和畫面效果
 story.host_shares = 與好友共享的任務模組劇情：{n}
-story.host_none = 你的外掛沒有可共享的任務模組劇情
 story.shares = 你與主機共享的任務模組劇情：{n}
 story.differs = {mod} 與主機的版本不同。不與你共享：{quests}
 story.lacks = 主機共享但你沒有的模組任務：{n}

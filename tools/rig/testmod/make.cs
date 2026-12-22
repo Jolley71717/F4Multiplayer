@@ -57,13 +57,21 @@ public static class TestMod
         return w;
     }
 
+    // The stage with three entries, each with its script: the game refuses the first and the last by their conditions
+    const int ENTRIES = 92;
+    static int EntriesOf(int stage) { return stage == ENTRIES ? 3 : 1; }
+    static bool Refused(int stage, int entry) { return stage == ENTRIES && entry != 1; }
+
     static W QuestScripts(Action<W> bound, int count, string stages, int[] numbers, params object[] props)
     {
         var w = new W().U16(6).U16(2).U16(count);
         bound(w);
-        w.U8(3).U16(numbers.Length);
+        int entries = 0;
+        foreach (var n in numbers) entries += EntriesOf(n);
+        w.U8(3).U16(entries);
         Script(w, stages, props);
-        foreach (var n in numbers) w.U16(n).U16(0).U32(0).U8(1).Str(stages).Str(string.Format("Fragment_Stage_{0:0000}_Item_00", n));
+        foreach (var n in numbers)
+            for (int k = 0; k < EntriesOf(n); k++) w.U16(n).U16(0).U32((uint)k).U8(1).Str(stages).Str(string.Format("Fragment_Stage_{0:0000}_Item_{1:00}", n, k));
         return w.U16(0);
     }
 
@@ -81,7 +89,13 @@ public static class TestMod
             .Sub("NEXT", new W());
         foreach (var n in stages)
         {
-            w.Sub("INDX", new W().U16(n).U8(0).U8(0)).Sub("QSDT", new W().U8(n == last ? 1 : 0));
+            w.Sub("INDX", new W().U16(n).U8(0).U8(0));
+            for (int k = 0; k < EntriesOf(n); k++)
+            {
+                w.Sub("QSDT", new W().U8(n == last ? 1 : 0));
+                // GetStageDone(the story, its end) == 1: never so while the quest runs
+                if (Refused(n, k)) w.Sub("CTDA", new W().U32(0).F32(1).U16(59).U16(0).U32(STORY).U32((uint)last).U32(0).U32(0).U32(0xFFFFFFFF));
+            }
             if (n == stages[0]) w.Z("CNAM", journal);
         }
         return w.Sub("QOBJ", new W().U16(10)).Sub("FNAM", new W().U32(0)).Z("NNAM", objective).Sub("ANAM", new W().U32(0));
@@ -90,7 +104,7 @@ public static class TestMod
     static byte[] Plugin()
     {
         records = 0;
-        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 95, 100 }, choice = { 10, 20, 30 };
+        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 92, 95, 97, 100 }, choice = { 10, 20, 30 };
         var scene = new W().Z("EDID", "F4MPTestScene").Sub("VMAD", Fragment("F4MPTest:SceneMove", VAULT81).U16(0)).Sub("FNAM", new W().U32(0))
             .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
             .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(1)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0));

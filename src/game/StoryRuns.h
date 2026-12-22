@@ -34,6 +34,7 @@ namespace StoryRuns
 	inline constexpr int     ASKS = 4;        // so often the same script hears that a reference isn't loaded; a wait for one to unload ends at the first
 	inline constexpr seconds FORGOTTEN{ 600 };
 	inline constexpr std::size_t MAX_ASKS = 256;
+	inline constexpr std::chrono::milliseconds ONE_RUN{ 250 };  // an entry with no script is told done and then begun in one go: no more than this between the two
 
 	// What the script goes on with where a call of its is left out.
 	enum class Answer : std::uint8_t
@@ -61,6 +62,15 @@ namespace StoryRuns
 		auto          operator<=>(const Stage&) const = default;
 	};
 
+	// One entry of a stage: each has its own conditions and its own script, by the index the game's events give (+15 of the
+	// entry). An entry whose conditions fail is told done and never begun, whatever the stage's others do meanwhile.
+	struct Entry
+	{
+		Stage        stage;
+		std::uint8_t index = 0;
+		auto         operator<=>(const Entry&) const = default;
+	};
+
 	// Whose call it is: the root of the script's stack.
 	struct Caller
 	{
@@ -78,6 +88,7 @@ namespace StoryRuns
 		void Set(Stage a_stage, bool a_stays, bool a_moves, Clock::duration a_for, Clock::time_point a_now, std::span<const std::uint32_t> a_playing = {})
 		{
 			runs[a_stage] = Run{ a_stays, a_moves, a_now + a_for, a_now };
+			std::erase_if(open, [&](const auto& o) { return o.first.stage == a_stage && o.second.scripts == 0; });  // an end told before now is no word on this run
 			if (a_stays) {
 				setOffUntil = (std::max)(setOffUntil, a_now + a_for);
 				if (a_moves) {
@@ -87,10 +98,15 @@ namespace StoryRuns
 			}
 		}
 
-		// The game's two events. A stage with no script is told done before it is told begun, both while it is being set.
-		void Began(Stage a_stage, Clock::time_point a_now)
+		// The game's two events. An entry with no script is told done before it is told begun, both while it is being set. An
+		// end with nothing begun is that, or an entry the game refused: it never counts against another entry, or a later run.
+		void Began(const Entry& a_entry, Clock::time_point a_now)
 		{
-			++Count(a_stage);
+			const auto a_stage = a_entry.stage;
+			auto&      now = open[a_entry];
+			if (const auto ended = std::exchange(now.ended, std::nullopt); !ended || a_now - *ended > ONE_RUN) {
+				++now.scripts;
+			}
 			if (const auto it = runs.find(a_stage); it != runs.end()) {
 				return;
 			}
@@ -102,12 +118,24 @@ namespace StoryRuns
 				}
 			}
 		}
-		void Ended(Stage a_stage) { --Count(a_stage); }
+		void Ended(const Entry& a_entry, Clock::time_point a_now)
+		{
+			auto& now = open[a_entry];
+			if (now.scripts > 0) {
+				--now.scripts;
+			} else {
+				now.ended = a_now;
+			}
+		}
 
 		bool Running(Stage a_stage) const
 		{
-			const auto it = open.find(a_stage);
-			return it != open.end() && it->second > 0;
+			for (auto it = open.lower_bound({ a_stage, 0 }); it != open.end() && it->first.stage == a_stage; ++it) {
+				if (it->second.scripts > 0) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		// One of a stage set here to be kept off the player.
@@ -203,7 +231,7 @@ namespace StoryRuns
 
 		void Tidy(Clock::time_point a_now)
 		{
-			std::erase_if(open, [](const auto& o) { return o.second <= 0; });  // main thread: no stage is being set
+			std::erase_if(open, [](const auto& o) { return o.second.scripts == 0; });  // main thread: no stage is being set
 			std::erase_if(runs, [&](const auto& r) { return !Alive(r.first, r.second, a_now) && a_now - r.second.setAt >= FORGOTTEN; });
 			if (runs.empty()) {
 				asks.clear();
@@ -211,20 +239,20 @@ namespace StoryRuns
 		}
 
 		// Those a save is made with while their scripts run, so that the game which loads it leaves the same calls out.
-		std::vector<Stage> Kept() const
+		std::vector<Entry> Kept() const
 		{
-			std::vector<Stage> kept;
-			for (const auto& [key, run] : runs) {
-				if (run.stays && Running(key)) {
-					kept.push_back(key);
+			std::vector<Entry> kept;
+			for (const auto& [entry, now] : open) {
+				if (now.scripts > 0 && Stays(entry.stage)) {
+					kept.push_back(entry);
 				}
 			}
 			return kept;
 		}
-		void Restore(Stage a_stage, Clock::time_point a_now)
+		void Restore(const Entry& a_entry, Clock::time_point a_now)
 		{
-			runs[a_stage] = Run{ true, true, a_now + SETS_OFF, a_now };
-			open[a_stage] = 1;  // its end is told after the load as before it: the callback is saved with its stack
+			runs[a_entry.stage] = Run{ true, true, a_now + SETS_OFF, a_now };
+			open[a_entry] = { 1, std::nullopt };  // its end is told after the load as before it: the callback is saved with its stack
 		}
 
 		void Clear() { *this = {}; }
@@ -236,11 +264,16 @@ namespace StoryRuns
 			Clock::time_point until{}, setAt{};
 		};
 
-		int& Count(Stage a_stage) { return open[a_stage]; }
+		struct Open
+		{
+			int                              scripts = 0;  // begun and not ended
+			std::optional<Clock::time_point> ended;        // an end told with none begun
+		};
+
 		bool Alive(const Stage& a_key, const Run& a_run, Clock::time_point a_now) const { return a_now < a_run.until || Running(a_key); }
 
 		std::map<Stage, Run>                                  runs;
-		std::map<Stage, int>                                  open;  // scripts begun and not ended
+		std::map<Entry, Open>                                 open;
 		std::map<std::uint32_t, std::set<std::uint32_t>>      before, staged;  // a quest's scenes: playing before the stage, begun because of it
 		std::map<std::pair<std::uint32_t, std::uint32_t>, int> asks;
 		Clock::time_point                                     setOffUntil{}, movesUntil{};
@@ -275,17 +308,17 @@ namespace StoryRuns
 			taken.push_back({ a_layer });
 		}
 
-		// Each poll. a_still(layer) -> what of it is still taken (none: given back, or the layer is gone); a_busy(quest):
+		// Each poll. a_inScene: the player is in a scene, whoever's it is, which gives them back itself or needs them kept. a_still(layer) -> what of it is still taken (none: given back, or the layer is gone); a_busy(quest):
 		// a script or a scene of it runs here, or a stage of it is being set. Returns the layers to give back now.
 		template <class Still, class Busy>
-		std::vector<Layer> Poll(Clock::duration a_played, Still&& a_still, Busy&& a_busy)
+		std::vector<Layer> Poll(Clock::duration a_played, bool a_inScene, Still&& a_still, Busy&& a_busy)
 		{
 			std::vector<Layer> back;
 			std::erase_if(taken, [&](Entry& t) {
 				if (!a_still(t.what)) {
 					return true;
 				}
-				t.idle = a_busy(t.what.quest) ? Clock::duration{} : t.idle + a_played;
+				t.idle = a_inScene || a_busy(t.what.quest) ? Clock::duration{} : t.idle + a_played;
 				if (t.idle < HOLDS) {
 					return false;
 				}

@@ -23,11 +23,14 @@ off again, load order included (`testmod.sh`).
 | 60 | turns that faction on the player |
 | 70, 80 | two moves in a row: the Dugout Inn, then Vault 81 |
 | 90 | waits 12 to 14 s, takes the controls, holds the screen black, moves the player to the Dugout Inn, waits until it is loaded, sets 95 |
-| 95 | gives the screen and the controls back |
+| 92 | three entries with a script each. The conditions of the first and the last fail, so the game refuses them. The second does as 90 does, and sets 97 |
+| 95, 97 | gives the screen and the controls back |
 | 100 | the end |
 
 Two of its functions move the player with no stage, called from the console. `cqf F4MPTestStory RunScene` plays the scene
 `F4MPTestScene`, whose script moves the player to Vault 81. `cqf F4MPTestStory RunLine` says the line of `F4MPTestTopic`, whose
 script moves the player to the Third Rail.
+
+`cqf F4MPTestStory StartVaultQuest` starts `DLC06MQ04` of the Vault-Tec Workshop from a script, for the plan 1111.
 
 `F4MPTestChoice` has one choice: stage 20 or stage 30.

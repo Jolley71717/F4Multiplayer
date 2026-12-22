@@ -24,6 +24,17 @@ EndFunction
 ; The shape missions have: a wait nobody can read off the script, the controls, a black screen, the move, a loop until the place
 ; is there, and a later stage that gives it all back. Someone who joins late is not moved, so for them the place never loads.
 Function RunMission()
+	TakeAlong()
+	SetStage(95)
+EndFunction
+
+; The same, by the one entry of a stage that the game runs of three.
+Function RunSecondMission()
+	TakeAlong()
+	SetStage(97)
+EndFunction
+
+Function TakeAlong()
 	Utility.Wait(Utility.RandomFloat(12.0, 14.0))
 	layer = InputEnableLayer.Create()
 	layer.DisablePlayerControls()
@@ -32,7 +43,6 @@ Function RunMission()
 	While !PlaceA.Is3DLoaded()
 		Utility.Wait(0.5)
 	EndWhile
-	SetStage(95)
 EndFunction
 
 Function EndMission()
@@ -41,6 +51,15 @@ Function EndMission()
 		layer.EnablePlayerControls()
 		layer.Delete()
 		layer = None
+	EndIf
+EndFunction
+
+; A script's start of another plugin's quest that picks by chance: DLC06MQ04 of the Vault-Tec Workshop, where it is there
+; (cqf F4MPTestStory StartVaultQuest).
+Function StartVaultQuest()
+	Quest vault = Game.GetFormFromFile(0x00004F65, "DLCworkshop03.esm") as Quest
+	If vault
+		vault.Start()
 	EndIf
 EndFunction
 

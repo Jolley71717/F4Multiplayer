@@ -192,7 +192,6 @@ story.wait_seated = A missão dos seus amigos avança: levante-se para se juntar
 story.wait_menu = A missão dos seus amigos avança: feche o menu para se juntar a eles
 story.unread = {quest}: parte dela não pôde ser lida, então seus deslocamentos e efeitos de tela são omitidos enquanto você alcança os outros
 story.host_shares = Histórias de mods de missões compartilhadas com seus amigos: {n}
-story.host_none = Seus plugins não têm história de mod de missões para compartilhar
 story.shares = Histórias de mods de missões que você compartilha com o anfitrião: {n}
 story.differs = {mod} é diferente do anfitrião. Não compartilhado com você: {quests}
 story.lacks = Missões de mods que você não tem e o anfitrião compartilha: {n}

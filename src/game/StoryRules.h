@@ -194,6 +194,36 @@ namespace StoryRules
 		bool                           callsLeftOut = false; // the script's calls that move or bind the player can be left out here
 	};
 
+	// Friends' stages that came live. One of a story that still waits to be set here stays so for as long as it waits, and says
+	// who did it: a move held past the time a stage counts as just done would be taken for one caught up, and never made.
+	class LiveStages
+	{
+	public:
+		struct Live
+		{
+			Clock::time_point at{};
+			std::uint32_t     playerId = 0;  // who did it (0: not known)
+		};
+
+		void Came(std::uint64_t a_key, std::uint32_t a_playerId, Clock::time_point a_now) { stages[a_key] = { a_now, a_playerId }; }
+		const Live* Find(std::uint64_t a_key) const
+		{
+			const auto it = stages.find(a_key);
+			return it != stages.end() ? &it->second : nullptr;
+		}
+
+		// Each poll, before any stage is judged. a_storyWaits(key): the stage is a story's and is still to be set here.
+		template <class Waits>
+		void Age(Clock::time_point a_now, Clock::duration a_liveFor, Waits&& a_storyWaits)
+		{
+			std::erase_if(stages, [&](const auto& s) { return a_now - s.second.at >= a_liveFor && !a_storyWaits(s.first); });
+		}
+		void Clear() { stages.clear(); }
+
+	private:
+		std::map<std::uint64_t, Live> stages;
+	};
+
 	enum class Verdict : std::uint8_t
 	{
 		kSet,         // with its script

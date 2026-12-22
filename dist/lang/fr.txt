@@ -196,7 +196,6 @@ story.wait_seated = La mission de vos amis avance : levez-vous pour les rejoindr
 story.wait_menu = La mission de vos amis avance : fermez le menu pour les rejoindre
 story.unread = {quest} : une partie n'a pas pu être lue, ses déplacements et effets d'écran sont donc omis pendant le rattrapage
 story.host_shares = Histoires de mods de quêtes partagées avec vos amis : {n}
-story.host_none = Vos plugins n'ont aucune histoire de mod de quêtes à partager
 story.shares = Histoires de mods de quêtes que vous partagez avec l'hôte : {n}
 story.differs = {mod} diffère de celui de l'hôte. Non partagé avec vous : {quests}
 story.lacks = Quêtes de mods que vous n'avez pas et que l'hôte partage : {n}

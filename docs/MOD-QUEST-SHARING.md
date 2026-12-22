@@ -133,7 +133,7 @@ log says so. An item each player gets for themselves isn't a pick.
 |---|---|---|---|
 | plain | set at once, as today's stages are | the same | set in order |
 | moves the player | warned 3 s ahead, then set | warned 10 s ahead, then set. The stage's own script takes them there | set, with the move left out |
-| takes the controls or the screen, no move | set at once. If nothing gives the controls back, they are after 90 s of play with nothing of the quest running | set, with the taking left out | the same |
+| takes the controls or the screen, no move | set at once. If nothing gives the controls back, they are after 90 s of play with nothing of the quest running and the player in no scene | set, with the taking left out | the same |
 | turns a faction on the player | set at once | waits until none of that faction is near. Never skipped | the same |
 | its script waits | the next stage of the quest waits until the script has ended, 60 s at most | the same | the same |
 | takes caps | set, with the payment left out: the one who did it pays | the same | the same |
@@ -173,7 +173,9 @@ across the map may never see it, so they keep them.
 "Left out" means the stage's script runs, but its calls that move the player, fade or tint the screen or take the controls are
 dropped, as a caught-up stage's achievement already is. They are listed once, for the judging and for the hooks alike
 (`common/PlayerCalls.h`). It holds for as long as the script runs, however long it waits, and over a save. The game says when a
-stage's script has ended (its stage item events, +683860 and +682A80), so nothing is guessed from the script's own waits. The
+stage's script has ended (its stage item events, +683860 and +682A80), so nothing is guessed from the script's own waits. A
+stage can have several entries, each with its own conditions and script. Each is followed by itself, since the game tells only
+the end of one whose conditions fail. The
 stages it sets of its own quest and the scenes it starts are kept off the player with it. A script that keeps asking whether
 something is loaded, which it never will be for someone who wasn't taken there, is told that it is from the fifth time on. A late joiner isn't dragged through every
 old scene, and can go to their friends with the teleport key. If the game's script functions can't be watched (another
@@ -181,7 +183,8 @@ plugin took them), nothing is left out and the stage is warned of and set like a
 
 ## When the move comes at a bad moment
 
-A move is held, never lost. The warning says what it waits for.
+A move is held, never lost, however long it waits. A stage its doer did just now stays one until it is set here, so a player
+who sat for ten minutes is still warned and then taken along. The warning says what it waits for.
 
 | The friend is | What happens |
 |---|---|
@@ -216,8 +219,10 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
   600 set one themselves, and that script runs in every game, so nothing is lost. For a mod that does it by play, `any-order`
   says so.
 - **Two different choices in the same second.** Both reach both games. Nothing prevents that today either.
-- **A move from a script's timer.** A timer a shared stage starts runs in every game and moves each player there. One that
-  only the doer's game started brings nobody along, and the log says so. A late joiner isn't kept out of a timer's move.
+- **A move from a script's timer or a custom event** (a known limit). A timer a shared stage starts runs in every game and
+  moves each player there. One that only the doer's game started brings nobody along, and the log says so. The same goes for
+  an event one script sends another. What a stage sets off this way is no longer the stage's own script, so a late joiner
+  isn't kept out of such a move, nor of controls it takes.
 - **A script that waits for something only the others see.** Only a wait for something to load is ended for a late joiner.
   Any other goes on, kept off the player, and the quest's next stage is set after 60 s.
 - **The setting turned off again.** Nothing of it is in the save but the quests' own progress. Each player goes on alone from

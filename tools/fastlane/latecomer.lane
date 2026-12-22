@@ -1,6 +1,6 @@
 # Our game as the one who joins late (docs/MOD-QUEST-SHARING.md): bots do a mission of the test plugin while the game is away. Its
 # script waits a time nobody can tell beforehand, takes the controls, holds the screen black, moves the player and waits until they
-# are there, and the stage that gives all of it back is done before the game is back. About three minutes.
+# are there, and the stage that gives all of it back is done before the game is back. About five minutes.
 #   tools\fastlane.ps1 latecomer
 # The lane's own server has no game to read the mods with, so it asks ours for the plan, and a bot stays all along to keep it.
 # Needs the repository's test plugin (tools\rig\testmod\README.md) in the game's load order, for the run only. Before the game
@@ -44,6 +44,28 @@ expect reply 'leftOut=[1-9]' -- the controls, the screen and the move were left 
 expect game none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
 dev fade
 expect reply 'faderMenu=false' -- and no fade holds the screen
+
+step entries
+need game
+dev console coc DmndValentines01
+wait 12
+dev net leave -- away again: a stage with three entries, of which the game refuses the first and the last
+wait 5
+bot ned --quest $STORY:92
+wait 10
+bot ola --quest $STORY:97
+wait 10
+dev net connect 127.0.0.1:$PORT
+wait until game 'entry 2 of [0-9A-F]{8} stage 92 is done, and another.s script still runs, kept off our player' 90 -- the last one's end says nothing of the second
+wait until game 'the script of [0-9A-F]{8} stage 92 came to its end, kept off our player' 150
+wait 10
+dev stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*92,([0-9]+,)*97(,| )'
+dev status
+expect reply 'cell=00001E47' -- moved by none of the three
+expect game none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
+dev fade
+expect reply 'faderMenu=false'
 
 step after
 need game
