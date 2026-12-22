@@ -132,7 +132,14 @@ until host 'controls' 'movement=off' 30 -- the host beside them is held too
 wait 1
 enduntil
 dc vm net leave
-wait 40
+wait 5
+dc vm 'controls'
+expect reply 'movement=off' -- the friend, alone now, is still in their own test
+dc vm console 'setstage 22A08 175' -- the command as the issue gives it, out of the session
+until vm 'controls' 'movement=on' 15 -- it frees the player
+wait 1
+enduntil
+wait 15
 dc host 'controls'
 expect reply 'movement=off' -- not yet: the friend may only be reconnecting
 until host 'controls' 'movement=on' 48 -- freed once they are gone for good: about a minute, or 4 if the test's scene plays in the host's game too
@@ -140,12 +147,6 @@ wait 5
 enduntil
 expect host count 'QuestSync: 00022A08 .*nothing has given them back in [0-9]+ s of play \((nobody is left to|the friend is still here)\); setting its stage 175' == 1
 walkrel host host 300 90 -- real movement
-dc vm 'controls'
-expect reply 'movement=off' -- the friend, alone now, is still in their own test
-dc vm console 'setstage 22A08 175' -- the command as the issue gives it
-until vm 'controls' 'movement=on' 15 -- it frees the player
-wait 1
-enduntil
 
 # ---- Acadia: the host listens on for longer than 4 minutes. The friend is freed first, and the host's scene isn't cut short -----------------
 step early
@@ -183,3 +184,4 @@ dc vm 'controls'
 expect reply 'movement=on'
 dc host god off
 dc vm god off
+expect both none 'InputLayers: the input masks read are not the game.s' -- the masks are read where the game has them

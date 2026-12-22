@@ -10,7 +10,7 @@
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
-#include "game/SneakKey.h"
+#include "game/InputLayers.h"
 #include "game/HookChain.h"
 #include "game/UiKeyNames.h"
 #include "game/WorldSync.h"
@@ -492,23 +492,12 @@ namespace Downed
 		// switch off).
 		constexpr std::string_view BLEEDOUT_LAYER{ "Player bleedout" };
 
-		// That layer in use (SneakKey::LayerCounts: something besides the manager holds it).
+		// That layer in use (something besides the manager holds it).
 		bool BleedOutLayer()
 		{
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return false;
-			}
-			// Under the lock the engine grows the layers with (see Equipment.cpp's LayersWithActivateOff).
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-				if (name && BLEEDOUT_LAYER == name && holder && SneakKey::LayerCounts(holder->refCount)) {
-					return true;
-				}
-			}
-			return false;
+			bool held = false;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) { held = held || (a_layer.held && BLEEDOUT_LAYER == a_layer.name); });
+			return held;
 		}
 
 		// The character controller's flag the engine's essential-down start sets and its end clears: a character controller

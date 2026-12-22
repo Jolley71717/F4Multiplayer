@@ -18,6 +18,7 @@
 #include "game/HostRules.h"
 #include "game/HeldControls.h"
 #include "game/HostileHold.h"
+#include "game/InputLayers.h"
 #include "game/Hud.h"
 #include "game/MenuInput.h"
 #include "game/MenuMessages.h"
@@ -27,7 +28,6 @@
 #include "game/Dialogue.h"
 #include "game/PlacedScenes.h"
 #include "game/SaveGuard.h"
-#include "game/SneakKey.h"
 #include "game/StageNeedsRef.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
@@ -3107,12 +3107,10 @@ namespace QuestSync
 			}
 		}
 
-		// Whether an input layer has the player's movement off, by the game's own check (SneakKey::EventEnabled).
+		// Whether an input layer has the player's movement off, by the game's own check.
 		bool MovementTaken()
 		{
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
-			return enable && !SneakKey::EventEnabled(enable->cachedInputUserEventsFlags.underlying(), enable->forceEnableInputUserEventsFlags.underlying(),
-								 static_cast<std::uint32_t>(RE::UserEvents::USER_EVENT_FLAG::kMovement));
+			return !InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement);
 		}
 
 		// Controls a quest took here that nobody will give back any more (HeldControls.h): the giving stage is set here. Known as
@@ -3934,6 +3932,7 @@ namespace QuestSync
 		// A ride whose quest went past its boarding here (OwnAction::Repairs): in a session or out of one (a save loaded past it).
 		// Controls taken by a stage and never given back: the same, a save made while held is loaded with them taken.
 		GiveControlsBack(now);
+		InputLayers::CheckDrift();
 		if (!Paused()) {
 			RepairRides();
 		}
