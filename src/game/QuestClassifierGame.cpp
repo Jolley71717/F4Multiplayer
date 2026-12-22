@@ -3,11 +3,13 @@
 #include "Config.h"
 #include "MainThread.h"
 #include "Platform.h"
-#include "PluginTalks.h"
+#include "PluginDoors.h"
+#include "PluginFills.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
 #include "SceneClassifier.h"
+#include "game/ModStories.h"
 #include "game/Official.h"
 #include "game/Papyrus.h"
 #include "game/QuestClassifierReport.h"
@@ -928,6 +930,12 @@ namespace QuestClassifierGame
 			return g;
 		}
 
+		std::unique_ptr<std::istream> OpenPlugin(const std::string& a_name)
+		{
+			auto file = std::make_unique<std::ifstream>(Platform::GamePath("Data/" + a_name), std::ios::binary);
+			return *file ? std::move(file) : nullptr;
+		}
+
 		// On a worker: which quests have the player answer in a scene. From the scenes the game holds, and, for a quest
 		// of another plugin that only this makes a story, from the plugin's file: its scenes may come with its start
 		// (common/PluginTalks.h), and what is shared must not hang on the player's other mods.
@@ -938,34 +946,37 @@ namespace QuestClassifierGame
 					it->second.untyped.talks = true;
 				}
 			}
-			std::map<std::string, std::vector<QuestInfo*>> asked;
+			std::vector<ModStories::Asked> asked;
 			for (auto& [form, info] : a_g.quests) {
-				if (info.master >= 0 || info.plugin.empty() || info.untyped.talks || QuestFilter::IsUntypedStory(info.untyped)) {
-					continue;
-				}
-				auto answered = info.untyped;
-				answered.type = 0;
-				answered.talks = true;
-				if (QuestFilter::IsUntypedStory(answered)) {
-					asked[info.plugin].push_back(&info);
+				if (info.master < 0) {
+					asked.push_back({ info.plugin, info.local, &info.untyped });
 				}
 			}
-			for (const auto& [plugin, quests] : asked) {
+			ModStories::NoteTalks(
+				asked, OpenPlugin,
+				[](const ModStories::Asked& a) { REX::INFO("QuestClassifier: {} {:06X}: the player answers in its scenes, which the game hasn't loaded yet", a.plugin, a.local); },
+				[](const std::string& a_plugin) {
+					REX::WARN("QuestClassifier: {} couldn't be read for its conversations: a quest of it with no journal, whose scenes aren't loaded yet, isn't taken for a story", a_plugin);
+				});
+		}
+
+		// On a worker, before the scripts are read: what the door properties of these plugins' quests hold, from the files.
+		void NoteDoors(Gathered& a_g, const std::set<std::string>& a_plugins)
+		{
+			const auto  start = Clock::now();
+			std::size_t doors = 0, told = 0;
+			for (const auto& plugin : a_plugins) {
 				if (stopping) {
 					return;
 				}
-				std::ifstream in{ Platform::GamePath("Data/" + plugin), std::ios::binary };
-				const auto    found = PluginTalks::Read(in);
-				if (!found.whole) {
-					REX::WARN("QuestClassifier: {} couldn't be read for its conversations: a quest of it with no journal, whose scenes aren't loaded yet, isn't taken for a story", plugin);
-				}
-				for (auto* info : quests) {
-					if (found.quests.contains(info->local)) {
-						info->untyped.talks = true;
-						REX::INFO("QuestClassifier: {} {:06X} {}: the player answers in its scenes, which the game hasn't loaded yet", plugin, info->local, info->editorId);
-					}
+				for (auto& door : PluginDoors::Find(plugin, OpenPlugin)) {
+					++doors;
+					told += door.told;
+					a_g.world.doors[door.script + "." + door.property].push_back({ door.told, door.teleports, std::move(door.scripts) });
 				}
 			}
+			REX::INFO("QuestClassifier: {} door properties in {} plugins' files, {} of them told, in {} ms", doors, a_plugins.size(), told,
+				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 		}
 
 		// A script's .pex as the game's script loader opens it (+10DCEB0): "Scripts/<name>.pex", ':' made '\'. None with
@@ -1049,7 +1060,7 @@ namespace QuestClassifierGame
 				info.story = !info.shared && QuestFilter::IsUntypedStory(info.untyped);
 			}
 			std::vector<Form>     mods, masters;
-			std::set<std::string> plugins;
+			std::set<std::string> plugins, doorsOf;
 			for (const auto& [form, info] : g.quests) {
 				if ((!info.shared && !(info.story && info.master < 0)) || info.stages.empty()) {
 					continue;  // another plugin's story filed under no type is judged as if it were shared
@@ -1059,8 +1070,11 @@ namespace QuestClassifierGame
 					plugins.insert(info.plugin);
 				} else if (g.dev) {
 					masters.push_back(form);
+					doorsOf.insert(info.plugin);
 				}
 			}
+			doorsOf.insert(plugins.begin(), plugins.end());
+			NoteDoors(g, doorsOf);
 			for (const auto form : mods) {
 				reader.Quest(form);
 			}
@@ -1537,14 +1551,16 @@ namespace QuestClassifierGame
 			std::vector<StoryPlanner::Rules> all;
 			std::size_t                      count = 0;
 			for (const auto& plugin : a_plugins) {
-				if (!CoopRules::IsPluginName(plugin.name)) {
+				const auto& of = plugin.name;
+				if (!CoopRules::IsPluginName(of)) {
 					continue;
 				}
 				const auto theirs = RulesAt(std::format("Data/CoopRules/{}.txt", plugin.name), plugin.name);
 				const auto ours = RulesAt(std::format("Data/F4SE/Plugins/F4Multiplayer/CoopRules/{}.txt", plugin.name), plugin.name);
 				if (theirs && ours) {
 					for (const auto& rule : ours->rules) {
-						REX::INFO("StoryShare: {}: our rule {} (line {}) is left out: the mod has its own file", plugin.name, CoopRules::InfoOf(rule.word).name, rule.line);
+						const auto& word = CoopRules::InfoOf(rule.word).name;
+						REX::INFO("StoryShare: {}: our rule {} (line {}) is left out: the mod has its own file", of, word, rule.line);
 					}
 				}
 				const auto& used = theirs ? theirs : ours;
@@ -1552,7 +1568,7 @@ namespace QuestClassifierGame
 					continue;
 				}
 				if (count + used->rules.size() > CoopRules::MAX_SESSION_RULES) {
-					REX::WARN("StoryShare: {}'s rules are left out: more than {} in all", plugin.name, CoopRules::MAX_SESSION_RULES);
+					REX::WARN("StoryShare: {}'s rules are left out: more than {} in all", of, CoopRules::MAX_SESSION_RULES);
 					continue;
 				}
 				count += used->rules.size();
@@ -1616,7 +1632,9 @@ namespace QuestClassifierGame
 			// A story by its own content, whatever type its author filed it under: the same test, the type aside.
 			std::vector<StoryPlanner::Quest>    quests;
 			std::set<Form>                      judged;
+			std::set<std::string>               doorsOf;
 			std::map<std::string, std::uint64_t> scripts;
+			std::map<std::string, std::optional<std::map<std::uint32_t, PluginFills::Quest>>> fills;
 			for (auto& [form, info] : g->quests) {
 				if (info.master >= 0) {
 					// named so that a rule on one can be told why it does nothing
@@ -1636,7 +1654,27 @@ namespace QuestClassifierGame
 				});
 				if (!quest.today && (quest.story || named)) {
 					judged.insert(form);
+					doorsOf.insert(info.plugin);
 					quest.fingerprint = Finish(std::move(prints->at(form)), scripts);
+				}
+				if (quest.story || named || info.shared) {
+					auto [it, fresh] = fills.try_emplace(info.plugin);
+					if (fresh) {
+						if (const auto file = OpenPlugin(info.plugin)) {
+							it->second = PluginFills::Read(*file, info.plugin);
+						}
+						if (!it->second) {
+							REX::WARN("StoryShare: {} couldn't be read for how its quests are filled: one that each game fills its own way can't be told", info.plugin);
+						}
+					}
+					if (it->second) {
+						if (const auto of = it->second->find(info.local); of != it->second->end()) {
+							quest.eachGames = of->second.EachGames();
+							if (!quest.eachGames && quest.story && of->second.picks > 0) {
+								REX::INFO("StoryShare: {} {}: {} of its aliases are found by each game itself", info.plugin, info.editorId, of->second.picks);
+							}
+						}
+					}
 				}
 				quests.push_back(std::move(quest));
 			}
@@ -1644,6 +1682,7 @@ namespace QuestClassifierGame
 			for (const auto form : judged) {
 				reader.Quest(form);
 			}
+			NoteDoors(*g, doorsOf);
 			reader.Run(ReadScript, [] { return stopping.load(std::memory_order_relaxed); }, [&] { return Clock::now() > deadline; });
 			reader.Finish();
 			QuestClassifier::Classifier     classifier{ g->world };

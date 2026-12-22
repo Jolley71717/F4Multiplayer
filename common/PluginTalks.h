@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PluginFile.h"
+
 #include <cstdint>
 #include <cstring>
 #include <istream>
@@ -23,58 +25,10 @@ namespace PluginTalks
 		bool                    whole = false;  // the file was read to its end; else what was found until then
 	};
 
-	namespace Detail
-	{
-		constexpr std::size_t   HEADER = 24;
-		constexpr std::uint32_t COMPRESSED = 0x40000;
-		constexpr std::uint32_t MAX_RECORD = 16u << 20;
-		constexpr std::uint32_t TOP = 0, QUEST_CHILDREN = 10;
-		constexpr std::uint16_t PLAYER_DIALOGUE = 3;  // an action's ANAM (QuestFacts::ActionKind)
-
-		struct Header
-		{
-			char          bytes[HEADER]{};
-			std::uint32_t U32(std::size_t a_at) const
-			{
-				std::uint32_t v = 0;
-				std::memcpy(&v, bytes + a_at, sizeof(v));
-				return v;
-			}
-			bool Is(std::string_view a_type) const { return std::string_view{ bytes, 4 } == a_type; }
-		};
-
-		// a_visit(type, data, size) for each field; false: one runs past the record's end.
-		template <class Visit>
-		bool Fields(const std::vector<char>& a_data, Visit a_visit)
-		{
-			std::uint32_t longer = 0;
-			for (std::size_t at = 0; at < a_data.size();) {
-				if (a_data.size() - at < 6) {
-					return false;
-				}
-				const std::string_view type{ a_data.data() + at, 4 };
-				std::uint16_t          small = 0;
-				std::memcpy(&small, a_data.data() + at + 4, sizeof(small));
-				const std::size_t size = longer ? longer : small;
-				longer = 0;
-				at += 6;
-				if (size > a_data.size() - at) {
-					return false;
-				}
-				if (type == "XXXX" && size == 4) {  // the next field's size, too long for its own
-					std::memcpy(&longer, a_data.data() + at, sizeof(longer));
-				} else {
-					a_visit(type, a_data.data() + at, size);
-				}
-				at += size;
-			}
-			return true;
-		}
-	}
-
 	inline Found Read(std::istream& a_file)
 	{
-		using namespace Detail;
+		using namespace PluginFile;
+		constexpr std::uint16_t PLAYER_DIALOGUE = 3;  // an action's ANAM (QuestFacts::ActionKind)
 		Found             found;
 		Header            header;
 		std::vector<char> data;

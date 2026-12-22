@@ -6,7 +6,8 @@ another plugin is shared too when it passes the same test (an objective, a journ
 story is told apart is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). What an author can say about their own quests is in
 [COOP-RULES.md](COOP-RULES.md), and a short page for them is [QUEST-MOD-AUTHORS.md](QUEST-MOD-AUTHORS.md).
 
-Vault 88 goes first. It is an official add-on, so there is no mod to install and no rules file. America Rising 2 follows.
+Vault 88 goes first. It is an official add-on, so there is no mod to install. America Rising 2 follows, and the five Creations
+with a story of this kind once one of them has been seen working with two players. None of them needs a rules file.
 
 ## Who decides
 
@@ -27,12 +28,26 @@ mod differs, none of that mod's quests is shared with that friend, in either dir
 and in the log. A translated plugin has the same record count, so it matches as long as its scripts are the same.
 A friend without the mod shares none of it and is told so. The rest of the session goes on as before.
 
+**Different load orders are fine.** What is compared is the plugin's name and each quest's ID within that plugin, never the
+full ID the game runs with, whose first digits are the plugin's place in one player's load order. Every ID in a message is
+put into the receiver's own order. Which quests count as stories doesn't hang on the load order either, and a test judges
+one mod as the second plugin and as a later one and expects the same list.
+
 ## Next to the quests we wrote rules for by hand
 
 The two never meet. The base game, Far Harbor, Automatron and Nuka-World have hand rows, and a plan never holds one of
 their quests. The host's planner leaves them out, the server refuses one that comes anyway, and a rules file that names one
 is told so in the log. A quest of another official add-on that is shared today stays out of a plan as well. So every quest
 shared today goes by the same code and the same rows with the setting on or off, and tests hold that.
+
+## Jobs that come again
+
+A quest that can run again and picks its places and people itself is never shared stage by stage. Each game would pick its
+own dungeon, and a friend's stages would land on another place. It is told from the plugin's data. Its record doesn't say
+that it runs once or starts with the game, and at least one alias is filled from the event that started it, by conditions,
+or from such an alias. America Rising 2's `AR_RQ01` to `AR_RQ04` are of this kind. A `share` line in a rules file doesn't
+change that, and the log says so. The rule finds the base game's own radiants, and none of the quests shared today by
+their stages.
 
 ## What each kind of stage does
 
@@ -61,6 +76,17 @@ plugin loads second. The plan therefore never relies on having seen them:
 - A stage that starts a scene that isn't in memory is one that can't be read in full.
 - A rules file's line on such a scene holds if it names the scene by its ID. By its name it can't be found yet, and the log
   says so.
+
+**A door moves the player only if it is a load door.** A script that has the player activate a door may send them through it or
+only open a gate. The door's record tells (`common/PluginDoors.h`). What a script's door property holds is looked up in the
+plugins' files, straight or through an alias and its location. If all of it is found, none of it has teleport data, and no
+script on it does more than open, lock, animate or say something, the stage moves nobody. In every other case, and whenever
+one of these can't be told, it counts as a move. `AR_MQ102` 120 (a door bar) and `ccBGSFO4115_DM_Quest` 100 (a gate) are
+plain stages by this, and `AR_MQ206Enclave` 1500 and 2000 (the teleporter) stay moves.
+
+**An item a stage takes from the player** is taken from each of them. A friend who doesn't have it loses nothing, and the
+stage goes on. The game's `RemoveItem` ends at once for an item that is none or in somebody else's keeping, and takes
+nothing if the player holds none (+115BF60, +114E930). `ccSBJFO4003_Quest` 60 is such a stage.
 
 The controls a stage takes come back by something at the doer's side, an elevator that stops or a scene that ends. A friend
 across the map may never see it, so they keep them.

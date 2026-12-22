@@ -44,7 +44,7 @@ TEST("plugin talks: the quests whose scenes have the player pick a line, whateve
 	                  Group("WRLD", 0, "");
 	const auto found = Read(file);
 	CHECK(found.whole);
-	CHECK(found.quests == std::set<std::uint32_t>{ 0x800, 0x803 });
+	CHECK((found.quests == std::set<std::uint32_t>{ 0x800, 0x803 }));
 }
 
 TEST("plugin talks: a file with no quests is read whole; one that is no plugin, or is cut short, says it isn't")

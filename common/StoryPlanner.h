@@ -62,6 +62,7 @@ namespace StoryPlanner
 		bool                       today = false;  // shared without a plan already (an official add-on's quest of a shared type): it stays as it is
 		std::vector<std::uint16_t> stages;
 		std::uint64_t              fingerprint = 0;
+		bool                       eachGames = false;  // runs again and again, and each game picks its own places and people for a run (PluginFills.h)
 	};
 
 	// A scene or a line of a quest, with what its own script does to the player.
@@ -196,6 +197,11 @@ namespace StoryPlanner
 			const auto  whole = CoopRules::Counting(rules.rules, [](const Rule& r) { return r.part.kind == PartKind::kAll; });
 			const auto* sharing = Of(whole, Group::kSharing);
 			const auto  name = std::format("{} {}", quest.plugin, quest.editorId.empty() ? std::format("{:06X}", quest.local) : quest.editorId);
+			if (quest.eachGames) {
+				// a friend's stage of it would land on another place, whatever a file says
+				note(std::format("{} is each player's own: it runs again and again, and each game picks its places and people itself", name));
+				continue;
+			}
 			const bool  shares = sharing ? sharing->word == Word::kShare : quest.story;
 			if (sharing && shares != quest.story) {
 				note(std::format("{} {} by {}", name, shares ? "is shared" : "is not shared", Said(*sharing, *rules.From(sharing))));

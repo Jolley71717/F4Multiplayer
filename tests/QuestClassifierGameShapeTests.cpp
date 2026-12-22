@@ -4,9 +4,12 @@
 #include "SourceTree.h"
 #include "game/QuestClassifierReport.h"
 #include "game/QuestFilter.h"
+#include "game/RadiantRules.h"
 #include "game/StageRules.h"
 
 #include "PexReader.h"
+#include "PluginDoors.h"
+#include "PluginFills.h"
 #include "PluginTalks.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
@@ -448,6 +451,31 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 		return j;
 	}
 
+	// What the door properties of the load order's scripts hold, from the installed files as the game's reader takes them
+	void NoteDoors(Installed& a_in, const std::filesystem::path& a_mod = {})
+	{
+		std::string           why;
+		const auto            data = GameFiles::Data(why);
+		std::set<std::string> plugins;
+		for (const auto& [form, q] : a_in.quests) {
+			plugins.insert(q.plugin);
+		}
+		std::size_t doors = 0, told = 0, load = 0;
+		for (const auto& plugin : plugins) {
+			for (auto& door : PluginDoors::Find(plugin, [&](const std::string& a_name) -> std::unique_ptr<std::istream> {
+					 const bool mod = !a_mod.empty() && QuestFacts::Same(a_mod.filename().string(), a_name);
+					 auto       file = std::make_unique<std::ifstream>(mod ? a_mod : *data / a_name, std::ios::binary);
+					 return *file ? std::unique_ptr<std::istream>{ std::move(file) } : nullptr;
+				 })) {
+				++doors;
+				told += door.told;
+				load += door.teleports;
+				a_in.shaped.world.doors[door.script + "." + door.property].push_back({ door.told, door.teleports, std::move(door.scripts) });
+			}
+		}
+		Test::Print("  %zu door properties in %zu plugins, %zu told, %zu of them load doors\n", doors, plugins.size(), told, load);
+	}
+
 	// the quests shadow mode judges, as Gather and Work pick them: the masters' and the other plugins'
 	std::pair<std::vector<Form>, std::vector<Form>> Judged(const Installed& a_in)
 	{
@@ -548,11 +576,31 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 		named->shaped.Read(all, false);
 		Test::Print("  properties told by their names only: %s\n", QuestClassifierReport::Summary(against(*named)).c_str());
 	}
+	const auto handOnly = [](const QuestClassifierReport::Against& a) {
+		std::set<std::string> rows;
+		std::ranges::copy_if(a.differences, std::inserter(rows, rows.end()), [](const std::string& d) { return d.ends_with("moves by hand only"); });
+		return rows;
+	};
+	std::set<std::string> before;
+	{
+		auto undoored = LoadOrder(why);
+		REQUIRE(undoored);
+		undoored->shaped.Read(all);
+		before = handOnly(against(*undoored));
+	}
+	NoteDoors(*in);
 	const auto reader = in->shaped.Read(all);
 	Test::Print("  %zu scripts read (%zu MB of facts), %zu with no file, %zu refused, %zu past a limit\n", reader.read, reader.held >> 20, reader.missing, reader.failed, reader.skipped);
 	const auto now = against(*in);
 	Test::Print("  as the game holds them: %s\n", QuestClassifierReport::Summary(now).c_str());
 	CHECK(now.movesBoth >= 180);
+	// what the doors' records say takes none of the hand rows' moves away but MS07c 230's, a row that is wrong itself: the
+	// bunker's door only opens where it stands (the hand row stays in charge all the same)
+	for (const auto& row : handOnly(now)) {
+		if (!before.contains(row) && !row.contains("0229FE stage 230:")) {
+			Test::Fail(__FILE__, __LINE__, row);
+		}
+	}
 	CHECK(now.movesDerivedOnly <= 10);
 	CHECK(now.hostileBoth >= 215);
 	std::ofstream report{ *SourceTree::Root() / "build" / "questfacts" / "game" / "report.txt" };
@@ -569,6 +617,11 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 	}
 	for (const auto& [kind, count] : kinds) {
 		Test::Print("  scenes, %s: %zu\n", kind.c_str(), count);
+	}
+	for (const auto& [form, q] : in->quests) {
+		if (q.plugin == "ccBGSFO4115-X02.esl" && in->shaped.world.quests.at(form).editorId == "ccBGSFO4115_DM_Quest") {
+			CHECK(!classifier.Judge(form, 100).moves);  // opens a gate, which was taken for a door that moves the player
+		}
 	}
 	std::map<std::string, std::size_t> reasons;
 	std::size_t                        talked = 0, watched = 0, untold = 0;
@@ -663,6 +716,9 @@ function - Fragment_End
 local kmyQuest MyQuestScript
 local ::nonevar None
 i 23 TakeThem kmyQuest ::nonevar
+fragment 07000800 10 Fragments:Quests:QF_MyQuest_07000800 - Fragment_Stage_0010_Item_00
+fragment 07000800 20 Fragments:Quests:QF_MyQuest_07000800 - Fragment_Stage_0020_Item_00
+fragment 07000800 30 Fragments:Quests:QF_MyQuest_07000800 - Fragment_Stage_0030_Item_00
 )",
 		error);
 	if (!fixture) {
@@ -681,6 +737,93 @@ i 23 TakeThem kmyQuest ::nonevar
 	CHECK(!classifier.JudgeLine(0x07000C02).travels);  // its stage does, which a friend's game is given
 	CHECK(!classifier.JudgeLine(0x07000C03).travels);
 	CHECK(classifier.JudgeLine(0x07000C04).travels.value_or("").ends_with("FastTravel Marker"));  // through its quest's script
+}
+
+TEST("quest classifier: quest by quest, what our rules by hand say of the game's own next to what the data tells, as a table (skipped without the game)")
+{
+	std::string why;
+	auto        in = LoadOrder(why);
+	if (!in) {
+		Test::Print("  skipped: %s\n", why.c_str());
+		return;
+	}
+	std::vector<Form> rows;
+	for (const auto& [form, q] : in->quests) {
+		if (MasterKey(form) >> 24 <= 3) {
+			rows.push_back(form);
+		}
+	}
+	NoteDoors(*in);
+	std::set<Form> read;
+	for (const auto form : rows) {
+		const auto& q = in->quests.at(form);
+		const auto  key = MasterKey(form);
+		const auto  file = static_cast<std::uint8_t>(key >> 24);
+		if (!q.stages.empty() && (QuestFilter::Watched({ key & 0xFFFFFF, q.untyped.type, q.untyped.objectives > 0, in->shaped.world.quests.at(form).editorId }) || QuestFilter::IsSafe(file, key & 0xFFFFFF) ||
+									 QuestFilter::IsSilent(file, key & 0xFFFFFF) || QuestFilter::IsCompanionQuest(file, key & 0xFFFFFF) || RadiantRules::IsRadiant(file, key & 0xFFFFFF))) {
+			read.insert(form);
+		}
+	}
+	in->shaped.Read({ read.begin(), read.end() });
+	// quest by quest, what the rules by hand say and what the data tells: for a person to read (build/questfacts/game)
+	std::ofstream table{ *SourceTree::Root() / "build" / "questfacts" / "game" / "by-quest.tsv" };
+	table << "quest\tid\ttype\tby hand\tby itself\tstages\tmoves by both\tmoves by hand only\tmoves by itself only\thostile by both\thostile by hand only\thostile by itself only\twaits differ\tunknown\n";
+	std::map<std::string, std::map<std::uint32_t, PluginFills::Quest>> fills;
+	const auto        data = GameFiles::Data(why);
+	std::map<std::string, std::size_t> kinds;
+	Classifier        byQuest{ in->shaped.world };
+	for (const auto& [form, q] : in->quests) {
+		const auto key = MasterKey(form);
+		const auto file = static_cast<std::uint8_t>(key >> 24);
+		const auto local = key & 0xFFFFFF;
+		if (key >> 24 > 3) {
+			continue;
+		}
+		if (!fills.contains(q.plugin)) {
+			std::ifstream in2{ *data / q.plugin, std::ios::binary };
+			fills[q.plugin] = PluginFills::Read(in2, q.plugin).value_or(std::map<std::uint32_t, PluginFills::Quest>{});
+		}
+		const auto& facts = in->shaped.world.quests.at(form);
+		const auto  radiant = RadiantRules::ShareOf(file, local);
+		const auto  byHand = radiant == RadiantRules::Share::kShared                                                                    ? "by its run"
+		                     : radiant == RadiantRules::Share::kLeftAlone || QuestFilter::IsPerGame(file, local)                             ? "each game's own"
+		                     : QuestFilter::Watched({ local, q.untyped.type, q.untyped.objectives > 0, facts.editorId })                     ? "by its stages"
+		                     : QuestFilter::IsSafe(file, local) || QuestFilter::IsSilent(file, local) || QuestFilter::IsCompanionQuest(file, local) ? "by its stages (listed)"
+		                                                                                                                                         : "no";
+		auto content = q.untyped;
+		content.type = 0;
+		const auto it = fills[q.plugin].find(local);
+		const bool each = it != fills[q.plugin].end() && it->second.EachGames() && it->second.objectives > 0;
+		const bool story = (q.untyped.type == 0 || QuestFilter::IsSharedType(q.untyped.type)) && QuestFilter::IsUntypedStory(content);
+		const auto byItself = each ? "by its run" : story ? "by its stages" : "no";
+		if (byHand == std::string_view{ "no" } && !story) {
+			continue;
+		}
+		++kinds[std::format("{} / {}", byHand, byItself)];
+		const auto judgedHere = read.contains(form);
+		QuestClassifierReport::Against a;
+		if (judgedHere) {
+			for (const int stage : q.stages) {
+				QuestClassifierReport::Add(a, JudgedOf(form, stage, byQuest.Judge(form, stage)));
+			}
+		}
+		table << std::format("{}\t{} {:06X}\t{}\t{}\t{}\t{}", facts.editorId, q.plugin, local, q.untyped.type, byHand, byItself, judgedHere ? std::to_string(q.stages.size()) : "not judged");
+		table << std::format("\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", a.movesBoth, a.movesHandOnly, a.movesDerivedOnly, a.hostileBoth, a.hostileHandOnly, a.hostileDerivedOnly, a.waitsDiffer, a.unknown);
+	}
+	std::ofstream reasons{ *SourceTree::Root() / "build" / "questfacts" / "game" / "by-quest-differences.txt" };
+	for (const auto form : read) {
+		for (const int stage : in->quests.at(form).stages) {
+			const auto                     v = byQuest.Judge(form, stage);
+			QuestClassifierReport::Against a;
+			QuestClassifierReport::Add(a, JudgedOf(form, stage, v));
+			for (const auto& d : a.differences) {
+				reasons << in->shaped.world.quests.at(form).editorId << " " << d << " | " << QuestClassifierReport::Words(v) << "\n";
+			}
+		}
+	}
+	for (const auto& [kind, count] : kinds) {
+		Test::Print("  shared, by hand / by itself: %s: %zu\n", kind.c_str(), count);
+	}
 }
 
 TEST("quest classifier: the installed game's scenes and lines that take the player somewhere with no stage doing it, listed (skipped without the game)")
@@ -832,6 +975,7 @@ TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plu
 			ours.push_back(form);
 		}
 	}
+	NoteDoors(*in, *mod);
 	in->shaped.Read(ours);
 	const auto&             world = in->shaped.world;
 	Classifier              classifier{ world };
@@ -857,6 +1001,13 @@ TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plu
 			n[5] += t && t->kind == SceneClassifier::Kind::kTalkAdvance;
 			n[6] += t && t->kind != SceneClassifier::Kind::kTalkAdvance;
 			n[7] += v.unknown;
+			// America Rising 2: a door bar lifted, and the way through the Institute's teleporter
+			if (plugin == "AmericaRising2.esm" && world.quests.at(form).editorId == "AR_MQ102" && stage == 120) {
+				CHECK(!v.moves);
+			}
+			if (plugin == "AmericaRising2.esm" && world.quests.at(form).editorId == "AR_MQ206Enclave" && stage == 2000) {
+				CHECK(v.travels);
+			}
 			report << std::format("{:08X} {} stage {}: {}{}\n", form, world.quests.at(form).editorId, stage, QuestClassifierReport::Words(v), t ? "; dialogue: " + SceneClassifier::Words(*t) : "");
 		}
 		report << std::format("quest {:08X} {} type {} stages {} moves {} hostile {} maybe {} waits {} talk {} watched {} unknown {}\n", form, world.quests.at(form).editorId, q.untyped.type, n[0], n[1],

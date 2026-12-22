@@ -1,6 +1,7 @@
 #include "QuestClassifier.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -353,20 +354,64 @@ namespace QuestClassifier
 			return code;
 		}
 
+		// Whether nothing a script on a door does may move the player: every call in its functions and its parents' is to one
+		// of these, or to another of those. Anything else it calls, and a script that can't be read, may.
+		bool Harmless(const QuestFacts::World& world, const std::string& a_script)
+		{
+			constexpr std::array<std::string_view, 36> KNOWN{ "Abs", "AddToFaction", "BlockActivation", "CountLinkedRefChain", "Disable", "DisableNoWait", "Enable", "EnableNoWait", "EvaluatePackage",
+				"GetHeadingAngle", "GetLinkedRef", "GetNthLinkedRef", "GetOpenState", "GetPlayer", "GoToState", "Is3DLoaded", "IsDisabled", "IsLocked", "Lock", "Play", "PlayAnimation",
+				"PlayAnimationAndWait", "PlayGamebryoAnimation", "RegisterForHitEvent", "RegisterForRemoteEvent", "RemoveFromFaction", "SayCustom", "SetInstanceVolume", "SetLockLevel", "SetOpen",
+				"Show", "StopCombat", "Unlock", "UnregisterForAllHitEvents", "UnregisterForRemoteEvent", "Wait" };
+			std::set<std::string, QuestFacts::CaseLess> own, called;
+			std::string                                 name = a_script;
+			for (std::size_t up = 0; up < kParents; ++up) {
+				if (Is(name, "ObjectReference") || Is(name, "ReferenceAlias")) {  // the game's own
+					return std::ranges::all_of(called, [&](const std::string& n) { return own.contains(n) || std::ranges::any_of(KNOWN, [&](std::string_view k) { return Is(n, k); }); });
+				}
+				const auto* s = world.ScriptOf(name);
+				if (!s) {
+					return false;
+				}
+				for (const auto* function : s->functions) {
+					own.insert(function->name);
+					for (const auto& i : function->code) {
+						const std::size_t at = i.op == Pex::kCallStatic ? 1 : 0;
+						if ((i.op == Pex::kCallMethod || i.op == Pex::kCallStatic || i.op == Pex::kCallParent) && i.args.size() > at) {
+							called.insert(std::string{ i.args[at] });
+						}
+					}
+				}
+				name = s->parent;
+			}
+			return false;
+		}
+
+		// Whether a door property of f's script is known to hold only what opens where it stands: no load door, and no script
+		// on it that may move the player. A script that has them activate it moves nobody.
+		bool OnlyOpens(const QuestFacts::World& world, const Function& f, const std::string& a_property)
+		{
+			const auto it = world.doors.find(f.script + "." + a_property);
+			return it != world.doors.end() && std::ranges::all_of(it->second, [&](const QuestFacts::World::Door& d) {
+				return d.told && !d.teleports && std::ranges::all_of(d.scripts, [&](const std::string& s) { return Harmless(world, s); });
+			});
+		}
+
 		// MoveScan.Direct: what a function's own code does to the player that moves them, or none
 		// a_travels: only what takes them somewhere else, and a script's fast travel too (questscan's Direct doesn't know that
 		// one, and MovesDirect is held to it)
-		std::optional<std::string> PlayerDirect(const Code& a_code, bool a_travels)
+		std::optional<std::string> PlayerDirect(const QuestFacts::World& a_world, const Function& f, const Code& a_code, bool a_travels)
 		{
 			std::set<std::string, QuestFacts::CaseLess> players;
-			ByName<std::string>                         doors;  // a variable holding a door read out of a door's alias or property: that name
+			// a variable holding a door read out of a door's alias or property: that name, or none for one known only to open
+			ByName<std::optional<std::string>> doors;
 			const auto player = [&](const std::string& v) { return players.contains(v) || Contains(Bare(v), "PlayerRef"); };
 			const auto door = [&](const std::string& v) -> std::optional<std::string> {
 				if (const auto it = doors.find(v); it != doors.end()) {
 					return it->second;
 				}
-				return HasWord(Bare(v), "Door") ? std::optional<std::string>{ Bare(v) } : std::nullopt;
+				return HasWord(Bare(v), "Door") && !OnlyOpens(a_world, f, std::string{ Bare(v) }) ? std::optional<std::string>{ Bare(v) } : std::nullopt;
 			};
+			const auto isDoor = [&](const std::string& v) { return doors.contains(v) || HasWord(Bare(v), "Door"); };
 			for (const auto* p : a_code) {
 				const auto& i = *p;
 				const auto& a = i.args;
@@ -390,8 +435,9 @@ namespace QuestClassifier
 					} else {
 						players.erase(a[0]);
 					}
-					if (const auto d = door(a[1])) {
-						doors[a[0]] = *d;
+					if (isDoor(a[1])) {
+						const auto d = door(a[1]);
+						doors[a[0]] = d;
 					} else {
 						doors.erase(a[0]);
 					}
@@ -433,14 +479,14 @@ namespace QuestClassifier
 				// a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it
 				// goes through that door
 				if (getter && HasWord(Bare(self), "Door")) {
-					doors[a[2]] = Bare(self);
+					doors[a[2]] = OnlyOpens(a_world, f, std::string{ Bare(self) }) ? std::nullopt : std::optional<std::string>{ Bare(self) };
 				}
 			}
 			return std::nullopt;
 		}
 
-		std::optional<std::string> MovesDirect(const Code& a_code) { return PlayerDirect(a_code, false); }
-		std::optional<std::string> TravelsDirect(const Code& a_code) { return PlayerDirect(a_code, true); }
+		std::optional<std::string> MovesDirect(const QuestFacts::World& a_world, const Function& f, const Code& a_code) { return PlayerDirect(a_world, f, a_code, false); }
+		std::optional<std::string> TravelsDirect(const QuestFacts::World& a_world, const Function& f, const Code& a_code) { return PlayerDirect(a_world, f, a_code, true); }
 
 		// SafeScan.HostileCalls: each call that makes the player a faction's enemy, in order, with its instruction
 		std::vector<std::pair<std::string, const Instr*>> HostileCalls(const Code& a_code)
@@ -940,7 +986,7 @@ namespace QuestClassifier
 		struct Walk
 		{
 			Impl&                                                      c;
-			std::function<std::optional<std::string>(const Code&)>     direct;
+			std::function<std::optional<std::string>(const Function&, const Code&)> direct;
 			bool                                                       scenes = false;
 			bool                                                       once = false;
 			Visit                                                      visitIn;
@@ -1010,7 +1056,7 @@ namespace QuestClassifier
 				if (visitIn) {
 					visitIn(f, code, a_quest, [&](const Instr* at) { return was && must->contains(at); }, [&](const Instr* at) { return must->contains(at); });
 				}
-				auto why = direct ? direct(code) : std::nullopt;
+				auto why = direct ? direct(f, code) : std::nullopt;
 				if (why) {
 					why = f.script + "." + f.name + ": " + *why;
 				}
@@ -1340,11 +1386,11 @@ namespace QuestClassifier
 			}
 		};
 
-		Walk moves{ *this, MovesDirect, true };
-		Walk travels{ *this, TravelsDirect, true };
-		Walk ownTravels{ .c = *this, .direct = TravelsDirect, .follow = false };  // a scene's or a line's own: through no stage and no other scene
-		Walk hostile{ *this, HostileDirect };
-		Walk hostileInScenes{ *this, HostileDirect, true };  // asked when the first finds none: questscan's follows no scene
+		Walk moves{ *this, [this](const Function& f, const Code& c) { return MovesDirect(world, f, c); }, true };
+		Walk travels{ *this, [this](const Function& f, const Code& c) { return TravelsDirect(world, f, c); }, true };
+		Walk ownTravels{ .c = *this, .direct = [this](const Function& f, const Code& c) { return TravelsDirect(world, f, c); }, .follow = false };  // a scene's or a line's own: through no stage and no other scene
+		Walk hostile{ *this, [](const Function&, const Code& c) { return HostileDirect(c); } };
+		Walk hostileInScenes{ *this, [](const Function&, const Code& c) { return HostileDirect(c); }, true };  // asked when the first finds none: questscan's follows no scene
 
 		// SafeScan.StageHostileAll: every way a stage makes the player a faction's enemy, as deep as the walk goes
 		std::vector<Call> HostileAll(const Quest& a_quest, int a_stage)

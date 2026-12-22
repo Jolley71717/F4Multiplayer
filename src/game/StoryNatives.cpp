@@ -234,7 +234,8 @@ namespace StoryNatives
 			functions[k] = Find(NATIVES[k]);
 			if (!functions[k]) {
 				if (watching.exchange(false) || !std::exchange(said, true)) {
-					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", NATIVES[k].type, NATIVES[k].name);
+					const auto& function = NATIVES[k].name;
+					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", NATIVES[k].type, function);
 				}
 				return;
 			}

@@ -514,6 +514,8 @@ namespace QuestFacts
 					return fail("a bad scene");
 				}
 				world.scenes[*form] = Scene{ *form, std::string{ w[2] }, *quest, Dashless(w[4]), *stages };
+			} else if (key == "door" && w.size() == 6 && (w[3] == "0" || w[3] == "1") && (w[4] == "0" || w[4] == "1")) {
+				world.doors[std::string{ w[1] } + "." + std::string{ w[2] }].push_back({ w[3] == "1", w[4] == "1", Names(w[5]) });
 			} else if (key == "dialogue-read" && w.size() == 1) {
 				world.dialogueRead = true;
 			} else if (key == "scene-detail" && w.size() == 4) {

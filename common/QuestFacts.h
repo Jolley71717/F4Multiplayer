@@ -30,6 +30,7 @@
 //   script-quest <script> <quest form>        the one quest a script is attached to
 //   faction <form> <editor ID>
 //   scene <form> <editor ID> <quest form or -> <fragment script or -> <stages its phases set, or ->
+//   door <script> <property> <1: told> <1: teleports> <scripts>   what a door property holds (World::doors)
 //   dialogue-read                                the scenes' actions and the dialogue below are all there is (World::dialogueRead)
 //   scene-detail <scene> <begins on quest start: 0 or 1> <fragment functions, or ->   its actions follow
 //   scene-speaker <scene> <alias ID> <player | unique | placed | generic | unknown>
@@ -196,6 +197,15 @@ namespace QuestFacts
 		ByName<Form>          scenesByEditorId;
 		std::map<Form, std::vector<Form>> startScenes;  // each quest's scenes that begin as it starts (Index fills it)
 		std::set<Form>        factionForms;
+		// what the door properties of the scripts hold, by "<script>.<property>" (PluginDoors.h): one entry for each quest,
+		// scene or line with that script. None: it can't be told.
+		struct Door
+		{
+			bool                     told = false;       // every reference it may hold was read
+			bool                     teleports = false;  // one of them takes who uses it somewhere
+			std::vector<std::string> scripts;            // on them
+		};
+		ByName<std::vector<Door>> doors;
 		// scripts the game named that could not be read (no file, or not a .pex): a call into one is not followed, so a verdict
 		// that meets one is unknown
 		std::set<std::string, CaseLess> unread;

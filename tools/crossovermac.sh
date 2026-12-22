@@ -40,7 +40,8 @@ deploy() {
 	[ -f "$plugins/F4Multiplayer.ini" ] || cp "$root/dist/F4Multiplayer.ini" "$plugins/"
 	# the texts belong to the build, unlike the ini
 	cp -f "$root/dist/lang/"*.txt "$plugins/F4Multiplayer/lang/"
-	cp -f "$root/dist/CoopRules/"*.txt "$plugins/F4Multiplayer/CoopRules/"
+	# our co-op rules for quest mods, if there are any
+	find "$root/dist/CoopRules" -name "*.txt" -exec cp -f {} "$plugins/F4Multiplayer/CoopRules/" \;
 	cp -f "$root/dist/about.txt" "$plugins/F4Multiplayer/"
 	# this version's release notes, for the About page's link, if it has them yet
 	local version notes

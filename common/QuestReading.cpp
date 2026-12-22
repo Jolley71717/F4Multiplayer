@@ -158,6 +158,13 @@ namespace QuestReading
 	void Reader::Run(const Load& a_load, const std::function<bool()>& a_stop, const std::function<bool()>& a_late,
 		const std::function<void(std::string_view, std::string_view)>& a_refused)
 	{
+		for (const auto& [property, held] : _world.doors) {
+			for (const auto& door : held) {
+				for (const auto& script : door.scripts) {
+					Script(script);  // whether it may move who uses the door
+				}
+			}
+		}
 		while (!_todo.empty() && !(a_stop && a_stop())) {
 			if (a_late && a_late()) {
 				late = true;

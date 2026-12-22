@@ -60,12 +60,12 @@ EX_Main04     40       new-word         else=dont-share
 	CHECK(f.rules[0].reason == "a story the co-op mod doesn't recognise");
 	CHECK(f.rules[0].line == 6);
 	CHECK(f.rules[2].part.first == 300 && f.rules[2].part.last == 320);
-	CHECK(f.rules[3].faction == Record{ "Fallout4.esm", "", 0x01CBED });
+	CHECK((f.rules[3].faction == Record{ "Fallout4.esm", "", 0x01CBED }));
 	CHECK(f.rules[4].part.kind == PartKind::kScene && f.rules[4].part.talk.local == 0x539Fu && f.rules[4].warn == 5u);
 	CHECK(f.rules[5].part.kind == PartKind::kLine);
 	CHECK(f.rules[6].quest.local == 0x12ABu);
 	CHECK(f.rules[7].word == Word::kDontShare);
-	CHECK(f.rules[8].quest == Record{ "Other Mod.esm", "OM_Main02", std::nullopt });
+	CHECK((f.rules[8].quest == Record{ "Other Mod.esm", "OM_Main02", std::nullopt }));
 }
 
 TEST("co-op rules: Skyrim's hardest quests can be written")
@@ -142,7 +142,7 @@ TEST("co-op rules: quotes, comments, line endings and case")
 	REQUIRE(!f.refused);
 	REQUIRE(f.rules.size() == 2);
 	CHECK(f.rules[0].quest.plugin == "My Master.esm");
-	CHECK(f.rules[0].faction == Record{ "A Mod.esm", "", 0x800 });
+	CHECK((f.rules[0].faction == Record{ "A Mod.esm", "", 0x800 }));
 	CHECK(f.rules[0].reason == "why # not");
 	CHECK(f.rules[0].line == 5 && f.rules[1].line == 6);
 }

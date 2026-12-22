@@ -307,7 +307,7 @@ TEST("settings rows: the values a row shows, a player's own value from the ini i
 TEST("settings rows: every value of a session rule reaches the session as a rule of its own, none clamped onto another")
 {
 	// The rules the welcome carries (HostRules::FromSettings); the rest the host's server takes itself as it starts (Session::Host).
-	const std::set<std::string_view> notInWelcome = { "iMaxPlayers", "bSaveSession", "sStory", "bFriendlyFire", "bGroupVatsSlowdown", "fGroupVatsSpeed", "bSharedAttacks" };
+	const std::set<std::string_view> notInWelcome = { "iMaxPlayers", "bSaveSession", "sStory", "bFriendlyFire", "bGroupVatsSlowdown", "fGroupVatsSpeed", "bSharedAttacks", "bShareModQuests" };
 	for (const auto& row : UiSettingsRows::ROWS) {
 		if (!UiSettingsRows::IsHost(row.page)) {
 			continue;

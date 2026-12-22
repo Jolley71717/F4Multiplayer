@@ -166,7 +166,7 @@ Copy-Item $langFiles.FullName $lang
 # Our co-op rules for quest mods (docs\COOP-RULES.md), one file a plugin.
 $rules = Join-Path $stage 'F4SE\Plugins\F4Multiplayer\CoopRules'
 New-Item -ItemType Directory -Force $rules | Out-Null
-Copy-Item (Join-Path $root 'dist\CoopRules\*.txt') $rules
+Get-ChildItem (Join-Path $root 'dist\CoopRules') -Filter '*.txt' -File | Copy-Item -Destination $rules
 # The multiplayer menu's About page (UiPages.cpp).
 Copy-Item (Join-Path $root 'dist\about.txt') (Join-Path $stage 'F4SE\Plugins\F4Multiplayer')
 # This version's release notes, for the About page's link: an rc's own (promote.ps1 puts the release's in the release).

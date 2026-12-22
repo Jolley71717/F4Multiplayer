@@ -1,9 +1,0 @@
-coop-rules 1
-game fallout4
-plugin "AmericaRising2.esm"
-
-# F4Multiplayer's own rules for America Rising 2. Only what the reader of its scripts gets wrong or can't know: everything
-# else is read off the mod itself. The mod author's own file, Data\CoopRules\AmericaRising2.esm.txt, replaces this one.
-# How to write one: docs/COOP-RULES.md of github.com/Jolley71717/F4Multiplayer.
-
-AR_MQ102 120 no-move # only bars a door, nobody is taken anywhere
