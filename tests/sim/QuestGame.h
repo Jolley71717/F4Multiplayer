@@ -665,7 +665,7 @@ namespace Sim
 
 		static StoryRules::Lower LowerOf(const Quest& a_quest, std::uint16_t a_stage)
 		{
-			return StoryRules::JudgeLower(*a_quest.plan, a_stage, a_quest.running,
+			return StoryRules::JudgeLower(*a_quest.plan, a_stage, a_quest.running, a_quest.current,
 				[&](std::uint16_t a_objective) { return a_quest.open.contains(a_objective) ? 1 : a_quest.closed.contains(a_objective) ? 2 : 0; },
 				[&](std::uint16_t a_other) { return a_quest.done.contains(a_other); });
 		}
@@ -694,8 +694,8 @@ namespace Sim
 					return it->second.done.contains(a_stage);
 				}
 			}
-			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current) && lower != StoryRules::Lower::kClosed &&
-				!((a_id >> 24) == 0 && StageRules::IsClosedGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, [&](std::uint16_t a_objective) { return it->second.closed.contains(a_objective); }))) {
+			if (it != quests.end() && it->second.running && StoryRules::TakesPlayedBack(lower, playedBack.ComesAfter(a_id, a_stage, it->second.current),
+				(a_id >> 24) == 0 && StageRules::IsClosedGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, [&](std::uint16_t a_objective) { return it->second.closed.contains(a_objective); }))) {
 				return it->second.done.contains(a_stage);
 			}
 			return it == quests.end() || a_stage <= it->second.current || it->second.done.contains(a_stage);

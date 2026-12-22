@@ -102,7 +102,7 @@ namespace QuestClassifier
 	enum class GoalRule : std::uint8_t
 	{
 		kCounted,   // one of several goals that lead to the same count, the same "are all done" check or the same next stage
-		kHarmless,  // it closes an objective, and its script takes nothing, moves nobody, turns nobody on the player and ends nothing
+		kHarmless,  // it closes an objective, and its script makes no call but those known to do no harm late
 	};
 
 	struct Goal
@@ -113,6 +113,13 @@ namespace QuestClassifier
 		GoalRule rule = GoalRule::kCounted;
 
 		bool operator==(const Goal&) const = default;
+	};
+
+	// A stage that closes an objective and is no goal, or what a goal's scripts do besides, for the log.
+	struct NoGoal
+	{
+		int         stage = 0;
+		std::string why;
 	};
 
 	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a
@@ -148,8 +155,10 @@ namespace QuestClassifier
 		// (StageRules::OPEN_GOALS): goals that one stage shows together, each closed by a stage of its own that shows none and asks
 		// the same function or next stage as the others. Beyond it, stages that all call one function which counts or asks
 		// after several stages or objectives, or which ask after each other and set the same next stage. The rest that close an
-		// objective and show none are kHarmless, where the walk can tell they are. A stage that ends the quest is no goal.
-		std::vector<Goal> Goals(Form a_quest, std::vector<int> a_stages);
+		// objective and show none are kHarmless, if every call their scripts make, to the end, is one known to do no harm late.
+		// These are calls of the game's own, so no mod is named. A stage that ends the quest is no goal.
+		// a_dropped: those that close an objective and are none, and why. a_harms: what a goal of a count takes, moves, kills or starts.
+		std::vector<Goal> Goals(Form a_quest, std::vector<int> a_stages, std::vector<NoGoal>* a_dropped = nullptr, std::vector<NoGoal>* a_harms = nullptr);
 
 		// a scene (BGSScene) or a line (TESTopicInfo) by its form; one not in the facts gets an empty verdict
 		Talk JudgeScene(Form a_scene);

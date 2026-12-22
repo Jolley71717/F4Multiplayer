@@ -1112,7 +1112,7 @@ namespace QuestSync
 			if (!story) {
 				return std::nullopt;
 			}
-			return StoryRules::JudgeLower(*story, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, [&](std::uint16_t a_objective) { return ObjectiveState(a_quest, a_objective); },
+			return StoryRules::JudgeLower(*story, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, a_quest->currentStage, [&](std::uint16_t a_objective) { return ObjectiveState(a_quest, a_objective); },
 				[&](std::uint16_t a_other) { return QuestStageLayout::IsStageDone(a_quest, a_other); });
 		}
 
@@ -1124,9 +1124,10 @@ namespace QuestSync
 		// sets after a higher one done here (StageRules::SETS_AFTER: MQ204's 5, which Amari's wake-up scene sets after
 		// its 10, enabling Virgil), until the row's last stage is done here. And one a friend's own play did after the higher
 		// one, by the order of their reports (StageLog::PlayedBack), while the quest runs here, unless it is a goal closed here (ClosedGoal).
+		// Not so a mod's story: only an open goal of it is news (LowerOf), whatever order it came in (StoryRules::TakesPlayedBack).
 		bool WentBack(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
-			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage) && !ClosedGoal(a_quest, a_stage) && LowerOf(a_quest, a_stage) != StoryRules::Lower::kClosed) {
+			if ((a_quest->data.flags & QUEST_RUNNING) && StoryRules::TakesPlayedBack(LowerOf(a_quest, a_stage), playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage), ClosedGoal(a_quest, a_stage))) {
 				return true;
 			}
 			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;

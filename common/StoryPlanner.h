@@ -111,7 +111,8 @@ namespace StoryPlanner
 		// A record of a loaded plugin by its ID there, whether or not the game has read it: a scene's comes with its quest
 		std::function<std::optional<Form>(std::string_view, std::uint32_t)> formOf;
 		std::function<std::set<Form>(Form, std::uint16_t)>                  starts;  // the other quests a stage starts or sets (Classifier::Starts)
-		std::function<std::vector<QuestClassifier::Goal>(Form, const std::vector<int>&)> goals;  // of these stages (Classifier::Goals)
+		// a_dropped: those that close an objective and are no goal, a_harms: what a goal of a count does besides, for the log
+		std::function<std::vector<QuestClassifier::Goal>(Form, const std::vector<int>&, std::vector<QuestClassifier::NoGoal>& a_dropped, std::vector<QuestClassifier::NoGoal>& a_harms)> goals;  // of these stages (Classifier::Goals)
 	};
 
 	struct Plan
@@ -416,7 +417,13 @@ namespace StoryPlanner
 
 			if (a_in.goals && !over) {
 				std::set<int> counted, harmless;
-				for (const auto& goal : a_in.goals(quest.form, std::vector<int>{ stages.begin(), stages.end() })) {
+				std::vector<QuestClassifier::NoGoal> dropped, harms;
+				for (const auto& goal : a_in.goals(quest.form, std::vector<int>{ stages.begin(), stages.end() }, dropped, harms)) {
+					// neither fits a plan's 16 bits: left out, never cut to another's number
+					if (goal.objective >= Protocol::StoryGoal::kNone || (goal.objective < 0 && (goal.next < 0 || goal.next >= Protocol::StoryGoal::kNone))) {
+						note(std::format("{} stage {} closes objective {}, a number no plan holds: it is no goal", name, goal.stage, goal.objective));
+						continue;
+					}
 					const auto care = std::ranges::find(out.stages, static_cast<std::uint16_t>(goal.stage), &Protocol::StoryStage::stage);
 					// what a rules file says of the stage comes before what the walk found of it
 					if (care != out.stages.end() && (care->flags & (goal.rule == QuestClassifier::GoalRule::kCounted ? Protocol::StoryStage::kOwnChoice : ~std::uint8_t{ 0 }))) {
@@ -430,6 +437,19 @@ namespace StoryPlanner
 					out.goals.push_back({ static_cast<std::uint16_t>(goal.stage), goal.objective < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.objective),
 						goal.objective < 0 ? static_cast<std::uint16_t>(goal.next) : Protocol::StoryGoal::kNone, counts });
 					(counts ? counted : harmless).insert(goal.stage);
+				}
+				const auto listed = [](const std::vector<QuestClassifier::NoGoal>& a_list) {
+					std::string text;
+					for (const auto& [stage, why] : a_list) {
+						text += std::format("{}{} ({})", text.empty() ? "" : ", ", stage, why);
+					}
+					return text;
+				};
+				if (!dropped.empty()) {
+					note(std::format("{}: stages that close an objective and may do more late, so a friend's is passed once a higher one is done here: {}", name, listed(dropped)));
+				}
+				if (!harms.empty()) {
+					note(std::format("{}: goals of a count that do more than count: {}", name, listed(harms)));
 				}
 				if (!counted.empty()) {
 					std::string list;

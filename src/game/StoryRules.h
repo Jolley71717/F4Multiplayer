@@ -177,22 +177,33 @@ namespace StoryRules
 		return "";
 	}
 
-	// a_state(objective): its state here (0 not shown, 1 shown, above that done or failed); a_done(stage): done here.
+	// a_current: the stage the quest is at here. a_state(objective): its state here (0 not shown, 1 shown, above that done or
+	// failed); a_done(stage): done here. A goal with no objective of its own is open until the stage all of them lead to is done,
+	// or the quest is past that by another way.
 	template <class State, class Done>
-	Lower JudgeLower(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage, bool a_running, State&& a_state, Done&& a_done)
+	Lower JudgeLower(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage, bool a_running, std::uint16_t a_current, State&& a_state, Done&& a_done)
 	{
 		if (!a_running) {
 			return Lower::kNotRunning;
 		}
 		auto passed = Lower::kNoGoal;
 		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
-			const auto state = goal.objective == Protocol::StoryGoal::kNone ? (a_done(goal.next) ? 2 : 1) : static_cast<int>(a_state(goal.objective));
+			const auto state = goal.objective == Protocol::StoryGoal::kNone ? (a_done(goal.next) || a_current >= goal.next ? 2 : 1) : static_cast<int>(a_state(goal.objective));
 			if (state == 1) {
 				return goal.counted ? Lower::kCounted : Lower::kHarmless;
 			}
 			passed = goal.counted && state > 1 ? Lower::kClosed : Lower::kPassed;
 		}
 		return passed;
+	}
+
+	// Whether a friend's lower stage is set for having been played after a higher one, by the order they reported them
+	// (StageLog::PlayedBack). a_story: the verdict above for a mod's story, which goes by that alone: a friend who loads an older
+	// save plays its lower stages again, and nobody has looked at those as at the game's own quests. a_closedGoal: one of the
+	// game's own quests' goals that is closed here (StageRules::IsClosedGoal).
+	inline bool TakesPlayedBack(std::optional<Lower> a_story, bool a_playedAfter, bool a_closedGoal)
+	{
+		return !a_story && a_playedAfter && !a_closedGoal;
 	}
 
 	// ---- a stage -----------------------------------------------------------------------------------------------------

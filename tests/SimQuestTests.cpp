@@ -3759,6 +3759,31 @@ TEST("sim quests: one goal of a mod's that two players do in the same moment cou
 	}
 }
 
+TEST("sim quests: a friend who loads an older save of a mod's quest and plays its lower stages again sets only the open goals of the other three")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	auto&   dave = s.Player("Dave");
+	for (const auto player : { &host, &bob, &cara, &dave }) {
+		player->GiveQuest(CHARGES, Charges());
+		player->Stage(CHARGES, 10);
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	bob.Stage(CHARGES, 110);  // live, so what he does lower from now on comes after it
+	s.PlayFor(5s);
+	bob.Stage(CHARGES, 65);  // it takes something, and its objective is open in every game
+	s.PlayFor(5s);
+	bob.Stage(CHARGES, 60);
+	s.PlayFor(5s);
+	for (const auto player : { &host, &cara, &dave }) {
+		CHECK((Done(*player, CHARGES) == Stages{ 10, 60, 110 }));
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+}
+
 TEST("sim quests: a mod's lower stage with no goal the plan could tell stays dropped, and one that does no harm late is taken while its objective is open")
 {
 	Session s;
