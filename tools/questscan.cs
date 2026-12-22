@@ -5858,7 +5858,7 @@ public static class CompanionScan
                 var takes = stages[stage].SelectMany(f => QuestScan.Takes(f)).Where(t => t.Item2.Length > 0 && !t.Item2.StartsWith("temp", StringComparison.OrdinalIgnoreCase)).ToList();
                 var wait = RuleScan.Tenths(stages[stage].Sum(f => RuleScan.Waits(f)));
                 var flags = new List<string>();
-                if (moves != null && own == null) flags.Add("kMoves");
+                if (moves != null) flags.Add("kMoves");
                 if (takes.Count > 0) flags.Add("kPays");  // a payment is skipped whole: kEach adds nothing to it
                 else if (why[stage].Any(w => !w.StartsWith("traits"))) flags.Add("kEach");
                 else if (why[stage].Count > 0) flags.Add("kEach?");  // keywords, perks or factions only: whose, by hand
