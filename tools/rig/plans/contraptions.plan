@@ -53,6 +53,10 @@ set M host 'wsreport place 03000D38 000250FE quiet' '([0-9A-F]{8})'
 until host 'wsfinish $M 000250FE' '^finished' 10 -- the ammunition plant is built
 wait 1
 enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- Contraptions Workshop's own message on the first builder ever built (DLC05Init's stage 30): the game stands still while it is up, so the host can't walk and the plant's timer doesn't run (set-up)
+wait 1
+need host 'paused' 'menuMode=0 ' -- set-up: no menu holds the host's game still
 walkrel host host 300 90
 set H host 'wsreport place 03000ED8 000250FE quiet' '([0-9A-F]{8})'
 until host 'wsfinish $H 000250FE' '^finished' 10 -- the storage is built
@@ -73,11 +77,7 @@ enduntil
 set MC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000D38'
 set HC vm 'refs 31 1200' '(FF[0-9A-F]{6}) base=03000ED8'
 
-wait 3
-dc host menu MessageBoxMenu hide -- Contraptions Workshop's own message on the first builder ever built (DLC05Init's stage 30): the game stands still while it is up, and the plant's timer with it (set-up)
-wait 1
-need host 'paused' 'menuMode=0 ' -- set-up: no menu holds the host's game still
-need host 'scriptvars $M DLC05:WorkshopBuilderScript bFiringTimerRunning' '=true' -- set-up: the plant's script runs its timer
+dc host scriptvars $M DLC05:WorkshopBuilderScript bFiringTimerRunning -- for a look: false at times before the plant has materials (2026-12-21), so it is no condition; the next step checks that the plant worked
 
 # ---- 1. the plant uses its materials: they are gone from the friend's copy too -----------------------------------------------------
 step machine-uses
@@ -140,6 +140,9 @@ until vm 'wsuse $EC' 'wantPowered=yes' 15
 wait 2
 enduntil
 walkto vm $EC 0.8 300 90
+until vm 'scriptvars $EC DLC05:DLC05WorkshopElevatorScript buttonsPlaced' 'buttonsPlaced=true' 10 -- the copy's script ran its OnCellAttach or OnWorkshopObjectPlaced, which place the buttons
+wait 2
+enduntil
 until vm 'refs 27 1500' 'FF[0-9A-F]{6} base=03000BE2' 10 -- the copy's script placed its buttons
 wait 2
 enduntil
