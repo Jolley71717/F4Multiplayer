@@ -2607,6 +2607,7 @@ namespace
 	// Fallout4.esm's, read off its quest records and fragments (QF_MQ102_0001CC2A, QF_DialogueCodsworthPostWar_0001E64E).
 	constexpr std::uint32_t MQ102 = 0x0001CC2A;      // Out of Time: main quest (type 1); below 10 the vault's, each player's own
 	constexpr std::uint32_t CODSWORTH = 0x0001E64E;  // DialogueCodsworthPostWar: type 0, no objectives, runs from the start; his talk and search
+	constexpr std::uint32_t CONCORD_AREA = 0x000179F3;  // DialogueConcordArea: no objectives; its 5 sets MQ102's 89, its 200 MQ102's 200
 	constexpr std::uint32_t VAULT111 = 0x0001ED62;   // DialogueVault111: the vault's own scenes, each player's own
 	constexpr std::uint32_t MQ103 = 0x000229E5;      // When Freedom Calls
 	// Codsworth's search of Sanctuary's houses (MQ102_CodsworthSearch01): a scene of his quest with Codsworth and the
@@ -2760,6 +2761,67 @@ TEST("sim quests: with a shared story, a host who was in a conversation while a 
 	CHECK(Order(host, CODSWORTH) == CODSWORTH_SEARCH);
 	CHECK(host.Quests().WaitingCount() == 0);
 	CHECK(host.Quests().Skipped().empty());
+}
+
+TEST("sim quests: friends who join a host already past Concord run all of Out of Time, though Concord's own stages, which set its 89 and its end, come first in the catch-up; the last of three too")
+{
+	Session s{ SharedStory() };
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	// The rest of Out of Time, on to its end, and the Concord people's quest, which the game holds before it: its 5 sets Out
+	// of Time's 89 and its 200 sets its 200, which stops it. What the maintainer's host had done when he joined at 25.
+	const auto give = [](Client& a_player) {
+		InTheVault(a_player, { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 });
+		a_player.Quests().opening = false;
+		auto outOfTime = a_player.Quests().Of(MQ102);
+		outOfTime.stages.insert({ 89, 90, 100 });
+		outOfTime.stops = { 200 };
+		a_player.GiveQuest(MQ102, outOfTime);
+		Quest concord;
+		concord.stages = { 5, 50, 100, 200 };
+		concord.quiet = concord.stages;
+		concord.story = concord.dialogue = concord.running = true;
+		concord.starts = { { 5, { MQ102, 89 } }, { 200, { MQ102, 200 } } };
+		concord.stops = { 200 };
+		a_player.GiveQuest(CONCORD_AREA, concord);
+	};
+	for (const auto player : { &host, &bob, &carol }) {
+		give(*player);
+	}
+	const std::vector<std::uint16_t> whole{ 15, 20, 22, 25, 30, 32, 34, 36, 38, 40, 50, 60, 65, 70, 89, 90, 100, 150, 200 };
+	for (const auto stage : { 15, 20, 22, 25 }) {
+		host.Stage(MQ102, static_cast<std::uint16_t>(stage));
+		bob.Stage(MQ102, static_cast<std::uint16_t>(stage));
+	}
+	host.Stage(CODSWORTH, 50);
+	for (const auto stage : { 32, 34, 36, 38 }) {
+		host.Stage(MQ102, static_cast<std::uint16_t>(stage));
+	}
+	host.Stage(CODSWORTH, 200);
+	for (const auto stage : { 60, 65, 70 }) {
+		host.Stage(MQ102, static_cast<std::uint16_t>(stage));
+	}
+	host.Stage(CONCORD_AREA, 5);
+	for (const auto stage : { 90, 100, 150 }) {
+		host.Stage(MQ102, static_cast<std::uint16_t>(stage));
+	}
+	host.Stage(CONCORD_AREA, 50);
+	host.Stage(CONCORD_AREA, 200);
+	REQUIRE(PastTheVault(host) == whole);
+
+	REQUIRE(host.Join());
+	Settled(s);
+	REQUIRE(bob.Join());
+	s.PlayFor(60s);
+	CHECK(PastTheVault(bob) == whole);
+	CHECK(bob.Quests().WaitingCount() == 0);
+	CHECK(!bob.Quests().Of(MQ102).running);
+	REQUIRE(carol.Join());
+	s.PlayFor(60s);
+	CHECK(PastTheVault(carol) == whole);
+	CHECK(carol.Quests().WaitingCount() == 0);
 }
 
 TEST("sim quests: with a shared story, the host's talk with Codsworth and his search reach a friend once they are out of the vault, and a late joiner too; the vault stays each player's")

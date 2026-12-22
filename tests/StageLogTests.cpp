@@ -110,6 +110,18 @@ namespace
 
 		bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) { return setsAnother.contains({ a_quest, a_stage }); }
 
+		// what each of those sets, where the test says
+		std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::pair<std::uint32_t, std::uint16_t>>> targets;
+		template <class Fn>
+		void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn)
+		{
+			if (const auto it = targets.find({ a_quest, a_stage }); it != targets.end()) {
+				for (const auto& [quest, stage] : it->second) {
+					a_fn(quest, stage);
+				}
+			}
+		}
+
 		std::vector<Stage> Poll(StageLog::Queue& a_queue, Clock::time_point a_now, bool a_paused = false) { return a_queue.Poll(a_now, *this, a_paused); }
 
 		// Polls and runs the console until nothing is waiting (or a_polls run out).
