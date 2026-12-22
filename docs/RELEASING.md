@@ -185,23 +185,32 @@ The release is the rc that held, not a new build. How long the rc is tested depe
 - A **patch release** (`X.Y.Z` with Z above 0: fixes only, the same protocol and session layout as the release before
   it) is promoted on its gate alone. The gate already runs the end steps (the VM's restart and rejoin, fuzz, the
   cleanup and the end checks), so a passing gate on the rc's zip is its verdict, written as below with `run=gate`.
-  The 90-minute soak has caught real bugs only in releases with new features or a new protocol (0.8.8, 0.10.0,
-  0.14.0); since it became rounds of the gate it found nothing in a release that the gate had not already found.
-- A **minor or major release** (new features, a new protocol or session layout) gets the soak as well.
+- A **minor or major release** (new features, a new protocol or session layout) gets everything twice: the gate, then one
+  more full round of its loop with the end steps, about 80 minutes in all. A protocol change never gets less than that.
+
+This replaced the 90-minute soak on 2026-12-21, by the maintainer's decision, for this mod and SkyrimCoop: doing everything
+twice is enough, and a long run is not the proof that a release works. The long soaks caught real bugs only in 0.8.8,
+0.10.0 and 0.14.0; since they became rounds of the gate they found nothing that the gate had not already found.
+
+The certainty comes from the unit tests and the TLA+ models (`specs/tla`). A bug that a rig run or a player finds means
+one of them was missing: its fix comes with the unit test or the model that would have caught it, and the pull request
+names it. Example: 0.33.0-rc1's gate found a stand-in stuck climbing into power armor, and #1087 came with a test of the
+state it hung in.
+
 - Which number to raise: a change to the wire protocol or to the session file's layout is always a **minor** (or
   major) version. Players join each other when their major.minor is the same, whatever the patch, so a patch release
   must never change either: if `main` holds such a change, the next release is X.Y.0 (a fix that can't wait
   goes out from a short-lived branch off the last tag). The release bumps `set_version` and `F4MP_VERSION` in `xmake.lua` together (a test checks they
   match); there is no protocol number to raise.
 
-The soak of the rc's zip is a 90-minute run after the gate passes:
-`SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 90`. It runs the whole standing set's loop
-(movement through the cell churn, every step with its checks, both directions where a step has two) round after round,
-25 to 30 minutes a round (three in 90 minutes), until the 90 minutes are up, then the end steps once: the VM's
-game is restarted and rejoins, fuzz, the cleanup of test pieces, and the end checks of the crash logs, the plugin logs'
-new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
+The second round runs on the rc's zip after the gate passes:
+`SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 20`. `--soak` takes minutes and starts rounds
+until they are up, and a round takes 25 to 40 minutes, so 20 gives one whole round. A round is the whole standing set's
+loop (movement through the cell churn, every step with its checks, both directions where a step has two). Then come the
+end steps once: the VM's game is restarted and rejoins, fuzz, the cleanup of test pieces, and the end checks of the
+crash logs, the plugin logs' new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
 churn's end (the host's working set, the VM game's private bytes: Windows trims the VM's working set) is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
-that asserted only that both games were alive); looping the set exercises what players do over the same time. When it
+that asserted only that both games were alive), then 90 minutes of rounds until 0.33.0. When it
 exits 0 with no crash on either machine and no report against the rc points at a regression, the soak's verdict goes
 in `dist/out/soak-verdict.txt`:
 
@@ -258,22 +267,11 @@ So PRs should link their issue with "Fix for #N". GitHub does not auto-close on 
 until the release ships. "Fixes #N" (and "Closes", "Resolves") closes the issue at the merge into main, which is too
 early.
 
-## The 1.0 branch
+## One branch
 
-Until 1.0 ships, two lines of work run side by side.
-
-- `main` holds what can go out in the next patch: bug fixes that change neither the protocol
-  (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
-  The exception is a change the maintainer picks for a minor release from `main` before 1.0, such as 0.31.0's
-  raised sync limits (mods passed the old ones, and each cut lost something silently). It gets a minor version, so
-  games of the old minor version never join, and it goes through the rc, gate and soak like any minor release.
-- `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
-  target `next-1.0` and get the same review and rig test as those for `main`.
-
-`next-1.0` is kept in step with `main`. After every merge to `main`, and at the latest after each patch release,
-`main` is merged into `next-1.0` (`git merge --no-ff origin/main`, then push) and any conflict is fixed there.
-Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `next-1.0` like any minor release
-(rc, gate, soak) and then becomes `main`.
+Everything goes to `main`, changes to the protocol (`common/Protocol.h`) and the session file (`common/SessionFile.h`)
+included. A release that holds one is a minor version (above). The `next-1.0` branch that held them is retired since
+2026-12-21: nothing is merged into it, and it holds nothing `main` lacks.
 
 ## Notes for testers (put in every rc's notes)
 
