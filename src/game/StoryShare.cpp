@@ -63,6 +63,7 @@ namespace StoryShare
 
 		std::map<std::uint32_t, Entry> entries;  // this session's plan
 		std::uint32_t                  plan = 0;
+		std::uint32_t                  revision = 0;  // Revision()
 		std::uint16_t                  count = 0;  // the plan's quests, those this game lacks included
 		bool                           whole = false, checking = false;
 		std::vector<Kept>              kept;
@@ -155,6 +156,7 @@ namespace StoryShare
 		void ForgetPlan()
 		{
 			entries.clear();
+			++revision;
 			talksKnown = 0;
 			kept.clear();
 			count = 0;
@@ -196,6 +198,7 @@ namespace StoryShare
 				entries.emplace(quest.quest, Entry{ std::move(quest), State::kShared });
 			}
 			outgoing.push_back(Protocol::Encode(Protocol::StoryQuest{ plan, count, count }, MessageType::kReportStoryPlan));
+			++revision;
 			Watch();
 			QuestSync::OnStoriesShared(ids, true);
 			REX::INFO("StoryShare: the session shares {} quests of other plugins", ids.size());
@@ -224,6 +227,7 @@ namespace StoryShare
 					ids.push_back(form);
 				}
 			}
+			++revision;
 			const std::size_t lacks = count > entries.size() ? count - entries.size() : 0;
 			REX::INFO("StoryShare: the host shares {} quests of other plugins: {} are the same here, {} differ ({} plugins), {} are of plugins this game hasn't loaded", count, ids.size(),
 				entries.size() - ids.size(), differs.size(), lacks);
@@ -365,6 +369,20 @@ namespace StoryShare
 		return it != entries.end() && it->second.state == State::kShared ? &it->second.quest : nullptr;
 	}
 
+	bool SharesPluginOf(std::uint32_t a_form)
+	{
+		// The plugin's place in the load order: a light plugin's is the 12 bits after FE.
+		const auto place = [](std::uint32_t a_id) { return (a_id >> 24) == 0xFE ? a_id >> 12 : a_id >> 24; };
+		return (a_form >> 24) != 0xFF && std::ranges::any_of(entries, [&](const auto& a_entry) {
+			return a_entry.second.state == State::kShared && place(a_entry.first) == place(a_form);
+		});
+	}
+
+	std::uint32_t Revision()
+	{
+		return revision;
+	}
+
 	void Frame(bool a_inSession, bool a_hosting)
 	{
 		const auto now = Clock::now();
@@ -419,6 +437,7 @@ namespace StoryShare
 		}
 		if (!a_quest.IsEnd()) {
 			entries.insert_or_assign(a_quest.quest, Entry{ a_quest, State::kPending });
+			++revision;
 			return;
 		}
 		whole = true;

@@ -42,6 +42,8 @@
 #include "game/SessionDeaths.h"
 #include "game/SettlerSpawns.h"
 #include "game/SpawnBook.h"
+#include "game/PlannedQuests.h"
+#include "game/StoryShare.h"
 #include "game/StageRules.h"
 #include "game/Story.h"
 #include "game/WorkshopSync.h"
@@ -814,9 +816,10 @@ namespace Spawns
 
 		QuestActors::Quest QuestFactsOf(const RE::TESQuest* a_quest)
 		{
-			QuestActors::Quest facts{ .official = Official::IsOfficialForm(a_quest), .flags = a_quest->data.flags, .type = a_quest->data.questType,
+			const bool         own = Official::IsOfficialForm(a_quest);
+			QuestActors::Quest facts{ .official = PlannedQuests::Counts(own, StoryShare::Shares(a_quest->GetFormID())), .flags = a_quest->data.flags, .type = a_quest->data.questType,
 				.radiant = RadiantSync::IsRadiant(a_quest) };
-			const auto file = facts.official ? a_quest->GetFile(0) : nullptr;
+			const auto file = own ? a_quest->GetFile(0) : nullptr;  // the hand rows are of the game's own quests
 			const auto index = file ? StageRules::FileOf(file->GetFilename()) : std::nullopt;
 			facts.perGame = index && QuestFilter::IsPerGame(static_cast<std::uint8_t>(*index), a_quest->GetFormID() & 0x00FFFFFF);
 			facts.runsOnce = index && QuestFilter::IsRunsOnce(static_cast<std::uint8_t>(*index), a_quest->GetFormID() & 0x00FFFFFF);

@@ -22,6 +22,12 @@ namespace StoryShare
 	// The plan's quest, if it is shared here now.
 	[[nodiscard]] const Protocol::StoryQuest* Find(std::uint32_t a_quest);
 
+	// Whether one of the quests shared here now is of the plugin that made this form (by the form's ID).
+	[[nodiscard]] bool SharesPluginOf(std::uint32_t a_form);
+
+	// Another number each time what is shared may have changed: a plan came, was checked or was dropped.
+	[[nodiscard]] std::uint32_t Revision();
+
 	// Each frame, before QuestSync's packets are taken: the host's plan made and sent, a friend's checked, the moves.
 	void Frame(bool a_inSession, bool a_hosting);
 

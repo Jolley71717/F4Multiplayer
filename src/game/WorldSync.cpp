@@ -41,6 +41,8 @@
 #include "game/LootSync.h"
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
+#include "game/PlannedQuests.h"
+#include "game/StoryShare.h"
 #include "game/SessionDeaths.h"
 #include "game/NpcHold.h"
 #include "game/NpcSync.h"
@@ -563,7 +565,7 @@ namespace WorldSync
 		};
 		struct NamingIndex
 		{
-			bool                                                        built = false;
+			PlannedQuests::ReadFor                                      built;          // for the plan as it is now
 			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byUniqueActor;  // by the NPC_
 			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byForced;       // by the reference
 		};
@@ -588,16 +590,18 @@ namespace WorldSync
 
 		const NamingIndex& Naming()
 		{
-			if (namingIndex.built) {
+			const auto revision = StoryShare::Revision();
+			if (!namingIndex.built.Stale(revision)) {
 				return namingIndex;
 			}
 			const auto handler = RE::TESDataHandler::GetSingleton();
 			if (!handler) {
 				return namingIndex;
 			}
-			namingIndex.built = true;
+			namingIndex = {};  // the plan's quests may be others than the last time
+			namingIndex.built.Read(revision);
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
-				if (!quest || !Official::IsOfficialForm(quest)) {
+				if (!quest || !PlannedQuests::Counts(Official::IsOfficialForm(quest), StoryShare::Shares(quest->GetFormID()))) {
 					continue;
 				}
 				for (const auto alias : quest->aliases) {
@@ -627,12 +631,12 @@ namespace WorldSync
 			for (const auto& [id, aliases] : namingIndex.byForced) {
 				forced += aliases.size();
 			}
-			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) and {} reference(s) by forced alias ({} aliases)",
+			REX::INFO("WorldSync: the game's own quests and the plan's name {} actor(s) by unique actor ({} aliases) and {} reference(s) by forced alias ({} aliases)",
 				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced);
 			return namingIndex;
 		}
 
-		// A quest of the game's own that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
+		// A quest of the game's own, or of the host's plan, that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
 		// or null.
 		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor)
 		{
