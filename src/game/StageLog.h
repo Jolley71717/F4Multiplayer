@@ -376,6 +376,56 @@ namespace StageLog
 		std::set<std::pair<std::uint32_t, std::uint16_t>> told;
 	};
 
+	// A lower stage a friend's play set after a higher one (a line, a scene or a trigger, where no stage's script says so:
+	// those are StageRules::GOES_BACK and SETS_AFTER). A quest's lower stage is taken for passed here, so its script never ran
+	// in the friends' games. A game reports the stages it does as it does them, and those of one look in ascending order. So a
+	// live stage below one the same player already reported was done after it in their game, and belongs after it here too:
+	// not passed, as long as the quest here is no further than they were then. Live only: the session's list names nobody.
+	class PlayedBack
+	{
+	public:
+		static constexpr std::size_t MAX_KEPT = 4096;  // of each: more are not remembered, and their lower stages are passed as before
+
+		// A friend's live report, in the order they come. Player 0 is nobody: a stage a game did earlier and tells now (a host's
+		// catch-up, a quest's early stages), which says nothing of the order it was played in.
+		void Report(std::uint32_t a_player, std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (a_player == 0) {
+				return;
+			}
+			const auto highest = reported.find({ a_player, a_quest });
+			if (highest == reported.end()) {
+				if (reported.size() < MAX_KEPT) {
+					reported.emplace(std::pair{ a_player, a_quest }, a_stage);
+				}
+				return;
+			}
+			if (a_stage < highest->second) {
+				if (after.size() < MAX_KEPT || after.contains({ a_quest, a_stage })) {
+					after[{ a_quest, a_stage }] = highest->second;
+				}
+			} else {
+				highest->second = a_stage;
+			}
+		}
+		// Whether that stage comes after the ones this game has done, with the quest at a_current here.
+		[[nodiscard]] bool ComesAfter(std::uint32_t a_quest, std::uint16_t a_stage, std::uint16_t a_current) const
+		{
+			const auto it = after.find({ a_quest, a_stage });
+			return it != after.end() && a_current <= it->second;
+		}
+		[[nodiscard]] std::size_t Size() const { return reported.size() + after.size(); }
+		void Clear()
+		{
+			reported.clear();
+			after.clear();
+		}
+
+	private:
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint16_t> reported;  // (player, quest): the highest they reported live
+		std::map<std::pair<std::uint32_t, std::uint16_t>, std::uint16_t> after;     // (quest, stage): the higher one they had done before it
+	};
+
 	// What a quest in this game says about the stages waiting for it.
 	enum class Quest
 	{

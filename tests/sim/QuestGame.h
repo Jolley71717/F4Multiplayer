@@ -202,6 +202,9 @@ namespace Sim
 		// A stage from another player: live (they just did it), or from the session (a WorldState).
 		void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 		{
+			if (a_live) {
+				playedBack.Report(a_stage.playerId, a_stage.quest, a_stage.stage);
+			}
 			quickSteps.Told(a_stage.quest, a_stage.stage);
 			firstReports.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
@@ -404,6 +407,7 @@ namespace Sim
 			remoteStageAt.clear();
 			quickSteps.Clear();
 			firstReports.Clear();
+			playedBack.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -429,6 +433,7 @@ namespace Sim
 			remoteStageAt.clear();
 			quickSteps.Clear();
 			firstReports.Clear();
+			playedBack.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -642,6 +647,9 @@ namespace Sim
 					StageRules::SetAfterHigher(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, done)) {
 					return it->second.done.contains(a_stage);
 				}
+			}
+			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current)) {
+				return it->second.done.contains(a_stage);
 			}
 			return it == quests.end() || a_stage <= it->second.current || it->second.done.contains(a_stage);
 		}
@@ -924,6 +932,7 @@ namespace Sim
 		StageLog::HostStarts                                hostStarts;
 		StageLog::QuickSteps                                quickSteps;
 		StageLog::FirstReports                              firstReports;
+		StageLog::PlayedBack                                playedBack;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)
