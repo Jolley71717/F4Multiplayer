@@ -298,13 +298,22 @@ function Open-Dev {
 	$writer.WriteLine("auth $((Get-Content $tokenPath -Raw).Trim())")
 	if ($reader.ReadLine() -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
 	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
+	$script:devUsed = Get-Date
 	return ''
 }
+# The channel hangs up on a client that says nothing for 15 s (src/DevChannel.cpp), as in a long wait on the server or a bot.
+# So a connection idle for 10 s is opened again before the command, never after it: a command must not run twice.
 function Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
+	if (((Get-Date) - $script:devUsed).TotalSeconds -gt 10) {
+		$script:dev.Client.Close()
+		$why = Open-Dev
+		if ($why) { return "error: $why" }
+	}
 	try {
 		$script:dev.Writer.WriteLine($command)
 		$reply = $script:dev.Reader.ReadLine()
+		$script:devUsed = Get-Date
 		if ($null -eq $reply) { return 'error: the dev channel closed' }
 		return $reply
 	} catch { return "error: the dev channel did not answer ($($_.Exception.Message))" }
@@ -465,7 +474,7 @@ try {
 			}
 			'bot' {
 				$name = $t[1]
-				$given = $t[2..($t.Count - 1)]
+				$given = @($t | Select-Object -Skip 2)  # not $t[2..1]: with no flags that range counts down and gives the name again
 				$defaults = [ordered]@{ '--server' = "127.0.0.1:$Port"; '--name' = $name; '--content-hash' = $vars['HASH']; '--seconds' = '300';
 					'--cell' = $vars['CELL']; '--worldspace' = $vars['WS']; '--x' = $vars['X']; '--y' = $vars['Y']; '--z' = $vars['Z'] }
 				$argv = @()
@@ -573,7 +582,8 @@ try {
 					}
 				} else {
 					$src = $t[1]
-					$ls = @(Lines-Of $src | Select-Object -Skip $windowFrom[$src])
+					$all = Lines-Of $src  # held first: piped as it comes it is one object (an array), and a -Skip drops the whole of it
+					$ls = @($all | Select-Object -Skip $windowFrom[$src])
 					$n = @($ls | Where-Object { $_ -match $t[3] }).Count
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
 					switch ($t[2]) {

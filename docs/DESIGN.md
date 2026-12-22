@@ -2789,6 +2789,12 @@ shared at all. That game deals every blow itself, a copy's too, reported as its 
 | A suicider's nuke (its script's `FatManExplosion` with no owner; a Fat Man's, the same base, names its shooter and is a missile's case) | every game's copy sets its own off: on the rig, armed and swinging at a friend's stand-in, it went off in both games, the copy's replayed swing setting off its own, and named no owner. Killed outright (a console kill) it went off in neither | never (`deathBlasts=`) | the NPC's own game's (`Fate::kEachOwn`) |
 | A stand-in's | never here: its shots that may go off and its throws are held. One that goes off anyway is not reported (`standInExplosions=`) | never | nobody's: given back |
 
+- A script's shot for our player: a launch by no actor whose actor cause names our player (the Minutemen's artillery,
+  whose strike activator's script sets its cause to the player and fires the artillery's weapon from itself) arms the
+  shot watch, as a shell of ours does, so its blast, which names our player its owner, is reported (GitHub #1065,
+  `causedWatched=`, `InertShot::WatchesCausedLaunch`). Without it a strike came long after the smoke's throw watch
+  ended and reached the friends' games only when a shell hit a car first. A joiner's smoke goes off in the host's game
+  too, and the host's game, which has the guns, fires the strike there: before this the joiner never saw it.
 - Sure to arrive: our game sends a report only when `RemoteEdits::ReportGate` says the server passes it on: within 7000
   units of the nearest player, ours or a friend in our space (the server's 8000 less a state's age), a radius in
   (0, 1024], and a budget of 8 at once, then 3 a second (the server's 16 and 4, less two seconds of a burst bunching up
