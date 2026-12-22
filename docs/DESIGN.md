@@ -4827,6 +4827,17 @@ host's event). With a dedicated server no game hosts, so no timer stage crosses 
 tools/questscan.ps1 -Safe reads the table: a stage a friend's game never sets never counts as stopping the quest early
 (StopsEarly).
 
+### A step done moments after a friend's (StageLog::QuickSteps)
+
+A stage seen done here within 3 s of a friend's stage of the same quest being set here is most often that stage's script
+going on. Every game does that by itself, so it was never reported (SCRIPT_REACTION_WINDOW). But a player who did their own
+next step in those 3 s was taken for it as well, and the friends never got that step (found by specs/tla's
+`QuestStage_Quick`). Such a stage is now held for 5 s, and the friends tell which it was: the game the stage came from ran
+the same script and reports what it set. It is reported if no friend has it by then. It isn't where the friends have a
+stage past the one set here (their script went another way, or their play went on), nor where a scene of the quest played
+here in between, since this game's copy of a scene can end long before theirs. Those two stay as they were, so an own step
+that falls there is still lost. Stages done while one is held wait behind it.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on

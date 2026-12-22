@@ -2984,3 +2984,79 @@ TEST("sim quests: with each player's own story, a friend's Codsworth search neve
 	CHECK(Done(host, CODSWORTH).empty());
 	CHECK(host.Quests().WaitingCount() == 0);
 }
+
+// ---- a stage done moments after a friend's --------------------------------------------------------------
+
+TEST("sim quests: a step a player does within moments of a friend's reaches all three players, and what comes after it in order")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+
+	host.Stage(SIDE, 10);
+	for (int i = 0; i < 40 && !bob.Quests().Has(SIDE, 10); ++i) {
+		s.PlayFor(250ms);
+	}
+	REQUIRE(bob.Quests().Has(SIDE, 10));
+	bob.Stage(SIDE, 20);  // Bob stood right at it
+	s.PlayFor(4s);
+	bob.Stage(SIDE, 30);  // done past the moments after the host's, but while 20 is held
+	s.PlayFor(15s);
+	CHECK((Order(host, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));
+	CHECK((Order(carol, SIDE) == std::vector<std::uint16_t>{ 10, 20, 30 }));
+}
+
+TEST("sim quests: a late third player's quick step after the catch-up reaches the others")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(SIDE, 10);
+	host.Stage(SIDE, 20);
+	s.PlayFor(5s);
+	REQUIRE(carol.Join());
+	for (int i = 0; i < 120 && !carol.Quests().Has(SIDE, 20); ++i) {
+		s.PlayFor(250ms);
+	}
+	REQUIRE(carol.Quests().Has(SIDE, 20));
+	carol.Stage(SIDE, 30);
+	s.PlayFor(15s);
+	CHECK(host.Quests().Has(SIDE, 30));
+	CHECK(bob.Quests().Has(SIDE, 30));
+}
+
+TEST("sim quests: what a friend's stage's script sets by itself in every game is reported by nobody but the player who did it")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		auto quest = Started({ 10, 20, 30 });
+		quest.starts = { { 10, { SIDE, 20 } } };  // 10's script sets 20
+		player->GiveQuest(SIDE, quest);
+	}
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+	host.Stage(SIDE, 10);
+	s.PlayFor(20s);
+	CHECK((Done(bob, SIDE) == Stages{ 10, 20 }));
+	CHECK((Done(carol, SIDE) == Stages{ 10, 20 }));
+	CHECK(host.Quests().reported == 2);
+	CHECK(bob.Quests().reported == 0);
+	CHECK(carol.Quests().reported == 0);
+}
