@@ -2715,7 +2715,7 @@ TEST("protocol: an Activation of a built piece carries its builder and what the 
 		// No builder, a want past the last, or a byte too many.
 		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 0, BuiltWant::kPress }, type)));
 		auto badWant = packet;
-		badWant.back() = 3;
+		badWant.back() = 4;
 		CHECK(!DecodeActivation(badWant));
 		auto longer = packet;
 		longer.push_back(0);
@@ -3394,4 +3394,81 @@ TEST("protocol: KillMove round trips, and refuses what no game sends")
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, PLAYER_REF_ID, REF_A, 0x001EF20D }, MT::kReportKillMove)));
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0 }, MT::kReportKillMove)));            // no idle
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0xFF000123 }, MT::kReportKillMove)));   // a runtime idle
+}
+
+TEST("protocol: a press on a part of a built piece carries the part's base, for that want alone")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		const Activation in{ 2, 0xFF000123, 3, BuiltWant::kPart, 0x03000BE1 };
+		auto             packet = Encode(in, type);
+		CHECK(packet.size() == 1 + 4 + 4 + 4 + 1 + 4);
+		const auto out = DecodeActivation(packet);
+		REQUIRE(out);
+		CHECK(*out == in);
+		CHECK(!DecodeActivation(std::span{ packet }.first(14)));  // no part
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPart, 0 }, type)));
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPart, 0xFF000777 }, type)));  // a form one game made
+		packet.push_back(0);
+		CHECK(!DecodeActivation(packet));
+		// The other wants are the bytes they were, whatever part says.
+		CHECK(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPress, 0x03000BE1 }, type).size() == 1 + 4 + 4 + 4 + 1);
+	}
+}
+
+TEST("protocol: BuiltAnims round trip, and refuse an empty list, a world reference and a name that may not go")
+{
+	for (const auto type : { MT::kReportBuiltAnims, MT::kBuiltAnims }) {
+		const BuiltAnims in{ 4, { { 0xFF000042, true, "Manufacture" }, { 0xFF000043, false, "Level03" } } };
+		const auto       packet = Encode(in, type);
+		const auto       out = DecodeBuiltAnims(packet);
+		REQUIRE(out);
+		CHECK(*out == in);
+		for (std::size_t n = 0; n < packet.size(); ++n) {
+			CHECK(!DecodeBuiltAnims(std::span{ packet }.first(n)));
+		}
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, {} }, type)));
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0x0001F2A4, true, "Halt" } } }, type)));
+		// A name that may not go is left out by the sender, and refused if a modified one sends it.
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0xFF000042, true, "" } } }, type)));
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0xFF000042, true, std::string(MAX_BUILT_ANIM_NAME + 1, 'a') } } }, type)));
+		auto bad = Encode(BuiltAnims{ 4, { { 0xFF000042, true, "Halt" } } }, type);
+		bad.back() = '\n';
+		CHECK(!DecodeBuiltAnims(bad));
+		auto longer = packet;
+		longer.push_back(0);
+		CHECK(!DecodeBuiltAnims(longer));
+		// More than a packet's worth: the rest is left off.
+		BuiltAnims many{ 4, std::vector<BuiltAnim>(MAX_BUILT_ANIM_ENTRIES + 5, BuiltAnim{ 0xFF000042, false, "Halt" }) };
+		const auto cut = DecodeBuiltAnims(Encode(many, type));
+		REQUIRE(cut);
+		CHECK(cut->entries.size() == MAX_BUILT_ANIM_ENTRIES);
+	}
+}
+
+TEST("protocol: MachineMoves and BuiltContents round trip, and refuse what no built piece could have")
+{
+	const MachineMoves in{ { { 0xFF000123, 0x0001F276, 12 }, { 0xFF000124, 0x000731A4, -4 } } };
+	const auto         moves = Encode(in);
+	CHECK(DecodeMachineMoves(moves) == in);
+	for (std::size_t n = 0; n < moves.size(); ++n) {
+		CHECK(!DecodeMachineMoves(std::span{ moves }.first(n)));
+	}
+	CHECK(!DecodeMachineMoves(Encode(MachineMoves{})));
+	for (const auto& bad : { MachineMove{ 0x000A1B2C, 0x0001F276, 1 }, MachineMove{ 0xFF000123, 0, 1 }, MachineMove{ 0xFF000123, 0x0001F276, 0 },
+			 MachineMove{ 0xFF000123, 0x0001F276, MAX_ITEM_COUNT + 1 }, MachineMove{ 0xFF000123, CONTAINER_EMPTIED, -1 } }) {
+		CHECK(!DecodeMachineMoves(Encode(MachineMoves{ { bad } })));
+	}
+	CHECK(DecodeMachineMoves(Encode(MachineMoves{ std::vector<MachineMove>(MAX_MACHINE_MOVES + 3, in.moves[0]) }))->moves.size() == MAX_MACHINE_MOVES);
+
+	const BuiltContents held{ 3, 0xFF000123, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } };
+	const auto          packet = Encode(held);
+	CHECK(DecodeBuiltContents(packet) == held);
+	for (std::size_t n = 0; n < packet.size(); ++n) {
+		CHECK(!DecodeBuiltContents(std::span{ packet }.first(n)));
+	}
+	CHECK(DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, {} })));  // a piece with nothing in it
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 0, 0xFF000123, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0x000A1B2C, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0x0001F276, -1 } } })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0, 1 } } })));
 }

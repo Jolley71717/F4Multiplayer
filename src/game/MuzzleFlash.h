@@ -30,6 +30,8 @@ namespace MuzzleFlash
 
 	// What the actor's equipped gun fires (its mods' and its ammunition's say included), or null.
 	[[nodiscard]] RE::BGSProjectile* GunProjectile(RE::Actor* a_actor);
+	// How many shots a second the engine says the actor's gun fires, 0 for none (dev `proj`).
+	[[nodiscard]] float GunRate(RE::Actor* a_actor);
 	// What a direct launch of the actor's gun is made from (InertShots::Launch): the gun and its instance (held: the launch's
 	// data points at it), its ammunition, what it fires, how many at once (a shotgun's pellets), the slot it is equipped in,
 	// its muzzle in the world when its loaded 3D has one, and whether an enchantment of it lands on a hit (as GunEnchanted).

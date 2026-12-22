@@ -149,6 +149,25 @@ TEST("attack book: the host's game reports its siege as its attacks: rolled, und
 	CHECK(reports[0].outcome == Outcome::kDefended);
 }
 
+TEST("attack book: an attacker is any living enemy at the settlement, however it came here, and a defender is none")
+{
+	const NpcAt gunner{ .alive = true, .shown = true, .hostile = true, .inReach = true };
+	CHECK(IsAttacker(gunner));
+	// The host's own defender, shared before the Castle took it in as a settler: its copy kept the friend's marker up.
+	auto defender = gunner;
+	defender.hostile = false;
+	CHECK(!IsAttacker(defender));
+	auto dead = gunner;
+	dead.alive = false;
+	CHECK(!IsAttacker(dead));
+	auto waiting = gunner;  // still in the holding cell, or switched off
+	waiting.shown = false;
+	CHECK(!IsAttacker(waiting));
+	auto away = gunner;
+	away.inReach = false;
+	CHECK(!IsAttacker(away));
+}
+
 TEST("attack book: a friend's siege is held while the host decides it, and only the host's win sets its end, once")
 {
 	SiegeFacts facts{ .running = true, .hostRun = true, .hostPhase = Phase::kRolled, .hostOwns = true };
