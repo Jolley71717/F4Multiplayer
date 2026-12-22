@@ -431,8 +431,9 @@ TEST("mod story: a mod updated between two sessions has its old stages and picks
 			CHECK(lines(seen).size() == (changed ? 1u : 0u));
 			CHECK(!changed || lines(seen).front().changed == 1);
 		}
-		CHECK(has(Received(f, DAVE), 10) == (run == 0));
-		CHECK(Picks(Received(f, DAVE)).size() == (changed ? 0u : 1u));
+		const auto late = Received(f, DAVE);
+		CHECK(has(late, 10) == (run == 0));
+		REQUIRE(Picks(late).size() == (changed ? 0u : 1u));
 		CHECK(f.Logged("is another version's than when the session was last played: 1 stage(s) and the picks") == changed);
 		if (changed) {  // played on in the new version: picks and stages are of it from here
 			Pick(f, HOST, OTHER_TOWER);
@@ -440,8 +441,8 @@ TEST("mod story: a mod updated between two sessions has its old stages and picks
 			Sync(f, HOST);
 			CHECK(Stages(Received(f, DAVE)).size() == 1);
 		} else if (run == 2) {
-			CHECK(has(Received(f, DAVE), 20));
-			CHECK(Picks(Received(f, DAVE)).front().fills[1].form == OTHER_TOWER);
+			CHECK(has(late, 20));
+			CHECK(Picks(late).front().fills[1].form == OTHER_TOWER);
 		}
 	}
 }
