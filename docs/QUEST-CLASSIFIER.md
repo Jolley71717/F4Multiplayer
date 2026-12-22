@@ -54,16 +54,20 @@ this far: given what the first version read, it repeats every count that version
 
 - **The first version's fault.** It looked for a stage's script among the scripts attached to the quest. The game keeps
   stage scripts in a table of its own and never attaches them, so every stage looked empty.
-- **Moves not found (19).** Things the script reading doesn't count as a move, such as a cryopod, an elevator button, a
-  companion teleported in or an activation inside a scene.
-- **Moves not in the tables (4).** Three are a quest's test stages. One is a line of dialogue that takes the controls.
+- **Moves not found (20).** Seven take something away or give it back without moving anyone (fast travel, the screen), two
+  bring a companion in, one presses an elevator's button, one is the cryopod and three are the Memory Den's scene. The other six
+  move nobody, and there the tables are wrong: `MS07c` 230 and `MS17` 204, 350, 465, 467 and 470. A friend elsewhere skips them today.
+- **Moves not in the tables (4).** Three are a quest's test stages. `MS02` 900 starts a scene whose line sets 17, which has its row.
 - **Hostile rows not found (15).** All are factions picked from a list by number.
 - **Hostile rows not in the tables.** 145 are marked `maybe`, about 100 of them for one Minutemen function that acts only at some points of
   the story, and the tables leave it out on purpose. Of the rows every run makes, 153 are in the tables and 21 are not.
-  20 of the 21 are developer quickstarts (a stage 0 the game never runs, and the log says so), which leaves one.
+  20 of the 21 are developer quickstarts (a stage 0 the game never runs, and the log says so), which leaves one, `DN121` 450.
+  Among the jobs shared by their run, `MS13CookeDies` 210 turns Colette's people on the player too. Such jobs have no hold for it today.
 - **Waits that differ (89).** Most are the table's: tuned by hand to cover a scene or another stage, which the stage's own
   script doesn't show. Five have no wait in the tables, and one is half a second longer than the table's. None is a known
-  wrong reading, but a derived wait can be too short.
+  wrong reading, but a derived wait can be too short, as the wait of a stage it sets isn't added.
+- **Quest by quest.** The test "quest by quest" writes two files to `build/questfacts/game`, `by-quest.tsv` and
+  `by-quest-differences.txt`.
 - **Unknown: about 250 stages (4 %)**, nearly all because a stage number is worked out as the game runs.
 
 Talking: 2,435 of these stages are set by a scene or a line. 111 of them have a hand row, and 20 of those take a payment. So "set by
