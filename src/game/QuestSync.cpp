@@ -1516,6 +1516,7 @@ namespace QuestSync
 		void NoteSetHere(RE::TESQuest* a_quest, std::uint16_t a_stage);
 		void SetStageHere(RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
+			StoryNatives::FriendStage(a_quest->GetFormID(), a_stage);  // what it starts may wait for the friend's picks
 			const auto id = a_quest->GetFormID();
 			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, a_stage);
 			ConsoleQueue::Run(std::format("setstage {:08X} {}", id, a_stage));

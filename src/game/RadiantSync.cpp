@@ -3113,6 +3113,53 @@ namespace RadiantSync
 			plan.forces.size(), result.why);
 	}
 
+	std::vector<Protocol::RadiantFill> PicksHere(RE::TESQuest* a_quest, std::span<const Protocol::StoryPick> a_picks)
+	{
+		std::vector<Protocol::RadiantFill> out;
+		if (!a_quest || !Calibrated()) {
+			return out;
+		}
+		for (const auto& pick : a_picks) {
+			const auto kind = pick.place ? Kind::kLoc : Kind::kRef;
+			const auto wire = Wire(kind, Here(a_quest, kind, pick.alias), true);
+			out.push_back({ pick.alias, static_cast<std::uint8_t>(kind), wire.value_or(Protocol::RADIANT_UNSHARED_REF) });
+		}
+		return out;
+	}
+
+	std::optional<std::uint32_t> PickHere(const Protocol::RadiantFill& a_fill)
+	{
+		return Resolve(static_cast<Kind>(a_fill.kind), a_fill.form);
+	}
+
+	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills)
+	{
+		if (!a_quest || !Calibrated()) {
+			return "this game's aliases can't be read";
+		}
+		if (!QuestStart::Usable()) {
+			return std::string{ NOT_USABLE };
+		}
+		RadiantRules::Plan plan;
+		for (const auto& fill : a_fills) {
+			plan.forces.push_back({ fill.alias, static_cast<Kind>(fill.kind), fill.form });
+		}
+		std::vector<Saved> saved;
+		if (!Force(a_quest, plan, saved)) {
+			return "one of them couldn't be forced";
+		}
+		for (const auto& entry : saved) {
+			if (const auto ref = AsRef(entry.alias)) {
+				ref->conditions = nullptr;
+			} else if (const auto loc = AsLoc(entry.alias)) {
+				loc->conditions = nullptr;
+			}
+		}
+		const auto result = QuestStart::Start(a_quest);
+		Restore(saved);
+		return result.started ? std::string{} : result.why.empty() ? std::string{ "the game refused" } : result.why;
+	}
+
 	void SetLocalPlayer(std::uint32_t a_id)
 	{
 		self = a_id;

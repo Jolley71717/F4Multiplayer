@@ -23,7 +23,6 @@ namespace PluginPicks
 	{
 		std::uint16_t alias = 0;
 		bool          place = false;  // a location alias
-		bool          near = false;   // found only among what is loaded around the player (its flag 0x20)
 
 		bool operator==(const Pick&) const = default;
 	};
@@ -33,13 +32,11 @@ namespace PluginPicks
 		using namespace PluginDoors::Detail;
 		using PluginDoors::Key;
 
-		constexpr std::uint32_t OPTIONAL = 0x2, LOADED_AREA = 0x20;
 		constexpr std::uint16_t IS_ALIAS = 566;  // a condition's GetIsAliasRef: its first parameter is the alias
 
 		struct Alias
 		{
 			bool               place = false, all = false;  // all: a collection, which holds every match
-			std::uint32_t      flags = 0;
 			bool               fixed = false, made = false, event = false, found = false;
 			std::optional<Key> location;   // ALFL
 			int                from = -1;  // ALFA
@@ -129,7 +126,7 @@ namespace PluginPicks
 			for (const auto id : counts) {
 				const auto& alias = a_quest.aliases.at(id);
 				if (id >= 0 && id <= 0xFFFF) {
-					picks.push_back({ static_cast<std::uint16_t>(id), alias.place, !alias.place && (alias.flags & LOADED_AREA) != 0 && (alias.flags & OPTIONAL) == 0 });
+					picks.push_back({ static_cast<std::uint16_t>(id), alias.place });
 				}
 			}
 			return picks;
@@ -231,8 +228,6 @@ namespace PluginPicks
 						if (a_field == "QSTA" && a_size >= 4) {
 							shown.insert(static_cast<int>(value));
 						}
-					} else if (a_field == "FNAM") {
-						alias->flags = value;
 					} else if (a_field == "ALFL") {
 						alias->fixed = true;
 						alias->location = a_key(value);

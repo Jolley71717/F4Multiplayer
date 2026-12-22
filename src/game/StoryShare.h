@@ -35,6 +35,9 @@ namespace StoryShare
 
 	void OnPlan(const Protocol::StoryQuest& a_quest);
 	void OnMove(const Protocol::StoryMove& a_move);
+	void OnPicks(const Protocol::StoryPicks& a_picks);
+	void SetLocalPlayer(std::uint32_t a_player);
+	void BeforeSave();
 	void OnPlayerLeft(std::uint32_t a_player);
 
 	// A friend's stage of a quest of the plan that isn't known to be the same here yet, or isn't: taken, and given to

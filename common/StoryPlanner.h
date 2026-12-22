@@ -63,6 +63,8 @@ namespace StoryPlanner
 		std::vector<std::uint16_t> stages;
 		std::uint64_t              fingerprint = 0;
 		bool                       eachGames = false;  // runs again and again, and each game picks its own places and people for a run (PluginFills.h)
+		std::vector<Protocol::StoryPick> picks;             // what every game must fill the same (PluginPicks.h)
+		bool                       unread = false;          // its plugin's file couldn't be read to its end for how it is filled
 	};
 
 	// A scene or a line of a quest, with what its own script does to the player.
@@ -229,6 +231,16 @@ namespace StoryPlanner
 			const auto  whole = CoopRules::Counting(rules.rules, [](const Rule& r) { return r.part.kind == PartKind::kAll; });
 			const auto* sharing = Of(whole, Group::kSharing);
 			const auto  name = std::format("{} {}", quest.plugin, quest.editorId.empty() ? std::format("{:06X}", quest.local) : quest.editorId);
+			if (quest.unread) {
+				if (quest.story || !rules.rules.empty()) {
+					note(std::format("{} isn't shared: its plugin's file couldn't be read for what it picks as it starts", name));
+				}
+				continue;
+			}
+			if (quest.picks.size() > Protocol::MAX_STORY_PICKS) {
+				note(std::format("{} isn't shared: {} of its places and people would have to be the same in every game, more than can be handed over", name, quest.picks.size()));
+				continue;
+			}
 			if (quest.eachGames) {
 				// a friend's stage of it would land on another place, whatever a file says
 				note(std::format("{} is each player's own: it runs again and again, and each game picks its places and people itself", name));
@@ -251,6 +263,10 @@ namespace StoryPlanner
 			Protocol::StoryQuest out;
 			out.quest = quest.form;
 			out.fingerprint = quest.fingerprint;
+			out.picks = quest.picks;
+			if (!out.picks.empty()) {
+				note(std::format("{}: the game that starts it picks {} of its places and people for everyone", name, out.picks.size()));
+			}
 			out.flags = std::ranges::any_of(whole, [](const Rule* r) { return r->word == Word::kAnyOrder; }) ? Protocol::StoryQuest::kAnyOrder : std::uint8_t{ 0 };
 
 			if (const auto* r = Of(whole, Group::kMoving); r && r->word != Word::kEveryoneMoves) {

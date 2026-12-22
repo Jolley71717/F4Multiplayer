@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -14,6 +15,11 @@
 // MarshallAndDispatch (slot 0x16) as done and the script goes on with what a_ret holds: a call left out is a call that did
 // nothing. Each function object is given its own copy of its vtable with that slot wrapped, as Achievements.cpp and
 // WorkshopSync.cpp do for theirs; no code is written.
+//
+// Quest.Start and Quest.SetCurrentStageID are watched for a planned quest whose picks are handed over (StoryHandOver). Both are
+// latent: the VM's call puts the script to sleep first (+2124200, ID 2315229) and takes `true` as "it goes on by itself", and
+// each function wakes it with what it returns through the VM's ReturnFromLatent (slot 0x31), at once or once the quest has
+// started. So a start held here is a script that sleeps until LetGo makes the call or answers it.
 //
 // The caller is read off the call's own stack (StackFrame::previousFrame): the frame at its bottom is what the engine
 // started. A fragment's script is run unbound, on an object bound to the handle of its scene, line or quest (+10ED9E0, ID 2251346,
@@ -30,6 +36,8 @@ namespace StoryNatives
 		kFastTravel,
 		kFadeOut,
 		kDisableControls,
+		kQuestStart,     // Quest.Start, latent (+11864E0, ID 2254381)
+		kQuestSetStage,  // Quest.SetCurrentStageID, latent, which starts a stopped quest (+11862C0, ID 2254380)
 		kCount,
 	};
 
@@ -42,10 +50,29 @@ namespace StoryNatives
 		bool          known = false;  // the bottom of the stack told: else source is 0, and nobody is moved by it
 	};
 
+	// A script's start of a quest, held: the script sleeps until LetGo.
+	struct Held
+	{
+		std::uint32_t quest = 0;
+		std::uint32_t stack = 0;
+		int           stage = -1;  // SetCurrentStageID's, -1: Start
+	};
+
+	// The quests whose start is held: always (true), or only when a friend's stage makes it (false).
+	void SetGate(std::map<std::uint32_t, bool> a_gate);
+
+	// A friend's stage is being set here: what its fragment starts, and soon after what no fragment can be named for.
+	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage);
+
+	[[nodiscard]] std::vector<Held> TakeHeld();
+
+	// Makes the call now, as the script would have (a_call), or answers it without: true for a stage, false for a start.
+	void LetGo(const Held& a_held, bool a_call);
+
 	// Main thread, in the world, while a plan is on: makes the watch once the script types are linked, and keeps it.
 	void Keep();
 
-	// Whether all four are watched now: only then can a caught-up stage's calls be left out.
+	// Whether all are watched now: only then can a caught-up stage's calls be left out.
 	bool Watching();
 
 	// From now until a_until, the calls above from the fragments of this stage, and of the planned stages, scenes and lines

@@ -248,6 +248,9 @@ namespace Text
 		{ "story.shares", "Stories of quest mods you share with the host: {n}" },
 		{ "story.differs", "{mod} differs from the host's: its quests are not shared with you" },
 		{ "story.lacks", "Quests of mods you don't have, which the host shares: {n}" },
+		{ "story.picks_wait", "{quest} starts for you once you are near its place" },
+		{ "story.picks_refused", "{quest} is not shared with you: your game can't have a place or person it uses" },
+		{ "story.picks_differ", "{quest} is not shared with you: your game already runs it with other places or people" },
 		// A friend's stage waits until this player boards their own copy of a quest's ride (OwnAction: Shadow of Steel's
 		// vertibird), said as the wait begins.
 		{ "quest.board_waiting", "{quest} is waiting for you to board, as {player} did" },

@@ -110,12 +110,12 @@ TEST("plugin picks: what a pick that counts was found from counts too, and one f
 	CHECK((picks->at(0x800) == std::vector<Pick>{ { 1, true }, { 2, true }, { 3 }, { 4 } }));  // the event's thing is nobody's concern
 }
 
-TEST("plugin picks: one found only around the player is told apart, unless it may stay empty")
+TEST("plugin picks: one found around the player counts as any other")
 {
 	const auto shown = Field("QSTA", U32(1) + U32(0)) + Field("QSTA", U32(2) + U32(0));
 	const auto picks = Find(Game(Record("QUST", 0x01000800, shown + Alias("ALST", 1, Condition(72, 0), 0x20) + Alias("ALST", 2, Condition(72, 0), 0x22))));
 	REQUIRE(picks);
-	CHECK((picks->at(0x800) == std::vector<Pick>{ { 1, false, true }, { 2 } }));
+	CHECK((picks->at(0x800) == std::vector<Pick>{ { 1 }, { 2 } }));
 }
 
 TEST("plugin picks: a file cut short is said to be unread, aliases that go round end, and another plugin's quest is left alone")

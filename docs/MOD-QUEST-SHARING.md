@@ -54,7 +54,7 @@ shared today goes by the same code and the same rows with the setting on or off,
 A quest fills its aliases as it starts, and some of them by a roll or by what is near: a dungeon to clear, one of four
 towers. Two games then send their players to different places. So one game's picks are everyone's.
 
-**Which picks count.** Read from the plugin's data by the host's game and put in the plan (`common/PluginFills.h`). A pick counts
+**Which picks count.** Read from the plugin's data by the host's game and put in the plan (`common/PluginPicks.h`). A pick counts
 if it can differ between games, and one of these is true:
 
 - it is a place
@@ -72,7 +72,7 @@ everyone gets that set, those who join later too. If two games start it at once,
 
 **A friend's game starts the quest with those picks, or not at all.** When a friend's stage would start such a quest here, the
 start waits for the picks. They are forced into the quest's own definitions for the start and put back after it. If one
-can't be taken here (the reference isn't there, or another quest holds it), the quest isn't started. The log and a message
+can't be had here (something only the other game has, a place this game lacks), the quest isn't started. The log and a message
 say which quest and why. It never starts with this game's own roll.
 
 **A pick that is only found near the player** (Vault 88's control boards, `DLC06MQ04`) can't be taken from afar. The start waits

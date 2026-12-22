@@ -34,7 +34,12 @@ namespace StoryNatives
 			bool             global;
 		};
 		constexpr std::array<Native, CALLS> NATIVES{ { { "ObjectReference", "MoveTo", false }, { "Game", "FastTravel", true }, { "Game", "FadeOutGame", true },
-			{ "InputEnableLayer", "DisablePlayerControls", false } } };
+			{ "InputEnableLayer", "DisablePlayerControls", false }, { "Quest", "Start", false }, { "Quest", "SetCurrentStageID", false } } };
+
+		constexpr std::size_t   FUNCTION_AT = 0x50;  // the C++ function a native stands for (NativeFunction's own field)
+		constexpr REL::ID       QUEST_START{ 2254381 }, QUEST_SET_STAGE{ 2254380 };  // +11864E0, +11862C0
+		constexpr auto          FRIENDS_STAGE = std::chrono::seconds(20);  // its fragment runs within this
+		constexpr auto          SET_OFF = std::chrono::seconds(5);         // and what it sets off by a script of its own
 
 		struct Watch
 		{
@@ -55,6 +60,10 @@ namespace StoryNatives
 		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
 		std::vector<Seen>                                                       seen;
 		std::uint32_t                                                           leftOutCalls = 0;
+		std::map<std::uint32_t, bool>                                           gate;
+		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point>    friendStages;  // until when
+		Clock::time_point                                                       friendsUntil{};
+		std::vector<Held>                                                       held;
 
 		std::string_view Text(const RE::BSFixedString& a_text)
 		{
@@ -170,11 +179,58 @@ namespace StoryNatives
 			return false;
 		}
 
+		// Whether a script's start of a quest is held. It sleeps from before this call on.
+		bool HoldStart(const RE::BSScript::Variable& a_self, std::uint32_t a_stackId, int a_stage, const RE::BSScript::StackFrame& a_frame)
+		{
+			const auto form = FormOf(a_self);
+			{
+				const std::lock_guard l{ lock };
+				if (!gate.contains(form)) {
+					return false;
+				}
+			}
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
+			if (!quest || (quest->data.flags & 1) != 0 || quest->alreadyRun) {
+				return false;
+			}
+			const auto            caller = CallerOf(a_frame);
+			const auto            now = Clock::now();
+			const std::lock_guard l{ lock };
+			const auto            it = gate.find(form);
+			if (it == gate.end()) {
+				return false;
+			}
+			if (!it->second) {
+				const auto friends = friendStages.find({ caller.form, caller.stage });
+				const bool theirs = caller.root == StoryRules::Root::kStage ? friends != friendStages.end() && now < friends->second :
+																			  caller.root == StoryRules::Root::kOther && now < friendsUntil;
+				if (!theirs) {
+					return false;
+				}
+			}
+			held.push_back({ form, a_stackId, a_stage });
+			return true;
+		}
+
 		template <std::size_t I>
 		bool Dispatched(const NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm, std::uint32_t a_stackId, RE::BSScript::Variable& a_ret,
 			const RE::BSScript::StackFrame& a_frame)
 		{
 			constexpr auto CALL = static_cast<Call>(I);
+			if constexpr (CALL == Call::kQuestStart || CALL == Call::kQuestSetStage) {
+				int stage = -1;
+				if constexpr (CALL == Call::kQuestSetStage) {
+					if (a_frame.size > 0) {
+						const auto& argument = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
+						stage = argument.is<std::int32_t>() ? (std::max)(RE::BSScript::get<std::int32_t>(argument), 0) : 0;
+					}
+				}
+				if (HoldStart(a_self, a_stackId, stage, a_frame)) {
+					a_ret = true;
+					return true;
+				}
+				return watches[I].original(a_this, a_self, a_vm, a_stackId, a_ret, a_frame);
+			}
 			// MoveTo is every reference's: only our player's counts
 			if ((CALL != Call::kMoveTo || FormOf(a_self) == PLAYER) && Judge(CALL, CallerOf(a_frame))) {
 				if constexpr (CALL == Call::kMoveTo) {
@@ -187,7 +243,7 @@ namespace StoryNatives
 			return watches[I].original(a_this, a_self, a_vm, a_stackId, a_ret, a_frame);
 		}
 
-		constexpr std::array<Marshall, CALLS> HOOKS{ &Dispatched<0>, &Dispatched<1>, &Dispatched<2>, &Dispatched<3> };
+		constexpr std::array<Marshall, CALLS> HOOKS{ &Dispatched<0>, &Dispatched<1>, &Dispatched<2>, &Dispatched<3>, &Dispatched<4>, &Dispatched<5> };
 
 		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> LinkedType(std::string_view a_name)
 		{
@@ -239,6 +295,14 @@ namespace StoryNatives
 				}
 				return;
 			}
+		}
+		// LetGo calls these two by what was read of them.
+		if (*reinterpret_cast<std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(functions[4]) + FUNCTION_AT) != QUEST_START.address() ||
+			*reinterpret_cast<std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(functions[5]) + FUNCTION_AT) != QUEST_SET_STAGE.address()) {
+			if (!std::exchange(said, true)) {
+				REX::WARN("StoryShare: Quest.Start isn't the game's own; the scripts of a mod story aren't watched");
+			}
+			return;
 		}
 		std::size_t made = 0;
 		for (std::size_t k = 0; k < CALLS; ++k) {
@@ -293,6 +357,53 @@ namespace StoryNatives
 	{
 		const std::lock_guard l{ lock };
 		return std::exchange(seen, {});
+	}
+
+	void SetGate(std::map<std::uint32_t, bool> a_gate)
+	{
+		const std::lock_guard l{ lock };
+		gate = std::move(a_gate);
+	}
+
+	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		const std::lock_guard l{ lock };
+		if (gate.empty()) {
+			return;
+		}
+		const auto now = Clock::now();
+		std::erase_if(friendStages, [now](const auto& a_entry) { return a_entry.second < now; });
+		friendStages[{ a_quest, a_stage }] = now + FRIENDS_STAGE;
+		friendsUntil = now + SET_OFF;
+	}
+
+	std::vector<Held> TakeHeld()
+	{
+		const std::lock_guard l{ lock };
+		return std::exchange(held, {});
+	}
+
+	void LetGo(const Held& a_held, bool a_call)
+	{
+		const auto game = RE::GameVM::GetSingleton();
+		const auto vm = game ? game->GetVM() : nullptr;
+		if (!vm) {
+			return;
+		}
+		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_held.quest);
+		if (a_call && quest) {
+			if (a_held.stage < 0) {
+				static REL::Relocation<bool (*)(RE::BSScript::IVirtualMachine*, std::uint32_t, RE::TESQuest*)> start{ QUEST_START };
+				start(vm.get(), a_held.stack, quest);
+			} else {
+				static REL::Relocation<bool (*)(RE::BSScript::IVirtualMachine*, std::uint32_t, RE::TESQuest*, std::uint32_t)> set{ QUEST_SET_STAGE };
+				set(vm.get(), a_held.stack, quest, static_cast<std::uint32_t>(a_held.stage));
+			}
+			return;
+		}
+		RE::BSScript::Variable answer;
+		answer = a_held.stage >= 0;
+		vm->ReturnFromLatent(a_held.stack, answer);
 	}
 
 	std::uint32_t TakeLeftOut()

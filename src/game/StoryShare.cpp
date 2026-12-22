@@ -11,6 +11,7 @@
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Story.h"
+#include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
 #include "game/WorldSync.h"
 
@@ -40,6 +41,7 @@ namespace StoryShare
 			kPending,  // not checked yet
 			kShared,
 			kDiffers,
+			kOtherPicks,  // it runs here with other places or people than everybody's
 		};
 
 		struct Entry
@@ -147,6 +149,11 @@ namespace StoryShare
 				talksKnown += static_cast<std::size_t>(std::ranges::count_if(entry.quest.talks, [](const Protocol::StoryTalk& t) { return !t.stays; }));
 				shared.emplace(form, entry.quest);
 			}
+			std::vector<Protocol::StoryQuest> all;
+			for (const auto& [form, quest] : shared) {
+				all.push_back(quest);
+			}
+			StoryHandOver::SetQuests(all);
 			StoryNatives::SetPlan(std::move(quests), [shared = std::move(shared)](std::uint32_t a_quest, std::uint32_t a_talk) {
 				const auto it = shared.find(a_quest);
 				return it != shared.end() && it->second.TalkOf(a_talk).stays;
@@ -166,6 +173,7 @@ namespace StoryShare
 			own.Clear();
 			followed.Clear();
 			goal.reset();
+			StoryHandOver::Clear();
 			StoryNatives::Clear();
 		}
 
@@ -405,7 +413,16 @@ namespace StoryShare
 		} else {
 			FriendFrame(now);
 		}
-		if (entries.empty() || now < nextPoll) {
+		if (entries.empty()) {
+			return;
+		}
+		StoryHandOver::Frame(now, outgoing, [](std::uint32_t a_quest) {
+			if (const auto it = entries.find(a_quest); it != entries.end()) {
+				it->second.state = State::kOtherPicks;
+				++revision;
+			}
+		});
+		if (now < nextPoll) {
 			return;
 		}
 		nextPoll = now + POLL_EVERY;
@@ -472,16 +489,35 @@ namespace StoryShare
 		}
 	}
 
+	void OnPicks(const Protocol::StoryPicks& a_picks)
+	{
+		StoryHandOver::OnPicks(a_picks);
+	}
+
+	void SetLocalPlayer(std::uint32_t a_player)
+	{
+		StoryHandOver::SetUs(a_player);
+	}
+
+	void BeforeSave()
+	{
+		StoryHandOver::BeforeSave();
+	}
+
 	void OnPlayerLeft(std::uint32_t a_player)
 	{
+		StoryHandOver::OnPlayerLeft(a_player);
 		followed.Left(a_player);
 	}
 
 	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live)
 	{
 		const auto it = entries.find(a_stage.quest);
-		if (it == entries.end() || it->second.state == State::kShared) {
+		if (it == entries.end()) {
 			return false;
+		}
+		if (it->second.state == State::kShared) {
+			return StoryHandOver::Keeps(a_stage, a_live);
 		}
 		if (it->second.state == State::kPending) {
 			if (kept.size() < MAX_KEPT) {
@@ -531,6 +567,16 @@ namespace StoryShare
 		goal.reset();
 		waitsSaid.clear();
 		StoryNatives::Take();
+		for (auto& [form, entry] : entries) {
+			if (entry.state == State::kOtherPicks) {
+				entry.state = State::kShared;  // the loaded world's quest has picks of its own, or none yet: looked at again
+			}
+		}
+		StoryHandOver::Loaded();
+		if (!entries.empty()) {
+			++revision;
+			Watch();
+		}
 	}
 
 	void OnSessionEnded()
@@ -555,6 +601,6 @@ namespace StoryShare
 			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : differs);
 		}
 		return std::format("stories: plan={} count={} shared={} pending={} differs={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
-			differs, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut);
+			differs, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut) + "\n" + StoryHandOver::Describe();
 	}
 }

@@ -5,6 +5,7 @@
 #include "Platform.h"
 #include "PluginDoors.h"
 #include "PluginFills.h"
+#include "PluginPicks.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
@@ -1634,7 +1635,12 @@ namespace QuestClassifierGame
 			std::set<Form>                      judged;
 			std::set<std::string>               doorsOf;
 			std::map<std::string, std::uint64_t> scripts;
-			std::map<std::string, std::optional<std::map<std::uint32_t, PluginFills::Quest>>> fills;
+			std::map<std::string, std::optional<std::map<std::uint32_t, PluginFills::Quest>>>             fills;
+			std::map<std::string, std::optional<std::map<std::uint32_t, std::vector<PluginPicks::Pick>>>> picks;
+			std::vector<std::string>                                                                     order;
+			for (const auto& [index, name] : *files) {
+				order.push_back(name);
+			}
 			for (auto& [form, info] : g->quests) {
 				if (info.master >= 0) {
 					// named so that a rule on one can be told why it does nothing
@@ -1664,14 +1670,25 @@ namespace QuestClassifierGame
 							it->second = PluginFills::Read(*file, info.plugin);
 						}
 						if (!it->second) {
-							REX::WARN("StoryShare: {} couldn't be read for how its quests are filled: one that each game fills its own way can't be told", info.plugin);
+							REX::WARN("StoryShare: {} couldn't be read for how its quests are filled", info.plugin);
 						}
 					}
+					quest.unread = !it->second;
 					if (it->second) {
 						if (const auto of = it->second->find(info.local); of != it->second->end()) {
 							quest.eachGames = of->second.EachGames();
-							if (!quest.eachGames && quest.story && of->second.picks > 0) {
-								REX::INFO("StoryShare: {} {}: {} of its aliases are found by each game itself", info.plugin, info.editorId, of->second.picks);
+							auto [at, first] = picks.try_emplace(info.plugin);
+							if (first) {
+								at->second = PluginPicks::Find(info.plugin, order, OpenPlugin);
+							}
+							quest.unread = !at->second;
+							if (at->second) {
+								if (const auto mine = at->second->find(info.local); mine != at->second->end()) {
+									for (const auto& pick : mine->second) {
+										quest.picks.push_back({ pick.alias, pick.place });
+									}
+									quest.eachGames = quest.eachGames || of->second.Repeats();
+								}
 							}
 						}
 					}

@@ -58,7 +58,6 @@ namespace Protocol
 	{
 		std::uint16_t alias = 0;
 		bool          place = false;  // a location
-		bool          near = false;   // found only around the player: a friend's game takes it once they are there
 
 		bool operator==(const StoryPick&) const = default;
 	};
@@ -172,7 +171,7 @@ namespace Protocol
 		w.U8(static_cast<std::uint8_t>(picks));
 		for (std::size_t i = 0; i < picks; ++i) {
 			w.U16(a_msg.picks[i].alias);
-			w.U8(static_cast<std::uint8_t>((a_msg.picks[i].place ? 1 : 0) | (a_msg.picks[i].near ? 2 : 0)));
+			w.U8(a_msg.picks[i].place ? 1 : 0);
 		}
 		return w.Data();
 	}
@@ -229,12 +228,11 @@ namespace Protocol
 			return std::nullopt;
 		}
 		for (std::uint8_t i = 0; i < picks && r.Ok(); ++i) {
-			StoryPick  p;
+			StoryPick p;
 			p.alias = r.U16();
 			const auto bits = r.U8();
-			p.place = (bits & 1) != 0;
-			p.near = (bits & 2) != 0;
-			if (!r.Ok() || bits > 2 || (!msg.picks.empty() && p.alias <= msg.picks.back().alias)) {
+			p.place = bits == 1;
+			if (!r.Ok() || bits > 1 || (!msg.picks.empty() && p.alias <= msg.picks.back().alias)) {
 				return std::nullopt;
 			}
 			msg.picks.push_back(p);

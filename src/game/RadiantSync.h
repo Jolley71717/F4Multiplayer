@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Protocol.h"
+#include "StoryWire.h"
 #include "game/RadiantRules.h"
 
 #include <chrono>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -54,6 +56,17 @@ namespace RadiantSync
 	// it is, our runtime NPC by the spawn id it is shared under or as one the session doesn't share, the player left
 	// out): what a run is shared with (EncounterRuns.h shares encounters' runs so).
 	std::vector<Protocol::RadiantFill> FillsHere(RE::TESQuest* a_quest);
+
+	// ---- for a quest mod's story, by the host's plan (StoryHandOver) ----
+
+	// What fills those aliases of a running quest here, named as the friends' games name it (FillsHere); our player is each
+	// game's own. Empty: this game's aliases can't be read.
+	std::vector<Protocol::RadiantFill> PicksHere(RE::TESQuest* a_quest, std::span<const Protocol::StoryPick> a_picks);
+	// A friend's fill as this game's form, none if it isn't here (now).
+	std::optional<std::uint32_t> PickHere(const Protocol::RadiantFill& a_fill);
+	// Starts a quest with these fills (PickHere's) forced on its definitions, their conditions lifted for the start since the game
+	// that picked has judged them, and put back after. Empty: it runs. Else why not, and nothing of it is left.
+	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills);
 
 	// This player's id in the session (the welcome's).
 	void SetLocalPlayer(std::uint32_t a_id);
