@@ -5318,17 +5318,24 @@ _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
-# _sws_settler_reach <label>: the VM's player where its workshop mode has Codsworth selected by a look at him: up to four places, each
-# nearer (real walks), a few heights at each. Only a look: the key is _sws_aim_press's. 2026-12-21: from 250 units off he was never
-# selected (miss=64 of radius 110), so the real Command key was not tested. 1 when none did.
+# _sws_settler_reach <label> <piece's copy>: the VM's player where its workshop mode has Codsworth selected by a look at him. First from
+# where it stands, then 170 units off on the side of him away from the piece, then on the two sides beside that (real walks), a few
+# heights at each. Only a look: the key is _sws_aim_press's. 2026-12-21: the store counter of the refused case stood between them,
+# so the counter was selected from every distance (selected=its copy) and the real Command key was not tested. 1 when none did.
 _sws_settler_reach() {
-	local r dz
-	for r in 0 190 140 100; do
-		[ $r = 0 ] || { walk vm "$1: set-up: the VM walks nearer to Codsworth ($r units)" 0.5 $r $CODSWORTH || true; pads_off; sleep 0.5; }
+	local cx cy px py q side at dz pts
+	q=$(vm "refinfo $CODSWORTH"); cx=$(field "$q" x); cy=$(field "$q" y); q=$(vm "refinfo $2"); px=$(field "$q" x); py=$(field "$q" y)
+	pts=$(awk -v a="$cx" -v b="$cy" -v p="$px" -v q="$py" 'BEGIN { if (a == "" || b == "") exit; dx = a - p; dy = b - q; l = sqrt(dx * dx + dy * dy)
+		if (p == "" || l < 1) { dx = 1; dy = 0; l = 1 } dx *= 170 / l; dy *= 170 / l
+		printf "away:%d:%d left:%d:%d right:%d:%d", a + dx, b + dy, a - dy, b + dx, a + dy, b - dx }')
+	for side in here $pts; do
+		at=${side#*:}
+		[ "$side" = here ] || { bash "$RIG/walkto.sh" vm "${at%%:*}" "${at#*:}" 0.6 40 25 >/dev/null 2>&1; pads_off; sleep 0.5; }
 		for dz in 0 40 -40 75; do
 			vm "turnto $CODSWORTH 400 aim $dz 0" >/dev/null; sleep 1.2
-			[ "$(field "$(vm workshop)" selected)" = $CODSWORTH ] && { echo "  sharedws-assign: Codsworth is selected from the VM's place ($([ $r = 0 ] && echo "where it stood" || echo "$r units"), height $dz)"; return 0; }
+			[ "$(field "$(vm workshop)" selected)" = $CODSWORTH ] && { echo "  sharedws-assign: Codsworth is selected from the VM's place (${side%%:*}, height $dz)"; return 0; }
 		done
+		echo "  sharedws-assign: from ${side%%:*}: selected=$(field "$(vm workshop)" selected), not Codsworth"
 	done
 	return 1
 }
@@ -5392,7 +5399,7 @@ _sws_assign_body() {
 	if wait_for 8 _sws_offered vm $CODSWORTH; then m=$(vm wsmode); pass "$label: the host's game named Codsworth as Sanctuary's settler and the VM's workshop mode offers him Command" "$(grep -oE 'rosterBenches=.*' <<<"$m" | cut -c1-200) | host: $(host wsmode | grep -oE 'rosterSent=[^ ]* rosterReports=[^ ]*')"
 	else m=$(vm wsmode); fail "$label: the host's game named Codsworth as Sanctuary's settler and the VM's workshop mode offers him Command" "VM: $(grep -oE 'rosterBenches=.*' <<<"$m" | cut -c1-200) | host: $(host wsmode | grep -oE 'rosterSent=[^ ]* rosterReports=[^ ]*')"; fi
 	# Command: the real key (Accept) with Codsworth highlighted; the VM's player then has him in command mode
-	how="the real key"; SWS_LAST_PRESS=""; _sws_settler_reach "$label"
+	how="the real key"; SWS_LAST_PRESS=""; _sws_settler_reach "$label" "$bc"
 	if _sws_aim_press vm $CODSWORTH "$WS_KEY_SELECT" select "$label (command)" && wait_for 5 _sws_commanded vm $CODSWORTH; then
 		pass "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "pressed with $SWS_LAST_PRESS; assignCommanded=$(_sws_counter vm assignCommanded)"
 	else
