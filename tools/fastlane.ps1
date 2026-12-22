@@ -396,7 +396,20 @@ try {
 		} else {
 			$joined = $true
 			$gameUp = $true
-			if ($gameHosts -and $net -match "server='[^']*:(\d+)'") { $Port = [int]$Matches[1]; $vars['PORT'] = "$Port" }
+			if ($gameHosts) {
+				# net status says only server='own'. The port is in the line the game writes as it opens.
+				$own = $null
+				$deadline = (Get-Date).AddSeconds(20)
+				do {
+					[void](Dev 'log flush')
+					$own = [regex]::Matches((Read-Text $gameLog $gameLogFrom), 'server: joins by address open on UDP port (\d+)') | Select-Object -Last 1
+					if (-not $own) { Start-Sleep -Milliseconds 500 }
+				} while (-not $own -and (Get-Date) -lt $deadline)
+				if (-not $own) { Write-Host 'fastlane: the game hosts, but opened no port for the bots in 20 s'; $failedToRun = $true; exit 2 }
+				$Port = [int]$own.Groups[1].Value
+				$vars['PORT'] = "$Port"
+				Write-Host "  the bots join the game's own server, port $Port"
+			}
 			$vars['HASH'] = Field $net 'hash'
 			$pos = Dev 'pos'
 			$status = Dev 'status'

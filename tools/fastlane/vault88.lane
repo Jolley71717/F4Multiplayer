@@ -29,3 +29,9 @@ wait 15
 dev stages $QUEST
 expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the friend's stage (the vault marked on the map) is done here
 expect game none 'QuestSync: .*stage.* given up'
+
+step second-friend
+need game
+bot lee
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- the plan again, though the host sent it long before
+expect game none 'StoryShare: .* couldn.t'
