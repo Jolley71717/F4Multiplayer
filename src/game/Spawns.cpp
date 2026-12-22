@@ -28,6 +28,7 @@
 #include "game/Papyrus.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
+#include "game/PutAway.h"
 #include "game/QuestActors.h"
 #include "game/QuestFilter.h"
 #include "game/QuestStartRules.h"
