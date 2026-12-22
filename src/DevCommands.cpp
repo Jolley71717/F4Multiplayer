@@ -4146,6 +4146,25 @@ namespace DevCommands
 			return "error: usage: wspower [block on|off | audit | copies | hushlog on|off | show <refHex> on|off | want <builderIdHex> <theirRefHex> on|off]";
 		}
 
+		// wsuse: using what someone built across games (BuiltUse.h). No argument: the counters. wsuse <refHex>: what a reference
+		// is to it (its use, whether it's a switch, its open state, and a copy's key and wants or our piece's power).
+		// wsuse copy <theirRefHex>: our copy of a piece by its builder's reference ID.
+		std::string WsUse(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return WorkshopSync::DescribeBuiltUse();
+			}
+			if (args[0] == "copy" && args.size() == 2) {
+				const auto theirRef = ParseHex(args[1]);
+				return theirRef ? WorkshopSync::FindCopyForDev(*theirRef) : "error: usage: wsuse copy <theirRefHex>";
+			}
+			if (args.size() == 1) {
+				return WorkshopSync::DescribeBuiltUseOf(LookupRef(args[0]));
+			}
+			return "error: usage: wsuse [<refHex> | copy <theirRefHex>]";
+		}
+
 		// wsdamage: settlement pieces' damage across games (WorkshopDamage.h). No argument: the counters. wsdamage <refHex>:
 		// one reference's damage here, and what is said of it (a piece of ours) or wanted of it (a copy). wsdamage mirror
 		// on|off: the mirror's kill switch (off: copies are left as this game has them). wsdamage wreck <refHex>: a piece of
@@ -6566,6 +6585,7 @@ namespace DevCommands
 			Entry{ "wsgrid", WsGrid },
 			Entry{ "wspower", WsPower },
 			Entry{ "wsdamage", WsDamage },
+			Entry{ "wsuse", WsUse },
 			Entry{ "wsfinish", WsFinish },
 			Entry{ "wsmode", WsMode },
 			Entry{ "wsscrap", WsScrap },
