@@ -108,6 +108,13 @@ namespace StoryShare
 			return file ? std::string{ file->filename } : std::string{ "?" };
 		}
 
+		std::string NameOf(std::uint32_t a_quest)
+		{
+			const auto  quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			const char* name = quest ? quest->GetFullName() : nullptr;
+			return name && *name ? std::string{ name } : std::format("{:08X}", a_quest);
+		}
+
 		StoryRules::Own::Place PlaceNow(const RE::PlayerCharacter* a_player)
 		{
 			StoryRules::Own::Place place{ 0, 0, a_player->data.location.x, a_player->data.location.y, a_player->data.location.z };
@@ -231,18 +238,27 @@ namespace StoryShare
 				return;  // another plan came since
 			}
 			checking = false;
-			// A mod in another version is another story: none of its quests is shared if one of them differs.
-			std::set<std::string> differs;
+			// A mod in another version: only the quests that are another there are left out, and those that lead into one.
+			std::vector<const Protocol::StoryQuest*> all;
 			for (const auto& [form, entry] : entries) {
-				const auto it = a_here.find(form);
-				if (it == a_here.end() || it->second != entry.quest.fingerprint) {
-					differs.insert(PluginOf(form));
-					REX::INFO("StoryShare: {:08X} of {} differs here: fingerprint {:016X}, the host's {:016X}", form, PluginOf(form), it == a_here.end() ? 0 : it->second, entry.quest.fingerprint);
+				all.push_back(&entry.quest);
+			}
+			const auto out = StoryRules::LeftOutHere(all, [&](const Protocol::StoryQuest& a_quest) {
+				const auto it = a_here.find(a_quest.quest);
+				return it != a_here.end() && it->second == a_quest.fingerprint;
+			});
+			std::map<std::string, std::vector<std::string>> differs;  // the plugin -> its quests, named
+			for (const auto& [form, for_] : out) {
+				differs[PluginOf(form)].push_back(NameOf(form));
+				if (form == for_) {
+					REX::INFO("StoryShare: {:08X} '{}' of {} isn't shared: it differs from the host's", form, NameOf(form), PluginOf(form));
+				} else {
+					REX::INFO("StoryShare: {:08X} '{}' of {} isn't shared: a stage of it starts {:08X} '{}', which differs from the host's", form, NameOf(form), PluginOf(form), for_, NameOf(for_));
 				}
 			}
 			std::vector<std::uint32_t> ids;
 			for (auto& [form, entry] : entries) {
-				entry.state = differs.contains(PluginOf(form)) ? State::kDiffers : State::kShared;
+				entry.state = out.contains(form) ? State::kDiffers : State::kShared;
 				if (entry.state == State::kShared) {
 					ids.push_back(form);
 				}
@@ -251,8 +267,8 @@ namespace StoryShare
 			const std::size_t lacks = count > entries.size() ? count - entries.size() : 0;
 			REX::INFO("StoryShare: the host shares {} quests of other plugins: {} are the same here, {} differ ({} plugins), {} are of plugins this game hasn't loaded", count, ids.size(),
 				entries.size() - ids.size(), differs.size(), lacks);
-			for (const auto& plugin : differs) {
-				Hud::Notify(Text::Format("story.differs", { { "mod", plugin } }));
+			for (const auto& [plugin, quests] : differs) {
+				Hud::Notify(Text::Format("story.differs", { { "mod", plugin }, { "quests", StoryRules::Named(quests) } }));
 			}
 			if (lacks) {
 				Hud::Notify(Text::Format("story.lacks", { { "n", lacks } }));

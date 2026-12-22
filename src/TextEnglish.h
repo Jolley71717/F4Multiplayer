@@ -246,7 +246,7 @@ namespace Text
 		{ "story.host_shares", "Stories of quest mods shared with your friends: {n}" },
 		{ "story.host_none", "Your plugins have no quest mod story to share" },
 		{ "story.shares", "Stories of quest mods you share with the host: {n}" },
-		{ "story.differs", "{mod} differs from the host's: its quests are not shared with you" },
+		{ "story.differs", "{mod} differs from the host's. Not shared with you: {quests}" },
 		{ "story.lacks", "Quests of mods you don't have, which the host shares: {n}" },
 		{ "story.picks_wait", "{quest} starts for you once you are near its place" },
 		{ "story.picks_refused", "{quest} is not shared with you: your game can't have a place or person it uses" },

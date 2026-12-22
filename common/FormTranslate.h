@@ -639,6 +639,7 @@ namespace FormTranslate
 					ctx.Ids(stage.factions);
 				}
 				ctx.Entries(m.talks, [&](StoryTalk& a_talk) { return ctx.Key(a_talk.form); });
+				ctx.Ids(m.starts);
 				return true;
 			}, typed);
 			break;

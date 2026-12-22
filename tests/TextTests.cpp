@@ -929,7 +929,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "story.host_shares", { { "n", 5 } }, "Stories of quest mods shared with your friends: 5" },
 		{ "story.host_none", {}, "Your plugins have no quest mod story to share" },
 		{ "story.shares", { { "n", 5 } }, "Stories of quest mods you share with the host: 5" },
-		{ "story.differs", { { "mod", "Big.esm" } }, "Big.esm differs from the host's: its quests are not shared with you" },
+		{ "story.differs", { { "mod", "Big.esm" }, { "quests", "First, Second" } }, "Big.esm differs from the host's. Not shared with you: First, Second" },
 		{ "story.lacks", { { "n", 5 } }, "Quests of mods you don't have, which the host shares: 5" },
 		{ "story.picks_wait", { { "quest", "Molecular Level" } }, "Molecular Level starts for you once you are near its place" },
 		{ "story.picks_refused", { { "quest", "Molecular Level" } }, "Molecular Level is not shared with you: your game can't have a place or person it uses" },

@@ -17,6 +17,7 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_STAGES = 1024;    // of one quest, that need care
 	inline constexpr std::size_t MAX_STORY_TALKS = 512;      // scenes and lines of one quest that move the player themselves
 	inline constexpr std::size_t MAX_STORY_PICKS = 64;       // of one quest
+	inline constexpr std::size_t MAX_STORY_STARTS = 128;     // other quests one starts
 	inline constexpr std::size_t MAX_STORY_FACTIONS = 8;     // one stage turns on the player
 	inline constexpr std::uint8_t MAX_STORY_WARN = 30;       // seconds
 
@@ -81,6 +82,7 @@ namespace Protocol
 		std::vector<StoryStage> stages;  // ascending, only those that need care
 		std::vector<StoryTalk>  talks;
 		std::vector<StoryPick>  picks;  // ascending by alias
+		std::vector<std::uint32_t> starts;  // the plan's other quests a stage of it starts or sets, ascending
 
 		bool IsEnd() const { return quest == 0; }
 
@@ -173,6 +175,11 @@ namespace Protocol
 			w.U16(a_msg.picks[i].alias);
 			w.U8(a_msg.picks[i].place ? 1 : 0);
 		}
+		const auto starts = (std::min)(a_msg.starts.size(), MAX_STORY_STARTS);
+		w.U8(static_cast<std::uint8_t>(starts));
+		for (std::size_t i = 0; i < starts; ++i) {
+			w.U32(a_msg.starts[i]);
+		}
 		return w.Data();
 	}
 
@@ -236,6 +243,16 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.picks.push_back(p);
+		}
+		const auto starts = r.U8();
+		if (!r.Ok() || starts > MAX_STORY_STARTS || (msg.IsEnd() && starts != 0)) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < starts && r.Ok(); ++i) {
+			msg.starts.push_back(r.U32());
+			if (!r.Ok() || !IsShareableRef(msg.starts.back())) {
+				return std::nullopt;
+			}
 		}
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}

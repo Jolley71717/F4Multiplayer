@@ -1715,6 +1715,46 @@ namespace QuestClassifier
 		return verdict;
 	}
 
+	std::set<Form> Classifier::Starts(Form a_quest, int a_stage)
+	{
+		std::set<Form> starts;
+		auto&          c = *_impl;
+		const auto*    quest = c.world.QuestOf(a_quest);
+		if (!quest || !quest->fragments.contains(a_stage)) {
+			return starts;
+		}
+		std::vector<const Function*> todo = quest->fragments.at(a_stage);
+		std::set<const Function*>    seen{ todo.begin(), todo.end() };
+		while (!todo.empty() && seen.size() < 256) {
+			const auto& f = *todo.back();
+			todo.pop_back();
+			const auto code = Reachable(f, {});
+			for (std::size_t n = 0; n < code.size(); ++n) {
+				const auto& i = *code[n];
+				const auto& a = i.args;
+				if ((i.op != Pex::kCallMethod && i.op != Pex::kCallParent) || a.empty() || (i.op == Pex::kCallMethod && a.size() < 2)) {
+					continue;
+				}
+				const bool own = i.op == Pex::kCallParent || Own(a[1]) || Owning(code, n, a[1]);
+				if (!own) {
+					if (Is(a[0], "SetStage") || Is(a[0], "SetCurrentStageID") || Is(a[0], "Start")) {
+						if (const auto* target = c.TargetOf(f, code, n, a[1], quest); target && target->form != a_quest) {
+							starts.insert(target->form);
+						}
+					}
+					continue;
+				}
+				const auto* script = i.op == Pex::kCallParent ? c.world.ScriptOf(f.script) : nullptr;
+				const auto  type = i.op == Pex::kCallParent ? (script ? std::optional<std::string>{ script->parent } : std::nullopt) : c.TypeOf(f, a[1]);
+				std::string owner;
+				if (const auto* g = type ? c.Find(*type, a[0], owner) : nullptr; g && seen.insert(g).second) {
+					todo.push_back(g);
+				}
+			}
+		}
+		return starts;
+	}
+
 	Talk Classifier::JudgeScene(Form a_scene)
 	{
 		Talk        talk;

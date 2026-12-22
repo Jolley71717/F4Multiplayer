@@ -614,6 +614,18 @@ TEST("quest classifier: a mod's stage that moves the player, by its own fragment
 	CHECK(!JudgeOne(MOD, MOD_QUEST, 20).leftOut);
 }
 
+TEST("quest classifier: the other quests a mod's stage starts or sets, and none it doesn't")
+{
+	std::string error;
+	const auto  fixture = QuestFacts::Parse(MOD, error);
+	REQUIRE(fixture);
+	Classifier classifier{ fixture->world };
+	CHECK(classifier.Starts(MOD_QUEST, 60) == std::set<Form>{ 0x05000900 });   // sets a stage of it
+	CHECK(classifier.Starts(MOD_QUEST, 150) == std::set<Form>{ 0x05000900 });  // starts it
+	CHECK(classifier.Starts(MOD_QUEST, 20).empty());
+	CHECK(classifier.Starts(MOD_QUEST, 9999).empty() && classifier.Starts(0x05123456, 10).empty());
+}
+
 TEST("quest classifier: a call's literal argument decides its branch: ToggleControls(0) takes the controls, (1) gives them back")
 {
 	CHECK(JudgeOne(MOD, MOD_QUEST, 50).moves == "ModQuestScript.ToggleControls -> ModQuestScript.ToggleControls: DisablePlayerControls");

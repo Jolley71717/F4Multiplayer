@@ -1431,11 +1431,15 @@ namespace QuestClassifierGame
 			const auto*             file = FileOfId(a_quest->GetFormID());
 			const auto              form = a_quest->GetFormID();
 			print.hash.Text(file ? std::string_view{ file->filename } : std::string_view{});
-			print.hash.Number(file ? file->fileHeaderInfo.formCount : 0);
 			print.hash.Number((form >> 24) == 0xFE ? form & 0xFFF : form & 0xFFFFFF);
 			print.hash.Number(static_cast<std::uint64_t>(static_cast<std::uint8_t>(a_quest->data.questType)));
 			print.hash.Number(a_quest->data.flags & RECORD_FLAGS);
-			std::set<std::uint32_t> stages, objectives;
+			std::set<std::uint32_t> stages, objectives, aliases;
+			for (const auto alias : a_quest->aliases) {
+				if (alias) {
+					aliases.insert(alias->aliasID << 8 | (static_cast<std::uint32_t>(alias->fillType) & 0xFF));
+				}
+			}
 			for (const auto stage : a_quest->stages) {
 				if (stage) {
 					stages.insert(QuestStageLayout::Of(stage)->data.index);
@@ -1446,7 +1450,7 @@ namespace QuestClassifierGame
 					objectives.insert(objective->index);
 				}
 			}
-			for (const auto* list : { &stages, &objectives }) {
+			for (const auto* list : { &stages, &objectives, &aliases }) {
 				print.hash.Number(list->size());
 				for (const auto n : *list) {
 					print.hash.Number(n);
@@ -1762,7 +1766,8 @@ namespace QuestClassifierGame
 						}
 					}
 					return std::nullopt;
-				} });
+				},
+				[&](Form a_quest, std::uint16_t a_stage) { return classifier.Starts(a_quest, a_stage); } });
 			for (const auto& note : plan.notes) {
 				REX::INFO("StoryShare: {}", note);
 			}

@@ -599,3 +599,18 @@ TEST("story plan: the plugins the host leaves out are gone from it, numbered ane
 	CHECK(StoryPlanner::LeaveOut(quests, {}, plugin).quests == quests);  // empty by default: nothing is left out
 	CHECK(StoryPlanner::LeaveOut(quests, { "Big.esm", "Side.esp" }, plugin).quests.empty());
 }
+
+TEST("mod stories: a quest that differs here is left out with those a stage of which starts it, and the rest of the mod stays shared")
+{
+	const auto                quest = [](std::uint32_t a_id, std::vector<std::uint32_t> a_starts) { StoryQuest q{ 1, 0, 5, a_id }; q.starts = std::move(a_starts); return q; };
+	const std::vector         plan{ quest(1, { 2 }), quest(2, { 3 }), quest(3, { 4 }), quest(4, { 5 }), quest(5, {}) };
+	std::vector<const StoryQuest*> all;
+	for (const auto& q : plan) {
+		all.push_back(&q);
+	}
+	const auto out = StoryRules::LeftOutHere(all, [](const StoryQuest& q) { return q.quest != 4; });
+	CHECK((out == std::map<std::uint32_t, std::uint32_t>{ { 3, 4 }, { 4, 4 } }));  // 2 starts 3, which is the same here
+	CHECK(StoryRules::LeftOutHere(all, [](const StoryQuest&) { return true; }).empty());
+	CHECK(StoryRules::Named({ "One", "Two" }) == "One, Two");
+	CHECK(StoryRules::Named({ "One", "Two", "Three", "Four", "Five" }) == "One, Two, Three +2");
+}

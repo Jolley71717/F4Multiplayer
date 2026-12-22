@@ -98,6 +98,7 @@ namespace StoryPlanner
 		std::function<std::string(Form)>                              pluginId;  // "Plugin.esm 0012AB", for the log
 		// A record of a loaded plugin by its ID there, whether or not the game has read it: a scene's comes with its quest
 		std::function<std::optional<Form>(std::string_view, std::uint32_t)> formOf;
+		std::function<std::set<Form>(Form, std::uint16_t)>                  starts;  // the other quests a stage starts or sets (Classifier::Starts)
 	};
 
 	struct Plan
@@ -278,6 +279,13 @@ namespace StoryPlanner
 				Protocol::StoryStage s;
 				s.stage = stage;
 				const auto verdict = a_in.judge(quest.form, stage);
+				if (a_in.starts) {
+					for (const auto other : a_in.starts(quest.form, stage)) {
+						if (std::ranges::find(out.starts, other) == out.starts.end()) {
+							out.starts.push_back(other);
+						}
+					}
+				}
 				if (verdict.travels) {
 					s.flags |= Protocol::StoryStage::kMoves;
 				} else if (verdict.moves) {
@@ -414,6 +422,17 @@ namespace StoryPlanner
 		}
 		if (left) {
 			note(std::format("{} more quest(s) than a plan holds ({}) are not shared", left, Protocol::MAX_STORY_QUESTS));
+		}
+		std::set<Form> planned;
+		for (const auto& quest : plan.quests) {
+			planned.insert(quest.quest);
+		}
+		for (auto& quest : plan.quests) {
+			std::erase_if(quest.starts, [&](Form f) { return !planned.contains(f); });
+			std::ranges::sort(quest.starts);
+			if (quest.starts.size() > Protocol::MAX_STORY_STARTS) {
+				quest.starts.resize(Protocol::MAX_STORY_STARTS);
+			}
 		}
 		for (std::size_t k = 0; k < plan.quests.size(); ++k) {
 			plan.quests[k].index = static_cast<std::uint16_t>(k);
