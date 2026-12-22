@@ -46,15 +46,13 @@ step job
 need game
 stop bot:kay
 stop bot:max
+bot rae --run-stage $JOB:40
+wait until bot:rae 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend is there, whose 40 comes two seconds after the job begins
 dev queststart $JOB
 expect reply '^ok' -- set-up: the job begins, with the game's own pick
-wait until bot:lee 'job $JOB run [0-9]+/[0-9]+' 30 -- the friend is told of the run
-dev console setstage AR_RQ02 100
-wait 8
-dev objectives $JOB
-expect reply '; 10 state=1 '
-bot rae --run-stage $JOB:40
-wait until game 'after its 100 here: its objective is open here, and the quest itself shows it only after a higher stage' 40 -- a friend's 40, lower than 100, is taken
+dev console setstage AR_RQ02 100 -- our player's own, and the friend's 40 comes right after it, maybe while its script still runs
+wait until bot:lee 'job $JOB run [0-9]+/[0-9]+' 30 -- the third player is told of the run
+wait until game 'after its 100 here: its objective is open here, and the quest itself shows it only after a higher stage' 40 -- the 40, lower than 100, is taken
 wait 5
 dev objectives $JOB
 expect reply '; 10 state=[2-5] '
