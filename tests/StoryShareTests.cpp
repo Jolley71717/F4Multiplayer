@@ -36,7 +36,7 @@ namespace
 		std::vector<StoryPlanner::Quest>                                         quests;
 		std::vector<StoryPlanner::Talk>                                          talks;
 		std::vector<StoryPlanner::Rules>                                         rules;
-		std::map<std::pair<Form, std::uint16_t>, QuestClassifier::Verdict>       verdicts;
+		std::map<std::pair<Form, int>, QuestClassifier::Verdict> verdicts;
 
 		void Rule(std::string_view a_plugin, std::string_view a_lines, std::vector<std::string> a_masters = {})
 		{
@@ -548,7 +548,7 @@ TEST("story plan: the plugins the host leaves out are gone from it, numbered ane
 	REQUIRE(some.quests.size() == 2);
 	CHECK(some.quests[0].quest == 0x05000800 && some.quests[0].index == 0 && some.quests[0].count == 2);
 	CHECK(some.quests[1].quest == 0x05000801 && some.quests[1].index == 1 && some.quests[1].count == 2);
-	CHECK((some.plugins == std::vector<std::pair<std::string, std::size_t>>{ { "side.ESP", 1 }, { "Gone.esp", 0 } }));
+	CHECK((some.plugins == std::vector<std::pair<std::string, std::size_t>>{ { "side.ESP", std::size_t{ 1 } }, { "Gone.esp", std::size_t{ 0 } } }));
 	CHECK(StoryPlanner::LeaveOut(quests, {}, plugin).quests == quests);  // empty by default: nothing is left out
 	CHECK(StoryPlanner::LeaveOut(quests, { "Big.esm", "Side.esp" }, plugin).quests.empty());
 }

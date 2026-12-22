@@ -117,7 +117,7 @@ namespace StoryPlanner
 		LeftOut result;
 		for (const auto& name : a_plugins) {
 			if (std::ranges::none_of(result.plugins, [&](const auto& p) { return CoopRules::Detail::Same(p.first, name); })) {
-				result.plugins.emplace_back(name, 0);
+				result.plugins.emplace_back(name, std::size_t{ 0 });
 			}
 		}
 		for (auto& quest : a_quests) {
