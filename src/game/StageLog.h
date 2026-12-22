@@ -218,6 +218,7 @@ namespace StageLog
 		kBusy,        // the player is in a conversation or a scene
 		kStopped,     // it ran here before and was stopped: starting it again would start it over
 		kStart,       // not started here: the next of them starts it for the session, once the stages before it are set
+		kScript,      // a friend's run just started here: its script is not ready for what its stages read (RadiantRules::ScriptsOwed)
 	};
 
 	// A quest with stages from other players waiting, as this game has it.
@@ -231,6 +232,7 @@ namespace StageLog
 		bool inSession = false;    // in a session, which shares this quest
 		bool ranBefore = false;    // its stages done here, or it is past its first, or completed
 		bool startedHere = false;  // a friend's stage started it here for this session
+		bool scriptOwed = false;   // something its stages read is still to be written into its script
 	};
 
 	// Quest scripts must not run at the main menu or during a loading screen, nor stages be set in a
@@ -260,7 +262,10 @@ namespace StageLog
 			}
 			return a_quest.busy ? Wait::kBusy : Wait::kStart;
 		}
-		return a_quest.busy ? Wait::kBusy : Wait::kNone;
+		if (a_quest.busy) {
+			return Wait::kBusy;
+		}
+		return a_quest.scriptOwed ? Wait::kScript : Wait::kNone;
 	}
 
 	// What became of a stage whose turn came.

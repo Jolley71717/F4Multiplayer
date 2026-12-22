@@ -908,6 +908,8 @@ TEST("stage log: a friend's stages say why they wait: a quest not running or not
 	CHECK(StageLog::WaitsFor(quest) == Wait::kNotStarted);  // Vault 81 at its door: running, no objective shown
 	quest.started = true;
 	CHECK(StageLog::WaitsFor(quest) == Wait::kNone);
+	quest.scriptOwed = true;
+	CHECK(StageLog::WaitsFor(quest) == Wait::kScript);  // a friend's run just started here
 	quest.busy = true;
 	CHECK(StageLog::WaitsFor(quest) == Wait::kBusy);
 	quest.inWorld = false;
