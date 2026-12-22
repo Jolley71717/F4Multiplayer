@@ -93,20 +93,6 @@ namespace StoryHandOver
 
 			void Apply(const Protocol::QuestStage& a_stage, bool a_live) const { QuestSync::Apply(a_stage, a_live); }
 
-			void Stop(std::uint32_t a_quest) const { ConsoleQueue::Run(std::format("stopquest {:08X}", a_quest)); }
-
-			// Stopped, and its last run's fills let go of. A quest that runs once is refused a second start by its alreadyRun
-			// (EnsureQuestStarted, +66B440, ID 2207742): the run it stands for is the one that gave way, so it is taken back.
-			bool ReadyAgain(std::uint32_t a_quest) const
-			{
-				const auto quest = QuestOf(a_quest);
-				if (!quest || (quest->data.flags & QuestStartRules::ENABLED) != 0 || QuestStartRules::Waits(QuestStart::Judge(quest))) {
-					return false;
-				}
-				quest->alreadyRun = false;
-				return StateOf(a_quest) == State::kStopped;
-			}
-
 			void Say(Word a_word, std::uint32_t a_quest) const
 			{
 				const auto key = a_word == Word::kWaits ? "story.picks_wait" : a_word == Word::kRefused ? "story.picks_refused" : "story.picks_differ";

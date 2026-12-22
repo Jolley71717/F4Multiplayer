@@ -29,8 +29,6 @@ namespace HandOver
 	inline constexpr std::chrono::seconds ASK_AFTER{ 5 };      // a held start's picks not here: may we pick?
 	inline constexpr std::chrono::seconds PICKER_TIME{ 30 };   // another was to pick and says nothing: we do
 
-	inline constexpr std::chrono::seconds FRESH{ 60 };         // begun in two games at once: the second's may start again
-
 	enum class State : std::uint8_t
 	{
 		kStopped,
@@ -194,13 +192,6 @@ namespace HandOver
 			}
 		}
 
-		// It began to run here a moment ago, and hadn't before.
-		bool Fresh(std::uint32_t a_quest, Clock::time_point a_now) const
-		{
-			const auto it = _quests.find(a_quest);
-			return it != _quests.end() && it->second.ranAt && a_now - *it->second.ranAt < FRESH;
-		}
-
 		bool Held(std::uint32_t a_quest) const
 		{
 			const auto it = _quests.find(a_quest);
@@ -232,10 +223,6 @@ namespace HandOver
 					continue;
 				}
 				const bool known = entry.picks && !entry.picks->fills.empty();
-				if (state == State::kRunning && entry.stopped) {
-					entry.stopped = false;
-					entry.ranAt = a_now;
-				}
 				if (state != State::kStopped) {
 					if (entry.heldSince) {
 						entry.heldSince.reset();
@@ -251,7 +238,6 @@ namespace HandOver
 					continue;
 				}
 				entry.reported = entry.compared = false;
-				entry.stopped = true;
 				if (!entry.heldSince) {
 					continue;
 				}
@@ -314,9 +300,8 @@ namespace HandOver
 			std::optional<Clock::time_point> asked;
 			std::optional<Clock::time_point> pickerSince;
 			bool                             reported = false, compared = false;
-			std::optional<Clock::time_point> ranAt;
 			bool                             waiting = false, notYet = false, refused = false;
-			bool                             script = false, stopped = false;
+			bool                             script = false;
 		};
 
 		std::uint32_t                       _us = 0;
@@ -484,8 +469,7 @@ namespace HandOver
 	//   State StateOf(quest); std::string Name(quest); std::optional<uint32> Resolve(fill); bool Needs(quest, alias): the alias must be filled;
 	//   std::string StartWithPicks(quest, fills), StartOwn(quest): empty when it runs; std::vector<RadiantFill> PicksHere(quest, picks);
 	//   std::vector<Held> TakeHeld(); LetGo(held, call); SetGate(map); std::vector<uint16> Done(quest);
-	//   SetStage(quest, stage): as this game's own; Apply(stage, live): as a friend's; Stop(quest);
-	//   bool ReadyAgain(quest): it is stopped, and may start once more; Say(word, quest); Log(text, warn); Send(picks); Differs(quest).
+	//   SetStage(quest, stage): as this game's own; Apply(stage, live): as a friend's; Say(word, quest); Log(text, warn); Send(picks); Differs(quest).
 	template <class Game>
 	class Desk
 	{
@@ -512,7 +496,6 @@ namespace HandOver
 			}
 			book.SetQuests(ids);
 			std::erase_if(kept, [&](const auto& e) { return !book.Has(e.first); });
-			std::erase_if(again, [&](std::uint32_t q) { return !book.Has(q); });
 			std::vector<std::uint32_t> gone;
 			for (const auto& [script, since] : scripts) {
 				if (!Ours(script.quest)) {
@@ -530,7 +513,8 @@ namespace HandOver
 		{
 			book.OnPicks(a_picks);
 			nextTry.erase(a_picks.quest);
-			if (wanted.Has(a_picks.quest) && book.Has(a_picks.quest)) {
+			tries.erase(a_picks.quest);
+			if (book.Has(a_picks.quest) && (wanted.Has(a_picks.quest) || kept.contains(a_picks.quest))) {
 				book.Hold(a_picks.quest, a_now, true);
 			}
 		}
@@ -543,18 +527,19 @@ namespace HandOver
 			if (!book.Has(a_stage.quest)) {
 				return false;
 			}
-			if (book.Refused(a_stage.quest)) {
+			const bool gaveUp = book.Refused(a_stage.quest) && !book.Known(a_stage.quest);  // our own start of it failed: theirs may come
+			if (book.Refused(a_stage.quest) && !gaveUp) {
 				return true;  // it isn't started here: none of its stages is set
 			}
 			if (const auto state = game.StateOf(a_stage.quest);
-				!again.contains(a_stage.quest) && !book.Held(a_stage.quest) && !kept.contains(a_stage.quest) && (state == State::kRunning || state == State::kOver)) {
+				!book.Held(a_stage.quest) && !kept.contains(a_stage.quest) && (state == State::kRunning || state == State::kOver)) {
 				return false;
 			}
 			auto& stages = kept[a_stage.quest];
 			if (stages.size() < MAX_KEPT) {
 				stages.push_back({ a_stage, a_live });
 			}
-			if (!again.contains(a_stage.quest)) {
+			if (!gaveUp) {
 				book.Hold(a_stage.quest, a_now);
 			}
 			return true;
@@ -605,20 +590,12 @@ namespace HandOver
 				return;
 			}
 			nextPoll = a_now + POLL_EVERY;
-			for (auto it = again.begin(); it != again.end();) {
-				if (!game.ReadyAgain(*it)) {
-					++it;
-					continue;
-				}
-				book.Hold(*it, a_now);
-				it = again.erase(it);
-			}
 			for (const auto& [quest, since] : wanted.All()) {
 				if (jobs.contains(quest) && a_now - since >= JOB_WAITS && std::ranges::none_of(scripts, [&](const auto& s) { return s.first.quest == quest; })) {
 					StartWanted(quest, a_now);  // a job's whose script went on: a save came between
 				}
 			}
-			for (const auto& step : book.Poll(a_now, [&](std::uint32_t q) { return again.contains(q) ? State::kBusy : game.StateOf(q); })) {
+			for (const auto& step : book.Poll(a_now, [&](std::uint32_t q) { return game.StateOf(q); })) {
 				Do(step, a_now);
 			}
 		}
@@ -651,8 +628,6 @@ namespace HandOver
 			scripts.clear();
 			kept.clear();
 			nextTry.clear();
-			again.clear();
-			restarted.clear();
 			tries.clear();
 			planSince.reset();
 			book.Loaded();
@@ -703,8 +678,6 @@ namespace HandOver
 			nextTry.clear();
 			picksOf.clear();
 			jobs.clear();
-			again.clear();
-			restarted.clear();
 			book.Clear();
 		}
 
@@ -716,7 +689,7 @@ namespace HandOver
 			for (const auto& [quest, list] : kept) {
 				stages += list.size();
 			}
-			return std::format("picks: quests={} told={} took={} asked={} refused={} differs={} again={} scripts={} wanted={} stagesKept={}", picksOf.size(), told, took, asked, refused, differed, gaveWay,
+			return std::format("picks: quests={} told={} took={} asked={} refused={} differs={} scripts={} wanted={} stagesKept={}", picksOf.size(), told, took, asked, refused, differed,
 				scripts.size(), wanted.All().size(), stages);
 		}
 
@@ -875,29 +848,10 @@ namespace HandOver
 			game.Send(std::move(picks));
 		}
 
-		void Compare(std::uint32_t a_quest, Clock::time_point a_now)
+		void Compare(std::uint32_t a_quest)
 		{
 			const auto alias = HandOver::Differs(*book.Fills(a_quest), game.PicksHere(a_quest, picksOf[a_quest]), [&](const RadiantFill& f) { return game.Resolve(f); });
 			if (!alias) {
-				return;
-			}
-			if (book.Fresh(a_quest, a_now) && !restarted.contains(a_quest) && ForcesFor(*book.Fills(a_quest), [&](const RadiantFill& f) { return game.Resolve(f); }, [&](std::uint32_t a) { return game.Needs(a_quest, a); }).refused.empty()) {
-				// Two games started it by themselves at once, by no script that could be held. Theirs was first: ours is stopped and
-				// starts again with everybody's picks, and has the stages it had.
-				++gaveWay;
-				game.Log(std::format("{} started here and in another game at once (alias {}): ours starts again with everybody's picks", game.Name(a_quest), *alias), false);
-				auto&                             stages = kept[a_quest];
-				std::vector<Kept>                 had;
-				for (const auto stage : game.Done(a_quest)) {
-					Protocol::QuestStage done;
-					done.quest = a_quest;
-					done.stage = stage;
-					had.push_back({ std::move(done), false });
-				}
-				stages.insert(stages.begin(), had.begin(), had.end());
-				again.insert(a_quest);
-				restarted.insert(a_quest);
-				game.Stop(a_quest);
 				return;
 			}
 			++differed;
@@ -919,7 +873,7 @@ namespace HandOver
 				Report(quest);
 				break;
 			case HandOver::Do::kCompare:
-				Compare(quest, a_now);
+				Compare(quest);
 				break;
 			case HandOver::Do::kStart:
 				Start(quest, a_now);
@@ -931,9 +885,17 @@ namespace HandOver
 				nextTry[quest] = a_now + TRY_AGAIN;
 				if (const auto why = game.StartOwn(quest); why.empty()) {
 					nextTry.erase(quest);
+					tries.erase(quest);
 					game.Log(std::format("{} started here with this game's picks, for everybody", game.Name(quest)), false);
+				} else if (++tries[quest] < MOST_TRIES) {
+					game.Log(std::format("{} didn't start here, tried again in {} s: {}", game.Name(quest), TRY_AGAIN.count(), why), false);
 				} else {
-					game.Log(std::format("{} didn't start here: {}", game.Name(quest), why), false);
+					// Another's picks, or another load, begin it anew: what was asked for and the friends' stages wait for that.
+					game.Log(std::format("{} didn't start here in {} tries, and isn't tried again until another game's picks for it come: {}", game.Name(quest), MOST_TRIES, why), true);
+					tries.erase(quest);
+					nextTry.erase(quest);
+					book.Refuse(quest);
+					LetGo(quest, false);
 				}
 				break;
 			case HandOver::Do::kRelease:
@@ -961,13 +923,11 @@ namespace HandOver
 		std::map<std::uint32_t, std::vector<Kept>>                kept;     // by quest, in the order they came
 		std::map<std::uint32_t, Clock::time_point>                nextTry;
 		std::set<std::uint32_t>                                   jobs;     // those that run again: their picks come with each run (RadiantSync)
-		std::set<std::uint32_t>                                   again;    // ours gave way: stopping, to start with everybody's picks
-		std::set<std::uint32_t>                                   restarted;  // ... once in a world each
 		std::map<std::uint32_t, int>                              tries;
 		std::vector<std::pair<Held, Clock::time_point>>           scripts;
 		PlanIs                                                    planWas = PlanIs::kNone;
 		std::optional<Clock::time_point>                          planSince;
 		Clock::time_point                                         nextPoll{};
-		std::uint32_t                                             told = 0, took = 0, refused = 0, differed = 0, asked = 0, gaveWay = 0;
+		std::uint32_t                                             told = 0, took = 0, refused = 0, differed = 0, asked = 0;
 	};
 }

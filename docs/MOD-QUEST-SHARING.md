@@ -94,8 +94,7 @@ gets those picks, whatever the quest holds by then.
 **Two who start it at once make one start.** A script's start of such a quest is held in every game, the player's own play
 included, until the server has said whose picks count, which takes as long as one message there and back. The first who asked
 picks, and the others start theirs with those picks. Nothing can hold a quest the game starts by itself, from an event for one.
-If two games did so within a minute, the second's is stopped and starts again with the first's picks. The stages it had are set
-again.
+If two games did so at once with other picks, the first's count. The second player goes on alone with that quest and is told so.
 
 **A friend's game starts the quest with those picks, or not at all.** When a friend's stage would start such a quest here, the
 start waits for the picks. They are forced into the quest's own definitions for the start and put back after it. If one
@@ -120,6 +119,9 @@ last one shared again for 15 minutes, so it isn't paid twice.
 
 A quest that could run again, but picks nothing and is started by no event, is no job. Its author left "runs once" off a story.
 It is shared as a story is, so one who joins late gets its stages.
+
+A story without "runs once" that does pick by chance can't be told from a job (a known limit). It is shared run by run, so one
+who joins after its run ended doesn't get it. "Runs once" in the quest's record makes it a story.
 
 **What can't be handed over.** An actor or an item a game makes as it runs is that game's own. A quest's enemy made so is
 paired by its alias instead. A pick filled with one, when it counts, keeps the quest from being shared for that run, and the

@@ -50,12 +50,12 @@ namespace
 			std::vector<RadiantFill>   fills;
 			std::vector<std::uint16_t> done;
 			int                        starts = 0;
-			bool                       stopping = false;
 		};
 		std::uint32_t                         id = 0, roll = 0;
 		std::map<std::uint32_t, Quest>        quests;
 		std::set<std::uint32_t>               loaded{ 0x05000201, 0x05000202, 0x05000203 };
 		bool                                  optional = true;   // the tower's alias
+		int                                   tried = 0, warned = 0;
 		bool                                  refuses = false;   // the game starts nothing
 		std::map<std::uint32_t, bool>         gate;
 		std::vector<Held>                     held;     // by the hook, not yet taken
@@ -68,7 +68,7 @@ namespace
 		HandOver::Desk<Game>                  desk{ *this };
 
 		Quest&      Of(std::uint32_t a_quest = QUEST) { return quests[a_quest]; }
-		State       StateOf(std::uint32_t a_quest) { return Of(a_quest).stopping ? State::kBusy : Of(a_quest).state; }
+		State       StateOf(std::uint32_t a_quest) { return Of(a_quest).state; }
 		std::string Name(std::uint32_t) const { return "a quest"; }
 
 		std::optional<std::uint32_t> Resolve(const RadiantFill& a_fill) const
@@ -90,6 +90,7 @@ namespace
 		}
 		std::string StartOwn(std::uint32_t a_quest)
 		{
+			++tried;
 			if (refuses) {
 				return "the game refused";
 			}
@@ -121,15 +122,8 @@ namespace
 				done.push_back(a_stage.stage);
 			}
 		}
-		void Stop(std::uint32_t a_quest) { Of(a_quest).stopping = true; }
-		bool ReadyAgain(std::uint32_t a_quest)
-		{
-			Of(a_quest).stopping = false;
-			Of(a_quest).state = State::kStopped;
-			return true;
-		}
 		void Say(Word a_word, std::uint32_t) { said.push_back(a_word); }
-		void Log(const std::string&, bool) {}
+		void Log(const std::string&, bool a_warn) { warned += a_warn; }
 		void Send(const StoryPicks& a_picks) { out.push_back(a_picks); }
 		void Differs(std::uint32_t a_quest) { differs.insert(a_quest); }
 
@@ -292,7 +286,7 @@ TEST("hand over: three who start the same quest at once make one start, with the
 	}
 }
 
-TEST("hand over: started by the game itself in two at once, which nothing holds, the second gives way and keeps its stages")
+TEST("hand over: started by the game itself in two at once, which nothing holds, the second is told as differing and goes on as it was")
 {
 	Session s{ 3 };
 	s[0].StartOwn(QUEST);
@@ -300,14 +294,15 @@ TEST("hand over: started by the game itself in two at once, which nothing holds,
 	s[1].Of().done = { 5 };
 	s.Run(3s);
 	CHECK(s[0].Of().starts == 1 && s[0].differs.empty());
-	CHECK(s[1].Of().starts == 2 && s[1].differs.empty() && s[1].Of().state == State::kRunning);
-	CHECK(s[1].Of().fills == s[0].Of().fills);
+	CHECK(s[1].differs.contains(QUEST) && (s[1].said == std::vector<Word>{ Word::kDiffers }));
+	CHECK(s[1].Of().starts == 1 && s[1].Of().state == State::kRunning);  // never stopped: a quest that runs once could be lost by it
+	CHECK(s[1].Of().fills != s[0].Of().fills);
 	CHECK((s[1].Of().done == std::vector<std::uint16_t>{ 5 }));
 	s[2].FriendStage(5, s.now);
 	s.Run(1s);
 	CHECK(s[2].Of().fills == s[0].Of().fills);
 
-	// One that ran before the plan came is no such start: it isn't shared, and nothing of it is stopped.
+	// One that ran before the plan came is told the same.
 	auto& late = s.games.emplace_back();
 	late.id = 4;
 	late.roll = 0x05000203;
@@ -474,6 +469,24 @@ TEST("hand over: a start the game refuses alone too is given up after a few trie
 	s.Leave(s[0]);
 	s.Run(5min);
 	CHECK(s[0].desk.Save().empty() && s[0].Of().state == State::kStopped);
+}
+
+TEST("hand over: the one who is to pick and whose game never starts the quest stops trying, and another's picks begin it anew")
+{
+	Session s{ 1 };
+	s[0].refuses = true;
+	s[0].Script(20);
+	s.Run(5min);
+	CHECK(s[0].tried == HandOver::MOST_TRIES);
+	CHECK(s[0].warned == 1);
+	CHECK(s[0].asleep.empty() && s[0].Of().state == State::kStopped);
+	auto& other = s.Join();
+	other.StartOwn(QUEST);
+	s[0].FriendStage(10, s.now);
+	s.Run(2s);
+	CHECK(s[0].Of().state == State::kRunning && s[0].Of().fills == other.Of().fills);
+	CHECK((s[0].ownStages == std::vector<std::uint16_t>{ 20 }));  // what the script asked for wasn't forgotten
+	CHECK((s[0].friendStages == std::vector<std::uint16_t>{ 10 }));
 }
 
 TEST("hand over: a place theirs has let go of stays empty where it may, and is this game's own pick where the quest can't start without")
