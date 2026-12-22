@@ -1,0 +1,23 @@
+# 1116.plan: the rig recipe of the pull request "a friend's own settler waiting to be put away isn't shared".
+# Step fight: the Castle's siege started among the Castle's mirelurks, which nobody clears first, so the friend's own defenders
+# are in a fight as they appear. repro/castle-siege.sh garrison judges it: none of them stays shared with the host, all are put
+# away once the fight is over, and the host's game has its own garrison alone. A run where none of them was seen in a fight is
+# VOID, which a plan shows as a failed exit check: read the script's last line.
+# On a build without the fix it is meant to fail. Five of the six defenders were shared there on 2026-12-21.
+# A calm garrison is 1094.plan's: runplan.sh 1094 --pr 1116 runs that one on this build.
+# It changes both saves, which runplan.sh puts back.
+title  Settlers of a friend in a fight at the Castle: none shared, one garrison in the game of the host
+pr     1116
+cell   SanctuaryExt
+restore latest
+timeline vm '(our own settler at the host|our settler [0-9A-F]{8} .*put away|Spawns: sharing)'
+
+step fight
+need vm 'net status' 'status=joined' rejoin
+run repro/castle-siege.sh garrison
+expect exit 0 -- the friend's defenders fought, none stayed shared, all put away
+report vm 'our own settler at the host.s settlement, waits to be put away'
+report vm 'waits to be put away, in a fight'
+report vm 'let go of, shared as'
+report vm 'WorkshopSync: our settler [0-9A-F]{8} .*at workbench 00066EB6 is put away'
+report host 'Spawns: player [0-9]+ shares'
