@@ -1564,3 +1564,14 @@ TEST("stage log: a conditional entry followed by a fallback logs both when the c
 	CHECK((plan({ CONDITION_HOLDS, CONDITION_FAILS }) == Plan{ 0 }));
 	CHECK((plan({ CONDITION_FAILS, CONDITION_HOLDS }) == Plan{ 1 }));
 }
+
+TEST("stage log: a quest's first report in a session brings the stages done below it, once")
+{
+	StageLog::FirstReports reports;
+	CHECK(reports.Below(SIDE, {}, { 10, 20 }).empty());  // nothing to report yet: not its first
+	CHECK((reports.Below(SIDE, { 30 }, { 10, 20, 30, 50 }) == StageLog::Stages{ 10, 20 }));
+	CHECK(reports.Below(SIDE, { 40 }, { 10, 20, 30, 40, 50 }).empty());
+	CHECK((reports.Below(MQ102, { 20, 40 }, { 10, 20, 30, 40 }) == StageLog::Stages{ 10, 30 }));
+	reports.Clear();  // another session, or a load
+	CHECK((reports.Below(SIDE, { 40 }, { 30, 40 }) == StageLog::Stages{ 30 }));
+}

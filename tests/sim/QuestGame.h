@@ -324,6 +324,14 @@ namespace Sim
 					continue;
 				}
 				fresh = unstarted.Take(id, std::move(fresh), now);
+				if (!a_hosting && a_inSession && !quest.dialogue) {
+					for (const auto stage : firstReports.Below(id, fresh, known->second)) {
+						const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
+						if (!rule || !(rule->flags & StageRules::kMoves)) {
+							StageLog::Insert(fresh, stage);
+						}
+					}
+				}
 				for (const auto stage : fresh) {
 					if (Opening(id, stage)) {
 						continue;  // the opening is every player's own (the vault's 110 outside)
@@ -359,6 +367,7 @@ namespace Sim
 			offers.clear();
 			warnedAt.reset();
 			remoteStageAt.clear();
+			firstReports.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -381,6 +390,7 @@ namespace Sim
 			doneStages.clear();
 			knownDone.clear();
 			remoteStageAt.clear();
+			firstReports.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -856,6 +866,7 @@ namespace Sim
 		std::vector<std::pair<std::uint32_t, std::uint16_t>> console;  // set, to run at the end of the poll
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later
 		StageLog::Unstarted                                 unstarted;
+		StageLog::FirstReports                              firstReports;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)

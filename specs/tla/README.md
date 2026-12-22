@@ -1104,6 +1104,9 @@ set there: its script (items, XP, objectives it starts) never runs in the host's
 Suggested fix (`"carry"`): a stage's report carries the stages done before it in the reporter's game (as the session's
 list carries them for a joiner), and a game sets the missing ones first, in order.
 
+Fixed in the code since: a joiner's first report of a quest in a session goes out after the stages done below it
+(`StageLog::FirstReports`), as reports of their own, so nothing changes on the wire.
+
 Rig repro: two saves at different points of one quest: the VM's a stage ahead (a stage that adds an item or starts an
 objective, so its script shows). The VM joins and does the next stage by play. YES when the host's log has
 `QuestSync: set <quest> ... stage <N+1> (was <N-1>)` and the host lacks stage N's item or objective; NO when N is set

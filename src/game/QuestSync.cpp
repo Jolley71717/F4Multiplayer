@@ -185,6 +185,7 @@ namespace QuestSync
 		std::unordered_set<std::uint32_t>                waited;   // quests whose stages waited for the quest to start here
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
+		StageLog::FirstReports                           firstReports;  // the quests this player has reported a stage of in this session
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -4021,6 +4022,23 @@ namespace QuestSync
 				continue;
 			}
 			fresh = unstarted.Take(id, std::move(fresh), now);
+			// A joiner ahead of the session in this quest: what they did before goes first (StageLog::FirstReports). Not a quest
+			// whose stages are no steps in order (Unordered), nor a companion's, whose stages are its owner's; not a stage
+			// that moves the player, nor any reward for those stages, long since taken.
+			StageLog::Stages below;
+			if (!a_hosting && a_inSession && !Unordered(quest) && !IsCompanion(quest)) {
+				below = firstReports.Below(id, fresh, known->second.stages);
+				std::erase_if(below, [&](std::uint16_t a_stage) {
+					const auto rule = RuleFor(id, a_stage);
+					return rule && (rule->flags & StageRules::kMoves);
+				});
+				for (const auto stage : below) {
+					StageLog::Insert(fresh, stage);
+				}
+				if (!below.empty()) {
+					REX::INFO("QuestSync: {:08X}: this player's first step in it in this session, reported with the {} stage(s) done below it", id, below.size());
+				}
+			}
 			for (const auto stage : fresh) {
 				if (IsOpeningStage(quest, stage)) {
 					continue;  // the opening is every player's own: a stage of it done here (the vault's 110 outside) isn't reported
@@ -4065,7 +4083,7 @@ namespace QuestSync
 				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
-				if (const auto rule = RuleFor(id, stage); rule && a_inSession) {
+				if (const auto rule = RuleFor(id, stage); rule && a_inSession && !std::ranges::binary_search(below, stage)) {
 					QuestRewards::OnOwnStage(id, stage, rule->flags);
 				}
 				++reported;
@@ -4150,6 +4168,7 @@ namespace QuestSync
 		virgilTries = 0;
 		waitLogged.clear();
 		remoteStageAt.clear();
+		firstReports.Clear();
 		startedHere.clear();
 		friendMoved.clear();
 		catchingUp.clear();
@@ -4189,6 +4208,7 @@ namespace QuestSync
 		miscStages.clear();
 		knownDone.clear();
 		remoteStageAt.clear();
+		firstReports.Clear();
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();

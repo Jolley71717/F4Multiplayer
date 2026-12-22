@@ -4827,6 +4827,14 @@ host's event). With a dedicated server no game hosts, so no timer stage crosses 
 tools/questscan.ps1 -Safe reads the table: a stage a friend's game never sets never counts as stopping the quest early
 (StopsEarly).
 
+### A joiner ahead of the session (StageLog::FirstReports)
+
+A joiner's progress before joining stays theirs. But their next stage of such a quest was set in every friend's game, which
+took those past the stages between, whose scripts then never ran there (found by specs/tla's `QuestStage_Ahead`). So the
+first stage a joiner reports of a quest in a session is reported with the stages done below it in their game, in order. The
+server ignores those the session has, and a game takes those its quest isn't past. Left out are quests whose stages are no
+steps in order (dialogue, silent), companions' own quests and stages that move the player, and no reward goes out for them.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on
