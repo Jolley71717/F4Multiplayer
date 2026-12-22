@@ -5,6 +5,8 @@
 # A bot sends the session's numbers, not a game's: the session numbers the add-ons its own way (03000803 where both games have
 # 04000803). So the first bot only listens, and the second reports the quest by the number the first one heard. That makes four
 # players in the session, one of them a listener.
+# This text has not run yet. The one that passed (2026-12-22, f6c532f9f0, 55 checks, three-bot's step among them) gave the third
+# player a fixed 03000803, right only where the session numbers Nuka-World 03. It had no listener, and the third player joined first.
 # The third player is F4MPBot: it reports the steps, it has no quest log of its own. Set-up by console, said so.
 
 title  Three players: a lower-numbered flag of a third player reaches both games
