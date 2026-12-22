@@ -335,10 +335,30 @@ namespace StoryRules
 			if (const auto it = _own.find(a_move.source); it != _own.end() && a_now - it->second < SAME_SOURCE) {
 				return false;  // the same one, played here too
 			}
+			// Two friends in the scene at once: one move for this player, to whichever of them lands first.
+			if (const auto it = _went.find(a_move.source); it != _went.end() && it->second.first != a_move.playerId && a_now - it->second.second < SAME_SOURCE) {
+				return false;  // beside the other one already
+			}
+			if (_move && _move->source == a_move.source && _move->playerId != a_move.playerId) {
+				if (a_move.step == Protocol::StoryStep::kEnded) {
+					_others.erase(a_move.playerId);
+				} else if (a_move.step == Protocol::StoryStep::kLanded && _move->step != Protocol::StoryStep::kLanded) {
+					_others[_move->playerId] = *_move;
+					_others.erase(a_move.playerId);
+					_move = a_move;
+					_lost = false;
+				} else if (_lost) {
+					_move = a_move;  // the first came to nothing, and this one is on the way
+					_lost = false;
+				} else {
+					_others[a_move.playerId] = a_move;
+				}
+				return false;
+			}
 			const bool same = _move && _move->playerId == a_move.playerId && _move->serial == a_move.serial;
 			if (a_move.step == Protocol::StoryStep::kEnded) {
 				if (same) {
-					_lost = true;
+					Off();
 				}
 				return false;
 			}
@@ -349,6 +369,7 @@ namespace StoryRules
 				_move = a_move;
 				return false;
 			}
+			_others.clear();
 			const bool warned = _move.has_value() || (_goneAt && a_now - *_goneAt < WARNING_COVERS);
 			_move = a_move;
 			_played = {};
@@ -364,8 +385,9 @@ namespace StoryRules
 		// The doer left the session: one who hadn't landed takes nobody along, a place already told is gone to all the same.
 		void Left(std::uint32_t a_player)
 		{
+			_others.erase(a_player);
 			if (_move && _move->playerId == a_player && _move->step != Protocol::StoryStep::kLanded) {
-				_lost = true;
+				Off();
 			}
 		}
 
@@ -396,6 +418,8 @@ namespace StoryRules
 				return { fresh ? Do::kWait : Do::kNothing, a_hold, *_move };
 			}
 			_goneAt = a_now;
+			_went[_move->source] = { _move->playerId, a_now };
+			_others.clear();
 			return { Do::kGo, Hold::kNone, *std::exchange(_move, std::nullopt) };
 		}
 
@@ -404,12 +428,27 @@ namespace StoryRules
 		{
 			_move.reset();
 			_own.clear();
+			_went.clear();
+			_others.clear();
 			_goneAt.reset();
 			_lost = false;
 		}
 
 	private:
+		// The one followed came to nothing: another friend in the same scene is followed instead, or the move is off.
+		void Off()
+		{
+			if (_others.empty()) {
+				_lost = true;
+				return;
+			}
+			_move = _others.begin()->second;
+			_others.erase(_others.begin());
+		}
+
 		std::optional<Protocol::StoryMove>         _move;
+		std::map<std::uint32_t, Protocol::StoryMove> _others;  // other friends' of the same scene or line, by player
+		std::map<std::uint32_t, std::pair<std::uint32_t, Clock::time_point>> _went;  // a source -> beside whom this player went for it, and when
 		std::map<std::uint32_t, Clock::time_point> _own;
 		Clock::time_point                          _goesAfter{}, _last{};
 		std::optional<Clock::time_point>           _goneAt;

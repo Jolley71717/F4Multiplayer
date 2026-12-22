@@ -423,6 +423,53 @@ TEST("story move: several in a row end at the last place, with one warning")
 	CHECK(f.Poll(Hold::kNone, T0 + 30s).move.x == 3.0f);
 }
 
+TEST("story move: two friends in the scene at once are one move for a third, to whichever lands first")
+{
+	Followed f;
+	CHECK(f.Heard(Move(2, 1, StoryStep::kBegun), 10, T0));
+	CHECK(!f.Heard(Move(3, 7, StoryStep::kBegun), 10, T0 + 1s));   // no second warning
+	CHECK(!f.Heard(Move(3, 7, StoryStep::kLanded, 0xB00, 3.0f), 10, T0 + 5s));
+	CHECK(!f.Heard(Move(2, 1, StoryStep::kLanded, 0xB00, 2.0f), 10, T0 + 6s));
+	const auto step = f.Poll(Hold::kNone, T0 + 11s);
+	CHECK(step.what == Do::kGo && step.move.x == 3.0f);
+	CHECK(f.Poll(Hold::kNone, T0 + 12s).what == Do::kNothing);
+	CHECK(!f.Pending());
+	// the slower one lands after this player went: they stay where they are
+	Followed g;
+	g.Heard(Move(2, 1, StoryStep::kLanded, 0xB00, 2.0f), 0, T0);
+	g.Heard(Move(3, 7, StoryStep::kBegun), 0, T0);
+	CHECK(g.Poll(Hold::kNone, T0 + 1s).move.x == 2.0f);
+	CHECK(!g.Heard(Move(3, 7, StoryStep::kLanded, 0xB00, 3.0f), 0, T0 + 4s));
+	CHECK(!g.Pending());
+	// but the same friend taken there again is a move of its own
+	g.Heard(Move(2, 2, StoryStep::kLanded, 0xB00, 5.0f), 0, T0 + 8s);
+	CHECK(g.Poll(Hold::kNone, T0 + 8s).move.x == 5.0f);
+}
+
+TEST("story move: of two friends in the scene, one who dies or leaves doesn't lose a third player the other's")
+{
+	for (const bool leaves : { true, false }) {
+		Followed f;
+		f.Heard(Move(2, 1, StoryStep::kBegun), 10, T0);
+		f.Heard(Move(3, 7, StoryStep::kBegun), 10, T0 + 1s);
+		if (leaves) {
+			f.Left(2);
+		} else {
+			f.Heard(Move(2, 1, StoryStep::kEnded), 10, T0 + 2s);
+		}
+		CHECK(f.Poll(Hold::kNone, T0 + 3s).what == Do::kNothing);
+		f.Heard(Move(3, 7, StoryStep::kLanded, 0xB00, 3.0f), 10, T0 + 5s);
+		CHECK(f.Poll(Hold::kNone, T0 + 10s).move.x == 3.0f);
+		// and with both gone it is off
+		Followed g;
+		g.Heard(Move(2, 1, StoryStep::kBegun), 10, T0);
+		g.Heard(Move(3, 7, StoryStep::kBegun), 10, T0);
+		g.Left(3);
+		g.Left(2);
+		CHECK(g.Poll(Hold::kNone, T0 + 1s).what == Do::kLost);
+	}
+}
+
 TEST("story move: a doer who dies or leaves before landing takes nobody along; one who landed does")
 {
 	Followed f;
