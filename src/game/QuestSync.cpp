@@ -1057,6 +1057,35 @@ namespace QuestSync
 			return wait == StageLog::Wait::kStart ? StageLog::Quest::kStart : StageLog::Quest::kWait;
 		}
 
+		// An objective's state here (QUEST_OBJECTIVE_STATE: 0 not shown yet, 1 shown, above that done or failed).
+		std::int8_t ObjectiveState(const RE::TESQuest* a_quest, std::uint16_t a_objective)
+		{
+			for (const auto objective : a_quest->objectives) {
+				if (objective && objective->index == a_objective) {
+					return static_cast<std::int8_t>(objective->state);
+				}
+			}
+			return 0;
+		}
+
+		// One of several goals that can be done in any order (StageRules::OPEN_GOALS: the Grand Tour's flags), whose objective is
+		// still open in this game: a friend did it after this game did a higher-numbered one.
+		bool OpenGoal(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
+			return file && StageRules::IsOpenGoal(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, [&](std::uint16_t a_objective) {
+				return ObjectiveState(a_quest, a_objective) == StageRules::OBJECTIVE_SHOWN;
+			});
+		}
+
+		// ... or closed in this game, done or failed.
+		bool ClosedGoal(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
+			return file && StageRules::IsClosedGoal(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage,
+				[&](std::uint16_t a_objective) { return ObjectiveState(a_quest, a_objective) > StageRules::OBJECTIVE_SHOWN; });
+		}
+
 		// A stage this quest goes on to after it went back in this game (StageRules::GOES_BACK): a stage done here, the
 		// Detective Case Files' 99, set a lower one by its script, its 5, and the quest's next steps are numbered from
 		// there, the next case's 10 to 60. The quest's current stage says nothing about those. Only the stages that follow
@@ -1064,10 +1093,10 @@ namespace QuestSync
 		// take (MS09's 1260 in a game that did 1275) are still passed, live or caught up on. So is a lower stage that play
 		// sets after a higher one done here (StageRules::SETS_AFTER: MQ204's 5, which Amari's wake-up scene sets after
 		// its 10, enabling Virgil), until the row's last stage is done here. And one a friend's own play did after the higher
-		// one, by the order of their reports (StageLog::PlayedBack), while the quest runs here.
+		// one, by the order of their reports (StageLog::PlayedBack), while the quest runs here, unless it is a goal closed here (ClosedGoal).
 		bool WentBack(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
-			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage)) {
+			if ((a_quest->data.flags & QUEST_RUNNING) && playedBack.ComesAfter(a_quest->GetFormID(), a_stage, a_quest->currentStage) && !ClosedGoal(a_quest, a_stage)) {
 				return true;
 			}
 			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
@@ -1077,21 +1106,6 @@ namespace QuestSync
 			const auto id = a_quest->GetFormID() & 0x00FFFFFF;
 			const auto done = [&](std::uint16_t a_other) { return QuestStageLayout::IsStageDone(a_quest, a_other); };
 			return StageRules::WentBack(*file, id, a_stage, done) || StageRules::SetAfterHigher(*file, id, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, done);
-		}
-
-		// One of several goals that can be done in any order (StageRules::OPEN_GOALS: the Grand Tour's flags), whose objective is
-		// still open in this game: a friend did it after this game did a higher-numbered one.
-		bool OpenGoal(const RE::TESQuest* a_quest, std::uint16_t a_stage)
-		{
-			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
-			return file && StageRules::IsOpenGoal(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, [&](std::uint16_t a_objective) {
-				for (const auto objective : a_quest->objectives) {
-					if (objective && objective->index == a_objective) {
-						return static_cast<std::int8_t>(objective->state) == StageRules::OBJECTIVE_SHOWN;
-					}
-				}
-				return false;
-			});
 		}
 
 		// Stages only move forward: never undo progress a player already has. A stage this quest is

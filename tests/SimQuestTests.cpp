@@ -3634,3 +3634,36 @@ TEST("sim quests: a friend who joins past a goal the host has done, with that go
 	CHECK(Done(bob, RELICS).contains(20));
 	CHECK((bob.Quests().Of(RELICS).open == std::set<std::uint16_t>{ 20 }));
 }
+
+TEST("sim quests: a goal a friend does after a higher one stays passed where it is closed already, and is taken where it is open")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   cara = s.Player("Cara");
+	auto    settles = Relics();
+	settles.closes[40] = { 10, 30 };  // in the host's game 40 closes the ball's goal as well
+	host.GiveQuest(RELICS, std::move(settles));
+	bob.GiveQuest(RELICS, Relics());
+	cara.GiveQuest(RELICS, Relics());
+	for (const auto player : { &host, &bob, &cara }) {
+		player->Stage(RELICS, 10);
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+
+	bob.Stage(RELICS, 40);
+	s.PlayFor(5s);
+	REQUIRE(host.Quests().Has(RELICS, 40));
+	bob.Stage(RELICS, 20);  // the same player, after his 40: StageLog::PlayedBack says it comes after
+	s.PlayFor(5s);
+	CHECK(!host.Quests().Has(RELICS, 20));  // the closed goal wins (StageRules::OPEN_GOALS)
+	CHECK(host.Quests().WaitingCount() == 0);
+	CHECK((Order(cara, RELICS) == std::vector<std::uint16_t>{ 10, 40, 20 }));
+
+	bob.Stage(RELICS, 30);  // a goal open everywhere is taken by all
+	s.PlayFor(5s);
+	CHECK(host.Quests().Has(RELICS, 30));
+	CHECK(cara.Quests().Has(RELICS, 30));
+	CHECK(cara.Quests().Has(RELICS, 50));  // all three counted
+}

@@ -3795,3 +3795,17 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 60));
 }
+
+TEST("stage rules: a goal is closed here only when every objective its stage closes is, and a stage of no such goal never is")
+{
+	using namespace StageRules;
+	constexpr std::uint32_t TOUR = 0x000803;  // DLC04MQ03: 110 closes 10 and 20
+	const auto closed = [](std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_closed) {
+		return IsClosedGoal(File::kNukaWorld, a_quest, a_stage, [&](std::uint16_t a_objective) { return std::ranges::find(a_closed, a_objective) != a_closed.end(); });
+	};
+	CHECK(closed(TOUR, 110, { 10, 20 }));
+	CHECK(!closed(TOUR, 110, { 10 }));
+	CHECK(!closed(TOUR, 110, {}));
+	CHECK(!closed(TOUR, 600, { 10, 20 }));  // no goal's stage
+	CHECK(!closed(0x000001, 110, { 10, 20 }));
+}

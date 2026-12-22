@@ -4907,7 +4907,8 @@ and SETS_AFTER hold the exceptions the game's data shows. Where a line, a scene 
 table has it, and the friends' games never ran its script. The reports themselves say so: a game reports its stages as it
 does them, so a live stage below one the same player reported earlier was done after it. It is then taken here as well, if
 the quest runs here and is no further than theirs was. A stage relayed with no player was done earlier and only told now, so it says
-nothing of the order. Nothing is added on the wire. The session's list names no player, so
+nothing of the order. A goal of OPEN_GOALS whose objectives are closed
+here stays passed even so, since this game settled it its own way. Nothing is added on the wire. The session's list names no player, so
 a late joiner who is already past the stage still doesn't get it. One who isn't gets both, in ascending order.
 
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)

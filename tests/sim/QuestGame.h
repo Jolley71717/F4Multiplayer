@@ -86,6 +86,7 @@ namespace Sim
 		std::map<std::uint16_t, std::set<std::uint16_t>> shows;
 		std::map<std::uint16_t, std::set<std::uint16_t>> closes;
 		std::set<std::uint16_t>                          open;
+		std::set<std::uint16_t>                          closed;
 		std::set<std::uint16_t>                          counted;
 		std::uint16_t                                    afterCount = 0;
 	};
@@ -177,6 +178,7 @@ namespace Sim
 			if (const auto goals = quest.closes.find(a_stage); goals != quest.closes.end()) {
 				for (const auto objective : goals->second) {
 					quest.open.erase(objective);
+					quest.closed.insert(objective);
 				}
 			}
 			if (const auto newGoals = quest.shows.find(a_stage); newGoals != quest.shows.end()) {
@@ -670,7 +672,8 @@ namespace Sim
 					return it->second.done.contains(a_stage);
 				}
 			}
-			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current)) {
+			if (it != quests.end() && it->second.running && playedBack.ComesAfter(a_id, a_stage, it->second.current) &&
+				!((a_id >> 24) == 0 && StageRules::IsClosedGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, [&](std::uint16_t a_objective) { return it->second.closed.contains(a_objective); }))) {
 				return it->second.done.contains(a_stage);
 			}
 			return it == quests.end() || a_stage <= it->second.current || it->second.done.contains(a_stage);

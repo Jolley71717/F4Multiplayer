@@ -8034,6 +8034,24 @@ namespace StageRules
 		});
 	}
 
+	// Whether a friend's stage is a goal this game has settled its own way: every objective the stage closes (OPEN_GOALS) is
+	// done or failed here. It is passed then, though the friend did it after a higher stage (StageLog::PlayedBack), which says
+	// only that it comes later, not that it is still wanted here. One not shown here yet isn't closed. a_closed(objective).
+	template <class Closed>
+	[[nodiscard]] inline bool IsClosedGoal(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Closed&& a_closed)
+	{
+		bool any = false;
+		for (const auto& row : OPEN_GOALS) {
+			if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.stage == a_stage) {
+				if (!a_closed(row.objective)) {
+					return false;
+				}
+				any = true;
+			}
+		}
+		return any;
+	}
+
 	// An objective that a SETS_AFTER stage's script shows on another quest, which can be finished here by then. A catch-up
 	// from a host past MQ204 15 sets MQ202 320 (CompleteAllObjectives, then Stop; the quest completes at 320) as MQ202's own
 	// stage, ahead of MQ204's (quest by quest, in the data handler's order), and then takes MQ204 5 after this game's 10 by
