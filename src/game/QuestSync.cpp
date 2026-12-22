@@ -3562,8 +3562,13 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
+<<<<<<< HEAD
 		firstReports.Told(a_stage.quest, a_stage.stage);
 		Queue(a_stage, a_live);
+=======
+		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
+		Queue(a_stage, a_live && a_stage.playerId != 0);
+>>>>>>> dbb5fe7583 (Stages done earlier are told as caught up, not as just done)
 	}
 
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
@@ -3879,7 +3884,8 @@ namespace QuestSync
 		}
 		while (!baseline.empty() && outgoing.Size() < BASELINE_BATCH) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(baseline.front().quest);
-			const auto stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			auto       stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
+			stage.playerId = Protocol::QUEST_STAGE_EARLIER;
 			outgoing.Add(Protocol::Encode(stage, Protocol::MessageType::kReportQuestStage), baseline.front().story, baseline.front().safe, true);
 			baseline.pop_front();
 			++baselined;
@@ -4082,7 +4088,11 @@ namespace QuestSync
 					}
 					continue;
 				}
-				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
+				auto msg = WithCarried(quest, stage);
+				if (std::ranges::binary_search(below, stage)) {
+					msg.playerId = Protocol::QUEST_STAGE_EARLIER;  // the friends catch up on it: not just done
+				}
+				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
 				if (const auto rule = RuleFor(id, stage); rule && a_inSession && !std::ranges::binary_search(below, stage)) {

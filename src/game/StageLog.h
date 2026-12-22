@@ -207,8 +207,15 @@ namespace StageLog
 	class FirstReports
 	{
 	public:
+		static constexpr std::size_t MAX_TOLD = 16384;  // stages in all, as Queue::MAX_WAITING
+
 		// The session has this stage: a friend's report, or its list.
-		void Told(std::uint32_t a_quest, std::uint16_t a_stage) { told.insert({ a_quest, a_stage }); }
+		void Told(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (told.size() < MAX_TOLD) {  // past it a stage is reported once more, which the server ignores
+				told.insert({ a_quest, a_stage });
+			}
+		}
 		// The stages to report with a_fresh, below its last, of those done here and not in the session: none after the quest's first report.
 		[[nodiscard]] Stages Below(std::uint32_t a_quest, const Stages& a_fresh, const Stages& a_done)
 		{

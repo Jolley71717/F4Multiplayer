@@ -221,7 +221,7 @@ namespace Sim
 			if (!waiting.Add(a_stage.quest, a_stage.stage)) {
 				return;
 			}
-			if (a_live) {
+			if (a_live && a_stage.playerId != 0) {
 				liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ now, a_stage.playerId };
 			}
 		}
@@ -286,7 +286,7 @@ namespace Sim
 				}
 			}
 			while (!baseline.empty() && outbox.Size() < BASELINE_BATCH) {
-				outbox.Add(Protocol::Encode(Protocol::QuestStage{ baseline.front().quest, baseline.front().stage }, Protocol::MessageType::kReportQuestStage),
+				outbox.Add(Protocol::Encode(Protocol::QuestStage{ baseline.front().quest, baseline.front().stage, Protocol::QUEST_STAGE_EARLIER }, Protocol::MessageType::kReportQuestStage),
 					baseline.front().story, baseline.front().safe);
 				baseline.pop_front();
 				++baselined;
@@ -325,10 +325,12 @@ namespace Sim
 					continue;
 				}
 				fresh = unstarted.Take(id, std::move(fresh), now);
+				StageLog::Stages below;
 				if (!a_hosting && a_inSession && !quest.dialogue) {
 					for (const auto stage : firstReports.Below(id, fresh, known->second)) {
 						const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
 						if ((!rule || !(rule->flags & StageRules::kMoves)) && !OthersMemory(id, stage)) {
+							StageLog::Insert(below, stage);
 							StageLog::Insert(fresh, stage);
 						}
 					}
@@ -348,7 +350,7 @@ namespace Sim
 						++othersMemory;
 						continue;  // the memory's, whose player isn't this one: this game's copy of its scenes set it
 					}
-					outbox.Add(Protocol::Encode(Protocol::QuestStage{ id, stage }, Protocol::MessageType::kReportQuestStage), quest.story || quest.safe, quest.safe);
+					outbox.Add(Protocol::Encode(Protocol::QuestStage{ id, stage, std::ranges::binary_search(below, stage) ? Protocol::QUEST_STAGE_EARLIER : 0u }, Protocol::MessageType::kReportQuestStage), quest.story || quest.safe, quest.safe);
 					++reported;
 				}
 			}

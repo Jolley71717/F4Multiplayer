@@ -4834,6 +4834,7 @@ took those past the stages between, whose scripts then never ran there (found by
 first stage a joiner reports of a quest in a session is reported with the stages done below it in their game, in order. The
 session's own stages are left out, and a game takes those its quest isn't past. Left out are quests whose stages are no
 steps in order (dialogue, silent), companions' own quests and stages that move the player, and no reward goes out for them.
+They are reported as done earlier (Protocol::QUEST_STAGE_EARLIER), so a friend's game holds them as it holds a catch-up.
 
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
