@@ -3562,6 +3562,7 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
+		firstReports.Told(a_stage.quest, a_stage.stage);
 		Queue(a_stage, a_live);
 	}
 
@@ -4027,10 +4028,11 @@ namespace QuestSync
 			// that moves the player, nor any reward for those stages, long since taken.
 			StageLog::Stages below;
 			if (!a_hosting && a_inSession && !Unordered(quest) && !IsCompanion(quest)) {
+				const auto chain = ChainOf(quest);  // nor what this game's own copy of Kellogg's memory set (OthersMemory)
 				below = firstReports.Below(id, fresh, known->second.stages);
 				std::erase_if(below, [&](std::uint16_t a_stage) {
 					const auto rule = RuleFor(id, a_stage);
-					return rule && (rule->flags & StageRules::kMoves);
+					return (rule && (rule->flags & StageRules::kMoves)) || StageRules::OthersMemory(chain.row, a_stage, chain.wayInDone);
 				});
 				for (const auto stage : below) {
 					StageLog::Insert(fresh, stage);

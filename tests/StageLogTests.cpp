@@ -1572,6 +1572,8 @@ TEST("stage log: a quest's first report in a session brings the stages done belo
 	CHECK((reports.Below(SIDE, { 30 }, { 10, 20, 30, 50 }) == StageLog::Stages{ 10, 20 }));
 	CHECK(reports.Below(SIDE, { 40 }, { 10, 20, 30, 40, 50 }).empty());
 	CHECK((reports.Below(MQ102, { 20, 40 }, { 10, 20, 30, 40 }) == StageLog::Stages{ 10, 30 }));
+	reports.Told(MQ103, 10);  // the session has it
+	CHECK((reports.Below(MQ103, { 30 }, { 10, 20, 30 }) == StageLog::Stages{ 20 }));
 	reports.Clear();  // another session, or a load
 	CHECK((reports.Below(SIDE, { 40 }, { 30, 40 }) == StageLog::Stages{ 30 }));
 }

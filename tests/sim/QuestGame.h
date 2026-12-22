@@ -199,6 +199,7 @@ namespace Sim
 		// A stage from another player: live (they just did it), or from the session (a WorldState).
 		void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 		{
+			firstReports.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
 			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
 				return;
@@ -327,7 +328,7 @@ namespace Sim
 				if (!a_hosting && a_inSession && !quest.dialogue) {
 					for (const auto stage : firstReports.Below(id, fresh, known->second)) {
 						const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
-						if (!rule || !(rule->flags & StageRules::kMoves)) {
+						if ((!rule || !(rule->flags & StageRules::kMoves)) && !OthersMemory(id, stage)) {
 							StageLog::Insert(fresh, stage);
 						}
 					}

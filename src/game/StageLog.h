@@ -207,7 +207,9 @@ namespace StageLog
 	class FirstReports
 	{
 	public:
-		// The stages to report with a_fresh, below its last, of those done here: none after the quest's first report.
+		// The session has this stage: a friend's report, or its list.
+		void Told(std::uint32_t a_quest, std::uint16_t a_stage) { told.insert({ a_quest, a_stage }); }
+		// The stages to report with a_fresh, below its last, of those done here and not in the session: none after the quest's first report.
 		[[nodiscard]] Stages Below(std::uint32_t a_quest, const Stages& a_fresh, const Stages& a_done)
 		{
 			Stages below;
@@ -215,16 +217,21 @@ namespace StageLog
 				return below;
 			}
 			for (const auto stage : a_done) {
-				if (stage < a_fresh.back() && !std::ranges::binary_search(a_fresh, stage)) {
+				if (stage < a_fresh.back() && !std::ranges::binary_search(a_fresh, stage) && !told.contains({ a_quest, stage })) {
 					Insert(below, stage);
 				}
 			}
 			return below;
 		}
-		void Clear() { reported.clear(); }
+		void Clear()
+		{
+			reported.clear();
+			told.clear();
+		}
 
 	private:
-		std::set<std::uint32_t> reported;
+		std::set<std::uint32_t>                           reported;
+		std::set<std::pair<std::uint32_t, std::uint16_t>> told;
 	};
 
 	// What a quest in this game says about the stages waiting for it.
