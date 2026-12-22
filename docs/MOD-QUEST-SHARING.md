@@ -4,7 +4,9 @@ Design of `bShareModQuests` (off by default, the host's choice). It shares the s
 type, which the session leaves alone today: America Rising 2's 29 and Vault 88's 8. A quest filed under a shared type by
 another plugin is shared too when it passes the same test (an objective, a journal or a conversation, runs once). How such a
 story is told apart is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). What an author can say about their own quests is in
-[COOP-RULES.md](COOP-RULES.md).
+[COOP-RULES.md](COOP-RULES.md), and a short page for them is [QUEST-MOD-AUTHORS.md](QUEST-MOD-AUTHORS.md).
+
+Vault 88 goes first. It is an official add-on, so there is no mod to install and no rules file. America Rising 2 follows.
 
 ## Who decides
 
@@ -19,18 +21,18 @@ The host's game does, once, for everyone.
 A dedicated server has no game to read, so it shares none of these quests. They go with the story, so nothing of them is
 shared with `sStory` set to each player's own.
 
+**The same files.** The plan carries a fingerprint of each quest: the plugin's record count, the quest's type, flags, stages
+and objectives, and the script files bound to it and run by its stages. A friend's game works out its own. If one quest of a
+mod differs, none of that mod's quests is shared with that friend, in either direction, and they are told by name on screen
+and in the log. A translated plugin has the same record count, so it matches as long as its scripts are the same.
+A friend without the mod shares none of it and is told so. The rest of the session goes on as before.
+
 ## Next to the quests we wrote rules for by hand
 
 The two never meet. The base game, Far Harbor, Automatron and Nuka-World have hand rows, and a plan never holds one of
 their quests. The host's planner leaves them out, the server refuses one that comes anyway, and a rules file that names one
 is told so in the log. A quest of another official add-on that is shared today stays out of a plan as well. So every quest
 shared today goes by the same code and the same rows with the setting on or off, and tests hold that.
-
-**The same files.** The plan carries a fingerprint of each quest: the plugin's record count, the quest's type, flags, stages
-and objectives, and the script files bound to it and run by its stages. A friend's game works out its own. If one quest of a
-mod differs, none of that mod's quests is shared with that friend, in either direction, and they are told by name on screen
-and in the log. A translated plugin has the same record count, so it matches as long as its scripts are the same. A friend without the mod shares none of it.
-The rest of the session goes on as before.
 
 ## What each kind of stage does
 
@@ -100,4 +102,6 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
 
 New messages: the plan both ways, and a scene's move both ways. That needs a new minor version. Nothing is added to the
 session's rules or its file. A host with the setting off sends no plan, and without one the server refuses these quests'
-stages as it does today, and drops any that an earlier session kept. The numbers 217 and 218 belong to the built machines' animations, so these are 219 to 222.
+stages as it does today, and drops any that an earlier session kept.
+
+The numbers 217 and 218 belong to the built machines' animations, so these are 219 to 222.
