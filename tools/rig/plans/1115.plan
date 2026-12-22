@@ -25,6 +25,11 @@ dc host console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBL
 set VS vm 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
 dc vm console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $VS 000250FE' -- a settler of the VM's (set-up)
 wait 5
+# the job makes its raiders at a marker out of the players' sight: with one of them in Sanctuary the game can't fill it and starts nothing
+coc host CorvegaAssemblyPlantExt03
+coc vm CorvegaAssemblyPlantExt03
+wait 5
+need vm 'net status' 'status=joined' -- both away from Sanctuary, in one session
 
 step start
 dc host radiantstart 000A1412 000250FE - 23=000250FE
