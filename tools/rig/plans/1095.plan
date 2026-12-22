@@ -10,11 +10,16 @@
 # station's roof beside a bird each. A run changes the quest for good, in throwaway saves only: the host never saves, the
 # friend saves once on the roof (a throwaway save on the VM) and loads it in mid-flight.
 # The friend stays in the power armor of step 1 for steps 2 and 3 too (the bot has shown one without).
+# Step 4 goes on from step 3, whose load leaves the friend's flight behind the host's: the host docks at the Prydwen and gets off
+# with a real press of E (its game has to be in front) while the friend still flies. The friend then leaves the host's docked
+# bird, as their own is far away, and the host leaves the friend's in mid-flight. Later the friend docks and gets off too.
 # Not asserted:
+# - what the host sees between its getting off and the friend's docking: the "rides in" lines of the summary's notes say which
+#   bird the friend was shown in, if any, and each game's distances are logged as it happens.
 # - how it looks (no screenshots). A person at the rig looks at the friend in the seat, and in the air as the friend's game loads.
 # - the host's game loading in mid-flight. A plan never saves on the host.
 # - a quest's bird shot down. Shadow of Steel's can't die.
-title  Friends on a vertibird: in power armor, a bird that dies, a load in mid-flight
+title  Friends on a vertibird: in power armor, a bird that dies, a load in mid-flight, one flight behind the other
 pr     1095
 cell   SanctuaryExt
 restore latest
@@ -129,6 +134,46 @@ dc host rideseat $S2 reset
 wait 10
 dc host rideseat $S2
 expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- well seated
+
+# ---- 4. the host docks and gets off while the friend is still on the way --------------------------------------------------------------
+step behind
+until host 'aliases 0002BF21' 'stage=90 ' 60 -- the host's bird has docked at the Prydwen
+wait 5
+enduntil
+wait 8
+dc vm aliases 0002BF21
+expect reply 'stage=(45|50|80) ' -- the friend's is still on its way (else this step shows nothing)
+dc vm refinfo $VB2 -- where it is, for the log
+dc host refinfo $HB
+dc host focus
+wait 1
+dc host key 45 150 -- a real press of E in the host's game
+waitfor host 'Rides: we ride nothing now' 15 -- it got the host off
+waitfor host 'Rides: $S2 is out of p-Attach[A-Za-z0-9]+ of $HB' 5 -- the friend, still far away, no longer sits in the docked bird
+waitfor vm 'Rides: player [0-9]+ rides nothing now' 10 -- the friend's game hears the host is off
+waitfor vm 'Rides: [0-9A-F]{8} is out of p-Attach[A-Za-z0-9]+ of $VB2' 5 -- the host leaves the friend's bird, there in mid-flight
+until vm 'aliases 0002BF21' 'stage=90 ' 80 -- the friend's bird docks too
+wait 5
+enduntil
+wait 8
+dc host refinfo $HB
+dc vm refinfo $VB2 -- the two birds at the dock, for the log
+dc vm focus
+wait 1
+dc vm key 45 150 -- a real press of E in the friend's game
+waitfor vm 'Rides: we ride nothing now' 15 -- it got the friend off
+wait 8
+set PX vm pos ' x=(-?[0-9]+)\.'
+set PY vm pos ' y=(-?[0-9]+)\.'
+log S3 host 'RemotePlayers: spawned ([0-9A-F]{8}) '
+dc host rideseat $S3
+expect reply 'sit=0 .*in=00000000' -- in the host's game the friend is on foot
+dc host gap $S3 $PX $PY
+expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- and stands where they are
+need host status 'ingame=true'
+need vm status 'ingame=true'
+report host 'Rides: player [0-9]+ rides in'
+report host 'has no copy here|gets no copy here'
 
 # ---- the whole run --------------------------------------------------------------------------------------------------------------------
 final
