@@ -185,7 +185,7 @@ public:
 	{
 		bool                                     aside = false;  // something of the version before was set aside
 		std::optional<Protocol::StoryAside>      back;           // what the session had of the version played now
-		std::vector<Protocol::StoryAside>        forgotten;      // the oldest set aside, let go for room
+		std::vector<Protocol::StoryAside>        forgotten;      // those let go for room
 	};
 
 	// The plan is whole, and this quest of it is of another version than the session's (VersionIs), whose stages a_stages are. On
@@ -213,12 +213,23 @@ public:
 			if (!old.stages.empty() || !old.picks.fills.empty()) {
 				turned.aside = true;
 				_aside.push_back(std::move(old));
+				// The one with the fewest stages goes, the oldest among equals: a version nobody has can be made up at will, and
+				// must not push out the one people play. The one played now isn't among them.
+				const auto fewest = [&](std::uint32_t a_of) {
+					auto found = _aside.end();
+					for (auto it = _aside.begin(); it != _aside.end(); ++it) {
+						if ((a_of == 0 || it->quest == a_of) && (found == _aside.end() || it->stages.size() < found->stages.size())) {
+							found = it;
+						}
+					}
+					return found;
+				};
 				const auto let = [&](auto a_it) {
 					turned.forgotten.push_back(std::move(*a_it));
 					_aside.erase(a_it);
 				};
 				if (std::ranges::count(_aside, a_quest.quest, &Protocol::StoryAside::quest) > static_cast<std::ptrdiff_t>(MAX_ASIDE_VERSIONS)) {
-					let(std::ranges::find(_aside, a_quest.quest, &Protocol::StoryAside::quest));
+					let(fewest(a_quest.quest));
 				}
 				const auto stages = [&] {
 					std::size_t n = 0;
@@ -227,7 +238,10 @@ public:
 					}
 					return n;
 				};
-				while (_aside.size() > MAX_ASIDE || (!_aside.empty() && stages() > MAX_ASIDE_STAGES)) {
+				while (_aside.size() > MAX_ASIDE) {
+					let(fewest(0));
+				}
+				while (!_aside.empty() && stages() > MAX_ASIDE_STAGES) {
 					let(_aside.begin());
 				}
 			}
