@@ -2141,7 +2141,8 @@ namespace QuestClassifier
 		}
 		const auto within = [](const std::set<int>& a_inner, const std::set<int>& a_outer) { return std::ranges::includes(a_outer, a_inner); };
 		const auto apart = [](const auto& a, const auto& b) { return std::ranges::none_of(a, [&](const auto& x) { return b.contains(x); }); };
-		const auto goes = [&](const Impl::GoalStage& g) { return !g.all && g.shows.empty() && std::ranges::find(quest->startup, g.stage) == quest->startup.end(); };
+		const auto stays = [&](const Impl::GoalStage& g) { return !g.all && std::ranges::find(quest->startup, g.stage) == quest->startup.end(); };
+		const auto goes = [&](const Impl::GoalStage& g) { return stays(g) && g.shows.empty(); };
 		for (const auto& goal : all) {
 			if (!goes(goal)) {
 				continue;
@@ -2150,8 +2151,12 @@ namespace QuestClassifier
 			int  next = -1;
 			for (const auto& other : all) {
 				// two stages that close one objective are two ways it can end, not two goals
-				if (other.stage <= goal.stage || !goes(other) || !apart(goal.closes, other.closes)) {
+				if (other.stage <= goal.stage || !stays(other) || !apart(goal.closes, other.closes)) {
 					continue;
+				}
+				const bool mutual = goal.asksAfter.contains(other.stage) && other.asksAfter.contains(goal.stage);
+				if (!other.shows.empty() && !mutual) {
+					continue;  // the higher one is a step on, unless it asks after this one (DLC06E01's 500 after its 400)
 				}
 				// shown together, closed apart, and asking the same thing next (GoalScan)
 				if (!goal.closes.empty() && !other.closes.empty() && !apart(goal.asks, other.asks) &&
@@ -2166,7 +2171,7 @@ namespace QuestClassifier
 					}
 				}
 				// each asks after the other, or both count, and both set the same stage
-				if ((goal.counts && other.counts) || (goal.asksAfter.contains(other.stage) && other.asksAfter.contains(goal.stage))) {
+				if ((goal.counts && other.counts) || mutual) {
 					for (const int stage : a_stages) {
 						const auto ask = std::format("stage {}", stage);
 						if (stage != goal.stage && stage != other.stage && goal.asks.contains(ask) && other.asks.contains(ask)) {

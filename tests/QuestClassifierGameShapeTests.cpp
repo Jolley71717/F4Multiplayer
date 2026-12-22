@@ -1318,6 +1318,9 @@ TEST("quest goals: a count or a check that several stages lead to is one, though
 	CHECK((GoalsOf({ { 10, Closes(1) + Calls("Placed") }, { 20, Closes(1) + Calls("Placed") }, { 120, "" } }, COUNT) == Goals{ { 10, 1, -1, HARMLESS }, { 20, 1, -1, HARMLESS } }));
 	// a tally that sets no stage leads nowhere
 	CHECK(GoalsOf({ { 10, Calls("Tally") }, { 20, Calls("Tally") } }, "function - Tally\nlocal ::temp2 Int\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n").empty());
+	// the higher of the two may show an objective of its own; a higher step that asks nothing after the lower one may not
+	CHECK((GoalsOf({ { 10, Closes(1) + Asks(20) + Sets(50) }, { 20, Closes(2) + Shows(3) + Asks(10) + Sets(50) }, { 50, "" } }) == Goals{ { 10, 1, -1, COUNTED } }));
+	CHECK(GoalsOf({ { 10, Asks(20) + Sets(50) }, { 20, Shows(3) + Sets(50) }, { 50, "" } }).empty());
 	// a function that only does one thing after another counts nothing, nor do steps that ask nothing of each other
 	CHECK(GoalsOf({ { 10, Calls("Next") }, { 20, Calls("Next") }, { 50, "" } }, "function - Next\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Sets(50)).empty());
 	CHECK(GoalsOf({ { 10, Sets(50) }, { 20, Sets(50) }, { 50, "" } }).empty());
