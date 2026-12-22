@@ -3269,7 +3269,7 @@ TEST("radiant scripts: the rig's run of 2026-12-22, four players: the value come
 	const Run               run{ 1, 1797956669 };
 	const auto              start = [&](FriendsGame& a_game) {
 		a_game.owed.Owe(JOB, run, true, Protocol::RADIANT_INTRO_PRESTON, {});
-		for (const std::uint16_t stage : { 10, 20, 70, 100 }) {
+		for (const auto stage : { std::uint16_t{ 10 }, std::uint16_t{ 20 }, std::uint16_t{ 70 }, std::uint16_t{ 100 } }) {
 			a_game.stages.push_back(stage);
 			a_game.owed.Taken(JOB, stage);
 		}
