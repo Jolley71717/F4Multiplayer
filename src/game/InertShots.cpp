@@ -348,6 +348,12 @@ namespace InertShots
 				projectile->explosion = nullptr;
 				projectile->damage = 0.0f;
 				listed = ListFlying(a_out, a_standIn, a_base, a_base);
+				if (listed) {
+					// The list is short: one overwritten in it hits again. With no gun on it that hit has no effect to apply (its gun's
+					// enchantments are read off the projectile there), as a trap's has none.
+					projectile->weaponSource.object = nullptr;
+					projectile->weaponSource.instanceData.reset();
+				}
 				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed });
 			}
 			neutralLaunched.fetch_add(1, std::memory_order_relaxed);
@@ -838,6 +844,11 @@ namespace InertShots
 		}
 	}
 
+	bool PassesThrough()
+	{
+		return impactsInstalled.load(std::memory_order_relaxed);
+	}
+
 	bool Install()
 	{
 		if (installed) {
@@ -996,7 +1007,7 @@ namespace InertShots
 			}
 			// Only what a replay flies inert as a trail, checked here and not left to the caller (InertShot::DirectRefusal): by
 			// the stand-in's own gun, as the replay decides it, whatever the shooter's record.
-			if (const auto why = InertShot::DirectRefusal(WeaponFire::ShotTrails(), own->data.flags, own->data.explosionType != nullptr, fires.enchanted)) {
+			if (const auto why = InertShot::DirectRefusal(WeaponFire::ShotTrails(), own->data.flags, own->data.explosionType != nullptr, fires.enchanted, PassesThrough())) {
 				return Refuse(a_standIn, own, why);
 			}
 			// The shot's own aim when it carries one, else the stand-in's as the position updates gave it.

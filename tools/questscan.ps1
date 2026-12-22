@@ -1,5 +1,5 @@
 # questscan.ps1 [-Data <game Data folder>] [-SetsOther | -Moves | -Rules [-Files 2,3] | -PerGame | -Globals [-Quests <regex>] | -DisabledParents | -Companion | -Hostile | -HostileActors |
-# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -GoesBack | -Goals | -WorkshopObjectives | -Imods] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
+# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -Harms | -Holds | -HoldRows | -GoesBack | -Goals | -WorkshopObjectives | -Imods] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
 # archives; nothing is written there) and lists every quest stage whose own fragment takes something from the player,
 # unequips them or empties their inventory by a direct call on Game.GetPlayer() or a PlayerRef property, with whether a
 # session shares the quest (what it does not see, such as calls through kmyQuest or a player alias, is listed in
@@ -13,7 +13,10 @@
 # 1 DLCCoast.esm, 2 DLCRobot.esm, 3 DLCNukaWorld.esm; the Automatron and Nuka-World rows were made so; a developer's
 # quickstart, DEBUG in tools/questscan.cs, gets kDebug: never shared, and neither is what it sets, -Quickstarts; a stage
 # that is each player's own, OWN there, gets kOwn, and -Own prints src/game/StageRules.h's OWN_STAGES rows, the same
-# stages, by which the plugin tells an own stage from a payment). With -PerGame:
+# stages, by which the plugin tells an own stage from a payment). With -Harms: every stage
+# that places something at the player (an explosion, creatures), kills or hurts them or casts on them, as -Moves walks
+# them, tab-separated, for the stages OWN names (HarmScan's header says what each column is). With -Holds: what every quest
+# stage takes from the player (controls, sight, a spell) and gives back, and with -HoldRows: src/game/StageRules.h's HOLDS. With -PerGame:
 # the quests shared by their type that the story manager starts with targets each game picks itself,
 # src/game/QuestFilter.h's PER_GAME. With -Safe: src/game/QuestFilter.h's SAFE (the quests the host's sQuests = safe
 # shares, by the rule there; the quests in ALLOW_OUTCOMES in tools/questscan.cs pass it with stages that turn a faction
@@ -104,7 +107,7 @@
 # decision inputs and verdicts (the calls it reaches with the forms they touch, unordered; the verdicts), written to
 # tests/data/QuestVerdicts.txt (or -Out). FactScan in tools/questscan.cs says what is recorded.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
-	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$Goals, [switch]$WorkshopObjectives, [switch]$Imods,
+	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Holds, [switch]$HoldRows, [switch]$Harms, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$Goals, [switch]$WorkshopObjectives, [switch]$Imods,
 	[switch]$Facts, [switch]$Verdicts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
@@ -144,6 +147,9 @@ if ($Globals) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); 
 if ($StoryEvents) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [StoryEventScan]::Run($radiants, (Join-Path $PSScriptRoot '..\common\AttackBook.h'), ($Quests -join '|')); return }
 if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $Goals -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
 if ($Safe -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $Goals -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
+if ($Holds) { [HoldScan]::Run($Data); return }
+if ($HoldRows) { [HoldScan]::Rows($Data); return }
+if ($Harms) { [HarmScan]::Run($Data); return }
 if ($Own) { [RuleScan]::OwnStages($Data); return }
 if ($Hostile) { [HostileScan]::Run($Data); return }
 if ($HostileActors) { [ActorScan]::Run($Data); return }

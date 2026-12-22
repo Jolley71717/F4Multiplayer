@@ -1,0 +1,127 @@
+# A friend's gun shows its beam or tracer for every shot, whatever is on the gun. Guns that burn, bleed or freeze what they
+# hit showed none. The friend stands a few steps off and shoots at you, so the lane also says that no shot of theirs hits you:
+# no hit counted, no health lost. Nothing is pressed. About three minutes.
+#   tools\fastlane.ps1 friend-guns
+# Stand anywhere in a save, unhurt, with nobody hostile about. The last step fires an automatic laser rifle as fast as the game
+# says that gun fires (dev `proj`, shotsPerSecond).
+title a friend's gun shows its beam for every shot, with an effect on it or without, and hits nobody here
+
+step plain-laser
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 0009983B --shoot-rate 4 --shoot-mods 0012ECED,00091FB5,00091FB7,001877FA,0004F21D
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=false' -- a plain laser rifle
+dev equipped $P
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+dev flags 00000014
+stop bot:friend
+wait 4
+
+step plain-10mm
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 00004822 --shoot-rate 4 --shoot-mods 00091FC4,000D2A93,000231AB,00148409,00091FC2,0004F21D
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=false' -- a plain 10mm
+dev equipped $P
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+dev flags 00000014
+stop bot:friend
+wait 4
+
+step burning-laser
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 0009983B --shoot-rate 4 --shoot-mods 001877F2,00091FB5,00091FB7,001877FA,0004F21D
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=true' -- a laser rifle that sets on fire (Beta Wave Tuner)
+dev equipped $P
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+dev flags 00000014
+stop bot:friend
+wait 4
+
+step wounding-laser
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 0009983B --shoot-rate 4 --shoot-mods 0012ECED,00091FB5,00091FB7,001877FA,0004F21D,001E7C20
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=true' -- a Wounding laser rifle
+dev equipped $P
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+dev flags 00000014
+stop bot:friend
+wait 4
+
+step freezing-10mm
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 00004822 --shoot-rate 4 --shoot-mods 00091FC4,000D2A93,000231AB,00148409,00091FC2,0004F21D,001F5479
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=true' -- a Freezing 10mm
+dev equipped $P
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+dev flags 00000014
+stop bot:friend
+wait 4
+
+step freezing-minigun
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 0001F669 --shoot-rate 10 --shoot-mods 00121D53,00188A05,0004F21D,001F5479
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=true' -- a Freezing minigun, whose every fourth bullet is a tracer
+dev equipped $P
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+dev flags 00000014
+stop bot:friend
+wait 4
+
+step automatic-rate
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 0009983B --shoot-rate 2 --shoot-mods 0012ECED,000997C9,00091FB7,001877FA,0004F21D
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 12
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+set RATE 'proj $P' 'shotsPerSecond=([0-9.]+)'
+stop bot:friend
+wait 4
+bot friend --radius 150 --shoot-in 1 --shoot 0009983B --shoot-rate $RATE --shoot-mods 0012ECED,000997C9,00091FB7,001877FA,0004F21D
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 8
+dev net status
+wait 14
+dev net status
+expect reply 'trailsHeldGun=0 ' -- no shot without its beam
+stop bot:friend
