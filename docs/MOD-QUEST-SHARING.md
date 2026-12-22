@@ -91,7 +91,7 @@ than one reference in its place has. A guard's position or a patrol marker fits 
 everyone gets that set, those who join later too. The session's file keeps it, so one who joins after the server was restarted
 gets those picks, whatever the quest holds by then.
 
-**A quest the game won't start** is tried six times, 5 s apart, and then left alone. The next time a script here starts it, it
+**A quest the game won't start** is tried six times, 10 s apart, and then left alone. The next time a script here starts it, it
 is tried again. Another game's picks for it, or a load, begin it anew as well.
 
 **Two who start it at once make one start.** A script's start of such a quest is held in every game, the player's own play
