@@ -69,7 +69,7 @@ their stages.
 | turns a faction on the player | set at once | waits until none of that faction is near. Never skipped | the same |
 | its script waits | the next stage of the quest waits until the script has ended, 60 s at most | the same | the same |
 | takes caps | set, with the payment left out: the one who did it pays | the same | the same |
-| can't be read | set as a plain one, and logged with the reason | the same | set, with whatever moves the player or takes their controls or screen left out. They are told once for the quest |
+| can't be read | set as a plain one, and logged with the reason | the same | set, with whatever moves the player or takes their controls or screen left out. They are told once for the whole catch-up, with the number of quests |
 
 A scene or a line can move the player too, with no stage. The doer's game sees its own script call and names the scene or
 line that made it. It tells the others at once (they are warned), and again when the doer has landed (they are brought
@@ -104,7 +104,9 @@ across the map may never see it, so they keep them.
 
 "Left out" means the stage's script runs, but its calls that move the player, fade or tint the screen or take the controls are
 dropped, as a caught-up stage's achievement already is. They are listed once, for the judging and for the hooks alike
-(`common/PlayerCalls.h`). It holds for as long as the script runs, however long it waits, and over a save. The game says when a
+(`common/PlayerCalls.h`). A call that gives something back is never left out: a fade in, `SetPlayerAIDriven(False)`, `EnablePlayerControls`, an
+effect removed. `PopTo` and `ApplyCrossFade` take one effect off and put another on, so the first half is done all the same. It
+holds for as long as the script runs, however long it waits, and over a save. The game says when a
 stage's script has ended (its stage item events, +683860 and +682A80), so nothing is guessed from the script's own waits. A
 stage can have several entries, each with its own conditions and script. Each is followed by itself, since the game tells only
 the end of one whose conditions fail. The

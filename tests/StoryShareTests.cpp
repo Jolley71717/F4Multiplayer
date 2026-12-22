@@ -362,6 +362,24 @@ TEST("story rules: a live move held longer than a stage counts as live is still 
 	}
 }
 
+TEST("story rules: a catch-up tells of the quests it couldn't read in full in one line, once it is through")
+{
+	Unread unread;
+	CHECK(!unread.Due(false, T0));
+	for (std::uint32_t k = 0; k < 95; ++k) {
+		unread.Add(0x07000800 + k % 12, T0 + 1s * k);
+		CHECK(!unread.Due(true, T0 + 1s * k));
+	}
+	CHECK(!unread.Due(true, T0 + 200s));  // stages still wait
+	CHECK(unread.Due(false, T0 + 201s) == 12u);
+	unread.Add(0x07000900, T0 + 202s);
+	CHECK(!unread.Due(false, T0 + 900s));  // once
+	unread.Clear();
+	unread.Add(0x07000900, T0 + 1000s);
+	CHECK(!unread.Due(true, T0 + 1299s));
+	CHECK(unread.Due(true, T0 + 1300s) == 1u);  // one held stage doesn't hold it for good
+}
+
 TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and Survival don't")
 {
 	CHECK(HoldOf({}) == Hold::kNone);  // no field for them at all

@@ -930,7 +930,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "story.shares", { { "n", 5 } }, "Stories of quest mods you share with the host: 5" },
 		{ "story.differs", { { "mod", "Big.esm" } }, "Big.esm differs from the host's: its quests are not shared with you" },
 		{ "story.lacks", { { "n", 5 } }, "Quests of mods you don't have, which the host shares: 5" },
-		{ "story.unread", { { "quest", "Vault 88" } }, "Vault 88: part of it could not be read, so its moves and screen effects are left out as you catch up" },
+		{ "story.unread", { { "n", 3 } }, "Quests that could not be read in full: 3. Their moves and screen effects are left out as you catch up" },
 		{ "menu.share_mod_quests", {}, "[beta] Quest mods' stories" },
 		{ "menu.share_mod_quests_what", {}, "experimental: Vault 88's quests and the stories of quest mods everyone has are shared too (host's setting, from the next session hosted)" },
 		{ "menu.option_now", { { "option", "45 s" } }, "45 s (now)" },

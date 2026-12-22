@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -189,6 +190,40 @@ namespace StoryRules
 
 	private:
 		std::map<std::uint64_t, Live> stages;
+	};
+
+	// The quests with a stage that couldn't be read in full, set here in a catch-up: told in one line for all of it, once no new
+	// one has come for a while. The log names each stage.
+	class Unread
+	{
+	public:
+		static constexpr seconds QUIET{ 20 };
+		static constexpr seconds LONGEST{ 300 };  // a catch-up that waits for something goes on for as long as it likes
+
+		void Add(std::uint32_t a_quest, Clock::time_point a_now)
+		{
+			if (!told && quests.insert(a_quest).second) {
+				last = a_now;
+				first = first.value_or(a_now);
+			}
+		}
+
+		// a_waiting: stages of the catch-up are still to be set here. How many quests to tell of now, once.
+		std::optional<std::size_t> Due(bool a_waiting, Clock::time_point a_now)
+		{
+			if (told || !first || a_now - last < QUIET || (a_waiting && a_now - *first < LONGEST)) {
+				return std::nullopt;
+			}
+			told = true;
+			return quests.size();
+		}
+		void Clear() { *this = {}; }
+
+	private:
+		std::set<std::uint32_t>          quests;
+		std::optional<Clock::time_point> first;
+		Clock::time_point                last{};
+		bool                             told = false;
 	};
 
 	enum class Verdict : std::uint8_t

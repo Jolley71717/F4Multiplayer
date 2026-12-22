@@ -7,6 +7,8 @@
 #include "game/Slices.h"
 #include "game/StoryRuns.h"
 
+#include <format>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -259,6 +261,43 @@ TEST("player calls: one list for the classifier and the hooks, and the first fou
 	for (std::size_t k = 0; k < PlayerCalls::NEEDED; ++k) {
 		CHECK(PlayerCalls::CALLS[k].kind != PlayerCalls::Kind::kAsks);
 	}
+}
+
+TEST("player calls: what takes the player's screen or controls counts, and the call that gives them back never does")
+{
+	using namespace PlayerCalls;
+	struct Pair
+	{
+		std::string_view                 name;
+		bool                             global;
+		std::vector<std::optional<bool>> args;
+	};
+	const auto left = [](const Pair& a_call) {
+		const auto call = Find(a_call.name, a_call.global);
+		return call && Counts(*call, a_call.args);
+	};
+	const std::vector<std::optional<bool>> controls(11, false);
+	auto                                   fighting = controls;
+	fighting[1] = true;
+	const std::vector<std::pair<Pair, Pair>> pairs{
+		{ { "FadeOutGame", true, { true, true, true } }, { "FadeOutGame", true, { false, true, false } } },
+		{ { "SetPlayerAIDriven", true, { true } }, { "SetPlayerAIDriven", true, { false } } },
+		{ { "SetRestrained", false, { true } }, { "SetRestrained", false, { false } } },
+		{ { "EnableMovement", false, { false } }, { "EnableMovement", false, { true } } },
+		{ { "DisablePlayerControls", false, { true, true } }, { "EnablePlayerControls", false, { true, true } } },
+		{ { "DisablePlayerControls", false, fighting }, { "DisablePlayerControls", false, controls } },  // all false: it takes nothing
+		{ { "DisablePlayerControls", false, {} }, { "Delete", false, {} } },                             // the layer itself
+		{ { "Apply", false, {} }, { "Remove", false, {} } },
+		{ { "ApplyCrossFade", false, {} }, { "RemoveCrossFade", true, {} } },
+	};
+	for (const auto& [takes, gives] : pairs) {
+		if (!left(takes) || left(gives)) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} and {}", takes.name, gives.name));
+		}
+	}
+	// Two do both in one call: what they take off is taken off all the same.
+	CHECK(Find("PopTo", false)->back == GivesBack::kItself);
+	CHECK(Find("ApplyCrossFade", false)->back == GivesBack::kCrossFade);
 }
 
 TEST("quest filter: a live quest's flags are read as its record's: running says nothing of how it starts")
