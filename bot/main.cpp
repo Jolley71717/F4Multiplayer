@@ -5,6 +5,8 @@
 //           [--pitch DEGREES]  (aims up (+) or down (-))
 //           [--shoot WEAPONHEX]  (holds the weapon out and reports shots; with --own, the NPC's)
 //           [--status-health PERCENT] [--ping 1] [--xp N]  [--time HOUR --weather HEX [--time-step HOURS]]  (health in the status sent after joining, an "over here", a kill XP report)
+//           [--quest QUESTHEX:STAGE [--quest QUESTHEX:STAGE ...] [--quest-gap SECONDS]]  (reports these quest stages once
+//                               welcomed, in this order, 5 seconds or the gap apart; QuestArgs.h)
 //           [--quest-done QUESTHEX]  (reports completing this quest once welcomed)
 //           [--downed 1] [--revive PLAYERID]  (status says the bot is down; helps that player up once welcomed)
 //           [--voice-echo 1]  (sends every piece of voice it hears back as its own)
@@ -45,6 +47,7 @@
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
+#include "QuestArgs.h"
 #include "Replay.h"
 
 #include <charconv>
@@ -171,7 +174,7 @@ int main(int argc, char* argv[])
 	std::uint32_t healthRef = 0;  // report this actor's health as healthValue once welcomed
 	std::uint32_t pickupRef = 0;      // report picking up this world item once welcomed
 	Protocol::RefState doorState;     // report this door state once welcomed (refId 0 = none)
-	Protocol::QuestStage questStage;  // report this quest stage once welcomed (quest 0 = none)
+	QuestArgs::Schedule questStages;  // --quest: the stages to report once welcomed, a gap apart (QuestArgs.h)
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -248,9 +251,18 @@ int main(int argc, char* argv[])
 		} else if (key == "--pitch") {
 			ok = ParseNumber(value, pitch);
 		} else if (key == "--quest") {
-			// quest:stage, hex:decimal
-			const auto colon = value.find(':');
-			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), questStage.quest, 16) && ParseNumber(value.substr(colon + 1), questStage.stage);
+			// quest:stage, hex:decimal; each one given is reported after the one before it
+			const auto stage = QuestArgs::ParseStage(value);
+			ok = stage.has_value();
+			if (stage) {
+				questStages.Add(*stage);
+			}
+		} else if (key == "--quest-gap") {
+			const auto gap = QuestArgs::ParseGap(value);
+			ok = gap.has_value();
+			if (gap) {
+				questStages.SetGap(*gap);
+			}
 		} else if (key == "--talk") {
 			ok = ParseNumber(value, talkRef, 16);
 		} else if (key == "--say") {
@@ -443,6 +455,13 @@ int main(int argc, char* argv[])
 			}
 		}
 	};
+	// The quest stage due now, if any (--quest)
+	const auto reportQuestStage = [&](Clock::time_point a_now) {
+		if (const auto stage = questStages.Take(a_now)) {
+			std::cout << std::format("reporting quest stage {:08X} {}", stage->quest, stage->stage) << std::endl;
+			Net::Send(peer, Protocol::Encode(*stage, Protocol::MessageType::kReportQuestStage), true);
+		}
+	};
 	const auto start = Clock::now();
 	auto       nextSend = start;
 	auto       nextVoice = start;
@@ -519,10 +538,8 @@ int main(int argc, char* argv[])
 							if (questDone) {
 								Net::Send(peer, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
 							}
-							if (questStage.quest) {
-								std::cout << "reporting quest stage\n";
-								Net::Send(peer, Protocol::Encode(questStage, Protocol::MessageType::kReportQuestStage), true);
-							}
+							questStages.Begin(Clock::now());
+							reportQuestStage(Clock::now());
 							if (ownRef) {
 								std::cout << "claiming npc\n";
 								Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { ownRef, Protocol::ClaimReason::kCompanion } }), true);
@@ -841,6 +858,11 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
 				std::cout << std::format("pressed built: player {} ref {:08X} want {}", due.say.builder, due.say.refId, static_cast<int>(due.say.want)) << std::endl;
 			}
+		}
+
+		// --quest: the stages after the first, each a gap after the one before it
+		if (welcomed) {
+			reportQuestStage(now);
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change
