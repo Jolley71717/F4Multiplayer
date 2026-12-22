@@ -131,6 +131,8 @@ namespace WorldSync
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
 	void ApplyContainerChange(const Protocol::IndexedContainerChange& a_change);
+	// How many of each item the session has in a built piece machines moved things in (LootSync::Loot::Contents). Main thread.
+	void ApplyBuiltContents(const Protocol::BuiltContents& a_contents);
 	// Any thread (the container menu's show, on the UI's): our player opened a_container's menu. The other players' changes
 	// waiting for it go in on the main thread's next frame, as when it loads (LootSync::Loot::Opened), not at the slow
 	// sweep's turn: a chest our game held without its inventory makes its roll as it is opened.
@@ -163,11 +165,26 @@ namespace WorldSync
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// container a player built among them is undone the same way, as it never went. Main thread.
 	void Unsent(std::span<const std::uint8_t> a_packet);
+	// A packet goes to the server, as our game numbers it: the loot counts its container changes. Main thread.
+	void Sent(std::span<const std::uint8_t> a_packet);
+	// All our world's events so far have gone to the server. Main thread.
+	void AllSent();
 
 	// A put (a_count > 0) or a take (< 0) of ours at a workbench shared storage watches that the container watcher didn't
 	// see (Storage made it as one of its own changes: a build taken back returns what the workbench gave it, and takes out
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
+
+	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
+	// a machine's: nothing of it is reported (MachineShare.h).
+	class OwnContainerWork
+	{
+	public:
+		OwnContainerWork();
+		~OwnContainerWork();
+		OwnContainerWork(const OwnContainerWork&) = delete;
+		OwnContainerWork& operator=(const OwnContainerWork&) = delete;
+	};
 
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();

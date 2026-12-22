@@ -335,7 +335,7 @@ TEST("cross: a reload's request for the world is answered in a second its player
 	s.Settle();
 
 	for (std::uint32_t i = 0; i < 600; ++i) {
-		bob.Raw(Protocol::Encode(Protocol::RefPickedUp{ 0x00B10000 + i }, MT::kReportPickup));
+		bob.Raw(Protocol::Encode(Protocol::RefState{ 0x00B10000 + i, Protocol::RefState::kYes, Protocol::RefState::kNo }, MT::kReportRefState));  // doors opened: each counts as an event
 	}
 	bob.LoadGame(save);
 	s.Settle();
