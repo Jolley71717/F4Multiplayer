@@ -78,7 +78,6 @@ set VOWN vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})' -- th
 waitfor vm 'RadiantSync: .* of 0100AF51 .*alias 80 forced onto our copy' 150 -- the host's bird has flown in, and the friend's alias takes the copy of it
 wait 5 -- a second ask, when the alias still names the friend's own deleted one, comes 2 s after the first
 set VBIRD vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
-run repro/vm-look.sh $VBIRD friend-sees-the-bird $HBIRD -- a picture for a person, judged by nobody here
 dc vm sharewhy $VBIRD
 expect reply 'copyOf=[0-9A-F]*[1-9A-F]' -- the friend's Vertibird alias holds its copy of the host's bird, not its own
 expect differ VOWN VBIRD -- the friend's alias changed birds
@@ -92,6 +91,8 @@ expect reply 'followedActors=[1-9]' -- the friend's game follows the host's acto
 until host 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*15(,| )' 30 -- the host's flight scene set 15 (its passengers enabled)
 wait 3
 enduntil
+# last: the burst takes half a minute, in which the job can end and the bird fly off, and the reads above failed after it (2026-12-21)
+run repro/vm-look.sh $VBIRD friend-sees-the-bird $HBIRD -- a picture for a person, judged by nobody here
 report vm 'made by our game for 0100AF51'
 
 # ---- 4. the robots' end: the 40 held in the friend's game and set without its script, the 200 once in each ----------------------

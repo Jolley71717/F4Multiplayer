@@ -152,6 +152,8 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Attacks | Your own | Each game runs its own. |
 | Crafting stations | Partly | A chemistry, cooking, armor or weapons station uses the junk of the settlement it stands in, in your game. |
 | Conveyor belts | Partly | They run or stop as their builder's game says. What rides on them isn't shared. |
+| Machines (builders, hoppers, storage) | Partly | The game of whoever built one runs it. Friends can put materials in, see what it used, take what it caught in storage, and see it work. Weapons and armor it makes, and what lies on belts, stay in the builder's game. |
+| Elevators you build | Partly | A friend's button press calls it, and it moves in every game. |
 | Building done before the session | Your own | A guest's earlier building stays out of the host's world unless the host turns on `bShareGuestBuilds`. |
 | Dedicated server | Not yet | No shared workshop: everyone builds their own pieces, and attacks are each player's own. |
 
@@ -199,7 +201,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Nuka-World raider jobs | Not yet | The cache jobs, the rival-boss jobs and settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
 | Automatron's Mechanist lair and track system doors | Not yet | They open and close in each game on their own. |
-| Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Conveyor belts run as their builder's game says, but what rides on them isn't shared, and Contraptions' baseball pitcher isn't either. |
+| Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Machines, elevators and conveyor belts run in their builder's game and show in the others, but what rides on belts isn't shared, and Contraptions' baseball pitcher isn't either. |
 | Mods only one player has | Not yet | What comes from a mod only one of you has (an NPC, an item, a quest, a piece) is left out in the other games. The F1 menu's *Compare mods* page names the mods that differ. |
 
 Something here wrong, or missing? [Report a bug](https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml)

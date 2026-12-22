@@ -346,3 +346,12 @@ TEST("built use: the mirror keeps at most MAX_MIRRORED pieces, forgets one, and 
 	small.Clear();
 	CHECK(small.Size() == 0u);
 }
+
+TEST("built use: a press on a part never sets or presses the piece itself")
+{
+	for (const auto use : { BuiltUse::Use::kNone, BuiltUse::Use::kPress, BuiltUse::Use::kState, BuiltUse::Use::kOwn, BuiltUse::Use::kElsewhere }) {
+		CHECK(BuiltUse::Decide(use, Protocol::BuiltWant::kPart, true) == BuiltUse::Replay::kRefuse);
+	}
+	// An elevator's button only sends its elevator, so a friend's stand-in may press it.
+	CHECK(!BuiltUse::ForPresser(false, std::vector<std::string_view>{ "DLC05:DLC05WorkshopElevatorButtonScript" }));
+}
