@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <optional>
 
 namespace
@@ -25,7 +26,10 @@ namespace
 	constexpr std::uint32_t SANCTUARY = 0x0002'50FE;
 	constexpr std::uint32_t RED_ROCKET = 0x0005'4BAE;
 	constexpr std::uint32_t BED_PERCENT = 0x000A'190D;
+	constexpr std::uint32_t BED_COUNT = 0x0005'FD8D;
 	constexpr float         BEDS_WANTED = 5.0f;  // Min01BedTotal
+
+	constexpr GoalCounts::Script BEDS{ BED_COUNT, 0.0f, BEDS_WANTED };
 
 	// One player's game at Sanctuary's beds goal: its own workbench, the goal's globals, and its done stage.
 	struct Game
@@ -44,7 +48,7 @@ namespace
 			if (diff == 0.0f) {
 				return;
 			}
-			percent = (std::min)(own * 100.0f / BEDS_WANTED, 100.0f);
+			percent = (std::min)(own / BEDS_WANTED * 100.0f, 100.0f);
 			count += diff;
 			++shown;
 			if (count >= BEDS_WANTED) {
@@ -52,19 +56,25 @@ namespace
 			}
 		}
 
+		auto Reads()
+		{
+			return [this](std::uint32_t a_global) { return std::optional{ a_global == BED_COUNT ? count : percent }; };
+		}
+
+		auto Writes()
+		{
+			return [this](std::uint32_t, float a_value) { percent = a_value; };
+		}
+
 		void Look(std::optional<float> a_count)
 		{
 			const auto want = a_count && !done ? std::optional{ GoalCounts::Percent(*a_count, 0.0f, BEDS_WANTED) } : std::nullopt;
-			const auto step = book.Look(BED_PERCENT, percent, want, done);
-			if (step.write) {
-				percent = *step.write;
-			}
-			shown += step.say;
+			shown += book.Look(BED_PERCENT, BEDS, want, done, Reads(), Writes()).say;
 		}
 
 		std::size_t PutBack()
 		{
-			return book.PutBack([&](std::uint32_t) { return std::optional{ percent }; }, [&](std::uint32_t, float a_value) { percent = a_value; });
+			return book.PutBack(Reads(), Writes());
 		}
 	};
 
@@ -105,7 +115,7 @@ TEST("settlement goals: at the host's settlement three players read the same per
 	CHECK(friends[0].percent == 0.0f);  // the fault: 0% and 20% where the host reads 60%
 	CHECK(friends[1].percent == 20.0f);
 	look();
-	CHECK(host.percent == 60.0f);
+	CHECK(std::abs(host.percent - 60.0f) < 0.001f);  // the script's own, not rounded
 	CHECK(friends[0].percent == 60.0f);
 	CHECK(friends[1].percent == 60.0f);
 	CHECK(friends[0].shown == 1u);
@@ -270,4 +280,107 @@ TEST("settlement goals: a goal the session's count met with no game setting its 
 	CHECK(reached.Ask(BED_PERCENT, true, t1 + GoalCounts::GRACE + GoalCounts::RETRY));
 	CHECK(reached.Ask(BED_PERCENT, true, t1 + GoalCounts::GRACE + 2 * GoalCounts::RETRY));
 	CHECK(!reached.Ask(BED_PERCENT, true, t1 + 1h));
+}
+
+TEST("settlement goals: a player's own beds that come up to the session's count are in their save, though the percent never changed")
+{
+	// The host has four beds. One friend builds up to four of their own, the other stays at one.
+	const auto          figures = std::optional{ HostHas(SANCTUARY, 4) };
+	std::array<Game, 2> friends;
+	const auto          look = [&] {
+		for (auto& game : friends) {
+			game.Look(GoalCounts::Count(ResourceMirror::kBeds, figures, true, game.own, Values{}));
+		}
+	};
+	for (auto& game : friends) {
+		game.own = 1.0f;
+		game.WorkshopEvent();
+	}
+	look();
+	CHECK(friends[0].percent == 80.0f);
+	CHECK(friends[1].percent == 80.0f);
+	friends[0].own = 4.0f;
+	friends[0].WorkshopEvent();
+	CHECK(friends[0].percent == 80.0f);  // the script set the very percent on loan
+	look();
+	CHECK(friends[0].PutBack() == 1u);
+	CHECK(friends[1].PutBack() == 1u);
+	CHECK(friends[0].percent == 80.0f);  // the fault: 20, which the script never puts right, its count having moved already
+	CHECK(friends[1].percent == 20.0f);
+
+	// The same with no look between the script and the save.
+	Game game;
+	game.own = 1.0f;
+	game.WorkshopEvent();
+	game.Look(4.0f);
+	game.own = 4.0f;
+	game.WorkshopEvent();
+	CHECK(game.PutBack() == 1u);
+	CHECK(game.percent == 80.0f);
+
+	// And when the settlement's figures go.
+	game.Look(2.0f);
+	CHECK(game.percent == 40.0f);
+	game.own = 2.0f;
+	game.WorkshopEvent();
+	game.Look(std::nullopt);
+	CHECK(game.percent == 40.0f);
+}
+
+TEST("settlement goals: a percent the script set itself is kept as it was, not worked out again")
+{
+	// A look falls between the script's percent and its count, and the rating holds a half (a crop's food).
+	Game game;
+	game.Look(4.0f);
+	CHECK(game.percent == 80.0f);
+	game.percent = 50.0f;  // 2.5 of 5
+	game.Look(4.0f);
+	game.count = 2.0f;
+	game.Look(4.0f);
+	CHECK(game.percent == 80.0f);
+	CHECK(game.PutBack() == 1u);
+	CHECK(game.percent == 50.0f);
+
+	// A quest that starts at 0% with a count already (the Minutemen's own jobs): no count of its own moved, so 0 it stays.
+	Game begun;
+	begun.count = 2.0f;
+	begun.Look(4.0f);
+	CHECK(begun.percent == 80.0f);
+	CHECK(begun.PutBack() == 1u);
+	CHECK(begun.percent == 0.0f);
+}
+
+TEST("settlement goals: a load's own thread puts the percents back before or after a look, never in the middle of one")
+{
+	Game              game;
+	std::future<void> load;
+	bool              cameBetween = false;
+	const auto        write = [&](std::uint32_t, float a_value) {
+		game.percent = a_value;
+		load = std::async(std::launch::async, [&] {
+			game.PutBack();
+			(void)game.book.Lent();
+		});
+		cameBetween = load.wait_for(200ms) == std::future_status::ready;
+	};
+	const auto step = game.book.Look(BED_PERCENT, BEDS, 60.0f, false, game.Reads(), write);
+	load.get();
+	CHECK(step.wrote == 60.0f);
+	CHECK(!cameBetween);
+	CHECK(game.percent == 0.0f);  // the look first, then the game's own back
+	CHECK(game.book.Lent() == 0u);
+
+	// A look that comes once the load has begun reads nothing, and so puts nothing on again.
+	const auto none = game.book.Look(BED_PERCENT, BEDS, 60.0f, false, [](std::uint32_t) { return std::optional<float>{}; }, game.Writes());
+	CHECK(!none.wrote);
+	CHECK(game.percent == 0.0f);
+	CHECK(game.book.Lent() == 0u);
+}
+
+TEST("settlement goals: a goal whose script names no done stage is left alone")
+{
+	CHECK(GoalCounts::HasDoneStage(1010));  // Min01's beds
+	CHECK(!GoalCounts::HasDoneStage(0));    // what a struct reads for a stage left out
+	CHECK(!GoalCounts::HasDoneStage(-1));
+	CHECK(!GoalCounts::HasDoneStage(0x1'0000));
 }

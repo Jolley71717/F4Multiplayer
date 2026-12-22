@@ -6,12 +6,14 @@
 #include "game/QuestStageLayout.h"
 #include "game/RadiantSync.h"
 #include "game/SaveGuard.h"
+#include "game/SaveLoadHold.h"
 #include "game/StageLog.h"
 #include "game/WorkshopObjectives.h"
 #include "game/WorkshopResources.h"
 #include "game/WorkshopSync.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -50,6 +52,7 @@ namespace SettlementGoals
 			std::int32_t   rating = 0;
 			std::int32_t   startingCount = 0;
 			bool           useBase = false;
+			RE::TESGlobal* count = nullptr;  // the script's own count: read, never written
 			RE::TESGlobal* target = nullptr;
 			RE::TESGlobal* percent = nullptr;
 			Variable       percentObject;  // the global's own script object, for the call that takes it
@@ -66,7 +69,7 @@ namespace SettlementGoals
 		std::unordered_set<std::uint32_t> named;      // goals said in the log
 		Clock::time_point                 nextLook{};
 		std::uint32_t                     written = 0;
-		std::uint32_t                     putBack = 0;
+		std::atomic<std::uint32_t>        putBack = 0;  // on a load's own thread too (BeforeSaveOrLoad), as the book is, which has its own lock
 		std::uint32_t                     stagesAsked = 0;
 
 		RE::TESGlobal* GlobalOf(const Variable* a_var)
@@ -154,17 +157,18 @@ namespace SettlementGoals
 						continue;
 					}
 					Goal goal;
+					goal.count = GlobalOf(Papyrus::Field(*row, "currentCount"));
 					goal.target = GlobalOf(Papyrus::Field(*row, "maxCount"));
 					const auto percent = Papyrus::Field(*row, "percentComplete");
 					goal.percent = GlobalOf(percent);
-					if (!goal.target || !goal.percent) {
-						continue;  // not counted, or no percent to show
+					goal.doneStage = IntOf(*row, "doneStage");
+					if (!goal.count || !goal.target || !goal.percent || !GoalCounts::HasDoneStage(goal.doneStage)) {
+						continue;  // not counted, no percent to show, or no stage that says it is met
 					}
 					goal.quest = &a_quest;
 					goal.script = script;
 					goal.index = IntOf(*row, "index");
 					goal.startStage = IntOf(*row, "startStage");
-					goal.doneStage = IntOf(*row, "doneStage");
 					goal.rating = IntOf(*row, "ratingIndex");
 					goal.startingCount = IntOf(*row, "startingCount");
 					goal.useBase = BoolOf(*row, "useBaseValue");
@@ -264,18 +268,29 @@ namespace SettlementGoals
 			});
 		}
 
+		std::optional<float> ReadGlobal(std::uint32_t a_global)
+		{
+			const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>(a_global);
+			return global ? std::optional{ global->value } : std::nullopt;
+		}
+
+		void WriteGlobal(std::uint32_t a_global, float a_value)
+		{
+			if (const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>(a_global)) {
+				global->value = a_value;
+			}
+		}
+
+		// A look's read of a global: none once a save or load has begun. A frame that began before a load and is still at work must
+		// not put a percent on again once the load's thread has put them back (the hold begins before that, main.cpp).
+		std::optional<float> ReadUnlessHeld(std::uint32_t a_global)
+		{
+			return SaveLoadHold::Global().Held(Clock::now()) ? std::nullopt : ReadGlobal(a_global);
+		}
+
 		void PutAllBack(std::string_view a_why)
 		{
-			const auto back = book.PutBack(
-				[](std::uint32_t a_global) {
-					const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>(a_global);
-					return global ? std::optional{ global->value } : std::nullopt;
-				},
-				[](std::uint32_t a_global, float a_value) {
-					if (const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>(a_global)) {
-						global->value = a_value;
-					}
-				});
+			const auto back = book.PutBack(ReadGlobal, WriteGlobal);
 			if (back > 0) {
 				putBack += static_cast<std::uint32_t>(back);
 				REX::INFO("SettlementGoals: {}: this game's own percent back on {} settlement goals", a_why, back);
@@ -306,6 +321,9 @@ namespace SettlementGoals
 		nextLook = now + LOOK_EVERY;
 		std::unordered_set<std::uint32_t> seen;  // a percent global two goals share is the first one's
 		for (const auto& goal : RunningGoals()) {
+			if (SaveLoadHold::Global().Held(Clock::now())) {
+				return;  // a save or load began beside this frame
+			}
 			const auto id = goal.percent->GetFormID();
 			if (!seen.insert(id).second) {
 				continue;
@@ -318,17 +336,16 @@ namespace SettlementGoals
 				const auto count = started && !done ? SessionCount(goal) : std::nullopt;
 				const auto start = static_cast<float>(goal.startingCount);
 				const auto want = count ? std::optional{ GoalCounts::Percent(*count, start, goal.target->value) } : std::nullopt;
-				const auto had = goal.percent->value;
-				const auto step = book.Look(id, had, want, done);
-				if (step.write) {
-					goal.percent->value = *step.write;
+				const GoalCounts::Script script{ goal.count->GetFormID(), start, goal.target->value };
+				const auto step = book.Look(id, script, want, done, ReadUnlessHeld, WriteGlobal);
+				if (step.wrote) {
 					++written;
 					write = true;
 					say = step.say && Open(goal);
 					if (named.insert(id).second) {
 						const char* name = goal.quest->GetFullName();
 						REX::INFO("SettlementGoals: {:08X} '{}' objective {} reads {}% here now, not this game's own {}% ({})", goal.quest->GetFormID(), name ? name : "", goal.index,
-							*step.write, had, done ? "its goal is met" : WorkshopSync::HostFigures(goal.bench) ? "the host's count" : "friends' pieces with ours");
+							*step.wrote, step.had, done ? "its goal is met" : WorkshopSync::HostFigures(goal.bench) ? "the host's count" : "friends' pieces with ours");
 					}
 				}
 				// A radiant's stages are its run's owner's (RadiantSync): never asked for here.
@@ -378,15 +395,16 @@ namespace SettlementGoals
 
 	std::string Describe()
 	{
-		std::string out = std::format("goals: quests={} lent={} written={} putBack={} stagesAsked={}", with.size(), book.Lent(), written, putBack, stagesAsked);
+		std::string out = std::format("goals: quests={} lent={} written={} putBack={} stagesAsked={}", with.size(), book.Lent(), written, putBack.load(), stagesAsked);
 		for (const auto& goal : RunningGoals()) {
 			const auto count = SessionCount(goal);
 			const auto kind = GoalCounts::KindOf(goal.rating);
 			const auto own = kind ? OwnRating(goal, *kind) : std::nullopt;
 			const auto plugin = pluginValues.find(goal.target->GetFormID());
-			out += std::format("; {:08X} objective={} bench={:08X} rating={} started={} done={} open={} percent={} target={} fixed={} own={} session={}", goal.quest->GetFormID(), goal.index,
-				goal.bench, goal.rating, QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.startStage)),
-				QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.doneStage)), Open(goal), goal.percent->value, goal.target->value,
+			out += std::format("; {:08X} objective={} bench={:08X} rating={} started={} done={} open={} percent={} ownPercent={} count={} target={} fixed={} own={} session={}",
+				goal.quest->GetFormID(), goal.index, goal.bench, goal.rating, QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.startStage)),
+				QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.doneStage)), Open(goal), goal.percent->value,
+				book.Own(goal.percent->GetFormID()).value_or(goal.percent->value), goal.count->value, goal.target->value,
 				plugin != pluginValues.end() && plugin->second == goal.target->value, own ? std::format("{}", *own) : "none", count ? std::format("{}", *count) : "none");
 		}
 		return out;

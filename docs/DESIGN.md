@@ -8583,13 +8583,18 @@ once it is met. Before that each game showed its own count, so at the host's San
 - The game's own percent goes back before every save, when the link drops or the session ends, and when the settlement's
   figures go. A goal already met keeps its 100, as it keeps its stage. A quest's saved text can still hold the session's
   percent, so the text is brought up to date once after each load (`Quest.UpdateCurrentInstanceGlobal`).
+- The script can set the very percent on loan (its own beds come up to the session's count). The count global tells that: when it
+  has moved, the game's own percent is worked out from it by the script's own formula before it goes back.
+- The put-back before a load can run on the load's own thread beside a late frame, so one lock covers each look and its write,
+  and no look writes once a save or load has begun (`SaveLoadHold`).
 
 The goals are read from the running quests' own scripts (a `WorkshopObjectives` array of the game's structs, the workbench by
-the `Alias_Workshop` or `Workshop` property), so another mod's quest is one too. Limits: a goal whose target is worked out
+the `Alias_Workshop` or `Workshop` property), so another mod's quest is one too. A goal that names no done stage is left alone:
+the script's struct reads 0 for a missing one, and none of the game's own goals has stage 0. Limits: a goal whose target is worked out
 in play from the game's own settlement (the Minutemen's food, water and power jobs, told by a target that isn't the
 plugin's) keeps each game's own percent at the host's settlement, since the host's target isn't told. The happiness of
 Nuka-World's outposts isn't a count of pieces and shows no percent. A game whose own save has enough pieces at the host's settlement still
-meets the goal for everyone. Dev command `goals`. Not tested in a game yet.
+meets the goal for everyone. Dev command `goals`. The rig plan is tools/rig/plans/1106.plan. Not tested in a game yet.
 
 Trade-offs and limits:
 
