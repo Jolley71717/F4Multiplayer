@@ -70,6 +70,16 @@ namespace StoryPlanner
 	};
 
 	// A scene or a line of a quest, with what its own script does to the player.
+	// The verdict on a stage there was no time to read: whatever it may do, everyone is warned as for a move.
+	inline QuestClassifier::Verdict OutOfTime()
+	{
+		QuestClassifier::Verdict late;
+		late.unknown = true;
+		late.why = "out of time";
+		late.travels = "out of time";
+		return late;
+	}
+
 	struct Talk
 	{
 		Form                       form = 0;
@@ -294,6 +304,7 @@ namespace StoryPlanner
 			std::ranges::sort(stages);
 			stages.erase(std::ranges::unique(stages).begin(), stages.end());
 			const auto file = over ? StageRules::FileOf(quest.plugin) : std::nullopt;
+			std::size_t unlisted = 0;
 			for (const auto stage : stages) {
 				Protocol::StoryStage s;
 				s.stage = stage;
@@ -388,11 +399,18 @@ namespace StoryPlanner
 				}
 				if (verdict.unknown && !ruled) {
 					s.flags |= Protocol::StoryStage::kUnreadable;
-					note(std::format("{} stage {} can't be read in full, so it is shared as a plain one: {}", name, stage, verdict.why));
+					note(std::format("{} stage {} can't be read in full, so it is shared as a plain one, and its moves are left out for a friend who catches up: {}", name, stage, verdict.why));
 				}
-				if ((over || s.flags != 0 || s.waits != 0) && out.stages.size() < Protocol::MAX_STORY_STAGES) {
-					out.stages.push_back(std::move(s));
+				if (over || s.flags != 0 || s.waits != 0) {
+					if (out.stages.size() < Protocol::MAX_STORY_STAGES) {
+						out.stages.push_back(std::move(s));
+					} else {
+						++unlisted;
+					}
 				}
+			}
+			if (unlisted) {
+				note(std::format("{}: {} stages that need care are more than a plan holds ({}), so nobody is warned of the last {}", name, out.stages.size() + unlisted, Protocol::MAX_STORY_STAGES, unlisted));
 			}
 
 			for (const auto& talk : *a_in.talks) {

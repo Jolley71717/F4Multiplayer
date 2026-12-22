@@ -191,6 +191,7 @@ story.wait_memory = La missione dei tuoi amici prosegue: li raggiungerai una vol
 story.wait_talking = La missione dei tuoi amici prosegue: li raggiungerai alla fine di questa conversazione
 story.wait_seated = La missione dei tuoi amici prosegue: alzati per raggiungerli, o ti porterà con sé tra 30 s
 story.wait_menu = La missione dei tuoi amici prosegue: chiudi il menu per raggiungerli
+story.unread = {quest}: una parte non è stata letta, quindi i suoi spostamenti ed effetti a schermo vengono omessi mentre recuperi
 story.host_shares = Storie di mod di missioni condivise con i tuoi amici: {n}
 story.host_none = I tuoi plugin non hanno storie di mod di missioni da condividere
 story.shares = Storie di mod di missioni che condividi con l'host: {n}

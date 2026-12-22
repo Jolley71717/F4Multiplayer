@@ -427,4 +427,32 @@ namespace RE
 		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
 	};
 	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
+
+	// The event of a quest stage's entry run, script or not (its source +532C20, ID 2201862, fired by the item's Run
+	// +683860, ID 2208070; no RTTI name). Read by src/game/StoryNatives.cpp.
+	struct TESQuestStageItemRunEvent_F4MP
+	{
+		void*         callback;  // 00: the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script takes along, saved with its stack
+		std::uint32_t quest;     // 08
+		std::uint16_t stage;     // 0C
+		std::uint8_t  item;      // 0E
+		std::byte     pad0F;     // 0F
+	};
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, quest) == 0x08);
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, stage) == 0x0C);
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, item) == 0x0E);
+	static_assert(sizeof(TESQuestStageItemRunEvent_F4MP) == 0x10);
+
+	// TESQuestStageItemDoneEvent (its source +532CF0, ID 2201863): the entry's script ended or was stopped, or it has none
+	// (then before the event above). CommonLibF4 doesn't have it. Read by src/game/StoryNatives.cpp.
+	struct TESQuestStageItemDoneEvent
+	{
+		std::uint32_t quest;  // 00
+		std::uint16_t stage;  // 04
+		std::uint8_t  item;   // 06
+		std::byte     pad07;  // 07
+	};
+	static_assert(offsetof(TESQuestStageItemDoneEvent, stage) == 0x04);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, item) == 0x06);
+	static_assert(sizeof(TESQuestStageItemDoneEvent) == 0x08);
 }

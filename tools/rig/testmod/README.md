@@ -22,6 +22,8 @@ off again, load order included (`testmod.sh`).
 | 50 | puts a cat of the faction `F4MPTestFoes` beside the player for 40 s |
 | 60 | turns that faction on the player |
 | 70, 80 | two moves in a row: the Dugout Inn, then Vault 81 |
+| 90 | waits 12 to 14 s, takes the controls, holds the screen black, moves the player to the Dugout Inn, waits until it is loaded, sets 95 |
+| 95 | gives the screen and the controls back |
 | 100 | the end |
 
 Two of its functions move the player with no stage, called from the console. `cqf F4MPTestStory RunScene` plays the scene

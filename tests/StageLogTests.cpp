@@ -47,6 +47,9 @@ namespace
 		std::map<std::pair<std::uint32_t, std::uint16_t>, StageLog::Set> verdicts;  // kSet if not here
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::duration> holds;
 		std::set<std::pair<std::uint32_t, std::uint16_t>>              setsAnother;  // stages whose script sets another quest's
+		std::set<std::pair<std::uint32_t, std::uint16_t>>              scripts;      // stages whose script the game says runs now
+
+		bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const { return scripts.contains({ a_quest, a_stage }); }
 
 		bool Running(std::uint32_t a_quest) { return (quests[a_quest].flags & StageLog::QUEST_RUNNING) != 0; }
 
@@ -199,6 +202,47 @@ TEST("stage queue: stages are set lowest first, the next once the last reads don
 	CHECK(queue.Size() == 0);
 	CHECK(queue.Setting() == 0);
 	CHECK((game.quests[SIDE].done == std::set<std::uint16_t>{ 10, 20, 30 }));
+}
+
+TEST("stage queue: a stage whose script runs on for as long as nobody can tell is not overtaken by its quest's next, and holds no other quest")
+{
+	FakeGame game;
+	game.quests[SIDE].current = 5;
+	game.quests[MQ104].current = 5;
+	game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) {
+		if (a_quest == SIDE && a_stage == 10) {
+			game.scripts.insert({ SIDE, 10 });  // waits a property's time, then takes the controls; 20 gives them back
+		}
+	};
+	StageLog::Queue queue;
+	queue.Add(SIDE, 10);
+	queue.Add(SIDE, 20);
+	queue.Add(MQ104, 10);
+	auto now = Start();
+	for (int k = 0; k < 60; ++k) {  // 30 s
+		game.Poll(queue, now += 500ms);
+		game.Tick();
+	}
+	CHECK(!game.quests[SIDE].done.contains(20));
+	CHECK(game.quests[MQ104].done.contains(10));
+	game.scripts.clear();
+	for (int k = 0; k < 3; ++k) {
+		game.Poll(queue, now += 500ms);
+		game.Tick();
+	}
+	CHECK(game.quests[SIDE].done.contains(20));
+
+	// One that waits for that very stage: not for good.
+	game.quests[SIDE] = { .current = 5 };
+	queue.Add(SIDE, 10);
+	queue.Add(SIDE, 20);
+	const auto from = now;
+	while (!game.quests[SIDE].done.contains(20)) {
+		game.Poll(queue, now += 500ms);
+		game.Tick();
+		REQUIRE(now - from < 90s);
+	}
+	CHECK(now - from >= StageLog::Queue::MAX_SCRIPT);
 }
 
 TEST("stage queue: a quest another quest's stage starts gets its stages then (MQ104 210 starts MQ105)")

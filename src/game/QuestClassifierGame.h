@@ -56,11 +56,15 @@ namespace QuestClassifierGame
 
 	// For the sharing of quest mods' stories (StoryShare.h), whatever the shadow mode's switch: reads the quests on the main
 	// thread, and on a worker the co-op rules files and the scripts, judges the stories, and makes the host's plan. a_done is
-	// called on the main thread. False: not started (no script bound yet, or it is at work already); ask again.
-	bool MakePlan(std::function<void(StoryPlanner::Plan)> a_done);
+	// called on the main thread, or a_failed is. False: not started (a save is loading, or it is at work already); ask again.
+	bool MakePlan(std::function<void(StoryPlanner::Plan)> a_done, std::function<void()> a_failed);
+
+	// Each frame: the main thread's part of a plan being made, a couple of milliseconds of it.
+	void Frame();
 
 	// The fingerprints of these quests in this game's files (StoryPlanner::Hash): each quest's plugin, record and scripts.
-	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done);
+	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done,
+		std::function<void()> a_failed);
 
 	// The game is quitting, on the main thread: the worker stops at its next script or stage, and is waited for (a few
 	// seconds at most) so that no read of it is left inside the game's resource loader.

@@ -7,8 +7,8 @@ using System.Text;
 
 public static class TestMod
 {
-    // Fallout4.esm: three markers in three interiors, the player's faction, a cat to place, a neutral emotion
-    const uint DUGOUT = 0x0013FDFB, VAULT81 = 0x00024AFC, THIRD_RAIL = 0x000518CF, PLAYER_FACTION = 0x0001C21C, CAT = 0x001BE407, NEUTRAL = 0x000FA854;
+    // Fallout4.esm: three markers in three interiors, the player's faction, a cat to place, a neutral emotion, a screen held at black
+    const uint DUGOUT = 0x0013FDFB, VAULT81 = 0x00024AFC, THIRD_RAIL = 0x000518CF, PLAYER_FACTION = 0x0001C21C, CAT = 0x001BE407, NEUTRAL = 0x000FA854, HELD_BLACK = 0x000449D0;
     const uint OURS = 0x01000000;
     const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, SCENE = OURS | 0x802, TOPIC = OURS | 0x803, LINE = OURS | 0x804, FOES = OURS | 0x805, NEXT = 0x810;
 
@@ -90,7 +90,7 @@ public static class TestMod
     static byte[] Plugin()
     {
         records = 0;
-        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 100 }, choice = { 10, 20, 30 };
+        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 95, 100 }, choice = { 10, 20, 30 };
         var scene = new W().Z("EDID", "F4MPTestScene").Sub("VMAD", Fragment("F4MPTest:SceneMove", VAULT81).U16(0)).Sub("FNAM", new W().U32(0))
             .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
             .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(1)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0));
@@ -101,7 +101,7 @@ public static class TestMod
         body.Raw(Top("FACT", Record("FACT", FOES, new W().Z("EDID", "F4MPTestFoes").Sub("DATA", new W().U32(0)))));
         body.Raw(Top("QUST",
             Record("QUST", STORY, Quest("F4MPTestStory", "F4MP test: the story",
-                QuestScripts(w => Script(w, "F4MPTest:StoryQuest", "TestFoes", FOES, "Foe", CAT, "MovingScene", SCENE, "MovingLine", TOPIC), 1, "F4MPTest:StoryStages", story, "PlaceA", DUGOUT, "PlaceB", VAULT81, "TestFoes", FOES, "PlayerFaction", PLAYER_FACTION),
+                QuestScripts(w => Script(w, "F4MPTest:StoryQuest", "TestFoes", FOES, "Foe", CAT, "MovingScene", SCENE, "MovingLine", TOPIC, "PlaceA", DUGOUT, "HeldBlack", HELD_BLACK), 1, "F4MPTest:StoryStages", story, "PlaceA", DUGOUT, "PlaceB", VAULT81, "TestFoes", FOES, "PlayerFaction", PLAYER_FACTION),
                 story, 100, "A test quest of F4Multiplayer.", "Test the shared moves")),
             Group(STORY, 10, Record("SCEN", SCENE, scene), Record("DIAL", TOPIC, topic), Group(TOPIC, 7, Record("INFO", LINE, line))),
             Record("QUST", CHOICE, Quest("F4MPTestChoice", "F4MP test: the choice", QuestScripts(w => { }, 0, "F4MPTest:ChoiceStages", choice), choice, -1, "A choice of F4Multiplayer's test.", "Choose"))));

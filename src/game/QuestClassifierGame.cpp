@@ -16,6 +16,8 @@
 #include "game/QuestClassifierReport.h"
 #include "game/QuestFilter.h"
 #include "game/QuestStageLayout.h"
+#include "game/ShareWork.h"
+#include "game/Slices.h"
 
 #include <algorithm>
 #include <array>
@@ -56,6 +58,8 @@ namespace QuestClassifierGame
 		constexpr std::size_t   MAX_UNSHARED_LINES = 200;     // other plugins' quests a session doesn't share, named in the log
 		constexpr std::size_t   MAX_WARNINGS = 20;            // scripts named in the log that were there but could not be read
 		constexpr auto          TIME_BUDGET = std::chrono::minutes(2);  // reading and judging, in all
+		constexpr std::size_t   SLICE = 32;                             // forms read between two looks at the frame's time
+		constexpr auto          FRAME_SHARE = std::chrono::milliseconds(2);  // of the main thread, while the plan's facts are read
 		constexpr auto          STOP_WAIT = std::chrono::seconds(10);   // at quit, for the worker to leave its script or stage
 
 		struct QuestInfo
@@ -652,6 +656,13 @@ namespace QuestClassifierGame
 			return a;
 		}
 
+		// The forms as they are now: the game may add one between two slices.
+		template <class T>
+		std::vector<T*> CopyOf(const RE::BSTArray<T*>& a_forms)
+		{
+			return { a_forms.begin(), a_forms.end() };
+		}
+
 		std::array<std::size_t, 5>& CountsOf(Gathered& a_g, Form a_form)
 		{
 			const auto* file = FileOfId(a_form);
@@ -661,12 +672,14 @@ namespace QuestClassifierGame
 		// On the main thread: every scene, topic and line into a_g's facts, with their fragments from the VM's tables and
 		// the stages they set from the game's. False: a fragment table kept growing and was not all copied (the scenes are
 		// then left unread, as before: a stage that starts one is unknown).
-		bool GatherDialogue(Gathered& a_g)
+		// In slices, as Gather: a_read is what it returned.
+		Slices::Work GatherDialogue(Gathered& a_g, bool& a_read)
 		{
+			a_read = false;
 			const auto handler = RE::TESDataHandler::GetSingleton();
 			const auto game = RE::GameVM::GetSingleton();
 			if (!handler || !game) {
-				return false;
+				co_return;
 			}
 			auto& system = game->fragmentSystem;
 			bool  cut = false;
@@ -700,8 +713,10 @@ namespace QuestClassifierGame
                 },
                 a_g.tableLocked, cut));
 			if (cut) {
-				return false;
+				co_return;
 			}
+			co_yield Slices::Next{};
+			std::size_t since = 0;
 			const auto scriptOf = [&](Form a_quest, const std::string& a_script) {
 				if (a_quest && !a_script.empty()) {
 					a_g.sources[a_quest].dialogueScripts.push_back(a_script);
@@ -710,9 +725,12 @@ namespace QuestClassifierGame
 			const REL::Relocation<StagePair> sceneStages{ REL::ID{ 2206834 } };  // +6363F0
 			const REL::Relocation<StagePair> phaseStages{ REL::ID{ 2207053 } };  // +642A00
 			const REL::Relocation<StagePair> infoStages{ REL::ID{ 2208460 } };   // +69F260
-			for (const auto scene : handler->GetFormArray<RE::BGSScene>()) {
+			for (const auto scene : CopyOf(handler->GetFormArray<RE::BGSScene>())) {
 				if (!scene) {
 					continue;
+				}
+				if (++since % SLICE == 0) {
+					co_yield Slices::Next{};
 				}
 				QuestFacts::Scene s;
 				s.form = scene->GetFormID();
@@ -752,9 +770,12 @@ namespace QuestClassifierGame
 				scriptOf(s.quest, s.script);
 				a_g.world.scenes[s.form] = std::move(s);
 			}
-			for (const auto topic : handler->GetFormArray<RE::TESTopic>()) {
+			for (const auto topic : CopyOf(handler->GetFormArray<RE::TESTopic>())) {
 				if (!topic) {
 					continue;
+				}
+				if (++since % SLICE == 0) {
+					co_yield Slices::Next{};
 				}
 				QuestFacts::Topic t;
 				t.form = topic->GetFormID();
@@ -792,7 +813,7 @@ namespace QuestClassifierGame
 				}
 				a_g.world.topics[t.form] = std::move(t);
 			}
-			return true;
+			a_read = true;
 		}
 
 		// On the main thread: how many quests have a script bound, of how many.
@@ -825,13 +846,15 @@ namespace QuestClassifierGame
 		}
 
 		// On the main thread: every quest's facts, the factions, and which quests are to be judged.
-		std::unique_ptr<Gathered> Gather()
+		// In slices: the forms come from the files and stay, whatever happens between two frames; the VM's own state may
+		// not, so it is begun again after a load (MakePlan).
+		Slices::Work Gather(Gathered& a_into)
 		{
-			auto       g = std::make_unique<Gathered>();
+			const auto g = &a_into;
 			const auto handler = RE::TESDataHandler::GetSingleton();
 			const auto vm = VM();
 			if (!handler || !vm) {
-				return g;
+				co_return;
 			}
 			for (std::size_t k = 0; k < MASTERS.size(); ++k) {
 				if (const auto* file = handler->LookupLoadedModByName(MASTERS[k])) {
@@ -840,7 +863,12 @@ namespace QuestClassifierGame
 			}
 			g->dev = Config::Get().devChannel;
 			auto fragments = StageFragments(g->tableLocked, g->tableCut);
-			g->dialogue = GatherDialogue(*g);
+			co_yield Slices::Next{};
+			for (auto dialogue = GatherDialogue(*g, g->dialogue); dialogue.Step();) {
+				co_yield Slices::Next{};
+			}
+			co_yield Slices::Next{};
+			std::size_t since = 0;
 			if (!g->dialogue) {
 				g->world.scenes.clear();
 				g->world.topics.clear();
@@ -851,9 +879,12 @@ namespace QuestClassifierGame
 			g->world.dialogueRead = g->dialogue;
 			g->world.scenesComeLate = true;
 			std::map<std::string, std::set<Form>, QuestFacts::CaseLess> attached;  // script -> the quests it is bound to
-			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
+			for (const auto quest : CopyOf(handler->GetFormArray<RE::TESQuest>())) {
 				if (!quest) {
 					continue;
+				}
+				if (++since % SLICE == 0) {
+					co_yield Slices::Next{};
 				}
 				const Form  form = quest->GetFormID();
 				auto&       facts = g->world.quests[form];
@@ -861,7 +892,7 @@ namespace QuestClassifierGame
 				facts.form = form;
 				facts.editorId = editorId ? editorId : "";
 				facts.type = quest->data.questType;
-				facts.flags = quest->data.flags;
+				facts.flags = QuestFilter::RecordFlags(quest->data.flags);
 				for (const auto s : QuestStageLayout::StartUps(quest)) {
 					facts.startup.push_back(s);
 				}
@@ -928,7 +959,6 @@ namespace QuestClassifierGame
 					g->world.factionForms.insert(faction->GetFormID());
 				}
 			}
-			return g;
 		}
 
 		std::unique_ptr<std::istream> OpenPlugin(const std::string& a_name)
@@ -1305,7 +1335,8 @@ namespace QuestClassifierGame
 			std::unique_ptr<Gathered> g;
 			const auto                start = Clock::now();  // Gather runs on the main thread: the frame waits for it
 			try {
-				g = Gather();
+				g = std::make_unique<Gathered>();
+				for (auto work = Gather(*g); work.Step();) {}
 			} catch (const std::exception& e) {
 				REX::ERROR("QuestClassifier: reading the quests: {}", e.what());
 				SetProgress("failed reading the quests");
@@ -1396,7 +1427,7 @@ namespace QuestClassifierGame
 		std::thread*      shareWorker = nullptr;
 		std::atomic<bool> shareBusy{ false };
 
-		bool StartShare(std::function<void()> a_work)
+		bool StartShare(std::function<void()> a_work, std::function<void()> a_failed)
 		{
 			if (stopping || shareBusy.exchange(true)) {
 				return false;
@@ -1405,13 +1436,12 @@ namespace QuestClassifierGame
 				shareWorker->join();  // finished: it has only to return
 				delete shareWorker;
 			}
-			shareWorker = new std::thread([work = std::move(a_work)] {
-				try {
-					work();
-				} catch (const std::exception& e) {
-					REX::ERROR("StoryShare: {}", e.what());
-				}
+			shareWorker = new std::thread([work = std::move(a_work), failed = std::move(a_failed)] {
+				const bool went = ShareWork::Guarded(work, [](const char* a_what) { REX::ERROR("StoryShare: {}", a_what); });
 				shareBusy = false;
+				if (!went) {
+					MainThread::Post(failed);  // whoever waits for it may ask again
+				}
 			});
 			return true;
 		}
@@ -1426,14 +1456,14 @@ namespace QuestClassifierGame
 
 		Print PrintOf(const RE::TESQuest* a_quest, const QuestReading::Sources& a_sources)
 		{
-			constexpr std::uint16_t RECORD_FLAGS = 0x1 | 0x8 | 0x100;  // starts with the game, repeats, runs once
+			constexpr std::uint16_t KEPT_FLAGS = 0x1 | 0x8 | 0x100;  // starts with the game, repeats, runs once
 			Print                   print;
 			const auto*             file = FileOfId(a_quest->GetFormID());
 			const auto              form = a_quest->GetFormID();
 			print.hash.Text(file ? std::string_view{ file->filename } : std::string_view{});
 			print.hash.Number((form >> 24) == 0xFE ? form & 0xFFF : form & 0xFFFFFF);
 			print.hash.Number(static_cast<std::uint64_t>(static_cast<std::uint8_t>(a_quest->data.questType)));
-			print.hash.Number(a_quest->data.flags & RECORD_FLAGS);
+			print.hash.Number(QuestFilter::RecordFlags(a_quest->data.flags) & KEPT_FLAGS);
 			std::set<std::uint32_t> stages, objectives, aliases;
 			for (const auto alias : a_quest->aliases) {
 				if (alias) {
@@ -1591,31 +1621,101 @@ namespace QuestClassifierGame
 		}
 	}
 
-	bool MakePlan(std::function<void(StoryPlanner::Plan)> a_done)
+	namespace
 	{
-		if (shareBusy || stopping) {
+		// While the game loads a save its VM holds the bindings back in a queue, and binds them all in one go as the load ends
+		// (GameVM::saveLoad, cleared by +10EBD60, ID 2251329, just before EndSaveLoad +10B8E30): a script read before is half
+		// the story.
+		bool StillBinding()
+		{
+			const auto game = RE::GameVM::GetSingleton();
+			return !game || game->saveLoad;
+		}
+
+		// A plan being made on the main thread, a slice a frame, before the worker has it.
+		struct Making
+		{
+			std::shared_ptr<Gathered>                    g = std::make_shared<Gathered>();
+			std::shared_ptr<std::map<Form, Print>>       prints = std::make_shared<std::map<Form, Print>>();
+			std::shared_ptr<std::set<Form>>              today = std::make_shared<std::set<Form>>();
+			std::shared_ptr<std::map<Form, std::string>> files = std::make_shared<std::map<Form, std::string>>();  // a form's plugin, by its load index
+			std::function<void(StoryPlanner::Plan)>      done;
+			std::function<void()>                        failed;
+			Slices::Work                                 work;
+			Clock::duration                              took{}, longest{};
+			int                                          frames = 0;
+		};
+		std::unique_ptr<Making> makingPlan;
+
+		Slices::Work ReadForPlan(Gathered& a_g, std::map<Form, Print>& a_prints, std::set<Form>& a_today)
+		{
+			for (auto gather = Gather(a_g); gather.Step();) {
+				co_yield Slices::Next{};
+			}
+			std::size_t since = 0;
+			for (const auto& [form, info] : a_g.quests) {
+				if (++since % SLICE == 0) {
+					co_yield Slices::Next{};
+				}
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
+				if (!quest) {
+					continue;
+				}
+				if (info.shared && Official::IsOfficialForm(quest)) {
+					a_today.insert(form);
+				}
+				if (info.master < 0) {
+					a_prints.emplace(form, PrintOf(quest, a_g.sources.at(form)));
+				}
+			}
+		}
+
+		bool Launch(Making& a_making);
+	}
+
+	bool MakePlan(std::function<void(StoryPlanner::Plan)> a_done, std::function<void()> a_failed)
+	{
+		if (shareBusy || stopping || makingPlan || StillBinding()) {
 			return false;
 		}
-		const auto start = Clock::now();
-		std::shared_ptr<Gathered> g{ Gather() };
-		if (!g->bound) {
-			return false;  // the engine has bound no script yet
+		makingPlan = std::make_unique<Making>();
+		makingPlan->done = std::move(a_done);
+		makingPlan->failed = std::move(a_failed);
+		makingPlan->work = ReadForPlan(*makingPlan->g, *makingPlan->prints, *makingPlan->today);
+		return true;
+	}
+
+	void Frame()
+	{
+		if (!makingPlan) {
+			return;
 		}
-		auto                        prints = std::make_shared<std::map<Form, Print>>();
-		auto                        today = std::make_shared<std::set<Form>>();
-		auto                        files = std::make_shared<std::map<Form, std::string>>();  // a form's plugin, by its load index
-		for (const auto& [form, info] : g->quests) {
-			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
-			if (!quest) {
-				continue;
-			}
-			if (info.shared && Official::IsOfficialForm(quest)) {
-				today->insert(form);
-			}
-			if (info.master < 0) {
-				prints->emplace(form, PrintOf(quest, g->sources.at(form)));
-			}
+		bool ready = false, lost = stopping || StillBinding();  // a load came between: what was read of the VM is another world's
+		if (!lost) {
+			const auto start = Clock::now();
+			lost = !ShareWork::Guarded([&] { ready = makingPlan->work.Run(FRAME_SHARE); }, [](const char* a_what) { REX::ERROR("StoryShare: reading the quests: {}", a_what); });
+			const auto took = Clock::now() - start;
+			makingPlan->took += took;
+			makingPlan->longest = (std::max)(makingPlan->longest, took);
+			++makingPlan->frames;
 		}
+		if (!lost && !ready) {
+			return;
+		}
+		const auto making = std::move(makingPlan);
+		if (lost || !making->g->bound || !Launch(*making)) {
+			making->failed();
+		}
+	}
+
+	namespace
+	{
+	bool Launch(Making& a_making)
+	{
+		const auto g = a_making.g;
+		const auto prints = a_making.prints;
+		const auto today = a_making.today;
+		const auto files = a_making.files;
 		auto plugins = LoadedPlugins();
 		if (const auto handler = RE::TESDataHandler::GetSingleton()) {
 			for (const auto* file : handler->compiledFileCollection.files) {
@@ -1629,9 +1729,10 @@ namespace QuestClassifierGame
 				}
 			}
 		}
-		REX::INFO("StoryShare: read {} quests on the main thread in {} ms; making the plan", g->quests.size(),
-			std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
-		return StartShare([g, prints, today, files, plugins = std::move(plugins), done = std::move(a_done)] {
+		const auto us = [](Clock::duration a_time) { return std::chrono::duration_cast<std::chrono::microseconds>(a_time).count() / 1000.0; };
+		REX::INFO("StoryShare: read {} quests on the main thread in {:.1f} ms over {} frames, {:.1f} ms in the longest; making the plan", g->quests.size(), us(a_making.took), a_making.frames,
+			us(a_making.longest));
+		return StartShare([g, prints, today, files, plugins = std::move(plugins), done = std::move(a_making.done)] {
 			const auto begin = Clock::now();
 			const auto deadline = begin + TIME_BUDGET;
 			const auto rules = ReadRules(plugins);
@@ -1724,13 +1825,30 @@ namespace QuestClassifierGame
 			reader.Run(ReadScript, [] { return stopping.load(std::memory_order_relaxed); }, [&] { return Clock::now() > deadline; });
 			reader.Finish();
 			QuestClassifier::Classifier     classifier{ g->world };
+			// The stages first: out of time, a stage without its verdict is a move nobody is warned of, and a scene without one is
+			// told as it plays.
+			const auto                                                          late = [&] { return stopping || Clock::now() > deadline; };
+			std::map<std::pair<Form, std::uint16_t>, QuestClassifier::Verdict> verdicts;
+			std::size_t                                                         unjudged = 0;
+			for (const auto& quest : quests) {
+				if (!judged.contains(quest.form)) {
+					continue;
+				}
+				for (const auto stage : quest.stages) {
+					if (late()) {
+						++unjudged;
+						continue;
+					}
+					verdicts.emplace(std::pair{ quest.form, stage }, classifier.Judge(quest.form, stage));
+				}
+			}
 			std::vector<StoryPlanner::Talk> talks;
 			std::map<Form, std::set<Form>>  saidIn;  // a line -> the scenes that say it
 			for (const auto& [form, scene] : g->world.scenes) {
 				if (!judged.contains(scene.quest) || stopping) {
 					continue;
 				}
-				talks.push_back({ form, scene.quest, {}, false, scene.editorId, classifier.JudgeScene(form).travels });
+				talks.push_back({ form, scene.quest, {}, false, scene.editorId, late() ? std::nullopt : classifier.JudgeScene(form).travels });
 				for (const auto& action : scene.actions) {
 					for (const auto* topics : { &action.lines, &action.choices }) {
 						for (const auto topic : *topics) {
@@ -1748,20 +1866,15 @@ namespace QuestClassifierGame
 					continue;
 				}
 				const auto in = saidIn.find(form);
-				talks.push_back({ form, line.quest, in == saidIn.end() ? std::vector<Form>{} : std::vector<Form>{ in->second.begin(), in->second.end() }, true, {}, classifier.JudgeLine(form).travels });
+				talks.push_back({ form, line.quest, in == saidIn.end() ? std::vector<Form>{} : std::vector<Form>{ in->second.begin(), in->second.end() }, true, {}, late() ? std::nullopt : classifier.JudgeLine(form).travels });
 			}
 			if (stopping) {
 				return;
 			}
 			auto plan = StoryPlanner::Make({ &quests, &talks, &rules,
 				[&](Form a_quest, std::uint16_t a_stage) {
-					if (Clock::now() > deadline) {
-						QuestClassifier::Verdict late;
-						late.unknown = true;
-						late.why = "out of time";
-						return late;
-					}
-					return classifier.Judge(a_quest, a_stage);
+					const auto it = verdicts.find({ a_quest, a_stage });
+					return it != verdicts.end() ? it->second : StoryPlanner::OutOfTime();
 				},
 				[&](const CoopRules::Record& a_record, std::string_view a_plugin) -> std::optional<Form> {
 					if (!a_record.local) {
@@ -1785,6 +1898,9 @@ namespace QuestClassifierGame
 					return std::nullopt;
 				},
 				[&](Form a_quest, std::uint16_t a_stage) { return classifier.Starts(a_quest, a_stage); } });
+			if (unjudged) {
+				REX::WARN("StoryShare: out of time: {} stages weren't read, and each is shared as one that moves the players", unjudged);
+			}
 			for (const auto& note : plan.notes) {
 				REX::INFO("StoryShare: {}", note);
 			}
@@ -1804,13 +1920,14 @@ namespace QuestClassifierGame
 					  "that move the players; made in {} ms on a worker",
 				plan.quests.size(), moves, takes, hostile, unread, lines, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count());
 			MainThread::Post([done, plan = std::move(plan)]() mutable { done(std::move(plan)); });
-		});
+		}, a_making.failed);
+	}
 	}
 
-	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done)
+	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done, std::function<void()> a_failed)
 	{
 		const auto vm = VM();
-		if (shareBusy || stopping || !vm) {
+		if (shareBusy || stopping || !vm || StillBinding()) {
 			return false;
 		}
 		Clock::duration locked{};
@@ -1845,12 +1962,13 @@ namespace QuestClassifierGame
 				all.emplace(form, Finish(std::move(print), scripts));
 			}
 			MainThread::Post([done, all = std::move(all)]() mutable { done(std::move(all)); });
-		});
+		}, std::move(a_failed));
 	}
 
 	void Stop()
 	{
 		stopping = true;
+		makingPlan.reset();
 		if (shareWorker) {
 			for (int k = 0; shareBusy && k < 200; ++k) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(50));  // it stops at its next script

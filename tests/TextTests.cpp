@@ -934,6 +934,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "story.picks_wait", { { "quest", "Molecular Level" } }, "Molecular Level starts for you once you are near its place" },
 		{ "story.picks_refused", { { "quest", "Molecular Level" } }, "Molecular Level is not shared with you: your game can't have a place or person it uses" },
 		{ "story.picks_differ", { { "quest", "Molecular Level" } }, "Molecular Level is not shared with you: your game already runs it with other places or people" },
+		{ "story.unread", { { "quest", "Vault 88" } }, "Vault 88: part of it could not be read, so its moves and screen effects are left out as you catch up" },
 		{ "menu.share_mod_quests", {}, "[beta] Quest mods' stories" },
 		{ "menu.share_mod_quests_what", {}, "experimental: Vault 88's quests and the stories of quest mods everyone has are shared too (host's setting, from the next session hosted)" },
 		{ "menu.option_now", { { "option", "45 s" } }, "45 s (now)" },

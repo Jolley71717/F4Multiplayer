@@ -6,6 +6,10 @@ Faction Property TestFoes Auto Const
 ActorBase Property Foe Auto Const
 Scene Property MovingScene Auto Const
 Topic Property MovingLine Auto Const
+ObjectReference Property PlaceA Auto Const
+ImageSpaceModifier Property HeldBlack Auto Const
+
+InputEnableLayer layer
 
 ObjectReference placed
 
@@ -15,6 +19,29 @@ EndFunction
 
 Function RunLine()
 	Game.GetPlayer().Say(MovingLine, None, True)
+EndFunction
+
+; The shape missions have: a wait nobody can read off the script, the controls, a black screen, the move, a loop until the place
+; is there, and a later stage that gives it all back. Someone who joins late is not moved, so for them the place never loads.
+Function RunMission()
+	Utility.Wait(Utility.RandomFloat(12.0, 14.0))
+	layer = InputEnableLayer.Create()
+	layer.DisablePlayerControls()
+	HeldBlack.Apply()
+	Game.GetPlayer().MoveTo(PlaceA)
+	While !PlaceA.Is3DLoaded()
+		Utility.Wait(0.5)
+	EndWhile
+	SetStage(95)
+EndFunction
+
+Function EndMission()
+	HeldBlack.Remove()
+	If layer
+		layer.EnablePlayerControls()
+		layer.Delete()
+		layer = None
+	EndIf
 EndFunction
 
 Function PlaceFoe()
