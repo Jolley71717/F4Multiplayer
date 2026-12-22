@@ -315,6 +315,7 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 		std::string      plugin;
 		bool             objectives = false;
 		std::vector<int> stages;
+		QuestFilter::Untyped untyped;
 	};
 
 	struct Installed
@@ -339,22 +340,22 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 
 	Form Hex(const std::string& a_text) { return static_cast<Form>(std::stoul(a_text, nullptr, 16)); }
 
-	std::optional<std::filesystem::path> Record(std::string& a_why)
+	std::optional<std::filesystem::path> Record(std::string& a_why, const std::filesystem::path& a_mod = {})
 	{
 		const auto root = SourceTree::Root();
 		const auto data = GameFiles::Data(a_why);
 		if (!root || !data) {
 			return std::nullopt;
 		}
-		const auto      dir = *root / "build" / "questfacts" / "game";
+		const auto      dir = *root / "build" / "questfacts" / (a_mod.empty() ? "game" : "mod");
 		const auto      scan = *root / "tools" / "questscan.cs", facts = *root / "tools" / "questfacts.cs";
 		std::error_code ec;
 		const auto      made = std::filesystem::last_write_time(dir / "scripts.bin", ec);
-		if (ec || made < std::filesystem::last_write_time(scan) || made < std::filesystem::last_write_time(facts) || GameFiles::Env("F4MP_QUESTFACTS_RERECORD")) {
+		if (ec || made < std::filesystem::last_write_time(scan) || made < std::filesystem::last_write_time(facts) || GameFiles::Env("F4MP_QUESTFACTS_RERECORD") || !a_mod.empty()) {
 			std::filesystem::create_directories(dir, ec);
 			Test::Print("  reading the game's load order into %s\n", dir.string().c_str());
-			if (!GameFiles::PowerShell(std::format("$ErrorActionPreference = 'Stop'; Add-Type -Path {},{} -ReferencedAssemblies System.Core; [GameFacts]::Run({}, {})",
-										   GameFiles::Quoted(scan), GameFiles::Quoted(facts), GameFiles::Quoted(*data), GameFiles::Quoted(dir)),
+			if (!GameFiles::PowerShell(std::format("$ErrorActionPreference = 'Stop'; Add-Type -Path {},{} -ReferencedAssemblies System.Core; [GameFacts]::Run({}, {}, [string[]]@({}))",
+										   GameFiles::Quoted(scan), GameFiles::Quoted(facts), GameFiles::Quoted(*data), GameFiles::Quoted(dir), a_mod.empty() ? std::string{} : GameFiles::Quoted(a_mod)),
 					dir / "record.log")) {
 				Test::Fail(__FILE__, __LINE__, std::format("questfacts.cs failed: see {}", (dir / "record.log").string()));
 				a_why = "the recording failed";
@@ -365,9 +366,9 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 	}
 
 	// The load order's facts; a_dialogue false: no scene, topic or line (what the first shadow runs had)
-	std::optional<Installed> LoadOrder(std::string& a_why)
+	std::optional<Installed> LoadOrder(std::string& a_why, const std::filesystem::path& a_mod = {})
 	{
-		const auto dir = Record(a_why);
+		const auto dir = Record(a_why, a_mod);
 		if (!dir) {
 			return std::nullopt;
 		}
@@ -385,16 +386,28 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 				line.pop_back();
 			}
 			const auto w = Split(line, ' ');
-			if (w.size() == 6 && w[0] == "quest") {
+			if (w.size() == 8 && w[0] == "quest") {
 				auto& q = in.quests[Hex(w[1])];
 				q.plugin = w[2];
-				q.objectives = w[3] == "1";
+				q.objectives = w[3] != "0";
+				q.untyped.objectives = std::stoul(w[3]);
+				q.untyped.journal = w[6] != "0";
 				for (const auto& s : Split(w[4], ',')) {
 					q.stages.push_back(std::stoi(s));
 				}
 				in.shaped.sources[Hex(w[1])].bound = Split(w[5], ',');
 			} else if (w.size() == 6 && w[0] == "row") {
 				in.shaped.sources[Hex(w[1])].fragments.push_back({ std::stoi(w[2]), std::stoi(w[3]), w[4], w[5] });
+			}
+		}
+		for (auto& [form, q] : in.quests) {
+			const auto& facts = in.shaped.world.quests.at(form);
+			q.untyped.type = static_cast<std::int8_t>(facts.type);
+			q.untyped.flags = facts.flags;
+		}
+		for (const auto& [form, scene] : in.shaped.world.scenes) {
+			if (const auto it = in.quests.find(scene.quest); it != in.quests.end() && std::ranges::any_of(scene.actions, [](const QuestFacts::SceneAction& a) { return a.kind == QuestFacts::ActionKind::kPlayerDialogue; })) {
+				it->second.untyped.talks = true;
 			}
 		}
 		const auto  bin = SourceTree::Read(*dir / "scripts.bin");
@@ -608,4 +621,107 @@ dialogue-read
 	CHECK(SceneClassifier::Words(*talk.Scene(0x07000B01)).find("who speaks can't be told") != std::string::npos);
 	CHECK(talk.Stage(0x07000800, 10)->kind == SceneClassifier::Kind::kWatchedAdvance);
 	CHECK(talk.Stage(0x07000800, 20)->kind == SceneClassifier::Kind::kUnknown);
+}
+
+TEST("quest filter: a story filed under no type is told by an objective, a journal or a conversation the player answers in, and running once")
+{
+	using QuestFilter::IsUntypedStory;
+	CHECK(IsUntypedStory({ 0, 0x100, 8, true, false }));   // a journal
+	CHECK(IsUntypedStory({ 0, 0x100, 17, false, true }));  // no journal, the player answers in its scenes
+	CHECK(IsUntypedStory({ 0, 0x011, 18, true, true }));   // starts with the game, never repeats
+	CHECK(!IsUntypedStory({ 0, 0x100, 1, false, false }));  // an event with a marker: an airdrop
+	CHECK(!IsUntypedStory({ 0, 0x100, 0, true, true }));   // nothing to do: a companion's talks, a place's people
+	CHECK(!IsUntypedStory({ 0, 0x019, 2, true, false }));  // the followers' own quest: started with the game, repeatable
+	CHECK(!IsUntypedStory({ 0, 0x400, 7, true, true }));   // a radiant job
+	CHECK(!IsUntypedStory({ 6, 0x100, 1, true, true }));   // miscellaneous: a pointer to another quest
+	CHECK(!IsUntypedStory({ 7, 0x100, 1, true, true }));   // shared by its type already
+}
+
+TEST("quest filter: of the installed game's quests of no type, the rule lets in only those a list shares today, and all of Vault 88's story (skipped without the game)")
+{
+	std::string why;
+	const auto  in = LoadOrder(why);
+	if (!in) {
+		Test::Print("  skipped: %s\n", why.c_str());
+		return;
+	}
+	std::size_t untyped = 0, let = 0, vault = 0, missed = 0;
+	for (const auto& [form, q] : in->quests) {
+		const auto& facts = in->shaped.world.quests.at(form);
+		if (facts.type != 0) {
+			continue;
+		}
+		const auto key = MasterKey(form);
+		const auto file = static_cast<std::uint8_t>(key >> 24);
+		const bool story = QuestFilter::IsUntypedStory(q.untyped);
+		if (key >> 24 > 3) {
+			vault += story && facts.editorId.starts_with("DLC06");
+			continue;
+		}
+		++untyped;
+		let += story;
+		const auto local = key & 0xFFFFFF;
+		const bool listed = QuestFilter::IsSafe(file, local) || QuestFilter::IsCompanionQuest(file, local) || QuestFilter::Watched({ form, 0, q.objectives, facts.editorId });
+		if (story && !listed) {
+			Test::Fail(__FILE__, __LINE__, "let in, though nothing shares it: " + facts.editorId);
+		}
+		missed += !story && q.objectives && QuestFilter::IsSafe(file, local);
+	}
+	Test::Print("  %zu quests of no type in the story masters: %zu let in, %zu of SAFE's with objectives left out; %zu of Vault 88's let in\n", untyped, let, missed, vault);
+	CHECK(let >= 25);
+	CHECK(vault == 8);
+}
+
+TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plugin's path: its stories, stage by stage (skipped without it)")
+{
+	const auto  mod = GameFiles::Env("F4MP_QUESTFACTS_MOD");
+	std::string why = "F4MP_QUESTFACTS_MOD is not set";
+	auto        in = mod ? LoadOrder(why, *mod) : std::nullopt;
+	if (!in) {
+		Test::Print("  skipped: %s\n", why.c_str());
+		return;
+	}
+	const auto        plugin = std::filesystem::path{ *mod }.filename().string();
+	std::vector<Form> ours;
+	for (const auto& [form, q] : in->quests) {
+		const auto& facts = in->shaped.world.quests.at(form);
+		if (q.plugin == plugin && (QuestFilter::IsUntypedStory(q.untyped) || QuestFilter::Watched({ form, q.untyped.type, q.objectives, facts.editorId }))) {
+			ours.push_back(form);
+		}
+	}
+	in->shaped.Read(ours);
+	const auto&             world = in->shaped.world;
+	Classifier              classifier{ world };
+	const std::set<Form>    set(ours.begin(), ours.end());
+	SceneClassifier::Reader talk{ world, classifier, &set };
+	std::ofstream           report{ *SourceTree::Root() / "build" / "questfacts" / "mod" / "report.txt" };
+	for (const auto& [form, v] : talk.Scenes()) {
+		report << std::format("scene {:08X} {:08X} {}\n", form, v.quest, SceneClassifier::Words(v));
+	}
+	std::size_t total[8] = {};
+	for (const auto form : ours) {
+		const auto& q = in->quests.at(form);
+		std::size_t n[8] = {};  // stages, moves, hostile for sure, hostile maybe, waits, set by talking, by watching or untold, unknown
+		for (const int stage : q.stages) {
+			const auto v = classifier.Judge(form, stage);
+			const auto t = talk.Stage(form, stage);
+			const bool sure = std::ranges::any_of(v.hostile, [](const auto& r) { return r.sure; });
+			++n[0];
+			n[1] += v.moves.has_value();
+			n[2] += sure;
+			n[3] += !sure && v.hostileChain;
+			n[4] += v.wait > 0;
+			n[5] += t && t->kind == SceneClassifier::Kind::kTalkAdvance;
+			n[6] += t && t->kind != SceneClassifier::Kind::kTalkAdvance;
+			n[7] += v.unknown;
+			report << std::format("{:08X} {} stage {}: {}{}\n", form, world.quests.at(form).editorId, stage, QuestClassifierReport::Words(v), t ? "; dialogue: " + SceneClassifier::Words(*t) : "");
+		}
+		report << std::format("quest {:08X} {} type {} stages {} moves {} hostile {} maybe {} waits {} talk {} watched {} unknown {}\n", form, world.quests.at(form).editorId, q.untyped.type, n[0], n[1],
+			n[2], n[3], n[4], n[5], n[6], n[7]);
+		for (std::size_t k = 0; k < 8; ++k) {
+			total[k] += n[k];
+		}
+	}
+	Test::Print("  %zu quests: %zu stages, %zu move, %zu hostile, %zu maybe hostile, %zu wait, %zu set by talking, %zu by watching or untold, %zu unknown\n", ours.size(), total[0], total[1], total[2],
+		total[3], total[4], total[5], total[6], total[7]);
 }

@@ -19,13 +19,14 @@ public static class GameFacts
 {
     static readonly string[] OFFICIAL = { "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm", "DLCUltraHighResolution.esm" };
 
-    class Alias { public int Id; public string Mark = ""; public uint Ref; }
+    class Alias { public int Id; public string Mark = ""; public uint Ref; public int Of = -1; public bool Tagged; }
     class Quest
     {
-        public uint Form; public string Edid = "-"; public int Type; public int Flags; public bool Objectives;
+        public uint Form; public string Edid = "-"; public int Type; public int Flags; public int Objectives; public int Logs; public bool Named;
         public List<int> Stages = new List<int>(), Startup = new List<int>();
         public List<string> Bound = new List<string>();
         public List<string> Rows = new List<string>();  // stage item script function
+        public List<string> AliasScripts = new List<string>();  // alias script, and its stage numbers ("StageToSet=20,...")
         public List<KeyValuePair<string, List<uint>>> Props = new List<KeyValuePair<string, List<uint>>>();
         public Dictionary<int, Alias> Aliases = new Dictionary<int, Alias>();
     }
@@ -116,10 +117,14 @@ public static class GameFacts
                 {
                     if (st == "DNAM" && ss >= 12) { q.Flags = BitConverter.ToUInt16(b, d); q.Type = b[d + 8]; }
                     else if (st == "INDX") { int n = BitConverter.ToUInt16(b, d); Once(q.Stages, n); if (ss >= 3 && (b[d + 2] & 2) != 0) Once(q.Startup, n); }
-                    else if (st == "QOBJ") q.Objectives = true;
+                    else if (st == "QOBJ") q.Objectives++;
+                    else if (st == "CNAM" && ss >= 4) { if (BitConverter.ToUInt32(b, d) != 0) q.Logs++; }  // a stage's journal text
+                    else if (st == "FULL" && alias == null && ss >= 4) q.Named = BitConverter.ToUInt32(b, d) != 0;
                     else if (st == "ALST" || st == "ALCS") { int id = BitConverter.ToInt32(b, d); q.Aliases[id] = alias = new Alias { Id = id, Mark = st == "ALCS" ? "ALCS" : "" }; }
                     else if (st == "ALLS" || st == "ALED") alias = null;
-                    else if (alias != null && alias.Mark == "" && (st == "ALFR" || st == "ALUA" || st == "ALCO" || st == "ALEQ" || st == "ALFE" || st == "ALNA" || st == "ALFA")) { alias.Mark = st; if (st == "ALFR" || st == "ALUA") alias.Ref = F(); }
+                    else if (alias != null && alias.Mark == "" && (st == "ALFR" || st == "ALUA" || st == "ALCO" || st == "ALEQ" || st == "ALFE" || st == "ALNA" || st == "ALFA")) { alias.Mark = st; if (st == "ALFR" || st == "ALUA" || st == "ALEQ") alias.Ref = F(); }
+                    else if (alias != null && st == "ALRT") alias.Tagged = true;
+                    else if (alias != null && st == "ALEA") alias.Of = BitConverter.ToInt32(b, d);
                     else if (st == "VMAD")
                     {
                         var v = new ParentScan.V { B = b, P = d, End = d + ss };
@@ -131,6 +136,12 @@ public static class GameFacts
                             int rows = v.U16();
                             AddProps(ParentScan.ReadScript(v), q.Props, form);
                             for (int k = 0; k < rows; k++) { int stage = v.U16(); v.S16(); uint item = v.U32(); v.U8(); var script = v.W(); var fn = v.W(); if (script != "" && fn != "") q.Rows.Add(stage + " " + item + " " + script + " " + fn); }
+                            int aliases = v.U16();
+                            for (int k = 0; k < aliases; k++)
+                            {
+                                uint of; int id; v.Obj(out of, out id); v.S16(); v.Format = v.S16();
+                                foreach (var s2 in ParentScan.Scripts(v)) if (s2 != null) q.AliasScripts.Add(id + " " + s2.Script + " " + Names(s2.Props.Where(p => p.Literal != null && p.Name.IndexOf("stage", StringComparison.OrdinalIgnoreCase) >= 0).Select(p => p.Name + "=" + p.Literal).ToList()));
+                            }
                         }
                     }
                 }
@@ -186,13 +197,14 @@ public static class GameFacts
     }
 
     // As SpeakerOf in src/game/QuestClassifierGame.cpp
-    static string Speaker(uint a_quest, int a_alias)
+    static string Speaker(uint a_quest, int a_alias, int a_hops = 0)
     {
         Quest q; Alias a; uint npc;
         if (!quests.TryGetValue(a_quest, out q) || !q.Aliases.TryGetValue(a_alias, out a)) return "unknown";
         if (a.Mark == "ALFR") return a.Ref == 0 ? "unknown" : a.Ref == 0x14 ? "player" : baseOf.TryGetValue(a.Ref, out npc) && unique.Contains(npc) ? "unique" : "placed";
         if (a.Mark == "ALUA") return a.Ref == 7 ? "player" : "unique";
-        if (a.Mark == "ALEQ" || a.Mark == "ALFA") return "unknown";
+        if (a.Mark == "ALFA") return a.Tagged ? "generic" : "unknown";
+        if (a.Mark == "ALEQ") return a.Ref != 0 && a_hops < 4 ? Speaker(a.Ref, a.Of, a_hops + 1) : "unknown";
         return "generic";
     }
 
@@ -202,17 +214,24 @@ public static class GameFacts
     static string Dash(uint a) { return a == 0 ? "-" : a.ToString("X8"); }
 
     // a_dir gets world.txt (the facts, common/QuestFacts.h's format), game.txt (what the reader needs besides: "quest <form>
-    // <plugin> <objectives 0/1> <stages> <bound scripts>", "row <quest> <stage> <item> <script> <function>") and scripts.bin
+    // <plugin> <objectives> <stages> <bound scripts> <stages with journal text> <1: it has a name>", "row <quest> <stage> <item> <script> <function>",
+    // "alias-script <quest> <alias> <script> <its stage numbers>", "aliases <quest> <fill=count,...>") and scripts.bin
     // (every script file: name length and name, size and bytes).
-    public static string Run(string a_data, string a_dir)
+    public static string Run(string a_data, string a_dir) { return Run(a_data, a_dir, new string[0]); }
+
+    // a_more: plugins loaded after the Data folder's, by their full paths, each with its scripts' archive ("<plugin> - Main.ba2")
+    // beside it: a mod kept outside the game.
+    public static string Run(string a_data, string a_dir, string[] a_more)
     {
         var ccc = Path.Combine(Path.GetDirectoryName(a_data.TrimEnd('\\', '/')), "Fallout4.ccc");
         var files = OFFICIAL.Concat(File.Exists(ccc) ? File.ReadAllLines(ccc).Select(l => l.Trim()) : new string[0]).Where(f => f.Length > 0 && File.Exists(Path.Combine(a_data, f))).ToList();
+        var where = files.ToDictionary(f => f, f => a_data, StringComparer.OrdinalIgnoreCase);
+        foreach (var m in a_more) { files.Add(Path.GetFileName(m)); where[Path.GetFileName(m)] = Path.GetDirectoryName(m); }
         uint full = 0, esl = 0;
         foreach (var f in files)
             if (f.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) { light.Add(f); prefix[f] = 0xFE000000u | esl++ << 12; } else prefix[f] = full++ << 24;
         baseOf[0x14] = 7;
-        foreach (var f in files) Plugin(Path.Combine(a_data, f), f);
+        foreach (var f in files) Plugin(Path.Combine(where[f], f), f);
         foreach (var i in infos.Values) { Topic t; if (topics.TryGetValue(i.Topic, out t)) t.Infos.Add(i.Form); }
 
         using (var w = new StreamWriter(Path.Combine(a_dir, "world.txt"), false, Encoding.ASCII))
@@ -225,8 +244,10 @@ public static class GameFacts
                 foreach (var p in q.Props) w.WriteLine("prop {0:X8} {1} {2}", q.Form, p.Key, Forms(p.Value));
                 var file = files.First(f => prefix[f] == (q.Form & (q.Form >= 0xFE000000u ? 0xFFFFF000u : 0xFF000000u)));
                 q.Stages.Sort();
-                g.WriteLine("quest {0:X8} {1} {2} {3} {4}", q.Form, file, q.Objectives ? 1 : 0, Ints(q.Stages), Names(q.Bound));
+                g.WriteLine("quest {0:X8} {1} {2} {3} {4} {5} {6}", q.Form, file, q.Objectives, Ints(q.Stages), Names(q.Bound), q.Logs, q.Named ? 1 : 0);
                 foreach (var r in q.Rows) g.WriteLine("row {0:X8} {1}", q.Form, r);
+                foreach (var a in q.AliasScripts) g.WriteLine("alias-script {0:X8} {1}", q.Form, a);
+                if (q.Aliases.Count > 0) g.WriteLine("aliases {0:X8} {1}", q.Form, Names(q.Aliases.Values.GroupBy(a => a.Mark == "" ? "conditions" : a.Mark).Select(a => a.Key + "=" + a.Count()).ToList()));
             }
             foreach (var once in quests.Values.SelectMany(q => q.Bound.Distinct(StringComparer.OrdinalIgnoreCase).Select(s => new { s, q.Form })).GroupBy(x => x.s, StringComparer.OrdinalIgnoreCase).Where(x => x.Count() == 1))
                 w.WriteLine("script-quest {0} {1:X8}", once.Key, once.First().Form);
@@ -252,7 +273,7 @@ public static class GameFacts
         }
         var scripts = new SortedDictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in files)
-            foreach (var ba2 in new[] { f == "Fallout4.esm" ? "Fallout4 - Misc.ba2" : Path.GetFileNameWithoutExtension(f) + " - Main.ba2" }.Select(x => Path.Combine(a_data, x)).Where(File.Exists))
+            foreach (var ba2 in new[] { f == "Fallout4.esm" ? "Fallout4 - Misc.ba2" : Path.GetFileNameWithoutExtension(f) + " - Main.ba2" }.Select(x => Path.Combine(where[f], x)).Where(File.Exists))
                 foreach (var kv in GearScan.Ba2(ba2, n => n.EndsWith(".pex", StringComparison.OrdinalIgnoreCase))) scripts[kv.Key.Replace('/', '\\')] = kv.Value;
         using (var w = new BinaryWriter(File.Create(Path.Combine(a_dir, "scripts.bin"))))
             foreach (var kv in scripts)

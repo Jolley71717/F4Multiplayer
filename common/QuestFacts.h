@@ -105,11 +105,11 @@ namespace QuestFacts
 	// type; src/game/QuestClassifierGame.cpp reads it).
 	enum class Speaker : std::uint8_t
 	{
-		kUnknown,  // no alias of that ID, or one filled from another alias or quest: not followed
+		kUnknown,  // no alias of that ID, or one whose fill can't be told
 		kPlayer,   // forced to the player
 		kUnique,   // a unique actor, or forced to a placed reference of a unique NPC: the same NPC in every game
 		kPlaced,   // forced to a placed reference of an NPC that is not unique: the same reference in every game
-		kGeneric,  // filled by conditions, created, from an event or near another alias: each game may fill it with another
+		kGeneric,  // filled by conditions, created, from an event, near another alias or by a tag in a place: each game may fill it with another
 	};
 	std::string_view SpeakerName(Speaker a_speaker);  // as the fixture writes it: player, unique, placed, generic, unknown
 

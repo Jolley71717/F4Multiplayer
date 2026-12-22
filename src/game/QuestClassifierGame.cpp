@@ -59,6 +59,8 @@ namespace QuestClassifierGame
 			std::string              name;
 			int                      type = 0;
 			bool                     shared = false;  // QuestFilter::Watched
+			bool                     story = false;   // not shared, but a story filed under no type (QuestFilter::IsUntypedStory): "would be shared"
+			QuestFilter::Untyped     untyped;         // what that is judged by (talks: from the scenes, in Work)
 			std::vector<int>         stages;          // ascending
 		};
 
@@ -74,6 +76,8 @@ namespace QuestClassifierGame
 			bool                                  tableCut = false;        // that table outgrew the copy: every quest's verdict is unknown
 			bool                                  dev = false;  // the developer channel: the masters judged, the lines kept
 			std::map<Form, QuestReading::Sources> sources;  // each quest's scripts and rows of the game's fragment table
+			// by plugin: scenes, those of no quest, topics, lines, and slots of a topic's lines that held none
+			std::map<std::string, std::array<std::size_t, 5>> dialogueCounts;
 			// whether the scenes and dialogue were read (a scene or line fragment table that kept growing leaves them unread, as before)
 			bool dialogue = false;
 		};
@@ -496,10 +500,11 @@ namespace QuestClassifierGame
 		// handle in fillData's first word; ALUA a unique actor, its TESNPC there after InitItem +62DA60 ID 2206689). The fill is
 		// copied under the quest's alias lock, the reference looked up after it is let go (the layout: F4MPTypes.h,
 		// BGSRefAliasFill_F4MP).
-		QuestFacts::Speaker SpeakerOf(RE::TESQuest* a_quest, std::uint32_t a_alias)
+		QuestFacts::Speaker SpeakerOf(RE::TESQuest* a_quest, std::uint32_t a_alias, int a_hops = 0)
 		{
 			std::optional<std::uint16_t> fill;
 			std::uint64_t                word = 0;
+			std::uint64_t                second = 0;
 			bool                         collection = false;
 			{
 				const RE::BSAutoReadLock lock{ a_quest->aliasAccessLock };
@@ -513,6 +518,7 @@ namespace QuestClassifierGame
 						const auto* ref = static_cast<const RE::BGSRefAlias*>(alias);
 						fill = ref->fillType;
 						word = ref->fillData.data[0];
+						second = ref->fillData.data[1];
 					} else {
 						collection = kind == "RefColl";
 					}
@@ -553,8 +559,15 @@ namespace QuestClassifierGame
 			case RE::BGSRefAlias::FILL_TYPE::kCreated:
 			case RE::BGSRefAlias::FILL_TYPE::kNearAlias:
 				return QuestFacts::Speaker::kGeneric;
+			case RE::BGSRefAlias::FILL_TYPE::kFromAlias:
+				// ALFA and ALRT: the reference tagged so (the second word, a BGSLocationRefType once InitItem looked it up) in a
+				// location alias's place: someone placed there, never the player. Without a tag, not followed.
+				return second ? QuestFacts::Speaker::kGeneric : QuestFacts::Speaker::kUnknown;
+			case RE::BGSRefAlias::FILL_TYPE::kFromExternal:
+				// ALEQ and ALEA: another quest's alias (the quest, then the alias's ID)
+				return word && a_hops < 4 ? SpeakerOf(reinterpret_cast<RE::TESQuest*>(word), static_cast<std::uint32_t>(second), a_hops + 1) : QuestFacts::Speaker::kUnknown;
 			default:
-				return QuestFacts::Speaker::kUnknown;  // from another alias, or another quest's: not followed
+				return QuestFacts::Speaker::kUnknown;
 			}
 		}
 
@@ -630,6 +643,12 @@ namespace QuestClassifierGame
 			return a;
 		}
 
+		std::array<std::size_t, 5>& CountsOf(Gathered& a_g, Form a_form)
+		{
+			const auto* file = FileOfId(a_form);
+			return a_g.dialogueCounts[file ? std::string{ file->GetFilename() } : std::string{ "?" }];
+		}
+
 		// On the main thread: every scene, topic and line into a_g's facts, with their fragments from the VM's tables and
 		// the stages they set from the game's. False: a fragment table kept growing and was not all copied (the scenes are
 		// then left unread, as before: a stage that starts one is unknown).
@@ -691,6 +710,9 @@ namespace QuestClassifierGame
 				const char* editorId = scene->GetFormEditorID();
 				s.editorId = editorId ? editorId : "";
 				s.quest = scene->parentQuest ? scene->parentQuest->GetFormID() : 0;
+				auto& sceneCounts = CountsOf(a_g, s.form);
+				++sceneCounts[0];
+				sceneCounts[1] += s.quest == 0;
 				PairStages(sceneStages, scene, s.stages);  // as it begins and ends
 				for (const auto phase : scene->phases) {
 					if (phase) {
@@ -730,11 +752,15 @@ namespace QuestClassifierGame
 				t.quest = topic->ownerQuest ? topic->ownerQuest->GetFormID() : 0;
 				t.type = topic->data.type;
 				t.subtype = topic->data.subtype;
+				auto& topicCounts = CountsOf(a_g, t.form);
+				++topicCounts[2];
 				for (std::uint32_t k = 0; topic->topicInfos && k < topic->numTopicInfos; ++k) {
 					auto* info = topic->topicInfos[k];
 					if (!info) {
+						++topicCounts[4];
 						continue;
 					}
+					++topicCounts[3];
 					QuestFacts::Info i;
 					i.form = info->GetFormID();
 					i.topic = t.form;
@@ -844,6 +870,14 @@ namespace QuestClassifierGame
 				for (const auto stage : quest->stages) {
 					if (stage) {
 						info.stages.push_back(QuestStageLayout::Of(stage)->data.index);
+					}
+				}
+				info.untyped = { quest->data.questType, facts.flags, quest->objectives.size() };
+				for (const auto stage : quest->stages) {
+					if (stage) {
+						for (const void* item : QuestStageLayout::Of(stage)->items) {
+							info.untyped.journal = info.untyped.journal || (item && static_cast<const QuestStageLayout::Item*>(item)->hasText);
+						}
 					}
 				}
 				std::ranges::sort(info.stages);
@@ -963,11 +997,19 @@ namespace QuestClassifierGame
 			const auto start = Clock::now();
 			const auto deadline = start + TIME_BUDGET;
 			QuestReading::Reader reader{ g.world, g.sources, { MAX_SCRIPTS, MAX_HELD } };
+			for (const auto& [form, scene] : g.world.scenes) {
+				if (const auto it = g.quests.find(scene.quest); it != g.quests.end() && std::ranges::any_of(scene.actions, [](const QuestFacts::SceneAction& a) { return a.kind == QuestFacts::ActionKind::kPlayerDialogue; })) {
+					it->second.untyped.talks = true;
+				}
+			}
+			for (auto& [form, info] : g.quests) {
+				info.story = !info.shared && QuestFilter::IsUntypedStory(info.untyped);
+			}
 			std::vector<Form>     mods, masters;
 			std::set<std::string> plugins;
 			for (const auto& [form, info] : g.quests) {
-				if (!info.shared || info.stages.empty()) {
-					continue;
+				if ((!info.shared && !(info.story && info.master < 0)) || info.stages.empty()) {
+					continue;  // another plugin's story filed under no type is judged as if it were shared
 				}
 				if (info.master < 0) {
 					mods.push_back(form);
@@ -1144,14 +1186,27 @@ namespace QuestClassifierGame
 					said[line.quest].insert(line.stages.begin(), line.stages.end());
 				}
 				std::size_t count = 0;
+				std::size_t stories = 0;
 				for (const auto& [form, info] : g.quests) {
-					if (info.master >= 0 || info.shared || info.stages.empty() || ++count > MAX_UNSHARED_LINES) {
+					if (info.master >= 0 || info.shared || info.stages.empty()) {
+						continue;
+					}
+					if (info.story) {
+						++stories;
+						REX::INFO("QuestClassifier: would be shared: {} (type 0, {} stages, {} objectives{}{}, {} stages set by a scene or a line)", QuestName(info), info.stages.size(),
+							info.untyped.objectives, info.untyped.journal ? ", a journal" : "", info.untyped.talks ? ", the player answers in its scenes" : "", said[form].size());
+						continue;
+					}
+					if (++count > MAX_UNSHARED_LINES) {
 						continue;
 					}
 					REX::INFO("QuestClassifier: not shared by its type: {} (type {}, {} stages, {} of them set by a scene or a line, {} with a fragment)", QuestName(info), info.type,
 						info.stages.size(), said[form].size(), g.world.quests.at(form).fragments.size());
 				}
-				REX::INFO("QuestClassifier: {} quests of other plugins with stages are not shared by their type", count);
+				REX::INFO("QuestClassifier: of the other plugins' quests with stages that aren't shared by their type, {} would be shared as a story and {} would not", stories, count);
+				for (const auto& [plugin, n] : g.dialogueCounts) {
+					REX::INFO("QuestClassifier: conversations read of {}: {} scenes ({} of no quest), {} topics, {} lines, {} empty line slots", plugin, n[0], n[1], n[2], n[3], n[4]);
+				}
 			}
 			if (lines > MAX_STAGE_LINES) {
 				REX::INFO("QuestClassifier: {} more lines not logged{}", lines - MAX_STAGE_LINES, g.dev ? " (the dev command questverdicts shows any quest's)" : "");

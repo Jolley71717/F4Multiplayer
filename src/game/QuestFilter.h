@@ -604,6 +604,29 @@ namespace QuestFilter
 		return std::ranges::binary_search(COMPANION_QUESTS, std::pair{ a_file, a_quest }, {}, [](const Local& a_local) { return std::pair{ a_local.file, a_local.quest }; });
 	}
 
+	// What says that a quest the game files under no type (0) is a story all the same, read off the quest itself.
+	struct Untyped
+	{
+		std::int8_t   type = 0;
+		std::uint16_t flags = 0;       // QUEST_DATA::flags
+		std::size_t   objectives = 0;
+		bool          journal = false;  // a stage of it writes in the journal (a log entry with text)
+		bool          talks = false;    // a scene of it has the player pick a line
+	};
+
+	// A story filed under no type: it has an objective, it tells the player something (a journal entry, or a conversation
+	// they answer in), and it isn't run again and again (run once, 0x100; or started with the game, 0x1, and not
+	// repeatable, 0x8). For quests of other plugins (America Rising 2's whole main story, Vault-Tec Workshop's): of the
+	// story masters' 1,086 quests of no type it takes 28, each shared today by a list here, and leaves 5 of SAFE's (no
+	// journal and no conversation). It leaves out trackers, settings, radios, random encounters and radiant jobs. Only the
+	// quest classifier's shadow mode asks (docs/QUEST-CLASSIFIER.md): nothing is shared by it yet.
+	inline bool IsUntypedStory(const Untyped& a_quest)
+	{
+		constexpr std::uint16_t STARTS_WITH_GAME = 0x1, REPEATS = 0x8, RUNS_ONCE_FLAG = 0x100;
+		const bool              once = (a_quest.flags & RUNS_ONCE_FLAG) != 0 || ((a_quest.flags & STARTS_WITH_GAME) != 0 && (a_quest.flags & REPEATS) == 0);
+		return a_quest.type == 0 && a_quest.objectives > 0 && (a_quest.journal || a_quest.talks) && once;
+	}
+
 	// Quests whose progress is watched and shared: the shared types, the factions' finales and the
 	// dialogue quests (the latter two with the story).
 	inline bool Watched(const Quest& a_quest)

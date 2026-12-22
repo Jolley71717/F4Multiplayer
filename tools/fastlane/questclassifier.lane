@@ -16,6 +16,8 @@ expect game has 'the masters against the hand tables: .*kMoves 1[5-9][0-9] both,
 expect game has 'the masters against the hand tables: .*HOSTILE rows (19|2[0-9])[0-9] both, ' -- hostile: 190 or more of the hand rows found (0 before)
 wait until game 'QuestClassifier: the scenes and dialogue of the masters: [1-9][0-9]* scenes judged' 30 -- conversations are read
 wait until game 'QuestClassifier: [0-9]+ stages of other plugins judged' 30 -- it ends
+expect game has 'QuestClassifier: would be shared: DLCworkshop03.esm [0-9A-F]+ DLC06MQ01 ' -- the first quest of Vault 88, a story filed under no type, is told as one (the DLC installed)
+expect game has 'QuestClassifier: conversations read of Fallout4.esm: [0-9]+ scenes' -- how many conversations the game shows (3568 scenes are in the file)
 expect game none 'QuestClassifier: .*(stopped at the time budget|it kept growing)' -- all of it, within its limits
 
 step one-quest
