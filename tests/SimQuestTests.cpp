@@ -3017,7 +3017,7 @@ TEST("sim quests: when the host's player starts a quest whose first stages are l
 	REQUIRE(bob.Join());
 	Settled(s);
 
-	for (const std::uint16_t stage : { 100, 110, 200, 205, 230 }) {
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 100, 110, 200, 205, 230 }) {
 		host.Stage(MIN01, stage);
 	}
 	s.PlayFor(90s);  // the host walks about: longer than StageLog::Unstarted keeps a stage
