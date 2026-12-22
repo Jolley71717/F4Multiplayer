@@ -1,7 +1,3 @@
-				fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
-				if (reaction || (fresh.empty() && !unstarted.Has(id))) {
-					continue;
-				}
 #pragma once
 
 // One player's quests, for the sim (tests/sim/Sim.h): what QuestSync does in that player's game, run on a
@@ -325,6 +321,10 @@ namespace Sim
 				// The story's too while not welcomed, whatever the story is then (the outbox sends them if the welcome shares it).
 				if ((fresh.empty() && !unstarted.Has(id) && !quickSteps.Has(id)) || !report || ((quest.story || quest.safe) && a_inSession && !story) ||
 					(quest.safe && a_inSession && !safeShared) || opening) {
+					continue;
+				}
+				fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+				if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 					continue;
 				}
 				if (!Started(id, quest) && !startedHere.contains(id)) {
