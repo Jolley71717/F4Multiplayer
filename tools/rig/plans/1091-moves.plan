@@ -42,7 +42,7 @@ expect reply 'cell=00001E5D' -- and the friend
 step far
 coc vm SanctuaryExt
 wait 5
-dc host console setstage F4MPTestStory 21
+dc host console setstage F4MPTestStory 98
 wait 40
 need host status 'cell=0002A728'
 dc vm status
@@ -141,15 +141,6 @@ wait 20
 dc vm status
 expect reply 'cell=0002263E' -- the console's coc brings nobody along
 
-step two-in-a-row
-dc host console setstage F4MPTestStory 70
-wait 2
-dc host console setstage F4MPTestStory 80
-wait 60
-need host status 'cell=0002A728'
-dc vm status
-expect reply 'cell=0002A728' -- both at the last place
-
 step hostile
 dc vm console setstage F4MPTestStory 50
 wait 6
@@ -159,6 +150,15 @@ set STORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
 wait 60
 dc vm stages $STORY
 expect reply 'done\([0-9]+\)=([0-9]+,)*60(,| )' -- set once none of them is near, never skipped
+
+step two-in-a-row
+dc host console setstage F4MPTestStory 70
+wait 2
+dc host console setstage F4MPTestStory 80
+wait 60
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- both at the last place
 
 # The friend is away while the host does a whole mission: stage 90 waits a time nobody can read off its script, takes the
 # controls, holds the screen black, moves the player, loops until the place has loaded, and sets 95, which gives it all back.

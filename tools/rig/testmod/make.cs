@@ -58,7 +58,7 @@ public static class TestMod
     }
 
     // The stage with three entries, each with its script: the game refuses the first and the last by their conditions
-    const int ENTRIES = 92;
+    const int ENTRIES = 96;
     static int EntriesOf(int stage) { return stage == ENTRIES ? 3 : 1; }
     static bool Refused(int stage, int entry) { return stage == ENTRIES && entry != 1; }
 
@@ -104,7 +104,7 @@ public static class TestMod
     static byte[] Plugin()
     {
         records = 0;
-        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 92, 95, 97, 100 }, choice = { 10, 20, 30 };
+        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 95, 96, 97, 98, 100 }, choice = { 10, 20, 30 };
         var scene = new W().Z("EDID", "F4MPTestScene").Sub("VMAD", Fragment("F4MPTest:SceneMove", VAULT81).U16(0)).Sub("FNAM", new W().U32(0))
             .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
             .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(1)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0));

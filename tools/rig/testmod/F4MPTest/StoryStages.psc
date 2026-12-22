@@ -55,15 +55,15 @@ Function Fragment_Stage_0090_Item_00()
 EndFunction
 
 ; The game refuses the first and the last by their conditions. One that ran all the same would be seen by its move.
-Function Fragment_Stage_0092_Item_00()
+Function Fragment_Stage_0096_Item_00()
 	Game.GetPlayer().MoveTo(PlaceB)
 EndFunction
 
-Function Fragment_Stage_0092_Item_01()
+Function Fragment_Stage_0096_Item_01()
 	((self as Quest) as F4MPTest:StoryQuest).RunSecondMission()
 EndFunction
 
-Function Fragment_Stage_0092_Item_02()
+Function Fragment_Stage_0096_Item_02()
 	Game.GetPlayer().MoveTo(PlaceB)
 EndFunction
 
@@ -73,6 +73,10 @@ EndFunction
 
 Function Fragment_Stage_0095_Item_00()
 	((self as Quest) as F4MPTest:StoryQuest).EndMission()
+EndFunction
+
+Function Fragment_Stage_0098_Item_00()
+	Game.GetPlayer().MoveTo(PlaceB)
 EndFunction
 
 Function Fragment_Stage_0100_Item_00()
