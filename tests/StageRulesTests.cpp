@@ -1163,6 +1163,36 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 	CHECK(quickstarts == 205);
 }
 
+TEST("stage rules: a goal that can be done in any order is taken from a friend while it is open here, whatever goal was done first (OPEN_GOALS: the Grand Tour's flags)")
+{
+	using namespace StageRules;
+	const auto key = [](const OpenGoal& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage, a_row.objective }; };
+	CHECK(std::ranges::is_sorted(OPEN_GOALS, {}, key));
+	CHECK(std::ranges::adjacent_find(OPEN_GOALS, {}, key) == std::end(OPEN_GOALS));
+	CHECK(std::size(OPEN_GOALS) == 50);
+	for (const auto& row : OPEN_GOALS) {
+		CHECK(row.file <= static_cast<std::uint8_t>(File::kNukaWorld));
+		CHECK(!IsDebug(static_cast<File>(row.file), row.quest, row.stage));
+	}
+
+	const std::uint32_t tour = 0x000803;  // DLC04MQ03
+	const auto openHere = [&](std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_open, bool a_running = true, File a_file = File::kNukaWorld) {
+		return IsOpenGoal(a_file, tour, a_stage, a_running, [&](std::uint16_t a_objective) { return std::ranges::find(a_open, a_objective) != a_open.end(); });
+	};
+	CHECK(openHere(110, { 10 }));  // the Galactic Zone's flag, while the zone is still to be claimed here
+	CHECK(openHere(110, { 20 }));  // and once it is cleared
+	CHECK(openHere(410, { 70 }));
+	CHECK(!openHere(110, { 30, 90 }));  // other parks' objectives say nothing about this one
+	CHECK(!openHere(110, {}));          // closed here: passed, as before
+	CHECK(!openHere(110, { 10 }, false));  // never starts a quest that is over here
+	CHECK(!openHere(100, { 10 }));         // no goal's stage
+	CHECK(!openHere(510, { 90 }));         // the last goal, which nothing can come before
+	CHECK(!openHere(110, { 10 }, true, File::kFallout4));
+
+	// Endings which exclude each other are no goals of one count: The Lost Boy (MS01) sold to Bullet or taken home.
+	CHECK(std::ranges::none_of(OPEN_GOALS, [](const OpenGoal& a_row) { return a_row.file == 0 && a_row.quest == 0x0229F6; }));
+}
+
 namespace
 {
 	// StageRules::WentBack in a game where these stages of the quest are done.

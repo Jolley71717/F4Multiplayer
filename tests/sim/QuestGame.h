@@ -81,6 +81,13 @@ namespace Sim
 		std::map<std::uint16_t, std::string>                             awards;
 		std::map<std::uint16_t, std::pair<std::uint32_t, std::uint32_t>> startsScene;
 		std::map<std::uint16_t, std::uint32_t>                           stopsScene;
+		// Its objectives, where a test looks at them: which each stage's script shows and closes, and which are open. A
+		// stage which counts sets another of the quest once every stage of the count is done (FFDiamondCity06's 50).
+		std::map<std::uint16_t, std::set<std::uint16_t>> shows;
+		std::map<std::uint16_t, std::set<std::uint16_t>> closes;
+		std::set<std::uint16_t>                          open;
+		std::set<std::uint16_t>                          counted;
+		std::uint16_t                                    afterCount = 0;
 	};
 
 	// What a save keeps of the quests: the quests, the achievements and whether the player can move.
@@ -167,8 +174,19 @@ namespace Sim
 			if (const auto scene = quest.stopsScene.find(a_stage); scene != quest.stopsScene.end() && scene->second == playerScene) {
 				LeaveScene();
 			}
+			if (const auto goals = quest.closes.find(a_stage); goals != quest.closes.end()) {
+				for (const auto objective : goals->second) {
+					quest.open.erase(objective);
+				}
+			}
+			if (const auto newGoals = quest.shows.find(a_stage); newGoals != quest.shows.end()) {
+				quest.open.insert(newGoals->second.begin(), newGoals->second.end());
+			}
 			if (const auto start = quest.starts.find(a_stage); start != quest.starts.end()) {
 				Do(start->second.first, start->second.second);
+			}
+			if (quest.counted.contains(a_stage) && std::ranges::all_of(quest.counted, [&](std::uint16_t a_one) { return quest.done.contains(a_one); })) {
+				Do(a_id, quest.afterCount);
 			}
 		}
 
@@ -645,6 +663,10 @@ namespace Sim
 				const auto done = [&](std::uint16_t a_other) { return it->second.done.contains(a_other); };
 				if (StageRules::WentBack(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, done) ||
 					StageRules::SetAfterHigher(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, done)) {
+					return it->second.done.contains(a_stage);
+				}
+				// QuestSync's OpenGoal (StageRules::OPEN_GOALS): one of several goals done in any order, still open here.
+				if (StageRules::IsOpenGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, [&](std::uint16_t a_objective) { return it->second.open.contains(a_objective); })) {
 					return it->second.done.contains(a_stage);
 				}
 			}

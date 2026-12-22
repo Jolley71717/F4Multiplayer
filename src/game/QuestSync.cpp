@@ -1079,20 +1079,35 @@ namespace QuestSync
 			return StageRules::WentBack(*file, id, a_stage, done) || StageRules::SetAfterHigher(*file, id, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, done);
 		}
 
+		// One of several goals that can be done in any order (StageRules::OPEN_GOALS: the Grand Tour's flags), whose objective is
+		// still open in this game: a friend did it after this game did a higher-numbered one.
+		bool OpenGoal(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
+			return file && StageRules::IsOpenGoal(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, [&](std::uint16_t a_objective) {
+				for (const auto objective : a_quest->objectives) {
+					if (objective && objective->index == a_objective) {
+						return static_cast<std::int8_t>(objective->state) == StageRules::OBJECTIVE_SHOWN;
+					}
+				}
+				return false;
+			});
+		}
+
 		// Stages only move forward: never undo progress a player already has. A stage this quest is
 		// already past here is left alone, done or not (it may be a branch this player didn't take).
 		// Except a dialogue quest's: its stages aren't steps in order (a player at Diamond City's gate can
 		// have the entrance scene's 400 without the 32, 40 and 100 that open the gate and end it), so only
 		// a stage done here is. Nor a silent quest's (Unordered), nor a stage the quest goes on to after it went
 		// back here (WentBack): before that rule a friend's first case of the Detective Case Files after the office
-		// visit was dropped as passed.
+		// visit was dropped as passed. Nor one of several goals done in any order while that goal is open here (OpenGoal).
 		bool IsSettled(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			if (!quest) {
 				return true;
 			}
-			if (Unordered(quest) || WentBack(quest, a_stage)) {
+			if (Unordered(quest) || WentBack(quest, a_stage) || OpenGoal(quest, a_stage)) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
 			return a_stage <= quest->currentStage || QuestStageLayout::IsStageDone(quest, a_stage);
