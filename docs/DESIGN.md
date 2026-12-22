@@ -4856,8 +4856,8 @@ completes objective 20, and 90 on waited for good on a stopped quest (live play 
 StageTargets.h says what each such stage sets (tools/questscan.ps1 -Safe -SetsOther -Targets). However it came, a stage
 now also waits while anything it sets, directly or through what that sets, would pass stages still waiting of that quest.
 A quest that takes no stages now doesn't count, since it may wait for good. While a stage waits this way it holds up no
-other. When every stage left would pass another quest's, the one that passes the fewest goes, the oldest of those, and the
-log says so, so nothing waits for good. tests/CatchUpOrderTests.cpp runs the rule over the whole table.
+other. When every stage left would pass another quest's, the one that would lose the fewest goes, the oldest of those. What it sets
+itself isn't lost. The log says so where any is, so nothing waits for good. tests/CatchUpOrderTests.cpp runs the rule over the whole table.
 
 A save already broken this way has the quest stopped with an objective shown that no play completes. The host's catch-up
 comes again at each join, and its later stages wait for the stopped quest. QuestSync's CompleteStoppedShown then completes
