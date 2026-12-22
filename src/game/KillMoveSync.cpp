@@ -366,6 +366,18 @@ namespace KillMoveSync
 		replayVictims.clear();
 	}
 
+	std::string DescribePlaying()
+	{
+		if (playing.empty()) {
+			return "no friend's kill move playing";
+		}
+		std::string text = "a friend's kill move playing:";
+		for (const auto& [victim, entry] : playing) {
+			text += std::format(" {:08X} on {:08X}", entry.attacker, victim);
+		}
+		return text;
+	}
+
 	std::string Describe()
 	{
 		return std::format("killMoves: reported={} played={} adopted={} waited={} notPlayed={} noStart={} tooLong={} deathsHeld={} xpKept={} playing={} waiting={}",
