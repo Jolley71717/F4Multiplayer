@@ -13,7 +13,7 @@ $out = Join-Path $root 'build\testmod'
 $scripts = Join-Path $out 'scripts'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $scripts | Out-Null
-foreach ($name in 'StoryQuest', 'StoryStages', 'SceneMove', 'LineMove', 'ChoiceStages') {
+foreach ($name in 'StoryQuest', 'StoryStages', 'SceneMove', 'LineMove', 'ChoiceStages', 'GoalsQuest', 'GoalsStages') {
 	$said = & $compiler "F4MPTest:$name" "-f=$flags" "-i=$PSScriptRoot;$Sources" "-o=$scripts" -op -r -final 2>&1 | Out-String
 	if (-not (Test-Path (Join-Path $scripts "F4MPTest\$name.pex"))) { throw "$name did not compile:`n$said" }
 }

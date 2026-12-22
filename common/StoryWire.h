@@ -102,9 +102,9 @@ namespace Protocol
 		std::uint8_t            flags = 0;
 		std::vector<StoryStage> stages;  // ascending, only those that need care
 		std::vector<StoryTalk>  talks;
-		std::vector<StoryGoal>  goals;  // ascending by stage and objective
 		std::vector<StoryPick>  picks;  // ascending by alias
 		std::vector<std::uint32_t> starts;  // the plan's other quests a stage of it starts or sets, ascending
+		std::vector<StoryGoal>  goals;  // ascending by stage and objective
 
 		bool IsEnd() const { return quest == 0; }
 

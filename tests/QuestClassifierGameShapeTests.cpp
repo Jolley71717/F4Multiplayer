@@ -921,6 +921,32 @@ TEST("quest classifier: quest by quest, what our rules by hand say of the game's
 		}
 	}
 	in->shaped.Read({ read.begin(), read.end() });
+	// the goals questscan finds in the game's own quests are found by the walk a quest mod gets
+	{
+		Classifier                                                  finder{ in->shaped.world };
+		std::ofstream                                               list{ *SourceTree::Root() / "build" / "questfacts" / "game" / "goals.txt" };
+		std::set<std::tuple<int, std::uint32_t, int, int>>          counted;
+		std::size_t                                                 harmless = 0, known = 0;
+		for (const auto form : read) {
+			const auto key = MasterKey(form);
+			for (const auto& goal : finder.Goals(form, in->quests.at(form).stages)) {
+				list << std::format("{:08X} {} stage {} objective {} next {} {}\n", form, in->shaped.world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : "harmless");
+				if (goal.rule == QuestClassifier::GoalRule::kCounted) {
+					counted.emplace(static_cast<int>(key >> 24), key & 0xFFFFFF, goal.stage, goal.objective);
+				} else {
+					++harmless;
+				}
+			}
+		}
+		for (const auto& row : StageRules::OPEN_GOALS) {
+			const bool found = counted.contains({ row.file, row.quest, row.stage, row.objective });
+			known += found;
+			if (!found) {
+				Test::Fail(__FILE__, __LINE__, std::format("not found: file {} quest {:06X} stage {} objective {}", row.file, row.quest, row.stage, row.objective));
+			}
+		}
+		Test::Print("  goals: %zu of questscan's %zu found, %zu counted in all, %zu harmless\n", known, std::size(StageRules::OPEN_GOALS), counted.size(), harmless);
+	}
 	// quest by quest, what the rules by hand say and what the data tells: for a person to read (build/questfacts/game)
 	std::ofstream table{ *SourceTree::Root() / "build" / "questfacts" / "game" / "by-quest.tsv" };
 	table << "quest\tid\ttype\tby hand\tby itself\tstages\tmoves by both\tmoves by hand only\tmoves by itself only\thostile by both\thostile by hand only\thostile by itself only\twaits differ\tunknown\n";
@@ -1190,6 +1216,9 @@ TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plu
 			}
 			report << std::format("{:08X} {} stage {}: {}{}\n", form, world.quests.at(form).editorId, stage, QuestClassifierReport::Words(v), t ? "; dialogue: " + SceneClassifier::Words(*t) : "");
 		}
+		for (const auto& goal : classifier.Goals(form, q.stages)) {
+			report << std::format("goal {:08X} {} stage {} objective {} next {} {}\n", form, world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : "harmless");
+		}
 		report << std::format("quest {:08X} {} type {} stages {} moves {} hostile {} maybe {} waits {} talk {} watched {} unknown {}\n", form, world.quests.at(form).editorId, q.untyped.type, n[0], n[1],
 			n[2], n[3], n[4], n[5], n[6], n[7]);
 		for (std::size_t k = 0; k < 8; ++k) {
@@ -1282,6 +1311,9 @@ TEST("quest goals: a count or a check that several stages lead to is one, though
 	const std::string both = "function - Both\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Asks(10) + Asks(20) + Sets(50);
 	CHECK((GoalsOf({ { 10, Calls("Both") }, { 20, Calls("Both") }, { 50, "" } }, both) == Goals{ { 10, -1, 50, COUNTED } }));
 	CHECK((GoalsOf({ { 10, Asks(20) + Sets(50) }, { 20, Asks(10) + Sets(50) }, { 50, "" } }) == Goals{ { 10, -1, 50, COUNTED } }));
+	// the quest's script reached by a cast, as a fragment written by hand does
+	const std::string cast = "i 14 ::temp0 self\ni 14 ::temp3 ::temp0\ni 23 Placed ::temp3 ::nonevar\n";
+	CHECK((GoalsOf({ { 10, "local ::temp3 MyFragments\n" + cast }, { 20, "local ::temp3 MyFragments\n" + cast }, { 120, "" } }, COUNT) == Goals{ { 10, -1, 120, COUNTED } }));
 	// a function that only does one thing after another counts nothing, nor do steps that ask nothing of each other
 	CHECK(GoalsOf({ { 10, Calls("Next") }, { 20, Calls("Next") }, { 50, "" } }, "function - Next\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Sets(50)).empty());
 	CHECK(GoalsOf({ { 10, Sets(50) }, { 20, Sets(50) }, { 50, "" } }).empty());

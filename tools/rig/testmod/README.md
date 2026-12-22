@@ -36,3 +36,7 @@ script moves the player to the Third Rail.
 `cqf F4MPTestStory StartVaultQuest` starts `DLC06MQ04` of the Vault-Tec Workshop from a script, for the plan 1111.
 
 `F4MPTestChoice` has one choice: stage 20 or stage 30.
+
+`F4MPTestGoals` shows four objectives at stage 10. Stages 20, 30 and 40 each do one of three goals, in any order, and count
+it. The third counted sets 50, so 50 is done in a game that got all three once each. Stage 12 closes the fourth objective
+and takes a cap from the player, so a game past it doesn't get it late.

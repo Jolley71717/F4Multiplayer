@@ -1700,9 +1700,23 @@ namespace QuestClassifier
 				const auto self = AskedBy(*f);
 				goal.counts = goal.counts || self.counts;
 				goal.asksAfter.insert(self.stages.begin(), self.stages.end());
+				std::set<std::string, QuestFacts::CaseLess> self_as;  // the variables that hold the quest itself, as another of its scripts
 				for (const auto* p : Reachable(*f, {})) {
 					const auto& a = p->args;
-					if (p->op != Pex::kCallMethod || a.size() < 2 || !Own(a[1])) {
+					if ((p->op == Pex::kCast || p->op == Pex::kAssign) && a.size() > 1) {
+						if (Own(a[1]) || self_as.contains(a[1])) {
+							self_as.insert(a[0]);
+						} else {
+							self_as.erase(a[0]);
+						}
+						continue;
+					}
+					if (a.size() > 2 && (p->op == Pex::kPropGet || p->op == Pex::kCallMethod || p->op == Pex::kCallStatic)) {
+						if (p->op != Pex::kCallMethod || !Is(a[1], a[2])) {
+							self_as.erase(a[2]);
+						}
+					}
+					if (p->op != Pex::kCallMethod || a.size() < 2 || !(Own(a[1]) || self_as.contains(a[1]))) {
 						continue;
 					}
 					const auto number = a.size() > 3 ? Int(a[3]) : std::nullopt;
@@ -1724,7 +1738,7 @@ namespace QuestClassifier
 					} else {
 						const auto  type = TypeOf(*f, a[1]);
 						std::string owner;
-						if (const auto* g = type ? Find(*type, a[0], owner) : nullptr; g && !g->code.empty()) {
+						if (const auto* g = type ? Find(*type, a[0], owner) : nullptr; g && !g->code.empty() && !Is(owner, "Quest") && !Is(owner, "Form") && !Is(owner, "ScriptObject")) {
 							goal.asks.insert(a[0]);
 							if (const auto asked = AskedBy(*g); asked.counts || asked.stages.size() > 1 || asked.objectives.size() > 1) {
 								goal.checks[a[0]] = asked.sets.empty() ? -1 : *asked.sets.rbegin();
