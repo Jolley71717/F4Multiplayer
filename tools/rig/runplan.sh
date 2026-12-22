@@ -47,6 +47,8 @@ AIM_RE='^([0-9A-Fa-f]{1,8}|name:.+)$'
 # a bot's name in a plan, as the other players see it, and the flags that are the runner's alone
 BOT_RE='^[A-Za-z][A-Za-z0-9]{1,15}$'
 BOT_OURS_RE='^--(server|name|password|content-hash|identity|seconds|rejoin-loop|flood)$'
+# the flags the bot has, read from its own source in this checkout, so a plan with another is refused before any game starts
+BOT_FLAGS=" $(grep -oE 'key == "--[a-z-]+"' "$RIG_DIR/../../bot/main.cpp" 2>/dev/null | cut -d'"' -f2 | tr '\n' ' ')"
 . "$RIG_DIR/held.sh"
 
 die() { echo "runplan: $*" >&2; exit 2; }
@@ -156,6 +158,7 @@ check_words() {
 			for ((i = 3; i < n; i += 2)); do
 				[[ ${TOK[i]} =~ ^--[a-z-]+$ ]] || { echo "'${TOK[i]}' is no bot flag"; return; }
 				[[ ${TOK[i]} =~ $BOT_OURS_RE ]] && { echo "${TOK[i]} is the runner's own: a bot joins this PC's game only, with the hash that game says"; return; }
+				[[ $BOT_FLAGS == *" ${TOK[i]} "* ]] || { echo "the bot has no flag ${TOK[i]} (bot/main.cpp in this checkout)"; return; }
 				[[ ${TOK[i+1]} =~ ^[A-Za-z0-9:.,|_/-]+$ ]] || { echo "${TOK[i]}'s value has a character a plan's bot may not be given"; return; }
 			done ;;
 		*) echo "bot wants start or stop (got '${TOK[1]}')"; return ;;
@@ -419,6 +422,7 @@ PLAN
 	nobad "a bot told a password" 'bot start Rig --password x' "is the runner's own"
 	nobad "a bot told a content hash" 'bot start Rig --quest 00022A02:310 --content-hash 1A2B3C4D' "is the runner's own"
 	nobad "a bot told its identity" 'bot start Rig --identity 1' "is the runner's own"
+	nobad "a flag the bot doesn't have" 'bot start Rig --quest-gab 8' 'the bot has no flag'
 	nobad "a bot's flag without a value" 'bot start Rig --quest' 'go in pairs'
 	nobad "a bot's value with a quote in it" "bot start Rig --quest 'a\"b'" 'may not be given'
 	nobad "a bot's name with a space" "bot start 'Rig two'" 'bot wants'
