@@ -2009,6 +2009,7 @@ void Server::Run()
 				member->second.lastSeen = Clock::now();
 			}
 			log(std::format("server: player {} left", a_player.id));
+			stories.Left(a_player.id);
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
@@ -2394,6 +2395,9 @@ void Server::Run()
 		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
 		for (const auto& quest : stories.ForJoiner()) {
 			send(a_player.key, Protocol::Encode(quest, Protocol::MessageType::kStoryPlan), true);
+		}
+		for (const auto& picks : stories.AllPicks()) {  // before the stages: a quest starts with them
+			send(a_player.key, Protocol::Encode(picks, Protocol::MessageType::kStoryPicks), true);
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
 
@@ -5951,6 +5955,32 @@ void Server::Run()
 		broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
 	};
 
+	// The places and people a planned quest picked in the game that started it, or a game's question whether it may pick. The first
+	// set is everyone's; one who comes later with another, or with a question, is told that one.
+	const auto handleStoryPicks = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto picks = Protocol::DecodeStoryPicks(a_data);
+		if (!picks) {
+			return;
+		}
+		const auto took = stories.TakePicks(*picks, a_player.id);
+		if (took == StoryBook::Picked::kRefused) {
+			refusedOnce(a_player, "story picks (not those of a quest of the host's plan that runs once)", std::format("{:08X}", picks->quest));
+			return;
+		}
+		const auto packet = Protocol::Encode(*stories.Picks(picks->quest), Protocol::MessageType::kStoryPicks);
+		if (took == StoryBook::Picked::kOther) {
+			send(a_player.key, packet, true);
+			return;
+		}
+		log(took == StoryBook::Picked::kKept ? std::format("server: player {}'s picks for quest {:08X} are everyone's", a_player.id, picks->quest) :
+											   std::format("server: player {} picks for quest {:08X}", a_player.id, picks->quest));
+		broadcast(packet, true, a_player.key);
+		send(a_player.key, packet, true);
+	};
+
 	// A planned story's scene or line takes a player somewhere: told to the others, who go with them (each game judges when).
 	const auto handleStoryMove = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
@@ -6736,6 +6766,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportStoryMove:
 			handleStoryMove(a_player, a_data);
+			break;
+		case MessageType::kReportStoryPicks:
+			handleStoryPicks(a_player, a_data);
 			break;
 		case MessageType::kReportQuestStage:
 			handleQuestStage(a_player, a_data);

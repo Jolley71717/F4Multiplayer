@@ -23,10 +23,22 @@ namespace
 	constexpr std::uint32_t VOICE = 0x01000E00;
 	constexpr std::uint32_t HOSTS = 0xFF001111, BOBS = 0xFF002222, CAROLS = 0xFF003333;
 
+	constexpr std::uint64_t HOST_IDENTITY = 0x1234;
+
+	Server::Options WithHost()
+	{
+		Server::Options options;
+		options.hostIdentity = HOST_IDENTITY;
+		return options;
+	}
+
 	std::uint32_t JoinWithMod(Fixture& a_f, PeerId a_peer, std::string a_name)
 	{
 		auto hello = Fixture::MakeHello(std::move(a_name));
 		hello.plugins = { "Fallout4.esm", "Big.esm" };
+		if (a_peer == HOST) {
+			hello.identity = HOST_IDENTITY;
+		}
 		const auto welcome = a_f.Join(a_peer, hello);
 		REQUIRE(welcome);
 		return welcome->playerId;
@@ -88,7 +100,7 @@ namespace
 
 	struct Three
 	{
-		Fixture       f;
+		Fixture       f{ WithHost() };
 		std::uint32_t host = 0, bob = 0;
 
 		Three()
@@ -212,4 +224,107 @@ TEST("mod stories, three players: a friend can't make the plan, and one who leav
 	f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
 	Sync(f, HOST);
 	CHECK(Stages(Received(f, CAROL)).size() == 1);
+}
+
+// ---- the picks of a quest (docs/MOD-QUEST-SHARING.md, "Picks a quest makes as it starts") ----
+
+namespace
+{
+	using Protocol::StoryPicks;
+
+	constexpr std::uint32_t TOWER = 0x01000F00, OTHER_TOWER = 0x01000F01, DUNGEON = 0x01000F02;
+
+	// A plan of one quest with a place and a reference to hand over.
+	void PlanWithPicks(Fixture& a_f, std::uint8_t a_flags = 0)
+	{
+		StoryQuest quest{ 1, 0, 1, MAIN, 7, a_flags };
+		quest.picks = { { 1, true }, { 4 } };
+		a_f.fake->Deliver(HOST, Protocol::Encode(quest, MT::kReportStoryPlan));
+		a_f.fake->Deliver(HOST, Protocol::Encode(StoryQuest{ 1, 1, 1 }, MT::kReportStoryPlan));
+	}
+
+	void Pick(Fixture& a_f, PeerId a_from, std::uint32_t a_tower)
+	{
+		StoryPicks picks{ 0, MAIN };
+		if (a_tower != 0) {
+			picks.fills = { { 1, 1, DUNGEON }, { 4, 0, a_tower } };
+		}
+		a_f.fake->Deliver(a_from, Protocol::Encode(picks, MT::kReportStoryPicks));
+	}
+
+	std::vector<StoryPicks> Picks(const Packets& a_packets)
+	{
+		return Decoded(a_packets, MT::kStoryPicks, [](auto d) { return Protocol::DecodeStoryPicks(d); });
+	}
+}
+
+TEST("mod story: the first picks for a quest are everyone's, and one who joins late gets them before any stage")
+{
+	Three t;
+	auto& f = t.f;
+	PlanWithPicks(f);
+	Pick(f, HOST, TOWER);
+	f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+	const auto told = Picks(Received(f, BOB));
+	REQUIRE(told.size() == 1);
+	CHECK(told[0].playerId == t.host && told[0].fills.size() == 2 && told[0].fills[1].form == TOWER);
+	Received(f, HOST);
+
+	// Bob's game started it too, with a tower of its own: he is told the host's, and nobody else hears of his.
+	Pick(f, BOB, OTHER_TOWER);
+	const auto corrected = Picks(Received(f, BOB));
+	REQUIRE(corrected.size() == 1);
+	CHECK(corrected[0].fills == told[0].fills && corrected[0].playerId == t.host);
+	CHECK(Picks(Received(f, HOST)).empty());
+
+	JoinWithMod(f, CAROL, "Carol");
+	const auto packets = Received(f, CAROL);
+	const auto late = Picks(packets);
+	REQUIRE(late.size() == 1);
+	CHECK(late[0] == told[0]);
+}
+
+TEST("mod story: of two games about to start a quest at once one picks, and if they leave first another may")
+{
+	Three t;
+	auto& f = t.f;
+	const auto carol = JoinWithMod(f, CAROL, "Carol");
+	PlanWithPicks(f);
+	for (const auto peer : { HOST, BOB, CAROL }) {
+		Received(f, peer);
+	}
+	Pick(f, BOB, 0);
+	Pick(f, CAROL, 0);
+	const auto forBob = Picks(Received(f, BOB)), forCarol = Picks(Received(f, CAROL)), forHost = Picks(Received(f, HOST));
+	REQUIRE(forBob.size() == 1);
+	CHECK(forBob[0].playerId == t.bob && forBob[0].fills.empty());
+	REQUIRE(forCarol.size() == 2);  // as Bob asked, and in answer
+	CHECK(forCarol[0].playerId == t.bob && forCarol[1].playerId == t.bob);
+	CHECK(forHost.size() == 1);
+
+	f.fake->Drop(BOB);
+	Received(f, CAROL);
+	Pick(f, CAROL, 0);
+	const auto now = Picks(Received(f, CAROL));
+	REQUIRE(now.size() == 1);
+	CHECK(now[0].playerId == carol && now[0].fills.empty());
+	Pick(f, CAROL, TOWER);
+	CHECK(Picks(Received(f, HOST)).size() == 2);  // that Carol picks, and what
+}
+
+TEST("mod story: picks that aren't the plan's, or of a job that runs again, are refused")
+{
+	Three t;
+	auto& f = t.f;
+	Pick(f, HOST, TOWER);  // no plan
+	Plan(f, HOST);         // the quest has nothing to pick
+	Pick(f, HOST, TOWER);
+	PlanWithPicks(f, StoryQuest::kRepeats);
+	Pick(f, HOST, TOWER);
+	PlanWithPicks(f);
+	StoryPicks one{ 0, MAIN, { { 1, 1, DUNGEON } } };
+	f.fake->Deliver(HOST, Protocol::Encode(one, MT::kReportStoryPicks));
+	CHECK(Picks(Received(f, BOB)).empty());
+	Pick(f, HOST, TOWER);
+	CHECK(Picks(Received(f, BOB)).size() == 1);
 }

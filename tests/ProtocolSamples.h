@@ -181,9 +181,13 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportStoryPlan, MT::kStoryPlan }) {
 			s.push_back({ "StoryQuest", Encode(StoryQuest{ 7, 1, 3, 0x05000800, 0x1122334455667788ull, StoryQuest::kAnyOrder,
 														{ { 10, StoryStage::kMoves, 10, 35, {} }, { 20, StoryStage::kHostile | StoryStage::kTakes, 0, 0, { 0x0001CBED, 0x05000A00 } } },
-														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } } },
+														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } }, { { 2, true }, { 300, false, true } } },
 											  type), D(DecodeStoryQuest) });
 			s.push_back({ "StoryQuest none", Encode(StoryQuest{ 8 }, type), D(DecodeStoryQuest) });
+		}
+		for (const auto type : { MT::kReportStoryPicks, MT::kStoryPicks }) {
+			s.push_back({ "StoryPicks", Encode(StoryPicks{ 2, 0x05000800, { { 2, 1, 0x05000200 }, { 3, 0, 0x0001ABCD }, { 9, 0, RADIANT_UNSHARED_REF }, { 11, 0, 0 } } }, type), D(DecodeStoryPicks) });
+			s.push_back({ "StoryPicks asked", Encode(StoryPicks{ 2, 0x05000800 }, type), D(DecodeStoryPicks) });
 		}
 		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
 			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
@@ -602,6 +606,8 @@ namespace ProtocolSamples
 		case MT::kStoryPlan:
 		case MT::kReportStoryMove:
 		case MT::kStoryMove:
+		case MT::kReportStoryPicks:
+		case MT::kStoryPicks:
 		case MT::kPlayerLoading:
 		case MT::kPlayerStates:
 		case MT::kActorDied:

@@ -277,7 +277,7 @@ TEST("story wire: what no plan or move can hold is refused")
 	bad([](StoryQuest& q) { q.count = 0; });
 	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
 	bad([](StoryQuest& q) { q.quest = 0; });
-	bad([](StoryQuest& q) { q.flags = 4; });
+	bad([](StoryQuest& q) { q.flags = 8; });
 	bad([](StoryQuest& q) { q.stages[1].stage = 10; });
 	bad([](StoryQuest& q) { q.stages[1].flags = 64; });
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });

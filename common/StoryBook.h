@@ -37,6 +37,7 @@ public:
 		}
 		if (a_quest.count == 0) {
 			_quests.clear();
+			_picks.clear();
 			_plan = a_quest.plan;
 			_whole = true;
 			return Took::kYes;
@@ -60,6 +61,9 @@ public:
 			return Took::kOrder;
 		}
 		_quests.push_back(a_quest);
+		if (a_quest.index + 1 == a_quest.count) {
+			std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return !Find(p.quest); });  // the same host's plan again keeps the rest
+		}
 		return Took::kYes;
 	}
 
@@ -84,6 +88,55 @@ public:
 		return quest && a_move.source != 0 && !quest->TalkOf(a_move.source).stays;
 	}
 
+	// ---- the picks of quests that run once ----
+
+	enum class Picked : std::uint8_t
+	{
+		kKept,     // the first set for the quest: everyone else is told
+		kMayPick,  // nobody's are here and nobody was asked to: the one who asks is, and everyone is told
+		kOther,    // another's set is here, or another is to pick: only the sender is told, by what Picks holds
+		kRefused,  // no quest of the plan that runs once with those very picks
+	};
+
+	// A game's picks, or its question. The first set stands for as long as the plan does.
+	Picked TakePicks(const Protocol::StoryPicks& a_picks, std::uint32_t a_player)
+	{
+		const auto* quest = Find(a_picks.quest);
+		if (!quest || quest->picks.empty() || (quest->flags & Protocol::StoryQuest::kRepeats) != 0) {
+			return Picked::kRefused;
+		}
+		if (!a_picks.fills.empty() && !std::ranges::equal(a_picks.fills, quest->picks, [](const Protocol::RadiantFill& f, const Protocol::StoryPick& p) { return f.alias == p.alias && (f.kind != 0) == p.place; })) {
+			return Picked::kRefused;
+		}
+		const auto it = std::ranges::find(_picks, a_picks.quest, &Protocol::StoryPicks::quest);
+		if (it == _picks.end()) {
+			_picks.push_back(a_picks);
+			_picks.back().playerId = a_player;
+			return a_picks.fills.empty() ? Picked::kMayPick : Picked::kKept;
+		}
+		if (!it->fills.empty() || a_picks.fills.empty()) {
+			return it->playerId == a_player && it->fills.empty() ? Picked::kMayPick : Picked::kOther;
+		}
+		it->fills = a_picks.fills;  // the one who was to pick, or another whose game started it all the same
+		it->playerId = a_player;
+		return Picked::kKept;
+	}
+
+	// What is known of a quest's picks: whose, or who is to make them.
+	const Protocol::StoryPicks* Picks(std::uint32_t a_quest) const
+	{
+		const auto it = std::ranges::find(_picks, a_quest, &Protocol::StoryPicks::quest);
+		return it == _picks.end() ? nullptr : &*it;
+	}
+
+	const std::vector<Protocol::StoryPicks>& AllPicks() const { return _picks; }
+
+	// A player left: a quest they were to pick for, and haven't, is anyone's to pick for again.
+	void Left(std::uint32_t a_player)
+	{
+		std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return p.playerId == a_player && p.fills.empty(); });
+	}
+
 	const std::vector<Protocol::StoryQuest>& Quests() const { return _quests; }
 
 	// What one who joins now is told: the quests so far and the end, if it came.
@@ -101,4 +154,5 @@ private:
 	std::uint32_t                     _plan = 0;
 	bool                              _whole = false;
 	std::vector<Protocol::StoryQuest> _quests;
+	std::vector<Protocol::StoryPicks> _picks;  // by quest, the first set each
 };
