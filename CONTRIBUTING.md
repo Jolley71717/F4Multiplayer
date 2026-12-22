@@ -135,7 +135,7 @@ no number but a version is ever shown to anyone. Protocol tests live in `tests/P
 Work for a version lands on a `release-X.Y.Z` branch and is first published as a GitHub
 pre-release tagged `vX.Y.Z-rcN` once the unit tests and a two-game test pass. The same commit and
 the rc's own zip (`tools/promote.ps1`) become `vX.Y.Z`, fast-forwarded to `main`, after the rig gate
-(and, for a release with new features or a new protocol, a 90-minute soak) with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
+(and, for a release with new features or a new protocol, one more full round of it) with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
 in [docs/RELEASING.md](docs/RELEASING.md).
 
 Until 1.0, bug fixes go to `main` and 1.0 work that changes the protocol or the session file goes to `next-1.0`,

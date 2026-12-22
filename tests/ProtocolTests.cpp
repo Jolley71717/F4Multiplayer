@@ -2698,6 +2698,59 @@ TEST("protocol: Activation round trips and needs a shareable ref")
 	}
 }
 
+TEST("protocol: an Activation of a built piece carries its builder and what the press asks, and an old peer's reading refuses it")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		for (const auto want : { BuiltWant::kPress, BuiltWant::kOpen, BuiltWant::kClosed }) {
+			const Activation in{ 2, 0xFF000123, 0x80000003, want };
+			const auto       out = DecodeActivation(Encode(in, type));
+			REQUIRE(out);
+			CHECK(*out == in);
+		}
+		auto packet = Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kOpen }, type);
+		CHECK(packet.size() == 1 + 4 + 4 + 4 + 1);
+		// What a game before it sent (no builder): refused, as it always was for a runtime reference.
+		CHECK(!DecodeActivation(std::span{ packet }.first(9)));
+		CHECK(!DecodeActivation(std::span{ packet }.first(13)));
+		// No builder, a want past the last, or a byte too many.
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 0, BuiltWant::kPress }, type)));
+		auto badWant = packet;
+		badWant.back() = 3;
+		CHECK(!DecodeActivation(badWant));
+		auto longer = packet;
+		longer.push_back(0);
+		CHECK(!DecodeActivation(longer));
+		// A plugin's reference is sent as before, with no builder: what an old peer reads.
+		CHECK(Encode(Activation{ 2, 0x000A1B2C, 3, BuiltWant::kOpen }, type).size() == 1 + 4 + 4);
+	}
+}
+
+TEST("protocol: BuiltStates round trip, and refuse an empty list, a world reference, an open past 1 and a trailing byte")
+{
+	for (const auto type : { MT::kReportBuiltStates, MT::kBuiltStates }) {
+		const BuiltStates in{ 4, { { 0xFF000042, true }, { 0xFF000043, false } } };
+		const auto        out = DecodeBuiltStates(Encode(in, type));
+		REQUIRE(out);
+		CHECK(*out == in);
+		CHECK(!DecodeBuiltStates(Encode(BuiltStates{ 4, {} }, type)));
+		CHECK(!DecodeBuiltStates(Encode(BuiltStates{ 4, { { 0x0001F2A4, true } } }, type)));
+		auto badOpen = Encode(BuiltStates{ 4, { { 0xFF000042, true } } }, type);
+		badOpen.back() = 2;
+		CHECK(!DecodeBuiltStates(badOpen));
+		auto longer = Encode(in, type);
+		longer.push_back(0);
+		CHECK(!DecodeBuiltStates(longer));
+		// More than a packet holds: the first MAX_BUILT_STATE_ENTRIES go.
+		BuiltStates many{ 4, {} };
+		for (std::uint32_t i = 0; i < 300; ++i) {
+			many.entries.push_back({ 0xFF000100 + i, (i % 2) == 0 });
+		}
+		const auto cut = DecodeBuiltStates(Encode(many, type));
+		REQUIRE(cut);
+		CHECK(cut->entries.size() == MAX_BUILT_STATE_ENTRIES);
+	}
+}
+
 TEST("protocol: a RefState carries its reporter and an ActorDeath where the corpse lies")
 {
 	const RefState state{ REF_A, RefState::kYes, RefState::kNo, 7 };

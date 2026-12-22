@@ -784,7 +784,9 @@ namespace StageRules
 		// dead) gives the five rescued settlers of the first two the "come live at my settlement" line and watches for
 		// one of them joining a settlement (REDialogueRescued, RegisterForWorkshopAddActor): the owner's settlers, copies
 		// in a friend's game, which must never become the friend's (kEach, no acts; its 200, which counts the job, comes
-		// from the owner's). The 200 of each is plain: CompleteRadiantQuest counts the job once in every game.
+		// from the owner's). The Brotherhood's assault's 40 sets its 200 and sends the owner's vertibird home
+		// (REVertibirdLandAirport): the owner's too. The 200 of each is plain: CompleteRadiantQuest counts the job once in
+		// every game.
 		{ 2, 0x003E8A, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault01
 		{ 2, 0x003E8F, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene01
 		{ 2, 0x003E90, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel01
@@ -792,6 +794,7 @@ namespace StageRules
 		{ 2, 0x00AF4C, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault02
 		{ 2, 0x00AF50, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00AF51, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault05_BOS
 		{ 2, 0x00D5FC, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene02
 		{ 3, 0x000801, 0, kMoves | kDebug, 20 },  // DLC04MQ01: MoveTo DLC04MQ01StartRef [a quickstart]
 		{ 3, 0x000801, 1, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartColaCarsEntrance (by DLC04MQ01Gauntlet 5) [a quickstart]
@@ -7904,7 +7907,7 @@ namespace StageRules
 	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
 	// the lower one itself.
-	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the four with a 30): their 20 (the job handed out: objective
+	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the five with a 30): their 20 (the job handed out: objective
 	// 100 shown, DLC01PlayerOnRadiant 1) comes from the giver, their 30 (the assault begun) from REScript's range check as the
 	// player comes near the box. A friend's game that starts the owner's run with its player near the box sets its own 30 at
 	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
@@ -7933,6 +7936,7 @@ namespace StageRules
 		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02
 		{ 2, 0x00AF50, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00AF51, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault05_BOS
 	};
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage
