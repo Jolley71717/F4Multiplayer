@@ -36,9 +36,6 @@ namespace LootSync
 		std::uint32_t holder = 0;
 		std::uint32_t item = 0;   // base form
 		std::int32_t  count = 0;  // < 0: taken from the holder
-		// Made by a script at a container our player built, not by our player (MachineShare::ScriptedMoves). Nothing else is
-		// reported with it, and a refusal undoes nothing: the machine did it.
-		bool          scripted = false;
 	};
 
 	// One stack a holder has, as the game reads it.
@@ -231,8 +228,9 @@ namespace LootSync
 			std::uint32_t openApplied = 0;     // waiting changes that went in as our player opened their holder (Opened)
 			std::uint32_t fromAfar = 0;        // changes that went in at a workbench shared storage keeps, not loaded here (FromAfar)
 			std::uint32_t notReady = 0;        // tries put off because the holder, an actor, was not ready for item work (ReadyForItems)
-			std::uint32_t scriptedSent = 0;    // what scripts moved in containers our player built (Move::scripted), reported
-			std::uint32_t scriptedRefused = 0; // ...that the session didn't number
+			std::uint32_t machineSent = 0;     // sums of what scripts moved in containers our player built, told (ReportMachines)
+			std::uint32_t machineShort = 0;    // ...items the session had in those that they didn't hold (Overtold)
+			std::uint32_t builtContents = 0;   // what the session has in a piece, taken as it was told (Contents)
 			std::uint32_t builtSent = 0;       // the player's moves at a container a player built (BuiltHolders), reported
 			std::uint32_t builtApplied = 0;    // other players' changes at someone else's built container, put in our book of it
 			std::uint32_t builtShown = 0;      // stacks moved in our copies of those to show the book (a change, or a menu opened)
@@ -281,10 +279,6 @@ namespace LootSync
 			std::vector<std::uint32_t>             takenFrom;
 			Restocked(a_moves, a_world);
 			for (const auto& move : a_moves) {
-				if (move.scripted) {
-					ReportScripted(move, a_world, packets);
-					continue;
-				}
 				const auto direction = move.count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut;
 				// A reference our game made at runtime is shared only as a container a player built: ours, or our copy of
 				// someone else's (BuiltHolders). Anything else our game made no other game has.
@@ -339,7 +333,9 @@ namespace LootSync
 					packets.push_back(Protocol::Encode(*change, Protocol::MessageType::kReportContainer));
 					++counts.sent;
 					++counts.builtSent;
-					if (built->builder != 0) {
+					if (built->builder == 0) {
+						Told(*change);
+					} else {
 						const auto moved = book.Own(BuiltHolders::KeyOf(*change), move.holder, move.item, move.count, CountOf(move.holder, move.item, a_world));
 						if (builtFlights.size() >= MAX_BUILT_FLIGHTS) {
 							builtFlights.pop_front();  // (its refusal, if one comes, finds nothing to undo in our book)
@@ -387,41 +383,56 @@ namespace LootSync
 			return packets;
 		}
 
-		// What a script moved in a container our player built: the piece's own change, named as our player's moves there are,
-		// so the server and every game's book take it as those. Only what the session shares at all (a gun a machine made stays
-		// ours). A put says no more than the piece holds now: what our player or a friend took of it since is told already,
-		// and a book that gave a friend something the piece doesn't have would let it be had twice.
-		void ReportScripted(const Move& a_move, World& a_world, std::vector<std::vector<std::uint8_t>>& a_packets)
+	public:
+		// Whether what our machines moved can go now: in a session, and with no world state on its way (what it says of our
+		// pieces is held against what they hold: Overtold).
+		[[nodiscard]] bool TellsMachines() const { return live != 0 && liveId != 0 && !receiver.Numbers().Asking(); }
+
+		// What scripts moved in containers our player built, summed (MachineShare::ScriptedMoves), encoded to go to the server
+		// in order. It is never numbered (Protocol::MachineMoves): the server moves on what it has in the piece and tells every
+		// friend's game what that is now. Only what the session shares at all goes (a gun a machine made stays ours). A put
+		// says no more than the piece holds now: what our player or a friend took of it since is told already, and a book that
+		// gave a friend something the piece doesn't have would let it be had twice.
+		std::vector<std::vector<std::uint8_t>> ReportMachines(std::span<const Move> a_moves, World& a_world)
 		{
-			if (liveId == 0 || !Protocol::IsBuiltHolderRef(a_move.holder)) {
-				return;
+			std::vector<std::vector<std::uint8_t>> packets;
+			Protocol::MachineMoves                 out;
+			const auto                             send = [&] {
+				if (!out.moves.empty()) {
+					packets.push_back(Protocol::Encode(out));
+					out.moves.clear();
+				}
+			};
+			for (const auto& move : a_moves) {
+				if (live == 0 || liveId == 0 || !Protocol::IsBuiltHolderRef(move.holder)) {
+					continue;
+				}
+				const auto key = a_world.BuiltKeyOf(move.holder);
+				if (!key || key->builder != 0) {
+					continue;  // gone since, or a copy: its builder's game runs it
+				}
+				auto count = move.count;
+				if (LootScope::Of(a_world.Holder(move.holder), a_world.Item(move.item), count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut) != LootScope::Scope::kShared) {
+					continue;
+				}
+				if (count > 0) {
+					count = static_cast<std::int32_t>((std::min<std::int64_t>)(count, CountOf(move.holder, move.item, a_world)));
+				}
+				const Protocol::ContainerChange change{ move.holder, move.item, count, liveId };
+				if (!Protocol::IsValid(change)) {
+					continue;
+				}
+				Told(change);
+				out.moves.push_back({ move.holder, move.item, count });
+				++counts.machineSent;
+				if (out.moves.size() == Protocol::MAX_MACHINE_MOVES) {
+					send();
+				}
 			}
-			const auto key = a_world.BuiltKeyOf(a_move.holder);
-			if (!key || key->builder != 0) {
-				return;  // gone since, or a copy: its builder's game runs it
-			}
-			auto       count = a_move.count;
-			const auto direction = count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut;
-			if (LootScope::Of(a_world.Holder(a_move.holder), a_world.Item(a_move.item), direction) != LootScope::Scope::kShared) {
-				return;
-			}
-			if (count > 0) {
-				count = static_cast<std::int32_t>((std::min<std::int64_t>)(count, CountOf(a_move.holder, a_move.item, a_world)));
-			}
-			const auto change = count != 0 ? BuiltHolders::ToWire(*key, liveId, a_move.item, count) : std::nullopt;
-			if (!change || !Protocol::IsValid(*change)) {
-				return;
-			}
-			receiver.Reported(*change, false);
-			if (scriptedFlights.size() >= MAX_BUILT_FLIGHTS) {
-				scriptedFlights.pop_front();
-			}
-			scriptedFlights.push_back(*change);
-			a_packets.push_back(Protocol::Encode(*change, Protocol::MessageType::kReportContainer));
-			++counts.scriptedSent;
+			send();
+			return packets;
 		}
 
-	public:
 		// ---- which session our world is in -------------------------------------------------------------
 
 		// The server welcomed us into a_session.
@@ -429,6 +440,8 @@ namespace LootSync
 		{
 			live = a_session;
 			toldBare.clear();
+			waitingContents.clear();  // (the world state to come says it all)
+			ourPieces.clear();
 			liveId = a_localId;
 			if (receiver.OnWelcome(a_session, a_localId)) {
 				pending.clear();  // a different session: none of its changes are in our world yet
@@ -436,7 +449,7 @@ namespace LootSync
 				friendTook.clear();
 				book.NewSession();  // (what our copies show stays: it is still the old session's loot in them)
 				builtFlights.clear();
-				scriptedFlights.clear();
+				ourPieces.clear();
 				ownEmptied.clear();
 				corrections.clear();
 			}
@@ -460,7 +473,8 @@ namespace LootSync
 			receiver.Load(a_session, a_next);
 			pending = std::move(a_pending);
 			book = std::move(a_book);
-			scriptedFlights.clear();
+			ourPieces.clear();
+			waitingContents.clear();
 			builtFlights.clear();  // our moves on their way were made in the world before: the save's has none of them
 			// In session order, whatever order the record holds them in: a container's changes go in in that order.
 			std::ranges::stable_sort(pending, {}, &Pending::index);
@@ -510,6 +524,7 @@ namespace LootSync
 		{
 			Emptied(a_change);  // (it may wait in the ledger behind a gap, and the changes before it go in first)
 			receiver.Live(a_change, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
+			TakeHeld(receiver.Numbers().Next(), a_world);
 		}
 
 		// One WorldState's container changes. Returns how many numbers the server's log lost (see
@@ -527,7 +542,9 @@ namespace LootSync
 				// none of these came in it.) So do its emptyings of our pieces.
 				std::erase_if(pending, [&](const Pending& a_pending) { return a_pending.index >= a_firstIndex; });
 				std::erase_if(ownEmptied, [&](const auto& a_entry) { return a_entry.second >= a_firstIndex; });
+				waitingContents.clear();
 			}
+			TakeHeld(receiver.Numbers().Next(), a_world);
 			return lost;
 		}
 
@@ -695,13 +712,10 @@ namespace LootSync
 		ContainerLedger::Receiver::Own OwnOf(World& a_world)
 		{
 			return [this, &a_world](const Protocol::IndexedContainerChange& a_change, bool a_lacking) {
+				TakeHeld(a_change.index, a_world);
 				if (Protocol::IsBuiltHolder(a_change.change)) {
 					if (const auto it = std::ranges::find(builtFlights, a_change.change, &BuiltFlight::change); it != builtFlights.end()) {
 						builtFlights.erase(builtFlights.begin(), std::next(it));
-					}
-					if (const auto it = std::ranges::find(scriptedFlights, a_change.change); it != scriptedFlights.end()) {
-						scriptedTook.push_back(*it);
-						scriptedFlights.erase(it);
 					}
 					return;
 				}
@@ -767,29 +781,57 @@ namespace LootSync
 		// The save's record didn't read: what the save's copies hold of the session's loot can't be known.
 		void BuiltUnsure() { book.MarkUnsure(); }
 
-		// A change a script of ours made (Move::scripted) that the session never numbered, if a_change is one: nothing is
-		// undone, as the machine used what it used. It is handed back to be reported again. None for any other move of ours, or
-		// for one made in a world we have since left.
-		struct Scripted
+		// What the session has in a piece machines moved things in (Protocol::BuiltContents), whatever our book had. It counts
+		// the changes numbered before its asOf: with one of those still on its way to us it waits for it (TakeHeld).
+		void Contents(const Protocol::BuiltContents& a_contents, World& a_world)
 		{
-			bool ours = false;   // it was one
-			bool again = false;  // ...made in the world we have now
-		};
-		Scripted ScriptedRefused(const Protocol::ContainerChange& a_change)
-		{
-			const auto it = std::ranges::find(scriptedFlights, a_change);
-			if (it == scriptedFlights.end()) {
-				return {};
+			if (live == 0 || liveId == 0) {
+				return;
 			}
-			scriptedFlights.erase(it);
-			++counts.scriptedRefused;
-			return { true, receiver.Unreport(a_change) };
+			if (a_contents.asOf > receiver.Numbers().Next()) {
+				if (waitingContents.size() < MAX_PENDING) {
+					waitingContents.push_back(a_contents);
+				}
+				return;
+			}
+			TakeHeld(receiver.Numbers().Next(), a_world);
+			TakeContents(a_contents, a_world);
 		}
 
-		// The changes of scripts of ours the session numbered since the last call.
-		std::vector<Protocol::ContainerChange> TakeScriptedTook() { return std::exchange(scriptedTook, {}); }
+		// What the session has in pieces of our own that they don't hold: the save we loaded is from before a machine's put, or
+		// takes of ours never reached the server (a lost connection, a server that ended before it saved). A friend could take
+		// it from their copy and our piece would have nothing to give up for it, so the difference is told as moved out
+		// (ReportMachines). Each piece the world state named (Contents) is judged once, when it is here and nothing waits for it.
+		// a_first(ref): what our machines moved there and isn't told yet goes first.
+		template <class First>
+		std::vector<Move> Overtold(World& a_world, First a_first)
+		{
+			std::vector<Move> out;
+			if (!TellsMachines()) {
+				return out;
+			}
+			std::erase_if(ourPieces, [&](const auto& a_entry) {
+				const auto& [ref, items] = a_entry;
+				const auto key = a_world.BuiltKeyOf(ref);
+				if (!key || key->builder != 0) {
+					return false;  // not here (or gone: its emptying comes)
+				}
+				if (!Reachable(ref, a_world) || std::ranges::any_of(pending, [&](const Pending& a_pending) { return a_pending.change.container == ref; })) {
+					return false;
+				}
+				a_first(ref);
+				for (const auto& [item, count] : items) {
+					if (const auto over = count - CountOf(ref, item, a_world); over > 0) {
+						out.push_back({ ref, item, -static_cast<std::int32_t>((std::min<std::int64_t>)(over, Protocol::MAX_ITEM_COUNT)) });
+						counts.machineShort += static_cast<std::uint32_t>(over);
+					}
+				}
+				return true;
+			});
+			return out;
+		}
 
-		// A move of ours at a container a player built that the session never numbered: the server refused it (no such
+		// A move of ours at a container a player built that the session never numbered: the server refused it		// A move of ours at a container a player built that the session never numbered: the server refused it (no such
 		// piece kept, or past a budget, a share or the session's table: Protocol::StorageRefusal), or it couldn't be sent
 		// (Session::SendOut: the session's numbering has no ID for its item). Our world made it already, and our book of a
 		// copy's piece booked it (Report): both are undone, so neither the session's loot nor our player's own is had twice
@@ -814,6 +856,7 @@ namespace LootSync
 			++counts.builtRefused;
 			switch (BuiltHolders::WhoseIs(a_change, liveId)) {
 			case BuiltHolders::Whose::kOurs:
+				Told({ a_change.container, a_change.item, -a_change.count, a_change.builder });
 				UndoOwnBuilt(a_change, a_world);
 				break;
 			case BuiltHolders::Whose::kCopy: {
@@ -1302,9 +1345,80 @@ namespace LootSync
 			return true;
 		}
 
+		// What we were told of our own piece (Contents), a change at it since.
+		void Told(const Protocol::ContainerChange& a_change)
+		{
+			if (const auto it = ourPieces.find(a_change.container); it != ourPieces.end() && a_change.item != Protocol::CONTAINER_EMPTIED) {
+				auto& count = it->second[a_change.item];
+				count = (std::max)(std::int64_t{ 0 }, count + a_change.count);
+			}
+		}
+
+		// The contents that waited for the changes before a_next, which are all in now.
+		void TakeHeld(std::uint32_t a_next, World& a_world)
+		{
+			while (!waitingContents.empty() && waitingContents.front().asOf <= a_next) {
+				const auto contents = std::move(waitingContents.front());
+				waitingContents.pop_front();
+				TakeContents(contents, a_world);
+			}
+		}
+
+		void TakeContents(const Protocol::BuiltContents& a_contents, World& a_world)
+		{
+			const Protocol::ContainerChange piece{ a_contents.refId, 0, 0, a_contents.builder };
+			const auto                      whose = BuiltHolders::WhoseIs(piece, liveId);
+			if (whose == BuiltHolders::Whose::kOurs) {
+				// Our piece is what it is. Kept to be held against it (Overtold), with our moves there still on their way.
+				if (a_contents.whole) {
+					ourPieces[a_contents.refId].clear();
+				}
+				const auto it = ourPieces.find(a_contents.refId);
+				if (it == ourPieces.end()) {
+					return;
+				}
+				const auto moves = receiver.UnnumberedAt(a_contents.refId);
+				for (const auto& stack : a_contents.items) {
+					it->second[stack.item] = stack.count;
+					for (const auto& move : moves) {
+						if (move.item == stack.item) {
+							Told(move);
+						}
+					}
+				}
+				return;
+			}
+			if (whose != BuiltHolders::Whose::kCopy) {
+				return;
+			}
+			const auto key = BuiltHolders::KeyOf(piece);
+			if (a_contents.whole) {
+				book.Forget(key);
+			}
+			for (const auto& stack : a_contents.items) {
+				book.Set(key, stack.item, stack.count);
+			}
+			// Our moves there still on their way are after it: our copy has them, so the book does, and undoing one that is
+			// refused undoes what it does now.
+			for (auto& flight : builtFlights) {
+				if (BuiltHolders::KeyOf(flight.change) == key &&
+					(a_contents.whole || std::ranges::contains(a_contents.items, flight.change.item, &Protocol::StorageStack::item))) {
+					flight.moved.book = book.Apply(key, flight.change.item, flight.change.count);
+				}
+			}
+			if (const auto local = a_world.CopyOf(key); local != 0) {
+				Show(key, local, a_world);
+			}
+			++counts.builtContents;
+		}
+
 		void ApplyInOrder(const Protocol::IndexedContainerChange& a_change, World& a_world)
 		{
+			TakeHeld(a_change.index, a_world);
 			const auto& change = a_change.change;
+			if (Protocol::IsBuiltHolder(change) && BuiltHolders::WhoseIs(change, liveId) == BuiltHolders::Whose::kOurs) {
+				Told(change);
+			}
 			if (ToCopy(change, a_world)) {
 				return;
 			}
@@ -1363,6 +1477,7 @@ namespace LootSync
 			if (!Protocol::IsBuiltHolder(change) || change.item != Protocol::CONTAINER_EMPTIED || BuiltHolders::WhoseIs(change, liveId) != BuiltHolders::Whose::kOurs) {
 				return;
 			}
+			ourPieces.erase(change.container);
 			auto& at = ownEmptied.try_emplace(change.container, a_change.index).first->second;
 			at = (std::max)(at, a_change.index);
 		}
@@ -1452,9 +1567,10 @@ namespace LootSync
 			BuiltHolders::Book::Moved moved;
 		};
 		std::deque<BuiltFlight> builtFlights;
-		// What scripts of ours moved in our own pieces, on its way (ReportScripted), oldest first, and what came back numbered.
-		std::deque<Protocol::ContainerChange>  scriptedFlights;
-		std::vector<Protocol::ContainerChange> scriptedTook;
+		// What the session has in our own pieces, by ID, as a world state said and moved on since (Contents, Overtold).
+		std::map<std::uint32_t, std::map<std::uint32_t, std::int64_t>> ourPieces;
+		// Contents told as of changes we still lack, in order (TakeHeld).
+		std::deque<Protocol::BuiltContents> waitingContents;
 		// The pieces of ours whose emptying the session numbered, by ID: the latest emptying's number (Emptied).
 		std::unordered_map<std::uint32_t, std::uint32_t> ownEmptied;
 		Counts                    counts;

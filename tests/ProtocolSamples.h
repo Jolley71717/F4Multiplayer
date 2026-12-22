@@ -337,6 +337,8 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportBuiltAnims, MT::kBuiltAnims }) {
 			s.push_back({ "BuiltAnims", Encode(BuiltAnims{ 2, { { 0xFF000042, true, "Manufacture" }, { RUNTIME_REF, false, "Level02" } } }, type), D(DecodeBuiltAnims) });
 		}
+		s.push_back({ "MachineMoves", Encode(MachineMoves{ { { RUNTIME_REF, 0x0001F276, 12 }, { 0xFF000042, 0x000731A4, -4 } } }), D(DecodeMachineMoves) });
+		s.push_back({ "BuiltContents", Encode(BuiltContents{ 3, RUNTIME_REF, 17, true, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } }), D(DecodeBuiltContents) });
 		for (const auto type : { MT::kReportWorkshopDamage, MT::kWorkshopDamage }) {
 			s.push_back({ "PieceDamages", Encode(PieceDamages{ 2, { { 0xFF000042, 120.0f, true }, { RUNTIME_REF, NO_PIECE_HEALTH, false } } }, type), D(DecodePieceDamages) });
 		}
@@ -486,7 +488,6 @@ namespace ProtocolSamples
 		s.push_back({ "StorageRefusal(short)", Encode(StorageRefusal{ REF_A, 0x0001F276, -2, 17, StorageReason::kShort }), D(DecodeStorageRefusal) });
 		s.push_back({ "StorageRefusal(closed)", Encode(StorageRefusal{ REF_A, 0, 0, STORAGE_NOT_NUMBERED, StorageReason::kClosed }), D(DecodeStorageRefusal) });
 		s.push_back({ "StorageRefusal(built)", Encode(StorageRefusal{ RUNTIME_REF, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kClosed, 3 }), D(DecodeStorageRefusal) });
-		s.push_back({ "StorageRefusal(spent)", Encode(StorageRefusal{ RUNTIME_REF, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kSpent, 3 }), D(DecodeStorageRefusal) });
 		for (const auto type : { MT::kBorrowFrame, MT::kLoanAsked }) {
 			s.push_back({ "FrameBorrow", Encode(FrameBorrow{ 2, RUNTIME_REF }, type), D(DecodeFrameBorrow) });
 		}
@@ -680,6 +681,8 @@ namespace ProtocolSamples
 		case MT::kReportBuiltStates:
 		case MT::kReportBuiltAnims:
 		case MT::kBuiltAnims:
+		case MT::kReportMachineMoves:
+		case MT::kBuiltContents:
 		case MT::kBuiltStates:
 		case MT::kReportTimeScale:
 		case MT::kTimeScales:

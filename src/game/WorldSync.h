@@ -131,6 +131,8 @@ namespace WorldSync
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
 	void ApplyContainerChange(const Protocol::IndexedContainerChange& a_change);
+	// How many of each item the session has in a built piece machines moved things in (LootSync::Loot::Contents). Main thread.
+	void ApplyBuiltContents(const Protocol::BuiltContents& a_contents);
 	// Any thread (the container menu's show, on the UI's): our player opened a_container's menu. The other players' changes
 	// waiting for it go in on the main thread's next frame, as when it loads (LootSync::Loot::Opened), not at the slow
 	// sweep's turn: a chest our game held without its inventory makes its roll as it is opened.

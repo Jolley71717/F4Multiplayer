@@ -174,7 +174,6 @@ namespace WorldSync
 		std::uint32_t         scriptedInboxFull = 0;
 		// Main thread: those at our own built containers, summed until they go to the session (MachineShare.h).
 		MachineShare::ScriptedMoves scriptedMoves;
-		std::uint32_t               scriptedGivenUp = 0;  // refused too often, or for a piece the session doesn't keep
 		constexpr auto              SCRIPTED_EVERY = 100ms;
 		constexpr float             SCRIPTED_NEAR = 3000.0f;  // a friend farther off needs seconds to come to a copy, and the next look sees them
 		Clock::time_point           nextScripted{};
@@ -184,6 +183,7 @@ namespace WorldSync
 		thread_local int applyingRemote = 0;
 		void OnBenchChanged(const RE::TESContainerChangedEvent& a_event);
 		void NoteScripted(const RE::TESContainerChangedEvent& a_event);
+		bool CanApply();
 
 		// The crafting menus: each reads a settlement's workbench through its gather (Storage.h).
 		bool IsCraftingMenu(std::string_view a_name)
@@ -1796,10 +1796,10 @@ namespace WorldSync
 				return;
 			}
 			if (outOf) {
-				scriptedInbox.push_back({ oldId, a_event.baseObjectFormID, -count, true });
+				scriptedInbox.push_back({ oldId, a_event.baseObjectFormID, -count });
 			}
 			if (into) {
-				scriptedInbox.push_back({ newId, a_event.baseObjectFormID, count, true });
+				scriptedInbox.push_back({ newId, a_event.baseObjectFormID, count });
 			}
 		}
 
@@ -2383,10 +2383,10 @@ namespace WorldSync
 			std::vector<Move> moves;
 			moves.reserve(a_changes.size());
 			for (const auto& change : a_changes) {
-				moves.push_back({ change.holder, change.item, change.count, true });
+				moves.push_back({ change.holder, change.item, change.count });
 			}
-			if (!moves.empty()) {
-				ReportMoves(moves);
+			for (auto& packet : loot.ReportMachines(moves, engine)) {
+				Queue(std::move(packet));
 			}
 		}
 
@@ -2396,9 +2396,6 @@ namespace WorldSync
 		void ShareScripted(const std::vector<Move>& a_scripted, const std::vector<Move>& a_players, bool a_all)
 		{
 			const auto now = Clock::now();
-			for (const auto& change : loot.TakeScriptedTook()) {
-				scriptedMoves.Took({ change.container, change.item, change.count });
-			}
 			// (a burst names the same few references: each is asked about once)
 			std::unordered_map<std::uint32_t, bool> ours;
 			for (const auto& move : a_scripted) {
@@ -2411,7 +2408,11 @@ namespace WorldSync
 					scriptedMoves.Add(move.holder, move.item, move.count, now);
 				}
 			}
-			if (scriptedMoves.Size() == 0) {
+			if (!loot.TellsMachines()) {
+				// Kept until the session can hear them. Too many: a join says what our pieces should hold (Overtold).
+				if (scriptedMoves.Size() > MachineShare::ScriptedMoves::MAX_SUMS) {
+					scriptedMoves.Clear();
+				}
 				return;
 			}
 			if (a_all) {
@@ -2425,6 +2426,18 @@ namespace WorldSync
 				return;
 			}
 			nextScripted = now + SCRIPTED_EVERY;
+			if (CanApply()) {
+				std::vector<MachineShare::Change> shorts;
+				for (const auto& move : loot.Overtold(engine, [&](std::uint32_t a_holder) { ReportScripted(scriptedMoves.At(a_holder)); })) {
+					REX::INFO("WorldSync: our piece {:08X} holds {} fewer of {:08X} than the session has there (an older save, or changes lost on the way): told so", move.holder, -move.count,
+						move.item);
+					shorts.push_back({ move.holder, move.item, move.count });
+				}
+				ReportScripted(shorts);
+			}
+			if (scriptedMoves.Size() == 0) {
+				return;
+			}
 			const auto friends = RemotePlayers::List();
 			ReportScripted(scriptedMoves.Due(now, [&](std::uint32_t a_holder) {
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
@@ -4532,6 +4545,22 @@ namespace WorldSync
 		loot.Live(a_change, Clock::now(), engine);
 	}
 
+	void ApplyBuiltContents(const Protocol::BuiltContents& a_contents)
+	{
+		MainThread::Assert("WorldSync::ApplyBuiltContents");
+		// As for a change (above): our player's move at our copy since the frame's report goes into the book first.
+		const auto copy = WorkshopSync::LiveCopyOf(a_contents.builder, a_contents.refId);
+		bool       ownThere = false;
+		if (copy != 0) {
+			std::scoped_lock l{ inboxLock };
+			ownThere = std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == copy; });
+		}
+		if (ownThere) {
+			FlushLoot();
+		}
+		loot.Contents(a_contents, engine);
+	}
+
 	void OnMenuShown(RE::ObjectRefHandle a_container)
 	{
 		// Only the handle is taken here (off the main thread). The menu may have drawn its list by the time this runs (a
@@ -4920,19 +4949,6 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::OnBuiltRefused");
 		const Protocol::ContainerChange move{ a_refusal.container, a_refusal.item, a_refusal.count, a_refusal.builder };
-		// A machine's own change: it happened, so it is told again later, unless the session keeps no such piece (nobody has a
-		// copy of one, and a piece kept since starts empty in every book).
-		if (const auto scripted = loot.ScriptedRefused(move); scripted.ours) {
-			if (scripted.again &&
-				(a_refusal.reason == Protocol::StorageReason::kClosed || a_refusal.reason == Protocol::StorageReason::kSpent || !scriptedMoves.Refused({ move.container, move.item, move.count }, Clock::now()))) {
-				++scriptedGivenUp;
-			}
-			return;
-		}
-		if (a_refusal.reason == Protocol::StorageReason::kSpent) {
-			loot.Unreport(move);  // our own piece's: it stands, and the server lets nobody take those things there again
-			return;
-		}
 		BuiltUndo(move, "was refused");
 	}
 
@@ -4943,9 +4959,6 @@ namespace WorldSync
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && Protocol::IsBuiltHolder(*change)) {
 			MainThread::Assert("WorldSync::Unsent");
-			if (loot.ScriptedRefused(*change).ours) {
-				return;  // an item the session can't name: it stays our machine's alone
-			}
 			BuiltUndo(*change, "couldn't be sent (the session can't name its item)");
 		}
 	}
@@ -5159,8 +5172,8 @@ namespace WorldSync
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},refused:{},givenUp:{},full:{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
-			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.scriptedSent, scriptedMoves.Size(),
-			   stats.scriptedRefused, scriptedGivenUp, scriptedInboxFull);
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.machineSent, scriptedMoves.Size(),
+			   stats.builtContents, stats.machineShort, scriptedInboxFull);
 	}
 }

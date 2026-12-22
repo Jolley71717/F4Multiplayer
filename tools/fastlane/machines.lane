@@ -65,8 +65,8 @@ dev scriptvars $M DLC05:WorkshopBuilderScript bFiring bFiringTimerRunning buildi
 dev paused
 dev wsuse
 set USED 'contents $M' '(001BF730x[1-3])' -- set-up: the plant used some of its materials in the game
-wait until bot:friend 'container changed #[0-9]+ by player [0-9]+: ff[0-9a-f]{6} item 731a4 count -[1-4]' 10 -- the friend hears of the steel the plant used
-wait until bot:friend 'container changed #[0-9]+ by player [0-9]+: ff[0-9a-f]{6} item 1bf730 count -[1-4]' 10 -- and of the fertilizer
+wait until bot:friend 'built contents ff[0-9a-f]{6}: item 731a4 now [0-3]' 10 -- the friend hears of the steel the plant used
+wait until bot:friend 'built contents ff[0-9a-f]{6}: item 1bf730 now [0-3]' 10 -- and of the fertilizer
 wait 14
 dev contents $M
 dev net status
@@ -80,7 +80,7 @@ set PLAYED 'wsuse' 'machines: anims tracked=[1-9][0-9]* (sent=[1-9])' -- the pla
 step made-things
 need game
 dev console '$H.cf "ObjectReference.AddItem" 0001F276 10 1' -- ten rounds, as the storage's own script adds what falls in it
-wait until bot:friend 'container changed #[0-9]+ by player [0-9]+: ff[0-9a-f]{6} item 1f276 count 10' 10 -- the friend hears of them
+wait until bot:friend 'built contents ff[0-9a-f]{6}: item 1f276 now 10' 10 -- the friend hears of them
 dev wsscrap $H -- tidy up
 dev wsscrap $M
 dev wsscrap $G

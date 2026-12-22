@@ -2,7 +2,13 @@
 // so nothing used up can be taken again; the animations their scripts play; which pieces and parts are shared.
 
 #include "LootGame.h"
+#include "BuiltStock.h"
+#include "SessionFile.h"
 #include "game/MachineShare.h"
+
+#include <filesystem>
+#include <thread>
+#include <tuple>
 
 using LootTest::Game;
 using namespace TestServer;
@@ -87,7 +93,7 @@ TEST("machines: materials a machine used are gone from the friend's copy, so the
 	p.friendGame.Take(p.f, COPY, LEAD, 10);
 	p.Settle();
 	CHECK(p.friendGame.Carried(LEAD) == 20);
-	CHECK(p.host.loot.Stats().scriptedSent == 1);
+	CHECK(p.host.loot.Stats().machineSent == 1);
 }
 
 TEST("machines: a friend feeds the machine, and what it makes and puts in a container is theirs to take, once")
@@ -114,8 +120,8 @@ TEST("machines: a copy's own scripts report nothing, and neither does a referenc
 	p.friendGame.MachineScript(p.f, COPY, AMMO, 5);
 	p.host.MachineScript(p.f, 0xFF00AAAA, AMMO, 5);
 	p.Settle();
-	CHECK(p.friendGame.loot.Stats().scriptedSent == 0);
-	CHECK(p.host.loot.Stats().scriptedSent == 0);
+	CHECK(p.friendGame.loot.Stats().machineSent == 0);
+	CHECK(p.host.loot.Stats().machineSent == 0);
 	CHECK(p.host.In(MACHINE, AMMO) == 0);
 }
 
@@ -128,18 +134,43 @@ TEST("machines: a put says no more than the piece still holds")
 	CHECK(p.friendGame.In(COPY, AMMO) == 4);
 }
 
-TEST("machines: a change the session doesn't number undoes nothing in the machine")
+TEST("machines: with the session's table full, or the builder's share, a friend's copy still follows the machine")
 {
-	Server::Options options;
-	options.maxWorldEntries = 1;
-	Pair p{ options };
+	for (const bool table : { true, false }) {
+		Server::Options options;
+		(table ? options.maxWorldEntries : options.maxContainerChangesPerPlayer) = 1;
+		Pair p{ options };
+		p.host.Put(p.f, MACHINE, LEAD, 10);  // the one
+		p.Settle();
+		REQUIRE(p.friendGame.In(COPY, LEAD) == 10);
+		p.host.MachineScript(p.f, MACHINE, LEAD, -7);
+		p.host.MachineScript(p.f, MACHINE, AMMO, 5);
+		p.Settle();
+		CHECK(p.host.In(MACHINE, LEAD) == 3);
+		CHECK(p.friendGame.In(COPY, LEAD) == 3);
+		CHECK(p.friendGame.In(COPY, AMMO) == 5);
+		p.host.Take(p.f, MACHINE, LEAD, 3);  // the builder's own move, past it too
+		p.Settle();
+		CHECK(p.host.Carried(LEAD) == 13);
+		CHECK(p.friendGame.In(COPY, LEAD) == 0);
+	}
+}
+
+TEST("machines: a friend's take on its way as the machine uses the same things is refused, and their copy shows what is there")
+{
+	Pair p;
 	p.host.Put(p.f, MACHINE, LEAD, 10);
 	p.Settle();
-	p.host.MachineScript(p.f, MACHINE, LEAD, -10);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -8);
+	Sync(p.f, 1);
+	p.friendGame.Take(p.f, COPY, LEAD, 10);  // (their game hasn't read what the machine used yet)
+	CHECK(p.friendGame.Carried(LEAD) == 30);
 	p.Settle();
-	CHECK(p.host.scriptedRefusals == 1);
-	CHECK(p.host.In(MACHINE, LEAD) == 0);  // used up all the same
-	CHECK(p.host.Carried(LEAD) == 10);
+	p.Settle();
+	CHECK(p.friendGame.builtRefusals == 1);
+	CHECK(p.friendGame.Carried(LEAD) == 20);
+	CHECK(p.friendGame.In(COPY, LEAD) == 2);
+	CHECK(p.host.In(MACHINE, LEAD) == 2);
 }
 
 TEST("machines: a friend's take the session had first stands, and the machine's own take clamps")
@@ -193,42 +224,6 @@ TEST("machines: far from every friend the sums wait, and go as one comes near, o
 	CHECK(moves.At(MACHINE).size() == 2);
 	CHECK((moves.All() == std::vector<Change>{ { COPY, AMMO, 1 } }));
 	CHECK(moves.All().empty());
-}
-
-TEST("machines: past the burst the puts wait their turn, a take beside a friend doesn't, and none is lost")
-{
-	ScriptedMoves moves;
-	const auto    n = static_cast<std::uint32_t>(ScriptedMoves::BURST);
-	CHECK(moves.Due(T0, NEARBY).empty());
-	for (std::uint32_t i = 1; i <= n + 1; ++i) {
-		moves.Add(MACHINE, i, 1, T0);
-	}
-	moves.Add(MACHINE, n + 2, -1, T0);
-	const auto first = moves.Due(T0 + ScriptedMoves::PUT_SETTLE, NEARBY);
-	CHECK(first.size() == n + 1);  // the take beside the budget
-	CHECK((first.front() == Change{ MACHINE, n + 2, -1 }));
-	CHECK(moves.Size() == 1);
-	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE + 1s, NEARBY).empty());
-	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE + 3s, NEARBY).size() == 1);
-}
-
-TEST("machines: a refused change is told again later with what came since, and given up after so many")
-{
-	ScriptedMoves moves;
-	const Change  used{ MACHINE, LEAD, -5 };
-	CHECK(moves.Refused(used, T0));
-	moves.Add(MACHINE, LEAD, -2, T0 + 1s);
-	CHECK(moves.Due(T0 + 1s, NEARBY).empty());
-	CHECK((moves.Due(T0 + ScriptedMoves::RETRY_AFTER, NEARBY) == std::vector<Change>{ { MACHINE, LEAD, -7 } }));
-	for (int i = 1; i < ScriptedMoves::MAX_TRIES; ++i) {
-		CHECK(moves.Refused(used, T0));
-		(void)moves.All();
-	}
-	CHECK(!moves.Refused(used, T0));
-	CHECK(moves.Refused(used, T0));  // (counted from the start again)
-	moves.Took(used);
-	moves.Clear();
-	CHECK(moves.Size() == 0);
 }
 
 TEST("machines: a sum past what one change carries goes as several")
@@ -285,80 +280,243 @@ namespace
 	}
 }
 
-TEST("machines: beside a friend no take waits, however many machines run for an hour, and every storage's puts get through")
+TEST("machines: beside a friend nothing waits its turn, however many machines run for an hour")
 {
 	for (const std::uint32_t machines : { 4u, 10u, 30u }) {
 		const auto hour = RunHour(machines);
 		CHECK(hour.oldestTake <= 200ms);
 		CHECK(hour.takes == std::size_t{ machines } * 2 * 360);  // each use of each ingredient
-		// Puts take turns, the oldest first: each waits for the other storages' at most, twice over for the settling.
-		CHECK(hour.oldestPut <= ScriptedMoves::PUT_SETTLE + std::chrono::duration<double>((machines + 1) / ScriptedMoves::PER_SECOND));
-		CHECK(hour.puts <= static_cast<std::size_t>(ScriptedMoves::BURST + 3600 * ScriptedMoves::PER_SECOND));
-		CHECK(hour.putIn - hour.putOut <= std::int64_t{ machines } * 10 * 7);
+		CHECK(hour.oldestPut <= ScriptedMoves::PUT_SETTLE);
+		CHECK(hour.putOut == hour.putIn);
 	}
 }
 
-TEST("machines: what twenty machines beside a friend cost the session's table in an hour")
-{
-	const auto hour = RunHour(20);
-	CHECK(hour.takes == 14400);
-	CHECK(hour.takes + hour.puts <= 16400);  // of Server::Options::maxWorldEntries, 60000 (docs/DESIGN.md says what then)
-	CHECK(Server::Options{}.maxWorldEntries == 60000);
-	CHECK(Server::Options{}.maxContainerChangesPerPlayer == 30000);
-}
+// ---- a factory for days ---------------------------------------------------------------------------------------------
 
-TEST("machines: far from every friend takes and puts share the budget, the oldest first")
+namespace
 {
-	ScriptedMoves moves;
-	const auto    n = static_cast<std::uint32_t>(ScriptedMoves::BURST);
-	CHECK(moves.Due(T0, FARAWAY).empty());
-	moves.Add(MACHINE + 9, AMMO, 1, T0);  // the highest key, and the oldest
-	for (std::uint32_t i = 1; i <= n; ++i) {
-		moves.Add(MACHINE, i, -1, T0 + 1s);
+	constexpr std::uint32_t MACHINES = 20;
+	constexpr std::uint32_t STORE = 0x100;   // a machine's storage: its ID and this
+	constexpr std::uint32_t LOCAL = 0x4000;  // a copy: its piece's ID and this
+	constexpr std::uint32_t SECOND = 0x000731A3;  // any other item than LEAD
+	constexpr std::uint32_t CHEST = 0x000A1B2C;
+
+	std::vector<std::uint32_t> FactoryPieces()
+	{
+		std::vector<std::uint32_t> out;
+		for (std::uint32_t i = 0; i < MACHINES; ++i) {
+			out.push_back(MACHINE + i);
+			out.push_back(MACHINE + STORE + i);
+		}
+		return out;
 	}
-	const auto first = moves.Due(T0 + 1s + ScriptedMoves::FAR_SETTLE, FARAWAY);
-	CHECK(first.size() == n);
-	CHECK((first.front() == Change{ MACHINE + 9, AMMO, 1 }));
-	CHECK(moves.Size() == 1);
-	CHECK(moves.Due(T0 + 1s + ScriptedMoves::FAR_SETTLE, NEARBY).size() == 1);  // a friend comes: no budget for a take
+
+	void CopyFactory(Game& a_game, std::uint32_t a_builder)
+	{
+		for (const auto piece : FactoryPieces()) {
+			a_game.MakeCopy(piece + LOCAL, { a_builder, piece });
+		}
+	}
+
+	bool SameFactory(const Game& a_builder, const Game& a_other)
+	{
+		return std::ranges::all_of(FactoryPieces(), [&](std::uint32_t a_piece) {
+			return std::ranges::all_of(std::initializer_list<std::uint32_t>{ LEAD, SECOND, AMMO }, [&](std::uint32_t a_item) { return a_builder.In(a_piece, a_item) == a_other.In(a_piece + LOCAL, a_item); });
+		});
+	}
 }
 
-TEST("machines: past the builder's share, what the machine used is still nobody's to take")
+TEST("machines: twenty machines for forty hours over four evenings fill nothing, nothing is had twice, and a late joiner sees what they hold")
 {
-	Server::Options options;
-	options.maxContainerChangesPerPlayer = 1;
-	Pair p{ options };
-	p.host.Put(p.f, MACHINE, LEAD, 10);  // the builder's one
-	p.Settle();
-	REQUIRE(p.friendGame.In(COPY, LEAD) == 10);
-	p.host.MachineScript(p.f, MACHINE, LEAD, -7);
-	p.Settle();
-	CHECK(p.host.scriptedRefusals == 1);
-	CHECK(p.host.In(MACHINE, LEAD) == 3);  // used up all the same
+	const TempSessionFile file;
+	Server::Options       options;  // the shipped limits
+	options.sessionFile = file.path.string();
+	Game          host{ 1, 0xA11CE }, friendGame{ 2, 0xB0B }, late{ 3, 0xCAFE };
+	std::uint32_t hostId = 0;
+	for (const auto piece : FactoryPieces()) {
+		host.built[piece] = { 0, piece };
+		for (auto* game : { &host, &friendGame, &late }) {
+			game->holderFacts[piece] = game->holderFacts[piece + LOCAL] = { .kind = LootScope::Holder::kContainer, .storage = true };
+		}
+	}
+	host.carried[LEAD] = host.carried[SECOND] = 1000000;
+	std::int64_t  made = 0, taken = 0;
+	std::uint32_t byHand = 0;
+	for (int evening = 0; evening < 4; ++evening) {
+		{
+			Fixture f{ options };
+			hostId = host.Join(f, "Host");
+			friendGame.Join(f, "Friend");
+			if (evening == 0) {
+				for (const auto piece : FactoryPieces()) {
+					Protocol::WorkshopItem item;
+					item.refId = piece;
+					item.base = MACHINE_BASE;
+					item.workshop = BENCH;
+					item.position[0] = 100.0f;
+					f.fake->Deliver(1, Protocol::Encode(item, MT::kReportWorkshopItem));
+				}
+				CopyFactory(friendGame, hostId);
+			}
+			const auto settle = [&] {
+				for (int i = 0; i < 2; ++i) {
+					host.Receive(f);
+					friendGame.Receive(f);
+				}
+			};
+			settle();
+			CHECK(SameFactory(host, friendGame));  // as they were when the server ended
+			for (std::uint32_t i = 0; i < MACHINES; ++i) {
+				host.Put(f, MACHINE + i, LEAD, 3700);
+				host.Put(f, MACHINE + i, SECOND, 3600);
+				byHand += 2;
+			}
+			// Ten hours, a batch of each ingredient every 10 s, told an hour at a time (the server here answers a test ten times
+			// a second; the server's own count is tested batch by batch below).
+			for (int hour = 0; hour < 10; ++hour) {
+				std::vector<LootSync::Move> moves;
+				for (std::uint32_t i = 0; i < MACHINES; ++i) {
+					for (const auto& [holder, item, count] : { std::tuple{ MACHINE + i, LEAD, -360 }, { MACHINE + i, SECOND, -360 }, { MACHINE + STORE + i, AMMO, 3600 } }) {
+						host.MachineScript(f, holder, item, count, false);
+						moves.push_back({ holder, item, count });
+					}
+					made += 3600;
+				}
+				host.TellMachines(moves);
+				host.Handle(f, {});  // (its frame sends them)
+			}
+			settle();
+			CHECK(SameFactory(host, friendGame));
+			CHECK(friendGame.In(MACHINE + LOCAL, AMMO) == 0);
+			CHECK(friendGame.In(MACHINE + LOCAL, LEAD) == 100 * (evening + 1));
+			// The friend asks for materials long used (as a copy that still showed them would): refused.
+			const auto refusals = friendGame.builtRefusals;
+			f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ MACHINE, LEAD, -(100 * (evening + 1) + 1), hostId }, MT::kReportContainer));
+			// And takes all the rounds of one storage, once.
+			taken += friendGame.In(MACHINE + STORE + LOCAL, AMMO);
+			friendGame.Take(f, MACHINE + STORE + LOCAL, AMMO, 1000000);
+			++byHand;
+			settle();
+			CHECK(friendGame.builtRefusals == refusals + 1);
+			CHECK(friendGame.Carried(AMMO) == taken);
+			CHECK(host.In(MACHINE + STORE, AMMO) == 0);
+			std::int64_t stored = 0;
+			for (std::uint32_t i = 0; i < MACHINES; ++i) {
+				stored += host.In(MACHINE + STORE + i, AMMO);
+			}
+			CHECK(stored + taken == made);
 
-	p.friendGame.Take(p.f, COPY, LEAD, 10);  // their copy wasn't told
-	p.Settle();
-	CHECK(p.friendGame.Carried(LEAD) == 20);  // refused, and undone
-	p.friendGame.Take(p.f, COPY, LEAD, 3);  // what is really left
-	p.Settle();
-	CHECK(p.friendGame.Carried(LEAD) == 23);
-	CHECK(p.host.In(MACHINE, LEAD) == 0);
+			// Every other loot is shared as ever, and joining late shows the factory as it is.
+			host.holders[CHEST][AMMO] = friendGame.holders[CHEST][AMMO] = 5 * (evening + 1);
+			host.Take(f, CHEST, AMMO, 2);
+			++byHand;
+			settle();
+			CHECK(friendGame.In(CHEST, AMMO) == 5 * (evening + 1) - 2);
+			if (evening == 3) {
+				late.Join(f, "Late");
+				CopyFactory(late, hostId);
+				late.Receive(f);
+				late.Receive(f);
+				CHECK(SameFactory(host, late));
+			}
+			host.Disconnect(f);
+			friendGame.Disconnect(f);
+		}  // the server ends, and saves
+		const auto saved = SessionFile::Load(file.path);
+		REQUIRE(saved);
+		CHECK(saved->containerChanges.size() == byHand);  // the players' own moves, none of the machines'
+		CHECK(saved->builtContents.size() == 2 * MACHINES);
+	}
+	CHECK(byHand == 168);
+	CHECK(std::filesystem::file_size(file.path) < 32 * 1024);
 }
 
-TEST("machines: past their share the builder's own take from their piece stands, and a friend can't take those things too")
+TEST("machines: the builder loads a save from before a machine's put: what their piece no longer holds is nobody's to take")
 {
-	Server::Options options;
-	options.maxContainerChangesPerPlayer = 1;
-	Pair p{ options };
+	Pair p;
 	p.host.Put(p.f, MACHINE, LEAD, 10);
 	p.Settle();
-	p.host.Take(p.f, MACHINE, LEAD, 10);
+	const auto save = p.host.SaveGame(p.f);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -10);
+	p.host.MachineScript(p.f, MACHINE, AMMO, 12);
 	p.Settle();
-	CHECK(p.host.Carried(LEAD) == 20);
-	CHECK(p.host.In(MACHINE, LEAD) == 0);
-	p.friendGame.Take(p.f, COPY, LEAD, 1);
+	REQUIRE(p.friendGame.In(COPY, AMMO) == 12);
+	std::this_thread::sleep_for(1100ms);  // (the fixture's ten answers a second)
+	p.host.LoadGame(p.f, save);  // the piece has its lead again, and none of the rounds
 	p.Settle();
-	CHECK(p.friendGame.Carried(LEAD) == 20);
+	CHECK(p.host.In(MACHINE, AMMO) == 0);
+	CHECK(p.host.loot.Stats().machineShort == 12);
+	CHECK(p.friendGame.In(COPY, AMMO) == 0);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -10);  // made again
+	p.host.MachineScript(p.f, MACHINE, AMMO, 12);
+	p.Settle();
+	p.friendGame.Take(p.f, COPY, AMMO, 24);
+	p.Settle();
+	CHECK(p.friendGame.Carried(AMMO) == 12);
+	CHECK(p.host.In(MACHINE, AMMO) == 0);
+}
+
+TEST("machines: what a machine used that never reached the server (its builder's connection went) is told once they are back")
+{
+	Pair p;
+	p.host.Put(p.f, MACHINE, LEAD, 10);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -1);
+	p.Settle();
+	p.host.Disconnect(p.f);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -5);
+	p.host.Join(p.f, "Host");
+	p.Settle();
+	CHECK(p.friendGame.In(COPY, LEAD) == 4);
+	CHECK(p.host.In(MACHINE, LEAD) == 4);
+}
+
+TEST("machines: what a piece holds waits for the changes numbered before it, and a piece scrapped starts empty")
+{
+	LootSync::Loot loot;
+	Game           game{ 2, 0xB0B };
+	game.MakeCopy(COPY, { 1, MACHINE });
+	game.holderFacts[COPY] = { .kind = LootScope::Holder::kContainer, .storage = true };
+	loot.OnWelcome(7, 2);
+	(void)loot.Hello(game.now);
+	loot.Contents({ 1, MACHINE, 2, false, { { LEAD, 5 } } }, game);
+	CHECK(game.In(COPY, LEAD) == 0);
+	loot.Live({ 1, 1, { MACHINE, LEAD, 4, 1 } }, game.now, game);
+	CHECK(game.In(COPY, LEAD) == 0);
+	loot.Live({ 0, 1, { MACHINE, LEAD, 9, 1 } }, game.now, game);
+	CHECK(game.In(COPY, LEAD) == 5);
+	loot.Live({ 2, 0, { MACHINE, Protocol::CONTAINER_EMPTIED, -1, 1 } }, game.now, game);
+	CHECK(game.In(COPY, LEAD) == 0);
+}
+
+TEST("machines: the server counts what machines move for as long as they run, in a few bytes, and an emptied piece starts again")
+{
+	BuiltStock stock;
+	for (int batch = 0; batch < 14400; ++batch) {  // forty hours
+		for (std::uint32_t i = 0; i < MACHINES; ++i) {
+			CHECK(stock.Sum({ MACHINE + i, AMMO, 10, 1 }));
+		}
+	}
+	CHECK(stock.Of({ 1, MACHINE }, AMMO) == 144000);
+	CHECK(stock.Summed().size() == MACHINES);
+	CHECK(!stock.Sum({ MACHINE, LEAD, -5, 1 }));  // the builder's own, never the session's
+	CHECK(stock.Sum({ MACHINE, AMMO, -200000, 1 }) == 0);
+	CHECK(stock.Packets({ 1, MACHINE }, 1, 0).size() == 1);
+	stock.Numbered({ MACHINE + 1, Protocol::CONTAINER_EMPTIED, -1, 1 });
+	CHECK(stock.Summed().size() == MACHINES - 1);
+
+	// More kinds than a packet: the first says it is all, the rest add to it, and they read back the same.
+	for (std::uint32_t item = 100; item <= 100 + Protocol::MAX_BUILT_CONTENTS; ++item) {
+		stock.Sum({ MACHINE, item, static_cast<std::int32_t>(item), 1 });
+	}
+	const auto packets = stock.Packets({ 1, MACHINE }, 1, 9);
+	REQUIRE(packets.size() == 2);
+	CHECK(packets[0].whole);
+	CHECK(!packets[1].whole);
+	BuiltStock again;
+	for (const auto& packet : packets) {
+		again.Restore(packet);
+	}
+	CHECK(again.Packets({ 1, MACHINE }, 1, 9) == packets);
 }
 
 // ---- animations -----------------------------------------------------------------------------------------------------

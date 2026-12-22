@@ -177,6 +177,11 @@ namespace
 		case MT::kBuiltAnims:
 			add(DecodeBuiltAnims(a_packet));
 			break;
+		case MT::kBuiltContents:
+			if (const auto contents = DecodeBuiltContents(a_packet)) {
+				ids.push_back(contents->builder);
+			}
+			break;
 		case MT::kWorkshopDamage:
 			add(DecodePieceDamages(a_packet));
 			break;

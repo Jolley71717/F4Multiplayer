@@ -453,6 +453,18 @@ namespace ContainerLedger
 			return out;
 		}
 
+		// Our moves at a_ref, a piece our player built, that haven't come back numbered, made in the world we have.
+		[[nodiscard]] std::vector<Protocol::ContainerChange> UnnumberedAt(std::uint32_t a_ref) const
+		{
+			std::vector<Protocol::ContainerChange> out;
+			for (const auto& report : reports) {
+				if (report.world == world && report.change.builder != 0 && ownIds.contains(report.change.builder) && report.change.container == a_ref) {
+					out.push_back(report.change);
+				}
+			}
+			return out;
+		}
+
 		// Each of those moves' back (FriendBeforeOurs), in the order Ahead gave them.
 		void SetBacks(std::uint32_t a_container, std::uint32_t a_item, std::span<const std::int64_t> a_backs)
 		{

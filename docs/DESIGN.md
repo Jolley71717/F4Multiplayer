@@ -7148,31 +7148,39 @@ a copy only said the elevator needs power.
 builder's script takes its materials with `RemoveComponents` or `RemoveItem`, so the session never heard, and a friend's
 copy went on showing them. The friend could take them out (the server's book agreed that they were there) and hand them
 back, and the owner made ammo of them again, without end. Now every change at a container our player built that no player
-made is reported as the piece's own, on the message a player's move there goes on, so the server's book and every copy
-follow it (`LootSync::Move::scripted`). The engine tells of each one: the script natives queue a functor that runs on the
+made is reported as the piece's own, so the server's book and every copy follow it
+(`LootSync::Loot::ReportMachines`). The engine tells of each one: the script natives queue a functor that runs on the
 main thread (`RemoveComponents` +115BCB0 to +114EEC0, `AddItem` +1152EF0 to +114E210, `DropFirstObject` +1154C20), and the
 inventory change raises `TESContainerChangedEvent` through the reference's own +502B10 (ID 2200947, vtable slot 0x73).
 
-- *When.* The session keeps every numbered change for good, in one table for all loot, so changes are summed first
-  (`ScriptedMoves`). A take with a friend within 3000 units of the piece goes at the next look (100 ms) and spends no
-  budget, however many machines run. Everything else spends one: 200 sums in a burst, then one every 2 s, strictly the
-  oldest first. A put waits 2 s first (what a hopper only passes on sums to nothing), then for the sums before it, at most
-  2 s for each item of each piece waiting (30 storages filling at once: about a minute). With no friend near a sum waits 2
-  minutes, or until one comes. Before our player's own move at the piece, and before a save or a load, what is summed goes
-  first.
-- *What it costs.* Twenty machines of two ingredients, a batch every 10 s, make 14400 takes in an hour beside a friend, and
-  their puts at most 2000 more: 16400 of the table's 60000 (`maxWorldEntries`), so it would fill in about 3 hours 40
-  minutes of standing among them. With no friend near they make at most 1800 an hour. A builder who isn't the host has a
-  share of 30000 changes, about 1 hour 50 minutes of the same. (`tests/MachineShareTests.cpp` runs the hour.)
-- *When it is full.* Past a builder's share their takes from their own pieces are no longer numbered, but the server still
-  takes them off what others may take there, and says so (`StorageReason::kSpent`): the machine's use stands, a friend's
-  copy goes on showing the things, and a friend's take of them is refused and undone. That tally isn't in the session file,
-  so a server started again on a session past a share lets those things be taken once more. With the whole table full no
-  container change of anyone's is numbered: every take at a built container is refused, so nothing is had twice, and all
-  loot sharing has stopped for the session, as with any full table.
+- *Never numbered.* The session numbers every other container change for good, in one table for all loot (60000,
+  `maxWorldEntries`, saved with the session). Twenty machines beside a friend make some 14400 takes an hour, which would
+  end all loot sharing in under four hours of a factory. But the numbers serve nobody here: a machine's changes are in its
+  builder's world already (no game puts its own changes in again), and a copy only shows what the piece holds. So they go
+  as sums (`kReportMachineMoves` 219), the server moves on its count of the piece (`BuiltStock::Sum`), and every other game
+  is told the count (`kBuiltContents` 220: this piece now has 2 of that), not a change. A copy that missed anything is right
+  after the next one.
+- *What it costs.* Nothing in the table and nothing of a player's share, however many machines run for however long. One entry
+  for each kind of item in each piece, 8 bytes in the session's file (layout 50) and in a world state: 40 pieces of a
+  factory are under 2 KB. A player's own moves are numbered as they always were. `tests/MachineShareTests.cpp` runs twenty
+  machines for forty hours over four evenings, each with a server started again.
+- *When.* Changes are summed first (`ScriptedMoves`). With a friend within 3000 units of the piece a take goes at the next
+  look (100 ms) and a put after 2 s: what a hopper only passes on sums to nothing in that time. With no friend near a sum
+  waits 2 minutes, or until one comes. Before our player's own move at the piece, and before a save or a load, what is
+  summed goes first. With no session, or a world state on its way, it waits.
+- *Joining, and a server started again.* After a world state's numbered changes each game is told all that every such piece
+  holds, instead of what the numbers there add up to. It counts the changes numbered before it (`asOf`): a game that lacks one
+  of those holds it until that has come. Our player's moves at a copy still on their way are put on top.
+- *The builder's own piece holds less than the session says.* They loaded a save from before the machine made something, or
+  what it used never arrived (the connection went, the server ended before it saved). A friend could take what isn't there.
+  So the builder's game is told the contents too, holds them against each piece once it is here, and tells the difference as
+  taken out (`LootSync::Loot::Overtold`, `short:` in `net status`). A piece that isn't loaded is judged when it is. Only
+  pieces a machine's change has reached the session for are judged; what players put in any other is as it always was.
+- *A full table or share.* It can still be filled by players' hands. The builder's own moves at their own piece past it are
+  summed as a machine's are, and stand. A friend's are refused and undone, as before.
 - *A put says no more than the piece holds* as it goes, so a book never offers what was taken since.
-- *Refused* (past the event budget, or the table is full): nothing is undone, as the machine did use the things. The sum is sent
-  again 10 s later, 6 times at most. For a piece the session doesn't keep it is dropped: nobody has a copy.
+- *Never refused.* A machine did use what it used. Past the sender's event budget a take is counted all the same and a put is let
+  go; for a piece the session doesn't keep both are, as nobody has a copy.
 - *Not reported:* what a script does in a copy, what our own code does (the session's changes put in, a new piece emptied:
   `WorldSync::OwnContainerWork`), and what loot doesn't share at all, so a weapon or armor a machine makes stays in its
   builder's game.
@@ -7200,10 +7208,11 @@ car then moves in the builder's game, and its floor animation moves each copy un
 - *Scrapped:* as any built container: its contents go to the workbench, and the session numbers the piece empty, so every
   copy lets go of its share.
 - *The builder leaves in the middle of a run:* the machine stops being run by anyone. The copies keep the last contents the
-  session has. What was summed and not sent is lost to the session with the connection, at most 2 minutes of a machine no
-  friend was near.
+  session has. What was summed and not sent (at most 2 minutes of a machine no friend was near) is put right as the builder
+  joins again, for what was used. What was made in those minutes is told then only if their game kept running.
 - *Saved and loaded:* a save sends what is summed first. A builder who loads an older save has the materials back in the
-  machine, as they have everything else their own world did since back.
+  machine, as they have everything else their own world did since back. What it had made since is not in it, and is taken
+  off what friends may take.
 - *Two players at one machine:* the server orders their moves. A take of more than it holds is refused and undone.
 
 **Not shared yet.** Things lying on belts, balls on tracks and what a machine drops in the world (each is a reference its
@@ -7211,8 +7220,8 @@ builder's game made at runtime); weapons and armor made; the recipe picked at a 
 the linked machine of the friend's own game); an item a friend's own hands push into a copy's hopper; pressure and trip
 switches a friend steps on; the elevator's place as a friend joins, until it moves again after its builder loaded a save.
 
-Dev: `wsuse` (after `machines:`), `wsuse <copy>` (`anim=`), `net status` (`machines=`: sums sent, held, refused, given up,
-and events let go for want of room). The rig plan is `tools/rig/plans/contraptions.plan`, the fast lane's
+Dev: `wsuse` (after `machines:`), `wsuse <copy>` (`anim=`), `net status` (`machines=`: sums sent, held, contents told to us, items our pieces
+were short of, and events let go for want of room). The rig plan is `tools/rig/plans/contraptions.plan`, the fast lane's
 `tools/fastlane/machines.lane`. The lane passed in a real game with the bot as the friend (what a plant uses and a storage is given is
 reported, and the friend's take of used materials is refused). The copies' own look, the elevator and two real games are not
 tested yet.
@@ -8803,6 +8812,8 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
 | `kBuiltAnims` | the player whose machines they are | the event budget; at most 64 entries, runtime references only, names of 1 to 48 printable ASCII characters | given only to our copy of that player's piece, as an animation event | no |
+| `kReportMachineMoves` | the player whose machines they are | at most 64 moves, runtime references only, counts a container change may have; only for a piece the session keeps as the sender's; past the event budget only what came out is counted; at most 65536 kinds of item over all pieces | - | never answered |
+| `kBuiltContents` | the server | (what it counts: `BuiltStock`) | the count is set in our book of that piece, and shown in our copy of it, never past what the book may hold | no |
 | `kNpcIdentity` | the player running the NPC | owner only; the first runner's report stands (a later runner's is ignored) until the NPC dies, nobody runs it or that player leaves; an actor id, a level of at most 1000, slots only with the NPC it was placed as, at most 32 factions, none 0 or twice | only for our copy of an NPC another game runs, while we mirror it: a roll only when ours is leveled, was placed as the same NPC and every one of the roll's NPCs is one our lists can give; factions only on our copy of a friend's spawn, never PlayerFaction or our companion's; 3 tries; a plugin NPC's vendor list (any game's word) only the factions with a merchant container, a store's, that are nobody's enemy (`NpcRoll::KeepVendorFactions`, `NpcRoll::KeptFromFriend`), so no game puts a companion or a settler in a hostile faction | no (a plugin NPC made their roll goes into our save as it) |
 | `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
 | `kReportPickup` | any game, of an item lying in the world (or a plant) its player picked up | the event budget; a plugin's reference, once in the session (the first picker kept), at most 15000 per player; a place, when given, is an interior cell or a worldspace and a position in the world (else the report is dropped); the sender stamped as the picker (`RefPickedUp::playerId`), the place passed on as said. Not judged by distance here: a pickup kept through a lost link (LinkOutbox) comes after its picker has moved on | live only with the picker's last state within 2048 units of our copy of the item, in the same space, or of the place their game said when we have no copy (`RemoteEdits::PickupNear`); otherwise taken as a catch-up's: no weapon or armor (`pickupsFar=`). Personal and quest items stay, and per-player loot leaves every pickup alone | yes (the picker too, never sent their own) |

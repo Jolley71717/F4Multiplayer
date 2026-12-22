@@ -818,6 +818,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportMachineMoves:
+			Apply<MachineMoves>(a_packet, ctx, DecodeMachineMoves, [&](MachineMoves& m) {
+				ctx.Entries(m.moves, [&](MachineMove& a_move) { return ctx.Key(a_move.refId) && ctx.Key(a_move.item); });
+				return !m.moves.empty();
+			}, plain);
+			break;
+		case MessageType::kBuiltContents:
+			Apply<BuiltContents>(a_packet, ctx, DecodeBuiltContents, [&](BuiltContents& m) {
+				ctx.Entries(m.items, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return ctx.Key(m.refId);
+			}, plain);
+			break;
 		case MessageType::kReportWorkshopDamage:
 		case MessageType::kWorkshopDamage:
 			Apply<PieceDamages>(a_packet, ctx, DecodePieceDamages, [&](PieceDamages& m) {

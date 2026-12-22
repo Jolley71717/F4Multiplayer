@@ -46,26 +46,19 @@ namespace MachineShare
 		bool operator==(const Change&) const = default;
 	};
 
-	// Sums what scripts move, and says when each sum goes to the session. The session numbers every change for good (its table
-	// is shared by all loot, Server.h's maxWorldEntries), so a machine that runs for hours must not send one for each item it
-	// passes on:
+	// Sums what scripts move, and says when each sum goes to the session (Protocol::MachineMoves: never numbered, so nothing
+	// runs full however many machines run for however long):
 	//
-	// - With a friend near the piece, what was taken out goes at once, always: the friend could take it again until they are
-	//   told, so no budget holds it back. It is one sum for each item a machine used since the last look.
+	// - With a friend near the piece, what was taken out goes at the next look, always: the friend could take it again until
+	//   they are told.
 	// - What was put in waits PUT_SETTLE: what a hopper only passes on comes and goes within it, and sums to nothing.
 	// - With no friend near, nobody can use a copy of it: a sum waits FAR_SETTLE. It goes as soon as one comes near.
-	// - Puts, and takes with no friend near, spend a budget: past BURST sums, PER_SECOND of them, strictly the oldest first.
-	//   Each waits for those before it at most (one for each item of each piece), so none waits for good.
 	class ScriptedMoves
 	{
 	public:
 		static constexpr auto        PUT_SETTLE = 2s;
 		static constexpr auto        FAR_SETTLE = 120s;
-		static constexpr auto        RETRY_AFTER = 10s;  // a refused one is sent again after this
-		static constexpr std::uint8_t MAX_TRIES = 6;     // refusals of one sum before it is given up
-		static constexpr std::size_t MAX_SUMS = 4096;    // past this every sum is due
-		static constexpr double      BURST = 200.0;
-		static constexpr double      PER_SECOND = 0.5;
+		static constexpr std::size_t MAX_SUMS = 4096;  // past this every sum is due
 
 		void Add(std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, Clock::time_point a_now)
 		{
@@ -83,42 +76,25 @@ namespace MachineShare
 		template <class Near>
 		std::vector<Change> Due(Clock::time_point a_now, Near a_near)
 		{
-			Refill(a_now);
-			if (sums.empty()) {
-				return {};
-			}
-			const bool                              full = sums.size() > MAX_SUMS;
-			std::map<std::uint32_t, bool>           nearBy;
-			std::vector<Key>                        takes;    // near a friend: all of them, now
-			std::vector<std::pair<Clock::time_point, Key>> waiting;  // the rest, by when each sum began
+			const bool                    full = sums.size() > MAX_SUMS;
+			std::map<std::uint32_t, bool> nearBy;
+			std::vector<Key>              takes, puts;
 			for (const auto& [key, sum] : sums) {
-				if (a_now < sum.notBefore) {
-					continue;
-				}
 				auto near = nearBy.find(key.first);
 				if (near == nearBy.end()) {
 					near = nearBy.emplace(key.first, a_near(key.first)).first;
 				}
-				const auto age = a_now - sum.since;
-				if (!full && !near->second && age < FAR_SETTLE) {
-					continue;
-				}
-				if (sum.net < 0 && near->second) {
-					takes.push_back(key);
-				} else if (sum.net < 0 || full || age >= PUT_SETTLE) {
-					waiting.emplace_back(sum.since, key);
+				const bool take = sum.net < 0;
+				const auto settle = !near->second ? FAR_SETTLE : take ? Clock::duration{} : PUT_SETTLE;
+				if (full || a_now - sum.since >= settle) {
+					(take ? takes : puts).push_back(key);
 				}
 			}
 			std::vector<Change> out;
 			for (const auto& key : takes) {
 				Give(key, out);
 			}
-			std::ranges::sort(waiting);
-			for (const auto& [since, key] : waiting) {
-				if (!full && tokens < 1.0) {
-					break;
-				}
-				tokens = (std::max)(0.0, tokens - 1.0);
+			for (const auto& key : puts) {
 				Give(key, out);
 			}
 			return out;
@@ -148,29 +124,7 @@ namespace MachineShare
 			return out;
 		}
 
-		// The session didn't number one: it is sent again later, with what comes until then. False when it was given up.
-		bool Refused(const Change& a_change, Clock::time_point a_now)
-		{
-			auto& tries = refusals[{ a_change.holder, a_change.item }];
-			if (++tries > MAX_TRIES) {
-				refusals.erase({ a_change.holder, a_change.item });
-				return false;
-			}
-			Add(a_change.holder, a_change.item, a_change.count, a_now);
-			if (const auto it = sums.find({ a_change.holder, a_change.item }); it != sums.end()) {
-				it->second.notBefore = a_now + RETRY_AFTER;
-			}
-			return true;
-		}
-
-		// The session numbered one.
-		void Took(const Change& a_change) { refusals.erase({ a_change.holder, a_change.item }); }
-
-		void Clear()
-		{
-			sums.clear();
-			refusals.clear();
-		}
+		void Clear() { sums.clear(); }
 
 		[[nodiscard]] std::size_t Size() const { return sums.size(); }
 
@@ -180,8 +134,7 @@ namespace MachineShare
 		struct Sum
 		{
 			std::int64_t      net = 0;
-			Clock::time_point since{};      // when the first of it came
-			Clock::time_point notBefore{};  // a refused one waits
+			Clock::time_point since{};  // when the first of it came
 		};
 
 		void Give(const Key& a_key, std::vector<Change>& a_out)
@@ -199,18 +152,7 @@ namespace MachineShare
 			sums.erase(it);
 		}
 
-		void Refill(Clock::time_point a_now)
-		{
-			if (filledAt) {
-				tokens = (std::min)(BURST, tokens + std::chrono::duration<double>(a_now - *filledAt).count() * PER_SECOND);
-			}
-			filledAt = a_now;
-		}
-
-		std::map<Key, Sum>               sums;
-		std::map<Key, std::uint8_t>      refusals;
-		double                           tokens = BURST;
-		std::optional<Clock::time_point> filledAt;
+		std::map<Key, Sum> sums;
 	};
 
 	// ---- A machine's animations --------------------------------------------------------------------------

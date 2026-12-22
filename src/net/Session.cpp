@@ -1157,6 +1157,11 @@ namespace Session
 					WorkshopSync::ApplyPower(*msg);
 				}
 				break;
+			case MessageType::kBuiltContents:
+				if (const auto msg = Protocol::DecodeBuiltContents(a_data)) {
+					WorldSync::ApplyBuiltContents(*msg);
+				}
+				break;
 			case MessageType::kBuiltAnims:
 				if (const auto msg = Protocol::DecodeBuiltAnims(a_data)) {
 					WorkshopSync::ApplyBuiltAnims(*msg);

@@ -529,6 +529,13 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kBuiltContents:
+						if (const auto msg = Protocol::DecodeBuiltContents(data)) {
+							for (const auto& stack : msg->items) {
+								std::cout << "built contents " << std::hex << msg->refId << ": item " << stack.item << std::dec << " now " << stack.count << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kStorageRefused:
 						if (const auto msg = Protocol::DecodeStorageRefusal(data)) {
 							std::cout << "container change refused: " << std::hex << msg->container << " item " << msg->item << std::dec << " count " << msg->count << std::endl;
