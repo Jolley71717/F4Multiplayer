@@ -50,10 +50,12 @@ namespace MachineShare
 	// is shared by all loot, Server.h's maxWorldEntries), so a machine that runs for hours must not send one for each item it
 	// passes on:
 	//
-	// - With a friend near the piece, what was taken out goes at once (the friend could take it again until they are told),
-	//   and what was put in waits PUT_SETTLE: what a hopper only passes on comes and goes within it, and sums to nothing.
+	// - With a friend near the piece, what was taken out goes at once, always: the friend could take it again until they are
+	//   told, so no budget holds it back. It is one sum for each item a machine used since the last look.
+	// - What was put in waits PUT_SETTLE: what a hopper only passes on comes and goes within it, and sums to nothing.
 	// - With no friend near, nobody can use a copy of it: a sum waits FAR_SETTLE. It goes as soon as one comes near.
-	// - Past BURST sums, and then PER_SECOND, the rest wait their turn, takes first.
+	// - Puts, and takes with no friend near, spend a budget: past BURST sums, PER_SECOND of them, strictly the oldest first.
+	//   Each waits for those before it at most (one for each item of each piece), so none waits for good.
 	class ScriptedMoves
 	{
 	public:
@@ -87,8 +89,8 @@ namespace MachineShare
 			}
 			const bool                              full = sums.size() > MAX_SUMS;
 			std::map<std::uint32_t, bool>           nearBy;
-			std::vector<Key>                        takes;
-			std::vector<Key>                        puts;
+			std::vector<Key>                        takes;    // near a friend: all of them, now
+			std::vector<std::pair<Clock::time_point, Key>> waiting;  // the rest, by when each sum began
 			for (const auto& [key, sum] : sums) {
 				if (a_now < sum.notBefore) {
 					continue;
@@ -101,21 +103,23 @@ namespace MachineShare
 				if (!full && !near->second && age < FAR_SETTLE) {
 					continue;
 				}
-				if (sum.net < 0) {
+				if (sum.net < 0 && near->second) {
 					takes.push_back(key);
-				} else if (full || age >= PUT_SETTLE) {
-					puts.push_back(key);
+				} else if (sum.net < 0 || full || age >= PUT_SETTLE) {
+					waiting.emplace_back(sum.since, key);
 				}
 			}
 			std::vector<Change> out;
-			for (const auto* keys : { &takes, &puts }) {
-				for (const auto& key : *keys) {
-					if (!full && tokens < 1.0) {
-						return out;
-					}
-					tokens = (std::max)(0.0, tokens - 1.0);
-					Give(key, out);
+			for (const auto& key : takes) {
+				Give(key, out);
+			}
+			std::ranges::sort(waiting);
+			for (const auto& [since, key] : waiting) {
+				if (!full && tokens < 1.0) {
+					break;
 				}
+				tokens = (std::max)(0.0, tokens - 1.0);
+				Give(key, out);
 			}
 			return out;
 		}
@@ -367,6 +371,13 @@ namespace MachineShare
 			}
 			playedTotal += played;
 			return played;
+		}
+
+		// The piece is gone (scrapped), or everything of a builder who left.
+		void Forget(const BuiltUse::Key& a_key) { wants.erase(a_key); }
+		void ForgetBuilder(std::uint32_t a_builder)
+		{
+			std::erase_if(wants, [&](const auto& a_entry) { return a_entry.first.first == a_builder; });
 		}
 
 		// The copies are other references now (a load): each is given its event again.

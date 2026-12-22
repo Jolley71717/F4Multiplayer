@@ -3357,21 +3357,28 @@ void Server::Run()
 			}
 			return;
 		}
+		// Past their share. A builder's take out of their own piece (a machine's materials used up) still happened there, so
+		// what others may take of it goes down all the same (BuiltStock), or a friend could go on taking what is gone. Not
+		// saved: the stock is made again from the numbered changes when the session's file is read.
+		const auto pastShare = [&] {
+			if (built && sent->builder == a_player.id && change->count < 0) {
+				builtStock.Numbered(*change);
+				refuse(Protocol::StorageReason::kSpent);
+			} else if (checked || built) {
+				refuse(Protocol::StorageReason::kCantHold);
+			}
+		};
 		// Their share of the session's table, by player ID (saved with the session) and by budget (this run).
 		// The host's own game has none (see withinShare).
 		if (!a_player.local && containersAuthored[a_player.id] >= options.maxContainerChangesPerPlayer) {
 			if (!std::exchange(budgetOf(a_player).shareLogged[kContainers], true)) {
 				log(std::format("server: player {} has made {} container changes this session, their share; no more of theirs are kept", a_player.id, containersAuthored[a_player.id]));
 			}
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			pastShare();
 			return;
 		}
 		if (!withinShare(a_player, kContainers)) {
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			pastShare();
 			return;
 		}
 		++containersAuthored[a_player.id];

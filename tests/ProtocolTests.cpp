@@ -3444,3 +3444,13 @@ TEST("protocol: BuiltAnims round trip, and refuse an empty list, a world referen
 		CHECK(cut->entries.size() == MAX_BUILT_ANIM_ENTRIES);
 	}
 }
+
+TEST("protocol: a refusal says spent only of a take at a built piece")
+{
+	CHECK(DecodeStorageRefusal(Encode(StorageRefusal{ 0xFF000123, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kSpent, 3 })));
+	CHECK(!DecodeStorageRefusal(Encode(StorageRefusal{ 0xFF000123, 0x0001F276, 5, STORAGE_NOT_NUMBERED, StorageReason::kSpent, 3 })));
+	CHECK(!DecodeStorageRefusal(Encode(StorageRefusal{ 0x000A1B2C, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kSpent })));
+	auto past = Encode(StorageRefusal{ 0xFF000123, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kSpent, 3 });
+	past.back() = 7;
+	CHECK(!DecodeStorageRefusal(past));
+}

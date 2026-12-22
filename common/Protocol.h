@@ -210,7 +210,7 @@ namespace Protocol
 	// kFrameKit 216, FrameKit), so every copy shows the suit. New message ids only.
 	// 0.34.0: a built machine's animation goes to its copies (kReportBuiltAnims 217, kBuiltAnims 218, BuiltAnims),
 	// and a press on a part a machine's script placed at it (an elevator's button) names the part's base (BuiltWant::kPart,
-	// Activation::part, on the wire for that want alone).
+	// Activation::part, on the wire for that want alone). A builder's take past their share is answered StorageReason::kSpent.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -1344,6 +1344,7 @@ namespace Protocol
 		kCantHold = 3,    // a put of an item the game that keeps it doesn't have (a mod it lacks), or the container is full
 		kShort = 4,       // a numbered take the keeper's container held less of than taken (index: that change)
 		kNotViewing = 5,  // a move at a container the sender isn't viewing (an old copy's contents are their own)
+		kSpent = 6,       // a take out of the sender's own built piece, past their share: not numbered, but held against others' takes there. Nothing to undo (0.34.0)
 	};
 
 	// kStorageRefused: the sender's move (container, item, count as reported) didn't go through, all of it, or for kShort
@@ -1353,9 +1354,10 @@ namespace Protocol
 	//
 	// A move of the sender's at a container a player built (a built holder: ContainerChange::builder) that the session
 	// didn't number is answered the same way (kClosed: no such piece kept now; kCantHold: past a budget, a share or the
-	// session's table), with the builder as the sender named it, so their game undoes it (LootSync::Loot::BuiltRefused). On
-	// the wire the builder follows the container only when the container is in the runtime range, as in a ContainerChange:
-	// a storage refusal is the bytes it always was.
+	// session's table), with the builder as the sender named it, so their game undoes it (LootSync::Loot::BuiltRefused).
+	// kSpent is a take from the sender's own piece past their share: it stands, and there is nothing to undo. On the
+	// wire the builder follows the container only when the container is in the runtime range, as in a ContainerChange: a
+	// storage refusal is the bytes it always was.
 	struct StorageRefusal
 	{
 		std::uint32_t container = 0;
@@ -4865,7 +4867,8 @@ namespace Protocol
 		// A built holder's: one move of the sender's that was never numbered (never a view's end, nor an emptying).
 		const bool built = msg.builder != 0 && IsValid(ContainerChange{ msg.container, msg.item, msg.count, msg.builder }) && msg.item != CONTAINER_EMPTIED &&
 		                   msg.index == STORAGE_NOT_NUMBERED;
-		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
+		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kSpent) ||
+			(reason == static_cast<std::uint8_t>(StorageReason::kSpent) && !(built && msg.count < 0)) ||
 			msg.count < -MAX_ITEM_COUNT || msg.count > MAX_ITEM_COUNT || ((msg.item == 0) != (msg.count == 0))) {
 			return std::nullopt;
 		}

@@ -3773,6 +3773,8 @@ namespace WorkshopSync
 			NoteResourcesOn();
 		}
 
+		MachineShare::AnimMirror animMirror;  // friends' machines' animation events, given to their copies (MachineFrame)
+
 		void ApplyNow(const Key& a_key, const Protocol::WorkshopItem& a_item)
 		{
 			if (HoldBack(a_key, a_item)) {
@@ -3781,6 +3783,7 @@ namespace WorkshopSync
 			if (a_item.op == Protocol::WorkshopOp::kScrapped) {
 				mirror.Forget(a_key);
 				damageMirror.Forget(a_key);
+				animMirror.Forget(a_key);
 				if (const auto it = copies.find(a_key); it != copies.end()) {
 					graphsTold.Forget(it->second.id);
 				}
@@ -11893,7 +11896,6 @@ namespace WorkshopSync
 		constexpr std::uint32_t USE_LOG_MAX = 40;
 
 		MachineShare::AnimReporter animReporter;  // what our machines' scripts last played on them (MachineShare.h)
-		MachineShare::AnimMirror   animMirror;    // friends' machines' events, given to their copies
 		constexpr std::size_t      MAX_ANIMS_QUEUED = 512;
 		std::mutex                                         animLock;
 		std::vector<std::pair<std::uint32_t, std::string>> animInbox;  // scripts' PlayAnimation calls on runtime references (under animLock)
@@ -13140,6 +13142,7 @@ namespace WorkshopSync
 	void OnPlayerLeft(std::uint32_t a_playerId)
 	{
 		mirror.Freeze(a_playerId);
+		animMirror.ForgetBuilder(a_playerId);  // back again, their game sends them all
 		editorTrail.Forget(a_playerId);
 		damageMirror.ForgetPlayer(a_playerId);  // their copies stay as wrecked as they were last told
 		// Their pieces count here no more: off our workbenches now, not at the next look.

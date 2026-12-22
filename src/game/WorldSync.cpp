@@ -175,7 +175,7 @@ namespace WorldSync
 		MachineShare::ScriptedMoves scriptedMoves;
 		std::uint32_t               scriptedGivenUp = 0;  // refused too often, or for a piece the session doesn't keep
 		constexpr auto              SCRIPTED_EVERY = 100ms;
-		constexpr float             SCRIPTED_NEAR = 6000.0f;  // a friend this near may come to use a copy before the next look
+		constexpr float             SCRIPTED_NEAR = 3000.0f;  // a friend farther off needs seconds to come to a copy, and the next look sees them
 		Clock::time_point           nextScripted{};
 		// Above 0 while our own code changes a built container's contents in the call (OwnContainerWork).
 		thread_local int ownContainerWork = 0;
@@ -2358,7 +2358,7 @@ namespace WorldSync
 				const auto cell = ref ? ref->GetParentCell() : nullptr;
 				return cell && std::ranges::any_of(friends, [&](const RemotePlayers::Info& a_friend) {
 					const auto at = RemotePlayers::PositionIn(a_friend.id, cell);
-					return at && (cell->IsInterior() || at->GetDistance(ref->data.location) <= SCRIPTED_NEAR);
+					return at && at->GetDistance(ref->data.location) <= SCRIPTED_NEAR;
 				});
 			}));
 		}
@@ -4789,9 +4789,13 @@ namespace WorldSync
 		// copy of one, and a piece kept since starts empty in every book).
 		if (const auto scripted = loot.ScriptedRefused(move); scripted.ours) {
 			if (scripted.again &&
-				(a_refusal.reason == Protocol::StorageReason::kClosed || !scriptedMoves.Refused({ move.container, move.item, move.count }, Clock::now()))) {
+				(a_refusal.reason == Protocol::StorageReason::kClosed || a_refusal.reason == Protocol::StorageReason::kSpent || !scriptedMoves.Refused({ move.container, move.item, move.count }, Clock::now()))) {
 				++scriptedGivenUp;
 			}
+			return;
+		}
+		if (a_refusal.reason == Protocol::StorageReason::kSpent) {
+			loot.Unreport(move);  // our own piece's: it stands, and the server lets nobody take those things there again
 			return;
 		}
 		BuiltUndo(move, "was refused");

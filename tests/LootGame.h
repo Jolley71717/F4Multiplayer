@@ -177,10 +177,14 @@ namespace LootTest
 		void MachineTold(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int32_t a_count) { Moved(a_f, { a_holder, a_item, a_count, true }, true); }
 
 		// WorldSync::OnBuiltRefused and Unsent: a machine's own change undoes nothing.
-		void Refused(const Protocol::ContainerChange& a_change)
+		void Refused(const Protocol::ContainerChange& a_change, Protocol::StorageReason a_reason = Protocol::StorageReason::kCantHold)
 		{
 			if (loot.ScriptedRefused(a_change).ours) {
 				++scriptedRefusals;
+				return;
+			}
+			if (a_reason == Protocol::StorageReason::kSpent) {
+				loot.Unreport(a_change);
 				return;
 			}
 			loot.BuiltRefused(a_change, *this);
@@ -249,7 +253,7 @@ namespace LootTest
 					if (const auto msg = Protocol::DecodeStorageRefusal(packet)) {
 						if (Protocol::IsBuiltHolderRef(msg->container) && msg->builder != 0) {
 							++builtRefusals;
-							Refused({ msg->container, msg->item, msg->count, msg->builder });  // WorldSync::OnBuiltRefused
+							Refused({ msg->container, msg->item, msg->count, msg->builder }, msg->reason);  // WorldSync::OnBuiltRefused
 						} else {
 							storage.OnRefused(*msg);
 						}

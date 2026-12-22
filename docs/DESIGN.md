@@ -7140,12 +7140,24 @@ main thread (`RemoveComponents` +115BCB0 to +114EEC0, `AddItem` +1152EF0 to +114
 inventory change raises `TESContainerChangedEvent` through the reference's own +502B10 (ID 2200947, vtable slot 0x73).
 
 - *When.* The session keeps every numbered change for good, in one table for all loot, so changes are summed first
-  (`ScriptedMoves`). With a friend within 6000 units (or in the same interior) a take goes at once and a put after 2 s: what
-  a hopper only passes on sums to nothing. With no friend near a sum waits 2 minutes, or until one comes. 200 sums may go in
-  a burst, then one every 2 s, takes first. Before our player's own move at the piece, and before a save or a load, what is
-  summed goes first.
+  (`ScriptedMoves`). A take with a friend within 3000 units of the piece goes at the next look (100 ms) and spends no
+  budget, however many machines run. Everything else spends one: 200 sums in a burst, then one every 2 s, strictly the
+  oldest first. A put waits 2 s first (what a hopper only passes on sums to nothing), then for the sums before it, at most
+  2 s for each item of each piece waiting (30 storages filling at once: about a minute). With no friend near a sum waits 2
+  minutes, or until one comes. Before our player's own move at the piece, and before a save or a load, what is summed goes
+  first.
+- *What it costs.* Twenty machines of two ingredients, a batch every 10 s, make 14400 takes in an hour beside a friend, and
+  their puts at most 2000 more: 16400 of the table's 60000 (`maxWorldEntries`), so it would fill in about 3 hours 40
+  minutes of standing among them. With no friend near they make at most 1800 an hour. A builder who isn't the host has a
+  share of 30000 changes, about 1 hour 50 minutes of the same. (`tests/MachineShareTests.cpp` runs the hour.)
+- *When it is full.* Past a builder's share their takes from their own pieces are no longer numbered, but the server still
+  takes them off what others may take there, and says so (`StorageReason::kSpent`): the machine's use stands, a friend's
+  copy goes on showing the things, and a friend's take of them is refused and undone. That tally isn't in the session file,
+  so a server started again on a session past a share lets those things be taken once more. With the whole table full no
+  container change of anyone's is numbered: every take at a built container is refused, so nothing is had twice, and all
+  loot sharing has stopped for the session, as with any full table.
 - *A put says no more than the piece holds* as it goes, so a book never offers what was taken since.
-- *Refused* (the session's table or a share is full): nothing is undone, as the machine did use the things. The sum is sent
+- *Refused* (past the event budget, or the table is full): nothing is undone, as the machine did use the things. The sum is sent
   again 10 s later, 6 times at most. For a piece the session doesn't keep it is dropped: nobody has a copy.
 - *Not reported:* what a script does in a copy, what our own code does (the session's changes put in, a new piece emptied:
   `WorldSync::OwnContainerWork`), and what loot doesn't share at all, so a weapon or armor a machine makes stays in its
@@ -7159,7 +7171,7 @@ inventory change raises `TESContainerChangedEvent` through the reference's own +
 animation graph. Both natives are watched as `Disable` is (Our own runtime settlers), and the last event each of our
 machines was given goes out (`kReportBuiltAnims` 217, relayed as `kBuiltAnims` 218, not kept) as it is played, and all of
 them again when someone joins and every minute. A copy is given it once its graph is loaded, tried 8 times a second apart,
-and again when its graph is made anew. Pieces with an open state and those pressed again (`Use::kPress`) are left out, as
+and again when its graph is made anew. A piece scrapped is forgotten, and so are all of a builder who leaves. Pieces with an open state and those pressed again (`Use::kPress`) are left out, as
 they are shared already (`SharesAnimation`).
 
 **An elevator's buttons.** The car's script places them in every game and links each to its car (`SetLinkedRef`, no

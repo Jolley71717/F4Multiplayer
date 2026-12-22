@@ -195,18 +195,18 @@ TEST("machines: far from every friend the sums wait, and go as one comes near, o
 	CHECK(moves.All().empty());
 }
 
-TEST("machines: past the burst the sums wait their turn, takes first, and none is lost")
+TEST("machines: past the burst the puts wait their turn, a take beside a friend doesn't, and none is lost")
 {
 	ScriptedMoves moves;
 	const auto    n = static_cast<std::uint32_t>(ScriptedMoves::BURST);
 	CHECK(moves.Due(T0, NEARBY).empty());
-	for (std::uint32_t i = 1; i <= n; ++i) {
+	for (std::uint32_t i = 1; i <= n + 1; ++i) {
 		moves.Add(MACHINE, i, 1, T0);
 	}
-	moves.Add(MACHINE, n + 1, -1, T0);
+	moves.Add(MACHINE, n + 2, -1, T0);
 	const auto first = moves.Due(T0 + ScriptedMoves::PUT_SETTLE, NEARBY);
-	CHECK(first.size() == n);
-	CHECK((first.front() == Change{ MACHINE, n + 1, -1 }));
+	CHECK(first.size() == n + 1);  // the take beside the budget
+	CHECK((first.front() == Change{ MACHINE, n + 2, -1 }));
 	CHECK(moves.Size() == 1);
 	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE + 1s, NEARBY).empty());
 	CHECK(moves.Due(T0 + ScriptedMoves::PUT_SETTLE + 3s, NEARBY).size() == 1);
@@ -236,6 +236,129 @@ TEST("machines: a sum past what one change carries goes as several")
 	ScriptedMoves moves;
 	moves.Add(MACHINE, AMMO, std::int64_t{ Protocol::MAX_ITEM_COUNT } + 7, T0);
 	CHECK((moves.All() == std::vector<Change>{ { MACHINE, AMMO, Protocol::MAX_ITEM_COUNT }, { MACHINE, AMMO, 7 } }));
+}
+
+namespace
+{
+	// a_machines builders beside a friend for an hour, each using two ingredients and dropping its rounds in a storage of its
+	// own every 10 s (all at the same moment, as those switched on together are), looked at as WorldSync does (every 100 ms).
+	struct Hour
+	{
+		std::size_t                             takes = 0, puts = 0;           // changes sent
+		std::int64_t                            putIn = 0, putOut = 0;         // rounds put in the storages, and told of
+		std::chrono::duration<double>           oldestTake{}, oldestPut{};     // the longest one waited
+	};
+
+	Hour RunHour(std::uint32_t a_machines)
+	{
+		constexpr std::uint32_t STORAGE = 0x1000;  // each machine's storage: its id and this
+		constexpr std::uint32_t STEEL = 0x000731A4;
+		ScriptedMoves                                                                moves;
+		Hour                                                                         out;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, Clock::time_point> since;  // the oldest not told of, by key
+		for (int tick = 0; tick < 36000; ++tick) {
+			const auto now = T0 + tick * 100ms;
+			if (tick % 100 == 0) {
+				for (std::uint32_t i = 0; i < a_machines; ++i) {
+					for (const auto item : { LEAD, STEEL }) {
+						moves.Add(MACHINE + i, item, -1, now);
+						since.try_emplace({ MACHINE + i, item }, now);
+					}
+					moves.Add(MACHINE + STORAGE + i, AMMO, 10, now);
+					since.try_emplace({ MACHINE + STORAGE + i, AMMO }, now);
+					out.putIn += 10;
+				}
+			}
+			for (const auto& change : moves.Due(now, NEARBY)) {
+				auto& oldest = change.count < 0 ? out.oldestTake : out.oldestPut;
+				oldest = (std::max)(oldest, std::chrono::duration<double>(now - since.at({ change.holder, change.item })));
+				since.erase({ change.holder, change.item });
+				++(change.count < 0 ? out.takes : out.puts);
+				out.putOut += change.count > 0 ? change.count : 0;
+			}
+		}
+		for (const auto& [key, at] : since) {  // those never told of count too
+			auto& oldest = key.first < MACHINE + STORAGE ? out.oldestTake : out.oldestPut;
+			oldest = (std::max)(oldest, std::chrono::duration<double>(T0 + 1h - at));
+		}
+		return out;
+	}
+}
+
+TEST("machines: beside a friend no take waits, however many machines run for an hour, and every storage's puts get through")
+{
+	for (const std::uint32_t machines : { 4u, 10u, 30u }) {
+		const auto hour = RunHour(machines);
+		CHECK(hour.oldestTake <= 200ms);
+		CHECK(hour.takes == std::size_t{ machines } * 2 * 360);  // each use of each ingredient
+		// Puts take turns, the oldest first: each waits for the other storages' at most, twice over for the settling.
+		CHECK(hour.oldestPut <= ScriptedMoves::PUT_SETTLE + std::chrono::duration<double>((machines + 1) / ScriptedMoves::PER_SECOND));
+		CHECK(hour.puts <= static_cast<std::size_t>(ScriptedMoves::BURST + 3600 * ScriptedMoves::PER_SECOND));
+		CHECK(hour.putIn - hour.putOut <= std::int64_t{ machines } * 10 * 7);
+	}
+}
+
+TEST("machines: what twenty machines beside a friend cost the session's table in an hour")
+{
+	const auto hour = RunHour(20);
+	CHECK(hour.takes == 14400);
+	CHECK(hour.takes + hour.puts <= 16400);  // of Server::Options::maxWorldEntries, 60000 (docs/DESIGN.md says what then)
+	CHECK(Server::Options{}.maxWorldEntries == 60000);
+	CHECK(Server::Options{}.maxContainerChangesPerPlayer == 30000);
+}
+
+TEST("machines: far from every friend takes and puts share the budget, the oldest first")
+{
+	ScriptedMoves moves;
+	const auto    n = static_cast<std::uint32_t>(ScriptedMoves::BURST);
+	CHECK(moves.Due(T0, FARAWAY).empty());
+	moves.Add(MACHINE + 9, AMMO, 1, T0);  // the highest key, and the oldest
+	for (std::uint32_t i = 1; i <= n; ++i) {
+		moves.Add(MACHINE, i, -1, T0 + 1s);
+	}
+	const auto first = moves.Due(T0 + 1s + ScriptedMoves::FAR_SETTLE, FARAWAY);
+	CHECK(first.size() == n);
+	CHECK((first.front() == Change{ MACHINE + 9, AMMO, 1 }));
+	CHECK(moves.Size() == 1);
+	CHECK(moves.Due(T0 + 1s + ScriptedMoves::FAR_SETTLE, NEARBY).size() == 1);  // a friend comes: no budget for a take
+}
+
+TEST("machines: past the builder's share, what the machine used is still nobody's to take")
+{
+	Server::Options options;
+	options.maxContainerChangesPerPlayer = 1;
+	Pair p{ options };
+	p.host.Put(p.f, MACHINE, LEAD, 10);  // the builder's one
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, LEAD) == 10);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -7);
+	p.Settle();
+	CHECK(p.host.scriptedRefusals == 1);
+	CHECK(p.host.In(MACHINE, LEAD) == 3);  // used up all the same
+
+	p.friendGame.Take(p.f, COPY, LEAD, 10);  // their copy wasn't told
+	p.Settle();
+	CHECK(p.friendGame.Carried(LEAD) == 20);  // refused, and undone
+	p.friendGame.Take(p.f, COPY, LEAD, 3);  // what is really left
+	p.Settle();
+	CHECK(p.friendGame.Carried(LEAD) == 23);
+	CHECK(p.host.In(MACHINE, LEAD) == 0);
+}
+
+TEST("machines: past their share the builder's own take from their piece stands, and a friend can't take those things too")
+{
+	Server::Options options;
+	options.maxContainerChangesPerPlayer = 1;
+	Pair p{ options };
+	p.host.Put(p.f, MACHINE, LEAD, 10);
+	p.Settle();
+	p.host.Take(p.f, MACHINE, LEAD, 10);
+	p.Settle();
+	CHECK(p.host.Carried(LEAD) == 20);
+	CHECK(p.host.In(MACHINE, LEAD) == 0);
+	p.friendGame.Take(p.f, COPY, LEAD, 1);
+	p.Settle();
+	CHECK(p.friendGame.Carried(LEAD) == 20);
 }
 
 // ---- animations -----------------------------------------------------------------------------------------------------
@@ -306,4 +429,18 @@ TEST("machines: an event a copy's graph won't take is tried a while, then let be
 	CHECK(mirror.Refresh(copies, T0 + 60s) == 0);
 	mirror.Set(1, { MACHINE, true, "Manufacture" });
 	CHECK(mirror.Refresh(copies, T0 + 61s) == 1);
+}
+
+TEST("machines: a piece scrapped, or its builder gone, leaves nothing to give a copy")
+{
+	AnimMirror mirror;
+	mirror.Set(1, { MACHINE, true, "Manufacture" });
+	mirror.Set(1, { MACHINE + 1, true, "Halt" });
+	mirror.Set(2, { MACHINE, true, "Level02" });
+	mirror.Forget({ 1, MACHINE });
+	CHECK(mirror.Size() == 2);
+	CHECK(mirror.WantOf({ 1, MACHINE }).empty());
+	mirror.ForgetBuilder(1);
+	CHECK(mirror.Size() == 1);
+	CHECK(mirror.WantOf({ 2, MACHINE }) == "Level02");
 }
