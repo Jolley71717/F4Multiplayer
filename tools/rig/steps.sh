@@ -5318,24 +5318,28 @@ _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
-# _sws_settler_reach <label> <piece's copy>: the VM's player where its workshop mode has Codsworth selected by a look at him. First from
-# where it stands, then 170 units off on the side of him away from the piece, then on the two sides beside that (real walks), a few
-# heights at each. Only a look: the key is _sws_aim_press's. 2026-12-21: the store counter of the refused case stood between them,
-# so the counter was selected from every distance (selected=its copy) and the real Command key was not tested. 1 when none did.
+# _sws_settler_reach <label> <piece's copy>: the VM's player where its workshop mode has Codsworth selected by a look at him, a few heights
+# at each place. First from where it stands. Then on the side of him away from the piece and the two sides beside that, 170 units off:
+# put there by console, and said, because the refused case's store counter shuts the player in: placed between them, it was selected
+# from everywhere the player could walk to (2026-12-21, stuck at 276 units from the free sides). Only a look: the key is
+# _sws_aim_press's, and real. 1 when he was selected from no place.
 _sws_settler_reach() {
-	local cx cy px py q side at dz pts
-	q=$(vm "refinfo $CODSWORTH"); cx=$(field "$q" x); cy=$(field "$q" y); q=$(vm "refinfo $2"); px=$(field "$q" x); py=$(field "$q" y)
+	local cx cy cz px py q side at dz pts sel
+	q=$(vm "refinfo $CODSWORTH"); cx=$(field "$q" x); cy=$(field "$q" y); cz=$(field "$q" z); q=$(vm "refinfo $2"); px=$(field "$q" x); py=$(field "$q" y)
 	pts=$(awk -v a="$cx" -v b="$cy" -v p="$px" -v q="$py" 'BEGIN { if (a == "" || b == "") exit; dx = a - p; dy = b - q; l = sqrt(dx * dx + dy * dy)
 		if (p == "" || l < 1) { dx = 1; dy = 0; l = 1 } dx *= 170 / l; dy *= 170 / l
 		printf "away:%d:%d left:%d:%d right:%d:%d", a + dx, b + dy, a - dy, b + dx, a + dy, b - dx }')
 	for side in here $pts; do
 		at=${side#*:}
-		[ "$side" = here ] || { bash "$RIG/walkto.sh" vm "${at%%:*}" "${at#*:}" 0.6 40 25 >/dev/null 2>&1; pads_off; sleep 0.5; }
+		if [ "$side" != here ]; then place vm "${at%%:*}" "${at#*:}" "$(awk -v z="$cz" 'BEGIN { printf "%d", z + 20 }')" 0; sleep 2; fi
 		for dz in 0 40 -40 75; do
 			vm "turnto $CODSWORTH 400 aim $dz 0" >/dev/null; sleep 1.2
-			[ "$(field "$(vm workshop)" selected)" = $CODSWORTH ] && { echo "  sharedws-assign: Codsworth is selected from the VM's place (${side%%:*}, height $dz)"; return 0; }
+			[ "$(field "$(vm workshop)" selected)" = $CODSWORTH ] || continue
+			if [ "$side" = here ]; then echo "  sharedws-assign: Codsworth is selected from where the VM's player walked to (height $dz)"
+			else warn "$1: set-up: the VM's player put by console on Codsworth's free side (${side%%:*}), the piece standing between them" "at ${at/:/ }; Codsworth is selected (height $dz)"; fi
+			return 0
 		done
-		echo "  sharedws-assign: from ${side%%:*}: selected=$(field "$(vm workshop)" selected), not Codsworth"
+		sel=$(field "$(vm workshop)" selected); echo "  sharedws-assign: from ${side%%:*}: selected=$sel, not Codsworth; at $(vm pos | grep -oE ' [xyz]=-?[0-9.]+' | tr -d '\n')"
 	done
 	return 1
 }
