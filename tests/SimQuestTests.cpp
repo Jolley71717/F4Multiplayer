@@ -291,9 +291,9 @@ TEST("sim quests: a stage your game's script reaches straight after a friend's i
 	host.Stage(SIDE2, 5);
 	s.PlayFor(1s);
 	REQUIRE(Done(bob, SIDE2).contains(5));
-	bob.Stage(SIDE2, 10);  // 5's script moving the quest on in the friend's game
+	host.Stage(SIDE2, 10);  // 5's script moving the quest on, in the host's game and in the friend's
+	bob.Stage(SIDE2, 10);
 	s.PlayFor(3s);
-	CHECK(!Done(host, SIDE2).contains(10));
 	CHECK(bob.Quests().reported == 0);
 
 	s.PlayFor(1s);

@@ -1,3 +1,8 @@
+			// One a friend has too is answered: the script's. Nothing else in doubt, the rest needn't wait.
+			std::erase_if(quest.held, [&](const Held& a_held) { return !a_held.own && quest.told.contains(a_held.stage); });
+ || (a_now < quest.due && std::ranges::any_of(quest.held, [](const Held& a_held) { return !a_held.own; }))) {
+				return {};
+			}
 #pragma once
 
 #include <algorithm>
@@ -251,7 +256,7 @@ namespace StageLog
 			}
 			Stages out;
 			for (const auto& held : quest.held) {
-				if (held.own || (!held.scene && !quest.told.contains(held.stage) && quest.told.upper_bound(held.after) == quest.told.end())) {
+				if (held.own || (!held.scene && quest.told.upper_bound(held.after) == quest.told.end())) {
 					Insert(out, held.stage);
 				}
 			}
