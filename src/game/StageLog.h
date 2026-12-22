@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -196,6 +197,45 @@ namespace StageLog
 		};
 
 		std::map<std::uint32_t, std::vector<Kept>> quests;
+	};
+
+	// The host's quests as the session knows them, so a quest started while hosting reaches the friends whole. The host's
+	// catch-up sends every stage done of the quests started by then. One started later sent only what was done within
+	// Unstarted::WINDOW before its first objective, and the friends never had the rest: Sanctuary (0005DEE4) shows its first
+	// objective at 1000, long after its 100 (the settlers join the workshop) and its 230 (Preston's talk over), which its
+	// people's lines ask for. They came only once the host's game loaded a save or hosted again, with the next catch-up. So
+	// the first time the host's player has a quest started that the last catch-up lacked, every stage done in it goes, as that
+	// next catch-up would send it. A quest its player hasn't started still isn't told of, whatever the game did in it by
+	// itself: that is what WINDOW keeps out, and it is not changed. Nor is one a friend's stage started here: what the game had
+	// done in it before is no part of the story the friend began.
+	class HostStarts
+	{
+	public:
+		// The host's catch-up was sent: quests not in it are named anew.
+		void Begin()
+		{
+			known.clear();
+			begun = true;
+		}
+		// In the catch-up, or begun by a friend.
+		void Know(std::uint32_t a_quest)
+		{
+			if (begun) {
+				known.insert(a_quest);
+			}
+		}
+		// The host's player has it started: whether that is news since the catch-up (once a quest).
+		bool News(std::uint32_t a_quest) { return begun && known.insert(a_quest).second; }
+		// Not hosting any more, or our world was replaced: until the next catch-up nothing is news.
+		void Clear()
+		{
+			known.clear();
+			begun = false;
+		}
+
+	private:
+		std::set<std::uint32_t> known;
+		bool                    begun = false;
 	};
 
 	// What a quest in this game says about the stages waiting for it.

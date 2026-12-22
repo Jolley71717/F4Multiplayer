@@ -274,6 +274,12 @@ namespace Sim
 			// QuestSync::QueueBaseline: the host's progress so far, once its own server has welcomed it.
 			if (a_hosting && a_inSession && report && !opening && !baselineQueued) {
 				baselineQueued = true;
+				hostStarts.Begin();
+				for (const auto& [id, quest] : quests) {
+					if (Started(id, quest) || quest.completed) {
+						hostStarts.Know(id);
+					}
+				}
 				for (const auto& [id, quest] : quests) {
 					if (Shared(quest) && (Started(id, quest) || quest.completed)) {
 						for (const auto stage : quest.done) {
@@ -324,6 +330,18 @@ namespace Sim
 					continue;
 				}
 				fresh = unstarted.Take(id, std::move(fresh), now);
+				if (a_hosting && a_inSession) {
+					if (startedHere.contains(id)) {
+						hostStarts.Know(id);
+					} else if (hostStarts.News(id)) {
+						for (const auto stage : known->second) {
+							const auto rule = StageRules::Find(StageRules::File::kFallout4, id & 0x00FFFFFF, stage);
+							if (!rule || !(rule->flags & StageRules::kMoves)) {
+								StageLog::Insert(fresh, stage);
+							}
+						}
+					}
+				}
 				for (const auto stage : fresh) {
 					if (Opening(id, stage)) {
 						continue;  // the opening is every player's own (the vault's 110 outside)
@@ -364,6 +382,7 @@ namespace Sim
 			startHolds.clear();
 			baseline.clear();
 			baselineQueued = false;
+			hostStarts.Clear();
 			story = false;
 			safeShared = false;
 			sceneHold.Clear();
@@ -397,6 +416,7 @@ namespace Sim
 			startHolds.clear();
 			baseline.clear();
 			baselineQueued = false;
+			hostStarts.Clear();
 			sceneHold.Clear();
 			LeaveScene();  // the save says what scene the player is in: none, in these tests
 		}
@@ -856,6 +876,7 @@ namespace Sim
 		std::vector<std::pair<std::uint32_t, std::uint16_t>> console;  // set, to run at the end of the poll
 		std::vector<std::pair<std::uint32_t, Clock::time_point>> showing;  // objectives a stage's script shows a moment later
 		StageLog::Unstarted                                 unstarted;
+		StageLog::HostStarts                                hostStarts;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)

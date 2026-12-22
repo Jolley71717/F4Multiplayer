@@ -2984,3 +2984,83 @@ TEST("sim quests: with each player's own story, a friend's Codsworth search neve
 	CHECK(Done(host, CODSWORTH).empty());
 	CHECK(host.Quests().WaitingCount() == 0);
 }
+
+// ---- a quest the host starts long after its first stages ------------------------------------------------
+
+namespace
+{
+	// Sanctuary (Min01, 0005DEE4) as the game shows it: no objective before 1000. Its 100 puts the settlers in the workshop
+	// and its 230 is Preston's talk over; its people's lines ask for both.
+	constexpr std::uint32_t MIN01 = 0x0005DEE4;
+	Quest SanctuaryFromTheMuseum()
+	{
+		Quest quest;
+		quest.stages = { 50, 100, 110, 200, 205, 230, 250, 1000, 1010 };
+		quest.quiet = { 50, 100, 110, 200, 205, 230, 250 };
+		quest.running = true;
+		return quest;
+	}
+}
+
+TEST("sim quests: when the host's player starts a quest whose first stages are long done, friends get those too, a late joiner as well, and nothing before the start")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(MIN01, SanctuaryFromTheMuseum());
+	}
+	host.Stage(MIN01, 50);  // before the session
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+
+	for (const std::uint16_t stage : { 100, 110, 200, 205, 230 }) {
+		host.Stage(MIN01, stage);
+	}
+	s.PlayFor(90s);  // the host walks about: longer than StageLog::Unstarted keeps a stage
+	CHECK(Done(bob, MIN01).empty());  // the game's own doing so far, as far as the session knows
+
+	host.Stage(MIN01, 250);
+	host.Stage(MIN01, 1000);
+	s.PlayFor(20s);
+	const Stages all{ 50, 100, 110, 200, 205, 230, 250, 1000 };
+	CHECK(Done(bob, MIN01) == all);
+	CHECK((Order(bob, MIN01) == std::vector<std::uint16_t>{ 50, 100, 110, 200, 205, 230, 250, 1000 }));
+
+	REQUIRE(carol.Join());
+	s.PlayFor(20s);
+	CHECK(Done(carol, MIN01) == all);
+
+	host.Stage(MIN01, 1010);
+	s.PlayFor(5s);
+	CHECK(bob.Quests().Has(MIN01, 1010));
+	CHECK(carol.Quests().Has(MIN01, 1010));
+}
+
+TEST("sim quests: a quest a friend starts doesn't bring the friends what the host's game had done in it by itself")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(MIN01, SanctuaryFromTheMuseum());
+	}
+	host.Stage(MIN01, 50);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+	s.PlayFor(90s);
+	bob.Stage(MIN01, 1000);
+	s.PlayFor(10s);
+	CHECK(host.Quests().Has(MIN01, 1000));
+	host.Stage(MIN01, 1010);
+	s.PlayFor(10s);
+	CHECK((Done(bob, MIN01) == Stages{ 1000, 1010 }));
+	CHECK((Done(carol, MIN01) == Stages{ 1000, 1010 }));
+}

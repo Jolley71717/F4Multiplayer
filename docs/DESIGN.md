@@ -4827,6 +4827,20 @@ host's event). With a dedicated server no game hosts, so no timer stage crosses 
 tools/questscan.ps1 -Safe reads the table: a stage a friend's game never sets never counts as stopping the quest early
 (StopsEarly).
 
+### A quest the host starts late reaches friends whole (StageLog::HostStarts)
+
+Stages are reported only once the player has started the quest, which the game shows by the first objective. What the
+game did in a quest before that is not told, except for the last 60 s (StageLog::Unstarted), which holds the stages of the
+talk that starts it (Vault 81's intercom). That keeps out what the game moves on by itself in the background, and it stays.
+
+It also lost stages the host's player had played. Sanctuary (0005DEE4) shows its first objective at 1000, long after its 100
+(the settlers join the workshop) and its 230 (Preston's talk over), which its people's lines ask for. A friend in the
+session got them only with the host's next catch-up, after a load or a new session, since a catch-up sends every stage
+done of a started quest. Now the first time the host's player has a quest started that the last catch-up lacked, all of
+its stages go, as that next catch-up would send them. Stages that move the player are left out. A quest a friend's stage
+started here stays as it was. The friend's game runs each stage's script, so a scene an early stage starts begins there and
+is ended by the stage that ended it, as in any catch-up.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 A friend's stage that turns a faction on the player (a kick-out, an ending, a story stage that sets a place's people on

@@ -1564,3 +1564,19 @@ TEST("stage log: a conditional entry followed by a fallback logs both when the c
 	CHECK((plan({ CONDITION_HOLDS, CONDITION_FAILS }) == Plan{ 0 }));
 	CHECK((plan({ CONDITION_FAILS, CONDITION_HOLDS }) == Plan{ 1 }));
 }
+
+TEST("stage log: a quest the host's player starts is news once, unless the catch-up had it or a friend began it, and only while hosting")
+{
+	StageLog::HostStarts starts;
+	CHECK(!starts.News(SIDE));  // not hosting
+	starts.Know(MQ102);         // nor is anything known yet
+	starts.Begin();
+	starts.Know(MQ103);
+	CHECK(starts.News(MQ102));
+	CHECK(!starts.News(MQ102));
+	CHECK(!starts.News(MQ103));
+	starts.Begin();  // a load: the next catch-up
+	CHECK(starts.News(MQ103));
+	starts.Clear();
+	CHECK(!starts.News(SIDE));
+}

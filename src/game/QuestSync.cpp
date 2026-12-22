@@ -185,6 +185,7 @@ namespace QuestSync
 		std::unordered_set<std::uint32_t>                waited;   // quests whose stages waited for the quest to start here
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
+		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
@@ -3874,6 +3875,12 @@ namespace QuestSync
 		if (a_hosting && a_inSession && report && !Story::InOpening() && !baselineQueued) {
 			baselineQueued = true;
 			QueueBaseline();
+			hostStarts.Begin();
+			for (const auto quest : AllQuests()) {
+				if (quest && Shareable(quest) && (SessionStarted(quest) || (quest->data.flags & QUEST_COMPLETED))) {
+					hostStarts.Know(quest->GetFormID());
+				}
+			}
 		}
 		while (!baseline.empty() && outgoing.Size() < BASELINE_BATCH) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(baseline.front().quest);
@@ -4021,6 +4028,25 @@ namespace QuestSync
 				continue;
 			}
 			fresh = unstarted.Take(id, std::move(fresh), now);
+			// The host's player has just started it: all it has done goes, not only what WINDOW kept (StageLog::HostStarts). But
+			// for the stages that move the player: long over for the host, no friend is to be taken along now.
+			if (a_hosting && a_inSession) {
+				if (startedHere.contains(id)) {
+					hostStarts.Know(id);
+				} else if (hostStarts.News(id)) {
+					std::size_t early = 0;
+					for (const auto stage : known->second.stages) {
+						const auto rule = RuleFor(id, stage);
+						if (!std::ranges::contains(fresh, stage) && !(rule && (rule->flags & StageRules::kMoves))) {
+							StageLog::Insert(fresh, stage);
+							++early;
+						}
+					}
+					if (early > 0) {
+						REX::INFO("QuestSync: {:08X} started here since the session began: {} stage(s) done in it before are told too", id, early);
+					}
+				}
+			}
 			for (const auto stage : fresh) {
 				if (IsOpeningStage(quest, stage)) {
 					continue;  // the opening is every player's own: a stage of it done here (the vault's 110 outside) isn't reported
@@ -4163,6 +4189,7 @@ namespace QuestSync
 		// A host's game reports its progress again once its server welcomes it back (QueueBaseline).
 		baseline.clear();
 		baselineQueued = false;
+		hostStarts.Clear();
 		// Reporting goes on without a new settle (not reportFrom.reset): a stage done while the connection is
 		// remade is reported once it is back (outgoing), and playing alone the reports are dropped.
 	}
@@ -4240,6 +4267,7 @@ namespace QuestSync
 		carryWaitLogged.clear();
 		baseline.clear();  // a host's game reports the loaded save's progress instead
 		baselineQueued = false;
+		hostStarts.Clear();
 		RadiantSync::Rebaseline();
 		EncounterRuns::Clear();
 		EncounterRuns::ForgetStops();  // a stop put off at the last session's end is the world before the load's
