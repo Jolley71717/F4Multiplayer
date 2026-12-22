@@ -53,7 +53,7 @@ the weather region among them: on the player's cell change), `Budget_AddObject` 
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, the scene walk's
 probes `TESAnim_Queue` +BD5760 (its roots taken and walk jobs queued), `WalkJob_4C1A30` +4C1A30 (one walk run on a
 worker; counted only), the disable's `Actor_Disable` +C5D0D0 and `REFR_DisableRun` +515FC0, `Actor_Drop3D` (the call at
-+C58F81 in Actor::Set3D, reached only when an actor's 3D is dropped), and the
++C58F81 in Actor::Set3D, reached only when an actor's 3D is dropped), `TESObjectREFR_SetDelete` +4FAAE0 (a reference deleted: a copy and the markers its scripts placed; counted only), and the
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued`, `f4mp_friends_blow` (a friend's blow on an NPC we run, tagged with the NPC, extra 1 when it got the engine's hit reaction) (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
 reserved for when the plugin holds 3D drops).
 

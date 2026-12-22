@@ -2981,6 +2981,13 @@ namespace Puppets
 		}
 	}
 
+	bool AIAllowed(RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto       entry = Find(a_actor);
+		return entry && std::chrono::steady_clock::now() < entry->aiUntil;
+	}
+
 	void Hold(RE::Actor* a_actor, bool a_hold)
 	{
 		std::scoped_lock l{ lock };

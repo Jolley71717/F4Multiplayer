@@ -38,20 +38,28 @@ namespace ActivateWatch
 
 		// What the crosshair is on: the pick data (+30F9FF8, ID 4797738) read by its accessor (+9942B0, ID 2219544), which the
 		// activate handler (+DDF390, +DE0E40) reads to choose what a press activates. "none" with the bench ahead is aim.
-		std::string Pick()
+		std::optional<RE::NiPointer<RE::TESObjectREFR>> Target()
 		{
 			static REL::Relocation<void**>                                           pickData{ REL::ID(4797738) };
 			static REL::Relocation<std::uint32_t* (*)(void*, std::uint32_t*)> getPick{ REL::ID(2219544) };
 			if (!*pickData) {
-				return "nodata";
+				return std::nullopt;
 			}
 			std::uint32_t raw = 0;
 			getPick(*pickData, &raw);
 			RE::ObjectRefHandle handle;
 			static_assert(sizeof(handle) == sizeof(raw));
 			std::memcpy(&handle, &raw, sizeof(raw));
-			const auto ref = handle.get();
-			return ref ? std::format("{:08X}", ref->GetFormID()) : "none";
+			return handle.get();
+		}
+
+		std::string Pick()
+		{
+			const auto target = Target();
+			if (!target) {
+				return "nodata";
+			}
+			return *target ? std::format("{:08X}", (*target)->GetFormID()) : "none";
 		}
 
 		std::string Gate()
@@ -139,5 +147,10 @@ namespace ActivateWatch
 	std::string CrosshairRef()
 	{
 		return Pick();
+	}
+
+	std::optional<RE::NiPointer<RE::TESObjectREFR>> CrosshairTarget()
+	{
+		return Target();
 	}
 }

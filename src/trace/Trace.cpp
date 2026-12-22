@@ -59,6 +59,7 @@ namespace Trace
 			REL::ID{ 2208861 },  // +6BFCE0 Sky::ForceWeather
 			REL::ID{ 2208859 },  // +6BFB60 Sky::SetWeather
 			REL::ID{ 2233969 },  // +DA6DD0 Regions_Pick_DA6DD0
+			REL::ID{ 2200787 },  // +4FAAE0 TESObjectREFR_SetDelete (TESForm slot 0x28)
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
 			REL::ID{ 2248538 },  // +1036880 Console_RunQueuedCommands

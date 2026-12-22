@@ -217,6 +217,11 @@ namespace Trace::Probes
 	//   while the sky has no weather). The cell change's pick runs on the thread that moves the player into the cell,
 	//   since PlayerCharacter::SetParentCell (+D5C4D0, 2232940) sends the event. On a walk over a cell's edge the rig
 	//   counted it off the main thread. Tag: the cell. mov rax,rsp; mov [rax+10h],rbx.
+	// - TESObjectREFR_SetDelete +4FAAE0 (2200787): (reference, bool): TESForm's SetDelete (slot 0x28) in the vtables of
+	//   TESObjectREFR, Hazard, Explosion and the projectiles; Actor's own (+C81450) calls it first. ObjectReference.Delete's
+	//   native (+11546B0, 2253403) calls the slot, as does the plugin's deletion of a copy (WorkshopSync's Bury). Direct
+	//   callers +2FEF35, +B9C2C9, +C81460; nothing jumps inside its first bytes. Counted, not ordered (a projectile goes
+	//   through it). Tag: the reference; extra: deleted or not. push rsi; push rdi; sub rsp,78h (7 bytes).
 	// - Budget_AddObject +3903E0 (2195107), Budget_RemoveObject +3905A0 (2195108): (budget's ref&) (WorkshopSync.cpp
 	//   names both). mov [rsp+20h],rbx.
 	// - Console_RunQueuedCommands +1036880 (2248538): the console queue's walk, once a frame from Main::OnIdle's call at
@@ -363,6 +368,7 @@ namespace Trace::Probes
 		Entry("Sky_SetWeather", 2208859, 0x6BFB60, { 0x48, 0x83, 0x79, 0x48, 0x00 }, RDX_FORM, R8_INT, false, true, "the sky's weather set or changed to (tag: the weather; extra: forced)"),
 		Entry("Regions_Pick_DA6DD0", 2233969, 0xDA6DD0, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, false, true,
 			"the regions over a position picked, the weather region among them (tag: the cell)"),
+		Entry("TESObjectREFR_SetDelete", 2200787, 0x4FAAE0, { 0x40, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x78 }, RCX_FORM, RDX_INT, false, false, "a reference marked deleted or not (extra: which)"),
 		Entry("Budget_AddObject", 2195107, 0x3903E0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object added"),
 		Entry("Budget_RemoveObject", 2195108, 0x3905A0, { 0x48, 0x89, 0x5C, 0x24, 0x20 }, RCX_FORM, NONE, false, true, "a workshop budget's object removed"),
 		Entry("Console_RunQueuedCommands", 2248538, 0x1036880, { 0x48, 0x8B, 0xC4, 0x48, 0x81, 0xEC, 0x78, 0x04, 0x00, 0x00 }, NONE, NONE, false, true,
