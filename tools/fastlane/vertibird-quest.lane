@@ -1,7 +1,9 @@
 # A friend and our player ride the same quest's vertibird, each game its own (docs/DESIGN.md, "Riding a vertibird"): the
 # friend's stand-in sits in ours, first while it waits for us, then beside us in flight, and theirs gets no copy next to
-# it. The bot names its bird by Shadow of Steel's alias (0002BF21, 7). About six minutes,
-# the whole flight to the Prydwen, where our player gets off with a real press of E (the game has to be in front).
+# it. The bot names its bird by Shadow of Steel's alias (0002BF21, 7). About seven minutes, the whole flight to the Prydwen,
+# where our player gets off with a real press of E (the game has to be in front). The bot can't fly there, so at the dock a
+# second one takes its place, whose own bird stands beside the dock as a friend's who arrived with us. They stay seated when
+# our player gets off, and get off by themselves later.
 #   tools\fastlane.ps1 vertibird-quest
 # Stand on the police station's roof with Shadow of Steel at 30: outside a session, `console setstage 0002BF21 1` in
 # a new game's world takes the player there. The game's save is changed for good, so use one to throw away.
@@ -31,25 +33,97 @@ expect reply 'sit=3 .*in=$BIRD .*attached=1' -- the friend is still beside us in
 expect reply ' worst=[01]\.[0-9]' -- never drawn 2 units off the seat in any frame
 expect smooth $RIDER 5 5 -- and moves smoothly
 expect engine FFB07101 3d != true -- no second bird beside ours (the friend's has no copy here)
+dev aimat $RIDER -- the player turns to the friend (for a picture)
+wait 4
+dev key 56 100 -- a real press of V: seen from outside (for pictures, not judged)
+wait 3
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse -2800 0
+wait 2.5
+dev mouse -400 0
+wait 2.5
+dev mouse -400 0
+wait 2.5
+dev mouse -400 0
+wait 2.5
+dev mouse -400 0
+wait 2.5
+dev key 56 100 -- and back
+wait 2
 
-step gets-off
+step docks
 need game
 wait until bot:flyer 'quest stage: 2bf21 90' 300 -- the bird has docked at the Prydwen: our game set the quest's 90 there, and the friend's game hears it
-wait 15
+wait 8
 expect engine $BIRD x > 55185 -- our bird is as far east as the dock
 expect engine $BIRD z > 4000 -- and at its height
 dev rideseat $RIDER
 expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- the friend sat beside us all the way
 dev aliases 0002BF21
 expect reply 'stage=90' -- the quest is where the player gets off
-dev focus
+
+step friend-docks
+need game
+stop bot:flyer
+wait 3
+# Its bird stands 685 units from ours, so that the friend gets off onto the deck, beside our player, and not into the air.
+bot docked --ride 00109488:FFB07102 --ride-alias 0002BF21:7 --x 54550 --y -8904 --z 4033 --ride-away 0 --ride-height 0 --radius 60 --speed 40 --ride-loops 8 --seconds 240
+wait until bot:docked 'ride: aboard' 25 -- the friend, at the dock too, is aboard
+wait until game 'Rides: player [0-9]+ rides in $BIRD \(the bird our player rides\): stand-in [0-9A-F]+ is seated by the engine' 25 -- their stand-in sits in our docked bird
+log MATE game 'Rides: player [0-9]+ rides in $BIRD \(the bird our player rides\): stand-in ([0-9A-F]+) is'
 wait 2
+dev rideseat $MATE reset
+dev aimat $MATE -- the player turns to the friend (for a picture)
+wait 4
+dev key 56 100 -- a real press of V: seen from outside (for pictures, not judged)
+wait 3
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev mouse 400 0
+wait 2.5
+dev key 56 100 -- and back
+wait 2
+
+step gets-off
+need game
+dev focus
+wait 1
 dev crosshair $BIRD -- what the crosshair is on, for the log
 dev key 45 150 -- a real press of E
 expect reply 'front=yes' -- the game was in front to get it
 wait until game 'Rides: we ride nothing now' 12 -- it got our player off (GitHub issue 693)
-dev rideseat $RIDER
-expect reply 'sit=3 .*in=$BIRD .*attached=1' -- the friend, who hasn't got off, still sits in it
-dev aimat $RIDER -- the player looks at the friend (for a picture)
-wait 5
+wait 2
+dev rideseat $MATE
+expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- the friend, who hasn't got off, still sits in it, never off the seat
+dev aimat $MATE -- the player looks at the friend (for a picture)
+wait 6
+dev rideseat $MATE
+expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- and stays there
 expect engine 14 z > 3800 -- our player stands up on the airship, not fallen to the ground far below
+
+step friend-gets-off
+wait until bot:docked 'ride: off' 110 -- the friend gets off by themselves
+need game
+wait until game 'Rides: $MATE is out of p-Attach[A-Za-z0-9]+ of $BIRD' 10 -- the stand-in gets out
+wait 3
+dev rideseat $MATE
+expect reply 'sit=0 .*in=00000000' -- and stands on its own feet
+expect engine $MATE 3d == true -- drawn
+expect engine $MATE z > 3800 -- up on the airship too
+dev aimat $MATE -- the player looks at the friend (for a picture)
+wait 5
