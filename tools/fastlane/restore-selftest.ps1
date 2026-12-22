@@ -1,4 +1,4 @@
-# tools\fastlane-restore.ps1 tried on folders of its own, with a stand-in for the game. About 25 s; touches no game.
+# tools\fastlane-restore.ps1 tried on folders of its own, with a stand-in for the game. About 45 s; touches no game.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\fastlane\restore-selftest.ps1
 $ErrorActionPreference = 'Stop'
 $restore = Join-Path (Split-Path $PSScriptRoot) 'fastlane-restore.ps1'
@@ -15,9 +15,14 @@ function Reset-Folders {
 	Set-Content "$p\Other.dll" 'another mod'
 	$count.released = 0
 }
-function Invoke-Restore([int]$seconds) {
-	& $restore -Backup $b -Plugins $p -GameProcess $game -TimeoutSeconds $seconds -OnRestored { Add-Release }
+function Invoke-Restore([int]$seconds, [hashtable]$lane = @{}) {
+	$count.said = @(& $restore -Backup $b -Plugins $p -GameProcess $game -TimeoutSeconds $seconds @lane -OnRestored { Add-Release } 6>&1 | ForEach-Object { "$_" })
+	$count.said
 }
+function Start-Game([int]$seconds) {  # the stand-in, which closes by itself after about that long
+	Start-Process "$root\$game.exe" -ArgumentList '-n', ($seconds + 1), '127.0.0.1' -PassThru -WindowStyle Hidden
+}
+function Get-Told { @($count.said | Where-Object { $_ -like '*did not start*' }).Count }
 function Test-Restored {
 	$same = 'dll', 'pdb', 'ini' | Where-Object { (Get-Content "$p\F4Multiplayer.$_") -eq "player's $_" }
 	@($same).Count -eq 3 -and (Get-Content "$p\F4Multiplayer\sub\a.txt" -ErrorAction SilentlyContinue) -eq "player's a"
@@ -44,9 +49,33 @@ try {
 
 	Reset-Folders
 	Copy-Item "$env:SystemRoot\System32\PING.EXE" "$root\$game.exe"
-	$run = Start-Process "$root\$game.exe" -ArgumentList '-n', '120', '127.0.0.1' -PassThru -WindowStyle Hidden
-	Invoke-Restore 60
-	Assert 'a game still running is stopped first' ($LASTEXITCODE -eq 0 -and $run.HasExited -and (Test-Restored) -and $count.released -eq 1)
+	$run = Start-Game 120
+	Invoke-Restore 60 @{ GameId = $run.Id; GameStarted = $run.StartTime }
+	Assert "the lane's game, still running, is stopped first" ($LASTEXITCODE -eq 0 -and $run.HasExited -and $run.ExitCode -ne 0 -and (Test-Restored) -and $count.released -eq 1)
+
+	# A stand-in that closes by itself ends with exit code 0, a stopped one with another. The time limit is shorter than the wait.
+	Reset-Folders
+	Copy-Item "$env:SystemRoot\System32\PING.EXE" "$root\$game.exe"
+	$run = Start-Game 120; $own = Start-Game 10
+	Invoke-Restore 4 @{ GameId = $run.Id; GameStarted = $run.StartTime }
+	Assert "a second game is not the lane's: it lives on, and the restore waits for it, says so once, and finishes" ($LASTEXITCODE -eq 0 -and $run.ExitCode -ne 0 -and $own.HasExited -and $own.ExitCode -eq 0 -and (Get-Told) -eq 1 -and (Test-Restored) -and $count.released -eq 1)
+
+	Reset-Folders
+	Copy-Item "$env:SystemRoot\System32\PING.EXE" "$root\$game.exe"
+	$own = Start-Game 8
+	Invoke-Restore 4
+	Assert 'without an id no game is stopped' ($LASTEXITCODE -eq 0 -and $own.HasExited -and $own.ExitCode -eq 0 -and (Get-Told) -eq 1 -and (Test-Restored))
+
+	Reset-Folders
+	Copy-Item "$env:SystemRoot\System32\PING.EXE" "$root\$game.exe"
+	$own = Start-Game 8
+	Invoke-Restore 4 @{ GameId = $own.Id; GameStarted = $own.StartTime.AddMinutes(-5) }
+	Assert "the lane's id on a game started at another time: not stopped" ($LASTEXITCODE -eq 0 -and $own.HasExited -and $own.ExitCode -eq 0 -and (Get-Told) -eq 1 -and (Test-Restored))
+
+	$own = Start-Game 120; $count.released = 0
+	Invoke-Restore 4
+	Assert 'files already as in the backup: done at once, with a game still running' ($LASTEXITCODE -eq 0 -and -not $own.HasExited -and $count.released -eq 1)
+	$own.Kill(); $own.WaitForExit()
 
 	Reset-Folders
 	Remove-Item "$b\F4Multiplayer.ini"

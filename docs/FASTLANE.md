@@ -32,9 +32,12 @@ Exit code 0 when nothing failed, 1 on a FAIL, 2 when the lane could not run. The
 temp folder after a FAIL or with `-KeepLogs`.
 
 A script that puts a test build in the player's game for a lane must put their own files back before anyone else starts the
-game. Call `tools\fastlane-restore.ps1 -Backup <folder> -Plugins <Plugins folder> -OnRestored { <let go of the game> }`
-in its `finally`. It waits until the game is gone, copies the backup back until every file matches it, and only then runs
-`-OnRestored`. `tools\fastlane\restore-selftest.ps1` tries it on folders of its own.
+game. Call `tools\fastlane-restore.ps1 -Backup <folder> -Plugins <Plugins folder> -GameId <id> -GameStarted <start time>
+-OnRestored { <let go of the game> }` in its `finally`, with the process id and start time of the game the script started.
+It stops that game and no other, copies the backup back until every file matches it, and only then runs `-OnRestored`.
+Any other running game may be the player's own, so it waits until that one is closed before it copies. Leave both values
+out when the script started no game. `tools\restart-game.ps1` closes whatever game runs, so a lane's script starts its
+game itself, after checking that none runs. `tools\fastlane\restore-selftest.ps1` tries it on folders of its own.
 
 ## The format
 
