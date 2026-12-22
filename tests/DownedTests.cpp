@@ -426,6 +426,25 @@ TEST("downed: a lethal hit with friends knocks the player down once, and a frien
 	CHECK(game.self.revives == 1);
 }
 
+TEST("downed: a helped player stays where they are until the get-up has played, then moves again")
+{
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	CHECK(!game.self.HoldsStill(false));  // up all along: nothing is held
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	game.Revived(now);
+	while (game.self.Now() != Phase::kUp) {
+		game.Run(now, 100ms);
+	}
+	game.Run(now, 1s);
+	CHECK(game.self.HoldsStill(false));
+	CHECK(!game.self.HoldsStill(true));  // dead meanwhile: a body is not held
+	game.Run(now, DownRules::GET_UP_SETTLE);
+	CHECK(!game.self.HoldsStill(false));
+}
+
 TEST("downed: a second help-up, from the same friend or another, does nothing")
 {
 	Game game;

@@ -6121,7 +6121,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   health and, on their next frame, ends the down the engine's own way (`Actor::EssentialDown(false)`,
   ID 2230033: life state, bleed-out camera and controls, the graph's bleed-out flag and the character
   controller's bleed-out collision bit, in that order), asked again every second while it doesn't take
-  and only once a knock-down's ragdoll is over (3 s at most); full health from it is cut back to 30%.
+  and only once a knock-down's ragdoll is over (3 s at most); full health from it is cut back to 30%. Movement and the jump stay off
+  for 2 s after that (`DownRules::Self::HoldsStill`, an input layer of our own), as the engine gives the controls back
+  before the get-up has played.
   However a down ends with the player up (helped, a save loaded while down, stood up by the game, the
   last friend leaving), the get-up clears any bleed-out flag left on; with the bleed-out camera (current, or
   waiting in the camera's return stack) or the down's input layer (`Player bleedout`) still on once they are

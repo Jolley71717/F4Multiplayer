@@ -145,6 +145,8 @@ int main(int argc, char* argv[])
 	std::uint32_t markerRef = 0;
 	std::uint64_t voiceBytes = 0;
 	std::uint32_t reviveTarget = 0;
+	bool          reviveSent = false;
+	constexpr std::uint32_t REVIVE_AFTER = 30;  // states sent first (1 s): the server refuses a help-up from a player it has no place for
 	bool          sendPing = false;
 	float         xpGain = 0.0f;
 	std::uint32_t questDone = 0;
@@ -446,9 +448,6 @@ int main(int argc, char* argv[])
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
 							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
-							if (reviveTarget) {
-								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
-							}
 							if (sendPing) {
 								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
 							}
@@ -819,6 +818,11 @@ int main(int argc, char* argv[])
 				}
 			}
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
+			if (reviveTarget && !reviveSent && sequence >= REVIVE_AFTER) {
+				reviveSent = true;
+				Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+				std::cout << "helped up player " << reviveTarget << std::endl;
+			}
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);
 				Net::Send(peer, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
