@@ -2392,7 +2392,7 @@ void Server::Run()
 			}
 		}
 		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
-		for (const auto& quest : stories.Quests()) {
+		for (const auto& quest : stories.ForJoiner()) {
 			send(a_player.key, Protocol::Encode(quest, Protocol::MessageType::kStoryPlan), true);
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
@@ -5945,7 +5945,7 @@ void Server::Run()
 			refusedOnce(a_player, std::format("story plan ({})", StoryBook::Why(took)), std::format("{:08X}, {} of {}", quest->quest, quest->index + 1, quest->count));
 			return;
 		}
-		if (quest->index + 1 >= quest->count) {
+		if (quest->IsEnd()) {
 			log(quest->count == 0 ? std::string{ "server: the host shares no quest mods' stories" } : std::format("server: the host shares {} quest(s) of other plugins", quest->count));
 		}
 		broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);

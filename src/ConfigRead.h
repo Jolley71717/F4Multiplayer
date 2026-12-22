@@ -212,6 +212,8 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(speed)) {
 					a_settings.groupVatsSpeed = std::clamp(speed, 0.05f, 1.0f);
 				}
+			} else if (key == "bShareModQuests") {
+				a_settings.shareModQuests = detail::ParseBool(value);
 			} else if (key == "bShareGuestBuilds") {
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {

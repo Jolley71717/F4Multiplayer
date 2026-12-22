@@ -163,6 +163,10 @@ New-Item -ItemType Directory -Force $lang | Out-Null
 $langFiles = @(Get-ChildItem (Join-Path $root 'dist\lang') -Filter '*.txt' -File)
 if (-not ($langFiles | Where-Object { $_.Name -eq 'en.txt' })) { throw 'dist\lang has no en.txt' }
 Copy-Item $langFiles.FullName $lang
+# Our co-op rules for quest mods (docs\COOP-RULES.md), one file a plugin.
+$rules = Join-Path $stage 'F4SE\Plugins\F4Multiplayer\CoopRules'
+New-Item -ItemType Directory -Force $rules | Out-Null
+Copy-Item (Join-Path $root 'dist\CoopRules\*.txt') $rules
 # The multiplayer menu's About page (UiPages.cpp).
 Copy-Item (Join-Path $root 'dist\about.txt') (Join-Path $stage 'F4SE\Plugins\F4Multiplayer')
 # This version's release notes, for the About page's link: an rc's own (promote.ps1 puts the release's in the release).

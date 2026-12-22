@@ -2,10 +2,12 @@
 
 #include "Config.h"
 #include "MainThread.h"
+#include "Platform.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
 #include "SceneClassifier.h"
+#include "game/Official.h"
 #include "game/Papyrus.h"
 #include "game/QuestClassifierReport.h"
 #include "game/QuestFilter.h"
@@ -19,7 +21,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1330,9 +1335,413 @@ namespace QuestClassifierGame
 		return "judging: the log says what it finds";
 	}
 
+	namespace
+	{
+		// ---- for sharing them (StoryShare.cpp) ---------------------------------------------------------------------------
+
+		// The one worker that makes a plan or the fingerprints of one, beside the shadow mode's own.
+		std::thread*      shareWorker = nullptr;
+		std::atomic<bool> shareBusy{ false };
+
+		bool StartShare(std::function<void()> a_work)
+		{
+			if (stopping || shareBusy.exchange(true)) {
+				return false;
+			}
+			if (shareWorker) {
+				shareWorker->join();  // finished: it has only to return
+				delete shareWorker;
+			}
+			shareWorker = new std::thread([work = std::move(a_work)] {
+				try {
+					work();
+				} catch (const std::exception& e) {
+					REX::ERROR("StoryShare: {}", e.what());
+				}
+				shareBusy = false;
+			});
+			return true;
+		}
+
+		// What a quest is in this game's files, but for its scripts: the plugin's own count of its records, which every version
+		// of a mod changes and a translation doesn't, and what of the quest's record the game doesn't change as it is played.
+		struct Print
+		{
+			StoryPlanner::Hash    hash;
+			std::set<std::string> scripts;  // bound to it, and its stages' fragments'
+		};
+
+		Print PrintOf(const RE::TESQuest* a_quest, const QuestReading::Sources& a_sources)
+		{
+			constexpr std::uint16_t RECORD_FLAGS = 0x1 | 0x8 | 0x100;  // starts with the game, repeats, runs once
+			Print                   print;
+			const auto*             file = FileOfId(a_quest->GetFormID());
+			const auto              form = a_quest->GetFormID();
+			print.hash.Text(file ? std::string_view{ file->filename } : std::string_view{});
+			print.hash.Number(file ? file->fileHeaderInfo.formCount : 0);
+			print.hash.Number((form >> 24) == 0xFE ? form & 0xFFF : form & 0xFFFFFF);
+			print.hash.Number(static_cast<std::uint64_t>(static_cast<std::uint8_t>(a_quest->data.questType)));
+			print.hash.Number(a_quest->data.flags & RECORD_FLAGS);
+			std::set<std::uint32_t> stages, objectives;
+			for (const auto stage : a_quest->stages) {
+				if (stage) {
+					stages.insert(QuestStageLayout::Of(stage)->data.index);
+				}
+			}
+			for (const auto objective : a_quest->objectives) {
+				if (objective) {
+					objectives.insert(objective->index);
+				}
+			}
+			for (const auto* list : { &stages, &objectives }) {
+				print.hash.Number(list->size());
+				for (const auto n : *list) {
+					print.hash.Number(n);
+				}
+			}
+			const auto add = [&](const std::string& a_name) {
+				std::string lower = a_name;
+				std::ranges::transform(lower, lower.begin(), CoopRules::Detail::Lower);
+				print.scripts.insert(std::move(lower));
+			};
+			std::ranges::for_each(a_sources.bound, add);
+			for (const auto& row : a_sources.fragments) {
+				add(row.script);
+			}
+			return print;
+		}
+
+		std::uint64_t Finish(Print a_print, std::map<std::string, std::uint64_t>& a_read)
+		{
+			for (const auto& name : a_print.scripts) {
+				auto it = a_read.find(name);
+				if (it == a_read.end()) {
+					StoryPlanner::Hash hash;
+					std::string        why;
+					if (const auto bytes = ReadScript(name, why)) {
+						hash.Bytes(bytes->data(), bytes->size());
+					}
+					it = a_read.emplace(name, hash.Value()).first;
+				}
+				a_print.hash.Text(name);
+				a_print.hash.Number(it->second);
+			}
+			return a_print.hash.Value();
+		}
+
+		// A co-op rules file: the mod's own before ours. Read on the worker; its lines at fault go to the log.
+		std::optional<CoopRules::File> RulesAt(const std::string& a_path, const std::string& a_plugin)
+		{
+			std::error_code error;
+			const auto      path = Platform::GamePath(a_path);
+			const auto      size = std::filesystem::file_size(path, error);
+			if (error) {
+				return std::nullopt;
+			}
+			std::string text;
+			if (size <= CoopRules::MAX_FILE) {
+				std::ifstream in{ path, std::ios::binary };
+				text.resize(static_cast<std::size_t>(size));
+				in.read(text.data(), static_cast<std::streamsize>(text.size()));
+				text.resize(static_cast<std::size_t>(in.gcount()));
+			} else {
+				text.assign(CoopRules::MAX_FILE + 1, ' ');  // refused by the parser for its size, unread
+			}
+			auto file = CoopRules::Parse(text, "fallout4", a_plugin, StoryPlanner::SUPPORTED);
+			for (const auto& mistake : file.mistakes) {
+				REX::WARN("StoryShare: {} line {}: {}; the line is left out", a_path, mistake.line, mistake.text);
+			}
+			if (file.mistakeCount > file.mistakes.size()) {
+				REX::WARN("StoryShare: {}: {} more lines left out", a_path, file.mistakeCount - file.mistakes.size());
+			}
+			if (file.refused) {
+				REX::WARN("StoryShare: {} is not used: {}", a_path, file.why);
+				return std::nullopt;
+			}
+			REX::INFO("StoryShare: {}: {} rules{}", a_path, file.rules.size(), file.version > CoopRules::VERSION ? " (written for a newer version of the format)" : "");
+			return file;
+		}
+
+		struct Plugin
+		{
+			std::string              name;
+			std::vector<std::string> masters;
+		};
+
+		std::vector<Plugin> LoadedPlugins()
+		{
+			std::vector<Plugin> plugins;
+			const auto          handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return plugins;
+			}
+			const auto add = [&](const auto& a_files) {
+				for (const auto* file : a_files) {
+					if (!file) {
+						continue;
+					}
+					Plugin plugin{ std::string{ file->filename }, {} };
+					for (std::uint32_t k = 0; file->masterPtrs && k < file->masterCount; ++k) {
+						if (file->masterPtrs[k]) {
+							plugin.masters.emplace_back(file->masterPtrs[k]->filename);
+						}
+					}
+					plugins.push_back(std::move(plugin));
+				}
+			};
+			add(handler->compiledFileCollection.files);
+			add(handler->compiledFileCollection.smallFiles);
+			return plugins;
+		}
+
+		std::vector<StoryPlanner::Rules> ReadRules(const std::vector<Plugin>& a_plugins)
+		{
+			std::vector<StoryPlanner::Rules> all;
+			std::size_t                      count = 0;
+			for (const auto& plugin : a_plugins) {
+				if (!CoopRules::IsPluginName(plugin.name)) {
+					continue;
+				}
+				const auto theirs = RulesAt(std::format("Data/CoopRules/{}.txt", plugin.name), plugin.name);
+				const auto ours = RulesAt(std::format("Data/F4SE/Plugins/F4Multiplayer/CoopRules/{}.txt", plugin.name), plugin.name);
+				if (theirs && ours) {
+					for (const auto& rule : ours->rules) {
+						REX::INFO("StoryShare: {}: our rule {} (line {}) is left out: the mod has its own file", plugin.name, CoopRules::InfoOf(rule.word).name, rule.line);
+					}
+				}
+				const auto& used = theirs ? theirs : ours;
+				if (!used) {
+					continue;
+				}
+				if (count + used->rules.size() > CoopRules::MAX_SESSION_RULES) {
+					REX::WARN("StoryShare: {}'s rules are left out: more than {} in all", plugin.name, CoopRules::MAX_SESSION_RULES);
+					continue;
+				}
+				count += used->rules.size();
+				all.push_back({ plugin.name, plugin.masters, theirs ? "the mod's own file" : "F4Multiplayer's file", used->rules });
+			}
+			return all;
+		}
+
+		std::string PluginId(const Gathered& a_g, const std::map<Form, std::string>& a_files, Form a_form)
+		{
+			const bool light = (a_form >> 24) == 0xFE;
+			const auto it = a_files.find(light ? a_form >> 12 : a_form >> 24);
+			(void)a_g;
+			return std::format("{} {:06X}", it == a_files.end() ? std::string{ "?" } : it->second, light ? a_form & 0xFFF : a_form & 0xFFFFFF);
+		}
+	}
+
+	bool MakePlan(std::function<void(StoryPlanner::Plan)> a_done)
+	{
+		if (shareBusy || stopping) {
+			return false;
+		}
+		const auto start = Clock::now();
+		std::shared_ptr<Gathered> g{ Gather() };
+		if (!g->bound) {
+			return false;  // the engine has bound no script yet
+		}
+		auto                        prints = std::make_shared<std::map<Form, Print>>();
+		auto                        today = std::make_shared<std::set<Form>>();
+		auto                        files = std::make_shared<std::map<Form, std::string>>();  // a form's plugin, by its load index
+		for (const auto& [form, info] : g->quests) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
+			if (!quest || info.master >= 0) {
+				continue;
+			}
+			prints->emplace(form, PrintOf(quest, g->sources.at(form)));
+			if (info.shared && Official::IsOfficialForm(quest)) {
+				today->insert(form);
+			}
+		}
+		auto plugins = LoadedPlugins();
+		if (const auto handler = RE::TESDataHandler::GetSingleton()) {
+			for (const auto* file : handler->compiledFileCollection.files) {
+				if (file) {
+					files->emplace(file->GetCompileIndex(), std::string{ file->filename });
+				}
+			}
+			for (const auto* file : handler->compiledFileCollection.smallFiles) {
+				if (file) {
+					files->emplace(0xFE000u | file->GetSmallFileCompileIndex(), std::string{ file->filename });
+				}
+			}
+		}
+		REX::INFO("StoryShare: read {} quests on the main thread in {} ms; making the plan", g->quests.size(),
+			std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
+		return StartShare([g, prints, today, files, plugins = std::move(plugins), done = std::move(a_done)] {
+			const auto begin = Clock::now();
+			const auto deadline = begin + TIME_BUDGET;
+			const auto rules = ReadRules(plugins);
+			for (const auto& [form, scene] : g->world.scenes) {
+				if (const auto it = g->quests.find(scene.quest); it != g->quests.end() && std::ranges::any_of(scene.actions, [](const QuestFacts::SceneAction& a) { return a.kind == QuestFacts::ActionKind::kPlayerDialogue; })) {
+					it->second.untyped.talks = true;
+				}
+			}
+			// A story by its own content, whatever type its author filed it under: the same test, the type aside.
+			std::vector<StoryPlanner::Quest>    quests;
+			std::set<Form>                      judged;
+			std::map<std::string, std::uint64_t> scripts;
+			for (auto& [form, info] : g->quests) {
+				if (info.master >= 0) {
+					// named so that a rule on one can be told why it does nothing
+					quests.push_back({ form, info.plugin, info.local, info.editorId, false, false, {}, 0 });
+					continue;
+				}
+				auto content = info.untyped;
+				content.type = 0;
+				StoryPlanner::Quest quest{ form, info.plugin, info.local, info.editorId, (info.type == 0 || info.shared) && QuestFilter::IsUntypedStory(content), today->contains(form), {}, 0 };
+				for (const auto stage : info.stages) {
+					if (stage >= 0 && stage <= 0xFFFF) {
+						quest.stages.push_back(static_cast<std::uint16_t>(stage));
+					}
+				}
+				const bool named = std::ranges::any_of(rules, [&](const StoryPlanner::Rules& r) {
+					return std::ranges::any_of(r.list, [&](const CoopRules::Rule& rule) { return StoryPlanner::Detail::Names(rule.quest, r.plugin, info.plugin, info.local, info.editorId); });
+				});
+				if (!quest.today && (quest.story || named)) {
+					judged.insert(form);
+					quest.fingerprint = Finish(std::move(prints->at(form)), scripts);
+				}
+				quests.push_back(std::move(quest));
+			}
+			QuestReading::Reader reader{ g->world, g->sources, { MAX_SCRIPTS, MAX_HELD } };
+			for (const auto form : judged) {
+				reader.Quest(form);
+			}
+			reader.Run(ReadScript, [] { return stopping.load(std::memory_order_relaxed); }, [&] { return Clock::now() > deadline; });
+			reader.Finish();
+			QuestClassifier::Classifier     classifier{ g->world };
+			std::vector<StoryPlanner::Talk> talks;
+			std::map<Form, std::set<Form>>  saidIn;  // a line -> the scenes that say it
+			for (const auto& [form, scene] : g->world.scenes) {
+				if (!judged.contains(scene.quest) || stopping) {
+					continue;
+				}
+				talks.push_back({ form, scene.quest, {}, false, scene.editorId, classifier.JudgeScene(form).travels });
+				for (const auto& action : scene.actions) {
+					for (const auto* topics : { &action.lines, &action.choices }) {
+						for (const auto topic : *topics) {
+							if (const auto it = g->world.topics.find(topic); it != g->world.topics.end()) {
+								for (const auto line : it->second.infos) {
+									saidIn[line].insert(form);
+								}
+							}
+						}
+					}
+				}
+			}
+			for (const auto& [form, line] : g->world.infos) {
+				if (!judged.contains(line.quest) || stopping) {
+					continue;
+				}
+				const auto in = saidIn.find(form);
+				talks.push_back({ form, line.quest, in == saidIn.end() ? std::vector<Form>{} : std::vector<Form>{ in->second.begin(), in->second.end() }, true, {}, classifier.JudgeLine(form).travels });
+			}
+			if (stopping) {
+				return;
+			}
+			auto plan = StoryPlanner::Make({ &quests, &talks, &rules,
+				[&](Form a_quest, std::uint16_t a_stage) {
+					if (Clock::now() > deadline) {
+						QuestClassifier::Verdict late;
+						late.unknown = true;
+						late.why = "out of time";
+						return late;
+					}
+					return classifier.Judge(a_quest, a_stage);
+				},
+				[&](const CoopRules::Record& a_record, std::string_view a_plugin) -> std::optional<Form> {
+					if (!a_record.local) {
+						return std::nullopt;  // the game keeps no editor ID of a faction
+					}
+					const auto wanted = std::format("{} {:06X}", a_record.plugin.empty() ? a_plugin : std::string_view{ a_record.plugin }, *a_record.local);
+					for (const auto faction : g->world.factionForms) {
+						if (CoopRules::Detail::Same(PluginId(*g, *files, faction), wanted)) {
+							return faction;
+						}
+					}
+					return std::nullopt;
+				},
+				[&](Form a_form) { return PluginId(*g, *files, a_form); } });
+			for (const auto& note : plan.notes) {
+				REX::INFO("StoryShare: {}", note);
+			}
+			std::size_t moves = 0, takes = 0, hostile = 0, unread = 0, lines = 0;
+			for (const auto& quest : plan.quests) {
+				lines += quest.talks.size();
+				for (const auto& stage : quest.stages) {
+					moves += (stage.flags & Protocol::StoryStage::kMoves) != 0;
+					takes += (stage.flags & Protocol::StoryStage::kTakes) != 0;
+					hostile += (stage.flags & Protocol::StoryStage::kHostile) != 0;
+					unread += (stage.flags & Protocol::StoryStage::kUnreadable) != 0;
+				}
+				REX::INFO("StoryShare: shares {:08X} {} '{}' (fingerprint {:016X}, {} stages with care, {} scenes and lines that move)", quest.quest, PluginId(*g, *files, quest.quest), g->quests.at(quest.quest).editorId,
+					quest.fingerprint, quest.stages.size(), quest.talks.size());
+			}
+			REX::INFO("StoryShare: the plan: {} quests, {} stages that move the players, {} that take the controls or the screen, {} that turn a faction on them, {} that can't be read, {} scenes and lines "
+					  "that move the players; made in {} ms on a worker",
+				plan.quests.size(), moves, takes, hostile, unread, lines, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count());
+			MainThread::Post([done, plan = std::move(plan)]() mutable { done(std::move(plan)); });
+		});
+	}
+
+	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done)
+	{
+		const auto vm = VM();
+		if (shareBusy || stopping || !vm) {
+			return false;
+		}
+		Clock::duration locked{};
+		bool            cut = false;
+		auto            fragments = StageFragments(locked, cut);
+		auto            prints = std::make_shared<std::map<Form, Print>>();
+		bool            bound = false;
+		for (const auto form : a_quests) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
+			if (!quest) {
+				continue;
+			}
+			QuestReading::Sources sources;
+			QuestFacts::Quest     facts;
+			sources.bound = BoundTo(*vm, quest, facts);
+			bound = bound || !sources.bound.empty();
+			if (const auto it = fragments.find(form); it != fragments.end()) {
+				sources.fragments = std::move(it->second);
+			}
+			prints->emplace(form, PrintOf(quest, sources));
+		}
+		if (cut || (!bound && BoundCount().first == 0)) {
+			return false;  // the engine has bound no script yet
+		}
+		return StartShare([prints, done = std::move(a_done)] {
+			std::map<std::string, std::uint64_t> scripts;
+			std::map<Form, std::uint64_t>        all;
+			for (auto& [form, print] : *prints) {
+				if (stopping) {
+					return;
+				}
+				all.emplace(form, Finish(std::move(print), scripts));
+			}
+			MainThread::Post([done, all = std::move(all)]() mutable { done(std::move(all)); });
+		});
+	}
+
 	void Stop()
 	{
 		stopping = true;
+		if (shareWorker) {
+			for (int k = 0; shareBusy && k < 200; ++k) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));  // it stops at its next script
+			}
+			if (shareBusy) {
+				shareWorker->detach();
+			} else {
+				shareWorker->join();
+			}
+			shareWorker = nullptr;  // left to the game's exit
+		}
 		std::unique_lock lock{ workerLock };
 		if (!worker || !worker->joinable()) {
 			return;

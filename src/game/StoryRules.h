@@ -38,8 +38,8 @@ namespace StoryRules
 		kDown,        // down, or dead and not back yet
 		kMemory,      // it would leave behind what the memory took
 		kTalking,     // a conversation or a scene of their own
+		kSeated,      // in furniture, or getting into power armor or out of it: moved out of it, they can be left stuck in its pose
 		kMenu,        // a menu or the pause: no script runs
-		kArmor,       // getting into power armor or out of it
 	};
 
 	constexpr std::string_view HoldText(Hold a_hold)
@@ -55,8 +55,8 @@ namespace StoryRules
 			return "story.wait_talking";
 		case Hold::kMenu:
 			return "story.wait_menu";
-		case Hold::kArmor:
-			return "story.wait_armor";
+		case Hold::kSeated:
+			return "story.wait_seated";
 		default:
 			return {};  // a loading screen says so itself
 		}
@@ -69,18 +69,44 @@ namespace StoryRules
 		bool down = false;
 		bool memory = false;
 		bool talking = false;
+		bool seated = false;
 		bool menu = false;
-		bool armor = false;
 	};
 
-	// A fight, sitting (they are stood up first) and Survival don't hold a mission's move.
+	// A fight and Survival don't hold a mission's move.
 	constexpr Hold HoldOf(const Here& a_here)
 	{
-		return a_here.opening ? Hold::kOpening : a_here.loading ? Hold::kLoading : a_here.down ? Hold::kDown : a_here.memory ? Hold::kMemory : a_here.talking ? Hold::kTalking :
-		       a_here.menu                                                                                                                                       ? Hold::kMenu :
-		       a_here.armor                                                                                                                                      ? Hold::kArmor :
-		                                                                                                                                                           Hold::kNone;
+		// clang-format off
+		return a_here.opening ? Hold::kOpening
+		     : a_here.loading ? Hold::kLoading
+		     : a_here.down    ? Hold::kDown
+		     : a_here.memory  ? Hold::kMemory
+		     : a_here.talking ? Hold::kTalking
+		     : a_here.seated  ? Hold::kSeated
+		     : a_here.menu    ? Hold::kMenu
+		                      : Hold::kNone;
+		// clang-format on
 	}
+
+	// A seat holds a move for a while only: the mission's own (a vertibird's) is left only by the move.
+	class Seat
+	{
+	public:
+		static constexpr seconds HOLDS{ 30 };
+		static constexpr seconds FORGOTTEN{ 5 };  // not asked for this long: another sitting
+
+		bool Holds(bool a_seated, Clock::time_point a_now)
+		{
+			if (!a_seated || a_now - _asked > FORGOTTEN) {
+				_since = a_now;
+			}
+			_asked = a_now;
+			return a_seated && a_now - _since < HOLDS;
+		}
+
+	private:
+		Clock::time_point _since{}, _asked{};
+	};
 
 	// ---- a stage -----------------------------------------------------------------------------------------------------
 

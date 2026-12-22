@@ -37,6 +37,7 @@
 #include "Net.h"
 #include "Protocol.h"
 #include "Replay.h"
+#include "StoryWire.h"
 
 #include <charconv>
 #include <chrono>
@@ -518,6 +519,18 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kQuestStage:
 						if (const auto msg = Protocol::DecodeQuestStage(data)) {
 							std::cout << "quest stage: " << std::hex << msg->quest << std::dec << " " << msg->stage << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kStoryPlan:
+						if (const auto msg = Protocol::DecodeStoryQuest(data)) {
+							std::cout << (msg->IsEnd() ? std::format("story plan {}: {} quests in all", msg->plan, msg->count) :
+							                             std::format("story plan {}: {:x} with {} stages and {} scenes and lines", msg->plan, msg->quest, msg->stages.size(), msg->talks.size()))
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kStoryMove:
+						if (const auto msg = Protocol::DecodeStoryMove(data)) {
+							std::cout << std::format("story move: player {} source {:x} step {}", msg->playerId, msg->source, static_cast<int>(msg->step)) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kPlayerStatus:

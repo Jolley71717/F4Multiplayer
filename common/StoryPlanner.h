@@ -59,6 +59,7 @@ namespace StoryPlanner
 		std::uint32_t              local = 0;
 		std::string                editorId;
 		bool                       story = false;  // the rule takes it for a story
+		bool                       today = false;  // shared without a plan already (an official add-on's quest of a shared type): it stays as it is
 		std::vector<std::uint16_t> stages;
 		std::uint64_t              fingerprint = 0;
 	};
@@ -165,6 +166,10 @@ namespace StoryPlanner
 						note(std::format("{} left out: {}'s quests go by this mod's own rows", Said(rule, file), it->plugin));
 						continue;
 					}
+					if (it->today) {
+						note(std::format("{} left out: {} is shared already, without a plan", Said(rule, file), it->editorId));
+						continue;
+					}
 					if (rule.part.kind == PartKind::kStages && std::ranges::none_of(it->stages, [&](std::uint16_t s) { return CoopRules::OnStage(rule.part, s); })) {
 						note(std::format("{} left out: {} has no such stage", Said(rule, file), it->editorId));
 						continue;
@@ -183,7 +188,7 @@ namespace StoryPlanner
 		for (std::size_t k = 0; k < a_in.quests->size(); ++k) {
 			const auto& quest = (*a_in.quests)[k];
 			const auto& rules = laid[k];
-			if (!StoryBook::MayHold(quest.plugin) || quest.stages.empty()) {
+			if (!StoryBook::MayHold(quest.plugin) || quest.today || quest.stages.empty()) {
 				continue;
 			}
 			const auto  whole = CoopRules::Counting(rules.rules, [](const Rule& r) { return r.part.kind == PartKind::kAll; });

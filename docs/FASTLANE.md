@@ -47,6 +47,7 @@ project's own.
 |---|---|
 | `title <text>` | the scenario's name. Before the first step |
 | `server <args...>` | more arguments for the server. Before the first step |
+| `host game` | the game hosts, for what only a host's game does (its own server, joins by address on), and the bots join it. The lane's own server stays idle. Before the first step |
 | `step <name>` | starts a step. A FAIL that makes the rest meaningless (a `wait until` that never came, a refused press) stops only that step |
 | `need game` | the rest of the step needs the game. Without one it is one SKIP |
 | `bot <name> [--flag value ...]` | starts F4MPBot as `<name>`. The runner gives `--server`, `--name`, `--content-hash`, `--seconds 300` and the game's place unless the line names them. Starting a name again restarts it |
@@ -108,6 +109,7 @@ anywhere plays where the game stands.
 |---|---|---|
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
+| `vault88` | the host's game shares Vault 88's quests with `bShareModQuests` on: the plan is made and sent, and a friend's stage of the first quest starts it here |
 | `questclassifier` | the quest classifier's shadow mode reads the game's own quest data, finds the moves and hostile factions the hand tables know, and applies nothing ([QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md)). Set `bQuestClassifierShadow = true` before the game starts | anywhere in a save, or the console's `coc` |
 
 ## Follow-ups

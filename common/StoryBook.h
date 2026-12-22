@@ -38,6 +38,14 @@ public:
 		if (a_quest.count == 0) {
 			_quests.clear();
 			_plan = a_quest.plan;
+			_whole = true;
+			return Took::kYes;
+		}
+		if (a_quest.IsEnd()) {
+			if (a_quest.plan != _plan || a_quest.index != _quests.size() || _whole) {
+				return Took::kOrder;
+			}
+			_whole = true;
 			return Took::kYes;
 		}
 		if (!MayHold(a_plugin)) {
@@ -46,6 +54,7 @@ public:
 		if (a_quest.index == 0) {
 			_quests.clear();
 			_plan = a_quest.plan;
+			_whole = false;
 		}
 		if (a_quest.plan != _plan || a_quest.index != _quests.size() || (!_quests.empty() && a_quest.count != _quests.front().count)) {
 			return Took::kOrder;
@@ -76,7 +85,19 @@ public:
 
 	const std::vector<Protocol::StoryQuest>& Quests() const { return _quests; }
 
+	// What one who joins now is told: the quests so far and the end, if it came.
+	std::vector<Protocol::StoryQuest> ForJoiner() const
+	{
+		auto all = _quests;
+		if (_whole && !all.empty()) {
+			const auto count = static_cast<std::uint16_t>(all.size());
+			all.push_back(Protocol::StoryQuest{ _plan, count, count });
+		}
+		return all;
+	}
+
 private:
 	std::uint32_t                     _plan = 0;
+	bool                              _whole = false;
 	std::vector<Protocol::StoryQuest> _quests;
 };

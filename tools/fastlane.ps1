@@ -91,6 +91,7 @@ function Test-Line([string[]]$t) {
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
+		'host' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'host wants game' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'need' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game' } }
 		{ $_ -in 'dev', 'dc' } { if ($n -lt 2) { return 'dev wants a dev command' } }
@@ -124,7 +125,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
+$title = ''; $serverArgs = @(); $gameHosts = $false; $bad = 0; $steps = 0; $ln = 0
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
@@ -133,9 +134,9 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	if ($null -eq $t) { Write-Host "$path`:$ln`: a quote is not closed"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {
+	if ($t[0] -in 'title', 'server', 'host') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } elseif ($t[0] -eq 'host') { $gameHosts = $true } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -381,7 +382,13 @@ try {
 		$gameLog = Dev 'log path'
 		[void](Dev 'log flush')
 		$gameLogFrom = if (Test-Path $gameLog) { (Get-Item $gameLog).Length } else { 0 }
-		[void](Dev "net connect 127.0.0.1:$Port")
+		if ($gameHosts) {
+			# host game: the game's own server, joins by address on, and the bots go there
+			[void](Dev 'net host')
+			[void](Dev 'net direct on')
+		} else {
+			[void](Dev "net connect 127.0.0.1:$Port")
+		}
 		$deadline = (Get-Date).AddSeconds(30)
 		do { Start-Sleep -Milliseconds 500; $net = Dev 'net status' } while ((Get-Date) -lt $deadline -and (Field $net 'status') -ne 'joined')
 		if ((Field $net 'status') -ne 'joined') {
@@ -389,6 +396,7 @@ try {
 		} else {
 			$joined = $true
 			$gameUp = $true
+			if ($gameHosts -and $net -match "server='[^']*:(\d+)'") { $Port = [int]$Matches[1]; $vars['PORT'] = "$Port" }
 			$vars['HASH'] = Field $net 'hash'
 			$pos = Dev 'pos'
 			$status = Dev 'status'
@@ -602,7 +610,7 @@ try {
 	}
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
-	if ($joined) { [void](Dev 'net leave') }
+	if ($joined) { [void](Dev $(if ($gameHosts) { 'net stophost' } else { 'net leave' })) }
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {

@@ -25,6 +25,10 @@ namespace QuestSync
 	// loading. Waits its turn; some aren't set at all (see StageRules).
 	void Apply(const Protocol::QuestStage& a_stage, bool a_live);
 
+	// These quests of other plugins are shared from now on, by the host's plan (StoryShare): the host's game reports what is
+	// done in them so far.
+	void OnStoriesShared(const std::vector<std::uint32_t>& a_quests, bool a_host);
+
 	// A friend's stage of a radiant's run shared here (RadiantSync), to set like theirs of any quest.
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live);
 

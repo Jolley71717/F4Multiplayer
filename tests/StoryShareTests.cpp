@@ -1,11 +1,14 @@
 #include "Test.h"
 
 #include "FormTranslate.h"
+#include "SourceTree.h"
 #include "StoryBook.h"
 #include "StoryPlanner.h"
 #include "StoryWire.h"
 #include "game/StoryRules.h"
 
+#include <filesystem>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -106,6 +109,21 @@ TEST("story plan: a mod's story is shared with what each stage, scene and line n
 	CHECK(q.talks.size() == 2);
 }
 
+TEST("story plan: what is shared today stays as it is, with the setting on or off")
+{
+	auto w = Big();
+	w.quests[1].today = true;   // an official add-on's quest of a shared type
+	w.quests[0].story = true;   // and the masters' never, even where the rule would take them
+	w.Rule("Big.esm", "BG_Main01 * share\nBG_Main01 10 no-move\n");
+	const auto plan = w.Make();
+	CHECK(plan.quests.empty());
+	CHECK(Noted(plan, "is shared already"));
+	for (const auto master : { "Fallout4.esm", "DLCCoast.esm", "DLCRobot.esm", "DLCNukaWorld.esm", "fallout4.ESM" }) {
+		CHECK(!StoryBook::MayHold(master));
+	}
+	CHECK(StoryBook::MayHold("DLCworkshop03.esm"));
+}
+
 TEST("story plan: a rules file shares, keeps back, and says what moves; what takes a guard away is said")
 {
 	auto w = Big();
@@ -191,6 +209,11 @@ TEST("story book: only the host's plan, in order, never a master's quest; it let
 	CHECK(book.Judge(0x05000900, big, 10, false) == StageAuthority::Refusal::kNotOfficial);
 	CHECK(book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B00 }));
 	CHECK(!book.TakesMove(StoryMove{ 0, 1, StoryStep::kBegun, 0x05000800, 0x05000B01 }));
+	CHECK(book.ForJoiner().size() == 2);  // the end hasn't come yet
+	CHECK(book.Take(StoryQuest{ 1, 1, 2 }, "", true) == Took::kOrder);
+	CHECK(book.Take(StoryQuest{ 1, 2, 2 }, "", true) == Took::kYes);
+	REQUIRE(book.ForJoiner().size() == 3);
+	CHECK(book.ForJoiner().back().IsEnd() && book.ForJoiner().back().index == 2 && book.ForJoiner().back().plan == 1);
 	CHECK(book.Take(StoryQuest{ 2 }, "", true) == Took::kYes);
 	CHECK(book.Quests().empty());
 	// what the masters' stages are refused for is the same with a plan and without one
@@ -212,6 +235,9 @@ TEST("story wire: what no plan or move can hold is refused")
 		a_change(q);
 		CHECK(!Protocol::DecodeStoryQuest(Protocol::Encode(q, MT::kStoryPlan)));
 	};
+	const StoryQuest end{ 1, 3, 3 };
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(end, MT::kStoryPlan)) == end);
+	CHECK(!Protocol::DecodeStoryQuest(Protocol::Encode(StoryQuest{ 1, 2, 3 }, MT::kStoryPlan)));
 	bad([](StoryQuest& q) { q.index = 1; });
 	bad([](StoryQuest& q) { q.count = 0; });
 	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
@@ -249,7 +275,7 @@ TEST("story rules: a stage that moves the player is warned of, then set, whereve
 	Situation near{ .live = true, .nearDoer = true, .warned = 3s };
 	CHECK(Judge(moves, near) == Verdict::kSet);
 	// whatever is in the way is waited for, before the warning, so that the warning's seconds are theirs to use
-	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kArmor }) {
+	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
 		CHECK(Judge(moves, Situation{ .live = true, .hold = hold }) == Verdict::kWaits);
 		CHECK(Judge(moves, Situation{ .live = true, .hold = hold, .warned = 20s }) == Verdict::kWaits);
 	}
@@ -258,13 +284,13 @@ TEST("story rules: a stage that moves the player is warned of, then set, whereve
 	CHECK(Judge(moves, Situation{}) == Verdict::kWarn);
 }
 
-TEST("story rules: only the start of a load, a talk and the like holds a move; a fight, a chair and Survival don't")
+TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and Survival don't")
 {
 	CHECK(HoldOf({}) == Hold::kNone);  // no field for them at all
 	CHECK(HoldOf({ .talking = true, .menu = true }) == Hold::kTalking);
 	CHECK(HoldOf({ .opening = true, .talking = true }) == Hold::kOpening);
-	CHECK(HoldOf({ .armor = true }) == Hold::kArmor);
-	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kArmor }) {
+	CHECK(HoldOf({ .seated = true }) == Hold::kSeated);
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
 		CHECK(!HoldText(hold).empty());
 	}
 }
@@ -329,7 +355,7 @@ TEST("story move: the friend is warned as it begins and goes once the doer has l
 
 TEST("story move: what is in the way is waited for as long as it takes, and said once for each reason")
 {
-	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kArmor }) {
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
 		Followed f;
 		f.Heard(Move(2, 1, StoryStep::kLanded), 0, T0);
 		const auto first = f.Poll(hold, T0 + 1s);
@@ -446,4 +472,35 @@ TEST("story move: only a scene's or a line's own fragment is one's caller; a sta
 	CHECK(RootOf("ObjectReference", "OnTriggerEnter") == Root::kOther);
 	CHECK(RootOf("Scene", "OnBegin") == Root::kOther);
 	CHECK(RootOf("", "") == Root::kOther);
+}
+
+TEST("story rules: a seat holds a move for half a minute, then the mission's move takes the player out of it")
+{
+	Seat seat;
+	CHECK(!seat.Holds(false, T0));
+	for (int s = 0; s < 30; ++s) {
+		CHECK(seat.Holds(true, T0 + 1s + seconds{ s }));
+	}
+	CHECK(!seat.Holds(true, T0 + 31s));
+	CHECK(!seat.Holds(true, T0 + 32s));
+	CHECK(!seat.Holds(false, T0 + 33s));
+	CHECK(seat.Holds(true, T0 + 34s));   // sat down again
+	CHECK(seat.Holds(true, T0 + 90s));   // not asked in between: another time
+}
+
+TEST("co-op rules: every rules file we ship reads without a mistake, for the plugin it is named after")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::size_t files = 0;
+	for (const auto& entry : std::filesystem::directory_iterator{ *root / "dist" / "CoopRules" }) {
+		const auto plugin = entry.path().stem().string();  // "AmericaRising2.esm.txt"
+		const auto file = CoopRules::Parse(SourceTree::Read(entry.path()), "fallout4", plugin, StoryPlanner::SUPPORTED);
+		CHECK(CoopRules::IsPluginName(plugin));
+		CHECK(!file.refused);
+		CHECK(file.mistakeCount == 0);
+		CHECK(!file.rules.empty());
+		++files;
+	}
+	CHECK(files >= 1);
 }

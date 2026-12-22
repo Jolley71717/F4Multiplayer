@@ -1,0 +1,508 @@
+#include "game/StoryShare.h"
+
+#include "Config.h"
+#include "Text.h"
+#include "game/Downed.h"
+#include "game/GameStop.h"
+#include "game/Hud.h"
+#include "game/OpenMenus.h"
+#include "game/Party.h"
+#include "game/QuestClassifierGame.h"
+#include "game/QuestSync.h"
+#include "game/RemotePlayers.h"
+#include "game/Story.h"
+#include "game/StoryNatives.h"
+#include "game/WorldSync.h"
+
+#include <algorithm>
+#include <format>
+#include <map>
+#include <optional>
+#include <set>
+#include <utility>
+
+namespace StoryShare
+{
+	namespace
+	{
+		using namespace std::chrono_literals;
+		using Clock = StoryRules::Clock;
+		using Protocol::MessageType;
+		using Protocol::StoryStep;
+
+		constexpr auto        ASK_EVERY = 5s;        // the plan or the check, while the engine has bound no script yet
+		constexpr auto        POLL_EVERY = 250ms;    // the moves
+		constexpr std::size_t MAX_KEPT = 8192;       // stages kept until their quest is checked
+		constexpr int         MAX_TRIES = 5;         // to bring our player beside a doer who landed
+
+		enum class State : std::uint8_t
+		{
+			kPending,  // not checked yet
+			kShared,
+			kDiffers,
+		};
+
+		struct Entry
+		{
+			Protocol::StoryQuest quest;
+			State                state = State::kPending;
+		};
+
+		struct Kept
+		{
+			Protocol::QuestStage stage;
+			bool                 live = false;
+		};
+
+		struct Goal
+		{
+			Protocol::StoryMove move;
+			int                 tries = 0;
+			Clock::time_point   askedAt{};
+		};
+
+		std::map<std::uint32_t, Entry> entries;  // this session's plan
+		std::uint32_t                  plan = 0;
+		std::uint16_t                  count = 0;  // the plan's quests, those this game lacks included
+		bool                           whole = false, checking = false;
+		std::vector<Kept>              kept;
+		std::size_t                    keptDropped = 0;
+
+		// the host's
+		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
+		bool                                             making = false, wasHosting = false, hostOn = false, sent = false;
+		std::uint32_t                                    planNumber = 0;
+		Clock::time_point                                nextAsk{};
+
+		// the moves of scenes and lines
+		std::map<std::uint32_t, std::pair<std::uint32_t, Protocol::StoryTalk>> talks;  // a scene or a line -> its quest and what it needs
+		StoryRules::Own                                                        own;
+		StoryRules::Followed                                                   followed;
+		StoryRules::Seat                                                       seat;
+		std::optional<Goal>                                                    goal;
+		std::uint32_t                                                          followedQuest = 0;
+		Clock::time_point                                                      nextPoll{};
+		bool                                                                   unknownSaid = false;
+		std::uint32_t                                                          ownMoves = 0, followedMoves = 0, unknownMoves = 0, callsLeftOut = 0;
+
+		std::set<std::pair<std::uint64_t, StoryRules::Hold>> waitsSaid;
+		std::vector<std::vector<std::uint8_t>>               outgoing;
+
+		std::string PlayerName(std::uint32_t a_id)
+		{
+			const auto name = RemotePlayers::NameOf(a_id);
+			return name.empty() ? Text::Get("quest.a_friend") : name;
+		}
+
+		std::string PluginOf(std::uint32_t a_quest)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			const auto file = quest ? quest->GetFile(0) : nullptr;
+			return file ? std::string{ file->filename } : std::string{ "?" };
+		}
+
+		StoryRules::Own::Place PlaceNow(const RE::PlayerCharacter* a_player)
+		{
+			StoryRules::Own::Place place{ 0, 0, a_player->data.location.x, a_player->data.location.y, a_player->data.location.z };
+			if (const auto cell = a_player->GetParentCell()) {
+				if (cell->IsInterior()) {
+					place.cell = cell->GetFormID();
+				} else if (const auto world = a_player->GetWorldspace()) {
+					place.worldspace = world->GetFormID();
+				}
+			}
+			return place;
+		}
+
+		// What the hooks go by, from the quests shared here now.
+		void Watch()
+		{
+			talks.clear();
+			std::vector<std::uint32_t> quests, sources;
+			for (const auto& [form, entry] : entries) {
+				if (entry.state != State::kShared) {
+					continue;
+				}
+				quests.push_back(form);
+				for (const auto& talk : entry.quest.talks) {
+					if (talk.form != 0) {
+						talks.emplace(talk.form, std::pair{ form, talk });
+						sources.push_back(talk.form);
+					}
+				}
+			}
+			StoryNatives::SetPlan(std::move(quests), std::move(sources));
+		}
+
+		void ForgetPlan()
+		{
+			entries.clear();
+			talks.clear();
+			kept.clear();
+			count = 0;
+			whole = false;
+			checking = false;
+			waitsSaid.clear();
+			own.Clear();
+			followed.Clear();
+			goal.reset();
+			StoryNatives::Clear();
+		}
+
+		void HostFrame(Clock::time_point a_now)
+		{
+			if (!made) {
+				if (!making && a_now >= nextAsk && WorldSync::InWorld()) {
+					nextAsk = a_now + ASK_EVERY;
+					making = QuestClassifierGame::MakePlan([](StoryPlanner::Plan a_plan) {
+						made = std::move(a_plan.quests);
+						making = false;
+					});
+				}
+				return;
+			}
+			if (sent) {
+				return;
+			}
+			// To the server ahead of any stage of theirs (Session takes these packets first).
+			sent = true;
+			ForgetPlan();
+			plan = ++planNumber;
+			count = static_cast<std::uint16_t>(made->size());
+			whole = true;
+			std::vector<std::uint32_t> ids;
+			for (auto quest : *made) {
+				quest.plan = plan;
+				outgoing.push_back(Protocol::Encode(quest, MessageType::kReportStoryPlan));
+				ids.push_back(quest.quest);
+				entries.emplace(quest.quest, Entry{ std::move(quest), State::kShared });
+			}
+			outgoing.push_back(Protocol::Encode(Protocol::StoryQuest{ plan, count, count }, MessageType::kReportStoryPlan));
+			Watch();
+			QuestSync::OnStoriesShared(ids, true);
+			REX::INFO("StoryShare: the session shares {} quests of other plugins", ids.size());
+			Hud::Notify(ids.empty() ? Text::Get("story.host_none") : Text::Format("story.host_shares", { { "n", ids.size() } }));
+		}
+
+		void Checked(std::uint32_t a_plan, const std::map<std::uint32_t, std::uint64_t>& a_here)
+		{
+			if (a_plan != plan || !checking) {
+				return;  // another plan came since
+			}
+			checking = false;
+			// A mod in another version is another story: none of its quests is shared if one of them differs.
+			std::set<std::string> differs;
+			for (const auto& [form, entry] : entries) {
+				const auto it = a_here.find(form);
+				if (it == a_here.end() || it->second != entry.quest.fingerprint) {
+					differs.insert(PluginOf(form));
+					REX::INFO("StoryShare: {:08X} of {} differs here: fingerprint {:016X}, the host's {:016X}", form, PluginOf(form), it == a_here.end() ? 0 : it->second, entry.quest.fingerprint);
+				}
+			}
+			std::vector<std::uint32_t> ids;
+			for (auto& [form, entry] : entries) {
+				entry.state = differs.contains(PluginOf(form)) ? State::kDiffers : State::kShared;
+				if (entry.state == State::kShared) {
+					ids.push_back(form);
+				}
+			}
+			const std::size_t lacks = count > entries.size() ? count - entries.size() : 0;
+			REX::INFO("StoryShare: the host shares {} quests of other plugins: {} are the same here, {} differ ({} plugins), {} are of plugins this game hasn't loaded", count, ids.size(),
+				entries.size() - ids.size(), differs.size(), lacks);
+			for (const auto& plugin : differs) {
+				Hud::Notify(Text::Format("story.differs", { { "mod", plugin } }));
+			}
+			if (lacks) {
+				Hud::Notify(Text::Format("story.lacks", { { "n", lacks } }));
+			}
+			if (!ids.empty()) {
+				Hud::Notify(Text::Format("story.shares", { { "n", ids.size() } }));
+			}
+			Watch();
+			QuestSync::OnStoriesShared(ids, false);
+			for (const auto& stage : std::exchange(kept, {})) {
+				if (Shares(stage.stage.quest)) {
+					QuestSync::Apply(stage.stage, stage.live);
+				}
+			}
+		}
+
+		void FriendFrame(Clock::time_point a_now)
+		{
+			if (!whole || checking || a_now < nextAsk || !WorldSync::InWorld() || std::ranges::none_of(entries, [](const auto& e) { return e.second.state == State::kPending; })) {
+				return;
+			}
+			nextAsk = a_now + ASK_EVERY;
+			std::vector<std::uint32_t> ids;
+			for (const auto& [form, entry] : entries) {
+				ids.push_back(form);
+			}
+			checking = QuestClassifierGame::Fingerprints(ids, [number = plan](std::map<std::uint32_t, std::uint64_t> a_here) { Checked(number, a_here); });
+		}
+
+		void Send(const Protocol::StoryMove& a_move)
+		{
+			outgoing.push_back(Protocol::Encode(a_move, MessageType::kReportStoryMove));
+			REX::INFO("StoryShare: our move {} of {:08X} ({:08X}) {}", a_move.serial, a_move.source, a_move.quest,
+				a_move.step == StoryStep::kBegun ? "begins: the others come along" : a_move.step == StoryStep::kLanded ? "landed" : "took us nowhere");
+		}
+
+		// Our player's own moves, as the natives saw them asked for.
+		void OwnMoves(const RE::PlayerCharacter* a_player, bool a_steady, Clock::time_point a_now)
+		{
+			for (const auto& seen : StoryNatives::Take()) {
+				const auto it = seen.known ? talks.find(seen.source) : talks.end();
+				if (it == talks.end()) {
+					++unknownMoves;
+					if (!std::exchange(unknownSaid, true)) {
+						REX::INFO("StoryShare: a script moved our player, and it is no fragment of a scene, a line or a stage: nobody is brought along (logged once)");
+					}
+					continue;
+				}
+				followed.OwnCall(seen.source, a_now);
+				if (goal && goal->move.source == seen.source) {
+					goal.reset();
+				}
+				if (seen.source == QuestSync::SessionScene()) {
+					continue;  // a scene a friend's stage started here: theirs is the move, and ours goes with it
+				}
+				if (const auto move = own.Called(it->second.first, seen.source, PlaceNow(a_player), a_now)) {
+					++ownMoves;
+					Send(*move);
+				}
+			}
+			if (own.Going()) {
+				if (const auto move = own.Poll(PlaceNow(a_player), a_steady, a_player->IsDead(false) || Downed::IsDown(), a_now)) {
+					Send(*move);
+				}
+			}
+			if (const auto left = StoryNatives::TakeLeftOut()) {
+				callsLeftOut += left;
+				REX::INFO("StoryShare: {} script calls that would have moved our player, or taken their controls or screen, left out of a friend's stage set here", left);
+			}
+		}
+
+		void GoOn(Clock::time_point a_now)
+		{
+			if (!followed.Pending() && !goal) {
+				return;
+			}
+			const auto hold = HoldNow(followedQuest);
+			const auto step = followed.Poll(hold, a_now);
+			using Do = StoryRules::Followed::Do;
+			switch (step.what) {
+			case Do::kWait:
+				REX::INFO("StoryShare: the mission's move after player {} waits: {}", step.move.playerId, Text::GetEnglish(StoryRules::HoldText(step.hold)));
+				Hud::Notify(Text::Get(StoryRules::HoldText(step.hold)));
+				break;
+			case Do::kLost:
+				REX::INFO("StoryShare: the mission's move after player {} is off: they came nowhere", step.move.playerId);
+				Hud::Notify(Text::Format("story.move_lost", { { "player", PlayerName(step.move.playerId) } }));
+				break;
+			case Do::kGo:
+				goal = Goal{ step.move };
+				break;
+			case Do::kNothing:
+				break;
+			}
+			if (!goal) {
+				return;
+			}
+			if (goal->tries > 0) {
+				if (const auto at = Party::TeleportedTo(goal->move.playerId); at && *at >= goal->askedAt) {
+					++followedMoves;
+					goal.reset();
+					return;
+				}
+				if (Party::Arriving()) {
+					return;
+				}
+			}
+			if (hold != StoryRules::Hold::kNone) {
+				return;  // asked again once nothing is in the way
+			}
+			const auto& move = goal->move;
+			if (goal->tries++ >= MAX_TRIES || !(goal->askedAt = a_now, Party::BringTo(move.playerId, move.cell, move.worldspace, { move.x, move.y, move.z }))) {
+				REX::WARN("StoryShare: our player couldn't be brought after player {} (cell {:08X}, worldspace {:08X}, {} tries)", move.playerId, move.cell, move.worldspace, goal->tries);
+				Hud::Notify(Text::Format("story.move_failed", { { "player", PlayerName(move.playerId) }, { "key", Party::TeleportKeyName() } }));
+				goal.reset();
+			}
+		}
+	}
+
+	bool Shares(std::uint32_t a_quest)
+	{
+		return Find(a_quest) != nullptr;
+	}
+
+	const Protocol::StoryQuest* Find(std::uint32_t a_quest)
+	{
+		if (entries.empty()) {
+			return nullptr;
+		}
+		const auto it = entries.find(a_quest);
+		return it != entries.end() && it->second.state == State::kShared ? &it->second.quest : nullptr;
+	}
+
+	void Frame(bool a_inSession, bool a_hosting)
+	{
+		const auto now = Clock::now();
+		if (a_hosting && !wasHosting) {
+			hostOn = Config::Get().shareModQuests;  // for the session: read as the hosting starts
+		}
+		wasHosting = a_hosting;
+		if (!a_inSession) {
+			return;
+		}
+		if (a_hosting) {
+			if (hostOn) {
+				HostFrame(now);
+			}
+		} else {
+			FriendFrame(now);
+		}
+		if (entries.empty() || now < nextPoll) {
+			return;
+		}
+		nextPoll = now + POLL_EVERY;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return;
+		}
+		const bool world = WorldSync::InWorld();
+		if (world) {
+			StoryNatives::Keep();
+		}
+		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving(), now);
+		GoOn(now);
+	}
+
+	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
+	{
+		return std::exchange(outgoing, {});
+	}
+
+	void OnPlan(const Protocol::StoryQuest& a_quest)
+	{
+		if (wasHosting) {
+			return;
+		}
+		if (a_quest.plan != plan || (whole && a_quest.count != 0)) {
+			ForgetPlan();
+			plan = a_quest.plan;
+		}
+		count = a_quest.count;
+		if (a_quest.count == 0) {
+			ForgetPlan();
+			return;
+		}
+		if (!a_quest.IsEnd()) {
+			entries.insert_or_assign(a_quest.quest, Entry{ a_quest, State::kPending });
+			return;
+		}
+		whole = true;
+		nextAsk = {};
+		if (entries.empty()) {  // none of the host's mods is here: nothing to check
+			REX::INFO("StoryShare: the host shares {} quests of plugins this game hasn't loaded", count);
+			Hud::Notify(Text::Format("story.lacks", { { "n", count } }));
+		}
+	}
+
+	void OnMove(const Protocol::StoryMove& a_move)
+	{
+		if (!Shares(a_move.quest)) {
+			return;
+		}
+		const auto it = talks.find(a_move.source);
+		if (it == talks.end()) {
+			return;
+		}
+		REX::INFO("StoryShare: player {}'s move {} of {:08X} ({:08X}) {}", a_move.playerId, a_move.serial, a_move.source, a_move.quest,
+			a_move.step == StoryStep::kBegun ? "begins" : a_move.step == StoryStep::kLanded ? "landed" : "ended");
+		followedQuest = a_move.quest;
+		if (followed.Heard(a_move, it->second.second.warn, Clock::now())) {
+			Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(a_move.playerId) }, { "n", static_cast<int>(it->second.second.warn) } }));
+		}
+	}
+
+	void OnPlayerLeft(std::uint32_t a_player)
+	{
+		followed.Left(a_player);
+	}
+
+	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live)
+	{
+		const auto it = entries.find(a_stage.quest);
+		if (it == entries.end() || it->second.state == State::kShared) {
+			return false;
+		}
+		if (it->second.state == State::kPending) {
+			if (kept.size() < MAX_KEPT) {
+				kept.push_back({ a_stage, a_live });
+			} else if (keptDropped++ == 0) {
+				REX::WARN("StoryShare: more than {} stages came before their quests were checked; dropping some", MAX_KEPT);
+			}
+		}
+		return true;
+	}
+
+	StoryRules::Hold HoldNow(std::uint32_t a_quest)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return StoryRules::Hold::kLoading;
+		}
+		const auto scene = player->GetCurrentScene();
+		const auto sceneQuest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
+		StoryRules::Here here;
+		here.opening = Story::InOpening();
+		here.loading = !WorldSync::InWorld() || Hud::LoadingScreenUp();
+		here.down = player->IsDead(false) || Downed::IsDown();
+		here.memory = Party::InMemory();
+		// the mission's own scene doesn't hold its own move: it may end only by it
+		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue) || (scene && sceneQuest != a_quest && scene->GetFormID() != QuestSync::SessionScene());
+		here.seated = seat.Holds(static_cast<int>(player->DoGetSitSleepState()) != 0, Clock::now());
+		here.menu = GameStop::Now();
+		return StoryRules::HoldOf(here);
+	}
+
+	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold)
+	{
+		const auto text = StoryRules::HoldText(a_hold);
+		if (text.empty() || !waitsSaid.emplace(static_cast<std::uint64_t>(a_quest) << 16 | a_stage, a_hold).second) {
+			return;
+		}
+		REX::INFO("StoryShare: {:08X} stage {} moves our player and waits: {}", a_quest, a_stage, Text::GetEnglish(text));
+		Hud::Notify(Text::Get(text));
+	}
+
+	void OnGameLoaded()
+	{
+		// The plan stands: the files are the same. A move under way was the last world's.
+		own.Clear();
+		followed.Clear();
+		goal.reset();
+		waitsSaid.clear();
+		StoryNatives::Take();
+	}
+
+	void OnSessionEnded()
+	{
+		ForgetPlan();
+		plan = 0;
+		sent = false;
+		outgoing.clear();
+		unknownSaid = false;
+		nextAsk = {};
+	}
+
+	std::string Describe()
+	{
+		std::size_t shared = 0, pending = 0, differs = 0;
+		for (const auto& [form, entry] : entries) {
+			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : differs);
+		}
+		return std::format("stories: plan={} count={} shared={} pending={} differs={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
+			differs, kept.size(), making, talks.size(), StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut);
+	}
+}

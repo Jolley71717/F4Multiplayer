@@ -49,8 +49,9 @@ namespace Protocol
 		bool operator==(const StoryTalk&) const = default;
 	};
 
-	// One quest of the host's plan. A plan is `count` of these with one `plan` number, sent in order; a new number replaces
-	// the plan before it. count 0: the host shares no such story.
+	// One quest of the host's plan. A plan is `count` of these with one `plan` number, sent in order, and an end (index =
+	// count, no quest); a new number replaces the plan before it. count 0: the host shares no such story. A game without a
+	// quest's plugin never gets that quest (FormTranslate), and tells by the end how many it lacks.
 	struct StoryQuest
 	{
 		static constexpr std::uint8_t kAnyOrder = 1;  // a rules file: a lower stage after a higher one is news
@@ -63,6 +64,8 @@ namespace Protocol
 		std::uint8_t            flags = 0;
 		std::vector<StoryStage> stages;  // ascending, only those that need care
 		std::vector<StoryTalk>  talks;
+
+		bool IsEnd() const { return quest == 0; }
 
 		bool operator==(const StoryQuest&) const = default;
 	};
@@ -136,8 +139,8 @@ namespace Protocol
 		msg.fingerprint = r.U64();
 		msg.flags = r.U8();
 		const auto stages = r.U16();
-		if (!r.Ok() || msg.count > MAX_STORY_QUESTS || (msg.count == 0 ? msg.index != 0 || msg.quest != 0 : msg.index >= msg.count || msg.quest == 0) ||
-			(msg.flags & ~StoryQuest::kAnyOrder) != 0 || stages > MAX_STORY_STAGES || (msg.count == 0 && stages != 0)) {
+		if (!r.Ok() || msg.count > MAX_STORY_QUESTS || msg.index > msg.count || (msg.index == msg.count) != msg.IsEnd() || (msg.flags & ~StoryQuest::kAnyOrder) != 0 ||
+			stages > MAX_STORY_STAGES || (msg.IsEnd() && stages != 0)) {
 			return std::nullopt;
 		}
 		for (std::uint16_t i = 0; i < stages && r.Ok(); ++i) {
@@ -156,7 +159,7 @@ namespace Protocol
 			msg.stages.push_back(std::move(s));
 		}
 		const auto talks = r.U16();
-		if (!r.Ok() || talks > MAX_STORY_TALKS || (msg.count == 0 && talks != 0)) {
+		if (!r.Ok() || talks > MAX_STORY_TALKS || (msg.IsEnd() && talks != 0)) {
 			return std::nullopt;
 		}
 		for (std::uint16_t i = 0; i < talks && r.Ok(); ++i) {

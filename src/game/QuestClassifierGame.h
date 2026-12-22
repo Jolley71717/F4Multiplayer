@@ -1,7 +1,12 @@
 #pragma once
 
+#include "StoryPlanner.h"
+
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
+#include <vector>
 
 // The quest classifier (common/QuestClassifier.h) on the player's own load order, in shadow mode, when the ini asks for it
 // (bQuestClassifierShadow, off by default; the menu's [beta] Quest classifier row sets it, and it is read at each game
@@ -48,6 +53,14 @@ namespace QuestClassifierGame
 	// The dev command questverdicts run: judges now, and again if it has (a session joined by the console's coc from the main
 	// menu loads no game, so OnGameLoaded never comes). Says what it did, or why not.
 	std::string Run();
+
+	// For the sharing of quest mods' stories (StoryShare.h), whatever the shadow mode's switch: reads the quests on the main
+	// thread, and on a worker the co-op rules files and the scripts, judges the stories, and makes the host's plan. a_done is
+	// called on the main thread. False: not started (no script bound yet, or it is at work already); ask again.
+	bool MakePlan(std::function<void(StoryPlanner::Plan)> a_done);
+
+	// The fingerprints of these quests in this game's files (StoryPlanner::Hash): each quest's plugin, record and scripts.
+	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done);
 
 	// The game is quitting, on the main thread: the worker stops at its next script or stage, and is waited for (a few
 	// seconds at most) so that no read of it is left inside the game's resource loader.

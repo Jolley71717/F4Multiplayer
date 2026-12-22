@@ -153,7 +153,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 59> ROWS{ {
+	inline constexpr std::array<Row, 60> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -205,6 +205,7 @@ namespace UiSettingsRows
 		{ "menu.save_session", "menu.save_session_what", "bSaveSession", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_story", "menu.shared_story_what", "sStory", Page::kRulesSession, Applies::kNextHosted, STORY },
 		{ "menu.safe_quests", "menu.safe_quests_what", "sQuests", Page::kRulesSession, Applies::kNextHosted, QUESTS },
+		{ "menu.share_mod_quests", "menu.share_mod_quests_what", "bShareModQuests", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
 
 		{ "menu.friendly_fire", "menu.friendly_fire_what", "bFriendlyFire", Page::kRulesCombat, Applies::kNextHosted, ON_OFF },
 		{ "menu.real_time_vats", "menu.real_time_vats_what", "bRealTimeVats", Page::kRulesCombat, Applies::kNextHosted, ON_OFF },

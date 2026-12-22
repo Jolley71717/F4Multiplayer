@@ -202,6 +202,7 @@ by. They are kept apart from your own switches because they do nothing in someon
 | Friendly fire | `bFriendlyFire` | the next session you host (it's sent to joiners in the welcome) |
 | Shared story | `sStory` (`shared`/`own`) | the next session you host |
 | More quests | `sQuests` (`safe`/`story`) | the next session you host (with the story shared) |
+| [beta] Quest mods' stories | `bShareModQuests` | the next session you host (with the story shared) |
 
 Spoken lines plays a friend's lines as a plain sound at your copy of the speaker; it never starts a
 conversation, a Say or a scene, so it can't leave you held in dialogue the way the old

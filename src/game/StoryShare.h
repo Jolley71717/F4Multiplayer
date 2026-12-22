@@ -1,0 +1,48 @@
+#pragma once
+
+#include "Protocol.h"
+#include "StoryWire.h"
+#include "game/StoryRules.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// The stories of quest mods, shared (docs/MOD-QUEST-SHARING.md; bShareModQuests, the host's, off by default). The host's
+// game makes a plan of them (QuestClassifierGame::MakePlan) and sends it; every other game checks each of its quests
+// against its own files (QuestClassifierGame::Fingerprints) and shares those that are the same. QuestSync asks here which
+// quests are shared and what a stage of one needs. A quest of the four masters is never in a plan: those go by the hand
+// rows (StageRules.h), and so does everything else shared without this. Main thread only.
+namespace StoryShare
+{
+	// Shared in this session now, by the plan: a quest whose files are the same here.
+	[[nodiscard]] bool Shares(std::uint32_t a_quest);
+
+	// The plan's quest, if it is shared here now.
+	[[nodiscard]] const Protocol::StoryQuest* Find(std::uint32_t a_quest);
+
+	// Each frame, before QuestSync's packets are taken: the host's plan made and sent, a friend's checked, the moves.
+	void Frame(bool a_inSession, bool a_hosting);
+
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
+
+	void OnPlan(const Protocol::StoryQuest& a_quest);
+	void OnMove(const Protocol::StoryMove& a_move);
+	void OnPlayerLeft(std::uint32_t a_player);
+
+	// A friend's stage of a quest of the plan that isn't known to be the same here yet, or isn't: taken, and given to
+	// QuestSync once it is. False: QuestSync's to judge.
+	[[nodiscard]] bool Keeps(const Protocol::QuestStage& a_stage, bool a_live);
+
+	// What keeps our player from being moved now, for a mission's move of a_quest.
+	[[nodiscard]] StoryRules::Hold HoldNow(std::uint32_t a_quest);
+
+	// Told once for each stage and reason: a stage that moves our player waits for them.
+	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold);
+
+	void OnGameLoaded();
+	void OnSessionEnded();
+
+	// For net status and the lanes: "stories: plan=3 shared=8 pending=0 differs=0 lacks=0 kept=0 ..."
+	[[nodiscard]] std::string Describe();
+}
