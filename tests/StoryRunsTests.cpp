@@ -33,7 +33,7 @@ TEST("story runs: a caught-up stage's script is kept off the player for as long 
 {
 	Book book;
 	book.Set({ QUEST, 110 }, true, true, 10s, T0);
-	book.Began({ QUEST, 110 }, T0);
+	book.Began({ { QUEST, 110 } }, T0);
 	CHECK(book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 1s));
 	// The wait was a property's: four minutes. Then it takes the controls, fades out and moves the player.
 	CHECK(book.Running({ QUEST, 110 }));
@@ -42,7 +42,7 @@ TEST("story runs: a caught-up stage's script is kept off the player for as long 
 	}
 	CHECK(book.Leaves(Kind::kMoves, StageOf(110), false, T0 + 240s));  // the session is over: the script isn't
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(110, OTHER), true, T0 + 240s));
-	book.Ended({ QUEST, 110 });
+	book.Ended({ { QUEST, 110 } }, T0);
 	CHECK(!book.Running({ QUEST, 110 }));
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 241s));  // done again by this player's own play
 }
@@ -51,19 +51,65 @@ TEST("story runs: a stage with no script is told done before it is told begun, a
 {
 	Book book;
 	book.Set({ QUEST, 10 }, true, false, 0s, T0);
-	book.Ended({ QUEST, 10 });
-	book.Began({ QUEST, 10 }, T0);
+	book.Ended({ { QUEST, 10 } }, T0);
+	book.Began({ { QUEST, 10 } }, T0);
 	CHECK(!book.Running({ QUEST, 10 }));
 	// Two entries, one with a script.
-	book.Ended({ QUEST, 20 });
-	book.Began({ QUEST, 20 }, T0);
-	book.Began({ QUEST, 20 }, T0);
+	book.Ended({ { QUEST, 20 }, 0 }, T0);
+	book.Began({ { QUEST, 20 }, 0 }, T0);
+	book.Began({ { QUEST, 20 }, 1 }, T0);
 	CHECK(book.Running({ QUEST, 20 }));
 	// The end of a script of an earlier game doesn't hide the next one's.
-	book.Ended({ QUEST, 30 });
+	book.Ended({ { QUEST, 30 } }, T0);
 	book.Tidy(T0);
-	book.Began({ QUEST, 30 }, T0 + 1s);
+	book.Began({ { QUEST, 30 } }, T0 + 1s);
 	CHECK(book.Running({ QUEST, 30 }));
+}
+
+TEST("story runs: an entry whose conditions fail is told done and never begun, and says nothing of the stage's others")
+{
+	// The game asks each entry's conditions as it comes to it: the refused one is before the one that runs, or after it.
+	for (const bool before : { true, false }) {
+		const std::uint8_t refused = before ? 0 : 1, runs = before ? 1 : 0;
+		Book               book;
+		book.Set({ QUEST, 110 }, true, true, 10s, T0);
+		if (before) {
+			book.Ended({ { QUEST, 110 }, refused }, T0);
+		}
+		book.Began({ { QUEST, 110 }, runs }, T0);
+		if (!before) {
+			book.Ended({ { QUEST, 110 }, refused }, T0);
+		}
+		CHECK(book.Running({ QUEST, 110 }));
+		CHECK(book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 240s));
+		REQUIRE(book.Kept().size() == 1);
+		CHECK(book.Kept()[0].index == runs);
+		book.Ended({ { QUEST, 110 }, runs }, T0 + 241s);
+		CHECK(!book.Running({ QUEST, 110 }));
+		CHECK(!book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 242s));
+	}
+}
+
+TEST("story runs: a refused entry that runs the next time counts then, and never goes below nothing")
+{
+	Book book;
+	for (int k = 0; k < 3; ++k) {
+		book.Ended({ { QUEST, 110 } }, T0);
+	}
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);  // at once after them
+	book.Began({ { QUEST, 110 } }, T0);
+	CHECK(book.Running({ QUEST, 110 }));
+	// Set again by a script, which tells us nothing first.
+	book.Ended({ { QUEST, 120 } }, T0);
+	book.Began({ { QUEST, 120 } }, T0 + 1s);
+	CHECK(book.Running({ QUEST, 120 }));
+	// Two runs of one entry at once, as a stage that repeats has.
+	book.Set({ QUEST, 110 }, true, true, 10s, T0 + 2s);
+	book.Began({ { QUEST, 110 } }, T0 + 2s);
+	book.Ended({ { QUEST, 110 } }, T0 + 3s);
+	CHECK(book.Running({ QUEST, 110 }));
+	book.Ended({ { QUEST, 110 } }, T0 + 4s);
+	CHECK(!book.Running({ QUEST, 110 }));
 }
 
 TEST("story runs: what a caught-up script sets of its own quest, and the scene it starts, are kept off the player too, and end with themselves")
@@ -71,16 +117,16 @@ TEST("story runs: what a caught-up script sets of its own quest, and the scene i
 	Book                             book;
 	const std::vector<std::uint32_t> before{ 0x07000990 };  // a scene the player is in already
 	book.Set({ QUEST, 110 }, true, true, 10s, T0, before);
-	book.Began({ QUEST, 110 }, T0);
-	book.Began({ QUEST, 120 }, T0 + 30s);  // the script's own SetStage(120)
+	book.Began({ { QUEST, 110 } }, T0);
+	book.Began({ { QUEST, 120 } }, T0 + 30s);  // the script's own SetStage(120)
 	CHECK(book.Leaves(Kind::kTakes, StageOf(120), true, T0 + 200s));
-	book.Began({ OTHER, 5 }, T0 + 30s);
+	book.Began({ { OTHER, 5 } }, T0 + 30s);
 	CHECK(!book.Leaves(Kind::kTakes, StageOf(5, OTHER), true, T0 + 200s));
 
 	const std::vector<std::uint32_t> both{ 0x07000990, SCENE };
 	book.Scenes(QUEST, both, T0 + 31s);
-	book.Ended({ QUEST, 110 });
-	book.Ended({ QUEST, 120 });
+	book.Ended({ { QUEST, 110 } }, T0);
+	book.Ended({ { QUEST, 120 } }, T0);
 	CHECK(book.Leaves(Kind::kTakes, SceneOf(), true, T0 + 300s));  // it plays on, its next phase fades the screen
 	CHECK(book.Leaves(Kind::kMoves, { Root::kLine, LINE, QUEST, 0 }, true, T0 + 300s));
 	CHECK(!book.Leaves(Kind::kTakes, SceneOf(0x07000990), true, T0 + 300s));
@@ -94,13 +140,13 @@ TEST("story runs: a stage this player does while an old script loops is theirs")
 {
 	Book book;
 	book.Set({ QUEST, 110 }, true, true, 10s, T0);
-	book.Began({ QUEST, 110 }, T0);
-	book.Began({ QUEST, 130 }, T0 + PASSES_ON + 1s);
+	book.Began({ { QUEST, 110 } }, T0);
+	book.Began({ { QUEST, 130 } }, T0 + PASSES_ON + 1s);
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(130), true, T0 + PASSES_ON + 2s));
 	CHECK(book.Leaves(Kind::kMoves, StageOf(110), true, T0 + PASSES_ON + 2s));
 	// A live one of a friend's is let run, though the caught-up one before it still does.
 	book.Set({ QUEST, 140 }, false, true, 0s, T0 + 90s);
-	book.Began({ QUEST, 140 }, T0 + 90s);
+	book.Began({ { QUEST, 140 } }, T0 + 90s);
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(140), true, T0 + 91s));
 }
 
@@ -108,7 +154,7 @@ TEST("story runs: a loop on something that loads only where the others are is to
 {
 	Book book;
 	book.Set({ QUEST, 110 }, true, true, 10s, T0);
-	book.Began({ QUEST, 110 }, T0);
+	book.Began({ { QUEST, 110 } }, T0);
 	// While !Vertibird.Is3DLoaded(), Wait(0.5): the player was never moved to it.
 	int rounds = 0;
 	while (!book.Asked(77, VERTIBIRD, StageOf(110), true, T0 + 500ms * rounds)) {
@@ -128,10 +174,10 @@ TEST("story runs: a stage's caps are paid by the one who did it, live and beside
 {
 	Book book;
 	book.Set({ QUEST, 40 }, false, false, 0s, T0);
-	book.Began({ QUEST, 40 }, T0);
+	book.Began({ { QUEST, 40 } }, T0);
 	CHECK(book.Leaves(Kind::kGives, StageOf(40), true, T0));
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(40), true, T0));
-	book.Began({ QUEST, 50 }, T0);  // this player's own
+	book.Began({ { QUEST, 50 } }, T0);  // this player's own
 	CHECK(!book.Leaves(Kind::kGives, StageOf(50), true, T0));
 	CHECK(!book.Leaves(Kind::kGives, SceneOf(), true, T0));
 }
@@ -140,15 +186,16 @@ TEST("story runs: a save keeps which scripts are kept off the player, and the lo
 {
 	Book book;
 	book.Set({ QUEST, 110 }, true, true, 10s, T0);
-	book.Began({ QUEST, 110 }, T0);
+	book.Began({ { QUEST, 110 } }, T0);
 	book.Set({ QUEST, 40 }, false, false, 0s, T0);
-	book.Began({ QUEST, 40 }, T0);
+	book.Began({ { QUEST, 40 } }, T0);
 	const auto kept = book.Kept();
 	REQUIRE(kept.size() == 1);
 	Book loaded;
+	CHECK(loaded.Kept().empty());
 	loaded.Restore(kept[0], T0 + 1h);
 	CHECK(loaded.Leaves(Kind::kMoves, StageOf(110), false, T0 + 2h));
-	loaded.Ended({ QUEST, 110 });
+	loaded.Ended({ { QUEST, 110 } }, T0);
 	CHECK(!loaded.Leaves(Kind::kMoves, StageOf(110), false, T0 + 2h));
 }
 
@@ -176,9 +223,9 @@ TEST("story runs: controls a friend's stage took and nothing gave back are given
 	Bound bound;
 	bound.Take({ QUEST, 3, 0x401, 0x2 });
 	std::uint32_t still = 0x401;
-	bool          busy = true;
+	bool          busy = true, scene = false;
 	const auto    poll = [&](Clock::duration a_played) {
-        return bound.Poll(a_played, [&](const Bound::Layer& l) { return (l.user & still) != 0; }, [&](std::uint32_t) { return busy; });
+        return bound.Poll(a_played, scene, [&](const Bound::Layer& l) { return (l.user & still) != 0; }, [&](std::uint32_t) { return busy; });
 	};
 	CHECK(poll(200s).empty());  // its scene plays: it gives them back itself
 	busy = false;
@@ -186,6 +233,10 @@ TEST("story runs: controls a friend's stage took and nothing gave back are given
 	busy = true;
 	CHECK(poll(1s).empty());
 	busy = false;
+	CHECK(poll(80s).empty());
+	scene = true;  // the player is in one now, of another quest
+	CHECK(poll(300s).empty());
+	scene = false;
 	CHECK(poll(89s).empty());
 	const auto back = poll(1s);
 	REQUIRE(back.size() == 1);

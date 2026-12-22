@@ -210,7 +210,9 @@ namespace StoryShare
 			Watch();
 			QuestSync::OnStoriesShared(ids, true);
 			REX::INFO("StoryShare: the session shares {} quests of other plugins", ids.size());
-			Hud::Notify(ids.empty() ? Text::Get("story.host_none") : Text::Format("story.host_shares", { { "n", ids.size() } }));
+			if (!ids.empty()) {  // a host with no quest mod has nothing to be told, each time they host
+				Hud::Notify(Text::Format("story.host_shares", { { "n", ids.size() } }));
+			}
 		}
 
 		void Checked(std::uint32_t a_plan, const std::map<std::uint32_t, std::uint64_t>& a_here)

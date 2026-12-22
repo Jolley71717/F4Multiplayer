@@ -927,7 +927,6 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "story.wait_seated", {}, "Your friends' mission moves on: get up to join them, or it takes you along in 30 s" },
 		{ "story.wait_menu", {}, "Your friends' mission moves on: close the menu to join them" },
 		{ "story.host_shares", { { "n", 5 } }, "Stories of quest mods shared with your friends: 5" },
-		{ "story.host_none", {}, "Your plugins have no quest mod story to share" },
 		{ "story.shares", { { "n", 5 } }, "Stories of quest mods you share with the host: 5" },
 		{ "story.differs", { { "mod", "Big.esm" } }, "Big.esm differs from the host's: its quests are not shared with you" },
 		{ "story.lacks", { { "n", 5 } }, "Quests of mods you don't have, which the host shares: 5" },

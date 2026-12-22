@@ -24,6 +24,17 @@ EndFunction
 ; The shape missions have: a wait nobody can read off the script, the controls, a black screen, the move, a loop until the place
 ; is there, and a later stage that gives it all back. Someone who joins late is not moved, so for them the place never loads.
 Function RunMission()
+	TakeAlong()
+	SetStage(95)
+EndFunction
+
+; The same, by the one entry of a stage that the game runs of three.
+Function RunSecondMission()
+	TakeAlong()
+	SetStage(97)
+EndFunction
+
+Function TakeAlong()
 	Utility.Wait(Utility.RandomFloat(12.0, 14.0))
 	layer = InputEnableLayer.Create()
 	layer.DisablePlayerControls()
@@ -32,7 +43,6 @@ Function RunMission()
 	While !PlaceA.Is3DLoaded()
 		Utility.Wait(0.5)
 	EndWhile
-	SetStage(95)
 EndFunction
 
 Function EndMission()

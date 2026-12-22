@@ -207,12 +207,7 @@ namespace QuestSync
 		std::deque<Baselined>                            baseline;
 		bool                                             baselineQueued = false;
 		std::uint32_t                                    baselined = 0;  // reported of it
-		struct Live
-		{
-			Clock::time_point at;
-			std::uint32_t     playerId;  // who did it (0: not known)
-		};
-		std::unordered_map<std::uint64_t, Live>          liveAt;  // friends' stages that came live (quest << 16 | stage)
+		StoryRules::LiveStages                           liveAt;  // friends' stages that came live (quest << 16 | stage)
 		std::unordered_set<std::uint64_t>                cameLive;  // ... ever since the last load, for the achievements (liveAt forgets them after LIVE_FOR; a stage that waited longer, or came again after a reconnect, still happened live)
 		// A stage set here took the player's controls away (StageRules::LOCKS), and the stage that gives
 		// them back is still to come. How long that has taken is the queue's (Queue::Lock).
@@ -1405,8 +1400,8 @@ namespace QuestSync
 			}
 			const auto id = a_quest->GetFormID();
 			const auto key = Key(id, a_stage);
-			if (const auto live = liveAt.find(key); live != liveAt.end() && !ownFriends.contains(key)) {
-				ownFriends[key] = live->second.playerId;
+			if (const auto live = liveAt.Find(key); live && !ownFriends.contains(key)) {
+				ownFriends[key] = live->playerId;
 			}
 			const auto known = ownFriends.find(key);
 			const auto friendId = known != ownFriends.end() ? known->second : 0u;
@@ -2443,8 +2438,8 @@ namespace QuestSync
 				return std::nullopt;
 			}
 			const auto care = StoryRules::CareOf(*story, a_stage, a_startUps).value_or(Protocol::StoryStage{ .stage = a_stage });
-			const auto live = liveAt.find(key);
-			const bool liveNow = live != liveAt.end() && a_now - live->second.at < LIVE_FOR;
+			const auto live = liveAt.Find(key);
+			const bool liveNow = live != nullptr;  // however long it was held here since
 			const char* name = a_quest->GetFullName();
 			const auto  setNow = [&](bool a_stays) -> std::optional<StageLog::Set> {
 				storyRunsOn[key] = StoryRules::RunsOn(care);
@@ -2473,7 +2468,7 @@ namespace QuestSync
 			}
 			StoryRules::Situation now;
 			now.live = liveNow;
-			const std::uint32_t friendId = live != liveAt.end() ? live->second.playerId : 0u;
+			const std::uint32_t friendId = live ? live->playerId : 0u;
 			now.nearDoer = now.live && !Party::TeleportingTo(friendId) && NearFriend(friendId);
 			now.callsLeftOut = StoryNatives::Watching();
 			if (warnedAt && a_now - *warnedAt < StoryRules::WARNING_COVERS) {
@@ -2653,8 +2648,8 @@ namespace QuestSync
 
 			StageRules::Situation now;
 			now.sharedStory = Story::Shared();
-			const auto live = liveAt.find(Key(a_quest, a_stage));
-			now.live = live != liveAt.end() && a_now - live->second.at < LIVE_FOR;
+			const auto live = liveAt.Find(Key(a_quest, a_stage));
+			now.live = live && a_now - live->at < LIVE_FOR;
 			const bool unlocking = Unlocking(a_quest);
 			now.held = combatHold && !unlocking;
 			if (lock) {
@@ -2668,7 +2663,7 @@ namespace QuestSync
 			}
 			// The follow offer: made once while the stage is live, open for OFFER_FOR, for the friend who did it.
 			const auto offer = offers.find(Key(a_quest, a_stage));
-			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live != liveAt.end() ? live->second.playerId : 0u;
+			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live ? live->playerId : 0u;
 			// A teleport to that friend still on its way (their cell loading): not beside them until it lands (its cell's load
 			// can put the player there a frame before), and the offer's time stands still meanwhile.
 			const bool teleporting = friendId != 0 && Party::TeleportingTo(friendId);
@@ -3852,7 +3847,7 @@ namespace QuestSync
 			return;
 		}
 		if (a_live) {
-			liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ Clock::now(), a_stage.playerId };
+			liveAt.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId, Clock::now());
 			cameLive.insert(Key(a_stage.quest, a_stage.stage));
 		}
 		// What came with it, kept until it is set (SetHere writes them first) or skipped.
@@ -3948,7 +3943,10 @@ namespace QuestSync
 		if (a_inSession || locked) {
 			busy = PlayerBusy(now);
 			combatHold = CombatHold(now);
-			std::erase_if(liveAt, [&](const auto& a_entry) { return now - a_entry.second.at >= LIVE_FOR; });
+			liveAt.Age(now, LIVE_FOR, [](std::uint64_t a_key) {
+				const auto quest = static_cast<std::uint32_t>(a_key >> 16);
+				return waiting.Contains(quest, static_cast<std::uint16_t>(a_key & 0xFFFF)) && StoryShare::Find(quest);
+			});
 			// Offers whose stage was never judged again (its quest went away): long out of date.
 			std::erase_if(offers, [&](const auto& a_entry) { return now - a_entry.second.seen >= 5min; });
 			Game game{ now };
@@ -4316,7 +4314,7 @@ namespace QuestSync
 			waiting.Clear();
 		}
 		waited.clear();
-		liveAt.clear();
+		liveAt.Clear();
 		offers.clear();
 		hostileWaits.Clear();
 		ownHolds.Clear();
@@ -4394,7 +4392,7 @@ namespace QuestSync
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();
-		liveAt.clear();
+		liveAt.Clear();
 		cameLive.clear();
 		offers.clear();
 		caughtUpNames.clear();

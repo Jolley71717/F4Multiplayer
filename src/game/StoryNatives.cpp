@@ -314,16 +314,21 @@ namespace StoryNatives
 		};
 		static_assert(sizeof(ItemDoneEvent) == 0x08);
 
-		void Note(std::uint32_t a_quest, std::uint16_t a_stage, bool a_began)
+		void Note(const StoryRuns::Entry& a_entry, bool a_began)
 		{
 			const std::lock_guard l{ lock };
 			if (a_began) {
-				runs.Began({ a_quest, a_stage }, Clock::now());
-			} else {
-				if (runs.Running({ a_quest, a_stage }) && runs.Stays({ a_quest, a_stage })) {
-					REX::INFO("StoryShare: the script of {:08X} stage {} came to its end, kept off our player until now", a_quest, a_stage);
+				runs.Began(a_entry, Clock::now());
+				return;
+			}
+			const bool ran = runs.Running(a_entry.stage);
+			runs.Ended(a_entry, Clock::now());
+			if (ran && runs.Stays(a_entry.stage)) {
+				if (runs.Running(a_entry.stage)) {
+					REX::INFO("StoryShare: entry {} of {:08X} stage {} is done, and another's script still runs, kept off our player", a_entry.index, a_entry.stage.quest, a_entry.stage.stage);
+				} else {
+					REX::INFO("StoryShare: the script of {:08X} stage {} came to its end, kept off our player until now", a_entry.stage.quest, a_entry.stage.stage);
 				}
-				runs.Ended({ a_quest, a_stage });
 			}
 		}
 
@@ -332,7 +337,7 @@ namespace StoryNatives
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const ItemRunEvent& a_event, RE::BSTEventSource<ItemRunEvent>*) override
 			{
-				Note(a_event.quest, a_event.stage, true);
+				Note({ { a_event.quest, a_event.stage }, a_event.item }, true);
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		} runSink;
@@ -342,7 +347,7 @@ namespace StoryNatives
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const ItemDoneEvent& a_event, RE::BSTEventSource<ItemDoneEvent>*) override
 			{
-				Note(a_event.quest, a_event.stage, false);
+				Note({ { a_event.quest, a_event.stage }, a_event.item }, false);
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		} doneSink;
@@ -487,6 +492,8 @@ namespace StoryNatives
 			return false;
 		}
 		const auto                 now = Clock::now();
+		const auto                 player = RE::PlayerCharacter::GetSingleton();
+		const bool                 inScene = player && player->GetCurrentScene();
 		std::vector<std::uint32_t> wanted;
 		{
 			const std::lock_guard l{ lock };
@@ -504,7 +511,7 @@ namespace StoryNatives
 			const auto            layers = Layers();
 			const std::lock_guard l{ lock };
 			back = bound.Poll(
-				a_played, [&](const StoryRuns::Bound::Layer& t) { return t.layer < layers.size() && ((t.user & ~layers[t.layer].user) || (t.other & ~layers[t.layer].other)); },
+				a_played, inScene, [&](const StoryRuns::Bound::Layer& t) { return t.layer < layers.size() && ((t.user & ~layers[t.layer].user) || (t.other & ~layers[t.layer].other)); },
 				[&](std::uint32_t q) {
 					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(q);
 					return runs.AnyRunning(q) || a_waits(q) || (quest && !Playing(quest).empty());
@@ -526,12 +533,14 @@ namespace StoryNatives
 	{
 		const std::lock_guard     l{ lock };
 		std::vector<std::uint8_t> bytes;
-		for (const auto& [quest, stage] : runs.Kept()) {
+		for (const auto& [of, index] : runs.Kept()) {
+			const auto [quest, stage] = of;
 			for (int k = 0; k < 4; ++k) {
 				bytes.push_back(static_cast<std::uint8_t>(quest >> (8 * k)));
 			}
 			bytes.push_back(static_cast<std::uint8_t>(stage));
 			bytes.push_back(static_cast<std::uint8_t>(stage >> 8));
+			bytes.push_back(index);
 		}
 		return bytes;
 	}
@@ -539,13 +548,13 @@ namespace StoryNatives
 	void LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
 	{
 		const std::lock_guard l{ lock };
-		for (std::size_t at = 0; at + 6 <= a_bytes.size(); at += 6) {
+		for (std::size_t at = 0; at + 7 <= a_bytes.size(); at += 7) {
 			std::uint32_t quest = 0;
 			for (int k = 0; k < 4; ++k) {
 				quest |= static_cast<std::uint32_t>(a_bytes[at + k]) << (8 * k);
 			}
 			if (const auto here = a_resolve(quest)) {
-				runs.Restore({ *here, static_cast<std::uint16_t>(a_bytes[at + 4] | a_bytes[at + 5] << 8) }, Clock::now());
+				runs.Restore({ { *here, static_cast<std::uint16_t>(a_bytes[at + 4] | a_bytes[at + 5] << 8) }, a_bytes[at + 6] }, Clock::now());
 				active = true;
 			}
 		}

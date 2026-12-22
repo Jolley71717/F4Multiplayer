@@ -209,7 +209,6 @@ story.wait_seated = フレンドのミッションが進んでいます：立ち
 story.wait_menu = フレンドのミッションが進んでいます：メニューを閉じると合流します
 story.unread = {quest}：一部を読み取れなかったため、追いつく間の移動と画面効果は省かれます
 story.host_shares = フレンドと共有するクエストMODのストーリー：{n}
-story.host_none = 共有できるクエストMODのストーリーがありません
 story.shares = ホストと共有するクエストMODのストーリー：{n}
 story.differs = {mod}がホストのものと異なります：このMODのクエストは共有されません
 story.lacks = ホストが共有する、あなたが持っていないMODのクエスト：{n}
