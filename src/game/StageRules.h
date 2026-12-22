@@ -298,6 +298,7 @@ namespace StageRules
 		{ 0, 0x0229EE, 855, kMoves | kBridge, 1 },  // the ending's slides
 		{ 0, 0x0229F6, 0, kMoves, 20 },  // MS01
 		{ 0, 0x0229F6, 1050, 0, 50 },
+		{ 0, 0x0229F7, 7, kOwn, 0 },  // MS02, each player's own: its script places the submarine's nuclear blast on the player (EXPL 0019C0D7: damage 100000, radius 19000, through walls)
 		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02Script.Freeze takes the controls
 		{ 0, 0x0229FC, 0, kDebug, 0 },  // MS07: a developer's quickstart (MoveTo TestMQ201PlayerMarker)
 		{ 0, 0x0229FC, 50, 0, 10 },
@@ -430,6 +431,7 @@ namespace StageRules
 		{ 0, 0x055BE4, 1, kDebug, 0 },  // [a quickstart]
 		{ 0, 0x055BE4, 1500, 0, 10 },  // MinVsInst
 		{ 0, 0x05BC93, 1, kDebug, 0 },  // [a quickstart]
+		{ 0, 0x05BC93, 250, kOwn, 0 },  // DialogueRailroad, each player's own: Tinker Tom's injection takes nine tenths of the player's health
 		{ 0, 0x05DDAB, 0, kMoves | kDebug, 20 },  // BoS100: MoveTo BoS00Start [a quickstart]
 		{ 0, 0x05DEE4, 0, kStory, 0 },  // Min01
 		{ 0, 0x05DEE4, 1, kStory, 0 },
@@ -1444,6 +1446,8 @@ namespace StageRules
 		std::uint16_t stage;
 	};
 	inline constexpr OwnStage OWN_STAGES[] = {
+		{ 0, 0x0229F7, 7 },  // MS02: a nuclear blast placed on the player, the submarine's warhead set off by their own choice
+		{ 0, 0x05BC93, 250 },  // DialogueRailroad: nine tenths of the player's health taken, their own injection
 		{ 3, 0x00CBD0, 20 }, { 3, 0x00CBD0, 21 }, { 3, 0x00CBD0, 22 }, { 3, 0x00CBD0, 23 }, { 3, 0x00CBD0, 24 }, { 3, 0x00CBD0, 25 }, { 3, 0x00CBD0, 26 }, { 3, 0x00CBD0, 27 },  // DLC04DialogueHubologists: the rads cast on the player in the extraction chair
 		{ 3, 0x00CBD0, 40 }, { 3, 0x00CBD0, 41 },  // the donation's objective shown
 		{ 3, 0x00CBD0, 50 }, { 3, 0x00CBD0, 51 }, { 3, 0x00CBD0, 52 }, { 3, 0x00CBD0, 53 }, { 3, 0x00CBD0, 54 }, { 3, 0x00CBD0, 55 }, { 3, 0x00CBD0, 56 }, { 3, 0x00CBD0, 57 },  // the rank's global and its bonus spell (50 the robes too), the objective completed

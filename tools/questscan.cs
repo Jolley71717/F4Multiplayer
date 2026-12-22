@@ -6851,7 +6851,8 @@ public static class FactScan
 }
 
 // Every quest stage that harms the player or puts something at them (-Harms): what is placed at the player (PlaceAtMe,
-// PlaceActorAtMe: an explosion, a hazard, creatures), what kills or damages them, and what is cast on them or by them. Each stage is walked as -Moves walks it. One line per call:
+// PlaceActorAtMe: an explosion, a hazard, creatures), what kills or damages them, and what is
+// cast on them or by them. Each stage is walked as -Moves walks it. One line per call:
 //   stage <file> <quest> <stage> <editor id> <shared> <call> <what> <by> <always|maybe>
 //   other <script.function> <call> <what>          (no stage reaches it: a trigger, a timer, a line of dialogue)
 // What it does not see is as -Moves.
