@@ -410,7 +410,7 @@ if [ -f "$tla/models.txt" ]; then
 			# a generator's model (tools/tla/vectors.py) or a log checker's (tools/tla/logtrace.py): checked below
 			*Gen.cfg | *Gen_*.cfg | *Trace.cfg) continue ;;
 		esac
-		printf '%s\n' "${listed[@]}" | grep -qxF "$(basename "$f")" || fail "$f" "not in $tla/models.txt (CI would never run it)"
+		grep -qxF "$(basename "$f")" <<<"$(printf '%s\n' "${listed[@]}")" || fail "$f" "not in $tla/models.txt (CI would never run it)"
 	done
 	# Test vectors (specs/tla/README.md, "Model-driven tests of the code"): each generator's models have their spec, the
 	# spec has a formatter in tools/tla/vectors.py, its vectors are committed, and tla.yml checks they are what it gives.
