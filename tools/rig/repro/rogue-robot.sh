@@ -1,5 +1,5 @@
 #!/bin/bash
-# rogue-robot.sh: Automatron's Rogue Robot jobs (the DLC01MQPostQuestRadiant quests but Assault05_BOS) are shared by their run
+# rogue-robot.sh: Automatron's Rogue Robot jobs (the nine DLC01MQPostQuestRadiant quests) are shared by their run
 # (src/game/RadiantRules.h, TRIGGERED; src/game/RadiantSync.cpp). Before, each game rolled its own job at a trigger and the other
 # player saw nothing of it. Now the game whose player is given the job owns the run (Ada or the Mechanist hands the jobs out: their
 # line sends DLC01MQ03's story event, and the story manager picks a job and, by its conditions, an RETrigger box over 5000 units
@@ -124,7 +124,7 @@ radiants() { dc "$1" 'net status' | grep -oE 'radiants: [^|]*'; }
 count_since() { rsince "$1" "$2" | grep -cE "$3"; }
 line_of() { rsince "$1" "$2" | grep -nE "$3" | head -1 | cut -d: -f1; }
 dead() { [ "$(field "$(dc "$1" "refinfo $2")" dead)" = true ]; }
-FAMILY="${P}003E8A ${P}003E8F ${P}003E90 ${P}008508 ${P}00AF4C ${P}00AF4D ${P}00AF50 ${P}00D5FC"
+FAMILY="${P}003E8A ${P}003E8F ${P}003E90 ${P}008508 ${P}00AF4C ${P}00AF4D ${P}00AF50 ${P}00AF51 ${P}00D5FC"
 family_running() { local q; for q in $FAMILY; do running "$1" "$q" && echo "$q"; done; }
 # reset <quest...>: each quest reset in both games by the console's resetquest (said), so a step starts from no job
 reset() {

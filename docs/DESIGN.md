@@ -2199,8 +2199,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the player's own companion and no script reads, stays each game's own. `net status`: `radiants: ...
   introsWatched= introsResent= introsSet= introsKept= introsCleared= introsReleased=`; the log says who gave the
   job, what this game held, and each clear with its reason. Not seen in a game.
-- Automatron's Rogue Robot jobs (the eight `DLC01MQPostQuestRadiant` quests but the Brotherhood's vertibird,
-  `Assault05_BOS`, still each game's own: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
+- Automatron's Rogue Robot jobs (the nine `DLC01MQPostQuestRadiant` quests: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
   radiants are: the giver's story event (Ada or the Mechanist: DLC01MQ03's StartRadiantQuest) starts one in the game
   whose player takes the job, its trigger box (TRIGGER: an RETrigger box of its kind over 5000 units from that player;
   the boxes are placed disabled) and markers picked by conditions; once it is handed out (20) the run goes to the
@@ -2245,13 +2244,21 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one that stops by itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it
   ran, removed all the same (CleanupAssault only clears the script's references to them). A friend's run at the same
   trigger or of the same quest starts here only once the stop is over (`RadiantRules::StartWaits`), and only then is
-  `DLC01PlayerOnRadiant` set back to 0, unless another job holds it (the Brotherhood's vertibird job too, which sets
-  and clears it from the same triggers), or no job would roll at that trigger, or at all, again. Never started again
+  `DLC01PlayerOnRadiant` set back to 0, unless another job of the family holds it, or no job would roll at that
+  trigger, or at all, again. Never started again
   by this game (NOT_RESTARTED: only the giver's event rolls them). Sharing tables changed, not the protocol or the save.
   `net status`: `radiants: ... triggerYields= triggerKept= triggerStops= triggerStopped= triggerRearms=
   triggerSwept= onRadiantCleared= ownersHeld= ownersHeldNow= ownersSet= ownersOwed= ownersReleased= ownersLate=
   ownersAdopted= ownersRepaired= triggerRebooked= triggerStoppedDirect= triggerGivenUp= triggerRearmedDirect=`. Tested by unit
   tests, and on the rig (tools/rig/repro/rogue-robot.sh, an assault at Drumlin Diner, 2026-11-28): the friend starts and follows the owner's run, the count +1 in each game, the owner's 40 held, a rescued settler's copy offers nothing in the friend's game; the clash steps met only a scene artifact (both players at one box), so the give-way itself is seen in unit tests only.
+  The Brotherhood's assault (`Assault05_BOS`) joined the family later: its start also makes a vertibird, its pilot and
+  gunner and two soldiers at a start marker (all disabled); its 30 enables the bird and starts its flight scene, which
+  sets 15 (the passengers enabled) and 16; its 40 sends the bird home. No player rides it (High Ground's, RRR11, where
+  one does, stays left alone), so the bird and crew are the owner's as its soldiers are (`Entry::spawned`): a friend's
+  own bird and crew, made by its start of the run, are removed once they load as any followed run's own actors are
+  (one its own flight scene flies in too), and a copy's AI is off, so no flight scene there flies the owner's bird. Its 15 and 16 are the owner's flight's (`UNTAKEN` and `OWNER_STAGES`), so a friend's game never sets out
+  its own passengers for the owner's flight, nor the owner's early for its own. Its 40 is held (kEach) and its 20 taken
+  after its 30 (SETS_AFTER), as the other assaults'. Not seen in a game.
 - Fly Fishing (FFDiamondCity05, a misc quest that runs once; Diamond City's giver hands it out) is shared by its run
   as the spawned radiants are: its Dungeon is picked by conditions in the game whose player took it, the bloatfly is
   made at that dungeon's edge marker as it starts (Entry::spawned: the owner's stands in every game, a friend's own

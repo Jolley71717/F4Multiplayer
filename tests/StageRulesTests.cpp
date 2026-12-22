@@ -1346,7 +1346,7 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	// Automatron's Rogue Robot assaults: a friend's game whose player is near the box begins the assault (30) before the
 	// owner's hand-out (20) is set there; the 20 is still taken (objective shown, DLC01PlayerOnRadiant 1), until the job's
 	// 200. Every assault of the family; the scenes and the travellers (no 30) have no row.
-	for (const std::uint32_t assault : { 0x003E8Au, 0x00AF4Cu, 0x00AF4Du, 0x00AF50u }) {
+	for (const std::uint32_t assault : { 0x003E8Au, 0x00AF4Cu, 0x00AF4Du, 0x00AF50u, 0x00AF51u }) {
 		CHECK(SetAfterWith(assault, 20, { 10, 30 }, File::kRobot));
 		CHECK(SetAfterWith(assault, 20, { 10, 30, 35, 40 }, File::kRobot));  // the held 40 marked done too
 		CHECK(!SetAfterWith(assault, 20, { 10 }, File::kRobot));             // not begun: in order, judged as before
@@ -3673,7 +3673,7 @@ TEST("stage rules: Automatron's Rogue Robot jobs: the hand-out and the rescue ar
 {
 	using namespace StageRules;
 	constexpr std::array<std::uint32_t, 4> SPOKEN{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
-	constexpr std::array<std::uint32_t, 4> ASSAULTS{ 0x003E8A, 0x00AF4C, 0x00AF4D, 0x00AF50 };  // 40 thanks the rescued and watches them join a settlement
+	constexpr std::array<std::uint32_t, 5> ASSAULTS{ 0x003E8A, 0x00AF4C, 0x00AF4D, 0x00AF50, 0x00AF51 };  // 40 thanks the rescued and watches them join a settlement (the Brotherhood's: sends its vertibird home)
 	for (const auto quest : RadiantRules::TRIGGERED) {
 		const bool spoken = std::ranges::contains(SPOKEN, quest);
 		CHECK(spoken != std::ranges::contains(ASSAULTS, quest));
