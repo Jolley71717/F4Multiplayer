@@ -8,6 +8,7 @@
 #include "game/StageRules.h"
 
 #include "PexReader.h"
+#include "PlayerCalls.h"
 #include "PluginDoors.h"
 #include "PluginFills.h"
 #include "PluginTalks.h"
@@ -67,7 +68,9 @@ namespace
 				} else if (w[0] == "type") {
 					types.emplace_back(w[1], w[2]);
 				} else if (w[0] == "function") {
-					functions.push_back({ w[1], {}, {} });
+					functions.push_back({ w[1] == "-" ? w[2] : w[1], {}, {}, {} });
+				} else if (w[0] == "param") {
+					functions.back().params.emplace_back(w[1], w[2]);
 				} else if (w[0] == "local") {
 					functions.back().locals.emplace_back(w[1], w[2]);
 				} else {
@@ -106,7 +109,11 @@ namespace
 				Name("");
 				U32(0);
 				U8(0);
-				U16(0);
+				U16(static_cast<std::uint16_t>(f.params.size()));
+				for (const auto& [var, type] : f.params) {
+					Name(var);
+					Name(type);
+				}
 				U16(static_cast<std::uint16_t>(f.locals.size()));
 				for (const auto& [var, type] : f.locals) {
 					Name(var);
@@ -154,7 +161,7 @@ namespace
 		struct Function
 		{
 			std::string                                      name;
-			std::vector<std::pair<std::string, std::string>> locals;
+			std::vector<std::pair<std::string, std::string>> params, locals;
 			std::vector<std::vector<std::string>>            code;
 		};
 
@@ -189,6 +196,9 @@ namespace
 		{
 			if (a_value == "None") {
 				U8(0);
+			} else if (a_value.front() == '"') {
+				U8(2);
+				Name(a_value.substr(1, a_value.size() - 2));
 			} else if (a_value == "True" || a_value == "False") {
 				U8(5);
 				U8(a_value == "True");
@@ -649,6 +659,144 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 		report << std::format("unknown {}: {}\n", count, reason);
 	}
 	Test::Print("  %zu reasons for an unknown stage\n", reasons.size());
+}
+
+namespace
+{
+	// One quest whose stage runs one function of its own script, and what a stage of it does then: F() is the code given.
+	QuestClassifier::Verdict JudgeCode(std::string_view a_code, std::string_view a_more = {}, std::string_view a_facts = {})
+	{
+		auto shaped = Made(std::format(R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+prop 07000800 Hero 00000014
+prop 07000800 WayOut 07000D00
+{}fragment 07000800 10 MyFragments - Fragment_Stage_0010_Item_00
+)",
+							   a_facts),
+			{ std::format(R"(script MyParent Quest
+type ::Hero_var actor
+function - Inherited
+local ::nonevar None
+i 23 MoveTo ::Hero_var ::nonevar ::Marker_var 0.0 0.0 0.0 True
+)"),
+				std::format(R"(script MyFragments MyParent
+type ::Marker_var objectreference
+type ::WayOut_var objectreference
+type ::Black_var imagespacemodifier
+type ::Layer_var inputenablelayer
+type Count Int
+type Someone actor
+function - Fragment_Stage_0010_Item_00
+local ::temp0 actor
+local ::temp1 Bool
+local ::temp2 Int
+local ::temp3 objectreference
+local ::nonevar None
+{}{}
+)",
+					a_code, a_more) });
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 10);
+	}
+}
+
+TEST("quest classifier: a script's variable is never known, and a local only what every way to the branch wrote")
+{
+	const std::string take = "i 25 game DisablePlayerControls ::nonevar\n";
+	// Count == 1, with Count written once, to 0, after it: an earlier run or another script may have made it 1.
+	CHECK(JudgeCode("i 15 ::temp1 Count 1\ni 22 ::temp1 2\n" + take + "i 13 Count 0\n").moves);
+	// A temporary compared, then given a call's result: what the branch reads is the call's.
+	CHECK(JudgeCode("i 15 ::temp1 1 0\ni 23 IsDead Someone ::temp1\ni 22 ::temp1 2\n" + take).moves);
+	// A local written 0 on one way and left on the other.
+	CHECK(JudgeCode("i 23 IsDead Someone ::temp1\ni 22 ::temp1 2\ni 13 ::temp2 0\ni 15 ::temp1 ::temp2 1\ni 22 ::temp1 2\n" + take).moves);
+	// The index an array's search writes.
+	CHECK(JudgeCode("i 13 ::temp2 0\ni 34 List ::temp2 Someone 0\ni 15 ::temp1 ::temp2 1\ni 22 ::temp1 2\n" + take).moves);
+	// Told on every way: the branch isn't taken.
+	CHECK(!JudgeCode("i 13 ::temp2 0\ni 15 ::temp1 ::temp2 1\ni 22 ::temp1 2\n" + take).moves);
+	// The same one twice: each reads its own.
+	CHECK(JudgeCode("i 13 ::temp2 0\ni 15 ::temp1 ::temp2 1\ni 22 ::temp1 2\ni 26 None\ni 13 ::temp2 1\ni 15 ::temp1 ::temp2 1\ni 22 ::temp1 2\n" + take).moves);
+}
+
+TEST("quest classifier: what the hooks leave out of a caught-up stage the classifier tells of it, each call of the shared list")
+{
+	const std::string player = "i 25 game GetPlayer ::temp0\n";
+	const auto        moves = [&](const std::string& a_code) { return JudgeCode(player + a_code).moves.value_or("-"); };
+	CHECK(moves("i 23 SnapIntoInteraction ::temp0 ::temp1 ::Marker_var\n").ends_with("SnapIntoInteraction Marker"));
+	CHECK(moves("i 23 SetPosition ::temp0 ::nonevar 0.0 0.0 0.0\n") != "-");
+	CHECK(moves("i 23 TranslateTo ::temp0 ::nonevar 0.0 0.0 0.0\n") != "-");
+	CHECK(moves("i 23 MoveToNearestNavmeshLocation ::temp0 ::nonevar\n") != "-");
+	CHECK(moves("i 23 SetRestrained ::temp0 ::nonevar True\n") != "-");
+	CHECK(moves("i 25 game SetPlayerAIDriven ::nonevar True\n") != "-");
+	CHECK(moves("i 25 game SetPlayerAIDriven ::nonevar False\n") == "-");
+	CHECK(moves("i 23 Apply ::Black_var ::nonevar 1.0\n") != "-");
+	CHECK(moves("i 23 EnableMovement ::Layer_var ::nonevar False\n") != "-");
+	CHECK(moves("i 23 EnableMovement ::Layer_var ::nonevar True\n") == "-");
+	CHECK(moves("i 23 SnapIntoInteraction Someone ::temp1 ::Marker_var\n") == "-");  // an NPC's
+	CHECK(moves("i 23 Apply Someone ::nonevar 1.0\n") == "-");                        // some other script's Apply
+	CHECK(!JudgeCode(player + "i 23 SnapIntoInteraction ::temp0 ::temp1 ::Marker_var\n").travels);  // a seat beside them: nobody else is brought
+	CHECK(JudgeCode(player + "i 23 MoveToNode ::temp0 ::nonevar ::Marker_var \"n\"\n").travels);
+	// Every row that moves or takes is known to the walk: none can be left out and not told.
+	for (const auto& call : PlayerCalls::CALLS) {
+		if ((call.kind != PlayerCalls::Kind::kMoves && call.kind != PlayerCalls::Kind::kTakes) || call.on == PlayerCalls::On::kFirst) {
+			continue;
+		}
+		const auto on = call.type == "ImageSpaceModifier" ? "::Black_var" : call.type == "InputEnableLayer" ? "::Layer_var" : "::temp0";
+		const auto first = call.when == PlayerCalls::When::kFalse ? "False" : "True";
+		const auto found = moves(call.global ? std::format("i 25 {} {} ::nonevar {}\n", call.type, call.name, first) : std::format("i 23 {} {} ::nonevar {}\n", call.name, on, first));
+		if (found == "-") {
+			Test::Fail(__FILE__, __LINE__, std::format("{}.{} is left out and not told", call.type, call.name));
+		}
+	}
+}
+
+TEST("quest classifier: the player is known as a parameter, as an inherited property of another name, and through their alias; someone it can't tell is said")
+{
+	const std::string move = "function - Send\nparam akWho actor\nlocal ::nonevar None\ni 23 MoveTo akWho ::nonevar ::Marker_var 0.0 0.0 0.0 True\n";
+	CHECK(JudgeCode("i 25 game GetPlayer ::temp0\ni 23 Send self ::nonevar ::temp0\n", move).travels);
+	const auto npc = JudgeCode("i 23 Send self ::nonevar Someone\n", move);
+	CHECK(!npc.travels);
+	CHECK(npc.unknown);  // whom a script variable holds, it can't tell once it is passed on
+	CHECK(JudgeCode("i 23 Inherited self ::nonevar\n").travels);
+	CHECK(JudgeCode("i 23 TryToMoveTo ::Alias_Player_var ::nonevar ::Marker_var\n").moves);
+	CHECK(!JudgeCode("i 23 MoveTo Someone ::nonevar ::Marker_var\n").travels);
+}
+
+TEST("quest classifier: a function called by its name and a timer's event are followed, an event sent makes the verdict unknown")
+{
+	const std::string fade = "function - Later\nlocal ::nonevar None\ni 25 game FadeOutGame ::nonevar True True 0.0 1.0 True\n";
+	CHECK(JudgeCode("i 23 CallFunctionNoWait self ::nonevar \"Later\" None\n", fade).moves);
+	const auto lost = JudgeCode("i 23 CallFunction self ::nonevar ::temp1 None\n", fade);
+	CHECK(lost.unknown);
+	const std::string timer = "function - OnTimer\nparam aiTimerID Int\nlocal ::temp1 Bool\nlocal ::nonevar None\ni 15 ::temp1 aiTimerID 7\ni 22 ::temp1 2\ni 25 game FadeOutGame ::nonevar True True 0.0 1.0 True\n";
+	CHECK(JudgeCode("i 23 StartTimer self ::nonevar 5.0 7\n", timer).moves);
+	CHECK(!JudgeCode("i 23 StartTimer self ::nonevar 5.0 8\n", timer).moves);
+	CHECK(JudgeCode("i 23 SendCustomEvent self ::nonevar \"Done\" None\n").unknown);
+}
+
+TEST("quest classifier: a load door is one by its record, whatever its property is called")
+{
+	auto shaped = Made(R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+fragment 07000800 10 MyFragments - Fragment_Stage_0010_Item_00
+)",
+		{ R"(script MyFragments Quest
+type ::WayOut_var objectreference
+function - Fragment_Stage_0010_Item_00
+local ::temp0 actor
+local ::temp1 Bool
+local ::nonevar None
+i 25 game GetPlayer ::temp0
+i 23 Activate ::WayOut_var ::temp1 ::temp0 False
+)" });
+	shaped.Read({ 0x07000800 });
+	{
+		Classifier classifier{ shaped.world };
+		CHECK(!classifier.Judge(0x07000800, 10).travels);
+	}
+	shaped.world.doors["MyFragments.WayOut"].push_back({ true, true, {} });
+	Classifier classifier{ shaped.world };
+	CHECK(classifier.Judge(0x07000800, 10).travels.value_or("").ends_with("the player through WayOut"));
 }
 
 TEST("quest classifier: a stage, a scene or a line that takes the player somewhere is told from one that only takes the controls or the screen")

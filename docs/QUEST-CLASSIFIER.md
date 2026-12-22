@@ -4,12 +4,14 @@ Some quest stages can't simply be repeated in the other player's game. One moves
 one waits before it goes on. For the base game and its story DLC, hand-checked tables say which stages do that
 (`src/game/StageRules.h`). A quest from a mod has no table. The classifier reads the quest itself and works the same facts out.
 
-**It is in shadow mode. It writes what it finds to the log and changes nothing in play.** It is off by default
-(`bQuestClassifierShadow`, or *[beta] Quest classifier* in the menu).
+**Two things use it.** The sharing of quest mods' stories acts on what it finds, for the quests of mods and of Vault-Tec Workshop
+(`bShareModQuests`, on by default, [MOD-QUEST-SHARING.md](MOD-QUEST-SHARING.md)). The game's own quests keep their hand tables. And
+a shadow mode writes every verdict to the log and changes nothing in play (`bQuestClassifierShadow`, or *[beta] Quest
+classifier* in the menu, off by default).
 
 ## What it does
 
-Once, at the first game loaded with the switch on (or at once with the dev command `questverdicts run`):
+In shadow mode, once, at the first game loaded with the switch on (or at once with the dev command `questverdicts run`):
 
 1. On the main thread it reads every quest from the game's memory: its stages, the script and function the game runs for
    each stage, what the scripts' properties hold, and every scene and dialogue line.
@@ -106,7 +108,8 @@ type "miscellaneous": there it lets in quests we refuse on purpose.
 
 A quest the rule lets in is a story. That does not make every stage of it safe to share. For those the steps below still hold.
 
-In shadow mode the log has one line for each (`would be shared: ...`), and judges their stages as if they were. Nothing is shared by it.
+In shadow mode the log has one line for each (`would be shared: ...`), and judges their stages as if they were. What is shared is decided by the plan
+of the sharing, with the same rule.
 
 ### America Rising 2
 
@@ -134,7 +137,7 @@ Each step waits for the one before it. Hand tables always win, and base-game que
    lines show what the mod needs.
 3. **Both games agree.** Log one number for each plugin's answers and compare the two games' logs. Not written yet. It passes when the two
    numbers are the same on both games for a whole session.
-4. **Share the stories filed under no type**, behind a switch of their own, off by default. Test: the opening of *America Rising 2* with two players, one of
+4. **Share the stories filed under no type.** Built, on by default, not yet tested with two real games. Test: the opening of *America Rising 2* with two players, one of
    them doing the talking. Both must see the same objectives up to the first stage that takes the controls. Vault 88's first quest is the same test without a mod.
 5. **Hostile factions, those every run makes.** The first to switch on, for mod quests only. It uses the hold the hand rows use, and a wrong
    one delays a stage and loses nothing. Test: a small test plugin of our own with one such stage, and *Echoes of the Past* stage 50, with two players.

@@ -1,6 +1,6 @@
 # 1091.plan: the rig recipe of the pull request "Share the stories of quest mods", its Vault 88 half. Run on the Intel PC:
 #     bash tools/rig/runplan.sh 1091
-# The plan turns bShareModQuests on by the dev command `stories on`, for that run of the host's game alone, and hosts again. Nothing
+# The plan turns bShareModQuests on, whatever the ini says, by the dev command `stories on`, for that run of the host's game alone, and hosts again. Nothing
 # is written, so there is nothing to put back.
 # Vault-Tec Workshop (DLCworkshop03.esm) in both games. Its first quest is DLC06MQ01: 100 the radio signal, 110 the vault on the
 # map, 125 and 130 the intercom's scene, 150 the end (it starts DLC06MQ02 at 50).

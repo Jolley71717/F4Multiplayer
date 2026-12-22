@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-// The stories of quest mods, shared (docs/MOD-QUEST-SHARING.md; bShareModQuests, the host's, off by default). The host's
+// The stories of quest mods, shared (docs/MOD-QUEST-SHARING.md; bShareModQuests, the host's, on by default). The host's
 // game makes a plan of them (QuestClassifierGame::MakePlan) and sends it; every other game checks each of its quests
 // against its own files (QuestClassifierGame::Fingerprints) and shares those that are the same. QuestSync asks here which
 // quests are shared and what a stage of one needs. A quest of the four masters is never in a plan: those go by the hand

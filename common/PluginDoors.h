@@ -405,7 +405,7 @@ namespace PluginDoors
 				});
 				for (const auto& script : scripts) {
 					for (const auto& p : script.properties) {
-						if (p.objects.empty() || !IsDoorName(p.name)) {
+						if (p.objects.empty()) {
 							continue;
 						}
 						Held held{ script.name, p.name };
@@ -579,7 +579,8 @@ namespace PluginDoors
 
 		std::vector<Door> doors;
 		for (auto& held : all) {
-			Door door{ held.script, held.property, held.told && !held.refs.empty(), false, std::move(held.scripts) };
+			Door door{ held.script, held.property,  // a door by its name, or by its record: a load door is one whatever the property is called
+				 held.told && !held.refs.empty(), false, std::move(held.scripts) };
 			for (const auto& key : held.refs) {
 				const auto ref = refs.find(key);
 				const auto base = ref == refs.end() || !ref->second.base ? bases.end() : bases.find(*ref->second.base);
@@ -593,6 +594,9 @@ namespace PluginDoors
 				if (base != bases.end()) {
 					door.scripts.insert(door.scripts.end(), base->second.begin(), base->second.end());
 				}
+			}
+			if (!door.teleports && !IsDoorName(held.property)) {
+				continue;  // not called a door, and it leads nowhere
 			}
 			std::erase(door.scripts, std::string{});
 			std::ranges::sort(door.scripts);
