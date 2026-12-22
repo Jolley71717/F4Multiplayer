@@ -4606,7 +4606,12 @@ teleport to that friend is on its way (Party::TeleportingTo: their cell loading)
 the offer's 90 s count only time it was judged: a loading screen (the queue paused: a gap of more than 2 s between two
 judgements) or the teleport's flight doesn't eat them. A friend who leaves ends the offer (the log says so). Not taken up in 90 s, it goes as before: skipped, or, for a bridge (a stage nothing else would
 make, MQ206's), the 10 s warning and then set anyway. Only a live stage is offered: one caught up from the session (a
-joiner, a load) never is, nor one from a friend not known to this game, nor while this game is in the opening. The
+joiner, a load) never is, nor one from a friend not known to this game, nor while this game is in the opening. A stage is
+live for 30 s after it came, and one that moves the player stays live for as long as it waits to be judged here
+(HeldMoves.h: a menu, a loading screen, a memory, the opening, a trap's cell, a faction near, a lock's release still to
+come). That ends once the friend has gone on from where the move took them (another interior or worldspace, or 10240 units
+off outside; that place is where they are 30 s after the stage came) or has left: the script would take the player back to
+a step the friend is done with. There is no time limit beside that, and a load, a rejoin or the session's end forgets it. The
 teleport's own refusals stand (a conversation, a scene, furniture, Survival, a place this game lacks): when one holds at
 the offer, the HUD says so on the next line, and the key works once it no longer holds, within the 90 s.
 

@@ -15,6 +15,7 @@
 #include "game/Encounters.h"
 #include "game/FadeWatch.h"
 #include "game/GameStop.h"
+#include "game/HeldMoves.h"
 #include "game/HostRules.h"
 #include "game/HostileHold.h"
 #include "game/Hud.h"
@@ -274,6 +275,8 @@ namespace QuestSync
 		};
 		// Polls are POLL_INTERVAL apart: a longer gap between two judgements of an offer is time the queue was paused.
 		constexpr auto OFFER_GAP = 2s;
+		// Friends' live stages still to be judged here: one that moves the player stays live while it waits (HeldMoves.h).
+		HeldMoves::Book                                  heldMoves;
 		std::unordered_map<std::uint64_t, Offer>         offers;
 		// Friends' stages that turn a faction on the player (StageRules::HOSTILE), waiting here while any of that faction is near
 		// (HostileHold): how long each has waited, in play, and when the log says so again.
@@ -427,6 +430,48 @@ namespace QuestSync
 		{
 			const auto file = a_quest ? a_quest->GetFile(0) : nullptr;
 			return file ? StageRules::FileOf(file->GetFilename()) : std::nullopt;
+		}
+
+		// Whether a friend's stage moves the player if it is set now, by its row or by a start-up stage's of the quest it would
+		// start here (as SetHere judges it).
+		bool MovesPlayer(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			const auto file = FileOf(quest);
+			if (!file) {
+				return false;
+			}
+			const auto startUps = (quest->data.flags & QUEST_RUNNING) ? std::vector<std::uint16_t>{} : QuestStageLayout::StartUps(quest);
+			const auto rule = StageRules::Starting(*file, a_quest & 0x00FFFFFF, a_stage, startUps);
+			return rule && (rule->flags & StageRules::kMoves);
+		}
+
+		// Where a friend is, as they last said (HeldMoves).
+		HeldMoves::Friend FriendAt(std::uint32_t a_id)
+		{
+			const auto state = RemotePlayers::Silent(a_id) ? std::nullopt : RemotePlayers::LastStateOf(a_id);
+			return { RemotePlayers::Has(a_id), state ? std::optional{ HeldMoves::Place{ state->cell, state->worldspace, state->x, state->y } } : std::nullopt };
+		}
+
+		// Friends' live stages that move the player and still wait here stay live (HeldMoves.h). Before anything ages liveAt.
+		void KeepHeldMovesLive(Clock::time_point a_now)
+		{
+			const auto questOf = [](std::uint64_t a_key) { return static_cast<std::uint32_t>(a_key >> 16); };
+			const auto stageOf = [](std::uint64_t a_key) { return static_cast<std::uint16_t>(a_key & 0xFFFF); };
+			heldMoves.Tick(
+				a_now, [&](std::uint64_t a_key) { return waiting.Contains(questOf(a_key), stageOf(a_key)); }, FriendAt,
+				[&](std::uint64_t a_key, std::uint32_t a_playerId) {
+					if (MovesPlayer(questOf(a_key), stageOf(a_key))) {
+						liveAt[a_key] = Live{ a_now, a_playerId };
+					}
+				},
+				[&](std::uint64_t a_key, std::uint32_t a_playerId) {
+					if (MovesPlayer(questOf(a_key), stageOf(a_key))) {
+						liveAt[a_key] = Live{ a_now - LIVE_FOR, a_playerId };  // as old as one caught up, from this poll on
+						REX::INFO("QuestSync: {:08X} stage {} moves the player and still waits here, but player {} has {}: no offer to follow them", questOf(a_key), stageOf(a_key),
+							a_playerId, RemotePlayers::Has(a_playerId) ? "gone on from where it took them" : "left the session");
+					}
+				});
 		}
 
 		// A quest of StageRules::CHAIN_STARTS counts as started here (SessionStarted): its way in done here (this player went
@@ -2736,6 +2781,7 @@ namespace QuestSync
 				// as behind its warning (MQ206's 1000 offered, the MQ207 it starts must not run here first).
 				if (offer == offers.end()) {
 					offers[Key(a_quest, a_stage)] = Offer{ a_now, friendId, a_now };
+					heldMoves.Offered(Key(a_quest, a_stage));
 					const auto blocked = Party::OfferFollow(friendId);
 					const bool fight = rule && (rule->flags & StageRules::kHostile);
 					// A name in brackets is the editor's, never shown in the Pip-Boy ("[DN070 - Jamaica Plain]"): "a quest" then.
@@ -3656,6 +3702,7 @@ namespace QuestSync
 		if (a_live) {
 			liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ Clock::now(), a_stage.playerId };
 			cameLive.insert(Key(a_stage.quest, a_stage.stage));
+			heldMoves.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId, Clock::now());
 		}
 		// What came with it, kept until it is set (SetHere writes them first) or skipped.
 		if (!a_stage.globals.empty()) {
@@ -3750,6 +3797,7 @@ namespace QuestSync
 		if (a_inSession || locked) {
 			busy = PlayerBusy(now);
 			combatHold = CombatHold(now);
+			KeepHeldMovesLive(now);
 			std::erase_if(liveAt, [&](const auto& a_entry) { return now - a_entry.second.at >= LIVE_FOR; });
 			// Offers whose stage was never judged again (its quest went away): long out of date.
 			std::erase_if(offers, [&](const auto& a_entry) { return now - a_entry.second.seen >= 5min; });
@@ -4120,6 +4168,7 @@ namespace QuestSync
 		waited.clear();
 		liveAt.clear();
 		offers.clear();
+		heldMoves.Clear();
 		hostileWaits.Clear();
 		ownHolds.Clear();
 		ownFriends.clear();
@@ -4195,6 +4244,7 @@ namespace QuestSync
 		liveAt.clear();
 		cameLive.clear();
 		offers.clear();
+		heldMoves.Clear();
 		caughtUpNames.clear();
 		warnedAt.reset();
 		sceneHold.Clear();
