@@ -206,15 +206,26 @@ namespace StageLog
 	class PlayedBack
 	{
 	public:
-		// A friend's live report, in the order they come.
+		static constexpr std::size_t MAX_KEPT = 4096;  // of each: more are not remembered, and their lower stages are passed as before
+
+		// A friend's live report, in the order they come. Player 0 is nobody: a stage a game did earlier and tells now (a host's
+		// catch-up, a quest's early stages), which says nothing of the order it was played in.
 		void Report(std::uint32_t a_player, std::uint32_t a_quest, std::uint16_t a_stage)
 		{
-			const auto [highest, first] = reported.try_emplace({ a_player, a_quest }, a_stage);
-			if (first) {
+			if (a_player == 0) {
+				return;
+			}
+			const auto highest = reported.find({ a_player, a_quest });
+			if (highest == reported.end()) {
+				if (reported.size() < MAX_KEPT) {
+					reported.emplace(std::pair{ a_player, a_quest }, a_stage);
+				}
 				return;
 			}
 			if (a_stage < highest->second) {
-				after[{ a_quest, a_stage }] = highest->second;
+				if (after.size() < MAX_KEPT || after.contains({ a_quest, a_stage })) {
+					after[{ a_quest, a_stage }] = highest->second;
+				}
 			} else {
 				highest->second = a_stage;
 			}
@@ -225,6 +236,7 @@ namespace StageLog
 			const auto it = after.find({ a_quest, a_stage });
 			return it != after.end() && a_current <= it->second;
 		}
+		[[nodiscard]] std::size_t Size() const { return reported.size() + after.size(); }
 		void Clear()
 		{
 			reported.clear();

@@ -1578,6 +1578,29 @@ TEST("stage log: a stage a player reports below one they reported before comes a
 	back.Report(1, SIDE, 40);  // on again
 	back.Report(1, SIDE, 35);
 	CHECK(back.ComesAfter(SIDE, 35, 40));
+	back.Report(0, SIDE, 40);  // nobody's: told late, not just done
+	back.Report(0, SIDE, 25);
+	CHECK(!back.ComesAfter(SIDE, 25, 30));
 	back.Clear();
 	CHECK(!back.ComesAfter(SIDE, 35, 40));
+}
+
+TEST("stage log: what friends report can't grow the lower stages' tables past their bound, and what is in them goes on working")
+{
+	StageLog::PlayedBack back;
+	back.Report(1, SIDE, 30);
+	for (std::uint32_t quest = 1; quest <= StageLog::PlayedBack::MAX_KEPT + 10; ++quest) {
+		back.Report(2, 0x01000000 + quest, 30);
+	}
+	CHECK(back.Size() == StageLog::PlayedBack::MAX_KEPT);
+	back.Report(2, 0x01000000 + StageLog::PlayedBack::MAX_KEPT + 10, 20);  // not remembered: passed as before
+	CHECK(!back.ComesAfter(0x01000000 + StageLog::PlayedBack::MAX_KEPT + 10, 20, 30));
+	back.Report(1, SIDE, 20);
+	CHECK(back.ComesAfter(SIDE, 20, 30));
+	for (std::uint32_t stage = 0; stage < StageLog::PlayedBack::MAX_KEPT + 10; ++stage) {
+		back.Report(3, MQ102, static_cast<std::uint16_t>(60000));
+		back.Report(1, SIDE, static_cast<std::uint16_t>(50000));
+		back.Report(1, SIDE, static_cast<std::uint16_t>(stage + 100));
+	}
+	CHECK(back.Size() <= 2 * StageLog::PlayedBack::MAX_KEPT);
 }

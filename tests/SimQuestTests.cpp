@@ -3021,3 +3021,41 @@ TEST("sim quests: a lower stage a player did after a higher one is done in the o
 	CHECK(host.Quests().WaitingCount() == 0);
 	CHECK(carol.Quests().WaitingCount() == 0);
 }
+
+TEST("sim quests: a quest's early stages, told as the host starts it, are never taken for steps done after the one that started it")
+{
+	// Holds with only the stages of the last minute told, and with all of them (StageLog::HostStarts).
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	auto quest = NotStarted({ 5, 10, 20, 30, 40 });
+	quest.running = true;
+	quest.quiet = { 5, 10, 20 };
+	host.GiveQuest(SIDE2, quest);
+	bob.GiveQuest(SIDE2, quest);
+	carol.GiveQuest(SIDE2, quest);
+	carol.Stage(SIDE2, 30);  // Carol's own save is there already, without the early ones
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	Settled(s);
+
+	host.Stage(SIDE2, 5);
+	host.Stage(SIDE2, 10);
+	s.PlayFor(90s);
+	host.Stage(SIDE2, 20);
+	s.PlayFor(5s);
+	host.Stage(SIDE2, 30);
+	s.PlayFor(20s);
+	const auto order = Order(bob, SIDE2);
+	CHECK(std::ranges::is_sorted(order));
+	CHECK((!order.empty() && order.back() == 30));
+	CHECK((Order(carol, SIDE2) == std::vector<std::uint16_t>{ 30 }));  // past them: not run after her 30
+
+	host.Stage(SIDE2, 40);
+	s.PlayFor(10s);
+	CHECK(bob.Quests().Has(SIDE2, 40));
+	CHECK((Order(carol, SIDE2) == std::vector<std::uint16_t>{ 30, 40 }));
+}
