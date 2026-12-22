@@ -1,8 +1,3 @@
-			// One a friend has too is answered: the script's. Nothing else in doubt, the rest needn't wait.
-			std::erase_if(quest.held, [&](const Held& a_held) { return !a_held.own && quest.told.contains(a_held.stage); });
- || (a_now < quest.due && std::ranges::any_of(quest.held, [](const Held& a_held) { return !a_held.own; }))) {
-				return {};
-			}
 #pragma once
 
 #include <algorithm>
@@ -251,7 +246,10 @@ namespace StageLog
 			if (!a_fresh.empty() && a_reaction) {
 				quest.due = a_now + ANSWER;
 			}
-			if (a_reaction || a_now < quest.due) {
+			// One a friend has too is answered: it is the script's. With nothing else in doubt, the rest needn't wait.
+			std::erase_if(quest.held, [&](const Held& a_held) { return !a_held.own && quest.told.contains(a_held.stage); });
+			const bool doubt = std::ranges::any_of(quest.held, [](const Held& a_held) { return !a_held.own; });
+			if (a_reaction || (doubt && a_now < quest.due)) {
 				return {};
 			}
 			Stages out;
