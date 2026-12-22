@@ -1085,9 +1085,9 @@ namespace QuestClassifier
 			return std::nullopt;
 		}
 
-		// The function a call by name runs (CallFunction("Name", ...)): a string is held as its hash, so it is looked for
-		// among the functions of the type and its parents.
-		const Function* ByHash(std::string a_type, const std::string& a_hash, std::string& a_name)
+		// The function a call by name runs (CallFunction("Name", ...)), looked for among the functions of the type and its
+		// parents: a script read from the game holds the string whole, the facts file as its hash.
+		const Function* ByHash(std::string a_type, const std::string& a_quoted, std::string& a_name)
 		{
 			for (std::size_t up = 0; !a_type.empty() && up < kParents; ++up) {
 				const auto* s = world.ScriptOf(a_type);
@@ -1095,7 +1095,8 @@ namespace QuestClassifier
 					return nullptr;
 				}
 				for (const auto& [name, function] : s->first) {
-					if (QuestFacts::HashString("\"" + name + "\"") == a_hash) {
+					const auto quoted = "\"" + name + "\"";
+					if (Is(quoted, a_quoted) || QuestFacts::HashString(quoted) == a_quoted) {
 						a_name = name;
 						return function;
 					}
