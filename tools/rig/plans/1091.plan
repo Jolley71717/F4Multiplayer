@@ -30,7 +30,7 @@ waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins
 log QUEST host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ01'
 log NEXT host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ02'
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
-expect vm none 'StoryShare: [0-9A-F]{8} of DLCworkshop03.esm differs here' -- the same files, the same fingerprints
+expect vm none 'StoryShare: [0-9A-F]{8} .* of DLCworkshop03.esm isn.t shared' -- the same files, the same fingerprints
 expect host none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is in it
 dc vm net status
 expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0'

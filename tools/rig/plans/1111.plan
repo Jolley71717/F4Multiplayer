@@ -1,0 +1,72 @@
+# 1111.plan: the rig recipe of the pull request "Quest mods' random picks handed over". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1111
+# Vault-Tec Workshop (DLCworkshop03.esm) in both games. Its DLC06MQ04 finds three of its aliases near the player, so each game
+# would find its own: the host's are handed over, and a friend who isn't in the vault gets the quest when they come there.
+# The setting goes on by the dev command `stories on`, for that run of the host's game alone. Nothing is written.
+# Set-up by console, said so: both players are placed on the vault's marker (001BE4 of DLCworkshop03.esm), and the host's console
+# starts the quest and sets its stages. The vault's story before it isn't played.
+# Not covered: a third player (the rig has two games; tools/fastlane/vault88.lane and ar2.lane do that with bots), and a job that
+# runs again (tests/ModJobTests.cpp).
+
+title  the fourth quest of Vault 88 runs with the picks of the host in both games, once the friend is in the vault
+pr     1111
+cell   SanctuaryExt
+restore latest
+timeline both 'StoryShare|StoryHandOver|DLC06MQ04'
+
+# ---- 1. the plan, as in 1091.plan ------------------------------------------------------------------------------------------
+step plan
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect vm none 'StoryShare: [0-9A-F]{8} .* of DLCworkshop03.esm isn.t shared' -- the same files, the same fingerprints
+log QUEST host 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ04'
+log PLUG host 'StoryShare: shares ([0-9A-F]{2})[0-9A-F]{6} DLCworkshop03.esm [0-9A-F]+ .DLC06MQ04'
+
+# ---- 2. the host starts it in the vault while the friend is in Diamond City ------------------------------------------------
+step away
+need vm 'quests edid:DLC06MQ04' 'running=false' -- the quest hasn't begun in the rig's save
+coc vm DmndValentines01
+dc host console player.moveto ${PLUG}001BE4 -- console set-up
+wait 20
+dc host console startquest DLC06MQ04 -- console set-up
+wait 5
+dc host console setstage DLC06MQ04 50 -- console set-up
+waitfor host 'StoryHandOver: $QUEST .* runs here: its [1-9][0-9]* picks told' 30
+waitfor vm 'StoryHandOver: $QUEST .* starts once its places and people are loaded here' 60
+dc vm quests edid:DLC06MQ04
+expect reply 'running=false' -- it hasn't begun with picks of the friend's own
+
+# ---- 3. the friend comes to the vault: the quest begins with the host's picks, and the stage kept is set -------------------
+step there
+dc vm console player.moveto ${PLUG}001BE4 -- console set-up
+waitfor vm 'StoryHandOver: $QUEST .* started here with everybody.s picks' 90
+wait 15
+dc vm stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- the stage reached while the friend was away
+expect vm none 'StoryHandOver: $QUEST .* runs here with another pick'
+dc host aliases $QUEST -- the two lists, for the reader
+dc vm aliases $QUEST
+
+# ---- 4. joined again, the friend keeps the same run ------------------------------------------------------------------------
+step rejoin
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin -- joined again
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+wait 15
+expect vm none 'StoryHandOver: $QUEST .* runs here with another pick'
+dc vm stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )'
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------
+final
+expect vm none 'StoryHandOver: $QUEST .* isn.t started here'

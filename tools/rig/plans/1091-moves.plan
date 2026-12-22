@@ -28,7 +28,7 @@ waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins
 expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestStory'
 expect host has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestChoice'
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
-expect vm none 'StoryShare: [0-9A-F]{8} of F4MPTest.esp differs here'
+expect vm none 'StoryShare: [0-9A-F]{8} .* of F4MPTest.esp isn.t shared'
 
 step near
 dc host console setstage F4MPTestStory 10
