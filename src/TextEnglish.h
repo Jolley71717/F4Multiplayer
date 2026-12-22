@@ -243,7 +243,7 @@ namespace Text
 		{ "story.wait_talking", "Your friends' mission moves on: you join them once this conversation is over" },
 		{ "story.wait_seated", "Your friends' mission moves on: get up to join them, or it takes you along in 30 s" },
 		{ "story.wait_menu", "Your friends' mission moves on: close the menu to join them" },
-		{ "story.unread", "{quest}: part of it could not be read, so its moves and screen effects are left out as you catch up" },
+		{ "story.unread", "Quests that could not be read in full: {n}. Their moves and screen effects are left out as you catch up" },
 		{ "story.host_shares", "Stories of quest mods shared with your friends: {n}" },
 		{ "story.shares", "Stories of quest mods you share with the host: {n}" },
 		{ "story.differs", "{mod} differs from the host's. Not shared with you: {quests}" },

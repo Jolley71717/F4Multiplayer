@@ -739,9 +739,14 @@ TEST("quest classifier: what the hooks leave out of a caught-up stage the classi
 	CHECK(moves("i 23 Apply Someone ::nonevar 1.0\n") == "-");                        // some other script's Apply
 	CHECK(!JudgeCode(player + "i 23 SnapIntoInteraction ::temp0 ::temp1 ::Marker_var\n").travels);  // a seat beside them: nobody else is brought
 	CHECK(JudgeCode(player + "i 23 MoveToNode ::temp0 ::nonevar ::Marker_var \"n\"\n").travels);
+	CHECK(moves("i 23 PopTo ::Black_var ::nonevar ::Clear_var 1.0\n") == "-");  // takes its own off: the call that put it on is told
+	CHECK(moves("i 23 DisablePlayerControls ::Layer_var ::nonevar False False False False False False False False False False False\n") == "-");
+	CHECK(moves("i 23 DisablePlayerControls ::Layer_var ::nonevar False True False False False False False False False False False\n") != "-");
+	CHECK(moves("i 23 EnablePlayerControls ::Layer_var ::nonevar True True\n") == "-");
+	CHECK(moves("i 25 game FadeOutGame ::nonevar False True 0.0 1.0 False\n") == "-");
 	// Every row that moves or takes is known to the walk: none can be left out and not told.
 	for (const auto& call : PlayerCalls::CALLS) {
-		if ((call.kind != PlayerCalls::Kind::kMoves && call.kind != PlayerCalls::Kind::kTakes) || call.on == PlayerCalls::On::kFirst) {
+		if ((call.kind != PlayerCalls::Kind::kMoves && call.kind != PlayerCalls::Kind::kTakes) || call.on == PlayerCalls::On::kFirst || call.back == PlayerCalls::GivesBack::kItself) {
 			continue;
 		}
 		const auto on = call.type == "ImageSpaceModifier" ? "::Black_var" : call.type == "InputEnableLayer" ? "::Layer_var" : "::temp0";

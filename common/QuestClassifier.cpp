@@ -1056,9 +1056,14 @@ namespace QuestClassifier
 						return "TryToMoveTo " + Bare(first);
 					}
 					const auto* call = PlayerCalls::Find(name, global);
-					if (call && (call->kind == Kind::kMoves || call->kind == Kind::kTakes) && (!a_travels || call->travels) && call->on != On::kFirst) {
+					if (call && call->back != GivesBack::kItself && (call->kind == Kind::kMoves || call->kind == Kind::kTakes) && (!a_travels || call->travels) && call->on != On::kFirst) {
 						const bool typed = global ? Is(a[0], call->type) : call->on == On::kSelf || Is(TypeOf(f, a[1]).value_or(""), call->type);
-						const bool counts = call->when == When::kAlways || (call->when == When::kTrue ? !Is(first, "False") : !first.empty() && !Is(first, "True"));
+						std::vector<std::optional<bool>> args;
+						for (std::size_t k = 3; k < a.size(); ++k) {
+							const auto v = given(a[k]);
+							args.push_back(Is(v, "True") ? std::optional{ true } : Is(v, "False") ? std::optional{ false } : std::nullopt);
+						}
+						const bool counts = PlayerCalls::Counts(*call, args);
 						const auto who = call->on == On::kSelf ? holders.Of(a[1]) : Who::kPlayer;
 						if (typed && counts && who == Who::kPlayer) {
 							return std::string{ call->name } + (first.empty() ? "" : " " + Bare(first));

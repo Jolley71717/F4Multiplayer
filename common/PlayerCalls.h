@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -30,12 +31,22 @@ namespace PlayerCalls
 		kAny,    // whatever it is called on
 	};
 
-	// What its first argument must be for it to count.
+	// What its arguments must be for it to count: a call that gives back what another took is never left out, nor told as a
+	// move. Left out, it would keep a player's screen or controls taken by something that wasn't left out.
 	enum class When : std::uint8_t
 	{
 		kAlways,
-		kTrue,   // or left out where the script's own default is true
-		kFalse,
+		kTrue,     // the first, or left out where the script's own default is true
+		kFalse,    // the first
+		kAnyTrue,  // DisablePlayerControls: each true takes something, each false leaves it as it is (+112D330, ID 2252674)
+	};
+
+	// What a call gives back as it takes: done all the same when the call is left out.
+	enum class GivesBack : std::uint8_t
+	{
+		kNothing,
+		kItself,     // PopTo takes its own effect off before it puts the other on (+11465F0, ID 2253148). Told as no move: what it takes off was one
+		kCrossFade,  // ApplyCrossFade takes the last one's place
 	};
 
 	struct Call
@@ -46,13 +57,29 @@ namespace PlayerCalls
 		On               on = On::kSelf;
 		When             when = When::kAlways;
 		bool             travels = false;  // far enough for the others to be brought along (a scene's or a line's)
+		GivesBack        back = GivesBack::kNothing;
 	};
+
+	// Whether a call with these arguments counts. One that isn't known (none) may be either.
+	constexpr bool Counts(const Call& a_call, std::span<const std::optional<bool>> a_args)
+	{
+		switch (a_call.when) {
+		case When::kTrue:
+			return a_args.empty() || a_args[0].value_or(true);
+		case When::kFalse:
+			return !a_args.empty() && !a_args[0].value_or(false);
+		case When::kAnyTrue:
+			return a_args.empty() || std::ranges::any_of(a_args, [](const auto& a) { return a.value_or(true); });
+		default:
+			return true;
+		}
+	}
 
 	inline constexpr std::array CALLS{
 		Call{ "ObjectReference", "MoveTo", false, Kind::kMoves, On::kSelf, When::kAlways, true },
 		Call{ "Game", "FastTravel", true, Kind::kMoves, On::kAll, When::kAlways, true },
 		Call{ "Game", "FadeOutGame", true, Kind::kTakes, On::kAll, When::kTrue },
-		Call{ "InputEnableLayer", "DisablePlayerControls", false, Kind::kTakes, On::kAll },
+		Call{ "InputEnableLayer", "DisablePlayerControls", false, Kind::kTakes, On::kAll, When::kAnyTrue },
 		Call{ "ObjectReference", "MoveToNode", false, Kind::kMoves, On::kSelf, When::kAlways, true },
 		Call{ "ObjectReference", "MoveToMyEditorLocation", false, Kind::kMoves, On::kSelf, When::kAlways, true },
 		Call{ "ObjectReference", "MoveToNearestNavmeshLocation" },
@@ -66,8 +93,8 @@ namespace PlayerCalls
 		Call{ "Game", "SetPlayerAIDriven", true, Kind::kTakes, On::kAll, When::kTrue },
 		Call{ "Actor", "SetRestrained", false, Kind::kTakes, On::kSelf, When::kTrue },
 		Call{ "ImageSpaceModifier", "Apply", false, Kind::kTakes, On::kAll },
-		Call{ "ImageSpaceModifier", "ApplyCrossFade", false, Kind::kTakes, On::kAll },
-		Call{ "ImageSpaceModifier", "PopTo", false, Kind::kTakes, On::kAll },
+		Call{ "ImageSpaceModifier", "ApplyCrossFade", false, Kind::kTakes, On::kAll, When::kAlways, false, GivesBack::kCrossFade },
+		Call{ "ImageSpaceModifier", "PopTo", false, Kind::kTakes, On::kAll, When::kAlways, false, GivesBack::kItself },
 		Call{ "ObjectReference", "RemoveItem", false, Kind::kGives },
 		Call{ "ObjectReference", "Is3DLoaded", false, Kind::kAsks, On::kAny },
 		Call{ "ObjectReference", "WaitFor3DLoad", false, Kind::kAsks, On::kAny },

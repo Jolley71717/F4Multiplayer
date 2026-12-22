@@ -2427,7 +2427,7 @@ namespace QuestSync
 			bool              live = false;
 		};
 		std::map<std::uint64_t, StorySet> storySet;     // a plan's stages set here, whose scripts may still run (Game::Runs)
-		std::set<std::uint32_t>           unreadSaid;   // quests the player was told of (story.unread)
+		StoryRules::Unread                unread;       // the quests of this catch-up the player is told of (story.unread)
 		constexpr auto                    LIVE_SCRIPT = 15s;  // a live stage's next one was set by its doer in their own time
 
 		// A friend's stage of a quest mod's story, by the host's plan (StoryRules::Judge): none when it is to be set now, as any
@@ -2462,8 +2462,8 @@ namespace QuestSync
 				}
 				if (care.flags & Protocol::StoryStage::kUnreadable) {
 					a_note += " (the host's game couldn't read all it does)";
-					if (a_stays && unreadSaid.insert(id).second) {
-						Hud::Notify(Text::Format("story.unread", { { "quest", ShownName(a_quest, name) } }));
+					if (a_stays) {
+						unread.Add(id, a_now);
 					}
 				}
 				return std::nullopt;
@@ -3963,6 +3963,9 @@ namespace QuestSync
 			const bool paused = Paused();
 			CheckReleased(a_inSession);
 			hostileWaits.Tick(now, paused);
+			if (const auto quests = unread.Due(waiting.Size() != 0, now)) {
+				Hud::Notify(Text::Format("story.unread", { { "n", *quests } }));
+			}
 			ownHolds.Tick(now, paused);
 			// A quest asked for in a skipped mover's place: a pause is not play, so its time starts again after one.
 			if (paused) {
@@ -4363,7 +4366,7 @@ namespace QuestSync
 		storyRunsOn.clear();
 		storyStays.clear();
 		storySet.clear();
-		unreadSaid.clear();
+		unread.Clear();
 		carriedValues.clear();  // with the waiting stages they came with (a lock's quests carry none)
 		carryWaitLogged.clear();
 		RadiantSync::OnSessionEnded();  // the radiants go on, each player's own
@@ -4403,6 +4406,7 @@ namespace QuestSync
 		waiting.Clear();
 		waited.clear();
 		liveAt.Clear();
+		unread.Clear();
 		cameLive.clear();
 		offers.clear();
 		caughtUpNames.clear();

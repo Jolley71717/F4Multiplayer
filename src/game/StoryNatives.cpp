@@ -213,10 +213,30 @@ namespace StoryNatives
 			if (a_call.kind == Kind::kGives) {
 				return first && FormOf(*first) == CAPS;
 			}
-			if (a_call.when != PlayerCalls::When::kAlways) {
-				return first && first->is<bool>() && RE::BSScript::get<bool>(*first) == (a_call.when == PlayerCalls::When::kTrue);
+			if (a_call.when == PlayerCalls::When::kAlways) {
+				return true;
 			}
-			return true;
+			std::vector<std::optional<bool>> args;
+			for (std::uint32_t k = 0; k < a_frame.size; ++k) {
+				const auto& arg = a_frame.GetStackFrameVariable(k, a_frame.GetPageForFrame());
+				if (arg.is<bool>()) {
+					args.push_back(RE::BSScript::get<bool>(arg));
+				}
+			}
+			return !args.empty() && PlayerCalls::Counts(a_call, args);
+		}
+
+		// A call left out that takes something off the screen as it puts something else on: that half is done.
+		void GiveBack(const PlayerCalls::Call& a_call, const RE::BSScript::Variable& a_self)
+		{
+			if (a_call.back == PlayerCalls::GivesBack::kItself) {
+				if (const auto form = RE::TESForm::GetFormByID(FormOf(a_self)); form && form->GetFormType() == RE::ENUM_FORM_ID::kIMAD) {
+					RE::ImageSpaceModifierInstanceForm::Stop(reinterpret_cast<RE::TESImageSpaceModifier*>(form));  // as PopTo's own first call
+				}
+			} else if (a_call.back == PlayerCalls::GivesBack::kCrossFade) {
+				static REL::Relocation<void (*)(float)> removeCrossFade{ REL::ID{ 2199915 } };  // +4AD6C0, what ImageSpaceModifier.RemoveCrossFade calls
+				removeCrossFade(0.0f);
+			}
 		}
 
 		struct Flags
@@ -339,6 +359,7 @@ namespace StoryNatives
 				}
 				const auto caller = CallerOf(a_frame);
 				if (Judge(CALL, caller)) {
+					GiveBack(CALL, a_self);
 					return Answer(a_this, a_vm, a_stackId, a_ret);
 				}
 				if constexpr (CALL.type == "InputEnableLayer") {
@@ -497,7 +518,8 @@ namespace StoryNatives
 			functions[k] = Find(NativeAt(k));
 			if (!functions[k] && Needed(k)) {
 				if (watching.exchange(false) || !std::exchange(said, true)) {
-					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", NativeAt(k).type, NativeAt(k).name);
+					const auto script = NativeAt(k).type, function = NativeAt(k).name;
+					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", script, function);
 				}
 				return;
 			}
