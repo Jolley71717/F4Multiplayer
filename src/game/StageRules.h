@@ -10379,6 +10379,7 @@ namespace StageRules
 		bool                           sharedStory = false;   // the host shares the main story and the factions'
 		bool                           live = false;          // it just happened in a friend's game (not caught up from the session)
 		bool                           nearFriend = false;    // the friend who did it is close by
+		bool                           besideDoer = false;    // a kHostile stage that came live, however long ago: the friend who did it is close by now, and up (TalkFight::Doers)
 		bool                           factionNear = false;   // a kHostile stage: one of the faction it turns on the player is near (HostileHold)
 		bool                           held = false;          // caught-up stages wait now (the player is fighting; capped, QuestSync's MAX_COMBAT_HOLD)
 		bool                           releaseComing = true;  // a stage that takes the controls away: the one that gives them back is coming too
@@ -10448,7 +10449,11 @@ namespace StageRules
 		if (a_now.trapped) {
 			return Verdict::kTrapWaits;
 		}
-		const bool withFriend = a_now.live && a_now.nearFriend;
+		// A stage that turns people on the player and waited here (a talk, its people near) goes by where the friend who did
+		// it is now, not by how long ago it came: beside them it is set, in the same fight, as a live one is. Not one that
+		// moves the player: that goes by LIVE_FOR and its offer.
+		const bool besideDoer = (flags & kHostile) && !(flags & kMoves) && a_now.besideDoer;
+		const bool withFriend = (a_now.live && a_now.nearFriend) || besideDoer;
 		if ((flags & kHostile) && a_now.factionNear && !withFriend) {
 			return Verdict::kHostileWaits;
 		}
@@ -10460,6 +10465,9 @@ namespace StageRules
 		}
 		// What gives the player back what a stage took here: never skipped, offered or held for a fight they can't join.
 		if (a_now.gives) {
+			return Verdict::kSet;
+		}
+		if (besideDoer) {
 			return Verdict::kSet;
 		}
 		const bool offerOpen = a_now.offered && *a_now.offered < OFFER_FOR;
