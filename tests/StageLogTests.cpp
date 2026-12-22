@@ -1569,13 +1569,14 @@ TEST("stage log: a stage done moments after a friend's is held, and reported onl
 {
 	const auto start = StageLog::Clock::time_point{} + std::chrono::hours(1);
 	const auto later = start + StageLog::QuickSteps::ANSWER;
-	const auto run = [&](auto&& a_before, auto&& a_after) {
+	// a_held: in doubt at first. One a friend has already is answered at once.
+	const auto run = [&](auto&& a_before, auto&& a_after, bool a_held = true) {
 		StageLog::QuickSteps steps;
 		steps.Told(SIDE, 10);
 		steps.Set(SIDE, 10);
 		a_before(steps);
 		CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
-		CHECK(steps.Has(SIDE));
+		CHECK(steps.Has(SIDE) == a_held);
 		a_after(steps);
 		CHECK(steps.Step(SIDE, {}, false, later - std::chrono::seconds(1)).empty());
 		CHECK(steps.Step(SIDE, {}, true, later).empty());  // another friend's stage was just set: later
@@ -1586,7 +1587,7 @@ TEST("stage log: a stage done moments after a friend's is held, and reported onl
 	const auto nothing = [](StageLog::QuickSteps&) {};
 	CHECK((run(nothing, nothing) == StageLog::Stages{ 20 }));                                                    // the player's own
 	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }).empty());                  // the friend's script set it too
-	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }, nothing).empty());                  // ... or the session's list had it
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }, nothing, false).empty());                  // ... or the session's list had it
 	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 15); }).empty());                  // the friend's script went another way
 	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.SceneSeen(SIDE); }, nothing).empty());                 // this game's copy of a scene
 	CHECK((run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(MQ102, 20); }) == StageLog::Stages{ 20 }));  // another quest's says nothing
