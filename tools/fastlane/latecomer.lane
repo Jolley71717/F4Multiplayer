@@ -51,16 +51,16 @@ dev console coc DmndValentines01
 wait 12
 dev net leave -- away again: a stage with three entries, of which the game refuses the first and the last
 wait 5
-bot ned --quest $STORY:92
+bot ned --quest $STORY:96
 wait 10
 bot ola --quest $STORY:97
 wait 10
 dev net connect 127.0.0.1:$PORT
-wait until game 'entry 2 of [0-9A-F]{8} stage 92 is done, and another.s script still runs, kept off our player' 90 -- the last one's end says nothing of the second
-wait until game 'the script of [0-9A-F]{8} stage 92 came to its end, kept off our player' 150
+wait until game 'entry 2 of [0-9A-F]{8} stage 96 is done, and another.s script still runs, kept off our player' 90 -- the last one's end says nothing of the second
+wait until game 'the script of [0-9A-F]{8} stage 96 came to its end, kept off our player' 150
 wait 10
 dev stages $STORY
-expect reply 'done\([0-9]+\)=([0-9]+,)*92,([0-9]+,)*97(,| )'
+expect reply 'done\([0-9]+\)=([0-9]+,)*96,([0-9]+,)*97(,| )'
 dev status
 expect reply 'cell=00001E47' -- moved by none of the three
 expect game none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
@@ -69,7 +69,7 @@ expect reply 'faderMenu=false'
 
 step after
 need game
-bot ann --quest $STORY:21
+bot ann --quest $STORY:98
 wait 45
 dev status
 expect reply 'cell=0002A728' -- and the next live move takes our player along
