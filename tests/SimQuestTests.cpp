@@ -3169,3 +3169,88 @@ TEST("sim quests: a quest that only ran in the background, which the host never 
 	CHECK(Done(carol, SIDE2).empty());
 	CHECK(host.Quests().reported == 0);
 }
+
+// ---- the host drops out just after doing a stage and is back within a minute ----------------------------
+
+TEST("sim quests: what the host did just before dropping out, lost on the way, reaches both friends who stayed once, as caught up, and leaves neither quest stuck")
+{
+	Session s{ SharedStory() };
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	host.Move(1000.0f, 1000.0f);
+	bob.Move(1200.0f, 1000.0f);     // beside the host
+	carol.Move(50000.0f, 1000.0f);  // across the map
+	Settled(s);
+
+	host.faults = { .drop = 1.0, .reliableToo = true };  // the link is dying: sent, never arrives
+	host.Stage(SIDE, 10);
+	host.Stage(MS17, 150);  // moves the player, and starts nothing the story needs
+	Reach(host, MQ206, { 500, 1000, 1050, 1200 });  // the way into the Institute: nothing else starts it
+	s.PlayFor(1s);
+	host.LoseConnection();
+	host.faults = {};
+	s.PlayFor(20s);
+	for (const auto player : { &bob, &carol }) {
+		REQUIRE(!player->Quests().Has(SIDE, 10));
+	}
+	REQUIRE(host.Join());
+	host.Move(1000.0f, 1000.0f);
+	s.PlayFor(40s);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, SIDE) == std::vector<std::uint16_t>{ 10 }));
+		// The trip is over: nobody is moved for it, beside the host or not, nor asked to come.
+		CHECK((player->Quests().Skipped() == History{ { MS17, 150 } }));
+		// The way into the Institute is needed: each is warned, then taken there, and has their controls back.
+		REQUIRE(player->Quests().Notices().size() == 1);
+		CHECK(player->Quests().Notices()[0].starts_with("Catching up with your friends' story in 10 s"));
+		CHECK((Order(*player, MQ206) == std::vector<std::uint16_t>{ 500, 1000, 1050, 1200 }));
+		CHECK(player->Quests().Controls());
+		CHECK(!player->Quests().Locked());
+	}
+
+	// Both quests go on in both games.
+	host.Stage(SIDE, 20);
+	host.Stage(MS17, 315);
+	s.PlayFor(5s);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, SIDE) == std::vector<std::uint16_t>{ 10, 20 }));
+		CHECK((Order(*player, MS17) == std::vector<std::uint16_t>{ 315 }));
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+}
+
+TEST("sim quests: what the host does while their connection is down is still just done when it is back, and the catch-up after it brings it to nobody twice")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	GiveQuests({ &host, &bob, &carol });
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	REQUIRE(carol.Join());
+	host.Move(1000.0f, 1000.0f);
+	bob.Move(1200.0f, 1000.0f);
+	carol.Move(50000.0f, 1000.0f);
+	Settled(s);
+
+	host.LoseConnection();
+	host.Stage(SIDE, 10);
+	host.Stage(MS17, 150);
+	s.PlayFor(20s);
+	REQUIRE(host.Join());
+	host.Move(1000.0f, 1000.0f);
+	s.PlayFor(20s);
+	CHECK((Order(bob, MS17) == std::vector<std::uint16_t>{ 150 }));  // moved along, beside the host
+	CHECK(bob.Quests().moved == 1);
+	CHECK((Order(bob, SIDE) == std::vector<std::uint16_t>{ 10 }));
+	CHECK((Order(carol, SIDE) == std::vector<std::uint16_t>{ 10 }));
+	REQUIRE(carol.Quests().Notices().size() == 1);
+	CHECK(carol.Quests().Notices()[0].starts_with("Going into"));  // offered to come, as when it is just done
+	CHECK(!carol.Quests().Has(MS17, 150));
+}
