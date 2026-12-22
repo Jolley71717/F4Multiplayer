@@ -2825,6 +2825,53 @@ TEST("sim quests: friends who join a host already past Concord run all of Out of
 	CHECK(carol.Quests().WaitingCount() == 0);
 }
 
+TEST("sim quests: a save an older version left with Out of Time over at its last stage and a goal still shown has it closed at the next join, none of the skipped stages run; the last of three too, and one with nothing missed keeps its goal")
+{
+	Session s{ SharedStory() };
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");      // broken as the maintainer's save was
+	auto&   carol = s.Player("Carol");  // broken the same way, joins last
+	auto&   dave = s.Player("Dave");    // did all the host did, and his quest ended with a goal shown
+	GiveQuests({ &host, &bob, &carol, &dave });
+	const std::set<std::uint16_t> whole{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 22, 25, 30, 32, 34, 36, 38, 40, 50, 60, 65, 70, 200, 1000 };
+	const auto give = [&](Client& a_player, std::set<std::uint16_t> a_done, std::uint16_t a_current, bool a_running) {
+		InTheVault(a_player, {});
+		a_player.Quests().opening = false;
+		auto quest = a_player.Quests().Of(MQ102);
+		quest.stages.insert(1000);
+		quest.done = std::move(a_done);
+		quest.current = a_current;
+		quest.running = a_running;
+		quest.started = true;
+		quest.open = { 20 };
+		a_player.GiveQuest(MQ102, quest);
+	};
+	// Read in the maintainer's game after the live play, and made again on the rig: at 1000, stopped, 20 shown, 30 to 88 not done.
+	const std::set<std::uint16_t> broken{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 22, 25, 200, 1000 };
+	give(host, whole, 1000, false);
+	give(bob, broken, 1000, false);
+	give(carol, broken, 1000, false);
+	give(dave, whole, 1000, false);
+	REQUIRE(host.Join());
+	Settled(s);
+	for (const auto player : { &bob, &dave }) {
+		REQUIRE(player->Join());
+	}
+	s.PlayFor(30s);
+	REQUIRE(carol.Join());
+	s.PlayFor(30s);
+	for (const auto player : { &bob, &carol }) {
+		const auto& quest = player->Quests().Of(MQ102);
+		CHECK(quest.open.empty());
+		CHECK(quest.closed.contains(20));
+		CHECK(quest.done == broken);  // none of the skipped scripts ran
+		CHECK(!quest.running);
+		CHECK(player->Quests().WaitingCount() == 0);
+	}
+	CHECK(dave.Quests().Of(MQ102).open.contains(20));
+	CHECK(host.Quests().Of(MQ102).open.contains(20));
+}
+
 TEST("sim quests: with a shared story, the host's talk with Codsworth and his search reach a friend once they are out of the vault, and a late joiner too; the vault stays each player's")
 {
 	Session s{ SharedStory() };

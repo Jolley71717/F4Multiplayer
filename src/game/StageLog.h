@@ -11,6 +11,7 @@
 #include <set>
 #include <span>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -433,6 +434,22 @@ namespace StageLog
 		kWait,   // not yet: a loading screen, the opening, a conversation, or a quest that isn't to be started here
 		kStart,  // not started here: its next stage starts it, once every stage that came before it is set
 		kReady,  // a stage can be set now
+	};
+
+	// Quests that ran here and were stopped before this game did all the session did. Stopping a quest runs its last stage
+	// (Out of Time's 200 stops it, its 1000 follows), so every stage the session has of it counts as passed here and none
+	// ever waits in the queue (Wait::kStopped). What such a quest still shows, no play completes (QuestSync's
+	// CompleteStoppedShown).
+	class StoppedShort
+	{
+	public:
+		// A stage from the session that this quest is past here. True the first time one tells that the quest stopped short.
+		bool Told(std::uint32_t a_quest, bool a_running, bool a_ranBefore, bool a_doneHere) { return !a_running && a_ranBefore && !a_doneHere && quests.insert(a_quest).second; }
+		[[nodiscard]] const std::unordered_set<std::uint32_t>& Quests() const { return quests; }
+		void Clear() { quests.clear(); }
+
+	private:
+		std::unordered_set<std::uint32_t> quests;
 	};
 
 	// Why other players' stages of a quest wait here (kNone: they don't).

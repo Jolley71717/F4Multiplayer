@@ -228,7 +228,14 @@ namespace Sim
 			quickSteps.Told(a_stage.quest, a_stage.stage);
 			firstReports.Told(a_stage.quest, a_stage.stage);
 			const auto it = quests.find(a_stage.quest);
-			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second)) || Settled(a_stage.quest, a_stage.stage)) {
+			if (it == quests.end() || !Shared(it->second) || StageLog::Finished(Flags(it->second))) {
+				return;
+			}
+			if (Settled(a_stage.quest, a_stage.stage)) {
+				const auto& quest = it->second;
+				if (!quest.dialogue && !Opening(a_stage.quest, a_stage.stage) && !Debug(a_stage.quest, a_stage.stage) && quest.stages.contains(a_stage.stage)) {
+					stoppedShort.Told(a_stage.quest, quest.running, quest.current > 0 || !quest.done.empty(), quest.done.contains(a_stage.stage));
+				}
 				return;
 			}
 			// The opening is every player's own (Vault 111): dropped, as QuestSync drops one an older version reported.
@@ -299,6 +306,16 @@ namespace Sim
 			}
 			const bool report = now >= *reportFrom;
 			unstarted.Expire(now);
+			// QuestSync::CompleteStoppedShown
+			if (a_inSession && report) {
+				for (auto& [id, quest] : quests) {
+					const bool waits = waiting.Contains(id) && !StageLog::Finished(Flags(quest)) && (quest.current > 0 || !quest.done.empty());
+					if (!quest.running && Shared(quest) && (waits || stoppedShort.Quests().contains(id))) {
+						quest.closed.insert(quest.open.begin(), quest.open.end());
+						quest.open.clear();
+					}
+				}
+			}
 			// QuestSync::QueueBaseline: the host's progress so far, once its own server has welcomed it.
 			if (a_hosting && a_inSession && report && !opening && !baselineQueued) {
 				baselineQueued = true;
@@ -428,6 +445,7 @@ namespace Sim
 			quickSteps.Clear();
 			firstReports.Clear();
 			playedBack.Clear();
+			stoppedShort.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -454,6 +472,7 @@ namespace Sim
 			quickSteps.Clear();
 			firstReports.Clear();
 			playedBack.Clear();
+			stoppedShort.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -958,6 +977,7 @@ namespace Sim
 		StageLog::QuickSteps                                quickSteps;
 		StageLog::FirstReports                              firstReports;
 		StageLog::PlayedBack                                playedBack;
+		StageLog::StoppedShort                              stoppedShort;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)

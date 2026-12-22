@@ -4902,7 +4902,8 @@ other. When every stage left would pass another quest's, the one that would lose
 itself isn't lost. The log says so where any is, so nothing waits for good. tests/CatchUpOrderTests.cpp runs the rule over the whole table.
 
 A save already broken this way has the quest stopped with an objective shown that no play completes. The host's catch-up
-comes again at each join, and its later stages wait for the stopped quest. QuestSync's CompleteStoppedShown then completes
+comes again at each join. Stopping the quest ran its last stage (1000), so the session's stages all count as passed and are
+not queued. One that was never done here marks the quest (StageLog::StoppedShort), and QuestSync's CompleteStoppedShown completes
 what the quest still shows. The skipped scripts are not run, since setting a stage would start the quest over.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)

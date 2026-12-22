@@ -190,6 +190,7 @@ namespace QuestSync
 		StageLog::Queue                                  waiting;  // stages from other players, until they are set here
 		std::unordered_set<std::uint32_t>                waited;   // quests whose stages waited for the quest to start here
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
+		StageLog::StoppedShort                           stoppedShort;  // quests stopped here before this game did what the session did
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
 		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
 		StageLog::QuickSteps                             quickSteps;  // stages done here moments after a friend's of the same quest
@@ -3551,15 +3552,23 @@ namespace QuestSync
 			}
 		}
 
-		// A quest that ran here and was stopped with a friend's stages still waiting for it (StageLog::Wait::kStopped: they wait for
-		// good, as setting one would start it over) ended before this game got as far as the session did. No play completes what it
-		// still shows, so its objectives shown here are completed. Saves made before a catch-up kept its order have Out of Time
-		// (0001CC2A) so: stopped by DialogueConcordArea's 200 with its 20 ("talk to him") shown, 30 to 88 never run. The host's
-		// catch-up comes at each join, so the next one mends it. Asked as CompleteLeftShown asks.
+		// A quest that ran here and was stopped with stages of a friend's never done here ended before this game got as far as the
+		// session did. Those stages wait for good (StageLog::Wait::kStopped: setting one would start it over), or are passed as the
+		// quest's last stage is done here (stoppedShort). No play completes what it still shows, so its objectives shown here are
+		// completed. Saves made before a catch-up kept its order have Out of Time (0001CC2A) so: stopped by DialogueConcordArea's
+		// 200, at its 1000, with its 20 ("talk to him") shown, 30 to 88 never run. The host's catch-up comes at each join, so the
+		// next one mends it. Asked as CompleteLeftShown asks. The command's handler (+5D4BC0, ID 2204886) takes a quest that isn't
+		// running, and refuses only a completed one.
 		void CompleteStoppedShown(Clock::time_point a_now)
 		{
+			auto ids = stoppedShort.Quests();
 			for (const auto& [id, wait] : waitLogged) {
-				const auto quest = wait == StageLog::Wait::kStopped && waiting.Contains(id) ? RE::TESForm::GetFormByID<RE::TESQuest>(id) : nullptr;
+				if (wait == StageLog::Wait::kStopped && waiting.Contains(id)) {
+					ids.insert(id);
+				}
+			}
+			for (const auto id : ids) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
 				if (!quest || (quest->data.flags & QUEST_RUNNING) || !Shared(quest)) {
 					continue;
 				}
@@ -3949,7 +3958,18 @@ namespace QuestSync
 			}
 			return;
 		}
-		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags) || IsSettled(a_stage.quest, a_stage.stage)) {
+		if (!quest || !Shared(quest) || StageLog::Finished(quest->data.flags)) {
+			return;
+		}
+		if (IsSettled(a_stage.quest, a_stage.stage)) {
+			// A run that ended here is RadiantSync's and EncounterRuns' to close.
+			const bool run = RadiantSync::IsRadiant(a_stage.quest) || EncounterRuns::Shares(a_stage.quest);
+			if (!run && !Unordered(quest) && !IsOpeningStage(quest, a_stage.stage) && !IsDebugStage(quest, a_stage.stage) && QuestStageLayout::Has(quest, a_stage.stage) &&
+				stoppedShort.Told(a_stage.quest, (quest->data.flags & QUEST_RUNNING) != 0, RanBefore(quest), QuestStageLayout::IsStageDone(quest, a_stage.stage))) {
+				const char* name = quest->GetFullName();
+				REX::INFO("QuestSync: {:08X} '{}' was stopped here at {} and a friend's stage {} was never done here: not set, as the quest is over (logged once per quest)", a_stage.quest,
+					name ? name : "", quest->currentStage, a_stage.stage);
+			}
 			return;
 		}
 		// The opening is every player's own (Vault 111): a friend's stage of it, from an older version's report or a
@@ -4582,6 +4602,7 @@ namespace QuestSync
 		workshopObjectivesMet.Clear();
 		virgilTries = 0;
 		waitLogged.clear();
+		stoppedShort.Clear();
 		remoteStageAt.clear();
 		quickSteps.Clear();
 		firstReports.Clear();
@@ -4667,6 +4688,7 @@ namespace QuestSync
 		mirrorCounts.clear();  // counted again from the loaded game's clock
 		mirrorSet.clear();
 		waitLogged.clear();
+		stoppedShort.Clear();
 		unstarted.Clear();
 		hostileWaits.Clear();  // a held stage comes again with the loaded save's catch-up, and holds again if the faction is still near
 		ownHolds.Clear();      // ... and one held for the player's own ride, if they still haven't boarded in the loaded save
