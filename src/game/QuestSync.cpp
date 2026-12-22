@@ -3562,13 +3562,9 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
-<<<<<<< HEAD
 		firstReports.Told(a_stage.quest, a_stage.stage);
-		Queue(a_stage, a_live);
-=======
 		// One without a player was done earlier in a friend's game (Protocol::QUEST_STAGE_EARLIER): caught up, as the session's list.
 		Queue(a_stage, a_live && a_stage.playerId != 0);
->>>>>>> dbb5fe7583 (Stages done earlier are told as caught up, not as just done)
 	}
 
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
