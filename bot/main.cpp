@@ -5,6 +5,8 @@
 //           [--pitch DEGREES]  (aims up (+) or down (-))
 //           [--shoot WEAPONHEX]  (holds the weapon out and reports shots; with --own, the NPC's)
 //           [--status-health PERCENT] [--ping 1] [--xp N]  [--time HOUR --weather HEX [--time-step HOURS]]  (health in the status sent after joining, an "over here", a kill XP report)
+//           [--quest QUESTHEX:STAGE [--quest QUESTHEX:STAGE ...] [--quest-gap SECONDS]]  (reports these quest stages once
+//                               welcomed, in this order, 5 seconds or the gap apart; QuestArgs.h)
 //           [--quest-done QUESTHEX]  (reports completing this quest once welcomed)
 //           [--downed 1] [--revive PLAYERID]  (status says the bot is down; helps that player up once welcomed)
 //           [--voice-echo 1]  (sends every piece of voice it hears back as its own)
@@ -23,6 +25,8 @@
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
 //           [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recorded path instead of the circle,
 //                               Replay.h; with offset, moved so it starts at --x --y --z)
+//           [--take-back ITEMHEX:COUNT:SECONDS]  (that long after hearing of COUNT of the item put in a container a player
+//           built, asks to take them all out again, as a friend whose copy still showed them would)
 //           [--frame BASEHEX[:SPAWNHEX] [--frame-kit ITEM,...] [--frame-kit-later SECONDS:ITEM,...]]  (shares a power
 //                               armor frame made during play 150 units off --x, then its pieces, as a game does; an
 //                               ITEM is a base in hex or core:HEX; FrameArgs.h)
@@ -31,6 +35,8 @@
 //                               ClimbArgs.h)
 //           [--press-built BASEHEX:open|closed|press:SECONDS[,...]]  (presses a piece another player built, that long after
 //                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
+//           [--own-piece BASEHEX:BENCHHEX:X:Y:Z[:MOVE_SECONDS:MOVE_X:SCRAP_SECONDS]]  (a powered piece this bot built at that offset from its place, moved and
+//                               scrapped that long after the welcome; prints the presses on it it hears; OwnPiece.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
@@ -39,10 +45,12 @@
 
 #include "BuiltPress.h"
 #include "ClimbArgs.h"
+#include "OwnPiece.h"
 #include "FrameArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
+#include "QuestArgs.h"
 #include "Replay.h"
 
 #include <charconv>
@@ -129,6 +137,9 @@ int main(int argc, char* argv[])
 	std::optional<FrameArgs::Frame>                frame;
 	std::optional<std::vector<Protocol::LentItem>> frameKit;
 	std::optional<FrameArgs::LaterKit>             frameKitLater;
+	std::optional<OwnPiece::Piece>                       ownPiece;  // --own-piece: a piece this bot built
+	std::optional<std::chrono::steady_clock::time_point> ownPieceAt;   // when it was reported
+	bool                                                 ownPieceMoved = false, ownPieceScrapped = false;
 	// --press-built: presses on pieces others built, and when each is due once its piece is heard of (BuiltPress.h)
 	struct DuePress
 	{
@@ -169,7 +180,7 @@ int main(int argc, char* argv[])
 	std::uint32_t healthRef = 0;  // report this actor's health as healthValue once welcomed
 	std::uint32_t pickupRef = 0;      // report picking up this world item once welcomed
 	Protocol::RefState doorState;     // report this door state once welcomed (refId 0 = none)
-	Protocol::QuestStage questStage;  // report this quest stage once welcomed (quest 0 = none)
+	QuestArgs::Schedule questStages;  // --quest: the stages to report once welcomed, a gap apart (QuestArgs.h)
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -185,6 +196,12 @@ int main(int argc, char* argv[])
 	std::uint32_t lootContainer = 0;  // take lootCount of lootItem from this container once welcomed
 	std::uint32_t lootItem = 0;
 	std::int32_t  lootCount = 0;
+	// --take-back: the item, how many and how long after the put; the container it went in and when, once heard.
+	std::uint32_t takeBackItem = 0;
+	std::int32_t  takeBackCount = 0;
+	int           takeBackAfter = 0;
+	std::optional<Protocol::ContainerChange>             takeBackFrom;
+	std::optional<std::chrono::steady_clock::time_point> takeBackHeard;
 	float         healthValue = 0;
 	Protocol::WorldRequest world;  // what our "world" already has (--session, --from)
 	// --flood: made-up references reported, one after another, from floodFrom on.
@@ -240,9 +257,18 @@ int main(int argc, char* argv[])
 		} else if (key == "--pitch") {
 			ok = ParseNumber(value, pitch);
 		} else if (key == "--quest") {
-			// quest:stage, hex:decimal
-			const auto colon = value.find(':');
-			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), questStage.quest, 16) && ParseNumber(value.substr(colon + 1), questStage.stage);
+			// quest:stage, hex:decimal; each one given is reported after the one before it
+			const auto stage = QuestArgs::ParseStage(value);
+			ok = stage.has_value();
+			if (stage) {
+				questStages.Add(*stage);
+			}
+		} else if (key == "--quest-gap") {
+			const auto gap = QuestArgs::ParseGap(value);
+			ok = gap.has_value();
+			if (gap) {
+				questStages.SetGap(*gap);
+			}
 		} else if (key == "--talk") {
 			ok = ParseNumber(value, talkRef, 16);
 		} else if (key == "--say") {
@@ -284,6 +310,13 @@ int main(int argc, char* argv[])
 			     ParseNumber(value.substr(0, first), lootContainer, 16) &&
 			     ParseNumber(value.substr(first + 1, second - first - 1), lootItem, 16) &&
 			     ParseNumber(value.substr(second + 1), lootCount);
+		} else if (key == "--take-back") {
+			// item:count:seconds, hex:decimal:decimal
+			const auto first = value.find(':');
+			const auto second = value.find(':', first + 1);
+			ok = first != std::string_view::npos && second != std::string_view::npos && ParseNumber(value.substr(0, first), takeBackItem, 16) &&
+			     ParseNumber(value.substr(first + 1, second - first - 1), takeBackCount) && ParseNumber(value.substr(second + 1), takeBackAfter) && takeBackItem != 0 &&
+			     takeBackCount > 0 && takeBackAfter >= 0;
 		} else if (key == "--health-ref") {
 			ok = ParseNumber(value, healthRef, 16);
 		} else if (key == "--health") {
@@ -369,6 +402,9 @@ int main(int argc, char* argv[])
 			(key == "--climb-gun" ? climbGear.gun : climbGear.grenade) = item.value_or(0);
 		} else if (key == "--climb-drawn") {
 			climbGear.drawn = value == "1";
+		} else if (key == "--own-piece") {
+			ownPiece = OwnPiece::Parse(value);
+			ok = ownPiece.has_value();
 		} else if (key == "--press-built") {
 			if (const auto presses = BuiltPress::Parse(value)) {
 				for (const auto& press : *presses) {
@@ -427,6 +463,13 @@ int main(int argc, char* argv[])
 			}
 		}
 	};
+	// The quest stage due now, if any (--quest)
+	const auto reportQuestStage = [&](Clock::time_point a_now) {
+		if (const auto stage = questStages.Take(a_now)) {
+			std::cout << std::format("reporting quest stage {:08X} {}", stage->quest, stage->stage) << std::endl;
+			Net::Send(peer, Protocol::Encode(*stage, Protocol::MessageType::kReportQuestStage), true);
+		}
+	};
 	const auto start = Clock::now();
 	auto       nextSend = start;
 	auto       nextVoice = start;
@@ -461,6 +504,11 @@ int main(int argc, char* argv[])
 								hello.proof.assign(answer->begin(), answer->end());
 								Net::Send(peer, Protocol::Encode(hello), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kActivation:
+						if (const auto msg = Protocol::DecodeActivation(data); msg && ownPiece && msg->refId == OwnPiece::REF) {
+							std::cout << std::format("own piece pressed: by player {} want {} part {:08X}", msg->playerId, static_cast<int>(msg->want), msg->part) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kWelcome:
@@ -503,10 +551,8 @@ int main(int argc, char* argv[])
 							if (questDone) {
 								Net::Send(peer, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
 							}
-							if (questStage.quest) {
-								std::cout << "reporting quest stage\n";
-								Net::Send(peer, Protocol::Encode(questStage, Protocol::MessageType::kReportQuestStage), true);
-							}
+							questStages.Begin(Clock::now());
+							reportQuestStage(Clock::now());
 							if (ownRef) {
 								std::cout << "claiming npc\n";
 								Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { ownRef, Protocol::ClaimReason::kCompanion } }), true);
@@ -572,6 +618,22 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeIndexedContainerChange(data)) {
 							std::cout << "container changed #" << msg->index << " by player " << msg->playerId << ": " << std::hex << msg->change.container << " item "
 									  << msg->change.item << std::dec << " count " << msg->change.count << std::endl;
+							if (takeBackItem != 0 && !takeBackHeard && msg->change.item == takeBackItem && msg->change.count >= takeBackCount && Protocol::IsBuiltHolder(msg->change)) {
+								takeBackFrom = msg->change;
+								takeBackHeard = std::chrono::steady_clock::now();
+							}
+						}
+						break;
+					case Protocol::MessageType::kBuiltContents:
+						if (const auto msg = Protocol::DecodeBuiltContents(data)) {
+							for (const auto& stack : msg->items) {
+								std::cout << "built contents " << std::hex << msg->refId << ": item " << stack.item << std::dec << " now " << stack.count << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kStorageRefused:
+						if (const auto msg = Protocol::DecodeStorageRefusal(data)) {
+							std::cout << "container change refused: " << std::hex << msg->container << " item " << msg->item << std::dec << " count " << msg->count << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRefPickedUp:
@@ -771,12 +833,44 @@ int main(int argc, char* argv[])
 			continue;
 		}
 
+		if (welcomed && takeBackFrom && takeBackHeard && now - *takeBackHeard >= std::chrono::seconds(takeBackAfter)) {
+			const Protocol::ContainerChange take{ takeBackFrom->container, takeBackItem, -takeBackCount, takeBackFrom->builder };
+			std::cout << "asking for the " << takeBackCount << " of " << std::hex << takeBackItem << " put in " << take.container << std::dec << " back" << std::endl;
+			Net::Send(peer, Protocol::Encode(take, Protocol::MessageType::kReportContainer), true);
+			takeBackFrom.reset();
+		}
+		if (welcomed && ownPiece && !ownPieceAt) {
+			ownPieceAt = now;
+			ownPiece->x += cx;
+			ownPiece->y += cy;
+			ownPiece->z += cz;
+			Net::Send(peer, Protocol::Encode(ownPiece->Placed(), Protocol::MessageType::kReportWorkshopItem), true);
+			Net::Send(peer, Protocol::Encode(ownPiece->Powered(), Protocol::MessageType::kReportWorkshopPower), true);
+			std::cout << std::format("own piece built: ref {:08X} base {:08X}", OwnPiece::REF, ownPiece->base) << std::endl;
+		}
+		if (welcomed && ownPieceAt && ownPiece->scrapSeconds > 0) {
+			if (!ownPieceMoved && now - *ownPieceAt >= std::chrono::seconds(ownPiece->moveSeconds)) {
+				ownPieceMoved = true;
+				Net::Send(peer, Protocol::Encode(ownPiece->Moved(), Protocol::MessageType::kReportWorkshopItem), true);
+				std::cout << "own piece moved" << std::endl;
+			}
+			if (!ownPieceScrapped && now - *ownPieceAt >= std::chrono::seconds(ownPiece->scrapSeconds)) {
+				ownPieceScrapped = true;
+				Net::Send(peer, Protocol::Encode(ownPiece->Scrapped(), Protocol::MessageType::kReportWorkshopItem), true);
+				std::cout << "own piece scrapped" << std::endl;
+			}
+		}
 		for (auto& due : builtPresses) {
 			if (welcomed && !due.done && due.at && now >= *due.at) {
 				due.done = true;
 				Net::Send(peer, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
 				std::cout << std::format("pressed built: player {} ref {:08X} want {}", due.say.builder, due.say.refId, static_cast<int>(due.say.want)) << std::endl;
 			}
+		}
+
+		// --quest: the stages after the first, each a gap after the one before it
+		if (welcomed) {
+			reportQuestStage(now);
 		}
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change

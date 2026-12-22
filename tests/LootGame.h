@@ -165,6 +165,33 @@ namespace LootTest
 			Moved(a_f, { a_holder, a_item, static_cast<std::int32_t>(n) }, a_frame);
 		}
 
+		// A script moves things in a container our player built (a_count < 0: out of it, no more than it holds), told at once as
+		// WorldSync tells a sum that is due (MachineShare::ScriptedMoves). a_told false: it isn't yet (the next one's to tell).
+		void MachineScript(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_told = true)
+		{
+			const auto done = Change(holders[a_holder][a_item], a_count);
+			if (a_told) {
+				MachineTold(a_f, a_holder, a_item, static_cast<std::int32_t>(done));
+			}
+		}
+
+		// The same, told late: a_count goes out though the holder has changed since.
+		void MachineTold(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int32_t a_count)
+		{
+			TellMachines({ { a_holder, a_item, a_count } });
+			SendOut(a_f);
+		}
+
+		void TellMachines(const std::vector<LootSync::Move>& a_moves)
+		{
+			if (!loot.TellsMachines()) {
+				return;
+			}
+			for (auto& packet : loot.ReportMachines(a_moves, *this)) {
+				outbox.push_back(std::move(packet));
+			}
+		}
+
 		// The player kills an actor in their game: WorldSync reports the death ahead of the frame's moves.
 		void Kill(Fixture& a_f, std::uint32_t a_actor)
 		{
@@ -223,6 +250,10 @@ namespace LootTest
 					if (const auto msg = Protocol::DecodeBenchLinks(packet)) {
 						heard.Take(*msg);  // Storage::OnBenchLinks
 					}
+				} else if (IsType(packet, MT::kBuiltContents)) {
+					if (const auto msg = Protocol::DecodeBuiltContents(packet)) {
+						loot.Contents(*msg, *this);
+					}
 				} else if (IsType(packet, MT::kStorageRefused)) {
 					if (const auto msg = Protocol::DecodeStorageRefusal(packet)) {
 						if (Protocol::IsBuiltHolderRef(msg->container) && msg->builder != 0) {
@@ -278,6 +309,7 @@ namespace LootTest
 				++requests;
 			}
 			loot.Retry(*this, APPLY_INTERVAL);
+			TellMachines(loot.Overtold(*this, [](std::uint32_t) {}));  // WorldSync::ShareScripted
 			loot.ShowCopies(*this);  // our copies of built containers, made again or back, shown the book (every COPIES_SHOWN)
 			if (connected) {
 				storage.Frame();
@@ -877,7 +909,15 @@ namespace LootTest
 						continue;
 					}
 				}
+				if (IsType(packet, MT::kReportContainer)) {
+					if (const auto change = Protocol::DecodeContainerChange(packet)) {
+						loot.Sent(*change);  // WorldSync::Sent
+					}
+				}
 				a_f.fake->Deliver(peer, std::move(packet));
+			}
+			if (connected) {
+				loot.AllSent();  // WorldSync::AllSent
 			}
 			// What an undo above queued (a view asked afresh) goes in the next frame.
 		}

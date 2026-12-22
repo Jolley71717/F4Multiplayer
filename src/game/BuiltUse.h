@@ -205,6 +205,9 @@ namespace BuiltUse
 	// What our game does with a friend's press on our piece: a_use is our piece's (UseOf), a_open its state now.
 	[[nodiscard]] constexpr Replay Decide(Use a_use, Protocol::BuiltWant a_want, std::optional<bool> a_open)
 	{
+		if (a_want == Protocol::BuiltWant::kPart) {
+			return Replay::kRefuse;  // about a part of the piece, not the piece (WorkshopSync's ApplyPartPress)
+		}
 		switch (a_use) {
 		case Use::kPress:
 			return a_want == Protocol::BuiltWant::kPress ? Replay::kPress : Replay::kRefuse;
@@ -253,6 +256,7 @@ namespace BuiltUse
 		case Protocol::BuiltWant::kClosed:
 			return true;
 		case Protocol::BuiltWant::kPress:
+		case Protocol::BuiltWant::kPart:
 			break;
 		}
 		return std::nullopt;
