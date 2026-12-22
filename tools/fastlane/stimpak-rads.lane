@@ -13,11 +13,12 @@ wait 5
 dev rules
 expect reply 'downed: essential=true' -- downed mode has the player essential
 dev console 'player.modav rads 300' -- radiation (set-up)
-dev console 'player.damageav health 60' -- a wound (set-up)
+dev console 'player.damageav health 15' -- a small wound, so a new character stays up (set-up)
 dev console 'player.additem 00023736 1' -- a Stimpak (set-up)
 wait 2
 dev av 14 2E1
 expect reply '^(29[5-9]|3[0-9][0-9]|[4-9][0-9][0-9])([.]|$)' -- the player has the radiation
+expect game none 'Downed: down' -- and is up: a downed player uses no Stimpak
 dev console 'player.equipitem 00023736' -- the Stimpak used
 wait 8
 dev av 14 2E1
