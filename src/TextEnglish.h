@@ -248,6 +248,7 @@ namespace Text
 		{ "story.shares", "Stories of quest mods you share with the host: {n}" },
 		{ "story.differs", "{mod} differs from the host's. Not shared with you: {quests}" },
 		{ "story.lacks", "Quests of mods you don't have, which the host shares: {n}" },
+		{ "story.changed", "Mod quests that changed since this session was last played, so the session starts them afresh: {n}" },
 		{ "story.picks_wait", "{quest} starts for you once you are near its place" },
 		{ "story.picks_refused", "{quest} is not shared with you: your game can't have a place or person it uses" },
 		{ "story.picks_differ", "{quest} is not shared with you: your game already runs it with other places or people" },

@@ -489,6 +489,52 @@ TEST("hand over: the one who is to pick and whose game never starts the quest st
 	CHECK((s[0].friendStages == std::vector<std::uint16_t>{ 10 }));
 }
 
+TEST("hand over: a host alone whose quest was given up on gets it by playing on: the script's next start of it tries again")
+{
+	Session s{ 1 };
+	s[0].refuses = true;
+	s[0].Script(20);
+	s.Run(5min);
+	REQUIRE(s[0].tried == HandOver::MOST_TRIES && s[0].Of().state == State::kStopped);
+	s.Run(5min);
+	CHECK(s[0].tried == HandOver::MOST_TRIES);  // by itself it stays given up on
+	// The game still refuses: as many tries again, and no more.
+	s[0].Script(20);
+	s.Run(5min);
+	CHECK(s[0].tried == 2 * HandOver::MOST_TRIES);
+	CHECK(s[0].asleep.empty());
+	// What stood in its way is gone.
+	s[0].refuses = false;
+	s[0].Script(20);
+	s.Run(2s);
+	CHECK(s[0].Of().state == State::kRunning && s[0].Of().starts == 1);
+	CHECK((s[0].Of().done == std::vector<std::uint16_t>{ 20 }));  // once, however often it was asked for
+	CHECK(s[0].asleep.empty());
+}
+
+TEST("hand over: a start asked for again as the game saves is tried again after the load, for three players alike")
+{
+	Session s{ 3 };
+	for (int k = 0; k < 3; ++k) {
+		s[k].refuses = true;
+	}
+	s[0].Script();
+	s.Run(5min);
+	REQUIRE(s[0].Of().state == State::kStopped);
+	for (int k = 0; k < 3; ++k) {
+		s[k].refuses = false;
+	}
+	s[0].Script();
+	s[0].desk.BeforeSave(s.now);  // it is held no longer than that
+	CHECK(s[0].asleep.empty());
+	s.Run(2s);
+	CHECK(s[0].Of().state == State::kRunning);
+	s[1].Script();
+	s[2].Script();
+	s.Run(2s);
+	CHECK(s[1].Of().fills == s[0].Of().fills && s[2].Of().fills == s[0].Of().fills);
+}
+
 TEST("hand over: a place theirs has let go of stays empty where it may, and is this game's own pick where the quest can't start without")
 {
 	for (const bool optional : { true, false }) {

@@ -965,8 +965,12 @@ namespace Session
 				}
 				break;
 			case MessageType::kStoryAsk:
-				if (Protocol::DecodeStoryOffer(a_data)) {
-					StoryShare::OnAsk();
+				if (const auto msg = Protocol::DecodeStoryOffer(a_data)) {
+					if (msg->changed != 0) {
+						StoryShare::OnChanged(msg->changed);
+					} else {
+						StoryShare::OnAsk();
+					}
 				}
 				break;
 			case MessageType::kStoryMove:

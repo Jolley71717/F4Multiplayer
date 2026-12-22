@@ -195,6 +195,7 @@ story.host_shares = 与好友共享的任务模组剧情：{n}
 story.shares = 你与主机共享的任务模组剧情：{n}
 story.differs = {mod} 与主机的版本不同。不与你共享：{quests}
 story.lacks = 主机共享但你没有的模组任务：{n}
+story.changed = 自上次游玩此联机进度以来已更改、因此从头开始的模组任务：{n}
 story.picks_wait = 你接近任务地点后，{quest} 会为你开始
 story.picks_refused = {quest} 不会与你共享：你的游戏中没有它使用的地点或人物
 story.picks_differ = {quest} 不会与你共享：它在你的游戏中已以其他地点或人物进行

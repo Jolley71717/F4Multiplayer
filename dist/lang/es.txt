@@ -195,6 +195,7 @@ story.host_shares = Historias de mods de misiones compartidas con tus amigos: {n
 story.shares = Historias de mods de misiones que compartes con el anfitrión: {n}
 story.differs = {mod} no es igual que el del anfitrión. No se comparte contigo: {quests}
 story.lacks = Misiones de mods que no tienes y el anfitrión comparte: {n}
+story.changed = Misiones de mods que han cambiado desde la última vez que se jugó esta sesión y que en ella empiezan de nuevo: {n}
 story.picks_wait = {quest} empezará para ti cuando estés cerca del lugar
 story.picks_refused = {quest} no se comparte contigo: tu partida no puede tener un lugar o una persona que usa
 story.picks_differ = {quest} no se comparte contigo: en tu partida ya está en marcha con otros lugares o personas

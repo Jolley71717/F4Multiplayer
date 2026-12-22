@@ -195,6 +195,7 @@ story.host_shares = Mit deinen Freunden geteilte Storys von Quest-Mods: {n}
 story.shares = Storys von Quest-Mods, die du mit dem Host teilst: {n}
 story.differs = {mod} unterscheidet sich von der Version des Hosts. Nicht mit dir geteilt: {quests}
 story.lacks = Vom Host geteilte Quests von Mods, die du nicht hast: {n}
+story.changed = Mod-Quests, die sich seit dem letzten Spielen dieser Sitzung geändert haben und in ihr neu beginnen: {n}
 story.picks_wait = {quest} beginnt für dich, sobald du in der Nähe des Ortes bist
 story.picks_refused = {quest} wird nicht mit dir geteilt: ein Ort oder eine Person daraus gibt es in deinem Spiel nicht
 story.picks_differ = {quest} wird nicht mit dir geteilt: in deinem Spiel läuft sie schon mit anderen Orten oder Personen
