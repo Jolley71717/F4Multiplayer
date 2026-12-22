@@ -1,0 +1,67 @@
+# A job of America Rising 2 done while our player was away (docs/MOD-QUEST-SHARING.md, "Goals in any order"): AR_RQ02 shows an
+# objective at 100 that 40 closes, so one who joins late must do 100 and then 40. In number order 100 would open it again. Bots are the
+# friends: lee, who stays, dan, who gives the job, eve, who does 100, and fay, who does 40. About three minutes.
+#   tools\fastlane.ps1 ar2joblate
+# Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening.
+# Set-up, said so: `queststart` starts the job once out of a session, for a set of places a real game picks, and `stopquest` ends it. A
+# job a game shared and ended is not taken again with the same places for a quarter of an hour, so that one is never shared.
+title one who joins late does a job's 100 and then its 40, as the friends did
+server --shared-story --max-players 8
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net leave
+wait 3
+dev net connect 127.0.0.1:$PORT
+wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
+bot lee --seconds 900
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend stays all along
+
+step places
+need game
+dev net leave
+wait 5
+set JOB 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+dev queststart $JOB
+expect reply '^ok' -- set-up: the job begins out of the session, with the game's own pick
+wait 3
+set PLACE 'aliases $JOB' ' 1 Dungeon [^|]*here=([0-9A-F]{8})'
+set MARKER 'aliases $JOB' ' 8 [^|]*here=([0-9A-F]{8})'
+set MAPMARKER 'aliases $JOB' ' 9 [^|]*here=([0-9A-F]{8})'
+set EXCL 'aliases $JOB' ' 10 [^|]*here=([0-9A-F]{8})'
+set INST 'aliases $JOB' ' 11 [^|]*here=([0-9A-F]{8})'
+set BOS 'aliases $JOB' ' 12 [^|]*here=([0-9A-F]{8})'
+set BOTH 'aliases $JOB' ' 13 [^|]*here=([0-9A-F]{8})'
+dev console stopquest AR_RQ02
+wait 8
+dev quests edid:AR_RQ02
+expect reply 'running=false' -- and is over again
+
+step late
+need game
+bot dan --run-give $JOB:1=L$PLACE,8=R$MARKER,9=R$MAPMARKER,10=L$EXCL,11=L$INST,12=L$BOS,13=L$BOTH
+wait until bot:lee 'job $JOB run [0-9]+/1: picks 1=$PLACE' 40 -- a friend gives the job while our player is away
+bot eve --run-stage $JOB:100
+wait until bot:lee 'job $JOB run [0-9]+/1 stage 100 by player' 30 -- another does 100
+bot fay --run-stage $JOB:40
+wait until bot:lee 'job $JOB run [0-9]+/1 stage 40 by player' 30 -- and a third does 40 after it
+dev quests edid:AR_RQ02
+expect reply 'running=false' -- our game, away, has none of it
+dev net connect 127.0.0.1:$PORT
+wait until game 'RadiantSync: sharing player [0-9]+.s run 1 of $JOB' 60 -- the job begins here with the friend's places
+wait until game 'QuestSync: set $JOB .*stage 40 \(was 100\).*after its 100 here' 60 -- 40 comes after 100, by the quest's own order
+wait 5
+expect game count 'QuestSync: set $JOB .*stage 100 ' == 1 -- 100 is set once, before it
+dev aliases $JOB
+expect reply ' 1 Dungeon [^|]*here=$PLACE' -- the friend's place is ours
+dev stages $JOB
+expect reply 'done\([0-9]+\)=([0-9]+,)*40,([0-9]+,)*100(,| )' -- both are done
+dev objectives $JOB
+expect reply '; 10 state=[2-5] ' -- the first goal is over, not open again
+expect reply '; 20 state=1 ' -- and the next one is open
+expect game none 'QuestSync: .*stage.* given up'
+dev console setstage AR_RQ02 1000 -- set-up: the job is ended
+wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60

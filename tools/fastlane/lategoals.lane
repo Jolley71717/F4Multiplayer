@@ -5,7 +5,7 @@
 # Needs Vault-Tec Workshop. Before the game starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A
 # save out of the opening where DLC06MQ03 hasn't begun, so it begins here by these stages: set-up, not how a player gets there.
 title one who joins late does a quest's stages in the quest's own order, though the numbers say another
-server --shared-story
+server --shared-story --max-players 8
 
 step plan
 need game

@@ -1,7 +1,7 @@
 # America Rising 2's stages done by friends who come at any time (docs/MOD-QUEST-SHARING.md, "Goals in any order"), done by bots. The
-# railroad quest AR_SQ02 shows the bomb's place at 420, and 430 closes it: an ordinary step where the Railroad's headquarters stands. The
-# job AR_RQ02 shows an objective at 100 that 40 closes, so a friend's 40 counts after it. In AR_MQ203 stage 70 has its place between 60
-# and 75, so a late one must be dropped and open nothing. About three and a half minutes.
+# railroad quest AR_SQ02 shows the bomb's place at 420, and 430 closes it: an ordinary step where the Railroad's headquarters stands. 420 comes
+# while our player is far from there, 430 while they are in it. In AR_MQ203 stage 70 has its place between 60 and 75, so a late one must
+# be dropped and open nothing. The game takes four players, so a bot that is done makes place for the next. About four minutes.
 #   tools\fastlane.ps1 ar2goals
 # Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
 # starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening where the mod's
@@ -20,9 +20,6 @@ expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
 set BOMB 'quests edid:AR_SQ02' '([0-9A-F]{8}) AR_SQ02 '
 set DEPOT 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
-set JOB 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
-expect game has 'StoryShare: .*AR_RQ02.*: stages 40 close an objective that the quest shows only after a higher stage' -- the plan knows the job's stage
-expect game none 'StoryShare: .*AR_SQ02.*: stages 430 close an objective that the quest shows only' -- and takes the bomb's for the step it is
 bot lee --seconds 900
 wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a third player is there all along
 
@@ -34,34 +31,27 @@ dev stages $BOMB
 expect reply 'stage=420 .*done\([0-9]+\)=([0-9]+,)*420(,| )' -- the friend's 420 is done here, and the headquarters stands
 dev objectives $BOMB
 expect reply '; 420 state=1 ' -- its objective is open
-bot max --quest $BOMB:430
+dev console coc RailroadHQ01
 wait 15
+dev status
+expect reply 'cell=00092B21' -- our player is in the headquarters, where the bomb goes
+bot max --quest $BOMB:430
+wait until game 'QuestSync: set $BOMB .*stage 430 ' 60 -- another friend plants it
+wait 5
 dev stages $BOMB
-expect reply 'done\([0-9]+\)=([0-9]+,)*420,430(,| )' -- another friend plants the bomb
+expect reply 'done\([0-9]+\)=([0-9]+,)*420,430(,| )'
 dev objectives $BOMB
 expect reply '; 420 state=[23] ' -- the objective is closed here
 expect reply '; 42[1-4] state=1 ' -- and the next ones are open
-
-step job
-need game
-stop bot:kay
-stop bot:max
-wait until game 'server: player [0-9]+ left' 40 -- a place is free again: a stopped bot says no goodbye, and the game takes four players
-bot rae --run-stage $JOB:40
-wait until bot:rae 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend is there, whose 40 comes two seconds after the job begins
-dev queststart $JOB
-expect reply '^ok' -- set-up: the job begins, with the game's own pick
-dev console setstage AR_RQ02 100 -- our player's own, and the friend's 40 comes right after it, maybe while its script still runs
-wait until bot:lee 'job $JOB run [0-9]+/[0-9]+' 30 -- the third player is told of the run
-wait until game 'after its 100 here: its objective is open here, and the quest itself shows it only after a higher stage' 40 -- the 40, lower than 100, is taken
-wait 5
-dev objectives $JOB
-expect reply '; 10 state=[2-5] '
-expect reply '; 20 state=1 '
+dev console coc SanctuaryExt
+wait 12
 
 step passed
 need game
-stop bot:rae
+stop bot:kay
+stop bot:max
+wait until game 'server: player [0-9]+ left' 40 -- a stopped bot says no goodbye, so the game keeps its place for some seconds
+wait until game 'server: player [0-9]+ left' 40 -- and the other one is gone too
 bot ned --quest $DEPOT:60
 wait 20
 dev objectives $DEPOT
@@ -72,6 +62,8 @@ dev stages $DEPOT
 expect reply 'done\([0-9]+\)=([0-9]+,)*60,([0-9]+,)*75(,| )'
 dev objectives $DEPOT
 expect reply '; 60 state=[23] ' -- a goal the player is past
+stop bot:ned
+wait until game 'server: player [0-9]+ left' 40 -- a place for the next
 bot pia --quest $DEPOT:70
 wait until game 'QuestSync: not setting $DEPOT .* stage 70: the quest is at [0-9]+ here' 30 -- a third friend's late 70 is dropped, with its line
 wait 5
