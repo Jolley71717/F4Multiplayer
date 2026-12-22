@@ -30,6 +30,8 @@
 //                               ITEM is a base in hex or core:HEX; FrameArgs.h)
 //           [--press-built BASEHEX:open|closed|press:SECONDS[,...]]  (presses a piece another player built, that long after
 //                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
+//           [--own-piece BASEHEX:BENCHHEX:X:Y:Z[:MOVE_SECONDS:MOVE_X:SCRAP_SECONDS]]  (a powered piece this bot built at that offset from its place, moved and
+//                               scrapped that long after the welcome; prints the presses on it it hears; OwnPiece.h)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
@@ -37,6 +39,7 @@
 // before --seconds ran out.
 
 #include "BuiltPress.h"
+#include "OwnPiece.h"
 #include "FrameArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
@@ -127,6 +130,9 @@ int main(int argc, char* argv[])
 	std::optional<FrameArgs::Frame>                frame;
 	std::optional<std::vector<Protocol::LentItem>> frameKit;
 	std::optional<FrameArgs::LaterKit>             frameKitLater;
+	std::optional<OwnPiece::Piece>                       ownPiece;  // --own-piece: a piece this bot built
+	std::optional<std::chrono::steady_clock::time_point> ownPieceAt;   // when it was reported
+	bool                                                 ownPieceMoved = false, ownPieceScrapped = false;
 	// --press-built: presses on pieces others built, and when each is due once its piece is heard of (BuiltPress.h)
 	struct DuePress
 	{
@@ -363,6 +369,9 @@ int main(int argc, char* argv[])
 		} else if (key == "--frame-kit-later") {
 			frameKitLater = FrameArgs::ParseLaterKit(value);
 			ok = frameKitLater.has_value();
+		} else if (key == "--own-piece") {
+			ownPiece = OwnPiece::Parse(value);
+			ok = ownPiece.has_value();
 		} else if (key == "--press-built") {
 			if (const auto presses = BuiltPress::Parse(value)) {
 				for (const auto& press : *presses) {
@@ -450,6 +459,11 @@ int main(int argc, char* argv[])
 								hello.proof.assign(answer->begin(), answer->end());
 								Net::Send(peer, Protocol::Encode(hello), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kActivation:
+						if (const auto msg = Protocol::DecodeActivation(data); msg && ownPiece && msg->refId == OwnPiece::REF) {
+							std::cout << std::format("own piece pressed: by player {} want {} part {:08X}", msg->playerId, static_cast<int>(msg->want), msg->part) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kWelcome:
@@ -776,6 +790,27 @@ int main(int argc, char* argv[])
 			std::cout << "asking for the " << takeBackCount << " of " << std::hex << takeBackItem << " put in " << take.container << std::dec << " back" << std::endl;
 			Net::Send(peer, Protocol::Encode(take, Protocol::MessageType::kReportContainer), true);
 			takeBackFrom.reset();
+		}
+		if (welcomed && ownPiece && !ownPieceAt) {
+			ownPieceAt = now;
+			ownPiece->x += cx;
+			ownPiece->y += cy;
+			ownPiece->z += cz;
+			Net::Send(peer, Protocol::Encode(ownPiece->Placed(), Protocol::MessageType::kReportWorkshopItem), true);
+			Net::Send(peer, Protocol::Encode(ownPiece->Powered(), Protocol::MessageType::kReportWorkshopPower), true);
+			std::cout << std::format("own piece built: ref {:08X} base {:08X}", OwnPiece::REF, ownPiece->base) << std::endl;
+		}
+		if (welcomed && ownPieceAt && ownPiece->scrapSeconds > 0) {
+			if (!ownPieceMoved && now - *ownPieceAt >= std::chrono::seconds(ownPiece->moveSeconds)) {
+				ownPieceMoved = true;
+				Net::Send(peer, Protocol::Encode(ownPiece->Moved(), Protocol::MessageType::kReportWorkshopItem), true);
+				std::cout << "own piece moved" << std::endl;
+			}
+			if (!ownPieceScrapped && now - *ownPieceAt >= std::chrono::seconds(ownPiece->scrapSeconds)) {
+				ownPieceScrapped = true;
+				Net::Send(peer, Protocol::Encode(ownPiece->Scrapped(), Protocol::MessageType::kReportWorkshopItem), true);
+				std::cout << "own piece scrapped" << std::endl;
+			}
 		}
 		for (auto& due : builtPresses) {
 			if (welcomed && !due.done && due.at && now >= *due.at) {

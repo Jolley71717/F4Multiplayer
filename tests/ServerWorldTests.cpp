@@ -5351,3 +5351,25 @@ TEST("server workshop: a press on a part of a built piece goes to its builder wi
 	REQUIRE(presses.size() == 1);
 	CHECK((presses[0] == Protocol::Activation{ bob, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 }));
 }
+
+TEST("server workshop: with three players, each friend's press on their copy's button goes to the builder alone")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	const auto carol = JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Built(Wall(0xFF001234)));
+	Clear(f, { 1, 2, 3 });
+	const Protocol::Activation second{ 0, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE2 };
+	const Protocol::Activation first{ 0, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 };
+	f.fake->Deliver(2, Protocol::Encode(second, MT::kReportActivation));
+	f.fake->Deliver(3, Protocol::Encode(first, MT::kReportActivation));
+	Sync(f, 2);
+	Sync(f, 3);
+	const auto presses = Decoded(Received(f, 1), MT::kActivation, Protocol::DecodeActivation);
+	REQUIRE(presses.size() == 2);
+	CHECK((presses[0] == Protocol::Activation{ bob, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE2 }));
+	CHECK((presses[1] == Protocol::Activation{ carol, 0xFF001234, alice, Protocol::BuiltWant::kPart, 0x03000BE1 }));
+	CHECK(Count(Received(f, 2), MT::kActivation) == 0);  // each friend's car follows the builder's
+	CHECK(Count(Received(f, 3), MT::kActivation) == 0);
+}

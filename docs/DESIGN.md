@@ -7196,8 +7196,20 @@ them again when someone joins and every minute. A copy is given it once its grap
 and again when its graph is made anew. A piece scrapped is forgotten, and so are all of a builder who leaves. Pieces with an open state and those pressed again (`Use::kPress`) are left out, as
 they are shared already (`SharesAnimation`).
 
-**An elevator's buttons.** The car's script places them in every game and links each to its car (`SetLinkedRef`, no
-keyword). A press on one that belongs to a copy its builder's game says has power is taken from the copy's scripts (at
+**An elevator's buttons.** The car's script (`DLC05WorkshopElevatorScript`) places them with `PlaceAtNode`, once
+(`buttonsPlaced`), and links each to its car (`SetLinkedRef`, no keyword). It does so in `OnWorkshopObjectPlaced`, which only
+the builder's game sends, and in `OnCellAttach`. The engine sends that one for the references a cell holds as the cell
+attaches (+4C7940, ID 2200231, each through +4DAFB0, ID 2200448), and a copy is made in a cell that is attached already. So a
+copy never heard either event and had no buttons, until its cell went away and came back. Our game now calls the copy's
+`OnCellAttach` once its 3D is in, if `buttonsPlaced` is still false (`src/game/CopyPartsRules.h`). That event places the
+buttons and blocks the car's own activation. It makes no nav cuts, which only the builder's game has. The buttons belong to
+the copy: the script would delete them only on the scrap's event, which no copy gets, so our game unlinks and deletes them just
+before the copy, and a copy whose script is still placing them waits for it (15 seconds at most). When the copy is moved its
+script puts the call buttons back at the shaft (`SetCallButtonsOff`). A save holds a copy's buttons as it holds the copy (The
+copies a save holds, `SavedCopies.h`), and both go together after its load. The buttons of a copy may look unlit, as its scripts find
+it unpowered.
+
+A press on one that belongs to a copy its builder's game says has power is taken from the copy's scripts (at
 `ActivateRef`'s activate event, +5144B0 at +0x42B) and sent as the piece's key and the button's base (`BuiltWant::kPart`,
 `Activation::part`). The builder's game presses its own part of that base nearest to the friend, by their stand-in, if the
 machine has power and the friend is within 1500 units. Only a part whose scripts are on `WORLD_ONLY` is pressed so. The
@@ -7227,8 +7239,8 @@ switches a friend steps on; the elevator's place as a friend joins, until it mov
 Dev: `wsuse` (after `machines:`), `wsuse <copy>` (`anim=`), `net status` (`machines=`: sums sent, held, contents told to us, items our pieces
 were short of, and events let go for want of room). The rig plan is `tools/rig/plans/contraptions.plan`, the fast lane's
 `tools/fastlane/machines.lane`. The lane passed in a real game with the bot as the friend (what a plant uses and a storage is given is
-reported, and the friend's take of used materials is refused). The copies' own look, the elevator and two real games are not
-tested yet.
+reported, and the friend's take of used materials is refused). `tools/fastlane/elevator.lane` is the other way round: the bot
+builds an elevator and our game holds the copy. `wsuse <copy>` lists its buttons by their place from the car (`parts=`).
 
 ## Shared workshop (src/game/SharedWorkshop.h, WorkshopSync.cpp)
 

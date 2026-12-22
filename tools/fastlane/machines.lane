@@ -9,7 +9,7 @@
 # A line labelled "set-up:" that fails is the scene's fault, not the mod's: the game stood paused, or the plant's own script
 # never ran. Only after the plant has used materials in the game itself are the friend's lines judged. On main those fail:
 # the friend never hears of the use, and is given back materials that are gone.
-# The elevator needs a second game: the rig plan has it.
+# The elevator is in elevator.lane, where our game holds the copy, and in the rig plan.
 title what a built machine uses and makes reaches the friend
 
 step build
