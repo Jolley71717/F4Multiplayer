@@ -32,10 +32,10 @@ namespace
 		return options;
 	}
 
-	std::uint32_t JoinWithMod(Fixture& a_f, PeerId a_peer, std::string a_name)
+	std::uint32_t JoinWithMod(Fixture& a_f, PeerId a_peer, std::string a_name, std::string a_mod = "Big.esm")
 	{
 		auto hello = Fixture::MakeHello(std::move(a_name));
-		hello.plugins = { "Fallout4.esm", "Big.esm" };
+		hello.plugins = { "Fallout4.esm", std::move(a_mod) };
 		if (a_peer == HOST) {
 			hello.identity = HOST_IDENTITY;
 		}
@@ -379,6 +379,41 @@ TEST("mod stories, a hosted session: an offer is nobody's to answer, the host's 
 	Sync(t.f, BOB);
 	std::this_thread::sleep_for(std::chrono::milliseconds(100));  // a few ticks
 	CHECK(!t.f.fake->WaitFor(BOB, Type(MT::kStoryAsk), std::chrono::milliseconds(50)));
+}
+
+// The server takes an official add-on's stages without a plan, so they go out with the welcome. The games that were here before
+// the plan let them go then, not knowing the quest for a shared one, and a resumed session never caught them up.
+TEST("mod stories: an official add-on's stages from the session's file are told again with the plan to those who had them too soon")
+{
+	TempSessionFile file;
+	auto            options = WithHost();
+	options.sessionFile = file.path.string();
+	const std::string workshop = "DLCworkshop03.esm";
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host", workshop);
+		Plan(f, HOST);
+		f.fake->Deliver(HOST, Protocol::Encode(QuestStage{ MAIN, 10 }, MT::kReportQuestStage));
+		Sync(f, HOST);
+	}
+	const auto told = [](Fixture& a_f, PeerId a_peer) {
+		std::size_t n = 0;
+		for (const auto& world : WorldStates(Received(a_f, a_peer))) {
+			n += static_cast<std::size_t>(std::ranges::count_if(world.questStages, [](const QuestStage& s) { return s.quest == MAIN && s.stage == 10; }));
+		}
+		return n;
+	};
+	Fixture f{ options };
+	f.fake->SetLocal(HOST);
+	JoinWithMod(f, HOST, "Host", workshop);
+	JoinWithMod(f, BOB, "Bob", workshop);
+	CHECK(told(f, HOST) == 1 && told(f, BOB) == 1);  // with the welcome: too soon
+	Plan(f, HOST);
+	Sync(f, HOST);
+	CHECK(told(f, HOST) == 1 && told(f, BOB) == 1);
+	JoinWithMod(f, CAROL, "Carol", workshop);
+	CHECK(told(f, CAROL) == 1);  // the plan was there first: once is enough
 }
 
 TEST("mod stories: the stages a session's file holds come back with the plan, to those here and those who join later")

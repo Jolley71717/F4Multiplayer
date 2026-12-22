@@ -13,6 +13,7 @@
 //           [--quest QUESTHEX:STAGE] [--story-move QUESTHEX:SOURCEHEX]  (reports a stage once welcomed; says a scene or a line of that quest took the bot to where it stands)
 //           [--run-stage QUESTHEX:STAGE]  (reports that stage of the first run of that repeatable quest it is told of, 2 s after)
 //           [--run-again QUESTHEX:STAGE]  (15 s after that stage of the second run it was told of, gives the job itself, with the first run's picks)
+//           [--run-again-fill ALIAS:FORMHEX]  (but with this in that alias: the very picks of a run just over are taken for that run shared again)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -177,6 +178,7 @@ int main(int argc, char* argv[])
 	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
 	std::optional<std::chrono::steady_clock::time_point> runStageAt;
 	std::optional<std::chrono::steady_clock::time_point> runAgainAt;
+	Protocol::RadiantFill      runAgainFill;  // what the given job has in this alias instead (form 0 = nothing)
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -261,6 +263,10 @@ int main(int argc, char* argv[])
 			auto&      wanted = key == "--run-stage" ? runStage : runAgain;
 			const auto colon = value.find(':');
 			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), wanted.quest, 16) && ParseNumber(value.substr(colon + 1), wanted.stage);
+		} else if (key == "--run-again-fill") {
+			// alias:form, decimal:hex
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runAgainFill.alias) && ParseNumber(value.substr(colon + 1), runAgainFill.form, 16);
 		} else if (key == "--story-move") {
 			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
 			const auto colon = value.find(':');
@@ -913,6 +919,11 @@ int main(int argc, char* argv[])
 			given.playerId = 0;
 			given.serial = 1;
 			given.stages.clear();
+			for (auto& fill : given.fills) {
+				if (runAgainFill.form != 0 && fill.alias == runAgainFill.alias) {
+					fill.form = runAgainFill.form;
+				}
+			}
 			Net::Send(peer, Protocol::Encode(given, Protocol::MessageType::kReportRadiantStart), true);
 			std::cout << std::format("job {:08X}: given by the bot with the first run's picks", given.quest) << std::endl;
 			runAgain.quest = 0;

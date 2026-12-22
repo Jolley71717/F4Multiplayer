@@ -6084,10 +6084,24 @@ void Server::Run()
 			}
 			return true;
 		});
+		if (!back.empty()) {
+			log(std::format("server: {} stage(s) of quest mods' stories kept from an earlier run of the session count again", back.size()));
+		}
+		// An official add-on's (Vault-Tec Workshop's) went out with the welcome, before the plan. The games here then, the host's
+		// among them, knew the quest for each player's own and let its stages go, so they are told again. One done already is
+		// done no second time there.
+		const auto told = back.size();
+		for (const auto& stage : questStages) {
+			if (const auto* quest = stories.Find(stage.quest); quest && (quest->flags & Protocol::StoryQuest::kOverRows) == 0 && std::ranges::find(back, questKey(stage), questKey) == back.end()) {
+				back.push_back(stage);
+			}
+		}
 		if (back.empty()) {
 			return;
 		}
-		log(std::format("server: {} stage(s) of quest mods' stories kept from an earlier run of the session count again", back.size()));
+		if (back.size() > told) {
+			log(std::format("server: {} stage(s) the session had before the plan are told again now it shares their quests", back.size() - told));
+		}
 		Protocol::ForEachChunk(back, Protocol::WORLD_STATE_CHUNK, [&](auto a_first, auto a_last, bool) {
 			Protocol::WorldState world;
 			world.containerFirstIndex = static_cast<std::uint32_t>(containerChanges.size());
