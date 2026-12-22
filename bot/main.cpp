@@ -778,12 +778,12 @@ int main(int argc, char* argv[])
 		}
 		if (welcomed && runAgainAt && now >= *runAgainAt) {
 			runAgainAt.reset();
-			auto start = *std::ranges::find(runs, runAgain.quest, &Protocol::RadiantStart::quest);
-			start.playerId = 0;
-			start.serial = 1;
-			start.stages.clear();
-			Net::Send(peer, Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart), true);
-			std::cout << std::format("job {:08X}: given by the bot with the first run's picks", start.quest) << std::endl;
+			auto given = *std::ranges::find(runs, runAgain.quest, &Protocol::RadiantStart::quest);
+			given.playerId = 0;
+			given.serial = 1;
+			given.stages.clear();
+			Net::Send(peer, Protocol::Encode(given, Protocol::MessageType::kReportRadiantStart), true);
+			std::cout << std::format("job {:08X}: given by the bot with the first run's picks", given.quest) << std::endl;
 			runAgain.quest = 0;
 		}
 
