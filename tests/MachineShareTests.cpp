@@ -470,6 +470,113 @@ TEST("machines: what a machine used that never reached the server (its builder's
 	CHECK(p.host.In(MACHINE, LEAD) == 4);
 }
 
+TEST("machines: the builder's own moves past their share are counted once, though their link drops and comes back in the same world")
+{
+	for (const bool take : { true, false }) {
+		Server::Options options;
+		options.maxContainerChangesPerPlayer = 1;
+		Pair p{ options };
+		p.host.Put(p.f, MACHINE, LEAD, 10);  // their share
+		p.Settle();
+		if (take) {
+			p.host.Take(p.f, MACHINE, LEAD, 4);  // summed: no answer comes
+		} else {
+			p.host.Put(p.f, MACHINE, LEAD, 5);
+		}
+		p.Settle();
+		const auto held = take ? 6 : 15;
+		REQUIRE(p.friendGame.In(COPY, LEAD) == held);
+		p.host.Disconnect(p.f);
+		p.host.MachineScript(p.f, MACHINE, LEAD, -3);  // never told
+		p.host.Join(p.f, "Host");
+		p.Settle();
+		p.Settle();
+		CHECK(p.host.In(MACHINE, LEAD) == held - 3);
+		CHECK(p.friendGame.In(COPY, LEAD) == held - 3);
+		CHECK(p.host.loot.Stats().machineShort == 3);
+		p.friendGame.Take(p.f, COPY, LEAD, 100);
+		p.Settle();
+		CHECK(p.friendGame.Carried(LEAD) == 20 + held - 3);
+		CHECK(p.host.In(MACHINE, LEAD) == 0);
+	}
+}
+
+TEST("machines: a move made after a world state was asked for, and read before it is written, is counted once")
+{
+	Server::Options options;
+	options.maxContainerChangesPerPlayer = 1;
+	options.worldStateRefill = 1500ms;
+	Pair p{ options };
+	p.host.Put(p.f, MACHINE, LEAD, 10);
+	p.host.MachineScript(p.f, MACHINE, LEAD, -1);
+	p.Settle();
+	for (int i = 0; i < 40; ++i) {  // past their budget: the last answer is owed
+		p.f.fake->Deliver(1, Protocol::Encode(p.host.loot.Point()));
+	}
+	p.host.Take(p.f, MACHINE, LEAD, 4);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, LEAD) == 5);
+	p.host.holders[MACHINE][LEAD] = 2;  // (three gone that no one told)
+	std::this_thread::sleep_for(1800ms);
+	p.Settle();
+	p.Settle();
+	CHECK(p.host.loot.Stats().machineShort == 3);
+	CHECK(p.friendGame.In(COPY, LEAD) == 2);
+}
+
+TEST("machines: which of the builder's own moves come on top of what the session says their piece holds")
+{
+	enum class Move
+	{
+		kKept,      // made while the link was down, sent after the contents came
+		kDropped,   // the same, but let go before it was sent
+		kOnItsWay,  // sent, and not read as the contents were written
+		kRead,      // read by then
+		kLost,      // sent on the connection before, which went with it
+	};
+	for (const auto how : { Move::kKept, Move::kDropped, Move::kOnItsWay, Move::kRead, Move::kLost }) {
+		LootSync::Loot loot;
+		Game           game{ 1, 0xA11CE };
+		game.built[MACHINE] = { 0, MACHINE };
+		game.holderFacts[MACHINE] = { .kind = LootScope::Holder::kContainer, .storage = true };
+		const auto welcome = [&] {
+			(void)loot.Hello(game.now);
+			loot.OnWelcome(7, 1);
+			(void)loot.CatchUp(0, {}, game.now, game);
+		};
+		welcome();
+		game.holders[MACHINE][LEAD] = 6;  // 4 of 10 taken
+		const std::vector<LootSync::Move> moves{ { MACHINE, LEAD, -4 } };
+		REQUIRE(loot.Report(moves, game).size() == 1);
+		const Protocol::ContainerChange take{ MACHINE, LEAD, -4, 1 };
+		const bool sentFirst = how == Move::kOnItsWay || how == Move::kRead || how == Move::kLost;
+		if (sentFirst) {
+			loot.Sent(take);
+			loot.AllSent();
+		}
+		if (how == Move::kLost) {
+			loot.OnDisconnected();
+			welcome();
+		}
+		const bool read = how == Move::kRead;
+		loot.Contents({ 1, MACHINE, 0, true, read ? 1u : 0u, { { LEAD, read ? 6 : 10 } } }, game);
+		if (!sentFirst) {
+			CHECK(loot.Overtold(game, [](std::uint32_t) {}).empty());  // (not known yet)
+			if (how == Move::kKept) {
+				loot.Sent(take);
+			}
+			loot.AllSent();
+		}
+		const auto over = loot.Overtold(game, [](std::uint32_t) {});
+		if (how == Move::kDropped || how == Move::kLost) {
+			REQUIRE(over.size() == 1);
+			CHECK(over[0].count == -4);
+		} else {
+			CHECK(over.empty());
+		}
+	}
+}
+
 TEST("machines: what a piece holds waits for the changes numbered before it, and a piece scrapped starts empty")
 {
 	LootSync::Loot loot;
@@ -478,7 +585,7 @@ TEST("machines: what a piece holds waits for the changes numbered before it, and
 	game.holderFacts[COPY] = { .kind = LootScope::Holder::kContainer, .storage = true };
 	loot.OnWelcome(7, 2);
 	(void)loot.Hello(game.now);
-	loot.Contents({ 1, MACHINE, 2, false, { { LEAD, 5 } } }, game);
+	loot.Contents({ 1, MACHINE, 2, false, 0, { { LEAD, 5 } } }, game);
 	CHECK(game.In(COPY, LEAD) == 0);
 	loot.Live({ 1, 1, { MACHINE, LEAD, 4, 1 } }, game.now, game);
 	CHECK(game.In(COPY, LEAD) == 0);

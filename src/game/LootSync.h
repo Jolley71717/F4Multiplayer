@@ -459,7 +459,23 @@ namespace LootSync
 		Protocol::WorldRequest Hello(Clock::time_point a_now)
 		{
 			asked = 1;
+			receiver.OnHello();
 			return receiver.Request(a_now);
+		}
+
+		// A container change of ours goes to the server (Session::SendOut).
+		void Sent(const Protocol::ContainerChange& a_change) { receiver.Sent(a_change); }
+
+		// Everything we reported so far has gone to the server, what was kept while the link was down with it. A move at our
+		// own piece that hasn't was let go on the way, and the session never has it: it comes off what we took the session to
+		// have there (TakeContents, Told).
+		void AllSent()
+		{
+			for (const auto& change : receiver.AllSent()) {
+				if (const auto it = ourPieces.find(change.container); it != ourPieces.end() && it->second.contains(change.item)) {
+					Told({ change.container, change.item, -change.count, change.builder });
+				}
+			}
 		}
 
 		// A save's record was read, before the game says the save has loaded (a_session 0: it has none).
@@ -807,8 +823,8 @@ namespace LootSync
 		std::vector<Move> Overtold(World& a_world, First a_first)
 		{
 			std::vector<Move> out;
-			if (!TellsMachines()) {
-				return out;
+			if (!TellsMachines() || receiver.AnyUnsent()) {
+				return out;  // (a report on hold may turn out never to go: AllSent, at the end of the frame)
 			}
 			std::erase_if(ourPieces, [&](const auto& a_entry) {
 				const auto& [ref, items] = a_entry;
@@ -831,7 +847,7 @@ namespace LootSync
 			return out;
 		}
 
-		// A move of ours at a container a player built that the session never numbered: the server refused it		// A move of ours at a container a player built that the session never numbered: the server refused it (no such
+		// A move of ours at a container a player built that the session never numbered: the server refused it (no such
 		// piece kept, or past a budget, a share or the session's table: Protocol::StorageRefusal), or it couldn't be sent
 		// (Session::SendOut: the session's numbering has no ID for its item). Our world made it already, and our book of a
 		// copy's piece booked it (Report): both are undone, so neither the session's loot nor our player's own is had twice
@@ -1369,7 +1385,8 @@ namespace LootSync
 			const Protocol::ContainerChange piece{ a_contents.refId, 0, 0, a_contents.builder };
 			const auto                      whose = BuiltHolders::WhoseIs(piece, liveId);
 			if (whose == BuiltHolders::Whose::kOurs) {
-				// Our piece is what it is. Kept to be held against it (Overtold), with our moves there still on their way.
+				// Our piece is what it is. Kept to be held against it (Overtold), with our moves there the server
+				// hadn't read by then.
 				if (a_contents.whole) {
 					ourPieces[a_contents.refId].clear();
 				}
@@ -1377,7 +1394,7 @@ namespace LootSync
 				if (it == ourPieces.end()) {
 					return;
 				}
-				const auto moves = receiver.UnnumberedAt(a_contents.refId);
+				const auto moves = receiver.UnheardAt(a_contents.refId, a_contents.heard);
 				for (const auto& stack : a_contents.items) {
 					it->second[stack.item] = stack.count;
 					for (const auto& move : moves) {

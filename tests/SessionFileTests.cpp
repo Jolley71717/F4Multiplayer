@@ -937,7 +937,7 @@ TEST("session file: what machines left in built containers takes layout 50, and 
 {
 	auto in = MakeSnapshot();
 	CHECK(SessionFile::Encode(in)[4] < SessionFile::BUILT_CONTENTS);
-	in.builtContents = { { 1, 0xFF000900, 4, true, { { 0x0001F276, 12 } } }, { 1, 0xFF000901, 4, true, {} } };
+	in.builtContents = { { 1, 0xFF000900, 4, true, 0, { { 0x0001F276, 12 } } }, { 1, 0xFF000901, 4, true, 0, {} } };
 	auto bytes = SessionFile::Encode(in);
 	CHECK(bytes[4] == SessionFile::BUILT_CONTENTS);
 	const auto out = SessionFile::Decode(bytes);

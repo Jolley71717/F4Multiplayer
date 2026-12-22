@@ -396,6 +396,7 @@ namespace
 		// answered closed and their moves at storage another game keeps refused.
 		std::uint32_t              worldAsked = 0;
 		bool                       storageSettled = true;
+		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
 		std::vector<std::uint8_t>  waitingHello;
@@ -1643,7 +1644,7 @@ void Server::Run()
 		if (receiver != players.end()) {
 			for (const auto& piece : builtStock.Summed()) {
 				if (const auto builder = builderFor(piece, receiver->second); builder != Protocol::BUILT_ELSEWHERE) {
-					for (const auto& contents : builtStock.Packets(piece, builder, static_cast<std::uint32_t>(containerChanges.size()))) {
+					for (const auto& contents : builtStock.Packets(piece, builder, static_cast<std::uint32_t>(containerChanges.size()), receiver->second.containersHeard)) {
 						send(a_to, Protocol::Encode(contents), true);
 					}
 				}
@@ -3273,7 +3274,7 @@ void Server::Run()
 		for (const auto& [piece, items] : now) {
 			builtHolders.insert(piece);  // a scrap of the piece empties it (builtGone)
 			touched();
-			Protocol::BuiltContents contents{ 0, piece.second, static_cast<std::uint32_t>(containerChanges.size()), false, {} };
+			Protocol::BuiltContents contents{ 0, piece.second, static_cast<std::uint32_t>(containerChanges.size()), false, 0, {} };
 			for (const auto& [item, count] : items) {
 				contents.items.push_back({ item, count });
 			}
@@ -3282,6 +3283,7 @@ void Server::Run()
 					continue;  // (one owed the world state gets all of it with that)
 				}
 				contents.builder = builderFor(piece, other);
+				contents.heard = other.containersHeard;
 				if (contents.builder != Protocol::BUILT_ELSEWHERE) {
 					send(key, Protocol::Encode(contents), true);
 				}
@@ -6659,6 +6661,7 @@ void Server::Run()
 		}
 		switch (type) {
 		case MessageType::kHello:
+			a_player.containersHeard = 0;
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
 				break;
@@ -6704,6 +6707,7 @@ void Server::Run()
 			handleDamageAnswer(a_player, a_data);
 			break;
 		case MessageType::kReportContainer:
+			++a_player.containersHeard;
 			handleContainer(a_player, a_data);
 			break;
 		case MessageType::kReportStorage:

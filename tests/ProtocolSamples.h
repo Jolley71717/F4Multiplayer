@@ -338,7 +338,7 @@ namespace ProtocolSamples
 			s.push_back({ "BuiltAnims", Encode(BuiltAnims{ 2, { { 0xFF000042, true, "Manufacture" }, { RUNTIME_REF, false, "Level02" } } }, type), D(DecodeBuiltAnims) });
 		}
 		s.push_back({ "MachineMoves", Encode(MachineMoves{ { { RUNTIME_REF, 0x0001F276, 12 }, { 0xFF000042, 0x000731A4, -4 } } }), D(DecodeMachineMoves) });
-		s.push_back({ "BuiltContents", Encode(BuiltContents{ 3, RUNTIME_REF, 17, true, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } }), D(DecodeBuiltContents) });
+		s.push_back({ "BuiltContents", Encode(BuiltContents{ 3, RUNTIME_REF, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } }), D(DecodeBuiltContents) });
 		for (const auto type : { MT::kReportWorkshopDamage, MT::kWorkshopDamage }) {
 			s.push_back({ "PieceDamages", Encode(PieceDamages{ 2, { { 0xFF000042, 120.0f, true }, { RUNTIME_REF, NO_PIECE_HEALTH, false } } }, type), D(DecodePieceDamages) });
 		}

@@ -909,7 +909,15 @@ namespace LootTest
 						continue;
 					}
 				}
+				if (IsType(packet, MT::kReportContainer)) {
+					if (const auto change = Protocol::DecodeContainerChange(packet)) {
+						loot.Sent(*change);  // WorldSync::Sent
+					}
+				}
 				a_f.fake->Deliver(peer, std::move(packet));
+			}
+			if (connected) {
+				loot.AllSent();  // WorldSync::AllSent
 			}
 			// What an undo above queued (a view asked afresh) goes in the next frame.
 		}

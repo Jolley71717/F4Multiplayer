@@ -7213,6 +7213,10 @@ car then moves in the builder's game, and its floor animation moves each copy un
 - *Saved and loaded:* a save sends what is summed first. A builder who loads an older save has the materials back in the
   machine, as they have everything else their own world did since back. What it had made since is not in it, and is taken
   off what friends may take.
+- *The builder's connection drops:* a message with what a piece holds says how many container changes the server had read
+  from the receiver since their hello (`BuiltContents::heard`). The builder's game numbers those it sends the same way, so it
+  adds only its later ones to the count. One sent on the earlier connection was counted or was lost, and one let go before it
+  was sent never counts.
 - *Two players at one machine:* the server orders their moves. A take of more than it holds is refused and undone.
 
 **Not shared yet.** Things lying on belts, balls on tracks and what a machine drops in the world (each is a reference its

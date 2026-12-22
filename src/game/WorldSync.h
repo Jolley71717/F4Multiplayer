@@ -165,6 +165,10 @@ namespace WorldSync
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// container a player built among them is undone the same way, as it never went. Main thread.
 	void Unsent(std::span<const std::uint8_t> a_packet);
+	// A packet goes to the server, as our game numbers it: the loot counts its container changes. Main thread.
+	void Sent(std::span<const std::uint8_t> a_packet);
+	// All our world's events so far have gone to the server. Main thread.
+	void AllSent();
 
 	// A put (a_count > 0) or a take (< 0) of ours at a workbench shared storage watches that the container watcher didn't
 	// see (Storage made it as one of its own changes: a build taken back returns what the workbench gave it, and takes out

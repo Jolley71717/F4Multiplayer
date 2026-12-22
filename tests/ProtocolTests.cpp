@@ -3460,15 +3460,15 @@ TEST("protocol: MachineMoves and BuiltContents round trip, and refuse what no bu
 	}
 	CHECK(DecodeMachineMoves(Encode(MachineMoves{ std::vector<MachineMove>(MAX_MACHINE_MOVES + 3, in.moves[0]) }))->moves.size() == MAX_MACHINE_MOVES);
 
-	const BuiltContents held{ 3, 0xFF000123, 17, true, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } };
+	const BuiltContents held{ 3, 0xFF000123, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } };
 	const auto          packet = Encode(held);
 	CHECK(DecodeBuiltContents(packet) == held);
 	for (std::size_t n = 0; n < packet.size(); ++n) {
 		CHECK(!DecodeBuiltContents(std::span{ packet }.first(n)));
 	}
-	CHECK(DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, {} })));  // a piece with nothing in it
-	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 0, 0xFF000123, 0, true, {} })));
-	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0x000A1B2C, 0, true, {} })));
-	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, { { 0x0001F276, -1 } } })));
-	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, { { 0, 1 } } })));
+	CHECK(DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, {} })));  // a piece with nothing in it
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 0, 0xFF000123, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0x000A1B2C, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0x0001F276, -1 } } })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0, 1 } } })));
 }

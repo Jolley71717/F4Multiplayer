@@ -563,9 +563,12 @@ namespace Session
 					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
 					return;
 				}
+				WorldSync::Sent(a_packet);
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
 					a_packet = std::move(result.packet);
 				}
+			} else {
+				WorldSync::Sent(a_packet);
 			}
 			client->Send(std::move(a_packet), a_reliable);
 		}
@@ -1584,6 +1587,9 @@ namespace Session
 			}
 			for (auto& packet : out) {
 				SendOut(std::move(packet), true);
+			}
+			if (welcomed && worldOut.Size() == 0) {
+				WorldSync::AllSent();
 			}
 		}
 	}

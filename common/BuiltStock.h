@@ -98,13 +98,14 @@ public:
 	[[nodiscard]] const std::set<Key>& Summed() const { return summed; }
 
 	// All a piece holds, as many packets as it takes (one at least): the first whole. a_builder: as the receiver knows it.
-	[[nodiscard]] std::vector<Protocol::BuiltContents> Packets(const Key& a_key, std::uint32_t a_builder, std::uint32_t a_asOf) const
+	// a_heard: the receiver's container changes read so far (Protocol::BuiltContents::heard).
+	[[nodiscard]] std::vector<Protocol::BuiltContents> Packets(const Key& a_key, std::uint32_t a_builder, std::uint32_t a_asOf, std::uint32_t a_heard = 0) const
 	{
-		std::vector<Protocol::BuiltContents> out{ { a_builder, a_key.second, a_asOf, true, {} } };
+		std::vector<Protocol::BuiltContents> out{ { a_builder, a_key.second, a_asOf, true, a_heard, {} } };
 		if (const auto it = stock.find(a_key); it != stock.end()) {
 			for (const auto& [item, count] : it->second) {
 				if (out.back().items.size() == Protocol::MAX_BUILT_CONTENTS) {
-					out.push_back({ a_builder, a_key.second, a_asOf, false, {} });
+					out.push_back({ a_builder, a_key.second, a_asOf, false, a_heard, {} });
 				}
 				out.back().items.push_back({ item, static_cast<std::int32_t>((std::min<std::int64_t>)(count, Protocol::MAX_ITEM_COUNT)) });
 			}

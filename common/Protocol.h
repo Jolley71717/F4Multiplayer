@@ -1801,6 +1801,9 @@ namespace Protocol
 		std::uint32_t             refId = 0;
 		std::uint32_t             asOf = 0;
 		bool                      whole = false;
+		// How many kReportContainer messages the server had read from the receiver since their hello. Those are in the count, or
+		// were refused; the piece's builder adds their later ones to it (LootSync's TakeContents). 0 in a session file.
+		std::uint32_t             heard = 0;
 		std::vector<StorageStack> items;  // at most MAX_BUILT_CONTENTS; count 0 to MAX_ITEM_COUNT
 
 		bool operator==(const BuiltContents&) const = default;
@@ -5407,6 +5410,7 @@ namespace Protocol
 		w.U32(a_msg.refId);
 		w.U32(a_msg.asOf);
 		w.U8(a_msg.whole ? 1 : 0);
+		w.U32(a_msg.heard);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.items[i].item);
@@ -5424,6 +5428,7 @@ namespace Protocol
 		msg.refId = r.U32();
 		msg.asOf = r.U32();
 		const auto whole = r.U8();
+		msg.heard = r.U32();
 		const auto count = r.U8();
 		if (!r.Ok() || msg.builder == 0 || !IsBuiltHolderRef(msg.refId) || whole > 1 || count > MAX_BUILT_CONTENTS) {
 			return std::nullopt;
