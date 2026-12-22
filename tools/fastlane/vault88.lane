@@ -1,12 +1,13 @@
-# Vault 88's quests shared with a friend (docs/MOD-QUEST-SHARING.md): the game hosts with the setting on, makes its plan and
-# sends it, and a friend's stage of the first quest is set here. About a minute.
+# Vault 88's quests shared with friends (docs/MOD-QUEST-SHARING.md): a friend gets into the game's own session, one shared quest
+# reaches them, then a friend's stage is done here and a second friend who comes later gets the whole plan. About two minutes.
 #   tools\fastlane.ps1 vault88
 # The setting goes on by `stories on`, for this run of the game alone. Before the game starts, set sStory = shared, bDevChannel = true and bHost = false in
 # F4Multiplayer.ini. A save out of the opening where DLC06MQ01 isn't at stage 110 yet, with Vault-Tec Workshop installed.
-title the host shares Vault 88's quests, and a friend's stage of the first one is set here
+# The gate: with no friend in the session nothing else means anything, so the lane stops there, and those after it too.
+title Vault 88's quests reach the friends, and a friend's stage of the first one is set here
 host game
 
-step plan
+step first-friend
 need game
 dev stories on
 expect reply 'set=on'
@@ -14,24 +15,29 @@ dev net stophost
 wait 3
 dev net host
 expect reply 'hosting'
-wait until game 'StoryShare: the plan: [0-9]+ quests, ' 60 -- the plan is made on a worker
-wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 10 -- and goes to the server
-log QUEST game 'StoryShare: shares ([0-9A-F]{8}) DLCworkshop03.esm [0-9A-F]+ .DLC06MQ01'
+wait 3
+bot kay
+gate
+# The same step still, whose window holds all since the lane began: the plan may come while the friend is being let in.
+set QUEST 'quests edid:DLC06MQ01' '([0-9A-F]{8}) DLC06MQ01 '
+set SHORT 'quests edid:DLC06MQ01' '0*([1-9A-F][0-9A-F]+) DLC06MQ01 '
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60 -- the plan is made on a worker and goes to the server
+wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- the friend, here before it, gets the whole plan
+expect bot:kay has 'story plan [0-9]+: $SHORT with' -- the vault's first quest is in it
+dev console setstage DLC06MQ01 110 -- set-up: the vault marked on the map
+wait until bot:kay 'quest stage: $SHORT 110' 20 -- one shared quest's stage reaches the friend
+expect game has 'StoryShare: the plan: [0-9]+ quests, '
 expect game none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is ever in it
 dev net status
 expect reply 'watching=true' -- the scripts' moves are watched
 
-step friend
-need game
-bot kay --quest $QUEST:110
-wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend who joins gets the whole plan
-wait 15
-dev stages $QUEST
-expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the friend's stage (the vault marked on the map) is done here
-expect game none 'QuestSync: .*stage.* given up'
-
 step second-friend
 need game
-bot lee
-wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- the plan again, though the host sent it long before
+bot lee --quest $QUEST:130
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend who comes later gets the plan too, though the host sent it long before
+wait until bot:kay 'quest stage: $SHORT 130' 15 -- the later friend's stage reaches the first friend
+wait 10
+dev stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*130(,| )' -- and is done here
+expect game none 'QuestSync: .*stage.* given up'
 expect game none 'StoryShare: .* couldn.t'

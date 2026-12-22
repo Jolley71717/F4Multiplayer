@@ -50,8 +50,9 @@ project's own.
 | `host game` | the game hosts, for what only a host's game does (its own server, joins by address on), and the bots join it. The lane's own server stays idle. Before the first step |
 | `step <name>` | starts a step. A FAIL that makes the rest meaningless (a `wait until` that never came, a refused press) stops only that step |
 | `need game` | the rest of the step needs the game. Without one it is one SKIP |
-| `bot <name> [--flag value ...]` | starts F4MPBot as `<name>`. The runner gives `--server`, `--name`, `--content-hash`, `--seconds 300` and the game's place unless the line names them. Starting a name again restarts it |
+| `bot <name> [--flag value ...]` | starts F4MPBot as `<name>`. The runner gives `--server`, `--name`, `--content-hash`, `--seconds 300` and the game's place unless the line names them. Starting a name again restarts it. With `host game` the lane lets it in by the menu of the game, and it must be a player in the host's game within 60 s, or the lane ends |
 | `stop bot:<name>` | stops that bot |
+| `gate` | if anything failed up to here, or no game is up, the lane stops, and so does a script that plays several lanes: for what the rest means nothing without |
 | `dev <command>` | one dev command into the game. Its reply is what `expect reply` reads |
 | `set <NAME> <dev command> <regex with a (group)>` | runs the command and keeps the group as `$NAME` |
 | `log <NAME> <source> <regex with a (group)>` | the group of the last line in the step's window that matches |
