@@ -627,6 +627,39 @@ namespace QuestFilter
 		return a_quest.type == 0 && a_quest.objectives > 0 && (a_quest.journal || a_quest.talks) && once;
 	}
 
+	// Whether a quest can run again: neither run once (0x100) nor started with the game (0x1), which runs on or never.
+	inline bool RunsAgain(std::uint16_t a_flags) { return (a_flags & 0x101) == 0; }
+
+	// A repeatable job of another plugin, filed under no type (or taken as such): an objective, something told to the player, and it
+	// can run again. The plan shares it by its runs, each with its own picks. America Rising 2's AR_RQ01 to 04 are such. A random
+	// encounter tells the player nothing: it has at most an objective.
+	inline bool IsJob(const Untyped& a_quest)
+	{
+		return a_quest.type == 0 && a_quest.objectives > 0 && (a_quest.journal || a_quest.talks) && RunsAgain(a_quest.flags);
+	}
+
+	// Whether the plan of a host with bShareModQuests on takes a quest of another plugin by itself: a story or a job, of no type or a
+	// shared one.
+	inline bool InPlan(const Untyped& a_quest)
+	{
+		auto untyped = a_quest;
+		untyped.type = 0;
+		return (a_quest.type == 0 || IsSharedType(a_quest.type)) && (IsUntypedStory(untyped) || IsJob(untyped));
+	}
+
+	// Why it doesn't (InPlan), for the log. Empty: it does, or the quest has no objective and so nothing a player would miss.
+	inline std::string_view WhyNoStory(const Untyped& a_quest)
+	{
+		if (a_quest.objectives == 0 || InPlan(a_quest)) {
+			return {};
+		}
+		if (a_quest.type != 0 && !IsSharedType(a_quest.type)) {
+			return "it is filed as miscellaneous, as encounters and pointers to other quests are";
+		}
+		return a_quest.journal || a_quest.talks ? "it runs from the start of the game and repeats its stages, as one that keeps track of something does" :
+		                                          "it has an objective, but no journal and no conversation";
+	}
+
 	// Quests whose progress is watched and shared: the shared types, the factions' finales and the
 	// dialogue quests (the latter two with the story).
 	inline bool Watched(const Quest& a_quest)

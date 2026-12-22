@@ -18,7 +18,7 @@ dev net host
 expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90 -- the plan, made once in a run of the game, goes to the server
 set FIRST 'quests edid:AR_MQ101' '0*([1-9A-F][0-9A-F]+) AR_MQ101 '
-set SECOND 'quests edid:AR_MQ102' '0*([1-9A-F][0-9A-F]+) AR_MQ102 '
+set SECOND 'quests edid:AR_InstMQ101' '0*([1-9A-F][0-9A-F]+) AR_InstMQ101 '
 set LATE 'quests edid:AR_MQ309' '0*([1-9A-F][0-9A-F]+) AR_MQ309 '
 dev net status
 expect reply 'watching=true' -- the scripts' moves are watched
@@ -42,10 +42,10 @@ wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a third 
 step move
 need game
 stop bot:kay
-bot max --quest $SECOND:120
-wait until game 'AR_MQ102. stage 120 moves the players: warned' 25 -- a friend's stage that moves the player warns ours first
+bot max --quest $SECOND:50
+wait until game '$SECOND .* stage 50 moves the players: warned' 25 -- a friend's stage that moves the player warns ours first
 wait 25
 dev stages $SECOND
-expect reply 'done\([0-9]+\)=([0-9]+,)*120(,| )' -- and is then done here
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- and is then done here
 expect game none 'StoryShare: our player couldn.t be brought'
 dev status

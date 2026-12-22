@@ -2,7 +2,9 @@
 
 Design of `bShareModQuests` (off by default, the host's choice). It shares the stories other plugins file under no quest
 type, which the session leaves alone today: America Rising 2's 29 and Vault 88's 8. A quest filed under a shared type by
-another plugin is shared too when it passes the same test (an objective, a journal or a conversation, runs once). How such a
+another plugin is shared too when it passes the same test (an objective, a journal or a conversation, runs once). So is a
+repeatable job, the same but that it can run again: America Rising 2's four. Every other quest with an objective that is left
+out has a line in the log saying why. How such a
 story is told apart is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). What an author can say about their own quests is in
 [COOP-RULES.md](COOP-RULES.md), and a short page for them is [QUEST-MOD-AUTHORS.md](QUEST-MOD-AUTHORS.md).
 

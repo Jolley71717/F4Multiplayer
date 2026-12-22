@@ -1665,9 +1665,12 @@ namespace QuestClassifierGame
 					quests.push_back(std::move(ours));
 					continue;
 				}
-				auto content = info.untyped;
-				content.type = 0;
-				StoryPlanner::Quest quest{ form, info.plugin, info.local, info.editorId, (info.type == 0 || info.shared) && QuestFilter::IsUntypedStory(content), today->contains(form), {}, 0 };
+				const bool taken = QuestFilter::InPlan(info.untyped);
+				StoryPlanner::Quest quest{ form, info.plugin, info.local, info.editorId, taken, today->contains(form), {}, 0 };
+				quest.eachGames = QuestFilter::RunsAgain(info.untyped.flags);
+				if (!taken) {
+					quest.why = QuestFilter::WhyNoStory(info.untyped);
+				}
 				for (const auto stage : info.stages) {
 					if (stage >= 0 && stage <= 0xFFFF) {
 						quest.stages.push_back(static_cast<std::uint16_t>(stage));
@@ -1694,7 +1697,7 @@ namespace QuestClassifierGame
 					quest.unread = !it->second;
 					if (it->second) {
 						if (const auto of = it->second->find(info.local); of != it->second->end()) {
-							quest.eachGames = of->second.EachGames();
+							quest.eachGames = quest.eachGames || of->second.EachGames();
 							auto [at, first] = picks.try_emplace(info.plugin);
 							if (first) {
 								at->second = PluginPicks::Find(info.plugin, order, OpenPlugin);

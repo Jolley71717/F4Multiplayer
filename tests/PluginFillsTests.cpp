@@ -78,6 +78,15 @@ TEST("plugin fills: a job each game fills its own way is shared by its runs when
 	CHECK(plan.quests[1].quest == 0x05000801 && plan.quests[1].flags == 0 && plan.quests[1].picks.empty());
 	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("BG_Job runs again and again"); }));
 
+	// With no file at all: a job the rule takes goes by its runs, with picks or without, and one left out says why.
+	quests.push_back({ 0x05000802, "Big.esm", 0x802, "BG_Other", true, false, { 10 }, 1, true });
+	quests.push_back({ 0x05000803, "Big.esm", 0x803, "BG_Meeting", false, false, { 10 }, 1, true, {}, false, "it has an objective only" });
+	const auto more = make();
+	REQUIRE(more.quests.size() == 3);
+	CHECK(more.quests[2].quest == 0x05000802 && more.quests[2].flags == Protocol::StoryQuest::kRepeats && more.quests[2].picks.empty());
+	CHECK(std::ranges::any_of(more.notes, [](const std::string& n) { return n.contains("BG_Meeting isn't shared, it is each player's own: it has an objective only"); }));
+	quests.resize(2);
+
 	quests[1].picks.resize(Protocol::MAX_STORY_PICKS + 1);  // more than a message holds
 	quests[0].unread = true;                                // and one whose file can't be read
 	const auto none = make();

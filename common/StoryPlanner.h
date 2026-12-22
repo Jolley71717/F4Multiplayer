@@ -63,9 +63,10 @@ namespace StoryPlanner
 		bool                       today = false;  // shared without a plan already (an official add-on's quest of a shared type): it stays as it is
 		std::vector<std::uint16_t> stages;
 		std::uint64_t              fingerprint = 0;
-		bool                       eachGames = false;  // runs again and again, with places and people picked anew for each run (PluginFills.h)
+		bool                       eachGames = false;  // can run again: every run goes by itself, with what is picked anew for it (PluginFills.h)
 		std::vector<Protocol::StoryPick> picks;             // what every game must fill the same (PluginPicks.h)
 		bool                       unread = false;          // its plugin's file couldn't be read to its end for how it is filled
+		std::string_view           why;                     // why it is taken for no story, when a player might wonder (QuestFilter::WhyNoStory)
 	};
 
 	// A scene or a line of a quest, with what its own script does to the player.
@@ -257,6 +258,9 @@ namespace StoryPlanner
 				note(std::format("{} {} by {}", name, shares ? "is shared" : "is not shared", Said(*sharing, *rules.From(sharing))));
 			}
 			if (!shares) {
+				if (!quest.why.empty() && !sharing) {
+					note(std::format("{} isn't shared, it is each player's own: {}", name, quest.why));
+				}
 				if (!rules.rules.empty() && !sharing) {
 					note(std::format("{} isn't shared, so its {} rule(s) do nothing", name, rules.rules.size()));
 				}

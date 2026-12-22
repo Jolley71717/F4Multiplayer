@@ -31,11 +31,11 @@ namespace ModStories
 		for (const auto& asked : a_quests) {
 			auto quest = *asked.quest;
 			quest.type = 0;
-			if (asked.plugin.empty() || quest.talks || QuestFilter::IsUntypedStory(quest)) {
+			if (asked.plugin.empty() || quest.talks || QuestFilter::IsUntypedStory(quest) || QuestFilter::IsJob(quest)) {
 				continue;
 			}
 			quest.talks = true;
-			if (QuestFilter::IsUntypedStory(quest)) {
+			if (QuestFilter::IsUntypedStory(quest) || QuestFilter::IsJob(quest)) {
 				files[asked.plugin].push_back(&asked);
 			}
 		}
