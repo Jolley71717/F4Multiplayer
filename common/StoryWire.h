@@ -30,7 +30,9 @@ namespace Protocol
 		static constexpr std::uint8_t kUnreadable = 8;   // the host's game couldn't tell: set as a plain one, and said in the log
 		static constexpr std::uint8_t kOnlyDoer = 16;    // a rules file: marked done without its script
 		static constexpr std::uint8_t kOwnChoice = 32;   // a rules file: never set from another game
-		static constexpr std::uint8_t kAll = 63;
+		static constexpr std::uint8_t kRowMoves = 64;    // of a kOverRows quest: how it moves the player stays our row's
+		static constexpr std::uint8_t kCalm = 128;       // of one: a rules file says it turns nobody on the player
+		static constexpr std::uint8_t kAll = 255;
 
 		std::uint16_t              stage = 0;
 		std::uint8_t               flags = 0;
@@ -71,7 +73,10 @@ namespace Protocol
 		static constexpr std::uint8_t kAnyOrder = 1;    // a rules file: a lower stage after a higher one is news
 		static constexpr std::uint8_t kTalksStay = 2;   // a rules file: nobody goes with a player its scenes and lines move, but for those listed
 		static constexpr std::uint8_t kRepeats = 4;     // runs again and again, each run with picks and stages of its own (RadiantSync)
-		static constexpr std::uint8_t kAll = 7;
+		// Shared without a plan (the base game's, an official add-on's): only the stages, scenes and lines a mod's rules file
+		// speaks of, laid over our own rows (game/OverRows.h)
+		static constexpr std::uint8_t kOverRows = 8;
+		static constexpr std::uint8_t kAll = 15;
 
 		std::uint32_t           plan = 0;
 		std::uint16_t           index = 0;
@@ -253,6 +258,12 @@ namespace Protocol
 			if (!r.Ok() || !IsShareableRef(msg.starts.back())) {
 				return std::nullopt;
 			}
+		}
+		// what is laid over our own rows says nothing of how the quest starts, and only it leaves a part to them
+		const bool over = (msg.flags & StoryQuest::kOverRows) != 0;
+		if (over ? (msg.flags & StoryQuest::kRepeats) || !msg.picks.empty() || !msg.starts.empty() :
+		           std::ranges::any_of(msg.stages, [](const StoryStage& s) { return (s.flags & (StoryStage::kRowMoves | StoryStage::kCalm)) != 0; })) {
+			return std::nullopt;
 		}
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}

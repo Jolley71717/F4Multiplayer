@@ -10,7 +10,7 @@
 
 // The server's copy of the host's plan of quest mods' stories (docs/MOD-QUEST-SHARING.md): kept for those who join later,
 // and what lets a stage of another plugin's quest through (StageAuthority takes none without it). Only the host's game's
-// plan is taken. The quests with hand rows are never in one: those go by their rows, whatever a plan says.
+// plan is taken. A quest with hand rows is in one only as what a mod's rules file lays over them (StoryQuest::kOverRows).
 class StoryBook
 {
 public:
@@ -49,7 +49,7 @@ public:
 			_whole = true;
 			return Took::kYes;
 		}
-		if (!MayHold(a_plugin)) {
+		if (a_plugin.empty() || (!MayHold(a_plugin) && !(a_quest.flags & Protocol::StoryQuest::kOverRows))) {
 			return Took::kHandRows;
 		}
 		if (a_quest.index == 0) {

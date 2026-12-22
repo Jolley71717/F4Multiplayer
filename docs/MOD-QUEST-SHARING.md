@@ -44,10 +44,22 @@ one mod as the second plugin and as a later one and expects the same list.
 
 ## Next to the quests we wrote rules for by hand
 
-The two never meet. The base game, Far Harbor, Automatron and Nuka-World have hand rows, and a plan never holds one of
-their quests. The host's planner leaves them out, the server refuses one that comes anyway, and a rules file that names one
-is told so in the log. A quest of another official add-on that is shared today stays out of a plan as well. So every quest
-shared today goes by the same code and the same rows with the setting on or off, and tests hold that.
+The base game, Far Harbor, Automatron and Nuka-World have hand rows, and a quest of another official add-on may be shared
+without a plan too. The planner judges none of them, so each goes by the same code and the same rows with the setting on or
+off, and tests hold that.
+
+The one exception is a mod that changes such a quest and says so in its rules file. While that mod is loaded in the host's
+game, each stage its file names goes by the file, laid over our row (`game/OverRows.h`), and every other stage goes by our
+rows as before. What the rule doesn't speak of stays ours for that stage as well. A `not-hostile` leaves the row's move
+alone, for one.
+
+- Our rows keep some stages out of the friends' games because the player who does them pays, or because they move the main
+  story on. A rule on such a stage needs a `share` on that very stage too, and the log says what it lifts.
+- A developer's quickstart, a memory's way in or out, a stage that takes the controls until another gives them back, and a
+  companion's own stage stay as they are. The log says which rule was left out and why.
+- `share` on a whole quest does nothing if it is shared already. One that isn't, like a faction's repeatable jobs, has no
+  shared stages to lay a rule over, and the log says that.
+- What a file lays over a quest goes with the plugin the file is for when that plugin is in `sQuestModsLeftOut`.
 
 ## Picks a quest makes as it starts
 

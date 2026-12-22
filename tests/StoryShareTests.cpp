@@ -4,6 +4,7 @@
 #include "SourceTree.h"
 #include "StoryBook.h"
 #include "StoryPlanner.h"
+#include "game/OverRows.h"
 #include "StoryWire.h"
 #include "game/StoryRules.h"
 
@@ -117,10 +118,12 @@ TEST("story plan: what is shared today stays as it is, with the setting on or of
 	auto w = Big();
 	w.quests[1].today = true;   // an official add-on's quest of a shared type
 	w.quests[0].story = true;   // and the masters' never, even where the rule would take them
+	CHECK(w.Make().quests.empty());
 	w.Rule("Big.esm", "BG_Main01 * share\nBG_Main01 10 no-move\n");
 	const auto plan = w.Make();
-	CHECK(plan.quests.empty());
 	CHECK(Noted(plan, "is shared already"));
+	REQUIRE(plan.quests.size() == 1);  // only what its file says of the one stage, laid over what is shared
+	CHECK((plan.quests[0].flags & StoryQuest::kOverRows) && plan.quests[0].stages.size() == 1 && plan.quests[0].stages[0].stage == 10);
 	for (const auto master : { "Fallout4.esm", "DLCCoast.esm", "DLCRobot.esm", "DLCNukaWorld.esm", "fallout4.ESM" }) {
 		CHECK(!StoryBook::MayHold(master));
 	}
@@ -209,8 +212,77 @@ TEST("story plan: another plugin's rules are laid over, if it has the quest's as
 	REQUIRE(plan.quests.size() == 1);
 	CHECK(At(plan.quests[0], 10)->flags == 0);
 	CHECK(Noted(plan, "laid over Big.esm's quest BG_Main01"));
-	CHECK(Noted(plan, "go by this mod's own rows"));
+	CHECK(Noted(plan, "MQ104 isn't shared by its stages"));
 	CHECK(Noted(plan, "no master"));
+}
+
+TEST("over rows: a mod's file is laid over our rows of a base game quest, stage by stage, and what keeps a guard says so")
+{
+	// CZ 200 and 240 turn a faction on the player by our rows
+	const auto world = [](std::string_view a_plugin, std::string_view a_lines) {
+		World w = Big();
+		w.quests[0] = { 0x0002074B, "Fallout4.esm", 0x02074B, "CZ", false, true, { 10, 200, 240 }, 0 };
+		w.Rule(a_plugin, a_lines, { "Fallout4.esm" });
+		return w.Make();
+	};
+	const auto plain = world("Big.esm", "");
+	CHECK(plain.quests.size() == 1 && plain.laidBy.empty());  // our rows stay as they are without a file
+
+	const auto  plan = world("Big.esm", "Fallout4.esm:CZ 200 not-hostile\nFallout4.esm:CZ 10 everyone-moves warn=5\n");
+	const auto  it = std::ranges::find(plan.quests, 0x0002074Bu, &StoryQuest::quest);
+	REQUIRE(it != plan.quests.end());
+	CHECK((it->flags & StoryQuest::kOverRows) && it->fingerprint == 0 && it->picks.empty());
+	CHECK(it->stages.size() == 2 && !At(*it, 240));
+	CHECK(At(*it, 200)->flags == StoryStage::kCalm);
+	CHECK(At(*it, 10)->flags == StoryStage::kMoves && At(*it, 10)->warn == 5);
+	CHECK(Noted(plan, "stage 200") && Noted(plan, "waits for nobody"));
+	CHECK((plan.laidBy.at(0x0002074B) == std::set<std::string>{ "Big.esm" }));
+
+	using StageRules::File;
+	CHECK(!StageRules::HostileRows(File::kFallout4, 0x02074B, 200, {}).empty());
+	const auto calm = OverRows::For(File::kFallout4, 0x02074B, 200, {}, *it);
+	CHECK(calm.hostile.empty() && calm.care);
+	const auto kept = OverRows::For(File::kFallout4, 0x02074B, 240, {}, *it);
+	CHECK(kept.hostile.size() == StageRules::HostileRows(File::kFallout4, 0x02074B, 240, {}).size() && !kept.care);
+	const std::vector<std::uint16_t> startUps{ 240 };
+	CHECK(OverRows::For(File::kFallout4, 0x02074B, 200, startUps, *it).hostile.size() == kept.hostile.size());  // a start-up stage's own guard stays
+
+	// The base game's own file says nothing of our rows; a mod left out takes what it lays over with it.
+	CHECK(Noted(world("Fallout4.esm", "CZ 200 not-hostile\n"), "go by this mod's own rows"));
+	const auto left = StoryPlanner::LeaveOut(plan.quests, { "big.esm" }, [](Form f) { return std::string{ f >> 24 ? "Big.esm" : "Fallout4.esm" }; }, plan.laidBy);
+	CHECK(left.quests.empty());
+
+	StoryBook book;
+	auto      sent = *it;
+	sent.plan = 1;
+	sent.index = 0;
+	sent.count = 1;
+	CHECK(book.Take(sent, "Fallout4.esm", true) == StoryBook::Took::kYes);
+}
+
+TEST("over rows: every row of ours that pays, starts a memory, takes the controls or is a quickstart keeps its stage, and share lifts only the payment and the story")
+{
+	std::size_t pays = 0, moves = 0;
+	for (const auto& row : StageRules::RULES) {
+		const auto file = static_cast<StageRules::File>(row.file);
+		const bool fixed = (row.flags & StageRules::kDebug) || StageRules::FindSolo(file, row.quest, row.stage) || StageRules::FindLock(file, row.quest, row.stage) ||
+		                   StageRules::IsEach(file, row.quest, row.stage);
+		const bool lifts = !fixed && (row.flags & (StageRules::kPays | StageRules::kStory));
+		CHECK(OverRows::Refuses(file, row.quest, row.stage, true).empty() == !fixed);
+		CHECK(OverRows::Refuses(file, row.quest, row.stage, false).empty() == (!fixed && !lifts));
+		pays += lifts;
+		if (fixed || !(row.flags & StageRules::kMoves)) {
+			continue;
+		}
+		++moves;
+		StoryQuest over{ 1, 0, 1, row.quest };
+		over.flags = StoryQuest::kOverRows;
+		over.stages = { { row.stage, 0, 10, row.wait } };  // no-move
+		CHECK(!(OverRows::For(file, row.quest, row.stage, {}, over).rule->flags & (StageRules::kMoves | StageRules::kBridge)));
+		over.stages[0].flags = StoryStage::kRowMoves;
+		CHECK(OverRows::For(file, row.quest, row.stage, {}, over).rule->flags & StageRules::kMoves);
+	}
+	CHECK(pays > 0 && moves > 0);
 }
 
 // ---- the server ----------------------------------------------------------------------------------------------------------
@@ -277,9 +349,16 @@ TEST("story wire: what no plan or move can hold is refused")
 	bad([](StoryQuest& q) { q.count = 0; });
 	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
 	bad([](StoryQuest& q) { q.quest = 0; });
-	bad([](StoryQuest& q) { q.flags = 8; });
+	bad([](StoryQuest& q) { q.flags = 16; });
+	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows | StoryQuest::kRepeats; });
+	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows; q.picks = { { 1, true } }; });
 	bad([](StoryQuest& q) { q.stages[1].stage = 10; });
-	bad([](StoryQuest& q) { q.stages[1].flags = 64; });
+	bad([](StoryQuest& q) { q.stages[1].flags = StoryStage::kRowMoves; });  // only over our rows
+	bad([](StoryQuest& q) { q.stages[1].flags = StoryStage::kCalm; });
+	auto over = good;
+	over.flags = StoryQuest::kOverRows;
+	over.stages[1].flags = StoryStage::kRowMoves | StoryStage::kCalm;
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });
 	bad([](StoryQuest& q) { q.talks = { {} }; });
 	const StoryMove landed{ 1, 1, StoryStep::kLanded, 5, 6, 0x3C, 0, 1.0f, 2.0f, 3.0f };

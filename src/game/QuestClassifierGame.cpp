@@ -1606,12 +1606,14 @@ namespace QuestClassifierGame
 		auto                        files = std::make_shared<std::map<Form, std::string>>();  // a form's plugin, by its load index
 		for (const auto& [form, info] : g->quests) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
-			if (!quest || info.master >= 0) {
+			if (!quest) {
 				continue;
 			}
-			prints->emplace(form, PrintOf(quest, g->sources.at(form)));
 			if (info.shared && Official::IsOfficialForm(quest)) {
 				today->insert(form);
+			}
+			if (info.master < 0) {
+				prints->emplace(form, PrintOf(quest, g->sources.at(form)));
 			}
 		}
 		auto plugins = LoadedPlugins();
@@ -1646,9 +1648,21 @@ namespace QuestClassifierGame
 				order.push_back(name);
 			}
 			for (auto& [form, info] : g->quests) {
+				const bool named = std::ranges::any_of(rules, [&](const StoryPlanner::Rules& r) {
+					return std::ranges::any_of(r.list, [&](const CoopRules::Rule& rule) { return StoryPlanner::Detail::Names(rule.quest, r.plugin, info.plugin, info.local, info.editorId); });
+				});
 				if (info.master >= 0) {
-					// named so that a rule on one can be told why it does nothing
-					quests.push_back({ form, info.plugin, info.local, info.editorId, false, false, {}, 0 });
+					// only for what a mod's rules file lays over our rows, or to say why it does nothing
+					StoryPlanner::Quest ours{ form, info.plugin, info.local, info.editorId, false, today->contains(form), {}, 0 };
+					for (const auto stage : info.stages) {
+						if (stage >= 0 && stage <= 0xFFFF) {
+							ours.stages.push_back(static_cast<std::uint16_t>(stage));
+						}
+					}
+					if (named && ours.today) {
+						judged.insert(form);  // its scenes, for a rule that names one
+					}
+					quests.push_back(std::move(ours));
 					continue;
 				}
 				auto content = info.untyped;
@@ -1659,9 +1673,9 @@ namespace QuestClassifierGame
 						quest.stages.push_back(static_cast<std::uint16_t>(stage));
 					}
 				}
-				const bool named = std::ranges::any_of(rules, [&](const StoryPlanner::Rules& r) {
-					return std::ranges::any_of(r.list, [&](const CoopRules::Rule& rule) { return StoryPlanner::Detail::Names(rule.quest, r.plugin, info.plugin, info.local, info.editorId); });
-				});
+				if (quest.today && named) {
+					judged.insert(form);  // its scenes, for a rule that names one
+				}
 				if (!quest.today && (quest.story || named)) {
 					judged.insert(form);
 					doorsOf.insert(info.plugin);

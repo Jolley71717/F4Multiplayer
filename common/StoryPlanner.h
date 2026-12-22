@@ -3,6 +3,7 @@
 #include "CoopRules.h"
 #include "QuestClassifier.h"
 #include "StoryBook.h"
+#include "game/OverRows.h"
 #include "StoryWire.h"
 
 #include <algorithm>
@@ -105,6 +106,7 @@ namespace StoryPlanner
 	{
 		std::vector<Protocol::StoryQuest> quests;  // numbered, `plan` left 0
 		std::vector<std::string>          notes;   // for the log
+		std::map<Form, std::set<std::string>> laidBy;  // a quest shared without a plan (kOverRows): the plugins whose rules are laid over it
 	};
 
 	// A plan without the plugins the host leaves out (sQuestModsLeftOut), numbered anew, and how many quests each named plugin
@@ -115,7 +117,8 @@ namespace StoryPlanner
 		std::vector<std::pair<std::string, std::size_t>> plugins;
 	};
 
-	inline LeftOut LeaveOut(std::vector<Protocol::StoryQuest> a_quests, const std::vector<std::string>& a_plugins, const std::function<std::string(Form)>& a_pluginOf)
+	inline LeftOut LeaveOut(std::vector<Protocol::StoryQuest> a_quests, const std::vector<std::string>& a_plugins, const std::function<std::string(Form)>& a_pluginOf,
+		const std::map<Form, std::set<std::string>>& a_laidBy = {})
 	{
 		LeftOut result;
 		for (const auto& name : a_plugins) {
@@ -124,8 +127,10 @@ namespace StoryPlanner
 			}
 		}
 		for (auto& quest : a_quests) {
-			const auto plugin = a_pluginOf(quest.quest);
-			const auto it = std::ranges::find_if(result.plugins, [&](const auto& p) { return CoopRules::Detail::Same(p.first, plugin); });
+			// what is laid over a quest of the game goes with the plugin that lays it, never with the quest's own
+			const auto by = a_laidBy.find(quest.quest);
+			const auto of = by != a_laidBy.end() ? by->second : std::set<std::string>{ a_pluginOf(quest.quest) };
+			const auto it = std::ranges::find_if(result.plugins, [&](const auto& p) { return std::ranges::any_of(of, [&](const auto& plugin) { return CoopRules::Detail::Same(p.first, plugin); }); });
 			if (it != result.plugins.end()) {
 				++it->second;
 				continue;
@@ -200,12 +205,16 @@ namespace StoryPlanner
 						note(std::format("{} left out: no such quest", Said(rule, file)));
 						continue;
 					}
-					if (!StoryBook::MayHold(it->plugin)) {
-						note(std::format("{} left out: {}'s quests go by this mod's own rows", Said(rule, file), it->plugin));
+					if (!StoryBook::MayHold(it->plugin) && !others) {
+						note(std::format("{} left out: {}'s quests go by this mod's own rows, but for what another plugin's file says of one", Said(rule, file), it->plugin));
 						continue;
 					}
-					if (it->today) {
-						note(std::format("{} left out: {} is shared already, without a plan", Said(rule, file), it->editorId));
+					if (rule.part.kind == PartKind::kAll && rule.word == Word::kShare && (it->today || !StoryBook::MayHold(it->plugin))) {
+						note(std::format("{} left out: {} {}", Said(rule, file), it->editorId, it->today ? "is shared already" : "isn't a quest this mod shares by its stages"));
+						continue;
+					}
+					if (!it->today && !StoryBook::MayHold(it->plugin)) {
+						note(std::format("{} left out: {} isn't shared by its stages, so there is nothing to lay it over", Said(rule, file), it->editorId));
 						continue;
 					}
 					if (rule.part.kind == PartKind::kStages && std::ranges::none_of(it->stages, [&](std::uint16_t s) { return CoopRules::OnStage(rule.part, s); })) {
@@ -226,24 +235,25 @@ namespace StoryPlanner
 		for (std::size_t k = 0; k < a_in.quests->size(); ++k) {
 			const auto& quest = (*a_in.quests)[k];
 			const auto& rules = laid[k];
-			if (!StoryBook::MayHold(quest.plugin) || quest.today || quest.stages.empty()) {
+			const bool  over = quest.today || !StoryBook::MayHold(quest.plugin);  // shared without a plan: only what a file lays over it
+			if (quest.stages.empty() || (over && rules.rules.empty())) {
 				continue;
 			}
 			const auto  whole = CoopRules::Counting(rules.rules, [](const Rule& r) { return r.part.kind == PartKind::kAll; });
 			const auto* sharing = Of(whole, Group::kSharing);
 			const auto  name = std::format("{} {}", quest.plugin, quest.editorId.empty() ? std::format("{:06X}", quest.local) : quest.editorId);
-			if (quest.unread) {
+			if (!over && quest.unread) {
 				if (quest.story || !rules.rules.empty()) {
 					note(std::format("{} isn't shared: its plugin's file couldn't be read for what it picks as it starts", name));
 				}
 				continue;
 			}
-			if (quest.picks.size() > Protocol::MAX_STORY_PICKS) {
+			if (!over && quest.picks.size() > Protocol::MAX_STORY_PICKS) {
 				note(std::format("{} isn't shared: {} of its places and people would have to be the same in every game, more than can be handed over", name, quest.picks.size()));
 				continue;
 			}
-			const bool  shares = sharing ? sharing->word == Word::kShare : quest.story;
-			if (sharing && shares != quest.story) {
+			const bool  shares = over || (sharing ? sharing->word == Word::kShare : quest.story);
+			if (!over && sharing && shares != quest.story) {
 				note(std::format("{} {} by {}", name, shares ? "is shared" : "is not shared", Said(*sharing, *rules.From(sharing))));
 			}
 			if (!shares) {
@@ -258,9 +268,13 @@ namespace StoryPlanner
 			}
 			Protocol::StoryQuest out;
 			out.quest = quest.form;
-			out.fingerprint = quest.fingerprint;
-			out.picks = quest.picks;
-			if (quest.eachGames) {
+			if (over) {
+				out.flags |= Protocol::StoryQuest::kOverRows;
+			} else {
+				out.fingerprint = quest.fingerprint;
+				out.picks = quest.picks;
+			}
+			if (!over && quest.eachGames) {
 				out.flags |= Protocol::StoryQuest::kRepeats;
 				note(std::format("{} runs again and again: every run goes by itself, with the {} places and people its game picks", name, out.picks.size()));
 			} else if (!out.picks.empty()) {
@@ -268,18 +282,42 @@ namespace StoryPlanner
 			}
 			out.flags |= std::ranges::any_of(whole, [](const Rule* r) { return r->word == Word::kAnyOrder; }) ? Protocol::StoryQuest::kAnyOrder : std::uint8_t{ 0 };
 
-			if (const auto* r = Of(whole, Group::kMoving); r && r->word != Word::kEveryoneMoves) {
+			if (const auto* r = Of(whole, Group::kMoving); over || (r && r->word != Word::kEveryoneMoves)) {
 				out.flags |= Protocol::StoryQuest::kTalksStay;
 			}
 
 			auto stages = quest.stages;
 			std::ranges::sort(stages);
 			stages.erase(std::ranges::unique(stages).begin(), stages.end());
+			const auto file = over ? StageRules::FileOf(quest.plugin) : std::nullopt;
 			for (const auto stage : stages) {
 				Protocol::StoryStage s;
 				s.stage = stage;
-				const auto verdict = a_in.judge(quest.form, stage);
-				if (a_in.starts) {
+				const auto counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
+				const auto said = [&](const Rule& r) { return std::format("{} stage {}: {}", name, stage, Said(r, *rules.From(&r))); };
+				const auto* row = file ? StageRules::Find(*file, quest.local, stage) : nullptr;
+				if (over) {
+					if (counting.empty()) {
+						continue;  // our rows', whole
+					}
+					const auto* share = Of(counting, Group::kSharing);
+					const bool  lifts = share && share->word == Word::kShare;
+					if (const auto why = file ? OverRows::Refuses(*file, quest.local, stage, lifts) : std::string_view{}; !why.empty()) {
+						if (std::ranges::any_of(counting, [](const Rule* r) { return r->part.kind == PartKind::kStages; })) {  // a rule on the whole quest leaves it out unsaid
+							note(std::format("{} left out: {}", said(*counting.front()), why));
+						}
+						continue;
+					}
+					if (row && (row->flags & (StageRules::kPays | StageRules::kStory))) {
+						note(said(*share) + ", so the others' games run it too, which our own row keeps from them");
+					}
+					if (row && (row->flags & StageRules::kMoves) && !Of(counting, Group::kMoving)) {
+						s.flags |= Protocol::StoryStage::kRowMoves;
+					}
+					s.waits = row ? row->wait : std::uint16_t{ 0 };
+				}
+				const auto verdict = over ? QuestClassifier::Verdict{} : a_in.judge(quest.form, stage);
+				if (a_in.starts && !over) {
 					for (const auto other : a_in.starts(quest.form, stage)) {
 						if (std::ranges::find(out.starts, other) == out.starts.end()) {
 							out.starts.push_back(other);
@@ -291,14 +329,14 @@ namespace StoryPlanner
 				} else if (verdict.moves) {
 					s.flags |= Protocol::StoryStage::kTakes;
 				}
-				for (const auto& row : verdict.hostile) {
-					if (row.faction && std::ranges::find(s.factions, row.faction) == s.factions.end() && s.factions.size() < Protocol::MAX_STORY_FACTIONS) {
-						s.factions.push_back(row.faction);
+				for (const auto& turned : verdict.hostile) {
+					if (turned.faction && std::ranges::find(s.factions, turned.faction) == s.factions.end() && s.factions.size() < Protocol::MAX_STORY_FACTIONS) {
+						s.factions.push_back(turned.faction);
 					}
 				}
-				s.waits = static_cast<std::uint16_t>(std::clamp<int>(verdict.wait, 0, 65535));
-				const auto counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
-				const auto said = [&](const Rule& r) { return std::format("{} stage {}: {}", name, stage, Said(r, *rules.From(&r))); };
+				if (!over) {
+					s.waits = static_cast<std::uint16_t>(std::clamp<int>(verdict.wait, 0, 65535));
+				}
 				bool       ruled = false;  // a file says what it does, where the classifier couldn't
 				if (const auto* r = Of(counting, Group::kMoving)) {
 					ruled = true;
@@ -317,6 +355,9 @@ namespace StoryPlanner
 				if (const auto* r = Of(counting, Group::kFighting)) {
 					if (r->word == Word::kNotHostile) {
 						s.factions.clear();
+						if (over) {
+							s.flags |= Protocol::StoryStage::kCalm;
+						}
 						note(said(*r) + ", so it waits for nobody");
 					} else {
 						if (r->whenQuest.Named()) {
@@ -345,7 +386,7 @@ namespace StoryPlanner
 					s.flags |= Protocol::StoryStage::kUnreadable;
 					note(std::format("{} stage {} can't be read in full, so it is shared as a plain one: {}", name, stage, verdict.why));
 				}
-				if ((s.flags != 0 || s.waits != 0) && out.stages.size() < Protocol::MAX_STORY_STAGES) {
+				if ((over || s.flags != 0 || s.waits != 0) && out.stages.size() < Protocol::MAX_STORY_STAGES) {
 					out.stages.push_back(std::move(s));
 				}
 			}
@@ -380,6 +421,9 @@ namespace StoryPlanner
 				};
 				const auto  counting = CoopRules::Counting(rules.rules, applies);
 				const auto* r = Of(counting, Group::kMoving);
+				if (over && !r) {
+					continue;
+				}
 				// "everyone-moves" on the whole quest names no scene or line that moves anyone: only those that do
 				const bool moves = r && !(r->part.kind == PartKind::kAll && r->word == Word::kEveryoneMoves) ? r->word == Word::kEveryoneMoves : talk.travels.has_value();
 				if (r && !moves && talk.travels) {
@@ -417,6 +461,16 @@ namespace StoryPlanner
 				std::ranges::stable_partition(out.talks, [](const Protocol::StoryTalk& t) { return t.stays || t.warn != 10; });
 				note(std::format("{}: {} scenes and lines are too many to list, so {} of them are told as they play", name, out.talks.size(), out.talks.size() - Protocol::MAX_STORY_TALKS));
 				out.talks.resize(Protocol::MAX_STORY_TALKS);
+			}
+			if (over) {
+				if (out.stages.empty() && out.talks.empty() && !(out.flags & Protocol::StoryQuest::kAnyOrder)) {
+					continue;
+				}
+				auto& by = plan.laidBy[quest.form];
+				for (const auto* from : rules.from) {
+					by.insert(from->plugin);
+				}
+				note(std::format("{}: {} stage(s), {} scene(s) and line(s) go by a rules file, the rest as without it", name, out.stages.size(), out.talks.size()));
 			}
 			plan.quests.push_back(std::move(out));
 		}

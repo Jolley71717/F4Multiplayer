@@ -2,6 +2,7 @@
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/Official.h"
+#include "game/OverRows.h"
 
 #include "AttackBook.h"
 #include "Config.h"
@@ -1099,7 +1100,8 @@ namespace QuestSync
 			if (!quest) {
 				return true;
 			}
-			const auto story = StoryShare::Find(a_quest);
+			const auto shared = StoryShare::Find(a_quest);
+			const auto story = shared ? shared : StoryShare::Over(a_quest);
 			if (Unordered(quest) || WentBack(quest, a_stage) || (story && (story->flags & Protocol::StoryQuest::kAnyOrder))) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
@@ -2430,7 +2432,8 @@ namespace QuestSync
 		{
 			const auto id = a_quest->GetFormID();
 			const auto key = Key(id, a_stage);
-			const auto story = StoryShare::Find(id);
+			const auto shared = StoryShare::Find(id);
+			const auto story = shared ? shared : StoryShare::Over(id);
 			const auto care = story ? StoryRules::CareOf(*story, a_stage, a_startUps) : std::nullopt;
 			if (!care) {
 				return std::nullopt;
@@ -2561,20 +2564,24 @@ namespace QuestSync
 			// The quest's start-up stages, as its record flags them, which the game runs first when this stage starts it: none
 			// while it runs here already (but for a stage whose quest the game's own start started for it at the last poll).
 			const auto  startUps = file && wasStopped ? QuestStageLayout::StartUps(quest) : std::vector<std::uint16_t>{};
-			auto        judged = file ? StageRules::Starting(*file, local, a_stage, startUps) : std::nullopt;
+			// A mod's rules file laid over our rows of this quest (OverRows.h): the rows as they stand with it, and what the file
+			// itself asks for, which is judged below as a quest mod's stage is.
+			const auto  over = StoryShare::Over(a_quest);
+			auto        laid = over && file ? OverRows::For(*file, local, a_stage, startUps, *over) : OverRows::Here{};
+			auto        judged = over && file ? laid.rule : file ? StageRules::Starting(*file, local, a_stage, startUps) : std::nullopt;
 			// It turns a faction on the player (StageRules::HOSTILE), itself or through a start-up stage the game runs first when
 			// it starts the quest here (InstKickOut 0): kHostile, with whatever else its rule says.
 			// A stage whose script picks the faction by a global the stage carries (Power Play's 8: the gang DLC04EnemyGang
 			// names) is held for that faction alone, and its landing told by it (StageRules::HostileWith): the value came with
 			// the stage, kept in carriedValues until it is set. Without one, every faction the script could pick.
-			auto        hostile = file ? StageRules::HostileRows(*file, local, a_stage, startUps) : std::vector<StageRules::Hostile>{};
+			auto        hostile = over && file ? std::move(laid.hostile) : file ? StageRules::HostileRows(*file, local, a_stage, startUps) : std::vector<StageRules::Hostile>{};
 			if (const auto came = carriedValues.find(Key(a_quest, a_stage)); !hostile.empty() && came != carriedValues.end()) {
 				hostile = StageRules::HostileWith(std::move(hostile), came->second, a_quest);
 			}
 			// Or one actor, with no faction's change (StageRules::HOSTILE_ACTORS: Safari Adventure's 195 starts Cito's fight with
 			// the player): kHostile as well, so the stage waits while that actor is near this player (ActorNear, below), but for
 			// a mover that is no bridge and turns no faction (StageRules::ActorsHold).
-			const auto  hostileActors = file ? StageRules::HostileActorRows(*file, local, a_stage, startUps) : std::vector<StageRules::HostileActor>{};
+			const auto  hostileActors = over && file ? std::move(laid.actors) : file ? StageRules::HostileActorRows(*file, local, a_stage, startUps) : std::vector<StageRules::HostileActor>{};
 			const bool  actorsHold = !hostileActors.empty() && (!hostile.empty() || StageRules::ActorsHold(judged ? judged->flags : std::uint8_t{ 0 }));
 			if (!hostile.empty() || actorsHold) {
 				if (!judged) {
@@ -2629,10 +2636,10 @@ namespace QuestSync
 				return StageLog::Set::kQuestWaits;
 			}
 
-			// A quest mod's story (StoryShare: never one with hand rows) goes by the host's plan: warned, held, marked or left
-			// out here, or set below as any stage.
+			// A quest mod's story (StoryShare) goes by the host's plan: warned, held, marked or left out here, or set below as any
+			// stage. So does a stage of another quest that a mod's rules file is laid over, before what our own rows still say of it.
 			std::string storyNote;
-			if (const auto held = file ? std::nullopt : JudgeStory(quest, a_stage, wasStopped ? QuestStageLayout::StartUps(quest) : std::vector<std::uint16_t>{}, startedForIt, a_now, storyNote)) {
+			if (const auto held = file && !over ? std::nullopt : JudgeStory(quest, a_stage, wasStopped ? QuestStageLayout::StartUps(quest) : std::vector<std::uint16_t>{}, startedForIt, a_now, storyNote)) {
 				return *held;
 			}
 
@@ -3149,7 +3156,8 @@ namespace QuestSync
 				startHolds[Key(a_quest, a_stage)] = StageRules::Hold(rule);
 			}
 			if (const auto runsOn = storyRunsOn.extract(Key(a_quest, a_stage))) {
-				startHolds[Key(a_quest, a_stage)] = runsOn.mapped();  // ours by the plan, the start-up stages' with it
+				auto& hold = startHolds[Key(a_quest, a_stage)];
+				hold = (std::max)(hold, runsOn.mapped());  // ours by the plan, the start-up stages' with it
 			}
 			storyStays.erase(Key(a_quest, a_stage));
 			if (lock) {

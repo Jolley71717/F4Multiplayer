@@ -43,6 +43,7 @@ namespace StoryShare
 			kPending,  // not checked yet
 			kShared,
 			kDiffers,
+			kOver,        // shared without the plan, which only lays a rules file over our own rows of it
 			kOtherPicks,  // it runs here with other places or people than everybody's
 		};
 
@@ -76,6 +77,7 @@ namespace StoryShare
 
 		// the host's
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
+		std::map<std::uint32_t, std::set<std::string>>   laidBy;  // with it: whose rules are laid over a quest of the game
 		bool                                             making = false, wasHosting = false, hostOn = false, sent = false;
 		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
@@ -151,17 +153,17 @@ namespace StoryShare
 			talksKnown = 0;
 			std::vector<std::uint32_t>                       quests;
 			std::map<std::uint32_t, Protocol::StoryQuest>    shared;  // its own copy: asked on the script VM's threads
+			std::vector<Protocol::StoryQuest> all;
 			for (const auto& [form, entry] : entries) {
-				if (entry.state != State::kShared) {
+				if (entry.state != State::kShared && entry.state != State::kOver) {
 					continue;
 				}
 				quests.push_back(form);
 				talksKnown += static_cast<std::size_t>(std::ranges::count_if(entry.quest.talks, [](const Protocol::StoryTalk& t) { return !t.stays; }));
 				shared.emplace(form, entry.quest);
-			}
-			std::vector<Protocol::StoryQuest> all;
-			for (const auto& [form, quest] : shared) {
-				all.push_back(quest);
+				if (entry.state == State::kShared) {
+					all.push_back(entry.quest);
+				}
 			}
 			StoryHandOver::SetQuests(all);
 			std::erase_if(all, [](const Protocol::StoryQuest& q) { return (q.flags & Protocol::StoryQuest::kRepeats) == 0; });
@@ -198,6 +200,7 @@ namespace StoryShare
 					nextAsk = a_now + ASK_EVERY;
 					making = QuestClassifierGame::MakePlan([](StoryPlanner::Plan a_plan) {
 						made = std::move(a_plan.quests);
+						laidBy = std::move(a_plan.laidBy);
 						making = false;
 					});
 				}
@@ -211,7 +214,7 @@ namespace StoryShare
 			ForgetPlan();
 			plan = ++planNumber;
 			// The plan itself stands for the whole run of the game, and what is left out of it may be another list by the next session.
-			auto toShare = StoryPlanner::LeaveOut(*made, Config::Get().questModsLeftOut, PluginOf);
+			auto toShare = StoryPlanner::LeaveOut(*made, Config::Get().questModsLeftOut, PluginOf, laidBy);
 			for (const auto& [name, n] : toShare.plugins) {
 				REX::INFO("StoryShare: {} is left out by sQuestModsLeftOut: {}", name, n ? std::format("{} quests stay each player's own", n) : std::string{ "no quest of the plan is of it" });
 			}
@@ -221,8 +224,11 @@ namespace StoryShare
 			for (auto& quest : toShare.quests) {
 				quest.plan = plan;
 				outgoing.push_back(Protocol::Encode(quest, MessageType::kReportStoryPlan));
-				ids.push_back(quest.quest);
-				entries.emplace(quest.quest, Entry{ std::move(quest), State::kShared });
+				const bool over = (quest.flags & Protocol::StoryQuest::kOverRows) != 0;
+				if (!over) {
+					ids.push_back(quest.quest);
+				}
+				entries.emplace(quest.quest, Entry{ std::move(quest), over ? State::kOver : State::kShared });
 			}
 			outgoing.push_back(Protocol::Encode(Protocol::StoryQuest{ plan, count, count }, MessageType::kReportStoryPlan));
 			++revision;
@@ -241,7 +247,9 @@ namespace StoryShare
 			// A mod in another version: only the quests that are another there are left out, and those that lead into one.
 			std::vector<const Protocol::StoryQuest*> all;
 			for (const auto& [form, entry] : entries) {
-				all.push_back(&entry.quest);
+				if (entry.state != State::kOver) {
+					all.push_back(&entry.quest);
+				}
 			}
 			const auto out = StoryRules::LeftOutHere(all, [&](const Protocol::StoryQuest& a_quest) {
 				const auto it = a_here.find(a_quest.quest);
@@ -258,6 +266,9 @@ namespace StoryShare
 			}
 			std::vector<std::uint32_t> ids;
 			for (auto& [form, entry] : entries) {
+				if (entry.state == State::kOver) {
+					continue;
+				}
 				entry.state = out.contains(form) ? State::kDiffers : State::kShared;
 				if (entry.state == State::kShared) {
 					ids.push_back(form);
@@ -266,7 +277,7 @@ namespace StoryShare
 			++revision;
 			const std::size_t lacks = count > entries.size() ? count - entries.size() : 0;
 			REX::INFO("StoryShare: the host shares {} quests of other plugins: {} are the same here, {} differ ({} plugins), {} are of plugins this game hasn't loaded", count, ids.size(),
-				entries.size() - ids.size(), differs.size(), lacks);
+				all.size() - ids.size(), differs.size(), lacks);
 			for (const auto& [plugin, quests] : differs) {
 				Hud::Notify(Text::Format("story.differs", { { "mod", plugin }, { "quests", StoryRules::Named(quests) } }));
 			}
@@ -300,9 +311,18 @@ namespace StoryShare
 			nextAsk = a_now + ASK_EVERY;
 			std::vector<std::uint32_t> ids;
 			for (const auto& [form, entry] : entries) {
-				ids.push_back(form);
+				if (entry.state != State::kOver) {
+					ids.push_back(form);
+				}
 			}
 			checking = QuestClassifierGame::Fingerprints(ids, [number = plan](std::map<std::uint32_t, std::uint64_t> a_here) { Checked(number, a_here); });
+		}
+
+		// A quest whose scenes and lines the plan speaks of: one of its own, or one a rules file is laid over.
+		const Protocol::StoryQuest* Known(std::uint32_t a_quest)
+		{
+			const auto* quest = Find(a_quest);
+			return quest ? quest : Over(a_quest);
 		}
 
 		void Send(const Protocol::StoryMove& a_move)
@@ -316,7 +336,7 @@ namespace StoryShare
 		void OwnMoves(const RE::PlayerCharacter* a_player, bool a_steady, Clock::time_point a_now)
 		{
 			for (const auto& seen : StoryNatives::Take()) {
-				const auto* quest = seen.known ? Find(seen.quest) : nullptr;
+				const auto* quest = seen.known ? Known(seen.quest) : nullptr;
 				if (!quest) {
 					++unknownMoves;
 					if (!std::exchange(unknownSaid, true)) {
@@ -412,6 +432,12 @@ namespace StoryShare
 		return it != entries.end() && it->second.state == State::kShared ? &it->second.quest : nullptr;
 	}
 
+	const Protocol::StoryQuest* Over(std::uint32_t a_quest)
+	{
+		const auto it = entries.find(a_quest);
+		return it != entries.end() && it->second.state == State::kOver ? &it->second.quest : nullptr;
+	}
+
 	bool SharesPluginOf(std::uint32_t a_form)
 	{
 		// The plugin's place in the load order: a light plugin's is the 12 bits after FE.
@@ -488,7 +514,7 @@ namespace StoryShare
 			return;
 		}
 		if (!a_quest.IsEnd()) {
-			entries.insert_or_assign(a_quest.quest, Entry{ a_quest, State::kPending });
+			entries.insert_or_assign(a_quest.quest, Entry{ a_quest, (a_quest.flags & Protocol::StoryQuest::kOverRows) ? State::kOver : State::kPending });
 			++revision;
 			return;
 		}
@@ -498,11 +524,12 @@ namespace StoryShare
 			REX::INFO("StoryShare: the host shares {} quests of plugins this game hasn't loaded", count);
 			Hud::Notify(Text::Format("story.lacks", { { "n", count } }));
 		}
+		Watch();  // what is laid over our rows needs no check
 	}
 
 	void OnMove(const Protocol::StoryMove& a_move)
 	{
-		const auto* quest = Find(a_move.quest);
+		const auto* quest = Known(a_move.quest);
 		if (!quest) {
 			return;
 		}
@@ -543,7 +570,7 @@ namespace StoryShare
 	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live)
 	{
 		const auto it = entries.find(a_stage.quest);
-		if (it == entries.end()) {
+		if (it == entries.end() || it->second.state == State::kOver) {
 			return false;
 		}
 		if (it->second.state == State::kShared) {
@@ -645,11 +672,11 @@ namespace StoryShare
 
 	std::string Describe()
 	{
-		std::size_t shared = 0, pending = 0, differs = 0;
+		std::size_t shared = 0, pending = 0, differs = 0, over = 0;
 		for (const auto& [form, entry] : entries) {
-			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : differs);
+			++(entry.state == State::kShared ? shared : entry.state == State::kPending ? pending : entry.state == State::kOver ? over : differs);
 		}
-		return std::format("stories: plan={} count={} shared={} pending={} differs={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
-			differs, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut) + "\n" + StoryHandOver::Describe();
+		return std::format("stories: plan={} count={} shared={} pending={} differs={} over={} kept={} making={} talks={} watching={} ownMoves={} followed={} unknownMoves={} leftOut={}", plan, count, shared, pending,
+			differs, over, kept.size(), making, talksKnown, StoryNatives::Watching(), ownMoves, followedMoves, unknownMoves, callsLeftOut) + "\n" + StoryHandOver::Describe();
 	}
 }
