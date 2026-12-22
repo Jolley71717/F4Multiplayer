@@ -1,7 +1,7 @@
 {
- "release": "0.33.0",
+ "release": "0.34.0",
  "known_issues": [],
- "updated": "2026-12-22T13:00:19+00:00",
+ "updated": "2026-12-22T15:27:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1439,8 +1439,8 @@
    "title": "A Stimpak heals all radiation while hosting a session (GitHub 1073, 0.32.1)",
    "kind": "bug",
    "priority": 1,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.0"
   },
   {
    "id": "5if6",
@@ -1584,8 +1584,8 @@
    "title": "When another player's game takes over an NPC, the last hits on it can be undone",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": "Merged, in 0.33.1",
+   "stage": 7,
+   "note": "Out in 0.34.0",
    "pr": 908
   },
   {
@@ -2772,8 +2772,8 @@
    "title": "Contraptions ammo manufacturer: off for friends, output not shown, input still there for friends lets materials be duplicated (Nexus)",
    "kind": "bug",
    "priority": 1,
-   "stage": 6,
-   "note": "Reported on Nexus: the ammo machine is not shared, and it can duplicate materials"
+   "stage": 7,
+   "note": "Out in 0.34.0"
   },
   {
    "id": "ba9x",
@@ -3966,8 +3966,8 @@
    "title": "Rogue Robot: the Brotherhood's assault is not shared by its run",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.0"
   },
   {
    "id": "g6s5",
@@ -4051,8 +4051,8 @@
    "title": "Built pieces: a friend's press on the host's switch, generator or built door does not reach the host's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.0"
   },
   {
    "id": "gipc",
@@ -4127,8 +4127,8 @@
    "title": "A joiner's artillery strike shows only in the joiner's game (GitHub #1065)",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.34.0"
   },
   {
    "id": "grij",
@@ -4346,8 +4346,8 @@
    "title": "Settlements: a friend could assign a settler to pieces the game keeps off-limits, and Wasteland Workshop attacks were not shared",
    "kind": "bug",
    "priority": 2,
-   "stage": 6,
-   "note": "Works in both games, waiting for its last review",
+   "stage": 7,
+   "note": "Out in 0.34.0",
    "pr": 988
   },
   {
