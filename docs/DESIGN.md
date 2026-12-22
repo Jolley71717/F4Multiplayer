@@ -4613,7 +4613,9 @@ was skipped for a player who was no longer near, or who joined after it. tools/q
   done yet after a later one (TESQuest::SetStage, +66B550).
 - A player who could move for 10 s of play with the taking stage done (`FREE_FOR`) has been given them back without the stage:
   Covenant's test ended by a fight (MS17 90) unlocks in its end fragment, and 175 never comes. What has the movement off later is
-  something else. A talk's own layer does (+BB0430, ID 2227152), and so do the robot workbench and scripts of doctors and rides, so without this a talk of a minute set 175 and opened the gate.
+  something else. Scripts of doctors and rides do that, so does the robot workbench, and a talk can (+BB0430, ID 2227152, as a scene's
+  action makes someone its speaker). Slag's talk had the movement on when read (scene 00133D1E, one reading 25 s in, rig 2026-12-22), and the
+  callers don't say which talks keep it off. Without this, a minute of any of them set 175 and opened the gate.
 - A stage that takes and is never followed by a giving one is the player's own (kOwn): MS02 17, whose script's UnFreeze
   nothing calls. So is BoS202 30, which makes the vertibird's passenger a ghost without fast travel until their own
   flight ends: a friend who followed by the teleport key has no flight to end it.

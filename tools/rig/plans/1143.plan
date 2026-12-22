@@ -49,7 +49,7 @@ need host 'refinfo 0002AAB2' ' 3d=true ' -- set-up: Slag is loaded in the friend
 need vm 'dialogue' 'dialogueMenu=true .*playerScene=00133D1E' -- set-up: still in the talk
 need vm 'ghosts 0002AAB2' 'hostile=false .*dead=false' -- set-up: Slag is at peace
 dc vm controls
-expect reply ' movement=off ' -- the talk holds the player
+expect reply 'DialogueMenu Input Layer' -- the talk's own layer is on (the movement stays on in it, rig 2026-12-22)
 
 step fight
 dc host console 'setstage DN121 450' -- the friend's stage that turns the boss room (set-up)

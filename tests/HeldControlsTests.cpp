@@ -314,7 +314,7 @@ TEST("held controls: three players, the friend stays past 4 min; the held one is
 TEST("held controls: a test a fight ends gives them back without its stage, and a long talk later sets nothing")
 {
 	// Ben is in Covenant's test when Ann, beside him, turns the town (90). The fight ends his scene, whose end unlocks him, and
-	// the test's own 175 never comes. Every talk of his from then on has the movement off too.
+	// the test's own 175 never comes. A talk of his later can have the movement off too.
 	const auto fought = [] {
 		Game ben;
 		ben.session = { { 1, "Ann" }, { 3, "Cat" } };
@@ -331,7 +331,7 @@ TEST("held controls: a test a fight ends gives them back without its stage, and 
 			ben.session.erase(1);
 		}
 		ben.Play(HeldControls::FREE_FOR + 1s);
-		ben.taken = true;  // a talk
+		ben.taken = true;  // a talk that has it off, or a script's own lock
 		ben.Play(20min);
 		CHECK(ben.gave.empty());
 		CHECK(!ben.Done(MS17, 175));
