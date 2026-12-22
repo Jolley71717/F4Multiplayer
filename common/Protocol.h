@@ -358,7 +358,9 @@ namespace Protocol
 	//   209, 210  using what someone built (switches, built doors)
 	//   211-214   moving a body by hand, renumbered from its first 203-206
 	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
-	//   217       the next free value. The type is one byte, so 255 is the last.
+	//   217, 218  built pieces' animations
+	//   219, 220  what a player rides (kReportRide, kPlayerRide)
+	//   221       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -439,6 +441,7 @@ namespace Protocol
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
+		kReportRide = 219,        // the sender's player rides a vertibird, at which seat, or rides nothing now (Ride; 0.34.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -527,6 +530,7 @@ namespace Protocol
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
+		kPlayerRide = 220,        // what another player rides now (Ride, with the server's id): their stand-in sits there (0.34.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2658,6 +2662,44 @@ namespace Protocol
 		bool operator==(const Loading&) const = default;
 	};
 
+	// Where a player sits in a vertibird (0.34.0), by the seat's own keyword (Fallout4.esm's p-AttachGunner, ...;
+	// src/game/RideRules.h). kNone: they ride nothing.
+	enum class RideSeat : std::uint8_t
+	{
+		kNone = 0,
+		kGunner = 1,  // the door gun: every player's in their own game
+		kPilot = 2,
+		kCopilot = 3,
+		kPassenger = 4,
+		kSlot1 = 5,
+		kSlot2 = 6,
+	};
+	inline constexpr std::uint8_t MAX_RIDE_SEAT = static_cast<std::uint8_t>(RideSeat::kSlot2);
+
+	// What a player rides, said when it changes and kept by the server for who joins later (0.34.0). Two names for the bird,
+	// each when there is one: the reference every game has or the spawn id their game shares it under, and the quest alias
+	// that holds it, which in a friend's game holds that game's own bird of the same flight. No place in it: the seat says that,
+	// and the friend's game puts their stand-in in the seat of its own bird.
+	struct Ride
+	{
+		std::uint32_t playerId = 0;  // ignored client -> server; the server sets it
+		RideSeat      seat = RideSeat::kNone;
+		std::uint32_t vehicle = 0;
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
+
+		bool operator==(const Ride&) const = default;
+
+		// Riding nothing names nothing, and an alias is a plugin quest's.
+		[[nodiscard]] bool Valid() const
+		{
+			if (static_cast<std::uint8_t>(seat) > MAX_RIDE_SEAT || (vehicle != 0 && !IsActorRef(vehicle)) || (quest != 0 && !IsShareableRef(quest)) || (quest == 0 && alias != 0)) {
+				return false;
+			}
+			return seat != RideSeat::kNone || (vehicle == 0 && quest == 0);
+		}
+	};
+
 	// ---- power armor lent between players (protocol 55) ----------------------------------------------
 
 	// A frame one game made at runtime is shared as a spawn (FrameShare::SharesMade): its owner's game runs it, and every
@@ -3869,6 +3911,34 @@ namespace Protocol
 		msg.kind = r.U8();
 		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRide or kPlayerRide.
+	inline std::vector<std::uint8_t> Encode(const Ride& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.seat));
+		w.U32(a_msg.vehicle);
+		w.U32(a_msg.quest);
+		w.U16(a_msg.alias);
+		return w.Data();
+	}
+
+	inline std::optional<Ride> DecodeRide(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Ride msg;
+		msg.playerId = r.U32();
+		msg.seat = static_cast<RideSeat>(r.U8());
+		msg.vehicle = r.U32();
+		msg.quest = r.U32();
+		msg.alias = r.U16();
+		if (!r.Ok() || !msg.Valid()) {
 			return std::nullopt;
 		}
 		return msg;

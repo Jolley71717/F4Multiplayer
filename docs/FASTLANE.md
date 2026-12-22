@@ -108,6 +108,7 @@ anywhere plays where the game stands.
 |---|---|---|
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
+| `vertibird` | a friend rides a vertibird the game's player watches. The bot has the bird (`--ride`), boards, flies two circles and lands. The stand-in is judged by its engine state (`rideseat`: in the seat, how far off it each frame) and the bird by `expect smooth` | outdoors under open sky, Sanctuary's street for one |
 
 ## Follow-ups
 

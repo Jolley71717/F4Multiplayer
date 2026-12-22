@@ -69,6 +69,7 @@
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
+#include "game/Rides.h"
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
@@ -3610,6 +3611,30 @@ namespace DevCommands
 			return Puppets::Describe(actor);
 		}
 
+		// rideseat <riderHex> <birdHex> <seat> [engine|fixed] | rideseat <riderHex> [reset] | rideseat <riderHex> out: puts a puppet in
+		// a vertibird's seat (gunner, pilot, copilot, passenger, slot1, slot2) as a friend's stand-in is (Rides), by the engine's
+		// passenger path alone or its controller alone, or says how well it sits: how far off its seat it was drawn each frame.
+		std::string RideSeat(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto rider = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!rider) {
+				return "error: usage: rideseat <riderHex> <birdHex> <seat> [engine|fixed] | rideseat <riderHex> [reset|out]";
+			}
+			if (args.size() == 1 || args[1] == "reset") {
+				return Rides::DescribeRider(rider, args.size() > 1);
+			}
+			if (!Puppets::IsRegistered(rider)) {
+				return "error: only a puppet";
+			}
+			if (args[1] == "out") {
+				return Rides::Dev(rider, nullptr, "out", "");
+			}
+			const auto bird = LookupRef(args[1]);
+			return Rides::Dev(rider, bird ? bird->As<RE::Actor>() : nullptr, args.size() > 2 ? args[2] : "passenger", args.size() > 3 ? args[3] : "");
+		}
+
 		// lounger: each memory lounger's way in as MemoryLounger sees it (the sit and seated stages, the sit stage's layer, our
 		// player in furniture, stuck or not, the lounger) and what its guard asked (seats, the give-back).
 		std::string Lounger(std::string_view)
@@ -6483,6 +6508,7 @@ namespace DevCommands
 			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
+			Entry{ "rideseat", RideSeat },
 			Entry{ "lounger", Lounger },
 			Entry{ "benchwatch", BenchWatchCommand },
 			Entry{ "pathto", PathTo },

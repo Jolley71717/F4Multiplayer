@@ -1,0 +1,39 @@
+# A friend rides a vertibird our player only watches (docs/DESIGN.md, "Riding a vertibird"): their stand-in sits in our
+# copy of it from boarding to getting off, carried by the engine as any passenger is. The bot has the bird, boards it at
+# its door gun, flies two circles past the player and lands. About a minute and a half.
+#   tools\fastlane.ps1 vertibird
+# Stand outdoors with open sky (Sanctuary's street is good). The bird stands 900 units north of the player.
+# Base: 00109488, a vertibird with passenger seats.
+title a friend rides a vertibird we watch
+
+step board
+bot flyer --ride 00109488 --radius 1200 --speed 700 --ride-loops 2 --seconds 110
+wait until bot:flyer 'ride: spawn FFB07101 base 00109488 shared' 15 -- the bot shares its bird
+need game
+expect engine FFB07101 3d == true 20 -- our copy of the bird stands, drawn (engine state)
+wait until game 'Rides: player [0-9]+ rides vehicle FFB07101' 20 -- the game hears the friend is aboard
+wait until game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in [0-9A-F]+ is seated by the engine' 15 -- the engine took the stand-in as a passenger
+log RIDER game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in ([0-9A-F]+) is'
+log BIRD game 'Rides: player [0-9]+ rides in ([0-9A-F]+) \(our copy of theirs\)'
+dev rideseat $RIDER
+expect reply 'sit=3 .*in=$BIRD .*attached=1' -- it sits in the bird by the engine's own state
+
+step fly
+wait until bot:flyer 'ride: takes off' 20 -- the bird takes off
+need game
+wait 7
+dev rideseat $RIDER reset
+expect smooth $BIRD 5 5 -- the bird flies smoothly
+expect smooth $RIDER 5 5 -- so does its rider
+dev rideseat $RIDER
+expect reply 'sit=3 .*in=$BIRD .*attached=1' -- it still sits there in flight
+expect reply ' worst=[01]\.[0-9]' -- never drawn 2 units off its seat in any frame
+
+step leave
+wait until bot:flyer 'ride: landed' 60 -- the bird lands
+wait until bot:flyer 'ride: off' 15 -- the friend gets off
+need game
+wait until game 'Rides: $RIDER is out of p-Attach[A-Za-z0-9]+ of $BIRD' 10 -- the stand-in gets out
+wait 2
+dev rideseat $RIDER
+expect reply 'sit=0 .*in=00000000' -- and stands on its own feet

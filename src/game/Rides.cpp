@@ -1,0 +1,613 @@
+#include "game/Rides.h"
+
+#include "game/OwnAction.h"
+#include "game/Puppets.h"
+#include "game/QuestActors.h"
+#include "game/QuestSync.h"
+#include "game/RideRules.h"
+#include "game/SaveGuard.h"
+#include "game/Spawns.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <format>
+#include <map>
+#include <ranges>
+#include <set>
+
+namespace Rides
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+		using RideRules::Seat;
+
+		// The engine's own ride: a counted RefrInteraction, a PassengerInteraction for an actor with hasPassengerMounts
+		// (vtable +252B1B8), the rider's in its extra data (type 0xA9). Read only
+		// (tools/engine-audit/types/F4MPTypes.h has the same layout).
+		struct PassengerInteraction
+		{
+			void*                vtable;    // 00
+			std::uint32_t        refCount;  // 08
+			std::uint32_t        pad0C;     // 0C
+			std::uint32_t        rider;     // 10 its handle (+984A20)
+			std::uint32_t        mount;     // 14 (+DBF8D0)
+			std::uint8_t         attached;  // 18 the rider's 3D is on the seat (+985610)
+			std::uint8_t         pad19[7];  // 19
+			const RE::BGSKeyword* seat;     // 20 the keyword the seat is named by (+CDD3C0)
+		};
+		static_assert(sizeof(PassengerInteraction) == 0x28);
+
+		void Release(PassengerInteraction*& a_ride)
+		{
+			if (a_ride && std::atomic_ref{ a_ride->refCount }.fetch_sub(1) == 1) {
+				(*reinterpret_cast<void (***)(PassengerInteraction*, std::uint32_t)>(a_ride))[0](a_ride, 1);
+			}
+			a_ride = nullptr;
+		}
+
+		// The rider's interaction (+4FE6E0, ID 2200870), counted: Release it.
+		PassengerInteraction* RideOf(RE::Actor* a_rider)
+		{
+			PassengerInteraction*                                                     ride = nullptr;
+			static REL::Relocation<bool (*)(RE::Actor*, PassengerInteraction**)>      func{ REL::ID(2200870) };
+			func(a_rider, &ride);
+			return ride;
+		}
+
+		// An actor a passenger can ride (Actor's flag 1 of +43C, which every mount test of the engine reads: +CDCED0).
+		bool IsMount(const RE::Actor* a_actor)
+		{
+			constexpr std::uint32_t KEYWORD_PASSENGER_MOUNTS = 0x000EECC2;  // hasPassengerMounts, Fallout4.esm
+			static const auto       keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(KEYWORD_PASSENGER_MOUNTS);
+			return a_actor && keyword && static_cast<const RE::IKeywordFormBase&>(*a_actor).HasKeyword(keyword);
+		}
+
+		RE::BGSKeyword* KeywordOf(Seat a_seat)
+		{
+			const auto info = RideRules::InfoOf(a_seat);
+			return info ? RE::TESForm::GetFormByID<RE::BGSKeyword>(info->keyword) : nullptr;
+		}
+
+		bool Carries(const RE::Actor* a_actor, const RE::BGSKeyword* a_keyword)
+		{
+			return a_keyword && static_cast<const RE::IKeywordFormBase&>(*a_actor).HasKeyword(a_keyword);
+		}
+
+		RE::NiAVObject* SeatNode(RE::Actor* a_bird, Seat a_seat)
+		{
+			const auto info = RideRules::InfoOf(a_seat);
+			const auto root = a_bird && info ? a_bird->Get3D() : nullptr;
+			return root ? root->GetObjectByName(RE::BSFixedString(info->node.data())) : nullptr;
+		}
+
+		// Whether nobody rides that seat of it, by the engine's own list of its riders (+984710, ID 2219355).
+		bool SeatFree(RE::Actor* a_rider, RE::Actor* a_bird, Seat a_seat)
+		{
+			static REL::Relocation<bool (*)(RE::Actor*, RE::Actor*, const RE::BGSKeyword*)> func{ REL::ID(2219355) };
+			const auto                                                                      keyword = KeywordOf(a_seat);
+			return keyword && SeatNode(a_bird, a_seat) && func(a_rider, a_bird, keyword);
+		}
+
+		RE::NiPointer<RE::TESObjectREFR> OccupiedBy(const RE::Actor* a_actor)
+		{
+			const auto middle = a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+			return middle ? middle->occupiedFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+		}
+
+		enum class How : std::uint8_t
+		{
+			kNot,
+			kEngine,  // a passenger as any (the engine's interaction, its pose, its controller)
+			kFixed,   // on the seat's node by the engine's controller alone, in its standing pose
+		};
+
+		const char* HowText(How a_how)
+		{
+			return a_how == How::kEngine ? "seated by the engine" : a_how == How::kFixed ? "fixed to the seat's node" : "not seated";
+		}
+
+		// The engine's instant way in, as Actor.SnapIntoInteraction takes an actor (+BB33A0, ID 2227202): the interaction made
+		// and put on the rider (+CDD3C0, ID 2231243), then finished at once (+CDC660, ID 2231229: the seat's animations, sit
+		// state 3, the controller). False: the engine would not.
+		bool SeatByEngine(RE::Actor* a_rider, RE::Actor* a_bird)
+		{
+			static REL::Relocation<void (*)(RE::Actor*, RE::Actor*, PassengerInteraction**)> make{ REL::ID(2231243) };
+			static REL::Relocation<bool (*)(RE::Actor*)>                                     finish{ REL::ID(2231229) };
+			PassengerInteraction*                                                            ride = nullptr;
+			make(a_rider, a_bird, &ride);
+			const bool took = ride && finish(a_rider);
+			Release(ride);
+			return took;
+		}
+
+		// The controller that carries a passenger, alone (+568CB0, ID 2202729): the rider's 3D and reference are put on the node
+		// each time the scene graph updates it. The character controller is told to stay out of it as the engine tells a
+		// passenger's (+1898050, ID 2278226, from +984380).
+		bool FixToNode(RE::Actor* a_rider, RE::Actor* a_bird, RE::NiAVObject* a_node)
+		{
+			static REL::Relocation<bool (*)(RE::Actor*, RE::Actor*, RE::NiAVObject*, const RE::NiTransform*, bool)> fix{ REL::ID(2202729) };
+			static REL::Relocation<void (*)(RE::bhkCharacterController*, bool)>                                    rest{ REL::ID(2278226) };
+			static const RE::NiTransform                                                                           at{ RE::NiTransform::IDENTITY };
+			if (!a_node || !a_rider->Get3D()) {
+				return false;
+			}
+			const auto middle = a_rider->currentProcess ? a_rider->currentProcess->middleHigh : nullptr;
+			if (middle && middle->charController) {
+				rest(middle->charController.get(), true);
+			}
+			return fix(a_rider, a_bird, a_node, &at, false);
+		}
+
+		void Unfix(RE::Actor* a_rider)
+		{
+			static REL::Relocation<void (*)(RE::Actor*)>                       unfix{ REL::ID(2202730) };
+			static REL::Relocation<void (*)(RE::bhkCharacterController*, bool)> rest{ REL::ID(2278226) };
+			unfix(a_rider);
+			const auto middle = a_rider->currentProcess ? a_rider->currentProcess->middleHigh : nullptr;
+			if (middle && middle->charController) {
+				rest(middle->charController.get(), false);
+			}
+		}
+
+		// ---- a rider we seated ---------------------------------------------------------------------------------------
+
+		struct Rider
+		{
+			std::uint32_t        actor = 0;  // the stand-in's form ID
+			RE::ObjectRefHandle  bird;
+			std::uint32_t        birdId = 0;
+			Seat                 seat = Seat::kNone;
+			How                  how = How::kNot;
+			const RE::BGSKeyword* given = nullptr;  // the seat's keyword, ours to take back
+			RideRules::Gap       gap;
+			RE::NiPoint3         last;  // where the seat was drawn, for the steps below
+			float                longest = 0.0f;  // the longest step it was drawn going in one frame
+		};
+		std::map<std::uint32_t, Rider> riders;  // by the stand-in's form ID
+
+		void TakeKeyword(RE::Actor* a_rider, Rider& a_entry)
+		{
+			if (a_entry.given) {
+				a_rider->RemoveKeyword(const_cast<RE::BGSKeyword*>(a_entry.given));
+				a_entry.given = nullptr;
+			}
+		}
+
+		How Sit(RE::Actor* a_rider, RE::Actor* a_bird, Seat a_seat, bool a_engine, bool a_fixed)
+		{
+			auto& entry = riders[a_rider->GetFormID()];
+			entry = Rider{ .actor = a_rider->GetFormID(), .bird = a_bird->GetHandle(), .birdId = a_bird->GetFormID(), .seat = a_seat };
+			const auto keyword = KeywordOf(a_seat);
+			if (keyword && !Carries(a_rider, keyword)) {
+				a_rider->AddKeyword(keyword);
+				entry.given = keyword;
+			}
+			Puppets::Hold(a_rider, true);
+			if (a_engine && SeatByEngine(a_rider, a_bird)) {
+				entry.how = How::kEngine;
+			} else {
+				if (a_engine) {
+					a_rider->StopInteractingQuick(true, false, true);  // the interaction it was given, and its extra data
+				}
+				if (a_fixed && FixToNode(a_rider, a_bird, SeatNode(a_bird, a_seat))) {
+					entry.how = How::kFixed;
+				}
+			}
+			const auto node = SeatNode(a_bird, a_seat);
+			REX::INFO("Rides: {:08X} {} {} of {:08X} (node {}, keyword {}, sit state {}, interacting {}, in {:08X})", a_rider->GetFormID(), HowText(entry.how), RideRules::InfoOf(a_seat)->node, a_bird->GetFormID(),
+				node ? "found" : "missing", entry.given ? "given" : "its own", static_cast<int>(a_rider->DoGetSitSleepState()), static_cast<int>(a_rider->interactingState),
+				OccupiedBy(a_rider) ? OccupiedBy(a_rider)->GetFormID() : 0);
+			if (entry.how == How::kNot) {
+				TakeKeyword(a_rider, entry);
+				riders.erase(a_rider->GetFormID());
+				return How::kNot;
+			}
+			return entry.how;
+		}
+
+		void Out(RE::Actor* a_rider)
+		{
+			const auto it = riders.find(a_rider->GetFormID());
+			if (it == riders.end()) {
+				return;
+			}
+			auto entry = it->second;
+			riders.erase(it);
+			if (a_rider->currentProcess) {
+				if (entry.how == How::kEngine) {
+					a_rider->StopInteractingQuick(true, false, true);
+				} else {
+					Unfix(a_rider);
+				}
+			}
+			TakeKeyword(a_rider, entry);
+			Puppets::Hold(a_rider, false);
+			REX::INFO("Rides: {:08X} is out of {} of {:08X}: {} frames, {:.2f} off its seat on average, {:.1f} at worst, {} frames off", entry.actor, RideRules::InfoOf(entry.seat)->node, entry.birdId, entry.gap.frames, entry.gap.Mean(),
+				entry.gap.worst, entry.gap.off);
+		}
+
+		void Measure(RE::Actor* a_rider, Rider& a_entry)
+		{
+			const auto ref = a_entry.bird.get();
+			const auto bird = ref ? ref->As<RE::Actor>() : nullptr;
+			const auto node = SeatNode(bird, a_entry.seat);
+			const auto root = a_rider->Get3D();
+			if (!node || !root) {
+				return;
+			}
+			const auto& at = node->world.translate;
+			a_entry.gap.Add(root->world.translate.GetDistance(at));
+			if (a_entry.gap.frames > 1) {
+				a_entry.longest = std::max(a_entry.longest, at.GetDistance(a_entry.last));
+			}
+			a_entry.last = at;
+		}
+
+		// ---- the friends' rides --------------------------------------------------------------------------------------
+
+		struct Friend
+		{
+			Protocol::Ride    ride;
+			int               tries = 0;
+			Clock::time_point triedAt{};
+			std::uint32_t     standIn = 0;
+			std::string       said;  // the last line said of it
+		};
+		std::map<std::uint32_t, Friend> friends;  // by player id, those who ride
+
+		void Say(std::uint32_t a_player, Friend& a_friend, std::string a_text)
+		{
+			if (a_friend.said != a_text) {
+				REX::INFO("Rides: player {} {}", a_player, a_text);
+				a_friend.said = std::move(a_text);
+			}
+		}
+
+		std::set<std::uint32_t> hidden;  // the stand-ins not drawn, by form ID
+
+		void Show(RE::Actor* a_standIn, bool a_shown)
+		{
+			const auto root = a_standIn->Get3D();
+			if (!a_shown) {
+				hidden.insert(a_standIn->GetFormID());
+				if (root) {
+					root->SetAppCulled(true);  // each frame: a rebuilt 3D comes in drawn
+				}
+			} else if (hidden.erase(a_standIn->GetFormID()) != 0 && root) {
+				root->SetAppCulled(false);
+			}
+		}
+
+		std::uint32_t ownVehicle = 0;  // the actor our player rides (its form ID here), 0 none
+
+		RE::Actor* AliasActor(std::uint32_t a_quest, std::uint16_t a_alias)
+		{
+			const auto quest = a_quest ? RE::TESForm::GetFormByID<RE::TESQuest>(a_quest) : nullptr;
+			if (!quest || (quest->data.flags & QuestActors::QUEST_RUNNING) == 0) {
+				return nullptr;
+			}
+			const auto ref = quest->GetAliasedRef(a_alias).get();
+			return ref ? ref->As<RE::Actor>() : nullptr;
+		}
+
+		RideRules::Bird Look(RE::Actor* a_bird, const RE::NiPoint3& a_spot)
+		{
+			RideRules::Bird bird;
+			if (!a_bird || !IsMount(a_bird)) {
+				return bird;
+			}
+			bird.here = !a_bird->IsDeleted() && !a_bird->IsDisabled() && !a_bird->IsDead(false) && a_bird->Get3D();
+			bird.ourRide = ownVehicle != 0 && a_bird->GetFormID() == ownVehicle;
+			bird.apart = a_bird->data.location.GetDistance(a_spot);
+			return bird;
+		}
+
+		// The bird of ours they are shown in (RideRules::Worth).
+		RE::Actor* PickBird(const Protocol::Ride& a_ride, const RE::NiPoint3& a_spot)
+		{
+			RE::Actor* best = nullptr;
+			int        bestWorth = 0;
+			const auto offer = [&](RE::Actor* a_actor, const RideRules::Bird& a_bird) {
+				if (const int worth = RideRules::Worth(a_bird); worth > bestWorth) {
+					best = a_actor;
+					bestWorth = worth;
+				}
+			};
+			if (const auto own = AliasActor(a_ride.quest, a_ride.alias)) {
+				auto bird = Look(own, a_spot);
+				bird.ownQuest = true;
+				bird.shared = QuestSync::SharesHere(RE::TESForm::GetFormByID<RE::TESQuest>(a_ride.quest));
+				offer(own, bird);
+			}
+			if (a_ride.vehicle != 0) {
+				const auto local = Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
+				if (const auto copy = local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr) {
+					auto bird = Look(copy, a_spot);
+					bird.copy = true;
+					offer(copy, bird);
+				}
+			}
+			return best;
+		}
+
+		// ---- our own ride ---------------------------------------------------------------------------------------------
+
+		std::vector<std::vector<std::uint8_t>> outgoing;
+		std::optional<Protocol::Ride>          told;
+
+		std::optional<RideRules::AliasHold> AliasOf(RE::Actor* a_bird)
+		{
+			const auto aliases = a_bird->extraList ? a_bird->extraList->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+			if (!aliases) {
+				return std::nullopt;
+			}
+			// Read under the list's lock, the quests asked about after it (QuestSync's own reads).
+			std::vector<std::pair<const RE::TESQuest*, RideRules::AliasHold>> read;
+			{
+				const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+				for (const auto& entry : aliases->aliasArray) {
+					if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest) {
+						read.emplace_back(entry.quest, RideRules::AliasHold{ .quest = entry.quest->GetFormID(), .alias = entry.alias->aliasID, .fill = entry.alias->fillType });
+					}
+				}
+			}
+			std::vector<RideRules::AliasHold> holds;
+			for (auto& [quest, hold] : read) {
+				hold.running = (quest->data.flags & QuestActors::QUEST_RUNNING) != 0;
+				hold.shared = QuestSync::SharesHere(quest);
+				hold.ride = std::ranges::any_of(OwnAction::ROWS, [&](const OwnAction::Row& a_row) {
+					return a_row.file == StageRules::File::kFallout4 && a_row.quest == hold.quest && a_row.ride == hold.alias;
+				});
+				holds.push_back(hold);
+			}
+			return RideRules::PickAlias(holds);
+		}
+
+		Protocol::Ride OwnRide(RE::Actor* a_player)
+		{
+			Protocol::Ride ride;
+			ownVehicle = 0;
+			auto interaction = RideOf(a_player);
+			if (!interaction) {
+				return ride;
+			}
+			const auto info = interaction->seat ? RideRules::InfoOfKeyword(interaction->seat->GetFormID()) : nullptr;
+			Release(interaction);
+			// Off as they begin to get off (the engine's want-to-stand), so the friends' games let the stand-in out as they step down.
+			const auto sit = static_cast<int>(a_player->DoGetSitSleepState());
+			const auto on = OccupiedBy(a_player);
+			const auto bird = on ? on->As<RE::Actor>() : nullptr;
+			if (!bird || !IsMount(bird) || sit < 1 || sit > 3) {
+				return ride;
+			}
+			ownVehicle = bird->GetFormID();
+			ride.seat = info ? info->seat : Seat::kGunner;
+			ride.vehicle = Protocol::IsShareableRef(ownVehicle) ? ownVehicle : Spawns::IdOf(ownVehicle);
+			if (const auto alias = AliasOf(bird)) {
+				ride.quest = alias->quest;
+				ride.alias = static_cast<std::uint16_t>(alias->alias);
+			}
+			return ride;
+		}
+	}
+
+	void Frame()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->Get3D()) {
+			return;
+		}
+		const auto ride = OwnRide(player);
+		if (told ? *told == ride : ride.seat == Seat::kNone) {
+			return;
+		}
+		told = ride;
+		outgoing.push_back(Protocol::Encode(ride, Protocol::MessageType::kReportRide));
+		if (ride.seat == Seat::kNone) {
+			REX::INFO("Rides: we ride nothing now");
+		} else {
+			REX::INFO("Rides: we ride {:08X} at {}; friends are told vehicle {:08X}, quest {:08X} alias {}", ownVehicle, RideRules::InfoOf(ride.seat)->node, ride.vehicle, ride.quest, ride.alias);
+		}
+	}
+
+	std::vector<std::vector<std::uint8_t>> TakeOutgoing() { return std::exchange(outgoing, {}); }
+
+	bool OurPlayerRides(const RE::Actor* a_actor) { return a_actor && ownVehicle != 0 && a_actor->GetFormID() == ownVehicle; }
+
+	void Set(const Protocol::Ride& a_ride)
+	{
+		if (a_ride.seat == Seat::kNone) {
+			if (friends.erase(a_ride.playerId) != 0) {
+				REX::INFO("Rides: player {} rides nothing now", a_ride.playerId);
+			}
+			return;
+		}
+		auto& entry = friends[a_ride.playerId];
+		entry.ride = a_ride;
+		entry.tries = 0;
+		REX::INFO("Rides: player {} rides vehicle {:08X}, quest {:08X} alias {}, at {}", a_ride.playerId, a_ride.vehicle, a_ride.quest, a_ride.alias, RideRules::InfoOf(a_ride.seat)->node);
+	}
+
+	void Left(std::uint32_t a_player) { friends.erase(a_player); }
+
+	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, const RE::NiPoint3& a_spot, bool a_ready, bool a_armor)
+	{
+		const auto id = a_standIn->GetFormID();
+		const auto it = friends.find(a_player);
+		const auto held = riders.find(id);
+		if (it == friends.end() && held == riders.end()) {
+			Show(a_standIn, true);
+			return false;
+		}
+		const auto now = Clock::now();
+		if (held != riders.end()) {
+			Measure(a_standIn, held->second);
+		}
+		RideRules::Facts facts;
+		facts.in = held != riders.end();
+		facts.ready = a_ready && a_standIn->Get3D();
+		RE::Actor* bird = nullptr;
+		Seat       seat = Seat::kNone;
+		if (it != friends.end()) {
+			auto& entry = it->second;
+			if (entry.standIn != id) {
+				entry.standIn = id;
+				entry.tries = 0;
+			}
+			facts.rides = true;
+			bird = PickBird(entry.ride, a_spot);
+			facts.bird = bird != nullptr;
+			facts.tries = entry.tries;
+			facts.sinceTry = now - entry.triedAt;
+			if (facts.in) {
+				seat = held->second.seat;
+				// Still in it: the engine's own word for its passengers, ours for one fixed to the node.
+				const bool still = held->second.how == How::kFixed || (OccupiedBy(a_standIn) && OccupiedBy(a_standIn)->GetFormID() == held->second.birdId);
+				facts.right = still && bird && held->second.birdId == bird->GetFormID();
+			} else if (bird) {
+				std::uint32_t free = 0;
+				for (const auto& info : RideRules::SEATS) {
+					const bool ours = std::ranges::any_of(riders, [&](const auto& a_entry) { return a_entry.second.birdId == bird->GetFormID() && a_entry.second.seat == info.seat; });
+					free |= !ours && SeatFree(a_standIn, bird, info.seat) ? RideRules::Bit(info.seat) : 0;
+				}
+				// The player's own seat in any bird that player could board: never a friend's in the one our player's quest waits
+				// for them to board.
+				if (!Puppets::IsRegistered(bird)) {
+					free &= ~RideRules::Bit(Seat::kGunner);
+				}
+				seat = RideRules::PickSeat(entry.ride.seat, free, a_armor);
+				facts.seat = seat != Seat::kNone;
+			}
+		}
+		switch (RideRules::Choose(facts)) {
+		case RideRules::Act::kLeave:
+			Out(a_standIn);
+			return facts.rides;
+		case RideRules::Act::kKeep:
+			if (now - it->second.triedAt > RideRules::SETTLED) {
+				it->second.tries = 0;  // it took: the next bird gets its own tries
+			}
+			return true;
+		case RideRules::Act::kSeat:
+			{
+				auto& entry = it->second;
+				++entry.tries;
+				entry.triedAt = now;
+				Show(a_standIn, true);
+				const auto how = Sit(a_standIn, bird, seat, true, true);
+				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), Puppets::IsRegistered(bird) ? "our copy of theirs" : ownVehicle == bird->GetFormID() ? "the bird our player rides" : "our own quest's", id, HowText(how)));
+				return true;
+			}
+		case RideRules::Act::kHide:
+			Show(a_standIn, false);
+			Say(a_player, it->second, !facts.bird ? "rides a bird we have none of: not drawn" : !facts.ready ? "rides: its stand-in is not ready" : !facts.seat ? "rides a bird with no seat free: not drawn" : "rides, and no seat took its stand-in: not drawn");
+			return true;
+		case RideRules::Act::kFollow:
+			Show(a_standIn, true);
+			break;
+		}
+		return false;
+	}
+
+	std::optional<RE::NiPoint3> SpotInOurRide(std::uint32_t a_player)
+	{
+		const auto it = ownVehicle != 0 ? friends.find(a_player) : friends.end();
+		if (it == friends.end()) {
+			return std::nullopt;
+		}
+		const auto bird = PickBird(it->second.ride, {});
+		return OurPlayerRides(bird) ? std::optional{ bird->data.location } : std::nullopt;
+	}
+
+	void LetGo(RE::Actor* a_standIn)
+	{
+		if (a_standIn) {
+			Out(a_standIn);
+			hidden.erase(a_standIn->GetFormID());
+		}
+	}
+
+	bool Holds(const RE::Actor* a_bird)
+	{
+		return a_bird && std::ranges::any_of(riders, [&](const auto& a_entry) { return a_entry.second.birdId == a_bird->GetFormID(); });
+	}
+
+	bool OurRideStandsFor(std::uint32_t a_spawnId)
+	{
+		return a_spawnId != 0 && ownVehicle != 0 && std::ranges::any_of(friends, [&](const auto& a_entry) {
+			const auto& ride = a_entry.second.ride;
+			if (ride.vehicle != a_spawnId || !OurPlayerRides(AliasActor(ride.quest, ride.alias))) {
+				return false;
+			}
+			return QuestSync::SharesHere(RE::TESForm::GetFormByID<RE::TESQuest>(ride.quest));
+		});
+	}
+
+	void Reset()
+	{
+		friends.clear();
+		riders.clear();
+		hidden.clear();
+		outgoing.clear();
+		told.reset();
+		ownVehicle = 0;
+	}
+
+	std::string Describe()
+	{
+		std::string out = std::format("rides: ours={:08X} friends={}", ownVehicle, friends.size());
+		for (const auto& [player, entry] : friends) {
+			out += std::format(" [player {} vehicle={:08X} quest={:08X}/{} seat={} tries={} '{}']", player, entry.ride.vehicle, entry.ride.quest, entry.ride.alias, static_cast<int>(entry.ride.seat), entry.tries, entry.said);
+		}
+		for (const auto& [id, entry] : riders) {
+			out += std::format(" [{:08X} in {:08X} {} {} frames={} mean={:.2f} worst={:.1f} off={} step={:.1f}]", id, entry.birdId, RideRules::InfoOf(entry.seat)->node, HowText(entry.how), entry.gap.frames, entry.gap.Mean(),
+				entry.gap.worst, entry.gap.off, entry.longest);
+		}
+		return out;
+	}
+
+	std::string DescribeRider(RE::Actor* a_rider, bool a_reset)
+	{
+		auto       ride = RideOf(a_rider);
+		const auto in = OccupiedBy(a_rider);
+		const auto root = a_rider->Get3D();
+		const auto cell = a_rider->GetParentCell();
+		auto       out = std::format("rider {:08X} sit={} interacting={} in={:08X} interaction={} attached={} seat={:08X} cell={:08X} ref=({:.0f},{:.0f},{:.0f}) 3d=({:.0f},{:.0f},{:.0f})", a_rider->GetFormID(), static_cast<int>(a_rider->DoGetSitSleepState()),
+				  static_cast<int>(a_rider->interactingState), in ? in->GetFormID() : 0, ride != nullptr, ride ? ride->attached : 0, ride && ride->seat ? ride->seat->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_rider->data.location.x,
+				  a_rider->data.location.y, a_rider->data.location.z, root ? root->world.translate.x : 0.0f, root ? root->world.translate.y : 0.0f, root ? root->world.translate.z : 0.0f);
+		Release(ride);
+		if (const auto it = riders.find(a_rider->GetFormID()); it != riders.end()) {
+			auto& entry = it->second;
+			out += std::format(" how={} frames={} mean={:.2f} worst={:.1f} off={} step={:.1f}", entry.how == How::kEngine ? "engine" : "fixed", entry.gap.frames, entry.gap.Mean(), entry.gap.worst, entry.gap.off, entry.longest);
+			if (a_reset) {
+				entry.gap = {};
+				entry.longest = 0.0f;
+			}
+		}
+		return out;
+	}
+
+	std::string Dev(RE::Actor* a_rider, RE::Actor* a_bird, std::string_view a_seat, std::string_view a_way)
+	{
+		if (a_seat == "out") {
+			Out(a_rider);
+			return DescribeRider(a_rider, false);
+		}
+		if (!a_bird || !IsMount(a_bird)) {
+			return "error: that is no actor with passenger seats";
+		}
+		const auto info = std::ranges::find_if(RideRules::SEATS, [&](const auto& a_info) {
+			const auto name = a_info.node.substr(std::string_view{ "p-Attach" }.size());
+			return std::ranges::equal(name, a_seat, [](char a_a, char a_b) { return std::tolower(static_cast<unsigned char>(a_a)) == std::tolower(static_cast<unsigned char>(a_b)); });
+		});
+		if (info == RideRules::SEATS.end()) {
+			return "error: seats are gunner, pilot, copilot, passenger, slot1, slot2";
+		}
+		Out(a_rider);
+		const bool free = SeatFree(a_rider, a_bird, info->seat);
+		const auto how = Sit(a_rider, a_bird, info->seat, a_way != "fixed", a_way != "engine");
+		return std::format("{} (seat was {}): {}", HowText(how), free ? "free" : "taken", DescribeRider(a_rider, false));
+	}
+}

@@ -26,6 +26,7 @@
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
 #include "game/NetSim.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/ThroughSave.h"
 #include "game/SaveStrays.h"
@@ -2266,6 +2267,7 @@ namespace RemotePlayers
 				a_player.foes.Take(actor->GetFormID(), foes, Clock::now());
 				foesKept += static_cast<std::uint32_t>((std::min)(foes.size(), StandInSilence::FOES_MAX));
 			}
+			Rides::LetGo(actor);  // out of a vertibird's seat
 			// One in furniture gets up before it goes. Left snapped into a terminal as the player went to another cell, it
 			// crashed the game: the engine still ran its furniture package once it had no AI process.
 			if (actor && Puppets::FurnitureOf(actor)) {
@@ -4841,7 +4843,13 @@ namespace RemotePlayers
 			heldFrames += sampled && sampled->held && snaps.back().state.speed > 0.0f && now - remote.states.arrived < 1s;
 			aheadFrames += sampled && sampled->ahead && now - remote.states.arrived < 1s;
 			// Nowhere we can draw them while they are somewhere our game lacks (their stand-in goes as for a friend elsewhere).
-			const auto state = sampled && !remote.place.beyond ? std::optional{ sampled->state } : std::nullopt;
+			auto state = sampled && !remote.place.beyond ? std::optional{ sampled->state } : std::nullopt;
+			// Together with us in the bird we ride, however far off their own game's flight of it is (Rides): drawn where ours is.
+			if (const auto at = state ? Rides::SpotInOurRide(id) : std::nullopt) {
+				state->x = at->x;
+				state->y = at->y;
+				state->z = at->z;
+			}
 
 			// A frame copy the engine unloaded with its cell (we walked or travelled off): back under its id with the cell, it
 			// is held again; gone, it is forgotten and its record dropped, so the cell never brings it back beside a new one.
@@ -5150,7 +5158,9 @@ namespace RemotePlayers
 				UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
 			}
 			// Held for their furniture, or climbing, it is not where its target is: no hold to check.
-			if (climbing || UpdateSeat(remote, actor, spot, now, playedNow)) {
+			// On a vertibird: in a seat of our bird, carried by the engine (Rides), or not drawn while we have none.
+			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, spot, SeatReady(remote, actor, playedNow), Equipment::InPowerArmor(actor));
+			if (climbing || riding || UpdateSeat(remote, actor, spot, now, playedNow)) {
 				remote.lastTarget.reset();
 			} else {
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
@@ -5275,7 +5285,7 @@ namespace RemotePlayers
 			StandInPipboy::Facts pipboyFacts;
 			pipboyFacts.inPipboy = remote.menu == Protocol::MenuKind::kPipboy;
 			pipboyFacts.standIn = actor->GetFormID();
-			pipboyFacts.ready = actor->Get3D() && !climbing && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
+			pipboyFacts.ready = actor->Get3D() && !climbing && !riding && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
 			                    remote.health > 0 && state->speed < 1.0f;
 			const auto pipboyDo = StandInPipboy::Frame(remote.pipboy, pipboyFacts, now);
 			if (pipboyDo != StandInPipboy::Do::kNothing) {
@@ -5307,7 +5317,7 @@ namespace RemotePlayers
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
 			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
 			// place it themselves).
-			if (!actor->Get3D() && !actor->IsDeleted() && !remote.seat && !remote.seatHeld && !switching && !climbing) {
+			if (!actor->Get3D() && !actor->IsDeleted() && !riding && !remote.seat && !remote.seatHeld && !switching && !climbing) {
 				actor->SetPosition(spot, true);
 			}
 

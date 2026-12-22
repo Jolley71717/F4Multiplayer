@@ -1,0 +1,54 @@
+#pragma once
+
+#include "Protocol.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Friends riding a vertibird: their stand-ins put in a seat of our bird by the engine and carried by it (RideRules.h has the
+// rules, docs/DESIGN.md "Riding a vertibird" how the engine does it), and what our own player rides told to them.
+// Game thread only, but for Riding.
+namespace Rides
+{
+	// Each frame in the game: what our player rides now, told when it changes. The messages wait in TakeOutgoing.
+	void Frame();
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
+
+	// Our player rides this actor: it is shared with the friends however calm it is (Spawns), so they have a bird to see
+	// us in.
+	[[nodiscard]] bool OurPlayerRides(const RE::Actor* a_actor);
+
+	// What a friend rides now (kPlayerRide), and a friend who left.
+	void Set(const Protocol::Ride& a_ride);
+	void Left(std::uint32_t a_player);
+
+	// Seats a friend's stand-in, keeps it seated and lets it out (RideRules::Choose). True while it is not to follow its
+	// states: seated, on its way in, or hidden. a_ready: its 3D and AI process are settled.
+	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, const RE::NiPoint3& a_spot, bool a_ready, bool a_armor);
+
+	// Where our own bird is, while the friend's stand-in belongs in it beside us (RideRules::Worth 3): the two games fly one
+	// path apart in time, and the friend is with us all the same.
+	[[nodiscard]] std::optional<RE::NiPoint3> SpotInOurRide(std::uint32_t a_player);
+
+	// The stand-in is about to be deleted: out of its seat first.
+	void LetGo(RE::Actor* a_standIn);
+
+	// A stand-in is seated in this actor (a copy of a friend's bird is not taken away under it).
+	[[nodiscard]] bool Holds(const RE::Actor* a_bird);
+
+	// Whether the bird our player rides is the one a friend aboard that spawn is on in our game: their quest alias holds it, and
+	// the session shares the quest. Then no copy of theirs flies beside it (SpawnBook::VehicleFacts::ourRide).
+	[[nodiscard]] bool OurRideStandsFor(std::uint32_t a_spawnId);
+
+	// The session ended or the game loads a save.
+	void Reset();
+
+	[[nodiscard]] std::string Describe();
+
+	// Dev: `rideseat`.
+	std::string Dev(RE::Actor* a_rider, RE::Actor* a_bird, std::string_view a_seat, std::string_view a_way);
+	std::string DescribeRider(RE::Actor* a_rider, bool a_reset);
+}

@@ -1,0 +1,221 @@
+#pragma once
+
+#include "Protocol.h"
+#include "game/QuestActors.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// A friend riding a vertibird, shown the way the game itself seats a passenger. The engine's facts these rules rest on
+// (1.11.240; docs/DESIGN.md "Riding a vertibird" has the whole of it):
+// - a vertibird is an actor whose base carries hasPassengerMounts. Its seats are nodes of its skeleton named as a keyword
+//   is (p-AttachPassenger, ...), and a rider sits at the one whose keyword it carries (+984630, ID 2219354; +985610, ID
+//   2219367). They are no furniture markers.
+// - a seated rider is carried by a controller on its own 3D (TESObjectREFRSync::REFRSyncController, +569050, ID 2202735)
+//   that puts the 3D and the reference on the seat's node as the scene graph updates. No AI is in it, so a body whose AI
+//   is off is carried too, as long as nobody else places it.
+// - the animated way in is stepped by the AI's update (+CEF0B0, ID 2231533), the instant one (+CDC660, ID 2231229) is not.
+// Kept free of the game so it can be tested. Rides.cpp reads the facts and calls the engine.
+namespace RideRules
+{
+	using Seat = Protocol::RideSeat;
+
+	struct SeatInfo
+	{
+		Seat             seat;
+		std::uint32_t    keyword;  // Fallout4.esm
+		std::string_view node;     // the seat's node, named as its keyword's editor ID
+	};
+
+	inline constexpr std::array SEATS{
+		SeatInfo{ Seat::kGunner, 0x000EECC4, "p-AttachGunner" },
+		SeatInfo{ Seat::kPilot, 0x000F9B0C, "p-AttachPilot" },
+		SeatInfo{ Seat::kCopilot, 0x00159C68, "p-AttachCopilot" },
+		SeatInfo{ Seat::kPassenger, 0x001F9859, "p-AttachPassenger" },
+		SeatInfo{ Seat::kSlot1, 0x000FF18C, "p-AttachSlot1" },
+		SeatInfo{ Seat::kSlot2, 0x000FF18D, "p-AttachSlot2" },
+	};
+
+	constexpr const SeatInfo* InfoOf(Seat a_seat)
+	{
+		for (const auto& info : SEATS) {
+			if (info.seat == a_seat) {
+				return &info;
+			}
+		}
+		return nullptr;
+	}
+
+	constexpr const SeatInfo* InfoOfKeyword(std::uint32_t a_keyword)
+	{
+		for (const auto& info : SEATS) {
+			if (info.keyword == a_keyword) {
+				return &info;
+			}
+		}
+		return nullptr;
+	}
+
+	constexpr std::uint32_t Bit(Seat a_seat) { return 1u << static_cast<std::uint32_t>(a_seat); }
+
+	// The seat a friend's stand-in takes in our bird: theirs when it is free, else the first free one with a pose for its
+	// body. The race's furniture animations name the seats that have one (Fallout4.esm, HumanRace's and
+	// PowerArmorRace's subgraphs): a person has the passenger's and the copilot's, power armor slots 1 and 2. Every player
+	// is a gunner in their own game, so in the bird our own player rides, a friend is a passenger. a_free holds a Bit for each
+	// seat the engine says is free, or that it is in already. kNone: every one is somebody's.
+	constexpr Seat PickSeat(Seat a_theirs, std::uint32_t a_free, bool a_armor)
+	{
+		const auto free = [&](Seat a_seat) { return a_seat != Seat::kNone && (a_free & Bit(a_seat)) != 0; };
+		if (free(a_theirs)) {
+			return a_theirs;
+		}
+		for (const auto seat : a_armor ? std::array{ Seat::kSlot1, Seat::kSlot2 } : std::array{ Seat::kPassenger, Seat::kCopilot }) {
+			if (free(seat)) {
+				return seat;
+			}
+		}
+		return Seat::kNone;
+	}
+
+	// ---- which bird of ours is theirs ------------------------------------------------------------------------------
+
+	// One quest alias that holds the bird our player rides.
+	struct AliasHold
+	{
+		std::uint32_t quest = 0;
+		std::uint32_t alias = 0;
+		std::uint16_t fill = 0;         // its fill type (QuestActors::FILL_CREATED, FILL_EXTERNAL)
+		bool          running = false;  // the quest runs
+		bool          shared = false;   // the session shares the quest's stages (QuestSync::SharesHere)
+		bool          ride = false;     // a ride OwnAction knows
+	};
+
+	// The alias that names the bird to friends, whose own run of the quest holds their bird in the same one. Ranked, never the
+	// first the engine lists: other quests take the bird into aliases of theirs in flight (Automatron's LastPlayerVertibird,
+	// an external alias), and the name must not change with that (the rig, 2026-11-29).
+	constexpr int RankOf(const AliasHold& a_hold)
+	{
+		if (!Protocol::IsShareableRef(a_hold.quest) || a_hold.alias > 0xFFFF || !a_hold.running || a_hold.fill == QuestActors::FILL_EXTERNAL) {
+			return 0;
+		}
+		return a_hold.ride ? 3 : a_hold.fill == QuestActors::FILL_CREATED ? 2 : a_hold.shared ? 1 : 0;
+	}
+
+	template <class Range>
+	std::optional<AliasHold> PickAlias(const Range& a_holds)
+	{
+		std::optional<AliasHold> best;
+		int                      bestRank = 0;
+		for (const AliasHold& hold : a_holds) {
+			const int rank = RankOf(hold);
+			if (rank != 0 && (!best || rank > bestRank || (rank == bestRank && (hold.quest < best->quest || (hold.quest == best->quest && hold.alias < best->alias))))) {
+				best = hold;
+				bestRank = rank;
+			}
+		}
+		return best;
+	}
+
+	// A bird of ours that may be the one they ride.
+	struct Bird
+	{
+		bool here = false;      // it is loaded, alive, with 3D, in the space our player is in
+		bool ourRide = false;   // our own player rides it
+		bool ownQuest = false;  // our own run of their quest made it (their alias, in our game)
+		bool shared = false;    // ... and the session shares that quest here
+		bool copy = false;      // our copy of their very bird, moved by their game
+		float apart = 0.0f;     // from it to where they are
+	};
+
+	// Our own quest's bird stands for theirs while the two stand together at the pad (they boarded, ours waits for us) and till
+	// theirs is far enough away for a copy of it beside ours (SpawnBook::VEHICLE_CLEARANCE and its margin), so there is no
+	// moment without a bird for them.
+	inline constexpr float PAD_RANGE = 2048.0f;
+
+	// How good a bird is for them, 0 not at all. The one our player rides on the same quest first, however far apart the two
+	// flights are: both scenes fly one path a little apart in time, and the two are together. Then their own bird's copy, which
+	// is where they are. Then our quest's bird, still beside where they are.
+	constexpr int Worth(const Bird& a_bird)
+	{
+		if (!a_bird.here) {
+			return 0;
+		}
+		if (a_bird.ourRide && ((a_bird.ownQuest && a_bird.shared) || a_bird.copy)) {
+			return 3;
+		}
+		if (a_bird.copy) {
+			return 2;
+		}
+		return a_bird.ownQuest && a_bird.apart <= PAD_RANGE ? 1 : 0;
+	}
+
+	// ---- their stand-in ---------------------------------------------------------------------------------------------
+
+	enum class Act : std::uint8_t
+	{
+		kFollow,  // they ride nothing: it follows their states as ever
+		kSeat,    // put it in the seat
+		kKeep,    // it is in the seat: the engine carries it, nobody places it
+		kLeave,   // out of the seat it is in
+		kHide,    // they ride a bird we have none of, or no seat takes it: not drawn, never walking in the air
+	};
+
+	struct Facts
+	{
+		bool rides = false;  // they ride
+		bool bird = false;   // we have a bird for them
+		bool ready = false;  // the stand-in has its 3D and AI process, and is not climbing in or out of power armor
+		bool seat = false;   // a seat of it is free for them (PickSeat)
+		bool in = false;     // it is in a seat
+		bool right = false;  // ... of the very bird and seat wanted
+		int  tries = 0;      // seatings that did not take, or did not last
+		std::chrono::steady_clock::duration sinceTry{};
+	};
+
+	inline constexpr int  MAX_TRIES = 5;
+	inline constexpr auto TRY_EVERY = std::chrono::seconds(1);
+	inline constexpr auto SETTLED = std::chrono::seconds(5);  // seated this long, a seating took
+
+	constexpr Act Choose(const Facts& a_facts)
+	{
+		if (a_facts.in && !(a_facts.rides && a_facts.bird && a_facts.right)) {
+			return Act::kLeave;
+		}
+		if (!a_facts.rides) {
+			return Act::kFollow;
+		}
+		if (a_facts.in) {
+			return Act::kKeep;
+		}
+		if (a_facts.bird && a_facts.ready && a_facts.seat && a_facts.tries < MAX_TRIES && (a_facts.tries == 0 || a_facts.sinceTry >= TRY_EVERY)) {
+			return Act::kSeat;
+		}
+		return Act::kHide;
+	}
+
+	// ---- how well it sits (the dev channel's measure) ---------------------------------------------------------------
+
+	// Frame by frame, how far the rider is drawn from its seat.
+	struct Gap
+	{
+		std::uint32_t frames = 0;
+		std::uint32_t off = 0;  // frames more than OFF from it
+		float         worst = 0.0f;
+		double        sum = 0.0;
+
+		static constexpr float OFF = 1.0f;
+
+		void Add(float a_gap)
+		{
+			++frames;
+			off += a_gap > OFF;
+			worst = a_gap > worst ? a_gap : worst;
+			sum += a_gap;
+		}
+
+		[[nodiscard]] double Mean() const { return frames ? sum / frames : 0.0; }
+	};
+}
