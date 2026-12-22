@@ -442,6 +442,9 @@ public static class QuestScan
     // The radiants (src/game/RadiantRules.h, by file and form ID in it) and QuestFilter.h's PER_GAME, once
     // SafeScan.Load has read them (null: not read). Quests shared by their type that no friend's stage is ever set on.
     public static HashSet<Tuple<int, uint>> Radiants;
+    // ... and those of them shared by their run (Share::kShared): their stages are set in a friend's game under the run,
+    // so -Hostile and -HostileActors walk them as they walk a shared quest's (HeldKind).
+    public static HashSet<Tuple<int, uint>> SharedRadiants;
     public static HashSet<Tuple<int, uint>> PerGame;
 
     // Whether a stage set in one game is set on this quest in a friend's: shared by its type, finale or dialogue quest
@@ -455,6 +458,14 @@ public static class QuestScan
         if (Radiants != null && Radiants.Contains(Tuple.Create(a_file, local))) return false;
         if (PerGame != null && PerGame.Contains(Tuple.Create(a_file, local))) return false;
         return true;
+    }
+
+    // How a quest whose stages the hostile hold judges reaches a friend's game: "shared (radiant)" for a job shared by its
+    // run, as Shared says for a quest that ReachesFriend, null for any other.
+    public static string HeldKind(GearScan.Quest q, int a_file)
+    {
+        if (SharedRadiants != null && SharedRadiants.Contains(Tuple.Create(a_file, q.Id & 0xFFFFFF))) return "shared (radiant)";
+        return ReachesFriend(q, a_file) ? Shared(q, a_file) : null;
     }
 
     public static string Shared(GearScan.Quest q, int a_file)
@@ -3636,8 +3647,8 @@ public static class OrderScan
 }
 
 // The rows of src/game/StageRules.h's HOSTILE: every stage of every quest a friend's stage is set on (shared by its type,
-// a finale, a dialogue quest, and with SafeScan loaded QuestFilter.h's SAFE and SILENT; radiants and PER_GAME quests are
-// never set here) that makes the player a faction's enemy, itself or through what it calls and sets (SafeScan.StageHostile,
+// a finale, a dialogue quest, and with SafeScan loaded QuestFilter.h's SAFE and SILENT and the jobs shared by their run,
+// RadiantRules.h's Share::kShared; PER_GAME quests and the other radiants are never set here) that makes the player a faction's enemy, itself or through what it calls and sets (SafeScan.StageHostile,
 // walked as -Moves walks: its fragment, the script functions it calls, the stages it sets or starts of any quest), with
 // the faction: the property its script names (SafeScan.HostileFaction), resolved to a form ID in the VMAD of the quest
 // whose fragment or script makes the call (the last quest the chain names, else the stage's own; GearScan.Quest.Props),
@@ -3802,8 +3813,8 @@ public static class HostileScan
         {
             foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
             {
-                var shared = QuestScan.Shared(quest, file);
-                if (shared == "not shared" || !QuestScan.ReachesFriend(quest, file)) continue;
+                var shared = QuestScan.HeldKind(quest, file);
+                if (shared == null) continue;
                 bool first = true, firstDismissal = true;
                 foreach (var stage in MoveScan.Fragments(file, quest.Id).Keys.OrderBy(k => k))
                 {
@@ -4183,8 +4194,8 @@ public static class ActorScan
         {
             foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
             {
-                var shared = QuestScan.Shared(quest, file);
-                if (shared == "not shared" || !QuestScan.ReachesFriend(quest, file)) continue;
+                var shared = QuestScan.HeldKind(quest, file);
+                if (shared == null) continue;
                 bool first = true;
                 foreach (var stage in MoveScan.Fragments(file, quest.Id).Keys.OrderBy(k => k))
                 {
@@ -5294,6 +5305,8 @@ public static class SafeScan
         runsOnce = Table(a_questFilter, "RUNS_ONCE");
         dataPath = data;
         QuestScan.Radiants = radiants;
+        QuestScan.SharedRadiants = new HashSet<Tuple<int, uint>>(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(a_radiantRules), "Entry\\{\\s*(\\d),\\s*0x([0-9A-Fa-f]+),\\s*\"\\w+\",\\s*Share::kShared")
+            .Cast<System.Text.RegularExpressions.Match>().Select(m => Tuple.Create(int.Parse(m.Groups[1].Value), Convert.ToUInt32(m.Groups[2].Value, 16) & 0xFFFFFF)));
         QuestScan.PerGame = perGame;
         var denied = Table(a_questFilter, "DENIED");
         var verdicts = new SortedDictionary<Tuple<int, uint>, string>();
