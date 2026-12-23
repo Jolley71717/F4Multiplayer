@@ -330,7 +330,7 @@ stages as it does today. Stages of such quests in the session's file stay in the
 quest, for those already here as well as for those who join later.
 
 The session's file has the picks of these quests and the version of each quest its stages and picks are of, as the plan's
-fingerprint, and what was set aside of other versions (layout 52, written only when there are any).
+fingerprint, and what was set aside of other versions (layout 52, or 54 when the session also has dead quest aliases, written only when there are any).
 
 **A mod updated between two plays of a session.** A stage's number may stand for something else in the new version. When the
 plan is whole, the stages and picks of a quest whose fingerprint isn't the session's are set aside with the fingerprint they are
