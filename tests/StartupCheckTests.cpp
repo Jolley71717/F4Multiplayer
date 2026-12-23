@@ -11,7 +11,7 @@ namespace
 	using StartupCheck::Problem;
 	using StartupCheck::Version;
 
-	// The setup the mod is built for: the game, its Address Library file whole, Steam running.
+	// The setup the mod is built for: the game, its Address Library file whole, Steam's library in it.
 	Facts Good()
 	{
 		Facts facts;
@@ -20,7 +20,6 @@ namespace
 		facts.libraryFound = true;
 		facts.libraryWhole = true;
 		facts.steamLibrary = true;
-		facts.steamRunning = true;
 		return facts;
 	}
 
@@ -78,7 +77,7 @@ TEST("startup check: the right game with its Address Library file runs, and the 
 	CHECK(Has(lines, "Startup: Fallout 4 1.11.240 (the version this mod is built for)", false));
 	CHECK(Has(lines, "Startup: F4SE 0.7.9", false));
 	CHECK(Has(lines, "Startup: Address Library: version-1-11-240-0.bin found", false));
-	CHECK(Has(lines, "the Steam client is running", false));
+	CHECK(Has(lines, "Startup: Steam: the game's steam_api64.dll is loaded", false));
 	CHECK(Warnings(lines) == 0);
 }
 
@@ -149,18 +148,28 @@ TEST("startup check: a plugin folder that could not be looked in is a warning, n
 	CHECK(StartupCheck::Check(facts) == Problem::kOldGen);
 }
 
-TEST("startup check: Steam not running or not in the game is a warning in the log, never a reason to turn the mod off")
+TEST("startup check: a game without Steam's library is a warning in the log, never a reason to turn the mod off")
 {
 	auto facts = Good();
-	facts.steamRunning = false;
-	CHECK(StartupCheck::Check(facts) == Problem::kNone);
-	CHECK(Has(StartupCheck::Lines(facts), "Startup: Steam: the Steam client is not running", true));
-	facts.steamRunning.reset();
-	CHECK(Has(StartupCheck::Lines(facts), "Startup: Steam: the game's steam_api64.dll is loaded", false));
-	CHECK(!Has(StartupCheck::Lines(facts), "the Steam client is running", false));  // not asked: not claimed
 	facts.steamLibrary = false;
 	CHECK(StartupCheck::Check(facts) == Problem::kNone);
 	CHECK(Has(StartupCheck::Lines(facts), "no steam_api64.dll", true));
+}
+
+TEST("startup check: whether Steam runs isn't asked at the load, where the answer is no even while it does; the session warns once the game has started it")
+{
+	for (const auto& line : StartupCheck::Lines(Good())) {
+		CHECK(line.text.find("Steam client") == std::string::npos);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src" / "Startup.cpp").find("\"SteamAPI_IsSteamRunning\"") == std::string::npos);
+	// The one warning left: Session::Initialize, run once the game's data is ready
+	const auto session = SourceTree::Read(*root / "src" / "net" / "Session.cpp");
+	const auto at = session.find("void Initialize()");
+	REQUIRE(at != std::string::npos);
+	const auto end = session.find("\n\t}", at);
+	CHECK(session.substr(at, end - at).find("REX::WARN(\"Session: Steam is not available to the mod") != std::string::npos);
 }
 
 TEST("startup check: every problem has a text the English table holds, with the placeholders the check fills")
