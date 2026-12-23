@@ -355,6 +355,9 @@ namespace QuestClassifier
 		using Code = std::vector<const Instr*>;
 		using Must = std::set<const Instr*>;
 
+		// Quest.SetStage only calls SetCurrentStageID, the native, and a script may call that itself.
+		bool SetsStage(std::string_view a_function) { return Is(a_function, "SetStage") || Is(a_function, "SetCurrentStageID"); }
+
 		Code Reachable(const Function& f, const Args& a_args)
 		{
 			const auto next = Flow(f, a_args);
@@ -911,6 +914,9 @@ namespace QuestClassifier
 		// (World::valuesRead), also through the copies, casts and property reads that gave the variable its value.
 		const Quest* TargetOf(const Function& f, const Code& a_code, std::size_t a_at, std::string a_var, const Quest* a_quest)
 		{
+			if (Split(f, a_quest, a_var)) {
+				return nullptr;
+			}
 			if (const auto* named = QuestOf(a_var); named || !world.valuesRead) {
 				return named;
 			}
@@ -935,6 +941,9 @@ namespace QuestClassifier
 					if (Own(a_var)) {
 						return a_quest;
 					}
+					if (Split(f, a_quest, a_var)) {
+						return nullptr;
+					}
 					if (const auto* named = QuestOf(a_var)) {
 						return named;
 					}
@@ -942,7 +951,7 @@ namespace QuestClassifier
 				}
 				if (from->op == Pex::kPropGet && a.size() > 1) {
 					const auto* holder = Own(a[1]) ? a_quest : QuestOfScript(TypeOf(f, a[1]));
-					if (holder) {
+					if (holder && !Split(f, holder, a[0])) {
 						if (const auto it = holder->properties.find(a[0]); it != holder->properties.end() && it->second.size() == 1) {
 							return world.QuestOf(it->second.front());
 						}
@@ -951,6 +960,49 @@ namespace QuestClassifier
 				return from->op == Pex::kCallMethod && !a.empty() && Is(a[0], "GetOwningQuest") ? a_quest : nullptr;
 			}
 			return nullptr;
+		}
+
+		// The script variable or property a call at a_code[a_at] on a_var is made on, through the copies, casts and the reads of an
+		// alias that gave it (Alias_Exit.GetReference().Activate(...)), or none: another call's result, a parameter.
+		std::optional<std::string> HeldBy(const Function& f, const Code& a_code, std::size_t a_at, std::string a_var)
+		{
+			for (int hop = 0; hop < 6; ++hop) {
+				if (!Charge(a_at)) {
+					return std::nullopt;
+				}
+				const Instr* from = nullptr;
+				while (!from && a_at-- > 0) {
+					if (const auto* written = Written(*a_code[a_at]); written && Is(*written, a_var)) {
+						from = a_code[a_at];
+					}
+				}
+				if (!from) {
+					const bool local = StartsWith(a_var, "::temp") || f.types.contains(a_var) || std::ranges::any_of(f.params, [&](const std::string& p) { return Is(p, a_var); });
+					return local ? std::nullopt : std::optional{ Bare(a_var) };
+				}
+				const auto& a = from->args;
+				if ((from->op == Pex::kAssign || from->op == Pex::kCast) && a.size() > 1) {
+					a_var = a[1];
+				} else if (from->op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "GetReference") || Is(a[0], "GetRef") || Is(a[0], "GetActorReference") || Is(a[0], "GetActorRef"))) {
+					a_var = a[1];
+				} else if (from->op == Pex::kPropGet && a.size() > 1 && Own(a[1])) {
+					return Bare(a[0]);
+				} else {
+					return std::nullopt;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Whether two scripts of the quest hold different forms under this name (QuestReading::Hold): what it holds here is then
+		// unsure, and its name tells nothing either.
+		bool Split(const Function& f, const Quest* a_quest, std::string_view a_var)
+		{
+			if (!a_quest || a_quest->split.empty() || !a_quest->split.contains(Bare(a_var))) {
+				return false;
+			}
+			Unsure(std::format("{}.{} uses {}, which two scripts of its quest hold with different forms", f.script, f.name, Bare(a_var)));
+			return true;
 		}
 
 		const Quest* QuestOfScript(const std::optional<std::string>& a_type) const
@@ -1057,8 +1109,8 @@ namespace QuestClassifier
 				}
 				return v;
 			};
-			for (const auto* p : a_code) {
-				const auto& i = *p;
+			for (std::size_t at = 0; at < a_code.size(); ++at) {
+				const auto& i = *a_code[at];
 				const auto& a = i.args;
 				const bool  global = i.op == Pex::kCallStatic;
 				if ((global && a.size() > 1) || (i.op == Pex::kCallMethod && a.size() > 1)) {
@@ -1085,14 +1137,19 @@ namespace QuestClassifier
 						}
 					}
 					if (call && call->on == On::kFirst && a.size() > 3 && holders.Of(a[3]) == Who::kPlayer) {
-						// a load door by its record, whatever the property is called
-						const auto it = world.doors.find(f.script + "." + Bare(a[1]));
+						// a load door by its record, whatever the property is called; one known to open where it stands does nothing to
+						// them; anything else may take them anywhere, or do nothing
+						const auto held = HeldBy(f, a_code, at, a[1]);
+						const auto it = held ? world.doors.find(f.script + "." + *held) : world.doors.end();
 						if (it != world.doors.end() && std::ranges::any_of(it->second, [](const World::Door& d) { return d.teleports; })) {
-							return "the player through " + Bare(a[1]);
+							return "the player through " + *held;
+						}
+						if (!held || !OnlyOpens(world, f, *held)) {
+							Unsure(std::format("{}.{} has the player activate {}, and what that does can't be told", f.script, f.name, held ? *held : "something"));
 						}
 					}
 				}
-				holders.Step(f, i, [&](const Instr& at) { return Ours(f, at); });
+				holders.Step(f, i, [&](const Instr& a_call) { return Ours(f, a_call); });
 			}
 			return std::nullopt;
 		}
@@ -1154,6 +1211,9 @@ namespace QuestClassifier
 				v = *from;
 			}
 			const auto n = Bare(v);
+			if (Split(f, quest, n)) {
+				return nullptr;
+			}
 			if (quest) {
 				if (const auto it = quest->properties.find(n); it != quest->properties.end() && it->second.size() == 1) {
 					if (const auto* held = world.SceneOf(it->second[0])) {
@@ -1283,7 +1343,11 @@ namespace QuestClassifier
 						}
 						continue;
 					}
-					if (i.op == Pex::kCallMethod && a.size() > 1 && (Is(a[0], "SetStage") || Is(a[0], "Start"))) {
+					if (c.world.valuesRead && i.op == Pex::kCallStatic && a.size() > 1 && Is(a[0], "Utility") && (Is(a[1], "CallGlobalFunction") || Is(a[1], "CallGlobalFunctionNoWait"))) {
+						c.Unsure(std::format("{}.{} calls a global function by its name, which the walk doesn't follow", f.script, f.name));
+						continue;
+					}
+					if (i.op == Pex::kCallMethod && a.size() > 1 && (SetsStage(a[0]) || Is(a[0], "Start"))) {
 						if (!follow) {
 							continue;
 						}
@@ -1291,8 +1355,8 @@ namespace QuestClassifier
 						// follow that, so only with the game's dialogue read
 						const bool  own = Own(a[1]) || (c.world.dialogueRead && Owning(code, n, a[1]));
 						const auto* target = own ? a_quest : c.TargetOf(f, code, n, a[1], a_quest);
-						const auto stage = Is(a[0], "SetStage") && a.size() > 3 ? StageOf(f, a_args, a[3]) : std::nullopt;
-						if (c.world.valuesRead && Is(a[0], "SetStage") && (!target || a.size() < 4 || !stage)) {
+						const auto stage = SetsStage(a[0]) && a.size() > 3 ? StageOf(f, a_args, a[3]) : std::nullopt;
+						if (c.world.valuesRead && SetsStage(a[0]) && (!target || a.size() < 4 || !stage)) {
 							c.Unsure(std::format("{}.{} sets a stage of a quest it can't tell, or a stage no literal names", f.script, f.name));
 						}
 						if (!target) {
@@ -2181,7 +2245,7 @@ namespace QuestClassifier
 				for (std::size_t k = 0; k < code.size(); ++k) {
 					const auto& i = *code[k];
 					const auto& a = i.args;
-					if (i.op != Pex::kCallMethod || a.size() < 2 || !Is(a[0], "SetStage")) {
+					if (i.op != Pex::kCallMethod || a.size() < 2 || !SetsStage(a[0])) {
 						continue;
 					}
 					const Quest* target = Own(a[1]) || Owning(code, k, a[1]) ? q : TargetOf(f, code, k, a[1], q);

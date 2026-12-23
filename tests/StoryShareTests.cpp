@@ -243,6 +243,38 @@ TEST("over rows: a mod's file is laid over our rows of a base game quest, stage 
 	const auto& by = plan.laidBy.at(0x0002074B);
 	CHECK(by.size() == 1 && by.contains("Big.esm"));
 
+	// The whole quest left to each player, but for one stage: no stage of it is set in a friend's game, listed or not.
+	const auto own = world("Big.esm", "Fallout4.esm:CZ * dont-share\nFallout4.esm:CZ 200 not-hostile\nFallout4.esm:CZ 10 share\n");
+	const auto ownIt = std::ranges::find(own.quests, 0x0002074Bu, &StoryQuest::quest);
+	REQUIRE(ownIt != own.quests.end());
+	CHECK((ownIt->flags & StoryQuest::kOwn) && ownIt->stages.size() == 1 && At(*ownIt, 10));
+	CHECK(Noted(own, "CZ is each player's own"));
+	const StoryRules::Situation      here{};
+	const std::vector<std::uint16_t> unlisted{ 200, 240, 999 };
+	for (const auto stage : unlisted) {
+		const auto care = StoryRules::CareOf(*ownIt, stage);
+		REQUIRE(care.has_value());
+		CHECK(StoryRules::Judge(*care, here) == StoryRules::Verdict::kOwn);
+	}
+	CHECK(!(StoryRules::CareOf(*ownIt, 10)->flags & StoryStage::kOwnChoice));
+	const auto alone = world("Big.esm", "Fallout4.esm:CZ * own-choice\n");
+	CHECK(alone.quests.size() == 2);  // with nothing else said of it
+	CHECK(world("Big.esm", "Fallout4.esm:CZ * share\n").quests.size() == 1);  // shared already
+	// One that gives back the controls another quest takes stays shared, whoever's game made the plan.
+	CHECK(!OverRows::NoOwn(StageRules::File::kFallout4, 0x0B1752, std::nullopt).empty());
+	CHECK(!OverRows::NoOwn(StageRules::File::kFallout4, 0x0B1752, std::uint16_t{ 1200 }).empty());
+	CHECK(OverRows::NoOwn(StageRules::File::kFallout4, 0x0B26BC, std::nullopt).empty());
+	StoryQuest gives{ 1, 0, 1, 0x000B1752 };
+	gives.flags = StoryQuest::kOverRows | StoryQuest::kOwn;
+	StoryStage kept1200;
+	kept1200.stage = 1200;
+	kept1200.flags = StoryStage::kOwnChoice;
+	gives.stages.push_back(kept1200);
+	StoryBook checks;
+	CHECK(checks.Take(gives, "Fallout4.esm", true) == StoryBook::Took::kYes);
+	REQUIRE(checks.Quests().size() == 1);
+	CHECK(!(checks.Quests().front().flags & StoryQuest::kOwn) && checks.Quests().front().stages.empty());
+
 	using StageRules::File;
 	CHECK(!StageRules::HostileRows(File::kFallout4, 0x02074B, 200, none).empty());
 	const auto calm = OverRows::For(File::kFallout4, 0x02074B, 200, none, *it);
@@ -972,6 +1004,84 @@ TEST("story book: what is set aside of other versions has a bound, the oldest go
 	CHECK(full.aside && full.forgotten.size() == StoryBook::MAX_ASIDE_VERSIONS - 1);
 	REQUIRE(book.Aside().size() == 1);
 	CHECK(book.Aside()[0].quest == 0x05000900);
+}
+
+TEST("story book: a player who makes plan after plan of made-up quests can't grow the session, nor push out the picks people play with")
+{
+	StoryBook                  book;
+	const std::uint32_t        count = Protocol::MAX_STORY_QUESTS;
+	const Protocol::StoryPicks real{ 0, 0x04000800, { { 4, 0, 0x04000201 } } };
+	const auto                 make = [&](std::uint32_t a_first, std::uint32_t a_count) {
+		for (std::uint32_t n = 0; n < a_count; ++n) {
+			StoryQuest q{ 1, static_cast<std::uint16_t>(n), static_cast<std::uint16_t>(a_count), a_first + n, 9 };
+			q.picks = { { 4 } };
+			CHECK(book.Take(q, "Big.esm", true) == StoryBook::Took::kYes);
+		}
+		CHECK(book.Take(StoryQuest{ 1, static_cast<std::uint16_t>(a_count), static_cast<std::uint16_t>(a_count) }, "", true) == StoryBook::Took::kYes);
+		const auto quests = book.Quests();
+		for (const auto& q : quests) {
+			static_cast<void>(book.Turn(q, {}));
+		}
+	};
+	make(real.quest, 1);
+	CHECK(book.TakePicks(real, 1) == StoryBook::Picked::kKept);
+	std::uint32_t last = 0;
+	for (std::uint32_t plan = 0; plan < Protocol::MAX_STORY_KEPT / count + 3; ++plan) {
+		CHECK(book.Take(StoryQuest{ 1 }, "", true) == StoryBook::Took::kYes);  // an empty one in between, as the way to be asked again
+		last = 0x05000000 + plan * count;
+		make(last, count);
+		for (std::uint32_t n = 0; n < count; ++n) {
+			CHECK(book.TakePicks({ 0, last + n, { { 4, 0, 0x05000201 } } }, 5) == StoryBook::Picked::kKept);
+		}
+		CHECK(book.AllPicks().size() <= Protocol::MAX_STORY_KEPT);
+		CHECK(book.Prints().size() <= Protocol::MAX_STORY_KEPT);
+	}
+	CHECK(book.AllPicks().size() == Protocol::MAX_STORY_KEPT);
+	CHECK(book.Prints().size() == Protocol::MAX_STORY_KEPT);
+	REQUIRE(book.Picks(real.quest) != nullptr);  // the one that was here first
+	CHECK(book.Picks(real.quest)->fills == real.fills);
+	CHECK(book.Picks(last) && book.Picks(last + count - 1));  // and all of the plan played now
+}
+
+TEST("story book: half a plan of one maker and the next one's are never told as one, though each game counts its own from 1")
+{
+	StoryBook  book;
+	const auto quest = [](std::uint16_t a_index, std::uint32_t a_form) { return StoryQuest{ 1, a_index, 2, a_form }; };
+	const auto now = std::chrono::steady_clock::now();
+	book.Offer(5);
+	book.Offer(6);
+	REQUIRE(book.Ask(now) == 5u);
+	CHECK(book.Take(quest(0, 0x05000800), "Big.esm", false, 5) == StoryBook::Took::kYes);
+	const auto half = book.ForJoiner();
+	REQUIRE(half.size() == 1);
+	CHECK(half[0].plan == book.Number());
+	REQUIRE(book.Ask(now + StoryBook::MAKES_WITHIN) == 6u);  // the first took too long
+	CHECK(book.Take(quest(1, 0x05000801), "Big.esm", false, 5) == StoryBook::Took::kNotHost);
+	CHECK(book.Take(quest(1, 0x05000802), "Big.esm", false, 6) == StoryBook::Took::kOrder);
+	CHECK(book.Take(quest(0, 0x05000802), "Big.esm", false, 6) == StoryBook::Took::kYes);
+	CHECK(book.Take(quest(1, 0x05000803), "Big.esm", false, 6) == StoryBook::Took::kYes);
+	CHECK(book.Take(StoryQuest{ 1, 2, 2 }, "", false, 6) == StoryBook::Took::kYes);
+	const auto whole = book.ForJoiner();
+	REQUIRE(whole.size() == 3);
+	CHECK(whole[0].quest == 0x05000802 && whole[1].quest == 0x05000803 && whole[2].IsEnd());
+	for (const auto& q : whole) {
+		CHECK(q.plan == book.Number() && q.plan > half[0].plan);
+	}
+}
+
+TEST("mod stories: a game asked for the plan that gets another's goes by that one, and the host's by none but its own")
+{
+	StoryRules::Maker maker;
+	CHECK(!maker.Makes());
+	CHECK(maker.Asked(false));
+	maker.Send();
+	CHECK(maker.Makes() && maker.Sent());
+	CHECK(maker.Hears(false));
+	CHECK(!maker.Makes());
+	CHECK(maker.Asked(false));  // asked anew: it is sent anew
+	CHECK(maker.Makes() && !maker.Sent());
+	StoryRules::Maker host;
+	CHECK(!host.Asked(true) && !host.Hears(true) && !host.Makes());
 }
 
 TEST("story book: versions nobody has can't push out the one the session was played in")

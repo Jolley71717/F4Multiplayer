@@ -122,6 +122,37 @@ namespace StoryRules
 		// clang-format on
 	}
 
+	// Whose game makes the session's plan: the host's, or where none hosts the one the server asked, until another plan comes.
+	class Maker
+	{
+	public:
+		// The server's question. False: there is a host, and it is them.
+		bool Asked(bool a_hosting)
+		{
+			if (a_hosting) {
+				return false;
+			}
+			_asked = true;
+			_sent = false;
+			return true;
+		}
+		// A plan comes from the server, which sends nobody their own as they make it. So one we were asked for, and took too long
+		// over, wasn't taken: from here on this game goes by the other's like everyone. False: ours is the host's.
+		bool Hears(bool a_hosting)
+		{
+			if (!a_hosting) {
+				_asked = false;
+			}
+			return !a_hosting;
+		}
+		bool Makes() const { return _asked; }
+		bool Sent() const { return _sent; }
+		void Send() { _sent = true; }
+
+	private:
+		bool _asked = false, _sent = false;
+	};
+
 	// A seat holds a move for a while only: the mission's own (a vertibird's) is left only by the move.
 	class Seat
 	{
@@ -279,6 +310,12 @@ namespace StoryRules
 			if (s != a_stage) {
 				add(s, false);
 			}
+		}
+		if ((a_quest.flags & Protocol::StoryQuest::kOwn) != 0 && !std::ranges::binary_search(a_quest.stages, a_stage, {}, &StoryStage::stage)) {
+			if (!care) {
+				care = StoryStage{ .stage = a_stage };
+			}
+			care->flags |= StoryStage::kOwnChoice;
 		}
 		return care;
 	}

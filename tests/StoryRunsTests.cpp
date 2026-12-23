@@ -178,6 +178,109 @@ TEST("story runs: what a caught-up script sets of another quest, and a quest it 
 	CHECK(!book.Leaves(Kind::kMoves, StageOf(40, THIRD), true, T0 + 913s));
 }
 
+TEST("story runs: while a friend's stage is caught up, what this player's own play moves them by is never left out")
+{
+	const auto moves = [](const Book& a_book, const Caller& a_caller, Clock::time_point a_now) { return !a_book.Leaves(Kind::kMoves, a_caller, true, a_now); };
+	const auto scene = [](std::uint32_t a_quest, std::uint32_t a_scene = SCENE) { return Caller{ Root::kScene, a_scene, a_quest, 0 }; };
+	const auto line = [](std::uint32_t a_quest) { return Caller{ Root::kLine, LINE, a_quest, 0 }; };
+
+	// A friend's stage of QUEST that moves is set here, its move left out; its script takes 30 s, and 10 more to begin things.
+	Book                             book;
+	const std::vector<std::uint32_t> before{ 0x07000990 };
+	book.Set({ QUEST, 110 }, true, true, 40s, T0, before);
+	book.Began({ { QUEST, 110 } }, T0);
+	const auto in = T0 + 5s;
+	CHECK(!moves(book, StageOf(110), in));
+	CHECK(!moves(book, scene(QUEST), in) && !moves(book, line(QUEST), in));  // the ones it begins, before a poll has seen them
+
+	// This player's own stage, scene and line of another quest of the same mod, and of another mod.
+	for (const std::uint32_t quest : { OTHER, 0x09000800u }) {
+		CHECK(!book.Sets(line(quest), { quest, 20 }, in));
+		book.Began({ { quest, 20 } }, in);
+		CHECK(moves(book, StageOf(20, quest), in + 1s));
+		CHECK(!book.Leaves(Kind::kTakes, StageOf(20, quest), true, in + 1s));
+		CHECK(moves(book, scene(quest, 0x07000991), in + 1s) && moves(book, line(quest), in + 1s));
+	}
+	// Of the same quest: the scene that played already, and what it sets. The script's own stage beside it stays out.
+	CHECK(moves(book, scene(QUEST, before[0]), in));
+	CHECK(!book.Sets(scene(QUEST, before[0]), { QUEST, 130 }, in));
+	book.Began({ { QUEST, 130 } }, in);
+	CHECK(moves(book, StageOf(130), in + 1s));
+	CHECK(book.Sets(StageOf(110), { QUEST, 120 }, in));
+	book.Began({ { QUEST, 120 } }, in);
+	CHECK(!moves(book, StageOf(120), in + 1s));
+	// This player starts a quest: whichever stages that begins with are theirs.
+	CHECK(!book.Sets(line(THIRD), { THIRD, Book::ANY }, in));
+	book.Began({ { THIRD, 10 } }, in + 2s);
+	CHECK(moves(book, StageOf(10, THIRD), in + 3s));
+
+	// A quest the friend's stage starts is touched by it too: its scene that begins at once is.
+	CHECK(book.Sets(StageOf(110), { OTHER, Book::ANY }, in + 4s));
+	book.Began({ { OTHER, 1 } }, in + 4s);
+	CHECK(!moves(book, StageOf(1, OTHER), in + 5s) && !moves(book, scene(OTHER), in + 5s));
+	CHECK(moves(book, scene(OTHER), in + 60s));
+}
+
+TEST("story runs: three players: two friends' stages caught up at once keep this player out of theirs, and not out of their own")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 30s, T0);
+	book.Began({ { QUEST, 110 } }, T0);
+	book.Set({ OTHER, 40 }, true, true, 20s, T0 + 2s);  // the third player's
+	book.Began({ { OTHER, 40 } }, T0 + 2s);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(110), true, T0 + 3s) && book.Leaves(Kind::kMoves, StageOf(40, OTHER), true, T0 + 3s));
+	book.Began({ { THIRD, 10 } }, T0 + 3s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(10, THIRD), true, T0 + 3s));
+	CHECK(!book.Leaves(Kind::kMoves, { Root::kLine, LINE, THIRD, 0 }, true, T0 + 3s));
+	// one's end leaves the other's
+	book.Ended({ { OTHER, 40 } }, T0 + 25s);
+	CHECK(!book.Leaves(Kind::kMoves, { Root::kLine, LINE, OTHER, 0 }, true, T0 + 25s));
+	CHECK(book.Leaves(Kind::kMoves, { Root::kLine, LINE, QUEST, 0 }, true, T0 + 25s));
+}
+
+TEST("story runs: a scene begun because of a friend's stage is still that stage's when the game was loading its quest's scenes as we looked")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ { QUEST, 110 } }, T0);
+	LastPlaying last;
+	book.Scenes(QUEST, last.Read(QUEST, { SCENE }), T0 + 1s);
+	book.Ended({ { QUEST, 110 } }, T0 + 2s);
+	book.Scenes(QUEST, last.Last(QUEST), T0 + 60s);
+	CHECK(last.Last(QUEST).scenes == std::vector<std::uint32_t>{ SCENE } && !last.Last(QUEST).now);
+	CHECK(book.Leaves(Kind::kMoves, SceneOf(), true, T0 + 61s));
+	book.Scenes(QUEST, last.Last(OTHER), T0 + 62s);  // nothing known of it, which isn't "none plays"
+	CHECK(book.Leaves(Kind::kMoves, SceneOf(), true, T0 + 63s));
+	CHECK(last.Read(QUEST, {}).now);
+	CHECK(last.Last(QUEST).scenes.empty());
+	book.Scenes(QUEST, last.Read(QUEST, {}), T0 + 64s);
+	CHECK(!book.Leaves(Kind::kMoves, SceneOf(), true, T0 + 65s));
+}
+
+TEST("story runs: nothing reads a quest's scenes past the guard that keeps the game from changing them meanwhile")
+{
+	for (const auto* file : { "src/game/StoryNatives.cpp", "src/game/QuestSync.cpp", "src/game/StoryShare.cpp" }) {
+		const auto code = SourceTree::CodeOnly(SourceTree::Read(file));
+		REQUIRE(!code.empty());
+		CHECK(code.find("->scenes") == std::string::npos);
+	}
+}
+
+TEST("story runs: a script a save brought along is watched with no session on, from the first frame in the world")
+{
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp"));
+	const auto frame = code.find("void Frame(bool a_inSession");
+	REQUIRE(frame != std::string::npos);
+	const auto kept = code.find("StoryNatives::Keep();", frame), alone = code.find("if (!a_inSession)", frame);
+	REQUIRE(alone != std::string::npos);
+	CHECK(kept < alone);
+	CHECK(code.substr(frame, kept - frame).contains("StoryNatives::Active()"));
+	const auto natives = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryNatives.cpp"));
+	const auto loaded = natives.find("LoadedMoves()");
+	REQUIRE(loaded != std::string::npos);
+	CHECK(natives.substr(loaded, 400).contains("nextLook = {}"));  // the load binds the natives anew
+}
+
 TEST("story runs: a save's record of the scripts it keeps reads back whole, up to its most, and another version's is not read")
 {
 	std::vector<Entry> kept;

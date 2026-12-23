@@ -3571,8 +3571,9 @@ namespace RadiantSync
 			}
 		}
 		if (pending.size() >= MAX_PENDING) {
-			waits.Failed(pending.front(), RadiantWaits::Cause::kLater, Clock::now());  // its turn never came: asked again later
+			const auto first = std::move(pending.front());
 			pending.pop_front();
+			Failed(first, RadiantWaits::Cause::kLater, "too many friends' jobs wait their turn");
 		}
 		pending.push_back(a_start);
 	}

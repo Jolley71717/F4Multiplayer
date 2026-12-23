@@ -34,6 +34,7 @@
 #include "game/Papyrus.h"
 #include "game/Party.h"
 #include "game/Puppets.h"
+#include "game/QuestChildren.h"
 #include "game/QuestFilter.h"
 #include "game/QuestRewards.h"
 #include "game/QuestStageLayout.h"
@@ -2731,13 +2732,9 @@ namespace QuestSync
 			return setNow(false);
 		}
 
-		// Whether a scene of this quest plays here now: BGSScene::SetSceneActive (+6376D0, ID 2206845) sets bit 0 of its flags at
-		// +28 as it begins and clears it as it ends.
-		bool PlaysScene(const RE::TESQuest* a_quest)
-		{
-			static_assert(offsetof(RE::BGSScene, niFlags) == 0x28);
-			return std::ranges::any_of(a_quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && (a_scene->niFlags.flags & 1) != 0; });
-		}
+		// Whether a scene of this quest plays here now. No while the game loads or frees them: it is asked at each poll for as long
+		// as a friend's stage counts as just set, and one that plays is seen at the next.
+		bool PlaysScene(RE::TESQuest* a_quest) { return !QuestChildren::Held{ a_quest }.ScenesPlaying().empty(); }
 
 		// ---- a friend fights the people our player is talking to (TalkFight.h) ----
 

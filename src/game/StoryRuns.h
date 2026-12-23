@@ -85,6 +85,44 @@ namespace StoryRuns
 		std::uint16_t    stage = 0;
 	};
 
+	// Which scenes of a quest play. now: read just now. Else the game was loading or freeing them, or it was asked off the main
+	// thread, and these are the last known: who waits for one of them to end waits on, and none is taken for new.
+	struct Playing
+	{
+		Playing() = default;
+		Playing(std::vector<std::uint32_t> a_scenes, bool a_now = true) :
+			scenes(std::move(a_scenes)),
+			now(a_now)
+		{}
+
+		std::vector<std::uint32_t> scenes;
+		bool                       now = true;
+	};
+
+	// The last known of each quest (StoryNatives keeps one, with a lock of its own).
+	class LastPlaying
+	{
+	public:
+		Playing Read(std::uint32_t a_quest, std::vector<std::uint32_t> a_scenes)
+		{
+			if (a_scenes.empty()) {
+				quests.erase(a_quest);
+			} else {
+				quests[a_quest] = a_scenes;
+			}
+			return { std::move(a_scenes), true };
+		}
+		Playing Last(std::uint32_t a_quest) const
+		{
+			const auto it = quests.find(a_quest);
+			return { it == quests.end() ? std::vector<std::uint32_t>{} : it->second, false };
+		}
+		void Clear() { quests.clear(); }
+
+	private:
+		std::map<std::uint32_t, std::vector<std::uint32_t>> quests;
+	};
+
 	inline std::vector<std::uint8_t> Pack(std::span<const Entry> a_kept)
 	{
 		std::vector<std::uint8_t> bytes;
@@ -127,10 +165,7 @@ namespace StoryRuns
 			runs[a_stage] = Run{ a_stays, a_moves, a_now + a_for, a_now };
 			std::erase_if(open, [&](const auto& o) { return o.first.stage == a_stage && o.second.scripts == 0; });  // an end told before now is no word on this run
 			if (a_stays) {
-				setOffUntil = (std::max)(setOffUntil, a_now + a_for);
-				if (a_moves) {
-					movesUntil = (std::max)(movesUntil, a_now + a_for);
-				}
+				Touch(a_stage.quest, a_moves, a_now + a_for);
 				before[a_stage.quest].insert(a_playing.begin(), a_playing.end());
 			}
 		}
@@ -151,7 +186,11 @@ namespace StoryRuns
 				if (const auto it = passed.find(of); it != passed.end() && a_now < it->second.until) {
 					it->second.until = (std::min)(it->second.until, a_now + SETS_OFF);  // the started quest's other first stages, and then it is the player's own
 					runs[a_stage] = Run{ true, it->second.moves, a_now + SETS_OFF, a_now };
+					Touch(a_stage.quest, it->second.moves, a_now + SETS_OFF);
 					return;
+				}
+				if (const auto it = mine.find(of); it != mine.end() && a_now < it->second) {
+					return;  // set by a script of this player's own play, whatever else of the quest runs for a friend
 				}
 			}
 			for (const auto& [key, run] : runs) {
@@ -182,16 +221,22 @@ namespace StoryRuns
 			if (a_caller.root == StoryRules::Root::kStage) {
 				const auto it = runs.find({ a_caller.form, a_caller.stage });
 				if (it == runs.end() || !it->second.stays || !Alive(it->first, it->second, a_now)) {
+					Mine(a_stage, a_now);
 					return false;
 				}
 				moves = it->second.moves;
 			} else {
 				const auto it = staged.find(a_caller.quest);
 				if (a_caller.root != StoryRules::Root::kScene || it == staged.end() || !it->second.contains(a_caller.form)) {
+					if (a_caller.root != StoryRules::Root::kOther && !TalkOfFriends(a_caller, Kind::kTakes, a_now)) {
+						Mine(a_stage, a_now);
+					}
 					return false;
 				}
 			}
+			mine.erase(a_stage);
 			passed[a_stage] = Passed{ moves, a_now + PASSES_ON };
+			Touch(a_stage.quest, moves, a_now + SETS_OFF);
 			if (const auto it = runs.find(a_stage); it != runs.end() && !Alive(it->first, it->second, a_now)) {
 				runs.erase(it);  // done once more: this run of it is that script's
 			}
@@ -246,25 +291,29 @@ namespace StoryRuns
 			}
 			return wanted;
 		}
-		void Scenes(std::uint32_t a_quest, std::span<const std::uint32_t> a_playing, Clock::time_point a_now)
+		void Scenes(std::uint32_t a_quest, const Playing& a_read, Clock::time_point a_now)
 		{
+			if (!a_read.now) {
+				return;  // asked again at the next poll
+			}
+			const auto& a_playing = a_read.scenes;
 			const auto playing = [&](std::uint32_t a_scene) { return std::ranges::find(a_playing, a_scene) != a_playing.end(); };
 			const bool sets = std::ranges::any_of(runs, [&](const auto& r) { return r.first.quest == a_quest && r.second.stays && a_now - r.second.setAt < PASSES_ON && Alive(r.first, r.second, a_now); });
-			auto&      mine = staged[a_quest];
-			std::erase_if(mine, [&](std::uint32_t s) { return !playing(s); });
+			auto&      its = staged[a_quest];
+			std::erase_if(its, [&](std::uint32_t s) { return !playing(s); });
 			if (const auto it = before.find(a_quest); it != before.end()) {
 				std::erase_if(it->second, [&](std::uint32_t s) { return !playing(s); });  // begun again, it is another run of it
 				if (sets) {
 					for (const auto s : a_playing) {
 						if (!it->second.contains(s)) {
-							mine.insert(s);
+							its.insert(s);
 						}
 					}
 				} else {
 					before.erase(it);
 				}
 			}
-			if (mine.empty()) {
+			if (its.empty()) {
 				staged.erase(a_quest);
 			}
 		}
@@ -282,12 +331,9 @@ namespace StoryRuns
 			if (a_kind == Kind::kGives) {
 				return false;
 			}
-			if (talk && a_planned) {
-				if (const auto it = staged.find(a_caller.quest); it != staged.end() && (a_caller.root == Root::kLine || it->second.contains(a_caller.form))) {
-					return true;
-				}
-			}
-			return a_planned && (talk || a_caller.root == Root::kStage) && a_now < (a_kind == Kind::kMoves ? movesUntil : setOffUntil);
+			// A stage a friend's sets off is in runs from its script's beginning (Began). One that runs and isn't there is this
+			// player's own, and its move is their own way on: left out, it would never come again.
+			return a_planned && talk && TalkOfFriends(a_caller, a_kind, a_now);
 		}
 
 		// A script asks whether a reference is loaded and hears that it isn't: true, tell it that it is.
@@ -315,6 +361,8 @@ namespace StoryRuns
 		{
 			std::erase_if(open, [](const auto& o) { return o.second.scripts == 0; });  // main thread: no stage is being set
 			std::erase_if(passed, [&](const auto& s) { return a_now >= s.second.until; });
+			std::erase_if(mine, [&](const auto& s) { return a_now >= s.second; });
+			std::erase_if(touched, [&](const auto& t) { return a_now >= t.second.setOff && a_now >= t.second.moves; });
 			std::erase_if(runs, [&](const auto& r) { return !Alive(r.first, r.second, a_now) && a_now - r.second.setAt >= FORGOTTEN; });
 			if (runs.empty()) {
 				asks.clear();
@@ -359,14 +407,51 @@ namespace StoryRuns
 			std::optional<Clock::time_point> ended;        // an end told with none begun
 		};
 
+		struct Touched
+		{
+			Clock::time_point setOff{}, moves{};  // until when its scenes and lines count as a friend's stage's doing: all they do, and their moves
+		};
+
 		bool Alive(const Stage& a_key, const Run& a_run, Clock::time_point a_now) const { return a_now < a_run.until || Running(a_key); }
+
+		void Touch(std::uint32_t a_quest, bool a_moves, Clock::time_point a_until)
+		{
+			auto& t = touched[a_quest];
+			t.setOff = (std::max)(t.setOff, a_until);
+			if (a_moves) {
+				t.moves = (std::max)(t.moves, a_until);
+			}
+		}
+
+		// A stage, or a start, asked for by a script that is this player's own play.
+		void Mine(Stage a_stage, Clock::time_point a_now)
+		{
+			passed.erase(a_stage);
+			mine[a_stage] = a_now + SETS_OFF;
+		}
+
+		// A scene or a line that a stage kept off the player began, or may have: one of a quest that such a stage is of, set or
+		// started, in the time the game needs to begin it. A scene that played before isn't, and no other quest's is.
+		bool TalkOfFriends(const Caller& a_caller, Kind a_kind, Clock::time_point a_now) const
+		{
+			const bool line = a_caller.root == StoryRules::Root::kLine;
+			if (const auto it = staged.find(a_caller.quest); it != staged.end() && (line || it->second.contains(a_caller.form))) {
+				return true;
+			}
+			if (const auto it = before.find(a_caller.quest); !line && it != before.end() && it->second.contains(a_caller.form)) {
+				return false;
+			}
+			const auto it = touched.find(a_caller.quest);
+			return it != touched.end() && a_now < (a_kind == Kind::kMoves ? it->second.moves : it->second.setOff);
+		}
 
 		std::map<Stage, Run>                                  runs;
 		std::map<Entry, Open>                                 open;
 		std::map<Stage, Passed>                               passed;  // a script kept off the player sets it, or starts the quest: not begun yet
+		std::map<Stage, Clock::time_point>                    mine;    // one of this player's own play does, and until when that counts
+		std::map<std::uint32_t, Touched>                      touched;
 		std::map<std::uint32_t, std::set<std::uint32_t>>      before, staged;  // a quest's scenes: playing before the stage, begun because of it
 		std::map<std::pair<std::uint32_t, std::uint32_t>, int> asks;
-		Clock::time_point                                     setOffUntil{}, movesUntil{};
 	};
 
 	// The player's controls, taken by a script of a friend's stage that was let run (they are beside the one who did it).
@@ -420,6 +505,16 @@ namespace StoryRuns
 
 		bool Any() const { return !taken.empty(); }
 		void Clear() { taken.clear(); }
+
+		// The quests whose scenes Poll asks for.
+		std::set<std::uint32_t> Quests() const
+		{
+			std::set<std::uint32_t> quests;
+			for (const auto& t : taken) {
+				quests.insert(t.what.quest);
+			}
+			return quests;
+		}
 
 	private:
 		struct Entry

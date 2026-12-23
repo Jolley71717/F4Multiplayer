@@ -19,6 +19,9 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_TALKS = 512;      // scenes and lines of one quest that move the player themselves
 	inline constexpr std::size_t MAX_STORY_PICKS = 64;       // of one quest
 	inline constexpr std::size_t MAX_STORY_STARTS = 128;     // other quests one starts
+	inline constexpr std::size_t MAX_STORY_KEPT = 8192;          // quests whose picks and version a session keeps, over all its plans
+	inline constexpr std::size_t MAX_STORY_ASIDE = 2048;         // versions of quests set aside in a session (StoryAside)
+	inline constexpr std::size_t MAX_STORY_ASIDE_STAGES = 16384; // ... and the stages of all of them
 	inline constexpr std::size_t MAX_STORY_FACTIONS = 8;     // one stage turns on the player
 	inline constexpr std::size_t MAX_STORY_GOALS = 1024;     // of one quest
 	inline constexpr std::size_t MAX_STORY_AFTER = 1024;     // of one quest: the stages its goals come after, all its goals' together
@@ -96,7 +99,8 @@ namespace Protocol
 		// Shared without a plan (the base game's, an official add-on's): only the stages, scenes and lines a mod's rules file
 		// speaks of, laid over our own rows (game/OverRows.h)
 		static constexpr std::uint8_t kOverRows = 8;
-		static constexpr std::uint8_t kAll = 15;
+		static constexpr std::uint8_t kOwn = 16;  // of one with kOverRows: no stage is set from another's game but those listed
+		static constexpr std::uint8_t kAll = 31;
 
 		std::uint32_t           plan = 0;
 		std::uint16_t           index = 0;

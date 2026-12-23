@@ -71,8 +71,10 @@ namespace StoryNatives
 	// The scene a friend's stage started here (QuestSync::SessionScene), each frame.
 	void SetSessionScene(std::uint32_t a_scene);
 
-	// Main thread, in the world, while a plan is on: makes the watch once the script types are linked, and keeps it.
+	// Main thread, in the world, while a plan is on or a script left behind still runs (Active): makes the watch once the script
+	// types are linked, and keeps it.
 	void Keep();
+	bool Active();  // a friend's stage's script, set here or come with the save, still runs or may
 
 	// Whether the first four (PlayerCalls::NEEDED) are watched now, and the game's two events of a stage's script heard: only
 	// then can a caught-up stage's calls be left out.

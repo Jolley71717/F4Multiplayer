@@ -69,6 +69,9 @@ alone, for one.
   companion's own stage stay as they are. The log says which rule was left out and why.
 - `share` on a whole quest does nothing if it is shared already. One that isn't, like a faction's repeatable jobs, has no
   shared stages to lay a rule over, and the log says that.
+- `dont-share` or `own-choice` on a whole quest leaves it to each player: none of its stages is set in a friend's game, but for
+  one the file has a `share` for. A quest that gives back the controls another quest takes, as the Institute part of the main
+  story does, can't be left to each player, and neither can such a stage. The log says so.
 - What a file lays over a quest goes with the plugin the file is for when that plugin is in `sQuestModsLeftOut`.
 
 ## Picks a quest makes as it starts
@@ -136,7 +139,7 @@ A run at the same place as the one before is a new run if its game saw it start.
 last one shared again for 15 minutes, so it isn't paid twice.
 
 **A job a friend's game can't start.** The game can refuse a job, for example while another quest holds its place. The base game's
-jobs and the mods' are treated alike (`RadiantWaits`). It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
+jobs and the mods' are treated alike (`RadiantWaits`), and the base game's with `bShareModQuests` off too. It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
 somebody joins. It then starts with the stages the session has by that time. A job that has ended is never started. One that can
 never work here, as its place isn't in this game, isn't asked again. The player is told once, after the second refusal. The log
 names the places and people that couldn't be filled. A place's marker that this game hasn't loaded is no reason to refuse. The game
@@ -229,7 +232,7 @@ who sat for ten minutes is still warned and then taken along. The warning says w
 | in a fight | goes. A mission's end takes them out of it |
 | sitting, at a workbench, or getting in or out of power armor | asked to get up. After 30 s they go all the same, since a mission's own seat is left only by the move |
 | in power armor | goes in it |
-| down | waits until they are helped up or have reloaded |
+| down | waits until they are helped up. If they load a save instead, they catch up like a friend who joins later, with the move left out, and the next live move takes them along |
 | in a memory, or in the opening | waits until they are out |
 | in Survival | goes. Survival forbids fast travel, and this is none |
 

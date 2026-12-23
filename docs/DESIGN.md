@@ -5766,18 +5766,21 @@ a master's quest; the next steps switch derived verdicts on one kind at a time f
 
 A quest that goes on by talking is the one players notice: each had to talk to every NPC of a mod's opening, because
 the stages that talking sets were each player's own. The classifier reads the conversations too, from the game's
-memory as it holds them, on the main thread with the quests (src/game/QuestClassifierGame.cpp, GatherDialogue):
+memory as it holds them, on the main thread with the quests (src/game/QuestClassifierGame.cpp, GatherDialogue). Only the
+stages they set come from the plugins' files (common/PluginStages.h): the game keeps those in four tables for all quests
+together, by address (+6363F0, +642A00, +641660, +69F260, IDs 2206834, 2207053, 2207018, 2208460), with no lock, and its
+loader adds to them on its own thread whenever any quest's scenes and lines load. A scene or line whose record can't be
+read leaves its quest unsure.
 
 - each scene: its quest, the stages it sets as it begins and ends, as each phase begins and ends and as a timer action
-  ends (the game's own SCQS getters for each: scene +6363F0 ID 2206834, phase +642A00 ID 2207053, timer +641660 ID
-  2207018, the ones its runtime calls), whether it begins as its quest starts (FNAM's first bit), and each action:
+  ends (SCQS, from the record the game took), whether it begins as its quest starts (FNAM's first bit), and each action:
   who says it (the alias), the topics it says (dialogue: one; NPC response and player dialogue: the four the player's
   choice answers to and the four the NPC says back; BGSSceneAction::Load +63D150 ID 2206940, the conversation actions'
   +412460 ID 2196780 and +414450 ID 2196809), the scenes it starts;
 - who speaks: the alias's fill as the quest's alias data holds it (+62C850 ID 2206688): one forced to the player,
   a unique actor or a forced unique NPC, a forced placed NPC, or anyone matching (by conditions, an event, created,
   near another alias): generic;
-- each topic's lines: the stages a line sets as it begins and ends (TIQS, +69F260 ID 2208460, read when the runtime
+- each topic's lines: the stages a line sets as it begins and ends (TIQS, from its record; the runtime
   posts the line's begin and end, +69F5A0 ID 2208465), the scene it starts (+69EBC0 ID 2208453), the line whose
   responses and script it shares (its data line);
 - the fragments of scenes and lines from the VM's own tables (FragmentSystem's scene and topic info fragments, filled

@@ -83,8 +83,9 @@ namespace StoryShare
 		// the host's
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
 		std::map<std::uint32_t, std::set<std::string>>   laidBy;  // with it: whose rules are laid over a quest of the game
-		bool                                             wasHosting = false, hostOn = false, sent = false;
-		bool                                             offered = false, maker = false;  // where no game hosts: ours would make the plan, and does (OnAsk)
+		bool                                             wasHosting = false, hostOn = false;
+		bool                                             offered = false;  // where no game hosts: ours would make the plan
+		StoryRules::Maker                                maker;
 		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
 		ShareWork::Asking                                making;
@@ -259,11 +260,11 @@ namespace StoryShare
 				}
 				return;
 			}
-			if (sent) {
+			if (maker.Sent()) {
 				return;
 			}
 			// To the server ahead of any stage of theirs (Session takes these packets first).
-			sent = true;
+			maker.Send();
 			ForgetPlan();
 			plan = ++planNumber;
 			// The plan itself stands for the whole run of the game, and what is left out of it may be another list by the next session.
@@ -550,7 +551,11 @@ namespace StoryShare
 		}
 		wasHosting = a_hosting;
 		QuestClassifierGame::Frame();
-		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended.
+		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended. One that came with a
+		// save goes on as that save is played alone, in a game that never had a plan too.
+		if (StoryNatives::Active() && WorldSync::InWorld()) {
+			StoryNatives::Keep();
+		}
 		if (now >= nextWatch) {
 			const bool plays = WorldSync::InWorld() && !Hud::LoadingScreenUp() && !GameStop::Now();
 			const auto played = plays ? (std::min)(Clock::duration{ now - watchedAt }, Clock::duration{ 2 * POLL_EVERY }) : Clock::duration{};
@@ -573,7 +578,7 @@ namespace StoryShare
 			if (hostOn) {
 				HostFrame(now);
 			}
-		} else if (maker) {
+		} else if (maker.Makes()) {
 			HostFrame(now);
 		} else {
 			if (!std::exchange(offered, true) && forThisRun.value_or(Config::Get().shareModQuests)) {
@@ -614,10 +619,14 @@ namespace StoryShare
 
 	void OnPlan(const Protocol::StoryQuest& a_quest)
 	{
-		if (wasHosting || maker) {
+		const bool ours = maker.Makes();
+		if (!maker.Hears(wasHosting)) {
 			return;
 		}
-		if (a_quest.plan != plan || (whole && a_quest.count != 0)) {
+		if (ours) {
+			REX::INFO("StoryShare: the server has another player's plan: this game goes by that one");
+		}
+		if (ours || a_quest.plan != plan || (whole && a_quest.count != 0)) {
 			ForgetPlan();
 			plan = a_quest.plan;
 		}
@@ -642,10 +651,8 @@ namespace StoryShare
 
 	void OnAsk()
 	{
-		if (!wasHosting && !maker) {
+		if (maker.Asked(wasHosting)) {
 			REX::INFO("StoryShare: no game hosts this session, and the server asks ours for the plan of the quest mods' stories");
-			maker = true;
-			sent = false;
 			making = making.UnderWay() ? making : ShareWork::Asking{};
 		}
 	}
@@ -694,6 +701,11 @@ namespace StoryShare
 	void BeforeSave()
 	{
 		StoryHandOver::BeforeSave();
+	}
+
+	void BeforeLoad()
+	{
+		StoryHandOver::Loading();
 	}
 
 	void OnPlayerLeft(std::uint32_t a_player)
@@ -858,9 +870,8 @@ namespace StoryShare
 	{
 		ForgetPlan();
 		plan = 0;
-		sent = false;
 		offered = false;
-		maker = false;
+		maker = {};
 		outgoing.clear();
 		unknownSaid = false;
 		making = making.UnderWay() ? making : ShareWork::Asking{};

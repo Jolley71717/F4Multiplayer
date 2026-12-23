@@ -1010,13 +1010,123 @@ i 23 Activate ::WayOut_var ::temp1 ::temp0 False
 )" });
 	Fragment10(shaped);
 	shaped.Read({ 0x07000800 });
-	{
+	const auto judge = [&](std::vector<QuestFacts::World::Door> a_doors) {
+		shaped.world.doors.clear();
+		if (!a_doors.empty()) {
+			shaped.world.doors["MyFragments.WayOut"] = std::move(a_doors);
+		}
 		Classifier classifier{ shaped.world };
-		CHECK(!classifier.Judge(0x07000800, 10).travels);
+		return classifier.Judge(0x07000800, 10);
+	};
+	const auto untold = judge({});
+	CHECK(!untold.travels && untold.unknown);  // nothing says what it is
+	const auto opens = judge({ { true, false, {} } });
+	CHECK(!opens.travels && !opens.moves && !opens.unknown);
+	const auto scripted = judge({ { true, false, { "SomeScript" } } });
+	CHECK(!scripted.travels && scripted.unknown);
+	CHECK(judge({ { true, true, {} } }).travels.value_or("").ends_with("the player through WayOut"));
+}
+
+TEST("quest classifier: what the player is made to activate through an alias is told by its record too, and is unsure where nothing tells it")
+{
+	auto shaped = Made(R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+)",
+		{ R"(script MyFragments Quest
+type ::Alias_Exit_var referencealias
+function - Fragment_Stage_0010_Item_00
+local ::temp0 objectreference
+local ::temp1 Bool
+local ::temp2 actor
+local ::nonevar None
+i 23 GetReference ::Alias_Exit_var ::temp0
+i 25 game GetPlayer ::temp2
+i 23 Activate ::temp0 ::temp1 ::temp2 False
+function - Fragment_Stage_0020_Item_00
+param akWhat objectreference
+local ::temp0 objectreference
+local ::temp1 Bool
+local ::temp2 actor
+i 23 GetLinkedRef ::temp3 ::temp0
+i 25 game GetPlayer ::temp2
+i 23 Activate ::temp0 ::temp1 ::temp2 False
+)" });
+	Fragment10(shaped);
+	shaped.sources[0x07000800].fragments.push_back({ 20, 0, "MyFragments", "Fragment_Stage_0020_Item_00" });
+	shaped.Read({ 0x07000800 });
+	const auto judge = [&](int a_stage) {
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, a_stage);
+	};
+	CHECK(judge(10).unknown && !judge(10).moves);
+	CHECK(judge(20).unknown);  // whatever a call gave
+	shaped.world.doors["MyFragments.Alias_Exit"] = { { true, true, {} } };
+	CHECK(judge(10).travels.value_or("").ends_with("the player through Alias_Exit"));
+	shaped.world.doors["MyFragments.Alias_Exit"] = { { true, false, {} } };
+	CHECK(!judge(10).unknown && !judge(10).moves);
+	CHECK(judge(20).unknown);
+}
+
+TEST("quest classifier: a stage set by the native itself is a stage set, and a global function called by its name is unsure")
+{
+	const auto judge = [](std::string_view a_call) {
+		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\n", { std::format(R"(script MyFragments Quest
+function - Fragment_Stage_0010_Item_00
+local ::temp0 Bool
+local ::nonevar None
+{}
+function - Fragment_Stage_0020_Item_00
+local ::nonevar None
+i 25 game FastTravel ::nonevar ::Marker_var
+)", a_call) });
+		Fragment10(shaped);
+		shaped.sources[0x07000800].fragments.push_back({ 20, 0, "MyFragments", "Fragment_Stage_0020_Item_00" });
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 10);
+	};
+	CHECK(judge("i 23 SetStage self ::temp0 20").travels);
+	CHECK(judge("i 23 SetCurrentStageID self ::temp0 20").travels);
+	CHECK(judge("i 23 SetCurrentStageID ::Other_var ::temp0 20").unknown);
+	CHECK(!judge("i 23 SetObjectiveDisplayed self ::nonevar 20").unknown);
+	CHECK(judge("i 25 Utility CallGlobalFunction ::nonevar \"A\" \"B\" ::nonevar").unknown);
+	CHECK(judge("i 25 utility CallGlobalFunctionNoWait ::nonevar \"A\" \"B\" ::nonevar").unknown);
+}
+
+TEST("quest reading: a property two scripts of a quest hold with different forms is neither's")
+{
+	QuestFacts::Quest quest;
+	const auto        hold = [&](std::string_view a_name, std::vector<Form> a_forms) { QuestReading::Hold(quest.properties, quest.split, a_name, std::move(a_forms)); };
+	hold("Same", { 0x07000801 });
+	hold("same", { 0x07000801 });
+	hold("Target", { 0x07000801 });
+	hold("Other", {});  // empty in one
+	hold("Other", { 0x07000802 });
+	CHECK(quest.properties.size() == 3 && quest.split.empty());
+	hold("target", { 0x07000802 });
+	CHECK(!quest.properties.contains("Target") && quest.split.contains("Target"));
+	hold("Target", { 0x07000801 });  // a third script agrees with the first
+	CHECK(!quest.properties.contains("Target"));
+	CHECK(quest.properties.size() == 2);
+
+	// a stage that sets a stage of the quest it holds, or starts it: unsure, not the first script's quest and not nothing
+	for (const std::string_view call : { "i 23 SetStage ::Target_var ::temp0 20", "i 23 Start ::Target_var ::temp0" }) {
+		const auto judge = [&](bool a_split) {
+			auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\nquest 07000801 One 2 0000 -\nquest 07000802 Two 2 0000 -\n",
+				{ std::format("script MyFragments Quest\ntype ::Target_var Quest\nfunction - Fragment_Stage_0010_Item_00\nlocal ::temp0 Bool\n{}\n", call) });
+			Fragment10(shaped);
+			auto& mine = shaped.world.quests.at(0x07000800);
+			QuestReading::Hold(mine.properties, mine.split, "Target", { 0x07000801 });
+			if (a_split) {
+				QuestReading::Hold(mine.properties, mine.split, "Target", { 0x07000802 });
+			}
+			shaped.Read({ 0x07000800 });
+			Classifier classifier{ shaped.world };
+			return classifier.Judge(0x07000800, 10).unknown;
+		};
+		CHECK(!judge(false));
+		CHECK(judge(true));
 	}
-	shaped.world.doors["MyFragments.WayOut"].push_back({ true, true, {} });
-	Classifier classifier{ shaped.world };
-	CHECK(classifier.Judge(0x07000800, 10).travels.value_or("").ends_with("the player through WayOut"));
 }
 
 TEST("quest classifier: a stage, a scene or a line that takes the player somewhere is told from one that only takes the controls or the screen")

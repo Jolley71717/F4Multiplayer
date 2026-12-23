@@ -1181,7 +1181,6 @@ void Server::Run()
 			}
 		}
 		snapshot.storyPicks = stories.MadePicks();
-		snapshot.storyPicks.resize((std::min)(snapshot.storyPicks.size(), SessionFile::MAX_STORY_PRINTS));
 		snapshot.storyAside = stories.Aside();
 		// ... and the version of the quests that anything here is of.
 		std::unordered_set<std::uint32_t> held;
@@ -1196,7 +1195,7 @@ void Server::Run()
 			return std::ranges::any_of(snapshot.questAliasDeaths, [&](const Protocol::QuestAliasKey& a_key) { return FormIds::SamePlugin(a_key.quest, a_quest); });
 		};
 		for (const auto& [quest, print] : stories.Prints()) {
-			if ((held.contains(quest) || ofTheDead(quest)) && snapshot.storyPrints.size() < SessionFile::MAX_STORY_PRINTS) {
+			if ((held.contains(quest) || ofTheDead(quest)) && snapshot.storyPrints.size() < Protocol::MAX_STORY_KEPT) {
 				snapshot.storyPrints.emplace_back(quest, print);
 			}
 		}
@@ -6364,7 +6363,7 @@ void Server::Run()
 		if (!a_player.welcomed || (!a_player.local && !stories.Makes(a_player.id) && !allowEvent(a_player))) {
 			return;
 		}
-		const auto quest = Protocol::DecodeStoryQuest(a_data);
+		auto quest = Protocol::DecodeStoryQuest(a_data);
 		if (!quest) {
 			return;
 		}
@@ -6373,16 +6372,17 @@ void Server::Run()
 			refusedOnce(a_player, std::format("story plan ({})", StoryBook::Why(took)), std::format("{:08X}, {} of {}", quest->quest, quest->index + 1, quest->count));
 			return;
 		}
+		quest->plan = stories.Number();  // every game counts its own plans from 1
 		if (quest->IsEnd()) {
 			const auto who = a_player.local ? std::string{ "the host" } : std::format("player {}", a_player.id);
 			log(quest->count == 0 ? std::format("server: {} shares no quest mods' stories", who) : std::format("server: {} shares {} quest(s) of other plugins", who, quest->count));
 		}
-		if (const auto* taken = quest->IsEnd() ? nullptr : stories.Find(quest->quest); taken && taken->stages.size() != quest->stages.size()) {
+		// As the book took it, which leaves out what no rules file may change.
+		const auto* taken = quest->IsEnd() ? nullptr : stories.Find(quest->quest);
+		if (taken && taken->stages.size() != quest->stages.size()) {
 			log(std::format("server: {} stage(s) of {:08X} in the plan are none a rules file may change, and are left out of it", quest->stages.size() - taken->stages.size(), quest->quest));
-			broadcast(Protocol::Encode(*taken, Protocol::MessageType::kStoryPlan), true, a_player.key);
-		} else {
-			broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
 		}
+		broadcast(Protocol::Encode(taken ? *taken : *quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
 		if (quest->IsEnd() && quest->count != 0) {
 			turnStories();
 			takeUpStoryStages();

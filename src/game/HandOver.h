@@ -662,10 +662,22 @@ namespace HandOver
 			}
 		}
 
-		// A save was loaded: its own record of what is wanted came with it (Load). The scripts held were the last world's, and
-		// the server's stages come again (QuestSync), so those kept go too.
+		// A load begins: the scripts held go with their world, and none of the next one's is held before it is there (Loaded). The
+		// game lets a save's scripts go on as its own load ends (+10EB780 ID 2251320, which updates them for a while at once, +10EA410
+		// ID 2251307), and nothing says that comes after we are told: one held then would never be answered.
+		void Loading()
+		{
+			loading = true;
+			game.SetGate({});
+			static_cast<void>(game.TakeHeld());
+			scripts.clear();
+		}
+
+		// A save was loaded: its own record of what is wanted came with it (Load). The scripts held were the last world's (a new
+		// game begins without a word before), and the server's stages come again (QuestSync), so those kept go too.
 		void Loaded(Clock::time_point a_now)
 		{
+			loading = false;
 			static_cast<void>(game.TakeHeld());
 			scripts.clear();
 			kept.clear();
@@ -839,6 +851,9 @@ namespace HandOver
 		// too, until the server has said whose picks count: two who start it at once make one start.
 		void Gate()
 		{
+			if (loading) {
+				return;  // Loaded sets it
+			}
 			std::map<std::uint32_t, bool> gate;
 			for (const auto quest : jobs) {
 				gate.emplace(quest, false);  // only where a friend's stage starts one: their run of it comes too
@@ -990,6 +1005,7 @@ namespace HandOver
 		std::vector<std::pair<Held, Clock::time_point>>           scripts;
 		PlanIs                                                    planWas = PlanIs::kNone;
 		std::optional<Clock::time_point>                          planSince;
+		bool                                                      loading = false;
 		Clock::time_point                                         nextPoll{};
 		std::uint32_t                                             told = 0, took = 0, refused = 0, differed = 0, asked = 0;
 	};

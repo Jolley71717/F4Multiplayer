@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <istream>
 #include <string_view>
 #include <vector>
 
@@ -24,6 +25,12 @@ namespace PluginFile
 		}
 		bool Is(std::string_view a_type) const { return std::string_view{ bytes, 4 } == a_type; }
 	};
+
+	// Over the next a_size bytes. False: the file ends before. (One on disk is glad to seek past its end, so the last byte is read.)
+	inline bool Skip(std::istream& a_file, std::uint64_t a_size)
+	{
+		return a_size == 0 || (a_file.seekg(static_cast<std::streamoff>(a_size - 1), std::ios::cur) && a_file.get() != std::istream::traits_type::eof());
+	}
 
 	// a_visit(type, data, size) for each field; false: one runs past the record's end.
 	template <class Visit>

@@ -55,7 +55,7 @@ namespace PluginTalks
 				return found;
 			}
 			if (header.U32(12) != TOP || std::string_view{ header.bytes + 8, 4 } != "QUST") {
-				if (!a_file.seekg(size - HEADER, std::ios::cur)) {
+				if (!Skip(a_file, size - HEADER)) {
 					return found;
 				}
 				continue;
@@ -80,7 +80,7 @@ namespace PluginTalks
 					found.starts.insert(quest & 0xFFFFFF);
 				}
 				if (!scene || (header.U32(8) & COMPRESSED) != 0) {
-					if (!a_file.seekg(static_cast<std::streamoff>(rest), std::ios::cur)) {
+					if (!Skip(a_file, rest)) {
 						return found;
 					}
 					continue;

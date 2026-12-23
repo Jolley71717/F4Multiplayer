@@ -108,7 +108,8 @@ namespace StageMoves
 		}
 
 		// Each poll. a_played: play since the last (none while the game stands still). a_running(Stage): its script runs (stage
-		// Book::ANY: any of the quest's). a_playing(quest): its scenes that play now. a_at: where the player stands, none while
+		// Book::ANY: any of the quest's). a_playing(quest): its scenes that play now (StoryRuns::Playing; while that can't be told
+		// it isn't over). a_at: where the player stands, none while
 		// they load. A script that has ended may still have set something off that moves: it is over once nothing of that has
 		// run for SETS_OFF.
 		template <class Running, class Playing>
@@ -134,7 +135,8 @@ namespace StageMoves
 					run.died.reset();
 				}
 				const auto scenes = [&](std::uint32_t a_quest) {
-					return std::ranges::any_of(a_playing(a_quest), [&](std::uint32_t s) { return !run.before.contains(s); });
+					const StoryRuns::Playing playing = a_playing(a_quest);
+					return !playing.now || std::ranges::any_of(playing.scenes, [&](std::uint32_t s) { return !run.before.contains(s); });
 				};
 				const bool busy = a_running(stage) || scenes(stage.quest) || std::ranges::any_of(run.sets, [&](const Stage& s) { return a_running(s) || scenes(s.quest); });
 				run.quiet = busy ? Clock::duration{} : run.quiet + a_played;

@@ -1,6 +1,9 @@
 #include "game/StoryNatives.h"
 
+#include "MainThread.h"
+#include "game/ChildWalk.h"
 #include "game/InputLayers.h"
+#include "game/QuestChildren.h"
 #include "game/SaveGuard.h"
 #include "game/StoryRuns.h"
 
@@ -41,6 +44,7 @@ namespace StoryNatives
 		constexpr std::size_t   FRAMES = 32;            // a stack deeper than this isn't told
 		constexpr std::size_t   MAX_SEEN = 64;
 		constexpr auto          LOOK_EVERY = std::chrono::seconds(10);
+		constexpr auto          SCENES_EVERY = std::chrono::seconds(1);
 		constexpr std::uint32_t PLAYER = 0x14;
 		constexpr std::uint32_t CAPS = 0xF;  // Caps001, Fallout4.esm
 
@@ -52,7 +56,7 @@ namespace StoryNatives
 		};
 		std::array<Watch, CALLS> watches;
 		std::atomic<bool>        watching{ false };
-		Clock::time_point        nextLook{};
+		Clock::time_point        nextLook{}, nextScenes{};
 		bool                     said = false;
 
 		// Read on the script VM's threads.
@@ -64,6 +68,8 @@ namespace StoryNatives
 		std::set<std::uint32_t>                                                 quests;
 		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
 		std::function<bool(std::uint32_t, std::uint16_t)>                       moves;
+		std::mutex                                                              playingLock;  // taken last, and nothing is asked with it held
+		StoryRuns::LastPlaying                                                  lastPlaying;
 		StageMoves::Doer                                                        doer;
 		std::atomic<bool>                                                       doing{ false };  // doer.Any()
 		std::vector<Seen>                                                       seen;
@@ -318,15 +324,30 @@ namespace StoryNatives
 			return true;
 		}
 
-		std::vector<std::uint32_t> Playing(const RE::TESQuest* a_quest)
+		// The quest's scenes that play now, or the last known: while the loader adds or frees them (QuestChildren::Held), and off
+		// the main thread. Never with the lock held: it has one of its own.
+		//
+		// Quest.Start and Quest.SetCurrentStageID run on the main thread: neither is registered as callable from a script's tasklet
+		// (+11866B0 ID 2254384 registers them, and NativeFunctionBase's +41 stays 0 from +2101810 ID 2314782), and the VM then leaves the call
+		// (+2124780 ID 2315231) to its own update (+2125ED0 ID 2315237), which the main thread makes (+C339D0 ID 2228917). A stage's
+		// events come from whoever sets the stage, which nothing promises, so that is asked each time.
+		StoryRuns::Playing Playing(std::uint32_t a_quest)
 		{
-			std::vector<std::uint32_t> playing;
-			for (const auto scene : a_quest->scenes) {
-				if (scene && (scene->niFlags.flags & 1) != 0) {  // active, as Scene.IsPlaying and the scene's own update read it (+633840, ID 2206794, bit 0 of byte 28)
-					playing.push_back(scene->GetFormID());
-				}
+			if (!MainThread::IsMain()) {
+				const std::lock_guard l{ playingLock };
+				return lastPlaying.Last(a_quest);
 			}
-			return playing;
+			std::vector<std::uint32_t> playing;
+			if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
+				QuestChildren::Held held{ quest };
+				if (held.State() == ChildWalk::State::kBusy) {
+					const std::lock_guard l{ playingLock };
+					return lastPlaying.Last(a_quest);
+				}
+				playing = held.ScenesPlaying();
+			}
+			const std::lock_guard l{ playingLock };
+			return lastPlaying.Read(a_quest, std::move(playing));
 		}
 
 		// A stage's script or a scene that is kept off our player sets a stage of a quest (a_stage), or starts one (-1): what that
@@ -343,7 +364,7 @@ namespace StoryNatives
 				return;
 			}
 			const auto            caller = CallerOf(a_frame);
-			const auto            playing = Playing(quest);
+			const auto            playing = Playing(form).scenes;
 			const auto            now = Clock::now();
 			const std::lock_guard l{ lock };
 			if ((quest->data.flags & 1) == 0) {
@@ -462,8 +483,7 @@ namespace StoryNatives
 					return;
 				}
 			}
-			const auto            quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest);
-			const auto            playing = quest ? Playing(quest) : std::vector<std::uint32_t>{};
+			const auto            playing = Playing(a_stage.quest).scenes;
 			const std::lock_guard l{ lock };
 			doer.Began(a_stage, now, playing);
 			doing = doer.Any();
@@ -638,11 +658,13 @@ namespace StoryNatives
 		watching = true;
 	}
 
+	bool Active() { return active.load(); }
+
 	bool Watching() { return watching.load() && listening; }
 
 	void SetHere(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_stays, bool a_moves, Clock::duration a_for)
 	{
-		const auto            playing = Playing(a_quest);
+		const auto            playing = Playing(a_quest->GetFormID()).scenes;
 		const std::lock_guard l{ lock };
 		runs.Set({ a_quest->GetFormID(), a_stage }, a_stays, a_moves, a_for, Clock::now(), playing);
 		active = true;
@@ -656,10 +678,23 @@ namespace StoryNatives
 
 	bool Poll(Clock::duration a_played, const std::function<bool(std::uint32_t)>& a_waits)
 	{
+		const auto now = Clock::now();
+		if (now >= nextScenes) {  // so that there is a last known one for each quest of the plan that runs, whenever it can't be read
+			nextScenes = now + SCENES_EVERY;
+			std::vector<std::uint32_t> all;
+			{
+				const std::lock_guard l{ lock };
+				all = { quests.begin(), quests.end() };
+			}
+			for (const auto id : all) {
+				if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id); quest && (quest->data.flags & 1) != 0) {
+					Playing(id);
+				}
+			}
+		}
 		if (!active) {
 			return false;
 		}
-		const auto                 now = Clock::now();
 		const auto                 player = RE::PlayerCharacter::GetSingleton();
 		const bool                 inScene = player && player->GetCurrentScene();
 		std::vector<std::uint32_t> wanted;
@@ -669,21 +704,26 @@ namespace StoryNatives
 			wanted = runs.WantsScenes();
 		}
 		for (const auto id : wanted) {
-			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-			const auto playing = quest ? Playing(quest) : std::vector<std::uint32_t>{};
+			const auto            playing = Playing(id);
 			const std::lock_guard l{ lock };
 			runs.Scenes(id, playing, now);
 		}
 		std::vector<StoryRuns::Bound::Layer> back;
+		std::set<std::uint32_t>              holders;
+		{
+			const std::lock_guard l{ lock };
+			holders = bound.Quests();
+		}
+		std::erase_if(holders, [](std::uint32_t q) {
+			const auto playing = Playing(q);
+			return playing.now && playing.scenes.empty();
+		});  // left: those with a scene that plays, or may
 		{
 			const auto            layers = Layers();
 			const std::lock_guard l{ lock };
 			back = bound.Poll(
 				a_played, inScene, [&](const StoryRuns::Bound::Layer& t) { return t.layer < layers.size() && ((t.user & ~layers[t.layer].user) || (t.other & ~layers[t.layer].other)); },
-				[&](std::uint32_t q) {
-					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(q);
-					return runs.AnyRunning(q) || a_waits(q) || (quest && !Playing(quest).empty());
-				});
+				[&](std::uint32_t q) { return runs.AnyRunning(q) || a_waits(q) || holders.contains(q); });
 			active = runs.Active() || bound.Any();
 		}
 		const auto manager = RE::BSInputEnableManager::GetSingleton();
@@ -720,6 +760,8 @@ namespace StoryNatives
 		runs.Clear();
 		bound.Clear();
 		active = false;
+		const std::lock_guard p{ playingLock };
+		lastPlaying.Clear();
 	}
 
 	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t, std::uint32_t)> a_stays, std::function<bool(std::uint32_t, std::uint16_t)> a_moves)
@@ -750,11 +792,9 @@ namespace StoryNatives
 			const std::lock_guard l{ lock };
 			of = doer.Quests();
 		}
-		std::map<std::uint32_t, std::vector<std::uint32_t>> scenes;
+		std::map<std::uint32_t, StoryRuns::Playing> scenes;
 		for (const auto id : of) {
-			if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id)) {
-				scenes[id] = Playing(quest);
-			}
+			scenes[id] = Playing(id);
 		}
 		const std::lock_guard l{ lock };
 		auto                  told = doer.Poll(
@@ -766,6 +806,7 @@ namespace StoryNatives
 
 	std::vector<StageMoves::Doer::Told> LoadedMoves()
 	{
+		nextLook = {};  // the scripts are linked anew: what the save left running is watched at once
 		const std::lock_guard l{ lock };
 		doing = false;
 		return doer.Loaded();

@@ -5261,7 +5261,7 @@ namespace DevCommands
 			return "error: log [level info|debug | flush | path]";
 		}
 
-		// net [connect <address> | leave | stophost | host]: leave and stophost are the in-game menu's Leave and Stop
+		// net [connect <address> | leave | stophost | host | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
 		std::string Net(std::string_view a_args)
 		{
@@ -5281,6 +5281,9 @@ namespace DevCommands
 			if (args.size() == 1 && args[0] == "stophost") {
 				Session::StopHosting();
 				return "stopped hosting";
+			}
+			if (args.size() == 1 && args[0] == "direct") {
+				return Config::Get().directJoin ? "direct=on" : "direct=off";  // the setting, not whether the port is open
 			}
 			if (args.size() == 2 && args[0] == "direct" && (args[1] == "on" || args[1] == "off")) {
 				// Joins by address on or off at run time (the menu's switch): the rig checks that nobody else is dropped.

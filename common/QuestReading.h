@@ -33,6 +33,11 @@ namespace QuestReading
 	// be read makes a verdict that reaches the quest unknown.
 	void Note(Sources& a_sources, QuestFacts::Quest& a_quest);
 
+	// A property of one of a quest's scripts, with the forms it holds. Two scripts may each have one of the same name: the same
+	// forms are one property, different ones are in a_split and in a_properties no more, since what a function reads depends on
+	// the script it is in. One that holds nothing says nothing.
+	void Hold(QuestFacts::ByName<std::vector<Form>>& a_properties, std::set<std::string, QuestFacts::CaseLess>& a_split, std::string_view a_name, std::vector<Form> a_forms);
+
 	// Reads a script's .pex by its name ("Fragments:Quests:QF_X"). None with a_why empty: there is no such file (the game's
 	// natives); with a_why: there, but not read.
 	using Load = std::function<std::optional<std::vector<std::byte>>(std::string_view a_name, std::string& a_why)>;

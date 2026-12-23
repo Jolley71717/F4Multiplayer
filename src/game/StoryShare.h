@@ -44,6 +44,7 @@ namespace StoryShare
 	void OnPicks(const Protocol::StoryPicks& a_picks);
 	void SetLocalPlayer(std::uint32_t a_player);
 	void BeforeSave();
+	void BeforeLoad();
 	void OnPlayerLeft(std::uint32_t a_player);
 	void OnPlayerJoined();
 

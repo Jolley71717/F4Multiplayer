@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -282,5 +283,56 @@ TEST("child walk: the quest reader keeps no form over a yield")
 			CHECK(text.substr(text.rfind('\n', use), use - text.rfind('\n', use)).find("IdsOf(") != std::string::npos);
 		}
 	}
-	CHECK(coroutines == 3);
+	CHECK(coroutines == 4);
+}
+
+TEST("child walk: a quest's children are read only with its place's lock had at once, and never while a start still loads them")
+{
+	constexpr std::uint32_t US = 7, OTHER = 9;
+	bool                    here = true;
+	std::uint32_t           owner = 0, count = 0;
+	std::uint32_t           countAsAsked = 0;
+	const auto              enter = [&](bool a_promoting, bool a_place = true) {
+		return ChildWalk::Enter(a_promoting, a_place ? &owner : nullptr, a_place ? &count : nullptr, US, [&] {
+			countAsAsked = count;
+			return here;
+		});
+	};
+
+	// free: taken, and the quest is asked with it held
+	auto entered = enter(false);
+	CHECK(entered.state == State::kHere && entered.locked);
+	CHECK(owner == US && count == 1 && countAsAsked == 1);
+	// ours already: once more, so that letting go of this one leaves the first
+	entered = enter(false);
+	CHECK(entered.state == State::kHere && entered.locked);
+	CHECK(owner == US && count == 2);
+
+	// the loader's: busy at once, its lock as it was, and the quest not asked
+	owner = OTHER;
+	count = 1;
+	countAsAsked = 0;
+	entered = enter(false);
+	CHECK(entered.state == State::kBusy && !entered.locked);
+	CHECK(owner == OTHER && count == 1 && countAsAsked == 0);
+	// taken by another, who hasn't written its name yet
+	owner = 0;
+	CHECK(enter(false).state == State::kBusy);
+	CHECK(owner == 0 && count == 1);
+
+	// a start still loads them: busy, though the lock is free, and it isn't taken
+	count = 0;
+	entered = enter(true);
+	CHECK(entered.state == State::kBusy && !entered.locked);
+	CHECK(owner == 0 && count == 0);
+	CHECK(enter(true, false).state == State::kBusy);
+
+	// none loaded: away, and the lock taken for the asking is told, so that it is let go
+	here = false;
+	entered = enter(false);
+	CHECK(entered.state == State::kAway && entered.locked);
+	// a quest with no place has no lock
+	here = true;
+	entered = enter(false, false);
+	CHECK(entered.state == State::kHere && !entered.locked);
 }

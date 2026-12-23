@@ -7,6 +7,7 @@
 #include "PluginFills.h"
 #include "PluginPicks.h"
 #include "PluginPrint.h"
+#include "PluginStages.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
@@ -63,6 +64,7 @@ namespace QuestClassifierGame
 		constexpr std::size_t   MAX_WARNINGS = 20;            // scripts named in the log that were there but could not be read
 		constexpr auto          TIME_BUDGET = std::chrono::minutes(2);  // reading and judging, in all
 		constexpr std::size_t   SLICE = 32;                             // forms read between two looks at the frame's time
+		constexpr std::size_t   NAMES_SLICE = 256;                      // ... and rows of a fragment table named
 		constexpr auto          FRAME_SHARE = std::chrono::milliseconds(2);  // of the main thread, while the plan's facts are read
 		constexpr auto          STOP_WAIT = std::chrono::seconds(10);   // at quit, for the worker to leave its script or stage
 
@@ -98,6 +100,11 @@ namespace QuestClassifierGame
 			std::map<std::string, std::array<std::size_t, 4>> dialogueCounts;
 			// whether the scenes and dialogue were read (a scene or line fragment table that kept growing leaves them unread, as before)
 			bool dialogue = false;
+			// for NoteStages, on the worker: whose record of each scene and line the game took, those files' names, and every loaded
+			// plugin's by its load index (a light one's by 0xFE000 and up)
+			std::map<Form, const RE::TESFile*>        recordOf;
+			std::map<const RE::TESFile*, std::string> fileNames;
+			std::map<Form, std::string>               byIndex;
 		};
 
 		std::atomic<bool> stopping{ false };
@@ -156,6 +163,9 @@ namespace QuestClassifierGame
 				}
 			} else if (a_var.is<RE::BSScript::Array>()) {
 				if (const auto array = RE::BSScript::get<RE::BSScript::Array>(a_var)) {
+					// The variable's copy holds the array itself, not its elements: a script that adds to it or takes from it moves
+					// them, under this lock (ArrayAdd's +2148AC0 ID 2315695, ArrayRemoveLast's +2149700 ID 2315697).
+					RE::BSAutoLock lock{ array->elementsLock };
 					for (const auto& element : *array) {
 						if (element.is<RE::BSScript::Object>()) {
 							FormsOf(element, a_into);
@@ -182,8 +192,8 @@ namespace QuestClassifierGame
 			return handle;
 		}
 
-		// On the main thread: the scripts bound to a quest, and its scripts' object properties' forms into a_facts (the first
-		// with forms of each name stays, as questscan keeps the first of a VMAD's). ForEachBoundObject (+211A4A0) calls back
+		// On the main thread: the scripts bound to a quest, and its scripts' object properties' forms into a_facts (one that two of
+		// them hold with different forms is none's: QuestReading::Hold). ForEachBoundObject (+211A4A0) calls back
 		// under the VM's lock of the bound scripts; each property's variable is copied by the VM's GetVariableValue
 		// (+211BDC0), as the game reads one, and read from the copy (which holds what it points to).
 		std::vector<std::string> BoundTo(RE::BSScript::IVirtualMachine& a_vm, RE::TESQuest* a_quest, QuestFacts::Quest& a_facts)
@@ -206,7 +216,7 @@ namespace QuestClassifierGame
 					for (std::uint32_t p = 0; properties && p < cls->GetNumProperties(); ++p) {
 						const char*         property = properties[p].name.c_str();
 						const std::uint32_t index = properties[p].info.autoVarIndex;
-						if (!property || !*property || index == static_cast<std::uint32_t>(-1) || a_facts.properties.contains(property)) {
+						if (!property || !*property || index == static_cast<std::uint32_t>(-1)) {
 							continue;
 						}
 						RE::BSScript::Variable var;
@@ -214,9 +224,7 @@ namespace QuestClassifierGame
 						if (Papyrus::detail::GetVariableValue(&a_vm, self, index, var)) {  // by its slot: CommonLibF4 overloads it
 							FormsOf(var, forms);
 						}
-						if (!forms.empty()) {
-							a_facts.properties.emplace(property, std::move(forms));
-						}
+						QuestReading::Hold(a_facts.properties, a_facts.split, property, std::move(forms));
 					}
 				}
 				return Papyrus::BOUND_NEXT;
@@ -352,10 +360,10 @@ namespace QuestClassifierGame
 		}
 
 		// On the main thread: the forms the properties of a form's unbound fragment script hold (its entry in
-		// FragmentSystem::boundScripts, if that is a_script) into a_properties, after what is there: a quest's own scripts' first
-		// (questscan keeps the first of a name in the VMAD's order). A scene's and a line's are kept in the same table by their form
+		// FragmentSystem::boundScripts, if that is a_script) into a_properties, beside a quest's own scripts' (a_split:
+		// QuestReading::Hold). A scene's and a line's are kept in the same table by their form
 		// (+10BB670 ID 2250504 and +10BB430 ID 2250503, each through +1095BA0 ID 2249925). True if it was there.
-		bool FragmentProperties(Form a_form, std::string_view a_script, QuestFacts::ByName<std::vector<Form>>& a_properties)
+		bool FragmentProperties(Form a_form, std::string_view a_script, QuestFacts::ByName<std::vector<Form>>& a_properties, std::set<std::string, QuestFacts::CaseLess>& a_split)
 		{
 			const auto game = RE::GameVM::GetSingleton();
 			if (!game) {
@@ -377,7 +385,7 @@ namespace QuestClassifierGame
 			for (std::uint32_t p = 0; p < count; ++p) {
 				const auto& property = properties[p];
 				const char* key = property.name.c_str();
-				if (!key || !*key || (property.typeBits >> 16) == 0x3 || a_properties.contains(key)) {
+				if (!key || !*key || (property.typeBits >> 16) == 0x3) {
 					continue;
 				}
 				std::vector<Form> forms;
@@ -394,9 +402,7 @@ namespace QuestClassifierGame
 						}
 					}
 				}
-				if (!forms.empty()) {
-					a_properties.emplace(key, std::move(forms));
-				}
+				QuestReading::Hold(a_properties, a_split, key, std::move(forms));
 			}
 			return true;
 		}
@@ -404,17 +410,11 @@ namespace QuestClassifierGame
 		// ---- Scenes and dialogue, as the game holds them ------------------------------------------------------------
 		//
 		// The stages a scene, a phase, a timer action or a line sets are not in the forms: each Load puts them in a table of
-		// the game's own keyed by the object, and the game reads them from there as the scene or line plays. Their getters
-		// (each "none" is -1, the game's constant at +24D7AC0):
-		// - a scene's begin and end (SCQS, BGSScene::Load +634750 ID 2206816 -> +6364B0): +6363F0 (ID 2206834), read as the
-		//   scene begins and ends (+636620 ID 2206836);
-		// - a phase's begin and end (SCQS in the phase's chunks, +6425C0 ID 2207048 -> +642AB0): +642A00 (ID 2207053), the
-		//   same table +642880 (ID 2207052) reads as the phase starts;
-		// - a timer action's end (SCQS, BGSSceneActionTimer's Load +6413C0 ID 2207015 -> +641700): +641660 (ID 2207018);
-		// - a line's begin and end (TIQS, TESTopicInfo's Load -> +69F320 ID 2208461): +69F260 (ID 2208460), the table
-		//   +69F5A0 (ID 2208465) reads as the line begins or ends, posting the stage with the line's event (+52E790 ID
-		//   2201722), then the same for its shared info (dataInfo); on its begin it starts its scene (TESTopicInfo::GetScene
-		//   +69EBC0 ID 2208453) unless that waits for its end (StartSceneOnEnd, flag 1).
+		// the game's own keyed by the object, which nothing locks and the loader's thread changes for other quests, so they are
+		// read from the plugins' files (NoteStages, PluginStages.h) and never asked of the game. A line's are set as it begins or
+		// ends (+69F5A0 ID 2208465, with the line's event, +52E790 ID 2201722), then its shared info's (dataInfo); on its begin
+		// it starts its scene (TESTopicInfo::GetScene +69EBC0 ID 2208453, which looks it up under a lock of its own) unless
+		// that waits for its end (StartSceneOnEnd, flag 1).
 		// The fragments are the VM's FragmentSystem's, as a quest's stages' are: sceneFragments (begin, end, each action's
 		// and each phase's begin and end, read from the scene's VMAD by +10BB670 ID 2250504 into +1093960, +1093AD0,
 		// +1093C40, +1093DC0, +1094050, IDs 2249905-2249909, under kSceneFragmentSpinLock, FragmentSystem +A0) and
@@ -425,24 +425,6 @@ namespace QuestClassifierGame
 		// answers NPOT/NNGT/NNUT/NQUT at +98, +414450 ID 2196809; a dialogue action's DATA at +20, +63D7B0 ID 2206961), its alias
 		// (ALID, +08: BGSSceneAction::Load +63D150 ID 2206940) and a start-scene action's scenes (STSC, +417E50 ID 2196846) are
 		// CommonLibF4's fields, each checked against its Load.
-		using StagePair = void (*)(const void*, std::int16_t*, std::int16_t*);
-		using StageOne = std::int16_t (*)(const void*);
-
-		void AddStage(std::vector<int>& a_stages, std::int16_t a_stage)
-		{
-			if (a_stage >= 0 && std::ranges::find(a_stages, a_stage) == a_stages.end()) {
-				a_stages.push_back(a_stage);
-			}
-		}
-
-		void PairStages(const REL::Relocation<StagePair>& a_get, const void* a_of, std::vector<int>& a_into)
-		{
-			std::int16_t begin = -1, end = -1;
-			a_get(a_of, &begin, &end);
-			AddStage(a_into, begin);
-			AddStage(a_into, end);
-		}
-
 		// A fragment table's rows, as StageFragments copies a quest's: under its lock only references are taken, into room
 		// counted first; the names are read once the lock is let go. a_each(row) calls row(form, fragment) for each.
 		using Fragment = RE::GameScript::FragmentSystem::Fragment;
@@ -489,17 +471,22 @@ namespace QuestClassifierGame
 			return rows;
 		}
 
-		// each form's fragment script and the functions of it the game runs, from its rows (references let go here)
-		std::map<Form, std::pair<std::string, std::vector<std::string>>> FragmentNames(std::vector<FragmentRow> a_rows)
+		using FragmentNamesOf = std::map<Form, std::pair<std::string, std::vector<std::string>>>;
+
+		// each form's fragment script and the functions of it the game runs, from its rows (references let go here), in slices
+		Slices::Work FragmentNames(std::vector<FragmentRow> a_rows, FragmentNamesOf& a_names)
 		{
-			std::map<Form, std::pair<std::string, std::vector<std::string>>> names;
+			std::size_t since = 0;
 			for (const auto& row : a_rows) {
+				if (++since % NAMES_SLICE == 0) {
+					co_yield Slices::Next{};
+				}
 				const char* script = row.fragment->objectName.c_str();
 				const char* function = row.fragment->functionName.c_str();
 				if (!script || !*script || !function || !*function) {
 					continue;
 				}
-				auto& [s, functions] = names[row.form];
+				auto& [s, functions] = a_names[row.form];
 				if (s.empty()) {
 					s = script;
 				}
@@ -507,8 +494,6 @@ namespace QuestClassifierGame
 					functions.emplace_back(function);
 				}
 			}
-			a_rows.clear();
-			return names;
 		}
 
 		constexpr Form PLAYER_REF = 0x14;
@@ -625,7 +610,7 @@ namespace QuestClassifierGame
 		}
 
 		// One scene action as the facts hold it. With its quest held.
-		std::optional<QuestFacts::SceneAction> ActionOf(RE::BGSSceneAction* a_action, std::vector<int>& a_sceneStages, const RE::TESQuest* a_quest, QuestChildren::Held& a_held)
+		std::optional<QuestFacts::SceneAction> ActionOf(RE::BGSSceneAction* a_action, const RE::TESQuest* a_quest, QuestChildren::Held& a_held)
 		{
 			using Type = RE::SCENE_ACTION_TYPE;
 			const auto type = a_action->GetActionType();
@@ -671,15 +656,8 @@ namespace QuestClassifierGame
 					break;
 				}
 			case Type::kTimer:
-				{
-					a.alias = -1;
-					static const REL::Relocation<StageOne> get{ REL::ID{ 2207018 } };  // +641660
-					AddStage(a.stages, get(a_action));
-					for (const int st : a.stages) {
-						AddStage(a_sceneStages, static_cast<std::int16_t>(st));
-					}
-					break;
-				}
+				a.alias = -1;  // the stage it sets: NoteStages
+				break;
 			default:
 				break;
 			}
@@ -726,7 +704,7 @@ namespace QuestClassifierGame
 		class Dialogue
 		{
 		public:
-			using Names = std::map<Form, std::pair<std::string, std::vector<std::string>>>;
+			using Names = FragmentNamesOf;
 
 			Dialogue(Gathered& a_g, Names a_scenes, Names a_lines) :
 				g(a_g), sceneNames(std::move(a_scenes)), infoNames(std::move(a_lines))
@@ -760,18 +738,25 @@ namespace QuestClassifierGame
 						const auto form = RE::TESForm::GetFormByID(id);
 						if (const auto scene = form ? form->As<RE::BGSScene>() : nullptr; held.Has(scene) && scene->IsInitialized()) {
 							scenes.push_back(SceneOf(*scene, quest, held));
+							NoteFile(*scene);
 						} else if (const auto topic = form ? form->As<RE::TESTopic>() : nullptr; held.Has(topic) && topic->IsInitialized()) {
 							topics.push_back(TopicOf(*topic, a_quest, held));
+							for (std::uint32_t k = 0; topic->topicInfos && k < topic->numTopicInfos; ++k) {
+								if (const auto* info = topic->topicInfos[k]) {
+									NoteFile(*info);
+								}
+							}
 						} else {
 							++a_gone;
 						}
 					}
 				}
+				std::set<std::string, QuestFacts::CaseLess> split;  // stays empty: a scene and a line have one script
 				for (auto& s : scenes) {
 					if (const auto it = sceneNames.find(s.form); it != sceneNames.end()) {
 						s.script = it->second.first;
 						s.functions = it->second.second;
-						FragmentProperties(s.form, s.script, s.properties);
+						FragmentProperties(s.form, s.script, s.properties, split);
 					}
 					for (const auto& action : s.actions) {
 						if (action.alias >= 0 && !s.speakers.contains(action.alias)) {
@@ -796,7 +781,7 @@ namespace QuestClassifierGame
 						if (const auto it = infoNames.find(i.form); it != infoNames.end()) {
 							i.script = it->second.first;
 							i.functions = it->second.second;
-							FragmentProperties(i.form, i.script, i.properties);
+							FragmentProperties(i.form, i.script, i.properties, split);
 						}
 						if (first) {
 							NoteScript(a_quest, i.script);
@@ -816,27 +801,34 @@ namespace QuestClassifierGame
 				std::size_t                   empty = 0;
 			};
 
-			// With the quest held.
+			// Whose record of it the game took: the last of its files (+3123D0 ID 2193103), as only the last that has one is loaded
+			// (+6736B0 ID 2207831, +2FA560 ID 2192572). With the quest held.
+			void NoteFile(const RE::TESForm& a_form)
+			{
+				const auto* file = a_form.GetFile(-1);
+				if (!file) {
+					g.recordOf.erase(a_form.GetFormID());
+					return;
+				}
+				g.recordOf[a_form.GetFormID()] = file;
+				if (!g.fileNames.contains(file)) {
+					g.fileNames.emplace(file, std::string{ file->filename });
+				}
+			}
+
+			// With the quest held. The stages it sets: NoteStages.
 			static QuestFacts::Scene SceneOf(RE::BGSScene& a_scene, RE::TESQuest* a_quest, QuestChildren::Held& a_held)
 			{
-				static const REL::Relocation<StagePair> sceneStages{ REL::ID{ 2206834 } };  // +6363F0
-				static const REL::Relocation<StagePair> phaseStages{ REL::ID{ 2207053 } };  // +642A00
-				QuestFacts::Scene                       s;
+				QuestFacts::Scene s;
 				s.form = a_scene.GetFormID();
 				const char* editorId = a_scene.GetFormEditorID();
 				s.editorId = editorId ? editorId : "";
 				s.quest = a_quest->GetFormID();
-				PairStages(sceneStages, &a_scene, s.stages);  // as it begins and ends
-				for (const auto phase : a_scene.phases) {
-					if (phase) {
-						PairStages(phaseStages, phase, s.stages);  // as the phase begins and ends
-					}
-				}
 				s.detailed = true;
 				s.beginsOnStart = (a_scene.flags & 1) != 0;  // FNAM's first bit (BGSScene::FLAG::kBeginOnQuestStart)
 				for (const auto action : a_scene.actions) {
 					if (action) {
-						if (auto a = ActionOf(action, s.stages, a_quest, a_held)) {
+						if (auto a = ActionOf(action, a_quest, a_held)) {
 							s.actions.push_back(std::move(*a));
 						}
 					}
@@ -847,9 +839,8 @@ namespace QuestClassifierGame
 			// With the quest held.
 			static TopicRead TopicOf(RE::TESTopic& a_topic, Form a_quest, QuestChildren::Held& a_held)
 			{
-				static const REL::Relocation<StagePair> infoStages{ REL::ID{ 2208460 } };  // +69F260
-				TopicRead                               read;
-				auto&                                   t = read.topic;
+				TopicRead read;
+				auto&     t = read.topic;
 				t.form = a_topic.GetFormID();
 				t.quest = a_quest;
 				t.type = a_topic.data.type;
@@ -864,7 +855,6 @@ namespace QuestClassifierGame
 					i.form = info->GetFormID();
 					i.topic = t.form;
 					i.quest = a_quest;
-					PairStages(infoStages, info, i.stages);  // as it begins and ends
 					if (const auto* scene = info->GetScene()) {
 						i.scene = a_held.Has(scene) ? scene->GetFormID() : NOT_TOLD;
 					}
@@ -889,9 +879,9 @@ namespace QuestClassifierGame
 			Names     infoNames;
 		};
 
-		// On the main thread: the scenes, topics and lines in memory into a_g's facts, with their fragments from the VM's tables and
-		// the stages they set from the game's. False: a fragment table kept growing and was not all copied (the scenes are
-		// then left unread, as before: a stage that starts one is unknown).
+		// On the main thread: the scenes, topics and lines in memory into a_g's facts, with their fragments from the VM's tables. The
+		// stages they set come after, from the files (NoteStages). False: a fragment table kept growing and was not all copied (the
+		// scenes are then left unread, as before: a stage that starts one is unknown).
 		// In slices, as Gather: a_read is what it returned. A quest whose scenes and lines aren't in memory, or weren't all read, is
 		// in the facts' scenesAway.
 		Slices::Work GatherDialogue(Gathered& a_g, bool& a_read)
@@ -905,9 +895,10 @@ namespace QuestClassifierGame
 			auto& system = game->fragmentSystem;
 			bool  cut = false;
 			// A scene's fragments are in the tables from its load on. One loaded after the copy would look as if it had none, so only
-			// the quests whose scenes were there both before the copy and after it are read.
+			// the quests whose scenes were there both before the copy and after it are read: the two looks and the copy in one frame,
+			// or a quest could go and come back between them. The names are made of the copy after.
 			auto here = WithChildren();
-			auto sceneNames = FragmentNames(CopyRows(
+			auto sceneRows = CopyRows(
                 system.kSceneFragmentSpinLock, [&](auto&& a_row) {
                     for (const auto& [form, fragments] : system.sceneFragments) {
                         if (const auto* s = fragments.get()) {
@@ -925,8 +916,8 @@ namespace QuestClassifierGame
                         }
                     }
                 },
-                a_g.tableLocked, cut));
-			auto infoNames = FragmentNames(CopyRows(
+                a_g.tableLocked, cut);
+			auto infoRows = CopyRows(
                 system.kTopicInfoFragmentSpinLock, [&](auto&& a_row) {
                     for (const auto& [form, fragments] : system.topicInfoFragments) {
                         if (const auto* f = fragments.get()) {
@@ -935,7 +926,7 @@ namespace QuestClassifierGame
                         }
                     }
                 },
-                a_g.tableLocked, cut));
+                a_g.tableLocked, cut);
 			if (cut) {
 				co_return;
 			}
@@ -948,6 +939,13 @@ namespace QuestClassifierGame
 				}
 			}
 			co_yield Slices::Next{};
+			FragmentNamesOf sceneNames, infoNames;
+			for (auto names = FragmentNames(std::move(sceneRows), sceneNames); names.Step();) {
+				co_yield Slices::Next{};
+			}
+			for (auto names = FragmentNames(std::move(infoRows), infoNames); names.Step();) {
+				co_yield Slices::Next{};
+			}
 			Dialogue          dialogue{ a_g, std::move(sceneNames), std::move(infoNames) };
 			ChildWalk::Result result;
 			for (auto walk = ChildWalk::Walk(dialogue, std::vector<Form>{ here.begin(), here.end() }, SLICE, result); walk.Step();) {
@@ -988,6 +986,25 @@ namespace QuestClassifierGame
 			return { bound, quests };
 		}
 
+		// Every loaded plugin's name by its load index, a light one's by 0xFE000 and up.
+		std::map<Form, std::string> PluginsByIndex()
+		{
+			std::map<Form, std::string> files;
+			if (const auto handler = RE::TESDataHandler::GetSingleton()) {
+				for (const auto* file : handler->compiledFileCollection.files) {
+					if (file) {
+						files.emplace(file->GetCompileIndex(), std::string{ file->filename });
+					}
+				}
+				for (const auto* file : handler->compiledFileCollection.smallFiles) {
+					if (file) {
+						files.emplace(0xFE000u | file->GetSmallFileCompileIndex(), std::string{ file->filename });
+					}
+				}
+			}
+			return files;
+		}
+
 		// On the main thread: every quest's facts, the factions, and which quests are to be judged.
 		// In slices, and only IDs are kept from one to the next. Quests and factions come from the files and stay, their scenes,
 		// topics and lines come and go as the game is played (QuestChildren.h). The VM's own state is another after a load, so it
@@ -1006,6 +1023,7 @@ namespace QuestClassifierGame
 				}
 			}
 			g->dev = Config::Get().devChannel;
+			g->byIndex = PluginsByIndex();
 			auto fragments = StageFragments(g->tableLocked, g->tableCut);
 			co_yield Slices::Next{};
 			for (auto dialogue = GatherDialogue(*g, g->dialogue); dialogue.Step();) {
@@ -1089,7 +1107,7 @@ namespace QuestClassifierGame
 				QuestReading::Note(sources, facts);
 				bool read = false;
 				for (const auto& s : sources.fragmentScripts) {
-					read = FragmentProperties(form, s, facts.properties) || read;
+					read = FragmentProperties(form, s, facts.properties, facts.split) || read;
 				}
 				g->fragmentProperties += read;
 				g->quests.emplace(form, std::move(info));
@@ -1137,6 +1155,33 @@ namespace QuestClassifierGame
 				});
 		}
 
+		// On a worker, after NoteTalks: the stages the scenes and lines read set, from the files the game took them from
+		// (PluginStages.h).
+		void NoteStages(Gathered& a_g)
+		{
+			if (!a_g.dialogue) {
+				return;
+			}
+			const auto                               start = Clock::now();
+			std::map<std::string, std::vector<Form>> records;
+			for (const auto& [form, file] : a_g.recordOf) {
+				records[a_g.fileNames.at(file)].push_back(form);
+			}
+			const auto result = PluginStages::Note(
+				a_g.world, records,
+				[&](Form a_form) -> std::optional<PluginDoors::Key> {
+					const bool light = (a_form >> 24) == 0xFE;
+					const auto it = a_g.byIndex.find(light ? a_form >> 12 : a_form >> 24);
+					if (it == a_g.byIndex.end()) {
+						return std::nullopt;
+					}
+					return PluginDoors::Key{ PluginDoors::Detail::Lower(it->second), light ? a_form & 0xFFF : a_form & 0xFFFFFF };
+				},
+				OpenPlugin, [](const std::string& a_plugin) { REX::WARN("QuestClassifier: {} couldn't be read to its end for the stages its scenes and lines set", a_plugin); });
+			REX::INFO("QuestClassifier: the stages of {} scenes and lines read from {} plugins' files, {} can't be told, in {} ms", result.told, records.size(), result.untold,
+				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
+		}
+
 		// On a worker: of the quests whose scenes aren't in memory, those of these plugins that have none that begins as the quest
 		// starts, by the plugin's file, are no longer unsure (World::scenesAway).
 		void NoteStarts(Gathered& a_g, const std::set<std::string>& a_plugins)
@@ -1179,7 +1224,7 @@ namespace QuestClassifierGame
 					a_g.world.doors[door.script + "." + door.property].push_back({ door.told, door.teleports, std::move(door.scripts) });
 				}
 			}
-			REX::INFO("QuestClassifier: {} door properties in {} plugins' files, {} of them told, in {} ms", doors, a_plugins.size(), told,
+			REX::INFO("QuestClassifier: {} properties in {} plugins' files hold a door or something else to activate, {} of them told, in {} ms", doors, a_plugins.size(), told,
 				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 		}
 
@@ -1260,6 +1305,7 @@ namespace QuestClassifierGame
 			const auto deadline = start + TIME_BUDGET;
 			QuestReading::Reader reader{ g.world, g.sources, { MAX_SCRIPTS, MAX_HELD } };
 			NoteTalks(g);
+			NoteStages(g);
 			for (auto& [form, info] : g.quests) {
 				info.story = !info.shared && QuestFilter::IsUntypedStory(info.untyped);
 			}
@@ -1855,18 +1901,7 @@ namespace QuestClassifierGame
 		const auto today = a_making.today;
 		const auto files = a_making.files;
 		auto plugins = LoadedPlugins();
-		if (const auto handler = RE::TESDataHandler::GetSingleton()) {
-			for (const auto* file : handler->compiledFileCollection.files) {
-				if (file) {
-					files->emplace(file->GetCompileIndex(), std::string{ file->filename });
-				}
-			}
-			for (const auto* file : handler->compiledFileCollection.smallFiles) {
-				if (file) {
-					files->emplace(0xFE000u | file->GetSmallFileCompileIndex(), std::string{ file->filename });
-				}
-			}
-		}
+		*files = g->byIndex;
 		const auto us = [](Clock::duration a_time) { return std::chrono::duration_cast<std::chrono::microseconds>(a_time).count() / 1000.0; };
 		REX::INFO("StoryShare: read {} quests on the main thread in {:.1f} ms over {} frames, {:.1f} ms in the longest; making the plan", g->quests.size(), us(a_making.took), a_making.frames,
 			us(a_making.longest));
@@ -1875,6 +1910,7 @@ namespace QuestClassifierGame
 			const auto deadline = begin + TIME_BUDGET;
 			const auto rules = ReadRules(plugins);
 			NoteTalks(*g);
+			NoteStages(*g);
 			// A story by its own content, whatever type its author filed it under: the same test, the type aside.
 			std::vector<StoryPlanner::Quest>    quests;
 			std::set<Form>                      judged;

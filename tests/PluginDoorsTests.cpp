@@ -6,10 +6,14 @@
 #include "StoryPlanner.h"
 #include "game/ModStories.h"
 
+#include <algorithm>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -97,8 +101,8 @@ TEST("plugin doors: what a script's door properties hold, through an alias and a
 	for (auto& d : PluginDoors::Find("Big.esm", From(files))) {
 		doors.emplace(d.property, d);
 	}
-	CHECK(doors.size() == 9);
-	CHECK(!doors.contains("Marker"));
+	CHECK(doors.size() == 10);
+	CHECK(doors["Marker"].told && !doors["Marker"].teleports);  // not called a door, but its record is known: activating it opens it
 	using Names = std::vector<std::string>;
 	CHECK(doors["Alias_GateDoor"].told && !doors["Alias_GateDoor"].teleports && doors["Alias_GateDoor"].scripts.empty());
 	CHECK(doors["Alias_GateDoor"].script == "QF_Doors");
@@ -117,13 +121,57 @@ TEST("plugin doors: a file that is missing, cut short or no plugin tells nothing
 	const auto whole = files["big.esm"];
 	for (std::size_t n = 0; n < whole.size(); n += 3) {
 		files["big.esm"] = whole.substr(0, n);
-		CHECK(PluginDoors::Find("Big.esm", From(files)).size() <= 9);
+		const auto doors = PluginDoors::Find("Big.esm", From(files));
+		CHECK(doors.size() <= 10);
+		CHECK(std::ranges::none_of(doors, &PluginDoors::Door::told));  // what is missing may be another reference with the tag
 	}
+	files = Doors();
+	files["fallout4.esm"].resize(files["fallout4.esm"].size() - 1);
+	CHECK(std::ranges::none_of(PluginDoors::Find("Big.esm", From(files)), &PluginDoors::Door::told));
 	files = Doors();
 	files.erase("fallout4.esm");
 	for (const auto& d : PluginDoors::Find("Big.esm", From(files))) {
 		CHECK(!d.told);  // no base is known
 	}
+}
+
+// The game reads from the disk, where a seek past the end succeeds: in memory it fails, and proves nothing of this.
+TEST("plugin files: one on disk that ends inside what is skipped, or short of a group's end, isn't whole")
+{
+	const auto path = std::filesystem::temp_directory_path() / std::format("f4mp-plugin-{:08x}{:08x}.esp", std::random_device{}(), std::random_device{}());
+	const auto last = Group("WRLD", 0, Record("WRLD", 0x01000B00, std::string(300, 'w')));
+	const auto file = HEAD + Group("QUST", 0, Record("QUST", 0x01000800, Field("EDID", "q")) + Record("DLBR", 0x01000801, std::string(200, 'b'))) + last;
+	const auto read = [&](std::size_t a_size, bool a_talks) {
+		{
+			std::ofstream out{ path, std::ios::binary | std::ios::trunc };
+			out.write(file.data(), static_cast<std::streamsize>(a_size));
+		}
+		std::ifstream in{ path, std::ios::binary };
+		return a_talks ? PluginTalks::Read(in).whole : PluginDoors::Detail::Records(in, "big.esp", { "QUST" }, { "QUST" }, [](const auto&...) {});
+	};
+	CHECK(read(file.size(), false));
+	CHECK(read(file.size(), true));
+	for (const std::size_t n : { file.size() - 1, file.size() - 299, file.size() - last.size() + 1, file.size() - last.size() - 1, file.size() - last.size() - 150, file.size() - last.size() - 224 }) {
+		CHECK(!read(n, false));  // the last: all of the first record there, the second gone with its header
+	}
+	for (const std::size_t n : { file.size() - last.size() - 1, file.size() - last.size() - 150 }) {
+		CHECK(!read(n, true));
+	}
+	// longer than one piece, with the end inside what is skipped after it
+	{
+		std::ofstream out{ path, std::ios::binary | std::ios::trunc };
+		const auto big = HEAD + Group("CELL", 0, std::string(3 << 20, 'c'));
+		out.write(big.data(), static_cast<std::streamsize>(big.size() - 5));
+	}
+	{
+		std::ifstream in{ path, std::ios::binary };
+		CHECK(!PluginDoors::Detail::Records(in, "big.esp", { "QUST" }, { "QUST" }, [](const auto&...) {}));
+		in.clear();
+		in.seekg(0);
+		CHECK(!PluginTalks::Read(in).whole);
+	}
+	std::error_code error;
+	std::filesystem::remove(path, error);
 }
 
 TEST("quest classifier: a door that only opens where it stands moves nobody; a load door, one whose script goes on, or one that can't be told does")

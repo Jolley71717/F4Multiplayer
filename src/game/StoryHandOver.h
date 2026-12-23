@@ -38,6 +38,7 @@ namespace StoryHandOver
 	// as it would have. a_unsure(quest): the plan has it, and it isn't checked here yet.
 	void Alone(Clock::time_point a_now, HandOver::PlanIs a_plan, const std::function<bool(std::uint32_t)>& a_unsure);
 
+	void Loading();     // a load begins
 	void Loaded();      // a save was loaded
 	void BeforeSave();  // no save may hold a script that waits for us
 	void Clear();       // the plan is gone: what is held goes on by itself
