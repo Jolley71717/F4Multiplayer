@@ -228,7 +228,7 @@ who sat for ten minutes is still warned and then taken along. The warning says w
 | The friend is | What happens |
 |---|---|
 | in a conversation | waits until it ends, for as long as its menu is open |
-| in a scene of another quest | waits until it ends. One that stands still for 2 minutes of play, in the same phase and with nobody speaking, holds the move no more: they are warned as for any other move, and controls it took are given back. A scene of the base game that takes their controls, or that they sit through, holds the move until it ends |
+| in a scene of another quest | waits until it ends. One that stands still for 2 minutes of play, in the same phase and with nobody speaking, holds the move no more: they are warned as for any other move, and controls it took are given back. A scene of the base game that takes their controls, or that they sit through, holds the move until it ends, and so does any scene while they ride in a vertibird |
 | in a menu, the Pip-Boy, a terminal, or loading | waits. The countdown stands still while the game is paused |
 | in a fight | goes. A mission's end takes them out of it |
 | sitting, at a workbench, or getting in or out of power armor | asked to get up. After 30 s they go all the same, since a mission's own seat is left only by the move |
