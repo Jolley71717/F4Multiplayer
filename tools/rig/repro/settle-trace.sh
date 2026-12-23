@@ -233,20 +233,14 @@ drop)
 	# The real put-down: a turn with the mouse, on until the piece is green, then Accept.
 	who=$1; h=$(field "$(ws_state "$who")" held); _held "$who" || verdict VOID "$who holds nothing"
 	b=$(dc "$who" "refinfo $h" | cut -c1-200); FROM=$(_at "$who" "$h")
-	# A copy of the other game's piece put down in another cell goes back to where it stood ("can't be moved there"), by the mod's
-	# rules (the generator 32 units from a cell border, 2026-12-23). Then it is picked up again and turned another way.
-	for turn in 400 -200 200 -600; do
-		if ! _held "$who"; then
-			_aim_round "$who" "$h" || verdict VOID "$who's $h went back where it stood and can't be picked up again: $AIMED"
-			rkey "$who" "$(_key "$who" Accept)"; sleep 1.5; _held "$who" || verdict VOID "$who's Accept on $h picked nothing up again"
-		fi
-		dc "$who" focus >/dev/null; for i in 1 2; do dc "$who" "mouse $turn 0" >/dev/null; sleep 0.6; done
-		ws_green "$who" || verdict VOID "$who's piece $h never green"
-		rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
-		_held "$who" && verdict VOID "$who's Accept put $h not down ($(ws_state "$who" | cut -c1-160))"
-		_apart "$(_at "$who" "$h")" "$FROM" 8 99999 && break
-		say "settle-trace: $who's $h stands where it stood after the put-down (turned by $turn)"
-	done
+	dc "$who" focus >/dev/null; for i in 1 2; do dc "$who" "mouse 400 0" >/dev/null; sleep 0.6; done
+	ws_green "$who" || verdict VOID "$who's piece $h never green"
+	rmark "$who" drop; rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
+	_held "$who" && verdict VOID "$who's Accept put $h not down ($(ws_state "$who" | cut -c1-160))"
+	# Never tried again when it went back: the mod's own words say why, and the plan fails here.
+	if ! _apart "$(_at "$who" "$h")" "$FROM" 8 99999; then
+		say "settle-trace: $who's $h stands where it stood after the put-down: $(rsince "$who" drop | grep -E "$h (put back|let go)" | tail -1 | cut -c1-400)"; _repro_finish; exit 1
+	fi
 	_done "$who put $h down by a real Accept; before: $b; after: $(dc "$who" "refinfo $h" | cut -c1-200)" ;;
 look)
 	# look <who> <name|ref> [label]: from where the player stands, one look at the piece's centre: the pick's whole reply and what is highlighted.
