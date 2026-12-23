@@ -3,6 +3,9 @@
 #include "game/QuestStartRules.h"
 
 #include <array>
+#include <cstddef>
+#include <cstring>
+#include <span>
 
 // Starting one chosen quest through the engine's own start (game/QuestStartRules.h): when the engine is asked, what its
 // answer means, and the check that the engine's function is the one that was read.
@@ -244,4 +247,52 @@ TEST("quest start: run-once handlers that act on this game's world are never sta
 	// The file counts: the same form ID in another file is another quest.
 	CHECK(!NotFromFriend(1, 0x004CD5));
 	CHECK(!NotFromFriend(2, 0x0423D6));
+}
+
+TEST("quest starts: the reset's mark is bit 0 of the script object's lock word, not the constructed bit at its start")
+{
+	alignas(8) std::array<std::byte, 0x30> object{};
+	const auto                             put = [&](std::size_t a_at, std::uint64_t a_word) { std::memcpy(object.data() + a_at, &a_word, sizeof(a_word)); };
+	put(0x00, 0b111);  // constructed, initialized, valid: any live script
+	CHECK(!QuestStartRules::ResetPending(object.data()));
+	put(0x18, 1);  // queued for its reset
+	CHECK(QuestStartRules::ResetPending(object.data()));
+	put(0x18, 0x00000001'40A08010);  // locked by a running script, not marked
+	CHECK(!QuestStartRules::ResetPending(object.data()));
+	put(0x18, 0x00000001'40A08011);  // locked and marked
+	CHECK(QuestStartRules::ResetPending(object.data()));
+	put(0x00, 0);
+	put(0x18, 0);
+	CHECK(!QuestStartRules::ResetPending(object.data()));
+}
+
+TEST("quest starts: a script is ready once its init event is sent and its reset is over, not as the start returns")
+{
+	using QuestStartRules::ScriptFacts;
+	using QuestStartRules::ScriptsReady;
+	ScriptFacts facts;
+	CHECK(!ScriptsReady(facts));
+	facts.running = true;
+	facts.startPending = true;
+	CHECK(!ScriptsReady(facts));  // as the start returns, and while its references are promoted: nothing marks the reset that is still to come
+	facts.startPending = false;
+	facts.resetPending = true;
+	CHECK(!ScriptsReady(facts));  // the event sent, the reset asked for
+	facts.resetPending = false;
+	CHECK(ScriptsReady(facts));
+	facts.running = false;
+	CHECK(!ScriptsReady(facts));
+}
+
+TEST("quest starts: the init event is still to come while the story teller lists the quest among its starts, whatever its stages say")
+{
+	using QuestStartRules::StartPending;
+	constexpr int                   job = 0, other = 0;  // quests: only where they are counts
+	const std::array<const int*, 2> starting{ &other, &job };
+	const std::span                 both{ starting };
+	CHECK(StartPending<const int>(both, &job, 0x8001));              // begun
+	CHECK(!StartPending<const int>(both, &job, 0x8081));             // the event sent, listed on until its scenes are there
+	CHECK(!StartPending<const int>(both.first(1), &job, 0x8001));    // done with. The other quest of the same moment is its own.
+	CHECK(StartPending<const int>(both.first(1), &other, 0x8001));
+	CHECK(!StartPending<const int>({}, &job, 0xA021));               // a run joined, or a late joiner's from their save
 }

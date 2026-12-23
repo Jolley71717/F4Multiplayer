@@ -770,6 +770,13 @@ namespace FormTranslate
 				return !m.traps.empty();  // a live one whose trap has no ID here is about nothing
 			}, plain);
 			break;
+		case MessageType::kQuestAliasDeaths:
+			// The whole list, even with none left: an alias of a quest the other side lacks is no alias there.
+			Apply<QuestAliasDeaths>(a_packet, ctx, DecodeQuestAliasDeaths, [&](QuestAliasDeaths& m) {
+				ctx.Entries(m.aliases, [&](QuestAliasKey& a_key) { return ctx.Key(a_key.quest); });
+				return true;
+			}, plain);
+			break;
 		case MessageType::kReportSpawn:
 		case MessageType::kSpawned:
 			// The spawn id is the session's own (runtime range): only what to place, and where.

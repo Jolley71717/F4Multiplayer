@@ -30,6 +30,7 @@
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
 #include "game/MirrorGait.h"
+#include "game/MirrorGear.h"
 #include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/NpcClaims.h"
@@ -262,7 +263,8 @@ namespace NpcSync
 		constexpr auto                                                SEAT_INTERVAL = 250ms;  // how often the seats of the NPCs we run are looked at (WatchSeats)
 		Clock::time_point                                             nextSeats{};
 		std::unordered_map<std::uint32_t, Protocol::NpcEquipment>      sentGear;   // owned NPCs: what was last reported
-		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> knownGear;  // mirrored NPCs: what their owner reported
+		MirrorGear::Known                                             mirrorGear;  // what we keep of the gear of the NPCs friends' games run, each by its name below
+		auto&                                                         knownGear = mirrorGear.gear;  // mirrored NPCs: what their owner reported
 		std::uint32_t                                                 gearSent = 0;
 		std::uint32_t                                                 gearApplied = 0;
 		// Mirrored NPCs whose owner's gear could not go on yet (Equipment::ReadyForItems: no 3D yet, or a new one): dressed in a later
@@ -271,12 +273,12 @@ namespace NpcSync
 		// The owner's last report of a mirrored NPC that says its rolled gear (NpcEquipment::rolledRead): our copy is dressed to
 		// it (Equipment::WearRolled, RolledGear.h), given and taken what its own roll differs in. A gun of it only taken away is
 		// dressed again at dressAgainAt (StandInGear::REGIVE_GAP). rolledBook gives up on a copy the engine keeps undoing.
-		std::unordered_map<std::uint32_t, Protocol::NpcEquipment>     knownRolled;
+		auto&                                                         knownRolled = mirrorGear.rolled;
 		std::unordered_map<std::uint32_t, Clock::time_point>          dressAgainAt;
-		RolledGear::Book                                              rolledBook;
+		auto&                                                         rolledBook = mirrorGear.dressings;
 		// What the dressings gave each copy, and found it holding of its owner's (RolledGear::Given, Matched): its own from then
 		// on, never given again (RolledGear::Rollable).
-		RolledGear::Given                                             givenBook;
+		auto&                                                         givenBook = mirrorGear.given;
 		std::uint32_t                                                 rolledDressings = 0;  // dressings that changed something
 		std::uint32_t                                                 rolledTaken = 0;
 		std::uint32_t                                                 rolledGiven = 0;
@@ -284,13 +286,18 @@ namespace NpcSync
 		std::unordered_set<std::uint32_t>                             rolledOwnSaid;
 		// What our copies of friends' companions are lent (CompanionGear.h), by wire ID: given back as we stop mirroring each
 		// (StopMirroring), so before every save and load, at the session's end and when it stops being a friend's companion (CheckLoans).
-		std::unordered_map<std::uint32_t, CompanionGear::Loan>        loans;
+		auto&                                                         loans = mirrorGear.loans;
 		std::uint32_t                                                 loanLends = 0;       // items lent
 		std::uint32_t                                                 loanGivenBack = 0;   // items given back
 		std::uint32_t                                                 loanPutAway = 0;     // items of the copies' own put away
 		std::uint32_t                                                 loansLost = 0;       // loans whose copy was gone when it ended (warned)
-		std::unordered_map<std::uint32_t, int>                        loanRedresses;       // lent copies dressed again since their last report or mirroring (CheckLoans)
+		auto&                                                         loanRedresses = mirrorGear.redresses;  // lent copies dressed again since their last report or mirroring (CheckLoans)
 		std::uint32_t                                                 loansRedressed = 0;
+		// Our reference a dressing gives to (RolledGear::Given): a copy we placed is known by its handle too.
+		UsedIds::Reference GivenTo(RE::Actor* a_actor)
+		{
+			return UsedIds::Of(a_actor->GetFormID(), a_actor->GetHandle().get_handle());
+		}
 		// A loan once given back: kept only to remember what was taken from the copy (CompanionGear::Loan::taken), for the session.
 		void KeepTakenOnly(std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
 		{
@@ -318,7 +325,7 @@ namespace NpcSync
 		// copy one Papyrus call at a time (ApplyActorMods), the call in flight told done by the VM (ModCallDone). A call not
 		// answered in MOD_CALL_WAIT lets the other copies' calls go on, but its own NPC stays in flight until it is (modCallBook).
 		constexpr auto                                     MOD_CALL_WAIT = 10s;
-		std::unordered_map<std::uint32_t, ActorMods::Work> modWork;
+		auto&                                              modWork = mirrorGear.mods;
 		struct ModCall
 		{
 			std::uint32_t     refId = 0;
@@ -331,7 +338,7 @@ namespace NpcSync
 		// is our player's change, which replaces the session's.
 		std::unordered_map<std::uint32_t, std::optional<std::vector<Protocol::ItemMod>>> runBuilds;
 		std::unordered_set<std::uint32_t> modRefusedSaid;  // NPCs a mod call couldn't be made on, said once a session each
-		std::unordered_set<std::uint32_t> modNoScript;        // NPCs seen with no Actor script object to make a mod call on (ActorMods::Work::noScript)
+		auto&                             modNoScript = mirrorGear.noScript;  // NPCs seen with no Actor script object to make a mod call on (ActorMods::Work::noScript)
 		std::unordered_set<std::uint32_t> modNoScriptRaces;   // their races, the first MOD_NO_SCRIPT_SAID of a session said
 		std::unordered_set<std::uint32_t> modScriptLateSaid;  // NPCs whose script object a later look found, said once a session each
 		constexpr std::size_t             MOD_NO_SCRIPT_SAID = 4;
@@ -345,7 +352,7 @@ namespace NpcSync
 		// (a frame of its own would be a frame of this world, in its saves), so it is said once a session for each.
 		std::unordered_set<std::uint32_t>                frameSaid;
 		std::uint32_t                                    framesNotShown = 0;  // in a frame our game lacks there: shown out of one (MirrorFrames)
-		std::unordered_map<std::uint32_t, std::uint32_t> knownFrame;          // NPC -> the frame base its owner's copy is in (0 out)
+		auto&                                            knownFrame = mirrorGear.frame;  // NPC -> the frame base its owner's copy is in (0 out)
 		// Rolls: each game rolls a leveled NPC (and its legendary chance) on its own, so owners report what theirs was
 		// rolled as and the others make theirs that roll (NpcRoll.h); a spawn's copy takes its factions too.
 		NpcRoll::Sent                                                 sentRolls;  // owned NPCs: what was last reported
@@ -1593,10 +1600,10 @@ namespace NpcSync
 				}
 				return std::nullopt;
 			}
-			auto       given = givenBook.Of(a_id, a_actor->GetFormID());
+			auto       given = givenBook.Of(a_id, GivenTo(a_actor));
 			const auto done = Equipment::WearRolled(a_actor, report->second, given);
 			if (!given.empty()) {
-				givenBook.Set(a_id, a_actor->GetFormID(), std::move(given));
+				givenBook.Set(a_id, GivenTo(a_actor), std::move(given));
 			}
 			if (!done.ready) {
 				return std::nullopt;
@@ -1790,7 +1797,7 @@ namespace NpcSync
 					it = rolledWatch.erase(it);  // gone, or no longer ours to dress: its next dressing watches it again
 					continue;
 				}
-				const auto given = givenBook.Of(id, actor->GetFormID());
+				const auto given = givenBook.Of(id, GivenTo(actor));
 				const auto differs = Equipment::RolledCheck(actor, report->second, given);
 				if (!differs) {
 					watch.undone = 0;
@@ -3161,6 +3168,9 @@ namespace NpcSync
 					continue;
 				}
 				StopMirroring(entry.refId, true);  // its runner let it go: one lying down for it stays down (CopyDown::AtLetGo)
+				if (Protocol::IsSpawnRef(entry.refId)) {
+					mirrorGear.Forget(entry.refId);  // over: its ID may name another creature next (one held in its frame copy above: ForgetSpawn)
+				}
 				continue;
 			}
 			owners[entry.refId] = entry.playerId;
@@ -3666,6 +3676,12 @@ namespace NpcSync
 		}
 	}
 
+	void ForgetSpawn(std::uint32_t a_spawnId)
+	{
+		mirrorGear.Forget(a_spawnId);
+		rolledWatch.erase(a_spawnId);
+	}
+
 	void OnRemoteDeath(std::uint32_t a_refId)
 	{
 		givenBook.Died(a_refId);
@@ -3974,7 +3990,7 @@ namespace NpcSync
 			}
 		}
 		if (const auto report = knownRolled.find(sid); sid != 0 && report != knownRolled.end()) {
-			const auto given = givenBook.Of(sid, actor->GetFormID());
+			const auto given = givenBook.Of(sid, GivenTo(actor));
 			// match: a dressing would change nothing on it now and it wears what its owner's does but where a rule says otherwise
 			// (Equipment::RolledMatch), else what differs; unloaded: it has no 3D, so it is not dressed (the rig's
 			// tools/rig/gearcmp.sh says so rather than read it as a match). A friend's companion is matched as it is lent its gear

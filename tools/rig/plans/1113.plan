@@ -1,0 +1,53 @@
+# 1113.plan: one settlement's job, got in two ways, is one shared run. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1113
+# Finch Farm's Out of the Fire (DN121, 00026340) fills its farm's workbench (0009B19D) by one of two aliases: 20 FoundWorkshop
+# (its conditions) or 22 EventWorkshop (the visit's story event). While the friend is out of the session, the host gets the job
+# by the event and the friend by the conditions. Then the friend joins, and its game must share the host's run (issue 858).
+# Set-up by console, said so: the quest reset and started in each game with the dev channel's starts, then the job handed out
+# in each by its 15, which sets its 20 (the goal) and 10. A bare start leaves it at 0. A friend's game that
+# owns Finch Farm already, or runs too many recruitment jobs, can't start it by its conditions: RIG, not a fault of the mod.
+
+title  RadiantSync: the job at Finch Farm is shared however each player got it
+pr     1113
+cell   SanctuaryExt
+restore latest
+timeline both 'RadiantSync: .*00026340'
+
+step two-ways
+need vm 'net status' 'status=joined' rejoin
+dc vm net leave
+wait 6
+dc host console resetquest 00026340 -- console set-up: no earlier run of it in either game
+dc vm console resetquest 00026340
+wait 3
+dc host radiantstart 00026340 0009B19D -- dev: standing for the host's visit to the Ironworks, whose event passes the workbench
+dc vm queststart 00026340 -- dev: standing for Preston's word, which passes none
+wait 3
+dc host aliases 00026340
+expect reply 'EventWorkshop' -- watched: which aliases hold the workbench in the host's game
+dc vm aliases 00026340
+expect reply 'FoundWorkshop' -- watched: and in the friend's
+dc host console setstage 00026340 15 -- as when Preston gives it: 20 shows its first objective, and a job is shared from there on
+dc vm console setstage 00026340 15
+wait 2
+need host 'stages 00026340' 'done\([0-9]+\)=([0-9]+,)*20(,| )' -- the host's player has the job
+need vm 'stages 00026340' 'flags=[0-9A-F]*[13579BDF] ' -- and in the friend's, each its own so far
+
+step joined
+need vm 'net status' 'status=joined' rejoin
+waitfor vm 'RadiantSync: sharing player [0-9]+.s run [0-9]+ of 00026340 .*it runs here with the same targets' 60
+expect vm none 'of 00026340 .*other targets' -- the old answer, each player's own quest
+expect host none 'of 00026340 .*other targets'
+
+# The report's outcome: what the host's game does to Jake reaches the friend's (400: he changes his mind).
+step outcome
+dc host console setstage 00026340 400 -- standing for the host's talk with Jake
+until vm 'stages 00026340' 'done\([0-9]+\)=([0-9]+,)*400(,| )' 30
+wait 2
+enduntil
+dc vm stages 00026340
+expect reply 'done\([0-9]+\)=([0-9]+,)*400(,| )' -- Jake changed his mind in the friend's game too
+
+# Not fixed here, only watched: a friend's fight can set 450 (the talk ended in a fight) before the host's 400 comes, and 400 is
+# then passed. In play the two are seconds apart in one room. Any line here says how far apart they came in this run.
+report both 'QuestSync: .*00026340 .*stage (400|450)'

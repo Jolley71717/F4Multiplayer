@@ -1,0 +1,104 @@
+# 1013.plan: the rig recipe of the pull request "Quests: a fight that was won stays won for a friend whose game starts again".
+# Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1013
+# Rotten Landfill's fight (DN119Fight 000BACBC, a place's fight, shared in every sQuests mode): its quest creates four molerats
+# (aliases Molerat01 to 04, ids 3, 22, 23 and 24, "Create Ref - Temp" of LvlMoleratDN119) as it starts. The host's game makes
+# and shares them, and they die there. Then the friend's game quits to the desktop and starts again (a fresh world), joins,
+# and comes to the landfill: its run of the quest makes four new molerats. Asserted: the server put the four aliases on the
+# session's list of the dead, the friend's game heard it as it joined, its new molerats are killed there and never shared,
+# and the host's stay dead.
+# Set-up by console or the dev channel, said so: both games to the landfill by coc (RottenLandfillExt, 0000DE18), both players
+# in god mode (dev god), the quest's stage 40 set in the host's game once its molerats are shared (its doneStage and
+# EndRespawningStageToSet: DN119FightController's respawns stop, so each alias keeps one creature), and the host's four
+# molerats killed by the console's kill in the host's game, which runs them. The friend's restart is rigops.sh restartvm (the
+# game stopped and started again, into SanctuaryExt by coc from its main menu, and joined through Steam), as a player's
+# restart and rejoin. The friend's trip back is a coc too.
+# Not asserted: a live fight's respawn in the game where the alias's creature died (shared and paired as before), the host's game
+# loading a save from before the fight (its own fight seen by no friend has its molerats alive again, for everyone), and a
+# quest that runs again (no run-once flag: never held). The unit tests hold those rules (tests/QuestAliasDeathsTests.cpp).
+
+title  Quests: a fight that was won stays won for a friend whose game starts again
+pr     1013
+cell   SanctuaryExt
+restore latest
+timeline both 'quest alias|creature from alias|whose creature died|is one the session saw die'
+
+# ---- 0. set-up ----------------------------------------------------------------------------------------------------------------------
+step set-up
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 000BACBC' 'shared' -- the session shares the landfill fight
+set HOST host 'net status' ' id=([0-9]+) '
+dc host god on
+dc vm god on
+
+# ---- 1. the fight in the host's game: its molerats shared and killed ---------------------------------------------------------------
+step fight
+coc host RottenLandfillExt -- set-up by console: the host to the landfill (the quest starts as the place loads)
+until host 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=0*[1-9A-F]' 10 -- the quest started and made its four molerats
+wait 3
+enduntil
+coc vm RottenLandfillExt -- the friend comes too
+wait 10
+until vm 'net status' 'questActors: paired=[1-9]' 10 -- a molerat paired across the games (counted in the friend's game)
+wait 3
+enduntil
+dc host console 'setstage 000BACBC 40' -- set-up: the respawns stop (doneStage 40), so each alias keeps its creature. At once: the molerats die and come back every few seconds
+wait 12 -- a respawn that was under way is done
+set M1 host 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'
+set M2 host 'aliases 000BACBC' 'Ref 22 Molerat02 [^|]*here=([0-9A-F]{8})'
+set M3 host 'aliases 000BACBC' 'Ref 23 Molerat03 [^|]*here=([0-9A-F]{8})'
+set M4 host 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=([0-9A-F]{8})'
+# one that died just before stage 40 stays dead, so the console's kill below changes nothing for it
+dc host console '$M1.kill' -- set-up: the host's game kills its molerats (the console's kill, in the game that runs them)
+dc host console '$M2.kill'
+dc host console '$M3.kill'
+dc host console '$M4.kill'
+wait 8
+need host 'combat $M1' 'dead=true' -- set-up: they died
+need host 'combat $M2' 'dead=true'
+need host 'combat $M3' 'dead=true'
+need host 'combat $M4' 'dead=true'
+expect host count 'quest 000BACBC.s creature from alias (3|22|23|24), died: the alias is on the session.s list of the dead' >= 4 -- the server put each alias on the list
+until host 'net status' 'aliasDead=[4-9]' 5 -- and all four are on it now, as none came back
+wait 2
+enduntil
+expect vm has 'Spawns: the session has [1-9][0-9]* quest alias' -- the friend's game heard the list
+
+# ---- 2. the friend's game starts again and joins: it hears the list -------------------------------------------------------------------
+step restart
+coc host SanctuaryExt -- the host leaves the landfill (nobody is there as the friend's game comes back)
+run rigops.sh restartvm SanctuaryExt -- the friend's game quits to the desktop, starts again in a fresh world and joins
+need vm 'net status' 'status=joined' rejoin
+waitfor vm 'Spawns: the session has [4-9][0-9]* quest alias\(es\) whose creature died; a creature of ours from one is killed here' 60
+dc vm 'net status'
+expect reply 'aliasDead=([4-9]|[1-9][0-9]+) aliasListed=true aliasDiedHere=0 ' -- the list came with the welcome's world state
+
+# ---- 3. the friend goes back to the landfill: its new molerats die there and are never shared ----------------------------------------
+step back
+dc vm god on
+coc vm RottenLandfillExt -- set-up by console: the friend back at the landfill (its game's run of the quest makes four new molerats)
+until vm 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=0*[1-9A-F]' 12 -- the friend's game made its molerats anew
+wait 5
+enduntil
+set V1 vm 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'
+coc host RottenLandfillExt -- the host comes too
+wait 30
+expect vm has 'our quest 000BACBC.s creature from alias (3|22|23|24), is one the session saw die: killed here, not shared' -- a new molerat was held
+expect vm has 'Spawns: killed [0-9A-F]{8}, our quest creature from an alias whose creature died in the session' -- and killed
+expect vm none 'Spawns: sharing $V1 ' -- the friend's first new molerat was never shared
+expect vm none 'Spawns: sharing [0-9A-F]{8} \(base [0-9A-F]{8}\) as [0-9A-F]{8}.*000BACBC' -- nor any of the quest's
+expect vm counter aliasHeld >= 1
+dc vm 'combat $V1'
+expect reply 'dead=true' -- the friend's new molerat lies dead in its game
+dc host 'combat $M1'
+expect reply 'dead=true' -- the host's stays dead
+dc host 'combat $M4'
+expect reply 'dead=true'
+report vm 'aliasDeaths: '
+report host 'server: spawn [0-9A-F]{8}, quest 000BACBC'
+dc host god off
+dc vm god off
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'Spawns: [0-9A-F]{8} still stands after [0-9]+ kills' -- no held kill given up on

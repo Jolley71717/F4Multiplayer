@@ -997,8 +997,8 @@ namespace RadiantRules
 	//   the refusal (90; MinRecruit02's 85): an owned settlement's happiness modifier is lowered by 10;
 	//   the success (400): an owned settlement's happiness modifier is raised by 10, another's set to 0.
 	// A friend's run is started here with no story event, so the handler never runs and it stayed false in a settlement
-	// this player owns: it is set as the handler would have, from this game's own workbench, right after the start and
-	// before the stages that came with the run are set here (their fragments run here as each is set). What else the
+	// this player owns: it is set as the handler would have, from this game's own workbench, once the start has reset the
+	// script (ScriptsOwed) and before the stages of the run are set here (their fragments run here as each is set). What else the
 	// handler sets comes from the event's own values, which this game never saw. The jobs for a settlement that is the
 	// player's already (MinRadiantOwned*, whose scripts extend this one) get the write too, and nothing reads it there.
 	// Far Harbor's two (DLC03:WorkshopRadiantOwnedScript) set it in their handler as well, and nothing reads it either:
@@ -1717,6 +1717,32 @@ namespace RadiantRules
 		std::uint32_t    ours = 0;
 	};
 
+	// The target that a quest's optional picks push into another alias as they fill, held the same in both games. Finch
+	// Farm's Out of the Fire (DN121) and Graygarden's Troubled Waters (DN151) each file two ways to their settlement's
+	// workbench, FoundWorkshop (its conditions: not owned yet, few jobs running) and EventWorkshop (the start's event, which
+	// only the quest's own change-of-location start passes), and both push it into Workshop ("Force Into Alias When
+	// Filled", read at the alias's load, +61F7E0, ID 2206440). Which of the two filled says how each game came to the job,
+	// not where it is. So such a pick that is empty in one game, and in the other holds what an alias filled by others
+	// holds in both games, is no other target. a_pick is the one that isn't empty, as this game's form.
+	template <class Resolve, class Here>
+	bool OnlyAnotherWayIn(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, const Alias& a_alias, std::uint32_t a_pick, Resolve&& a_resolve, Here&& a_here)
+	{
+		if (a_alias.fill != Fill::kSource || !a_alias.optional || a_pick == 0) {
+			return false;
+		}
+		return std::ranges::any_of(a_aliases, [&](const Alias& a_other) {
+			if (a_other.kind != a_alias.kind || a_other.fill != Fill::kByOthers || a_here(a_other.kind, a_other.id) != a_pick) {
+				return false;
+			}
+			const auto fill = FillFor(a_fills, a_other);
+			if (!fill || fill->form == 0) {
+				return false;
+			}
+			const std::optional<std::uint32_t> local = a_resolve(a_other.kind, fill->form);
+			return local && *local == a_pick;
+		});
+	}
+
 	// After the start, or for a quest that already runs here: the fills of this game (a_here(kind, alias), 0 when empty)
 	// that differ from the friend's. Only those this game can name (a fill made at runtime in each game is each game's).
 	// a_unforced: after a start, the plan's (Plan::unforced): one of them that differs while a place of the run is the
@@ -1759,7 +1785,8 @@ namespace RadiantRules
 				theirs = *local;
 			}
 			if (ours != theirs) {
-				out.push_back({ alias.id, alias.name, picked, theirs, ours });
+				const bool wayIn = (ours == 0 || theirs == 0) && OnlyAnotherWayIn(a_aliases, a_fills, alias, ours != 0 ? ours : theirs, a_resolve, a_here);
+				out.push_back({ alias.id, alias.name, picked && !wayIn, theirs, ours });
 			}
 		}
 		return out;
@@ -1812,6 +1839,78 @@ namespace RadiantRules
 		std::uint32_t serial = 0;
 
 		auto operator<=>(const Run&) const = default;
+	};
+
+	// What a friend's run of a settlement job still has to have written into this game's script (OWNED_*, INTRO_*). The
+	// engine resets the scripts of a job that can run again a moment after its start (QuestStartRules::ScriptsReady), so
+	// what was written right after the start was lost (the rig, 2026-11-16: startsOwned set, and false at every read after).
+	// Kept by quest until the script is ready. The job's stages wait meanwhile (StageLog::Wait::kScript), since their
+	// fragments read what is written here. A script that never reads ready is written all the same after SCRIPT_POLLS
+	// polls with the game running, so nothing waits for good.
+	inline constexpr std::uint32_t SCRIPT_POLLS = 20;  // 10 s of QuestSync's polls
+
+	class ScriptsOwed
+	{
+	public:
+		struct Owed
+		{
+			Run                        run;
+			bool                       owned = false;  // startsOwned too: a run started here, not one joined
+			std::uint8_t               intro = 0;      // how the job was given in its owner's game (Protocol::RadiantStart::intro)
+			std::vector<std::uint16_t> stages;         // the run's stages taken here meanwhile, set after the writes
+			std::uint32_t              polls = 0;
+		};
+
+		// The same run sent again adds to what is owed. Another run of the quest takes its place.
+		void Owe(std::uint32_t a_quest, const Run& a_run, bool a_owned, std::uint8_t a_intro, std::span<const std::uint16_t> a_stages)
+		{
+			auto& entry = owed[a_quest];
+			if (entry.run != a_run) {
+				entry = Owed{};
+				entry.run = a_run;
+			}
+			entry.owned = entry.owned || a_owned;
+			entry.intro = static_cast<std::uint8_t>(entry.intro | a_intro);
+			entry.stages.insert(entry.stages.end(), a_stages.begin(), a_stages.end());
+		}
+
+		// A stage of the run taken here while its script waits.
+		void Taken(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (const auto it = owed.find(a_quest); it != owed.end()) {
+				it->second.stages.push_back(a_stage);
+			}
+		}
+
+		[[nodiscard]] bool Waits(std::uint32_t a_quest) const { return owed.contains(a_quest); }
+
+		// One poll of the quest: what is to be written now, owed no more, or nothing yet. A paused game runs no script, so
+		// its polls don't count.
+		[[nodiscard]] std::optional<Owed> Due(std::uint32_t a_quest, bool a_ready, bool a_paused)
+		{
+			const auto it = owed.find(a_quest);
+			if (it == owed.end() || (!a_ready && (a_paused || ++it->second.polls < SCRIPT_POLLS))) {
+				return std::nullopt;
+			}
+			auto out = std::move(it->second);
+			owed.erase(it);
+			return out;
+		}
+
+		void Forget(std::uint32_t a_quest) { owed.erase(a_quest); }
+		void Clear() { owed.clear(); }
+
+		[[nodiscard]] std::vector<std::uint32_t> Quests() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& entry : owed) {
+				out.push_back(entry.first);
+			}
+			return out;
+		}
+
+	private:
+		std::map<std::uint32_t, Owed> owed;
 	};
 
 	// What this game knows of a run of the family at the trigger of a friend's new run (RadiantSync's TriggerClash), read

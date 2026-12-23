@@ -3240,6 +3240,12 @@ namespace RemotePlayers
 		return a_id != 0 && players.contains(a_id);
 	}
 
+	bool Up(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && !it->second.downed && it->second.health > 0;
+	}
+
 	std::string NameOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);

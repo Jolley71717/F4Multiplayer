@@ -7,6 +7,8 @@
 //           [--shoot-rate N]  (shots a second, at most 30, the sends a second; default 2)
 //           [--shoot-mods HEX,HEX]  (the mods on that gun, a legendary one among them)
 //           [--shoot-in 1]  (it faces the middle of its circle, where the lane has the player stand, and shoots at them)
+//           [--hit-spawn SHARE:N]  (each of its next N shots reports that share of its health off the first NPC another game
+//           made at runtime and shares, as a game whose player hit it does)
 //           [--status-health PERCENT] [--ping 1] [--xp N]  [--time HOUR --weather HEX [--time-step HOURS]]  (health in the status sent after joining, an "over here", a kill XP report)
 //           [--quest QUESTHEX:STAGE [--quest QUESTHEX:STAGE ...] [--quest-gap SECONDS]]  (reports these quest stages once
 //                               welcomed, in this order, 5 seconds or the gap apart; QuestArgs.h)
@@ -171,6 +173,10 @@ int main(int argc, char* argv[])
 	double        shootRate = 2.0;  // ... this many times a second
 	std::vector<Protocol::ItemMod> shootMods;  // ... with these mods on it
 	bool          shootIn = false;  // ... facing the middle of its circle
+	float         hitShare = 0.0f;  // --hit-spawn: this share of its health off the first NPC the session shares as made at runtime, ...
+	std::uint32_t hitsLeft = 0;     // ... with each of the next so many shots
+	std::uint32_t hitSeq = 0;
+	std::uint32_t hitRef = 0;       // that NPC
 	int           statusHealth = 100;
 	bool          statusDowned = false;
 	bool          statusOpening = false;  // status says the bot hasn't left Vault 111 yet
@@ -180,6 +186,8 @@ int main(int argc, char* argv[])
 	std::uint32_t markerRef = 0;
 	std::uint64_t voiceBytes = 0;
 	std::uint32_t reviveTarget = 0;
+	bool          reviveSent = false;
+	constexpr std::uint32_t REVIVE_AFTER = 30;  // states sent first (1 s): the server refuses a help-up from a player it has no place for
 	bool          sendPing = false;
 	float         xpGain = 0.0f;
 	std::uint32_t questDone = 0;
@@ -353,6 +361,9 @@ int main(int argc, char* argv[])
 				shootMods.push_back({ .mod = mod, .index = 0, .rank = 1 });
 				at = end + 1;
 			}
+		} else if (key == "--hit-spawn") {
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), hitShare) && hitShare > 0.0f && hitShare <= 1.0f && ParseNumber(value.substr(colon + 1), hitsLeft);
 		} else if (key == "--shoot-in") {
 			shootIn = value == "1";
 		} else if (key == "--shoot-rate") {
@@ -560,9 +571,6 @@ int main(int argc, char* argv[])
 								climbStatus = { 0, 0x0001F228, cell, static_cast<std::uint8_t>(statusHealth), 7 };
 								climbSteps = ClimbArgs::Script(*climb);
 								climbFrom = climbStatusAt = climbFrameAt = Clock::now();
-							}
-							if (reviveTarget) {
-								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
 							}
 							if (sendPing) {
 								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
@@ -803,6 +811,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kSpawned:
 						if (const auto msg = Protocol::DecodeSpawn(data)) {
 							std::cout << std::format("spawned: player {} ref {:08X} base {:08X}", msg->playerId, msg->refId, msg->base) << std::endl;
+							if (!hitRef) {
+								hitRef = msg->refId;
+							}
 						}
 						break;
 					case Protocol::MessageType::kFrameKit:
@@ -1062,6 +1073,11 @@ int main(int argc, char* argv[])
 					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
 				}
 			}
+			if (reviveTarget && !reviveSent && sequence >= REVIVE_AFTER) {
+				reviveSent = true;
+				Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+				std::cout << "helped up player " << reviveTarget << std::endl;
+			}
 			// --climb: by the frame, which faces north at --x + 150
 			if (climb) {
 				const auto place = ClimbArgs::Where(*climb, std::chrono::duration_cast<ClimbArgs::Ms>(now - climbFrom));
@@ -1092,6 +1108,14 @@ int main(int argc, char* argv[])
 			}
 			if (shoot) {
 				Net::Send(peer, Protocol::Encode(Protocol::Shot{ 0, ownRef }, Protocol::MessageType::kReportShot), false);
+				if (hitRef && hitsLeft) {
+					// As a game whose player hit its copy of the NPC: a numbered damage, for the game that runs it to take off.
+					--hitsLeft;
+					Net::Send(peer, Protocol::Encode(Protocol::ActorHealth{ .refId = hitRef, .health = hitShare, .seq = ++hitSeq }, Protocol::MessageType::kReportDamage), true);
+					if (!hitsLeft) {
+						std::cout << "hits: all " << hitSeq << " on " << std::hex << hitRef << std::dec << " reported" << std::endl;
+					}
+				}
 			}
 			if (flood != Flood::kNone && floodSent < floodCount) {
 				if (flood == Flood::kClaims) {
