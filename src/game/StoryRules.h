@@ -102,7 +102,9 @@ namespace StoryRules
 		bool loading = false;
 		bool down = false;
 		bool memory = false;
-		bool talking = false;
+		bool talking = false;  // the conversation menu is open
+		bool scene = false;    // in a scene of another quest
+		bool hangs = false;    // ... that stands still (SceneHang.h), and so holds nothing by itself
 		bool seated = false;
 		bool menu = false;
 	};
@@ -111,16 +113,48 @@ namespace StoryRules
 	constexpr Hold HoldOf(const Here& a_here)
 	{
 		// clang-format off
-		return a_here.opening ? Hold::kOpening
-		     : a_here.loading ? Hold::kLoading
-		     : a_here.down    ? Hold::kDown
-		     : a_here.memory  ? Hold::kMemory
-		     : a_here.talking ? Hold::kTalking
-		     : a_here.seated  ? Hold::kSeated
-		     : a_here.menu    ? Hold::kMenu
-		                      : Hold::kNone;
+		return a_here.opening                ? Hold::kOpening
+		     : a_here.loading                ? Hold::kLoading
+		     : a_here.down                   ? Hold::kDown
+		     : a_here.memory                 ? Hold::kMemory
+		     : a_here.talking                ? Hold::kTalking
+		     : a_here.scene && !a_here.hangs ? Hold::kTalking
+		     : a_here.seated                 ? Hold::kSeated
+		     : a_here.menu                   ? Hold::kMenu
+		                                     : Hold::kNone;
 		// clang-format on
 	}
+
+	// Whose game makes the session's plan: the host's, or where none hosts the one the server asked, until another plan comes.
+	class Maker
+	{
+	public:
+		// The server's question. False: there is a host, and it is them.
+		bool Asked(bool a_hosting)
+		{
+			if (a_hosting) {
+				return false;
+			}
+			_asked = true;
+			_sent = false;
+			return true;
+		}
+		// A plan comes from the server, which sends nobody their own as they make it. So one we were asked for, and took too long
+		// over, wasn't taken: from here on this game goes by the other's like everyone. False: ours is the host's.
+		bool Hears(bool a_hosting)
+		{
+			if (!a_hosting) {
+				_asked = false;
+			}
+			return !a_hosting;
+		}
+		bool Makes() const { return _asked; }
+		bool Sent() const { return _sent; }
+		void Send() { _sent = true; }
+
+	private:
+		bool _asked = false, _sent = false;
+	};
 
 	// A seat holds a move for a while only: the mission's own (a vertibird's) is left only by the move.
 	class Seat
@@ -141,6 +175,109 @@ namespace StoryRules
 	private:
 		Clock::time_point _since{}, _asked{};
 	};
+
+	// ---- a stage lower than the one the quest is at -------------------------------------------------------------------
+
+	// What becomes of a friend's stage that is lower than this game's own by number. News only where the plan has a goal of it
+	// (StoryGoal) that is open here; whoever did it, and whether live or caught up on.
+	enum class Lower : std::uint8_t
+	{
+		kCounted,     // news: one of several goals of one count or check, open here
+		kHarmless,    // news: its objective is open here, and its script does no harm late
+		kOwnOrder,    // news: its objective is open here, and the quest shows it only at a higher stage, so it comes late in every game
+		kClosed,      // passed: this game settled that goal of a count its own way, even if the friend did it after a higher stage
+		kPassed,      // passed: a stage that does no harm late, its objective not open here
+		kNoGoal,      // passed: no goal the plan could tell, or one whose script may take something, move somebody or end the quest
+		kNotRunning,  // passed: the quest doesn't run here
+	};
+
+	inline bool IsNews(Lower a_lower) { return a_lower == Lower::kCounted || a_lower == Lower::kHarmless || a_lower == Lower::kOwnOrder; }
+
+	inline std::string_view Why(Lower a_lower)
+	{
+		switch (a_lower) {
+		case Lower::kCounted:
+			return "one of several goals that can be done in any order, and open here";
+		case Lower::kHarmless:
+			return "its objective is open here, and its script does no harm late";
+		case Lower::kOwnOrder:
+			return "its objective is open here, and the quest itself shows it only after a higher stage";
+		case Lower::kClosed:
+			return "its goal is settled here already";
+		case Lower::kPassed:
+			return "its objective isn't open here";
+		case Lower::kNoGoal:
+			return "no goal of its own is known, or its script may do harm late";
+		case Lower::kNotRunning:
+			return "the quest doesn't run here";
+		}
+		return "";
+	}
+
+	// a_current: the stage the quest is at here. a_state(objective): its state here (0 not shown, 1 shown, above that done or
+	// failed); a_done(stage): done here. A goal with no objective of its own is open until the stage all of them lead to is done,
+	// or the quest is past that by another way.
+	template <class State, class Done>
+	Lower JudgeLower(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage, bool a_running, std::uint16_t a_current, State&& a_state, Done&& a_done)
+	{
+		if (!a_running) {
+			return Lower::kNotRunning;
+		}
+		auto passed = Lower::kNoGoal;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			const auto state = goal.objective == Protocol::StoryGoal::kNone ? (a_done(goal.next) || a_current >= goal.next ? 2 : 1) : static_cast<int>(a_state(goal.objective));
+			const bool ownOrder = goal.objective != Protocol::StoryGoal::kNone && goal.next != Protocol::StoryGoal::kNone;
+			if (state == 1 && ownOrder) {
+				if (a_current <= goal.next) {
+					return Lower::kOwnOrder;
+				}
+				passed = Lower::kPassed;  // further on than its own order ever has it
+				continue;
+			}
+			if (state == 1) {
+				return goal.counted ? Lower::kCounted : Lower::kHarmless;
+			}
+			passed = goal.counted && state > 1 ? Lower::kClosed : Lower::kPassed;
+		}
+		return passed;
+	}
+
+	// The stages a goal late by its quest's own order comes after (StoryGoal::after): none for any other stage. While one of
+	// them waits here or its script runs, the goal waits too, though its number is the lowest (StageLog::Queue).
+	inline std::vector<std::uint16_t> ComesAfter(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		std::vector<std::uint16_t> after;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			for (const auto stage : goal.after) {
+				if (const auto at = std::ranges::lower_bound(after, stage); at == after.end() || *at != stage) {
+					after.insert(at, stage);
+				}
+			}
+		}
+		return after;
+	}
+
+	// The highest stage its quest may be at for such a goal to count (StoryGoal::next), of all the objectives it closes. None for
+	// any other stage. While the goal waits for a script no stage above it is set (StageLog::Queue).
+	inline std::optional<std::uint16_t> LateUntil(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		std::optional<std::uint16_t> until;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			if (!goal.after.empty()) {
+				until = (std::max)(until.value_or(0), goal.next);
+			}
+		}
+		return until;
+	}
+
+	// Whether a friend's lower stage is set for having been played after a higher one, by the order they reported them
+	// (StageLog::PlayedBack). a_story: the verdict above for a mod's story, which goes by that alone: a friend who loads an older
+	// save plays its lower stages again, and nobody has looked at those as at the game's own quests. a_closedGoal: one of the
+	// game's own quests' goals that is closed here (StageRules::IsClosedGoal).
+	inline bool TakesPlayedBack(std::optional<Lower> a_story, bool a_playedAfter, bool a_closedGoal)
+	{
+		return !a_story && a_playedAfter && !a_closedGoal;
+	}
 
 	// ---- a stage -----------------------------------------------------------------------------------------------------
 
@@ -176,6 +313,12 @@ namespace StoryRules
 			if (s != a_stage) {
 				add(s, false);
 			}
+		}
+		if ((a_quest.flags & Protocol::StoryQuest::kOwn) != 0 && !std::ranges::binary_search(a_quest.stages, a_stage, {}, &StoryStage::stage)) {
+			if (!care) {
+				care = StoryStage{ .stage = a_stage };
+			}
+			care->flags |= StoryStage::kOwnChoice;
 		}
 		return care;
 	}
@@ -234,6 +377,82 @@ namespace StoryRules
 		std::map<std::uint64_t, Live> stages;
 	};
 
+	enum class Verdict : std::uint8_t
+	{
+		kSet,         // with its script
+		kSetStaying,  // with its script, but its calls that move the player or take their controls or screen are left out
+		kWarn,        // say it, and judge again
+		kWaits,       // its quest waits
+		kHostileWaits,
+		kDoerWaits,   // the doer's own move is still to come
+		kMark,        // done without its script
+		kOwn,         // never set here
+	};
+
+	// The stages that move the players and wait here, in the order they came: one with a shorter warning, or one that isn't in
+	// anybody's way, doesn't go before an earlier one that only waits for its warning to run out. One that is held by something else
+	// lets the later ones by: they may be what ends it (a scene of theirs).
+	class Turns
+	{
+	public:
+		struct Turned
+		{
+			Verdict verdict = Verdict::kSet;
+			bool    turnWaits = false;  // it could be set, but an earlier one goes first
+			bool    leaves = false;     // it is set with its move: only now does the player leave the scene they are in (SceneHang.h)
+		};
+
+		// StoryRules::Judge, and the stage's turn among those that move the players.
+		Turned Judge(std::uint64_t a_key, const Protocol::StoryStage& a_stage, const Situation& a_now, Clock::time_point a_at);
+
+		static constexpr seconds GAP{ 2 };        // after one went: its script has to make its move, and the load it leads to holds the next
+		static constexpr seconds FORGOTTEN{ 3 };  // not judged for this long: no longer waiting
+
+		// It was judged, and waits. a_held: for something in the way, not for its warning.
+		void Waits(std::uint64_t a_key, bool a_held, Clock::time_point a_now)
+		{
+			Forget(a_now);
+			const auto it = std::ranges::find(_waiting, a_key, &Waiting::key);
+			if (it == _waiting.end()) {
+				_waiting.push_back({ a_key, a_held, a_now });
+			} else {
+				it->held = a_held;
+				it->asked = a_now;
+			}
+		}
+		bool Due(std::uint64_t a_key, Clock::time_point a_now)
+		{
+			Forget(a_now);
+			if (_went && a_now - *_went < GAP) {
+				return false;
+			}
+			const auto it = std::ranges::find(_waiting, a_key, &Waiting::key);
+			return std::ranges::none_of(_waiting.begin(), it, [](const Waiting& w) { return !w.held; });
+		}
+		void Went(std::uint64_t a_key, Clock::time_point a_now)
+		{
+			std::erase_if(_waiting, [&](const Waiting& w) { return w.key == a_key; });
+			_went = a_now;
+		}
+		void Clear() { *this = {}; }
+
+	private:
+		struct Waiting
+		{
+			std::uint64_t     key = 0;
+			bool              held = false;
+			Clock::time_point asked{};
+		};
+
+		void Forget(Clock::time_point a_now)
+		{
+			std::erase_if(_waiting, [&](const Waiting& w) { return a_now - w.asked >= FORGOTTEN; });
+		}
+
+		std::vector<Waiting>             _waiting;
+		std::optional<Clock::time_point> _went;
+	};
+
 	// The quests with a stage that couldn't be read in full, set here in a catch-up: told in one line for all of it, once no new
 	// one has come for a while. The log names each stage.
 	class Unread
@@ -266,18 +485,6 @@ namespace StoryRules
 		std::optional<Clock::time_point> first;
 		Clock::time_point                last{};
 		bool                             told = false;
-	};
-
-	enum class Verdict : std::uint8_t
-	{
-		kSet,         // with its script
-		kSetStaying,  // with its script, but its calls that move the player or take their controls or screen are left out
-		kWarn,        // say it, and judge again
-		kWaits,       // its quest waits
-		kHostileWaits,
-		kDoerWaits,   // the doer's own move is still to come
-		kMark,        // done without its script
-		kOwn,         // never set here
 	};
 
 	inline Clock::duration WarningFor(const Protocol::StoryStage& a_stage, bool a_nearDoer)
@@ -333,6 +540,25 @@ namespace StoryRules
 			return Verdict::kSetStaying;
 		}
 		return Verdict::kSet;
+	}
+
+	inline Turns::Turned Turns::Judge(std::uint64_t a_key, const Protocol::StoryStage& a_stage, const Situation& a_now, Clock::time_point a_at)
+	{
+		const auto verdict = StoryRules::Judge(a_stage, a_now);
+		if ((a_stage.flags & Protocol::StoryStage::kMoves) == 0) {
+			return { verdict };
+		}
+		if (verdict == Verdict::kWarn || verdict == Verdict::kWaits) {
+			Waits(a_key, a_now.hold != Hold::kNone, a_at);
+		} else if (verdict == Verdict::kSet) {
+			if (!Due(a_key, a_at)) {
+				Waits(a_key, false, a_at);
+				return { verdict, true };
+			}
+			Went(a_key, a_at);
+			return { verdict, false, true };
+		}
+		return { verdict };
 	}
 
 	// ---- a move of a scene's or a line's, in the game of the player it took ------------------------------------------
@@ -501,6 +727,7 @@ namespace StoryRules
 			_last = a_now;
 			_lost = false;
 			_said = Hold::kNone;
+			_talked = false;
 			if (!warned) {
 				_goesAfter = a_now + seconds{ a_warn };
 			}
@@ -537,6 +764,7 @@ namespace StoryRules
 			if (a_now < _goesAfter) {
 				return {};
 			}
+			_talked = _talked || a_hold == Hold::kTalking;
 			if (a_hold != Hold::kNone) {
 				// never given up: what is in the way ends some time
 				const bool fresh = a_hold != Hold::kLoading && std::exchange(_said, a_hold) != a_hold;
@@ -548,7 +776,20 @@ namespace StoryRules
 			return { Do::kGo, Hold::kNone, *std::exchange(_move, std::nullopt) };
 		}
 
+		// The scene it waited for goes on without this player (SceneHang.h): true, they are warned anew, for they had no word that it
+		// would. A conversation that ends is word enough.
+		bool LetGo(std::uint8_t a_warn, Clock::time_point a_now)
+		{
+			if (!_move || _lost || !std::exchange(_talked, false)) {
+				return false;
+			}
+			_goesAfter = a_now + seconds{ a_warn };
+			_said = Hold::kNone;
+			return true;
+		}
+
 		bool Pending() const { return _move.has_value(); }
+		std::uint32_t Player() const { return _move ? _move->playerId : 0; }
 		void Clear()
 		{
 			_move.reset();
@@ -557,6 +798,7 @@ namespace StoryRules
 			_others.clear();
 			_goneAt.reset();
 			_lost = false;
+			_talked = false;
 		}
 
 	private:
@@ -579,6 +821,7 @@ namespace StoryRules
 		std::optional<Clock::time_point>           _goneAt;
 		Clock::duration                            _played{};
 		Hold                                       _said = Hold::kNone;
+		bool                                       _talked = false;  // it waited for a scene or a conversation
 		bool                                       _lost = false;
 	};
 

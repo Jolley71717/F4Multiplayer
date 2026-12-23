@@ -55,6 +55,20 @@ namespace QuestReading
 		}
 	}
 
+	void Hold(QuestFacts::ByName<std::vector<Form>>& a_properties, std::set<std::string, QuestFacts::CaseLess>& a_split, std::string_view a_name, std::vector<Form> a_forms)
+	{
+		if (a_forms.empty() || a_split.contains(std::string{ a_name })) {
+			return;
+		}
+		const auto it = a_properties.find(a_name);
+		if (it == a_properties.end()) {
+			a_properties.emplace(a_name, std::move(a_forms));
+		} else if (it->second != a_forms) {
+			a_split.insert(it->first);
+			a_properties.erase(it);
+		}
+	}
+
 	Reader::Reader(QuestFacts::World& a_world, const std::map<Form, Sources>& a_sources, Limits a_limits) :
 		_world(a_world),
 		_sources(a_sources),

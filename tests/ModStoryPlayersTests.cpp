@@ -676,14 +676,29 @@ TEST("mod stories: the host's plan sent again tells no stage a second time, but 
 		}
 		return n;
 	};
+	const auto again = [&](std::uint32_t a_from) {
+		for (std::uint32_t plan = a_from; plan < a_from + 5; ++plan) {
+			Plan(f, HOST, plan);
+		}
+		Sync(f, HOST);
+	};
+	// Set while the plan was whole, so it went out as a stage and not yet with a plan: that is once, and then never again.
 	Plan(f, HOST, 2);
 	Sync(f, HOST);
-	const auto first = told(BOB);
-	for (std::uint32_t plan = 3; plan < 8; ++plan) {
-		Plan(f, HOST, plan);
-	}
+	CHECK(told(BOB) == 1);
+	again(3);
+	CHECK(told(BOB) == 0);
+	// Carol comes between a plan's quest and its end: the stages she got as she came were before it, so she is told as it is whole.
+	f.fake->Deliver(HOST, Protocol::Encode(StoryQuest{ 8, 0, 1, MAIN, 7 }, MT::kReportStoryPlan));
 	Sync(f, HOST);
-	CHECK(first <= 1 && told(BOB) == 0);
+	JoinWithMod(f, CAROL, "Carol");
+	Clear(f, { HOST, BOB, CAROL });
+	f.fake->Deliver(HOST, Protocol::Encode(StoryQuest{ 8, 1, 1 }, MT::kReportStoryPlan));
+	Sync(f, HOST);
+	CHECK(told(CAROL) == 1);
+	Clear(f, { BOB });
+	again(9);
+	CHECK(told(BOB) == 0 && told(CAROL) == 0);
 }
 
 TEST("mod stories, a dedicated server: one plan an ask, no more of it relayed, and a new one is made once everyone had left")
@@ -731,15 +746,22 @@ TEST("mod stories, a dedicated server: the first who offers makes the plan, it s
 	Sync(f, HOST);
 	CHECK(!asked(HOST));
 
-	// Bob goes before he has sent it: the next is asked.
+	// Bob goes with half of it sent: the next is asked, whose plan has the same number by her own count and another by the server's.
+	f.fake->Deliver(BOB, Protocol::Encode(StoryQuest{ 1, 0, 2, SIDE }, MT::kReportStoryPlan));
+	Sync(f, BOB);
+	const auto half = Plans(Received(f, HOST));
+	REQUIRE(half.size() == 1);
 	f.fake->Drop(BOB);
 	REQUIRE(f.fake->WaitFor(HOST, Type(MT::kStoryAsk)));
 	Plan(f, HOST);
 	Sync(f, HOST);
+	CHECK(Plans(Received(f, HOST)).empty());  // nobody is sent their own
 
 	// She goes too, and her plan stays for whoever comes.
 	const auto carol = JoinWithMod(f, CAROL, "Carol");
-	CHECK(carol != 0 && WholePlan(Plans(Received(f, CAROL))));
+	const auto hers = Plans(Received(f, CAROL));
+	CHECK(carol != 0 && WholePlan(hers));
+	CHECK(std::ranges::all_of(hers, [&](const StoryQuest& q) { return q.plan > half[0].plan; }));
 	f.fake->Drop(HOST);
 	JoinWithMod(f, BOB, "Bob");
 	CHECK(WholePlan(Plans(Received(f, BOB))));

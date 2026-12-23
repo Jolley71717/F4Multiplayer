@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/UnlinkedPiece.h"
 #include "game/WorkshopMove.h"
 #include "game/WorkshopPower.h"
 
@@ -813,14 +814,19 @@ namespace SharedWorkshop
 		kScripted,        // a script is on it and the report is not the host's of its settlement's piece: left standing
 	};
 
-	// a_hostsPiece: the report is the host's game's, the rule hands pieces over, and our reference is linked to the
-	// workbench the report names. a_canStore is asked only for such a piece.
-	[[nodiscard]] constexpr WorldScrapped OnWorldScrapped(bool a_hostsPiece, bool a_canScrap, bool a_canStore, bool a_scripted)
+	// a_hostsReport: the report is the host's game's, and the rule hands pieces over. Its settlement's own piece is one
+	// linked here to the workbench the report names; a_canStore is asked only for such a piece. One loose here (the dog
+	// house: UnlinkedPiece.h) is junk, switched off, unless a script is on it: then the host's word takes it out in full too.
+	[[nodiscard]] constexpr WorldScrapped OnWorldScrapped(bool a_hostsReport, UnlinkedPiece::Link a_link, bool a_canScrap, bool a_canStore, bool a_scripted)
 	{
-		if (!a_canScrap && !(a_hostsPiece && a_canStore)) {
+		const bool hostsPiece = a_hostsReport && a_link == UnlinkedPiece::Link::kThisBench;
+		if (!a_canScrap && !(hostsPiece && a_canStore)) {
 			return WorldScrapped::kNotScrappable;
 		}
-		if (a_hostsPiece) {
+		if (hostsPiece) {
+			return WorldScrapped::kTakeOut;
+		}
+		if (a_scripted && a_hostsReport && a_link == UnlinkedPiece::Link::kNone) {
 			return WorldScrapped::kTakeOut;
 		}
 		return a_scripted ? WorldScrapped::kScripted : WorldScrapped::kSwitchOff;

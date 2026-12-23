@@ -111,6 +111,8 @@ namespace StoryPlanner
 		// A record of a loaded plugin by its ID there, whether or not the game has read it: a scene's comes with its quest
 		std::function<std::optional<Form>(std::string_view, std::uint32_t)> formOf;
 		std::function<std::set<Form>(Form, std::uint16_t)>                  starts;  // the other quests a stage starts or sets (Classifier::Starts)
+		// a_dropped: those that close an objective and are no goal, a_harms: what a goal of a count does besides, for the log
+		std::function<std::vector<QuestClassifier::Goal>(Form, const std::vector<int>&, std::vector<QuestClassifier::NoGoal>& a_dropped, std::vector<QuestClassifier::NoGoal>& a_harms)> goals;  // of these stages (Classifier::Goals)
 	};
 
 	struct Plan
@@ -304,11 +306,25 @@ namespace StoryPlanner
 			std::ranges::sort(stages);
 			stages.erase(std::ranges::unique(stages).begin(), stages.end());
 			const auto file = over ? StageRules::FileOf(quest.plugin) : std::nullopt;
+			if (over && sharing && sharing->word != Word::kShare) {
+				if (const auto why = file ? OverRows::NoOwn(*file, quest.local, std::nullopt) : std::string_view{}; !why.empty()) {
+					note(std::format("{}: {} left out: {}", name, Said(*sharing, *rules.From(sharing)), why));
+				} else {
+					out.flags |= Protocol::StoryQuest::kOwn;
+					note(std::format("{} is each player's own by {}", name, Said(*sharing, *rules.From(sharing))));
+				}
+			}
 			std::size_t unlisted = 0;
 			for (const auto stage : stages) {
 				Protocol::StoryStage s;
 				s.stage = stage;
-				const auto counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
+				auto       counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
+				if (const auto* r = Of(counting, Group::kSharing); over && r && r->part.kind == PartKind::kAll) {
+					if (out.flags & Protocol::StoryQuest::kOwn) {
+						continue;  // set in nobody else's game, whatever else is said of it
+					}
+					std::erase(counting, r);  // shared already, or left out above: nothing to say of a stage, and it lifts nothing of our rows
+				}
 				const auto said = [&](const Rule& r) { return std::format("{} stage {}: {}", name, stage, Said(r, *rules.From(&r))); };
 				const auto* row = file ? StageRules::Find(*file, quest.local, stage) : nullptr;
 				if (over) {
@@ -321,6 +337,10 @@ namespace StoryPlanner
 						if (std::ranges::any_of(counting, [](const Rule* r) { return r->part.kind == PartKind::kStages; })) {  // a rule on the whole quest leaves it out unsaid
 							note(std::format("{} left out: {}", said(*counting.front()), why));
 						}
+						continue;
+					}
+					if (const auto why = share && !lifts && file ? OverRows::NoOwn(*file, quest.local, stage) : std::string_view{}; !why.empty()) {
+						note(std::format("{} left out: {}", said(*share), why));
 						continue;
 					}
 					if (row && (row->flags & (StageRules::kPays | StageRules::kStory))) {
@@ -413,6 +433,67 @@ namespace StoryPlanner
 				note(std::format("{}: {} stages that need care are more than a plan holds ({}), so nobody is warned of the last {}", name, out.stages.size() + unlisted, Protocol::MAX_STORY_STAGES, unlisted));
 			}
 
+			if (a_in.goals && !over) {
+				std::set<int> counted, harmless, ownOrder;
+				std::size_t   afterAll = 0;
+				std::vector<QuestClassifier::NoGoal> dropped, harms;
+				for (const auto& goal : a_in.goals(quest.form, std::vector<int>{ stages.begin(), stages.end() }, dropped, harms)) {
+					// neither fits a plan's 16 bits: left out, never cut to another's number
+					if (goal.objective >= Protocol::StoryGoal::kNone || goal.next >= Protocol::StoryGoal::kNone || (goal.objective < 0 && goal.next < 0)) {
+						note(std::format("{} stage {} closes objective {}, a number no plan holds: it is no goal", name, goal.stage, goal.objective));
+						continue;
+					}
+					const auto care = std::ranges::find(out.stages, static_cast<std::uint16_t>(goal.stage), &Protocol::StoryStage::stage);
+					// what a rules file says of the stage comes before what the walk found of it
+					if (care != out.stages.end() && (care->flags & (goal.rule == QuestClassifier::GoalRule::kHarmless ? ~std::uint8_t{ 0 } : Protocol::StoryStage::kOwnChoice))) {
+						continue;
+					}
+					if (out.goals.size() == Protocol::MAX_STORY_GOALS) {
+						note(std::format("{}: more goals than a plan holds ({}): the rest count as passed once a higher stage is done", name, Protocol::MAX_STORY_GOALS));
+						break;
+					}
+					if (goal.after.size() > 0xFF || afterAll + goal.after.size() > Protocol::MAX_STORY_AFTER || (!goal.after.empty() && goal.after.back() >= Protocol::StoryGoal::kNone)) {
+						note(std::format("{} stage {} comes after {} stages, more than a plan holds: a friend's counts as passed once a higher one is done", name, goal.stage, goal.after.size()));
+						continue;
+					}
+					afterAll += goal.after.size();
+					const bool counts = goal.rule == QuestClassifier::GoalRule::kCounted;
+					out.goals.push_back({ static_cast<std::uint16_t>(goal.stage), goal.objective < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.objective),
+						goal.next < 0 ? Protocol::StoryGoal::kNone : static_cast<std::uint16_t>(goal.next), counts, { goal.after.begin(), goal.after.end() } });
+					(counts ? counted : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? ownOrder : harmless).insert(goal.stage);
+				}
+				const auto listed = [](const std::vector<QuestClassifier::NoGoal>& a_list) {
+					std::string text;
+					for (const auto& [stage, why] : a_list) {
+						text += std::format("{}{} ({})", text.empty() ? "" : ", ", stage, why);
+					}
+					return text;
+				};
+				if (!dropped.empty()) {
+					note(std::format("{}: stages that close an objective and may do more late, so a friend's is passed once a higher one is done here: {}", name, listed(dropped)));
+				}
+				if (!harms.empty()) {
+					note(std::format("{}: goals of a count that do more than count: {}", name, listed(harms)));
+				}
+				if (!counted.empty()) {
+					std::string list;
+					for (const int stage : counted) {
+						list += std::format("{}{}", list.empty() ? "" : ", ", stage);
+					}
+					note(std::format("{}: stages {} are goals of one count or check, done in any order", name, list));
+				}
+				if (!ownOrder.empty()) {
+					std::string list;
+					for (const int stage : ownOrder) {
+						list += std::format("{}{}", list.empty() ? "" : ", ", stage);
+					}
+					note(std::format("{}: stages {} close an objective that the quest shows only after a higher stage, so a friend's counts while it is open", name, list));
+				}
+				if (!harmless.empty()) {
+					note(std::format("{}: {} stages close an objective and do no harm late, so a friend's counts while it is open", name, harmless.size()));
+				}
+			}
+
 			for (const auto& talk : *a_in.talks) {
 				if (talk.quest != quest.form) {
 					continue;
@@ -485,7 +566,7 @@ namespace StoryPlanner
 				out.talks.resize(Protocol::MAX_STORY_TALKS);
 			}
 			if (over) {
-				if (out.stages.empty() && out.talks.empty() && !(out.flags & Protocol::StoryQuest::kAnyOrder)) {
+				if (out.stages.empty() && out.talks.empty() && !(out.flags & (Protocol::StoryQuest::kAnyOrder | Protocol::StoryQuest::kOwn))) {
 					continue;
 				}
 				auto& by = plan.laidBy[quest.form];

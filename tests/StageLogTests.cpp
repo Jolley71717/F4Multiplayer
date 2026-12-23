@@ -1,7 +1,9 @@
 #include "Test.h"
 
+#include "game/SceneHang.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
+#include "game/StoryRules.h"
 
 #include <algorithm>
 #include <functional>
@@ -136,6 +138,49 @@ namespace
 				Tick();
 				a_now += 500ms;
 			}
+		}
+	};
+
+	// One whose stages come after higher ones of their quest (Poll's After). Those read settled only once done, as their
+	// objective is open by then.
+	struct LateGame : FakeGame
+	{
+		std::map<std::uint16_t, std::vector<std::uint16_t>> after;
+
+		std::vector<std::uint16_t> After(std::uint32_t, std::uint16_t a_stage) const
+		{
+			const auto it = after.find(a_stage);
+			return it != after.end() ? it->second : std::vector<std::uint16_t>{};
+		}
+		std::map<std::uint16_t, std::uint16_t> until;
+		std::optional<std::uint16_t> LateUntil(std::uint32_t, std::uint16_t a_stage) const
+		{
+			const auto it = until.find(a_stage);
+			return it != until.end() ? std::optional{ it->second } : std::nullopt;
+		}
+		bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return scripts.contains({ a_quest, a_stage }); }
+		bool Settled(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto& quest = quests.at(a_quest);
+			const auto  it = after.find(a_stage);
+			const bool  open = it != after.end() && std::ranges::any_of(it->second, [&](std::uint16_t s) { return quest.done.contains(s) && !scripts.contains({ a_quest, s }); });
+			return quest.done.contains(a_stage) || (a_stage <= quest.current && !open);
+		}
+		void Turns(StageLog::Queue& a_queue, Clock::time_point& a_now, int a_polls)
+		{
+			for (int i = 0; i < a_polls; ++i) {
+				a_queue.Poll(a_now, *this);
+				Tick();
+				a_now += 500ms;
+			}
+		}
+		std::vector<std::uint16_t> Order() const
+		{
+			std::vector<std::uint16_t> stages;
+			for (const auto& s : set) {
+				stages.push_back(s.stage);
+			}
+			return stages;
 		}
 	};
 
@@ -406,6 +451,66 @@ TEST("stage queue: nothing is set while the player is busy, and it waits")
 	game.busy = false;
 	game.Poll(queue, now);
 	CHECK((game.set == std::vector<Stage>{ { SIDE, 10 } }));
+}
+
+TEST("stage queue: two moves held behind the same scene go in the order they came once it hangs, the second's shorter warning or not")
+{
+	// The friend's game: a scene of the base game holds every quest, until it has stood still long enough for the stories' stages.
+	struct HeldGame : FakeGame
+	{
+		SceneHang::Watch                          scene;
+		StoryRules::Turns                         turns;
+		Clock::time_point                         now{};
+		std::optional<Clock::time_point>          warnedAt;
+		std::map<std::uint32_t, std::uint8_t>     warn;
+		std::vector<std::pair<Stage, Clock::time_point>> went;
+		bool                                      turnWaited = false;
+
+		StageLog::Quest Quest(std::uint32_t a_quest)
+		{
+			busy = !scene.Hangs(0x900);
+			return FakeGame::Quest(a_quest);
+		}
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			StoryRules::Situation s;
+			s.live = true;
+			if (warnedAt) {
+				s.warned = now - *warnedAt;
+			}
+			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
+			const auto turned = turns.Judge(key, { a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s, now);  // as JudgeStory does
+			if (turned.verdict == StoryRules::Verdict::kWarn) {
+				warnedAt = now;
+			}
+			if (turned.verdict != StoryRules::Verdict::kSet || turned.turnWaits) {
+				turnWaited = turnWaited || turned.turnWaits;
+				return StageLog::Set::kStartsWait;
+			}
+			went.push_back({ { a_quest, a_stage }, now });
+			return FakeGame::Set(a_quest, a_stage);
+		}
+	};
+	HeldGame game;
+	game.quests[MQ206].current = 5;
+	game.quests[SIDE].current = 5;
+	game.warn = { { MQ206, std::uint8_t{ 10 } }, { SIDE, std::uint8_t{ 5 } } };
+	StageLog::Queue queue;
+	queue.Add(MQ206, 10);
+	queue.Add(SIDE, 10);
+	const auto start = Start();
+	for (game.now = start; game.now < start + 200s; game.now += 500ms) {
+		game.scene.Advance({ .scene = 0x900, .phase = 3, .game = true }, 500ms);
+		queue.Poll(game.now, game);
+		game.Tick();
+	}
+	REQUIRE(game.went.size() == 2);
+	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
+	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.turnWaited);  // the second's warning ran out first
+	CHECK(game.went[0].second >= start + SceneHang::HANGS + 10s);  // warned once it hangs, and not before
+	CHECK(game.went[0].second <= start + SceneHang::HANGS + 12s);
+	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
 }
 
 TEST("stage queue: stages are set in the order they came, a few per poll")
@@ -1759,6 +1864,105 @@ TEST("stage log: what friends report can't grow the lower stages' tables past th
 		back.Report(1, SIDE, static_cast<std::uint16_t>(stage + 100));
 	}
 	CHECK(back.Size() <= 2 * StageLog::PlayedBack::MAX_KEPT);
+}
+
+TEST("stage queue: a stage its quest has done after a higher one waits for that one and its script, whatever its number")
+{
+	using Order = std::vector<std::uint16_t>;
+	LateGame        game;
+	StageLog::Queue queue;
+	auto            now = Start();
+	game.quests[SIDE];
+	game.after = { { 40, { 100 } } };
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 40, 100, 200 }) {
+		CHECK(queue.Add(SIDE, stage));
+	}
+	game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) {
+		if (a_stage == 100) {
+			game.scripts.insert({ a_quest, a_stage });
+		}
+	};
+	game.Turns(queue, now, 20);
+	CHECK((game.Order() == Order{ 20, 100 }));
+	CHECK(queue.Contains(SIDE, 40));  // passed by number, and its objective not shown yet: it is kept all the same
+	game.scripts.clear();
+	game.Turns(queue, now, 10);
+	CHECK((game.Order() == Order{ 20, 100, 40, 200 }));
+	CHECK(queue.Size() == 0);
+}
+
+TEST("stage queue: stages that come after each other go lowest first, and a script that never ends holds one that comes after it a minute of play")
+{
+	using Order = std::vector<std::uint16_t>;
+	{
+		LateGame        game;
+		StageLog::Queue queue;
+		auto            now = Start();
+		game.quests[SIDE];
+		game.after = { { 40, { 100 } }, { 100, { 40 } } };
+		queue.Add(SIDE, 100);
+		queue.Add(SIDE, 40);
+		game.Turns(queue, now, 10);
+		CHECK((game.Order() == Order{ 40, 100 }));
+		CHECK(queue.Size() == 0);
+	}
+	LateGame        game;
+	StageLog::Queue queue;
+	auto            now = Start();
+	game.quests[SIDE].done = { 100 };  // the player's own
+	game.quests[SIDE].current = 100;
+	game.quests[MQ103];
+	game.scripts = { { SIDE, 100 } };
+	game.after = { { 40, { 100 } } };
+	queue.Add(SIDE, 40);
+	queue.Add(MQ103, 10);
+	game.Turns(queue, now, 60);
+	CHECK((game.Order() == Order{ 10 }));  // another quest's goes on
+	queue.Poll(now, game, true);           // a menu open for an hour is no play
+	now += std::chrono::hours(1);
+	queue.Poll(now, game, true);
+	game.Turns(queue, now, 40);
+	CHECK(queue.Contains(SIDE, 40));
+	game.Turns(queue, now, 40);
+	CHECK(queue.Size() == 0);  // given up: it reads settled
+	CHECK((game.Order() == Order{ 10 }));
+}
+
+TEST("stage queue: while a goal waits for the script of the player's own stage, no stage above the one it counts up to is set, for a minute at most")
+{
+	using Order = std::vector<std::uint16_t>;
+	for (const bool ends : { true, false }) {
+		LateGame        game;
+		StageLog::Queue queue;
+		auto            now = Start();
+		game.quests[SIDE].done = { 100 };  // the player did it, and its script runs
+		game.quests[SIDE].current = 100;
+		game.quests[MQ103];
+		game.scripts = { { SIDE, 100 } };
+		game.after = { { 40, { 100 } } };
+		game.until = { { 40, 150 } };
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 40, 120, 200 }) {
+			queue.Add(SIDE, stage);
+		}
+		queue.Add(MQ103, 10);
+		game.Turns(queue, now, 20);
+		CHECK(std::ranges::count(game.Order(), 120) == 1);  // up to there it still counts
+		CHECK(std::ranges::count(game.Order(), 200) == 0);
+		CHECK(std::ranges::count(game.Order(), 10) == 1);  // another quest's goes on
+		if (ends) {
+			game.scripts.clear();
+			game.Turns(queue, now, 10);
+			CHECK((game.quests[SIDE].done == std::set<std::uint16_t>{ 40, 100, 120, 200 }));
+			const auto order = game.Order();
+			CHECK(std::ranges::find(order, 40) < std::ranges::find(order, 200));
+		} else {
+			game.Turns(queue, now, 90);  // 10 s and 45 s
+			CHECK(std::ranges::count(game.Order(), 200) == 0);
+			game.Turns(queue, now, 30);
+			CHECK(std::ranges::count(game.Order(), 200) == 1);
+		}
+		CHECK(queue.Size() == 0);
+	}
 }
 
 TEST("stage queue: a friend blows up the submarine, our player's own blast never comes, and the quest goes on")

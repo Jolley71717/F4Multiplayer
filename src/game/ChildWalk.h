@@ -3,6 +3,7 @@
 #include "game/Slices.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <set>
@@ -26,6 +27,44 @@ namespace ChildWalk
 		kAway,  // they aren't: the quest isn't running, or its place isn't loaded
 		kBusy,  // they are being loaded or freed now, or it can't be told: ask again
 	};
+
+	// One try at a lock of the game's (BSSpinLock: the thread that has it, and how often), as +49DE10 takes it: 0 to 1, then the
+	// owner. Not BSSpinLock::try_lock (+1659680, ID 2267902), which counts from 0x80000001 as a read-write lock's writer does:
+	// neither the game's inlined unlock nor CommonLibF4's ever lets that go.
+	inline bool TryLock(std::uint32_t& a_owner, std::uint32_t& a_count, std::uint32_t a_us)
+	{
+		if (std::atomic_ref{ a_owner }.load() == a_us) {
+			++std::atomic_ref{ a_count };
+			return true;
+		}
+		std::uint32_t none = 0;
+		if (!std::atomic_ref{ a_count }.compare_exchange_strong(none, 1)) {
+			return false;
+		}
+		std::atomic_ref{ a_owner }.store(a_us);
+		return true;
+	}
+
+	// Whether a quest's children may be read now (QuestChildren::Held), and whether its location's lock was taken for it, which
+	// then has to be let go whatever the state is. a_promoting: a start of the quest is still loading them. a_owner, a_count: that
+	// lock, or none for a quest with no location. a_here: whether the quest says it has some, asked with the lock held.
+	struct Entered
+	{
+		State state = State::kAway;
+		bool  locked = false;
+	};
+	template <class Here>
+	Entered Enter(bool a_promoting, std::uint32_t* a_owner, std::uint32_t* a_count, std::uint32_t a_us, Here&& a_here)
+	{
+		if (a_promoting) {
+			return { State::kBusy, false };
+		}
+		const bool lock = a_owner && a_count;
+		if (lock && !TryLock(*a_owner, *a_count, a_us)) {
+			return { State::kBusy, false };
+		}
+		return { a_here() ? State::kHere : State::kAway, lock };
+	}
 
 	constexpr int BUSY_ROUNDS = 120;  // frames a quest that stays busy is asked again before it is left as away
 

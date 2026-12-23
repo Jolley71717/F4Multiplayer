@@ -69,6 +69,9 @@ alone, for one.
   companion's own stage stay as they are. The log says which rule was left out and why.
 - `share` on a whole quest does nothing if it is shared already. One that isn't, like a faction's repeatable jobs, has no
   shared stages to lay a rule over, and the log says that.
+- `dont-share` or `own-choice` on a whole quest leaves it to each player: none of its stages is set in a friend's game, but for
+  one the file has a `share` for. A quest that gives back the controls another quest takes, as the Institute part of the main
+  story does, can't be left to each player, and neither can such a stage. The log says so.
 - What a file lays over a quest goes with the plugin the file is for when that plugin is in `sQuestModsLeftOut`.
 
 ## Picks a quest makes as it starts
@@ -136,7 +139,7 @@ A run at the same place as the one before is a new run if its game saw it start.
 last one shared again for 15 minutes, so it isn't paid twice.
 
 **A job a friend's game can't start.** The game can refuse a job, for example while another quest holds its place. The base game's
-jobs and the mods' are treated alike (`RadiantWaits`). It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
+jobs and the mods' are treated alike (`RadiantWaits`), and the base game's with `bShareModQuests` off too. It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
 somebody joins. It then starts with the stages the session has by that time. A job that has ended is never started. One that can
 never work here, as its place isn't in this game, isn't asked again. While a job waits, the player is told once, after the second refusal, that it couldn't start in their game yet and
 will be tried again. That it isn't shared with them is said only of one that never can be, and once more after the other. The log
@@ -225,12 +228,13 @@ who sat for ten minutes is still warned and then taken along. The warning says w
 
 | The friend is | What happens |
 |---|---|
-| in a conversation or their own scene | waits until it ends |
+| in a conversation | waits until it ends, for as long as its menu is open |
+| in a scene of another quest | waits until it ends. One that stands still for 2 minutes of play, in the same phase and with nobody speaking, holds the move no more: they are warned as for any other move, and get back the controls its scripts took as the move is made, not before. A scene of the base game that takes their controls, or that they sit through, holds the move until it ends, and so does any scene while they ride in a vertibird |
 | in a menu, the Pip-Boy, a terminal, or loading | waits. The countdown stands still while the game is paused |
 | in a fight | goes. A mission's end takes them out of it |
 | sitting, at a workbench, or getting in or out of power armor | asked to get up. After 30 s they go all the same, since a mission's own seat is left only by the move |
 | in power armor | goes in it |
-| down | waits until they are helped up or have reloaded |
+| down | waits until they are helped up. If they load a save instead, they catch up like a friend who joins later, with the move left out, and the next live move takes them along |
 | in a memory, or in the opening | waits until they are out |
 | in Survival | goes. Survival forbids fast travel, and this is none |
 
@@ -258,6 +262,50 @@ If the doer's game can't watch its scripts' calls, it says nothing, and the stag
 A stage done while the doer's own link is down opens no wait (a known limit). It is reported once the link is back and set as
 it comes, so a friend can be moved ahead of the doer.
 
+## Goals in any order
+
+A quest often shows several goals at once, and two players do them in different orders. The five charges of `AR_MQ307` are
+such goals. By number one of them is always lower than another, and a lower stage is otherwise taken as passed. So the plan
+lists the goals of each quest, found in the mod's own scripts, and a friend's lower stage is set while its goal is still open
+here. That holds live and for somebody who joins later, also when the joiner's own quest is further on. The game sets a stage
+once, so a goal two players did counts once in every game.
+
+A stage is a goal in one of three ways.
+
+- **One of several of one count.** One stage shows their objectives together, each is closed by a stage of its own, and those
+  stages call the same function or set the same stage. Or they all call one function that counts or asks after several stages
+  or objectives, and sets the next stage. Or each asks after the others and they set the same stage. Two stages that close
+  one objective are two ways it can end, and no such goals. With no objective a goal is open until the stage all of them
+  lead to is done or the quest is past it.
+- **Harmless late.** It closes an objective and shows none. Its script was read to the end, with the functions it calls and
+  the stages of its quest it sets, and every call in it is known to do no harm late. It may ask, wait, say or play something,
+  give the player something, or close an objective of its quest. Any other call rules it out, and so does a stage it sets
+  that shows an objective, which would open again for whoever is past it. These are the game's own calls, so no mod is named.
+- **Late by the quest's own order.** Whatever shows its objective is a higher stage, or sets a higher one in the same go,
+  every time. Then the closing stage comes late in every game, the doer's too, and what its script does is what the quest
+  means it to do. In `AR_RQ02` stage 100 shows an objective and 40 closes it. A stage can have several entries, each with a
+  condition of its own, so each is judged by itself. `AR_SQ02` 420 shows an objective in one entry and sets 440 in another,
+  and the two never both run, so 430 is an ordinary step there. A higher stage that is set only if something holds proves
+  nothing either. A friend's goal counts while the objective is open and the quest is no further than the order has it. A
+  stage that sets the one which shows the objective belongs to that order. `DLC06MQ03` 150 sets 145, which shows what 110
+  closes, so 110 counts at 150.
+
+  Such a goal comes after the higher stages of its order, whatever its number. While one of those still waits here, or its
+  script runs, the goal waits too, for a minute of play at most. So a late joiner's quest does 100 and then 40 as the doer's
+  did.
+
+  One is refused all the same if it kills somebody, takes an item of the player's, or starts or ends a quest, itself or
+  through a function or a stage it sets. A scene may start. One of a count is refused if it kills somebody or ends the quest
+  each time it is done. What only the full count does belongs to the count. Where the scripts don't tell the two apart it
+  counts, and the log names what it does.
+
+A friend who loads an older save plays its lower stages again. Of those too only the open goals are set, where a quest of the
+game's own takes any that was played after a higher one.
+
+Every other lower stage is dropped, and the log of the host's game names the call that ruled it out. A stage that shows the
+next objective is a step and no goal. One that takes an item is left out as well, since the player who is past it may need what
+it takes. The log says which of the three ways applied to one it sets.
+
 ## Choices
 
 One choice counts for the session, whoever makes it. In America Rising 2's first quest a player joins (70), refuses (80) or
@@ -273,12 +321,10 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
   written only by a scene or a line and read by a stage or a quest script: `AR_EnclavePlayerRank` (read by `AR_MQ105` 200,
   `AR_MQ204` 160 and the kick-out), and flags read by `AR_MQ301` 100, `AR_MQ305` 100 and `AR_MQ105` 87 and 88. The loadout
   picked in `AR_MQ205` is each player's own. `carries` is reserved for this and does nothing yet.
-- **A lower stage after a higher one** (a known limit). The others take it as passed, and it doesn't happen in their game,
-  unless the same friend did both while you were playing and your quest is no further than theirs was. Then it is set.
-  `AR_MQ206Enclave` 1500, `AR_MQ207` 2051 and `AR_MQ306` 600 set one themselves, and that script runs in every game, so
-  nothing is lost there. Where the player does it, a friend can miss it. `AR_MQ307` shows several goals at once (111 to
-  114), and two players who do them in different orders each miss some of the other's. `any-order` in a rules file has every
-  lower stage of a quest set.
+- **A lower stage after a higher one, that is no goal the plan could find.** The others take it as passed and it doesn't
+  happen there (see "Goals in any order"). The log names each one with the reason. `AR_MQ206Enclave` 1500, `AR_MQ207` 2051
+  and `AR_MQ306` 600 are set by the higher stage's own script, which runs in every game, so nothing is lost with those. For
+  a mod where something is lost, `any-order` in a rules file has every lower stage of the quest set.
 - **Two different choices in the same second.** Both reach both games. Nothing prevents that today either.
 - **A move from a script's timer or a custom event** (a known limit). A timer a shared stage starts runs in every game and
   moves each player there. One that only the doer's game started brings nobody along, and the log says so. The same goes for

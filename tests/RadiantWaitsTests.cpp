@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/EncounterRunBook.h"
 #include "game/PlacePickRules.h"
 #include "game/RadiantRules.h"
@@ -625,4 +626,14 @@ TEST("place pick: of a place's markers the game found only the friend's is left,
 	CHECK(others[0].ref == 10 && others[1].ref == 12);
 	CHECK(CutTo(others, 12, false) == 1);
 	CHECK(others.front().ref == 12);
+}
+
+// A settlement attack that can't start is declined, never asked again: that rule is RadiantSync's Failed, which every refused start
+// goes through, one pushed out of a full line too.
+TEST("radiant waits: a start is refused in one place only, so none passes by what is said of attacks there")
+{
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/RadiantSync.cpp"));
+	const auto first = code.find("waits.Failed(");
+	REQUIRE(first != std::string::npos);
+	CHECK(code.find("waits.Failed(", first + 1) == std::string::npos);
 }

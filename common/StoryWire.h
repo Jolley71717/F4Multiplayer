@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -18,7 +19,12 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_TALKS = 512;      // scenes and lines of one quest that move the player themselves
 	inline constexpr std::size_t MAX_STORY_PICKS = 64;       // of one quest
 	inline constexpr std::size_t MAX_STORY_STARTS = 128;     // other quests one starts
+	inline constexpr std::size_t MAX_STORY_KEPT = 8192;          // quests whose picks and version a session keeps, over all its plans
+	inline constexpr std::size_t MAX_STORY_ASIDE = 2048;         // versions of quests set aside in a session (StoryAside)
+	inline constexpr std::size_t MAX_STORY_ASIDE_STAGES = 16384; // ... and the stages of all of them
 	inline constexpr std::size_t MAX_STORY_FACTIONS = 8;     // one stage turns on the player
+	inline constexpr std::size_t MAX_STORY_GOALS = 1024;     // of one quest
+	inline constexpr std::size_t MAX_STORY_AFTER = 1024;     // of one quest: the stages its goals come after, all its goals' together
 	inline constexpr std::uint8_t MAX_STORY_WARN = 30;       // seconds
 
 	// What a stage of a planned quest needs of a game it is set in from another's.
@@ -65,6 +71,23 @@ namespace Protocol
 		bool operator==(const StoryPick&) const = default;
 	};
 
+	// A stage a player may do after a higher one (QuestClassifier::Goals): a game past it by number takes a friend's all the
+	// same while its goal is open there.
+	struct StoryGoal
+	{
+		static constexpr std::uint16_t kNone = 0xFFFF;
+
+		std::uint16_t stage = 0;
+		std::uint16_t objective = kNone;  // the stage closes it: open while it is shown and not closed
+		std::uint16_t next = kNone;       // with no objective: open until this stage, which all the goals lead to, is done. With
+		                                  // one: open only up to this stage, the last the quest's own order has it done at
+		bool          counted = false;    // one of several that lead to one count or check; else, with no `next`, its script does no harm late
+		std::vector<std::uint16_t> after{};  // with an objective and `next`: the higher stages it comes after, ascending. While one of them waits here, it does
+
+		auto Key() const { return std::pair{ stage, objective }; }
+		bool operator==(const StoryGoal&) const = default;
+	};
+
 	// One quest of the host's plan. A plan is `count` of these with one `plan` number, sent in order, and an end (index =
 	// count, no quest); a new number replaces the plan before it. count 0: the host shares no such story. A game without a
 	// quest's plugin never gets that quest (FormTranslate), and tells by the end how many it lacks.
@@ -76,7 +99,8 @@ namespace Protocol
 		// Shared without a plan (the base game's, an official add-on's): only the stages, scenes and lines a mod's rules file
 		// speaks of, laid over our own rows (game/OverRows.h)
 		static constexpr std::uint8_t kOverRows = 8;
-		static constexpr std::uint8_t kAll = 15;
+		static constexpr std::uint8_t kOwn = 16;  // of one with kOverRows: no stage is set from another's game but those listed
+		static constexpr std::uint8_t kAll = 31;
 
 		std::uint32_t           plan = 0;
 		std::uint16_t           index = 0;
@@ -88,6 +112,7 @@ namespace Protocol
 		std::vector<StoryTalk>  talks;
 		std::vector<StoryPick>  picks;  // ascending by alias
 		std::vector<std::uint32_t> starts;  // the plan's other quests a stage of it starts or sets, ascending
+		std::vector<StoryGoal>  goals;  // ascending by stage and objective
 
 		bool IsEnd() const { return quest == 0; }
 
@@ -203,6 +228,19 @@ namespace Protocol
 		for (std::size_t i = 0; i < starts; ++i) {
 			w.U32(a_msg.starts[i]);
 		}
+		const auto goals = (std::min)(a_msg.goals.size(), MAX_STORY_GOALS);
+		w.U16(static_cast<std::uint16_t>(goals));
+		for (std::size_t i = 0; i < goals; ++i) {
+			w.U16(a_msg.goals[i].stage);
+			w.U16(a_msg.goals[i].objective);
+			w.U16(a_msg.goals[i].next);
+			w.U8(a_msg.goals[i].counted ? 1 : 0);
+			const auto after = (std::min)(a_msg.goals[i].after.size(), std::size_t{ 0xFF });
+			w.U8(static_cast<std::uint8_t>(after));
+			for (std::size_t k = 0; k < after; ++k) {
+				w.U16(a_msg.goals[i].after[k]);
+			}
+		}
 		return w.Data();
 	}
 
@@ -277,10 +315,41 @@ namespace Protocol
 				return std::nullopt;
 			}
 		}
-		// what is laid over our own rows says nothing of how the quest starts, and only it leaves a part to them
+		const auto goals = r.U16();
+		if (!r.Ok() || goals > MAX_STORY_GOALS || (msg.IsEnd() && goals != 0)) {
+			return std::nullopt;
+		}
+		std::size_t afterAll = 0;
+		for (std::uint16_t i = 0; i < goals && r.Ok(); ++i) {
+			StoryGoal g;
+			g.stage = r.U16();
+			g.objective = r.U16();
+			g.next = r.U16();
+			const auto bits = r.U8();
+			g.counted = bits == 1;
+			const auto after = r.U8();
+			for (std::uint8_t k = 0; k < after && r.Ok(); ++k) {
+				g.after.push_back(r.U16());
+			}
+			afterAll += g.after.size();
+			// only one late by its quest's own order comes after others, and it always does: all of them higher, none past `next`
+			const bool own = g.objective != StoryGoal::kNone && g.next != StoryGoal::kNone;
+			if (!r.Ok() || afterAll > MAX_STORY_AFTER || own == g.after.empty() ||
+				(own && (g.after.front() <= g.stage || g.after.back() > g.next || std::ranges::adjacent_find(g.after, std::greater_equal{}) != g.after.end()))) {
+				return std::nullopt;
+			}
+			// one with no objective is a count's, and says which stage the count sets
+			const bool told = g.objective != StoryGoal::kNone ? g.next == StoryGoal::kNone || (!g.counted && g.next > g.stage) : g.counted && g.next != StoryGoal::kNone;
+			if (!r.Ok() || bits > 1 || !told || (!msg.goals.empty() && g.Key() <= msg.goals.back().Key())) {
+				return std::nullopt;
+			}
+			msg.goals.push_back(g);
+		}
+		// what is laid over our own rows says nothing of how the quest starts, and only it leaves a part to them, or the quest to
+		// each player
 		const bool over = (msg.flags & StoryQuest::kOverRows) != 0;
-		if (over ? (msg.flags & StoryQuest::kRepeats) || !msg.picks.empty() || !msg.starts.empty() :
-		           std::ranges::any_of(msg.stages, [](const StoryStage& s) { return (s.flags & (StoryStage::kRowMoves | StoryStage::kCalm)) != 0; })) {
+		if (over ? (msg.flags & StoryQuest::kRepeats) || !msg.picks.empty() || !msg.starts.empty() || !msg.goals.empty() :
+		           (msg.flags & StoryQuest::kOwn) || std::ranges::any_of(msg.stages, [](const StoryStage& s) { return (s.flags & (StoryStage::kRowMoves | StoryStage::kCalm)) != 0; })) {
 			return std::nullopt;
 		}
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;

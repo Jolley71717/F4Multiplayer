@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -242,6 +243,38 @@ TEST("over rows: a mod's file is laid over our rows of a base game quest, stage 
 	const auto& by = plan.laidBy.at(0x0002074B);
 	CHECK(by.size() == 1 && by.contains("Big.esm"));
 
+	// The whole quest left to each player, but for one stage: no stage of it is set in a friend's game, listed or not.
+	const auto own = world("Big.esm", "Fallout4.esm:CZ * dont-share\nFallout4.esm:CZ 200 not-hostile\nFallout4.esm:CZ 10 share\n");
+	const auto ownIt = std::ranges::find(own.quests, 0x0002074Bu, &StoryQuest::quest);
+	REQUIRE(ownIt != own.quests.end());
+	CHECK((ownIt->flags & StoryQuest::kOwn) && ownIt->stages.size() == 1 && At(*ownIt, 10));
+	CHECK(Noted(own, "CZ is each player's own"));
+	const StoryRules::Situation      here{};
+	const std::vector<std::uint16_t> unlisted{ 200, 240, 999 };
+	for (const auto stage : unlisted) {
+		const auto care = StoryRules::CareOf(*ownIt, stage);
+		REQUIRE(care.has_value());
+		CHECK(StoryRules::Judge(*care, here) == StoryRules::Verdict::kOwn);
+	}
+	CHECK(!(StoryRules::CareOf(*ownIt, 10)->flags & StoryStage::kOwnChoice));
+	const auto alone = world("Big.esm", "Fallout4.esm:CZ * own-choice\n");
+	CHECK(alone.quests.size() == 2);  // with nothing else said of it
+	CHECK(world("Big.esm", "Fallout4.esm:CZ * share\n").quests.size() == 1);  // shared already
+	// One that gives back the controls another quest takes stays shared, whoever's game made the plan.
+	CHECK(!OverRows::NoOwn(StageRules::File::kFallout4, 0x0B1752, std::nullopt).empty());
+	CHECK(!OverRows::NoOwn(StageRules::File::kFallout4, 0x0B1752, std::uint16_t{ 1200 }).empty());
+	CHECK(OverRows::NoOwn(StageRules::File::kFallout4, 0x0B26BC, std::nullopt).empty());
+	StoryQuest gives{ 1, 0, 1, 0x000B1752 };
+	gives.flags = StoryQuest::kOverRows | StoryQuest::kOwn;
+	StoryStage kept1200;
+	kept1200.stage = 1200;
+	kept1200.flags = StoryStage::kOwnChoice;
+	gives.stages.push_back(kept1200);
+	StoryBook checks;
+	CHECK(checks.Take(gives, "Fallout4.esm", true) == StoryBook::Took::kYes);
+	REQUIRE(checks.Quests().size() == 1);
+	CHECK(!(checks.Quests().front().flags & StoryQuest::kOwn) && checks.Quests().front().stages.empty());
+
 	using StageRules::File;
 	CHECK(!StageRules::HostileRows(File::kFallout4, 0x02074B, 200, none).empty());
 	const auto calm = OverRows::For(File::kFallout4, 0x02074B, 200, none, *it);
@@ -374,7 +407,8 @@ TEST("story wire: what no plan or move can hold is refused")
 	bad([](StoryQuest& q) { q.count = 0; });
 	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
 	bad([](StoryQuest& q) { q.quest = 0; });
-	bad([](StoryQuest& q) { q.flags = 16; });
+	bad([](StoryQuest& q) { q.flags = 32; });
+	bad([](StoryQuest& q) { q.flags = StoryQuest::kOwn; });  // only over our rows
 	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows | StoryQuest::kRepeats; });
 	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows; q.picks = { { 1, true } }; });
 	bad([](StoryQuest& q) { q.stages[1].stage = 10; });
@@ -384,6 +418,31 @@ TEST("story wire: what no plan or move can hold is refused")
 	over.flags = StoryQuest::kOverRows;
 	over.stages[1].flags = StoryStage::kRowMoves | StoryStage::kCalm;
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
+	over.flags |= StoryQuest::kOwn;
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
+	auto goals = good;
+	goals.goals = { { 10, 3, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, false }, { 15, 5, 40, false, { 20, 40 } }, { 20, Protocol::StoryGoal::kNone, 50, true } };
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(goals, MT::kStoryPlan)) == goals);
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true }, { 10, 3, Protocol::StoryGoal::kNone, true } }; });  // out of order
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, true } }; });  // twice
+	bad([](StoryQuest& q) { q.goals = { { 10 } }; });                                                                                    // open until nothing
+	bad([](StoryQuest& q) { q.goals = { { 10, Protocol::StoryGoal::kNone, 50, false } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, true } }; });   // a count's goes by its objective alone
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 10, false, { 10 } } }; });  // never done late
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false } }; });          // late, and after nothing
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 60 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 40, 40 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 40, 30 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, 50, false, { 10, 50 } } }; });
+	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true, { 40 } } }; });
+	bad([](StoryQuest& q) {  // more in all than a plan holds
+		std::vector<std::uint16_t> many(200);
+		std::ranges::iota(many, std::uint16_t{ 100 });
+		for (std::uint16_t objective = 0; objective < 6; ++objective) {
+			q.goals.push_back({ 10, objective, 500, false, many });
+		}
+	});
+	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows; q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true } }; });
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });
 	bad([](StoryQuest& q) { q.talks = { {} }; });
 	const StoryMove landed{ 1, 1, StoryStep::kLanded, 5, 6, 0x3C, 0, 1.0f, 2.0f, 3.0f };
@@ -495,6 +554,20 @@ TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and
 	CHECK(HoldOf({ .talking = true, .menu = true }) == Hold::kTalking);
 	CHECK(HoldOf({ .opening = true, .talking = true }) == Hold::kOpening);
 	CHECK(HoldOf({ .seated = true }) == Hold::kSeated);
+	CHECK(HoldOf({ .menu = true }) == Hold::kMenu);
+	CHECK(HoldOf({ .memory = true, .talking = true }) == Hold::kMemory);
+	CHECK(HoldOf({ .down = true, .memory = true }) == Hold::kDown);
+	CHECK(HoldOf({ .loading = true, .down = true, .memory = true, .talking = true, .seated = true, .menu = true }) == Hold::kLoading);
+	CHECK(HoldText(Hold::kLoading).empty());  // the loading screen says so itself
+	// where the game is asked: neither a fight nor Survival's thirst and hunger is among it
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp"));
+	const auto from = code.find("StoryRules::Hold HoldNow("), to = code.find("void SayWaits(");
+	REQUIRE(from != std::string::npos && to != std::string::npos && from < to);
+	const auto asks = code.substr(from, to - from);
+	CHECK(asks.contains("here.loading ="));
+	for (const auto* never : { "InCombat", "Combat", "Survival", "Difficulty", "Hardcore" }) {
+		CHECK(!asks.contains(never));
+	}
 	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
 		CHECK(!HoldText(hold).empty());
 	}
@@ -771,19 +844,27 @@ TEST("story rules: a seat holds a move for half a minute, then the mission's mov
 
 TEST("co-op rules: every rules file we ship reads without a mistake, for the plugin it is named after")
 {
+	const auto good = [](const std::string& a_plugin, const std::string& a_text) {
+		const auto file = CoopRules::Parse(a_text, "fallout4", a_plugin, StoryPlanner::SUPPORTED);
+		return CoopRules::IsPluginName(a_plugin) && !file.refused && file.mistakeCount == 0 && !file.rules.empty();
+	};
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
+	std::size_t files = 0;
 	for (const auto& entry : std::filesystem::directory_iterator{ *root / "dist" / "CoopRules" }) {
-		if (entry.path().extension() != ".txt") {
-			continue;
+		++files;
+		if (entry.path().extension() == ".txt") {
+			CHECK(good(entry.path().stem().string(), SourceTree::Read(entry.path())));  // "AmericaRising2.esm.txt"
 		}
-		const auto plugin = entry.path().stem().string();  // "AmericaRising2.esm.txt"
-		const auto file = CoopRules::Parse(SourceTree::Read(entry.path()), "fallout4", plugin, StoryPlanner::SUPPORTED);
-		CHECK(CoopRules::IsPluginName(plugin));
-		CHECK(!file.refused);
-		CHECK(file.mistakeCount == 0);
-		CHECK(!file.rules.empty());
 	}
+	CHECK(files > 0);  // the README at the least: this is the folder that is shipped
+	// None is shipped now: what is asked of one, on a file made up here.
+	const std::string text = "coop-rules 1\ngame fallout4\nplugin Example.esp\nEX_Main 300 only-doer\n";
+	CHECK(good("Example.esp", text));
+	CHECK(!good("Other.esp", text));
+	CHECK(!good("Example.esp", text + "EX_Main 310 no-such-rule\n"));
+	CHECK(!good("Example.esp", "coop-rules 1\ngame fallout4\nplugin Example.esp\n"));
+	CHECK(!good("Example.esp", ""));
 }
 
 TEST("story plan: the plugins the host leaves out are gone from it, numbered anew, and a name of nothing there is told")
@@ -814,6 +895,112 @@ TEST("mod stories: a quest that differs here is left out with those a stage of w
 	CHECK(StoryRules::Named({ "One", "Two", "Three", "Four", "Five" }) == "One, Two, Three +2");
 }
 
+TEST("story rules: a stage lower than the quest's is news only while its goal is open here")
+{
+	constexpr auto NONE = Protocol::StoryGoal::kNone;
+	StoryQuest     quest{ 1, 0, 1, 0x05000800 };
+	quest.goals = { { 10, 1, NONE, true }, { 20, 2, NONE, false }, { 20, 3, NONE, false }, { 30, NONE, 50, true } };
+	std::map<int, int> state;
+	std::set<int>      done;
+	bool               running = true;
+	std::uint16_t      current = 45;
+	const auto         judge = [&](std::uint16_t a_stage) { return JudgeLower(quest, a_stage, running, current, [&](std::uint16_t a) { return state[a]; }, [&](std::uint16_t a) { return done.contains(a); }); };
+	CHECK(judge(10) == Lower::kPassed);  // its objective was never shown here
+	state = { { 1, 1 }, { 2, 2 }, { 3, 1 } };
+	CHECK(judge(10) == Lower::kCounted);
+	CHECK(judge(20) == Lower::kHarmless);  // one of the two it closes is open
+	CHECK(judge(30) == Lower::kCounted);
+	CHECK(judge(40) == Lower::kNoGoal);
+	quest.goals.push_back({ 43, 7, 45, false, { 44, 45 } });  // 42 shows its objective and sets 45
+	quest.goals.push_back({ 43, 8, 48, false, { 45, 48 } });
+	CHECK((ComesAfter(quest, 43) == std::vector<std::uint16_t>{ 44, 45, 48 }));  // whichever it closes
+	CHECK(ComesAfter(quest, 10).empty());
+	CHECK(LateUntil(quest, 43) == 48);  // the furthest of its objectives'
+	CHECK(!LateUntil(quest, 10) && !LateUntil(quest, 99));
+	CHECK(ComesAfter(quest, 99).empty());
+	quest.goals.pop_back();
+	CHECK(judge(43) == Lower::kPassed);
+	state[7] = 1;
+	CHECK(judge(43) == Lower::kOwnOrder);
+	current = 46;
+	CHECK(judge(43) == Lower::kPassed);
+	current = 45;
+	state[7] = 2;
+	CHECK(judge(43) == Lower::kPassed);
+	for (const std::uint16_t past : { std::uint16_t{ 50 }, std::uint16_t{ 60 } }) {  // past the count by another way, its stage never done
+		current = past;
+		CHECK(judge(30) == Lower::kClosed);
+		CHECK(judge(10) == Lower::kCounted);  // one with an objective of its own goes by that
+	}
+	current = 45;
+	state = { { 1, 2 }, { 2, 2 }, { 3, 3 } };
+	done = { 50 };
+	CHECK(judge(10) == Lower::kClosed);
+	CHECK(judge(20) == Lower::kPassed);
+	CHECK(judge(30) == Lower::kClosed);  // the count is through
+	state[1] = 1;
+	running = false;
+	CHECK(judge(10) == Lower::kNotRunning);
+	for (const auto lower : { Lower::kCounted, Lower::kHarmless, Lower::kOwnOrder, Lower::kClosed, Lower::kPassed, Lower::kNoGoal, Lower::kNotRunning }) {
+		CHECK(!Why(lower).empty());
+		CHECK(IsNews(lower) == (lower == Lower::kCounted || lower == Lower::kHarmless || lower == Lower::kOwnOrder));
+	}
+}
+
+TEST("story rules: a lower stage a friend played after a higher one is taken for the game's own quests, and for a mod's only by its goals")
+{
+	CHECK(TakesPlayedBack(std::nullopt, true, false));
+	CHECK(!TakesPlayedBack(std::nullopt, true, true));
+	CHECK(!TakesPlayedBack(std::nullopt, false, false));
+	for (const auto lower : { Lower::kCounted, Lower::kHarmless, Lower::kClosed, Lower::kPassed, Lower::kNoGoal, Lower::kNotRunning }) {
+		CHECK(!TakesPlayedBack(lower, true, false));
+	}
+}
+
+TEST("story plan: a quest's goals go into its plan, but for one a rules file makes each player's own and a harmless one the plan says more of")
+{
+	std::vector<StoryPlanner::Quest> quests(1);
+	quests[0].form = 0x05000800;
+	quests[0].plugin = "Big.esm";
+	quests[0].editorId = "BigQuest";
+	quests[0].story = true;
+	quests[0].stages = { 40, 10, 20, 30 };
+	const std::vector<StoryPlanner::Talk>  talks;
+	const std::vector<StoryPlanner::Rules> rules;
+	StoryPlanner::Inputs                   in;
+	in.quests = &quests;
+	in.talks = &talks;
+	in.rules = &rules;
+	in.judge = [](Form, std::uint16_t a_stage) {
+		QuestClassifier::Verdict verdict;
+		if (a_stage == 20) {
+			verdict.travels = "MoveTo";
+		}
+		return verdict;
+	};
+	using QuestClassifier::GoalRule;
+	std::vector<int> asked;
+	in.goals = [&](Form, const std::vector<int>& a_stages, std::vector<QuestClassifier::NoGoal>& a_dropped, std::vector<QuestClassifier::NoGoal>& a_harms) {
+		asked = a_stages;
+		a_dropped = { { 40, "Disable Gate" } };
+		a_harms = { { 30, "Start Talk" } };
+		// 0x10001 and 0xFFFF cut to 16 bits would be another's objective, and none
+		return std::vector<QuestClassifier::Goal>{ { 10, 1, -1, GoalRule::kCounted }, { 10, 0x10001, -1, GoalRule::kCounted }, { 10, 0xFFFF, -1, GoalRule::kCounted }, { 20, 2, -1, GoalRule::kHarmless },
+			{ 20, 3, 40, GoalRule::kOwnOrder, { 30, 40 } }, { 20, 4, 0x10032, GoalRule::kOwnOrder, { 0x10032 } },  // it moves the player, as it does in the doer's game
+			{ 30, -1, 40, GoalRule::kCounted }, { 40, -1, 0x10032, GoalRule::kCounted } };
+	};
+	const auto plan = StoryPlanner::Make(in);
+	CHECK((asked == std::vector<int>{ 10, 20, 30, 40 }));
+	REQUIRE(plan.quests.size() == 1);
+	constexpr auto NONE = Protocol::StoryGoal::kNone;
+	CHECK((plan.quests[0].goals == std::vector<Protocol::StoryGoal>{ { 10, 1, NONE, true }, { 20, 3, 40, false, { 30, 40 } }, { 30, NONE, 40, true } }));
+	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("stages 20 close an objective that the quest shows only after a higher stage"); }));
+	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("stages 10, 30 are goals of one count or check"); }));
+	CHECK(std::ranges::count_if(plan.notes, [](const std::string& n) { return n.contains("a number no plan holds"); }) == 4);
+	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("40 (Disable Gate)"); }));
+	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("30 (Start Talk)"); }));
+}
+
 TEST("story book: what is set aside of other versions has a bound, the oldest goes first and is told, and a quest's own version is never lost to another quest's")
 {
 	StoryBook  book;
@@ -842,6 +1029,118 @@ TEST("story book: what is set aside of other versions has a bound, the oldest go
 	CHECK(full.aside && full.forgotten.size() == StoryBook::MAX_ASIDE_VERSIONS - 1);
 	REQUIRE(book.Aside().size() == 1);
 	CHECK(book.Aside()[0].quest == 0x05000900);
+}
+
+TEST("story book: a player who makes plan after plan of made-up quests can't grow the session, nor push out the picks people play with")
+{
+	StoryBook                  book;
+	const std::uint32_t        count = Protocol::MAX_STORY_QUESTS;
+	const Protocol::StoryPicks real{ 0, 0x04000800, { { 4, 0, 0x04000201 } } };
+	const auto                 make = [&](std::uint32_t a_first, std::uint32_t a_count) {
+		for (std::uint32_t n = 0; n < a_count; ++n) {
+			StoryQuest q{ 1, static_cast<std::uint16_t>(n), static_cast<std::uint16_t>(a_count), a_first + n, 9 };
+			q.picks = { { 4 } };
+			CHECK(book.Take(q, "Big.esm", true) == StoryBook::Took::kYes);
+		}
+		CHECK(book.Take(StoryQuest{ 1, static_cast<std::uint16_t>(a_count), static_cast<std::uint16_t>(a_count) }, "", true) == StoryBook::Took::kYes);
+		const auto quests = book.Quests();
+		for (const auto& q : quests) {
+			static_cast<void>(book.Turn(q, {}));
+		}
+	};
+	make(real.quest, 1);
+	CHECK(book.TakePicks(real, 1) == StoryBook::Picked::kKept);
+	std::uint32_t last = 0;
+	for (std::uint32_t plan = 0; plan < Protocol::MAX_STORY_KEPT / count + 3; ++plan) {
+		CHECK(book.Take(StoryQuest{ 1 }, "", true) == StoryBook::Took::kYes);  // an empty one in between, as the way to be asked again
+		last = 0x05000000 + plan * count;
+		make(last, count);
+		for (std::uint32_t n = 0; n < count; ++n) {
+			CHECK(book.TakePicks({ 0, last + n, { { 4, 0, 0x05000201 } } }, 5) == StoryBook::Picked::kKept);
+		}
+		CHECK(book.AllPicks().size() <= Protocol::MAX_STORY_KEPT);
+		CHECK(book.Prints().size() <= Protocol::MAX_STORY_KEPT);
+	}
+	CHECK(book.AllPicks().size() == Protocol::MAX_STORY_KEPT);
+	CHECK(book.Prints().size() == Protocol::MAX_STORY_KEPT);
+	REQUIRE(book.Picks(real.quest) != nullptr);  // the one that was here first
+	CHECK(book.Picks(real.quest)->fills == real.fills);
+	CHECK(book.Picks(last) && book.Picks(last + count - 1));  // and all of the plan played now
+}
+
+TEST("story book: one asked for the plan who takes too long is asked again after the others who offered, and nobody before their turn")
+{
+	StoryBook  book;
+	const auto LATE = StoryBook::MAKES_WITHIN;
+	const auto t0 = std::chrono::steady_clock::now();
+	const auto plan = [](std::uint32_t a_count) { return StoryQuest{ 1, 0, static_cast<std::uint16_t>(a_count), a_count ? 0x05000800u : 0u }; };
+	book.Offer(5);
+	book.Offer(6);
+	book.Offer(7);
+	REQUIRE(book.Ask(t0) == 5u);
+	CHECK(!book.Ask(t0 + LATE - std::chrono::seconds(1)));
+	REQUIRE(book.Ask(t0 + LATE) == 6u);
+	CHECK(book.Take(plan(1), "Big.esm", false, 5) == StoryBook::Took::kNotHost);  // done too late: it is 6's turn
+	book.Offer(5);  // in the line already
+	book.Left(6);
+	REQUIRE(book.Ask(t0 + LATE) == 7u);  // who hasn't been asked yet
+	REQUIRE(book.Ask(t0 + LATE * 2) == 5u);
+	book.Left(5);
+	REQUIRE(book.Ask(t0 + LATE * 2) == 7u);
+	CHECK(!book.Ask(t0 + LATE * 9));  // nobody else is there: 7 may take as long as it needs
+	CHECK(book.Take(plan(1), "Big.esm", false, 7) == StoryBook::Took::kYes);
+	CHECK(book.Take(StoryQuest{ 1, 1, 1 }, "", false, 7) == StoryBook::Took::kYes);
+	book.Offer(8);
+	CHECK(!book.Ask(t0 + LATE * 20));  // there is a plan
+
+	StoryBook none;  // one who made an empty plan has had their turn
+	none.Offer(5);
+	none.Offer(6);
+	REQUIRE(none.Ask(t0) == 5u);
+	CHECK(none.Take(plan(0), "", false, 5) == StoryBook::Took::kYes);
+	REQUIRE(none.Ask(t0) == 6u);
+	CHECK(!none.Ask(t0 + LATE));
+}
+
+TEST("story book: half a plan of one maker and the next one's are never told as one, though each game counts its own from 1")
+{
+	StoryBook  book;
+	const auto quest = [](std::uint16_t a_index, std::uint32_t a_form) { return StoryQuest{ 1, a_index, 2, a_form }; };
+	const auto now = std::chrono::steady_clock::now();
+	book.Offer(5);
+	book.Offer(6);
+	REQUIRE(book.Ask(now) == 5u);
+	CHECK(book.Take(quest(0, 0x05000800), "Big.esm", false, 5) == StoryBook::Took::kYes);
+	const auto half = book.ForJoiner();
+	REQUIRE(half.size() == 1);
+	CHECK(half[0].plan == book.Number());
+	REQUIRE(book.Ask(now + StoryBook::MAKES_WITHIN) == 6u);  // the first took too long
+	CHECK(book.Take(quest(1, 0x05000801), "Big.esm", false, 5) == StoryBook::Took::kNotHost);
+	CHECK(book.Take(quest(1, 0x05000802), "Big.esm", false, 6) == StoryBook::Took::kOrder);
+	CHECK(book.Take(quest(0, 0x05000802), "Big.esm", false, 6) == StoryBook::Took::kYes);
+	CHECK(book.Take(quest(1, 0x05000803), "Big.esm", false, 6) == StoryBook::Took::kYes);
+	CHECK(book.Take(StoryQuest{ 1, 2, 2 }, "", false, 6) == StoryBook::Took::kYes);
+	const auto whole = book.ForJoiner();
+	REQUIRE(whole.size() == 3);
+	CHECK(whole[0].quest == 0x05000802 && whole[1].quest == 0x05000803 && whole[2].IsEnd());
+	for (const auto& q : whole) {
+		CHECK(q.plan == book.Number() && q.plan > half[0].plan);
+	}
+}
+
+TEST("mod stories: a game asked for the plan that gets another's goes by that one, and the host's by none but its own")
+{
+	StoryRules::Maker maker;
+	CHECK(!maker.Makes());
+	CHECK(maker.Asked(false));
+	maker.Send();
+	CHECK(maker.Makes() && maker.Sent());
+	CHECK(maker.Hears(false));
+	CHECK(!maker.Makes());
+	CHECK(maker.Asked(false));  // asked anew: it is sent anew
+	CHECK(maker.Makes() && !maker.Sent());
+	StoryRules::Maker host;
+	CHECK(!host.Asked(true) && !host.Hears(true) && !host.Makes());
 }
 
 TEST("story book: versions nobody has can't push out the one the session was played in")

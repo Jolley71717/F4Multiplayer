@@ -1,0 +1,43 @@
+# Goals a quest has done after higher stages, for one who joins once all of them are done (docs/MOD-QUEST-SHARING.md, "Goals in any
+# order"). Vault 88's DLC06MQ03: 150 sets 145 by its script, which shows what 110 closes, and 100 closes what 125, 110 and 150 show. A bot
+# does them while the game is away, and the game must do them in the quest's order, not by number. About two minutes.
+#   tools\fastlane.ps1 lategoals
+# Needs Vault-Tec Workshop. Before the game starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A
+# save out of the opening where DLC06MQ03 hasn't begun, so it begins here by these stages: set-up, not how a player gets there.
+title one who joins late does a quest's stages in the quest's own order, though the numbers say another
+server --shared-story --max-players 8
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net leave
+wait 3
+dev net connect 127.0.0.1:$PORT
+wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
+set VAULT 'quests edid:DLC06MQ03' '([0-9A-F]{8}) DLC06MQ03 '
+set VAULTLOW 'quests edid:DLC06MQ03' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) DLC06MQ03 '
+bot kay --seconds 600
+wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SVAULT bot:kay 'story plan [0-9]+: ([0-9a-f]{1,2}0*$VAULTLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+
+step late
+need game
+dev net leave
+wait 5
+bot max --quest $SVAULT:125 --quest $SVAULT:150 --quest $SVAULT:145 --quest $SVAULT:110 --quest $SVAULT:100
+wait 15
+dev stages $VAULT
+expect reply 'done\([0-9]+\)=(?!([0-9]+,)*1[0-9][0-9](,| ))' -- our game, away, has none of them
+dev net connect 127.0.0.1:$PORT
+wait 40
+dev stages $VAULT
+expect reply 'done\([0-9]+\)=([0-9]+,)*100,110,125,145,150(,| )'
+dev objectives $VAULT
+expect reply '; 50 state=[23] '
+expect reply '; 60 state=[23] '
+expect reply '; 75 state=[23] ' -- none that is over is open again
+expect reply '; 100 state=1 ' -- and the last one is open
+expect game has 'QuestSync: set $VAULT .*stage 110 \(was 150\).*after its 150 here' -- 110 came after 150, by the quest's own order
+expect game has 'QuestSync: set $VAULT .*stage 100 \(was 150\).*after its 150 here' -- and so did 100
+expect game none 'QuestSync: .*stage.* given up'

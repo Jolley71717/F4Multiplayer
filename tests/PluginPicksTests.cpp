@@ -155,9 +155,37 @@ TEST("plugin picks: a file cut short is said to be unread, aliases that go round
 	CHECK(!Find(files));
 	CHECK(!Find({}));
 	const auto whole = Game(Record("QUST", 0x01000800, Scripts(0x01000800, 3, 4) + Alias("ALLS", 1, Condition(562, 0))));
+	REQUIRE(Find(whole));
 	for (std::size_t n = 0; n < whole.at("big.esm").size(); n += 3) {
 		auto cut = whole;
 		cut["big.esm"].resize(n);
-		Find(cut);  // nothing past its end
+		CHECK(!Find(cut) || whole.at("big.esm").substr(n, 4) == "GRUP");  // cut before a group of its own, it is a whole plugin with less in it
 	}
+}
+
+TEST("plugin picks: aliases that lead to each other many ways, or one to the next in a long row, are each looked at once")
+{
+	// each found from the next one and filled by it too: 2 to the 200th ways from the first to the last
+	std::string both;
+	for (std::uint32_t k = 1; k <= 200; ++k) {
+		both += Alias("ALST", k, Field("ALFA", U32(k + 1)) + (k > 1 ? Field("ALFI", U32(k - 1)) : std::string{}));
+	}
+	const auto shown = Field("QSTA", U32(1) + U32(0));
+	const auto same = Find(Game(Record("QUST", 0x01000800, shown + both + Alias("ALST", 201, Field("ALUA", U32(0x14))))));
+	REQUIRE(same);
+	CHECK(same->empty());
+	const auto differs = Find(Game(Record("QUST", 0x01000800, shown + both + Alias("ALST", 201, Condition(72, 0)))));
+	REQUIRE(differs);
+	REQUIRE(differs->contains(0x800));
+	CHECK(differs->at(0x800).size() == 201);  // the first counts, and what it comes from with it
+
+	std::string row;
+	constexpr std::uint32_t LONG = 10000;
+	for (std::uint32_t k = 1; k < LONG; ++k) {
+		row += Alias("ALST", k, Field("ALFA", U32(k + 1)));
+	}
+	const auto far = Find(Game(Record("QUST", 0x01000800, shown + row + Alias("ALST", LONG, Condition(72, 0)))));
+	REQUIRE(far);
+	REQUIRE(far->contains(0x800));
+	CHECK(far->at(0x800).size() == LONG);
 }

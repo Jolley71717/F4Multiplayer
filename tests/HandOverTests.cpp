@@ -211,6 +211,7 @@ namespace
 			desk.BeforeSave(a_now);
 			CHECK(asleep.empty());  // no save holds a script that waits for us
 			const auto record = desk.Save();
+			desk.Loading();
 			desk.Revert();
 			desk.Load(record, [](std::uint32_t a_id) { return std::optional{ a_id }; }, a_now);
 			desk.Loaded(a_now);
@@ -753,6 +754,25 @@ TEST("hand over: a friend's stage starts a job here: held for their run of it, a
 	saved.Run(10s);
 	CHECK(saved[1].Of(JOB).starts == 1 && (saved[1].ownStages == std::vector<std::uint16_t>{ 30 }));
 	CHECK(saved[0].Script(-1, JOB) != 0 && saved[0].Of(JOB).starts == 1);  // one's own start of a job isn't held
+}
+
+TEST("hand over: a script that starts a planned quest while a save still loads isn't put to sleep for good")
+{
+	Session s{ 2 };
+	auto&   friends = s[1];
+	const auto old = friends.Script();
+	CHECK(friends.asleep.contains(old));  // held: nobody's picks are known yet
+	friends.desk.Loading();
+	friends.asleep.clear();  // its world goes
+	CHECK(friends.gate.empty() && friends.held.empty());
+	s.Run(1s);  // frames run on, and the plan may come anew
+	s.Plan(friends);
+	CHECK(friends.gate.empty());
+	const auto early = friends.Script();  // the save's own, before we are told that it is there
+	CHECK(!friends.asleep.contains(early) && friends.answers.contains(early));
+	friends.desk.Loaded(s.now);
+	s.Run(5min);
+	CHECK(friends.asleep.empty() && friends.Of().state == State::kRunning);
 }
 
 TEST("hand over: after a load the quest starts with everybody's picks again, and one that ran with others is told apart")

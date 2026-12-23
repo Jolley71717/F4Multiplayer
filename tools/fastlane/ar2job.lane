@@ -1,0 +1,38 @@
+# A job of America Rising 2 with our player in it (docs/MOD-QUEST-SHARING.md, "Goals in any order"): AR_RQ02 shows an objective at 100
+# that 40 closes. Our player does 100, and a friend's 40 comes right after it, maybe while its script still runs. It must count.
+# Bots are the friends: lee, who only watches, and rae, who does 40. About a minute and a half.
+#   tools\fastlane.ps1 ar2job
+# Needs what ar2joblate.lane needs, and AR_RQ02 not running.
+title a friend's 40 right after our player's own 100 counts, though its number is lower
+host game
+
+step own
+need game
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+set JOB 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set JOBLOW 'quests edid:AR_RQ02' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_RQ02 '
+bot lee
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+bot rae --run-stage $SJOB:40
+wait until bot:rae 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend is there, whose 40 comes two seconds after the job begins
+dev queststart $JOB
+expect reply '^ok' -- set-up: the job begins, with the game's own pick
+dev console setstage AR_RQ02 100 -- our player's own
+wait until bot:lee 'job 0*$SJOB run [0-9]+/[0-9]+( stage 100 by player|: .*; stages.* 100)' 30 -- the friends hear of it
+wait until game 'QuestSync: set $JOB .*stage 40 \(was 100\).*after its 100 here' 40 -- the friend's 40, lower than 100, is taken
+wait 5
+dev stages $JOB
+expect reply 'done\([0-9]+\)=([0-9]+,)*40,([0-9]+,)*100(,| )'
+dev objectives $JOB
+expect reply '; 10 state=[2-5] ' -- the first goal is over
+expect reply '; 20 state=1 ' -- and the next one is open
+expect game none 'QuestSync: .*stage.* given up'
+dev console setstage AR_RQ02 1000 -- set-up: the job is ended
+wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60

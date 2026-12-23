@@ -71,8 +71,10 @@ namespace StoryNatives
 	// The scene a friend's stage started here (QuestSync::SessionScene), each frame.
 	void SetSessionScene(std::uint32_t a_scene);
 
-	// Main thread, in the world, while a plan is on: makes the watch once the script types are linked, and keeps it.
+	// Main thread, in the world, while a plan is on or a script left behind still runs (Active): makes the watch once the script
+	// types are linked, and keeps it.
 	void Keep();
+	bool Active();  // a friend's stage's script, set here or come with the save, still runs or may
 
 	// Whether the first four (PlayerCalls::NEEDED) are watched now, and the game's two events of a stage's script heard: only
 	// then can a caught-up stage's calls be left out.
@@ -89,6 +91,10 @@ namespace StoryNatives
 	// (StoryRuns::Bound). a_played: play since the last. a_waits: whether stages of a quest wait to be set here. True: the
 	// controls were given back now.
 	bool Poll(Clock::duration a_played, const std::function<bool(std::uint32_t)>& a_waits);
+
+	// The player leaves a scene that stands still (SceneHang.h): the controls its own scripts took are given back. True: there were
+	// some.
+	bool GiveBackOf(std::uint32_t a_quest, std::uint32_t a_scene);
 
 	// The co-save's record: the stages whose scripts a save keeps running with their calls left out. A load brings its own.
 	std::vector<std::uint8_t> SaveRecord();

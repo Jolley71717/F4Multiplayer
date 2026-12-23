@@ -1,10 +1,12 @@
 #include "game/StoryShare.h"
 
 #include "Config.h"
+#include "StageAuthority.h"
 #include "Text.h"
 #include "game/Downed.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
+#include "game/InputLayers.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/QuestChildren.h"
@@ -12,6 +14,7 @@
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
 #include "game/RemotePlayers.h"
+#include "game/SceneHang.h"
 #include "game/ShareWork.h"
 #include "game/StageMoves.h"
 #include "game/Story.h"
@@ -83,8 +86,9 @@ namespace StoryShare
 		// the host's
 		std::optional<std::vector<Protocol::StoryQuest>> made;  // once a start of the game: the load order doesn't change
 		std::map<std::uint32_t, std::set<std::string>>   laidBy;  // with it: whose rules are laid over a quest of the game
-		bool                                             wasHosting = false, hostOn = false, sent = false;
-		bool                                             offered = false, maker = false;  // where no game hosts: ours would make the plan, and does (OnAsk)
+		bool                                             wasHosting = false, hostOn = false;
+		bool                                             offered = false;  // where no game hosts: ours would make the plan
+		StoryRules::Maker                                maker;
 		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
 		ShareWork::Asking                                making;
@@ -94,6 +98,8 @@ namespace StoryShare
 		StoryRules::Own                                                        own;
 		StoryRules::Followed                                                   followed;
 		StoryRules::Seat                                                       seat;
+		SceneHang::Watch                                                       sceneHang;
+		std::uint8_t                                                           followedWarn = 0;
 		std::optional<Goal>                                                    goal;
 		std::uint32_t                                                          followedQuest = 0;
 		Clock::time_point                                                      nextPoll{}, nextWatch{}, watchedAt{};
@@ -126,6 +132,98 @@ namespace StoryShare
 			const auto  quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			const char* name = quest ? quest->GetFullName() : nullptr;
 			return name && *name ? std::string{ name } : std::format("{:08X}", a_quest);
+		}
+
+		// Someone of the scene speaks, or our player. A scene made from a template has its actors there (+636070, ID 2206828).
+		bool Speaks(const RE::BGSScene* a_scene, const RE::PlayerCharacter* a_player)
+		{
+			if (a_player->IsTalking()) {
+				return true;
+			}
+			const auto  quest = a_scene->parentQuest;
+			const auto* record = a_scene;
+			while (record->templateScene) {
+				record = record->templateScene;
+			}
+			for (std::uint32_t k = 0; quest && k < record->actors.size(); ++k) {
+				if (const auto ref = quest->GetAliasedRef(record->actors[k]).get(); ref && ref->IsTalking()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// A menu that has the player's attention, whether or not it stops the game. Neither the screen's fade nor the conversation's is.
+		bool AMenuIsOpen()
+		{
+			using OpenMenus::Menu;
+			for (std::uint32_t k = 0; k < static_cast<std::uint32_t>(Menu::kCount); ++k) {
+				const auto menu = static_cast<Menu>(k);
+				if (menu != Menu::kDialogue && menu != Menu::kFader && OpenMenus::Open(menu)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Whether something carries our player: a vertibird, or a mod's own vehicle. As the IsPlayerRiding condition has it for one of
+		// them (+CA2D20, ID 2230350): the player is interacting, and one of their interactions is with an actor that is ridden. A
+		// passenger's is made for an actor that is the furniture they are in (+BB33A0 ID 2227202, +CDD3C0 ID 2231243), so a chair has
+		// none, and nor has a power armor frame, which leaves the state alone set.
+		bool Rides(RE::PlayerCharacter* a_player)
+		{
+			const auto& state = static_cast<const RE::ActorState&>(*a_player);
+			return state.interactingState == RE::INTERACTING_STATE::kInteracting && a_player->GetMountHandle().get() != nullptr;
+		}
+
+		void WatchScene(Clock::duration a_played)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = player && WorldSync::InWorld() ? player->GetCurrentScene() : nullptr;
+			if (!scene) {
+				sceneHang.Clear();
+				return;
+			}
+			SceneHang::Seen seen;
+			seen.scene = scene->GetFormID();
+			seen.phase = scene->currentActivePhase;
+			const auto file = scene->parentQuest ? scene->parentQuest->GetFile(0) : nullptr;
+			seen.game = !file || StageAuthority::IsOfficialFile(file->filename);
+			seen.speaks = Speaks(scene, player);
+			seen.menu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+			seen.rides = Rides(player);
+			using User = RE::UserEvents::USER_EVENT_FLAG;
+			seen.bound = !seen.menu && (!InputLayers::Lets(User::kMovement) || !InputLayers::Lets(User::kLooking) || player->aiControlledPackage || static_cast<int>(player->DoGetSitSleepState()) != 0);
+			sceneHang.Advance(seen, AMenuIsOpen() ? Clock::duration{} : a_played);
+		}
+
+		// The scene our player is in, if it is another quest's than a_quest: the mission's own doesn't hold its own move, as it may
+		// end only by it.
+		RE::BGSScene* OthersScene(const RE::PlayerCharacter* a_player, std::uint32_t a_quest)
+		{
+			const auto scene = a_player->GetCurrentScene();
+			const auto of = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
+			return scene && of != a_quest && scene->GetFormID() != QuestSync::SessionScene() ? scene : nullptr;
+		}
+
+		// The scene our player is in, if it stands still and holds no story's move.
+		RE::BGSScene* HungScene()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = player ? player->GetCurrentScene() : nullptr;
+			return scene && !OpenMenus::Open(OpenMenus::Menu::kDialogue) && sceneHang.Hangs(scene->GetFormID()) ? scene : nullptr;
+		}
+
+		void SayHangs(RE::BGSScene* a_scene, std::uint32_t a_for)
+		{
+			if (!sceneHang.Tell()) {
+				return;
+			}
+			const auto  quest = a_scene->parentQuest;
+			const char* sceneName = a_scene->GetFormEditorID();
+			const char* questName = quest ? quest->GetFormEditorID() : nullptr;
+			REX::WARN("StoryShare: our player's scene {:08X} '{}' of {:08X} '{}' stood still in phase {} for {} s of play, with nobody speaking: it no longer holds the story {:08X}", a_scene->GetFormID(),
+				sceneName ? sceneName : "", quest ? quest->GetFormID() : 0u, questName ? questName : "", sceneHang.Phase(), std::chrono::duration_cast<std::chrono::seconds>(sceneHang.Still()).count(), a_for);
 		}
 
 		// Whether a scene or line is a quest's. One this game hasn't loaded, since the quest hasn't started here, may be: the
@@ -259,11 +357,11 @@ namespace StoryShare
 				}
 				return;
 			}
-			if (sent) {
+			if (maker.Sent()) {
 				return;
 			}
 			// To the server ahead of any stage of theirs (Session takes these packets first).
-			sent = true;
+			maker.Send();
 			ForgetPlan();
 			plan = ++planNumber;
 			// The plan itself stands for the whole run of the game, and what is left out of it may be another list by the next session.
@@ -466,6 +564,11 @@ namespace StoryShare
 				return;
 			}
 			const auto hold = HoldNow(followedQuest);
+			if (hold == StoryRules::Hold::kNone && GoesPastScene(followedQuest) && followed.LetGo(followedWarn, a_now)) {
+				if (const auto player = followed.Player()) {
+					Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(player) }, { "n", static_cast<int>(followedWarn) } }));
+				}
+			}
 			const auto step = followed.Poll(hold, a_now);
 			using Do = StoryRules::Followed::Do;
 			switch (step.what) {
@@ -500,10 +603,13 @@ namespace StoryShare
 				return;  // asked again once nothing is in the way
 			}
 			const auto& move = goal->move;
+			const auto  left = HungSceneFor(followedQuest);
 			if (goal->tries++ >= MAX_TRIES || !(goal->askedAt = a_now, Party::BringTo(move.playerId, move.cell, move.worldspace, { move.x, move.y, move.z }))) {
 				REX::WARN("StoryShare: our player couldn't be brought after player {} (cell {:08X}, worldspace {:08X}, {} tries)", move.playerId, move.cell, move.worldspace, goal->tries);
 				Hud::Notify(Text::Format("story.move_failed", { { "player", PlayerName(move.playerId) }, { "key", Party::TeleportKeyName() } }));
 				goal.reset();
+			} else if (left) {
+				LeaveScene(*left);
 			}
 		}
 	}
@@ -550,13 +656,22 @@ namespace StoryShare
 		}
 		wasHosting = a_hosting;
 		QuestClassifierGame::Frame();
-		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended.
+		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended. One that came with a
+		// save goes on as that save is played alone, in a game that never had a plan too.
+		if (StoryNatives::Active() && WorldSync::InWorld()) {
+			StoryNatives::Keep();
+		}
 		if (now >= nextWatch) {
 			const bool plays = WorldSync::InWorld() && !Hud::LoadingScreenUp() && !GameStop::Now();
 			const auto played = plays ? (std::min)(Clock::duration{ now - watchedAt }, Clock::duration{ 2 * POLL_EVERY }) : Clock::duration{};
 			OwnStages(played, WorldSync::InWorld() && !Hud::LoadingScreenUp());
 			if (plays && StoryNatives::Poll(played, [](std::uint32_t q) { return !QuestSync::Waiting(q).empty(); })) {
 				Hud::Notify(Text::Get("quest.controls_back"));
+			}
+			if (a_inSession && !entries.empty()) {
+				WatchScene(played);
+			} else {
+				sceneHang.Clear();
 			}
 			watchedAt = now;
 			nextWatch = now + POLL_EVERY;
@@ -573,7 +688,7 @@ namespace StoryShare
 			if (hostOn) {
 				HostFrame(now);
 			}
-		} else if (maker) {
+		} else if (maker.Makes()) {
 			HostFrame(now);
 		} else {
 			if (!std::exchange(offered, true) && forThisRun.value_or(Config::Get().shareModQuests)) {
@@ -614,10 +729,14 @@ namespace StoryShare
 
 	void OnPlan(const Protocol::StoryQuest& a_quest)
 	{
-		if (wasHosting || maker) {
+		const bool ours = maker.Makes();
+		if (!maker.Hears(wasHosting)) {
 			return;
 		}
-		if (a_quest.plan != plan || (whole && a_quest.count != 0)) {
+		if (ours) {
+			REX::INFO("StoryShare: the server has another player's plan: this game goes by that one");
+		}
+		if (ours || a_quest.plan != plan || (whole && a_quest.count != 0)) {
 			ForgetPlan();
 			plan = a_quest.plan;
 		}
@@ -642,10 +761,8 @@ namespace StoryShare
 
 	void OnAsk()
 	{
-		if (!wasHosting && !maker) {
+		if (maker.Asked(wasHosting)) {
 			REX::INFO("StoryShare: no game hosts this session, and the server asks ours for the plan of the quest mods' stories");
-			maker = true;
-			sent = false;
 			making = making.UnderWay() ? making : ShareWork::Asking{};
 		}
 	}
@@ -670,6 +787,7 @@ namespace StoryShare
 		REX::INFO("StoryShare: player {}'s move {} of {:08X} ({:08X}) {}", a_move.playerId, a_move.serial, a_move.source, a_move.quest,
 			a_move.step == StoryStep::kBegun ? "begins" : a_move.step == StoryStep::kLanded ? "landed" : "ended");
 		followedQuest = a_move.quest;
+		followedWarn = talk.warn;
 		if (followed.Heard(a_move, talk.warn, Clock::now())) {
 			Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(a_move.playerId) }, { "n", static_cast<int>(talk.warn) } }));
 		}
@@ -694,6 +812,11 @@ namespace StoryShare
 	void BeforeSave()
 	{
 		StoryHandOver::BeforeSave();
+	}
+
+	void BeforeLoad()
+	{
+		StoryHandOver::Loading();
 	}
 
 	void OnPlayerLeft(std::uint32_t a_player)
@@ -807,18 +930,45 @@ namespace StoryShare
 		if (!player) {
 			return StoryRules::Hold::kLoading;
 		}
-		const auto scene = player->GetCurrentScene();
-		const auto sceneQuest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
 		StoryRules::Here here;
 		here.opening = Story::InOpening();
 		here.loading = !WorldSync::InWorld() || Hud::LoadingScreenUp();
 		here.down = player->IsDead(false) || Downed::IsDown();
 		here.memory = Party::InMemory();
-		// the mission's own scene doesn't hold its own move: it may end only by it
-		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue) || (scene && sceneQuest != a_quest && scene->GetFormID() != QuestSync::SessionScene());
+		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+		here.scene = OthersScene(player, a_quest) != nullptr;
+		const auto hung = here.scene ? HungScene() : nullptr;
+		here.hangs = hung != nullptr;
 		here.seated = seat.Holds(static_cast<int>(player->DoGetSitSleepState()) != 0, Clock::now());
 		here.menu = GameStop::Now();
-		return StoryRules::HoldOf(here);
+		const auto hold = StoryRules::HoldOf(here);
+		if (hold == StoryRules::Hold::kNone && hung) {
+			SayHangs(hung, a_quest);
+		}
+		return hold;
+	}
+
+	std::optional<LeftScene> HungSceneFor(std::uint32_t a_quest)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto hung = player && OthersScene(player, a_quest) ? HungScene() : nullptr;
+		return hung && hung->parentQuest ? std::optional{ LeftScene{ hung->parentQuest->GetFormID(), hung->GetFormID() } } : std::nullopt;
+	}
+
+	void LeaveScene(const LeftScene& a_left)
+	{
+		if (StoryNatives::GiveBackOf(a_left.quest, a_left.scene)) {
+			Hud::Notify(Text::Get("quest.controls_back"));
+		}
+	}
+
+	bool GoesPastScene(std::uint32_t a_quest)
+	{
+		const auto hung = Find(a_quest) ? HungScene() : nullptr;
+		if (hung) {
+			SayHangs(hung, a_quest);
+		}
+		return hung != nullptr;
 	}
 
 	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold)
@@ -835,6 +985,7 @@ namespace StoryShare
 	{
 		// The plan stands: the files are the same. A move under way was the last world's.
 		own.Clear();
+		sceneHang.Clear();
 		followed.Clear();
 		goal.reset();
 		waitsSaid.clear();
@@ -858,9 +1009,8 @@ namespace StoryShare
 	{
 		ForgetPlan();
 		plan = 0;
-		sent = false;
 		offered = false;
-		maker = false;
+		maker = {};
 		outgoing.clear();
 		unknownSaid = false;
 		making = making.UnderWay() ? making : ShareWork::Asking{};

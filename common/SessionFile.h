@@ -93,7 +93,6 @@ namespace SessionFile
 	// each a kStoryPlan packet of plan ASIDE_PLAN, then its picks and its stages. A session with none of these is written as before
 	// (50 or older); a file before 52 never holds one.
 	inline constexpr std::uint16_t STORY_PICKS = 52;
-	inline constexpr std::size_t   MAX_STORY_PRINTS = 8192;  // quests of every plan the session had
 	inline constexpr std::uint32_t ASIDE_PLAN = 1;           // StoryQuest::plan of one set aside; a session's own version has 0
 	// 53 adds to 50 the quest aliases whose creature died in the session (Snapshot::questAliasDeaths, as one
 	// kQuestAliasDeaths packet after the rolls; src/game/QuestAliasDeaths.h), so a game that starts such a quest again
@@ -439,6 +438,7 @@ namespace SessionFile
 		std::uint32_t magic = 0;
 		std::uint16_t version = 0;
 		Snapshot      snapshot;
+		std::size_t   asideStages = 0;  // of every version set aside
 		std::uint16_t identityCount = 0;
 		if (!take(magic) || !take(version) || !take(snapshot.contentHash) || !take(snapshot.sessionId) || !take(snapshot.nextId) || !take(identityCount) || magic != MAGIC || !Readable(version)) {
 			return std::nullopt;
@@ -510,7 +510,8 @@ namespace SessionFile
 				}
 				if (!snapshot.storyAside.empty()) {  // the last part of the file: stages of the version named before
 					auto& aside = snapshot.storyAside.back();
-					if (world->questStages.empty() || std::ranges::any_of(world->questStages, [&](const Protocol::QuestStage& s) { return s.quest != aside.quest; })) {
+					asideStages += world->questStages.size();
+					if (world->questStages.empty() || asideStages > Protocol::MAX_STORY_ASIDE_STAGES || std::ranges::any_of(world->questStages, [&](const Protocol::QuestStage& s) { return s.quest != aside.quest; })) {
 						return std::nullopt;
 					}
 					aside.stages.insert(aside.stages.end(), world->questStages.begin(), world->questStages.end());
@@ -647,7 +648,7 @@ namespace SessionFile
 			}
 			case Protocol::MessageType::kStoryPicks: {
 				auto picks = HasStoryPicks(version) ? Protocol::DecodeStoryPicks(packet) : std::nullopt;
-				if (!picks || picks->fills.empty() || snapshot.storyPicks.size() >= MAX_STORY_PRINTS) {
+				if (!picks || picks->fills.empty()) {
 					return std::nullopt;
 				}
 				if (!snapshot.storyAside.empty()) {
@@ -658,19 +659,25 @@ namespace SessionFile
 					aside.picks = std::move(*picks);
 					break;
 				}
+				if (snapshot.storyPicks.size() >= Protocol::MAX_STORY_KEPT) {
+					return std::nullopt;
+				}
 				snapshot.storyPicks.push_back(std::move(*picks));
 				break;
 			}
 			case Protocol::MessageType::kStoryPlan: {
 				const auto quest = HasStoryPicks(version) ? Protocol::DecodeStoryQuest(packet) : std::nullopt;
-				if (!quest || quest->IsEnd() || snapshot.storyPrints.size() >= MAX_STORY_PRINTS || snapshot.storyAside.size() >= MAX_STORY_PRINTS) {
+				if (!quest || quest->IsEnd()) {
 					return std::nullopt;
 				}
 				if (quest->plan == ASIDE_PLAN) {
+					if (snapshot.storyAside.size() >= Protocol::MAX_STORY_ASIDE) {
+						return std::nullopt;
+					}
 					snapshot.storyAside.push_back({ quest->quest, quest->fingerprint, {}, {} });
 					break;
 				}
-				if (!snapshot.storyAside.empty()) {
+				if (!snapshot.storyAside.empty() || snapshot.storyPrints.size() >= Protocol::MAX_STORY_KEPT) {
 					return std::nullopt;
 				}
 				snapshot.storyPrints.emplace_back(quest->quest, quest->fingerprint);
