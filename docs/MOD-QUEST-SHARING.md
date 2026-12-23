@@ -232,7 +232,7 @@ who sat for ten minutes is still warned and then taken along. The warning says w
 | in a fight | goes. A mission's end takes them out of it |
 | sitting, at a workbench, or getting in or out of power armor | asked to get up. After 30 s they go all the same, since a mission's own seat is left only by the move |
 | in power armor | goes in it |
-| down | waits until they are helped up or have reloaded |
+| down | waits until they are helped up. If they load a save instead, they catch up like a friend who joins later, with the move left out, and the next live move takes them along |
 | in a memory, or in the opening | waits until they are out |
 | in Survival | goes. Survival forbids fast travel, and this is none |
 
