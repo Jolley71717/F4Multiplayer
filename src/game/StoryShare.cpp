@@ -160,7 +160,7 @@ namespace StoryShare
 			return state.interactingState == RE::INTERACTING_STATE::kInteracting && a_player->GetMountHandle().get() != nullptr;
 		}
 
-		void WatchScene(Clock::duration a_played, Clock::time_point a_now)
+		void WatchScene(Clock::duration a_played)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto scene = player && WorldSync::InWorld() ? player->GetCurrentScene() : nullptr;
@@ -178,7 +178,16 @@ namespace StoryShare
 			seen.rides = Rides(player);
 			using User = RE::UserEvents::USER_EVENT_FLAG;
 			seen.bound = !seen.menu && (!InputLayers::Lets(User::kMovement) || !InputLayers::Lets(User::kLooking) || player->aiControlledPackage || static_cast<int>(player->DoGetSitSleepState()) != 0);
-			sceneHang.Advance(seen, AMenuIsOpen() ? Clock::duration{} : a_played, a_now);
+			sceneHang.Advance(seen, AMenuIsOpen() ? Clock::duration{} : a_played);
+		}
+
+		// The scene our player is in, if it is another quest's than a_quest: the mission's own doesn't hold its own move, as it may
+		// end only by it.
+		RE::BGSScene* OthersScene(const RE::PlayerCharacter* a_player, std::uint32_t a_quest)
+		{
+			const auto scene = a_player->GetCurrentScene();
+			const auto of = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
+			return scene && of != a_quest && scene->GetFormID() != QuestSync::SessionScene() ? scene : nullptr;
 		}
 
 		// The scene our player is in, if it stands still and holds no story's move.
@@ -534,10 +543,13 @@ namespace StoryShare
 				return;  // asked again once nothing is in the way
 			}
 			const auto& move = goal->move;
+			const auto  left = HungSceneFor(followedQuest);
 			if (goal->tries++ >= MAX_TRIES || !(goal->askedAt = a_now, Party::BringTo(move.playerId, move.cell, move.worldspace, { move.x, move.y, move.z }))) {
 				REX::WARN("StoryShare: our player couldn't be brought after player {} (cell {:08X}, worldspace {:08X}, {} tries)", move.playerId, move.cell, move.worldspace, goal->tries);
 				Hud::Notify(Text::Format("story.move_failed", { { "player", PlayerName(move.playerId) }, { "key", Party::TeleportKeyName() } }));
 				goal.reset();
+			} else if (left) {
+				LeaveScene(*left);
 			}
 		}
 	}
@@ -591,7 +603,7 @@ namespace StoryShare
 				Hud::Notify(Text::Get("quest.controls_back"));
 			}
 			if (a_inSession && !entries.empty()) {
-				WatchScene(played, now);
+				WatchScene(played);
 			} else {
 				sceneHang.Clear();
 			}
@@ -767,27 +779,36 @@ namespace StoryShare
 		if (!player) {
 			return StoryRules::Hold::kLoading;
 		}
-		const auto scene = player->GetCurrentScene();
-		const auto sceneQuest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
 		StoryRules::Here here;
 		here.opening = Story::InOpening();
 		here.loading = !WorldSync::InWorld() || Hud::LoadingScreenUp();
 		here.down = player->IsDead(false) || Downed::IsDown();
 		here.memory = Party::InMemory();
-		// the mission's own scene doesn't hold its own move: it may end only by it
-		const bool others = scene && sceneQuest != a_quest && scene->GetFormID() != QuestSync::SessionScene();
-		const auto hung = others ? HungScene() : nullptr;
-		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue) || (others && !hung);
+		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+		here.scene = OthersScene(player, a_quest) != nullptr;
+		const auto hung = here.scene ? HungScene() : nullptr;
+		here.hangs = hung != nullptr;
 		here.seated = seat.Holds(static_cast<int>(player->DoGetSitSleepState()) != 0, Clock::now());
 		here.menu = GameStop::Now();
 		const auto hold = StoryRules::HoldOf(here);
 		if (hold == StoryRules::Hold::kNone && hung) {
 			SayHangs(hung, a_quest);
-			if (StoryNatives::GiveBackOf(sceneQuest, hung->GetFormID(), sceneHang.Since())) {
-				Hud::Notify(Text::Get("quest.controls_back"));
-			}
 		}
 		return hold;
+	}
+
+	std::optional<LeftScene> HungSceneFor(std::uint32_t a_quest)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto hung = player && OthersScene(player, a_quest) ? HungScene() : nullptr;
+		return hung && hung->parentQuest ? std::optional{ LeftScene{ hung->parentQuest->GetFormID(), hung->GetFormID() } } : std::nullopt;
+	}
+
+	void LeaveScene(const LeftScene& a_left)
+	{
+		if (StoryNatives::GiveBackOf(a_left.quest, a_left.scene)) {
+			Hud::Notify(Text::Get("quest.controls_back"));
+		}
 	}
 
 	bool GoesPastScene(std::uint32_t a_quest)

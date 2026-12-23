@@ -44,13 +44,12 @@ namespace SceneHang
 	{
 	public:
 		// a_played: the play since the last poll, none while the game is paused, a menu is open or a place loads.
-		void Advance(const Seen& a_seen, Clock::duration a_played, Clock::time_point a_now)
+		void Advance(const Seen& a_seen, Clock::duration a_played)
 		{
 			if (a_seen.scene != _seen.scene) {
 				_still = {};
 				_keeps = false;
 				_told = false;
-				_since = a_now;
 			} else if (a_seen.phase != _seen.phase || a_seen.speaks || a_seen.menu || a_seen.rides) {
 				_still = {};
 				_told = false;
@@ -68,22 +67,21 @@ namespace SceneHang
 		// True once for each time it stands still: to be told in the log.
 		bool Tell() { return !std::exchange(_told, true); }
 
-		std::uint32_t     Phase() const { return _seen.phase; }
-		Clock::duration   Still() const { return _still; }
-		Clock::time_point Since() const { return _since; }  // when the player was first seen in it
+		std::uint32_t   Phase() const { return _seen.phase; }
+		Clock::duration Still() const { return _still; }
 
 		void Clear() { *this = {}; }
 
 	private:
-		Seen              _seen;
-		Clock::duration   _still{};
-		Clock::time_point _since{};
-		bool              _keeps = false;  // of the game's own, and the player's controls were taken in it
-		bool              _told = false;
+		Seen            _seen;
+		Clock::duration _still{};
+		bool            _keeps = false;  // of the game's own, and the player's controls were taken in it
+		bool            _told = false;
 	};
 
 	// The controls that scripts have taken from the player, by the quest they are of, so that those a scene took are given back as
-	// it is left. Written from the scripts' calls (StoryNatives).
+	// the move that takes the player out of it is made (Turns::Judge's leaves), and no sooner: the scene still runs until then.
+	// Written from the scripts' calls (StoryNatives).
 	class Takes
 	{
 	public:
@@ -91,10 +89,9 @@ namespace SceneHang
 
 		struct Take
 		{
-			std::uint32_t     layer = 0;
-			std::uint32_t     user = 0, other = 0;  // the events it turned off
-			std::uint32_t     scene = 0;            // whose own script it was, or none: a line's, a stage's
-			Clock::time_point at{};
+			std::uint32_t layer = 0;
+			std::uint32_t user = 0, other = 0;  // the events it turned off
+			std::uint32_t scene = 0;            // whose own script it was, or none: a line's, a stage's
 		};
 
 		void Took(std::uint32_t a_quest, const Take& a_take)
@@ -105,25 +102,26 @@ namespace SceneHang
 			}
 		}
 
-		// Those of this scene: its own scripts', and what the rest of its quest took since the player was in it. a_lets(layer): what
-		// it lets through now, user and other events; what is let through again was given back. Each is told once.
+		// Those that this scene's own scripts took, with whatever they called. Not what a line or a stage of its quest took
+		// meanwhile, even one the scene set: that may be a longer lock of the quest's own, and nothing tells the two apart. The
+		// quest gives that back itself. a_lets(layer): what it lets through now, user and other events; what is let through again
+		// was given back. Each is told once.
 		template <class Lets>
-		std::vector<Take> Of(std::uint32_t a_quest, std::uint32_t a_scene, Clock::time_point a_since, Lets&& a_lets)
+		std::vector<Take> Of(std::uint32_t a_quest, std::uint32_t a_scene, Lets&& a_lets)
 		{
-			constexpr std::chrono::seconds BEFORE{ 1 };  // the scene is seen at a poll, a moment after it began
-			std::vector<Take>              taken;
-			const auto                     it = _quests.find(a_quest);
+			std::vector<Take> taken;
+			const auto        it = _quests.find(a_quest);
 			if (it == _quests.end()) {
 				return taken;
 			}
 			_count -= std::erase_if(it->second, [&](const Take& t) {
-				if (t.scene != a_scene && t.at < a_since - BEFORE) {
+				if (a_scene == 0 || t.scene != a_scene) {
 					return false;
 				}
 				if (const std::optional<std::pair<std::uint32_t, std::uint32_t>> lets = a_lets(t.layer)) {
 					const auto user = t.user & ~lets->first, other = t.other & ~lets->second;
 					if (user != 0 || other != 0) {
-						taken.push_back({ t.layer, user, other, t.scene, t.at });
+						taken.push_back({ t.layer, user, other, t.scene });
 					}
 				}
 				return true;

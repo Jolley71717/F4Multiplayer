@@ -69,7 +69,9 @@ namespace StoryRules
 		bool loading = false;
 		bool down = false;
 		bool memory = false;
-		bool talking = false;
+		bool talking = false;  // the conversation menu is open
+		bool scene = false;    // in a scene of another quest
+		bool hangs = false;    // ... that stands still (SceneHang.h), and so holds nothing by itself
 		bool seated = false;
 		bool menu = false;
 	};
@@ -78,14 +80,15 @@ namespace StoryRules
 	constexpr Hold HoldOf(const Here& a_here)
 	{
 		// clang-format off
-		return a_here.opening ? Hold::kOpening
-		     : a_here.loading ? Hold::kLoading
-		     : a_here.down    ? Hold::kDown
-		     : a_here.memory  ? Hold::kMemory
-		     : a_here.talking ? Hold::kTalking
-		     : a_here.seated  ? Hold::kSeated
-		     : a_here.menu    ? Hold::kMenu
-		                      : Hold::kNone;
+		return a_here.opening                ? Hold::kOpening
+		     : a_here.loading                ? Hold::kLoading
+		     : a_here.down                   ? Hold::kDown
+		     : a_here.memory                 ? Hold::kMemory
+		     : a_here.talking                ? Hold::kTalking
+		     : a_here.scene && !a_here.hangs ? Hold::kTalking
+		     : a_here.seated                 ? Hold::kSeated
+		     : a_here.menu                   ? Hold::kMenu
+		                                     : Hold::kNone;
 		// clang-format on
 	}
 
@@ -201,12 +204,34 @@ namespace StoryRules
 		std::map<std::uint64_t, Live> stages;
 	};
 
+	enum class Verdict : std::uint8_t
+	{
+		kSet,         // with its script
+		kSetStaying,  // with its script, but its calls that move the player or take their controls or screen are left out
+		kWarn,        // say it, and judge again
+		kWaits,       // its quest waits
+		kHostileWaits,
+		kDoerWaits,   // the doer's own move is still to come
+		kMark,        // done without its script
+		kOwn,         // never set here
+	};
+
 	// The stages that move the players and wait here, in the order they came: one with a shorter warning, or one that isn't in
 	// anybody's way, doesn't go before an earlier one that only waits for its warning to run out. One that is held by something else
 	// lets the later ones by: they may be what ends it (a scene of theirs).
 	class Turns
 	{
 	public:
+		struct Turned
+		{
+			Verdict verdict = Verdict::kSet;
+			bool    turnWaits = false;  // it could be set, but an earlier one goes first
+			bool    leaves = false;     // it is set with its move: only now does the player leave the scene they are in (SceneHang.h)
+		};
+
+		// StoryRules::Judge, and the stage's turn among those that move the players.
+		Turned Judge(std::uint64_t a_key, const Protocol::StoryStage& a_stage, const Situation& a_now, Clock::time_point a_at);
+
 		static constexpr seconds GAP{ 2 };        // after one went: its script has to make its move, and the load it leads to holds the next
 		static constexpr seconds FORGOTTEN{ 3 };  // not judged for this long: no longer waiting
 
@@ -289,18 +314,6 @@ namespace StoryRules
 		bool                             told = false;
 	};
 
-	enum class Verdict : std::uint8_t
-	{
-		kSet,         // with its script
-		kSetStaying,  // with its script, but its calls that move the player or take their controls or screen are left out
-		kWarn,        // say it, and judge again
-		kWaits,       // its quest waits
-		kHostileWaits,
-		kDoerWaits,   // the doer's own move is still to come
-		kMark,        // done without its script
-		kOwn,         // never set here
-	};
-
 	inline Clock::duration WarningFor(const Protocol::StoryStage& a_stage, bool a_nearDoer)
 	{
 		const Clock::duration full = seconds{ a_stage.warn };
@@ -354,6 +367,25 @@ namespace StoryRules
 			return Verdict::kSetStaying;
 		}
 		return Verdict::kSet;
+	}
+
+	inline Turns::Turned Turns::Judge(std::uint64_t a_key, const Protocol::StoryStage& a_stage, const Situation& a_now, Clock::time_point a_at)
+	{
+		const auto verdict = StoryRules::Judge(a_stage, a_now);
+		if ((a_stage.flags & Protocol::StoryStage::kMoves) == 0) {
+			return { verdict };
+		}
+		if (verdict == Verdict::kWarn || verdict == Verdict::kWaits) {
+			Waits(a_key, a_now.hold != Hold::kNone, a_at);
+		} else if (verdict == Verdict::kSet) {
+			if (!Due(a_key, a_at)) {
+				Waits(a_key, false, a_at);
+				return { verdict, true };
+			}
+			Went(a_key, a_at);
+			return { verdict, false, true };
+		}
+		return { verdict };
 	}
 
 	// ---- a move of a scene's or a line's, in the game of the player it took ------------------------------------------

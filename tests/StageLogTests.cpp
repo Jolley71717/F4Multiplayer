@@ -421,6 +421,7 @@ TEST("stage queue: two moves held behind the same scene go in the order they cam
 		std::optional<Clock::time_point>          warnedAt;
 		std::map<std::uint32_t, std::uint8_t>     warn;
 		std::vector<std::pair<Stage, Clock::time_point>> went;
+		bool                                      turnWaited = false;
 
 		StageLog::Quest Quest(std::uint32_t a_quest)
 		{
@@ -435,15 +436,14 @@ TEST("stage queue: two moves held behind the same scene go in the order they cam
 				s.warned = now - *warnedAt;
 			}
 			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
-			const auto verdict = StoryRules::Judge({ a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s);
-			if (verdict == StoryRules::Verdict::kWarn) {
+			const auto turned = turns.Judge(key, { a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s, now);  // as JudgeStory does
+			if (turned.verdict == StoryRules::Verdict::kWarn) {
 				warnedAt = now;
 			}
-			if (verdict != StoryRules::Verdict::kSet || !turns.Due(key, now)) {
-				turns.Waits(key, false, now);
+			if (turned.verdict != StoryRules::Verdict::kSet || turned.turnWaits) {
+				turnWaited = turnWaited || turned.turnWaits;
 				return StageLog::Set::kStartsWait;
 			}
-			turns.Went(key, now);
 			went.push_back({ { a_quest, a_stage }, now });
 			return FakeGame::Set(a_quest, a_stage);
 		}
@@ -457,13 +457,14 @@ TEST("stage queue: two moves held behind the same scene go in the order they cam
 	queue.Add(SIDE, 10);
 	const auto start = Start();
 	for (game.now = start; game.now < start + 200s; game.now += 500ms) {
-		game.scene.Advance({ .scene = 0x900, .phase = 3, .game = true }, 500ms, game.now);
+		game.scene.Advance({ .scene = 0x900, .phase = 3, .game = true }, 500ms);
 		queue.Poll(game.now, game);
 		game.Tick();
 	}
 	REQUIRE(game.went.size() == 2);
 	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
 	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.turnWaited);  // the second's warning ran out first
 	CHECK(game.went[0].second >= start + SceneHang::HANGS + 10s);  // warned once it hangs, and not before
 	CHECK(game.went[0].second <= start + SceneHang::HANGS + 12s);
 	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);

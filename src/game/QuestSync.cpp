@@ -2549,6 +2549,8 @@ namespace QuestSync
 		// with the calls that move or bind the player left out.
 		std::map<std::uint64_t, Clock::duration> storyRunsOn;
 		std::set<std::uint64_t>                  storyStays;
+		// ... and the hung scene the player leaves as the stage is set with its move
+		std::map<std::uint64_t, StoryShare::LeftScene> storyLeaves;
 		struct StorySet
 		{
 			Clock::time_point at{};
@@ -2637,22 +2639,21 @@ namespace QuestSync
 				nearby = FactionsNear(factions);
 				now.factionNear = nearby.Near();
 			}
-			const auto verdict = StoryRules::Judge(care, now);
+			const auto turned = turns.Judge(key, care, now, a_now);
+			const auto verdict = turned.verdict;
 			if (verdict != StoryRules::Verdict::kHostileWaits) {
 				if (const auto held = hostileWaits.End(key)) {
 					++hostileHeld;
 					a_note += std::format(" (after {} s of play waiting for {:08X} to be out of sight)", std::chrono::duration_cast<std::chrono::seconds>(held->played).count(), held->faction);
 				}
 			}
-			if (care.flags & Protocol::StoryStage::kMoves) {
-				if (verdict == StoryRules::Verdict::kWarn || verdict == StoryRules::Verdict::kWaits) {
-					turns.Waits(key, now.hold != StoryRules::Hold::kNone, a_now);
-				} else if (verdict == StoryRules::Verdict::kSet) {
-					if (!turns.Due(key, a_now)) {
-						turns.Waits(key, false, a_now);
-						return StageLog::Set::kStartsWait;  // an earlier one goes first
-					}
-					turns.Went(key, a_now);
+			storyLeaves.erase(key);
+			if (turned.turnWaits) {
+				return StageLog::Set::kStartsWait;
+			}
+			if (turned.leaves) {
+				if (const auto left = StoryShare::HungSceneFor(id)) {
+					storyLeaves[key] = *left;
 				}
 			}
 			switch (verdict) {
@@ -3433,6 +3434,9 @@ namespace QuestSync
 				startHolds[Key(a_quest, a_stage)] = runsOn.mapped();  // ours by the plan, the start-up stages' with it
 			}
 			storyStays.erase(Key(a_quest, a_stage));
+			if (const auto left = storyLeaves.extract(Key(a_quest, a_stage))) {
+				StoryShare::LeaveScene(left.mapped());
+			}
 			if (lock) {
 				locked = Locked{ a_quest, a_stage, releaseId, lock->releaseStage };
 				waiting.Lock(a_quest, releaseId);
@@ -4895,6 +4899,7 @@ namespace QuestSync
 		startHolds.clear();
 		storyRunsOn.clear();
 		storyStays.clear();
+		storyLeaves.clear();
 		storySet.clear();
 		turns.Clear();
 		unread.Clear();
