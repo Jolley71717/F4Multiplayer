@@ -94,6 +94,7 @@ namespace StoryNatives
 	// Calls left out since the last call, for the log.
 	std::uint32_t TakeLeftOut();
 
-	// The plan is gone. What scripts still run here with their calls left out stay so.
+	// The plan is gone, or the link. What scripts still run here with their calls left out stay so, and our own stages that the
+	// others wait with go on being watched (PollMoves).
 	void Clear();
 }

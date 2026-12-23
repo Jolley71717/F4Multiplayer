@@ -734,9 +734,7 @@ namespace StoryNatives
 		quests.clear();
 		planned = false;
 		stays = nullptr;
-		moves = nullptr;
-		doer.Clear();
-		doing = false;
+		moves = nullptr;  // but not what our own stages are at (doer): a link that fails comes back, and the others still wait
 		seen.clear();
 	}
 }

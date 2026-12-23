@@ -269,27 +269,42 @@ TEST("mod stories, three players: a stage whose doer hasn't been moved yet is wa
 	CHECK(toCarol[0].playerId == t.bob && toCarol[0].step == StoryStep::kRuns && toCarol[0].stage == 30);
 	Clear(f, { HOST, BOB, CAROL });
 
-	// It moves Bob: both who wait are told, whatever Bob's budget for moves says by then.
-	for (std::uint32_t k = 0; k < 40; ++k) {
-		f.fake->Deliver(BOB, Protocol::Encode(StoryMove{ 0, 100 + k, StoryStep::kBegun, MAIN, SCENE }, MT::kReportStoryMove));
-	}
+	// Carol loses the link while they wait, and what ends the wait comes meanwhile: back again they hear of no wait.
+	f.fake->Drop(CAROL);
 	Sync(f, BOB);
-	Clear(f, { HOST, CAROL });
-	say(BOB, StoryStep::kBegun);
-	for (const auto peer : { HOST, CAROL }) {
-		const auto moves = Moves(Received(f, peer));
-		REQUIRE(moves.size() == 1);
-		CHECK(moves[0].step == StoryStep::kBegun && moves[0].stage == 30 && moves[0].playerId == t.bob);
-	}
+	say(BOB, StoryStep::kEnded);
+	const auto ended = Moves(Received(f, HOST));
+	REQUIRE(ended.size() == 1);
+	CHECK(ended[0].step == StoryStep::kEnded && ended[0].playerId == t.bob);
+	JoinWithMod(f, CAROL, "Carol");
+	CHECK(Moves(Received(f, CAROL)).empty());
+	Clear(f, { HOST, BOB, CAROL });
 
 	// Carol does one and leaves before it moves them: the leave says it, and nobody who joins later waits for them.
 	say(CAROL, StoryStep::kRuns);
+	CHECK(Moves(Received(f, HOST)).size() == 1);
 	f.fake->Drop(CAROL);
 	Sync(f, BOB);
 	CHECK(!Decoded(Received(f, HOST), MT::kPlayerLeft, [](auto d) { return Protocol::DecodePlayerLeft(d); }).empty());
 	constexpr PeerId DAVE = 4;
 	JoinWithMod(f, DAVE, "Dave");
 	CHECK(Moves(Received(f, DAVE)).empty());
+	Clear(f, { HOST, BOB, DAVE });
+
+	// It moves Bob: both who wait are told, whatever Bob's budget for moves says by then.
+	say(BOB, StoryStep::kRuns);
+	CHECK(Moves(Received(f, HOST)).size() == 1);
+	for (std::uint32_t k = 0; k < 40; ++k) {
+		f.fake->Deliver(BOB, Protocol::Encode(StoryMove{ 0, 100 + k, StoryStep::kBegun, MAIN, SCENE }, MT::kReportStoryMove));
+	}
+	Sync(f, BOB);
+	Clear(f, { HOST, DAVE });
+	say(BOB, StoryStep::kBegun);
+	for (const auto peer : { HOST, DAVE }) {
+		const auto moves = Moves(Received(f, peer));
+		REQUIRE(moves.size() == 1);
+		CHECK(moves[0].step == StoryStep::kBegun && moves[0].stage == 30 && moves[0].playerId == t.bob);
+	}
 }
 
 TEST("mod stories, three players: a planned quest's enemy is one for all three, whoever reports it, and the late one hears whose it is")
