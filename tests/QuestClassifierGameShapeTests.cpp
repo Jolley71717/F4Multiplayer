@@ -31,6 +31,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 // The quest classifier on facts shaped as the game's memory gives them (src/game/QuestClassifierGame.cpp), not as questscan's
@@ -648,15 +649,33 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 		const auto a = against(*old);
 		Test::Print("  fragments looked for in the bound scripts: %s\n", QuestClassifierReport::Summary(a).c_str());
 		CHECK(a.movesBoth == 0);
-		// what the game's own log said of that reader on this load order (2026-12-12): the same facts, so the same fault
-		if (in->quests.size() == 1938) {
+		if (in->quests.size() == 1938) {  // as the game's own log had it on this load order (2026-12-12)
 			CHECK(masters.size() == 345);
 			CHECK(a.stages == 5768);
-			CHECK(a.movesHandOnly == 201);
-			CHECK(a.waitsSame == 129);  // DLC01MQPostQuestRadiantAssault05_BOS 40 the last: no wait in its script, none in its row
-			CHECK(a.waitsDiffer == 291);
-			CHECK(a.hostileHandOnly == 331);
 		}
+		// it finds nothing, so each hand row of these stages stands alone, however many the tables hold by now
+		std::size_t moves = 0, noWait = 0, waits = 0, hostile = 0;
+		for (const auto form : masters) {
+			const auto file = static_cast<StageRules::File>(MasterKey(form) >> 24);
+			const auto quest = MasterKey(form) & 0xFFFFFF;
+			for (const int stage : old->quests.at(form).stages) {
+				if (const auto* rule = StageRules::Find(file, quest, static_cast<std::uint16_t>(stage))) {
+					moves += (rule->flags & StageRules::kMoves) != 0;
+					++(rule->wait > 0 ? waits : noWait);
+				}
+				std::set<std::tuple<std::uint32_t, int>> rows;
+				for (const auto& h : StageRules::HostileOf(file, quest, static_cast<std::uint16_t>(stage))) {
+					rows.emplace(static_cast<std::uint32_t>(h.factionFile) << 24 | h.faction, static_cast<int>(h.call));
+				}
+				hostile += rows.size();
+			}
+		}
+		CHECK(moves > 190);
+		CHECK(hostile > 300);
+		CHECK(a.movesHandOnly == moves);
+		CHECK(a.waitsSame == noWait);
+		CHECK(a.waitsDiffer == waits);
+		CHECK(a.hostileHandOnly == hostile);
 		CHECK(a.hostileBoth == 0);
 	}
 	{
@@ -696,6 +715,7 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 		std::set<std::string> expected{
 			"0229EA stage 100",   // MQ203: Amari's voice-over scene sets 120
 			"0229EA stage 120",   // IntroDone pauses the memory with its look on the screen (a SOLO row's, no move)
+			"0229F7 stage 17",    // MS02: Freeze takes the controls. Its row is kOwn, not kMoves: with the warhead's blast it is each player's own
 			"0229F7 stage 900",   // MS02: the warhead's first scene sets 17, which takes the controls
 			"0229FE stage 0",     // MS07c: quickstarts, MoveTo of the player (kDebug rows)
 			"0229FE stage 1",

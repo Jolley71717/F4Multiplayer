@@ -708,10 +708,10 @@ TEST("story move: the doer's game says begun once, landed when they stand there,
 {
 	const Own::Place home{ 0x100, 0 }, there{ 0, 0x3C, 9000.0f };
 	Own              own;
-	const auto       begun = own.Called(0x800, 0xB00, home, T0);
+	const auto       begun = own.Called(0x800, 0xB00, home, T0, T0);
 	REQUIRE(begun);
 	CHECK(begun->step == StoryStep::kBegun && begun->serial == 1);
-	CHECK(!own.Called(0x800, 0xB00, home, T0 + 1s));  // the fade, then the travel: one move
+	CHECK(!own.Called(0x800, 0xB00, home, T0 + 1s, T0 + 1s));  // the fade, then the travel: one move
 	CHECK(!own.Poll(home, true, false, T0 + 2s));
 	CHECK(!own.Poll(there, false, false, T0 + 4s));  // the loading screen
 	CHECK(!own.Poll(there, true, false, T0 + 5s));   // in the air, or just there
@@ -720,17 +720,46 @@ TEST("story move: the doer's game says begun once, landed when they stand there,
 	CHECK(landed->step == StoryStep::kLanded && landed->serial == 1 && landed->worldspace == 0x3C && landed->x == 9000.0f);
 	CHECK(!own.Going());
 	// a second place before landing takes over
-	own.Called(0x800, 0xB01, home, T0 + 20s);
-	const auto second = own.Called(0x800, 0xB02, home, T0 + 21s);
+	own.Called(0x800, 0xB01, home, T0 + 20s, T0 + 20s);
+	const auto second = own.Called(0x800, 0xB02, home, T0 + 21s, T0 + 21s);
 	CHECK(second && second->serial == 3);
 	CHECK(own.Poll(there, true, true, T0 + 22s)->step == StoryStep::kEnded);  // died on the way
-	own.Called(0x800, 0xB00, home, T0 + 30s);
+	own.Called(0x800, 0xB00, home, T0 + 30s, T0 + 30s);
 	CHECK(!own.Poll(home, true, false, T0 + 31s));
 	CHECK(own.Poll({ 0x100, 0, 100.0f }, true, false, T0 + 45s)->step == StoryStep::kEnded);  // it took them nowhere
 	// a long load is not the call's time
-	own.Called(0x800, 0xB00, home, T0 + 60s);
+	own.Called(0x800, 0xB00, home, T0 + 60s, T0 + 60s);
 	CHECK(!own.Poll(home, false, false, T0 + 200s));
 	CHECK(!own.Poll(home, true, false, T0 + 201s));
+}
+
+TEST("story move: a call told only after the load it led to lands all the same, by where the player stood as it was made")
+{
+	// Seen with two games: no frame ran while Vault 81 loaded, so the call was told where the player stood by then.
+	const Own::Place home{ 0, 0x3C, 9000.0f }, vault{ 0x2A728, 0 }, inn{ 0x1E5D, 0 };
+	Own              own;
+	REQUIRE(own.Called(0x800, 0xB00, home, T0, T0 + 40s));
+	CHECK(!own.Poll(vault, true, false, T0 + 40s));  // just there
+	const auto landed = own.Poll(vault, true, false, T0 + 42s);
+	REQUIRE(landed);
+	CHECK(landed->step == StoryStep::kLanded && landed->cell == 0x2A728);
+	// the load isn't the time a call has to take them anywhere
+	REQUIRE(own.Called(0x800, 0xB00, home, T0 + 100s, T0 + 140s));
+	CHECK(!own.Poll(home, true, false, T0 + 140s));
+	CHECK(!own.Poll(home, true, false, T0 + 150s));
+	CHECK(own.Poll(home, true, false, T0 + 153s)->step == StoryStep::kEnded);
+	// the same cell at another spot
+	REQUIRE(own.Called(0x800, 0xB00, { 0x2A728, 0, 0.0f }, T0 + 200s, T0 + 210s));
+	CHECK(!own.Poll({ 0x2A728, 0, 3000.0f }, true, false, T0 + 210s));
+	CHECK(own.Poll({ 0x2A728, 0, 3000.0f }, true, false, T0 + 212s)->step == StoryStep::kLanded);
+	// Two moves of two scenes, both told after the second load, the last of them within one place: from where the first began.
+	REQUIRE(own.Called(0x800, 0xB00, home, T0 + 300s, T0 + 340s));
+	const auto second = own.Called(0x800, 0xB01, inn, T0 + 320s, T0 + 340s);
+	REQUIRE(second);
+	CHECK(!own.Poll(inn, true, false, T0 + 340s));
+	const auto last = own.Poll(inn, true, false, T0 + 342s);
+	REQUIRE(last);
+	CHECK(last->step == StoryStep::kLanded && last->serial == second->serial && last->cell == 0x1E5D);
 }
 
 TEST("story move: only a scene's or a line's own fragment is one's caller; a stage's, a trigger's, a timer's is not")

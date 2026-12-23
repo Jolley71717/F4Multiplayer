@@ -439,17 +439,22 @@ namespace StoryRules
 			float         x = 0.0f, y = 0.0f, z = 0.0f;
 		};
 
-		// The script's call, before it runs. Another call of the same source while its move goes on is the same move (a fade,
-		// then the travel); one of another source takes over, under a new number.
-		std::optional<Protocol::StoryMove> Called(std::uint32_t a_quest, std::uint32_t a_source, const Place& a_from, Clock::time_point a_now)
+		// The script's call. a_from, a_at: where the player stood and when, read as it was made. a_heard: when this is told, which
+		// can be after the load it led to. Another call of the same source while its move goes on is the same move (a fade, then
+		// the travel); one of another source takes over, under a new number. The others follow only to a landing, so one that
+		// takes over a move that hadn't landed still counts from where that one began.
+		std::optional<Protocol::StoryMove> Called(std::uint32_t a_quest, std::uint32_t a_source, const Place& a_from, Clock::time_point a_at, Clock::time_point a_heard)
 		{
+			const auto at = (std::max)(a_at, a_heard - SETTLES);  // a load isn't play
 			if (_move && _move->source == a_source) {
-				_calledAt = a_now;
+				_calledAt = at;
 				return std::nullopt;
 			}
+			if (!_move) {
+				_from = a_from;
+			}
 			_move = Protocol::StoryMove{ 0, ++_serial, Protocol::StoryStep::kBegun, a_quest, a_source };
-			_from = a_from;
-			_calledAt = a_now;
+			_calledAt = at;
 			_steadyFrom.reset();
 			return _move;
 		}
