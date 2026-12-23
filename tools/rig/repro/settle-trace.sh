@@ -42,8 +42,12 @@ _ref_of() { awk -v n="$1" '$1 == n { print $3 }' "$STATE" | tail -1; }
 _target() {
 	local w r; [[ $2 =~ ^[0-9A-F]{8}$ ]] && { echo "$2"; return; }
 	w=$(_who_of "$2"); r=$(_ref_of "$2"); [ -n "$r" ] || return 1
-	if [ "$w" = "$1" ]; then echo "$r"; else ws_copy_of "$1" "$r"; fi
+	if [ "$w" = "$1" ]; then echo "$r"; else r=$(_other_of "$1" "$r"); echo "${r:-$(_ref_of "$2@$1")}"; fi   # nothing lists a scrapped pair any more: then the one remembered at the build
 }
+# _hosts_of <friend's ref>: the host's own piece that this piece of the friend's stands for. The settlement is the host's, so a
+# piece the friend builds is a copy of the one the host's game made for it: the pair is in the friend's list, the host lists none.
+_hosts_of() { [[ $1 =~ ^[0-9A-F]{8}$ ]] || return 1; dc vm "wspower copies" | grep -oE "(^| )$1(\s\(not loaded\))?=[0-9]+:[0-9A-F]{8}" | grep -oE '[0-9A-F]{8}$' | head -1; }
+_other_of() { if [ "$1" = host ]; then _hosts_of "$2"; else ws_copy_of "$1" "$2"; fi; }   # _other_of <who> <the other game's ref>
 # _key <who> <event> prints that event's virtual key in the game's workshop control map (dev `controls workshop`) as 0x..
 _key() { local v; v=$(dc "$1" "controls workshop" | grep -oE "(^| )$2=[0-9A-F]+" | head -1 | sed 's/.*=//'); [ -n "$v" ] && echo "0x$v"; }
 _held() { local h; h=$(field "$(ws_state "$1")" held); [ -n "$h" ] && [ "$h" != 00000000 ]; }
@@ -88,7 +92,7 @@ _aim() {
 		sleep 0.4
 		if _selected "$who" "$ref"; then dc "$who" "wsmode pick off" >/dev/null; AIMED="aimed ${nn:+at $nn }$dz:$ds"; return 0; fi
 	done
-	AIMED="never highlighted (radius $r): $(dc "$who" "wsmode pick off" | cut -c1-300)"
+	AIMED="never highlighted (radius $r): $(dc "$who" "wsmode pick off" | cut -c1-900)"
 	return 1
 }
 # _confirm <who> <menu> answers the engine's own confirmation yes with the real key (Accept, else E)
@@ -152,7 +156,8 @@ build)
 	ws_top "$who"   # nothing held after, so the next ghost is the menu's to make
 	# The plan's checks judge what came of it. This only waits for it, up to 30 s. The host's piece gets a copy in the friend's
 	# game, and the friend's piece becomes its copy of the piece the host's game made for it.
-	if [ "$who" = host ]; then _landed() { [ -n "$(ws_copy_of vm "$g")" ]; }; else _landed() { dc vm "wspower copies" | grep -qE "(^| )$g( \(not loaded\))?=[0-9]+:"; }; fi
+	o=vm; [ "$who" = vm ] && o=host; sed -i "/^$name@/d" "$STATE"
+	_landed() { G2=$(_other_of "$o" "$g"); [ -n "$G2" ] && _put "$name@$o" "$o" "$G2"; }
 	if wait_for 30 _landed; then said="it landed in the other game"; else said="nothing in the other game after 30 s"; fi
 	_done "$who put down $g (base $gb) as $name by Enter, $said" ;;
 scrap | store)
@@ -209,6 +214,16 @@ drop)
 	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
 	_held "$who" && verdict VOID "$who's Accept put $h not down ($(ws_state "$who" | cut -c1-160))"
 	_done "$who put $h down by a real Accept; before: $b; after: $(dc "$who" "refinfo $h" | cut -c1-200)" ;;
+body)
+	# body <who> <name|ref>: does that piece have a collision body a look can meet, in that game? The pick's whole reply is said.
+	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
+	_place "$who" "$ref"; dc "$who" "wsmode pick $ref" >/dev/null; dc "$who" "turnto $ref 500 aim 0" >/dev/null; sleep 2.5
+	r=$(dc "$who" "wsmode pick off"); say "settle-trace: body: $who $ref: $r"
+	case "$r" in
+	*"no collision"*) say "settle-trace: $who's $ref has no collision"; _repro_finish; exit 1 ;;
+	*"$ref: "*"bodies "*|*"$ref: bodies "*) _done "$who's $ref: $(grep -oE 'bodies [0-9]+ .*' <<<"$r" | head -1 | cut -c1-300)" ;;
+	*) verdict VOID "the pick gave no line for $ref" ;;
+	esac ;;
 same)
 	# same <name|ref> [gone|moved]: (a name: each game's own reference for it, the piece or the copy) both games have the piece standing within 8 units of each other (or, with gone, neither has it standing), looked at for up to 20 s
 	ref=$1; gone=$2
@@ -221,8 +236,8 @@ same)
 	say "settle-trace: $ref differs: host $A, friend $B"; _repro_finish; exit 1 ;;
 landed)
 	# landed <name>: the other game has a copy of that piece, of the same base and within 8 units, looked at for up to 30 s
-	w=$(_who_of "$1"); g=$(_ref_of "$1"); [ -n "$g" ] || verdict VOID "no piece named '$1'"; o=vm; [ "$w" = vm ] && o=host
-	_ok() { C=$(ws_copy_of "$o" "$g"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
+	NAME=$1; w=$(_who_of "$1"); g=$(_ref_of "$1"); [ -n "$g" ] || verdict VOID "no piece named '$1'"; o=vm; [ "$w" = vm ] && o=host
+	_ok() { C=$(_target "$o" "$NAME"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
 	if wait_for 30 _ok; then _done "$w's $1 ($g, base $(field "$P" base)) stands in $o's game as $C"; fi
 	say "settle-trace: $w's $1 ($g, base $(field "$P" base)) is not in $o's game as it should be: copy '$C', base $(field "$Q" base)"; _repro_finish; exit 1 ;;
 marker)

@@ -50,6 +50,8 @@ run repro/settle-trace.sh grab host $CHAIR2
 expect exit 0 -- the host picks another up
 run repro/settle-trace.sh drop host
 expect exit 0
+run repro/settle-trace.sh body host $CHAIR2
+expect exit 0 -- it has its collision where the host put it down
 run repro/settle-trace.sh same $CHAIR2 moved
 expect exit 0 -- it moved for the friend too
 expect vm none 'move of $CHAIR2 .* is not made here'
