@@ -1207,25 +1207,41 @@ TEST("shared workshop: the host's game serves a store or a scrap of its settleme
 
 TEST("shared workshop: what the host's game scrapped or stored of its settlement's own pieces is taken out in full; anyone else's report of a scripted piece is left standing")
 {
-	// (a_hostsPiece, a_canScrap, a_canStore, a_scripted)
+	using UnlinkedPiece::Link;
+	// (a_hostsReport, a_link, a_canScrap, a_canStore, a_scripted)
 	// Junk (a tyre): switched off, whoever scrapped it.
-	CHECK(OnWorldScrapped(false, true, false, false) == WorldScrapped::kSwitchOff);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, true, false, false) == WorldScrapped::kSwitchOff);
 	// A friend's (or anyone's, without the rule) report of a scripted piece: left standing, as before.
-	CHECK(OnWorldScrapped(false, true, false, true) == WorldScrapped::kScripted);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, true, false, true) == WorldScrapped::kScripted);
 	// What the game lets no player scrap: left standing. The store test is the host's piece's alone.
-	CHECK(OnWorldScrapped(false, false, false, false) == WorldScrapped::kNotScrappable);
-	CHECK(OnWorldScrapped(false, false, true, false) == WorldScrapped::kNotScrappable);
-	CHECK(OnWorldScrapped(false, false, true, true) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, false, false, false) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, false, true, false) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, false, true, true) == WorldScrapped::kNotScrappable);
 	// The host's settlement's own piece: taken out in full, scripted (a crop, a bed) or not,
-	CHECK(OnWorldScrapped(true, true, false, true) == WorldScrapped::kTakeOut);
-	CHECK(OnWorldScrapped(true, true, true, false) == WorldScrapped::kTakeOut);
-	CHECK(OnWorldScrapped(true, true, true, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, true, false, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, true, true, false) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, true, true, true) == WorldScrapped::kTakeOut);
 	// ...and when only the store test passes it (the host stored a crop no recipe makes: our Scrap refuses it).
-	CHECK(OnWorldScrapped(true, false, true, true) == WorldScrapped::kTakeOut);
-	CHECK(OnWorldScrapped(true, false, true, false) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, true, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, true, false) == WorldScrapped::kTakeOut);
 	// ...but never one neither test passes (a settler linked to the workbench).
-	CHECK(OnWorldScrapped(true, false, false, false) == WorldScrapped::kNotScrappable);
-	CHECK(OnWorldScrapped(true, false, false, true) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, false, false) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, false, true) == WorldScrapped::kNotScrappable);
+}
+
+TEST("shared workshop: a scripted piece that is loose here (Sanctuary's dog house) goes when the host's game scrapped it, and stands when a friend's did")
+{
+	using UnlinkedPiece::Link;
+	// (a_hostsReport, a_link, a_canScrap, a_canStore, a_scripted)
+	CHECK(OnWorldScrapped(true, Link::kNone, true, false, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(false, Link::kNone, true, false, true) == WorldScrapped::kScripted);
+	// No script (a patio chair): switched off as junk is, whoever scrapped it.
+	CHECK(OnWorldScrapped(true, Link::kNone, true, false, false) == WorldScrapped::kSwitchOff);
+	CHECK(OnWorldScrapped(false, Link::kNone, true, false, false) == WorldScrapped::kSwitchOff);
+	// Never what no player scraps, nor on the store test alone.
+	CHECK(OnWorldScrapped(true, Link::kNone, false, true, true) == WorldScrapped::kNotScrappable);
+	// Another workbench's here: the host's report names the wrong one for this game, so its scripts keep it.
+	CHECK(OnWorldScrapped(true, Link::kOtherBench, true, true, true) == WorldScrapped::kScripted);
 }
 
 TEST("shared workshop: a friend's E at a workbench of the host's settlement that their game doesn't own opens workshop mode there; vanilla's refusal everywhere else")
