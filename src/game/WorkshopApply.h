@@ -87,8 +87,9 @@ namespace WorkshopApply
 	// form ID but as a new reference. The handle kept for it then names nothing, for good (the rig, after a trip to another
 	// settlement and back: every copy's handle 00000000, the references standing under their IDs). So a copy is kept with its
 	// form ID and base too, and the reference under that ID is taken for it again when: an ID made at runtime (FF), the same
-	// object, and not deleted. A created ID is given out again only after its reference is deleted and let go, and a copy
-	// is deleted only by us, as it leaves our list.
+	// object, and not deleted. A created ID is given out again only after its reference is deleted and let go. We delete
+	// a copy as it leaves our list, but a destruction stage of our own game's may delete one too: once seen deleted it is
+	// never looked for under its ID again (Copy::gone, CopyIds.h).
 	constexpr bool SameCopy(std::uint32_t a_id, std::uint32_t a_baseNow, std::uint32_t a_base, bool a_deleted)
 	{
 		return (a_id >> 24) == 0xFF && a_base != 0 && a_baseNow == a_base && !a_deleted;
