@@ -22,8 +22,8 @@
 // doesn't collide with, the projectile's own shooter and the actor it rides, and a few more. A no is the engine's own
 // "nothing was hit here": the cast's hit loop goes on to its next hit (the wall behind), the class's AddImpact returns
 // -1 and adds nothing, so no ImpactData is made and Projectile::ProcessImpacts has no hit to hand the actor (the hit
-// event, the reaction and the damage all come from there). Seven calls reach it; the four a bullet or a beam goes
-// through are patched (SITES), each a call whose target is checked to be IsValidImpact before any is patched:
+// event, the reaction and the damage all come from there). Seven calls reach it and all are
+// patched (SITES), each a call whose target is checked to be IsValidImpact before any is patched:
 //   - the cast-hit loop (+E48C50, ID 2237022, the call at +0xCB8), which a beam's update (+E1E600) runs on the
 //     all-hits collector its cast filled (as do a flame's, a grenade's and one more of Projectile's); a no skips that
 //     hit (+E4F6C0 then sees whether it was a trap's trigger, as for any refused hit);
@@ -31,8 +31,11 @@
 //     which a bullet's update calls, casts its shape along the step and hands the sorted hits to it;
 //   - BeamProjectile::AddImpact (ID 2236559, +0x1E) and MissileProjectile::AddImpact (ID 2236887, +0x115), the classes
 //     a beam and a bullet are (motion type beam, or missile/none), which ask again before adding the impact.
-// The other three (ConeProjectile::AddImpact, FlameProjectile::AddImpact, GrenadeProjectile::AddImpact) belong to no
-// plain trail and are left alone.
+//   - FlameProjectile::AddImpact (ID 2236731, +0x6C), ConeProjectile::AddImpact (ID 2236607, +0x1E, the only one a cone
+//     asks: its own HandleHits, +E21F10, goes straight to it) and GrenadeProjectile::AddImpact (ID 2236775, +0x28), for a
+//     stand-in's gun that fires the engine's own record (ListsGun, below).
+// An arrow (a railway spike, a syringe) goes through MissileProjectile::AddImpact: ArrowProjectile::AddImpact (+E1D0D0, ID
+// 2236512) calls it first and leaves on a no, before the poison it carries is put on the actor.
 //
 // The ways around that were looked at: the copy's collision layer (BGSProjectileData::collisionLayer, read by
 // Projectile::GetCollisionLayer) would take the beam's cast past the bodies too, but whether a layer exists that stops at
@@ -49,12 +52,15 @@ namespace InertImpact
 	};
 
 	inline constexpr std::uint64_t IS_VALID_IMPACT = 2237061;  // +E4DE70
-	inline constexpr std::size_t   CALL_STUB = 14;             // what a write_call<5> takes of the trampoline (the four calls share it)
-	inline constexpr std::array<Site, 4> SITES{ {
+	inline constexpr std::size_t   CALL_STUB = 14;             // what a write_call<5> takes of the trampoline (the calls share it)
+	inline constexpr std::array<Site, 7> SITES{ {
 		{ 2237022, 0xCB8 },  // the cast-hit loop (+E48C50): the call at +E49908
 		{ 2237063, 0x76C },  // Projectile::HandleHits (+E4E5D0): +E4ED3C
 		{ 2236559, 0x1E },   // BeamProjectile::AddImpact (+E1FB50): +E1FB6E
 		{ 2236887, 0x115 },  // MissileProjectile::AddImpact (+E3CBB0): +E3CCC5
+		{ 2236731, 0x6C },   // FlameProjectile::AddImpact (+E30DE0): +E30E4C
+		{ 2236607, 0x1E },   // ConeProjectile::AddImpact (+E21E80): +E21E9E
+		{ 2236775, 0x28 },   // GrenadeProjectile::AddImpact (+E32A00): +E32A28
 	} };
 
 	// The call sites, checked before any is patched: how many call a_target where 1.11.240 does. All or none are
@@ -86,8 +92,9 @@ namespace InertImpact
 	}
 
 	// Whether an impact the engine found valid (a_valid) is refused: a stand-in's trail (a_trail: its projectile's base
-	// is an inert copy of a plain record, Trails; or the projectile itself is listed, Flying) reaching an actor (a_actor: the collidee is one, alive or dead, ours, a
-	// friend's stand-in or a mirrored NPC). It flies on through the body, as through its own shooter. Anything else is
+	// is an inert copy of a plain record, Trails; the projectile itself is listed, Flying; or its gun's
+	// shots pass whoever it reached, GunPasses) reaching an actor (a_actor: the collidee is one, alive or dead, ours, a friend's stand-in or a
+	// mirrored NPC). It flies on through the body, as through its own shooter. Anything else is
 	// the engine's as before, a trail's impact on a wall or a crate among them (no force, no damage: its look alone).
 	constexpr bool Refused(bool a_valid, bool a_trail, bool a_actor)
 	{
@@ -355,4 +362,39 @@ namespace InertImpact
 		std::uint64_t                  serial_ = 0;  // under lock_: the last given
 		std::mutex                     lock_;
 	};
+
+	// A stand-in's gun that fires neither a plain bullet or beam nor anything that goes off flies the engine's own record
+	// (AttackKind::Fire::kFired): a railway spike, a harpoon, a syringe, a flamer's or a cryolator's stream, a cone. Its hit does
+	// no damage here (Puppets' zero damage multiplier), but that multiplier comes in only as the hit's data is made. The
+	// projectile itself has damage, and Projectile::ProcessImpacts (+E44930, ID 2236980) asks no more than that before it puts
+	// every on-hit effect of the gun on the actor.
+	//
+	// An NPC it reaches is hit, as before. What the effect takes off its health is refused at the target, and a freeze or a
+	// stagger lands there (StandInEffects.h: the game that runs the NPC has to have it). Our player is passed through with friendly
+	// fire off (GunPasses): nothing on that way asked whose shot it was, so a friend's fire burned us. With friendly fire on it
+	// hits our player, whose burn is this game's alone to give: their game passes on the blow itself and nothing of its effect.
+	//
+	// Known by who fired it and its record (GunOf), put on a list of these (Flying, lock-free to ask) before the engine makes the
+	// projectile, because a launch can settle a hit before it returns. Launched again, a gun is listed anew for GUN_LIFE, far
+	// longer than a spike or a stream lives. Whether a launch is listed (ListsGun): a stand-in's (a_standIn) that is not
+	// swapped for an inert one (a_swapped). A copy's never is: its shot must still hit, as a plain one of its must (Lists).
+	inline constexpr std::chrono::milliseconds GUN_LIFE{ 60000 };
+	inline constexpr std::size_t               MAX_GUNS = 64;  // a few guns for each friend
+
+	constexpr bool ListsGun(bool a_standIn, bool a_swapped)
+	{
+		return a_standIn && !a_swapped;
+	}
+
+	// Whether a listed gun's shot passes through the actor it reached.
+	constexpr bool GunPasses(bool a_listed, bool a_ourPlayer, bool a_friendlyFire)
+	{
+		return a_listed && a_ourPlayer && !a_friendlyFire;
+	}
+
+	// The shots of a gun as the list knows them: a_base fired by a_shooter (its handle, native). No handle, no gun.
+	constexpr Flyer GunOf(std::uint32_t a_shooter, const void* a_base)
+	{
+		return a_shooter ? Flyer{ .projectile = a_base, .shooter = a_shooter, .base = a_base } : Flyer{};
+	}
 }

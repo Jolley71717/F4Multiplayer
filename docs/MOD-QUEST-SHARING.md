@@ -17,7 +17,7 @@ left out by its name in the ini's `sQuestModsLeftOut`.
 
 What belongs to a quest of the plan counts as the game's own (`src/game/PlannedQuests.h`). A friend's line of it is heard in
 its recording, a mod's own voices included. The enemies it makes are paired across the games. A friend's kill waits while our
-game's run of the quest still needs that person to start. A quest that isn't in the plan keeps none of this. Its lines come as
+game's run of the quest still needs that person to start, named by the quest or the last one left of a type in a place it names. A quest that isn't in the plan keeps none of this. Its lines come as
 text, and its enemies are each game's own.
 
 ## Who decides

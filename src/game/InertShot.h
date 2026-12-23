@@ -73,7 +73,7 @@ namespace InertShot
 	// (a_standIn) plain bullet or beam (IsPlainTrail), so friends see a tracer or a laser fly (it is given its owner's
 	// aim, Aims, and its damage is zeroed once made). Anything else is the engine's as before: our player's and our
 	// NPCs' shots, a copy's plain shot (real, zero damage multiplier, its owner's game reports what it hits), a flamer's
-	// stream from a stand-in (hurts nobody, Puppets' zero damage multiplier), a trap's.
+	// stream or a railway spike from a stand-in (its bleed or burn is refused at the target, StandInEffects), a trap's.
 	constexpr bool Swaps(bool a_puppet, bool a_standIn, std::uint32_t a_flags, bool a_namesExplosion)
 	{
 		return a_puppet && (GoesOff(a_flags, a_namesExplosion) || (a_standIn && IsPlainTrail(a_flags)));

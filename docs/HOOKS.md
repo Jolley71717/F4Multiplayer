@@ -68,7 +68,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | FriendBlasts.cpp:422 | hazard spell on actors +E35BD0 (ID 2236825) | hazard update and apply | 2 | Common |
 | FriendBlasts.cpp:425 | hazard spell on the player +E35F40 (ID 2236830) | hazard update and apply | 2 | Common |
 | FriendBot.cpp:322 (dev) | GetUnderAIControl +D6A3D0 (ID 2233042) | save check +BFB3A0, Pip-Boy key +1077010 | 2 | Pick and Joins |
-| InertShots.cpp:780 | Projectile::IsValidImpact +E4DE70 (ID 2237061) | four impact paths | 4 | Common |
+| InertShots.cpp:785 | Projectile::IsValidImpact +E4DE70 (ID 2237061) | seven impact paths | 7 | Common |
 | ItemRollHook.cpp:293 | ten roll functions (random float +165B6A0, inventory start +504D80, leveled entries +5045B0, outfit +989D90, death items +CBF220, leveled list +317630, levels +562AA0, +30A7E0, +C633E0) | 43 calls | 43 | Common per group |
 | KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
 | KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
@@ -105,7 +105,7 @@ INFO line when the slot already held another plugin's hook.
 | Compass.cpp:348, 369 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
 | FriendMap.cpp:782 | PipboyMenu AdvanceMovie | chained |
-| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget, Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
+| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget (an NPC's and our player's), Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
 | SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
