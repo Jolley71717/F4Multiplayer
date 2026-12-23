@@ -252,7 +252,7 @@ namespace Protocol
 	inline constexpr std::string_view REJECT_BANNED = "The host has banned you from this session";
 	inline constexpr std::string_view REJECT_LOCKED = "The session is locked: the host isn't letting anyone new in";
 
-	// A Reject's reason for a joiner by address the host turned away, one the host didn't answer in time (or couldn't ask:
+	// A Reject's reason for a joiner the host turned away, one the host didn't answer in time (or couldn't ask:
 	// too many wait already), and one whose address gave too many wrong passwords. Text only: older clients show them as
 	// they come. The joining game stops trying after the first two (the player joins again from the menu).
 	inline constexpr std::string_view REJECT_JOIN_REFUSED = "The host didn't let you in";
@@ -806,6 +806,10 @@ namespace Protocol
 		// never a player's own: with one game keeping its loot and another sharing it, what one player took would stay in a
 		// friend's copy, and the session's loot would split. Shared storage, built containers, gifts and the rest sync as ever.
 		bool perPlayerLoot = false;
+		// The receiving player may build (0.36.0, the byte after perPlayerLoot): the server's word to each player, not a host's
+		// setting. Off for a stranger of a listed game whose host doesn't let strangers build (Server::Options::strangersBuild):
+		// their game keeps workshop mode shut everywhere, and the server refuses what comes of it all the same.
+		bool mayBuild = true;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -851,7 +855,7 @@ namespace Protocol
 		kLock = 4,         // nobody new may join (those in the session stay)
 		kUnlock = 5,
 		kSetPassword = 6,  // password; "" = none
-		kAdmit = 7,        // playerId: a joiner by address who waits (HostInfo::Waiting::id): let in
+		kAdmit = 7,        // playerId: a joiner who waits (HostInfo::Waiting::id): let in
 		kRefuse = 8,       // playerId: the same, turned away
 	};
 	[[nodiscard]] constexpr bool IsHostAction(std::uint8_t a_value)
@@ -3769,6 +3773,7 @@ namespace Protocol
 		a_w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
 		a_w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
 		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
+		a_w.U8(rules.mayBuild ? 1 : 0);  // 0.36.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -3799,6 +3804,7 @@ namespace Protocol
 		rules.sharedWorkshop = a_r.U8() != 0;  // protocol 67
 		rules.sharedWorkshopEdit = a_r.U8() != 0;  // protocol 68
 		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
+		rules.mayBuild = a_r.U8() != 0;  // 0.36.0
 		return rules.Clamped();
 	}
 

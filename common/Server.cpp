@@ -31,6 +31,7 @@
 #include "StageAuthority.h"
 #include "StoryBook.h"
 #include "StorageBook.h"
+#include "StrangerBook.h"
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
@@ -226,10 +227,12 @@ namespace
 	// approval and a ban by address hold for all of them together. Never 0 (that is no source), and no salted address's
 	// value in practice.
 	constexpr std::uint64_t LOOPBACK_SOURCE = 0x4C4F4F504241434Bull;
+	// Who a stranger is (Player::guardKey) when their transport names neither an account nor an address: all of them one.
+	constexpr std::uint64_t UNNAMED_STRANGER = 0x554E4E414D454421ull;
 	// New plugins one joiner other than the host's own game may add to a session's plugin table that has some already
 	// (FormIds::Extend): a friend's own mods fit, made-up names can't use up the places later joiners need.
 	constexpr std::size_t MAX_PLUGINS_ADDED = 64;
-	// How long a joiner by address waits for the host to let them in.
+	// How long a joiner waits for the host to let them in.
 	constexpr auto APPROVAL_TIMEOUT = std::chrono::seconds(60);
 	// A player who hits or talks to an NPC another player runs takes it over, at most every Options::takeoverCooldown.
 	constexpr std::size_t MAX_FIGHTING = 256;  // NPCs one player is remembered fighting (a big fight is a dozen)
@@ -428,6 +431,16 @@ namespace
 		// their game said hello with.
 		std::uint64_t              transportId = 0;
 		std::uint64_t              helloId = 0;
+		// The identity their game said, as it said it: what a ban names. helloId is the same but for a stranger.
+		std::uint64_t              saidIdentity = 0;
+		// A stranger of a listed game (Options::listed), for the run. Their helloId is one the server made up for them
+		// (StrangerBook::Seat).
+		bool                       stranger = false;
+		// Who the join guard and the stranger book know them as: their source, or for a stranger without one their account.
+		std::uint64_t              guardKey = 0;
+		bool                       mayBeStranger = false;  // they connected while the game was listed, and nobody vouches for them
+		std::uint64_t              seat = 0;      // a stranger's seat: helloId once they are in
+		std::uint64_t              seatSaid = 0;  // ...and what it is found by, beside guardKey
 		// The join guard (common/JoinGuard.h): the remote address they come from (Transport::Source; 0 = none to tell), and
 		// whether their connection still counts as one that isn't in (until welcomed or gone).
 		std::uint64_t              source = 0;
@@ -438,7 +451,7 @@ namespace
 		bool                       challenged = false;
 		Clock::time_point          challengedAt{};
 		bool                       passwordOk = false;
-		// The host's approval of a joiner by address: waiting for the answer (their hello is kept to be handled then, the
+		// The host's approval of a joiner: waiting for the answer (their hello is kept to be handled then, the
 		// name is as the host sees it), and the number the host's answer names.
 		bool                       awaiting = false;
 		bool                       approved = false;
@@ -709,6 +722,14 @@ void Server::Run()
 		Clock::time_point lastSeen{};
 	};
 	std::unordered_map<std::uint64_t, Member> members;
+	StrangerBook                              strangers;
+	const auto mayBuild = [&](const Player& a_player) { return !a_player.stranger || options.strangersBuild; };
+	// The session's rules as this player's game is told them.
+	const auto rulesFor = [&](const Player& a_player) {
+		auto rules = options.rules.Clamped();
+		rules.mayBuild = mayBuild(a_player);
+		return rules;
+	};
 	// Hello identities and accounts of players the host kicked or banned this run: a locked session takes back those
 	// that dropped out, not these (or another identity of the same account). Forgotten when they are let in again.
 	std::unordered_set<std::uint64_t> removed;
@@ -1303,7 +1324,7 @@ void Server::Run()
 	// A connection that counted as not yet in (JoinGuard::MayConnect) stops counting: welcomed, or gone.
 	const auto settle = [&](Player& a_player) {
 		if (std::exchange(a_player.guardOpen, false)) {
-			joinGuard.OnSettled(a_player.source);
+			joinGuard.OnSettled(a_player.guardKey);
 		}
 	};
 
@@ -2186,7 +2207,7 @@ void Server::Run()
 
 	// a_again: a hello on a connection already in the session (their game restarted; see welcome).
 	const auto handleHello = [&](Player& a_player, std::span<const std::uint8_t> a_data, bool a_again) {
-		const auto hello = Protocol::DecodeHello(a_data);
+		auto hello = Protocol::DecodeHello(a_data);
 		if (!hello || hello->magic != Protocol::MAGIC) {
 			reject(a_player, "Not an F4Multiplayer client");
 			return;
@@ -2223,6 +2244,7 @@ void Server::Run()
 		// Another connection from this machine is a joiner by address whose real address is unknown (LOOPBACK_SOURCE).
 		if (!local && a_player.source == 0 && a_player.transportId == 0 && transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key))) {
 			a_player.source = LOOPBACK_SOURCE;
+			a_player.guardKey = LOOPBACK_SOURCE;
 		}
 		// The host's identity is the host's game's alone: any other hello with it is refused here, before anything is
 		// looked up or changed for it (no player ID, no connection dropped, no question to the host).
@@ -2232,8 +2254,38 @@ void Server::Run()
 			return;
 		}
 		const auto now = Clock::now();
-		// Too many wrong passwords from this address lately: nothing else is said to it.
-		if (!local && joinGuard.Blocked(a_player.source, now)) {
+		// Someone who joined during this server run, by the account and from the address they come by now, and whom the host
+		// didn't remove.
+		const auto isMember = [&](std::uint64_t a_identity) {
+			const auto member = a_identity != 0 ? members.find(a_identity) : members.end();
+			return member != members.end() && member->second.account == a_player.transportId && member->second.source == a_player.source && !removed.contains(a_identity) &&
+			       (a_player.transportId == 0 || !removedAccounts.contains(a_player.transportId));
+		};
+		// A stranger (Options::listed): nobody vouches for them, and they weren't in this run before the game was listed.
+		// From here on they are who their connection says, by the identity the server gave them when they were let in, or
+		// nobody yet (0), whatever their game says.
+		a_player.saidIdentity = hello->identity;
+		if (!local) {
+			const auto who = a_player.source != 0 ? a_player.source : a_player.transportId != 0 ? a_player.transportId : UNNAMED_STRANGER;
+			const bool vouched = transports[static_cast<std::size_t>(a_player.key >> 32)]->IsFriend(static_cast<PeerId>(a_player.key));
+			// (Joiners a tunnel delivers share one source, so theirs tells nobody apart: such a one is never known again.)
+			const bool named = who != LOOPBACK_SOURCE && who != UNNAMED_STRANGER;
+			if (!a_player.stranger && !(named && isMember(hello->identity))) {
+				a_player.stranger = (options.listed && !vouched) || strangers.Knows(who);
+			}
+			if (a_player.stranger) {
+				a_player.guardKey = who;
+				// Which seat is theirs: their account's, or that of the identity said from their address.
+				a_player.seatSaid = a_player.transportId != 0 ? 0 : hello->identity;
+				if (a_player.seat == 0 && named) {
+					const auto seat = strangers.SeatOf(who, a_player.seatSaid);
+					a_player.seat = seat ? seat->identity : 0;
+				}
+				hello->identity = a_player.seat;
+			}
+		}
+		// Too many wrong passwords from this address (or this stranger) lately: nothing else is said to it.
+		if (!local && joinGuard.Blocked(a_player.guardKey, now)) {
 			reject(a_player, Protocol::REJECT_TOO_MANY);
 			return;
 		}
@@ -2241,7 +2293,7 @@ void Server::Run()
 		// The host's bans, and the lock, before the password: a banned player isn't told whether theirs is right. The
 		// host's own game is never refused for either.
 		if (!local) {
-			if (const auto ban = bans.Find(a_player.transportId, hello->identity)) {
+			if (const auto ban = bans.Find(a_player.transportId, a_player.saidIdentity)) {
 				log(std::format("server: refused {}: banned ({})", describe(a_player.key), ban->Alias()));
 				reject(a_player, Protocol::REJECT_BANNED);
 				return;
@@ -2258,15 +2310,18 @@ void Server::Run()
 			// they come back. They must come by the Steam account they joined with (a game identity isn't a secret), and
 			// not be someone the host kicked or banned, by identity or by account: that is being removed, not dropping out.
 			// (Not the saved identities: those hold everyone who ever joined, before a restart too.)
-			inSession = inSession || [&] {
-				const auto member = hello->identity != 0 ? members.find(hello->identity) : members.end();
-				return member != members.end() && member->second.account == a_player.transportId && member->second.source == a_player.source && !removed.contains(hello->identity) &&
-				       (a_player.transportId == 0 || !removedAccounts.contains(a_player.transportId));
-			}();
+			inSession = inSession || isMember(hello->identity);
 			if (locked && !inSession) {
 				log(std::format("server: refused {}: the session is locked", describe(a_player.key)));
 				reject(a_player, Protocol::REJECT_LOCKED);
 				return;
+			}
+			// A stranger the host turned away or kicked can't ask again for a while, nor one the host just didn't answer.
+			if (a_player.stranger && !inSession && !a_player.approved) {
+				if (const auto ask = strangers.MayAsk(a_player.guardKey, now); ask != StrangerBook::Ask::kMay) {
+					reject(a_player, ask == StrangerBook::Ask::kTurnedAway ? Protocol::REJECT_JOIN_REFUSED : Protocol::REJECT_JOIN_TIMEOUT);
+					return;
+				}
 			}
 		}
 		// The host's own game holds the password: it is never asked for it.
@@ -2274,13 +2329,24 @@ void Server::Run()
 			a_player.passwordOk = true;
 		}
 		if (!local && !password.empty() && !a_player.passwordOk) {
+			// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
+			const auto wrongPassword = [&] {
+				if (const auto count = joinGuard.OnWrongPassword(a_player.guardKey, now); count == 1) {
+					log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));
+				} else if (count == JoinGuard::MAX_WRONG) {
+					log(std::format("server: {} wrong passwords in a row from {}; that address is refused for {} min after each more", count, describe(a_player.key),
+						std::chrono::duration_cast<std::chrono::minutes>(JoinGuard::BLOCK).count()));
+				} else if (count == 0) {
+					log(std::format("server: wrong password from {}", describe(a_player.key)));
+				}
+				reject(a_player, "Wrong password");
+			};
 			const auto bytes = [](const std::string& a_text) { return std::span<const std::uint8_t>{ reinterpret_cast<const std::uint8_t*>(a_text.data()), a_text.size() }; };
 			if (a_player.source == 0 && !hello->password.empty() && hello->proof.empty()) {
 				// Steam's own connection is private: the password as typed does for it (the host's own game, the other
 				// connection without a source, is never asked).
 				if (!JoinProof::Equal(bytes(hello->password), bytes(password))) {
-					log(std::format("server: wrong password from {}", describe(a_player.key)));
-					reject(a_player, "Wrong password");
+					wrongPassword();
 					return;
 				}
 			} else if (hello->proof.empty() || !a_player.challenged) {
@@ -2301,29 +2367,26 @@ void Server::Run()
 						reject(a_player, "Wrong password");
 						return;
 					}
-					// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
-					if (const auto count = joinGuard.OnWrongPassword(a_player.source, now); count == 1) {
-						log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));
-					} else if (count == JoinGuard::MAX_WRONG) {
-						log(std::format("server: {} wrong passwords in a row from {}; that address is refused for {} min after each more", count, describe(a_player.key),
-							std::chrono::duration_cast<std::chrono::minutes>(JoinGuard::BLOCK).count()));
-					}
-					reject(a_player, "Wrong password");
+					wrongPassword();
 					return;
 				}
 			}
-			joinGuard.OnPasswordOk(a_player.source);
+			joinGuard.OnPasswordOk(a_player.guardKey);
 			a_player.passwordOk = true;
 		}
-		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
-		// this run (and wasn't kicked) is let back in without asking again.
-		if (options.approveJoins && !local && a_player.source != 0 && !inSession && !a_player.approved) {
+		// A joiner by address, and any stranger, waits for the host to let them in: the host's own game has to be there to ask.
+		// Anyone who was in this run (and wasn't kicked) is let back in without asking again.
+		if (!local && !inSession && !a_player.approved && (a_player.stranger || (options.approveJoins && a_player.source != 0))) {
 			const bool hostIn = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.local; });
 			const auto waiting = std::ranges::count_if(players, [](const auto& a_entry) { return a_entry.second.awaiting; });
 			if (!hostIn) {
 				reject(a_player, Protocol::REJECT_HOST_NOT_READY);
 			} else if (waiting >= static_cast<std::ptrdiff_t>(Protocol::MAX_WAITING_SENT)) {
 				reject(a_player, Protocol::REJECT_JOIN_TIMEOUT);  // too many wait already: try again later
+			} else if (a_player.stranger && welcomedCount() >= options.maxPlayers) {
+				reject(a_player, "Server is full");  // the host isn't asked about someone there is no room for
+			} else if (a_player.stranger && std::ranges::any_of(players, [&](const auto& a_entry) { return a_entry.second.awaiting && !a_entry.second.kicked && a_entry.second.guardKey == a_player.guardKey; })) {
+				reject(a_player, Protocol::REJECT_JOIN_TIMEOUT);  // they ask already, over another connection
 			} else {
 				a_player.awaiting = true;
 				a_player.askId = nextAskId++;
@@ -2331,7 +2394,7 @@ void Server::Run()
 				a_player.askName = Name::Shown(hello->name, a_player.id);
 				a_player.askHello.assign(a_data.begin(), a_data.end());
 				send(a_player.key, Protocol::Encode(Protocol::JoinWait{}), true);
-				log("server: a joiner by address waits for the host to let them in");
+				log(std::format("server: a joiner {} waits for the host to let them in", a_player.stranger ? "nobody vouches for" : "by address"));
 				tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);
 			}
 			return;
@@ -2386,9 +2449,20 @@ void Server::Run()
 		bool returning = false;
 		bool newIdentity = false;
 		if (hello->identity != 0) {
-			if (const auto known = identities.find(hello->identity); known != identities.end()) {
+			// A stranger's number is their seat's, never a saved one.
+			std::optional<std::uint32_t> known;
+			if (a_player.stranger) {
+				if (const auto seat = strangers.SeatOf(a_player.guardKey, a_player.seatSaid); seat && seat->identity == hello->identity) {
+					known = seat->player;
+				} else {
+					known = a_player.id;  // saying hello again on their connection, as someone else: still who they were
+				}
+			} else if (const auto it = identities.find(hello->identity); it != identities.end()) {
+				known = it->second;
+			}
+			if (known) {
 				const auto stale = std::ranges::find_if(players, [&](const auto& a_entry) {
-					return a_entry.first != a_player.key && a_entry.second.welcomed && a_entry.second.id == known->second;
+					return a_entry.first != a_player.key && a_entry.second.welcomed && a_entry.second.id == *known;
 				});
 				if (stale != players.end()) {
 					log(std::format("server: dropping the old connection of player {} ({})", stale->second.id, describe(stale->first)));
@@ -2398,7 +2472,7 @@ void Server::Run()
 					settle(stale->second);
 					players.erase(stale);
 				}
-				a_player.id = known->second;
+				a_player.id = *known;
 				returning = true;
 			} else {
 				newIdentity = identities.size() < MAX_IDENTITIES;
@@ -2410,6 +2484,15 @@ void Server::Run()
 			return;
 		}
 		// Only now: someone turned away for a full server was never in the session, which a locked one goes by.
+		if (a_player.stranger && hello->identity == 0) {
+			// A seat of their own: an identity nobody can say, and not saved, so strangers never fill the saved ones.
+			a_player.seat = NewSessionId();
+			hello->identity = a_player.seat;
+			if (a_player.transportId == 0 && a_player.seatSaid == 0) {
+				a_player.seatSaid = NewSessionId();  // their game said nothing to find the seat by: nobody finds it
+			}
+			strangers.Give(a_player.guardKey, a_player.seatSaid, a_player.seat, a_player.id);
+		}
 		if (newIdentity) {
 			identities[hello->identity] = a_player.id;
 			touched();
@@ -2482,7 +2565,7 @@ void Server::Run()
 				hostId = other.id;
 			}
 		}
-		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire, options.sharedStory, options.rules.Clamped(), hostId }), true);
+		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire, options.sharedStory, rulesFor(a_player), hostId }), true);
 		// The level and legendary chance the session's NPCs are rolled at, before any of them (none with the rule "own").
 		{
 			const auto rules = options.rules.Clamped();
@@ -4329,6 +4412,12 @@ void Server::Run()
 		if (!item || item->refId == item->workshop) {
 			return;  // a settlement's workbench is never one of its own pieces: kept, it would move or scrap everyone's workbench
 		}
+		// A stranger's pieces, at any workbench: the report names its workbench itself, so it could name any. The others see none
+		// of them, and nothing of the world is moved or scrapped for them.
+		if (!mayBuild(a_player)) {
+			refusedOnce(a_player, "building, as a stranger", std::format("{:08X} at workbench {:08X}", item->refId, item->workshop));
+			return;
+		}
 		item->playerId = a_player.id;
 		// Whose world built it: the one their last record named, or, before their record since their welcome or load came, none
 		// yet (tagged when it comes: until then CharacterOf may still be the world they had before the load).
@@ -4702,6 +4791,9 @@ void Server::Run()
 	// BuilderOf) is the others' copy under that builder id, so its entries go in a message of that builder's, and never
 	// reach the other character's piece of the same id.
 	const auto relayOwnPieces = [&](const Player& a_player, auto& a_states, Protocol::MessageType a_type) {
+		if (!mayBuild(a_player)) {
+			return;  // nobody has a copy of a piece of theirs (handleWorkshopItem)
+		}
 		a_states.playerId = a_player.id;
 		const std::uint64_t character = a_player.characterKnown ? drops.CharacterOf(a_player.id) : 0;
 		if (const auto builder = workshop.BuilderIdOf(a_player.id, character); builder != 0) {
@@ -4760,7 +4852,7 @@ void Server::Run()
 			return;
 		}
 		auto racks = Protocol::DecodeRackWeapons(a_data);
-		if (!racks) {
+		if (!racks || !mayBuild(a_player)) {
 			return;
 		}
 		racks->playerId = a_player.id;
@@ -4798,6 +4890,12 @@ void Server::Run()
 		}
 		if (!allowEvent(a_player)) {
 			refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
+			return;
+		}
+		// Every kind of request: a build, a wire, a scrap, a store, a move, a repair, a settler's job, a supply line.
+		if (!mayBuild(a_player)) {
+			refuse(Protocol::WorkshopAnswer::Why::kNotAllowed);
+			refusedOnce(a_player, "workshop request, as a stranger", std::format("{} at workbench {:08X}", Protocol::OpName(request->op), request->workshop));
 			return;
 		}
 		const auto host = localHost();
@@ -6667,6 +6765,9 @@ void Server::Run()
 			fresh.rate = a_player.rate;
 			fresh.transportId = a_player.transportId;
 			fresh.source = a_player.source;
+			fresh.stranger = a_player.stranger;  // ...nor does it make them someone the host knows, or someone else
+			fresh.guardKey = a_player.guardKey;
+			fresh.seat = a_player.seat;
 			fresh.hostRefusedLogged = a_player.hostRefusedLogged;
 			fresh.hostRefused = a_player.hostRefused;
 			a_player = std::move(fresh);
@@ -6703,9 +6804,12 @@ void Server::Run()
 		if (target.transportId != 0) {
 			removedAccounts.insert(target.transportId);
 		}
+		if (target.stranger) {
+			strangers.TurnedAway(target.guardKey, Clock::now());
+		}
 		if (!a_ban) {
 			log(std::format("server: player {} was kicked by {}", target.id, a_by));
-		} else if (const auto entry = bans.Add(target.transportId, target.helloId, nowUnix(), target.name); !entry) {
+		} else if (const auto entry = bans.Add(target.transportId, target.saidIdentity, nowUnix(), target.name); !entry) {
 			log(std::format("server: player {} could not be banned (their game and connection name no account{}); kicked instead", target.id,
 				bans.Size() >= BanList::MAX_BANS ? ", or the ban list is full" : ""));
 			result = HostResult::kNoIdentity;
@@ -6726,7 +6830,7 @@ void Server::Run()
 		// Their other connections (the same account, still connected another way) go with a ban.
 		if (reason == Protocol::RemovedReason::kBanned) {
 			for (auto& [key, other] : players) {
-				if (key != target.key && !other.local && !other.kicked && other.welcomed && bans.Find(other.transportId, other.helloId)) {
+				if (key != target.key && !other.local && !other.kicked && other.welcomed && bans.Find(other.transportId, other.saidIdentity)) {
 					log(std::format("server: player {} is the same account; dropped with the ban", other.id));
 					tell(other);
 				}
@@ -6767,7 +6871,7 @@ void Server::Run()
 		return Protocol::HostResult::kDone;
 	};
 
-	// The host's answer for a joiner by address who waits (a_askId: HostInfo::Waiting::id).
+	// The host's answer for a joiner who waits (a_askId: HostInfo::Waiting::id).
 	const auto decideJoin = [&](std::uint32_t a_askId, bool a_admit, std::string_view a_by) {
 		const auto it = std::ranges::find_if(players, [&](const auto& a_entry) { return a_entry.second.awaiting && !a_entry.second.kicked && a_entry.second.askId == a_askId; });
 		if (it == players.end()) {
@@ -6777,11 +6881,14 @@ void Server::Run()
 		player.awaiting = false;
 		auto hello = std::exchange(player.askHello, {});
 		if (a_admit) {
-			log(std::format("server: {} let a joiner by address in", a_by));
+			log(std::format("server: {} let a joiner {} in", a_by, player.stranger ? "nobody vouches for" : "by address"));
 			player.approved = true;
 			welcome(player, hello);
 		} else {
-			log(std::format("server: {} turned a joiner by address away", a_by));
+			log(std::format("server: {} turned a joiner {} away", a_by, player.stranger ? "nobody vouches for" : "by address"));
+			if (player.stranger) {
+				strangers.TurnedAway(player.guardKey, Clock::now());
+			}
 			reject(player, Protocol::REJECT_JOIN_REFUSED);
 		}
 		return Protocol::HostResult::kDone;
@@ -6859,12 +6966,11 @@ void Server::Run()
 			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage)", a_rule));
 			return;
 		}
-		const auto packet = Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped() });
 		for (auto& [key, player] : players) {
 			if (!player.welcomed) {
 				continue;
 			}
-			send(key, packet, true);
+			send(key, Protocol::Encode(Protocol::SessionRulesChanged{ rulesFor(player) }), true);
 			if (!storageTurned) {
 				continue;
 			}
@@ -7080,8 +7186,9 @@ void Server::Run()
 			// (a new connection doesn't come with a fresh one; saying hello again under another identity
 			// doesn't renew it).
 			if (a_player.budgetKey.first == BudgetKind::kConnection) {
+				// (One who may be a stranger: by where they come from.)
 				if (const auto hello = Protocol::DecodeHello(a_data); hello && hello->identity != 0) {
-					bindBudget(a_player, { BudgetKind::kHello, hello->identity });
+					bindBudget(a_player, { BudgetKind::kHello, a_player.mayBeStranger ? a_player.guardKey : hello->identity });
 				}
 			}
 			if (!a_player.waitingHello.empty() || !worldStateReady(a_player)) {
@@ -7464,7 +7571,10 @@ void Server::Run()
 						}
 						Player player;
 						player.source = transports[t]->Source(event.peer);
-						if (!joinGuard.MayConnect(player.source, Clock::now())) {
+						const auto identity = transports[t]->Identity(event.peer);
+						player.mayBeStranger = options.listed && !transports[t]->IsLocal(event.peer) && !transports[t]->IsFriend(event.peer);
+						player.guardKey = player.source != 0 || !player.mayBeStranger ? player.source : identity != 0 ? identity : UNNAMED_STRANGER;
+						if (!joinGuard.MayConnect(player.guardKey, Clock::now())) {
 							// Too many from one address at once or in a minute: turned away before it costs anything.
 							transports[t]->Disconnect(event.peer);
 							++turnedAway;
@@ -7474,11 +7584,10 @@ void Server::Run()
 							}
 							break;
 						}
-						player.guardOpen = player.source != 0;
+						player.guardOpen = player.guardKey != 0;
 						player.key = key;
 						player.id = nextId++;
 						player.connectedAt = Clock::now();
-						const auto identity = transports[t]->Identity(event.peer);
 						player.transportId = identity;
 						bindBudget(player, identity ? BudgetKey{ BudgetKind::kTransport, identity } : BudgetKey{ BudgetKind::kConnection, key });
 						players.insert_or_assign(key, std::move(player));
@@ -7496,6 +7605,9 @@ void Server::Run()
 							saveRequested = true;
 						}
 						const bool wasAwaiting = it->second.awaiting;
+						if (wasAwaiting && it->second.stranger) {
+							strangers.Unanswered(it->second.guardKey, Clock::now());  // or they could ask, leave and ask again
+						}
 						leave(it->second);
 						settle(it->second);
 						unbindBudget(it->second);
@@ -7550,6 +7662,11 @@ void Server::Run()
 		if (const auto allowed = TakeAllowChange()) {
 			setAllowed(*allowed, "the host");
 		}
+		if (const auto listed = TakeListed(); listed && *listed != options.listed) {
+			options.listed = *listed;
+			log(options.listed ? "server: the game is listed for anyone to find: whoever is no friend of the host's waits for the host's word" :
+								 "server: the game is no longer listed");
+		}
 
 		for (auto& [key, player] : players) {
 			if (!player.welcomed && !player.kicked && !player.awaiting && player.waitingHello.empty() && now - (player.challenged ? player.challengedAt : player.connectedAt) > HELLO_TIMEOUT) {
@@ -7562,7 +7679,10 @@ void Server::Run()
 			bool changed = false;
 			for (auto& [key, player] : players) {
 				if (player.awaiting && !player.kicked && now - player.askedAt > APPROVAL_TIMEOUT) {
-					log("server: a joiner by address was not answered in time");
+					log(std::format("server: a joiner {} was not answered in time", player.stranger ? "nobody vouches for" : "by address"));
+					if (player.stranger) {
+						strangers.Unanswered(player.guardKey, now);
+					}
 					player.awaiting = false;
 					player.askHello.clear();
 					reject(player, Protocol::REJECT_JOIN_TIMEOUT);

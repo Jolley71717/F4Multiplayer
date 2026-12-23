@@ -60,4 +60,8 @@ public:
 	// doesn't need either (nothing readable crosses a wire, or Steam's own connection is private) and is never limited
 	// (common/JoinGuard.h). Salted: never logged or saved, only compared.
 	[[nodiscard]] virtual std::uint64_t Source(PeerId) const { return 0; }
+
+	// The transport knows the peer as a friend of the host's (a Steam friend). A transport that can't tell says no: while
+	// the game is listed for anyone to find (Server::Options::listed), whoever it doesn't vouch for is a stranger.
+	[[nodiscard]] virtual bool IsFriend(PeerId) const { return false; }
 };

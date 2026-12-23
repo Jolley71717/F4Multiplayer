@@ -145,6 +145,9 @@ public:
 	// Which remote address a_peer comes from, as the transport's Source says (0 = this machine or Steam, the default).
 	void SetSource(PeerId a_peer, std::uint64_t a_source) { std::lock_guard lock{ mutex }; sources[a_peer] = a_source; }
 
+	// The transport vouches for a_peer as a friend of the host's (IsFriend; no by default).
+	void SetFriend(PeerId a_peer) { std::lock_guard lock{ mutex }; friends[a_peer] = true; }
+
 	// --- the server's side ---
 
 	void Poll(std::vector<TransportEvent>& a_out, int) override
@@ -209,6 +212,12 @@ public:
 		return it != sources.end() ? it->second : 0;
 	}
 
+	[[nodiscard]] bool IsFriend(PeerId a_peer) const override
+	{
+		std::lock_guard lock{ mutex };
+		return friends.contains(a_peer);
+	}
+
 private:
 	void Push(TransportEvent a_event)
 	{
@@ -226,4 +235,5 @@ private:
 	std::map<PeerId, std::string> addresses;
 	std::map<PeerId, std::uint64_t> identities;
 	std::map<PeerId, std::uint64_t> sources;
+	std::map<PeerId, bool>                  friends;
 };

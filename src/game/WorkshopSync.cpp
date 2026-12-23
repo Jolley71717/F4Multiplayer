@@ -4468,6 +4468,9 @@ namespace WorkshopSync
 
 		std::optional<bool>        sharedDev;             // wsmode: the rule forced on or off
 		bool                       hosting = false;       // Frame's a_host
+		std::atomic<bool>          mayBuildHere{ true };   // the server lets our player build, or we are in no session or host it (set each frame)
+		Clock::time_point          shutAsked{};            // when workshop mode was last asked to close (main thread)
+		Clock::time_point          shutTold{};             // when our player was last told why (main thread)
 		std::atomic<bool>          admitsCopies{ false };  // the hooks' gate: the rule on, in a session, not the host (set each frame)
 		std::atomic<std::uint32_t> picksAdmitted{ 0 };  // the pick test let a copy through (every frame the crosshair is on one)
 		std::atomic<std::uint32_t> grabsRefused{ 0 };   // key presses only: Accept on a copy or a pending piece of ours,
@@ -8641,10 +8644,28 @@ namespace WorkshopSync
 		}
 
 		// Every frame, in a session: the host's requests made, ours expired.
+		// Our player may not build in this session: said on the HUD, not again for a few seconds (main thread).
+		void TellMayNotBuild()
+		{
+			constexpr std::chrono::seconds EVERY{ 5 };
+			const auto                     now = Clock::now();
+			if (shutTold == Clock::time_point{} || now - shutTold >= EVERY) {
+				shutTold = now;
+				Hud::Notify(Text::Get("workshop.shared.may_not_build"));
+			}
+		}
+
 		void SharedFrame(Clock::time_point a_now, bool a_host)
 		{
 			hosting = a_host;
 			admitsCopies.store(HandsOver());
+			mayBuildHere.store(a_host || !HostRules::InSession() || HostRules::Get().mayBuild);
+			if (SharedWorkshop::ClosesWorkshop(OpenMenus::Open(OpenMenus::Menu::kWorkshop), mayBuildHere.load()) && a_now - shutAsked >= std::chrono::seconds(1)) {
+				shutAsked = a_now;
+				REX::INFO("WorkshopSync: workshop mode opened, but the server doesn't let our player build in this session: closed");
+				RE::Workshop::RequestExitWorkshop(false);
+				TellMayNotBuild();
+			}
 			if (Serves()) {
 				MakeRequests(a_now);
 				CountWiresLater(a_now);
@@ -8805,6 +8826,7 @@ namespace WorkshopSync
 			hostGone = false;
 			hostId.store(0);
 			admitsCopies.store(false);
+			mayBuildHere.store(true);
 			// (SharedMove) Nothing is followed or kept any more: the copies go with the session.
 			ClearGrab();
 			heldBack.clear();
@@ -12209,6 +12231,7 @@ namespace WorkshopSync
 			}
 			const auto id = a_ref->GetFormID();
 			use.handsOver = admitsCopies.load();
+			use.mayBuild = mayBuildHere.load();
 			{
 				std::scoped_lock l{ hostOwnedLock };
 				use.hostSaysOwned = std::ranges::binary_search(hostOwned, id);
@@ -12249,7 +12272,13 @@ namespace WorkshopSync
 
 		void SendActivateHook(RE::NiPointer<RE::TESObjectREFR>& a_target, RE::NiPointer<RE::TESObjectREFR>& a_by)
 		{
-			if (a_target && SharedWorkshop::OpensHostBench(BenchUseOf(a_target.get(), a_by.get()))) {
+			const auto use = a_target ? BenchUseOf(a_target.get(), a_by.get()) : SharedWorkshop::BenchUse{};
+			if (SharedWorkshop::RefusesHostBench(use)) {
+				// Kept from the scripts as below, so our notice is the only one; nothing opens (the activation is blocked here).
+				MainThread::Post([] { TellMayNotBuild(); });
+				return;
+			}
+			if (SharedWorkshop::OpensHostBench(use)) {
 				// Kept from the scripts: no refusal message, and none of CheckOwnership's own claim. ActivateRef goes on to its
 				// blocked test and returns, as vanilla does here; workshop mode opens on the main thread after (never inside
 				// ActivateRef, whose lock is held).
@@ -12269,6 +12298,11 @@ namespace WorkshopSync
 		bool NearbyBlockedHook(RE::TESObjectREFR* a_bench)
 		{
 			const bool blocked = originalNearbyBlocked(a_bench);
+			// Our player may not build in this session: every workbench is answered as blocked, our own too.
+			if (a_bench && !mayBuildHere.load()) {
+				MainThread::Post([] { TellMayNotBuild(); });
+				return true;
+			}
 			if (!blocked || !a_bench) {
 				return blocked;
 			}

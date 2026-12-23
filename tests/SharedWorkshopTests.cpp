@@ -1267,6 +1267,21 @@ TEST("shared workshop: a friend's E at a workbench of the host's settlement that
 	CHECK(!with([](BenchUse& a) { a.taughtNotOwned = true; }));       // the host's game refused a build there as not its settlement
 	CHECK(!with([](BenchUse& a) { a.hostSaysOwned = false; }));       // neither player owns it: vanilla's refusal
 	CHECK(!with([](BenchUse& a) { a.inWorkshopMode = true; }));       // already open
+	CHECK(!with([](BenchUse& a) { a.mayBuild = false; }));            // a stranger the host doesn't let build
+}
+
+TEST("shared workshop: who may not build gets our notice at the host's workbench, and workshop mode is closed wherever it opens")
+{
+	BenchUse use;
+	use.byPlayer = use.workbench = use.activationBlocked = use.handsOver = use.hostSaysOwned = true;
+	CHECK(!RefusesHostBench(use));  // allowed: it opens
+	use.mayBuild = false;
+	CHECK(RefusesHostBench(use));
+	use.hostSaysOwned = false;
+	CHECK(!RefusesHostBench(use));  // nobody's settlement: vanilla's refusal
+	CHECK(ClosesWorkshop(true, false));
+	CHECK(!ClosesWorkshop(true, true));
+	CHECK(!ClosesWorkshop(false, false));
 }
 
 // ---- A failing link, a late answer and a request asked again (specs/tla/README.md, Workshop findings 1 to 3) -------------

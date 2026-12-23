@@ -62,6 +62,8 @@
   joiner by address also bans their address for the server's run (sources are salted per run), since their game picks
   its own identity. A joiner other than the host's game adds at most 64 new plugins to a session's plugin table that has
   some already.
+  A host will be able to list their game for anyone to find (`Server::Options::listed`, `Server::SetListed`; nothing turns it
+  on yet). See "Listed games" below for what then changes.
   Connections that don't say Hello within 5 s are dropped. Each player has rate budgets (60 states/s,
   60 NPC state batches/s, 500 events/s).
   What a player may cost the others over a whole run is kept apart from their connection, by Steam ID
@@ -733,6 +735,45 @@
   time. `puppet` (dev) shows `animScaled=count xScale step=seconds` of all puppets and, of the one asked,
   `ownerRate= ownScaled= ownScale=`; the log line `Puppets: our game runs at x0.30, its owner's runs it at x1.00:
   ...'s animation is stepped x3.33` marks a puppet's change of scale.
+
+## Listed games (common/SessionListing.h, common/StrangerBook.h; for 0.36.0)
+
+A host can list their game so that anyone may find it and ask to join. So far there are the rules and the server's side:
+no search, no menu, no Steam call, and nothing that turns it on.
+
+**What a listing says.** Short texts under short keys, for a Steam lobby's data: the session's name, players and most
+players, the mod's version and protocol number, the main story in five steps, whether other mods are in use, whether there
+is a password. No Steam name or ID, character's name, address or save's name. A session whose host typed no name is listed
+under one plain default. Everything read is a stranger's text: a listing is read only if every text in it is one that
+`Write` could have written (a number with a leading zero, a name with markup or hidden characters, four players of three:
+no), and one that isn't is dropped alone, never the list with it. The list holds each game once, 50 at most, always in the
+same order: those that can be joined, the full ones, those of another version (with who has to update). A search may be
+asked every 5 s, ten times in 5 minutes.
+
+**Who is a stranger.** While the game is listed, whoever the transport doesn't call a friend of the host's
+(`ServerTransport::IsFriend`; no unless a transport says yes, so joiners by address are strangers too), and who wasn't in
+this run before under the account and address they come by now. A stranger stays one for the run, also when the game is no
+longer listed. A game that was never listed has none, and nothing changes for it.
+
+**Getting in.** A stranger waits for the host's *Let in* or *Turn away* whatever `approveJoins` says, after the version, the
+bans, the lock and the password. With the host's game away they are refused, and with no room left the host isn't asked.
+Known to the server by what their connection says and never by what their game says: the account, or the address and the
+said identity together. When let in they get an identity the server makes up and never saves, so each run they are someone
+new; who was let in comes back in the same run without asking, one the host removed doesn't. Joiners that a tunnel on this
+PC delivers share one source, so such a one is asked about each time. Limits, by account or address: turned away or kicked,
+10 minutes without another question, the second time none for the rest of the run; not answered, or gone while waiting,
+1 minute; one question at a time; the growing wait after wrong passwords and the limits on connections that joiners by
+address have, over Steam as well.
+
+**Building.** A stranger builds nothing unless the host lets strangers (`Options::strangersBuild`, off). The server refuses
+it, as a client can't be trusted to: every workshop request (`kNotAllowed`), and every report of a piece placed, moved or
+scrapped, at any workbench, because a report names its workbench itself. The others hear nothing of a stranger's own pieces
+(their power, damage, racks).
+Their own game is told with the welcome (`SessionRules::mayBuild`, a byte of its own) and keeps workshop mode shut wherever
+it is, whoever's save owns the settlement, with a notice why: a refused piece would otherwise stay in their game as their
+own, paid for and seen by nobody else. E at the host's workbench and the workshop key are refused before anything opens; at a
+workbench their own save owns, E opens workshop mode the engine's way and it is closed again at once
+(`Workshop::RequestExitWorkshop`). None of the game's side has run in a game yet.
 
 ## Findings (reverse engineering, runtime 1.11.240)
 

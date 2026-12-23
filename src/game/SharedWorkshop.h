@@ -82,6 +82,7 @@ namespace SharedWorkshop
 		bool taughtNotOwned = false;     // an answer said this workbench isn't the host's (Benches)
 		bool hostSaysOwned = false;      // the host's game named it among the settlements its player owns now (kHostSettlements)
 		bool inWorkshopMode = false;     // workshop mode is open already
+		bool mayBuild = true;            // the server lets our player build (Protocol::SessionRules::mayBuild)
 	};
 
 	// Whether our player's E at a workbench opens workshop mode there as the host's (Workshop::StartWorkshop), instead of the
@@ -94,8 +95,23 @@ namespace SharedWorkshop
 	[[nodiscard]] constexpr bool OpensHostBench(const BenchUse& a_use)
 	{
 		return a_use.byPlayer && a_use.workbench && a_use.activationBlocked && !a_use.ownedHere && a_use.handsOver && !a_use.taughtNotOwned && a_use.hostSaysOwned &&
-		       !a_use.inWorkshopMode;
+		       !a_use.inWorkshopMode && a_use.mayBuild;
 	}
+
+	// Whether our player's E at the host's workbench is refused with our own notice: it would open workshop mode there but
+	// for the server's word that our player may not build (a stranger of a listed game).
+	[[nodiscard]] constexpr bool RefusesHostBench(BenchUse a_use)
+	{
+		if (a_use.mayBuild) {
+			return false;
+		}
+		a_use.mayBuild = true;
+		return OpensHostBench(a_use);
+	}
+
+	// Whether workshop mode, open at any workbench, is closed again: our player may not build in this session, and a piece
+	// they placed would stand in their game alone. Whoever's save owns the settlement, and whichever way it was opened.
+	[[nodiscard]] constexpr bool ClosesWorkshop(bool a_open, bool a_mayBuild) { return a_open && !a_mayBuild; }
 
 	// ---- What the answers taught about each workbench ---------------------------------------------------
 

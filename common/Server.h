@@ -42,6 +42,16 @@ public:
 		// dedicated server, which has no host.
 		bool approveJoins = false;
 
+		// The game is listed for anyone to find (common/SessionListing.h). While it is, whoever the transport doesn't know as
+		// a friend of the host's (ServerTransport::IsFriend) is a stranger: they wait for the host's word whatever
+		// approveJoins says, are known by their connection and never by what their game says it is, and can't ask again and
+		// again (common/StrangerBook.h). A stranger stays one for the run. SetListed changes it as the server runs.
+		bool listed = false;
+
+		// Strangers may build, and use the storage the host's game keeps. Off: the server refuses all of it, and their games
+		// are told (SessionRules::mayBuild).
+		bool strangersBuild = false;
+
 		// Accept UDP connections only from this machine (the host's own game), e.g. when friends
 		// connect through Steam instead.
 		bool udpLoopbackOnly = false;
@@ -201,6 +211,14 @@ public:
 		allowChange = std::move(a_text);
 	}
 
+	// The game is listed for anyone to find from the server thread's next tick on, or no longer (Options::listed). Players
+	// already in stay as they are. In-process only, never from a packet. Any thread.
+	void SetListed(bool a_listed)
+	{
+		std::lock_guard lock{ consoleMutex };
+		listedChange = a_listed;
+	}
+
 	// The dev channel's `rules set` on the host (the rig: a rule tried both ways in one session): a_rule ("perPlayerLoot" or
 	// "sharedStorage") set to a_on for the session as it runs, on the server thread's next tick, and every game told
 	// (kSessionRules). Shared storage turned on: each game is given the owner table and settles its moves, as a welcome
@@ -279,6 +297,11 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(allowChange, std::nullopt);
 	}
+	std::optional<bool> TakeListed()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(listedChange, std::nullopt);
+	}
 
 	LogFn                                         log;
 	Options                                       options;
@@ -294,4 +317,5 @@ private:
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
 	std::optional<std::string>                    allowChange;
+	std::optional<bool>                           listedChange;
 };
