@@ -52,7 +52,7 @@ both() {  # both: 0 = both answered; 1 = the host's side failed; 2 = the VM's si
 		f=2; exec 4<>/dev/tcp/127.0.0.1/7792 2>/dev/null || { exec 3>&-; sleep 0.4; continue; }
 		echo "auth $tok_host" >&3; echo "auth $(tok_vm)" >&4; read -t "$DC_T_AUTH" -r a <&3 2>/dev/null; read -t "$DC_T_AUTH" -r b <&4 2>/dev/null
 		if [ "$a" = "ok" ] && [ "$b" = "ok" ]; then
-			echo "$cmd" >&3; echo "$cmd" >&4; read -t "$DC_T_ANS" -r a <&3; ra=$?; read -t "$DC_T_ANS" -r b <&4; rb=$?; echo "host: $a"; echo "vm: $b"; exec 3>&- 4>&-
+			echo "$cmd" >&3; echo "$cmd" >&4; read -t "$DC_T_ANS" -r a <&3; ra=$?; read -t "$DC_T_ANS" -r b <&4; rb=$?; exec 3>&- 4>&-; echo "host: $(host_locked "$a")"; echo "vm: $b"
 			if [ $ra -gt 128 ]; then na_set host "took the command and gave no answer in $DC_T_ANS s"; else na_clear host; fi
 			if [ $rb -gt 128 ]; then na_set vm "took the command and gave no answer in $DC_T_ANS s"; else na_clear vm; fi
 			return 0
@@ -70,10 +70,13 @@ pad_for() {
 	local k vk ms; read -r k vk ms _ <<<"$1"
 	# mouse <dx> <dy>: the right stick to that side for 150 ms per 400 units, at most 600 ms (a look turned about as far, not the same angle)
 	if [ "$k" = mouse ]; then [[ $vk =~ ^-?[0-9]+$ && $ms =~ ^-?[0-9]+$ ]] || return 1; awk -v x="$vk" -v y="$ms" 'BEGIN { m=(x<0?-x:x); n=(y<0?-y:y); if (n>m) m=n; if (m==0) exit 1; t=int(150*m/400); if (t<80) t=80; if (t>600) t=600; printf "pad stick r %.2f %.2f %d", x/m, -y/m, t }'; return; fi
+	# click <ms>: the right trigger, which fires as the mouse's left button does
+	if [ "$k" = click ]; then vk=${vk:-60}; [[ $vk =~ ^[0-9]+$ ]] || return 1; echo "pad trigger r 1 $vk"; return; fi
 	[ "$k" = key ] || return 1; vk=${vk#0[xX]}; vk=${vk^^}; case "$ms" in ""|*[!0-9]*) return 1 ;; esac
 	case "$vk" in
 	57) echo "pad stick l 0 1 $ms" ;; 53) echo "pad stick l 0 -1 $ms" ;; 41) echo "pad stick l -1 0 $ms" ;; 44) echo "pad stick l 1 0 $ms" ;;
 	45|0D|D) echo "pad button a $ms" ;; 09|9) echo "pad button b $ms" ;; 52) echo "pad button x $ms" ;; 20) echo "pad button y $ms" ;;
+	12) echo "pad button rb $ms" ;; 11) echo "pad button rs $ms" ;; 10) echo "pad button ls $ms" ;;   # a grenade (held) or a bash, sneak, sprint
 	51) echo "pad button lb $ms" ;; 1B) echo "pad button start $ms" ;; 46) echo "pad button back $ms" ;;   # V.A.T.S., the pause menu, the view
 	25) echo "pad button left $ms" ;; 26) echo "pad button up $ms" ;; 27) echo "pad button right $ms" ;; 28) echo "pad button down $ms" ;;
 	*) return 1 ;;
@@ -81,10 +84,12 @@ pad_for() {
 }
 # host_locked <reply>: what the caller is told of a host's key or focus: the reply itself unless the PC is locked
 host_locked() {
-	local p r; case "$cmd" in focus|key\ *|mouse\ *) ;; *) echo "$1"; return 0 ;; esac
+	local p r; case "$cmd" in focus|key\ *|mouse\ *|click|click\ *) ;; *) echo "$1"; return 0 ;; esac
 	locked_reply "$1" || { echo "$1"; return 0; }
 	if [ "$cmd" = focus ]; then echo "${1/front=no/front=yes(locked)}"; return 0; fi
 	p=$(pad_for "$cmd") || { echo "$1; the PC is locked and no pad button stands in"; return 0; }
+	# the press a pad starts with is lost while the game takes it on as the controller (state.sh): plugged in first, with nothing pressed
+	[[ "$(try 7790 "$tok_host" "pad status" host)" == *"plugged=true"* ]] || { try 7790 "$tok_host" "pad stick l 0 0 300" host >/dev/null; sleep 1.5; }
 	r=$(try 7790 "$tok_host" "$p" host) || return 1
 	[ -n "${F4MP_DC_STATE:-}" ] && printf "%(%T)T\t%s\t%s\n" -1 "$cmd" "$p" >> "$F4MP_DC_STATE.locked"
 	echo "the PC is locked, on the pad instead: $r"
@@ -124,7 +129,7 @@ if [ "$who" = selftest ]; then
 	who=host; dc_count; who=vm; dc_count; who=both; dc_count; who=vn; dc_count; okt "each call says which game it read (a hang sets aside only the hung game's checks; a game not known: x, neither)" "$(cat "$F4MP_DC_STATE.seq")" hvbx
 	okt "... and is still counted" "$DC_SEQ" 4; who=selftest; rm -f "$F4MP_DC_STATE".*
 	okt "locked: a mouse move is the right stick" "$(pad_for "mouse 400 0")" "pad stick r 1.00 -0.00 150"; okt "... down is down" "$(pad_for "mouse 0 200")" "pad stick r 0.00 -1.00 80"; okt "... a click has none" "$(pad_for "mouse wheel 120"; echo "rc=$?")" "rc=1"
-	okt "locked: E is the pad's A" "$(pad_for "key 45 150")" "pad button a 150"; okt "... W is the stick forward" "$(pad_for "key 0x57 800")" "pad stick l 0 1 800"; okt "... Escape is Start" "$(pad_for "key 1B 60")" "pad button start 60"; okt "... Q is LB" "$(pad_for "key 0x51 150")" "pad button lb 150"; okt "... F is Back" "$(pad_for "key 0x46 100")" "pad button back 100"; okt "... the console key has none" "$(pad_for "key 0xC0 60"; echo "rc=$?")" "rc=1"
+	okt "locked: E is the pad's A" "$(pad_for "key 45 150")" "pad button a 150"; okt "... W is the stick forward" "$(pad_for "key 0x57 800")" "pad stick l 0 1 800"; okt "... a click is the right trigger" "$(pad_for "click 700")" "pad trigger r 1 700"; okt "... with no time given too" "$(pad_for click)" "pad trigger r 1 60"; okt "... Alt (a grenade) is RB" "$(pad_for "key 0x12 400")" "pad button rb 400"; okt "... Escape is Start" "$(pad_for "key 1B 60")" "pad button start 60"; okt "... Q is LB" "$(pad_for "key 0x51 150")" "pad button lb 150"; okt "... F is Back" "$(pad_for "key 0x46 100")" "pad button back 100"; okt "... the console key has none" "$(pad_for "key 0xC0 60"; echo "rc=$?")" "rc=1"
 	tok_host=t; cmd=focus; okt "locked: focus says front=yes(locked)" "$(host_locked "front=no (LockApp [x]) input: sent=0")" "front=yes(locked) (LockApp [x]) input: sent=0"
 	okt "... another window in front stays front=no" "$(host_locked "front=no (chrome.exe [x]) input")" "front=no (chrome.exe [x]) input"; okt "... the game in front stays so" "$(host_locked "front=yes input")" "front=yes input"
 	cmd="key 45 150"; okt "... with another window in front no pad stands in" "$(host_locked "pressing 45 for 150 ms front=no (chrome.exe [x])")" "pressing 45 for 150 ms front=no (chrome.exe [x])"; cmd="net status"
@@ -135,7 +140,9 @@ tok_host=$(tr -d '\r\n ' < "$HOST_F4SE/F4Multiplayer_dev.token")
 tok_vm() { tr -d '\r\n ' < "$STAGE/vm-dev.token"; }   # read at each try: a heal can write a new one
 dc_count
 case "$who" in
-host) out1=$(try 7790 "$tok_host" "$cmd" host) || exit 1; host_locked "$out1" ;;
+host) # a click the lock screen covers is refused and warned of in the game's log, so whether it is locked is asked first
+	case "$cmd" in click|click\ *) out1=$(try 7790 "$tok_host" focus host) || exit 1; locked_reply "$out1" && { host_locked "$out1"; exit; } ;; esac
+	out1=$(try 7790 "$tok_host" "$cmd" host) || exit 1; host_locked "$out1" ;;
 vm)   try 7792 "$(tok_vm)" "$cmd" vm 2>/dev/null || { vm_reach_once && try 7792 "$(tok_vm)" "$cmd" vm; } || { echo "error: dev channel unreachable on port 7792" >&2; exit 1; } ;;
 both) both; r=$?
 	[ $r = 2 ] && vm_reach_once && { both; r=$?; }

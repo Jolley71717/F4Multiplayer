@@ -6558,7 +6558,7 @@ _e_down() {
 }
 _e_shoot() {  # _e_shoot <who> <ref>: that player turns to the actor and fires a burst
 	dc "$1" "turnto $2 300 12" >/dev/null; sleep 0.4
-	if [ "$1" = host ]; then powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" -Click -HoldMs 700 >/dev/null 2>&1; else dc vm "click 120" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; fi
+	if [ "$1" = host ]; then _input_run -Click -HoldMs 700 >/dev/null; else dc vm "click 120" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; fi
 	sleep 1.5
 }
 _e_walk_both() {  # _e_walk_both <trigger>: both players walk to it together (real movement); RIG on a walk that never arrives
