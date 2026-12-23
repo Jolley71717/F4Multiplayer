@@ -717,7 +717,8 @@ namespace StoryShare
 		if (world) {
 			StoryNatives::Keep();
 		}
-		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving(), now);
+		// Not while something carries them either: the friends would be put where the bird was, in the air. They land as they get off.
+		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving() && !Rides(player), now);
 		GoOn(now);
 		FriendsStages(now);
 	}

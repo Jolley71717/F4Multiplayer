@@ -73,6 +73,9 @@ namespace
 		case MT::kPlayerRide:
 			add(DecodeRide(a_packet));
 			break;
+		case MT::kStoryMove:
+			add(DecodeStoryMove(a_packet));
+			break;
 		case MT::kFrameKit:
 			add(DecodeFrameKit(a_packet));
 			break;

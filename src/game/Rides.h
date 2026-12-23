@@ -22,6 +22,9 @@ namespace Rides
 	// us in.
 	[[nodiscard]] bool OurPlayerRides(const RE::Actor* a_actor);
 
+	// Our player gets off the bird they ride, at once, for a move by SetPosition. True if they rode one.
+	bool GetOurPlayerOff();
+
 	// What a friend rides now (kPlayerRide), and a friend who left.
 	void Set(const Protocol::Ride& a_ride);
 	void Left(std::uint32_t a_player);

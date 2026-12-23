@@ -550,6 +550,17 @@ namespace Rides
 
 	bool OurPlayerRides(const RE::Actor* a_actor) { return a_actor && ownVehicle != 0 && a_actor->GetFormID() == ownVehicle; }
 
+	bool GetOurPlayerOff()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->currentProcess || OwnRide(player).seat == Seat::kNone) {
+			return false;
+		}
+		REX::INFO("Rides: our player is taken out of {:08X} for a move", ownVehicle);
+		player->StopInteractingQuick(true, true, true);
+		return true;
+	}
+
 	void Set(const Protocol::Ride& a_ride)
 	{
 		if (a_ride.seat == Seat::kNone) {

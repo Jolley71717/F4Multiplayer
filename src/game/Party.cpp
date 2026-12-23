@@ -35,6 +35,7 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
@@ -1553,6 +1554,10 @@ namespace Party
 			if (sameSpace && (a_cell != 0 || !TeleportRules::NeedsLoad(from.x, from.y, position.x, position.y))) {
 				const bool travel = AutoSaveRules::TeleportIsTravel(true, a_cell != 0, from.GetDistance(position));
 				FadeWatch::Arm("moved the player to a friend");
+				// The engine's own travel has the player out of what they sit in first (+D56330, ID 2232905, by +CDBFA0, ID 2231227), and so
+				// has the coc or cow below. SetPosition (+C60B50, ID 2229706) does not, and in a vertibird the seat's controller would
+				// have them back on it in the next frame.
+				Rides::GetOurPlayerOff();
 				player->SetPosition(position, true);
 				landing.Begin(Clock::now(), travel);
 				fallLogged = false;

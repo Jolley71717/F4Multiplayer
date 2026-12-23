@@ -599,7 +599,7 @@ namespace StoryRules
 			return _move;
 		}
 
-		// Each poll of play while a move goes on. a_steady: the player is on their feet in a loaded cell, no loading screen.
+		// Each poll of play while a move goes on. a_steady: the player is in a loaded cell, no loading screen, and nothing carries them (a vertibird).
 		std::optional<Protocol::StoryMove> Poll(const Place& a_at, bool a_steady, bool a_dead, Clock::time_point a_now)
 		{
 			if (!_move) {

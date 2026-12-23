@@ -5222,6 +5222,10 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
 - **Drawn once seated.** The first frame after a seating can still have the stand-in where it was before, 214 units off in a bird
   in flight. It is drawn from the frame it is on its seat, or after 30 frames, and measured from then on (`RideRules::Settle`).
   The engine draws whatever it takes into the sky cell (+4E9370, ID 2200620), the seating included, so it is hidden after the seating too.
+- **A mission's move.** Our own player, brought to a friend within the loaded cells by a shared mission, is put there by SetPosition,
+  which leaves a rider's controller on (+C60B50, ID 2229706). So they get off first, as the engine's own travel has them do (+D56330,
+  ID 2232905). A player a mission put on a bird counts as landed where they get off, not where the bird was. How friends' stand-ins sit holds
+  up no move.
 - **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's
   form ID again. A seating that does not take gives back the hold, the keyword and the rested controller at once, as getting out does.
 - **One bird, not two.** A friend's bird gets no copy beside the one our player rides that stands for it, nor within 1772 units

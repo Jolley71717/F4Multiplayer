@@ -828,6 +828,21 @@ TEST("story move: only a scene's or a line's own fragment is one's caller; a sta
 	CHECK(RootOf("", "") == Root::kOther);
 }
 
+TEST("story move: a doer who is put in a vertibird lands where they get off, not where the bird was")
+{
+	const Own::Place home{ 0, 0x3C };
+	Own              own;
+	REQUIRE(own.Called(0x800, 0xB00, home, T0, T0));
+	for (int s = 1; s < 240; ++s) {
+		CHECK(!own.Poll({ 0, 0x3C, 1000.0f * static_cast<float>(s), 0.0f, 9000.0f }, false, false, T0 + seconds{ s }));  // carried: not steady
+	}
+	const Own::Place dock{ 0, 0x3C, 240000.0f };
+	CHECK(!own.Poll(dock, true, false, T0 + 240s));
+	const auto landed = own.Poll(dock, true, false, T0 + 242s);
+	REQUIRE(landed);
+	CHECK(landed->step == StoryStep::kLanded && landed->x == dock.x);
+}
+
 TEST("story rules: a seat holds a move for half a minute, then the mission's move takes the player out of it")
 {
 	Seat seat;
