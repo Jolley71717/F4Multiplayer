@@ -1,7 +1,7 @@
 {
  "release": "0.34.1",
  "known_issues": [],
- "updated": "2026-12-22T17:49:34+00:00",
+ "updated": "2026-12-23T01:39:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1105,6 +1105,14 @@
    "pr": 697
   },
   {
+   "id": "48x5q",
+   "title": "Quest goals: a late goal done within 3 s of a friend's stage can be lost",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "498g",
    "title": "An NPC placed with the console before the session started (or before a load) is not shared calm",
    "kind": "bug",
@@ -1496,6 +1504,14 @@
    "title": "A player's game won't hold a 60 fps cap with iPresentInterval=1 (vsync off?); fast loading's vsync switch a suspect",
    "kind": "bug",
    "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "5tkc4",
+   "title": "Story quest with a friend's picks waits until each picked thing is loaded: America Rising 2's main story is held for a friend",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -1991,6 +2007,14 @@
    "pr": 970
   },
   {
+   "id": "7rn2s",
+   "title": "A friend's job our game refuses to start is lost for good, without a word to the player",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "7sup",
    "title": "Preston's defend job (PR 411): a friend's own local 290/310 can fail the job in the friend's game while the host's attack succeeds",
    "kind": "bug",
@@ -2246,6 +2270,14 @@
    "note": "Fixed and shipped."
   },
   {
+   "id": "8uizh",
+   "title": "Quests another quest stops: a table of Stop() calls for the catch-up order and for the repair",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8vy5",
    "title": "A chest a friend emptied while away still holds items for you",
    "kind": "bug",
@@ -2255,6 +2287,14 @@
    "pr": 191,
    "partial": "0.9.0",
    "desc": "A player reported that containers looted while the friend was in another area were not emptied for them, though loose items were. Each game rolls its own loot, so a friend's take only removed the stacks their copy held. 0.9.0 sends a marker when a container is left bare, and looting done while you are away waits until you come back to that area."
+  },
+  {
+   "id": "8wc7g",
+   "title": "Mod quests: a stage our player does just after a kept-off script was about to set it can be kept off them too",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "8wvx",
@@ -2605,6 +2645,14 @@
    "stage": 7,
    "note": "Shipped in 0.33.0",
    "pr": 1074
+  },
+  {
+   "id": "ag0j3",
+   "title": "A friend whose own flight is behind vanishes from our docked vertibird the moment we get off (Shadow of Steel)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ahqt",
@@ -3050,6 +3098,14 @@
    "pr": 915
   },
   {
+   "id": "cfnbx",
+   "title": "Mod quests: a named person's death while a quest's start is outstanding can lose the quest in that game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ch1lx",
    "title": "Finch Farm: a friend's stage 400 after this game's own 450 is dropped as passed",
    "kind": "bug",
@@ -3168,8 +3224,9 @@
    "title": "After a revive, the helped player can move before their get-up animation ends: their stand-in slides along crouched",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1119
   },
   {
    "id": "ct95s",
@@ -3385,6 +3442,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 476
+  },
+  {
+   "id": "dp07d",
+   "title": "Mod stories: a hostile stage whose faction can't be named should wait for anyone near",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "dri9",
@@ -3739,6 +3804,14 @@
    "note": ""
   },
   {
+   "id": "enbzs",
+   "title": "Companion quests' goal rows run the console on a quest that may have stopped or completed",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "eqv37",
    "title": "Crash at quit in d3d11.dll on the main thread, just after the session saved (0.29.4, hosting)",
    "kind": "bug",
@@ -3750,7 +3823,7 @@
    "id": "er6q",
    "title": "Test America Rising 2 (Legacy of the Enclave) in co-op on the rig",
    "kind": "feature",
-   "priority": 3,
+   "priority": 1,
    "stage": 0,
    "note": "To test: America Rising 2 in co-op (player question)"
   },
@@ -4183,6 +4256,14 @@
    "pr": 917
   },
   {
+   "id": "gzp67",
+   "title": "Five waits only questscan has: Vault 81's entrance (V81_00_Intro 10, 55, 300), DialogueRailroad 0, DialogueRailroadLiamFuneral 75",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "h10c",
    "title": "Friend wears a stray chest + right arm armor piece near you (Creation Club NCR Ranger Veteran Armor with torso mods)",
    "kind": "bug",
@@ -4373,6 +4454,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Needs the old-gen build first (London runs on 1.10.163)"
+  },
+  {
+   "id": "hr6c1",
+   "title": "Mod stories: a timer started by a variable is read as every timer",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "hrbw",
@@ -5155,6 +5244,14 @@
    "note": ""
   },
   {
+   "id": "kne3h",
+   "title": "Mod quests: a goal is lost until the next catch-up when a save is loaded while the higher stage's script runs",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "kooxm",
    "title": "A friend's MS02 7 (submarine warhead) places the nuclear blast on our player; DialogueRailroad 250 takes 10/11 of their health",
    "kind": "bug",
@@ -5253,7 +5350,7 @@
    "title": "A game that restarts and rejoins (or joins late) re-creates a finished fight's quest creatures alive; they are shared and fight again",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
+   "stage": 2,
    "note": "Reviewed; waits for 0.31.0 and a rig run",
    "pr": 1013
   },
@@ -5373,6 +5470,14 @@
    "note": "Request: show if a friend is above or below you"
   },
   {
+   "id": "lccor",
+   "title": "Quests: a friend's kill of a loaded person can stop a script-started quest of the game's own for good",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "le0tm",
    "title": "Adopted kill move slides the host's copy of the victim ~550 u and runs past 10 s",
    "kind": "bug",
@@ -5420,6 +5525,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Queued"
+  },
+  {
+   "id": "lqxs9",
+   "title": "Mod quests: goals of a count, a kill behind a condition is only logged, and a stage with several entries is never refused",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "lstf",
@@ -5628,6 +5741,14 @@
    "pr": 871
   },
   {
+   "id": "mj31p",
+   "title": "Mod quests: stages of two versions of an official add-on's quest mix for the seconds before the plan is whole",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "mkbe",
    "title": "Friends appear out of power armor after the game was quit in it",
    "kind": "bug",
@@ -5822,6 +5943,14 @@
   {
    "id": "n2zyq",
    "title": "Quest mods: a load during the plan's Gather",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "n68ds",
+   "title": "Quests completed only by a script aren't completed in a save where they were cut short",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -6131,8 +6260,9 @@
    "title": "Quests: stages before a quest's first objective never reach a joiner unless done in the last 60 s",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1123
   },
   {
    "id": "ont9",
@@ -6142,6 +6272,14 @@
    "stage": 7,
    "note": "",
    "pr": 286
+  },
+  {
+   "id": "oq80a",
+   "title": "Mod stories: a captive, parts and a recipe lie in different places in two games",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "otu0",
@@ -6600,6 +6738,14 @@
    "pr": 728
   },
   {
+   "id": "qzgki",
+   "title": "Settlement jobs: a friend whose settlement leader is alive while the host's is dead drops out of the job",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "r0gpu",
    "title": "VATS in a session: real time or group slowdown only, never one game slowing alone",
    "kind": "feature",
@@ -6871,8 +7017,9 @@
    "title": "Quests: a loaded NPC is killed before the quest that starts at its place (Quincy's custom items lost)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1133
   },
   {
    "id": "s5ax",
@@ -7082,6 +7229,14 @@
    "note": ""
   },
   {
+   "id": "szfip",
+   "title": "Mod quests: an objective shown by a function or a scene isn't seen when a late goal's order is worked out",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "szpt",
    "title": "Shared storage: a workbench pile at a settlement the host loses stays the shared pile until the host's world next loads",
    "kind": "bug",
@@ -7089,6 +7244,14 @@
    "stage": 7,
    "note": "Merged; its own scene still needs a look in a running game",
    "pr": 482
+  },
+  {
+   "id": "t0pok",
+   "title": "Finished quest's goal shown again is never completed: the console refuses a completed quest",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "t0xu",
@@ -7490,6 +7653,14 @@
    "note": "Found by a model check: in a rare timing, a grenade's damage can be lost when another player takes over the enemy."
   },
   {
+   "id": "uy1qx",
+   "title": "Quest mods: past 16384 set-aside stages the oldest version goes first, not the one with the least progress",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "uyru",
    "title": "Quest sim: a stage the plugin defers for the opening is set at once (kOpeningWaits not handled)",
    "kind": "bug",
@@ -7529,8 +7700,9 @@
    "title": "Creatures: gear, shares and kills are looked up by a run-time ID the game uses again",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "",
+   "pr": 1128
   },
   {
    "id": "v6h7u",
@@ -7885,9 +8057,9 @@
    "title": "Castle siege: the friend's own defenders stand beside the copies of the host's",
    "kind": "feature",
    "priority": 2,
-   "stage": 7,
+   "stage": 5,
    "note": "Shipped in 0.32.0",
-   "pr": 910
+   "pr": 1116
   },
   {
    "id": "w98i",
@@ -8218,6 +8390,14 @@
    "note": "Filed from live play on 0.30.0"
   },
   {
+   "id": "xsrwo",
+   "title": "America Rising 2 AR_SQ02: a friend's 430 can be dropped where two saves disagree whether the Railroad's HQ is dead",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "xtbql",
    "title": "Container sync: a server's restart answer is lost when a game's link fails between its hello and the answer (TLA+ finding)",
    "kind": "bug",
@@ -8392,8 +8572,9 @@
    "title": "Quests: the kill that waits for a quest's start misses aliases filled by location ref type (Swan's Pond)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1131
   },
   {
    "id": "ygna",
@@ -8751,6 +8932,14 @@
    "stage": 7,
    "note": "shipped in 0.20.3",
    "pr": 516
+  },
+  {
+   "id": "zqpe5",
+   "title": "28 RULES rows only questscan has: check each one, left out on purpose or missing",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "zr1r",
