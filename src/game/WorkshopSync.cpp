@@ -233,6 +233,7 @@ namespace WorkshopSync
 		bool HoldBack(const std::pair<std::uint32_t, std::uint32_t>& a_key, const Protocol::WorkshopItem& a_item);
 		// ...and the engine's placed event for that copy, which its drop sends: undone when the copy is let go.
 		void NoteGrabPlaced(const RE::TESObjectREFR* a_item);
+		void PlacedAnew(RE::TESObjectREFR& a_ref);  // (the shared workshop) what waits on a piece gone since that had its ID
 		bool GrabHolds(std::uint32_t a_id);
 		void AskRepair(RE::TESObjectREFR& a_copy);  // a wrecked copy's repair asked of the host (the damage mirror's section has the rest)
 		// The shared workshop's settlers (SettlerRequests.h; defined with them, below): the answer to our player's job for one of
@@ -934,6 +935,7 @@ namespace WorkshopSync
 			LogEvent("placed", a_item, a_bench);
 			if (a_item && !GrabHolds(a_item->GetFormID())) {
 				PlacedNoCopy(*a_item);  // (the drop of a copy our player holds is a placed event too)
+				PlacedAnew(*a_item);
 			}
 			NoteGrabPlaced(a_item);  // (SharedMove) the drop of the copy our player holds: undone when it is let go
 			if (HandOver(a_item, a_bench)) {
@@ -4544,6 +4546,7 @@ namespace WorkshopSync
 		};
 		constexpr auto         HELD_BUILD_WAIT = std::chrono::seconds{ 4 };
 		std::vector<HeldBuild> heldBuilds;
+		std::uint32_t          heldReplaced = 0;  // the piece just placed has the ID of one that was kept back (PlacedAnew)
 		std::uint32_t          requestsHeld = 0;
 		std::uint32_t          buildsTakenBack = 0;
 		// What the workshop keys' hooks (the UI's thread) may know of the requests, adoptLater and our grids: set by the main
@@ -5359,7 +5362,9 @@ namespace WorkshopSync
 			std::vector<std::uint32_t> later;
 			later.reserve(adoptLater.size());
 			for (const auto& [pending, key] : adoptLater) {
-				later.push_back(pending.piece);
+				if (!pending.dropped) {
+					later.push_back(pending.piece);
+				}
 			}
 			std::optional<std::set<std::uint32_t>> named;
 			if (OpenMenus::Open(OpenMenus::Menu::kWorkshop) && a_now - gridNamedPublished >= GRID_NAMED_PUBLISH) {
@@ -6069,6 +6074,43 @@ namespace WorkshopSync
 				id, base ? base->GetFormID() : 0, a_bench.GetFormID(), budgeted ? "the budget and " : "");
 		}
 
+		// Whether the reference that has the request's piece's ID now is that piece (SharedWorkshop::StillThat).
+		bool StillPiece(const SharedWorkshop::Pending& a_pending, RE::TESObjectREFR& a_ref, std::uint32_t a_base)
+		{
+			const auto bench = BenchOf(a_ref);
+			return SharedWorkshop::StillThat(a_pending, a_ref.GetHandle().get_handle(), a_base != 0 && BaseIdOf(a_ref) == a_base && bench && bench->GetFormID() == a_pending.bench);
+		}
+
+		bool StillPiece(const SharedWorkshop::Pending& a_pending, RE::TESObjectREFR& a_ref) { return StillPiece(a_pending, a_ref, a_pending.asked ? a_pending.asked->base : 0); }
+
+		// Our player just placed this piece: what waits on one that had its ID (scrapped before the host answered) is not about
+		// it. A build of that one still kept back is not asked at all.
+		void PlacedAnew(RE::TESObjectREFR& a_ref)
+		{
+			const auto id = a_ref.GetFormID();
+			const auto handle = a_ref.GetHandle().get_handle();
+			heldReplaced = 0;
+			auto       replaced = requests.Replaced(id, handle);
+			std::erase_if(heldBuilds, [&](const HeldBuild& a_held) {
+				const auto pending = requests.Find(a_held.request.seq);
+				if (a_held.piece != id || (pending && !pending->dropped)) {
+					return false;
+				}
+				requests.Take(a_held.request.seq);
+				heldReplaced = id;
+				return true;
+			});
+			for (auto& [pending, key] : adoptLater) {
+				if (pending.piece == id && !pending.dropped && pending.handle != 0 && pending.handle != handle) {
+					pending.dropped = true;
+					++replaced;
+				}
+			}
+			if (replaced > 0) {
+				REX::INFO("WorkshopSync: {:08X}, just placed here, has the ID of a piece that went before the host answered: a build of its own", id);
+			}
+		}
+
 		// False if it has to wait: the player holds the piece in workshop mode (the engine's drop would link it to our bench and
 		// count it again), so it is adopted once put down (adoptLater, SharedFrame).
 		bool Adopt(const SharedWorkshop::Pending& a_pending, const Key& a_key)
@@ -6076,10 +6118,10 @@ namespace WorkshopSync
 			const auto                             a_piece = a_pending.piece;
 			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece) };
 			// (A dropped build's piece is gone, and its runtime id may name another reference by now: never adopted.)
-			if (a_pending.dropped || !ref || ref->IsDeleted() || IsCopy(ref.get())) {
+			if (a_pending.dropped || !ref || ref->IsDeleted() || IsCopy(ref.get()) || !StillPiece(a_pending, *ref)) {
 				++adoptMissing;
 				REX::INFO("WorkshopSync: the host built our {:08X} as its {:08X}, but ours is gone ({}): the host's copy comes on its own", a_piece, a_key.second,
-					a_pending.dropped ? "dropped before a save, while it waited" : "or a copy already");
+					a_pending.dropped ? "scrapped, or dropped before a save, while it waited" : "or a copy already, or its ID another's");
 				return true;
 			}
 			if (Held(*ref)) {
@@ -6143,6 +6185,9 @@ namespace WorkshopSync
 			}
 			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece);
 			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench);
+			if (ref && !StillPiece(a_pending, *ref)) {
+				return;  // scrapped while it waited, and its ID another's
+			}
 			// stays standing for the session (PutAway.h): it is not a piece from before it. How it stands now: a late answer takes
 			// it over only as it is (KeptStateOf).
 			keptOwnPieces.insert_or_assign(a_pending.piece,
@@ -6384,7 +6429,7 @@ namespace WorkshopSync
 				++buildsGoneSince;
 				keptOwnPieces.erase(a_pending.piece);
 				if (a_pending.reported) {
-					if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece); ref && !ref->IsDeleted() && !IsCopy(ref)) {
+					if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece); ref && !ref->IsDeleted() && !IsCopy(ref) && StillPiece(a_pending, *ref)) {
 						ReportRef(ref, SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench), Protocol::WorkshopOp::kScrapped);
 					}
 				}
@@ -6468,7 +6513,7 @@ namespace WorkshopSync
 			if (IsPendingPiece(a_item->GetFormID())) {
 				return true;  // asked already (its placed event after wsreport's hand-over): one request, not two
 			}
-			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kBuild, a_item->GetFormID(), benchId, Clock::now());
+			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kBuild, a_item->GetFormID(), benchId, Clock::now(), a_item->GetHandle().get_handle());
 			if (!seq) {
 				return false;
 			}
@@ -6484,7 +6529,9 @@ namespace WorkshopSync
 			if (!Protocol::IsValid(request)) {
 				return false;
 			}
-			if (Storage::BuildPlaced(a_item->GetFormID(), benchId)) {
+			// (Storage follows builds by their IDs: one whose ID a followed build had is asked at once, so what that one comes to
+			// never takes this one back.)
+			if (std::exchange(heldReplaced, 0) != a_item->GetFormID() && Storage::BuildPlaced(a_item->GetFormID(), benchId)) {
 				// Paid from a friend's shared pile: asked of the host once the pile is known to have paid (heldBuilds).
 				heldBuilds.push_back({ request, a_item->GetFormID(), Clock::now() });
 				++requestsHeld;
@@ -6505,7 +6552,9 @@ namespace WorkshopSync
 		{
 			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_held.piece) };
 			auto&                                  request = a_held.request;
-			if (!ref || ref->IsDeleted() || IsCopy(ref.get()) || !requests.Sent(request.seq, Clock::now())) {
+			const auto                             pending = requests.Find(request.seq);
+			if (!ref || ref->IsDeleted() || IsCopy(ref.get()) || !pending || pending->dropped || !StillPiece(*pending, *ref, request.base) ||
+				!requests.Sent(request.seq, Clock::now())) {
 				requests.Take(request.seq);
 				REX::INFO("WorkshopSync: request {} for our {:08X}, kept back, is not asked: the piece is gone", request.seq, a_held.piece);
 				return;
@@ -6565,7 +6614,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: the scrap of our copy {:08X} not asked ({})", id, WhyNotAdmitted(a_copy));
 				return;
 			}
-			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kScrap, id, benchId, Clock::now());
+			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kScrap, id, benchId, Clock::now(), HandleOf(id));
 			if (!seq) {
 				Hud::Notify(Text::Get("workshop.shared.scrap_refused"));
 				return;
@@ -6631,7 +6680,7 @@ namespace WorkshopSync
 			const bool store = a_op == Protocol::WorkshopRequestOp::kStore;
 			const auto id = a_ref.GetFormID();
 			const auto base = a_ref.GetObjectReference();
-			const auto seq = requests.Open(a_op, id, a_bench, Clock::now());
+			const auto seq = requests.Open(a_op, id, a_bench, Clock::now(), HandleOf(id));
 			if (!seq) {
 				(store ? storesRefused : scrapsRefused).fetch_add(1);
 				Hud::Notify(Text::Get(store ? "workshop.shared.store_refused" : "workshop.shared.scrap_refused"));
@@ -6745,7 +6794,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: the store of our copy {:08X} not asked ({})", id, WhyNotAdmitted(a_copy));
 				return;
 			}
-			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kStore, id, benchId, Clock::now());
+			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kStore, id, benchId, Clock::now(), HandleOf(id));
 			if (!seq) {
 				Hud::Notify(Text::Get("workshop.shared.store_refused"));
 				return;
@@ -6768,7 +6817,7 @@ namespace WorkshopSync
 		{
 			MainThread::Assert("WorkshopSync::AskMove");
 			const auto id = a_copy.GetFormID();
-			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kMove, id, a_bench, Clock::now());
+			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kMove, id, a_bench, Clock::now(), HandleOf(id));
 			if (!seq) {
 				return std::nullopt;
 			}
@@ -6945,7 +6994,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: the repair of our copy {:08X} not asked ({})", id, WhyNotAdmitted(a_copy));
 				return;
 			}
-			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kRepair, id, benchId, Clock::now());
+			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kRepair, id, benchId, Clock::now(), HandleOf(id));
 			if (!seq) {
 				++repairsNotAsked;
 				Hud::Notify(Text::Get(WorkshopDamage::REFUSED_NOTICE));
@@ -7010,7 +7059,7 @@ namespace WorkshopSync
 			if (requests.IsPending(a_id)) {
 				return true;
 			}
-			return std::ranges::any_of(adoptLater, [&](const auto& a_later) { return a_later.first.piece == a_id; });  // answered, not yet ours to adopt: still not ours to report
+			return std::ranges::any_of(adoptLater, [&](const auto& a_later) { return a_later.first.piece == a_id && !a_later.first.dropped; });  // answered, not yet ours to adopt: still not ours to report
 		}
 
 		bool IsReportedPiece(std::uint32_t a_id) { return requests.IsReported(a_id); }
@@ -8474,7 +8523,7 @@ namespace WorkshopSync
 				const auto pending = requests.Find(seq);
 				if (pending && pending->op == Protocol::WorkshopRequestOp::kBuild && !pending->dropped) {
 					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(pending->piece);
-					if (!ref || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref)) {
+					if (!ref || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref) || !StillPiece(*pending, *ref)) {
 						requests.Take(seq);
 						REX::INFO("WorkshopSync: request {} for our {:08X} is not asked again: the piece went while the link was down", seq, pending->piece);
 						continue;
@@ -8550,7 +8599,7 @@ namespace WorkshopSync
 		void DropPending(const SharedWorkshop::Pending& a_pending, const char* a_when)
 		{
 			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece) };
-			if (!ref || ref->IsDeleted() || IsCopy(ref.get())) {
+			if (!ref || ref->IsDeleted() || IsCopy(ref.get()) || !StillPiece(a_pending, *ref)) {
 				return;
 			}
 			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench);
@@ -8573,7 +8622,8 @@ namespace WorkshopSync
 				return BuildTakeBack::kKept;  // asked of the host already (or never kept back): it stands
 			}
 			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece) };
-			if (!ref || ref->IsDeleted() || IsCopy(ref.get())) {
+			const auto held = requests.Find(it->request.seq);
+			if (!ref || ref->IsDeleted() || IsCopy(ref.get()) || !held || held->dropped || !StillPiece(*held, *ref, it->request.base)) {
 				return BuildTakeBack::kKept;  // gone already: SettleHeld closes its request
 			}
 			if (!WiresOf(*ref).empty()) {
@@ -8622,7 +8672,9 @@ namespace WorkshopSync
 					loss.kept, loss.reasked, loss.forgotten, loss.dropBuilds.size());
 			}
 			for (const auto& later : adoptLater) {
-				DropPending(later.first, "leaving");  // answered: the host's piece comes as a copy after the welcome
+				if (!later.first.dropped) {
+					DropPending(later.first, "leaving");  // answered: the host's piece comes as a copy after the welcome
+				}
 			}
 			adoptLater.clear();
 			heldBuilds.clear();  // (each went with loss.dropBuilds: its request was open until asked)
@@ -8756,7 +8808,9 @@ namespace WorkshopSync
 			}
 			std::erase_if(adoptLater, [&](const auto& a_later) { return Adopt(a_later.first, a_later.second); });
 			for (const auto& later : adoptLater) {
-				DropPending(later.first, "save");  // still held: gone rather than saved half ours
+				if (!later.first.dropped) {
+					DropPending(later.first, "save");  // still held: gone rather than saved half ours
+				}
 			}
 			adoptLater.clear();
 		}

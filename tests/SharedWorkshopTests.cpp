@@ -1826,3 +1826,45 @@ TEST("shared workshop: a build at a settlement whose budget is spent is refused 
 	// A refused build stays the friend's own piece, as any refusal leaves it.
 	CHECK(Judge(Protocol::WorkshopRequestOp::kBuild, Why::kOverBudget).outcome == Outcome::kKeepOwn);
 }
+
+TEST("shared workshop: a piece placed under the ID of one scrapped before its answer is a build of its own, and that answer isn't its")
+{
+	constexpr std::uint32_t FIRST = 0x00100007;  // the handles of the two pieces, one ID
+	constexpr std::uint32_t SECOND = 0x00200007;
+	Requests                requests{ 0 };
+	const auto              t0 = Clock::time_point{} + 1h;
+	const auto              a = requests.Open(Op::kBuild, PIECE, BENCH, t0, FIRST);
+	const auto              other = requests.Open(Op::kBuild, OTHER, BENCH, t0, FIRST);
+	const auto              wire = requests.Open(Op::kWire, 0, BENCH, t0);
+	REQUIRE(a && other && wire);
+	CHECK(requests.Replaced(PIECE, FIRST) == 0);  // its own placed event once more
+	CHECK(requests.IsPending(PIECE));
+	CHECK(requests.Replaced(PIECE, SECOND) == 1);
+	CHECK(!requests.IsPending(PIECE));  // the new one is asked of the host
+	CHECK(requests.IsPending(OTHER));
+	CHECK(requests.Replaced(0, SECOND) == 0);  // a wire names no piece
+	const auto b = requests.Open(Op::kBuild, PIECE, BENCH, t0, SECOND);
+	REQUIRE(b);
+	CHECK(requests.IsPending(PIECE));
+	CHECK(requests.Replaced(PIECE, SECOND) == 0);
+	// A save drops the new one alone; the old one's answer is still matched, and is for a piece that is gone.
+	const auto dropped = requests.DropBuilds();
+	CHECK(std::ranges::count(dropped, PIECE, &Pending::piece) == 1);
+	const auto answered = requests.Take(*a);
+	REQUIRE(answered);
+	CHECK(answered->dropped);
+	CHECK(answered->handle == FIRST);
+}
+
+TEST("shared workshop: the host's answer is for the piece it was asked for, not for what has its ID since")
+{
+	Pending pending;
+	pending.piece = PIECE;
+	pending.handle = 0x00100007;
+	CHECK(StillThat(pending, 0x00100007, false));
+	CHECK(!StillThat(pending, 0x00200007, false));  // the next thing's preview, a creature
+	CHECK(StillThat(pending, 0x00200007, true));    // its cell unloaded and loaded again meanwhile
+	CHECK(!StillThat(pending, 0, true));            // gone
+	pending.handle = 0;
+	CHECK(StillThat(pending, 0x00200007, false));  // not known: by its ID, as before
+}
