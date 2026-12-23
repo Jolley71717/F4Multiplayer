@@ -1,12 +1,12 @@
 # Two main quests of America Rising 2 started by a friend's stage while our player is far from their places
-# (docs/MOD-QUEST-SHARING.md, "Picks a quest makes as it starts"): AR_MQ102's three turrets and AR_MQ104's two doors are in buildings
+# (docs/MOD-QUEST-SHARING.md, "Picks a quest makes as it starts"): AR_MQ102's three turrets and AR_MQ104's four chests and two doors are in buildings
 # this game hasn't loaded, and each must be the friend's own, in the friend's order. Bots are the friends: lee, who stays, dan and
 # may, who start the quests, and eve and joe, who do a stage of each. About two minutes.
 #   tools\fastlane.ps1 ar2picks
 # Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
 # starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening where the mod's
 # quests haven't begun, our player outside the two places. The friend's order isn't the one in the files, so a mix-up shows.
-title a friend's main quests start for one who is far away, with the friend's own turrets and doors, and show their objective
+title a friend's main quests start for one who is far away, with the friend's own turrets, chests and doors, and show their objective
 server --shared-story --max-players 8
 
 step plan
@@ -61,8 +61,8 @@ expect game count 'StoryHandOver: ${MOD}004321 .* started here' == 1
 
 step doors
 need game
-bot may --story-picks ${SMOD}0158FE:53=R${SMOD}01989E,58=R${SMOD}01989C
-wait until bot:lee 'story picks 0*${SMOD}0158FE of player [0-9]+: 53=' 40
+bot may --story-picks ${SMOD}0158FE:45=R${SMOD}019036,50=R${SMOD}0192C3,51=R${SMOD}019035,52=R${SMOD}019037,53=R${SMOD}01989E,58=R${SMOD}01989C
+wait until bot:lee 'story picks 0*${SMOD}0158FE of player [0-9]+: 45=' 40
 bot joe --quest ${SMOD}0158FE:10
 wait until game 'StoryHandOver: ${MOD}0158FE .* started here with everybody.s picks' 60
 wait until game 'QuestSync: set ${MOD}0158FE .*stage 10 ' 60
@@ -70,6 +70,10 @@ wait 5
 dev aliases ${MOD}0158FE
 expect reply ' 53 ReactorAccessDoor01 [^|]*here=${MOD}01989E' -- the first door is the friend's first
 expect reply ' 58 ReactorAccessDoor02 [^|]*here=${MOD}01989C'
+expect reply ' 45 ReactorComponentChest01 [^|]*here=${MOD}019036' -- and each chest, as the quest puts another part into each
+expect reply ' 50 ReactorComponentChest02 [^|]*here=${MOD}0192C3'
+expect reply ' 51 ReactorComponentChest03 [^|]*here=${MOD}019035'
+expect reply ' 52 ReactorComponentChest04 [^|]*here=${MOD}019037'
 dev objectives ${MOD}0158FE
 expect reply '[:;] 10 state=1 '
 expect game none 'QuestSync: .*stage.* given up'
