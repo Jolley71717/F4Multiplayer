@@ -1313,6 +1313,9 @@ namespace QuestClassifier
 							}
 							sure = was;
 						}
+						if (!why && !own && scenes && c.world.valuesRead && c.world.scenesAway.contains(target->form)) {
+							c.Unsure(std::format("{}.{} may start the quest {}, and scenes that begin with it aren't loaded", f.script, f.name, target->editorId));
+						}
 						continue;
 					}
 					const auto  type = c.CalledOn(f, i);

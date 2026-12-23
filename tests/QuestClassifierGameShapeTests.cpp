@@ -553,6 +553,25 @@ TEST("quest classifier: a mod's quest as the game holds it (its fragment script 
 	CHECK(through.moves);
 }
 
+TEST("quest classifier: a stage that may start a quest whose scenes aren't in memory is unknown, never without effect")
+{
+	const auto judge = [](std::set<Form> a_away) {
+		auto shaped = ModQuests();
+		shaped.sources[0x07000900].fragments.clear();  // its stage 5 runs nothing: only its scenes could move anyone
+		shaped.world.scenesAway = std::move(a_away);
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 30);
+	};
+	const auto here = judge({});
+	CHECK(!here.moves);
+	CHECK(!here.unknown);
+	const auto away = judge({ 0x07000900 });
+	CHECK(!away.moves);
+	CHECK(away.unknown);
+	CHECK(!judge({ 0x07000800 }).unknown);  // its own quest runs as the stage is set: nothing starts with it
+}
+
 TEST("quest classifier: a stage that calls into another quest's script turns that quest's faction")
 {
 	const auto judge = [](std::string_view a_more) {

@@ -216,6 +216,9 @@ namespace QuestFacts
 		// the game's facts: a quest that hasn't started may have scenes that aren't in memory (common/PluginTalks.h), so a
 		// stage that starts a scene that isn't here is unknown, not without effect
 		bool scenesComeLate = false;
+		// the game's facts: quests whose scenes and lines weren't in memory, or not all, as they were read, so a stage that starts
+		// one may start a scene nobody knows of. A plugin's file can take a quest out again (PluginTalks::Found::starts).
+		std::set<Form> scenesAway;
 		// whether the quests' scripts are known (the fixtures read them from the plugins); false for the game's facts gathered
 		// before the engine bound any: every stage a verdict reaches is then unknown
 		bool scriptsBound = true;

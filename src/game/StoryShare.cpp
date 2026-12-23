@@ -7,6 +7,7 @@
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
+#include "game/QuestChildren.h"
 #include "game/QuestClassifierGame.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -116,17 +117,16 @@ namespace StoryShare
 		// doer's game saw it run.
 		bool MayBeOf(std::uint32_t a_source, std::uint32_t a_quest)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_source);
-			if (!form) {
+			QuestChildren::Held held{ RE::TESForm::GetFormByID<RE::TESQuest>(a_quest) };
+			const auto          form = RE::TESForm::GetFormByID(a_source);
+			if (!form || held.State() == ChildWalk::State::kBusy) {
 				return true;
 			}
-			const RE::TESQuest* owner = nullptr;
 			if (const auto scene = form->As<RE::BGSScene>()) {
-				owner = scene->parentQuest;
-			} else if (const auto line = form->As<RE::TESTopicInfo>(); line && line->parentTopic) {
-				owner = line->parentTopic->ownerQuest;
+				return held.Has(scene);
 			}
-			return owner && owner->GetFormID() == a_quest;
+			const auto line = form->As<RE::TESTopicInfo>();
+			return line && held.Has(line);
 		}
 
 		// Whether the plan has this stage itself as one that moves the players.
