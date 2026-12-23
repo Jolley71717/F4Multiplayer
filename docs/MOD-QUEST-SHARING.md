@@ -2,7 +2,9 @@
 
 Design of `bShareModQuests` (on by default, the host's choice). It shares the stories other plugins file under no quest
 type, which the session leaves alone today: America Rising 2's 29 and Vault 88's 8. A quest filed under a shared type by
-another plugin is shared too when it passes the same test (an objective, a journal or a conversation, runs once). How such a
+another plugin is shared too when it passes the same test (an objective, a journal or a conversation, runs once). So is a
+repeatable job, the same but that it can run again: America Rising 2's four. Every other quest with an objective that is left
+out has a line in the log saying why. How such a
 story is told apart is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). What an author can say about their own quests is in
 [COOP-RULES.md](COOP-RULES.md), and a short page for them is [QUEST-MOD-AUTHORS.md](QUEST-MOD-AUTHORS.md).
 
@@ -29,16 +31,21 @@ The host's game does, once, for everyone.
 2. The plan goes to the host's server, which checks it and sends it to every player before the quests' stages.
 3. A friend's game doesn't judge anything. It checks the plan against its own files and follows it.
 
-A dedicated server has no game to read, so it shares none of these quests. They go with the story, so nothing of them is
-shared with `sStory` set to each player's own.
+A dedicated server has no game to read. It asks the first player whose own `bShareModQuests` is on, whose game makes the plan
+and sends it as a host's would, and checks it the same way. If that player leaves, the plan stays. If they leave before it is
+whole, take more than three minutes, or have no such quest, the next one with the setting on is asked. One plan is taken for each
+time the server asks. Once everybody has left, the next player who offers makes it anew.
 
-**The same files.** The plan carries a fingerprint of each quest: the plugin's record count, the quest's type, flags, stages
-and objectives, how its aliases are filled, and the script files bound to it and run by its stages. All of it is read from the
-plugins' own files, also what another plugin changes in the quest, and never from the running game. So a quest that runs, or
-that a save or a script has touched, is still the same quest. A friend's game works out its own. If one quest of a
-mod differs, none of that mod's quests is shared with that friend, in either direction, and they are told by name on screen
-and in the log. A translated plugin has the same record count, so it matches as long as its scripts are the same.
-A friend without the mod shares none of it and is told so. The rest of the session goes on as before.
+These quests go with the story, so nothing of them is shared with `sStory` set to each player's own.
+
+**The same files.** The plan carries a fingerprint of each quest: its type, flags, stages and objectives, how its aliases
+are filled, and the script files bound to it and run by its stages. All of it is read from the plugins' own files, also what
+another plugin changes in the quest, and never from the running game. So a quest that runs, or that a save or a script has
+touched, is still the same quest. A friend's game works out its own. A quest that differs isn't shared with that
+friend, in either direction, and neither is a quest with a stage that starts it or sets one of its stages, one step back and no
+further. The rest of the mod stays shared. The friend is told which quests on screen, and the log says why for each. A
+translated plugin matches as long as its scripts are the same. A friend without the mod shares none of it and is told so. The
+rest of the session goes on as before.
 
 **Different load orders are fine.** What is compared is the plugin's name and each quest's ID within that plugin, never the
 full ID the game runs with, whose first digits are the plugin's place in one player's load order. Every ID in a message is
@@ -47,19 +54,107 @@ one mod as the second plugin and as a later one and expects the same list.
 
 ## Next to the quests we wrote rules for by hand
 
-The two never meet. The base game, Far Harbor, Automatron and Nuka-World have hand rows, and a plan never holds one of
-their quests. The host's planner leaves them out, the server refuses one that comes anyway, and a rules file that names one
-is told so in the log. A quest of another official add-on that is shared today stays out of a plan as well. So every quest
-shared today goes by the same code and the same rows with the setting on or off, and tests hold that.
+The base game, Far Harbor, Automatron and Nuka-World have hand rows, and a quest of another official add-on may be shared
+without a plan too. The planner judges none of them, so each goes by the same code and the same rows with the setting on or
+off, and tests hold that.
 
-## Jobs that come again
+The one exception is a mod that changes such a quest and says so in its rules file. While that mod is loaded in the host's
+game, each stage its file names goes by the file, laid over our row (`game/OverRows.h`), and every other stage goes by our
+rows as before. What the rule doesn't speak of stays ours for that stage as well. A `not-hostile` leaves the row's move
+alone, for one.
 
-A quest that can run again and picks its places and people itself is never shared stage by stage. Each game would pick its
-own dungeon, and a friend's stages would land on another place. It is told from the plugin's data. Its record doesn't say
-that it runs once or starts with the game, and at least one alias is filled from the event that started it, by conditions,
-or from such an alias. America Rising 2's `AR_RQ01` to `AR_RQ04` are of this kind. A `share` line in a rules file doesn't
-change that, and the log says so. The rule finds the base game's own radiants, and none of the quests shared today by
-their stages.
+- Our rows keep some stages out of the friends' games because the player who does them pays, or because they move the main
+  story on. A rule on such a stage needs a `share` on that very stage too, and the log says what it lifts.
+- A developer's quickstart, a memory's way in or out, a stage that takes the controls until another gives them back, and a
+  companion's own stage stay as they are. The log says which rule was left out and why.
+- `share` on a whole quest does nothing if it is shared already. One that isn't, like a faction's repeatable jobs, has no
+  shared stages to lay a rule over, and the log says that.
+- `dont-share` or `own-choice` on a whole quest leaves it to each player: none of its stages is set in a friend's game, but for
+  one the file has a `share` for. A quest that gives back the controls another quest takes, as the Institute part of the main
+  story does, can't be left to each player, and neither can such a stage. The log says so.
+- What a file lays over a quest goes with the plugin the file is for when that plugin is in `sQuestModsLeftOut`.
+
+## Picks a quest makes as it starts
+
+A quest fills its aliases as it starts, and some of them by a roll or by what is near: a dungeon to clear, one of four
+towers. Two games then send their players to different places. So one game's picks are everyone's.
+
+**Which picks count.** Read from the plugin's data by the host's game and put in the plan (`common/PluginPicks.h`). A pick counts
+if it can differ between games, and one of these is true:
+
+- it is a place
+- an objective points at it
+- it gets items as the quest starts, or has a script on it
+- a script of the quest names it
+- a condition of a line of dialogue asks for it
+- another pick that counts is found from it
+- the quest makes someone or something there as it starts, a captive at a marker or a part in a chest, and an objective points at that. Only a marker or chest found by a tag in a place, as the game can take that one from the place wherever the player is
+
+It can differ if it is found by conditions, from the event that started the quest, from such a pick, or by a tag that more
+than one reference in its place has. A guard's position or a patrol marker fits none of the seven, and stays each game's own.
+
+**Who picks.** The game that starts the quest. It sends its picks, the server keeps the first set for each quest, and
+everyone gets that set, those who join later too. The session's file keeps it, so one who joins after the server was restarted
+gets those picks, whatever the quest holds by then.
+
+**A quest the game won't start** is tried six times, 10 s apart, and then left alone. The next time a script here starts it, it
+is tried again. Another game's picks for it, or a load, begin it anew as well.
+
+**Two who start it at once make one start.** A script's start of such a quest is held in every game, the player's own play
+included, until the server has said whose picks count, which takes as long as one message there and back. The first who asked
+picks, and the others start theirs with those picks. Nothing can hold a quest the game starts by itself, from an event for one.
+If two games did so at once with other picks, the first's count. The second player goes on alone with that quest and is told so.
+
+**A friend's game starts the quest with those picks, or not at all.** When a friend's stage would start such a quest here, the
+start waits for the picks. They are forced into the quest's own definitions for the start and put back after it. If one
+can't be had here (something only the other game has, a place this game lacks), the quest isn't started. The log and a message
+say which quest and why. It never starts with this game's own roll while the session shares it. One of the picks may be empty by
+then, let go of by the quest in the game that started it. It stays empty where the quest can do without it, and is this game's
+own where it can't: the game starts no quest whose required alias is empty (`FillAliases`, +66EE80).
+
+**Nothing a script asked for is lost.** A script that starts such a quest sleeps for 15 seconds at most, and never in a save. After
+that it goes on, and what it asked for, the quest and the stage, is remembered here and in the co-save. The quest is started
+once its picks can be had, and the stage set. If the session ends first, or the quest turns out not to be shared here, it starts
+with this game's own picks, as it would have alone.
+
+**A pick that isn't loaded here** is taken from its place. Most references are only in memory near the player, but a place's own list
+names all of its references of a kind, loaded or not. So where the quest finds the pick by a place, the game fills that alias from
+that list, cut to the friend's one (`src/game/PlacePick.h`). It then reads the real reference by itself, wherever the player is, and
+the quest's stages are set after that. Of several picks from one place, each goes to its own alias. The quest's aliases that stay each
+game's own take none of them while the place has another. What the friend's game took is not judged again here: it may be dead or
+disabled in this game. Only another quest's reservation counts.
+
+**A pick that no place lists** (Vault 88's control boards, `DLC06MQ04`, which are found near the player) can't be taken from afar.
+The start waits until the player is there, the player is told, and the log names the pick. Stages reached meanwhile are kept, and set
+in order after the start.
+
+**A start this game refuses** is asked again as a job's is: after 20 s, 1, 3, 10 and 30 minutes, 5 s after somebody joins, and at
+once when a script here starts the quest. Unlike a job's it goes on every 30 minutes, since a story comes once. The player is told after
+the second refusal, and the log names what couldn't be filled.
+
+**Quests that can run again.** Every run is its own, with its own picks and stages. It is told apart from others by the player and a
+number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages. A run is shared
+as soon as it runs. If a friend's stage would start the same job here too, that start waits a few seconds for the friend's run.
+A run at the same place as the one before is a new run if its game saw it start. One found running after a load is taken for the
+last one shared again for 15 minutes, so it isn't paid twice.
+
+**A job a friend's game can't start.** The game can refuse a job, for example while another quest holds its place. The base game's
+jobs and the mods' are treated alike (`RadiantWaits`), and the base game's with `bShareModQuests` off too. It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
+somebody joins. It then starts with the stages the session has by that time. A job that has ended is never started. One that can
+never work here, as its place isn't in this game, isn't asked again. The player is told once, after the second refusal. The log
+names the places and people that couldn't be filled. A place's marker that this game hasn't loaded is no reason to refuse. The game
+takes that very marker from the place's own list, as the friend's game did (`PlacePick`). In the base game's jobs a place's boss or map
+marker is taken the same way, and if the friend's is held by another quest there, the game picks one itself as before.
+
+A quest that could run again, but picks nothing and is started by no event, is no job. Its author left "runs once" off a story.
+It is shared as a story is, so one who joins late gets its stages.
+
+A story without "runs once" that does pick by chance can't be told from a job (a known limit). It is shared run by run, so one
+who joins after its run ended doesn't get it. "Runs once" in the quest's record makes it a story.
+
+**What can't be handed over.** An actor or an item a game makes as it runs is that game's own. A quest's enemy made so is
+paired by its alias instead. A pick filled with one, when it counts, keeps the quest from being shared for that run, and the
+log says so. An item each player gets for themselves isn't a pick.
 
 ## What each kind of stage does
 
@@ -201,6 +296,24 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
 
 New messages: the plan both ways, and a scene's move both ways. That needs a new minor version. Nothing is added to the
 session's rules or its file. A host with the setting off sends no plan, and without one the server refuses these quests'
-stages as it does today, and drops any that an earlier session kept.
+stages as it does today. Stages of such quests in the session's file stay in the file, and count again once a plan has their
+quest, for those already here as well as for those who join later.
 
-The numbers 217 to 220 belong to the built machines, so these are 221 to 224.
+The session's file has the picks of these quests and the version of each quest its stages and picks are of, as the plan's
+fingerprint, and what was set aside of other versions (layout 52, or 54 when the session also has dead quest aliases, written only when there are any).
+
+**A mod updated between two plays of a session.** A stage's number may stand for something else in the new version. When the
+plan is whole, the stages and picks of a quest whose fingerprint isn't the session's are set aside with the fingerprint they are
+of, and count again once a plan has that version. So on a dedicated server one player with another version of a mod costs the
+others nothing. Four versions of a quest are kept besides the one played now, and the one with the fewest stages goes first.
+2048 are kept in all, with 16384 stages between them. What goes is named in the log. The stages of a mod's quest in a file that says no version are dropped. The players are told in one line how many
+quests begin afresh. Their own games keep their progress, and the host's game tells its own anew.
+
+The dead creatures of quests are the exception (the list in `src/game/QuestAliasDeaths.h`). Each is listed under its quest and
+alias, and the alias may be someone else's in the new version. So once a quest of the plan has changed, the dead of all of that
+plugin's quests are dropped from the list, not set aside, and the log says how many. They stay forgotten if the old version
+comes back. At worst a creature stands alive again for someone who joins later, which is better than killing the wrong one.
+The change is only known once the plan is whole, so a game that is here before that still hears the old list first. A plugin with
+no quest in the plan has no known version, and its dead stay on the list. So do those of a file that says no version.
+
+The numbers 217 to 220 belong to the built machines, so these are 221 to 228.

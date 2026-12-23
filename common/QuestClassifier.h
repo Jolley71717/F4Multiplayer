@@ -122,6 +122,10 @@ namespace QuestClassifier
 		// a_quest's stage a_stage; a quest not in the facts gets an empty verdict
 		Verdict Judge(Form a_quest, int a_stage);
 
+		// the other quests a stage's own fragment starts or sets a stage of, itself or through its quest's own functions: not
+		// what those quests' stages do in turn
+		std::set<Form> Starts(Form a_quest, int a_stage);
+
 		// a scene (BGSScene) or a line (TESTopicInfo) by its form; one not in the facts gets an empty verdict
 		Talk JudgeScene(Form a_scene);
 		Talk JudgeLine(Form a_info);

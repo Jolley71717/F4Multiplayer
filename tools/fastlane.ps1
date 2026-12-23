@@ -94,6 +94,7 @@ function Test-Line([string[]]$t) {
 		'host' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'host wants game' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'need' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game' } }
+		'gate' { if ($n -ne 1) { return 'gate takes nothing' } }
 		{ $_ -in 'dev', 'dc' } { if ($n -lt 2) { return 'dev wants a dev command' } }
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
@@ -360,6 +361,9 @@ $joined = $false
 $directWasOff = $false
 $vars = @{ PORT = "$Port" }
 $failedToRun = $false
+$laneOver = $false  # a bot that should be in the session isn't: nothing after it means anything
+$gate = if (@($lines | Where-Object { $_.Words[0] -eq 'gate' })) { 'ahead' } else { 'none' }
+$GATE_SHUT = 'fastlane: stopped at the gate, and with it every lane after this one'
 try {
 	$serverLog = Join-Path $logDir 'server.log'
 	$arguments = (@('--port', "$Port", '--max-players', '8', '--loopback-only', '--session-file', "`"$(Join-Path $logDir 'lane.session')`"") + $serverArgs) -join ' '
@@ -410,7 +414,7 @@ try {
 					$own = [regex]::Matches((Read-Text $gameLog $gameLogFrom), 'server: joins by address open on UDP port (\d+)') | Select-Object -Last 1
 					if (-not $own) { Start-Sleep -Milliseconds 500 }
 				} while (-not $own -and (Get-Date) -lt $deadline)
-				if (-not $own) { Write-Host 'fastlane: the game hosts, but opened no port for the bots in 20 s'; $failedToRun = $true; exit 2 }
+				if (-not $own) { Write-Host 'fastlane: the game hosts, but opened no port for the bots in 20 s'; $failedToRun = $true; if ($gate -ne 'none') { throw $GATE_SHUT }; exit 2 }
 				$Port = [int]$own.Groups[1].Value
 				$vars['PORT'] = "$Port"
 				Write-Host "  the bots join the game's own server, port $Port"
@@ -429,6 +433,29 @@ try {
 		Write-Host "  no game: $why. Every line that needs it is SKIP." -ForegroundColor Yellow
 		# Sanctuary, as tools/botsoak.ps1 places its bots, and its hash
 		$vars['HASH'] = '2C42CB18'; $vars['X'] = '-80352'; $vars['Y'] = '89600'; $vars['Z'] = '7790'; $vars['CELL'] = '0'; $vars['WS'] = '0000003C'
+	}
+
+	# The buttons of the game's multiplayer menu, as `mpmenu` says them; one of them pressed by its label, waited for up to 4 s.
+	function Get-MenuButtons { if ((Dev 'mpmenu') -match "buttons='(.*)' body='") { return , $Matches[1].Split('|') }; return , @() }
+	function Push-MenuButton([string]$label) {
+		for ($try = 0; $try -lt 8; $try++) {
+			$labels = Get-MenuButtons
+			for ($i = 0; $i -lt $labels.Count; $i++) {
+				if ($labels[$i] -match $label) { [void](Dev "mpmenu press $i"); Start-Sleep -Milliseconds 800; return $true }
+			}
+			Start-Sleep -Milliseconds 500
+		}
+		return $false
+	}
+	# A game that hosts asks its player before anyone who joins by address gets in. For a bot of this lane that is answered in the
+	# game's own menu, as tools/rig does it. Only the row with that bot's name is pressed: anyone else who waits goes on waiting.
+	function Approve-Bot([string]$name) {
+		[void](Dev 'mpmenu close'); Start-Sleep -Milliseconds 500
+		[void](Dev 'mpmenu panel'); Start-Sleep -Milliseconds 800
+		$n = [regex]::Escape($name)
+		$ok = (Push-MenuButton '^Host controls$') -and (Push-MenuButton '^Waiting to join: [0-9]+$') -and (Push-MenuButton "^$n`$") -and (Push-MenuButton "^Let $n in`$")
+		[void](Dev 'mpmenu close')
+		return $ok
 	}
 
 	# Each source's text since the lane began, as lines.
@@ -454,6 +481,14 @@ try {
 	$stopped = ''
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
+		if ($t[0] -eq 'gate') {
+			# Whatever failed up to here makes the rest worthless: the lane ends, and so do those a script would play after it.
+			if (-not $gameUp) { Say 'FAIL' 'gate' "no game: $why" }
+			if ($counts.FAIL) { $gate = 'shut'; Write-Host '        the gate is shut: the whole run stops here'; break }
+			$gate = 'passed'
+			continue
+		}
+		if ($laneOver) { continue }
 		if ($t[0] -eq 'step') {
 			$step = $t[1]; $stopped = ''
 			Write-Host "step $step"
@@ -508,9 +543,29 @@ try {
 				$argv += $given
 				if ($bots[$name] -and -not $bots[$name].Run.Process.HasExited) { $bots[$name].Run.Close() }
 				$log = Join-Path $logDir "bot-$name.log"
+				$logFrom = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
+				if ($gameHosts -and $gameUp) { [void](Dev 'log flush') }
+				$gameBefore = if ($gameUp -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
 				$bots[$name] = [pscustomobject]@{ Run = [FastLaneChild]::Start($botExe, (($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '), $log); Log = $log }
 				$windowFrom["bot:$name"] = 0; $cursor["bot:$name"] = 0
 				Write-Host "        bot $name`: F4MPBot $($argv -join ' ')"
+				if ($gameHosts -and $gameUp) {
+					# In the session by its own word, and a player in the host's game by that game's: `Session: player N joined`.
+					$deadline = (Get-Date).AddSeconds(60); $in = $false; $next = (Get-Date).AddSeconds(1); $as = ''
+					while (-not $in -and (Get-Date) -lt $deadline -and -not $bots[$name].Run.Process.HasExited) {
+						if (-not $as -and (Get-Date) -ge $next) { [void](Approve-Bot $name); $next = (Get-Date).AddSeconds(8) }
+						Start-Sleep -Milliseconds 500
+						if (-not $as) { if ((Read-Text $log $logFrom) -match '(?m)^welcomed as player ([0-9]+) ') { $as = $Matches[1] } else { continue } }
+						[void](Dev 'log flush')
+						$in = (Read-Text $gameLog $gameBefore) -match "Session: player $as joined"
+					}
+					if ($in) { Say 'PASS' "bot $name is player $as in the host's game" }
+					else {
+						Say 'FAIL' "bot $name is a player in the host's game" "not in 60 s; its last word: $(((Read-Text $log $logFrom).Trim() -split '\r?\n')[-1])"
+						$stopped = "the bot isn't in the session"; $laneOver = $true
+						Write-Host '        the rest of the lane is not run'
+					}
+				}
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]
@@ -645,5 +700,6 @@ try {
 		if ($counts.FAIL -or $KeepLogs) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
 	}
 }
+if ($gate -eq 'shut') { throw $GATE_SHUT }
 if ($counts.FAIL) { exit 1 }
 exit 0

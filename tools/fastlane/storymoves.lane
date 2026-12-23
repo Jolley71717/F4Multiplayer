@@ -18,14 +18,22 @@ dev net host
 expect reply 'hosting'
 wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60 -- the plan, made with the test plugin
 set STORY 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
-set PLUG 'quests edid:F4MPTestStory' '([0-9A-F]{5})[0-9A-F]{3}'
+set STORYLOW 'quests edid:F4MPTestStory' '[0-9A-F]{2}([0-9A-F]{6})'
+set MIDDLE 'quests edid:F4MPTestStory' '[0-9A-F]{2}([0-9A-F]{3})[0-9A-F]{3}'
+set LAST 'quests edid:F4MPTestStory' '[0-9A-F]{5}([0-9A-F]{3})'
+bot ear
+wait until bot:ear 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SSTORY bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}$STORYLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+log SPLUG bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}$MIDDLE)$LAST with'
+stop bot:ear
+wait until game 'server: player [0-9]+ left' 40 -- its place is free again
 expect game has 'StoryShare: shares [0-9A-F]{8} F4MPTest.esp [0-9A-F]+ .F4MPTestStory'
 
 step stage
 need game
 dev console coc DmndValentines01
 wait 12
-bot kay --quest $STORY:20 --cell 00001E47
+bot kay --quest $SSTORY:20 --cell 00001E47
 wait until game 'F4MPTestStory. stage 20 moves the players: warned' 20
 wait 25
 dev status
@@ -41,7 +49,7 @@ dev activate 00138FAB
 wait 6
 dev paused
 expect reply 'sit=[1-9]' -- our player sits
-bot kay --quest $STORY:22
+bot kay --quest $SSTORY:22
 wait until game 'waits: .*get up to join them' 25
 wait 50
 dev status
@@ -52,7 +60,7 @@ step scene
 need game
 dev console coc DmndValentines01
 wait 12
-bot kay --story-move $STORY:${PLUG}802 --cell 0002A728 --x -1888 --y -4369 --z -528
+bot kay --story-move $SSTORY:${SPLUG}802 --cell 0002A728 --x -1888 --y -4369 --z -528
 wait 30
 dev status
 expect reply 'cell=0002A728' -- a scene's move the friend made brings our player to where they landed

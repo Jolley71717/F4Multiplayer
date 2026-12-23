@@ -677,6 +677,7 @@ namespace Session
 					NpcSync::SetLocalPlayer(localId);
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
+					StoryShare::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
 					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
@@ -812,6 +813,7 @@ namespace Session
 					WorkshopSync::OnPlayerJoined();  // our pieces' power, for their copies of them
 					REX::INFO("Session: player {} joined", msg->playerId);
 					RadiantSync::OnPlayerJoined();  // our radiants' runs, for them
+					StoryShare::OnPlayerJoined();  // a story quest this game refused to start is asked again
 					EncounterRuns::OnPlayerJoined();  // our encounters' runs, for them
 					RackDisplays::OnPlayerJoined();   // our racks' weapons, for them
 					Hud::Notify(Text::Format("session.player_joined", { { "player", name } }));
@@ -966,22 +968,40 @@ namespace Session
 					StoryShare::OnPlan(*msg);
 				}
 				break;
+			case MessageType::kStoryAsk:
+				if (const auto msg = Protocol::DecodeStoryOffer(a_data)) {
+					if (msg->changed != 0) {
+						StoryShare::OnChanged(msg->changed);
+					} else {
+						StoryShare::OnAsk();
+					}
+				}
+				break;
 			case MessageType::kStoryMove:
 				if (const auto msg = Protocol::DecodeStoryMove(a_data)) {
 					StoryShare::OnMove(*msg);
 				}
 				break;
+			case MessageType::kStoryPicks:
+				if (const auto msg = Protocol::DecodeStoryPicks(a_data)) {
+					StoryShare::OnPicks(*msg);
+				}
+				break;
 			case MessageType::kRadiantStarted:
 				if (const auto msg = Protocol::DecodeRadiantStart(a_data)) {
 					if (!EncounterRuns::OnStart(*msg)) {  // an encounter's run, or a radiant's
-						RadiantSync::OnStart(*msg);
+						if (!StoryShare::Keeps(*msg)) {
+							RadiantSync::OnStart(*msg);
+						}
 					}
 				}
 				break;
 			case MessageType::kRadiantStage:
 				if (const auto msg = Protocol::DecodeRadiantStage(a_data)) {
 					if (!EncounterRuns::OnStage(*msg)) {
-						RadiantSync::OnStage(*msg);
+						if (!StoryShare::Keeps(*msg)) {
+							RadiantSync::OnStage(*msg);
+						}
 					}
 				}
 				break;
@@ -2436,6 +2456,11 @@ namespace Session
 		step("the lifted protections", [] { WorldSync::PutBackProtections(); });  // no save holds a protection lifted for a kill
 		step("the held NPCs", [] { WorldSync::PutBackHeldForStart(); });  // no save holds one still for a quest's start
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
+		if (a_load) {
+			step("the held quest starts", [] { StoryShare::BeforeLoad(); });  // none of the save's scripts is held before its world is there
+		} else {
+			step("the held quest starts", [] { StoryShare::BeforeSave(); });  // no save holds a script that waits for a friend's picks
+		}
 		step("the world events", [] { SendWorldEvents(); });
 		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
 		// (SaveGuard::KeepThroughSave): a friend no longer vanishes for a moment at every save. The rest goes, as before a load.

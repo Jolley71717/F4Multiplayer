@@ -16,6 +16,11 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_QUESTS = 512;     // in a plan
 	inline constexpr std::size_t MAX_STORY_STAGES = 1024;    // of one quest, that need care
 	inline constexpr std::size_t MAX_STORY_TALKS = 512;      // scenes and lines of one quest that move the player themselves
+	inline constexpr std::size_t MAX_STORY_PICKS = 64;       // of one quest
+	inline constexpr std::size_t MAX_STORY_STARTS = 128;     // other quests one starts
+	inline constexpr std::size_t MAX_STORY_KEPT = 8192;          // quests whose picks and version a session keeps, over all its plans
+	inline constexpr std::size_t MAX_STORY_ASIDE = 2048;         // versions of quests set aside in a session (StoryAside)
+	inline constexpr std::size_t MAX_STORY_ASIDE_STAGES = 16384; // ... and the stages of all of them
 	inline constexpr std::size_t MAX_STORY_FACTIONS = 8;     // one stage turns on the player
 	inline constexpr std::uint8_t MAX_STORY_WARN = 30;       // seconds
 
@@ -28,7 +33,9 @@ namespace Protocol
 		static constexpr std::uint8_t kUnreadable = 8;   // the host's game couldn't tell: set as a plain one, and said in the log
 		static constexpr std::uint8_t kOnlyDoer = 16;    // a rules file: marked done without its script
 		static constexpr std::uint8_t kOwnChoice = 32;   // a rules file: never set from another game
-		static constexpr std::uint8_t kAll = 63;
+		static constexpr std::uint8_t kRowMoves = 64;    // of a kOverRows quest: how it moves the player stays our row's
+		static constexpr std::uint8_t kCalm = 128;       // of one: a rules file says it turns nobody on the player
+		static constexpr std::uint8_t kAll = 255;
 
 		std::uint16_t              stage = 0;
 		std::uint8_t               flags = 0;
@@ -52,6 +59,15 @@ namespace Protocol
 		bool operator==(const StoryTalk&) const = default;
 	};
 
+	// An alias of a quest that every game must fill the same (common/PluginPicks.h).
+	struct StoryPick
+	{
+		std::uint16_t alias = 0;
+		bool          place = false;  // a location
+
+		bool operator==(const StoryPick&) const = default;
+	};
+
 	// One quest of the host's plan. A plan is `count` of these with one `plan` number, sent in order, and an end (index =
 	// count, no quest); a new number replaces the plan before it. count 0: the host shares no such story. A game without a
 	// quest's plugin never gets that quest (FormTranslate), and tells by the end how many it lacks.
@@ -59,7 +75,12 @@ namespace Protocol
 	{
 		static constexpr std::uint8_t kAnyOrder = 1;    // a rules file: a lower stage after a higher one is news
 		static constexpr std::uint8_t kTalksStay = 2;   // a rules file: nobody goes with a player its scenes and lines move, but for those listed
-		static constexpr std::uint8_t kAll = 3;
+		static constexpr std::uint8_t kRepeats = 4;     // runs again and again, each run with picks and stages of its own (RadiantSync)
+		// Shared without a plan (the base game's, an official add-on's): only the stages, scenes and lines a mod's rules file
+		// speaks of, laid over our own rows (game/OverRows.h)
+		static constexpr std::uint8_t kOverRows = 8;
+		static constexpr std::uint8_t kOwn = 16;  // of one with kOverRows: no stage is set from another's game but those listed
+		static constexpr std::uint8_t kAll = 31;
 
 		std::uint32_t           plan = 0;
 		std::uint16_t           index = 0;
@@ -69,6 +90,8 @@ namespace Protocol
 		std::uint8_t            flags = 0;
 		std::vector<StoryStage> stages;  // ascending, only those that need care
 		std::vector<StoryTalk>  talks;
+		std::vector<StoryPick>  picks;  // ascending by alias
+		std::vector<std::uint32_t> starts;  // the plan's other quests a stage of it starts or sets, ascending
 
 		bool IsEnd() const { return quest == 0; }
 
@@ -87,6 +110,30 @@ namespace Protocol
 		}
 
 		bool operator==(const StoryQuest&) const = default;
+	};
+
+	// What a planned quest that runs once picked as it started (kReportStoryPicks, kStoryPicks): one game's, and every other
+	// game starts it with those. The server keeps the first set of each quest. Empty from a game: it is to start the quest, and
+	// nobody's picks are here yet, so may it pick? The server names one picker (playerId) and tells everyone.
+	struct StoryPicks
+	{
+		std::uint32_t            playerId = 0;  // stamped by the server: whose they are, or who is to pick
+		std::uint32_t            quest = 0;
+		std::vector<RadiantFill> fills;  // RADIANT_UNSHARED_REF: one no other game can have
+
+		bool operator==(const StoryPicks&) const = default;
+	};
+
+	// What a session had of a planned quest in another version of its mod than the one played now: set aside until that version
+	// is back (StoryBook::Turn). In the server's session file alone, never on the wire.
+	struct StoryAside
+	{
+		std::uint32_t           quest = 0;
+		std::uint64_t           fingerprint = 0;
+		std::vector<QuestStage> stages;
+		StoryPicks              picks;  // no fills: none made
+
+		bool operator==(const StoryAside&) const = default;
 	};
 
 	enum class StoryStep : std::uint8_t
@@ -149,6 +196,17 @@ namespace Protocol
 			w.U8(static_cast<std::uint8_t>((a_msg.talks[i].line ? 1 : 0) | (a_msg.talks[i].stays ? 2 : 0)));
 			w.U8(a_msg.talks[i].warn);
 		}
+		const auto picks = (std::min)(a_msg.picks.size(), MAX_STORY_PICKS);
+		w.U8(static_cast<std::uint8_t>(picks));
+		for (std::size_t i = 0; i < picks; ++i) {
+			w.U16(a_msg.picks[i].alias);
+			w.U8(a_msg.picks[i].place ? 1 : 0);
+		}
+		const auto starts = (std::min)(a_msg.starts.size(), MAX_STORY_STARTS);
+		w.U8(static_cast<std::uint8_t>(starts));
+		for (std::size_t i = 0; i < starts; ++i) {
+			w.U32(a_msg.starts[i]);
+		}
 		return w.Data();
 	}
 
@@ -198,6 +256,103 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.talks.push_back(t);
+		}
+		const auto picks = r.U8();
+		if (!r.Ok() || picks > MAX_STORY_PICKS || (msg.IsEnd() && picks != 0)) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < picks && r.Ok(); ++i) {
+			StoryPick p;
+			p.alias = r.U16();
+			const auto bits = r.U8();
+			p.place = bits == 1;
+			if (!r.Ok() || bits > 1 || (!msg.picks.empty() && p.alias <= msg.picks.back().alias)) {
+				return std::nullopt;
+			}
+			msg.picks.push_back(p);
+		}
+		const auto starts = r.U8();
+		if (!r.Ok() || starts > MAX_STORY_STARTS || (msg.IsEnd() && starts != 0)) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < starts && r.Ok(); ++i) {
+			msg.starts.push_back(r.U32());
+			if (!r.Ok() || !IsShareableRef(msg.starts.back())) {
+				return std::nullopt;
+			}
+		}
+		// what is laid over our own rows says nothing of how the quest starts, and only it leaves a part to them, or the quest to
+		// each player
+		const bool over = (msg.flags & StoryQuest::kOverRows) != 0;
+		if (over ? (msg.flags & StoryQuest::kRepeats) || !msg.picks.empty() || !msg.starts.empty() :
+		           (msg.flags & StoryQuest::kOwn) || std::ranges::any_of(msg.stages, [](const StoryStage& s) { return (s.flags & (StoryStage::kRowMoves | StoryStage::kCalm)) != 0; })) {
+			return std::nullopt;
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	// A dedicated server has no game to read the mods with, so a player's makes the plan: kStoryOffer, kStoryAsk. Any server's
+	// kStoryAsk with a number asks for nothing: so many quests of the plan are another version's than when the session was last
+	// played, and what it had of them is dropped.
+	struct StoryOffer
+	{
+		std::uint16_t changed = 0;
+
+		bool operator==(const StoryOffer&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const StoryOffer& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U16(a_msg.changed);
+		return w.Data();
+	}
+
+	inline std::optional<StoryOffer> DecodeStoryOffer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const StoryOffer msg{ r.U16() };
+		return r.AtEnd() && msg.changed <= MAX_STORY_QUESTS ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const StoryPicks& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.quest);
+		const auto fills = (std::min)(a_msg.fills.size(), MAX_STORY_PICKS);
+		w.U8(static_cast<std::uint8_t>(fills));
+		for (std::size_t i = 0; i < fills; ++i) {
+			w.U16(static_cast<std::uint16_t>(a_msg.fills[i].alias));
+			w.U8(a_msg.fills[i].kind);
+			w.U32(a_msg.fills[i].form);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<StoryPicks> DecodeStoryPicks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		StoryPicks msg;
+		msg.playerId = r.U32();
+		msg.quest = r.U32();
+		const auto fills = r.U8();
+		if (!r.Ok() || !IsShareableRef(msg.quest) || fills > MAX_STORY_PICKS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < fills && r.Ok(); ++i) {
+			RadiantFill f;
+			f.alias = r.U16();
+			f.kind = r.U8();
+			f.form = r.U32();
+			// as a radiant's (DecodeRadiantStart), but what the other side can't name is told as that for a place too
+			const bool known = f.form == 0 || f.form == RADIANT_UNSHARED_REF || (f.kind == 0 ? IsActorRef(f.form) || f.form == PLAYER_REF_ID : IsShareableRef(f.form));
+			if (!r.Ok() || f.kind > 1 || !known || (!msg.fills.empty() && f.alias <= msg.fills.back().alias)) {
+				return std::nullopt;
+			}
+			msg.fills.push_back(f);
 		}
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}

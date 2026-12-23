@@ -236,14 +236,14 @@ TEST("mod stories: the same mod gives the same stories as the second plugin and 
 {
 	const auto scene = [](std::uint32_t a_form, std::uint32_t a_kind) { return Record("SCEN", a_form, Field("ANAM", U16(a_kind)) + Field("ANAM", "")); };
 	const auto quest = [](std::uint32_t a_form, const std::string& a_children) { return Record("QUST", a_form, "") + Group(U32(a_form), 10, a_children); };
-	const Files files{ { "Big.esm", HEAD + Group("QUST", 0, quest(0x01000800, scene(0x01000B00, 3)) + quest(0x01000801, scene(0x01000B01, 0)) + quest(0x01000802, "")) } };
+	const Files files{ { "Big.esm", HEAD + Group("QUST", 0, quest(0x01000800, scene(0x01000B00, 3)) + quest(0x01000801, scene(0x01000B01, 0)) + quest(0x01000802, "") + quest(0x01000803, scene(0x01000B03, 3))) } };
 
 	// a_index: where the mod loads. Its scenes are in memory before their quests run only as a later plugin.
 	const auto plan = [&](std::uint32_t a_index) {
 		const bool                      loaded = a_index != 1;
 		const std::uint32_t             top = a_index << 24;
 		constexpr std::uint16_t         ONCE = 0x100;
-		std::vector<QuestFilter::Untyped> untyped{ { 0, ONCE, 2, false, loaded }, { 0, ONCE, 2, false, false }, { 0, ONCE, 2, true, false } };
+		std::vector<QuestFilter::Untyped> untyped{ { 0, ONCE, 2, false, loaded }, { 0, ONCE, 2, false, false }, { 0, ONCE, 2, true, false }, { 7, 0x400, 2, false, false } };
 		std::vector<ModStories::Asked>  asked;
 		for (std::uint32_t k = 0; k < untyped.size(); ++k) {
 			asked.push_back({ "Big.esm", 0x800 + k, &untyped[k] });
@@ -251,7 +251,7 @@ TEST("mod stories: the same mod gives the same stories as the second plugin and 
 		ModStories::NoteTalks(asked, From(files));
 		std::vector<StoryPlanner::Quest> quests;
 		for (const auto& a : asked) {
-			quests.push_back({ top | a.local, a.plugin, a.local, std::to_string(a.local), QuestFilter::IsUntypedStory(*a.quest), false, { 10 }, 7 });
+			quests.push_back({ top | a.local, a.plugin, a.local, std::to_string(a.local), QuestFilter::InPlan(*a.quest), false, { 10 }, 7 });
 		}
 		std::vector<StoryPlanner::Talk> talks;
 		if (loaded) {
@@ -272,8 +272,8 @@ TEST("mod stories: the same mod gives the same stories as the second plugin and 
 		return made;
 	};
 	const auto second = plan(1), later = plan(7);
-	REQUIRE(second.size() == 2);
-	CHECK(second[0].quest == 0x800 && second[1].quest == 0x802);
+	REQUIRE(second.size() == 3);
+	CHECK(second[0].quest == 0x800 && second[1].quest == 0x802 && second[2].quest == 0x803);  // the last a job, told by its scene in the file
 	CHECK(second[0].TalkOf(0xB00).stays);
 	CHECK(second == later);
 }

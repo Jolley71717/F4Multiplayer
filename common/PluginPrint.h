@@ -28,7 +28,6 @@ namespace PluginPrint
 	{
 		std::string              name;
 		std::vector<std::string> masters;
-		std::uint32_t            records = 0;  // the plugin's own count of them
 	};
 
 	struct Print
@@ -153,14 +152,12 @@ namespace PluginPrint
 		for (const auto& quest : a_quests) {
 			from.insert(quest.plugin);
 		}
-		std::map<Key, Found>                 found;
-		std::map<std::string, std::uint32_t> records;
+		std::map<Key, Found>  found;
 		for (const auto& plugin : a_loaded) {
 			const auto            name = Lower(plugin.name);
 			std::set<std::string> touches;  // whose quests it may hold: its own, and its masters'
 			if (from.contains(name)) {
 				touches.insert(name);
-				records[name] = plugin.records;
 			}
 			for (const auto& master : plugin.masters) {
 				if (auto of = Lower(master); from.contains(of)) {
@@ -206,7 +203,6 @@ namespace PluginPrint
 			}
 			StoryPlanner::Hash hash;
 			hash.Text(quest.plugin);
-			hash.Number(records[quest.plugin]);
 			hash.Number(quest.local);
 			hash.Number(at.own->value);
 			Print print{ hash.Value(), {}, at.own->scripts };

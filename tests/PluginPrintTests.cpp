@@ -96,17 +96,17 @@ namespace
 	};
 
 	// Big.esm is the second plugin, after Fallout4.esm, whose record it must not be taken for.
-	Game With(const Made& a_quest, std::uint32_t a_records = 40)
+	Game With(const Made& a_quest)
 	{
 		Game game;
 		game.files["big.esm"] = File({ "Fallout4.esm" }, Record("QUST", 0x01000800, a_quest.Bytes()) + Record("QUST", 0x00000800, Made{ .scripts = "Other" }.Bytes()));
-		game.loaded = { { "Fallout4.esm", {}, 900 }, { "Big.esm", { "Fallout4.esm" }, a_records } };
+		game.loaded = { Loaded{ "Fallout4.esm", {} }, Loaded{ "Big.esm", { "Fallout4.esm" } } };
 		return game;
 	}
 	void Patch(Game& a_game, const std::string& a_name, const Made& a_quest)
 	{
 		a_game.files[PluginDoors::Detail::Lower(a_name)] = File({ "Fallout4.esm", "Big.esm" }, Record("QUST", 0x01000800, a_quest.Bytes()));
-		a_game.loaded.push_back({ a_name, { "Fallout4.esm", "Big.esm" }, 3 });
+		a_game.loaded.push_back(Loaded{ a_name, { "Fallout4.esm", "Big.esm" } });
 	}
 }
 
@@ -125,7 +125,7 @@ TEST("plugin print: a quest is told by its record and its scripts, and another v
 	CHECK(With({ .scripts = "BIG:thequest" }).Value() == same);
 	// another place in the load order too
 	auto later = With({});
-	later.loaded.insert(later.loaded.begin() + 1, Loaded{ "Between.esp", { "Fallout4.esm" }, 7 });
+	later.loaded.insert(later.loaded.begin() + 1, Loaded{ "Between.esp", { "Fallout4.esm" } });
 	CHECK(later.Value() == same);
 
 	const std::vector<Made> others{ { .scripts = "Big:TheQuest2" }, { .fragments = "Fragments:Quests:QF_Big2" }, { .flags = 0x118 }, { .flags = 0x10 }, { .type = 1 }, { .stages = { 10, 50 } },
@@ -136,7 +136,6 @@ TEST("plugin print: a quest is told by its record and its scripts, and another v
 	}
 	CHECK(values.size() == others.size() + 1);
 	CHECK(!values.contains(0));
-	CHECK(!values.contains(With({}, 41).Value()));  // the plugin has another count of records
 	auto script = With({});
 	script.scripts["big:thequest"] = 2;  // the same name, another file
 	CHECK(!values.contains(script.Value()));
@@ -246,7 +245,7 @@ TEST("plugin print: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plugin'
 		}));
 	}
 	const auto open = [&](const std::string&) -> std::unique_ptr<std::istream> { return std::make_unique<std::ifstream>(path, std::ios::binary); };
-	const auto prints = PluginPrint::Read(quests, { { path.filename().string(), {}, 1 } }, open);
+	const auto prints = PluginPrint::Read(quests, { Loaded{ path.filename().string(), {} } }, open);
 	CHECK(!quests.empty());
 	CHECK(prints.size() == quests.size());
 	std::size_t scripted = 0;

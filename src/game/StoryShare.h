@@ -23,6 +23,9 @@ namespace StoryShare
 	// The plan's quest, if it is shared here now.
 	[[nodiscard]] const Protocol::StoryQuest* Find(std::uint32_t a_quest);
 
+	// What a mod's rules file lays over our own rows of a quest shared without a plan (Protocol::StoryQuest::kOverRows), or null.
+	[[nodiscard]] const Protocol::StoryQuest* Over(std::uint32_t a_quest);
+
 	// Whether one of the quests shared here now is of the plugin that made this form (by the form's ID).
 	[[nodiscard]] bool SharesPluginOf(std::uint32_t a_form);
 
@@ -35,12 +38,23 @@ namespace StoryShare
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	void OnPlan(const Protocol::StoryQuest& a_quest);
+	void OnAsk();  // a dedicated server's: our game makes the plan, as a host's does
 	void OnMove(const Protocol::StoryMove& a_move);
+	void OnChanged(std::uint16_t a_quests);  // the session's stages of so many quests were another version's, and are dropped
+	void OnPicks(const Protocol::StoryPicks& a_picks);
+	void SetLocalPlayer(std::uint32_t a_player);
+	void BeforeSave();
+	void BeforeLoad();
 	void OnPlayerLeft(std::uint32_t a_player);
+	void OnPlayerJoined();
 
 	// A friend's stage of a quest of the plan that isn't known to be the same here yet, or isn't: taken, and given to
 	// QuestSync once it is. False: QuestSync's to judge.
 	[[nodiscard]] bool Keeps(const Protocol::QuestStage& a_stage, bool a_live);
+
+	// The same for a friend's run of a quest that runs again and again, and a stage of one: given to RadiantSync once it is.
+	[[nodiscard]] bool Keeps(const Protocol::RadiantStart& a_start);
+	[[nodiscard]] bool Keeps(const Protocol::RadiantStage& a_stage);
 
 	// Our own stage goes to the others now: the word that goes ahead of it, if its script moves the players and hasn't moved us yet.
 	[[nodiscard]] std::optional<std::vector<std::uint8_t>> AheadOf(std::uint32_t a_quest, std::uint16_t a_stage);

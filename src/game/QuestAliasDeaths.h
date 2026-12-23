@@ -117,6 +117,14 @@ namespace QuestAliasDeaths
 			}
 		}
 
+		// Those of the quests a_of says are let go (their mod is another version now, where an alias's number may stand for
+		// someone else): how many went.
+		template <class Of>
+		std::size_t Forget(Of&& a_of)
+		{
+			return std::erase_if(entries, [&](const Entry& a_entry) { return a_of(a_entry.key.quest); });
+		}
+
 		void Clear() { entries.clear(); }
 
 		[[nodiscard]] std::vector<Key> Keys() const { return For(false); }

@@ -375,7 +375,8 @@ namespace Protocol
 	//   217, 218  the animation a built machine was last given (kReportBuiltAnims, kBuiltAnims)
 	//   219, 220  what machines moved, and what a built piece holds since (kReportMachineMoves, kBuiltContents)
 	//   221-224   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
-	//   225-228   the picks of such quests, and who makes the plan where no game hosts (a later change)
+	//   225, 226  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
+	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
 	//   229, 230  the vertibird ride
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
 	//   232       the next free value. The type is one byte, so 255 is the last.
@@ -464,6 +465,8 @@ namespace Protocol
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
 		kReportStoryPlan = 221,   // the host's game: one quest of the plan of the quest mods' stories it shares (StoryQuest, common/StoryWire.h; 0.35.0)
 		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
+		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
+		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 
 		// server -> client
@@ -559,6 +562,8 @@ namespace Protocol
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
 		kStoryPlan = 222,         // one quest of the host's plan (StoryQuest; 0.35.0)
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
+		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
+		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -3141,6 +3146,7 @@ namespace Protocol
 	inline constexpr std::uint8_t RADIANT_INTRO_PRESTON = 1;  // Preston offers the job (MinRecruitQuestScript.PrestonIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_RADIO = 2;    // Radio Freedom sends the player (RadioIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_MASK = RADIANT_INTRO_PRESTON | RADIANT_INTRO_RADIO;
+	inline constexpr std::uint8_t RADIANT_FRESH = 0x80;  // in the same byte on the wire: RadiantStart::fresh
 
 	struct RadiantStart
 	{
@@ -3150,6 +3156,7 @@ namespace Protocol
 		std::vector<RadiantFill>   fills;
 		std::vector<std::uint16_t> stages;
 		std::uint8_t               intro = 0;
+		bool                       fresh = false;  // its game saw it start: a new run for sure, not one taken up again after a load
 
 		bool operator==(const RadiantStart&) const = default;
 	};
@@ -8183,7 +8190,7 @@ namespace Protocol
 		for (std::size_t i = 0; i < stages; ++i) {
 			w.U16(a_msg.stages[i]);
 		}
-		w.U8(a_msg.intro);
+		w.U8(static_cast<std::uint8_t>(a_msg.intro | (a_msg.fresh ? RADIANT_FRESH : 0)));
 		return w.Data();
 	}
 
@@ -8219,7 +8226,9 @@ namespace Protocol
 		for (std::uint16_t i = 0; i < stages && r.Ok(); ++i) {
 			msg.stages.push_back(r.U16());
 		}
-		msg.intro = r.U8();
+		const auto intro = r.U8();
+		msg.intro = static_cast<std::uint8_t>(intro & ~RADIANT_FRESH);
+		msg.fresh = (intro & RADIANT_FRESH) != 0;
 		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0) {
 			return std::nullopt;
 		}

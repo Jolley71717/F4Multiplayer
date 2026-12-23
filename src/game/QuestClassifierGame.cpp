@@ -5,6 +5,7 @@
 #include "Platform.h"
 #include "PluginDoors.h"
 #include "PluginFills.h"
+#include "PluginPicks.h"
 #include "PluginPrint.h"
 #include "PluginStages.h"
 #include "QuestClassifier.h"
@@ -80,6 +81,7 @@ namespace QuestClassifierGame
 			bool                     shared = false;  // QuestFilter::Watched
 			bool                     story = false;   // not shared, but a story filed under no type (QuestFilter::IsUntypedStory): "would be shared"
 			QuestFilter::Untyped     untyped;         // what that is judged by (talks: from the scenes, in Work)
+			bool                     fromEvent = false;  // the story manager starts it (TESQuest::eventID)
 			std::vector<int>         stages;          // ascending
 		};
 
@@ -1074,6 +1076,7 @@ namespace QuestClassifierGame
 					}
 				}
 				info.untyped = { quest->data.questType, facts.flags, quest->objectives.size() };
+				info.fromEvent = quest->eventID != 0xFFFFFFFF;
 				for (const auto stage : quest->stages) {
 					if (stage) {
 						for (const void* item : QuestStageLayout::Of(stage)->items) {
@@ -1724,7 +1727,7 @@ namespace QuestClassifierGame
 					if (!file) {
 						continue;
 					}
-					PluginPrint::Loaded plugin{ std::string{ file->filename }, {}, static_cast<std::uint32_t>(file->fileHeaderInfo.formCount) };
+					PluginPrint::Loaded plugin{ std::string{ file->filename }, {} };
 					for (std::uint32_t k = 0; file->masterPtrs && k < file->masterCount; ++k) {
 						if (file->masterPtrs[k]) {
 							plugin.masters.emplace_back(file->masterPtrs[k]->filename);
@@ -1862,10 +1865,7 @@ namespace QuestClassifierGame
 					co_yield Slices::Next{};
 				}
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
-				if (!quest || info.master >= 0) {
-					continue;
-				}
-				if (info.shared && Official::IsOfficialForm(quest)) {
+				if (quest && info.shared && Official::IsOfficialForm(quest)) {
 					a_today.insert(form);
 				}
 			}
@@ -1932,24 +1932,44 @@ namespace QuestClassifierGame
 			std::set<Form>                      judged;
 			std::set<std::string>               doorsOf;
 			std::map<Form, PluginDoors::Key>    compared;
-			std::map<std::string, std::optional<std::map<std::uint32_t, PluginFills::Quest>>> fills;
+			std::map<std::string, std::optional<std::map<std::uint32_t, PluginFills::Quest>>>             fills;
+			std::map<std::string, std::optional<std::map<std::uint32_t, std::vector<PluginPicks::Pick>>>> picks;
+			std::vector<std::string>                                                                     order;
+			for (const auto& [index, name] : *files) {
+				order.push_back(name);
+			}
 			for (auto& [form, info] : g->quests) {
+				const bool named = std::ranges::any_of(rules, [&](const StoryPlanner::Rules& r) {
+					return std::ranges::any_of(r.list, [&](const CoopRules::Rule& rule) { return StoryPlanner::Detail::Names(rule.quest, r.plugin, info.plugin, info.local, info.editorId); });
+				});
 				if (info.master >= 0) {
-					// named so that a rule on one can be told why it does nothing
-					quests.push_back({ form, info.plugin, info.local, info.editorId, false, false, {}, 0 });
+					// only for what a mod's rules file lays over our rows, or to say why it does nothing
+					StoryPlanner::Quest ours{ form, info.plugin, info.local, info.editorId, false, today->contains(form), {}, 0 };
+					for (const auto stage : info.stages) {
+						if (stage >= 0 && stage <= 0xFFFF) {
+							ours.stages.push_back(static_cast<std::uint16_t>(stage));
+						}
+					}
+					if (named && ours.today) {
+						judged.insert(form);  // its scenes, for a rule that names one
+					}
+					quests.push_back(std::move(ours));
 					continue;
 				}
-				auto content = info.untyped;
-				content.type = 0;
-				StoryPlanner::Quest quest{ form, info.plugin, info.local, info.editorId, (info.type == 0 || info.shared) && QuestFilter::IsUntypedStory(content), today->contains(form), {}, 0 };
+				const bool taken = QuestFilter::InPlan(info.untyped);
+				StoryPlanner::Quest quest{ form, info.plugin, info.local, info.editorId, taken, today->contains(form), {}, 0 };
+				quest.eachGames = QuestFilter::RunsByRuns(info.untyped.flags, false, info.fromEvent);
+				if (!taken) {
+					quest.why = QuestFilter::WhyNoStory(info.untyped);
+				}
 				for (const auto stage : info.stages) {
 					if (stage >= 0 && stage <= 0xFFFF) {
 						quest.stages.push_back(static_cast<std::uint16_t>(stage));
 					}
 				}
-				const bool named = std::ranges::any_of(rules, [&](const StoryPlanner::Rules& r) {
-					return std::ranges::any_of(r.list, [&](const CoopRules::Rule& rule) { return StoryPlanner::Detail::Names(rule.quest, r.plugin, info.plugin, info.local, info.editorId); });
-				});
+				if (quest.today && named) {
+					judged.insert(form);  // its scenes, for a rule that names one
+				}
 				if (!quest.today && (quest.story || named)) {
 					judged.insert(form);
 					doorsOf.insert(info.plugin);
@@ -1962,14 +1982,25 @@ namespace QuestClassifierGame
 							it->second = PluginFills::Read(*file, info.plugin);
 						}
 						if (!it->second) {
-							REX::WARN("StoryShare: {} couldn't be read for how its quests are filled: one that each game fills its own way can't be told", info.plugin);
+							REX::WARN("StoryShare: {} couldn't be read for how its quests are filled", info.plugin);
 						}
 					}
+					quest.unread = !it->second;
 					if (it->second) {
 						if (const auto of = it->second->find(info.local); of != it->second->end()) {
-							quest.eachGames = of->second.EachGames();
-							if (!quest.eachGames && quest.story && of->second.picks > 0) {
-								REX::INFO("StoryShare: {} {}: {} of its aliases are found by each game itself", info.plugin, info.editorId, of->second.picks);
+							quest.eachGames = quest.eachGames || of->second.EachGames();
+							auto [at, first] = picks.try_emplace(info.plugin);
+							if (first) {
+								at->second = PluginPicks::Find(info.plugin, order, OpenPlugin);
+							}
+							quest.unread = !at->second;
+							if (at->second) {
+								if (const auto mine = at->second->find(info.local); mine != at->second->end()) {
+									for (const auto& pick : mine->second) {
+										quest.picks.push_back({ pick.alias, pick.place });
+									}
+									quest.eachGames = quest.eachGames || QuestFilter::RunsByRuns(of->second.flags, !mine->second.empty(), info.fromEvent);
+								}
 							}
 						}
 					}
@@ -2062,7 +2093,8 @@ namespace QuestClassifierGame
 						}
 					}
 					return std::nullopt;
-				} });
+				},
+				[&](Form a_quest, std::uint16_t a_stage) { return classifier.Starts(a_quest, a_stage); } });
 			if (unjudged) {
 				REX::WARN("StoryShare: out of time: {} stages weren't read, and each is shared as one that moves the players", unjudged);
 			}

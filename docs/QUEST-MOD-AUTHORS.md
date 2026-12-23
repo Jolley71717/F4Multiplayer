@@ -15,10 +15,11 @@ what would move them, fade or tint their screen or take their controls, for as l
 for the script to end, a minute at most.
 
 A quest counts as a story when it has an objective, has a journal entry or a conversation the player answers in, and runs
-once. Trackers, radios and radiant jobs are left out.
+once. A repeatable job with an objective is shared too, run by run, with the places and people it picked. Trackers, radios and
+random encounters are left out. Tick "Run Once" on a quest that is meant to run once.
 
-Every player needs the same version of your mod. If one quest of it differs in a player's files, none of the mod's quests is
-shared with that player, either way, and they are told so by name. Everyone else goes on sharing them.
+Every player needs the same version of your mod. A quest that differs in a player's files, and one whose
+stages start or set it, isn't shared with that player, either way, and they are told so by name. The rest of the mod stays shared.
 
 ## What it can't know
 

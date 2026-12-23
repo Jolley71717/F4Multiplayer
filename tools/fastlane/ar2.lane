@@ -16,19 +16,29 @@ dev net stophost
 wait 3
 dev net host
 expect reply 'hosting'
-wait until game 'StoryShare: the plan: [0-9]+ quests, ' 90 -- the plan is made on a worker
-wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 10 -- and goes to the server
-log FIRST game 'StoryShare: shares ([0-9A-F]{8}) AmericaRising2.esm [0-9A-F]+ .AR_MQ101'
-log SECOND game 'StoryShare: shares ([0-9A-F]{8}) AmericaRising2.esm [0-9A-F]+ .AR_MQ102'
-expect game has 'StoryShare: shares [0-9A-F]{8} AmericaRising2.esm [0-9A-F]+ .AR_MQ309' -- a late quest of the story too
-expect game none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is ever in it
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90 -- the plan, made once in a run of the game, goes to the server
+set FIRST 'quests edid:AR_MQ101' '0*([1-9A-F][0-9A-F]+) AR_MQ101 '
+set SECOND 'quests edid:AR_InstMQ101' '0*([1-9A-F][0-9A-F]+) AR_InstMQ101 '
+set LATE 'quests edid:AR_MQ309' '0*([1-9A-F][0-9A-F]+) AR_MQ309 '
+set FIRSTLOW 'quests edid:AR_MQ101' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ101 '
+set SECONDLOW 'quests edid:AR_InstMQ101' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_InstMQ101 '
+set LATELOW 'quests edid:AR_MQ309' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ309 '
+bot ear
+wait until bot:ear 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SFIRST bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}0*$FIRSTLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+log SSECOND bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}0*$SECONDLOW) with'
+log SLATE bot:ear 'story plan [0-9]+: ([0-9a-f]{1,2}0*$LATELOW) with'
+stop bot:ear
+wait until game 'server: player [0-9]+ left' 40 -- its place is free again
 dev net status
 expect reply 'watching=true' -- the scripts' moves are watched
 
 step friend
 need game
-bot kay --quest $FIRST:10
+bot kay --quest $SFIRST:10
 wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend who joins gets the whole plan
+expect bot:kay has 'story plan [0-9]+: $SFIRST with' -- the first quest is in it
+expect bot:kay has 'story plan [0-9]+: $SLATE with' -- and a late one of the story
 wait 15
 dev stages $FIRST
 expect reply 'done\([0-9]+\)=([0-9]+,)*10(,| )' -- the friend's quiet stage is done here
@@ -42,10 +52,10 @@ wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a third 
 step move
 need game
 stop bot:kay
-bot max --quest $SECOND:120
-wait until game 'AR_MQ102. stage 120 moves the players: warned' 25 -- a friend's stage that moves the player warns ours first
+bot max --quest $SSECOND:50
+wait until game '$SECOND .* stage 50 moves the players: warned' 25 -- a friend's stage that moves the player warns ours first
 wait 25
 dev stages $SECOND
-expect reply 'done\([0-9]+\)=([0-9]+,)*120(,| )' -- and is then done here
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- and is then done here
 expect game none 'StoryShare: our player couldn.t be brought'
 dev status

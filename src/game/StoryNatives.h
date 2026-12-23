@@ -1,11 +1,13 @@
 #pragma once
 
+#include "game/HandOver.h"
 #include "game/StageMoves.h"
 #include "game/StoryRules.h"
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -19,6 +21,10 @@
 // `true` there says that the wake will come. Left out, it is woken at once with ReturnFromLatent, from inside the call, as
 // MoveTo itself does when it can't move (+1158DC0, ID 2253492). Each function object is given its own copy of its vtable with that slot wrapped, as Achievements.cpp and
 // WorkshopSync.cpp do for theirs; no code is written.
+//
+// Quest.Start and Quest.SetCurrentStageID are watched for a planned quest whose picks are handed over (StoryHandOver). Both are
+// latent, and each wakes the script with what it returns, at once or once the quest has started. So a start held here is a
+// script that sleeps until LetGo makes the call or answers it.
 //
 // Quest.Start and Quest.SetCurrentStageID are watched too, for what a script kept off our player starts or sets of another
 // quest is kept off them as well (StoryRuns::Book::Sets).
@@ -45,6 +51,19 @@ namespace StoryNatives
 		StoryRules::Own::Place from;
 		Clock::time_point      at{};
 	};
+
+	using Held = HandOver::Held;  // the script sleeps until LetGo
+
+	// The quests whose start is held: always (true), or only when a friend's stage makes it (false).
+	void SetGate(std::map<std::uint32_t, bool> a_gate);
+
+	// A friend's stage is being set here: what its fragment starts, and soon after what no fragment can be named for.
+	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage);
+
+	[[nodiscard]] std::vector<Held> TakeHeld();
+
+	// Makes the call now, as the script would have (a_call), or answers it without: true for a stage, false for a start.
+	void LetGo(const Held& a_held, bool a_call);
 
 	// Where the player stands.
 	StoryRules::Own::Place PlaceOf(const RE::PlayerCharacter* a_player);

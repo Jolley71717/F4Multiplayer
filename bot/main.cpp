@@ -18,6 +18,10 @@
 //           [--voice-silence 1]  (talks: Steam voice packets holding 100 ms of silence, 10 a second)
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
 //           [--quest QUESTHEX:STAGE] [--story-move QUESTHEX:SOURCEHEX]  (reports a stage once welcomed; says a scene or a line of that quest took the bot to where it stands)
+//           [--run-stage QUESTHEX:STAGE]  (reports that stage of the first run of that repeatable quest it is told of, 2 s after)
+//           [--run-give QUESTHEX:ALIAS=LFORMHEX,ALIAS=RFORMHEX,...]  (once it has the plan, gives that repeatable job itself, with these picks: L a
+//                location, R a reference, form 0 an alias left empty. All a real run has, or a game rightly stops it: aliases may fill each other)
+//           [--story-picks QUESTHEX:ALIAS=LFORMHEX,...]  (once it has the plan, says it started that story quest with these picks, written as for --run-give)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -60,6 +64,7 @@
 #include "Replay.h"
 #include "StoryWire.h"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -73,6 +78,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -199,6 +205,14 @@ int main(int argc, char* argv[])
 	std::uint32_t pickupRef = 0;      // report picking up this world item once welcomed
 	Protocol::RefState doorState;     // report this door state once welcomed (refId 0 = none)
 	QuestArgs::Schedule questStages;  // --quest: the stages to report once welcomed, a gap apart (QuestArgs.h)
+	Protocol::QuestStage runStage;    // report this stage of the first run told of that repeatable quest (quest 0 = none)
+	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
+	std::optional<std::chrono::steady_clock::time_point> runStageAt;
+	Protocol::RadiantStart     runGive;       // the job to give, with its picks (quest 0 = none)
+	Protocol::StoryPicks   storyPicks;    // what this game picked for a story quest it started (quest 0 = none)
+	std::uint32_t                         me = 0;    // our player number, from the welcome
+	std::optional<Protocol::RadiantStart> runGiven;  // the job given, with the stages done since: sent again when somebody joins, as a game does
+	std::optional<std::chrono::steady_clock::time_point> runGiveAt;
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -287,6 +301,28 @@ int main(int argc, char* argv[])
 			if (gap) {
 				questStages.SetGap(*gap);
 			}
+		} else if (key == "--run-stage") {
+			// quest:stage, hex:decimal
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runStage.quest, 16) && ParseNumber(value.substr(colon + 1), runStage.stage);
+		} else if (key == "--run-give" || key == "--story-picks") {
+			// quest:alias=Lform,..., the quest and forms hex, the aliases decimal
+			auto&      given = key == "--run-give" ? runGive.quest : storyPicks.quest;
+			auto&      fills = key == "--run-give" ? runGive.fills : storyPicks.fills;
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), given, 16);
+			for (auto rest = ok ? value.substr(colon + 1) : std::string_view{}; ok && !rest.empty();) {
+				const auto comma = rest.find(',');
+				const auto pick = rest.substr(0, comma);
+				const auto equals = pick.find('=');
+				Protocol::RadiantFill fill;
+				ok = equals != std::string_view::npos && equals + 2 < pick.size() && (pick[equals + 1] == 'L' || pick[equals + 1] == 'R') && ParseNumber(pick.substr(0, equals), fill.alias) &&
+				     ParseNumber(pick.substr(equals + 2), fill.form, 16);
+				fill.kind = ok && pick[equals + 1] == 'L' ? 1 : 0;
+				fills.push_back(fill);
+				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			}
+			ok = ok && !fills.empty();
 		} else if (key == "--story-move") {
 			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
 			const auto colon = value.find(':');
@@ -552,6 +588,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeWelcome(data)) {
 							std::cout << "welcomed as player " << msg->playerId << " in session " << std::hex << msg->sessionId << std::dec << (msg->friendlyFire ? " (friendly fire)" : "") << (msg->sharedStory ? " (shared story)" : "") << std::endl;
 							welcomed = true;
+							me = msg->playerId;
 							everWelcomed = true;
 							if (shootWeapon) {
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon }, shootMods.empty() ? std::vector<Protocol::ItemMods>{} : std::vector<Protocol::ItemMods>{ { shootWeapon, 0, shootMods } } }, Protocol::MessageType::kEquipment), true);
@@ -632,6 +669,10 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
+							if (runGiven) {
+								Net::Send(peer, Protocol::Encode(*runGiven, Protocol::MessageType::kReportRadiantStart), true);
+								std::cout << std::format("job {:08X}: given again, with {} stage(s)", runGiven->quest, runGiven->stages.size()) << std::endl;
+							}
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
@@ -692,6 +733,50 @@ int main(int argc, char* argv[])
 							std::cout << (msg->IsEnd() ? std::format("story plan {}: {} quests in all", msg->plan, msg->count) :
 							                             std::format("story plan {}: {:x} with {} stages and {} scenes and lines", msg->plan, msg->quest, msg->stages.size(), msg->talks.size()))
 									  << std::endl;
+							if (msg->IsEnd() && runGive.quest != 0) {
+								runGiveAt = Clock::now() + std::chrono::seconds(3);
+							}
+							if (msg->IsEnd() && storyPicks.quest != 0) {
+								Net::Send(peer, Protocol::Encode(std::exchange(storyPicks, {}), Protocol::MessageType::kReportStoryPicks), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kStoryPicks:
+						if (const auto msg = Protocol::DecodeStoryPicks(data)) {
+							std::string picks;
+							for (const auto& fill : msg->fills) {
+								picks += std::format(" {}={:08X}", fill.alias, fill.form);
+							}
+							std::cout << std::format("story picks {:08X} of player {}:{}", msg->quest, msg->playerId, picks) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRadiantStarted:
+						if (const auto msg = Protocol::DecodeRadiantStart(data)) {
+							std::string fills;
+							for (const auto& fill : msg->fills) {
+								fills += std::format(" {}={:08X}", fill.alias, fill.form);
+							}
+							std::string stages;
+							for (const auto stage : msg->stages) {
+								stages += std::format(" {}", stage);
+							}
+							const bool known = std::ranges::any_of(runs, [&](const auto& run) { return run.quest == msg->quest && run.playerId == msg->playerId && run.serial == msg->serial; });
+							std::cout << std::format("job {:08X} run {}/{}{}: picks{}; stages{}", msg->quest, msg->playerId, msg->serial, known ? " again" : "", fills, stages) << std::endl;
+							if (!known) {
+								runs.push_back(*msg);
+								if (msg->quest == runStage.quest && !runStageAt) {
+									runStageAt = Clock::now() + std::chrono::seconds(2);
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kRadiantStage:
+						if (const auto msg = Protocol::DecodeRadiantStage(data)) {
+							if (runGiven && msg->quest == runGiven->quest && msg->origin == me && msg->serial == runGiven->serial && !std::ranges::contains(runGiven->stages, msg->stage)) {
+								// By number, as a game sends the stages done in it (QuestStageLayout::Done), not in the order they were done.
+								runGiven->stages.insert(std::ranges::upper_bound(runGiven->stages, msg->stage), msg->stage);
+							}
+							std::cout << std::format("job {:08X} run {}/{} stage {} by player {}", msg->quest, msg->origin, msg->serial, msg->stage, msg->playerId) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kStoryMove:
@@ -933,6 +1018,21 @@ int main(int argc, char* argv[])
 			storyMove.z = cz;
 			Net::Send(peer, Protocol::Encode(storyMove, Protocol::MessageType::kReportStoryMove), true);
 			std::cout << "story move landed" << std::endl;
+		}
+
+		if (welcomed && runStageAt && now >= *runStageAt) {
+			runStageAt.reset();
+			const auto run = std::ranges::find(runs, runStage.quest, &Protocol::RadiantStart::quest);
+			Net::Send(peer, Protocol::Encode(Protocol::RadiantStage{ 0, run->quest, run->playerId, run->serial, runStage.stage }, Protocol::MessageType::kReportRadiantStage), true);
+			std::cout << std::format("job {:08X} run {}/{}: stage {} reported", run->quest, run->playerId, run->serial, runStage.stage) << std::endl;
+			runStage.quest = 0;
+		}
+		if (welcomed && runGiveAt && now >= *runGiveAt) {
+			runGiveAt.reset();
+			runGive.serial = 1;
+			Net::Send(peer, Protocol::Encode(runGive, Protocol::MessageType::kReportRadiantStart), true);
+			std::cout << std::format("job {:08X}: given by the bot", runGive.quest) << std::endl;
+			runGiven = std::exchange(runGive, {});
 		}
 
 		// --quest: the stages after the first, each a gap after the one before it

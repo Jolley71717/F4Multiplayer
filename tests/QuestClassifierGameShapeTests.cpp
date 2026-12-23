@@ -1411,6 +1411,30 @@ TEST("quest filter: a story filed under no type is told by an objective, a journ
 	CHECK(!IsUntypedStory({ 7, 0x100, 1, true, true }));   // shared by its type already
 }
 
+TEST("quest filter: a mod's repeatable jobs are in the plan by themselves, and what is left out says why")
+{
+	using QuestFilter::InPlan;
+	using QuestFilter::WhyNoStory;
+	// America Rising 2's, as its file has them
+	CHECK(InPlan({ 7, 0x400, 2, true, true }));    // AR_RQ01: a journal, and it can run again
+	CHECK(InPlan({ 7, 0x000, 3, false, true }));   // AR_RQ04: no journal, the player answers in its scenes
+	CHECK(InPlan({ 0, 0x100, 8, true, false }));   // a story, as before
+	CHECK(InPlan({ 0, 0x400, 7, true, true }));    // a job filed under no type
+	CHECK(QuestFilter::RunsAgain(0x400) && !QuestFilter::RunsAgain(0x500) && !QuestFilter::RunsAgain(0x011));
+	// Whether it runs is no part of it: a job that runs now is a job, and a story started with the game a story.
+	CHECK(InPlan({ 0, QuestFilter::RecordFlags(0x401), 7, true, true }) && QuestFilter::RunsAgain(QuestFilter::RecordFlags(0x401)));
+	CHECK(!QuestFilter::RunsAgain(QuestFilter::RecordFlags(0x010)) && !QuestFilter::RunsAgain(QuestFilter::RecordFlags(0x011)));
+	// A main story whose author left "runs once" off picks nothing and no event hands it out: shared as a story, late joiners too.
+	CHECK(!QuestFilter::RunsByRuns(0x000, false, false));
+	CHECK(QuestFilter::RunsByRuns(0x000, true, false) && QuestFilter::RunsByRuns(0x400, false, true) && !QuestFilter::RunsByRuns(0x100, true, true));
+	const QuestFilter::Untyped encounter{ 6, 0x000, 1, false, false }, event{ 0, 0x000, 1, false, false }, tracker{ 0, 0x019, 2, true, false };
+	for (const auto& quest : { encounter, event, tracker }) {
+		CHECK(!InPlan(quest) && !WhyNoStory(quest).empty());
+	}
+	CHECK(!InPlan({ 0, 0x100, 0, true, true }) && WhyNoStory({ 0, 0x100, 0, true, true }).empty());  // nothing to do in it: no word of it
+	CHECK(WhyNoStory({ 7, 0x400, 2, true, true }).empty());
+}
+
 TEST("quest filter: of the installed game's quests of no type, the rule lets in only those a list shares today, and all of Vault 88's story (skipped without the game)")
 {
 	std::string why;

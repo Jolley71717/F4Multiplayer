@@ -54,6 +54,20 @@ Function EndMission()
 	EndIf
 EndFunction
 
+; A script's start of another plugin's quest that picks by chance: DLC06MQ04 of the Vault-Tec Workshop, where it is there
+; (cqf F4MPTestStory StartVaultQuest).
+Function StartVaultQuest()
+	Quest vault = Game.GetFormFromFile(0x00004F65, "DLCworkshop03.esm") as Quest
+	If vault
+		vault.Start()
+	EndIf
+EndFunction
+
+; A script's start of our own quest that picks by chance (cqf F4MPTestStory StartPicksQuest).
+Function StartPicksQuest()
+	(Game.GetFormFromFile(0x00000807, "F4MPTest.esp") as Quest).Start()
+EndFunction
+
 Function PlaceFoe()
 	placed = Game.GetPlayer().PlaceAtMe(Foe)
 	Actor who = placed as Actor

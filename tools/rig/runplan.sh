@@ -143,6 +143,7 @@ check_words() {
 	waitfor) [ $n = 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[3]}" || { echo "waitfor wants <host|vm> <regex> <seconds>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	window) [[ ${TOK[1]} =~ $WHO_RE ]] && { { [ $n = 4 ] && [ "${TOK[2]}" = after ] && re_ok "${TOK[3]}"; } || { [ $n = 3 ] && [ "${TOK[2]}" = reset ]; }; } || { echo "window wants <host|vm> after <regex>, or <host|vm> reset"; return; } ;;
 	coc) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "coc wants <host|vm> <cell>"; return; } ;;
+	load) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^[A-Za-z0-9_]+$ ]] || { echo "load wants <host|vm> <a save's name: letters, digits and _>"; return; } ;;
 	report) [ $n = 3 ] && _who_ok "${TOK[1]}" && re_ok "${TOK[2]}" || { echo "report wants <host|vm|both> <regex>"; return; } ;;
 	set) [ $n = 5 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "set wants <NAME> <host|vm> <command> <regex with a (group)>"; return; }
 		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;
@@ -400,6 +401,7 @@ expect differ REF COUNT -- they aren't the same
 aim vm $REF
 aim host 'name:Nick Valentine' 3 -- the friend's NPC
 press vm $REF pad button a -- the talk press
+load vm F4MPRigStuck -- the save made while held
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
 	tt "label with an apostrophe" "${PL_LABEL[1]}" "the friend's crate"
@@ -411,6 +413,8 @@ PLAN
 	nobad "an enduntil alone" 'enduntil' 'with no until'
 	nobad "until inside until" "$(printf "until vm a b 2\nuntil vm a b 2\nenduntil\nenduntil")" 'until inside an until'
 	nobad "expect same with \$" 'expect same $A $B' 'has no value here'
+	nobad "a load without a name" 'load vm' 'load wants'
+	nobad "a load of a path" 'load vm ../Save1' 'load wants'
 	nobad "walkto to a name" 'walkto vm crate' 'walkto wants'
 	nobad "a walk at speed 150" 'walk host 10 20 150 30 60 soft' "walk's speed is 0 to 1"
 	nobad "a walkto at speed 150" 'walkto vm 0001CA7D 150 60' "walkto's speed is 0 to 1"
@@ -703,8 +707,9 @@ step_open() {  # step_open <name> [final]
 	else dc host "log flush" >/dev/null; dc vm "log flush" >/dev/null; log_mark host; log_mark vm; fi
 }
 
+LOAD_BEGINS=12   # seconds a console load gets to begin, before it is sent again
 do_line() {  # one plan line, the words in TOK, its label in $1, where it is in $2
-	local lab=$1 at=$2 d=${TOK[0]} who=${TOK[1]} w f i t got
+	local lab=$1 at=$2 d=${TOK[0]} who=${TOK[1]} w f i t got from n box
 	case "$d" in
 	step) step_open "${TOK[1]}"; return ;;
 	final) step_open final final; return ;;
@@ -792,6 +797,33 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		f=$(win "$who"); i=$(RE="${TOK[3]}" awk '$0 ~ ENVIRON["RE"] { print NR; exit }' "$f")
 		if [ -n "$i" ]; then WSTART[$who]=$((${WSTART[$who]} + i)); WCUR[$who]=0
 		else EV_CTX=$(tail -3 "$f"); fail_mod "$who: $(_label "window after ${TOK[3]}" "$lab")" "no such line, so the checks that follow read nothing$(_ctx_keep "$who")"; WSTART[$who]=999999999; fi ;;
+	load)
+		# the console's load, the window in front first. The rig has seen it do nothing though the channel said ok, and "ingame=true"
+		# stays true then: so the mod's own line at F4SE's pre-load is waited for, and the load is sent once more without it.
+		# One way it does nothing is the game's own question. With a mod's plugin loaded, a save whose file name lacks the game's mark
+		# for a modded one (any name typed in the console lacks it) isn't loaded: LoadGame (+BF9980, ID 2228040) puts up a message box
+		# and loads on its first answer (+C04CE0, ID 2228145). That box is answered as a player would, with Enter
+		f=$(win "$who"); from=$(wc -l < "$f"); i=""
+		for n in 1 2; do
+			box=""
+			dc "$who" focus >/dev/null; got=$(dc "$who" "console load ${TOK[2]}"); echo "  $who loads ${TOK[2]} (try $n): ${got:0:80}"
+			t=$((SECONDS + LOAD_BEGINS))
+			while :; do
+				f=$(win "$who"); i=$(awk -v from="$from" 'NR > from && /\] Save: loading / { print NR; exit }' "$f")
+				[ -n "$i" ] || [ $SECONDS -ge $t ] && break
+				if [ -z "$box" ] && grep -qE '[=,]MessageBoxMenu:' <<<"$(dc "$who" menus)"; then
+					box=" (its question answered)"; dc "$who" focus >/dev/null; dc "$who" "key 0x0D 60" >/dev/null; t=$((SECONDS + LOAD_BEGINS))
+					echo "$STEP: $who: console load ${TOK[2]}, try $n: the game asked in a message box, answered with Enter" >> "$NOTES"
+				fi
+				sleep 2
+			done
+			[ -n "$i" ] && break
+			echo "$STEP: $who: console load ${TOK[2]}, try $n: no load began in $LOAD_BEGINS s" >> "$NOTES"
+		done
+		if [ -z "$i" ]; then setup_fault "$who: $(_label "load ${TOK[2]}" "$lab")" "no load began, sent twice (no 'Save: loading' in the log)"; stop_step "a load never began"; return; fi
+		WCUR[$who]=$i; sleep 10
+		if wait_ingame "$who" 60; then pass "$who: $(_label "load ${TOK[2]}" "$lab")" "try $n$box: $(sed -n "${i}p" "$f" | cut -c1-14)"
+		else setup_fault "$who: $(_label "load ${TOK[2]}" "$lab")" "the load began, but the game wasn't back 120 s after"; stop_step "a load"; fi ;;
 	coc)
 		dc "$who" "console coc ${TOK[2]}" >/dev/null; sleep 6
 		wait_ingame "$who" 60 || { setup_fault "$who: coc ${TOK[2]}" "not in the game 120 s after"; stop_step "coc"; } ;;

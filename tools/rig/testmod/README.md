@@ -36,4 +36,10 @@ which waits for no talk animation. The topic is one of a scene's kind (`SCEN`). 
 it lost its quest while the game loaded it (+674C50, ID 2207835), and no line of it could be said. Every custom topic of the
 game's own has a branch.
 
+`cqf F4MPTestStory StartVaultQuest` starts `DLC06MQ04` of the Vault-Tec Workshop from a script, for the plan 1111.
+
+`cqf F4MPTestStory StartPicksQuest` starts `F4MPTestPicks` from a script, for the plan 1111. That quest finds a washer, a dryer
+and a chair near the player as it starts, any of those loaded, and its objective points at all three. The Dugout Inn has
+several of each, so each game would find its own. Stage 10 shows the objective, 50 and 100 do nothing.
+
 `F4MPTestChoice` has one choice: stage 20 or stage 30.

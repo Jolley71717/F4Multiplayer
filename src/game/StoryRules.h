@@ -43,6 +43,39 @@ namespace StoryRules
 		kMenu,        // a menu or the pause: no script runs
 	};
 
+	// A list for a message: its first three, and how many more.
+	inline std::string Named(const std::vector<std::string>& a_names)
+	{
+		std::string text;
+		for (std::size_t k = 0; k < a_names.size() && k < 3; ++k) {
+			text += (k ? ", " : "") + a_names[k];
+		}
+		return a_names.size() > 3 ? text + std::format(" +{}", a_names.size() - 3) : text;
+	}
+
+	// Which of the plan's quests this game can't share: one whose files differ here (a_same says no), and one a stage of which
+	// starts or sets such a quest, or it would set off here what the others don't have. No further: the quest before that one
+	// goes on as the others' does, and only its successor is each player's own.
+	template <class Same>
+	std::map<std::uint32_t, std::uint32_t> LeftOutHere(std::span<const Protocol::StoryQuest* const> a_plan, Same&& a_same)
+	{
+		std::map<std::uint32_t, std::uint32_t> out;  // the quest -> the one it is left out for: itself, or the one it starts
+		for (const auto* quest : a_plan) {
+			if (!a_same(*quest)) {
+				out.emplace(quest->quest, quest->quest);
+			}
+		}
+		const auto differ = out;
+		for (const auto* quest : a_plan) {
+			for (const auto other : quest->starts) {
+				if (differ.contains(other)) {
+					out.emplace(quest->quest, other);
+				}
+			}
+		}
+		return out;
+	}
+
 	constexpr std::string_view HoldText(Hold a_hold)
 	{
 		switch (a_hold) {
@@ -91,6 +124,37 @@ namespace StoryRules
 		                                     : Hold::kNone;
 		// clang-format on
 	}
+
+	// Whose game makes the session's plan: the host's, or where none hosts the one the server asked, until another plan comes.
+	class Maker
+	{
+	public:
+		// The server's question. False: there is a host, and it is them.
+		bool Asked(bool a_hosting)
+		{
+			if (a_hosting) {
+				return false;
+			}
+			_asked = true;
+			_sent = false;
+			return true;
+		}
+		// A plan comes from the server, which sends nobody their own as they make it. So one we were asked for, and took too long
+		// over, wasn't taken: from here on this game goes by the other's like everyone. False: ours is the host's.
+		bool Hears(bool a_hosting)
+		{
+			if (!a_hosting) {
+				_asked = false;
+			}
+			return !a_hosting;
+		}
+		bool Makes() const { return _asked; }
+		bool Sent() const { return _sent; }
+		void Send() { _sent = true; }
+
+	private:
+		bool _asked = false, _sent = false;
+	};
 
 	// A seat holds a move for a while only: the mission's own (a vertibird's) is left only by the move.
 	class Seat
@@ -146,6 +210,12 @@ namespace StoryRules
 			if (s != a_stage) {
 				add(s, false);
 			}
+		}
+		if ((a_quest.flags & Protocol::StoryQuest::kOwn) != 0 && !std::ranges::binary_search(a_quest.stages, a_stage, {}, &StoryStage::stage)) {
+			if (!care) {
+				care = StoryStage{ .stage = a_stage };
+			}
+			care->flags |= StoryStage::kOwnChoice;
 		}
 		return care;
 	}

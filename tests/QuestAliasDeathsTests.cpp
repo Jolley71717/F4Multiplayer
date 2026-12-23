@@ -104,6 +104,12 @@ TEST("quest alias deaths: the list puts a death last, takes a grant off, and kee
 	const std::vector<Key> saved{ MOLERAT01, MOLERAT02, MOLERAT01 };
 	restored.Restore(saved);
 	CHECK((restored.Keys() == std::vector<Key>{ MOLERAT02, MOLERAT01 }));
+	// A quest's are let go, and nobody else's.
+	restored.Died(MIRELURK26, true);
+	CHECK(restored.Forget([](std::uint32_t a_quest) { return a_quest == MOLERAT01.quest; }) == 2);
+	CHECK(restored.Forget([](std::uint32_t a_quest) { return a_quest == MOLERAT01.quest; }) == 0);
+	CHECK((restored.Keys() == std::vector<Key>{ MIRELURK26 }));
+	CHECK((restored.HostsOwn() == std::vector<Key>{ MIRELURK26 }));
 	restored.Clear();
 	CHECK(restored.Keys().empty());
 }
@@ -393,8 +399,10 @@ TEST("quest alias deaths: the session file reaches layout 53 only with a dead al
 	// 50 is what machines left in built containers: a file of it never holds the list, and one with the packet is damaged.
 	static_assert(SessionFile::QUEST_ALIAS_DEATHS == 53);
 	static_assert(!SessionFile::HasQuestAliasDeaths(SessionFile::BUILT_CONTENTS));
-	// its test builds' number, and those of two other branches, are no file of this build
-	static_assert(!SessionFile::Readable(49) && !SessionFile::Readable(51) && !SessionFile::Readable(52));
+	// 52 is the picks of quest mods' quests alone, and holds no list either
+	static_assert(!SessionFile::HasQuestAliasDeaths(SessionFile::STORY_PICKS));
+	// its test builds' number, and that of another branch, are no file of this build
+	static_assert(!SessionFile::Readable(49) && !SessionFile::Readable(51));
 	const std::uint16_t old = SessionFile::BUILT_CONTENTS;
 	std::memcpy(with.data() + 4, &old, sizeof(old));
 	CHECK(!SessionFile::Decode(with));

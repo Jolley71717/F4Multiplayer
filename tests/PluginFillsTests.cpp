@@ -64,18 +64,36 @@ TEST("plugin fills: a job that runs again with places found by conditions or the
 	}
 }
 
-TEST("plugin fills: the plan leaves out a job each game fills its own way, even when a rules file says to share it")
+TEST("plugin fills: a job each game fills its own way is shared by its runs when an author says so, with what they must have the same")
 {
-	const std::vector<StoryPlanner::Quest> quests{ { 0x05000800, "Big.esm", 0x800, "BG_Job", false, false, { 10 }, 1, true }, { 0x05000801, "Big.esm", 0x801, "BG_Story", true, false, { 10 }, 1 } };
+	std::vector<StoryPlanner::Quest>       quests{ { 0x05000800, "Big.esm", 0x800, "BG_Job", false, false, { 10 }, 1, true, { { 1, true }, { 4 } } }, { 0x05000801, "Big.esm", 0x801, "BG_Story", true, false, { 10 }, 1 } };
 	const std::vector<StoryPlanner::Talk>  talks;
 	const auto file = CoopRules::Parse("coop-rules 1\ngame fallout4\nplugin \"Big.esm\"\nBG_Job * share\n", "fallout4", "Big.esm", StoryPlanner::SUPPORTED);
 	CHECK(file.mistakeCount == 0);
 	const std::vector<StoryPlanner::Rules> rules{ { "Big.esm", {}, "the test's file", file.rules } };
-	const auto plan = StoryPlanner::Make({ &quests, &talks, &rules, [](auto, auto) { return QuestClassifier::Verdict{}; }, [](const auto&, auto) { return std::optional<QuestFacts::Form>{}; },
-		[](QuestFacts::Form f) { return std::format("Big.esm {:06X}", f & 0xFFFFFF); }, [](std::string_view, std::uint32_t l) { return std::optional<QuestFacts::Form>{ 0x05000000 | l }; } });
-	REQUIRE(plan.quests.size() == 1);
-	CHECK(plan.quests[0].quest == 0x05000801);
-	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("BG_Job is each player's own"); }));
+	const auto make = [&] { return StoryPlanner::Make({ &quests, &talks, &rules, [](auto, auto) { return QuestClassifier::Verdict{}; }, [](const auto&, auto) { return std::optional<QuestFacts::Form>{}; },
+		[](QuestFacts::Form f) { return std::format("Big.esm {:06X}", f & 0xFFFFFF); }, [](std::string_view, std::uint32_t l) { return std::optional<QuestFacts::Form>{ 0x05000000 | l }; } }); };
+	const auto plan = make();
+	REQUIRE(plan.quests.size() == 2);
+	CHECK(plan.quests[0].quest == 0x05000800 && plan.quests[0].flags == Protocol::StoryQuest::kRepeats && plan.quests[0].picks == quests[0].picks);
+	CHECK(plan.quests[1].quest == 0x05000801 && plan.quests[1].flags == 0 && plan.quests[1].picks.empty());
+	CHECK(std::ranges::any_of(plan.notes, [](const std::string& n) { return n.contains("BG_Job runs again and again"); }));
+
+	// With no file at all: a job the rule takes goes by its runs, with picks or without, and one left out says why.
+	quests.push_back({ 0x05000802, "Big.esm", 0x802, "BG_Other", true, false, { 10 }, 1, true });
+	quests.push_back({ 0x05000803, "Big.esm", 0x803, "BG_Meeting", false, false, { 10 }, 1, true, {}, false, "it has an objective only" });
+	const auto more = make();
+	REQUIRE(more.quests.size() == 3);
+	CHECK(more.quests[2].quest == 0x05000802 && more.quests[2].flags == Protocol::StoryQuest::kRepeats && more.quests[2].picks.empty());
+	CHECK(std::ranges::any_of(more.notes, [](const std::string& n) { return n.contains("BG_Meeting isn't shared, it is each player's own: it has an objective only"); }));
+	quests.resize(2);
+
+	quests[1].picks.resize(Protocol::MAX_STORY_PICKS + 1);  // more than a message holds
+	quests[0].unread = true;                                // and one whose file can't be read
+	const auto none = make();
+	CHECK(none.quests.empty());
+	CHECK(std::ranges::any_of(none.notes, [](const std::string& n) { return n.contains("BG_Job isn't shared: its plugin's file couldn't be read"); }));
+	CHECK(std::ranges::any_of(none.notes, [](const std::string& n) { return n.contains("BG_Story isn't shared: 65 of its places and people"); }));
 }
 
 TEST("plugin fills: on the installed game's files the rule finds our lists of radiants, and none of the quests shared by their stages (skipped without the game)")
