@@ -199,7 +199,12 @@ grab)
 	ws_top "$who"; _held "$who" && verdict VOID "$who's workshop mode holds something ($(ws_state "$who" | cut -c1-120))"
 	_place "$who" "$ref"; _near "$who" "$ref"
 	FROM=$(_at "$who" "$ref")
-	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
+	if ! _aim "$who" "$ref"; then   # once more from the spot it was built from (the friend stood 130 units over the generator, 2026-12-23)
+		if [ "$who" = host ]; then spot=${HOST_SPOT:--79750 89150}; else spot=${FRIEND_SPOT:--79900 89350}; fi
+		# shellcheck disable=SC2086
+		rwalk "$who" $spot 60; _place "$who" "$ref"; _near "$who" "$ref"
+		_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
+	fi
 	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
 	h=$(field "$(ws_state "$who")" held)
 	[ "$h" = "$ref" ] || verdict VOID "$who's Accept on $ref picked nothing up (held=$h; $(menus "$who"))"
