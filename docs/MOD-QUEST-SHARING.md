@@ -33,7 +33,9 @@ A dedicated server has no game to read, so it shares none of these quests. They 
 shared with `sStory` set to each player's own.
 
 **The same files.** The plan carries a fingerprint of each quest: the plugin's record count, the quest's type, flags, stages
-and objectives, and the script files bound to it and run by its stages. A friend's game works out its own. If one quest of a
+and objectives, how its aliases are filled, and the script files bound to it and run by its stages. All of it is read from the
+plugins' own files, also what another plugin changes in the quest, and never from the running game. So a quest that runs, or
+that a save or a script has touched, is still the same quest. A friend's game works out its own. If one quest of a
 mod differs, none of that mod's quests is shared with that friend, in either direction, and they are told by name on screen
 and in the log. A translated plugin has the same record count, so it matches as long as its scripts are the same.
 A friend without the mod shares none of it and is told so. The rest of the session goes on as before.
