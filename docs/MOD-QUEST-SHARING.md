@@ -152,6 +152,9 @@ what is still open.
 
 If the doer's game can't watch its scripts' calls, it says nothing, and the stage is warned of and set as it comes.
 
+A stage done while the doer's own link is down opens no wait (a known limit). It is reported once the link is back and set as
+it comes, so a friend can be moved ahead of the doer.
+
 ## Choices
 
 One choice counts for the session, whoever makes it. In America Rising 2's first quest a player joins (70), refuses (80) or
