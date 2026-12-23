@@ -111,6 +111,22 @@ namespace QuestChildren
 			return a_line && Holds(lines, a_line);
 		}
 
+		// Its scenes that play now, by their form IDs: active, as Scene.IsPlaying and the scene's own update read it (+633840, ID
+		// 2206794), set and cleared by BGSScene::SetSceneActive (+6376D0, ID 2206845).
+		std::vector<std::uint32_t> ScenesPlaying() const
+		{
+			static_assert(offsetof(RE::BGSScene, niFlags) == 0x28);
+			std::vector<std::uint32_t> playing;
+			if (state == ChildWalk::State::kHere) {
+				for (const auto* scene : quest->scenes) {
+					if (scene && (scene->niFlags.flags & 1) != 0) {
+						playing.push_back(scene->GetFormID());
+					}
+				}
+			}
+			return playing;
+		}
+
 	private:
 		template <class T>
 		static void Sort(std::vector<const T*>& a_list)
