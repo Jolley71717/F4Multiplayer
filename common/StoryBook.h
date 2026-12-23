@@ -335,11 +335,15 @@ public:
 		}
 	}
 
-	// Whom to ask now, once each: the first who offered, while there is no plan with a quest in it and nobody is at it.
+	// Whom to ask now, once each: the first who offered, while there is no plan with a quest in it and nobody is at it. One who took
+	// too long goes to the end of the line: they offered, and may be done by the time those after them have failed too.
 	std::optional<std::uint32_t> Ask(std::chrono::steady_clock::time_point a_now)
 	{
 		if (_offers.empty() || (_whole && !_quests.empty()) || (_maker != 0 && !_whole && a_now - _asked < MAKES_WITHIN)) {
 			return std::nullopt;
+		}
+		if (_maker != 0 && !_whole) {
+			_offers.push_back(_maker);
 		}
 		_maker = _offers.front();
 		_offers.erase(_offers.begin());

@@ -935,6 +935,40 @@ TEST("story book: a player who makes plan after plan of made-up quests can't gro
 	CHECK(book.Picks(last) && book.Picks(last + count - 1));  // and all of the plan played now
 }
 
+TEST("story book: one asked for the plan who takes too long is asked again after the others who offered, and nobody before their turn")
+{
+	StoryBook  book;
+	const auto LATE = StoryBook::MAKES_WITHIN;
+	const auto t0 = std::chrono::steady_clock::now();
+	const auto plan = [](std::uint32_t a_count) { return StoryQuest{ 1, 0, static_cast<std::uint16_t>(a_count), a_count ? 0x05000800u : 0u }; };
+	book.Offer(5);
+	book.Offer(6);
+	book.Offer(7);
+	REQUIRE(book.Ask(t0) == 5u);
+	CHECK(!book.Ask(t0 + LATE - std::chrono::seconds(1)));
+	REQUIRE(book.Ask(t0 + LATE) == 6u);
+	CHECK(book.Take(plan(1), "Big.esm", false, 5) == StoryBook::Took::kNotHost);  // done too late: it is 6's turn
+	book.Offer(5);  // in the line already
+	book.Left(6);
+	REQUIRE(book.Ask(t0 + LATE) == 7u);  // who hasn't been asked yet
+	REQUIRE(book.Ask(t0 + LATE * 2) == 5u);
+	book.Left(5);
+	REQUIRE(book.Ask(t0 + LATE * 2) == 7u);
+	CHECK(!book.Ask(t0 + LATE * 9));  // nobody else is there: 7 may take as long as it needs
+	CHECK(book.Take(plan(1), "Big.esm", false, 7) == StoryBook::Took::kYes);
+	CHECK(book.Take(StoryQuest{ 1, 1, 1 }, "", false, 7) == StoryBook::Took::kYes);
+	book.Offer(8);
+	CHECK(!book.Ask(t0 + LATE * 20));  // there is a plan
+
+	StoryBook none;  // one who made an empty plan has had their turn
+	none.Offer(5);
+	none.Offer(6);
+	REQUIRE(none.Ask(t0) == 5u);
+	CHECK(none.Take(plan(0), "", false, 5) == StoryBook::Took::kYes);
+	REQUIRE(none.Ask(t0) == 6u);
+	CHECK(!none.Ask(t0 + LATE));
+}
+
 TEST("story book: half a plan of one maker and the next one's are never told as one, though each game counts its own from 1")
 {
 	StoryBook  book;
