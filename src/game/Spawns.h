@@ -143,6 +143,10 @@ namespace Spawns
 	// Our copies of friends' companions made at run time (MadeCompanions.h: a built robot), by their ids here. Main thread.
 	[[nodiscard]] std::vector<std::uint32_t> CompanionCopies();
 
+	// Whether an NPC is of the companions' kind (MadeCompanions::Is): our companion, one that was, or one that can be by its
+	// record. Only such a one is given a name another player typed (NpcSync). Main thread.
+	[[nodiscard]] bool IsCompanionKind(RE::Actor* a_actor);
+
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.
 	void OnPlayerHitBy(std::uint32_t a_local);

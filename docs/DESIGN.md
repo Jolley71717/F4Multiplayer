@@ -1842,12 +1842,40 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   never stands for a friend's (`OwnMadeNpcAt`), nor pairs with one as its twin (`CandidateFor` skips it; the rig had a friend's robot built beside ours taken as a spot twin, so it was never shared). A friend's living copy has its activation blocked
   (`ObjectReference.BlockActivation`, `KeepCompanionCopies`): talked to, it would come with the wrong player, and our game
   would stop mirroring it. A dead one can be searched. VATS leaves the copy out as any friend's companion
-  (`bVatsSkipsFriendsCompanions`). Not carried: a name given at the workbench (no field on the wire), and a mod's runtime
+  (`bVatsSkipsFriendsCompanions`). Its name goes too (next entry). Not carried: a mod's runtime
   companion whose record is unique (`BaseOk` places no second of a named character). Log: `Spawns: sharing <ref> (base
   <base>) as <id>, our companion (calm)`. `net status`: spawns `made: madeOurs= madeShared= madeHeld= madeTheirs=
   madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
   A copy's parts (NpcSync `ApplyActorMods`) wait out a fight read as a hit on it lately or its weapon out, not the engine's
   combat flag: a puppet's combat update is never run, so a hit leaves IsInCombat set for good and its parts never came.
+- *The name a player gives a robot (common/NpcNames.h, src/game/NpcNameRules.h, src/game/NpcNaming.h, kReportNpcName 232 and
+  kNpcName 233, 0.36.0).* The robot workbench's menu (RobotModMenu) takes the typed text in ExamineMenu (+A5E400, ID
+  2223002: tags cut out, an empty text ignored, no length limit seen) and writes it on the robot itself (+AF61A0, ID
+  2224395) with ExtraDataList::SetOverrideName (+27DD70, ID 2190167): text display data (extra type 0x99) of the custom
+  kind, saved with the reference (+2AD110, ID 2191326, read back by +2ACDF0, ID 2191325).
+  TESObjectREFR::GetDisplayFullName (+513630, ID 2201126) gives it to the activation text (+656D60, ID 2207443), a
+  dialogue's speaker (+107E520), hit messages and the workbench's list of robots (+1089180, ID 2249747). So a friend's copy
+  needs the text on its own reference and nothing else. Which reader the enemy health bar and the compass use was not
+  settled from the code.
+  Once a second each game looks at the NPCs it runs, and at our companion whoever runs it (`SyncNames`). One seen named, or
+  whose name changed, is said (one message a second at most). The server takes it from the game that runs the NPC or the
+  player whose companion it is, keeps it as it keeps a robot's parts (the first game's name stands but for its player's
+  change, `NpcNames::Book`), passes it on, and tells a joiner after the spawns. It is kept for the session's life in memory.
+  After a server's restart each game says its names again, so the session file holds none. The copies we mirror show the
+  session's, looked at each time, since our own workbench lists them too. A friend's rename of our robot is undone.
+  One rule for every NPC of the companions' kind (MadeCompanions::Is), so Automatron's own robot companions, the others the
+  workbench takes and a companion a mod lets its player rename by the same text go too. No other NPC's: the game writes
+  override names on leveled NPCs by itself, and nobody should rename a settler or a story's NPC in a friend's game. A name
+  that is a quest's or a message's text (a provisioner's) is left alone. On a plugin's own companion the name stays in the
+  friend's save, as its parts do.
+  The text is another player's. The message holds 128 bytes at most, and the server refuses what is not UTF-8. Server and
+  game both clean it (`NpcNames::Clean`): no control, hidden or direction characters, no `<` or `>` (HTML, `<Alias=...>`),
+  no `$` (a translation key), no `&` before a `;` (an entity), 64 characters at most. Twenty at once and one a second are
+  taken from a player. No log line holds the text, only its length, and the lines that name a companion give its record's
+  name (`NpcNaming::LogName`). Log: `NpcSync: <ref> (ours) has a name of <n> characters from our player: told` and
+  `NpcSync: <ref> has a name of <n> characters in the session: shown here`. `net status`: `npcNames=said/put`. Dev
+  `npcname`. The workbench's menu can't take a name off. One taken off another way goes to the friends as none. Rig plan:
+  tools/rig/plans/robot-names.plan. Not run in a game.
 - *A fight that was won stays won (src/game/QuestAliasDeaths.h, kQuestAliasDeaths 205, GitHub #771).* A
   created alias makes its creature as its quest starts. The alias fill's created case (+675D60, ID 2207851, called for
   each alias from FillAliases +66EE80, ID 2207786) makes a temporary reference of the alias's leveled actor at its linked

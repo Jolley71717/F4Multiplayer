@@ -24,6 +24,7 @@
 #include "game/Hud.h"
 #include "game/MenuInput.h"
 #include "game/MenuMessages.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/OwnAction.h"
@@ -702,9 +703,8 @@ namespace QuestSync
 		{
 			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
 			if (!faction && a_faction != 0) {
-				const auto  actor = SaveGuard::LookUp<RE::Actor>(a_faction);
-				const char* shown = actor ? actor->GetDisplayFullName() : nullptr;
-				return shown ? std::string{ shown } : std::string{};
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_faction);
+				return NpcNaming::LogName(actor);  // it goes to the log too: never a name a player typed
 			}
 			const auto name = faction ? RE::TESFullName::GetFullName(*faction) : std::string_view{};
 			return std::string{ name };
@@ -855,7 +855,7 @@ namespace QuestSync
 			const auto  player = a_friendId ? RemotePlayers::NameOf(a_friendId) : Text::Get("quest.a_friend");
 			const auto  companion = companionName && *companionName ? std::string{ companionName } : Text::Get("quest.a_companion");
 			REX::INFO("QuestSync: '{}' stage {} dismisses the player's companion {:08X} '{}' (a friend's stage, as the game has it for the one who chose; its faction {:08X} '{}'); the HUD says so once",
-				a_stageName ? a_stageName : "", a_stage, following->GetFormID(), companionName ? companionName : "", faction ? faction->GetFormID() : 0u, factionName);
+				a_stageName ? a_stageName : "", a_stage, following->GetFormID(), NpcNaming::LogName(following), faction ? faction->GetFormID() : 0u, factionName);
 			Hud::Notify(factionName.empty() ? Text::Format("quest.hostile_companion_unnamed", { { "player", player }, { "companion", companion } })
 											: Text::Format("quest.hostile_companion", { { "player", player }, { "faction", factionName }, { "companion", companion } }));
 		}

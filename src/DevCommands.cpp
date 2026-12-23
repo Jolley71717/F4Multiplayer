@@ -65,6 +65,7 @@
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
 #include "game/SettlementGoals.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
@@ -2942,6 +2943,19 @@ namespace DevCommands
 		{
 			const auto id = ParseHex(a_args);
 			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
+		}
+
+		// npcname <refHex> [text|-]: the name an NPC shows, and whether a player gave it (NpcNaming.h). With a text, names it
+		// as the robot workbench's own window does.
+		std::string NpcNameCommand(std::string_view a_args)
+		{
+			const auto space = a_args.find(' ');
+			const auto id = ParseHex(a_args.substr(0, space));
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
+			if (!actor) {
+				return "error: usage: npcname <refHex of an NPC here> [text|-]";
+			}
+			return NpcNaming::Command(actor, space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1));
 		}
 
 		// sharehold on|off: our game offers no new spawn while on (Spawns::HoldNewShares).
@@ -6508,6 +6522,7 @@ namespace DevCommands
 			Entry{ "describe", Describe },
 			Entry{ "gap", Gap },
 			Entry{ "sharewhy", ShareWhy },
+			Entry{ "npcname", NpcNameCommand },
 			Entry{ "sharehold", ShareHold },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },

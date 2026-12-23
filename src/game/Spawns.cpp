@@ -21,6 +21,7 @@
 #include "game/LedCreatures.h"
 #include "game/LinkedTargets.h"
 #include "game/MadeCompanions.h"
+#include "game/NpcNaming.h"
 #include "game/NpcPlace.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
@@ -537,8 +538,7 @@ namespace Spawns
 				return;
 			}
 			++blockedLogged;
-			const auto name = a_actor->GetDisplayFullName();
-			REX::INFO("Spawns: {:08X} '{}' (race {:08X}) is {}, but not shared (so far): {}; friends' games do not see it ({})", a_local, name ? name : "", a_actor->race ? a_actor->race->GetFormID() : 0, a_why,
+			REX::INFO("Spawns: {:08X} '{}' (race {:08X}) is {}, but not shared (so far): {}; friends' games do not see it ({})", a_local, NpcNaming::LogName(a_actor), a_actor->race ? a_actor->race->GetFormID() : 0, a_why,
 				SpawnBook::BlockName(a_block), DescribeBase(a_actor));
 		}
 
@@ -1463,8 +1463,7 @@ namespace Spawns
 			++actorsRemoved;
 			OurActs::Note(local, OurActs::By::kEncounters, OurActs::Act::kRemoved);
 			if (actorsRemoved <= LOGGED) {
-				const auto name = a_actor->GetDisplayFullName();
-				REX::INFO("Encounters: {:08X} '{}', {}an actor of our stopped {:08X} '{}', is removed{}", local, name ? name : "", a_actor->IsDead(false) ? "the corpse of " : "", a_quest, QuestName(a_quest),
+				REX::INFO("Encounters: {:08X} '{}', {}an actor of our stopped {:08X} '{}', is removed{}", local, NpcNaming::LogName(a_actor), a_actor->IsDead(false) ? "the corpse of " : "", a_quest, QuestName(a_quest),
 					ours.Shares(local) ? "; its spawn is released as it goes" : "");
 			}
 		}
@@ -2466,6 +2465,11 @@ namespace Spawns
 			out.push_back(copy.local);
 		}
 		return out;
+	}
+
+	bool IsCompanionKind(RE::Actor* a_actor)
+	{
+		return a_actor && MadeCompanions::Is(MadeFactsOf(a_actor, nullptr));
 	}
 
 	void OnPlayerHitBy(std::uint32_t a_local)

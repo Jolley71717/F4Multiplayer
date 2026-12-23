@@ -1,6 +1,7 @@
 #include "game/Rolls.h"
 #include "game/ConsoleQueue.h"
 #include "game/LeveledEntries.h"
+#include "game/NpcNaming.h"
 #include "game/SaveGuard.h"
 
 #include "MainThread.h"
@@ -521,7 +522,7 @@ namespace Rolls
 					return commands;
 				}
 			}
-			const auto before = NameOf(a_actor) + ", " + ToughnessOf(a_actor);
+			const auto before = NpcNaming::LogName(a_actor) + ", " + ToughnessOf(a_actor);
 			// The roll is kept on the reference (a save of ours keeps theirs). The engine puts the actor's NPC together
 			// from it when the actor loads: on the rig, ghouls written so were the owner's roll (name, damage resistance)
 			// once their cell loaded again. The NPC already made is not put together again in place: neither

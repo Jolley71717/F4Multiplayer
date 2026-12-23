@@ -1,0 +1,119 @@
+# robot-names.plan: the name a player gives a robot at Automatron's robot workbench is shown in the friend's game. Run on
+# the PC that hosts the rig, with the build's own run or pull request:
+#     bash tools/rig/runplan.sh robot-names --pr <n>
+# Asserted, each on what the game itself shows (GetDisplayFullName, the activation text's reader): the host's robot named,
+# renamed and its name taken off; the friend renaming its copy, undone; the friend's own robot for the host; a friend who
+# joins late; and the friend's own robot after a save and a load.
+# Set-up by console or the dev channel, said so: each robot is placeatme of 01001EED, the base the workbench's recipe makes,
+# recruited with FollowersScript.SetCompanion. The workbench's name window is not driven: dev npcname makes the call that
+# window makes (ExtraDataList::SetOverrideName). The window itself, the HUD's health bar over a hurt robot and the compass
+# are for a person to look at.
+# Only the friend's game saves (a throwaway save in the VM).
+
+title  NpcSync: a robot's name shows in the friends' games
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'NpcSync: .* (name of|no name of)'
+
+# ---- 1. the host's robot, named -----------------------------------------------------------------------------------------------
+step named
+need vm 'net status' 'status=joined' rejoin
+dc host console 'player.placeatme 01001EED 1' -- set-up: a robot as the workbench makes it
+until host 'actors 4000' '[0-9A-F]{8} [^;]*.Automatron.' 10
+wait 1
+enduntil
+set H host 'actors 4000' '([0-9A-F]{8}) [^;]*.Automatron.'
+dc host console 'cqf Followers "FollowersScript.SetCompanion" $H 1 1 1' -- set-up: recruited
+waitfor host 'Spawns: sharing $H \(base [0-9A-F]{8}\) as FF[0-9A-F]{6}' 30
+log HS host 'Spawns: sharing $H \(base [0-9A-F]{8}\) as (FF[0-9A-F]{6})'
+until vm 'gap $HS 0 0' 'a=[0-9A-F]{8}' 15 -- the friend's game has a copy of it
+wait 2
+enduntil
+set HC vm 'gap $HS 0 0' 'a=([0-9A-F]{8})'
+dc vm npcname $HC
+expect reply 'named=false' -- before: the copy shows its record's name
+dc host npcname $H Rusty Bolt
+expect reply 'named=true shown=.Rusty Bolt.' -- the host's robot is named (the window's own call)
+waitfor vm 'NpcSync: $HS has a name of 10 characters in the session: shown here' 15
+dc vm npcname $HC
+expect reply 'named=true shown=.Rusty Bolt.' -- the friend's copy shows the name
+dc vm activatetext $HC
+expect reply '.' -- watched: the activation text over the copy
+
+# ---- 2. renamed, its name taken off, and the friend's rename of its copy undone -------------------------------------------------
+step renamed
+dc host npcname $H Sprocket
+waitfor vm 'NpcSync: $HS has a name of 8 characters in the session: shown here' 15
+dc vm npcname $HC
+expect reply 'named=true shown=.Sprocket.' -- the new name
+dc vm npcname $HC Not Mine
+waitfor vm 'NpcSync: $HS has a name of 8 characters in the session: shown here' 15
+dc vm npcname $HC
+expect reply 'named=true shown=.Sprocket.' -- the friend renamed its copy: the owner's name is back
+dc host npcname $H
+expect reply 'named=true shown=.Sprocket.' -- and the owner's robot kept it
+dc host npcname $H -
+waitfor vm 'NpcSync: $HS has no name of a player.s in the session: ours is taken off' 15
+dc vm npcname $HC
+expect reply 'named=false' -- the name taken off
+dc host npcname $H <b>$9Gear</b>
+wait 4
+dc vm npcname $HC
+expect reply 'named=true shown=.[^<>$]*9Gear' -- markup and a translation key don't reach the friend
+
+# ---- 3. the friend's own robot, for the host -------------------------------------------------------------------------------------
+step friends-robot
+dc host npcname $H Sprocket
+dc vm console 'player.placeatme 01001EED 1' -- set-up: the friend's robot
+until vm 'actors 4000' '[0-9A-F]{8} [^;]*.Automatron.' 10
+wait 1
+enduntil
+set V vm 'actors 4000' '([0-9A-F]{8}) [^;]*.Automatron.'
+dc vm console 'cqf Followers "FollowersScript.SetCompanion" $V 1 1 1' -- set-up: recruited
+waitfor vm 'Spawns: sharing $V \(base [0-9A-F]{8}\) as FF[0-9A-F]{6}' 30
+log VS vm 'Spawns: sharing $V \(base [0-9A-F]{8}\) as (FF[0-9A-F]{6})'
+until host 'gap $VS 0 0' 'a=[0-9A-F]{8}' 15 -- the host's game has a copy of it
+wait 2
+enduntil
+dc vm npcname $V Clank
+waitfor host 'NpcSync: $VS has a name of 5 characters in the session: shown here' 15
+set VC host 'gap $VS 0 0' 'a=([0-9A-F]{8})'
+dc host npcname $VC
+expect reply 'named=true shown=.Clank.' -- the host's copy shows the friend's name for it
+
+# ---- 4. the friend saves, leaves, loads and joins late: its own robot kept its name, and the host's is told again -------------
+step late-and-loaded
+dc vm console save F4MPRigRobotName -- a throwaway save
+wait 8
+dc vm net leave
+wait 6
+load vm F4MPRigRobotName
+dc vm npcname $V
+expect reply 'named=true shown=.Clank.' -- the friend's robot came through the save with its name
+need vm 'net status' 'status=joined' rejoin
+until vm 'gap $HS 0 0' 'a=[0-9A-F]{8}' 15 -- the late friend's new copy of the host's robot
+wait 2
+enduntil
+set HC2 vm 'gap $HS 0 0' 'a=([0-9A-F]{8})'
+until vm 'npcname $HC2' 'shown=.Sprocket.' 15
+wait 1
+enduntil
+dc vm npcname $HC2
+expect reply 'named=true shown=.Sprocket.' -- the late friend sees the host's name
+waitfor vm 'Spawns: sharing $V \(base [0-9A-F]{8}\) as FF[0-9A-F]{6}' 60
+log VS2 vm 'Spawns: sharing $V \(base [0-9A-F]{8}\) as (FF[0-9A-F]{6})'
+until host 'gap $VS2 0 0' 'a=[0-9A-F]{8}' 15
+wait 2
+enduntil
+set VC2 host 'gap $VS2 0 0' 'a=([0-9A-F]{8})'
+until host 'npcname $VC2' 'shown=.Clank.' 15
+wait 1
+enduntil
+dc host npcname $VC2
+expect reply 'named=true shown=.Clank.' -- the host sees the loaded robot's name again
+
+final
+expect both none '(Rusty Bolt|Sprocket|Clank|Not Mine)' -- no name typed is in a log
+report host 'NpcSync: .* has a name of'
+report vm 'NpcSync: .* has a name of'

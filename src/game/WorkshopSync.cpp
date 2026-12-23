@@ -56,6 +56,7 @@
 #include "game/GameStop.h"
 #include "game/Gifts.h"
 #include "game/Hud.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
@@ -10498,9 +10499,8 @@ namespace WorkshopSync
 					case PutAway::SettlerDo::kPutAway:
 						DisableOurSettler(*actor);
 						if (++settlersPutAway <= 16) {
-							const auto name = actor->GetDisplayFullName();
 							REX::INFO("WorkshopSync: our settler {:08X} '{}' (base {:08X}) at workbench {:08X} is put away for the session: the host's settlement stands here, with the host's settlers",
-								id, name ? name : "", BaseIdOf(*actor), bench);
+								id, NpcNaming::LogName(actor), BaseIdOf(*actor), bench);
 						}
 						break;
 					case PutAway::SettlerDo::kAgain:

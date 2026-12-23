@@ -216,6 +216,8 @@ namespace Protocol
 	// BuiltContents). The session file has those pieces' contents (layout 50).
 	// 0.35.0: the stories of quest mods (common/StoryWire.h): the host's plan of them (221, 222) and a move one of their
 	// scenes or lines makes (223, 224). New message ids only, no welcome bytes, no session layout change.
+	// 0.36.0: the name a player gave an NPC of theirs, a robot named at the robot workbench (kReportNpcName 232, kNpcName
+	// 233, NpcName). New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -379,7 +381,8 @@ namespace Protocol
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
 	//   229, 230  the vertibird ride
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
-	//   232       the next free value. The type is one byte, so 255 is the last.
+	//   232, 233  the name a player gave an NPC (kReportNpcName, kNpcName)
+	//   234       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -468,6 +471,7 @@ namespace Protocol
 		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
+		kReportNpcName = 232,     // the name a player gave an NPC the sender's game runs, or their companion, as it is now (NpcName; 0.36.0)
 
 		// server -> client
 		kWelcome = 101,
@@ -564,6 +568,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kNpcName = 233,           // the name the session has for an NPC, cleaned (NpcName, with whose game said it; 0.36.0); empty: none
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2420,6 +2425,24 @@ namespace Protocol
 		std::vector<ItemCount>     counts;
 
 		bool operator==(const NpcEquipment&) const = default;
+	};
+
+	// A name on the wire, in bytes of UTF-8. What may be in it, and how many characters: NpcNames::Clean (common/NpcNames.h).
+	inline constexpr std::size_t MAX_NPC_NAME_LENGTH = 128;
+
+	// The name a player gave an NPC (0.36.0): a robot at Automatron's robot workbench, or a companion of a mod that lets them
+	// be named. The game keeps it on the reference, which no friend's game reads. refId: a plugin's NPC or a spawn. name:
+	// empty when it has none (any more). changed (client -> server only): the sender's game saw it change while it looked,
+	// so it is its player's doing and replaces the session's. playerId is ignored client -> server. The text is one another
+	// player typed: the server takes it only as whole UTF-8 and cleans it, a game cleans it again, and neither logs it.
+	struct NpcName
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t refId = 0;
+		bool          changed = false;
+		std::string   name;
+
+		bool operator==(const NpcName&) const = default;
 	};
 
 	// Mods on one NPC's own reference: a robot has a few attach points (torso, head, two arms, legs, armor and paint on
@@ -6187,6 +6210,33 @@ namespace Protocol
 		for (float& v : msg.weight) {
 			v = std::clamp(v, 0.0f, 1.0f);
 		}
+		return msg;
+	}
+
+	// kReportNpcName or kNpcName.
+	inline std::vector<std::uint8_t> Encode(const NpcName& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U8(a_msg.changed ? 1 : 0);
+		w.Str(a_msg.name, MAX_NPC_NAME_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<NpcName> DecodeNpcName(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcName msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		const auto changed = r.U8();
+		msg.name = r.Str(MAX_NPC_NAME_LENGTH);
+		if (!r.Ok() || !r.AtEnd() || changed > 1 || !IsActorRef(msg.refId)) {
+			return std::nullopt;
+		}
+		msg.changed = changed != 0;
 		return msg;
 	}
 
