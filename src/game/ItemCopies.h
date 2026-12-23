@@ -5,7 +5,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <vector>
 
 // Copies of an item another game has, made in ours: with its mods (its instance), its count, condition and name, as a
 // dropped item's copy is (Drops) and a lent frame's pieces are (FrameLoans). And the other way: an item of ours as the
@@ -26,6 +28,19 @@ namespace ItemCopies
 	// Whether our game can make that very item: its base is an inventory item here (InventoryObject) and every mod on it
 	// is here.
 	[[nodiscard]] bool Placeable(const Protocol::DroppedItem& a_item);
+
+	// A copy's instance extra with those of the mods that are here, and the instance data the engine makes of it. Applied
+	// with the engine's own TESBoundObject::ApplyMods (+457420, ID 2198325), as the engine does for an extra that has mods,
+	// whether it names a template combination or not (+24A680, ID 2189042). CommonLibF4's CreateBaseInstanceData asks for
+	// one, and so lost the mods of every piece whose record has no object template once its owner had loaded a save.
+	// No instance when none of the mods is here.
+	struct Built
+	{
+		std::unique_ptr<RE::BGSObjectInstanceExtra> instance;
+		RE::BSTSmartPointer<RE::TBO_InstanceData>   data;
+		std::size_t                                 attached = 0;  // how many of the mods went on
+	};
+	[[nodiscard]] Built BuildWith(const RE::TESBoundObject& a_object, std::uint16_t a_templateIndex, const std::vector<Protocol::ItemMod>& a_mods);
 
 	// The extra data our copy is made with: the item's instance (its mods, as Equipment::Give builds a stand-in's), its
 	// count, condition and name.

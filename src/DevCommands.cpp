@@ -2033,6 +2033,18 @@ namespace DevCommands
 			return out + " held:" + Equipment::DescribeHeld(actor) + " hands:" + Equipment::DescribeHands(actor);
 		}
 
+		// biped [refHex]: which worn piece and addon hold each armor slot of an actor's body (default: the player), with a model
+		// or not, and the slots more than one piece wants. The same on a friend's stand-in as on the friend.
+		std::string Biped(std::string_view a_args)
+		{
+			RE::Actor* actor = RE::PlayerCharacter::GetSingleton();
+			if (!a_args.empty()) {
+				const auto id = ParseHex(a_args);
+				actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
+			}
+			return actor ? Equipment::DescribeBiped(actor) : "error: no such actor";
+		}
+
 		// inventory [refHex]: what an actor (default: the player) carries and wears, read only: stack and item counts, a
 		// checksum of every stack, the Pip-Boy (and whether it is worn), the caps, and the equipped armor and weapons.
 		// Taken before and after a friend joins, the two must match.
@@ -6488,6 +6500,7 @@ namespace DevCommands
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },
 			Entry{ "equipped", Equipped },
+			Entry{ "biped", Biped },
 			Entry{ "inventory", Inventory },
 			Entry{ "contents", Contents },
 			Entry{ "drops", DropsList },

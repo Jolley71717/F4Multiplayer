@@ -852,8 +852,29 @@
   (`BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra`, useDefault): the console's `additem`
   rolled the object template for the receiver's level (a stock 10mm shown with a long barrel). A
   change of mods alone replaces the stand-in's copy (`StandInGear::ChooseCopy`), its old copies taken
-  out the same way, stack by stack, before the new one goes in. Items with neither
-  mods nor templates still go in by `additem`.
+  out the same way, stack by stack, before the new one goes in. Weapons with neither
+  mods nor templates still go in by `additem`. Armor never does, as `additem` lands a moment later and its place in the
+  inventory counts (below).
+  A copy's mods count whether or not it names a template combination. The engine applies them unless the extra has neither
+  mods nor an index (+24A680, ID 2189042), and a load of a save sets the index to FFFF on every piece whose record has no
+  object template (+24A240, ID 2189039). Until 0.35 a copy with FFFF was built without its mods, on stand-ins, dropped and
+  given items, lent frames, racks, companions and NPC copies: a modded piece without an object template (many a mod's
+  clothes) lost its mods in friends' games once its owner had loaded a save. All are now built in
+  `ItemCopies::BuildWith` with the engine's own `ApplyMods` (+457420, ID 2198325).
+- Order of the armor: two worn pieces can want the same biped slot for their models, as an addon (ARMA) may fill more slots
+  than its piece (ARMO) takes. The higher addon priority shows, and on equal priority the addon that was there first stays
+  (+3597E0, ID 2194347). The engine builds a body in the inventory's order (+51F690, ID 2201253), so the gear report
+  lists the items in that order (`Equipment::ReadInOrder`; it was sorted by form id), the server passes it on as it
+  is, and the stand-in is given and equipped them in it. Lists are compared as sets (`StandInGear::SameItems`). Another
+  order alone never dresses a stand-in again, as an inventory's order moves whenever anything in it is used up
+  (+34F170, ID 2194190). It is kept for the next dressing. A change is put on over what the stand-in wears, so it goes on
+  last. Where that would give a tied slot to another piece than the owner's order does (`BipedTies::OrderLost`, game-free),
+  the stand-in is emptied and dressed afresh for that change, its gun kept in its hand. That is at most once for each
+  change, and changes are at least a second apart. A friend on an older build of the same protocol sends a sorted list and
+  is dressed in that order, and sorts what we send. NPC reports stay sorted. Once a dressing has settled, the log says
+  which item and addon hold each tied slot, once for each outfit. Dev `biped [ref]` prints every slot, to compare a player with
+  their stand-in. Not yet proven in a game: that the owner's own body is redrawn in the inventory's order right after a
+  piece is put on, not only when it is built anew (tools/rig/plans/worn-order.plan compares both).
   An armor piece goes on without the enchantments (object effects) its copy's instance data lists, the ones its mods
   add, a legendary's or a mod's own; a gun goes on without those that act on whoever holds it (a constant effect on
   the wielder: Bloodied, Nocturnal, a recon scope's marking, a plugin's own), and keeps what lands on a hit or sets off

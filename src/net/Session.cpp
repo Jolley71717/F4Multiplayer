@@ -2194,7 +2194,7 @@ namespace Session
 			}
 			// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			Protocol::Equipment equipment{ 0, Equipment::Read(player), Equipment::ReadMods(player) };
+			Protocol::Equipment equipment{ 0, Equipment::ReadInOrder(player), Equipment::ReadMods(player) };
 			Equipment::AddEnteredPieces(player, equipment);
 			if (!sentEquipment || *sentEquipment != equipment) {
 				if (welcomed) {

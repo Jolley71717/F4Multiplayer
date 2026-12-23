@@ -3,12 +3,14 @@
 
 #include "MainThread.h"
 #include "Protocol.h"
+#include "game/BipedTies.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/GearPlan.h"
 #include "game/GearReport.h"
 #include "game/Hud.h"
 #include "game/InventoryStacks.h"
+#include "game/ItemCopies.h"
 #include "game/ItemWork.h"
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
@@ -457,6 +459,13 @@ namespace Equipment
 
 	std::vector<std::uint32_t> Read(RE::Actor* a_actor)
 	{
+		auto items = ReadInOrder(a_actor);
+		std::ranges::sort(items);
+		return items;
+	}
+
+	std::vector<std::uint32_t> ReadInOrder(RE::Actor* a_actor)
+	{
 		std::vector<std::uint32_t> items;
 		const auto list = a_actor ? a_actor->inventoryList : nullptr;
 		if (!list) {
@@ -491,14 +500,14 @@ namespace Equipment
 					}
 					continue;
 				}
-				items.push_back(object->GetFormID());
+				if (!std::ranges::contains(items, object->GetFormID())) {
+					items.push_back(object->GetFormID());
+				}
 			}
 		}
 		for (const auto& line : leftOut) {
 			REX::WARN("{}", line);
 		}
-		std::ranges::sort(items);
-		items.erase(std::unique(items.begin(), items.end()), items.end());
 		if (own) {
 			items = GearReport::HandsAsHeld(std::move(items), held, InHand);
 		}
@@ -947,26 +956,13 @@ namespace Equipment
 			} else if (form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO) {
 				object = form->As<RE::TESObjectARMO>();
 			}
-			// Built only with mods that went on and a template combination named: the engine makes instance data from
-			// nothing else (BGSObjectInstanceExtra::CreateBaseInstanceData), and an extra without either is let go before
-			// it is anywhere.
-			std::unique_ptr<RE::BGSObjectInstanceExtra> instance;
-			std::size_t                                 attached = 0;
+			// Built only with mods that went on (ItemCopies::BuildWith), whether or not they name a template combination.
+			ItemCopies::Built built;
 			if (const auto buildable = StandInGear::Buildable(a_mods, ModHere); buildable && object) {
-				instance.reset(new RE::BGSObjectInstanceExtra());
-				instance->itemIndex = buildable->templateIndex;
-				for (const auto& entry : buildable->mods) {
-					if (const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(entry.mod)) {
-						instance->AddMod(*mod, entry.index, entry.rank, false);
-						++attached;
-					}
-				}
-				if (attached == 0 || !instance->values || instance->itemIndex == StandInGear::NO_TEMPLATE) {
-					instance.reset();
-					attached = 0;
-				}
+				built = ItemCopies::BuildWith(*object, buildable->templateIndex, buildable->mods);
 			}
-			if (!object || (!instance && object->objectTemplate.items.empty() && a_outfit == 0 && !a_direct)) {
+			const auto attached = built.attached;
+			if (!object || (!built.instance && object->objectTemplate.items.empty() && a_outfit == 0 && !a_direct)) {
 				if (const auto record = object && standIn ? RecordEffectOf(*object) : nullptr; record && recordEffectSaid.Fresh(a_item)) {
 					REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} carries an effect of its own record ({:08X} '{}'), with no instance data on the copy: it may "
 							  "run here on the stand-in",
@@ -982,14 +978,12 @@ namespace Equipment
 			if (a_outfit != 0) {
 				extra->AddExtra(new RE::ExtraOutfitItem(a_outfit));  // the list owns it from here
 			}
-			if (StandInGear::IsPlain(a_mods) || (!instance && object->objectTemplate.items.empty())) {
+			if (StandInGear::IsPlain(a_mods) || (!built.instance && object->objectTemplate.items.empty())) {
 				// Theirs is a plain piece: given as it is, not with the default combination, which may be an armored one here.
 				// Or the item has no combinations at all (a raider's underwear, a hood): nothing to build.
-			} else if (instance) {
-				RE::BSTSmartPointer<RE::TBO_InstanceData> data;
-				instance->CreateBaseInstanceData(*object, data);
-				extra->AddExtra(instance.release());  // the list owns it from here
-				if (data) {
+			} else if (built.instance) {
+				extra->AddExtra(built.instance.release());  // the list owns it from here
+				if (const auto& data = built.data) {
 					hasData = true;
 					effectsOff = standIn ? LeaveOffEffects(*object, data.get(), shared) : 0;
 					extra->AddExtra(new RE::ExtraInstanceData(object, data));
@@ -1086,7 +1080,9 @@ namespace Equipment
 			}
 			// Given only when missing (or carrying other mods): every gear report used to add another copy.
 			if (copy != StandInGear::Copy::kKeep) {
-				Give(a_actor, a_item, theirs);
+				// Armor never by the console, which gives it a moment later: its place in the inventory is the owner's then,
+				// and that decides between pieces that want the same biped slot (BipedTies.h).
+				Give(a_actor, a_item, theirs, 0, form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO);
 			}
 			ClickWatch::Note(ClickRates::Source::kEquip);
 			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, a_item));
@@ -1906,6 +1902,203 @@ namespace Equipment
 		return true;
 	}
 
+	namespace
+	{
+		// The addon index an armor's instance data names, or its record's own (+4629D0, ID 2198529, is given the same).
+		std::uint16_t AddonIndexOf(const RE::TESObjectARMO& a_armor, const RE::TBO_InstanceData* a_data)
+		{
+			return a_data ? static_cast<const RE::TESObjectARMO::InstanceData*>(a_data)->index : a_armor.armorData.index;
+		}
+
+		// Whether an addon is made for a race, its own or one whose armor it wears (+45EF70, ID 2198456).
+		bool FitsRace(const RE::TESObjectARMA& a_addon, const RE::TESRace* a_race)
+		{
+			for (auto race = a_race; race; race = race->armorParentRace) {
+				if (a_addon.formRace == race) {
+					return true;
+				}
+				for (const RE::TESRace* other : a_addon.additionalRaces) {
+					if (other == race) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// An armor as the actor would draw it, with the addon index its copy names.
+		BipedTies::Piece PieceOf(const RE::Actor& a_actor, const RE::TESObjectARMO& a_armor, std::uint16_t a_index)
+		{
+			const auto       npc = a_actor.GetNPC();
+			const auto       sex = npc && npc->IsFemale() ? 1 : 0;
+			BipedTies::Piece piece{ a_armor.GetFormID(), a_armor.bipedModelData.bipedObjectSlots, {} };
+
+			std::vector<const RE::TESObjectARMA*> fitting;
+			std::vector<std::uint16_t>            indexes;
+			for (const auto& model : a_armor.modelArray) {
+				if (model.armorAddon && FitsRace(*model.armorAddon, a_actor.race)) {
+					fitting.push_back(model.armorAddon);
+					indexes.push_back(model.index);
+				}
+			}
+			const auto drawn = BipedTies::Drawn(indexes, a_index);
+			for (std::size_t i = 0; i < fitting.size(); ++i) {
+				if (drawn[i]) {
+					piece.addons.push_back({ fitting[i]->GetFormID(), fitting[i]->bipedModelData.bipedObjectSlots, static_cast<std::uint8_t>(fitting[i]->data.priorities[sex]) });
+				}
+			}
+			return piece;
+		}
+
+		// The armor an actor carries, in its inventory's order: each as it would draw it, and whether it wears it.
+		struct Carried
+		{
+			BipedTies::Piece piece;
+			bool             worn = false;
+		};
+
+		std::vector<Carried> CarriedArmor(const RE::Actor& a_actor)
+		{
+			std::vector<Carried> out;
+			const auto           list = a_actor.inventoryList;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				const auto armor = entry.object && entry.object->GetFormType() == RE::ENUM_FORM_ID::kARMO ? entry.object->As<RE::TESObjectARMO>() : nullptr;
+				if (!armor || entry.GetCount() == 0) {
+					continue;
+				}
+				const RE::BGSInventoryItem::Stack* copy = entry.stackData.get();
+				bool                               worn = false;
+				for (auto stack = entry.stackData.get(); stack && !worn; stack = stack->nextStack.get()) {
+					if (stack->IsEquipped()) {
+						copy = stack;
+						worn = true;
+					}
+				}
+				const auto extra = copy && copy->extra ? copy->extra->GetByType<RE::ExtraInstanceData>() : nullptr;
+				out.push_back({ PieceOf(a_actor, *armor, AddonIndexOf(*armor, extra ? extra->data.get() : nullptr)), worn });
+			}
+			return out;
+		}
+
+		std::vector<BipedTies::Piece> WornPieces(const RE::Actor& a_actor)
+		{
+			std::vector<BipedTies::Piece> out;
+			for (auto& carried : CarriedArmor(a_actor)) {
+				if (carried.worn) {
+					out.push_back(std::move(carried.piece));
+				}
+			}
+			return out;
+		}
+
+		// The worn piece an addon in the biped is of, 0 when none (the naked skin).
+		std::uint32_t ItemOfAddon(const std::vector<BipedTies::Piece>& a_pieces, std::uint32_t a_addon)
+		{
+			const auto it = std::ranges::find_if(a_pieces, [&](const BipedTies::Piece& a_piece) { return std::ranges::contains(a_piece.addons, a_addon, &BipedTies::Addon::id); });
+			return it != a_pieces.end() ? it->item : 0;
+		}
+	}
+
+	bool OrderLost(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		std::vector<std::uint32_t>    wanted, worn, carried, replaced;
+		std::vector<BipedTies::Piece> pieces;
+		const auto                    has = CarriedArmor(*a_actor);
+		for (const auto& entry : has) {
+			carried.push_back(entry.piece.item);
+			if (entry.worn) {
+				worn.push_back(entry.piece.item);
+			}
+		}
+		for (const auto item : a_items) {
+			const auto armor = RE::TESForm::GetFormByID<RE::TESObjectARMO>(item);
+			if (!armor) {
+				continue;
+			}
+			wanted.push_back(item);
+			// As PutOn chooses its copy.
+			const auto theirs = StandInGear::ModsOf(a_mods, item);
+			const auto buildable = StandInGear::Buildable(theirs, ModHere);
+			const bool plain = StandInGear::IsPlain(theirs);
+			const auto copy = StandInGear::ChooseCopy(buildable ? &*buildable : nullptr, CarriedMods(a_actor, item), plain);
+			const auto held = std::ranges::find_if(has, [&](const Carried& a_entry) { return a_entry.piece.item == item; });
+			if (copy == StandInGear::Copy::kKeep && held != has.end()) {
+				pieces.push_back(held->piece);
+				continue;
+			}
+			if (copy == StandInGear::Copy::kReplace) {
+				replaced.push_back(item);
+			}
+			// The index of the copy Give would make.
+			auto index = armor->armorData.index;
+			if (buildable) {
+				index = AddonIndexOf(*armor, ItemCopies::BuildWith(*armor, buildable->templateIndex, buildable->mods).data.get());
+			} else if (!plain && !armor->objectTemplate.items.empty()) {
+				RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
+				RE::BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra(*armor, *extra, nullptr, true);
+				const auto made = extra->GetByType<RE::ExtraInstanceData>();
+				index = AddonIndexOf(*armor, made ? made->data.get() : nullptr);
+			}
+			pieces.push_back(PieceOf(*a_actor, *armor, index));
+		}
+		for (const auto& entry : has) {
+			if (entry.worn && !std::ranges::contains(wanted, entry.piece.item)) {
+				pieces.push_back(entry.piece);
+			}
+		}
+		return BipedTies::OrderLost(wanted, pieces, worn, std::move(carried), replaced);
+	}
+
+	std::string DescribeTies(RE::Actor* a_actor)
+	{
+		const auto biped = a_actor ? a_actor->biped.get() : nullptr;
+		if (!biped) {
+			return {};
+		}
+		const auto  pieces = WornPieces(*a_actor);
+		std::string out;
+		for (const auto& tie : BipedTies::Find(pieces)) {
+			const auto addon = biped->object[tie.slot - BipedTies::FIRST_SLOT].armorAddon;
+			const auto id = addon ? addon->GetFormID() : 0;
+			out += std::format("{}slot {} held by {:08X}/{:08X}, wanted by", out.empty() ? "" : "; ", tie.slot, ItemOfAddon(pieces, id), id);
+			for (const auto& claim : tie.claims) {
+				out += std::format(" {:08X}/{:08X}", claim.item, claim.addon);
+			}
+		}
+		return out;
+	}
+
+	std::string DescribeBiped(RE::Actor* a_actor)
+	{
+		const auto biped = a_actor ? a_actor->biped.get() : nullptr;
+		if (!biped) {
+			return "error: no biped";
+		}
+		const auto  pieces = WornPieces(*a_actor);
+		std::string out = "order=";
+		for (const auto& piece : pieces) {
+			out += std::format("{}{:08X}", &piece == &pieces.front() ? "" : ",", piece.item);
+		}
+		out += " slots:";
+		for (std::size_t i = 0; i < BipedTies::SLOTS; ++i) {
+			const auto& slot = biped->object[i];
+			if (!slot.armorAddon && !slot.parent.object && !slot.part) {
+				continue;
+			}
+			const auto addon = slot.armorAddon ? slot.armorAddon->GetFormID() : 0;
+			out += std::format(" {}={:08X}/{:08X}/{}", BipedTies::FIRST_SLOT + static_cast<int>(i), ItemOfAddon(pieces, addon), addon, slot.part ? "model" : "none");
+		}
+		const auto ties = DescribeTies(a_actor);
+		return out + " ties: " + (ties.empty() ? "none" : ties);
+	}
+
 	void SendLoaded(RE::Actor* a_actor)
 	{
 		if (!a_actor) {
@@ -2158,7 +2351,6 @@ namespace Equipment
 				a_gear.mods.push_back(*mods);
 			}
 		}
-		std::ranges::sort(a_gear.items);
 	}
 
 	namespace
@@ -2585,7 +2777,7 @@ namespace Equipment
 				tookAway |= PutOn(a_puppet, item, a_mods, true);
 				continue;
 			}
-			Give(a_puppet, item, StandInGear::ModsOf(a_mods, item));
+			Give(a_puppet, item, StandInGear::ModsOf(a_mods, item), 0, form->GetFormType() == RE::ENUM_FORM_ID::kARMO);  // armor as in PutOn, in their order
 			ClickWatch::Note(ClickRates::Source::kEquip);
 			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, item));
 		}

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <memory>
 
 namespace ItemCopies
 {
@@ -55,6 +54,24 @@ namespace ItemCopies
 		return InventoryObject(a_item.base) && std::ranges::all_of(a_item.mods, [](const Protocol::ItemMod& a_mod) { return ModHere(a_mod.mod); });
 	}
 
+	Built BuildWith(const RE::TESBoundObject& a_object, std::uint16_t a_templateIndex, const std::vector<Protocol::ItemMod>& a_mods)
+	{
+		Built built;
+		built.instance.reset(new RE::BGSObjectInstanceExtra());
+		built.instance->itemIndex = a_templateIndex;
+		for (const auto& entry : a_mods) {
+			if (const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(entry.mod)) {
+				built.instance->AddMod(*mod, entry.index, entry.rank, false);
+				++built.attached;
+			}
+		}
+		if (built.attached == 0 || !built.instance->values) {
+			return {};
+		}
+		a_object.ApplyMods(built.data, built.instance.get());
+		return built;
+	}
+
 	RE::BSTSmartPointer<RE::ExtraDataList> ExtraFor(const Protocol::DroppedItem& a_item, RE::TESBoundObject* a_object)
 	{
 		RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
@@ -64,20 +81,12 @@ namespace ItemCopies
 			// A plain one (its owner's had no mods): its base's default combination, as Equipment::Give does, so the
 			// engine doesn't roll one for our level.
 			RE::BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra(*a_object, *extra, nullptr, true);
-		} else if (gear && a_item.templateIndex != StandInGear::NO_TEMPLATE) {
-			std::unique_ptr<RE::BGSObjectInstanceExtra> instance{ new RE::BGSObjectInstanceExtra() };
-			instance->itemIndex = a_item.templateIndex;
-			for (const auto& entry : a_item.mods) {
-				if (const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(entry.mod)) {
-					instance->AddMod(*mod, entry.index, entry.rank, false);
-				}
-			}
-			if (instance->values) {
-				RE::BSTSmartPointer<RE::TBO_InstanceData> data;
-				instance->CreateBaseInstanceData(*a_object, data);
-				extra->AddExtra(instance.release());  // the list owns it from here
-				if (data) {
-					extra->AddExtra(new RE::ExtraInstanceData(a_object, data));
+		} else if (gear) {
+			// With no template combination named too (StandInGear::NO_TEMPLATE): the mods count without one.
+			if (auto built = BuildWith(*a_object, a_item.templateIndex, a_item.mods); built.instance) {
+				extra->AddExtra(built.instance.release());  // the list owns it from here
+				if (built.data) {
+					extra->AddExtra(new RE::ExtraInstanceData(a_object, built.data));
 				}
 			}
 		}

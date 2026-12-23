@@ -140,6 +140,7 @@ namespace RemotePlayers
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
 			StandInLoaded::State loadTold;  // its dressings, and the last one the game's load event was sent again for
+			std::vector<std::uint32_t> tiesSaid;  // the armor whose contested biped slots were last logged, sorted
 			StateBuffer::Buffer  states;  // what they sent lately, and how far in the past it is drawn
 			FriendPlace::Track   place;   // their latest state named a place our game lacks: `states` is where they were, not where they are
 			RE::ObjectRefHandle  actor;
@@ -5220,7 +5221,11 @@ namespace RemotePlayers
 			const auto shown = [&] { return dress == ArmorFrames::Dress::kArmor ? Kept(Equipment::Read(actor), dress) : Equipment::Read(actor); };
 			const auto dressing = StandInGear::Dress(remote.gear, dress, !climbing && actor->Get3D() != nullptr && Equipment::ReadyForItems(actor, "stand-in dressing"), now, HandWeapon,
 				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Kept(a_worn, dress)), HandWeapon); });
-			switch (dressing.put) {
+			// A change is put on last, which gives a biped slot two pieces want equally to the wrong one when the owner's order
+			// says otherwise. Only then is it dressed afresh for a change. That is once for each change they report, so no more
+			// often than any change goes on, and its gun stays in its hand.
+			const auto put = dressing.put == StandInGear::Put::kWear && Equipment::OrderLost(actor, Outfit(remote, dress), remote.gear.mods) ? StandInGear::Put::kApply : dressing.put;
+			switch (put) {
 			case StandInGear::Put::kApply:
 				if (Equipment::Apply(actor, Outfit(remote, dress), remote.gear.mods)) {
 					StandInGear::TookAway(remote.gear, now);
@@ -5249,12 +5254,18 @@ namespace RemotePlayers
 					}
 				}
 				std::ranges::sort(armor);
-				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), dressing.put == StandInGear::Put::kApply);
+				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), put == StandInGear::Put::kApply);
 			}
 			if (StandInLoaded::Pending(remote.loadTold) &&
 				StandInLoaded::Due(remote.loadTold, actor->Get3D() != nullptr, Equipment::BipedHolds(actor, Outfit(remote, dress)), now)) {
 				Equipment::SendLoaded(actor);
 				++loadsTold;
+				if (remote.tiesSaid != remote.loadTold.armor) {
+					remote.tiesSaid = remote.loadTold.armor;
+					if (const auto ties = Equipment::DescribeTies(actor); !ties.empty()) {
+						REX::INFO("RemotePlayers: player {} stand-in {:08X} wears pieces that want the same biped slots (item/addon): {}", remote.id, actor->GetFormID(), ties);
+					}
+				}
 			}
 			gearChanges += dressing.change;
 			// Gear put on or taken off, a gun drawn again: what its tree becomes is not a rebuild of ours coming in (a swap of
