@@ -48,7 +48,7 @@ namespace TestServer
 		std::uint16_t  udpPort = 0;       // the server's real UDP transport (ENet), on 127.0.0.1
 		std::uint64_t  hostIdentity = 0;  // the options' (Server::Options::hostIdentity)
 
-		explicit Fixture(Server::Options a_options = {}) :
+		explicit Fixture(Server::Options a_options = {}, bool a_tellsFriends = true) :
 			hostIdentity(a_options.hostIdentity)
 		{
 			// The server also listens on UDP (this machine only). Test runs can overlap, so start
@@ -61,6 +61,7 @@ namespace TestServer
 			for (int attempt = 0; attempt < 50; ++attempt) {
 				auto transport = std::make_unique<FakeTransport>();
 				const auto raw = transport.get();
+				raw->SetTellsFriends(a_tellsFriends);
 				std::vector<std::unique_ptr<ServerTransport>> extra;
 				extra.push_back(std::move(transport));
 				a_options.port = port++;

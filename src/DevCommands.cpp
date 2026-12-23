@@ -5332,7 +5332,9 @@ namespace DevCommands
 			return Hotkeys::Describe();
 		}
 
-		// steam [invite | join <lobby or Steam ID> | friends | refresh | selftest send|recv]
+		// steam [invite | join <lobby or Steam ID> | friends | refresh | selftest send|recv | list on [name] | list off | search |
+		// found | joinfound <number>]: list: the game we host listed for anyone to find; search, then found: the listed games, by
+		// number; joinfound: joins one of them.
 		std::string SteamCommand(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -5354,10 +5356,35 @@ namespace DevCommands
 				Steam::Join(id);
 				return "ok";
 			}
+			if (args[0] == "list" && args.size() > 1 && (args[1] == "on" || args[1] == "off")) {
+				const auto name = args.size() > 2 ? std::string{ a_args.substr(static_cast<std::size_t>(args[2].data() - a_args.data())) } : std::string{};
+				const auto error = Session::SetListed(args[1] == "on", name);
+				return error.empty() ? "ok" : "error: " + error;
+			}
+			if (args[0] == "search") {
+				return Steam::Search() ? "searching; run `steam found` in a moment" : std::format("error: not now (wait {} ms)", Steam::SearchWait().count());
+			}
+			if (args[0] == "found") {
+				constexpr std::array STATES{ "none"sv, "searching"sv, "done"sv, "failed"sv };
+				const auto&          found = Steam::Found();
+				auto                 out = std::format("search={} games={}", STATES[static_cast<std::size_t>(found.state)], found.games.size());
+				for (std::size_t i = 0; i < found.games.size(); ++i) {
+					const auto& [id, game, standing] = found.games[i];
+					out += std::format(" | {}: '{}' {}/{} v{} protocol={} story={} mods={} password={} standing={}", i + 1, game.name, game.players, game.maxPlayers,
+						VersionCheck::Format(game.version), game.protocol, static_cast<int>(game.story), game.mods, game.password, static_cast<int>(standing));
+				}
+				return out;
+			}
+			if (args[0] == "joinfound" && args.size() > 1) {
+				std::size_t number = 0;
+				std::from_chars(args[1].data(), args[1].data() + args[1].size(), number);
+				const auto& games = Steam::Found().games;
+				return number >= 1 && number <= games.size() && Steam::JoinListed(games[number - 1].id) ? "ok" : "error: no such game, or it can't be joined now";
+			}
 			if (args[0] == "selftest" && args.size() > 1) {
 				return Steam::SelfTest(args[1] == "send");
 			}
-			return "error: usage: steam [invite | join <id> | friends | refresh | selftest send|recv]";
+			return "error: usage: steam [invite | join <id> | friends | refresh | selftest send|recv | list on [name] | list off | search | found | joinfound <number>]";
 		}
 
 		// mpmenu [open | close | panel | box | press <buttonIndex> | type <text> | mouse <x> <y> [click]]: the multiplayer menu, driven without the keyboard. type is for the password page. open is

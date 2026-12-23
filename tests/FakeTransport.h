@@ -6,6 +6,7 @@
 #include "Transport.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <format>
@@ -146,6 +147,7 @@ public:
 	void SetSource(PeerId a_peer, std::uint64_t a_source) { std::lock_guard lock{ mutex }; sources[a_peer] = a_source; }
 
 	// The transport vouches for a_peer as a friend of the host's (IsFriend; no by default).
+	void SetTellsFriends(bool a_tells) { tellsFriends = a_tells; }
 	void SetFriend(PeerId a_peer) { std::lock_guard lock{ mutex }; friends[a_peer] = true; }
 
 	// --- the server's side ---
@@ -217,6 +219,7 @@ public:
 		std::lock_guard lock{ mutex };
 		return friends.contains(a_peer);
 	}
+	[[nodiscard]] bool TellsFriends() const override { return tellsFriends; }
 
 private:
 	void Push(TransportEvent a_event)
@@ -236,4 +239,5 @@ private:
 	std::map<PeerId, std::uint64_t> identities;
 	std::map<PeerId, std::uint64_t> sources;
 	std::map<PeerId, bool>                  friends;
+	std::atomic<bool>                       tellsFriends{ true };
 };

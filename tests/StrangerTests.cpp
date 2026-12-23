@@ -593,6 +593,12 @@ TEST("listed game: listing changes as the game runs: who was in stays as they ar
 	CHECK(!LetIn(f, 4).rules.mayBuild);
 	f.server.SetListed(false);
 	REQUIRE(f.LoggedSoon("no longer listed"));
+	Knock(f, 8, 0xCC01, "Latecomer", 80);  // found it while it was listed, and asks only now
+	CHECK(Got(f, 8, MT::kJoinWait));
+	CHECK(!Welcomed(f, 8));
+	Leave(f, 8);
+	JoinFriend(f, 9);
+	Leave(f, 9);
 	Leave(f, 4);
 	Knock(f, 5, ACCOUNT_A, "New name", 77);
 	const auto still = Welcomed(f, 5);
@@ -602,6 +608,59 @@ TEST("listed game: listing changes as the game runs: who was in stays as they ar
 	Leave(f, 5);
 	Knock(f, 6, ACCOUNT_A, "Newer name", 78);
 	CHECK(Refusal(f, 6) == Protocol::REJECT_JOIN_REFUSED);
+}
+
+TEST("listed game: a game can't be listed where no connection tells the host's friends from strangers")
+{
+	Fixture f{ Listed(), false };  // from the start...
+	JoinHost(f);
+	CHECK(f.Logged("can't be listed"));
+	CHECK(!f.server.Listed());
+	Knock(f, 2, ACCOUNT_A);
+	CHECK(Welcomed(f, 2));  // an ordinary game, as before
+	f.server.SetListed(true);  // ...or as it runs
+	const auto deadline = std::chrono::steady_clock::now() + 30s;
+	while (f.LoggedTimes("can't be listed") < 2 && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(5ms);
+	}
+	CHECK(f.LoggedTimes("can't be listed") == 2);
+	CHECK(!f.server.Listed());
+}
+
+TEST("listed game: the server says the game may be shown only while strangers are asked about, and not from the moment it is to end")
+{
+	Fixture f{ Listed(false) };
+	CHECK(!f.server.Listed());
+	f.server.SetListed(true);
+	REQUIRE(f.LoggedSoon("listed for anyone to find"));
+	const auto deadline = std::chrono::steady_clock::now() + 30s;
+	while (!f.server.Listed() && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(5ms);
+	}
+	CHECK(f.server.Listed());
+	f.server.SetListed(false);
+	CHECK(!f.server.Listed());
+
+	Fixture stopped{ Listed() };
+	CHECK(stopped.server.Listed());
+	stopped.server.Stop();
+	CHECK(!stopped.server.Listed());
+}
+
+TEST("listed game: one account's connections are limited after the listing has ended too")
+{
+	Fixture f{ Listed() };
+	JoinHost(f);
+	f.server.SetListed(false);
+	REQUIRE(f.LoggedSoon("no longer listed"));
+	for (const PeerId peer : { 2, 3, 4 }) {
+		f.fake->SetIdentity(peer, ACCOUNT_A);
+		f.fake->Connect(peer);
+	}
+	REQUIRE(f.fake->Settle());
+	CHECK(!f.fake->Disconnected(2));
+	CHECK(!f.fake->Disconnected(3));
+	CHECK(f.fake->Disconnected(4));
 }
 
 TEST("listed game: a locked session takes no stranger, nor asks the host")

@@ -62,8 +62,8 @@
   joiner by address also bans their address for the server's run (sources are salted per run), since their game picks
   its own identity. A joiner other than the host's game adds at most 64 new plugins to a session's plugin table that has
   some already.
-  A host will be able to list their game for anyone to find (`Server::Options::listed`, `Server::SetListed`; nothing turns it
-  on yet). See "Listed games" below for what then changes.
+  A host will be able to list their game for anyone to find (`Server::Options::listed`, `Session::SetListed`; so far only the
+  dev channel's `steam list on` does). See "Listed games" below for what then changes.
   Connections that don't say Hello within 5 s are dropped. Each player has rate budgets (60 states/s,
   60 NPC state batches/s, 500 events/s).
   What a player may cost the others over a whole run is kept apart from their connection, by Steam ID
@@ -738,8 +738,9 @@
 
 ## Listed games (common/SessionListing.h, common/StrangerBook.h; for 0.36.0)
 
-A host can list their game so that anyone may find it and ask to join. So far there are the rules and the server's side:
-no search, no menu, no Steam call, and nothing that turns it on.
+A host can list their game so that anyone may find it and ask to join. So far there are the rules, the server's side, the
+Steam lobby and the search: no menu and no setting, only the dev channel's `steam list on [name]`, `steam list off`,
+`steam search`, `steam found` and `steam joinfound <number>`.
 
 **What a listing says.** Short texts under short keys, for a Steam lobby's data: the session's name, players and most
 players, the mod's version and protocol number, the main story in five steps, whether other mods are in use, whether there
@@ -753,7 +754,22 @@ asked every 5 s, ten times in 5 minutes.
 **Who is a stranger.** While the game is listed, whoever the transport doesn't call a friend of the host's
 (`ServerTransport::IsFriend`; no unless a transport says yes, so joiners by address are strangers too), and who wasn't in
 this run before under the account and address they come by now. A stranger stays one for the run, also when the game is no
-longer listed. A game that was never listed has none, and nothing changes for it.
+longer listed, and whoever comes after that is still asked about: they may have found it while it was. A game that was
+never listed has none, and nothing changes for it. A server none of whose transports can tell friends apart
+(`TellsFriends`) refuses to be listed. Over Steam the main thread looks up the relationship before it accepts a connection
+and every 5 s after (`FriendBook`), and the server's thread reads it; an account not looked up is no friend.
+
+**The lobby (steam/LobbyRules.h, steam/Steam.cpp).** `Session::ShowListing` gives Steam the listing's texts only while the server
+says it asks about strangers (`Server::Listed`) and the session isn't locked. `LobbyRules::Publisher` then writes them, and makes
+the lobby public after that; when it ends, the lobby is for friends only first and the texts go after. A change is written every
+5 s at most, closing waits for nothing. A public lobby has room for 250, as nobody can be sent out of one and strangers would
+fill it. Friends' and strangers' connections are counted apart, so that strangers can't take the friends'.
+Whoever joins the lobby sees the host's Steam account as its owner: the listing doesn't say who hosts, joining does.
+
+**Addresses.** Steam may tell two players' addresses to each other for a direct link. From `Steam::AllowListing` until hosting ends,
+every new connection of the host's goes through Valve's relays only (ICE off, `k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable`),
+and so does that of a player who joins a listed game, or any lobby whose owner is no friend of theirs. A Steam library that can't
+do that lists nothing and finds nothing.
 
 **Getting in.** A stranger waits for the host's *Let in* or *Turn away* whatever `approveJoins` says, after the version, the
 bans, the lock and the password. With the host's game away they are refused, and with no room left the host isn't asked.
@@ -773,7 +789,7 @@ Their own game is told with the welcome (`SessionRules::mayBuild`, a byte of its
 it is, whoever's save owns the settlement, with a notice why: a refused piece would otherwise stay in their game as their
 own, paid for and seen by nobody else. E at the host's workbench and the workshop key are refused before anything opens (the
 key without a word: its search runs as it goes down, which may be a tap for the camera only); at a workbench their own save
-owns, E opens workshop mode the engine's way and it is closed again at once (`Workshop::RequestExitWorkshop`). None of the game's side has run in a game yet.
+owns, E opens workshop mode the engine's way and it is closed again at once (`Workshop::RequestExitWorkshop`). None of the game's side, nor the lobby, the search and the relays, has run in a game yet.
 
 ## Findings (reverse engineering, runtime 1.11.240)
 

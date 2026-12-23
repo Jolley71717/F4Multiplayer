@@ -58,6 +58,9 @@ namespace Session
 	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
 	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
 	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
+	// The game we host is listed for anyone to find (a_name: the session's name in the list, "" = the usual one), or no longer.
+	// Strangers are asked about from then on until hosting stops. Never kept past this hosting. Returns "" or why not.
+	[[nodiscard]] std::string SetListed(bool a_on, std::string a_name = {});
 	// Leaves the session we joined (and its Steam lobby) and stops reconnecting.
 	void Leave();
 	// Dev only (`net drop`): as the link to the server dropping: the session ends here and the connection is tried again

@@ -107,6 +107,20 @@ namespace SteamApi
 			api.GetFriendCount = nullptr;  // the menu checks this one
 		}
 
+		const bool listing = Resolve(module, "SteamAPI_ISteamMatchmaking_RequestLobbyList", api.RequestLobbyList) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter", api.AddRequestLobbyListStringFilter) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter", api.AddRequestLobbyListDistanceFilter) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter", api.AddRequestLobbyListResultCountFilter) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_GetLobbyByIndex", api.GetLobbyByIndex) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_SetLobbyType", api.SetLobbyType) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_SetLobbyMemberLimit", api.SetLobbyMemberLimit) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_DeleteLobbyData", api.DeleteLobbyData) &&
+		                     Resolve(module, "SteamAPI_ISteamNetworkingUtils_SetConfigValue", api.SetConfigValue) &&
+		                     Resolve(module, "SteamAPI_RegisterCallResult", api.RegisterCallResult);
+		if (!listing) {
+			api.RequestLobbyList = nullptr;  // Steam::CanList checks this one
+		}
+
 		Accessor userStats{};
 		const bool achievements = Resolve(module, "SteamAPI_SteamUserStats_v012", userStats) &&
 		                          Resolve(module, "SteamAPI_ISteamUserStats_GetAchievementAndUnlockTime", api.GetAchievementAndUnlockTime);

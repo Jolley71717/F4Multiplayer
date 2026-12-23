@@ -2,6 +2,7 @@
 
 #include "Transport.h"
 #include "net/ClientConnection.h"
+#include "steam/LobbyRules.h"
 #include "steam/SteamApi.h"
 
 // Steam networking (ISteamNetworkingMessages): players address each other by Steam ID and traffic
@@ -25,7 +26,8 @@ namespace SteamTransport
 class SteamServerTransport final : public ServerTransport
 {
 public:
-	explicit SteamServerTransport(std::size_t a_maxPeers);
+	// a_friends: who is a friend of the host's (Steam::Friends), kept by the main thread for as long as the game runs.
+	SteamServerTransport(std::size_t a_maxPlayers, const FriendBook& a_friends);
 	~SteamServerTransport() override;
 
 	void Poll(std::vector<TransportEvent>& a_out, int a_waitMs) override;
@@ -34,6 +36,8 @@ public:
 	void Close() override;
 	[[nodiscard]] std::string Describe(PeerId a_peer) const override;
 	[[nodiscard]] std::uint64_t Identity(PeerId a_peer) const override;
+	[[nodiscard]] bool IsFriend(PeerId a_peer) const override;
+	[[nodiscard]] bool TellsFriends() const override { return true; }
 
 private:
 	using Clock = std::chrono::steady_clock;
@@ -45,12 +49,14 @@ private:
 		Clock::time_point nextKeepAlive;
 		bool              closing = false;
 		Clock::time_point closeAt;
+		bool              cameAsFriend = false;  // which of the two kinds of connection it takes (LobbyRules::TakesConnection)
 	};
 
 	void Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out);
 	void Forget(std::unordered_map<PeerId, Peer>::iterator a_it);
 
-	std::size_t                                    maxPeers;
+	std::size_t                                    maxPlayers;
+	const FriendBook&                              friends;
 	PeerId                                         nextId = 1;
 	std::unordered_map<PeerId, Peer>               peers;
 	std::unordered_map<SteamApi::SteamId, PeerId>  ids;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SessionListing.h"
+#include "steam/LobbyRules.h"
 #include "steam/SteamApi.h"
 
 // Steam lobbies, invites and "Join Game", on top of the game's own Steam connection.
@@ -27,6 +29,36 @@ namespace Steam
 	// list, and accepts connections from its members and from Steam friends.
 	void StartHosting(std::size_t a_maxPlayers);
 	void StopHosting();
+
+	// Who of those who connected is a friend of ours: kept up to date by Frame, read from any thread.
+	[[nodiscard]] const FriendBook& Friends();
+
+	// A game anyone can find (common/SessionListing.h). AllowListing first: it makes every connection from then on go through
+	// Valve's relays until hosting stops, so that no stranger is told our address; false = this Steam library can't, and the game
+	// can't be listed. Then SetListing says what the lobby shows, as often as it likes (LobbyRules::Publisher paces it); nullopt:
+	// the lobby is for friends only. Only for a server that asks about strangers (Server::Listed).
+	[[nodiscard]] bool AllowListing();
+	void               SetListing(std::optional<LobbyRules::Texts> a_texts);
+
+	// Looks for listed games anywhere. False: not now (one is under way, or too soon after the last: SearchWait) or this Steam
+	// library can't.
+	bool                                    Search();
+	[[nodiscard]] std::chrono::milliseconds SearchWait();
+	struct SearchResult
+	{
+		enum class State
+		{
+			kNone,       // never searched
+			kSearching,  // games: what the last one found
+			kDone,
+			kFailed,     // Steam gave no answer
+		};
+		State                              state = State::kNone;
+		std::vector<SessionListing::Found> games;
+	};
+	[[nodiscard]] const SearchResult& Found();
+	// Joins a game of the last search. Its host is a stranger, so our address isn't told: false = it can't be kept, or no such game.
+	bool JoinListed(SteamApi::SteamId a_lobby);
 
 	// The host the player chose to join (accepted an invite or clicked "Join Game"). Returned once.
 	[[nodiscard]] std::optional<SteamApi::SteamId> TakeJoinTarget();

@@ -64,4 +64,8 @@ public:
 	// The transport knows the peer as a friend of the host's (a Steam friend). A transport that can't tell says no: while
 	// the game is listed for anyone to find (Server::Options::listed), whoever it doesn't vouch for is a stranger.
 	[[nodiscard]] virtual bool IsFriend(PeerId) const { return false; }
+
+	// It can tell a friend of the host's from anyone else at all. Without one such transport a game can't be listed: the
+	// host's own friends would be strangers too.
+	[[nodiscard]] virtual bool TellsFriends() const { return false; }
 };

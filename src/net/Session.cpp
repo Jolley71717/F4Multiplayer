@@ -109,6 +109,8 @@
 #include "net/PlayerHitRules.h"
 #include "net/Refusals.h"
 #include "net/SessionSteps.h"
+#include "SessionListing.h"
+#include "StageAuthority.h"
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
@@ -1546,6 +1548,27 @@ namespace Session
 			hostMods.Reset();  // what we knew of the last host's mods
 		}
 
+		std::optional<std::string> listedAs;  // the game we host is to be listed, under this name (SetListed)
+
+		// What the list shows of our game, kept up to date; nothing unless the server asks about strangers, nor while the session
+		// is locked. The story's progress isn't told yet: it says the start.
+		void ShowListing()
+		{
+			if (!hostedServer || !listedAs || !hostedServer->Listed() || (hostInfo && hostInfo->locked)) {
+				Steam::SetListing(std::nullopt);
+				return;
+			}
+			const auto&             settings = Config::Get();
+			SessionListing::Listing listing;
+			listing.name = *listedAs;
+			listing.players = static_cast<std::uint32_t>(hostedServer->PlayersIn());
+			listing.maxPlayers = static_cast<std::uint32_t>(settings.maxPlayers);
+			listing.version = *VersionCheck::Parse(VersionCheck::OWN);
+			listing.mods = std::ranges::any_of(plugins, [](const std::string& a_name) { return !StageAuthority::IsOfficialFile(a_name); });
+			listing.password = hostInfo ? hostInfo->password : !settings.password.empty();
+			Steam::SetListing(SessionListing::Write(listing));
+		}
+
 		// A Steam invite or "Join Game" was accepted.
 		void HandleSteamJoin()
 		{
@@ -1736,7 +1759,7 @@ namespace Session
 		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steamMode) {
-			extra.push_back(std::make_unique<SteamServerTransport>(settings.maxPlayers + 2));
+			extra.push_back(std::make_unique<SteamServerTransport>(settings.maxPlayers, Steam::Friends()));
 		}
 		if (!hostedServer->Start(options, std::move(extra))) {
 			hostedServer.reset();
@@ -1772,6 +1795,7 @@ namespace Session
 		if (!hostedServer) {
 			return;
 		}
+		listedAs.reset();
 		SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
 		hostedServer->Stop();
 		hostedServer.reset();
@@ -1816,6 +1840,24 @@ namespace Session
 			return "not hosting: only the host's game sets the session's rules";
 		}
 		hostedServer->DevRule(std::move(a_rule), a_on);
+		return {};
+	}
+
+	std::string SetListed(bool a_on, std::string a_name)
+	{
+		if (!hostedServer || !hostedServer->Running()) {
+			return "not hosting";
+		}
+		if (!a_on) {
+			listedAs.reset();
+			hostedServer->SetListed(false);
+			return {};
+		}
+		if (!steamMode || !Steam::AllowListing()) {
+			return "this game can't be listed: that needs Steam, and a Steam library that can keep our address from strangers";
+		}
+		listedAs = std::move(a_name);
+		hostedServer->SetListed(true);  // shown once the server asks about strangers (ShowListing)
 		return {};
 	}
 
@@ -1950,6 +1992,7 @@ namespace Session
 
 		PERF_NEXT(perf, "Steam");
 		if (steamMode) {
+			ShowListing();
 			Steam::Frame();
 			HandleSteamJoin();
 		}

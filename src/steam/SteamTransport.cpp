@@ -78,8 +78,9 @@ namespace SteamTransport
 
 using namespace SteamTransport;
 
-SteamServerTransport::SteamServerTransport(std::size_t a_maxPeers) :
-	maxPeers(a_maxPeers)
+SteamServerTransport::SteamServerTransport(std::size_t a_maxPlayers, const FriendBook& a_friends) :
+	maxPlayers(a_maxPlayers),
+	friends(a_friends)
 {}
 
 SteamServerTransport::~SteamServerTransport()
@@ -100,11 +101,13 @@ void SteamServerTransport::Receive(int a_channel, Clock::time_point a_now, std::
 		auto known = ids.find(from);
 		if (a_channel == CHANNEL_CONTROL_TO_SERVER) {
 			if (payload[0] == CONTROL_KEEPALIVE && known == ids.end()) {
-				if (peers.size() >= maxPeers) {
+				const bool isFriend = friends.IsFriend(from);
+				const auto alike = static_cast<std::size_t>(std::ranges::count_if(peers, [&](const auto& a_entry) { return a_entry.second.cameAsFriend == isFriend; }));
+				if (!LobbyRules::TakesConnection(alike, maxPlayers, isFriend)) {
 					return;
 				}
 				const auto id = nextId++;
-				peers[id] = Peer{ from, a_now, a_now + KEEPALIVE_INTERVAL };
+				peers[id] = Peer{ .id = from, .lastHeard = a_now, .nextKeepAlive = a_now + KEEPALIVE_INTERVAL, .cameAsFriend = isFriend };
 				ids[from] = id;
 				a_out.push_back({ TransportEvent::Type::kConnect, id, {} });
 				SendControl(api, from, CHANNEL_CONTROL_TO_CLIENT, CONTROL_KEEPALIVE);
@@ -236,6 +239,12 @@ std::uint64_t SteamServerTransport::Identity(PeerId a_peer) const
 {
 	const auto it = peers.find(a_peer);
 	return it != peers.end() ? it->second.id : 0;
+}
+
+bool SteamServerTransport::IsFriend(PeerId a_peer) const
+{
+	const auto it = peers.find(a_peer);
+	return it != peers.end() && friends.IsFriend(it->second.id);
 }
 
 void SteamClient::Run(std::string a_address, std::uint16_t)

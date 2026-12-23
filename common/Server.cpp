@@ -229,6 +229,7 @@ namespace
 	constexpr std::uint64_t LOOPBACK_SOURCE = 0x4C4F4F504241434Bull;
 	// Who a stranger is (Player::guardKey) when their transport names neither an account nor an address: all of them one.
 	constexpr std::uint64_t UNNAMED_STRANGER = 0x554E4E414D454421ull;
+	constexpr auto CANT_LIST = "server: the game can't be listed for anyone to find: no connection here tells the host's friends from strangers";
 	// New plugins one joiner other than the host's own game may add to a session's plugin table that has some already
 	// (FormIds::Extend): a friend's own mods fit, made-up names can't use up the places later joiners need.
 	constexpr std::size_t MAX_PLUGINS_ADDED = 64;
@@ -546,6 +547,11 @@ Server::~Server()
 	Stop();
 }
 
+bool Server::tellsFriends() const
+{
+	return std::ranges::any_of(transports, [](const auto& a_transport) { return a_transport->TellsFriends(); });
+}
+
 bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerTransport>> a_extraTransports)
 {
 	if (running) {
@@ -593,6 +599,16 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	transports.push_back(std::move(enet));
 	for (auto& transport : a_extraTransports) {
 		transports.push_back(std::move(transport));
+	}
+
+	if (options.listed && !tellsFriends()) {
+		log(CANT_LIST);
+		options.listed = false;
+	}
+	{
+		std::lock_guard lock{ consoleMutex };
+		listedChange.reset();  // one asked of the run before
+		listedNow = options.listed;
 	}
 
 	stopRequested = false;
@@ -723,6 +739,7 @@ void Server::Run()
 	};
 	std::unordered_map<std::uint64_t, Member> members;
 	StrangerBook                              strangers;
+	bool                                      wasListed = options.listed;  // the game was listed at some time in this run: who isn't vouched for is asked about
 	const auto mayBuild = [&](const Player& a_player) { return !a_player.stranger || options.strangersBuild; };
 	// The session's rules as this player's game is told them.
 	const auto rulesFor = [&](const Player& a_player) {
@@ -2271,7 +2288,7 @@ void Server::Run()
 			// (Joiners a tunnel delivers share one source, so theirs tells nobody apart: such a one is never known again.)
 			const bool named = who != LOOPBACK_SOURCE && who != UNNAMED_STRANGER;
 			if (!a_player.stranger && !(named && isMember(hello->identity))) {
-				a_player.stranger = (options.listed && !vouched) || strangers.Knows(who);
+				a_player.stranger = (wasListed && !vouched) || strangers.Knows(who);
 			}
 			if (a_player.stranger) {
 				a_player.guardKey = who;
@@ -7577,7 +7594,7 @@ void Server::Run()
 						Player player;
 						player.source = transports[t]->Source(event.peer);
 						const auto identity = transports[t]->Identity(event.peer);
-						player.mayBeStranger = options.listed && !transports[t]->IsLocal(event.peer) && !transports[t]->IsFriend(event.peer);
+						player.mayBeStranger = wasListed && !transports[t]->IsLocal(event.peer) && !transports[t]->IsFriend(event.peer);
 						player.guardKey = player.source != 0 || !player.mayBeStranger ? player.source : identity != 0 ? identity : UNNAMED_STRANGER;
 						if (!joinGuard.MayConnect(player.guardKey, Clock::now())) {
 							// Too many from one address at once or in a minute: turned away before it costs anything.
@@ -7667,10 +7684,16 @@ void Server::Run()
 		if (const auto allowed = TakeAllowChange()) {
 			setAllowed(*allowed, "the host");
 		}
-		if (const auto listed = TakeListed(); listed && *listed != options.listed) {
+		playersIn = welcomedCount();
+		if (const auto listed = TakeListed(); listed && *listed && !tellsFriends()) {
+			log(CANT_LIST);
+		} else if (listed && *listed != options.listed) {
 			options.listed = *listed;
+			wasListed = wasListed || options.listed;
 			log(options.listed ? "server: the game is listed for anyone to find: whoever is no friend of the host's waits for the host's word" :
-								 "server: the game is no longer listed");
+								 "server: the game is no longer listed; whoever is no friend of the host's still waits for the host's word");
+			std::lock_guard lock{ consoleMutex };
+			listedNow = options.listed;
 		}
 
 		for (auto& [key, player] : players) {

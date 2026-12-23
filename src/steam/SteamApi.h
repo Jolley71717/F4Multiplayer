@@ -62,6 +62,12 @@ namespace SteamApi
 		std::uint32_t stateChange;
 	};
 
+	struct LobbyMatchList  // 510, the answer to RequestLobbyList
+	{
+		std::uint32_t count;
+	};
+	static_assert(sizeof(LobbyMatchList) == 4);
+
 	struct GameLobbyJoinRequested  // 333
 	{
 		std::uint64_t lobby;
@@ -120,6 +126,7 @@ namespace SteamApi
 		kGameRichPresenceJoinRequested = 337,
 		kLobbyEnter = 504,
 		kLobbyChatUpdate = 506,
+		kLobbyMatchList = 510,
 		kSessionRequest = 1251,
 	};
 
@@ -130,6 +137,16 @@ namespace SteamApi
 	constexpr int SEND_AUTO_RESTART_BROKEN_SESSION = 32;
 
 	constexpr int LOBBY_FRIENDS_ONLY = 1;
+	constexpr int LOBBY_PUBLIC = 2;  // found by a search, by anyone
+	constexpr int LOBBY_COMPARE_EQUAL = 0;
+	constexpr int LOBBY_DISTANCE_WORLDWIDE = 3;
+	// The networking setting that says which of our addresses a peer may be told (k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable):
+	// none, so that all goes through Valve's relays, or what the player chose in Steam.
+	constexpr int CONFIG_ICE_ENABLE = 104;
+	constexpr std::int32_t ICE_DISABLE = 0;
+	constexpr std::int32_t ICE_DEFAULT = -1;
+	constexpr int CONFIG_SCOPE_GLOBAL = 1;
+	constexpr int CONFIG_TYPE_INT32 = 1;
 	constexpr int FRIEND_RELATIONSHIP_FRIEND = 3;
 	constexpr int FRIEND_FLAG_IMMEDIATE = 4;  // "regular" friends, for GetFriendCount/GetFriendByIndex
 	constexpr int RELAY_AVAILABLE = 100;
@@ -188,6 +205,19 @@ namespace SteamApi
 		// Asks Steam for a friend's rich presence; it arrives through FriendRichPresenceUpdate.
 		void (*RequestFriendRichPresence)(void*, SteamId) = nullptr;
 		bool (*GetFriendGamePlayed)(void*, SteamId, FriendGameInfo*) = nullptr;
+
+		// A game listed for anyone to find, and the search for one (optional: RequestLobbyList is nullptr if this Steam library
+		// lacks any of them, and there is neither).
+		std::uint64_t (*RequestLobbyList)(void*) = nullptr;
+		void (*AddRequestLobbyListStringFilter)(void*, const char*, const char*, int) = nullptr;
+		void (*AddRequestLobbyListDistanceFilter)(void*, int) = nullptr;
+		void (*AddRequestLobbyListResultCountFilter)(void*, int) = nullptr;
+		SteamId (*GetLobbyByIndex)(void*, int) = nullptr;
+		bool (*SetLobbyType)(void*, SteamId, int) = nullptr;
+		bool (*SetLobbyMemberLimit)(void*, SteamId, int) = nullptr;
+		bool (*DeleteLobbyData)(void*, SteamId, const char*) = nullptr;
+		bool (*SetConfigValue)(void*, int, int, std::intptr_t, int, const void*) = nullptr;
+		void (*RegisterCallResult)(CallbackBase*, std::uint64_t) = nullptr;
 
 		// This player's achievements, for the log (optional: userStats is nullptr if this Steam library
 		// lacks them). The game asks Steam for them at startup; until they arrive, every call fails.

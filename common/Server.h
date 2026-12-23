@@ -45,7 +45,9 @@ public:
 		// The game is listed for anyone to find (common/SessionListing.h). While it is, whoever the transport doesn't know as
 		// a friend of the host's (ServerTransport::IsFriend) is a stranger: they wait for the host's word whatever
 		// approveJoins says, are known by their connection and never by what their game says it is, and can't ask again and
-		// again (common/StrangerBook.h). A stranger stays one for the run. SetListed changes it as the server runs.
+		// again (common/StrangerBook.h). A stranger stays one for the run, and once the game was listed newcomers are asked
+		// about until the run ends: who found it while it was may still come. Only with a transport that can tell friends
+		// apart (ServerTransport::TellsFriends). SetListed changes it as the server runs.
 		bool listed = false;
 
 		// Strangers may build, and use the storage the host's game keeps. Off: the server refuses all of it, and their games
@@ -219,6 +221,14 @@ public:
 		listedChange = a_listed;
 	}
 
+	// Strangers are asked about by now: the game may be shown to them (Options::listed, taken over by the server's own
+	// thread). False from the moment SetListed(false) is called. Any thread.
+	[[nodiscard]] bool Listed()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return running && listedNow && listedChange.value_or(true);
+	}
+
 	// The dev channel's `rules set` on the host (the rig: a rule tried both ways in one session): a_rule ("perPlayerLoot" or
 	// "sharedStorage") set to a_on for the session as it runs, on the server thread's next tick, and every game told
 	// (kSessionRules). Shared storage turned on: each game is given the owner table and settles its moves, as a welcome
@@ -257,6 +267,9 @@ public:
 	}
 
 	[[nodiscard]] bool Running() const { return running; }
+
+	// How many are in the session, the host included. Any thread.
+	[[nodiscard]] std::size_t PlayersIn() const { return playersIn; }
 
 	// Opens the UDP port on each of a_ips (addresses of this machine) beside the running transports, or closes those
 	// listeners again, without touching anyone else's connection (a Steam friend stays). Closing drops only the players who
@@ -297,6 +310,7 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(allowChange, std::nullopt);
 	}
+	[[nodiscard]] bool tellsFriends() const;
 	std::optional<bool> TakeListed()
 	{
 		std::lock_guard lock{ consoleMutex };
@@ -311,6 +325,7 @@ private:
 	std::thread                                   thread;
 	std::atomic<bool>                             running{ false };
 	std::atomic<bool>                             stopRequested{ false };
+	std::atomic<std::size_t>                      playersIn{ 0 };
 	std::atomic<bool>                             saveRequested{ false };
 	ClockControl                                  testClock;
 	std::mutex                                    consoleMutex;
@@ -318,4 +333,5 @@ private:
 	std::vector<std::pair<std::string, bool>>     devRules;
 	std::optional<std::string>                    allowChange;
 	std::optional<bool>                           listedChange;
+	bool                                          listedNow = false;  // Options::listed as the server's thread goes by it (consoleMutex)
 };

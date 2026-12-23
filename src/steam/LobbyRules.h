@@ -1,0 +1,164 @@
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// What a host's Steam lobby and connections do while the game is listed for anyone to find (common/SessionListing.h). Free of
+// Steam and of the game, so the tests run all of it; Steam.cpp and SteamTransport.cpp do what is decided here.
+
+// Which accounts are friends of the host's. Steam is asked on the main thread (Steam.cpp), the server asks on its own
+// (SteamServerTransport::IsFriend). An account nobody noted is no friend.
+class FriendBook
+{
+public:
+	static constexpr std::size_t MAX_ACCOUNTS = 4096;  // strangers are forgotten past it, friends never
+
+	void Note(std::uint64_t a_account, bool a_friend)
+	{
+		std::scoped_lock l{ lock };
+		if (const auto it = accounts.find(a_account); it != accounts.end()) {
+			it->second = a_friend;
+			return;
+		}
+		if (accounts.size() >= MAX_ACCOUNTS) {
+			std::erase_if(accounts, [](const auto& a_entry) { return !a_entry.second; });
+		}
+		accounts.emplace(a_account, a_friend);
+	}
+
+	[[nodiscard]] bool IsFriend(std::uint64_t a_account) const
+	{
+		std::scoped_lock l{ lock };
+		const auto       it = accounts.find(a_account);
+		return it != accounts.end() && it->second;
+	}
+
+	// Everyone noted: asked about again now and then, as friendships come and go while the game runs.
+	[[nodiscard]] std::vector<std::uint64_t> Accounts() const
+	{
+		std::scoped_lock           l{ lock };
+		std::vector<std::uint64_t> out;
+		out.reserve(accounts.size());
+		for (const auto& [account, isFriend] : accounts) {
+			out.push_back(account);
+		}
+		return out;
+	}
+
+private:
+	mutable std::mutex                      lock;
+	std::unordered_map<std::uint64_t, bool> accounts;
+};
+
+namespace LobbyRules
+{
+	// The host's Steam connections, friends and strangers counted apart, so that no number of strangers keeps a friend out.
+	// Each may be a few more than the session has players: a full server can still say so, and strangers wait for the host's
+	// word (as many as the host's game is shown: Protocol::MAX_WAITING_SENT).
+	inline constexpr std::size_t FRIEND_ROOM = 2;
+	inline constexpr std::size_t STRANGER_ROOM = 8;
+
+	// Whether one more friend (or stranger) may connect, a_connected of the same kind being there already.
+	[[nodiscard]] constexpr bool TakesConnection(std::size_t a_connected, std::size_t a_maxPlayers, bool a_friend)
+	{
+		return a_connected < a_maxPlayers + (a_friend ? FRIEND_ROOM : STRANGER_ROOM);
+	}
+
+	// A public lobby holds as many as Steam allows: nobody can be sent away from one, and one that strangers filled would keep
+	// the host's friends out. Who plays is the server's to say.
+	inline constexpr int PUBLIC_MEMBERS = 250;
+
+	// A lobby's data: texts under keys (SessionListing::Write).
+	using Texts = std::vector<std::pair<std::string, std::string>>;
+
+	// Keeps the host's lobby as it should be: friends only, or public with a listing. Say what is wanted each frame; Next says
+	// what to do now, if anything, and is told by Done whether Steam took it. The listing is there before the lobby is public,
+	// and the lobby is friends only again before the listing goes. Changes go out EVERY at most (Steam asks for no more); the
+	// lobby is closed at once.
+	class Publisher
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr std::chrono::seconds EVERY{ 5 };
+		static constexpr std::chrono::seconds RETRY{ 30 };  // after Steam refused
+
+		enum class Step : std::uint8_t
+		{
+			kNone,
+			kWrite,    // write the listing's texts
+			kOpen,     // make the lobby public
+			kClose,    // make it friends only
+			kErase,    // take the listing's texts out
+		};
+
+		// a_lobby: the lobby we hold (0: none yet; another one starts friends only, with nothing written).
+		[[nodiscard]] Step Next(std::uint64_t a_lobby, const std::optional<Texts>& a_wanted, Clock::time_point a_now)
+		{
+			if (a_lobby != lobby) {
+				lobby = a_lobby;
+				open = false;
+				written.reset();
+				next = {};
+			}
+			if (lobby == 0) {
+				return Step::kNone;
+			}
+			if (!a_wanted) {
+				if (open) {
+					return a_now >= closeAgain ? Step::kClose : Step::kNone;
+				}
+				return written && a_now >= next ? Step::kErase : Step::kNone;
+			}
+			if (a_now < next) {
+				return Step::kNone;
+			}
+			if (written != a_wanted) {
+				return Step::kWrite;
+			}
+			return open ? Step::kNone : Step::kOpen;
+		}
+
+		// a_step was done for the lobby of the last Next, or Steam refused it (tried again after RETRY; closing every second).
+		void Done(Step a_step, bool a_ok, const std::optional<Texts>& a_wanted, Clock::time_point a_now)
+		{
+			switch (a_step) {
+			case Step::kWrite:
+				// Half written counts as written, to be taken out again: but not as what was wanted, so it is written anew.
+				written = a_ok ? a_wanted : std::optional<Texts>{ Texts{} };
+				next = a_now + (a_ok ? (open ? std::chrono::seconds{ EVERY } : std::chrono::seconds{ 0 }) : RETRY);
+				break;
+			case Step::kOpen:
+				open = a_ok;
+				next = a_now + (a_ok ? EVERY : RETRY);
+				break;
+			case Step::kClose:
+				open = !a_ok;
+				closeAgain = a_ok ? Clock::time_point{} : a_now + std::chrono::seconds{ 1 };
+				next = a_ok ? Clock::time_point{} : next;
+				break;
+			case Step::kErase:
+				written.reset();  // friends only by now: nobody looks for it
+				break;
+			default:
+				break;
+			}
+		}
+
+		[[nodiscard]] bool Open() const { return open; }
+
+	private:
+		std::uint64_t        lobby = 0;
+		bool                 open = false;
+		std::optional<Texts> written;
+		Clock::time_point    next{};
+		Clock::time_point    closeAgain{};
+	};
+}
