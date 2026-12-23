@@ -12,6 +12,13 @@ namespace RadioLayout
 {
 	constexpr auto RADIO_ACTION = RE::SCENE_ACTION_TYPE::kRadio;
 
+	// Its status says running and not complete.
+	inline bool IsRunning(const RE::BGSSceneAction& a_action)
+	{
+		const auto status = static_cast<std::uint8_t>(a_action.status.underlying());
+		return (status & 1) != 0 && (status & 2) == 0;
+	}
+
 	// A receiver's copy of what a station plays.
 	struct Handles
 	{
@@ -117,6 +124,34 @@ namespace RadioLayout
 		using Fn = std::uint32_t(std::uint32_t, RE::TESObjectREFR*, RE::BGSSoundDescriptorForm*, float);
 		static REL::Relocation<Fn> fn{ REL::ID(2227676) };  // +BDB190
 		return fn(a_scene, a_transmitter, a_sound, a_left);
+	}
+
+	// Plays a voice file for every receiver that listens, from its start; what voice the key played there fades out. The key is a
+	// scene's form ID in the engine's own calls and may be any number: two keys on one transmitter sound together. The file must be
+	// there: the engine hands out a sound for a missing one too.
+	inline bool PlayVoiceFile(std::uint32_t a_key, RE::TESObjectREFR* a_transmitter, const char* a_path)
+	{
+		using Fn = void(std::uint32_t, RE::TESObjectREFR*, RE::BSSoundHandle*, const RE::BSResource::ID*, const char*);
+		static REL::Relocation<Fn> fn{ REL::ID(2227677) };  // +BDB5E0
+		RE::BSSoundHandle        handle;
+		const RE::BSResource::ID file{ a_path };
+		fn(a_key, a_transmitter, &handle, &file, nullptr);  // the last is not used by the engine
+		return handle.IsValid();
+	}
+
+	// Cuts what the key plays, without a fade.
+	inline void StopSounds(std::uint32_t a_key)
+	{
+		static REL::Relocation<void(std::uint32_t)> fn{ REL::ID(2227678) };  // +BDB9D0
+		fn(a_key);
+	}
+
+	// Stops the line a transmitter says; its end results run once, as at any interruption. The radio action notices at its next
+	// update.
+	inline void StopLine(RE::TESObjectREFR* a_transmitter)
+	{
+		static REL::Relocation<void(RE::TESObjectREFR*, bool)> fn{ REL::ID(2200888) };  // +4FF530
+		fn(a_transmitter, false);
 	}
 
 	inline bool IsAnyoneListening(RE::TESObjectREFR* a_transmitter)

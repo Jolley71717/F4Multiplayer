@@ -5,16 +5,20 @@
 #   clock     a song's position against the PC's clock over 60 s
 #   seek      30 s on in the running song with the engine's own copy moved: where it is a second later, and whether the other
 #             radios' copies went along (a radio in hearing is needed: RADIO=<base form> puts one down); then all copies moved
-#   play      the same song again with 40 s left, then another one (SONG=<sound>, else one the log has shown): where each begins,
-#             and that the station goes on by itself after its end
+#   stations  the table of what broadcasts on which station (objectives, songs by length, lines), for reading
+#   hold      the station held HOLD s (300): its phase stays, no sound of its own; let go: how long until it is heard, and that it
+#             goes on for ITEMS (3) items
+#   line      a DJ's line heard before (or INFO, RESPONSE, VOICE) played on the held station from its start, then from 2 s in
+#   play      on the held station a song (SONG=<sound>, else the one that ran) with 40 s left: where it begins, that nothing else
+#             sounds there, and that nothing of ours is left after the release
+#   heldsave  a save and a load while the station is held: the station goes on by itself
 #   menus     the position across the pause menu, the Pip-Boy and a slowed game (the time multiplier VATS and Jet set)
-#   load      a save and a load during a song put in with `radio play`: what plays after, and that the station goes on
 #   unheard   the radio off for UNHEARD s (300): how often what each station plays changes with nobody listening
 # Each reading is a line "RADIO: <step> <name>=<value>...". Exit 0: every reading was taken and none is out of bounds, 1: one is
 # out of bounds, 2: VOID, something needed was not there. Console set-up: the radio put down, the time multiplier.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-STEP=${1:-}; WHO=${2:-vm}; UNHEARD=${UNHEARD:-300}
+STEP=${1:-}; WHO=${2:-vm}; UNHEARD=${UNHEARD:-300}; HOLD=${HOLD:-300}; ITEMS=${ITEMS:-3}
 BAD=0
 void() { say "RADIO: $STEP VOID: $*"; exit 2; }
 read_out() { say "RADIO: $STEP $*"; }
@@ -35,7 +39,32 @@ has_song() { look; [ "$SONG_ON" = true ] && num "$POS" && num "$LEN"; }
 # song_with <seconds>: a song with at least that much left
 song_with() { has_song && [ "$(awk -v p="$POS" -v l="$LEN" -v n="$1" 'BEGIN{print (l - p >= n) ? 1 : 0}')" = 1 ]; }
 need_song() { wait_for 420 song_with "$1" || void "no song with $1 s left was heard in 7 min: is a music station tuned in?"; }
-goes_on() { look; [ -n "$R" ] && [ "$NOW" != "$1" ]; }
+# heard: a station's own item sounds, a song or a line. held_look: a reading of the held station
+heard() { look; [ -n "$R" ] && [ "$(field "$R" held)" = false ] && num "$POS"; }
+ours() { grep -oE ' ours=[^ ]*' <<<"$R" | cut -d= -f2; }
+ours_at() { ours | cut -d, -f1 | sed -E 's/^[^@]*@([0-9.]*).*/\1/'; }
+ours_len() { ours | cut -d, -f1 | sed -E 's/^[^@]*@[0-9.]*\/([0-9.]*).*/\1/'; }
+stations_ready() { TABLE=$(dc "$WHO" 'radio stations' | tr -d '\r'); grep -q '^stations=' <<<"$TABLE"; }
+hold_it() {
+	local r
+	wait_for 180 stations_ready || void "the stations were not measured in 3 min"
+	r=$(dc "$WHO" "radio hold $STATION" | tr -d '\r'); read_out "hold: $r"
+	grep -q '^ok ' <<<"$r" || void "the station was not held"
+	HELD=$STATION
+	sleep 1; look
+	judge "$([ "$(field "$R" held)" = true ] && echo 1 || echo 0)" "the station's action is not held"
+}
+# let_go: released, and heard again; GAP: after how long
+let_go() {
+	local c; look; c=$CLOCK
+	read_out "release: $(dc "$WHO" "radio release $HELD" | tr -d '\r')"
+	HELD=""
+	if wait_for 30 heard; then GAP=$(calc "$CLOCK - $c"); read_out "heard again gap=$GAP $R"; else judge 0 "nothing was heard within 30 s of the release"; return 1; fi
+}
+# item: what identifies the item that plays
+item() { echo "$NOW/$(field "$R" info)/$(field "$R" response)"; }
+other_item() { heard && [ "$(item)" != "$1" ]; }
+let_go_at_end() { [ -z "${HELD:-}" ] || dc "$WHO" "radio release $HELD" >/dev/null; }
 # after_seek <name> <target>: a second later every copy is where it should be
 after_seek() {
 	local c p i=0 off=0
@@ -48,6 +77,8 @@ after_seek() {
 	read_out "$1 receivers=$i apart=$off"
 	APART=$off; RECEIVERS=$i
 }
+
+on_end let_go_at_end
 
 case $STEP in
 setup)
@@ -78,20 +109,65 @@ seek)
 	after_seek all "$(calc "$(field "$r" to) + 1")"
 	judge "$([ "$APART" = 0 ] && echo 1 || echo 0)" "with every copy moved they are still apart"
 	;;
-play)
-	need_song 60
-	same=$NOW
-	other=${SONG:-$(rlog "$WHO" | tr -d '\r' | grep 'Radio: watch ' | grep -oE ' sound=[0-9A-F]{8} ' | cut -d= -f2 | grep -vE "^(00000000|$same) " | tail -1 | tr -d ' ')}
-	for s in $same $other; do
-		need_song 10
-		r=$(dc "$WHO" "radio play $s 40 $STATION" | tr -d '\r'); read_out "$s: $r"
-		grep -q '^ok ' <<<"$r" || { judge 0 "$s was not played"; continue; }
-		sleep 1.5; look
-		read_out "$s position=$POS length=$LEN copies=$COPIES now=$NOW"
-		judge "$(near "$POS" "$(calc "${LEN:-0} - 38.5")" 2)" "$s does not begin partway in"
-		wait_for 60 goes_on "$s" && read_out "$s after: $R" || judge 0 "$s: the station did not go on within a minute"
+stations)
+	wait_for 180 stations_ready || void "the stations were not measured in 3 min"
+	sed 's/; quest=/\nquest=/g' <<<"$TABLE" | while IFS= read -r l; do read_out "$l"; done
+	judge "$(grep -q ' broadcast=true ' <<<"$TABLE" && echo 1 || echo 0)" "no station is a broadcast"
+	;;
+hold)
+	wait_for 420 heard || void "nothing was heard in 7 min"
+	hold_it; phase=$(field "$R" phase); scene=$(field "$R" scene); quest=$(field "$R" quest)
+	stages=$(dc "$WHO" "stages $quest" | tr -d '\r')
+	for ((t = 0; t < HOLD; t += 10)); do
+		sleep 10; look
+		[ "$(field "$R" scene)/$(field "$R" phase)/$COPIES" = "$scene/$phase/none" ] || { judge 0 "it did not keep still: $R"; break; }
 	done
-	[ -n "$other" ] || read_out "other=none: no second song known (SONG=<sound>, or run after a watch)"
+	[ "$(dc "$WHO" "stages $quest" | tr -d '\r')" = "$stages" ] || judge 0 "the quest's stages changed while it was held"
+	read_out "held_for=$t scene=$scene phase=$phase"
+	rmark "$WHO" hold
+	if let_go; then
+		for ((n = 1; n < ITEMS; n++)); do
+			was=$(item)
+			wait_for 420 other_item "$was" && read_out "item $((n + 1)): $R" || { judge 0 "the station did not go on after item $n"; break; }
+		done
+	fi
+	rsince "$WHO" hold | tr -d '\r' | grep -oE 'RadioHold: .*' | while IFS= read -r l; do read_out "log $l"; done
+	;;
+line)
+	if [ -z "${INFO:-}" ]; then
+		has_line() { heard && [ "$(field "$R" line)" = true ] && [ -n "$(field "$R" voiceType)" ] && [ "$(field "$R" voiceType)" != 00000000 ] && [ "$(awk -v l="$LEN" 'BEGIN{print (l >= 5) ? 1 : 0}')" = 1 ]; }
+		wait_for 600 has_line || void "no line of 5 s or more was heard in 10 min"
+		INFO=$(field "$R" info); VOICE=$(field "$R" voiceType)
+		RESPONSE=$(sed -nE "s/.* voice='[^']*_([0-9]+)\.[A-Za-z]+'.*/\1/p" <<<"$R")
+	else
+		wait_for 420 heard || void "nothing was heard in 7 min"
+	fi
+	read_out "line info=$INFO response=$RESPONSE voiceType=$VOICE"
+	hold_it
+	for from in 0 2; do
+		r=$(dc "$WHO" "radio line $INFO $RESPONSE $VOICE $from $STATION" | tr -d '\r'); read_out "from $from: $r"
+		grep -q '^ok ' <<<"$r" || { judge 0 "the line was not played"; continue; }
+		sleep 1.5; look
+		read_out "from=$from position=$(ours_at) length=$(ours_len) ours=$(ours)"
+		judge "$(near "$(ours_at)" "$((from + 1)).5" 1)" "the line is not where it should be"
+	done
+	let_go
+	;;
+play)
+	need_song 45
+	song=${SONG:-$NOW}
+	hold_it
+	r=$(dc "$WHO" "radio play $song 40 $STATION" | tr -d '\r'); read_out "$song: $r"
+	grep -q '^ok ' <<<"$r" || void "the song was not played"
+	sleep 1.5; look; at=$(ours_at); len=$(ours_len)
+	read_out "position=$at length=$len ours=$(ours) own=$COPIES"
+	judge "$(near "$at" "$(calc "${len:-0} - 38.5")" 2)" "it does not begin partway in"
+	judge "$([ "$COPIES" = none ] && echo 1 || echo 0)" "the station's own item sounds as well"
+	r=$(dc "$WHO" "radio seek 10 $STATION" | tr -d '\r'); read_out "seek: $r"
+	sleep 1; look; read_out "after the seek ours=$(ours)"
+	judge "$(near "$(ours_at)" "$(calc "$(field "$r" to) + 1")" 2)" "it is not where it was moved to"
+	let_go
+	judge "$([ "$(ours)" = none ] && echo 1 || echo 0)" "something of ours is left after the release"
 	;;
 menus)
 	for m in PauseMenu PipboyMenu; do
@@ -111,17 +187,15 @@ menus)
 	read_out "slowed=$(calc "$CLOCK - $c0") position_moved=$(calc "$POS - $p0") timer_off=$(calc "$LEN - $POS - ($LEFT)")"
 	[ $BAD = 2 ] && void "a menu did not open"
 	;;
-load)
+heldsave)
 	[ "$WHO" = vm ] || void "it saves, so on the VM only"
-	need_song 60
-	r=$(dc "$WHO" "radio play $NOW 60 $STATION" | tr -d '\r'); read_out "put in: $r"
-	grep -q '^ok ' <<<"$r" || void "the song was not put in"
-	dc "$WHO" "radio watch 120" >/dev/null
+	wait_for 420 heard || void "nothing was heard in 7 min"
+	hold_it
 	rquicksave "$WHO" || void "no save was written"
 	look; read_out "saved: $R"
 	rquickload "$WHO" || void "the load did not begin or end"
-	look; read_out "loaded: ${R:-nothing heard}"
-	wait_for 90 has_song && read_out "after: $R" || judge 0 "no song within 90 s of the load"
+	HELD=""
+	wait_for 90 heard && read_out "after the load: $R" || judge 0 "nothing was heard within 90 s of the load"
 	;;
 unheard)
 	dc "$WHO" "radio off" >/dev/null; sleep 2
@@ -134,7 +208,7 @@ unheard)
 	dc "$WHO" "radio on" >/dev/null
 	;;
 *)
-	echo "usage: radio-measure.sh setup|clock|seek|play|menus|load|unheard [host|vm]"; exit 2 ;;
+	echo "usage: radio-measure.sh setup|stations|clock|seek|hold|line|play|menus|heldsave|unheard [host|vm]"; exit 2 ;;
 esac
 [ $BAD = 0 ] && say "RADIO: $STEP taken"
 exit $BAD

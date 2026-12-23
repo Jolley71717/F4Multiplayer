@@ -949,6 +949,11 @@ namespace Conversations
 			cutCrowded, held, heldDropped, Dialogue::Describe());
 	}
 
+	std::string VoiceFile(std::uint32_t a_info, std::uint8_t a_response, std::uint32_t a_voiceType)
+	{
+		return Resolve(Protocol::Line{ 0, 0, "-", a_info, a_response, a_voiceType }).path;
+	}
+
 	std::string DescribeLine(RE::Actor* a_actor)
 	{
 		const auto process = a_actor->currentProcess;

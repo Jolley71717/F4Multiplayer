@@ -31,6 +31,8 @@ namespace RadioRules
 	constexpr auto          OWN_LINE = 3s;       // a line of ours still speaking when the next item comes may finish for this long
 	constexpr auto          PAUSED_LEADER = 3s;  // a paused leader whose item ran out leads this much longer
 	constexpr auto          LONGEST_WISH = 10min;  // a host waits this long for the leader's station to go round
+	constexpr auto          UNHEARD = 2s;          // a station nobody has heard for this long is heard no more: the signal flickers
+	constexpr auto          LONGEST_SKIP = 3s;  // a game that leads again skips the rest of its own round for this long at most
 
 	// A running radio action of a scene, as the game has it.
 	struct Action
@@ -205,6 +207,26 @@ namespace RadioRules
 		std::uint32_t              scene = 0;
 		std::uint32_t              phase = 0;
 	};
+
+	constexpr bool Unheard(Clock::duration a_sinceHeard)
+	{
+		return a_sinceHeard >= UNHEARD;
+	}
+
+	// A held station let go in a game that now leads skips the rest of its round without a sound: its own closing line would speak of a
+	// song nobody heard. Whether the radio action starting now is where it goes on aloud: at a phase no later than the held one's, in
+	// another scene, or after LONGEST_SKIP.
+	constexpr bool SkipEnds(std::uint32_t a_heldScene, std::uint32_t a_heldPhase, std::uint32_t a_scene, std::uint32_t a_phase, Clock::duration a_skipped)
+	{
+		return a_scene != a_heldScene || a_phase <= a_heldPhase || a_skipped >= LONGEST_SKIP;
+	}
+
+	// Whether a held action opens its scene's round, and so is played aloud itself instead: a line with no radio action before it. A
+	// song never is, it would come without its announcement.
+	constexpr bool OpensRound(bool a_line, std::uint32_t a_phase, std::uint32_t a_firstPhase)
+	{
+		return a_line && a_phase <= a_firstPhase;
+	}
 
 	// Who leads one station: when nobody does, the host if they listen, else whoever has listened longest. A leader stays one until
 	// they stop listening, or are paused past their item's end. A host who tunes in while a friend leads wishes for the lead and

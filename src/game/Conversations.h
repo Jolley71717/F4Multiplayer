@@ -19,6 +19,9 @@ namespace Conversations
 
 	void Reset();
 
+	// The voice file of a recorded line, by the rules a friend's line goes by; "" if the game has none. It is there as it is named.
+	[[nodiscard]] std::string VoiceFile(std::uint32_t a_info, std::uint8_t a_response, std::uint32_t a_voiceType);
+
 	[[nodiscard]] std::string Describe();
 
 	// For the dev channel: the recorded line an actor is saying as we would report it (info, response,

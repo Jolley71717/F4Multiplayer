@@ -212,6 +212,30 @@ TEST("radio rules: a loop with a scene for each song goes round when it comes ba
 	CHECK(!round.Starts(10, 4));
 }
 
+TEST("radio rules: a station let go is skipped to its next round, another scene, or three seconds on")
+{
+	CHECK(!RadioRules::SkipEnds(10, 3, 10, 4, 0s));
+	CHECK(!RadioRules::SkipEnds(10, 3, 10, 44, 2999ms));
+	CHECK(RadioRules::SkipEnds(10, 3, 10, 0, 0s));
+	CHECK(RadioRules::SkipEnds(10, 3, 10, 3, 0s));
+	CHECK(RadioRules::SkipEnds(10, 3, 21, 4, 0s));
+	CHECK(RadioRules::SkipEnds(10, 3, 10, 44, 3s));
+}
+
+TEST("radio rules: a station is unheard after two seconds, not when its signal flickers")
+{
+	CHECK(!RadioRules::Unheard(0s));
+	CHECK(!RadioRules::Unheard(1999ms));
+	CHECK(RadioRules::Unheard(2s));
+}
+
+TEST("radio rules: a held line that opens the round is played, a later one or a song is not")
+{
+	CHECK(RadioRules::OpensRound(true, 0, 0));
+	CHECK(!RadioRules::OpensRound(true, 43, 0));
+	CHECK(!RadioRules::OpensRound(false, 0, 0));  // a scene of one song
+}
+
 TEST("radio rules: with the host not listening, whoever has listened longest leads")
 {
 	const auto       now = RadioRules::Clock::now();

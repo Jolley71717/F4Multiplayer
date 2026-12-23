@@ -1,7 +1,11 @@
 #include "game/Radio.h"
 
 #include "RadioRules.h"
+#include "game/Conversations.h"
+#include "game/RadioHold.h"
 #include "game/RadioLayout.h"
+#include "game/RadioStations.h"
+#include "game/SaveGuard.h"
 
 #include <algorithm>
 #include <charconv>
@@ -22,7 +26,6 @@ namespace Radio
 	{
 		using Clock = std::chrono::steady_clock;
 
-		constexpr std::uint32_t PLAYER_ALIAS = static_cast<std::uint32_t>(-2);  // a holotape's: the player says the lines
 		constexpr float         LONGEST_LEFT = 1800.0f;                         // seconds, for radio play
 		constexpr float         SEEK_SHORT_OF_END = 1.0f;                                // a seek stays this far from the song's end
 		constexpr auto          WATCH_LONGEST = std::chrono::minutes(30);
@@ -42,41 +45,6 @@ namespace Radio
 			std::vector<RadioLayout::Copy> copies;  // each receiver's copy of the sound, the engine's own choice first
 		};
 
-		// The scenes with a radio action that isn't the player's, by form ID: they come from plugins, so looked for once.
-		const std::vector<std::uint32_t>& RadioScenes()
-		{
-			static const auto scenes = [] {
-				std::vector<std::uint32_t> found;
-				const auto& [map, lock] = RE::TESForm::GetAllForms();
-				RE::BSAutoReadLock l{ lock };
-				if (map) {
-					for (const auto& [id, form] : *map) {
-						const auto scene = form ? form->As<RE::BGSScene>() : nullptr;
-						if (scene && std::ranges::any_of(scene->actions, [](const RE::BGSSceneAction* a_action) {
-								return a_action && a_action->GetActionType() == RadioLayout::RADIO_ACTION && a_action->actorID != PLAYER_ALIAS;
-							})) {
-							found.push_back(id);
-						}
-					}
-				}
-				std::ranges::sort(found);
-				return found;
-			}();
-			return scenes;
-		}
-
-		bool Running(const RE::BGSSceneAction& a_action)
-		{
-			const auto status = static_cast<std::uint8_t>(a_action.status.underlying());
-			return (status & 1) != 0 && (status & 2) == 0;
-		}
-
-		// It says a DJ's line, not a sound of its own.
-		bool IsLine(const RE::BGSSceneActionRadio& a_action)
-		{
-			return a_action.topic || a_action.flags.all(RE::BGSSceneAction::Flag::kUseDialogueSubtype);
-		}
-
 		RE::BSSoundHandle& HandleOf(RadioLayout::Copy& a_copy, bool a_line)
 		{
 			return a_line ? a_copy.handles.voice : a_copy.handles.descriptor;
@@ -86,7 +54,7 @@ namespace Radio
 		{
 			const auto& action = *a_station.action;
 			return {
-				.running = Running(action),
+				.running = RadioLayout::IsRunning(action),
 				.sound = action.sound != nullptr,
 				.topic = action.topic != nullptr,
 				.lineBySubtype = action.flags.all(RE::BGSSceneAction::Flag::kUseDialogueSubtype),
@@ -99,13 +67,13 @@ namespace Radio
 		std::vector<Station> Stations(bool a_unheardToo)
 		{
 			std::vector<Station> stations;
-			for (const auto id : RadioScenes()) {
+			for (const auto id : RadioStations::Scenes()) {
 				const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id);
 				if (!scene || (scene->niFlags.flags & 1) == 0 || !scene->parentQuest) {
 					continue;
 				}
 				for (const auto action : scene->actions) {
-					if (!action || action->GetActionType() != RadioLayout::RADIO_ACTION || action->actorID == PLAYER_ALIAS || !Running(*action)) {
+					if (!RadioStations::IsRadioAction(action) || !RadioLayout::IsRunning(*action)) {
 						continue;
 					}
 					const auto transmitter = scene->parentQuest->GetAliasedRef(action->actorID).get();
@@ -121,7 +89,7 @@ namespace Radio
 					// The handles are copied out under the radio's lock and asked with the lock let go.
 					station.copies = RadioLayout::CopiesOf(id, station.transmitter);
 					if (!station.copies.empty()) {
-						auto& handle = HandleOf(station.copies.front(), IsLine(*station.action));
+						auto& handle = HandleOf(station.copies.front(), RadioStations::IsLine(*station.action));
 						if (const auto length = handle.IsValid() ? handle.GetDuration() : 0) {
 							station.length = static_cast<float>(length) / 1000.0f;
 							station.position = static_cast<float>(RadioLayout::PositionMs(handle)) / 1000.0f;
@@ -163,8 +131,23 @@ namespace Radio
 		{
 			std::string out;
 			for (auto copy : a_station.copies) {
-				auto& handle = HandleOf(copy, IsLine(*a_station.action));
+				auto& handle = HandleOf(copy, RadioStations::IsLine(*a_station.action));
 				out += std::format("{}{:08X}@{}", out.empty() ? "" : ",", copy.receiver, handle.IsValid() ? std::format("{:.2f}", static_cast<float>(RadioLayout::PositionMs(handle)) / 1000.0f) : "?");
+			}
+			return out.empty() ? "none" : out;
+		}
+
+		// What we play on a held station ourselves goes under the transmitter's form ID: never a scene's, so no scene's end stops it.
+		std::string OursOn(RE::TESObjectREFR* a_transmitter)
+		{
+			std::string out;
+			for (auto copy : RadioLayout::CopiesOf(a_transmitter->GetFormID(), a_transmitter)) {
+				for (const bool line : { false, true }) {
+					if (auto& handle = HandleOf(copy, line); handle.IsValid()) {
+						out += std::format("{}{}:{:08X}@{:.2f}/{:.2f}", out.empty() ? "" : ",", line ? "line" : "song", copy.receiver, static_cast<float>(RadioLayout::PositionMs(handle)) / 1000.0f,
+							static_cast<float>(handle.GetDuration()) / 1000.0f);
+					}
+				}
 			}
 			return out.empty() ? "none" : out;
 		}
@@ -172,11 +155,11 @@ namespace Radio
 		std::string Describe(const Station& a_station)
 		{
 			const auto& action = *a_station.action;
-			const auto  line = IsLine(action);
-			return std::format("station={:08X} heard={} quest={:08X} scene={:08X} phase={} action={} song={} sound={:08X} now={:08X} topic={:08X} position={} length={} remaining={:.2f} playing={} paused={} copies={} line={}{}",
+			const auto  line = RadioStations::IsLine(action);
+			return std::format("station={:08X} heard={} quest={:08X} scene={:08X} phase={} action={} song={} sound={:08X} now={:08X} topic={:08X} position={} length={} remaining={:.2f} playing={} paused={} copies={} held={} ours={} line={}{}",
 				a_station.transmitter->GetFormID(), a_station.heard, IdOf(a_station.scene->parentQuest), a_station.scene->GetFormID(), a_station.scene->currentActivePhase, action.uniqueID,
 				RadioRules::IsSong(ActionOf(a_station)), IdOf(action.sound), action.soundID, IdOf(action.currentTopic ? action.currentTopic : action.topic), Seconds(a_station.position),
-				Seconds(a_station.length), action.soundDuration, a_station.playing, a_station.paused, CopiesText(a_station), line, line ? LineOf(a_station) : "");
+				Seconds(a_station.length), action.soundDuration, a_station.playing, a_station.paused, CopiesText(a_station), RadioHold::IsHeld(a_station.action), OursOn(a_station.transmitter), line, line ? LineOf(a_station) : "");
 		}
 
 		// This game's own steady clock in seconds, to hold a position against.
@@ -225,31 +208,154 @@ namespace Radio
 			return std::nullopt;
 		}
 
-		// As a listener's game will do with the leader's song: another sound in our own running scene, from partway. The
-		// action's own sound and everything else of the scene stay as they are.
+		// The station heard here (a_station: that one, when there are more), or why there is none.
+		RE::TESObjectREFR* HeardStation(std::optional<std::uint32_t> a_station, std::string& a_why)
+		{
+			RE::TESObjectREFR* found = nullptr;
+			for (const auto& station : Stations(false)) {
+				if (a_station && station.transmitter->GetFormID() != *a_station) {
+					continue;
+				}
+				if (found && found != station.transmitter) {
+					a_why = "error: more than one station is heard here, name one";
+					return nullptr;
+				}
+				found = station.transmitter;
+			}
+			a_why = found ? "" : "error: no such station is heard here";
+			return found;
+		}
+
+		RE::TESObjectREFR* HeldStation(std::optional<std::uint32_t> a_station, std::string& a_why)
+		{
+			const auto station = HeardStation(a_station, a_why);
+			if (station && !RadioHold::IsHeld(station->GetFormID())) {
+				a_why = "error: that station is not held (radio hold)";
+				return nullptr;
+			}
+			return station;
+		}
+
+		std::string Hold(std::optional<std::uint32_t> a_station)
+		{
+			if (!RadioStations::Measured()) {
+				return "error: run `radio stations` first, until it lists them: only a broadcast may be held";
+			}
+			std::string why;
+			const auto  transmitter = HeardStation(a_station, why);
+			if (!transmitter) {
+				return why;
+			}
+			for (const auto& station : Stations(false)) {
+				if (station.transmitter == transmitter && RadioStations::IsBroadcast(station.scene->parentQuest, station.action->actorID)) {
+					const auto before = Describe(station);
+					why = RadioHold::Hold(transmitter);
+					return why.empty() ? std::format("ok clock={:.2f} held {:08X}; before: {}", ClockSeconds(), transmitter->GetFormID(), before) : "error: " + why;
+				}
+			}
+			return "error: what plays there now is no broadcast's";
+		}
+
+		// A line's voice file is played from its start and moved once it is seen playing (DevFrame).
+		struct LineSeek
+		{
+			std::uint32_t     station = 0;
+			std::uint32_t     to = 0;
+			Clock::time_point until{};
+		};
+
+		std::optional<LineSeek> lineSeek;
+
+		std::string Release(std::uint32_t a_station)
+		{
+			if (!RadioHold::IsHeld(a_station)) {
+				return "error: that station is not held";
+			}
+			lineSeek.reset();
+			RadioLayout::StopSounds(a_station);
+			RadioHold::Release(a_station);
+			return std::format("ok clock={:.2f}", ClockSeconds());
+		}
+
+		// As a follower's game will play the leader's song on the station it holds.
 		std::string Play(RE::BGSSoundDescriptorForm* a_sound, float a_left, std::optional<std::uint32_t> a_station)
 		{
 			std::string why;
-			const auto  station = SongStation(a_station, why);
+			const auto  station = HeldStation(a_station, why);
 			if (!station) {
 				return why;
 			}
-			const auto before = Describe(*station);
-			const auto playing = RadioLayout::PlaySound(station->scene->GetFormID(), station->transmitter, a_sound, a_left);
-			if (playing == static_cast<std::uint32_t>(-1)) {
-				return std::format("error: the game did not play it; {}", before);
+			lineSeek.reset();
+			const auto key = station->GetFormID();
+			RadioLayout::StopSounds(key);  // a line of ours: a song replaces only a song
+			const auto playing = RadioLayout::PlaySound(key, station, a_sound, a_left);
+			return playing == static_cast<std::uint32_t>(-1) ? "error: the game did not play it" : std::format("ok clock={:.2f} plays={:08X} left={:.2f}", ClockSeconds(), playing, a_left);
+		}
+
+		// And the leader's DJ line.
+		std::string PlayLine(std::uint32_t a_info, std::uint8_t a_response, std::uint32_t a_voiceType, float a_from, std::optional<std::uint32_t> a_station)
+		{
+			std::string why;
+			const auto  station = HeldStation(a_station, why);
+			if (!station) {
+				return why;
 			}
-			station->action->soundID = playing;
-			station->action->soundDuration = a_left;
-			station->action->soundDone = false;
-			return std::format("ok clock={:.2f} plays={:08X} left={:.2f}; before: {}", ClockSeconds(), playing, a_left, before);
+			const auto path = Conversations::VoiceFile(a_info, a_response, a_voiceType);
+			if (path.empty()) {
+				return "error: no voice file for that line";
+			}
+			const auto key = station->GetFormID();
+			RadioLayout::StopSounds(key);
+			lineSeek.reset();
+			if (RadioLayout::PlayVoiceFile(key, station, path.c_str())) {
+				if (a_from > 0.0f) {
+					lineSeek = LineSeek{ key, static_cast<std::uint32_t>(a_from * 1000.0f), Clock::now() + std::chrono::seconds(3) };
+				}
+				return std::format("ok clock={:.2f} from={:.2f} file='{}'", ClockSeconds(), a_from, path);
+			}
+			return std::format("error: the game did not play '{}'", path);
+		}
+
+		void SeekLine()
+		{
+			if (!lineSeek) {
+				return;
+			}
+			const auto station = SaveGuard::LookUp<RE::TESObjectREFR>(lineSeek->station);
+			auto       copies = station ? RadioLayout::CopiesOf(lineSeek->station, station) : std::vector<RadioLayout::Copy>{};
+			if (!copies.empty() && copies.front().handles.voice.IsPlaying()) {
+				RadioLayout::SeekMs(copies.front().handles.voice, lineSeek->to);
+				REX::INFO("Radio: the line plays and is moved to {:.2f}", static_cast<float>(lineSeek->to) / 1000.0f);
+				lineSeek.reset();
+			} else if (Clock::now() >= lineSeek->until) {
+				REX::WARN("Radio: the line was not seen playing in 3 s, so not moved");
+				lineSeek.reset();
+			}
 		}
 
 		// Moves the copy the engine goes by, as the engine's own mid-song start does, or every receiver's (a_all).
 		std::string Seek(float a_by, bool a_all, std::optional<std::uint32_t> a_station)
 		{
 			std::string why;
-			auto        station = SongStation(a_station, why);
+			// On a held station: what we play there, a song or a line.
+			if (const auto held = HeldStation(a_station, why)) {
+				std::string out;
+				for (auto& copy : RadioLayout::CopiesOf(held->GetFormID(), held)) {
+					for (const bool line : { false, true }) {
+						auto&      handle = HandleOf(copy, line);
+						const auto length = handle.IsValid() ? static_cast<float>(handle.GetDuration()) / 1000.0f : 0.0f;
+						if (length <= SEEK_SHORT_OF_END || (!a_all && !out.empty())) {
+							continue;
+						}
+						const auto from = static_cast<float>(RadioLayout::PositionMs(handle)) / 1000.0f;
+						const auto to = std::clamp(from + a_by, 0.0f, length - SEEK_SHORT_OF_END);
+						RadioLayout::SeekMs(handle, static_cast<std::uint32_t>(to * 1000.0f));
+						out += std::format("{}ours {:08X} from={:.2f} to={:.2f}", out.empty() ? "" : "; ", copy.receiver, from, to);
+					}
+				}
+				return out.empty() ? "error: nothing of ours plays on the held station" : std::format("ok clock={:.2f} {}", ClockSeconds(), out);
+			}
+			auto station = SongStation(a_station, why);
 			if (!station) {
 				return why;
 			}
@@ -328,6 +434,27 @@ namespace Radio
 			RE::RadioManager::EnablePlayerRadio(verb == "on", false);
 			return std::format("ok on={} frequency={:.2f}", RE::RadioManager::QPlayerRadioEnabled(), RE::RadioManager::QCurrentPlayerFreq());
 		}
+		const auto named = args.size() == 2 ? Hex(args[1]) : std::nullopt;
+		if (verb == "stations" && args.size() == 1) {
+			RadioStations::Measure();
+			return RadioStations::Describe();
+		}
+		if (verb == "hold" && (args.size() == 1 || named)) {
+			return Hold(named);
+		}
+		if (verb == "release" && named) {
+			return Release(*named);
+		}
+		if (verb == "line" && (args.size() == 5 || args.size() == 6)) {
+			const auto info = Hex(args[1]);
+			const auto response = Number(args[2]);
+			const auto voice = Hex(args[3]);
+			const auto from = Number(args[4]);
+			const auto where = args.size() == 6 ? Hex(args[5]) : std::nullopt;
+			if (info && voice && response && *response >= 1.0f && *response <= 255.0f && from && *from >= 0.0f && *from <= LONGEST_LEFT && (args.size() == 5 || where)) {
+				return PlayLine(*info, static_cast<std::uint8_t>(*response), *voice, *from, where);
+			}
+		}
 		if (verb == "play" && (args.size() == 3 || (args.size() == 4 && station))) {
 			const auto id = Hex(args[1]);
 			const auto sound = id ? RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(*id) : nullptr;
@@ -335,8 +462,8 @@ namespace Radio
 			if (!sound) {
 				return "error: no such sound";
 			}
-			if (!left || *left <= 0.0f || *left > LONGEST_LEFT) {
-				return "error: the seconds left are more than 0 and at most 1800";
+			if (!left || *left < 0.0f || *left > LONGEST_LEFT) {
+				return "error: the seconds left are 0 (from the start) to 1800";
 			}
 			return Play(sound, *left, station);
 		}
@@ -356,11 +483,20 @@ namespace Radio
 				return "ok";
 			}
 		}
-		return "error: usage: radio [all] | on | off | play <soundHex> <secondsLeft> [stationHex] | seek|seekall <seconds> [stationHex] | watch <seconds>|stop";
+		return "error: usage: radio [all] | on | off | stations | hold [stationHex] | release <stationHex> | play <soundHex> <secondsLeft> [stationHex] | line <infoHex> <response> <voiceTypeHex> <fromSeconds> [stationHex] | seek|seekall <seconds> [stationHex] | watch <seconds>|stop";
+	}
+
+	void BeforeLoad()
+	{
+		lineSeek.reset();
+		RadioHold::BeforeLoad();
 	}
 
 	void DevFrame()
 	{
+		RadioStations::Frame();
+		RadioHold::Frame();
+		SeekLine();
 		if (!watching) {
 			return;
 		}
