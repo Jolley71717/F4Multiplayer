@@ -36,6 +36,10 @@ which waits for no talk animation. The topic is one of a scene's kind (`SCEN`). 
 it lost its quest while the game loaded it (+674C50, ID 2207835), and no line of it could be said. Every custom topic of the
 game's own has a branch.
 
+Two more scenes are for a move within the loaded cells, for the plan ride-moves. `cqf F4MPTestStory Mark` takes the place where
+the player stands. `RunNear` plays `F4MPTestNear`, whose script moves the player back there. `RunBoarding` puts a vertibird beside
+that place and plays `F4MPTestBoarding`, whose script moves the player there and has them board it in the same go.
+
 `cqf F4MPTestStory StartVaultQuest` starts `DLC06MQ04` of the Vault-Tec Workshop from a script, for the plan 1111.
 
 `cqf F4MPTestStory StartPicksQuest` starts `F4MPTestPicks` from a script, for the plan 1111. That quest finds a washer, a dryer

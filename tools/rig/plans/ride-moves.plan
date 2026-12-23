@@ -1,0 +1,197 @@
+# ride-moves.plan: a shared mission's move while somebody sits in a vertibird, with the repository's own test plugin
+# (tools/rig/testmod, built after its scenes F4MPTestNear and F4MPTestBoarding came) in both games. Run on the Intel PC:
+#     bash tools/rig/runplan.sh ride-moves
+#   short     the friend sits in a bird of no quest, the mission moves the host a short way within the loaded cells
+#   cell      the same with a move to another cell
+#   boarding  the mission moves the host and puts them in a bird: the friend follows once the host is off it
+#   flight    the friend flies in Shadow of Steel's bird (0002BF21), the mission moves on twice: they are left aboard, told why once,
+#             and brought along in order after they get off
+# Set-up by console and dev commands, said so: the birds of the first two steps (NPC_ 00109488) are made at runtime and boarded with
+# the engine's own activation (dev `activate`), the mission's moves are begun by a stage or a function of the test quest, and
+# Shadow of Steel is set to its quickstart in both games, which changes that quest for good, in throwaway saves only. What the
+# steps go by is what the two games show after it. The last bird is left with a real press of E, if the friend still sits in it.
+# After each move the friend is asked for: no seat, the controls, a look round with the pad's stick that turns them, a walk.
+# Not covered: how it looks (a person at the rig looks at the friend as they leave the seat), the friend's bird shot down in mid-air
+# with a move waiting (Shadow of Steel's can't die) and a load there (after a load they catch up, with the move left out).
+# Once docked the bird may no longer count as flying, and the move may then take the friend out before the press. That is by the rules,
+# so the press is only made while they still sit in it.
+# In step boarding the bird stands. What holds the host's landing back is that they sit in it, in the air or not.
+
+title   the move of a mission takes a rider along, and never out of a flight for another quest
+pr      1095
+cell    SanctuaryExt
+restore latest
+testmod
+timeline both 'StoryShare|Rides: (we|our)|Party: teleported|QuestSync: .*F4MPTest'
+
+step plan
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+set STORY host 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory '
+set VSTORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory ' -- the friend's own number for it
+dc host stages $STORY
+expect reply 'shared=[^n]' -- it is shared
+dc host console setstage F4MPTestStory 10
+wait 5
+
+# ---- 1. a short way, within the loaded cells ------------------------------------------------------------------------------------------
+step short
+coc host SanctuaryExt
+coc vm SanctuaryExt
+wait 5
+dc host console cqf F4MPTestStory Mark -- the place the mission will move the host to (set-up)
+wait 2
+walkrel host host 900 90
+set B vm 'spawn 00109488 900' '(FF[0-9A-F]{6})' -- a bird of no quest (set-up)
+wait 6
+dc vm activate $B -- the friend boards
+waitfor vm 'Rides: we ride $B at p-Attach' 25
+wait 3
+dc host console cqf F4MPTestStory RunNear -- the mission's scene moves the host
+waitfor host 'StoryShare: our move [0-9]+ of .* landed' 30
+waitfor vm 'waits: .*get up to join them' 25 -- the friend is asked to get up
+waitfor vm 'Rides: our player is taken out of $B for a move' 60 -- a bird no quest flies holds the move for 30 s only
+waitfor vm 'Party: teleported to player' 10
+wait 3
+need vm paused ' sit=0 ' -- the friend sits no more
+dc vm 'net status'
+expect reply 'rides: ours=00000000 ' -- and rides nothing
+set HX host pos ' x=(-?[0-9]+)\.'
+set HY host pos ' y=(-?[0-9]+)\.'
+dc vm gap 00000014 $HX $HY
+expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- the friend stands beside the host
+dc vm controls
+expect reply 'movement=on handlersOff=none' -- with the controls
+set A1 vm pos ' rz=(-?[0-9.]+)'
+dc vm pad stick r 1 0 500 -- real input: the friend looks round
+wait 2
+set A2 vm pos ' rz=(-?[0-9.]+)'
+expect differ A1 A2 -- the camera is theirs again
+walkrel vm vm 300 90
+dc vm pad unplug
+dc vm gap 00000014 $HX $HY
+expect reply 'gap=[1-9][0-9][0-9]' -- they walked off on foot, no seat pulls them back
+expect vm none 'waits: .*once you get off the vertibird' -- that wait is for another quest's flight
+
+# ---- 2. to another cell -----------------------------------------------------------------------------------------------------------------
+step cell
+coc host SanctuaryExt
+coc vm SanctuaryExt
+wait 5
+set B2 vm 'spawn 00109488 900' '(FF[0-9A-F]{6})' -- another bird of no quest (set-up)
+wait 6
+dc vm activate $B2 -- the friend boards
+waitfor vm 'Rides: we ride $B2 at p-Attach' 25
+wait 3
+dc host console setstage F4MPTestStory 21 -- the mission moves the host to Vault 81
+waitfor vm 'waits: .*get up to join them' 25
+wait 60
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- the friend is in Vault 81 too
+need vm paused ' sit=0 '
+dc vm 'net status'
+expect reply 'rides: ours=00000000 '
+dc vm controls
+expect reply 'movement=on handlersOff=none'
+set A3 vm pos ' rz=(-?[0-9.]+)'
+dc vm pad stick r 1 0 500
+wait 2
+set A4 vm pos ' rz=(-?[0-9.]+)'
+expect differ A3 A4 -- the camera is theirs again
+dc vm pad unplug
+
+# ---- 3. the mission puts the host on a bird -----------------------------------------------------------------------------------------------
+step boarding
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+need vm status 'cell=00001E47' -- set-up: the friend is in the agency
+dc host console cqf F4MPTestStory Mark -- (set-up)
+wait 2
+walkrel host host 900 90
+dc host console cqf F4MPTestStory RunBoarding -- the mission's scene moves the host and has them board
+waitfor host 'StoryShare: our move [0-9]+ of .* begins' 40
+waitfor host 'Rides: we ride FF[0-9A-F]{6} at p-Attach' 25
+log HB host 'Rides: we ride (FF[0-9A-F]{6}) at p-Attach'
+wait 30
+need host paused ' sit=[1-3] ' -- the host still sits in it
+expect host none 'StoryShare: our move [0-9]+ of .* landed' -- so they haven't landed anywhere yet
+dc vm status
+expect reply 'cell=00001E47' -- and the friend is where they were
+dc host activate $HB -- the host gets off (the engine's activation)
+waitfor host 'Rides: we ride nothing now' 25
+waitfor host 'StoryShare: our move [0-9]+ of .* landed' 15
+waitfor vm 'Party: teleported to player' 60 -- now the friend comes
+wait 5
+set HX2 host pos ' x=(-?[0-9]+)\.'
+set HY2 host pos ' y=(-?[0-9]+)\.'
+dc vm gap 00000014 $HX2 $HY2
+expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- and stands beside the host
+
+# ---- 4. the friend is in mid-flight for another quest --------------------------------------------------------------------------------------
+step flight
+coc host SanctuaryExt
+coc vm SanctuaryExt
+wait 5
+need host 'stages 0002BF21' 'stage=0 ' -- Shadow of Steel not begun in the rig's save
+dc vm console 'setstage 0002BF21 1' -- the quickstart, in the friend's game (set-up)
+dc host console 'setstage 0002BF21 1' -- and in the host's
+wait 60
+need vm 'net status' 'status=joined' rejoin
+set VB vm 'aliases 0002BF21' 'BoS201Vertibird .*here=(FF[0-9A-F]{6}) \| Ref 8'
+dc vm activate $VB -- the friend boards their bird, the host stays behind
+waitfor vm 'Rides: we ride $VB at p-Attach' 25
+wait 30
+need vm 'aliases 0002BF21' 'stage=(45|50|80) ' -- set-up: it is on its way
+need vm 'net status' 'rides: ours=$VB '
+dc host console setstage F4MPTestStory 22 -- the mission moves the host to the Dugout Inn
+waitfor vm 'waits: .*once you get off the vertibird' 25 -- the friend is told what they wait for
+dc host console setstage F4MPTestStory 23 -- and on to Vault 81
+wait 40
+need vm 'aliases 0002BF21' 'stage=(45|50|80) ' -- still on its way, longer than a seat holds a move (else this step shows nothing)
+dc vm 'net status'
+expect reply 'rides: ours=$VB ' -- and the friend still aboard
+dc vm paused
+expect reply ' sit=3 '
+expect vm none 'Rides: our player is taken out of'
+until vm 'aliases 0002BF21' 'stage=90 ' 200 -- it has docked
+wait 2
+enduntil
+need vm 'net status' 'rides: ours=$VB ' -- nobody was taken out of it on the way
+expect vm none 'QuestSync: set $VSTORY .* stage 2[23] \(was' -- nor was the mission's stage set
+wait 6
+dc vm focus
+until vm 'net status' 'rides: ours=00000000 ' 4
+dc vm key 45 150 -- a real press of E in the friend's game
+wait 6
+enduntil
+need vm 'net status' 'rides: ours=00000000 ' -- the friend is off the bird
+waitfor vm 'QuestSync: set $VSTORY .* stage 22 \(was' 60 -- and now they go along
+# The inn's people greet whoever comes in, and the second move waits for as long as that talk lasts. A player answers them.
+wait 20
+until vm status 'cell=0002A728' 12
+dc vm dialogue reset scene -- the greeting ended by the dev channel, if there is one (set-up)
+wait 6
+enduntil
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- both at the last place
+need vm paused ' sit=0 '
+expect vm order 'QuestSync: set $VSTORY .* stage 22 \(was' 'QuestSync: set $VSTORY .* stage 23 \(was' -- the two moves in the order they came
+expect vm count 'stage 22 moves our player and waits: .*once you get off the vertibird' == 1 -- told once
+expect vm none 'moves our player and waits: .*get up to join them' -- and never asked to get up in mid-air
+
+final
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'QuestSync: .*F4MPTest.* offer to follow'
+need host status 'ingame=true'
+need vm status 'ingame=true'
