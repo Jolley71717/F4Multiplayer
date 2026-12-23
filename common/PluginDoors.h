@@ -17,7 +17,8 @@
 #include <utility>
 #include <vector>
 
-// What stands behind the door properties of a plugin's quest, scene and line scripts, read from the plugins' files.
+// What stands behind the door properties of a plugin's quest, scene and line scripts, read from the plugins' files, and what else
+// of theirs a player can be made to activate, as far as it can be told.
 //
 // A script that has the player activate a door may send them through it, or may only open a gate or lift a bar. The door's
 // record says which: a load door has teleport data (XTEL). A plain one can still have a script that moves the player, so the
@@ -231,12 +232,20 @@ namespace PluginDoors
 				}
 				a_size -= _end - _at;
 				_at = _end = 0;
-				return static_cast<bool>(_file.seekg(static_cast<std::streamoff>(a_size), std::ios::cur));
+				// a file on disk is glad to seek past its end: the last byte to skip has to be there
+				if (!_file.seekg(static_cast<std::streamoff>(a_size - 1), std::ios::cur) || !Fill()) {
+					return false;
+				}
+				_at = 1;
+				return true;
 			}
+			bool          AtEnd() { return _at == _end && !Fill(); }
+			std::uint64_t At() const { return _before + _at; }  // bytes read or skipped until now
 
 		private:
 			bool Fill()
 			{
+				_before = static_cast<std::uint64_t>(static_cast<std::streamoff>(_file.tellg()));
 				_file.read(_buffer.data(), static_cast<std::streamsize>(_buffer.size()));
 				_at = 0;
 				_end = static_cast<std::size_t>(_file.gcount());
@@ -247,14 +256,15 @@ namespace PluginDoors
 			std::istream&     _file;
 			std::vector<char> _buffer;
 			std::size_t       _at = 0, _end = 0;
+			std::uint64_t     _before = 0;  // where in the file the buffer begins
 		};
 
 		// Each record of the types asked for, in the groups named so at the top: a_visit(type, form, fields' bytes, the
-		// file's own key of a form in it). A compressed one has null for its bytes, or goes to a_packed(form, bytes) as it is. False:
-		// the file can't be read, or not to its end.
+		// file's own key of a form in it). A compressed one, or one with another flag of a_odd, has null for its bytes, or goes to
+		// a_packed(form, bytes) as it is. False: the file can't be read, or not to its end, or it ends before one of its groups does.
 		template <class Visit>
 		bool Records(std::istream& a_file, const std::string& a_plugin, const std::set<std::string>& a_groups, const std::set<std::string>& a_types, Visit a_visit,
-			const std::function<void(const Key&, const std::vector<char>&)>& a_packed = {})
+			const std::function<void(const Key&, const std::vector<char>&)>& a_packed = {}, std::uint32_t a_odd = COMPRESSED)
 		{
 			Walk              walk{ a_file };
 			Header            header;
@@ -279,11 +289,16 @@ namespace PluginDoors
 				const auto index = a_form >> 24;
 				return Key{ index < masters.size() ? masters[index] : a_plugin, a_form & 0xFFFFFF };
 			};
-			while (walk.Read(header.bytes, HEADER)) {
+			std::uint64_t groupsEnd = 0;
+			while (!walk.AtEnd()) {
+				if (!walk.Read(header.bytes, HEADER)) {
+					return false;
+				}
 				if (header.Is("GRUP")) {
 					if (header.U32(4) < HEADER) {
 						return false;
 					}
+					groupsEnd = (std::max)(groupsEnd, walk.At() - HEADER + header.U32(4));
 					if (header.U32(12) == TOP && !a_groups.contains(std::string{ header.bytes + 8, 4 }) && !walk.Skip(header.U32(4) - HEADER)) {
 						return false;
 					}
@@ -291,7 +306,7 @@ namespace PluginDoors
 				}
 				const std::string type{ header.bytes, 4 };
 				const auto        size = header.U32(4), flags = header.U32(8), form = header.U32(12);
-				const bool packed = (flags & COMPRESSED) != 0;
+				const bool packed = (flags & a_odd) != 0;
 				const bool read = a_types.contains(type) && (!packed || a_packed);
 				if (!(read ? body(size) : walk.Skip(size))) {
 					return false;
@@ -302,7 +317,7 @@ namespace PluginDoors
 					a_visit(type, key(form), read ? &data : nullptr, key);
 				}
 			}
-			return true;
+			return walk.At() >= groupsEnd;
 		}
 
 		inline std::uint32_t U32At(const char* a_data)
@@ -346,13 +361,14 @@ namespace PluginDoors
 	{
 		using namespace Detail;
 		const auto        plugin = Lower(a_plugin);
+		bool              cut = false;  // a file couldn't be read to its end: what is missing may be the very door
 		std::vector<Held> all;
 		{
 			const auto file = a_open(plugin);
 			if (!file) {
 				return {};
 			}
-			Records(*file, plugin, { "QUST" }, { "QUST", "SCEN", "INFO" }, [&](const std::string& a_type, const Key& a_self, const std::vector<char>* a_data, const auto& a_key) {
+			cut = !Records(*file, plugin, { "QUST" }, { "QUST", "SCEN", "INFO" }, [&](const std::string& a_type, const Key& a_self, const std::vector<char>* a_data, const auto& a_key) {
 				if (!a_data) {
 					return;
 				}
@@ -461,7 +477,7 @@ namespace PluginDoors
 			order.push_back(plugin);
 			for (const auto& p : order) {
 				if (const auto file = a_open(p)) {
-					Records(*file, p, a_groups, a_types, a_visit);
+					cut = !Records(*file, p, a_groups, a_types, a_visit) || cut;
 				}
 			}
 		};
@@ -585,7 +601,7 @@ namespace PluginDoors
 		std::vector<Door> doors;
 		for (auto& held : all) {
 			Door door{ held.script, held.property,  // a door by its name, or by its record: a load door is one whatever the property is called
-				 held.told && !held.refs.empty(), false, std::move(held.scripts) };
+				 held.told && !held.refs.empty() && !cut, false, std::move(held.scripts) };
 			for (const auto& key : held.refs) {
 				const auto ref = refs.find(key);
 				const auto base = ref == refs.end() || !ref->second.base ? bases.end() : bases.find(*ref->second.base);
@@ -600,8 +616,8 @@ namespace PluginDoors
 					door.scripts.insert(door.scripts.end(), base->second.begin(), base->second.end());
 				}
 			}
-			if (!door.teleports && !IsDoorName(held.property)) {
-				continue;  // not called a door, and it leads nowhere
+			if (!door.teleports && !door.told && !IsDoorName(held.property)) {
+				continue;  // a marker, a person, a faction: nothing here says what activating it does
 			}
 			std::erase(door.scripts, std::string{});
 			std::ranges::sort(door.scripts);

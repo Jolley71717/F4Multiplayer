@@ -243,6 +243,25 @@ TEST("stage moves: what a stage sets off may move the doer later, and then it is
 	CHECK(Only(timer.Poll(), 50) == StoryStep::kBegun);
 }
 
+TEST("stage moves: a doer's wait doesn't end while the game loads the scenes of its quest, which may be playing")
+{
+	Playing game;
+	REQUIRE(game.Does(50, T0));
+	game.running.clear();
+	const auto poll = [&](bool a_now) {
+		return game.doer.Poll(
+			1s, false, CITY, [](const Stage&) { return false; }, [&](std::uint32_t) { return StoryRuns::Playing{ {}, a_now }; });
+	};
+	for (int k = 0; k < 60; ++k) {
+		CHECK(poll(false).empty());
+	}
+	std::vector<Doer::Told> told;
+	for (int k = 0; k < 60 && told.empty(); ++k) {
+		told = poll(true);
+	}
+	CHECK(Only(told, 50) == StoryStep::kEnded);
+}
+
 TEST("stage moves: the doer leaves, or their game crashes, and the friend's wait ends without a move")
 {
 	Friend f;

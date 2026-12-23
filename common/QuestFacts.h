@@ -97,6 +97,7 @@ namespace QuestFacts
 		std::uint16_t                                flags = 0;
 		std::vector<int>                             startup;
 		ByName<std::vector<Form>>                    properties;
+		std::set<std::string, CaseLess>              split;  // held by two of its scripts with different forms: in no property here
 		std::map<int, std::vector<const Function*>> fragments;  // by stage
 		// the scripts bound to it, by name: the game's facts only (a fixture's fragments come with their quest); one of them in
 		// World::unread makes a verdict that reaches the quest unknown, as its fragments may be in it
@@ -134,7 +135,7 @@ namespace QuestFacts
 		std::vector<Form> lines;       // topics an NPC says: a dialogue action's, an NPC response's, a player dialogue's NPC answers
 		std::vector<Form> choices;     // topics the player picks from: a player dialogue action's
 		std::vector<Form> scenes;      // scenes a start-scene action starts
-		std::vector<int>  stages;      // of the scene's quest, that a timer sets as it ends (also in Scene::stages)
+		std::vector<int>  stages;      // of the scene's quest, that a timer sets as it ends (a fixture's; Scene::stages has them always)
 	};
 
 	struct Scene
