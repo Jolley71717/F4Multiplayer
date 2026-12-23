@@ -17,7 +17,7 @@ left out by its name in the ini's `sQuestModsLeftOut`.
 
 What belongs to a quest of the plan counts as the game's own (`src/game/PlannedQuests.h`). A friend's line of it is heard in
 its recording, a mod's own voices included. The enemies it makes are paired across the games. A friend's kill waits while our
-game's run of the quest still needs that person to start. A quest that isn't in the plan keeps none of this. Its lines come as
+game's run of the quest still needs that person to start, named by the quest or the last one left of a type in a place it names. A quest that isn't in the plan keeps none of this. Its lines come as
 text, and its enemies are each game's own.
 
 ## Who decides
@@ -106,6 +106,10 @@ can't be had here (something only the other game has, a place this game lacks), 
 say which quest and why. It never starts with this game's own roll while the session shares it. One of the picks may be empty by
 then, let go of by the quest in the game that started it. It stays empty where the quest can do without it, and is this game's
 own where it can't: the game starts no quest whose required alias is empty (`FillAliases`, +66EE80).
+
+**One of the picks can die in a friend's game first.** If the quest hasn't started here and needs that person alive, their death
+waits here until it has, however many others of their type the place still has. Someone already loaded and switched on is held only
+where the quest starts by the player coming to the place, as for the game's own quests.
 
 **Nothing a script asked for is lost.** A script that starts such a quest sleeps for 15 seconds at most, and never in a save. After
 that it goes on, and what it asked for, the quest and the stage, is remembered here and in the co-save. The quest is started

@@ -2,6 +2,7 @@
 
 #include "StoryBook.h"
 #include "game/HandOver.h"
+#include "game/LocTypeAliases.h"
 
 #include <algorithm>
 #include <list>
@@ -348,6 +349,30 @@ TEST("hand over: started by the game itself in two at once, which nothing holds,
 	s.Run(3s);
 	CHECK(late.differs.contains(QUEST) && late.Of().starts == 1);
 	CHECK((late.said == std::vector<Word>{ Word::kDiffers }));
+}
+
+TEST("hand over: the one everybody's quest took dies there, and its kill waits in the game of the one who joins late, loaded there or not, with others of its type left")
+{
+	LocTypeAliases::Index index;
+	index.Add(QUEST, 0, { 0x05000201, 0x05000202, 0x05000203 }, 4);
+	const auto needs = [&](Game& a_game, std::uint32_t a_ref) {
+		return index.Needs(index.Of(a_ref).front(), a_ref, a_game.desk.PickOf(QUEST, 4), [](std::uint32_t) { return true; });
+	};
+	Session s{ 2 };
+	CHECK(!s[0].desk.PickOf(QUEST, 4));
+	CHECK(!needs(s[1], 0x05000201));  // nobody has picked: any other will do
+	s[0].StartOwn(QUEST);
+	s.Run(1s);
+	auto& late = s.Join();
+	late.loaded.clear();
+	for (auto* game : { &s[1], &late }) {
+		CHECK(game->desk.PickOf(QUEST, 4) == 0x05000201u);
+		CHECK(needs(*game, 0x05000201));
+		CHECK(!needs(*game, 0x05000202) && !needs(*game, 0x05000203));
+		CHECK(!game->desk.PickOf(QUEST, 9) && !game->desk.PickOf(JOB, 1));
+	}
+	s[1].desk.Clear();
+	CHECK(!needs(s[1], 0x05000201));  // the plan is gone
 }
 
 TEST("hand over: a pick this game holds is everybody's by its id alone, found here by that id or not (a marker the game made a stand-in for)")

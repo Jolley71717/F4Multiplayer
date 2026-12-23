@@ -127,6 +127,9 @@ namespace WorldSync
 	// Every protection KillNamingNoKiller lifted and still holds, put back now: before a save or a load (no save holds a
 	// lift), and at the session's end. Main thread.
 	void PutBackProtections();
+	// Every NPC held still for a quest's start (StartHold.h) as it was: before a save or a load. One still held is made still
+	// again in the next frame. Main thread.
+	void PutBackHeldForStart();
 	// Whether we know a_refId dead from another game's word (its report, or the session's dead list), not from our own
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);

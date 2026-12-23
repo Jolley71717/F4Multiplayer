@@ -25,8 +25,10 @@
 #include "game/SaveGuard.h"
 #include "game/StandInTime.h"
 #include "game/StandInMove.h"
+#include "game/StandInEffects.h"
 #include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
+#include "game/WorldSync.h"
 
 #include "MainThread.h"
 #include "Protocol.h"
@@ -2516,6 +2518,53 @@ namespace Puppets
 		std::uintptr_t             hookedMagicVtable = 0;
 		AddTargetFn                originalAddTarget = nullptr;
 		std::atomic<std::uint32_t> effectsRefused{ 0 };
+		std::atomic<std::uint32_t> replayedEffectsRefused{ 0 };  // effects a stand-in or a mirrored NPC put on somebody else, refused (StandInEffects)
+		std::atomic<std::uint32_t> replayedEffectsLanded{ 0 };   // ... and those that landed (a freeze, a stagger)
+
+		bool NamesHealth(const RE::EffectSetting* a_setting)
+		{
+			const auto values = RE::ActorValue::GetSingleton();
+			const auto is = [&](const RE::ActorValueInfo* a_value) { return a_value && (a_value == values->health || a_value == values->rads); };
+			return values && (is(a_setting->data.primaryAV) || is(a_setting->data.secondaryAV));
+		}
+
+		StandInEffects::Caster CasterOf(const RE::Actor* a_caster)
+		{
+			if (IsPuppet(a_caster)) {
+				return StandInEffects::Caster::kStandIn;
+			}
+			return IsRegistered(a_caster) ? StandInEffects::Caster::kMirrored : StandInEffects::Caster::kAnyone;
+		}
+
+		// An effect a stand-in or a mirrored NPC put on somebody else (StandInEffects::Refused).
+		bool RefuseReplayed(RE::Actor* a_target, const AddTargetData& a_data, const RE::EffectSetting* a_setting)
+		{
+			const auto by = a_data.caster;
+			if (!by || by == a_target || by->IsPlayerRef()) {
+				return false;
+			}
+			const auto caster = CasterOf(by);
+			if (caster == StandInEffects::Caster::kAnyone) {
+				return false;
+			}
+			using Flag = RE::EffectSetting::EffectSettingData::Flag;
+			const StandInEffects::Effect effect{
+				.health = NamesHealth(a_setting),
+				.hostile = a_setting->data.flags.any(Flag::kHostile),
+				.detrimental = a_setting->data.flags.any(Flag::kDetrimental),
+			};
+			const auto target = a_target->IsPlayerRef() ? StandInEffects::Target::kOurPlayer :
+			                    IsPuppet(a_target)      ? StandInEffects::Target::kStandIn :
+			                                              StandInEffects::Target::kNpc;
+			const bool refused = StandInEffects::Refused(caster, target, effect, WorldSync::FriendlyFire());
+			const auto count = (refused ? replayedEffectsRefused : replayedEffectsLanded).fetch_add(1, std::memory_order_relaxed) + 1;
+			if (MoveSync::Loggable(count)) {
+				REX::INFO("Puppets: {} {:08X}'s effect {:08X} '{}' of {:08X} on {:08X}{} {} ({} so far)", caster == StandInEffects::Caster::kStandIn ? "stand-in" : "mirrored NPC", by->GetFormID(),
+					a_setting->GetFormID(), RE::TESFullName::GetFullName(*a_setting), a_data.spell ? a_data.spell->GetFormID() : 0, a_target->GetFormID(),
+					target == StandInEffects::Target::kOurPlayer ? " (our player)" : "", refused ? "refused" : "landed", count);
+			}
+			return refused;
+		}
 
 		// Any thread: magic lands on the one that applies it.
 		bool AddTargetHook(RE::MagicTarget* a_this, AddTargetData* a_data)
@@ -2543,8 +2592,46 @@ namespace Puppets
 						return false;
 					}
 				}
+				if (RefuseReplayed(static_cast<RE::Actor*>(a_this), *a_data, setting)) {
+					return false;
+				}
 			}
 			return originalAddTarget(a_this, a_data);
+		}
+
+		// Our player's magic target: a vtable of its own, the same function in it on 1.11.240, but each slot's original is kept by
+		// itself, as another plugin may have hooked one of them.
+		std::uintptr_t hookedPlayerMagicVtable = 0;
+		AddTargetFn    originalPlayerAddTarget = nullptr;
+
+		bool PlayerAddTargetHook(RE::MagicTarget* a_this, AddTargetData* a_data)
+		{
+			const auto item = a_data ? a_data->effect : nullptr;
+			const auto setting = item ? item->effectSetting : nullptr;
+			if (setting && RefuseReplayed(static_cast<RE::Actor*>(a_this), *a_data, setting)) {
+				return false;
+			}
+			return originalPlayerAddTarget(a_this, a_data);
+		}
+
+		void InstallPlayerMagicHook()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || hookedPlayerMagicVtable != 0) {
+				return;
+			}
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(static_cast<RE::MagicTarget*>(player));
+			if (vtable == hookedMagicVtable) {
+				return;  // the NPCs' own: hooked already
+			}
+			const auto slot = vtable + sizeof(void*) * ADD_TARGET_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: our player's magic target's AddTarget");
+			originalPlayerAddTarget = *reinterpret_cast<AddTargetFn*>(slot);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PlayerAddTargetHook));
+			hookedPlayerMagicVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked our player's magic target (vtable {:X}, AddTarget +{:X}): a friend's stand-in puts nothing on them with friendly fire off", vtable,
+				reinterpret_cast<std::uintptr_t>(originalPlayerAddTarget) - base);
 		}
 
 		void InstallMagicHook(RE::Actor* a_actor)
@@ -2564,7 +2651,7 @@ namespace Puppets
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AddTargetHook));
 			hookedMagicVtable = vtable;
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			REX::INFO("Puppets: hooked the actor's magic target (vtable {:X}, AddTarget +{:X}): stand-ins refuse pacify, calm, fear, frenzy and command effects", vtable,
+			REX::INFO("Puppets: hooked the actor's magic target (vtable {:X}, AddTarget +{:X}): stand-ins refuse pacify, calm, fear, frenzy and command effects, and what they put on others takes no health", vtable,
 				reinterpret_cast<std::uintptr_t>(originalAddTarget) - base);
 		}
 
@@ -2572,6 +2659,7 @@ namespace Puppets
 		{
 			InstallPostChannelsHook(a_actor);
 			InstallMagicHook(a_actor);
+			InstallPlayerMagicHook();
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -3767,6 +3855,7 @@ namespace Puppets
 		if (const auto driven = DescribeEngineDriven(false); !driven.empty()) {
 			out += std::format("{}{}", out.empty() ? "" : " ", driven);
 		}
+		out += std::format("{}replayedEffectsRefused={} replayedEffectsLanded={}", out.empty() ? "" : " ", replayedEffectsRefused.load(std::memory_order_relaxed), replayedEffectsLanded.load(std::memory_order_relaxed));
 		if (const auto refused = effectsRefused.load(std::memory_order_relaxed); refused != 0) {
 			out += std::format("{}effectsRefused={}", out.empty() ? "" : " ", refused);
 		}
