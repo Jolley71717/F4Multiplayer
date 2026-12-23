@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -24,19 +23,18 @@ namespace LocTypeAliases
 		std::uint32_t quest = 0;
 		std::uint32_t flags = 0;  // the alias's (RemoteEdits::ALIAS_OPTIONAL ...)
 		std::size_t   group = 0;  // its type's references in its location (Group)
-		std::uint32_t alias = 0;  // its ID in the quest
 	};
 
 	class Index
 	{
 	public:
 		// One alias, and the references of its type in its location.
-		void Add(std::uint32_t a_quest, std::uint32_t a_flags, std::vector<std::uint32_t> a_refs, std::uint32_t a_alias = 0)
+		void Add(std::uint32_t a_quest, std::uint32_t a_flags, std::vector<std::uint32_t> a_refs)
 		{
 			if (a_refs.empty()) {
 				return;
 			}
-			const Row row{ a_quest, a_flags, groups.size(), a_alias };
+			const Row row{ a_quest, a_flags, groups.size() };
 			for (const auto ref : a_refs) {
 				byRef[ref].push_back(row);
 			}
@@ -59,14 +57,6 @@ namespace LocTypeAliases
 				}
 			}
 			return true;
-		}
-
-		// Whether the alias needs a_ref: no other is left, or it is the one everybody's run of the quest has there (a_theirs, if known:
-		// HandOver.h). Our run is started with that very one, so the others of its type are no help.
-		template <class CanFill>
-		[[nodiscard]] bool Needs(const Row& a_row, std::uint32_t a_ref, std::optional<std::uint32_t> a_theirs, CanFill&& a_canFill) const
-		{
-			return a_theirs == a_ref || OnlyOne(a_row, a_ref, a_canFill);
 		}
 
 		[[nodiscard]] std::size_t Refs() const { return byRef.size(); }

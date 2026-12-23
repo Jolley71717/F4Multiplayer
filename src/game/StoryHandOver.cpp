@@ -143,8 +143,6 @@ namespace StoryHandOver
 
 	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live) { return desk.Keeps(a_stage, a_live, Clock::now()); }
 
-	std::optional<std::uint32_t> PickOf(std::uint32_t a_quest, std::uint32_t a_alias) { return desk.PickOf(a_quest, a_alias); }
-
 	void Frame(Clock::time_point a_now, std::vector<std::vector<std::uint8_t>>& a_outgoing, const std::function<void(std::uint32_t)>& a_differs)
 	{
 		if (desk.Idle() || !WorldSync::InWorld()) {
