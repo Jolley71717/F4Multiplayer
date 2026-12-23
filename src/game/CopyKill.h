@@ -107,6 +107,7 @@ namespace CopyKill
 		kCopy,         // our copy of a friend's spawn: it stands in for their NPC, dead there, so it dies here whatever killed it
 		kOwnByPlayer,  // our own spawn, whose copy fell in a friend's game to a player's kill (Protocol::KillerOf)
 		kOwnByNobody,  // our own spawn, whose copy fell there to anything else (an NPC, a fall, a relayed blow)
+		kAliasDead,    // our own quest creature, never shared, from an alias whose creature died in the session (QuestAliasDeaths.h)
 	};
 
 	// Our own spawn, a friend's copy of which fell (Spawns::ApplyDeath): ours is the NPC itself, so it dies here only as the
@@ -116,7 +117,8 @@ namespace CopyKill
 	// ours lives on: their copy is raised again as their game hears it alive when the server dropped the death (Spawns,
 	// RaiseCopies); a death the session took ends the spawn, and their copy stays dead while ours stands (rare: a runtime NPC
 	// protected here that their NPCs killed there). Not protected: killed as it is. A copy (kCopy) is not asked: its NPC is
-	// dead in its own game.
+	// dead in its own game. One from an alias the session has dead (kAliasDead) is as dead as a player's kill made it: its
+	// protection lifted, an essential one kept (it stands, not shared).
 	constexpr Protection ForOwnDeath(bool a_protected, bool a_essential, Whose a_whose)
 	{
 		if (a_whose == Whose::kCopy) {
@@ -128,7 +130,7 @@ namespace CopyKill
 		if (!a_protected) {
 			return Protection::kNone;
 		}
-		return a_whose == Whose::kOwnByPlayer ? Protection::kLift : Protection::kKept;
+		return a_whose == Whose::kOwnByPlayer || a_whose == Whose::kAliasDead ? Protection::kLift : Protection::kKept;
 	}
 
 	// Whether our reference lies dead for a death that waits (Facts::deadHere): the engine's IsDead(false) (a_isDead) answers

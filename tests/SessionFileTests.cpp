@@ -946,5 +946,5 @@ TEST("session file: what machines left in built containers takes layout 50, and 
 	CHECK(SessionFile::Encode(*out) == bytes);
 	bytes[4] = SessionFile::BUILT_GIFTS;
 	CHECK(!SessionFile::Decode(bytes));
-	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS));
+	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS_TEST));
 }

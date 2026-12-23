@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <ranges>
 #include <regex>
 #include <map>
 #include <set>
