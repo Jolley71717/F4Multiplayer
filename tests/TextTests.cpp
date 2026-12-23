@@ -934,6 +934,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "story.lacks", { { "n", 5 } }, "Quests of mods you don't have, which the host shares: 5" },
 		{ "story.changed", { { "n", 2 } }, "Mod quests that changed since this session was last played, so the session starts them afresh: 2" },
 		{ "story.picks_wait", { { "quest", "Molecular Level" } }, "Molecular Level starts for you once you are near its place" },
+		{ "story.job_waits", { { "quest", "Molecular Level" } }, "Molecular Level couldn't start in your game yet, but it will be tried again" },
 		{ "story.picks_refused", { { "quest", "Molecular Level" } }, "Molecular Level is not shared with you: your game can't have a place or person it uses" },
 		{ "story.picks_differ", { { "quest", "Molecular Level" } }, "Molecular Level is not shared with you: your game already runs it with other places or people" },
 		{ "story.unread", { { "n", 3 } }, "Quests that could not be read in full: 3. Their moves and screen effects are left out as you catch up" },

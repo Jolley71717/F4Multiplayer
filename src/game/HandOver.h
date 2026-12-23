@@ -478,9 +478,10 @@ namespace HandOver
 
 	enum class Word : std::uint8_t
 	{
-		kWaits,    // story.picks_wait
-		kRefused,  // story.picks_refused
-		kDiffers,  // story.picks_differ
+		kWaits,       // story.picks_wait
+		kTriesAgain,  // story.job_waits
+		kRefused,     // story.picks_refused
+		kDiffers,     // story.picks_differ
 	};
 
 	enum class PlanIs : std::uint8_t
@@ -898,7 +899,7 @@ namespace HandOver
 				nextTry[a_quest] = a_now + gap;
 				game.Log(std::format("{} didn't start here with everybody's picks. It is asked again in {} s, and when somebody joins: {}", game.Name(a_quest), gap.count(), why), false);
 				if (failures == 2) {
-					game.Say(Word::kRefused, a_quest);  // once, as of a job
+					game.Say(Word::kTriesAgain, a_quest);  // once, as of a job
 				}
 				return;
 			}

@@ -539,7 +539,7 @@ TEST("hand over: a start with everybody's picks that this game refuses is asked 
 	CHECK(tries(19s) == 1);
 	CHECK(friends.said.empty());
 	CHECK(tries(2s) == 1);  // after 20 s
-	CHECK((friends.said == std::vector<Word>{ Word::kRefused }));  // told once it failed twice
+	CHECK((friends.said == std::vector<Word>{ Word::kTriesAgain }));  // told once it failed twice, and not as one that never comes
 	CHECK(tries(58s) == 0);
 	CHECK(tries(4s) == 1);  // a minute
 	CHECK(tries(170s) == 0);

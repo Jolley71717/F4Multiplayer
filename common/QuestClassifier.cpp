@@ -11,6 +11,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <span>
 #include <unordered_map>
 
 // The port follows tools/questscan.cs line for line where it decides anything (MoveScan.Walk, Flow, Sure, Direct;
@@ -816,6 +817,7 @@ namespace QuestClassifier
 		int                        deepest = 0;
 		std::optional<std::string> stopped;
 		std::optional<std::string> unsure;
+		std::optional<std::string> unread;   // why a script wasn't read to its end, stopped or not there: unsure alone was read, but a value in it can't be told
 		// every cut so far, of any walk: a cycle cut, a step refused, an unsure one. A none found with none below it is
 		// the same on any path, so it is kept (Walk::Final)
 		int                        cuts = 0;
@@ -875,6 +877,15 @@ namespace QuestClassifier
 				unsure = std::string{ a_why };
 				Say(a_why);
 			}
+		}
+
+		// unsure because a script, or what says which there are, could not be read at all
+		void Unread(std::string_view a_why)
+		{
+			if (!unread) {
+				unread = std::string{ a_why };
+			}
+			Unsure(a_why);
 		}
 
 		// SureOf a call, kept by its function and arguments
@@ -1017,7 +1028,7 @@ namespace QuestClassifier
 			std::set<std::string_view, QuestFacts::CaseLess> walked;
 			for (const auto* s = world.ScriptOf(f.script); s; s = s->parent.empty() ? nullptr : world.ScriptOf(s->parent)) {
 				if (walked.size() >= kParents || !walked.insert(s->name).second) {
-					Unsure(std::format("{}'s parents go round or more than {} deep", f.script, kParents));
+					Unread(std::format("{}'s parents go round or more than {} deep", f.script, kParents));
 					return std::nullopt;
 				}
 				if (const auto it = s->types.find(a_var); it != s->types.end()) {
@@ -1027,7 +1038,7 @@ namespace QuestClassifier
 					return it->second;
 				}
 				if (!s->parent.empty() && !world.ScriptOf(s->parent) && world.unread.contains(s->parent)) {
-					Unsure(std::format("{}, which {} extends, could not be read", s->parent, s->name));
+					Unread(std::format("{}, which {} extends, could not be read", s->parent, s->name));
 					return std::nullopt;
 				}
 			}
@@ -1042,12 +1053,12 @@ namespace QuestClassifier
 				const auto* s = world.ScriptOf(a_type);
 				if (!s) {
 					if (world.unread.contains(a_type)) {
-						Unsure(std::format("a call into {}, which could not be read", a_type));
+						Unread(std::format("a call into {}, which could not be read", a_type));
 					}
 					return nullptr;
 				}
 				if (up >= kParents) {
-					Unsure(std::format("{}'s parents go round or more than {} deep", a_type, kParents));
+					Unread(std::format("{}'s parents go round or more than {} deep", a_type, kParents));
 					return nullptr;
 				}
 				if (const auto it = s->first.find(a_name); it != s->first.end()) {
@@ -1228,6 +1239,8 @@ namespace QuestClassifier
 			bool                                                       once = false;
 			Visit                                                      visitIn;
 			bool                                                       follow = true;  // into the stages a SetStage sets (off: the walk that lists them)
+			const Quest*                                               passOf = nullptr;  // ... but for these of this quest
+			std::set<int>                                              pass;
 			std::set<std::string, QuestFacts::CaseLess>               walked;
 			bool                                                       sure = true;
 			ByName<std::optional<std::string>>                         funcs;   // what each call found, and found nothing (with no cycle cut)
@@ -1524,7 +1537,7 @@ namespace QuestClassifier
 				const auto* script = c.world.ScriptOf(a_script);
 				if (!script) {
 					if (c.world.unread.contains(a_script)) {
-						c.Unsure(std::format("{}'s script {} could not be read", a_whose, a_script));
+						c.Unread(std::format("{}'s script {} could not be read", a_whose, a_script));
 					}
 					return std::nullopt;
 				}
@@ -1612,6 +1625,9 @@ namespace QuestClassifier
 
 			std::optional<std::string> Stage(const Quest& a_quest, int a_stage, std::set<std::string>& a_seen)
 			{
+				if (passOf == &a_quest && pass.contains(a_stage)) {
+					return std::nullopt;
+				}
 				const auto key = std::format("{:08X}:{}", a_quest.form, a_stage);
 				if (const auto it = stages.find(key); it != stages.end()) {
 					return it->second;
@@ -1630,11 +1646,11 @@ namespace QuestClassifier
 				const int cutsBefore = c.cuts;
 				// fragments the facts lack: none found here is then no proof of none
 				if (!c.world.scriptsBound) {
-					c.Unsure(std::format("{}'s scripts were not bound yet when the facts were read", Named(a_quest)));
+					c.Unread(std::format("{}'s scripts were not bound yet when the facts were read", Named(a_quest)));
 				} else {
 					for (const auto& s : a_quest.scripts) {
 						if (c.world.unread.contains(s)) {
-							c.Unsure(std::format("{}'s script {} could not be read", Named(a_quest), s));
+							c.Unread(std::format("{}'s script {} could not be read", Named(a_quest), s));
 							break;
 						}
 					}
@@ -1677,6 +1693,272 @@ namespace QuestClassifier
 			return why || !world.valuesRead ? why : PlayerCalled(f, a_code, a_args, true);
 		}
 
+		// A call known to do no harm however late it is made: it asks, waits, says or plays something, gives the player
+		// something, or closes an objective of the stage's own quest. a_mine(variable): that quest. Anything else may.
+		bool Harmless(const Function& f, const Instr& i, const Holders& a_holders, const std::function<bool(const std::string&)>& a_mine)
+		{
+			const auto& a = i.args;
+			const auto  any = [](std::string_view a_name, std::initializer_list<std::string_view> a_list) { return std::ranges::any_of(a_list, [&](std::string_view n) { return Is(a_name, n); }); };
+			const auto  asks = [](std::string_view a_name) { return StartsWith(a_name, "Get") || StartsWith(a_name, "Is") || StartsWith(a_name, "Has"); };
+			if (i.op == Pex::kCallStatic && a.size() > 1) {
+				return asks(a[1]) || Is(a[0], "Math") || (Is(a[0], "Utility") && any(a[1], { "Wait", "WaitMenuMode", "WaitGameTime", "RandomInt", "RandomFloat" })) ||
+				       (Is(a[0], "Debug") && any(a[1], { "Trace", "TraceSelf", "TraceUser", "TraceConditional", "TraceFunction", "TraceStack", "OpenUserLog", "CloseUserLog", "Notification" })) ||
+				       (Is(a[0], "Game") && any(a[1], { "RewardPlayerXP", "GivePlayerCaps" }));
+			}
+			if (i.op != Pex::kCallMethod || a.size() < 2) {
+				return false;
+			}
+			const auto on = [&](std::string_view a_type) { return Is(TypeOf(f, a[1]).value_or(""), a_type); };
+			const auto literal = [&](std::size_t a_at, std::string_view a_value) { return a.size() > a_at && Is(a[a_at], a_value); };
+			if (any(a[0], { "SetObjectiveCompleted", "SetObjectiveFailed" })) {
+				return a_mine(a[1]) && literal(4, "True");
+			}
+			if (Is(a[0], "SetObjectiveDisplayed")) {
+				return a_mine(a[1]) && literal(4, "False");  // one shown is open again for whoever is past it
+			}
+			if (any(a[0], { "AddItem", "AddPerk" })) {
+				return a_holders.Of(a[1]) == Holders::Who::kPlayer;
+			}
+			return asks(a[0]) || Is(a[0], "WaitFor3DLoad") || (any(a[0], { "Show", "ShowAsHelpMessage", "UnshowAsHelpMessage" }) && on("Message")) || (any(a[0], { "Play", "PlayAndWait" }) && on("Sound")) ||
+			       (any(a[0], { "Add", "Remove" }) && on("MusicType"));
+		}
+
+		// What a function's own code does that isn't known to be harmless late (Harmless). The functions it calls and the stages
+		// of the same quest it sets are the walk's to read (Goals sets costsOf).
+		const Quest* costsOf = nullptr;
+		std::optional<std::string> CostsDirect(const Function& f, const Code& a_code, const Args& a_args)
+		{
+			Holders holders{ f, a_args };
+			for (std::size_t n = 0; n < a_code.size(); ++n) {
+				const auto& i = *a_code[n];
+				const auto& a = i.args;
+				const auto  mine = [&](const std::string& a_var) { return Own(a_var) || Owning(a_code, n, a_var) || TargetOf(f, a_code, n, a_var, costsOf) == costsOf; };
+				if (i.op == Pex::kPropSet && a.size() > 1 && !Own(a[1])) {
+					return "sets " + a[0] + " of " + Bare(a[1]);
+				}
+				if ((i.op == Pex::kCallMethod || i.op == Pex::kCallStatic || i.op == Pex::kCallParent) && !a.empty()) {
+					const bool method = i.op == Pex::kCallMethod && a.size() > 1;
+					const auto name = i.op == Pex::kCallStatic && a.size() > 1 ? a[1] : a[0];
+					const bool stage = method && Is(name, "SetStage") && mine(a[1]);
+					// another quest's script: what it sets of its own quest may start that one
+					const auto* whose = method && !Own(a[1]) ? QuestOfScript(CalledOn(f, i)) : nullptr;
+					const bool  walked = Ours(f, i) && !(method && (Is(name, "SetStage") || Is(name, "Start"))) && (!whose || whose == costsOf);
+					if (!stage && !walked && !Harmless(f, i, holders, mine)) {
+						return method ? name + " " + Bare(a[1]) : name;
+					}
+				}
+				holders.Step(f, i, [&](const Instr& at) { return Ours(f, at); });
+			}
+			return std::nullopt;
+		}
+
+		// The calls of a stage's scripts that take something of the player's, move, make or kill somebody, start a scene or a
+		// quest, or end one, each once: for a goal of a count, which is set all the same (Goals).
+		std::vector<std::string> Harms(const Quest& a_quest, int a_stage)
+		{
+			std::vector<std::string> harms;
+			Walk                     walk{ *this, [&](const Function& f, const Code& a_code, const Args& a_args) -> std::optional<std::string> {
+                                          static constexpr std::string_view takes[] = { "RemoveItem", "RemoveAllItems", "RemoveItemByComponent", "RemoveComponents", "UnequipItem", "UnequipItemSlot", "UnequipAll",
+                                              "RemovePerk", "RemoveSpell", "RemoveFromFaction" };
+                                          static constexpr std::string_view acts[] = { "MoveTo", "TryToMoveTo", "MoveToNode", "MoveToMyEditorLocation", "SnapIntoInteraction", "Kill", "KillSilent", "KillEssential",
+                                              "TryToKill", "KillActors", "Start", "ForceStart", "PlaceAtMe", "PlaceActorAtMe", "Stop", "CompleteQuest", "FailAllObjectives", "CompleteAllObjectives" };
+                                          const auto named = [](std::string_view a_name, std::span<const std::string_view> a_list) { return std::ranges::any_of(a_list, [&](std::string_view n) { return Is(a_name, n); }); };
+                                          Holders    holders{ f, a_args };
+                                          for (const auto* i : a_code) {
+                                              const auto& a = i->args;
+                                              if (i->op == Pex::kCallMethod && a.size() > 1 &&
+                                                  ((named(a[0], takes) && holders.Of(a[1]) != Holders::Who::kOther) || (named(a[0], acts) && !(Is(a[0], "Stop") && Is(TypeOf(f, a[1]).value_or(""), "Scene"))))) {
+                                                  if (const auto harm = a[0] + " " + Bare(a[1]); std::ranges::find(harms, harm) == harms.end()) {
+                                                      harms.push_back(harm);
+                                                  }
+                                              }
+                                              holders.Step(f, *i, [&](const Instr& at) { return Ours(f, at); });
+                                          }
+                                          return std::nullopt;
+                                      } };
+			Begin(std::format("{:08X} stage {}, as a goal", a_quest.form, a_stage));
+			static_cast<void>(walk.Stage(a_quest, a_stage));
+			return harms;
+		}
+
+		// What a stage's fragments do to its quest's objectives, and what they lead to.
+		struct GoalStage
+		{
+			int                                stage = 0;
+			std::set<int>                      closes, shows;
+			std::set<std::string, QuestFacts::CaseLess> asks;      // its quest's own functions it calls, and "stage N" it sets
+			std::map<std::string, int, QuestFacts::CaseLess> checks;  // of those functions, the ones that count or ask after several: the stage each sets, or -1
+			std::set<int>                      asksAfter;           // stages it asks after itself
+			std::set<int>                      leads;               // stages it sets, itself or through a function of its quest's, on whatever condition
+			std::map<int, std::vector<std::set<int>>> shownWith;    // by objective, each entry that shows it: the stages that entry sets in every run of it
+			bool                               counts = false;      // it adds to something kept
+			bool                               all = false;         // it ends every objective, or the quest
+		};
+
+		// Whether a function adds to something its script keeps, and the stages and objectives it asks after.
+		struct Asked
+		{
+			bool          counts = false;
+			bool          leads = false;  // it sets a stage of its quest
+			std::set<int> stages, objectives, sets;
+		};
+		static Asked AskedBy(const Function& f)
+		{
+			Asked       out;
+			const auto  kept = [&](const std::string& v) { return !f.types.contains(v) && !StartsWith(v, "::temp") && !Is(v, "::nonevar"); };
+			std::string sum;  // the last sum, not yet kept
+			for (const auto* p : Reachable(f, {})) {
+				const auto& i = *p;
+				const auto& a = i.args;
+				if (a.empty()) {
+					continue;
+				}
+				if (i.op == Pex::kIAdd || i.op == Pex::kFAdd) {
+					sum = a[0];
+					out.counts = out.counts || kept(a[0]);
+				} else if (i.op == Pex::kAssign && a.size() > 1 && !sum.empty() && Is(a[1], sum) && kept(a[0])) {
+					out.counts = true;
+				} else if (i.op == Pex::kPropSet && !sum.empty()) {
+					out.counts = true;
+				} else if (i.op == Pex::kCallMethod && a.size() > 3 && Own(a[1])) {
+					out.leads = out.leads || Is(a[0], "SetStage") || Is(a[0], "SetCurrentStageID");
+					if (const auto n = Int(a[3])) {
+						if (Is(a[0], "GetStageDone") || Is(a[0], "IsStageDone")) {
+							out.stages.insert(*n);
+						} else if (Is(a[0], "IsObjectiveCompleted")) {
+							out.objectives.insert(*n);
+						} else if (Is(a[0], "SetStage") || Is(a[0], "SetCurrentStageID")) {
+							out.sets.insert(*n);
+						}
+					}
+				}
+			}
+			return out;
+		}
+
+		GoalStage ReadGoal(const Quest& a_quest, int a_stage)
+		{
+			GoalStage  goal{ .stage = a_stage };
+			const auto it = a_quest.fragments.find(a_stage);
+			if (it == a_quest.fragments.end()) {
+				return goal;
+			}
+			for (const auto* f : it->second) {
+				const auto self = AskedBy(*f);
+				const auto& every = Sure(*f, {});
+				std::set<int> shown, sets;
+				goal.counts = goal.counts || self.counts;
+				goal.asksAfter.insert(self.stages.begin(), self.stages.end());
+				std::set<std::string, QuestFacts::CaseLess> self_as;  // the variables that hold the quest itself, as another of its scripts
+				for (const auto* p : Reachable(*f, {})) {
+					const auto& a = p->args;
+					if ((p->op == Pex::kCast || p->op == Pex::kAssign) && a.size() > 1) {
+						if (Own(a[1]) || self_as.contains(a[1])) {
+							self_as.insert(a[0]);
+						} else {
+							self_as.erase(a[0]);
+						}
+						continue;
+					}
+					if (a.size() > 2 && (p->op == Pex::kPropGet || p->op == Pex::kCallMethod || p->op == Pex::kCallStatic)) {
+						if (p->op != Pex::kCallMethod || !Is(a[1], a[2])) {
+							self_as.erase(a[2]);
+						}
+					}
+					if (p->op != Pex::kCallMethod || a.size() < 2 || !(Own(a[1]) || self_as.contains(a[1]))) {
+						continue;
+					}
+					const auto number = a.size() > 3 ? Int(a[3]) : std::nullopt;
+					const bool off = a.size() > 4 && Is(a[4], "False");
+					if (Is(a[0], "SetObjectiveCompleted") || Is(a[0], "SetObjectiveFailed")) {
+						if (number && !off) {
+							goal.closes.insert(*number);
+						}
+					} else if (Is(a[0], "SetObjectiveDisplayed")) {
+						if (number) {
+							(off ? goal.closes : goal.shows).insert(*number);
+							if (!off) {
+								shown.insert(*number);
+							}
+						}
+					} else if (Is(a[0], "CompleteAllObjectives") || Is(a[0], "FailAllObjectives") || Is(a[0], "Stop") || Is(a[0], "CompleteQuest")) {
+						goal.all = true;
+					} else if (Is(a[0], "SetStage") || Is(a[0], "SetCurrentStageID")) {
+						if (number) {
+							goal.asks.insert(std::format("stage {}", *number));
+							goal.leads.insert(*number);
+							if (every.contains(p)) {
+								sets.insert(*number);
+							}
+						}
+					} else {
+						const auto  type = TypeOf(*f, a[1]);
+						std::string owner;
+						if (const auto* g = type ? Find(*type, a[0], owner) : nullptr; g && !g->code.empty() && !Is(owner, "Quest") && !Is(owner, "Form") && !Is(owner, "ScriptObject")) {
+							goal.asks.insert(a[0]);
+							const auto asked = AskedBy(*g);
+							goal.leads.insert(asked.sets.begin(), asked.sets.end());
+							if (asked.leads && (asked.counts || asked.stages.size() > 1 || asked.objectives.size() > 1)) {
+								goal.checks[a[0]] = asked.sets.empty() ? -1 : *asked.sets.rbegin();
+							}
+						}
+					}
+				}
+				for (const int objective : shown) {
+					goal.shownWith[objective].push_back(sets);
+				}
+			}
+			return goal;
+		}
+
+		// What a stage's scripts do that a goal done late must not: they kill somebody or end the quest, and with a_late also take
+		// an item of the player's, or start or end another quest. A scene may start. a_count: the stages a whole count leads to,
+		// whose own doings are the count's and not this goal's. everyRun: it is done each time the goal is, so it isn't what a
+		// full count does alone. A stage of several entries may run any of them, so nothing of it is told for sure (Walk::Stage).
+		struct Does
+		{
+			std::string what;
+			bool        everyRun = false;
+		};
+		std::vector<Does> HarmsLate(const Quest& a_quest, int a_stage, const std::set<int>& a_count, bool a_late)
+		{
+			std::vector<Does> does;
+			Walk              walk{ *this, nullptr, false, true };
+			walk.passOf = &a_quest;
+			walk.pass = a_count;
+			walk.visitIn = [&](const Function& f, const Code& a_code, const Quest* a_of, const std::function<bool(const Instr*)>& a_sure, const std::function<bool(const Instr*)>&) {
+				const auto named = [](std::string_view a_name, std::initializer_list<std::string_view> a_list) { return std::ranges::any_of(a_list, [&](std::string_view n) { return Is(a_name, n); }); };
+				Holders    holders{ f, {} };
+				for (std::size_t n = 0; n < a_code.size(); ++n) {
+					const auto& i = *a_code[n];
+					const auto& a = i.args;
+					if (i.op == Pex::kCallMethod && a.size() > 1) {
+						const bool ends = named(a[0], { "Stop", "CompleteQuest" });
+						const bool starts = named(a[0], { "Start", "SendStoryEvent", "SendStoryEventAndWait" });
+						const bool scene = (ends || starts) && Is(TypeOf(f, a[1]).value_or(""), "Scene");
+						const bool mine = ends && (((Own(a[1]) || Owning(a_code, n, a[1])) && a_of == &a_quest) || TargetOf(f, a_code, n, a[1], a_of) == &a_quest);
+						const bool kills = named(a[0], { "Kill", "KillSilent", "KillEssential", "KillAll", "KillActors", "TryToKill" });
+						const bool takes = named(a[0], { "RemoveItem", "RemoveAllItems", "RemoveItemByComponent", "RemoveComponents" }) && holders.Of(a[1]) != Holders::Who::kOther;
+						if (kills || mine || (a_late && (takes || ((ends || starts) && !scene)))) {
+							const auto what = a[0] + " " + Bare(a[1]);
+							const auto it = std::ranges::find(does, what, &Does::what);
+							const bool every = a_sure(&i);
+							if (it == does.end()) {
+								does.push_back({ what, every });
+							} else {
+								it->everyRun = it->everyRun || every;
+							}
+						}
+					}
+					holders.Step(f, i, [&](const Instr& at) { return Ours(f, at); });
+				}
+			};
+			Begin(std::format("{:08X} stage {}, done late", a_quest.form, a_stage));
+			static_cast<void>(walk.Stage(a_quest, a_stage));
+			return does;
+		}
+
+		Walk costs{ *this, [this](const Function& f, const Code& c, const Args& a) { return CostsDirect(f, c, a); }, true };
 		Walk moves{ *this, [this](const Function& f, const Code& c, const Args& a) { return Moves(f, c, a); }, true };
 		Walk travels{ *this, [this](const Function& f, const Code& c, const Args& a) { return Travels(f, c, a); }, true };
 		Walk ownTravels{ .c = *this, .direct = [this](const Function& f, const Code& c, const Args& a) { return Travels(f, c, a); }, .follow = false };  // a scene's or a line's own: through no stage and no other scene
@@ -1936,6 +2218,7 @@ namespace QuestClassifier
 			deepest = 0;
 			stopped.reset();
 			unsure.reset();
+			unread.reset();
 		}
 
 		void Finish(Verdict& a_verdict) const
@@ -2057,6 +2340,214 @@ namespace QuestClassifier
 			}
 		}
 		return starts;
+	}
+
+	std::vector<Goal> Classifier::Goals(Form a_quest, std::vector<int> a_stages, std::vector<NoGoal>* a_dropped, std::vector<NoGoal>* a_harms)
+	{
+		std::vector<Goal> goals;
+		const auto        drop = [&](int a_stage, std::string a_why) {
+            if (a_dropped) {
+                a_dropped->push_back({ a_stage, std::move(a_why) });
+            }
+		};
+		auto&             c = *_impl;
+		const auto*       quest = c.world.QuestOf(a_quest);
+		if (!quest) {
+			return goals;
+		}
+		std::ranges::sort(a_stages);
+		a_stages.erase(std::ranges::unique(a_stages).begin(), a_stages.end());
+		c.costsOf = quest;  // what is remembered of a function goes by whose stage calls it
+		c.costs.funcs.clear();
+		c.costs.stages.clear();
+		std::vector<Impl::GoalStage> all;
+		for (const int stage : a_stages) {
+			all.push_back(c.ReadGoal(*quest, stage));
+		}
+		const auto within = [](const std::set<int>& a_inner, const std::set<int>& a_outer) { return std::ranges::includes(a_outer, a_inner); };
+		const auto apart = [](const auto& a, const auto& b) { return std::ranges::none_of(a, [&](const auto& x) { return b.contains(x); }); };
+		const auto stays = [&](const Impl::GoalStage& g) { return !g.all && std::ranges::find(quest->startup, g.stage) == quest->startup.end(); };
+		const auto goes = [&](const Impl::GoalStage& g) { return stays(g) && g.shows.empty(); };
+		// The stages a quest is past by its own order when a_objective is shown, if that is only ever after a_closes: each stage
+		// that shows it is a higher one, or the same entry of that stage sets a higher one in every run. AR_RQ02 shows its 10 at
+		// 100 and closes it at 40. A stage's entries have conditions of their own, so what another entry sets says nothing:
+		// AR_SQ02 420 shows an objective by one entry and sets 440 by another, and never both. Empty if any entry shows it with
+		// no higher stage: a_closes then has a usual place, and late it would open again what the player is past (AR_MQ203 70,
+		// its objective shown by 60 and once more by 75).
+		// Those that set the one that shows it come before a_closes too, on whatever condition: DLC06MQ03's 150 sets 145,
+		// which shows 60, and 110 closes it.
+		const auto shownAfter = [&](int a_objective, int a_closes) {
+			std::set<int>    after;
+			std::vector<int> todo;
+			for (const auto& shower : all) {
+				const auto entries = shower.shownWith.find(a_objective);
+				if (entries == shower.shownWith.end()) {
+					continue;
+				}
+				for (const auto& sets : entries->second) {
+					std::set<int> with{ shower.stage };
+					with.insert(sets.begin(), sets.end());
+					with.erase(a_closes);
+					if (with.empty() || *with.rbegin() < a_closes) {
+						return std::set<int>{};
+					}
+					after.insert(with.begin(), with.end());
+				}
+				todo.push_back(shower.stage);
+			}
+			std::set<int> seen(todo.begin(), todo.end());
+			while (!todo.empty()) {
+				const int set = todo.back();
+				todo.pop_back();
+				for (const auto& setter : all) {
+					if (setter.stage != a_closes && setter.leads.contains(set) && seen.insert(setter.stage).second) {
+						after.insert(setter.stage);
+						todo.push_back(setter.stage);
+					}
+				}
+			}
+			std::erase_if(after, [&](int s) { return s <= a_closes; });
+			return after;
+		};
+		// The highest stage the quest can be at then: what those set in turn, but through a_closes, counts too.
+		const auto reaches = [&](const std::set<int>& a_after, int a_closes) {
+			std::set<int>    seen = a_after;
+			std::vector<int> todo(a_after.begin(), a_after.end());
+			while (!todo.empty()) {
+				const auto it = std::ranges::find(all, todo.back(), &Impl::GoalStage::stage);
+				todo.pop_back();
+				for (const int next : it == all.end() ? std::set<int>{} : it->leads) {
+					if (next != a_closes && seen.insert(next).second) {
+						todo.push_back(next);
+					}
+				}
+			}
+			return *seen.rbegin();
+		};
+		const auto told = [](const std::vector<Impl::Does>& a_does) {
+			std::string text;
+			for (const auto& d : a_does) {
+				text += std::format("{}{}", text.empty() ? "" : ", ", d.what);
+			}
+			return text;
+		};
+		// a_goal by its quest's own order: true if it is dealt with, as a goal or as one refused for what it does.
+		const auto ownOrder = [&](const Impl::GoalStage& a_goal) {
+			bool found = false;
+			if (!stays(a_goal)) {
+				return found;
+			}
+			for (const int objective : a_goal.closes) {
+				const auto after = shownAfter(objective, a_goal.stage);
+				if (after.empty()) {
+					continue;
+				}
+				if (!found) {
+					found = true;
+					const auto harms = c.HarmsLate(*quest, a_goal.stage, {}, true);
+					if (!harms.empty()) {
+						drop(a_goal.stage, "late by its quest's own order, but it does " + told(harms));
+						break;
+					}
+					// What wasn't read may do any of it. A script that was read, but for a value it can't tell, stays: the walk has logged it.
+					if (c.stopped || c.unread) {
+						drop(a_goal.stage, "late by its quest's own order, but it can't be read in full: " + (c.stopped ? *c.stopped : *c.unread));
+						break;
+					}
+				}
+				goals.push_back({ a_goal.stage, objective, reaches(after, a_goal.stage), GoalRule::kOwnOrder, { after.begin(), after.end() } });
+			}
+			return found;
+		};
+		for (const auto& goal : all) {
+			if (!goes(goal)) {
+				ownOrder(goal);
+				continue;
+			}
+			bool          counted = false;
+			int           next = -1;
+			std::set<int> count;  // the stages the whole count leads to
+			for (const auto& other : all) {
+				bool with = false;
+				// two stages that close one objective are two ways it can end, not two goals
+				if (other.stage <= goal.stage || !stays(other) || !apart(goal.closes, other.closes)) {
+					continue;
+				}
+				const bool mutual = goal.asksAfter.contains(other.stage) && other.asksAfter.contains(goal.stage);
+				if (!other.shows.empty() && !mutual) {
+					continue;  // the higher one is a step on, unless it asks after this one (DLC06E01's 500 after its 400)
+				}
+				// shown together, closed apart, and asking the same thing next (GoalScan)
+				if (!goal.closes.empty() && !other.closes.empty() && !apart(goal.asks, other.asks) &&
+					std::ranges::any_of(all, [&](const Impl::GoalStage& s) { return s.shows.size() > 1 && within(goal.closes, s.shows) && within(other.closes, s.shows); })) {
+					counted = with = true;
+				}
+				// one count, or one check of several
+				for (const auto& [check, sets] : goal.checks) {
+					if (other.checks.contains(check)) {
+						counted = with = true;
+						next = (std::max)(next, sets);
+					}
+				}
+				// each asks after the other, or both count, and both set the same stage
+				if ((goal.counts && other.counts) || mutual) {
+					for (const int stage : a_stages) {
+						const auto ask = std::format("stage {}", stage);
+						if (stage != goal.stage && stage != other.stage && goal.asks.contains(ask) && other.asks.contains(ask)) {
+							counted = with = true;
+							next = (std::max)(next, stage);
+						}
+					}
+				}
+				if (with) {
+					std::ranges::set_intersection(goal.leads, other.leads, std::inserter(count, count.end()));
+				}
+			}
+			if (counted) {
+				// One that kills somebody or ends the quest by itself is refused. What only a full count does belongs to the
+				// count, and what can't be told apart stays: a goal left out blocks the quest for certain.
+				auto harms = c.HarmsLate(*quest, goal.stage, count, false);
+				std::vector<Impl::Does> by;
+				std::ranges::copy_if(harms, std::back_inserter(by), &Impl::Does::everyRun);
+				if (!by.empty()) {
+					drop(goal.stage, "one of a count, but by itself it does " + told(by));
+					continue;
+				}
+			}
+			if (counted && a_harms) {
+				for (auto& harm : c.Harms(*quest, goal.stage)) {
+					a_harms->push_back({ goal.stage, std::move(harm) });
+				}
+			}
+			if (counted && goal.closes.empty() && next > goal.stage) {
+				goals.push_back({ goal.stage, -1, next, GoalRule::kCounted });
+			}
+			if (goal.closes.empty()) {
+				continue;
+			}
+			if (!counted) {
+				const auto verdict = Judge(a_quest, goal.stage);
+				if (verdict.unknown || verdict.moves || verdict.travels || verdict.hostileChain || !verdict.hostile.empty()) {
+					if (ownOrder(goal)) {
+						continue;
+					}
+					drop(goal.stage, verdict.unknown ? "it can't be read in full" : "it moves the player or turns somebody on them");
+					continue;
+				}
+				c.Begin(std::format("{:08X} stage {}, done late", a_quest, goal.stage));
+				if (const auto why = c.costs.Stage(*quest, goal.stage); why || c.stopped || c.unsure) {
+					if (ownOrder(goal)) {
+						continue;
+					}
+					drop(goal.stage, why ? *why : "it can't be read in full");
+					continue;
+				}
+			}
+			for (const int objective : goal.closes) {
+				goals.push_back({ goal.stage, objective, -1, counted ? GoalRule::kCounted : GoalRule::kHarmless });
+			}
+		}
+		return goals;
 	}
 
 	Talk Classifier::JudgeScene(Form a_scene)

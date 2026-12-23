@@ -176,6 +176,109 @@ namespace StoryRules
 		Clock::time_point _since{}, _asked{};
 	};
 
+	// ---- a stage lower than the one the quest is at -------------------------------------------------------------------
+
+	// What becomes of a friend's stage that is lower than this game's own by number. News only where the plan has a goal of it
+	// (StoryGoal) that is open here; whoever did it, and whether live or caught up on.
+	enum class Lower : std::uint8_t
+	{
+		kCounted,     // news: one of several goals of one count or check, open here
+		kHarmless,    // news: its objective is open here, and its script does no harm late
+		kOwnOrder,    // news: its objective is open here, and the quest shows it only at a higher stage, so it comes late in every game
+		kClosed,      // passed: this game settled that goal of a count its own way, even if the friend did it after a higher stage
+		kPassed,      // passed: a stage that does no harm late, its objective not open here
+		kNoGoal,      // passed: no goal the plan could tell, or one whose script may take something, move somebody or end the quest
+		kNotRunning,  // passed: the quest doesn't run here
+	};
+
+	inline bool IsNews(Lower a_lower) { return a_lower == Lower::kCounted || a_lower == Lower::kHarmless || a_lower == Lower::kOwnOrder; }
+
+	inline std::string_view Why(Lower a_lower)
+	{
+		switch (a_lower) {
+		case Lower::kCounted:
+			return "one of several goals that can be done in any order, and open here";
+		case Lower::kHarmless:
+			return "its objective is open here, and its script does no harm late";
+		case Lower::kOwnOrder:
+			return "its objective is open here, and the quest itself shows it only after a higher stage";
+		case Lower::kClosed:
+			return "its goal is settled here already";
+		case Lower::kPassed:
+			return "its objective isn't open here";
+		case Lower::kNoGoal:
+			return "no goal of its own is known, or its script may do harm late";
+		case Lower::kNotRunning:
+			return "the quest doesn't run here";
+		}
+		return "";
+	}
+
+	// a_current: the stage the quest is at here. a_state(objective): its state here (0 not shown, 1 shown, above that done or
+	// failed); a_done(stage): done here. A goal with no objective of its own is open until the stage all of them lead to is done,
+	// or the quest is past that by another way.
+	template <class State, class Done>
+	Lower JudgeLower(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage, bool a_running, std::uint16_t a_current, State&& a_state, Done&& a_done)
+	{
+		if (!a_running) {
+			return Lower::kNotRunning;
+		}
+		auto passed = Lower::kNoGoal;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			const auto state = goal.objective == Protocol::StoryGoal::kNone ? (a_done(goal.next) || a_current >= goal.next ? 2 : 1) : static_cast<int>(a_state(goal.objective));
+			const bool ownOrder = goal.objective != Protocol::StoryGoal::kNone && goal.next != Protocol::StoryGoal::kNone;
+			if (state == 1 && ownOrder) {
+				if (a_current <= goal.next) {
+					return Lower::kOwnOrder;
+				}
+				passed = Lower::kPassed;  // further on than its own order ever has it
+				continue;
+			}
+			if (state == 1) {
+				return goal.counted ? Lower::kCounted : Lower::kHarmless;
+			}
+			passed = goal.counted && state > 1 ? Lower::kClosed : Lower::kPassed;
+		}
+		return passed;
+	}
+
+	// The stages a goal late by its quest's own order comes after (StoryGoal::after): none for any other stage. While one of
+	// them waits here or its script runs, the goal waits too, though its number is the lowest (StageLog::Queue).
+	inline std::vector<std::uint16_t> ComesAfter(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		std::vector<std::uint16_t> after;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			for (const auto stage : goal.after) {
+				if (const auto at = std::ranges::lower_bound(after, stage); at == after.end() || *at != stage) {
+					after.insert(at, stage);
+				}
+			}
+		}
+		return after;
+	}
+
+	// The highest stage its quest may be at for such a goal to count (StoryGoal::next), of all the objectives it closes. None for
+	// any other stage. While the goal waits for a script no stage above it is set (StageLog::Queue).
+	inline std::optional<std::uint16_t> LateUntil(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+	{
+		std::optional<std::uint16_t> until;
+		for (const auto& goal : std::ranges::equal_range(a_quest.goals, a_stage, {}, &Protocol::StoryGoal::stage)) {
+			if (!goal.after.empty()) {
+				until = (std::max)(until.value_or(0), goal.next);
+			}
+		}
+		return until;
+	}
+
+	// Whether a friend's lower stage is set for having been played after a higher one, by the order they reported them
+	// (StageLog::PlayedBack). a_story: the verdict above for a mod's story, which goes by that alone: a friend who loads an older
+	// save plays its lower stages again, and nobody has looked at those as at the game's own quests. a_closedGoal: one of the
+	// game's own quests' goals that is closed here (StageRules::IsClosedGoal).
+	inline bool TakesPlayedBack(std::optional<Lower> a_story, bool a_playedAfter, bool a_closedGoal)
+	{
+		return !a_story && a_playedAfter && !a_closedGoal;
+	}
+
 	// ---- a stage -----------------------------------------------------------------------------------------------------
 
 	// A stage with the start-up stages the game runs first when it starts the quest: the stricter of them.

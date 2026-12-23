@@ -1253,6 +1253,40 @@ TEST("quest classifier: quest by quest, what our rules by hand say of the game's
 		}
 	}
 	in->shaped.Read({ read.begin(), read.end() });
+	// the goals questscan finds in the game's own quests are found by the walk a quest mod gets
+	{
+		Classifier                                                  finder{ in->shaped.world };
+		std::ofstream                                               list{ *SourceTree::Root() / "build" / "questfacts" / "game" / "goals.txt" };
+		std::set<std::tuple<int, std::uint32_t, int, int>>          counted;
+		std::size_t                                                 harmless = 0, known = 0;
+		for (const auto form : read) {
+			const auto key = MasterKey(form);
+			std::vector<QuestClassifier::NoGoal> dropped, harms;
+			for (const auto& goal : finder.Goals(form, in->quests.at(form).stages, &dropped, &harms)) {
+				list << std::format("{:08X} {} stage {} objective {} next {} {}\n", form, in->shaped.world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? "own order" : "harmless");
+				if (goal.rule == QuestClassifier::GoalRule::kCounted) {
+					counted.emplace(static_cast<int>(key >> 24), key & 0xFFFFFF, goal.stage, goal.objective);
+				} else {
+					++harmless;
+				}
+			}
+			for (const auto& [stage, does] : dropped) {
+				list << std::format("nogoal {} stage {}: {}\n", in->shaped.world.quests.at(form).editorId, stage, does);
+			}
+			for (const auto& [stage, does] : harms) {
+				const bool row = std::ranges::any_of(StageRules::OPEN_GOALS, [&](const auto& r) { return static_cast<std::uint32_t>(r.file) == key >> 24 && r.quest == (key & 0xFFFFFF) && r.stage == stage; });
+				list << std::format("harm {} stage {}: {}{}\n", in->shaped.world.quests.at(form).editorId, stage, does, row ? " (a hand row)" : "");
+			}
+		}
+		for (const auto& row : StageRules::OPEN_GOALS) {
+			const bool found = counted.contains({ row.file, row.quest, row.stage, row.objective });
+			known += found;
+			if (!found) {
+				Test::Fail(__FILE__, __LINE__, std::format("not found: file {} quest {:06X} stage {} objective {}", row.file, row.quest, row.stage, row.objective));
+			}
+		}
+		Test::Print("  goals: %zu of questscan's %zu found, %zu counted in all, %zu harmless\n", known, std::size(StageRules::OPEN_GOALS), counted.size(), harmless);
+	}
 	// quest by quest, what the rules by hand say and what the data tells: for a person to read (build/questfacts/game)
 	std::ofstream table{ *SourceTree::Root() / "build" / "questfacts" / "game" / "by-quest.tsv" };
 	table << "quest\tid\ttype\tby hand\tby itself\tstages\tmoves by both\tmoves by hand only\tmoves by itself only\thostile by both\thostile by hand only\thostile by itself only\twaits differ\tunknown\n";
@@ -1522,6 +1556,16 @@ TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plu
 			}
 			report << std::format("{:08X} {} stage {}: {}{}\n", form, world.quests.at(form).editorId, stage, QuestClassifierReport::Words(v), t ? "; dialogue: " + SceneClassifier::Words(*t) : "");
 		}
+		std::vector<QuestClassifier::NoGoal> dropped, harms;
+		for (const auto& goal : classifier.Goals(form, q.stages, &dropped, &harms)) {
+			report << std::format("goal {:08X} {} stage {} objective {} next {} {}\n", form, world.quests.at(form).editorId, goal.stage, goal.objective, goal.next, goal.rule == QuestClassifier::GoalRule::kCounted ? "counted" : goal.rule == QuestClassifier::GoalRule::kOwnOrder ? "own order" : "harmless");
+		}
+		for (const auto& [stage, does] : dropped) {
+			report << std::format("nogoal {} stage {}: {}\n", world.quests.at(form).editorId, stage, does);
+		}
+		for (const auto& [stage, does] : harms) {
+			report << std::format("harm {} stage {}: {}\n", world.quests.at(form).editorId, stage, does);
+		}
 		report << std::format("quest {:08X} {} type {} stages {} moves {} hostile {} maybe {} waits {} talk {} watched {} unknown {}\n", form, world.quests.at(form).editorId, q.untyped.type, n[0], n[1],
 			n[2], n[3], n[4], n[5], n[6], n[7]);
 		for (std::size_t k = 0; k < 8; ++k) {
@@ -1562,4 +1606,244 @@ TEST("quest classifier: the conversations read from a plugin's file are the ones
 		}
 	}
 	Test::Print("  %zu quests of %zu plugins\n", quests, plugins.size());
+}
+
+namespace
+{
+	// The goals found in a quest whose stages run these, each "stage: code", its own functions after them. A stage given again
+	// has another entry.
+	std::vector<QuestClassifier::Goal> GoalsOf(const std::vector<std::pair<int, std::string>>& a_stages, const std::string& a_functions = {}, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr)
+	{
+		std::string text = "script MyFragments Quest\ntype Count Int\ntype ::Hero_var actor\ntype ::Caps_var form\ntype ::Friend_var actor\ntype ::Talk_var scene\ntype ::Note_var message\ntype ::Ding_var sound\ntype ::Spot_var referencealias\ntype ::Word_var keyword\ntype ::Other_var quest\ntype ::Lost_var Lost\n";
+		std::map<int, int> items;
+		for (const auto& [stage, code] : a_stages) {
+			text += std::format("function - Fragment_Stage_{:04}_Item_{:02}\nlocal ::temp0 actor\nlocal ::temp1 Bool\nlocal ::temp2 Int\nlocal ::nonevar None\n{}", stage, items[stage]++, code);
+		}
+		text += a_functions;
+		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\nprop 07000800 Hero 00000014\n", { text });
+		for (const auto native : { "Debug", "Utility", "Message", "Sound", "ReferenceAlias", "Keyword", "Actor", "Scene" }) {
+			shaped.scripts[native] = PexText{ std::format("script {} ScriptObject\n", native) }.Bytes();
+		}
+		std::vector<int> stages;
+		items.clear();
+		for (const auto& [stage, code] : a_stages) {
+			const int item = items[stage]++;
+			shaped.sources[0x07000800].fragments.push_back({ stage, item, "MyFragments", std::format("Fragment_Stage_{:04}_Item_{:02}", stage, item) });
+			stages.push_back(stage);
+		}
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Goals(0x07000800, stages, a_dropped);
+	}
+
+	std::string Shows(int a_objective) { return std::format("i 23 SetObjectiveDisplayed self ::nonevar {} True False\n", a_objective); }
+	std::string Closes(int a_objective) { return std::format("i 23 SetObjectiveCompleted self ::nonevar {} True\n", a_objective); }
+	std::string Sets(int a_stage) { return std::format("i 23 SetStage self ::temp1 {}\n", a_stage); }
+	std::string Calls(std::string_view a_function) { return std::format("i 23 {} self ::nonevar\n", a_function); }
+	std::string Asks(int a_stage) { return std::format("i 23 GetStageDone self ::temp1 {}\ni 22 ::temp1 2\n", a_stage); }
+
+	constexpr auto COUNTED = QuestClassifier::GoalRule::kCounted;
+	constexpr auto HARMLESS = QuestClassifier::GoalRule::kHarmless;
+	const std::string COUNT = "function - Placed\nlocal ::temp2 Int\nlocal ::nonevar None\nlocal ::temp1 Bool\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n" + Sets(120);
+}
+
+TEST("quest goals: goals one stage shows together, each closed by a stage that leads to the same count, but the last")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	CHECK((GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, "" } }, COUNT) ==
+		   Goals{ { 111, 21, -1, COUNTED }, { 112, 22, -1, COUNTED }, { 113, 23, -1, HARMLESS } }));
+	// shown together and setting the same next stage, with no function between
+	const auto next = GoalsOf({ { 10, Shows(1) + Shows(2) }, { 20, Closes(1) + Sets(40) }, { 30, Closes(2) + Sets(40) }, { 40, "" } });
+	REQUIRE(!next.empty());
+	CHECK((next[0] == QuestClassifier::Goal{ 20, 1, -1, COUNTED }));
+}
+
+TEST("quest goals: a count or a check that several stages lead to is one, though no stage shows them together or they show nothing")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	CHECK((GoalsOf({ { 10, Calls("Placed") }, { 20, Calls("Placed") }, { 120, "" } }, COUNT) == Goals{ { 10, -1, 120, COUNTED } }));
+	const std::string both = "function - Both\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Asks(10) + Asks(20) + Sets(50);
+	CHECK((GoalsOf({ { 10, Calls("Both") }, { 20, Calls("Both") }, { 50, "" } }, both) == Goals{ { 10, -1, 50, COUNTED } }));
+	CHECK((GoalsOf({ { 10, Asks(20) + Sets(50) }, { 20, Asks(10) + Sets(50) }, { 50, "" } }) == Goals{ { 10, -1, 50, COUNTED } }));
+	// the quest's script reached by a cast, as a fragment written by hand does
+	const std::string cast = "i 14 ::temp0 self\ni 14 ::temp3 ::temp0\ni 23 Placed ::temp3 ::nonevar\n";
+	CHECK((GoalsOf({ { 10, "local ::temp3 MyFragments\n" + cast }, { 20, "local ::temp3 MyFragments\n" + cast }, { 120, "" } }, COUNT) == Goals{ { 10, -1, 120, COUNTED } }));
+	// one objective done or failed, through one function that ends the quest by a stage: two ways it can end
+	CHECK((GoalsOf({ { 10, Closes(1) + Calls("Placed") }, { 20, Closes(1) + Calls("Placed") }, { 120, "" } }, COUNT) == Goals{ { 10, 1, -1, HARMLESS }, { 20, 1, -1, HARMLESS } }));
+	// a tally that sets no stage leads nowhere
+	CHECK(GoalsOf({ { 10, Calls("Tally") }, { 20, Calls("Tally") } }, "function - Tally\nlocal ::temp2 Int\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n").empty());
+	// the higher of the two may show an objective of its own; a higher step that asks nothing after the lower one may not
+	CHECK((GoalsOf({ { 10, Closes(1) + Asks(20) + Sets(50) }, { 20, Closes(2) + Shows(3) + Asks(10) + Sets(50) }, { 50, "" } }) == Goals{ { 10, 1, -1, COUNTED } }));
+	CHECK(GoalsOf({ { 10, Asks(20) + Sets(50) }, { 20, Shows(3) + Sets(50) }, { 50, "" } }).empty());
+	// a function that only does one thing after another counts nothing, nor do steps that ask nothing of each other
+	CHECK(GoalsOf({ { 10, Calls("Next") }, { 20, Calls("Next") }, { 50, "" } }, "function - Next\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Sets(50)).empty());
+	CHECK(GoalsOf({ { 10, Sets(50) }, { 20, Sets(50) }, { 50, "" } }).empty());
+}
+
+TEST("quest goals: one that takes something, moves somebody, ends the quest or shows the next step is no harmless one")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	CHECK((GoalsOf({ { 10, Closes(1) } }) == Goals{ { 10, 1, -1, HARMLESS } }));
+	CHECK(GoalsOf({ { 10, Closes(1) + Shows(2) } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + Calls("Stop") } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + Sets(20) }, { 20, Calls("Stop") } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 RemoveItem ::Hero_var ::nonevar ::Caps_var 5 False None\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 25 game GetPlayer ::temp0\ni 23 RemoveAllItems ::temp0 ::nonevar None False False\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 MoveTo ::Hero_var ::nonevar ::Hero_var 0.0 0.0 0.0 True\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 Kill ::Friend_var ::nonevar None\n" } }).empty());  // nor anybody else
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 Start ::Talk_var ::nonevar\n" } }).empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 23 SendCustomEvent self ::nonevar \"Done\" None\n" } }).empty());  // what that does, the walk can't tell
+}
+
+TEST("quest goals: a stage whose objective is shown only at a higher stage, or by an entry that sets a higher one, is a goal that comes after those")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN, { 40 } } }));
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + costs }, { 40, Sets(50) }, { 50, "" } }) == Goals{ { 30, 1, 50, OWN, { 40 } } }));
+	CHECK((GoalsOf({ { 30, Closes(1) + costs }, { 40, Shows(1) } }) == Goals{ { 30, 1, 40, OWN, { 40 } } }));
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Shows(2) }, { 40, "" } }) == Goals{ { 30, 1, 40, OWN, { 40 } } }));  // the next step, shown in no other way
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) }, { 40, "" } }) == Goals{ { 30, 1, -1, HARMLESS } }));
+	std::vector<QuestClassifier::NoGoal> dropped;
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(25) }, { 25, "" }, { 30, Closes(1) + costs }, { 40, "" } }, {}, &dropped).empty());  // 40 is a step after it
+	CHECK(dropped.size() == 1);
+	// shown before it as well, it has its usual place; and so it has if only itself leads on to the higher one
+	CHECK(GoalsOf({ { 20, Shows(1) }, { 30, Closes(1) + Shows(2) }, { 40, Closes(2) + Shows(1) } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, Shows(1) } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(30) }, { 30, Closes(1) + Sets(40) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(40) }, { 30, Closes(1) + Calls("Stop") }, { 40, "" } }).empty());  // it ends the quest
+}
+
+TEST("quest goals: a higher stage set by another entry, or only on a condition, doesn't make the stage that closes the objective a late one")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
+	// AR_SQ02 420: one entry shows the objective, the other sets 440, and their conditions are never both true
+	CHECK(GoalsOf({ { 20, Shows(1) }, { 20, Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Sets(40) }, { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Asks(10) + Sets(40) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());
+	CHECK(GoalsOf({ { 20, Shows(1) + Sets(40) }, { 20, Shows(1) }, { 30, Closes(1) + costs }, { 40, "" } }).empty());  // one entry shows it with no more
+	CHECK((GoalsOf({ { 20, Shows(1) + Sets(40) }, { 20, Shows(1) + Sets(50) }, { 30, Closes(1) + costs }, { 40, "" }, { 50, "" } }) == Goals{ { 30, 1, 50, OWN, { 40, 50 } } }));
+}
+
+TEST("quest goals: a late goal's order reaches as far as the stages that set the one which shows its objective, on whatever condition")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto    OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const std::string costs = "i 23 Disable ::Friend_var ::nonevar False\n";
+	// DLC06MQ03: 150 sets 145 unless 110 is done, and 145 shows what 110 closes
+	CHECK((GoalsOf({ { 110, Closes(60) + costs }, { 145, Shows(60) }, { 150, Asks(110) + Sets(145) } }) == Goals{ { 110, 60, 150, OWN, { 145, 150 } } }));
+	CHECK((GoalsOf({ { 110, Closes(60) + costs }, { 145, Shows(60) }, { 150, Calls("Look") }, { 160, Sets(150) } }, "function - Look\nlocal ::temp1 Bool\nlocal ::nonevar None\n" + Asks(110) + Sets(145)) ==
+		   Goals{ { 110, 60, 160, OWN, { 145, 150, 160 } } }));
+	// one that sets it and is lower is no stage to wait for, nor is the closing one itself
+	CHECK((GoalsOf({ { 100, Sets(145) }, { 110, Closes(60) + costs + Sets(145) }, { 145, Shows(60) } }) == Goals{ { 110, 60, 145, OWN, { 145 } } }));
+}
+
+TEST("quest goals: a late goal that kills somebody, takes an item of the player's, or starts or ends a quest is refused with what it does, and one that starts a scene is not")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	constexpr auto OWN = QuestClassifier::GoalRule::kOwnOrder;
+	const auto     late = [](const std::string& a_does, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr) {
+        return GoalsOf({ { 30, Closes(1) + a_does }, { 40, Shows(1) }, { 60, Calls("Stop") } }, "function - Over\nlocal ::nonevar None\n" + Calls("Stop"), a_dropped);
+	};
+	for (const std::string does : { "i 23 Start ::Talk_var ::nonevar\n", "i 23 Stop ::Talk_var ::nonevar\n", "i 23 MoveTo ::Friend_var ::nonevar ::Hero_var 0.0 0.0 0.0 True\n" }) {
+		CHECK((late(does) == Goals{ { 30, 1, 40, OWN, { 40 } } }));
+	}
+	for (const std::string does : { "i 23 Kill ::Friend_var ::nonevar None\n", "i 23 RemoveItem ::Hero_var ::nonevar ::Caps_var 5 False None\n", "i 23 Start ::Other_var ::temp1\n", "i 23 Stop ::Other_var ::nonevar\n",
+			 "i 23 Over self ::nonevar\n", "i 23 SetStage self ::temp1 60\n" }) {
+		std::vector<QuestClassifier::NoGoal> dropped;
+		CHECK(late(does, &dropped).empty());
+		REQUIRE(dropped.size() == 1);
+		CHECK(dropped[0].stage == 30);
+		CHECK(dropped[0].why.find("late by its quest's own order") != std::string::npos);
+	}
+}
+
+TEST("quest goals: a late goal whose scripts go deeper than is read is refused, and the log says so, but one of a count stays")
+{
+	std::string deep;
+	for (int n = 0; n < 200; ++n) {
+		deep += std::format("function - Deep{}\nlocal ::nonevar None\n", n) + (n == 199 ? std::string{ "i 23 Kill ::Friend_var ::nonevar None\n" } : Calls(std::format("Deep{}", n + 1)));
+	}
+	std::vector<QuestClassifier::NoGoal> dropped;
+	CHECK(GoalsOf({ { 30, Closes(1) + Calls("Deep0") }, { 40, Shows(1) } }, deep, &dropped).empty());
+	REQUIRE(dropped.size() == 1);
+	CHECK(dropped[0].why.find("late by its quest's own order, but it can't be read in full: ") != std::string::npos);
+	const auto goals = GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") + Calls("Deep0") }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, "" } }, COUNT + deep);
+	CHECK(std::ranges::any_of(goals, [](const auto& g) { return g.stage == 111 && g.rule == COUNTED; }));
+	// nor can a script that isn't there be read
+	dropped.clear();
+	CHECK(GoalsOf({ { 30, Closes(1) + "i 23 Help ::Lost_var ::nonevar\n" }, { 40, Shows(1) } }, {}, &dropped).empty());
+	REQUIRE(dropped.size() == 1);
+	CHECK(dropped[0].why.find("a call into Lost, which could not be read") != std::string::npos);
+	// one that was read stays, though it sets a stage the code names by a value only the game knows, as Vault 88's desk does
+	dropped.clear();
+	CHECK((GoalsOf({ { 30, Closes(1) + "i 23 SetStage self ::temp1 Count\n" }, { 40, Shows(1) } }, {}, &dropped) == std::vector<QuestClassifier::Goal>{ { 30, 1, 40, QuestClassifier::GoalRule::kOwnOrder, { 40 } } }));
+	CHECK(dropped.empty());
+}
+
+TEST("quest goals: one of a count that kills or ends the quest each time is refused, and what only the full count does is the count's")
+{
+	const auto of = [](const std::string& a_first, const std::string& a_next, const std::string& a_functions = COUNT, std::vector<QuestClassifier::NoGoal>* a_dropped = nullptr) {
+		const auto goals = GoalsOf({ { 110, Shows(21) + Shows(22) + Shows(23) }, { 111, Closes(21) + Calls("Placed") + a_first }, { 112, Closes(22) + Calls("Placed") }, { 113, Closes(23) + Calls("Placed") }, { 120, a_next }, { 130, Calls("Stop") } },
+			a_functions, a_dropped);
+		std::vector<int> counted;
+		for (const auto& goal : goals) {
+			if (goal.rule == COUNTED) {
+				counted.push_back(goal.stage);
+			}
+		}
+		return counted;
+	};
+	const std::vector<int> all{ 111, 112 };
+	const std::string      kill = "i 23 Kill ::Friend_var ::nonevar None\n";
+	CHECK(of("", "") == all);
+	CHECK(of("", Calls("Stop")) == all);  // the count's own end (AR_MQ207)
+	CHECK(of("", kill) == all);
+	std::vector<QuestClassifier::NoGoal> dropped;
+	CHECK((of(kill, "", COUNT, &dropped) == std::vector<int>{ 112 }));
+	CHECK(std::ranges::any_of(dropped, [](const auto& d) { return d.stage == 111 && d.why.find("Kill Friend") != std::string::npos; }));
+	CHECK((of(Sets(130), "") == std::vector<int>{ 112 }));  // a stage only it sets ends the quest
+	// in the function they share: each time, or once something holds
+	const std::string head = "function - Placed\nlocal ::temp2 Int\nlocal ::nonevar None\nlocal ::temp1 Bool\ni 1 ::temp2 Count 1\ni 13 Count ::temp2\n" + Sets(120);
+	CHECK(of("", "", head + kill).empty());
+	CHECK(of("", "", head + Calls("Stop")).empty());
+	CHECK(of("", "", head + Asks(120) + kill) == all);
+	CHECK(of("", "", head + Asks(120) + Calls("Stop")) == all);
+}
+
+TEST("quest goals: only calls known to do no harm late make a harmless goal, and every other one is dropped with its name")
+{
+	using Goals = std::vector<QuestClassifier::Goal>;
+	const Goals harmless{ { 10, 1, -1, HARMLESS } };
+	for (const auto call : { "i 25 game GetPlayer ::temp0\ni 23 AddItem ::temp0 ::nonevar ::Caps_var 5 False", "i 23 GetValue ::Friend_var ::temp0 ::Caps_var", "i 23 IsDead ::Friend_var ::temp1",
+			 "i 25 debug Trace ::nonevar \"late\" 0", "i 25 utility Wait ::nonevar 1.0", "i 23 Show ::Note_var ::temp2", "i 23 Play ::Ding_var ::temp2 ::Hero_var" }) {
+		CHECK(GoalsOf({ { 10, Closes(1) + call + "\n" } }) == harmless);
+	}
+	for (const auto call : { "i 23 SetObjectiveFailed self ::nonevar 2 True", "i 23 SetObjectiveDisplayed self ::nonevar 2 False False" }) {  // closes a second one
+		CHECK((GoalsOf({ { 10, Closes(1) + call + "\n" } }) == Goals{ { 10, 1, -1, HARMLESS }, { 10, 2, -1, HARMLESS } }));
+	}
+	for (const auto call : { "i 23 Disable ::Friend_var ::nonevar False", "i 23 Enable ::Friend_var ::nonevar False", "i 23 Delete ::Friend_var ::nonevar", "i 23 Reset ::Friend_var ::nonevar None",
+			 "i 23 SetValue ::Friend_var ::nonevar ::Caps_var 1.0", "i 23 ForceRefTo ::Spot_var ::nonevar ::Friend_var", "i 23 Clear ::Spot_var ::nonevar",
+			 "i 23 SendStoryEvent ::Word_var ::nonevar None None None 0 0", "i 23 SetPlayerTeammate ::Friend_var ::nonevar True False False", "i 23 SetEssential ::Friend_var ::nonevar True",
+			 "i 23 AddToFaction ::Friend_var ::nonevar ::Caps_var", "i 23 StartTimer self ::nonevar 5.0 1", "i 23 KillActors ::Friend_var ::nonevar", "i 23 AddItem ::Friend_var ::nonevar ::Caps_var 5 False",
+			 "i 23 SomethingNew ::Friend_var ::nonevar", "i 23 Show ::Friend_var ::nonevar", "i 23 SetObjectiveCompleted self ::nonevar 2 False",
+			 "i 29 Open ::Friend_var True" }) {
+		std::vector<QuestClassifier::NoGoal> dropped;
+		CHECK(GoalsOf({ { 10, Closes(1) + call + "\n" } }, {}, &dropped).empty());
+		REQUIRE(dropped.size() == 1);
+		CHECK(dropped[0].stage == 10);
+		const std::string_view named = std::string_view{ call }.substr(5);  // the log names the call, so it is dropped for that and not as one that can't be read
+		CHECK(dropped[0].why.find(named.substr(0, named.find(' '))) != std::string::npos);
+	}
+	CHECK(GoalsOf({ { 10, Closes(1) + "i 25 game FadeOutGame ::nonevar True True 0.0 1.0 False\n" } }).empty());
+	// in a function it calls, and in a stage it sets
+	CHECK(GoalsOf({ { 10, Closes(1) + Calls("Tidy") } }, "function - Tidy\nlocal ::nonevar None\ni 23 Disable ::Friend_var ::nonevar False\n").empty());
+	CHECK(GoalsOf({ { 10, Closes(1) + Sets(20) }, { 20, "i 23 Disable ::Friend_var ::nonevar False\n" } }).empty());
+	CHECK((GoalsOf({ { 10, Closes(1) + Sets(20) }, { 20, Closes(2) } }) == Goals{ { 10, 1, -1, HARMLESS }, { 20, 2, -1, HARMLESS } }));
+	// a stage it sets that shows an objective would open one the player is past
+	CHECK((GoalsOf({ { 10, Closes(1) + Sets(20) }, { 20, Shows(2) }, { 30, Closes(2) } }) == Goals{ { 30, 2, -1, HARMLESS } }));
+	CHECK(GoalsOf({ { 10, Closes(1) + Calls("Open") } }, "function - Open\nlocal ::nonevar None\n" + Shows(4)).empty());
 }
