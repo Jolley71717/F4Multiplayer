@@ -228,9 +228,92 @@ namespace QuestReading
 		}
 		if (_limits.values) {
 			Rename();
+			Numbers();
 			_world.valuesRead = true;
 		}
 		_world.Index();
+	}
+
+	namespace
+	{
+		enum class Place : std::uint8_t
+		{
+			kName,   // of a function, a script or a property: no variable
+			kRead,   // the variable's value is read
+			kOther,  // written, or what isn't known to only read
+		};
+
+		// What an instruction does with its a_at'th argument.
+		Place PlaceOf(std::uint8_t a_op, std::size_t a_at)
+		{
+			const auto read = [&](std::size_t a_from) { return a_at >= a_from ? Place::kRead : Place::kOther; };
+			switch (a_op) {
+			case Pex::kCallMethod:
+				return a_at == 0 ? Place::kName : read(3);  // name, on whom, result, passed
+			case Pex::kCallParent:
+				return a_at == 0 ? Place::kName : read(2);  // name, result, passed
+			case Pex::kCallStatic:
+				return a_at < 2 ? Place::kName : read(3);  // script, name, result, passed
+			case Pex::kPropGet:
+				return a_at == 0 ? Place::kName : Place::kOther;
+			case Pex::kPropSet:
+				return a_at == 0 ? Place::kName : read(2);  // name, on whom, value
+			case Pex::kJmpT:
+			case Pex::kJmpF:
+			case Pex::kReturn:
+				return read(0);
+			default:
+				// the sums, not, the signs, assign, cast and the comparisons: result, then what they read
+				return a_op >= Pex::kSumsFirst && a_op <= Pex::kComparesLast ? read(1) : Place::kOther;
+			}
+		}
+	}
+
+	// A script's variable is its own: an instance starts with the file's value, and only the script's code can write it, in any of
+	// its states. So one that no instruction there writes holds that value for good. What others can write isn't taken for fixed:
+	// a property's (::Name_var), which the plugin's record fills and any script with a reference may set, a script that extends
+	// this one too, and a variable a property's own setter or getter names (Pex::Object::numbers).
+	void Reader::Numbers()
+	{
+		std::map<std::string, QuestFacts::ByName<std::string>, QuestFacts::CaseLess> fixed;
+		for (const auto& [name, script] : _world.scripts) {
+			for (const auto& [var, value] : script.numbers) {
+				if (!var.starts_with("::")) {
+					fixed[name].emplace(var, value);
+				}
+			}
+		}
+		const auto each = [&](auto&& a_do) {
+			for (auto& f : _world.functions) {
+				if (const auto it = fixed.find(f.script); it != fixed.end() && !it->second.empty()) {
+					a_do(f, it->second);
+				}
+			}
+		};
+		each([](const QuestFacts::Function& f, QuestFacts::ByName<std::string>& a_values) {
+			for (const auto& [local, type] : f.types) {
+				a_values.erase(local);  // the function's own of that name
+			}
+			for (const auto& i : f.code) {
+				for (std::size_t k = 0; k < i.args.size(); ++k) {
+					if (PlaceOf(i.op, k) == Place::kOther) {
+						a_values.erase(i.args[k]);
+					}
+				}
+			}
+		});
+		each([](QuestFacts::Function& f, const QuestFacts::ByName<std::string>& a_values) {
+			for (auto& i : f.code) {
+				for (std::size_t k = 0; k < i.args.size(); ++k) {
+					if (PlaceOf(i.op, k) != Place::kRead) {
+						continue;
+					}
+					if (const auto it = a_values.find(i.args[k]); it != a_values.end()) {
+						i.args[k] = it->second;
+					}
+				}
+			}
+		});
 	}
 
 	bool Reader::Extends(std::string a_type, std::string_view a_base) const

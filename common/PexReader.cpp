@@ -1,5 +1,6 @@
 #include "PexReader.h"
 
+#include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -108,8 +109,9 @@ namespace Pex
 			}
 		};
 
-		// a_keep: a function the script keeps (a property's getter and setter are read past)
-		void ReadFunction(Reader& a_r, std::string_view a_object, std::string_view a_state, std::string_view a_name, bool a_keep)
+		// a_named: null for a function the script keeps. A property's getter and setter are read past, and what their code names is
+		// added there.
+		void ReadFunction(Reader& a_r, std::string_view a_object, std::string_view a_state, std::string_view a_name, std::vector<std::string_view>* a_named)
 		{
 			Function f{ a_object, a_state, a_name };
 			a_r.U16();  // return type
@@ -149,10 +151,26 @@ namespace Pex
 				}
 				f.code.push_back(std::move(i));
 			}
-			if (a_keep) {
+			if (!a_named) {
 				a_r.script.functions.push_back(std::move(f));
+				return;
+			}
+			for (const auto& i : f.code) {
+				a_named->insert(a_named->end(), i.args.begin(), i.args.end());
 			}
 		}
+	}
+
+	namespace
+	{
+		// Papyrus's names: case ignored
+		bool SameName(std::string_view a, std::string_view b)
+		{
+			const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+			return std::ranges::equal(a, b, {}, lower, lower);
+		}
+
+		bool Whole(std::string_view a_type) { return SameName(a_type, "Int"); }
 	}
 
 	std::string FloatText(float a_value)
@@ -248,12 +266,16 @@ namespace Pex
 				const auto variables = r.U16();
 				for (std::uint16_t v = 0; v < variables; ++v) {
 					const auto name = r.Str();
-					obj.types.emplace_back(name, r.Str());
+					const auto type = r.Str();
+					obj.types.emplace_back(name, type);
 					r.U32();
-					r.Var();  // its default
+					if (const auto value = r.Var(); value != "None" && Whole(type)) {  // its default
+						obj.numbers.emplace_back(name, value);
+					}
 					r.U8();
 				}
-				const auto properties = r.U16();
+				std::vector<std::string_view> named;
+				const auto                    properties = r.U16();
 				for (std::uint16_t p = 0; p < properties; ++p) {
 					const auto name = r.Str();
 					obj.types.emplace_back(name, r.Str());
@@ -264,20 +286,22 @@ namespace Pex
 						r.U16();  // its auto variable
 					} else {
 						if (flags & 1) {
-							ReadFunction(r, obj.name, "", name, false);  // its getter
+							ReadFunction(r, obj.name, "", name, &named);  // its getter
 						}
 						if (flags & 2) {
-							ReadFunction(r, obj.name, "", name, false);  // its setter
+							ReadFunction(r, obj.name, "", name, &named);  // its setter
 						}
 					}
 				}
+				// a setter is how others can write a script's own variable, and its code isn't kept to be seen
+				std::erase_if(obj.numbers, [&](const auto& n) { return std::ranges::any_of(named, [&](std::string_view s) { return SameName(s, n.first); }); });
 				const auto states = r.U16();
 				for (std::uint16_t s = 0; s < states; ++s) {
 					const auto state = r.Str();
 					const auto functions = r.U16();
 					for (std::uint16_t k = 0; k < functions; ++k) {
 						const auto name = r.Str();
-						ReadFunction(r, obj.name, state, name, true);
+						ReadFunction(r, obj.name, state, name, nullptr);
 					}
 				}
 				script.objects.push_back(std::move(obj));
