@@ -101,8 +101,8 @@ TEST("plugin doors: what a script's door properties hold, through an alias and a
 	for (auto& d : PluginDoors::Find("Big.esm", From(files))) {
 		doors.emplace(d.property, d);
 	}
-	CHECK(doors.size() == 9);
-	CHECK(!doors.contains("Marker"));
+	CHECK(doors.size() == 10);
+	CHECK(doors["Marker"].told && !doors["Marker"].teleports);  // not called a door, but its record is known: activating it opens it
 	using Names = std::vector<std::string>;
 	CHECK(doors["Alias_GateDoor"].told && !doors["Alias_GateDoor"].teleports && doors["Alias_GateDoor"].scripts.empty());
 	CHECK(doors["Alias_GateDoor"].script == "QF_Doors");
@@ -122,7 +122,7 @@ TEST("plugin doors: a file that is missing, cut short or no plugin tells nothing
 	for (std::size_t n = 0; n < whole.size(); n += 3) {
 		files["big.esm"] = whole.substr(0, n);
 		const auto doors = PluginDoors::Find("Big.esm", From(files));
-		CHECK(doors.size() <= 9);
+		CHECK(doors.size() <= 10);
 		CHECK(std::ranges::none_of(doors, &PluginDoors::Door::told));  // what is missing may be another reference with the tag
 	}
 	files = Doors();

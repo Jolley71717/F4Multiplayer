@@ -161,6 +161,9 @@ namespace QuestClassifierGame
 				}
 			} else if (a_var.is<RE::BSScript::Array>()) {
 				if (const auto array = RE::BSScript::get<RE::BSScript::Array>(a_var)) {
+					// The variable's copy holds the array itself, not its elements: a script that adds to it or takes from it moves
+					// them, under this lock (ArrayAdd's +2148AC0 ID 2315695, ArrayRemoveLast's +2149700 ID 2315697).
+					RE::BSAutoLock lock{ array->elementsLock };
 					for (const auto& element : *array) {
 						if (element.is<RE::BSScript::Object>()) {
 							FormsOf(element, a_into);
@@ -187,8 +190,8 @@ namespace QuestClassifierGame
 			return handle;
 		}
 
-		// On the main thread: the scripts bound to a quest, and its scripts' object properties' forms into a_facts (the first
-		// with forms of each name stays, as questscan keeps the first of a VMAD's). ForEachBoundObject (+211A4A0) calls back
+		// On the main thread: the scripts bound to a quest, and its scripts' object properties' forms into a_facts (one that two of
+		// them hold with different forms is none's: QuestReading::Hold). ForEachBoundObject (+211A4A0) calls back
 		// under the VM's lock of the bound scripts; each property's variable is copied by the VM's GetVariableValue
 		// (+211BDC0), as the game reads one, and read from the copy (which holds what it points to).
 		std::vector<std::string> BoundTo(RE::BSScript::IVirtualMachine& a_vm, RE::TESQuest* a_quest, QuestFacts::Quest& a_facts)
@@ -211,7 +214,7 @@ namespace QuestClassifierGame
 					for (std::uint32_t p = 0; properties && p < cls->GetNumProperties(); ++p) {
 						const char*         property = properties[p].name.c_str();
 						const std::uint32_t index = properties[p].info.autoVarIndex;
-						if (!property || !*property || index == static_cast<std::uint32_t>(-1) || a_facts.properties.contains(property)) {
+						if (!property || !*property || index == static_cast<std::uint32_t>(-1)) {
 							continue;
 						}
 						RE::BSScript::Variable var;
@@ -219,9 +222,7 @@ namespace QuestClassifierGame
 						if (Papyrus::detail::GetVariableValue(&a_vm, self, index, var)) {  // by its slot: CommonLibF4 overloads it
 							FormsOf(var, forms);
 						}
-						if (!forms.empty()) {
-							a_facts.properties.emplace(property, std::move(forms));
-						}
+						QuestReading::Hold(a_facts.properties, a_facts.split, property, std::move(forms));
 					}
 				}
 				return Papyrus::BOUND_NEXT;
@@ -357,10 +358,10 @@ namespace QuestClassifierGame
 		}
 
 		// On the main thread: the forms the properties of a form's unbound fragment script hold (its entry in
-		// FragmentSystem::boundScripts, if that is a_script) into a_properties, after what is there: a quest's own scripts' first
-		// (questscan keeps the first of a name in the VMAD's order). A scene's and a line's are kept in the same table by their form
+		// FragmentSystem::boundScripts, if that is a_script) into a_properties, beside a quest's own scripts' (a_split:
+		// QuestReading::Hold). A scene's and a line's are kept in the same table by their form
 		// (+10BB670 ID 2250504 and +10BB430 ID 2250503, each through +1095BA0 ID 2249925). True if it was there.
-		bool FragmentProperties(Form a_form, std::string_view a_script, QuestFacts::ByName<std::vector<Form>>& a_properties)
+		bool FragmentProperties(Form a_form, std::string_view a_script, QuestFacts::ByName<std::vector<Form>>& a_properties, std::set<std::string, QuestFacts::CaseLess>& a_split)
 		{
 			const auto game = RE::GameVM::GetSingleton();
 			if (!game) {
@@ -382,7 +383,7 @@ namespace QuestClassifierGame
 			for (std::uint32_t p = 0; p < count; ++p) {
 				const auto& property = properties[p];
 				const char* key = property.name.c_str();
-				if (!key || !*key || (property.typeBits >> 16) == 0x3 || a_properties.contains(key)) {
+				if (!key || !*key || (property.typeBits >> 16) == 0x3) {
 					continue;
 				}
 				std::vector<Form> forms;
@@ -399,9 +400,7 @@ namespace QuestClassifierGame
 						}
 					}
 				}
-				if (!forms.empty()) {
-					a_properties.emplace(key, std::move(forms));
-				}
+				QuestReading::Hold(a_properties, a_split, key, std::move(forms));
 			}
 			return true;
 		}
@@ -750,11 +749,12 @@ namespace QuestClassifierGame
 						}
 					}
 				}
+				std::set<std::string, QuestFacts::CaseLess> split;  // stays empty: a scene and a line have one script
 				for (auto& s : scenes) {
 					if (const auto it = sceneNames.find(s.form); it != sceneNames.end()) {
 						s.script = it->second.first;
 						s.functions = it->second.second;
-						FragmentProperties(s.form, s.script, s.properties);
+						FragmentProperties(s.form, s.script, s.properties, split);
 					}
 					for (const auto& action : s.actions) {
 						if (action.alias >= 0 && !s.speakers.contains(action.alias)) {
@@ -779,7 +779,7 @@ namespace QuestClassifierGame
 						if (const auto it = infoNames.find(i.form); it != infoNames.end()) {
 							i.script = it->second.first;
 							i.functions = it->second.second;
-							FragmentProperties(i.form, i.script, i.properties);
+							FragmentProperties(i.form, i.script, i.properties, split);
 						}
 						if (first) {
 							NoteScript(a_quest, i.script);
@@ -1104,7 +1104,7 @@ namespace QuestClassifierGame
 				QuestReading::Note(sources, facts);
 				bool read = false;
 				for (const auto& s : sources.fragmentScripts) {
-					read = FragmentProperties(form, s, facts.properties) || read;
+					read = FragmentProperties(form, s, facts.properties, facts.split) || read;
 				}
 				g->fragmentProperties += read;
 				g->quests.emplace(form, std::move(info));
@@ -1221,7 +1221,7 @@ namespace QuestClassifierGame
 					a_g.world.doors[door.script + "." + door.property].push_back({ door.told, door.teleports, std::move(door.scripts) });
 				}
 			}
-			REX::INFO("QuestClassifier: {} door properties in {} plugins' files, {} of them told, in {} ms", doors, a_plugins.size(), told,
+			REX::INFO("QuestClassifier: {} properties in {} plugins' files hold a door or something else to activate, {} of them told, in {} ms", doors, a_plugins.size(), told,
 				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 		}
 

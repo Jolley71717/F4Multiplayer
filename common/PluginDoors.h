@@ -17,7 +17,8 @@
 #include <utility>
 #include <vector>
 
-// What stands behind the door properties of a plugin's quest, scene and line scripts, read from the plugins' files.
+// What stands behind the door properties of a plugin's quest, scene and line scripts, read from the plugins' files, and what else
+// of theirs a player can be made to activate, as far as it can be told.
 //
 // A script that has the player activate a door may send them through it, or may only open a gate or lift a bar. The door's
 // record says which: a load door has teleport data (XTEL). A plain one can still have a script that moves the player, so the
@@ -615,8 +616,8 @@ namespace PluginDoors
 					door.scripts.insert(door.scripts.end(), base->second.begin(), base->second.end());
 				}
 			}
-			if (!door.teleports && !IsDoorName(held.property)) {
-				continue;  // not called a door, and it leads nowhere
+			if (!door.teleports && !door.told && !IsDoorName(held.property)) {
+				continue;  // a marker, a person, a faction: nothing here says what activating it does
 			}
 			std::erase(door.scripts, std::string{});
 			std::ranges::sort(door.scripts);
