@@ -24,6 +24,7 @@
 #   assign <who> <name|ref>      Codsworth highlighted and Accept (Command), then the piece highlighted and Accept (Assign).
 #   marker                       A map marker both maps hide, shown on the friend's map by its console (showmap <id> 1), said so.
 #   free                         Codsworth let go (setrestrained 0).
+#   look <who> <name|ref> [label]  One look at the piece from where the player stands: what the pick met, and what is highlighted.
 # Pieces are put down on open ground west of the bench (HOST_SPOT for the host, FRIEND_SPOT for the friend, each "x y").
 # Exit 0 when done (REPRO: NO), 2 when the scene could not be reached (REPRO: VOID, which says why). Names are kept in $PLAN_OUT.
 cd "$(dirname "$0")" || exit 2
@@ -97,6 +98,21 @@ _aim() {
 	done
 	dc "$who" "wsmode pick off" >/dev/null; AIMED="never highlighted (radius $r), the nearest try: $(cut -c1-900 <<<"${best:-none told a miss}")"
 	return 1
+}
+# _aim_round <who> <ref>: _aim, and when something stands in front of the piece (a wall, a thing with no reference), again from the
+# other three sides of it, placed there by console (said so).
+_aim_round() {
+	local who=$1 ref=$2 side r p bx by first
+	_aim "$who" "$ref" && return 0
+	first=$AIMED
+	for side in 90 180 270; do
+		r=$(dc "$who" "refinfo $ref"); read -r bx by <<<"$(pos_of "$who")"
+		p=$(awk -v x="$(field "$r" x)" -v y="$(field "$r" y)" -v z="$(field "$r" z)" -v bx="$bx" -v by="$by" 'BEGIN { a = 3.14159265 / 2; dx = bx - x; dy = by - y; l = sqrt(dx*dx + dy*dy); if (l < 1) { dx = 1; dy = 0; l = 1 } printf "%d %d %d", x + 160 * (dx*cos(a) - dy*sin(a)) / l, y + 160 * (dx*sin(a) + dy*cos(a)) / l, z + 20 }')
+		say "set-up (console): $who placed at $p, a quarter further round $ref (nothing highlighted from the last side)"
+		dc "$who" "setpos 14 $p" >/dev/null; sleep 4
+		_aim "$who" "$ref" && { AIMED="$AIMED, from side $side"; return 0; }
+	done
+	AIMED="$first (and from no other side)"; return 1
 }
 # _confirm <who> <menu> answers the engine's own confirmation yes with the real key (Accept, else E)
 _confirm() {
@@ -174,7 +190,7 @@ scrap | store)
 	# shellcheck disable=SC2086
 	[ -n "$spot" ] && rwalk "$who" $spot 60
 	_place "$who" "$ref"; _near "$who" "$ref"
-	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
+	_aim_round "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
 	if [ "$ACTION" = scrap ]; then k=$(_key "$who" XButton); m=ExamineConfirmMenu; else k=$(_key "$who" Cancel); m=MessageBoxMenu; fi
 	rkey "$who" "$k"; sleep 1
 	_confirm "$who" "$m" || verdict VOID "$who's $ACTION of $ref: the confirmation ($m) was not answered yes ($CONFIRMED; $(menus "$who"))"
@@ -206,7 +222,7 @@ grab)
 		if [ "$who" = host ]; then spot=${HOST_SPOT:--79750 89150}; else spot=${FRIEND_SPOT:--79900 89350}; fi
 		# shellcheck disable=SC2086
 		rwalk "$who" $spot 60; _place "$who" "$ref"; _near "$who" "$ref"
-		_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
+		_aim_round "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
 	fi
 	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
 	h=$(field "$(ws_state "$who")" held)
@@ -216,12 +232,23 @@ grab)
 drop)
 	# The real put-down: a turn with the mouse, on until the piece is green, then Accept.
 	who=$1; h=$(field "$(ws_state "$who")" held); _held "$who" || verdict VOID "$who holds nothing"
-	b=$(dc "$who" "refinfo $h" | cut -c1-200); dc "$who" focus >/dev/null
-	for i in 1 2; do dc "$who" "mouse 400 0" >/dev/null; sleep 0.6; done
+	b=$(dc "$who" "refinfo $h" | cut -c1-200); FROM=$(_at "$who" "$h")
+	dc "$who" focus >/dev/null; for i in 1 2; do dc "$who" "mouse 400 0" >/dev/null; sleep 0.6; done
 	ws_green "$who" || verdict VOID "$who's piece $h never green"
-	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
+	rmark "$who" drop; rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
 	_held "$who" && verdict VOID "$who's Accept put $h not down ($(ws_state "$who" | cut -c1-160))"
+	# Never tried again when it went back: the mod's own words say why, and the plan fails here.
+	if ! _apart "$(_at "$who" "$h")" "$FROM" 8 99999; then
+		say "settle-trace: $who's $h stands where it stood after the put-down: $(rsince "$who" drop | grep -E "$h (put back|let go)" | tail -1 | cut -c1-400)"; _repro_finish; exit 1
+	fi
 	_done "$who put $h down by a real Accept; before: $b; after: $(dc "$who" "refinfo $h" | cut -c1-200)" ;;
+look)
+	# look <who> <name|ref> [label]: from where the player stands, one look at the piece's centre: the pick's whole reply and what is highlighted.
+	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
+	dc "$who" "wsmode pick $ref" >/dev/null; dc "$who" "turnto $ref 500 aim 0" >/dev/null; sleep 2.5
+	r=$(dc "$who" "wsmode pick $ref"); s=$(ws_state "$who"); dc "$who" "wsmode pick off" >/dev/null
+	say "settle-trace: look ${3:-}: $who at $(pos_of "$who") on $ref: $r"
+	_done "look ${3:-}: $who's selected=$(field "$s" selected) held=$(field "$s" held)" ;;
 body)
 	# body <who> <name|ref>: does that piece have a collision body a look can meet, in that game? The pick's whole reply is said.
 	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
