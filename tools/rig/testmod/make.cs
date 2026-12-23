@@ -9,8 +9,10 @@ public static class TestMod
 {
     // Fallout4.esm: three markers in three interiors, the player's faction, a cat to place, a neutral emotion, a screen held at black
     const uint DUGOUT = 0x0013FDFB, VAULT81 = 0x00024AFC, THIRD_RAIL = 0x000518CF, PLAYER_FACTION = 0x0001C21C, CAT = 0x001BE407, NEUTRAL = 0x000FA854, HELD_BLACK = 0x000449D0;
+    // Fallout4.esm: a washer, a dryer and a chair. The Dugout Inn (DmndDugoutInn01) has three, three and five of them
+    const uint WASHER = 0x000913F6, DRYER = 0x000913F7, CHAIR = 0x00004CD4;
     const uint OURS = 0x01000000;
-    const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, SCENE = OURS | 0x802, TOPIC = OURS | 0x803, LINE = OURS | 0x804, FOES = OURS | 0x805, GOALS = OURS | 0x806, NEXT = 0x810;
+    const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, SCENE = OURS | 0x802, TOPIC = OURS | 0x803, LINE = OURS | 0x804, FOES = OURS | 0x805, GOALS = OURS | 0x806, PICKS = OURS | 0x807, NEXT = 0x810;
 
     class W
     {
@@ -103,10 +105,34 @@ public static class TestMod
         return w.Sub("ANAM", new W().U32(0));
     }
 
+    // A thing found near the player as the quest starts, by what it is (GetIsID), as Vault 88's fourth quest finds its boards
+    static W Near(W w, int id, string name, uint what)
+    {
+        return w.Sub("ALST", new W().U32((uint)id)).Z("ALID", name).Sub("FNAM", new W().U32(0x20))  // in the loaded area
+            .Sub("CTDA", new W().U32(0).F32(1).U16(72).U16(0).U32(what).U32(0).U32(0).U32(0).U32(0xFFFFFFFF))
+            .Sub("VTCK", new W().U32(0)).Sub("ALED", new W());
+    }
+
+    // F4MPTestPicks: its one objective points at three things, each found near the player
+    static W PicksQuest(int[] stages)
+    {
+        var w = new W().Z("EDID", "F4MPTestPicks").Sub("VMAD", QuestScripts(x => { }, 0, "F4MPTest:PicksStages", stages)).Z("FULL", "F4MP test: the picks")
+            .Sub("DNAM", new W().U16(0x0110).U8(50).U8(0).F32(0).U8(0).U8(0).U16(0)).Sub("NEXT", new W());
+        foreach (var n in stages)
+        {
+            w.Sub("INDX", new W().U16(n).U8(0).U8(0)).Sub("QSDT", new W().U8(0));
+            if (n == stages[0]) w.Z("CNAM", "Picks of F4Multiplayer's test.");
+        }
+        w.Sub("QOBJ", new W().U16(10)).Sub("FNAM", new W().U32(0)).Z("NNAM", "Do the washing");
+        for (uint k = 0; k < 3; k++) w.Sub("QSTA", new W().U32(k).U32(0).U32(0));
+        w.Sub("ANAM", new W().U32(3));
+        return Near(Near(Near(w, 0, "Washer", WASHER), 1, "Dryer", DRYER), 2, "Seat", CHAIR);
+    }
+
     static byte[] Plugin()
     {
         records = 0;
-        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 95, 96, 97, 98, 100 }, choice = { 10, 20, 30 }, goals = { 10, 12, 20, 30, 40, 50 };
+        int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 95, 96, 97, 98, 100 }, choice = { 10, 20, 30 }, goals = { 10, 12, 20, 30, 40, 50 }, picks = { 10, 50, 100 };
         var scene = new W().Z("EDID", "F4MPTestScene").Sub("VMAD", Fragment("F4MPTest:SceneMove", VAULT81).U16(0)).Sub("FNAM", new W().U32(0))
             .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
             .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(1)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0));
@@ -122,7 +148,8 @@ public static class TestMod
             Group(STORY, 10, Record("SCEN", SCENE, scene), Record("DIAL", TOPIC, topic), Group(TOPIC, 7, Record("INFO", LINE, line))),
             Record("QUST", CHOICE, Quest("F4MPTestChoice", "F4MP test: the choice", QuestScripts(w => { }, 0, "F4MPTest:ChoiceStages", choice), choice, -1, "A choice of F4Multiplayer's test.", 10, "Choose")),
             Record("QUST", GOALS, Quest("F4MPTestGoals", "F4MP test: the goals", QuestScripts(w => Script(w, "F4MPTest:GoalsQuest"), 1, "F4MPTest:GoalsStages", goals), goals, -1, "Three goals of F4Multiplayer's test.",
-                12, "Pay a cap", 20, "The first goal", 30, "The second goal", 40, "The third goal"))));
+                12, "Pay a cap", 20, "The first goal", 30, "The second goal", 40, "The third goal")),
+            Record("QUST", PICKS, PicksQuest(picks))));
         int count = records;
         var head = new W().Sub("HEDR", new W().F32(1.0f).U32((uint)count).U32(NEXT)).Z("CNAM", "F4Multiplayer").Z("SNAM", "A test plugin. Not for play.").Z("MAST", "Fallout4.esm").Sub("DATA", new W().U64(0));
         return new W().Raw(Record("TES4", 0, head)).Raw(body.Bytes()).Bytes();

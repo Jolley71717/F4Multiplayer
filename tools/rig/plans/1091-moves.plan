@@ -191,9 +191,10 @@ set STORY host 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
 dc host stages $STORY
 expect reply 'done\([0-9]+\)=([0-9]+,)*95(,| )' -- the host's mission is over
 need vm 'net status' 'status=joined' rejoin
+set VSTORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8})' -- the friend's own number for it
 waitfor vm 'StoryShare: the script of [0-9A-F]{8} stage 90 came to its end, kept off our player' 90 -- the loop ended too
 wait 10
-dc vm stages $STORY
+dc vm stages $VSTORY
 expect reply 'done\([0-9]+\)=([0-9]+,)*90,95(,| )'
 dc vm status
 expect reply 'cell=00001E47' -- not moved

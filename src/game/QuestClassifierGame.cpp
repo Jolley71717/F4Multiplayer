@@ -6,6 +6,7 @@
 #include "PluginDoors.h"
 #include "PluginFills.h"
 #include "PluginPicks.h"
+#include "PluginPrint.h"
 #include "QuestClassifier.h"
 #include "QuestFacts.h"
 #include "QuestReading.h"
@@ -1448,76 +1449,6 @@ namespace QuestClassifierGame
 			return true;
 		}
 
-		// What a quest is in this game's files, but for its scripts: the plugin's own count of its records, which every version
-		// of a mod changes and a translation doesn't, and what of the quest's record the game doesn't change as it is played.
-		struct Print
-		{
-			StoryPlanner::Hash    hash;
-			std::set<std::string> scripts;  // bound to it, and its stages' fragments'
-		};
-
-		Print PrintOf(const RE::TESQuest* a_quest, const QuestReading::Sources& a_sources)
-		{
-			constexpr std::uint16_t KEPT_FLAGS = 0x1 | 0x8 | 0x100;  // starts with the game, repeats, runs once
-			Print                   print;
-			const auto*             file = FileOfId(a_quest->GetFormID());
-			const auto              form = a_quest->GetFormID();
-			print.hash.Text(file ? std::string_view{ file->filename } : std::string_view{});
-			print.hash.Number((form >> 24) == 0xFE ? form & 0xFFF : form & 0xFFFFFF);
-			print.hash.Number(static_cast<std::uint64_t>(static_cast<std::uint8_t>(a_quest->data.questType)));
-			print.hash.Number(QuestFilter::RecordFlags(a_quest->data.flags) & KEPT_FLAGS);
-			std::set<std::uint32_t> stages, objectives, aliases;
-			for (const auto alias : a_quest->aliases) {
-				if (alias) {
-					aliases.insert(alias->aliasID << 8 | (static_cast<std::uint32_t>(alias->fillType) & 0xFF));
-				}
-			}
-			for (const auto stage : a_quest->stages) {
-				if (stage) {
-					stages.insert(QuestStageLayout::Of(stage)->data.index);
-				}
-			}
-			for (const auto objective : a_quest->objectives) {
-				if (objective) {
-					objectives.insert(objective->index);
-				}
-			}
-			for (const auto* list : { &stages, &objectives, &aliases }) {
-				print.hash.Number(list->size());
-				for (const auto n : *list) {
-					print.hash.Number(n);
-				}
-			}
-			const auto add = [&](const std::string& a_name) {
-				std::string lower = a_name;
-				std::ranges::transform(lower, lower.begin(), CoopRules::Detail::Lower);
-				print.scripts.insert(std::move(lower));
-			};
-			std::ranges::for_each(a_sources.bound, add);
-			for (const auto& row : a_sources.fragments) {
-				add(row.script);
-			}
-			return print;
-		}
-
-		std::uint64_t Finish(Print a_print, std::map<std::string, std::uint64_t>& a_read)
-		{
-			for (const auto& name : a_print.scripts) {
-				auto it = a_read.find(name);
-				if (it == a_read.end()) {
-					StoryPlanner::Hash hash;
-					std::string        why;
-					if (const auto bytes = ReadScript(name, why)) {
-						hash.Bytes(bytes->data(), bytes->size());
-					}
-					it = a_read.emplace(name, hash.Value()).first;
-				}
-				a_print.hash.Text(name);
-				a_print.hash.Number(it->second);
-			}
-			return a_print.hash.Value();
-		}
-
 		// A co-op rules file: the mod's own before ours. Read on the worker; its lines at fault go to the log.
 		std::optional<CoopRules::File> RulesAt(const std::string& a_path, const std::string& a_plugin)
 		{
@@ -1551,16 +1482,10 @@ namespace QuestClassifierGame
 			return file;
 		}
 
-		struct Plugin
+		std::vector<PluginPrint::Loaded> LoadedPlugins()
 		{
-			std::string              name;
-			std::vector<std::string> masters;
-		};
-
-		std::vector<Plugin> LoadedPlugins()
-		{
-			std::vector<Plugin> plugins;
-			const auto          handler = RE::TESDataHandler::GetSingleton();
+			std::vector<PluginPrint::Loaded> plugins;
+			const auto                       handler = RE::TESDataHandler::GetSingleton();
 			if (!handler) {
 				return plugins;
 			}
@@ -1569,7 +1494,7 @@ namespace QuestClassifierGame
 					if (!file) {
 						continue;
 					}
-					Plugin plugin{ std::string{ file->filename }, {} };
+					PluginPrint::Loaded plugin{ std::string{ file->filename }, {} };
 					for (std::uint32_t k = 0; file->masterPtrs && k < file->masterCount; ++k) {
 						if (file->masterPtrs[k]) {
 							plugin.masters.emplace_back(file->masterPtrs[k]->filename);
@@ -1583,7 +1508,55 @@ namespace QuestClassifierGame
 			return plugins;
 		}
 
-		std::vector<StoryPlanner::Rules> ReadRules(const std::vector<Plugin>& a_plugins)
+		// On the main thread: a quest by its plugin and its ID there, as its files have it.
+		std::optional<PluginDoors::Key> KeyOf(Form a_form)
+		{
+			const auto* file = FileOfId(a_form);
+			if (!file) {
+				return std::nullopt;
+			}
+			return PluginDoors::Key{ PluginDoors::Detail::Lower(std::string_view{ file->filename }), (a_form >> 24) == 0xFE ? a_form & 0xFFF : a_form & 0xFFFFFF };
+		}
+
+		// On a worker: the quests' fingerprints, from the files alone (common/PluginPrint.h). One that can't be told is missing, and
+		// differs from any.
+		std::map<Form, std::uint64_t> PrintsOf(const std::map<Form, PluginDoors::Key>& a_quests, const std::vector<PluginPrint::Loaded>& a_plugins)
+		{
+			std::set<PluginDoors::Key> keys;
+			for (const auto& [form, key] : a_quests) {
+				keys.insert(key);
+			}
+			const auto prints = PluginPrint::Read(keys, a_plugins, OpenPlugin, [](const std::string& a_plugin) {
+				REX::WARN("StoryShare: {} couldn't be read to its end: the quests it has or changes can't be compared", a_plugin);
+			});
+			std::map<std::string, std::uint64_t> scripts;
+			const auto                           scriptOf = [&](const std::string& a_name) {
+				auto it = scripts.find(a_name);
+				if (it == scripts.end()) {
+					StoryPlanner::Hash hash;
+					std::string        why;
+					if (const auto bytes = ReadScript(a_name, why)) {
+						hash.Bytes(bytes->data(), bytes->size());
+					}
+					it = scripts.emplace(a_name, hash.Value()).first;
+				}
+				return it->second;
+			};
+			std::map<Form, std::uint64_t> all;
+			for (const auto& [form, key] : a_quests) {
+				if (stopping) {
+					break;
+				}
+				if (const auto it = prints.find(key); it != prints.end()) {
+					all.emplace(form, PluginPrint::Value(it->second, scriptOf));
+				} else {
+					REX::WARN("StoryShare: {:08X} of {} has no record that can be read: it is the same in no other game", form, key.plugin);
+				}
+			}
+			return all;
+		}
+
+		std::vector<StoryPlanner::Rules> ReadRules(const std::vector<PluginPrint::Loaded>& a_plugins)
 		{
 			std::vector<StoryPlanner::Rules> all;
 			std::size_t                      count = 0;
@@ -1638,7 +1611,6 @@ namespace QuestClassifierGame
 		struct Making
 		{
 			std::shared_ptr<Gathered>                    g = std::make_shared<Gathered>();
-			std::shared_ptr<std::map<Form, Print>>       prints = std::make_shared<std::map<Form, Print>>();
 			std::shared_ptr<std::set<Form>>              today = std::make_shared<std::set<Form>>();
 			std::shared_ptr<std::map<Form, std::string>> files = std::make_shared<std::map<Form, std::string>>();  // a form's plugin, by its load index
 			std::function<void(StoryPlanner::Plan)>      done;
@@ -1649,7 +1621,7 @@ namespace QuestClassifierGame
 		};
 		std::unique_ptr<Making> makingPlan;
 
-		Slices::Work ReadForPlan(Gathered& a_g, std::map<Form, Print>& a_prints, std::set<Form>& a_today)
+		Slices::Work ReadForPlan(Gathered& a_g, std::set<Form>& a_today)
 		{
 			for (auto gather = Gather(a_g); gather.Step();) {
 				co_yield Slices::Next{};
@@ -1660,14 +1632,8 @@ namespace QuestClassifierGame
 					co_yield Slices::Next{};
 				}
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
-				if (!quest) {
-					continue;
-				}
-				if (info.shared && Official::IsOfficialForm(quest)) {
+				if (quest && info.shared && Official::IsOfficialForm(quest)) {
 					a_today.insert(form);
-				}
-				if (info.master < 0) {
-					a_prints.emplace(form, PrintOf(quest, a_g.sources.at(form)));
 				}
 			}
 		}
@@ -1683,7 +1649,7 @@ namespace QuestClassifierGame
 		makingPlan = std::make_unique<Making>();
 		makingPlan->done = std::move(a_done);
 		makingPlan->failed = std::move(a_failed);
-		makingPlan->work = ReadForPlan(*makingPlan->g, *makingPlan->prints, *makingPlan->today);
+		makingPlan->work = ReadForPlan(*makingPlan->g, *makingPlan->today);
 		return true;
 	}
 
@@ -1715,7 +1681,6 @@ namespace QuestClassifierGame
 	bool Launch(Making& a_making)
 	{
 		const auto g = a_making.g;
-		const auto prints = a_making.prints;
 		const auto today = a_making.today;
 		const auto files = a_making.files;
 		auto plugins = LoadedPlugins();
@@ -1734,7 +1699,7 @@ namespace QuestClassifierGame
 		const auto us = [](Clock::duration a_time) { return std::chrono::duration_cast<std::chrono::microseconds>(a_time).count() / 1000.0; };
 		REX::INFO("StoryShare: read {} quests on the main thread in {:.1f} ms over {} frames, {:.1f} ms in the longest; making the plan", g->quests.size(), us(a_making.took), a_making.frames,
 			us(a_making.longest));
-		return StartShare([g, prints, today, files, plugins = std::move(plugins), done = std::move(a_making.done)] {
+		return StartShare([g, today, files, plugins = std::move(plugins), done = std::move(a_making.done)] {
 			const auto begin = Clock::now();
 			const auto deadline = begin + TIME_BUDGET;
 			const auto rules = ReadRules(plugins);
@@ -1743,7 +1708,7 @@ namespace QuestClassifierGame
 			std::vector<StoryPlanner::Quest>    quests;
 			std::set<Form>                      judged;
 			std::set<std::string>               doorsOf;
-			std::map<std::string, std::uint64_t> scripts;
+			std::map<Form, PluginDoors::Key>    compared;
 			std::map<std::string, std::optional<std::map<std::uint32_t, PluginFills::Quest>>>             fills;
 			std::map<std::string, std::optional<std::map<std::uint32_t, std::vector<PluginPicks::Pick>>>> picks;
 			std::vector<std::string>                                                                     order;
@@ -1785,7 +1750,7 @@ namespace QuestClassifierGame
 				if (!quest.today && (quest.story || named)) {
 					judged.insert(form);
 					doorsOf.insert(info.plugin);
-					quest.fingerprint = Finish(std::move(prints->at(form)), scripts);
+					compared.emplace(form, PluginDoors::Key{ PluginDoors::Detail::Lower(info.plugin), info.local });
 				}
 				if (quest.story || named || info.shared) {
 					auto [it, fresh] = fills.try_emplace(info.plugin);
@@ -1818,6 +1783,12 @@ namespace QuestClassifierGame
 					}
 				}
 				quests.push_back(std::move(quest));
+			}
+			const auto prints = PrintsOf(compared, plugins);
+			for (auto& quest : quests) {
+				if (const auto it = prints.find(quest.form); it != prints.end()) {
+					quest.fingerprint = it->second;
+				}
 			}
 			QuestReading::Reader reader{ g->world, g->sources, { MAX_SCRIPTS, MAX_HELD } };
 			for (const auto form : judged) {
@@ -1931,40 +1902,19 @@ namespace QuestClassifierGame
 
 	bool Fingerprints(const std::vector<std::uint32_t>& a_quests, std::function<void(std::map<std::uint32_t, std::uint64_t>)> a_done, std::function<void()> a_failed)
 	{
-		const auto vm = VM();
-		if (shareBusy || stopping || !vm || StillBinding()) {
+		if (shareBusy || stopping) {
 			return false;
 		}
-		Clock::duration locked{};
-		bool            cut = false;
-		auto            fragments = StageFragments(locked, cut);
-		auto            prints = std::make_shared<std::map<Form, Print>>();
-		bool            bound = false;
+		std::map<Form, PluginDoors::Key> quests;
 		for (const auto form : a_quests) {
-			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
-			if (!quest) {
-				continue;
+			if (auto key = KeyOf(form)) {
+				quests.emplace(form, std::move(*key));
 			}
-			QuestReading::Sources sources;
-			QuestFacts::Quest     facts;
-			sources.bound = BoundTo(*vm, quest, facts);
-			bound = bound || !sources.bound.empty();
-			if (const auto it = fragments.find(form); it != fragments.end()) {
-				sources.fragments = std::move(it->second);
-			}
-			prints->emplace(form, PrintOf(quest, sources));
 		}
-		if (cut || (!bound && BoundCount().first == 0)) {
-			return false;  // the engine has bound no script yet
-		}
-		return StartShare([prints, done = std::move(a_done)] {
-			std::map<std::string, std::uint64_t> scripts;
-			std::map<Form, std::uint64_t>        all;
-			for (auto& [form, print] : *prints) {
-				if (stopping) {
-					return;
-				}
-				all.emplace(form, Finish(std::move(print), scripts));
+		return StartShare([quests = std::move(quests), plugins = LoadedPlugins(), done = std::move(a_done)] {
+			auto all = PrintsOf(quests, plugins);
+			if (stopping) {
+				return;
 			}
 			MainThread::Post([done, all = std::move(all)]() mutable { done(std::move(all)); });
 		}, std::move(a_failed));
