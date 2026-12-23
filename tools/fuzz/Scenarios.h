@@ -1,0 +1,82 @@
+#pragma once
+
+// Messages that only count one after another, for ServerFuzz to start from: who sends each (1 the host's game or, with
+// nobody hosting, a player; 2 and 3 players; 0: time passes, by the first byte in half seconds). The players' IDs are 1 to
+// 3 too, as they join in that order.
+
+#include "ProtocolSamples.h"
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Scenarios
+{
+	using namespace Protocol;
+	using MT = MessageType;
+	using Bytes = std::vector<std::uint8_t>;
+
+	struct Scenario
+	{
+		std::string                        name;
+		std::uint8_t                       setup = 0;  // 1: nobody hosts
+		std::vector<std::pair<int, Bytes>> steps;
+	};
+
+	inline const std::vector<Scenario>& All()
+	{
+		static const auto all = [] {
+			constexpr std::uint32_t WORLD = 0x0000003C, FRAME = ProtocolSamples::RUNTIME_REF, NPC = 0x0001D162;
+			constexpr std::uint32_t CHEST = 0x0001A2B3, STIMPAK = 0x00023736, BENCH = 0x000250FE, LAMP = 0x000560DF, MADE = 0xFF000123;
+			auto                    stand = [sequence = 0u](float a_x) mutable {
+				PlayerState s;
+				s.sequence = ++sequence;
+				s.worldspace = WORLD, s.x = a_x, s.y = 2000.0f, s.z = 100.0f;
+				return Encode(s);
+			};
+			const auto put = [](std::int32_t a_count) { return Encode(ContainerChange{ CHEST, STIMPAK, a_count }, MT::kReportContainer); };
+			const auto claim = [](ClaimReason a_reason) { return Encode(std::vector<ActorClaim>{ { NPC, a_reason } }); };
+			const auto hit = [](std::uint32_t a_seq) { return Encode(ActorHealth{ NPC, 0.25f, a_seq }, MT::kReportDamage); };
+			const auto took = [](std::uint32_t a_drop, DropClaim a_op) { return Encode(ClaimDrop{ a_drop, a_op }); };
+
+			PlayerStatus lends;
+			lends.health = 100;
+			lends.level = 5;
+			lends.lends = true;
+			const auto         frame = Encode(Spawn{ 0, FRAME, 0x0019DED9, 0, WORLD, 1000.0f, 2000.0f, 100.0f, 0.5f }, MT::kReportSpawn);
+			const auto         ask = Encode(FrameBorrow{ 0, FRAME }, MT::kBorrowFrame);
+			const FrameLending lent{ 0, 3, FRAME, LoanRefusal::kNone, { LentItem{ .slot = 0, .base = 0x00154ABC, .health = 0.5f }, LentItem{ .slot = 1, .base = 0x00075FE4, .health = 0.9f, .core = true } } };
+			const auto         back = Encode(FrameReturn{ 0, 0, FRAME, false, 0, WORLD, 1500.0f, 2000.0f, 100.0f, 0.25f, { { 0, true, 0.25f }, { 1, false, -1.0f } } }, MT::kReturnFrame);
+
+			DroppedItem drop{ .nonce = 7, .base = 0x0001F276, .count = 12, .templateIndex = 0xFFFF, .worldspace = WORLD, .x = 1000.0f, .y = 2000.0f, .z = 100.0f };
+			const auto  dropped = Encode(drop, MT::kReportDrop);
+			drop.nonce = 8;
+			const auto droppedToo = Encode(drop, MT::kReportDrop);
+
+			const Bytes second{ 2 };
+			return std::vector<Scenario>{
+				// A frame shared, asked for, lent and brought back; then asked for again and refused.
+				{ "loan", 0, { { 2, Encode(lends, MT::kReportStatus) }, { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, frame }, { 3, ask }, { 2, Encode(lent, MT::kLendFrame) }, { 3, back }, { 3, ask },
+									 { 2, Encode(FrameLending{ 0, 3, FRAME, LoanRefusal::kUnavailable, {} }, MT::kLendFrame) } } },
+				// Dropped, there for all, taken, given back and taken by another; the next one kept by its dropper.
+				{ "drop", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, dropped }, { 2, took(1, DropClaim::kPlaced) }, { 3, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kGiveBack) }, { 1, took(1, DropClaim::kTake) },
+									 { 2, droppedToo }, { 2, took(2, DropClaim::kKept) }, { 3, Encode(DropRecord{ 1, { 7 }, { 1 } }) } } },
+				// The host's chest, after the friend's game settled its past moves: said, looked into, taken from and put into, then one take too many.
+				{ "storage", 0, { { 2, Encode(StorageSettle{ 1 }) }, { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) }, { 2, Encode(StorageView{ CHEST, true }) }, { 2, put(-2) }, { 2, put(1) }, { 2, put(-90) },
+										{ 1, Encode(StorageListing{ CHEST, 2, { { STIMPAK, 4 } } }, MT::kReportStorage) }, { 1, Encode(StorageShort{ 1, 1 }) }, { 2, Encode(WorldRequest{}) }, { 2, Encode(StorageSettle{ 2, 1, 0, { 0 }, {} }) }, { 1, Encode(StorageRelease{ CHEST }) } } },
+				// A friend builds at the host's settlement: asked, made, moved, refused.
+				{ "workshop", 0, { { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f } }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },
+										 { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kMove, BENCH, 0, { 64.0f, -32.0f, 8.0f }, { 0.0f, 0.0f, 1.0f }, 1.0f, 0, 0, MADE }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(WorkshopAnswer{ 6, 2, WorkshopRequestOp::kMove, WorkshopAnswer::Why::kPieceBusy, BENCH, 0 }, MT::kReportWorkshopAnswer) } } },
+				// Damage on an NPC another game runs: answered by its runner, the runner changes, and it dies.
+				{ "damage", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, claim(ClaimReason::kUnowned) }, { 3, hit(7) }, { 2, Encode(DamageAnswer{ NPC, 7, 3, DamageAnswer::Why::kApplied, 0.25f }, MT::kReportDamageAnswer) },
+									   { 0, Bytes{ 20 } }, { 3, claim(ClaimReason::kInteract) }, { 2, hit(1) }, { 3, Encode(ActorDeath{ .refId = NPC, .x = 1050.0f }, MT::kReportDeath) }, { 2, hit(2) } } },
+				// Nobody hosts: what only a host's game may say or answer, and what goes on without one.
+				{ "dedicated", 1, { { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) }, { 2, put(-2) }, { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
+										  { 1, stand(1000.0f) }, { 1, dropped }, { 1, took(1, DropClaim::kPlaced) }, { 2, stand(1100.0f) }, { 2, took(1, DropClaim::kTake) }, { 3, Encode(WorldRequest{}) }, { 0, second } } },
+			};
+		}();
+		return all;
+	}
+}

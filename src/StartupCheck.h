@@ -116,7 +116,6 @@ namespace StartupCheck
 		std::optional<bool>  libraryWhole;           // and is whole (LibraryWhole); nothing: not read
 		std::vector<Version> otherLibraries;         // Address Library files there for other game versions
 		bool                 steamLibrary = false;   // the game has steam_api64.dll loaded
-		std::optional<bool>  steamRunning;           // its SteamAPI_IsSteamRunning; nothing: could not ask
 	};
 
 	enum class Problem
@@ -252,10 +251,9 @@ namespace StartupCheck
 
 		if (!a_facts.steamLibrary) {
 			lines.push_back({ true, "Startup: Steam: the game has no steam_api64.dll (not the Steam version of Fallout 4?); multiplayer goes through Steam" });
-		} else if (a_facts.steamRunning == false) {
-			lines.push_back({ true, "Startup: Steam: the Steam client is not running; multiplayer goes through Steam (start Steam, then the game)" });
 		} else {
-			lines.push_back({ false, std::format("Startup: Steam: the game's steam_api64.dll is loaded{}", a_facts.steamRunning == true ? "; the Steam client is running" : "") });
+			// Not whether Steam runs: at the load its library says no even while it does. Session::Initialize warns once the game has started it.
+			lines.push_back({ false, "Startup: Steam: the game's steam_api64.dll is loaded" });
 		}
 
 		if (problem != Problem::kNone) {

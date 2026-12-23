@@ -1867,7 +1867,17 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one waits unshared, and is killed once they are set (`Book::KilledFor`). After a welcome or a load a single alias's creature waits, not shared, until the list has come
   (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
   owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
-  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited=`.
+  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=`.
+
+  A creature can die without being a spawn: killed in one blow while calm, past its player's share of spawns, or before the
+  server answered its report. No spawn's death lists its alias then, so its game says it (`kReportQuestAliasDeath` 231, the
+  quest, the alias and where the corpse lies), under the alias it would have been shared by, noted at each scan while it lived.
+  Never one held for the list or killed for another game's report, nor one a spawn stands for (`QuestAliasDeaths::Reports`).
+  The server takes it as it takes a death report. The quest is one of a plugin the session has, the place is near a joiner,
+  and a joiner has the budget of deaths and a quarter of the list (`MAX_ALIAS_DEATHS_PER_PLAYER`). `friendNear` decides
+  whether it is the host's own, as for a spawn. A live spawn of that alias stands over the report, unless it is the very one
+  the sender asked for and had no answer to, which ends as a spawn that died does. A death while a player is out of the
+  session is not told.
 
   Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`
   0x100). Its start (+66E340, ID 2207784) sets `TESQuest::alreadyRun` (+0x2B6), EnsureQuestStarted (+66B440, ID 2207742)
@@ -1888,8 +1898,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   new creature of that alias is held as in any other game. An alias stays the host's own only while every death of it on
   the list was.
 
-  Not covered are a collection's members and a script's placings (neither names one creature by its alias), a spawn let
-  go of before it died (its death is no spawn's), a joiner's own fight seen by nobody before it loads an older save (only
+  Not covered are a collection's members and a script's placings (neither names one creature by its alias), a death
+  while its player is out of the session, a joiner's own fight seen by nobody before it loads an older save (only
   the host's world is the truth about its own fights, as for NPCs), and Quest.Reset on a run-once quest that starts
   enabled, which starts it again (+1185E50 calls BeginStartUpQuest +7FF280, ID 2214209, with no run-once check). The
   game's scripts that reset their own quest reset ones that run again (MS04MemoryDenSceneHandler, the Institute's InstR
@@ -8051,12 +8061,24 @@ names, scripted or not, and whether our engine's scrap test or only its store te
 workbench's scripts (the destroyed event, while the piece is still linked: a crop's or a bed's settler is freed and the
 workshop's counts drop), takes it off the grids, the budget and the workbench (`Unbuild`; the budget and the recount only where
 this game's workbench has its workshop data), and switches it off, never deletes it (a plugin's reference). A piece our player
-holds in workshop mode waits until it is put down (`scrapsDeferred`). So the host's own store of a pre-placed crop takes it
+holds in workshop mode waits until it is put down (`scrapsHeld`, looked at every frame; before, only a cell attaching tried it
+again). So the host's own store of a pre-placed crop takes it
 from a friend's game too, where it used to stand on with "a script is on it" in the log; anyone else's report of a scripted
 piece is still left standing, since only the host's game speaks for a settlement. The piece stays gone in the friend's world
 and save, as scrapped junk does. Status: `worldAsked` (asked of the host), `hostsPiecesTaken` (taken out here). Not covered: a
 pre-placed scripted piece the host stored or scrapped before the session (the host's walk over what was scrapped before leaves
 scripted references alone, and the piece is unlinked by then), and a Move of such a piece (the engine's, as before).
+
+**Pieces no plugin links (src/game/UnlinkedPiece.h).** Much of what a settlement comes with is linked to no workbench:
+Sanctuary's patio chairs, its dog house, a dog bowl. The engine's drop links one the first time a player moves it, in that
+player's game alone. The other games asked for the link, dropped the move without a word, and the host's game later refused the
+mover's scrap as no piece of its own. Now a loose one is taken in, linked as that drop does it (`SetIsWorkshopItem`), if it
+passes what a scrap of junk passes: the same object, no actor, no quest's alias, no enable parent, the workbench's space and
+build area, and the engine's scrap test. That holds for a friend's or the host's move (`OwnPiece`, `LinkOwn`), and for a scrap
+or store a friend asks of the host (`LooseTarget`), so a save where it went wrong before comes right. One linked to another
+workbench is refused, and one whose build area isn't loaded waits. The host's scrap of a loose piece with a script on it (the
+dog house) takes it out in the friend's game too; a friend's scrap of a scripted one that nobody has moved is still left
+standing in the host's. Refused moves are logged with the reason (the first 16); status: `ownLinked`. Not tried in a game yet.
 
 **A move.** A friend's move of the host's piece is a fifth request (`WorkshopRequestOp::kMove`, protocol 72): its `target` the
 host's piece as a scrap's, its position and rotation where the friend put its copy down. The host's engine moves the real piece

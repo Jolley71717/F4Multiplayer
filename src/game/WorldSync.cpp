@@ -2684,9 +2684,10 @@ namespace WorldSync
 					ownersLastWord.erase(word);
 				}
 				const bool copy = Spawns::OwnIdOf(local) == 0;
-				const auto id = Spawns::OnLocalDeath(local);  // first: a kill made here for a friend's report is forgotten
 				// Reported as it began to fall (ReportRuntimeFalling): not again at the end of the fall.
-				if (spawnFalls.TakeReported(local, now) || id == 0) {
+				const bool fallReported = spawnFalls.TakeReported(local, now);
+				const auto id = Spawns::OnLocalDeath(local, fallReported);  // first: a kill made here for a friend's report is forgotten
+				if (fallReported || id == 0) {
 					continue;
 				}
 				if (copy && !NpcHold::ReportCopyDeath(byOwnersWord, killerNamed)) {
