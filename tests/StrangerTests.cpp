@@ -86,6 +86,30 @@ TEST("listing: whatever it is told, it writes only what can be read back")
 	}
 }
 
+TEST("listing: a test listing is read only with its own word, and an ordinary one only without")
+{
+	const auto read = [](const auto& a_texts, std::string_view a_format) {
+		return SessionListing::Read([&](std::string_view a_key) {
+			const auto it = std::ranges::find_if(a_texts, [&](const auto& a_text) { return a_text.first == a_key; });
+			return it == a_texts.end() ? std::string{} : it->second;
+		}, a_format).has_value();
+	};
+	const auto plain = *SessionListing::FormatOf("");
+	const auto one = *SessionListing::FormatOf("Rig1");
+	const auto other = *SessionListing::FormatOf("rig1");
+	for (const auto& written : { plain, one, other }) {
+		for (const auto& asked : { plain, one, other }) {
+			CHECK(read(SessionListing::Write({}, written), asked) == (written == asked));
+		}
+	}
+	CHECK(plain == SessionListing::FORMAT);
+	CHECK(SessionListing::FormatOf(std::string(SessionListing::MAX_TEST_WORD, 'a')));
+	CHECK(!SessionListing::FormatOf(std::string(SessionListing::MAX_TEST_WORD + 1, 'a')));
+	for (const auto* word : { "two words", "a-b", "\xC3\xA9" }) {
+		CHECK(!SessionListing::FormatOf(word));
+	}
+}
+
 TEST("listing: a hostile listing is dropped, whichever of its texts is odd")
 {
 	const auto with = [](std::string a_key, std::string a_text) {

@@ -195,6 +195,8 @@ namespace Steam
 		constexpr auto    FRIENDS_AGAIN = 5s;  // how often those who connected are looked at again
 		FriendBook        friendBook;
 		Clock::time_point nextFriendLook{};
+		constexpr auto    OWNER_AGAIN = 1s;  // how often a joined lobby is looked at for its host
+		Clock::time_point nextOwnerLook{};
 
 		// Every connection made from now on goes through Valve's relays only (a_on), or as the player chose in Steam.
 		bool relayOnly = false;
@@ -219,6 +221,7 @@ namespace Steam
 		SessionListing::SearchPace     searchPace;
 		SearchResult                   found;
 		std::uint64_t                  searchCall = 0;
+		std::string                    searchFormat;
 		Clock::time_point              searchedAt{};
 
 		bool IsLobbyId(SteamId a_id) { return ((a_id >> 52) & 0xF) == 8; }  // k_EAccountTypeChat
@@ -230,9 +233,30 @@ namespace Steam
 			lastEvent = std::move(a_text);
 		}
 
+		bool CloseLobby() { return api->SetLobbyType(api->matchmaking, lobby, SteamApi::LOBBY_FRIENDS_ONLY); }
+
+		void EraseListing()
+		{
+			for (const auto& [key, text] : SessionListing::Write({})) {
+				if (key != LOBBY_KEY) {  // a friends-only lobby has that one too
+					api->DeleteLobbyData(api->matchmaking, lobby, key.c_str());
+				} else {
+					api->SetLobbyData(api->matchmaking, lobby, key.c_str(), text.c_str());  // a test listing's was another
+				}
+			}
+		}
+
 		void LeaveLobby()
 		{
 			if (lobby) {
+				for (const auto step : publisher.Leaving(lobby)) {
+					if (step == LobbyRules::Publisher::Step::kClose) {
+						const bool closed = CloseLobby();
+						Note(std::format("lobby {} is let go of, listed no longer{}", lobby, closed ? "" : ": Steam refused to close it"));
+					} else {
+						EraseListing();
+					}
+				}
 				api->LeaveLobby(api->matchmaking, lobby);
 				lobby = 0;
 			}
@@ -466,7 +490,7 @@ namespace Steam
 				if (auto game = SessionListing::Read([&](std::string_view a_key) {
 						const auto text = api->GetLobbyData(api->matchmaking, id, std::string{ a_key }.c_str());
 						return std::string{ text ? text : "" };
-					})) {
+					}, searchFormat)) {
 					games.emplace_back(id, std::move(*game));
 				}
 			}
@@ -496,14 +520,10 @@ namespace Steam
 					     api->SetLobbyType(api->matchmaking, lobby, SteamApi::LOBBY_PUBLIC);
 					break;
 				case Step::kClose:
-					ok = api->SetLobbyType(api->matchmaking, lobby, SteamApi::LOBBY_FRIENDS_ONLY);
+					ok = CloseLobby();
 					break;
 				case Step::kErase:
-					for (const auto& [key, text] : SessionListing::Write({})) {
-						if (key != LOBBY_KEY) {  // a friends-only lobby has that one too
-							api->DeleteLobbyData(api->matchmaking, lobby, key.c_str());
-						}
-					}
+					EraseListing();
 					break;
 				}
 				publisher.Done(step, ok, listing, now);
@@ -611,6 +631,17 @@ namespace Steam
 		}
 		RecheckUndecided();
 		PublishListing();
+		if (lobby && !hosting && now >= nextOwnerLook) {
+			nextOwnerLook = now + OWNER_AGAIN;
+			if (LobbyRules::Inherited(hosting, lobby, api->GetLobbyOwner(api->matchmaking, lobby), LocalId())) {
+				if (api->RequestLobbyList) {
+					CloseLobby();
+					EraseListing();
+				}
+				Note(std::format("lobby {} has lost its host: closed and left (the game we joined goes on)", lobby));
+				LeaveLobby();
+			}
+		}
 		if (found.state == SearchResult::State::kSearching && now - searchedAt >= SEARCH_ANSWER_WAIT) {
 			found.state = SearchResult::State::kFailed;
 			Note("no answer to the search for games");
@@ -698,16 +729,17 @@ namespace Steam
 		listing = hosting && relayOnly ? std::move(a_texts) : std::nullopt;
 	}
 
-	bool Search()
+	bool Search(std::string a_format)
 	{
 		if (!Available() || !api->RequestLobbyList || found.state == SearchResult::State::kSearching || !searchPace.Take(Clock::now())) {
 			return false;
 		}
-		api->AddRequestLobbyListStringFilter(api->matchmaking, LOBBY_KEY, std::string{ SessionListing::FORMAT }.c_str(), SteamApi::LOBBY_COMPARE_EQUAL);
+		api->AddRequestLobbyListStringFilter(api->matchmaking, LOBBY_KEY, a_format.c_str(), SteamApi::LOBBY_COMPARE_EQUAL);
 		api->AddRequestLobbyListDistanceFilter(api->matchmaking, SteamApi::LOBBY_DISTANCE_WORLDWIDE);
 		api->AddRequestLobbyListResultCountFilter(api->matchmaking, static_cast<int>(SessionListing::MAX_FOUND));
 		searchCall = api->RequestLobbyList(api->matchmaking);
 		searchedAt = Clock::now();
+		searchFormat = std::move(a_format);
 		if (searchCall == 0) {
 			found.state = SearchResult::State::kFailed;
 			return false;

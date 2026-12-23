@@ -63,7 +63,7 @@
   its own identity. A joiner other than the host's game adds at most 64 new plugins to a session's plugin table that has
   some already.
   A host will be able to list their game for anyone to find (`Server::Options::listed`, `Session::SetListed`; so far only the
-  dev channel's `steam list on` does). See "Listed games" below for what then changes.
+  dev channel's `steam list on` and `steam list test` do). See "Listed games" below for what then changes.
   Connections that don't say Hello within 5 s are dropped. Each player has rate budgets (60 states/s,
   60 NPC state batches/s, 500 events/s).
   What a player may cost the others over a whole run is kept apart from their connection, by Steam ID
@@ -740,7 +740,8 @@
 
 A host can list their game so that anyone may find it and ask to join. So far there are the rules, the server's side, the
 Steam lobby and the search: no menu and no setting, only the dev channel's `steam list on [name]`, `steam list off`,
-`steam search`, `steam found` and `steam joinfound <number>`.
+`steam search`, `steam found` and `steam joinfound <number>`. `steam list test <word>` lists a game for a test: only `steam search
+<word>` finds it, an ordinary search doesn't. That holds for the mod's own search; Steam itself keeps no public lobby secret.
 
 **What a listing says.** Short texts under short keys, for a Steam lobby's data: the session's name, players and most
 players, the mod's version and protocol number, the main story in five steps, whether other mods are in use, whether there
@@ -763,8 +764,11 @@ and every 5 s after (`FriendBook`), and the server's thread reads it; an account
 says it asks about strangers (`Server::Listed`) and the session isn't locked. `LobbyRules::Publisher` then writes them, and makes
 the lobby public after that; when it ends, the lobby is for friends only first and the texts go after. A change is written every
 5 s at most, closing waits for nothing. A public lobby has room for 250, as nobody can be sent out of one and strangers would
-fill it. Friends' and strangers' connections are counted apart, so that strangers can't take the friends'.
-Whoever joins the lobby sees the host's Steam account as its owner: the listing doesn't say who hosts, joining does.
+fill it. Before a host lets go of its lobby it is closed and the texts are taken out, as whoever is left inherits it as it is
+(`Publisher::Leaving`). A host that crashed can't do that, so a joined game that finds itself the lobby's owner does it and
+leaves (`Inherited`). Friends' and strangers' connections are counted apart, so that strangers can't take the friends'.
+Whoever joins the lobby can see the Steam accounts of everyone in it, the host's as its owner and the friends' too, before the
+host is asked: the listing doesn't say who plays, joining the lobby does.
 
 **Addresses.** Steam may tell two players' addresses to each other for a direct link. From `Steam::AllowListing` until hosting ends,
 every new connection of the host's goes through Valve's relays only (ICE off, `k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable`),

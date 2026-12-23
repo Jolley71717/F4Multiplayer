@@ -40,9 +40,9 @@ namespace Steam
 	[[nodiscard]] bool AllowListing();
 	void               SetListing(std::optional<LobbyRules::Texts> a_texts);
 
-	// Looks for listed games anywhere. False: not now (one is under way, or too soon after the last: SearchWait) or this Steam
+	// Looks for listed games anywhere (a_format: SessionListing::FormatOf; a test word's finds only the listings made with it). False: not now (one is under way, or too soon after the last: SearchWait) or this Steam
 	// library can't.
-	bool                                    Search();
+	bool                                    Search(std::string a_format = std::string{ SessionListing::FORMAT });
 	[[nodiscard]] std::chrono::milliseconds SearchWait();
 	struct SearchResult
 	{

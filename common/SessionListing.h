@@ -69,6 +69,22 @@ namespace SessionListing
 	inline constexpr std::string_view KEY_PASSWORD = "password";
 	inline constexpr std::string_view FORMAT = "1";
 
+	// What stands under KEY_FORMAT: FORMAT, or for a test listing (the dev channel's) one of its own made with a_testWord, so
+	// that only a search with the same word finds it and an ordinary one never does. None for a word that isn't 1 to 32
+	// letters and digits.
+	inline constexpr std::size_t MAX_TEST_WORD = 32;
+	[[nodiscard]] inline std::optional<std::string> FormatOf(std::string_view a_testWord)
+	{
+		if (a_testWord.empty()) {
+			return std::string{ FORMAT };
+		}
+		const auto plain = [](char a_c) { return (a_c >= '0' && a_c <= '9') || (a_c >= 'a' && a_c <= 'z') || (a_c >= 'A' && a_c <= 'Z'); };
+		if (a_testWord.size() > MAX_TEST_WORD || !std::ranges::all_of(a_testWord, plain)) {
+			return std::nullopt;
+		}
+		return "test-" + std::string{ a_testWord };
+	}
+
 	// The session's name as it is listed: what the host typed with what can't be shown left out, or DEFAULT_NAME.
 	[[nodiscard]] inline std::string ListedName(std::string_view a_typed)
 	{
@@ -77,12 +93,12 @@ namespace SessionListing
 	}
 
 	// The texts of a listing, each within its limits whatever a_listing holds.
-	[[nodiscard]] inline std::vector<std::pair<std::string, std::string>> Write(const Listing& a_listing)
+	[[nodiscard]] inline std::vector<std::pair<std::string, std::string>> Write(const Listing& a_listing, std::string_view a_format = FORMAT)
 	{
 		const auto most = std::clamp<std::uint32_t>(a_listing.maxPlayers, 1, MAX_PLAYERS);
 		const auto flag = [](bool a_on) { return std::string{ a_on ? "1" : "0" }; };
 		return {
-			{ std::string{ KEY_FORMAT }, std::string{ FORMAT } },
+			{ std::string{ KEY_FORMAT }, std::string{ a_format } },
 			{ std::string{ KEY_NAME }, ListedName(a_listing.name) },
 			{ std::string{ KEY_PLAYERS }, std::to_string(std::clamp<std::uint32_t>(a_listing.players, 1, most)) },
 			{ std::string{ KEY_MAX }, std::to_string(most) },
@@ -111,10 +127,10 @@ namespace SessionListing
 	// The listing a_get's texts make (a_get(key): the text under a key, "" when there is none), or none when any of them is
 	// not one Write could have written.
 	template <class Get>
-	[[nodiscard]] std::optional<Listing> Read(Get&& a_get)
+	[[nodiscard]] std::optional<Listing> Read(Get&& a_get, std::string_view a_format = FORMAT)
 	{
 		const auto text = [&](std::string_view a_key) { return std::string{ a_get(a_key) }; };
-		if (text(KEY_FORMAT) != FORMAT) {
+		if (text(KEY_FORMAT) != a_format) {
 			return std::nullopt;
 		}
 		Listing out;

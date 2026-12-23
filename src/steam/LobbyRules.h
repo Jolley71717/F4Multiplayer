@@ -79,6 +79,13 @@ namespace LobbyRules
 	// A lobby's data: texts under keys (SessionListing::Write).
 	using Texts = std::vector<std::pair<std::string, std::string>>;
 
+	// A game that joined a_lobby (doesn't host) and finds itself its owner: the host is gone from it, by a crash or a lost link
+	// to Steam, without having closed it. It is closed and left: who would join it finds nobody hosting. a_owner 0: not known.
+	[[nodiscard]] constexpr bool Inherited(bool a_hosting, std::uint64_t a_lobby, std::uint64_t a_owner, std::uint64_t a_self)
+	{
+		return !a_hosting && a_lobby != 0 && a_owner != 0 && a_owner == a_self;
+	}
+
 	// Keeps the host's lobby as it should be: friends only, or public with a listing. Say what is wanted each frame; Next says
 	// what to do now, if anything, and is told by Done whether Steam took it. The listing is there before the lobby is public,
 	// and the lobby is friends only again before the listing goes. Changes go out EVERY at most (Steam asks for no more); the
@@ -150,6 +157,22 @@ namespace LobbyRules
 			default:
 				break;
 			}
+		}
+
+		// What to do to a_lobby before it is let go of, in this order: whoever is left in it inherits it as it is, and a public one
+		// would show the game on with nobody hosting. Nothing for a lobby that never was more than friends only.
+		[[nodiscard]] std::vector<Step> Leaving(std::uint64_t a_lobby) const
+		{
+			std::vector<Step> out;
+			if (a_lobby != 0 && a_lobby == lobby) {
+				if (open) {
+					out.push_back(Step::kClose);
+				}
+				if (written) {
+					out.push_back(Step::kErase);
+				}
+			}
+			return out;
 		}
 
 		[[nodiscard]] bool Open() const { return open; }

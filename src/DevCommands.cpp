@@ -5332,9 +5332,9 @@ namespace DevCommands
 			return Hotkeys::Describe();
 		}
 
-		// steam [invite | join <lobby or Steam ID> | friends | refresh | selftest send|recv | list on [name] | list off | search |
-		// found | joinfound <number>]: list: the game we host listed for anyone to find; search, then found: the listed games, by
-		// number; joinfound: joins one of them.
+		// steam [invite | join <lobby or Steam ID> | friends | refresh | selftest send|recv | list on [name] | list test <word> |
+		// list off | search [word] | found | joinfound <number>]: list: the game we host listed for anyone to find, or with a test
+		// word only for a search with the same word; search, then found: the listed games, by number; joinfound: joins one of them.
 		std::string SteamCommand(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -5361,8 +5361,16 @@ namespace DevCommands
 				const auto error = Session::SetListed(args[1] == "on", name);
 				return error.empty() ? "ok" : "error: " + error;
 			}
+			if (args[0] == "list" && args.size() == 3 && args[1] == "test") {
+				const auto error = Session::SetListed(true, {}, args[2]);
+				return error.empty() ? "ok" : "error: " + error;
+			}
 			if (args[0] == "search") {
-				return Steam::Search() ? "searching; run `steam found` in a moment" : std::format("error: not now (wait {} ms)", Steam::SearchWait().count());
+				const auto format = SessionListing::FormatOf(args.size() > 1 ? args[1] : ""sv);
+				if (!format) {
+					return "error: a test word is 1 to 32 letters and digits";
+				}
+				return Steam::Search(*format) ? "searching; run `steam found` in a moment" : std::format("error: not now (wait {} ms)", Steam::SearchWait().count());
 			}
 			if (args[0] == "found") {
 				constexpr std::array STATES{ "none"sv, "searching"sv, "done"sv, "failed"sv };
@@ -5384,7 +5392,7 @@ namespace DevCommands
 			if (args[0] == "selftest" && args.size() > 1) {
 				return Steam::SelfTest(args[1] == "send");
 			}
-			return "error: usage: steam [invite | join <id> | friends | refresh | selftest send|recv | list on [name] | list off | search | found | joinfound <number>]";
+			return "error: usage: steam [invite | join <id> | friends | refresh | selftest send|recv | list on [name] | list test <word> | list off | search [word] | found | joinfound <number>]";
 		}
 
 		// mpmenu [open | close | panel | box | press <buttonIndex> | type <text> | mouse <x> <y> [click]]: the multiplayer menu, driven without the keyboard. type is for the password page. open is

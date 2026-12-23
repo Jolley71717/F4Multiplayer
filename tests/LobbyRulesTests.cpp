@@ -125,3 +125,34 @@ TEST("lobby rules: what Steam refuses is tried again later, closing every second
 	publisher.Done(Step::kClose, true, std::nullopt, now + 62s);
 	CHECK(publisher.Next(7, std::nullopt, now + 62s) == Step::kErase);
 }
+
+TEST("lobby rules: a lobby that is let go of is closed first and its listing taken out, whatever it was in the middle of")
+{
+	Publisher  publisher;
+	const auto now = Publisher::Clock::now();
+	CHECK(publisher.Leaving(0).empty());
+	CHECK(publisher.Next(7, std::nullopt, now) == Step::kNone);
+	CHECK(publisher.Leaving(7).empty());  // friends only, never listed
+	REQUIRE(publisher.Next(7, ONE, now) == Step::kWrite);
+	publisher.Done(Step::kWrite, false, ONE, now);
+	CHECK((publisher.Leaving(7) == std::vector<Step>{ Step::kErase }));  // half written
+	Steps(publisher, 7, ONE, now + 1h);
+	REQUIRE(publisher.Open());
+	CHECK((publisher.Leaving(7) == std::vector<Step>{ Step::kClose, Step::kErase }));
+	CHECK(publisher.Leaving(8).empty());  // not the one that is listed
+	REQUIRE(publisher.Next(7, std::nullopt, now + 1h) == Step::kClose);
+	publisher.Done(Step::kClose, false, std::nullopt, now + 1h);
+	CHECK((publisher.Leaving(7) == std::vector<Step>{ Step::kClose, Step::kErase }));  // Steam refused: tried once more
+	Steps(publisher, 7, std::nullopt, now + 2h);
+	CHECK(publisher.Leaving(7).empty());
+}
+
+TEST("lobby rules: a joined game that became its lobby's owner lets go of it, a host never does")
+{
+	constexpr std::uint64_t LOBBY = 7, SELF = 1, HOST = 2;
+	CHECK(LobbyRules::Inherited(false, LOBBY, SELF, SELF));
+	CHECK(!LobbyRules::Inherited(false, LOBBY, HOST, SELF));
+	CHECK(!LobbyRules::Inherited(true, LOBBY, SELF, SELF));
+	CHECK(!LobbyRules::Inherited(false, 0, SELF, SELF));
+	CHECK(!LobbyRules::Inherited(false, LOBBY, 0, 0));  // Steam can't say
+}
