@@ -14,7 +14,8 @@
 // A mission's move waits for the end of a scene the player is in, and of a conversation. A scene can stand still for good: it
 // waits for someone to arrive who can't, or for a player who has walked away. The friends would then go on alone. So one in which
 // nothing has happened for HANGS of play, in the same phase and with nobody in it speaking, holds a mission's move no more. The
-// conversation menu holds without limit: the player is choosing.
+// conversation menu holds without limit: the player is choosing. So does a ride in a vertibird, whoever's scene it is: the scene
+// waits for the flight to end, in one phase and often in silence, and a player taken out of the seat would be lost to it.
 //
 // The base game's scenes that take the player's controls are left out: an opening, a vertibird ride or an execution stands still
 // for as long as it likes, and a player taken out of one can be left without their controls or their quest.
@@ -36,6 +37,7 @@ namespace SceneHang
 		bool          speaks = false; // someone of the scene, or the player
 		bool          menu = false;   // the conversation menu is open
 		bool          bound = false;  // the player's controls are taken, or they sit
+		bool          rides = false;  // in a vertibird or whatever else carries them, not just in a seat
 	};
 
 	class Watch
@@ -49,7 +51,7 @@ namespace SceneHang
 				_keeps = false;
 				_told = false;
 				_since = a_now;
-			} else if (a_seen.phase != _seen.phase || a_seen.speaks || a_seen.menu) {
+			} else if (a_seen.phase != _seen.phase || a_seen.speaks || a_seen.menu || a_seen.rides) {
 				_still = {};
 				_told = false;
 			} else {
@@ -61,7 +63,7 @@ namespace SceneHang
 		}
 
 		// Whether this scene, the player's now, stands still and holds a mission's move no more.
-		bool Hangs(std::uint32_t a_scene) const { return a_scene != 0 && a_scene == _seen.scene && !_keeps && !_seen.menu && _still >= HANGS; }
+		bool Hangs(std::uint32_t a_scene) const { return a_scene != 0 && a_scene == _seen.scene && !_keeps && !_seen.menu && !_seen.rides && _still >= HANGS; }
 
 		// True once for each time it stands still: to be told in the log.
 		bool Tell() { return !std::exchange(_told, true); }

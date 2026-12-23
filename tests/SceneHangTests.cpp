@@ -144,6 +144,33 @@ TEST("scene hang: a scene of the base game that takes the player's controls is n
 	CHECK(talk.Hangs());
 }
 
+TEST("scene hang: no scene lets go while the player rides in a vertibird, a mod's own no more than the game's, and the time starts over as they get out")
+{
+	for (const bool official : { false, true }) {
+		Game g;
+		g.seen.game = official;
+		g.Pass(100s);
+		g.seen.rides = true;  // a silent flight in one phase
+		g.Pass(3600s);
+		CHECK(!g.Hangs());
+		g.seen.rides = false;
+		g.Pass(119s);
+		CHECK(!g.Hangs());
+		g.Pass(2s);
+		CHECK(g.Hangs());
+		g.seen.rides = true;  // it stood still before they got in
+		g.Pass(POLL);
+		CHECK(!g.Hangs());
+	}
+	Game chair;  // a seat of a mod's that carries nobody anywhere
+	chair.seen.bound = true;
+	chair.Pass(121s);
+	CHECK(chair.Hangs());
+	const auto share = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp"));
+	CHECK(share.contains("seen.rides = Rides(player);"));
+	CHECK(share.contains("GetMountHandle()"));
+}
+
 TEST("scene hang: the opening, a memory, a load and a player who is down hold a move whatever their scene does")
 {
 	using namespace StoryRules;
