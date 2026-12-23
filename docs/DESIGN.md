@@ -5507,6 +5507,25 @@ held after a save are made still again. Fast travel is no different: +D56330 (ID
 one of them in the same call, and the story manager works the event off in later frames. Shared corpse loot doesn't make up for
 the quest: weapons and armor are each player's own, and a friend's corpse without the quest never held the items.
 
+Ada has also been thrown about at the campsite, then gone, until a disable and an enable by console brought her back. The cause
+isn't known. What reading the code and the engine leaves open:
+
+- Her physics. `HavokGuard` never resets an actor whose 3D isn't finite, and a disable and an enable is just what makes the 3D
+  anew. A copy knocked over by a blast (the robots there blow themselves up) is also still put on its runner's path every frame
+  (`UpdateHook` asks for no knock state), while the engine runs the ragdoll and its get-up (+D359D0, ID 2232385, called by the
+  actor's animation update +C67750, ID 2229769, which puppets keep).
+- Her runner changing, or mirroring that stops and starts. A copy in a scene with our player, or one with no state for 3 s, runs
+  its own AI, and jumps back when it is mirrored again.
+- `BringIn` moving a copy whose 3D is still loading. `NpcPlace::Decide` takes any copy with no 3D for one in an unloaded cell.
+- Her parts being given to a copy one by one, each making her 3D anew.
+
+So `QuestWatch` also looks at its named references every frame while their quest runs (`ActorShake.h`, tested). A window of 3 s
+with three jumps, a body 400 units off its place, a place or body that isn't finite, or three changes of runner, mirroring, 3D or
+fall is logged with every count, the runner, the scene and our own last act on her. The first steady window is logged too, so a log
+without shaking says she was watched. The two games' lines are read together, since a copy also shows its runner's shaking.
+`tools/rig/plans/automatron-ada-together.plan`, `-after` and `-there` play the campsite with both players at once, one after the
+other, and one there before.
+
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is
 the chooser's for both): the Brotherhood's kick-out BoSKickOut (its 20, and 30 for Mass Fusion's: the player out of the
