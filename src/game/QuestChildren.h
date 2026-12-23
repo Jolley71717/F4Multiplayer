@@ -3,7 +3,6 @@
 #include "game/ChildWalk.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -42,21 +41,15 @@ namespace QuestChildren
 			if (!quest) {
 				return;
 			}
-			if (quest->promoteTask.get() != nullptr) {
-				state = ChildWalk::State::kBusy;
-				return;
-			}
-			if (quest->nonDormantLocation) {
-				if (!TryLock(quest->nonDormantLocation->locLoadedLock)) {
-					state = ChildWalk::State::kBusy;
-					return;
-				}
-				lock = &quest->nonDormantLocation->locLoadedLock;
-			}
-			const volatile auto& flags = quest->data.flags;
-			if ((flags & CHILDREN_LOADED) != 0) {
-				state = ChildWalk::State::kHere;
-			}
+			static_assert(sizeof(RE::BSSpinLock) == 0x8);
+			auto* const place = quest->nonDormantLocation ? &quest->nonDormantLocation->locLoadedLock : nullptr;
+			auto* const words = reinterpret_cast<std::uint32_t*>(place);
+			const auto  entered = ChildWalk::Enter(quest->promoteTask.get() != nullptr, words, words ? words + 1 : nullptr, REX::W32::GetCurrentThreadId(), [&] {
+				const volatile auto& flags = quest->data.flags;
+				return (flags & CHILDREN_LOADED) != 0;
+			});
+			state = entered.state;
+			lock = entered.locked ? place : nullptr;
 		}
 		~Held()
 		{
@@ -119,26 +112,6 @@ namespace QuestChildren
 		}
 
 	private:
-		// As +49DE10 takes it: 0 to 1, then the owner. Not BSSpinLock::try_lock (+1659680, ID 2267902), which counts from
-		// 0x80000001 as a read-write lock's writer does: neither the game's inlined unlock nor CommonLibF4's ever lets that go.
-		static bool TryLock(RE::BSSpinLock& a_lock)
-		{
-			static_assert(sizeof(RE::BSSpinLock) == 0x8);
-			auto&      owner = reinterpret_cast<std::uint32_t*>(&a_lock)[0];
-			auto&      count = reinterpret_cast<std::uint32_t*>(&a_lock)[1];
-			const auto us = static_cast<std::uint32_t>(REX::W32::GetCurrentThreadId());
-			if (std::atomic_ref{ owner }.load() == us) {
-				++std::atomic_ref{ count };
-				return true;
-			}
-			std::uint32_t none = 0;
-			if (!std::atomic_ref{ count }.compare_exchange_strong(none, 1)) {
-				return false;
-			}
-			std::atomic_ref{ owner }.store(us);
-			return true;
-		}
-
 		template <class T>
 		static void Sort(std::vector<const T*>& a_list)
 		{
