@@ -1835,6 +1835,7 @@ void Server::Run()
 			npcEquipment.erase(a_entry.first);
 			npcHealths.Forget(a_entry.first);  // its next runner reports its own reading
 			if (spawns.erase(a_entry.first) != 0) {  // nobody else's game has it to run: the others' copies go
+				npcBuilds.Forget(a_entry.first);  // another creature may have its id next
 				npcIdentities.erase(a_entry.first);
 			}
 			return true;
@@ -4832,6 +4833,7 @@ void Server::Run()
 				npcHealths.Forget(ref);   // ... and its health (a first reading)
 				// A plugin's NPC keeps the session's roll while nobody runs it (protocol 57): the next game to meet it builds it so.
 				if (spawns.erase(ref) != 0) {  // a spawn its owner's game let go of (unloaded) is gone: the copies go
+					npcBuilds.Forget(ref);  // another creature may have its id next
 					npcIdentities.erase(ref);
 				}
 				noteFighting(a_player, ref, now);  // it ran in their game until now (see noteRan)
