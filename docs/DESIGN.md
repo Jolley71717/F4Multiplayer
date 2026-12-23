@@ -8106,7 +8106,7 @@ game, and for a pre-placed one by its base's kind; the engine's grab does not re
 it, which a move for a friend never does), `WorkshopCanScrapRef` and `CanStoreRef`. Furniture someone uses or has reserved (a
 settler asleep in the bed, the host in the chair: the reference's furniture markers, `Equipment::FrameUseOf`) is busy. Everything
 else is a plain refusal (`SharedMove::Refusal`, in the order the host looks): the workbench and the setting as a
-scrap, `kHostBusy` while the host's workshop mode is open elsewhere or holds anything, `kNoSuchPiece`, `kNotWorkshopItem` (an
+scrap, `kHostBusy` while the host's workshop mode is open elsewhere, `kNoSuchPiece`, `kNotWorkshopItem` (an
 actor, a piece not built in this game, one an engine test refuses), `kBenchNotLoaded` (its 3D not in), `kPieceBusy` (held,
 or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
 the reach, or a cell that isn't loaded). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
@@ -8228,13 +8228,33 @@ place it had when it was highlighted (2195151, +397420), and a drop tells by it 
 So `HighlightOff` takes the highlight off the piece, what stands on it and any wire, before and after the change, with the
 call the pick itself makes for nothing under the crosshair (a null handle), and the next pick highlights it afresh.
 
-The look can also turn into a grab at that very moment: Accept runs on the UI's thread, a request on the main thread.
-`SharedMove::HostHands` settles it. While a request is served the key picks nothing up, and a key just pressed, or a piece put
-down less than a tenth of a second ago (+397780 clears the held byte before the
-drop's work), counts as held. A friend's scrap, store and
-repair were never refused for a look. They take the highlight off and use the same agreement now, as does a wire, which is refused
-(`kPieceBusy`) while the host carries one of its ends, since it would be strung to wherever
-that end is at that moment.
+`SharedMove::HostHands` keeps a request and the Accept key apart. While a request is served the key picks nothing up, and a key
+just pressed, or a piece put down less than a tenth of a second ago (+397780 clears the held byte before the drop's work), counts
+as held. One request served inside another ends with the outer one. A friend's scrap, store and repair were never refused for a
+look. They take the highlight off and use the same agreement now, as does a wire, which is refused (`kPieceBusy`) while the host
+carries one of its ends, since it would be strung to wherever that end is at that moment.
+
+**The host holds something else.** A move was refused while the host held any piece or a new piece's ghost, which the build menu
+shows nearly all the time, and the friend was told the host held that very piece. The move goes through now. What its steps share
+with the piece in the host's hands, read in the game's code:
+- *The current workbench* (4797241) and *the "moving" byte* (2661518, read by `MakeReferenceStatic` 2195055, +38C3B0) are set for
+  the steps and put back. With a ghost in hand the byte is 0, and the general pick would take the ghost's place if it found a 1
+  (2194909, +3820F0). It can't run in between: the pick, the placement update (+37E6A0, from the job 2227555, +BD5660) and the
+  menu's keys (the input poll 2228927, +C34EB0, from the jobs 2227608 and 2227611) all run inside `Main::Update` (2228917, +C339D0),
+  which waits for its jobs (2227538, +BD51C0). Our frame runs outside it. Builds have run beside the host's ghost the same way.
+- *The byte that lets the held piece be put down* (4797146) is written by the shaping of a wire (2195059, +38CED0). It is put back
+  after each wire, for a friend's wire too.
+- *What the held piece snaps to* is not kept by reference. A drop looks for its power neighbours by place, where the piece's own
+  connect points are (2195213, +3A2500), so a piece moved away leaves nothing behind there.
+- *Pieces standing on the held one* are carried by the engine (its list at +30F8088, asked by `MakeReferenceStatic` through 2195168,
+  +39B6A0). They count as in the host's hands. So does a moved piece with one of its own in the host's hands. Both are refused at once.
+
+One case waits. When the held piece is a wire away from the moved one, or is a wire being strung to it, both the move and the host's
+put-down would take off and string the same wires. The request then stays in the host's game and is judged afresh each frame
+(`SharedMove::Waits`), up to `HOLD_WAIT` (12 s, inside the friend's own 15 s). After that it is refused as `kHostBusy`, now told as
+"The host is busy with something else". A friend who leaves is refused by the usual presence check, a host who leaves drops the
+request, and the same request asked again joins the one that waits. A scrap, a store, a repair, a wire or a build was never refused
+for another held piece.
 
 **Phase 2 (the rest, not here).** Moves of pieces snapped on for power (**A move.**, above, and phase 2k); a
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces

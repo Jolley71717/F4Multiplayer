@@ -271,6 +271,8 @@ namespace SharedMove
 			verdict.notice = "workshop.shared.move_stacked";
 			break;
 		case Why::kHostBusy:
+			verdict.notice = "workshop.shared.move_busy";
+			break;
 		case Why::kPieceBusy:
 			verdict.notice = "workshop.shared.piece_busy";
 			break;
@@ -353,7 +355,9 @@ namespace SharedMove
 	struct MoveFacts
 	{
 		Target target;              // the piece itself, asked of the engine (read only for one of the workbench's own pieces, no actor)
-		bool hostHolds = false;     // the host holds something in workshop mode (a ghost or a grabbed piece)
+		bool hostHolds = false;     // the host holds something in workshop mode (a ghost or a grabbed piece). Said in the log, refuses nothing
+		bool tiedToHeld = false;    // ...and it is wired to the piece or to one standing on it, or is a wire being strung to one: the move waits (Waits)
+		bool childHeld = false;     // a piece standing on it is in the host's hands
 		bool targetPicked = false;  // workshop mode's placement item is the piece: under the host's crosshair (Facts::targetHeld says held). Said in the log, refuses nothing
 		bool actor = false;         // a turret, a robot, a settler: never moved for a friend
 		bool power = false;         // a power piece by its base (IsPowerPiece), or one with power links, or one a grid names
@@ -430,7 +434,7 @@ namespace SharedMove
 		[[nodiscard]] bool OnAccept(std::uint32_t a_piece, Clock::time_point a_now)
 		{
 			std::scoped_lock l{ lock };
-			if (serving) {
+			if (serving != 0) {
 				return false;
 			}
 			pressed = a_piece;
@@ -442,13 +446,13 @@ namespace SharedMove
 		void Begin()
 		{
 			std::scoped_lock l{ lock };
-			serving = true;
+			++serving;
 		}
 
 		void End()
 		{
 			std::scoped_lock l{ lock };
-			serving = false;
+			--serving;
 		}
 
 		// The main thread, once a frame: the piece workshop mode holds now (0: none).
@@ -477,15 +481,9 @@ namespace SharedMove
 			return a_piece != 0 && (carried == a_piece || pressed == a_piece);
 		}
 
-		[[nodiscard]] bool OnAny() const
-		{
-			std::scoped_lock l{ lock };
-			return carried != 0 || pressed != 0;
-		}
-
 	private:
 		mutable std::mutex               lock;
-		bool                             serving = false;
+		std::uint32_t                    serving = 0;  // one inside another: only the last to end lets the key in again
 		std::uint32_t                    pressed = 0;
 		Clock::time_point                pressedAt{};
 		std::uint32_t                    carried = 0;
@@ -517,9 +515,9 @@ namespace SharedMove
 		if (!a_facts.editAllowed) {
 			return Why::kNotAllowed;
 		}
-		if (a_facts.otherBenchOpen || a_move.hostHolds) {
-			// The move's steps run with workshop mode's current workbench and its moving byte set for them: never under a
-			// workshop mode that is open elsewhere, or that holds something itself. Refused outright: the friend tries again.
+		if (a_facts.otherBenchOpen) {
+			// The move's steps run with workshop mode's current workbench set to the piece's: never under a workshop mode that is
+			// open elsewhere. Refused outright: the friend tries again.
 			return Why::kHostBusy;
 		}
 		if (!a_facts.targetKnown || !a_facts.targetAtBench) {
@@ -532,7 +530,7 @@ namespace SharedMove
 		if (!a_facts.targetLoaded) {
 			return Why::kBenchNotLoaded;  // its 3D not in: nothing to move but the reference's place
 		}
-		if (a_facts.targetHeld || rule == TargetRule::kInUse) {
+		if (a_facts.targetHeld || a_move.childHeld || rule == TargetRule::kInUse) {
 			return Why::kPieceBusy;
 		}
 		if (a_move.snappedPower) {
@@ -544,7 +542,21 @@ namespace SharedMove
 		if (!a_move.inArea || !a_move.inReach || !a_move.cellReady) {
 			return Why::kOutOfReach;
 		}
+		if (a_move.tiedToHeld) {
+			return Why::kHostBusy;  // last, so only a move that could be made otherwise waits
+		}
 		return std::nullopt;
+	}
+
+	// How long the host's game keeps a move that waits for the host to let go: less than the friend's own wait for an answer
+	// (SharedWorkshop::ANSWER_WAIT), so the friend hears why instead of nothing.
+	inline constexpr auto HOLD_WAIT = 12s;
+	static_assert(HOLD_WAIT + 2s <= SharedWorkshop::ANSWER_WAIT);
+
+	// Whether a move that can't be made this frame is kept and tried again the next: only what the host holds is in its way.
+	[[nodiscard]] constexpr bool Waits(const SharedWorkshop::Facts& a_facts, const MoveFacts& a_move, Clock::duration a_waited)
+	{
+		return a_move.tiedToHeld && !a_facts.otherBenchOpen && a_waited < HOLD_WAIT && Refusal(a_facts, a_move) == Why::kHostBusy;
 	}
 
 	// The host's game moves its piece for a friend with the engine's own drop of a moved piece (Workshop::UpdateActiveEdit's

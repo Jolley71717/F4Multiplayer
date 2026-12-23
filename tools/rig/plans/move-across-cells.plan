@@ -108,7 +108,39 @@ expect exit 0
 run repro/settle-trace.sh cell gen south
 expect exit 0 -- south again for the next step
 
-# ---- 4. wired, with a piece standing on it -------------------------------------------------------------------------------------------
+# ---- 4. the host has something else in hand while the friend moves a piece -------------------------------------------------------------
+# First a new piece's ghost from the build menu, then the generator carried. The friend's move is made at once both times, and what
+# the host holds stays in its hands.
+step host-carries
+run repro/settle-trace.sh make mat 00118F57 gen 250 0 alone
+expect exit 0
+run repro/settle-trace.sh ghost host POWER,GENERATORS
+expect exit 0
+run repro/settle-trace.sh nudge vm mat 0 40
+expect exit 0
+run repro/settle-trace.sh same mat moved
+expect exit 0 -- moved while the host holds a ghost
+run repro/settle-trace.sh letgo host
+expect exit 0 -- the ghost was still there
+run repro/settle-trace.sh grab host gen
+expect exit 0
+run repro/settle-trace.sh nudge vm mat 0 40
+expect exit 0
+run repro/settle-trace.sh same mat moved
+expect exit 0 -- moved while the host carries the generator
+run repro/settle-trace.sh carry host -79600 90300 90112
+expect exit 0 -- still in the host's hands, and put down
+run repro/settle-trace.sh same gen moved
+expect exit 0
+expect host none 'WorkshopSync: the move of our .* refused'
+run repro/settle-trace.sh grab vm gen
+expect exit 0
+run repro/settle-trace.sh carry vm -79900 89350 90112
+expect exit 0
+run repro/settle-trace.sh cell gen south
+expect exit 0 -- south again for the next step
+
+# ---- 5. wired, with a piece standing on it -------------------------------------------------------------------------------------------
 step wired-and-stacked
 run repro/settle-trace.sh cell gen south
 expect exit 0 -- set-up: the generator starts south
@@ -136,7 +168,26 @@ run repro/settle-trace.sh wired gen lamp
 expect exit 0 -- and the light still hangs on it
 expect host has 'WorkshopSync: our [0-9A-F]{8} at workbench 000250FE moved for player .*powerOut\(1 wires\).*carried [0-9A-F]{8}'
 
-# ---- 5. a turret: an actor, which the engine's own drop leaves in its cell ------------------------------------------------------------
+# The light is wired to the generator the host holds: the friend's move of it waits until the host lets go.
+step tied-waits
+run repro/settle-trace.sh grab host gen
+expect exit 0
+run repro/settle-trace.sh nudge vm lamp 0 40
+expect exit 0
+run repro/settle-trace.sh letgo host
+expect exit 0
+run repro/settle-trace.sh same lamp moved
+expect exit 0 -- made once the host let go
+run repro/settle-trace.sh same gen
+expect exit 0
+run repro/settle-trace.sh cell gen north
+expect exit 0
+run repro/settle-trace.sh wired gen lamp
+expect exit 0
+expect host has 'WorkshopSync: the move of our .* waits'
+expect host none 'WorkshopSync: the move of our .* refused'
+
+# ---- 6. a turret: an actor, which the engine's own drop leaves in its cell ------------------------------------------------------------
 step turret
 run repro/settle-trace.sh make turret 000B3036 lamp -200 0
 expect exit 0
@@ -153,7 +204,7 @@ expect exit 0
 run repro/settle-trace.sh cell turret south
 expect exit 0
 
-# ---- 6. the friend saves, loads and joins again, everything where it was --------------------------------------------------------------
+# ---- 7. the friend saves, loads and joins again, everything where it was --------------------------------------------------------------
 step friend-save-load
 run repro/settle-trace.sh leave vm
 run repro/settle-trace.sh leave host
@@ -173,7 +224,7 @@ expect exit 0
 run repro/settle-trace.sh cell turret south
 expect exit 0
 
-# ---- 7. the host leaves until the cells are gone, and comes back ----------------------------------------------------------------------
+# ---- 8. the host leaves until the cells are gone, and comes back ----------------------------------------------------------------------
 step host-away
 coc host RottenLandfillExt
 wait 15

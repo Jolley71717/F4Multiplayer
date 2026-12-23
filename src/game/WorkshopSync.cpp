@@ -4911,12 +4911,6 @@ namespace WorkshopSync
 		// What our player's hands are on (SharedMove::HostHands), told each frame by SharedFrame and by the Accept key's hook.
 		SharedMove::HostHands hostHands;
 
-		// Held, picked up this very moment, or only just put down: a friend's request leaves it alone.
-		bool InHostsHands(RE::TESObjectREFR& a_ref)
-		{
-			return Held(a_ref) || hostHands.On(a_ref.GetFormID());
-		}
-
 		// While a friend's request is judged and carried out: our Accept key picks nothing up meanwhile.
 		struct ServingScope
 		{
@@ -5039,6 +5033,17 @@ namespace WorkshopSync
 				}
 			}
 			return out;
+		}
+
+		// Held, picked up this very moment, or only just put down, or standing on the piece our player holds (the engine's grab
+		// carries those along): a friend's request leaves it alone.
+		bool InHostsHands(RE::TESObjectREFR& a_ref)
+		{
+			if (Held(a_ref) || hostHands.On(a_ref.GetFormID())) {
+				return true;
+			}
+			const auto held = PlacementNow().editing ? PlacementRef() : nullptr;
+			return held && std::ranges::any_of(StackDescendants(*held), [&](const auto& a_child) { return a_child.get() == &a_ref; });
 		}
 
 		// A power link that is no wire: a piece snapped on to pass power. It is bound to where the pieces stand, so a move
@@ -7409,7 +7414,13 @@ namespace WorkshopSync
 		{
 			using shape_t = bool (*)(void*, RE::TESObjectREFR*, RE::TESObjectREFR*, std::uint32_t, RE::TESObjectREFR*, std::uint32_t);
 			static REL::Relocation<shape_t> shape{ SHAPE_WIRE };
-			return shape(nullptr, &a_wire, &a_to, 0, &a_from, 0);
+			// The check leaves its verdict in the byte that says whether what our player holds may be put down (+38CED0, 2195059,
+			// writes +30F6EE6): theirs is put back, or a piece in a bad place could be put down on this wire's word.
+			static REL::Relocation<std::uint8_t*> canPlace{ CAN_PLACE };
+			const auto                            theirs = *canPlace;
+			const bool                            passed = shape(nullptr, &a_wire, &a_to, 0, &a_from, 0);
+			*canPlace = theirs;
+			return passed;
 		}
 
 		// A wire between two of our pieces, strung with SharedWorkshop::StringWire's steps: as wswire strings one (SplineUtils::
@@ -8051,6 +8062,27 @@ namespace WorkshopSync
 			return CellReadyFor(a_child, SharedMove::Carried(TransformOf(a_child), a_from, a_to));
 		}
 
+		// Whether what our player holds in workshop mode hangs on this piece: a held piece one wire away, or a wire being strung to
+		// it. The move takes the piece's wires off and strings them again to where their other ends stand, and the engine's own
+		// put-down strings the held piece's again too: never both at once.
+		bool TiedToHeld(RE::TESObjectREFR& a_piece)
+		{
+			const auto held = PlacementNow().Holds() ? PlacementRef() : nullptr;
+			if (!held || held.get() == &a_piece) {
+				return false;
+			}
+			const auto endsAt = [](const RE::TESObjectREFR& a_wire, const RE::TESObjectREFR* a_end) {
+				return std::ranges::any_of(EndsOf(a_wire), [&](const auto& a_one) { return a_one.get() == a_end; });
+			};
+			if (IsWire(held->GetObjectReference())) {
+				static REL::Relocation<RE::ObjectRefHandle*> firstEnd{ WIRE_FIRST_END };
+				static REL::Relocation<RE::ObjectRefHandle*> secondEnd{ WIRE_TARGET };
+				return firstEnd->get().get() == &a_piece || secondEnd->get().get() == &a_piece || endsAt(*held, &a_piece);
+			}
+			return std::ranges::any_of(WiresOf(a_piece), [&](const auto& a_wire) { return endsAt(*a_wire, held.get()); }) ||
+			       std::ranges::any_of(WiresOf(*held), [&](const auto& a_wire) { return endsAt(*a_wire, &a_piece); });
+		}
+
 		// What a move asks of our piece and of where it is to go, besides SharedWorkshop::Facts (SharedMove::Refusal). a_atBench:
 		// the target is one of the workbench's own pieces (SharedWorkshop::Facts::targetAtBench).
 		SharedMove::MoveFacts MoveFactsOf(const Protocol::WorkshopRequest& a_request, bool a_atBench)
@@ -8059,7 +8091,7 @@ namespace WorkshopSync
 			const auto            bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			const auto            target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 			const auto            placement = PlacementNow();
-			facts.hostHolds = placement.Holds() || hostHands.OnAny();
+			facts.hostHolds = placement.Holds();
 			const RE::NiPoint3 at{ a_request.position[0], a_request.position[1], a_request.position[2] };
 			if (target && !target->IsDeleted()) {
 				const auto base = target->GetObjectReference();
@@ -8070,6 +8102,7 @@ namespace WorkshopSync
 				}
 				facts.power = IsPowerPieceRef(*target) || TiedToPower(*target);
 				facts.snappedPower = HasSnappedPower(*target);
+				facts.tiedToHeld = TiedToHeld(*target);
 				facts.stacked = HasStackChildren(*target);
 				if (facts.stacked && a_atBench) {
 					const auto here = TransformOf(*target);
@@ -8079,6 +8112,8 @@ namespace WorkshopSync
 					const auto below = StackDescendants(*target);
 					facts.stackChildren = below.size();
 					for (const auto& child : below) {
+						facts.childHeld = facts.childHeld || InHostsHands(*child);
+						facts.tiedToHeld = facts.tiedToHeld || TiedToHeld(*child);
 						facts.childrenRefused = facts.childrenRefused || !CanCarry(*child, bench, here, there);
 					}
 				}
@@ -8091,7 +8126,11 @@ namespace WorkshopSync
 
 		// Workshop mode's "new item mode" byte set to 1 (a piece moved, not a new one) for the move of a piece of ours, and put
 		// back after: MakeReferenceStatic then takes its moved branch (no scripts started again, no loaded event, no initial
-		// power state). It is 1 already whenever a move is made (a host placing a new piece is refused as busy): set all the same.
+		// power state). It is 1 already unless the host has a new piece's ghost in hand (0), which must find it 0 again: the general
+		// pick would take the ghost's place with the piece under the crosshair (+3820F0, 2194909). Nothing reads it in between. The
+		// pick, the placement update (+37E6A0, from the job +BD5660, 2227555) and the menu's keys (the input poll +C34EB0,
+		// 2228927, from the jobs +BD65A0, 2227608, and +BD6850, 2227611) all run inside Main::Update, which waits for its jobs
+		// (+BD51C0, 2227538), and our frame runs outside it.
 		struct MovedItemScope
 		{
 			std::uint8_t* byte;
@@ -8233,28 +8272,32 @@ namespace WorkshopSync
 		// A friend's move refused: the facts it was refused on, said (as the request comes, OnRequest, or as it is served).
 		void LogMoveRefused(const Protocol::WorkshopRequest& a_request, const SharedMove::MoveFacts& a_move)
 		{
-			REX::INFO("WorkshopSync: the move of our {:08X} for player {}'s request {} refused (hostHolds={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {})",
-				a_request.target, a_request.playerId, a_request.seq, a_move.hostHolds, a_move.targetPicked, a_move.actor, a_move.power, a_move.stacked, a_move.inArea, a_move.inReach,
+			REX::INFO("WorkshopSync: the move of our {:08X} for player {}'s request {} refused (hostHolds={} tied={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {})",
+				a_request.target, a_request.playerId, a_request.seq, a_move.hostHolds, a_move.tiedToHeld, a_move.targetPicked, a_move.actor, a_move.power, a_move.stacked, a_move.inArea, a_move.inReach,
 				a_move.cellReady, TargetText(a_move.target));
 		}
 
 		// A friend's move of one of our pieces: checked again now (the piece may have gone, or be in the host's hands, or wired
-		// since the request came), then moved, and answered with the piece's id once it stands where the request put it.
-		void ServeMove(const Protocol::WorkshopRequest& a_request)
+		// since the request came), then moved, and answered with the piece's id once it stands where the request put it. False:
+		// not yet, what the host holds hangs on the piece (SharedMove::Waits), asked again the next frame. a_waited: since it came.
+		bool ServeMove(const Protocol::WorkshopRequest& a_request, Clock::duration a_waited)
 		{
 			const ServingScope serving;
 			const auto facts = FactsOf(a_request);
 			const auto move = MoveFactsOf(a_request, facts.targetAtBench);
+			if (SharedMove::Waits(facts, move, a_waited)) {
+				return false;
+			}
 			if (const auto why = SharedMove::Refusal(facts, move)) {
 				LogMoveRefused(a_request, move);
 				Answer(a_request, *why, 0);
-				return;
+				return true;
 			}
 			const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			if (!target || !bench) {
 				Answer(a_request, Protocol::WorkshopAnswer::Why::kNoSuchPiece, 0);
-				return;
+				return true;
 			}
 			const auto from = TransformOf(*target);
 			const auto fromCell = CellIdOf(*target);
@@ -8265,6 +8308,7 @@ namespace WorkshopSync
 			REX::INFO("WorkshopSync: our {:08X} at workbench {:08X} moved for player {}'s request {} from {} to {}: {} | cell {:08X} -> {:08X}{}", a_request.target, a_request.workshop,
 				a_request.playerId, a_request.seq, PlaceText(from), PlaceText(asked), steps, fromCell, CellIdOf(*target), arrived ? std::string{} : std::format(" (it stands at {})", PlaceText(now)));
 			Answer(a_request, arrived ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, arrived ? a_request.target : 0);
+			return true;
 		}
 
 		// ---- A friend's repair of one of our pieces (WorkshopDamage.h) ------------------------------------
@@ -8535,8 +8579,7 @@ namespace WorkshopSync
 					return true;
 				}
 				if (request.op == Protocol::WorkshopRequestOp::kMove) {
-					ServeMove(request);
-					return true;
+					return ServeMove(request, a_now - a_making.since);
 				}
 				const bool  wire = request.op == Protocol::WorkshopRequestOp::kWire;
 				const auto  ref = wire ? RE::NiPointer<RE::TESObjectREFR>{} : a_making.ref.get();
@@ -9543,7 +9586,11 @@ namespace WorkshopSync
 		// (A move has checks of its own besides: SharedMove::Refusal; a refused one says the facts it was refused on.)
 		const bool moving = a_request.op == Protocol::WorkshopRequestOp::kMove;
 		const auto move = moving ? MoveFactsOf(a_request, facts.targetAtBench) : SharedMove::MoveFacts{};
-		if (const auto why = moving ? SharedMove::Refusal(facts, move) : SharedWorkshop::Refusal(a_request.op, facts)) {
+		const bool waits = moving && SharedMove::Waits(facts, move, {});
+		if (waits) {
+			REX::INFO("WorkshopSync: the move of our {:08X} for player {}'s request {} waits: what we hold in workshop mode is wired to it", a_request.target, a_request.playerId, a_request.seq);
+		}
+		if (const auto why = waits ? std::nullopt : moving ? SharedMove::Refusal(facts, move) : SharedWorkshop::Refusal(a_request.op, facts)) {
 			if (moving) {
 				LogMoveRefused(a_request, move);
 			}
@@ -12011,8 +12058,8 @@ namespace WorkshopSync
 		const auto facts = FactsOf(request);
 		const auto move = MoveFactsOf(request, facts.targetAtBench);
 		if (const auto why = SharedMove::Refusal(facts, move)) {
-			return std::format("refused: {} (hostHolds={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {}): {:08X} not moved", Protocol::Name(*why),
-				move.hostHolds, move.targetPicked, move.actor, move.power, move.stacked, move.inArea, move.inReach, move.cellReady, TargetText(move.target), id);
+			return std::format("refused: {} (hostHolds={} tied={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {}): {:08X} not moved", Protocol::Name(*why),
+				move.hostHolds, move.tiedToHeld, move.targetPicked, move.actor, move.power, move.stacked, move.inArea, move.inReach, move.cellReady, TargetText(move.target), id);
 		}
 		const auto fromCell = CellIdOf(*a_ref);
 		const auto steps = MovePiece(*a_ref, *bench, to);

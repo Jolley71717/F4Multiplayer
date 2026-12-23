@@ -29,6 +29,8 @@
 #   watch <who> <name>           That player looks at the piece until workshop mode highlights it, and presses nothing.
 #   nudge-back <who> <name>      The piece under that player's crosshair picked up with Accept and let go with Cancel, with no new
 #                                look first: it must stand where it stood before the key.
+#   ghost <who> <menu path>      A new piece's ghost from the build menu, left in that player's hands.
+#   letgo <who>                  What that player holds let go of with Cancel. Exit 1 when nothing is held any more.
 #   make <name> <base> <near> <dx> <dy> [wire|stack|alone]
 #                                Set-up by the dev channel, said so: a host's piece made that far from another one, finished with
 #                                the engine's steps, and wired to it (wswire) or standing on it (wsstack).
@@ -290,6 +292,19 @@ watch)
 	_place "$who" "$ref"; _near "$who" "$ref"
 	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
 	_done "$who looks at $ref, highlighted and not held ($AIMED)" ;;
+ghost)
+	who=$1; _ws_in "$who" || verdict VOID "$who is not in workshop mode (enter first)"
+	ws_top "$who" || verdict VOID "$who's build menu did not go back to its top ($(ws_path "$who"))"
+	# shellcheck disable=SC2046
+	ws_nav "$who" $(tr ',' ' ' <<<"$2") || verdict VOID "$who: $WS_NAV"
+	_held "$who" || verdict VOID "$who holds no ghost after the menu ($WS_NAV)"
+	_done "$who holds the ghost $(field "$(ws_state "$who")" held)" ;;
+letgo)
+	who=$1; h=$(field "$(ws_state "$who")" held)
+	_held "$who" || { say "settle-trace: $who holds nothing any more ($(ws_state "$who" | cut -c1-160))"; _repro_finish; exit 1; }
+	rkey "$who" "$(_key "$who" Cancel)"; sleep 1.5
+	[ "$(field "$(ws_state "$who")" held)" = "$h" ] && verdict VOID "$who's Cancel let $h not go ($(ws_state "$who" | cut -c1-160))"
+	_done "$who let go of $h with Cancel" ;;
 nudge-back)
 	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
 	wait_for 5 _selected "$who" "$ref" || verdict VOID "$who's crosshair is no longer on $ref ($(ws_state "$who" | cut -c1-160))"
@@ -383,5 +398,5 @@ free)
 	dc host "console $CODSWORTH.setrestrained 0" >/dev/null
 	_done "Codsworth let go" ;;
 *)
-	verdict VOID "no such action '$ACTION' (setup, enter, leave, build, scrap, store, assign, grab, drop, carry, body, same, landed, look, cell, watch, nudge-back, make, shift, nudge, wired, marker, free)" ;;
+	verdict VOID "no such action '$ACTION' (setup, enter, leave, build, scrap, store, assign, grab, drop, carry, body, same, landed, look, cell, watch, nudge-back, ghost, letgo, make, shift, nudge, wired, marker, free)" ;;
 esac

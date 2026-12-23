@@ -229,6 +229,7 @@ workshop.shared.edit_off = O anfitrião não deixa os amigos desmontarem nem gua
 workshop.shared.scrap_pending = O jogo do anfitrião está desmontando essa peça: espere um momento
 workshop.shared.scrap_refused = O jogo do anfitrião não conseguiu desmontar essa peça: ela continua como estava
 workshop.shared.scrap_no_piece = O jogo do anfitrião não tem essa peça para desmontar
+workshop.shared.move_busy = O anfitrião está ocupado com outra coisa: tente de novo em um momento
 workshop.shared.piece_busy = O anfitrião está segurando essa peça: tente de novo em um momento
 workshop.shared.scrap_gone = Essa peça já foi desmontada
 workshop.shared.wire_no_scrap = Esse fio é do anfitrião: os amigos não podem desmontá-lo, só as peças que ele liga

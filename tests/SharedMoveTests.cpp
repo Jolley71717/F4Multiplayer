@@ -378,7 +378,7 @@ TEST("shared move: an applied move leaves the copy to the host's report; a refus
 	expect(Why::kNotAllowed, "workshop.shared.move_off");
 	expect(Why::kPieceWired, "workshop.shared.move_wired");
 	expect(Why::kPieceStacked, "workshop.shared.move_stacked");
-	expect(Why::kHostBusy, "workshop.shared.piece_busy");
+	expect(Why::kHostBusy, "workshop.shared.move_busy");  // never that the host holds this piece
 	expect(Why::kPieceBusy, "workshop.shared.piece_busy");
 	expect(Why::kOutOfReach, "workshop.shared.move_out_of_reach");
 	expect(Why::kNoSuchPiece, "workshop.shared.move_no_piece");
@@ -432,14 +432,68 @@ TEST("shared move: the host's game refuses a move at a workbench that isn't its 
 	CHECK(Refusal(facts, move) == Why::kNotAllowed);
 }
 
-TEST("shared move: the host's game refuses a move while its own workshop mode holds anything or is open elsewhere")
+TEST("shared move: the host's game refuses a move while its own workshop mode is open elsewhere, not while it holds another piece")
 {
 	auto facts = Servable();
 	facts.otherBenchOpen = true;
 	CHECK(Refusal(facts, Movable()) == Why::kHostBusy);
 	auto move = Movable();
+	move.hostHolds = true;  // a ghost from the build menu, or another piece: two people building side by side
+	CHECK(!Refusal(Servable(), move));
+	CHECK(!Waits(Servable(), move, 0s));
+}
+
+TEST("shared move: a move of a piece wired to what the host holds waits for the host, and is refused as busy only when it waited too long")
+{
+	auto move = Movable();
 	move.hostHolds = true;
+	move.tiedToHeld = true;
+	CHECK(Waits(Servable(), move, 0s));
+	CHECK(Waits(Servable(), move, HOLD_WAIT - 1ms));
+	CHECK(!Waits(Servable(), move, HOLD_WAIT));
 	CHECK(Refusal(Servable(), move) == Why::kHostBusy);
+	CHECK(HOLD_WAIT < SharedWorkshop::ANSWER_WAIT);  // the friend hears why, before it gives up by itself
+	move.tiedToHeld = false;  // put down: made the next frame
+	CHECK(!Waits(Servable(), move, 5s));
+	CHECK(!Refusal(Servable(), move));
+
+	// What waiting can't mend is refused at once: the piece itself or one standing on it in the host's hands, the friend gone,
+	// the setting off, the host at another workbench, a spot out of reach.
+	move.tiedToHeld = true;
+	auto facts = Servable();
+	facts.targetHeld = true;
+	CHECK(!Waits(facts, move, 0s));
+	CHECK(Refusal(facts, move) == Why::kPieceBusy);
+	facts = Servable();
+	facts.askerAway = true;
+	CHECK(!Waits(facts, move, 0s));
+	facts = Servable();
+	facts.editAllowed = false;
+	CHECK(!Waits(facts, move, 0s));
+	facts = Servable();
+	facts.otherBenchOpen = true;
+	CHECK(!Waits(facts, move, 0s));
+	auto other = move;
+	other.inReach = false;
+	CHECK(!Waits(Servable(), other, 0s));
+	other = move;
+	other.stacked = true;
+	other.childHeld = true;
+	other.childrenRefused = true;
+	CHECK(!Waits(Servable(), other, 0s));
+	CHECK(Refusal(Servable(), other) == Why::kPieceBusy);  // not that something stands on it
+}
+
+TEST("shared move: a request served inside another keeps the host's key out until the outer one is done")
+{
+	HostHands               hands;
+	const Clock::time_point now{ 1000s };
+	hands.Begin();
+	hands.Begin();
+	hands.End();
+	CHECK(!hands.OnAccept(0xFF002001, now));
+	hands.End();
+	CHECK(hands.OnAccept(0xFF002001, now));
 }
 
 TEST("shared move: the host's game refuses a piece it doesn't know, an actor, one whose 3D isn't in, and one it has picked or holds")
@@ -471,7 +525,7 @@ TEST("shared move: the host's game refuses a piece it doesn't know, an actor, on
 	CHECK(!Refusal(Servable(), move));
 	CHECK(Refusal(facts, move) == Why::kPieceBusy);  // carried: refused as ever
 	move.hostHolds = true;
-	CHECK(Refusal(Servable(), move) == Why::kHostBusy);
+	CHECK(!Refusal(Servable(), move));  // and with another piece in hand
 }
 
 TEST("shared move: the host's look at a piece leaves it free, and a grab or a put-down at the same moment does not")
@@ -481,14 +535,12 @@ TEST("shared move: the host's look at a piece leaves it free, and a grab or a pu
 	HostHands               hands;
 	hands.Frame(0, start);
 	CHECK(!hands.On(PIECE));
-	CHECK(!hands.OnAny());
 
 	// The key first: the request served right after finds the piece taken, before the engine shows it as held.
 	CHECK(hands.OnAccept(PIECE, start));
 	hands.Begin();
 	CHECK(hands.On(PIECE));
 	CHECK(!hands.On(PIECE + 1));
-	CHECK(hands.OnAny());
 	hands.End();
 	// A key the engine picked nothing up with is forgotten.
 	hands.Frame(0, start + HostHands::SETTLE);
@@ -509,7 +561,6 @@ TEST("shared move: the host's look at a piece leaves it free, and a grab or a pu
 	CHECK(hands.On(PIECE));
 	hands.Frame(0, start + 9s + HostHands::SETTLE);
 	CHECK(!hands.On(PIECE));
-	CHECK(!hands.OnAny());
 }
 
 TEST("shared move: the host's highlight is taken off the piece a request changes, never off what the host holds")
@@ -595,8 +646,9 @@ TEST("shared move: the host's game refuses a piece that came with the settlement
 	facts = Servable();
 	facts.editAllowed = false;
 	CHECK(Refusal(facts, move) == Why::kNotAllowed);
-	move.hostHolds = true;
-	CHECK(Refusal(Servable(), move) == Why::kHostBusy);
+	facts = Servable();
+	facts.otherBenchOpen = true;
+	CHECK(Refusal(facts, move) == Why::kHostBusy);
 }
 
 TEST("shared move: the host's game refuses furniture someone is using as busy: a settler's bed, the host's own chair")
