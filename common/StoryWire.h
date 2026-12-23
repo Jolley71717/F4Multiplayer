@@ -18,6 +18,9 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_TALKS = 512;      // scenes and lines of one quest that move the player themselves
 	inline constexpr std::size_t MAX_STORY_PICKS = 64;       // of one quest
 	inline constexpr std::size_t MAX_STORY_STARTS = 128;     // other quests one starts
+	inline constexpr std::size_t MAX_STORY_KEPT = 8192;          // quests whose picks and version a session keeps, over all its plans
+	inline constexpr std::size_t MAX_STORY_ASIDE = 2048;         // versions of quests set aside in a session (StoryAside)
+	inline constexpr std::size_t MAX_STORY_ASIDE_STAGES = 16384; // ... and the stages of all of them
 	inline constexpr std::size_t MAX_STORY_FACTIONS = 8;     // one stage turns on the player
 	inline constexpr std::uint8_t MAX_STORY_WARN = 30;       // seconds
 

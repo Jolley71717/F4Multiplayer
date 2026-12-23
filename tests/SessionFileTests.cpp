@@ -982,6 +982,41 @@ TEST("session file: what was set aside of other versions of a mod reads back by 
 	CHECK(!SessionFile::Decode(SessionFile::Encode(mixed)));
 }
 
+// The limits are each list's own: what was set aside, last in the file, must not count against the session's, or a file the server
+// wrote itself would be thrown away.
+TEST("session file: picks, versions and what was set aside of others read back at the limits of each, and one past them is damaged")
+{
+	auto in = MakeSnapshot();
+	for (std::uint32_t n = 0; n < Protocol::MAX_STORY_KEPT; ++n) {
+		in.storyPrints.emplace_back(0x05000800 + n, n + 1);
+		in.storyPicks.push_back({ 1, 0x05000800 + n, { { 4, 0, 0x05000201 } } });
+	}
+	constexpr std::size_t STAGES = Protocol::MAX_STORY_ASIDE_STAGES / Protocol::MAX_STORY_ASIDE;
+	for (std::uint32_t n = 0; n < Protocol::MAX_STORY_ASIDE; ++n) {
+		const std::uint32_t   quest = 0x05000800 + n;
+		Protocol::StoryAside aside{ quest, 7, {}, { 2, quest, { { 4, 0, 0x05000202 } } } };
+		for (std::size_t s = 0; s < STAGES; ++s) {
+			aside.stages.push_back({ quest, static_cast<std::uint16_t>(s) });
+		}
+		in.storyAside.push_back(std::move(aside));
+	}
+	const auto bytes = SessionFile::Encode(in);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks && out->storyAside == in.storyAside);
+	CHECK(SessionFile::Encode(*out) == bytes);
+
+	const auto damaged = [&](auto a_change) {
+		auto more = in;
+		a_change(more);
+		return !SessionFile::Decode(SessionFile::Encode(more));
+	};
+	CHECK(damaged([](auto& s) { s.storyPrints.emplace_back(0x05100000, 1); }));
+	CHECK(damaged([](auto& s) { s.storyPicks.push_back({ 1, 0x05100000, { { 4, 0, 0x05000201 } } }); }));
+	CHECK(damaged([](auto& s) { s.storyAside.push_back({ 0x05100000, 7, {}, { 2, 0x05100000, { { 4, 0, 0x05000202 } } } }); }));
+	CHECK(damaged([](auto& s) { s.storyAside.back().stages.push_back({ s.storyAside.back().quest, 900 }); }));
+}
+
 // Layouts 52 and 53 came from two branches: neither holds what the other adds, and 54 holds both.
 TEST("session file: the picks of quest mods and the dead of quest aliases read back together as layout 54, and each alone as its own")
 {

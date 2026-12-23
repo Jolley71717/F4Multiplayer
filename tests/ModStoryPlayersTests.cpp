@@ -731,15 +731,22 @@ TEST("mod stories, a dedicated server: the first who offers makes the plan, it s
 	Sync(f, HOST);
 	CHECK(!asked(HOST));
 
-	// Bob goes before he has sent it: the next is asked.
+	// Bob goes with half of it sent: the next is asked, whose plan has the same number by her own count and another by the server's.
+	f.fake->Deliver(BOB, Protocol::Encode(StoryQuest{ 1, 0, 2, SIDE }, MT::kReportStoryPlan));
+	Sync(f, BOB);
+	const auto half = Plans(Received(f, HOST));
+	REQUIRE(half.size() == 1);
 	f.fake->Drop(BOB);
 	REQUIRE(f.fake->WaitFor(HOST, Type(MT::kStoryAsk)));
 	Plan(f, HOST);
 	Sync(f, HOST);
+	CHECK(Plans(Received(f, HOST)).empty());  // nobody is sent their own
 
 	// She goes too, and her plan stays for whoever comes.
 	const auto carol = JoinWithMod(f, CAROL, "Carol");
-	CHECK(carol != 0 && WholePlan(Plans(Received(f, CAROL))));
+	const auto hers = Plans(Received(f, CAROL));
+	CHECK(carol != 0 && WholePlan(hers));
+	CHECK(std::ranges::all_of(hers, [&](const StoryQuest& q) { return q.plan > half[0].plan; }));
 	f.fake->Drop(HOST);
 	JoinWithMod(f, BOB, "Bob");
 	CHECK(WholePlan(Plans(Received(f, BOB))));

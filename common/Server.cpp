@@ -1181,7 +1181,6 @@ void Server::Run()
 			}
 		}
 		snapshot.storyPicks = stories.MadePicks();
-		snapshot.storyPicks.resize((std::min)(snapshot.storyPicks.size(), SessionFile::MAX_STORY_PRINTS));
 		snapshot.storyAside = stories.Aside();
 		// ... and the version of the quests that anything here is of.
 		std::unordered_set<std::uint32_t> held;
@@ -1196,7 +1195,7 @@ void Server::Run()
 			return std::ranges::any_of(snapshot.questAliasDeaths, [&](const Protocol::QuestAliasKey& a_key) { return FormIds::SamePlugin(a_key.quest, a_quest); });
 		};
 		for (const auto& [quest, print] : stories.Prints()) {
-			if ((held.contains(quest) || ofTheDead(quest)) && snapshot.storyPrints.size() < SessionFile::MAX_STORY_PRINTS) {
+			if ((held.contains(quest) || ofTheDead(quest)) && snapshot.storyPrints.size() < Protocol::MAX_STORY_KEPT) {
 				snapshot.storyPrints.emplace_back(quest, print);
 			}
 		}
@@ -6364,7 +6363,7 @@ void Server::Run()
 		if (!a_player.welcomed || (!a_player.local && !stories.Makes(a_player.id) && !allowEvent(a_player))) {
 			return;
 		}
-		const auto quest = Protocol::DecodeStoryQuest(a_data);
+		auto quest = Protocol::DecodeStoryQuest(a_data);
 		if (!quest) {
 			return;
 		}
@@ -6373,6 +6372,7 @@ void Server::Run()
 			refusedOnce(a_player, std::format("story plan ({})", StoryBook::Why(took)), std::format("{:08X}, {} of {}", quest->quest, quest->index + 1, quest->count));
 			return;
 		}
+		quest->plan = stories.Number();  // every game counts its own plans from 1
 		if (quest->IsEnd()) {
 			const auto who = a_player.local ? std::string{ "the host" } : std::format("player {}", a_player.id);
 			log(quest->count == 0 ? std::format("server: {} shares no quest mods' stories", who) : std::format("server: {} shares {} quest(s) of other plugins", who, quest->count));
