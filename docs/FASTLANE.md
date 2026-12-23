@@ -122,6 +122,7 @@ anywhere plays where the game stands.
 | `machines` | what a built ammunition plant uses, and what a script puts in a storage, reaches the friend bot | Sanctuary, the settlement yours, open ground around, all DLCs |
 | `elevator` | your game's copy of a friend's elevator has its buttons, a press on one reaches the friend, and they go when it does | Sanctuary, flat open ground to the east, all DLCs |
 | `friend-guns` | a friend's gun shows its beam for every shot, with a burning receiver or a legendary effect on it or without, and hits nobody in your game | anywhere in a save, unhurt |
+| `friend-effects` | a friend's bleed takes an enemy's health once and their Cryolator freezes it once, on a raider your game runs, and with friendly fire off neither reaches you, by a shot or a swing | on level ground with nobody hostile about, unhurt |
 | `stimpak-rads` | a Stimpak heals and leaves the radiation while a friend is in the session (GitHub #1073), after RadAway has taken the same radiation off | anywhere in a save, unhurt |
 | `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
 

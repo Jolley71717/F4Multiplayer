@@ -1,0 +1,127 @@
+# What a friend's gun puts on whoever it hits happens once. Their railway spikes and their cryolator's stream hit a raider this
+# game runs. The health they take is what the friend's game reports, and no more: a bleed of our own on top would take twice as
+# much. The freeze still lands here, or the raider would walk on. And with friendly fire off none of it reaches you, by a spike
+# or by a swing of a Wounding super sledge.
+# The friend is a bot that reports ten hits, each a hundredth of the raider's health. Nothing is pressed. About three minutes.
+#   tools\fastlane.ps1 friend-effects
+# Stand on level ground with nobody hostile about, unhurt, in god mode if you like. The raider is held still.
+title a friend's bleed and freeze land once on an enemy this game runs, and never on you
+
+step spike
+need game
+set N 'spawnenemies 001AE38D 1 450' '(FF[0-9A-F]{6})' -- a raider of this game's own, a few steps off
+dev console '$N.setrestrained 1' -- held where they stand
+dev console '$N.setav health 1000'
+wait 4
+set NX 'describe $N' ' x=([-0-9.]+)'
+set NY 'describe $N' ' y=([-0-9.]+)'
+set NZ 'describe $N' ' z=([-0-9.]+)'
+dev flags $N
+expect reply 'health=1000\.'
+bot friend --x $NX --y $NY --z $NZ --radius 150 --shoot-in 1 --shoot 000FE268 --shoot-rate 1 --shoot-mods 0010771B,0014CDA3,0010771E,00188A81,0004F21D,001E7C20 --hit-spawn 0.01:10
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 6
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=true' -- a Wounding railway rifle
+dev launchlog 2
+wait until bot:friend 'hits: all 10 on' 25 -- the friend hit the raider ten times, each for a hundredth of its health
+wait 7
+dev flags $N
+expect reply 'health=900\.' -- ten hundredths gone, and nothing for a bleed of our own
+dev net status
+expect reply 'replayedEffectsRefused=[1-9]' -- our own bleed was refused
+expect log game 'launchlog #[0-9]+: at [0-9]+ ms .*3d=.[A-Za-z]' -- the shot is drawn
+dev net status
+stop bot:friend
+dev console '$N.disable' -- tidy up
+wait 4
+
+step flame
+need game
+set N 'spawnenemies 001AE38D 1 450' '(FF[0-9A-F]{6})' -- a raider of this game's own, a few steps off
+dev console '$N.setrestrained 1' -- held where they stand
+dev console '$N.setav health 1000'
+wait 4
+set NX 'describe $N' ' x=([-0-9.]+)'
+set NY 'describe $N' ' y=([-0-9.]+)'
+set NZ 'describe $N' ' z=([-0-9.]+)'
+dev flags $N
+expect reply 'health=1000\.'
+bot friend --x $NX --y $NY --z $NZ --radius 150 --shoot-in 1 --shoot 000E5881 --shoot-rate 4 --shoot-mods 00147AFF,00147AF9,00147AFB,00147AFD,001E7C20 --hit-spawn 0.01:10
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 6
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'enchantedOnHit=true' -- a Wounding flamer
+dev launchlog 2
+wait until bot:friend 'hits: all 10 on' 25 -- the friend hit the raider ten times, each for a hundredth of its health
+wait 7
+dev flags $N
+expect reply 'health=900\.' -- ten hundredths gone, and nothing for a bleed of our own
+expect log game 'launchlog #[0-9]+: at [0-9]+ ms .*3d=.[A-Za-z]' -- the shot is drawn
+dev net status
+stop bot:friend
+dev console '$N.disable' -- tidy up
+wait 4
+
+step freeze
+need game
+set N 'spawnenemies 001AE38D 1 450' '(FF[0-9A-F]{6})' -- a raider of this game's own, a few steps off
+dev console '$N.setrestrained 1' -- held where they stand
+dev console '$N.setav health 200'
+wait 4
+set NX 'describe $N' ' x=([-0-9.]+)'
+set NY 'describe $N' ' y=([-0-9.]+)'
+set NZ 'describe $N' ' z=([-0-9.]+)'
+dev flags $N
+expect reply 'health=200\.'
+bot friend --x $NX --y $NY --z $NZ --radius 150 --shoot-in 1 --shoot 00171B2B --shoot-rate 4 --shoot-mods 001889BD,001889BF,0023994B --hit-spawn 0.01:10
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+wait 6
+set P 'net status' 'puppet=(FF[0-9A-F]+)'
+dev proj $P
+expect reply 'gun=00171B2B' -- a Cryolator
+dev launchlog 2
+wait until bot:friend 'hits: all 10 on' 25 -- the friend hit the raider ten times, each for a hundredth of its health
+dev av $N 000002D2
+dev av $N 0018C355
+expect reply '^[^0-9]*[1-9]' -- the freeze counts up on the raider here
+expect log game 'Cryo Freeze.* landed'
+wait 7
+dev flags $N
+expect reply 'health=180\.' -- ten hundredths gone
+dev av $N 000002D2
+dev av $N 0018C355
+expect log game 'launchlog #[0-9]+: at [0-9]+ ms .*3d=.[A-Za-z]' -- the shot is drawn
+dev net status
+stop bot:friend
+dev console '$N.disable' -- tidy up
+wait 4
+
+step spike-at-you
+need game
+bot friend --radius 150 --shoot-in 1 --shoot 000FE268 --shoot-rate 1 --shoot-mods 0010771B,0014CDA3,0010771E,00188A81,0004F21D,001E7C20
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+set H 'flags 00000014' ' (health=[0-9.]+)'
+wait 20
+dev net status
+expect reply 'puppetHitsOnUs=0 ' -- none of them hit you
+expect reply 'gunsPassThrough=[1-9]' -- they flew through you
+dev flags 00000014
+expect reply '$H ' -- you lost no health
+stop bot:friend
+wait 4
+
+step swing-at-you
+need game
+bot friend --radius 90 --shoot-in 1 --shoot 000FF964 --shoot-rate 0.7 --shoot-mods 001E7C20
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+set H 'flags 00000014' ' (health=[0-9.]+)'
+wait 24
+dev net status
+expect log game 'our player was hit by puppet [0-9A-F]+ \(weapon 000FF964,' -- a swing of their Wounding super sledge reached you
+expect game none 'our player was hit by puppet [0-9A-F]+ \(weapon 00000000,' -- and put no effect on you
+dev flags 00000014
+expect reply '$H ' -- you lost no health
+stop bot:friend
