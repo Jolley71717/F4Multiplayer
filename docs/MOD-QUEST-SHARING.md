@@ -178,7 +178,15 @@ plugin loads second. The plan therefore never relies on having seen them:
   the plan's list. The list is for the log and for what a rules file says.
 - A quest with no journal is a story if the player answers in its scenes. That is read from the plugin's file when the
   scenes aren't in memory (`common/PluginTalks.h`).
-- A stage that starts a scene that isn't in memory is one that can't be read in full.
+- A stage that starts a scene that isn't in memory is one that can't be read in full. So is a stage that may start another quest,
+  if that quest's scenes aren't in memory and its plugin's file has one that begins as the quest starts, or it is one of the
+  game's own quests.
+- Which scenes are in memory also hangs on where the host stands: a quest with a location has them only while that place is
+  loaded. So the same mission can have more unread stages in one session than in the next. It can't differ between two players of
+  one session, because only the host's game judges, and the others follow its plan.
+- The host's game reads the scenes a few at a time, a slice a frame, and the game may load and free them meanwhile, some of it on
+  its loader's thread. Between two slices only IDs are kept (`src/game/ChildWalk.h`), and a quest's scenes are read only while
+  the game can't touch them (`src/game/QuestChildren.h`).
 - A rules file's line on such a scene holds if it names the scene by its ID. By its name it can't be found yet, and the log
   says so.
 

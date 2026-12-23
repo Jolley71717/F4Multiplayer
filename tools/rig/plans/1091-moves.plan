@@ -81,6 +81,12 @@ dc vm status
 expect reply 'cell=0002A728' -- goes in the armor
 dc vm pa
 expect reply 'extraPA=true'
+# Out of it again: a player in power armor talks and falls another way, which the next steps aren't about (set-up).
+dc vm console 'player.cf "Actor.SwitchToPowerArmor" none'
+until vm pa 'extraPA=false' 20 -- out of the armor
+wait 1
+enduntil
+need vm pa 'extraPA=false' -- out of the armor for the steps after
 
 step talking
 coc host SanctuaryExt
@@ -163,7 +169,7 @@ step hostile
 dc vm console setstage F4MPTestStory 50
 wait 6
 dc host console setstage F4MPTestStory 60
-waitfor vm 'F4MPTestStory. stage 60 turns [0-9A-F]{8} on the player, and [1-9][0-9]* of them near; waiting' 20
+waitfor vm 'stage 60 turns [0-9A-F]{8} on the player, and [1-9][0-9]* of them near; waiting' 20
 set STORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
 wait 60
 dc vm stages $STORY
