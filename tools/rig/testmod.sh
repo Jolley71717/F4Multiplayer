@@ -1,6 +1,6 @@
 #!/bin/bash
 # testmod.sh: the repository's own test plugin (tools/rig/testmod) on both machines for one plan (the header line `testmod`),
-# sourced by runplan.sh. Built here if this PC has the Papyrus compiler, else the two files in $STAGE/testmod. Both machines'
+# sourced by runplan.sh. Built here if this PC has the Papyrus compiler and its own settings let scripts run, else the two files in $STAGE/testmod. Both machines'
 # load orders are kept beside themselves (Plugins.txt.f4mptest) and put back byte for byte.
 TESTMOD_FILES=("F4MPTest.esp" "F4MPTest - Main.ba2"); TESTMOD_DIR=""
 TESTMOD_HOST_ORDER="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null)/Fallout4/Plugins.txt"
@@ -8,7 +8,7 @@ _vm_order='$o = "$env:LOCALAPPDATA\Fallout4\Plugins.txt"; $k = "$o.f4mptest"; '
 
 testmod_find() {  # the built files' folder to TESTMOD_DIR
 	local f d
-	if powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG_DIR/testmod/build.ps1")" ${TESTMOD_SOURCES:+-Sources "$TESTMOD_SOURCES"} > "$A_OUT/testmod-build.txt" 2>&1; then d="$RIG_DIR/../../build/testmod"; else d="$STAGE/testmod"; fi
+	if powershell -NoProfile -File "$(cygpath -w "$RIG_DIR/testmod/build.ps1")" ${TESTMOD_SOURCES:+-Sources "$TESTMOD_SOURCES"} > "$A_OUT/testmod-build.txt" 2>&1; then d="$RIG_DIR/../../build/testmod"; else d="$STAGE/testmod"; fi
 	for f in "${TESTMOD_FILES[@]}"; do [ -f "$d/$f" ] || { echo "no $f: build it (tools/rig/testmod/README.md) or put it in $STAGE/testmod"; return 1; }; done
 	TESTMOD_DIR=$d
 }
