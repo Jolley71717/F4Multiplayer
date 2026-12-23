@@ -11,9 +11,10 @@ SECS=20
 OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
 vmssh "\$f=[IO.File]::Open('$(_vm_win "$VM_F4SE")\\F4Multiplayer.log','Open','Read','ReadWrite,Delete'); [void]\$f.Seek(0,'End'); \$r=New-Object IO.StreamReader(\$f); [Console]::Out.WriteLine('watching'); [Console]::Out.Flush(); \$end=(Get-Date).AddSeconds($((SECS + 10))); \$s=''; while ((Get-Date) -lt \$end) { \$s+=\$r.ReadToEnd(); if (\$s -match 'the session has [1-9][0-9]* quest alias') { Stop-Process -Name Fallout4 -Force; 'stopped at '+(Get-Date -Format HH:mm:ss.fff); exit }; if (\$s.Length -gt 4000) { \$s=\$s.Substring(\$s.Length-200) }; Start-Sleep -Milliseconds 15 }; 'no death heard'" > "$OUT" 2>&1 &
 for _ in $(seq 1 40); do grep -q watching "$OUT" && break; sleep 0.25; done
-grep -q watching "$OUT" || { echo "the VM did not start watching its log"; cat "$OUT"; exit 1; }
+# A late watcher is waited for: left alone, it could stop the game in a later step.
+grep -q watching "$OUT" || { echo "the VM did not start watching its log in 10 s"; wait; cat "$OUT"; exit 1; }
 for ref in "$@"; do   # one shared plain (a friend's copy of its alias is the session's) goes on no list: the next then
-	[[ $ref =~ ^[0-9A-Fa-f]{8}$ ]] || continue
+	[[ $ref =~ ^[0-9A-Fa-f]{8}$ && $ref != 00000000 ]] || continue   # 00000000: that alias is empty now
 	dc vm "console $ref.kill" | sed "s/^/$ref.kill: /"; for _ in 1 2 3 4 5 6; do grep -q "^stopped at" "$OUT" && break 2; sleep 0.25; done
 done
 wait
