@@ -58,6 +58,9 @@ namespace StoryNatives
 		std::atomic<bool>                                                       planned{ false };  // quests isn't empty
 		std::set<std::uint32_t>                                                 quests;
 		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
+		std::function<bool(std::uint32_t, std::uint16_t)>                       moves;
+		StageMoves::Doer                                                        doer;
+		std::atomic<bool>                                                       doing{ false };  // doer.Any()
 		std::vector<Seen>                                                       seen;
 		std::atomic<std::uint32_t>                                              sessionScene{ 0 };
 		std::uint32_t                                                           leftOutCalls = 0;
@@ -154,6 +157,9 @@ namespace StoryNatives
 			if (runs.Leaves(a_call.kind, a_caller, plan, Clock::now())) {
 				++leftOutCalls;
 				return true;
+			}
+			if (a_call.kind == Kind::kMoves && (a_call.travels || a_caller.root == Root::kStage)) {
+				doer.Moves(a_caller);
 			}
 			if (a_call.travels && !quests.empty() && seen.size() < MAX_SEEN) {
 				if (plan && a_caller.root != Root::kStage) {
@@ -285,7 +291,7 @@ namespace StoryNatives
 		// stopped one starts first, with its own first stages (+11864E0, ID 2254381).
 		void NoteSets(const RE::BSScript::Variable& a_self, int a_stage, const RE::BSScript::StackFrame& a_frame)
 		{
-			if (!active.load(std::memory_order_relaxed)) {
+			if (!active.load(std::memory_order_relaxed) && !doing.load(std::memory_order_relaxed)) {
 				return;
 			}
 			const auto form = FormOf(a_self);
@@ -299,9 +305,11 @@ namespace StoryNatives
 			const std::lock_guard l{ lock };
 			if ((quest->data.flags & 1) == 0) {
 				runs.Sets(caller, { form, StoryRuns::Book::ANY }, now, playing);
+				doer.Sets(caller, { form, StoryRuns::Book::ANY });
 			}
 			if (a_stage >= 0 && a_stage < StoryRuns::Book::ANY) {
 				runs.Sets(caller, { form, static_cast<std::uint16_t>(a_stage) }, now, playing);
+				doer.Sets(caller, { form, static_cast<std::uint16_t>(a_stage) });
 			}
 		}
 
@@ -345,7 +353,7 @@ namespace StoryNatives
 				}
 				return told ? Answer(a_this, a_vm, a_stackId, a_ret) : call();
 			} else {
-				if (!(active.load(std::memory_order_relaxed) || (CALL.travels && planned.load(std::memory_order_relaxed))) || !Counts(CALL, a_self, a_frame)) {
+				if (!(active.load(std::memory_order_relaxed) || (CALL.travels && planned.load(std::memory_order_relaxed)) || (CALL.kind == Kind::kMoves && doing.load(std::memory_order_relaxed))) || !Counts(CALL, a_self, a_frame)) {
 					return call();
 				}
 				const auto caller = CallerOf(a_frame);
@@ -394,8 +402,29 @@ namespace StoryNatives
 		};
 		static_assert(sizeof(ItemDoneEvent) == 0x08);
 
+		// A stage of ours that moves begins: its script does, or it is told done with none begun (its conditions failed).
+		void NoteOurs(const StoryRuns::Stage& a_stage)
+		{
+			if (!planned.load(std::memory_order_relaxed)) {
+				return;
+			}
+			const auto now = Clock::now();
+			{
+				const std::lock_guard l{ lock };
+				if (!moves || !moves(a_stage.quest, a_stage.stage) || runs.Running(a_stage) || runs.ForFriend(a_stage, now)) {
+					return;
+				}
+			}
+			const auto            quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest);
+			const auto            playing = quest ? Playing(quest) : std::vector<std::uint32_t>{};
+			const std::lock_guard l{ lock };
+			doer.Began(a_stage, now, playing);
+			doing = doer.Any();
+		}
+
 		void Note(const StoryRuns::Entry& a_entry, bool a_began)
 		{
+			NoteOurs(a_entry.stage);
 			const std::lock_guard l{ lock };
 			if (a_began) {
 				runs.Began(a_entry, Clock::now());
@@ -638,12 +667,53 @@ namespace StoryNatives
 		active = false;
 	}
 
-	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t, std::uint32_t)> a_stays)
+	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t, std::uint32_t)> a_stays, std::function<bool(std::uint32_t, std::uint16_t)> a_moves)
 	{
 		const std::lock_guard l{ lock };
 		quests = { a_quests.begin(), a_quests.end() };
 		planned = !quests.empty();
 		stays = std::move(a_stays);
+		moves = std::move(a_moves);
+	}
+
+	bool ReportsMove(std::uint32_t a_quest, std::uint16_t a_stage, Clock::duration a_waits)
+	{
+		if (!Watching()) {
+			return false;  // a move couldn't be seen
+		}
+		const std::lock_guard l{ lock };
+		return doer.Reports({ a_quest, a_stage }, a_waits);
+	}
+
+	std::vector<StageMoves::Doer::Told> PollMoves(Clock::duration a_played, bool a_dead, std::optional<StoryRules::Own::Place> a_at)
+	{
+		if (!doing) {
+			return {};
+		}
+		std::vector<std::uint32_t> of;
+		{
+			const std::lock_guard l{ lock };
+			of = doer.Quests();
+		}
+		std::map<std::uint32_t, std::vector<std::uint32_t>> scenes;
+		for (const auto id : of) {
+			if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id)) {
+				scenes[id] = Playing(quest);
+			}
+		}
+		const std::lock_guard l{ lock };
+		auto                  told = doer.Poll(
+            a_played, a_dead, a_at, [](const StoryRuns::Stage& s) { return s.stage == StoryRuns::Book::ANY ? runs.RunningAny(s.quest) : runs.Running(s); },
+            [&](std::uint32_t q) { return scenes[q]; });
+		doing = doer.Any();
+		return told;
+	}
+
+	std::vector<StageMoves::Doer::Told> LoadedMoves()
+	{
+		const std::lock_guard l{ lock };
+		doing = false;
+		return doer.Loaded();
 	}
 
 	std::vector<Seen> Take()
@@ -664,6 +734,9 @@ namespace StoryNatives
 		quests.clear();
 		planned = false;
 		stays = nullptr;
+		moves = nullptr;
+		doer.Clear();
+		doing = false;
 		seen.clear();
 	}
 }

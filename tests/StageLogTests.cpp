@@ -1677,6 +1677,37 @@ TEST("stage log: a stage done moments after a friend's is held, and reported onl
 	CHECK((steps.Step(SIDE, {}, false, later) == StageLog::Stages{ 20, 30 }));
 }
 
+TEST("stage log: every stage held moments after a friend's and then not reported is named, with the reason")
+{
+	using Steps = StageLog::QuickSteps;
+	using Drop = Steps::Drop;
+	const auto start = StageLog::Clock::time_point{} + std::chrono::hours(1);
+	const auto later = start + Steps::ANSWER;
+	const auto run = [&](auto&& a_meanwhile) {
+		Steps                       steps;
+		std::vector<Steps::Dropped> dropped;
+		steps.Told(SIDE, 60);
+		steps.Set(SIDE, 60);
+		CHECK(steps.Step(SIDE, {}, true, start, &dropped).empty());
+		a_meanwhile(steps);
+		CHECK(steps.Step(SIDE, { 70 }, true, start, &dropped).empty());
+		const auto out = steps.Step(SIDE, {}, false, later, &dropped);
+		CHECK(out.size() + dropped.size() == 1);  // reported or named, never neither
+		return dropped;
+	};
+	CHECK(run([](Steps&) {}).empty());
+	CHECK((run([](Steps& s) { s.SceneSeen(SIDE); }) == std::vector{ Steps::Dropped{ 70, 60, Drop::kScene } }));
+	CHECK((run([](Steps& s) { s.Told(SIDE, 80); }) == std::vector{ Steps::Dropped{ 70, 60, Drop::kPast } }));
+	CHECK((run([](Steps& s) { s.Told(SIDE, 70); }) == std::vector{ Steps::Dropped{ 70, 60, Drop::kTheirs } }));
+	Steps                       none;
+	std::vector<Steps::Dropped> dropped;
+	CHECK(none.Step(SIDE, { 5 }, true, start, &dropped).empty());  // the start-up stage of a quest started here for a friend
+	CHECK((dropped == std::vector{ Steps::Dropped{ 5, 0, Drop::kStart } }));
+	for (const auto why : { Drop::kTheirs, Drop::kScene, Drop::kPast, Drop::kStart }) {
+		CHECK(!Steps::Why(why).empty());
+	}
+}
+
 TEST("stage log: a quest's first report in a session brings the stages done below it, once")
 {
 	StageLog::FirstReports reports;

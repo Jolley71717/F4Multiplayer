@@ -11,13 +11,16 @@
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/ShareWork.h"
+#include "game/StageMoves.h"
 #include "game/Story.h"
 #include "game/StoryNatives.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -88,6 +91,12 @@ namespace StoryShare
 		bool                                                                   unknownSaid = false;
 		std::uint32_t                                                          ownMoves = 0, followedMoves = 0, unknownMoves = 0, callsLeftOut = 0;
 
+		// the moves of stages
+		StageMoves::Friends friendsStages;
+		std::vector<Kept>   behind;  // a friend's lower stage that moves, done after a higher one that waits here for them
+		Clock::time_point   movesAt{};
+		std::uint32_t       stageSerial = 0;
+
 		std::set<std::pair<std::uint64_t, StoryRules::Hold>> waitsSaid;
 		std::vector<std::vector<std::uint8_t>>               outgoing;
 
@@ -121,6 +130,41 @@ namespace StoryShare
 			return owner && owner->GetFormID() == a_quest;
 		}
 
+		// Whether the plan has this stage itself as one that moves the players.
+		bool Moves(const Protocol::StoryQuest& a_quest, std::uint16_t a_stage)
+		{
+			const auto it = std::ranges::find(a_quest.stages, a_stage, &Protocol::StoryStage::stage);
+			return it != a_quest.stages.end() && (it->flags & Protocol::StoryStage::kMoves) != 0;
+		}
+
+		std::vector<StoryRuns::Stage> MovingOf(std::uint32_t a_quest, std::span<const std::uint16_t> a_stages)
+		{
+			std::vector<StoryRuns::Stage> moving;
+			if (const auto quest = Find(a_quest)) {
+				for (const auto stage : a_stages) {
+					if (Moves(*quest, stage)) {
+						moving.push_back({ a_quest, stage });
+					}
+				}
+			}
+			return moving;
+		}
+
+		std::vector<std::uint8_t> Word(const StoryRuns::Stage& a_stage, StoryStep a_step)
+		{
+			Protocol::StoryMove word{ 0, ++stageSerial, a_step, a_stage.quest, a_stage.quest };
+			word.stage = a_stage.stage;
+			return Protocol::Encode(word, MessageType::kReportStoryMove);
+		}
+
+		void Tell(const std::vector<StageMoves::Doer::Told>& a_told)
+		{
+			for (const auto& [stage, step] : a_told) {
+				outgoing.push_back(Word(stage, step));
+				REX::INFO("StoryShare: our stage {} of {:08X} {}", stage.stage, stage.quest, step == StoryStep::kBegun ? "moves us now: the others go on with it" : "ended without moving us: the others stay where they are");
+			}
+		}
+
 		// What the hooks go by, from the quests shared here now.
 		void Watch()
 		{
@@ -135,10 +179,17 @@ namespace StoryShare
 				talksKnown += static_cast<std::size_t>(std::ranges::count_if(entry.quest.talks, [](const Protocol::StoryTalk& t) { return !t.stays; }));
 				shared.emplace(form, entry.quest);
 			}
-			StoryNatives::SetPlan(std::move(quests), [shared = std::move(shared)](std::uint32_t a_quest, std::uint32_t a_talk) {
-				const auto it = shared.find(a_quest);
-				return it != shared.end() && it->second.TalkOf(a_talk).stays;
-			});
+			const auto plans = std::make_shared<const std::map<std::uint32_t, Protocol::StoryQuest>>(std::move(shared));
+			StoryNatives::SetPlan(
+				std::move(quests),
+				[plans](std::uint32_t a_quest, std::uint32_t a_talk) {
+					const auto it = plans->find(a_quest);
+					return it != plans->end() && it->second.TalkOf(a_talk).stays;
+				},
+				[plans](std::uint32_t a_quest, std::uint16_t a_stage) {
+					const auto it = plans->find(a_quest);
+					return it != plans->end() && Moves(it->second, a_stage);
+				});
 		}
 
 		void ForgetPlan()
@@ -154,7 +205,19 @@ namespace StoryShare
 			own.Clear();
 			followed.Clear();
 			goal.reset();
+			friendsStages.Clear();
+			behind.clear();
 			StoryNatives::Clear();
+		}
+
+		// Whether a higher stage of its quest that moves, which the same player did just now, still waits here: this one was done
+		// after it, and a quest's lowest waiting stage is set first.
+		bool Waits(const Protocol::QuestStage& a_stage)
+		{
+			return std::ranges::any_of(QuestSync::Waiting(a_stage.quest), [&](std::uint16_t s) {
+				const std::array one{ s };
+				return s > a_stage.stage && !MovingOf(a_stage.quest, one).empty() && QuestSync::LiveDoer(a_stage.quest, s) == a_stage.playerId;
+			});
 		}
 
 		void HostFrame(Clock::time_point a_now)
@@ -310,6 +373,29 @@ namespace StoryShare
 			}
 		}
 
+		// The stages that move: what our own scripts came to, and the friends' that wait here.
+		void StageMovesFrame(const RE::PlayerCharacter* a_player, bool a_steady, Clock::time_point a_now)
+		{
+			const auto played = a_steady && !GameStop::Now() ? (std::min)(Clock::duration{ a_now - movesAt }, Clock::duration{ 2 * POLL_EVERY }) : Clock::duration{};
+			movesAt = a_now;
+			Tell(StoryNatives::PollMoves(played, a_player->IsDead(false) || Downed::IsDown(), a_steady ? std::optional{ StoryNatives::PlaceOf(a_player) } : std::nullopt));
+			friendsStages.Tidy(a_now, [](const StoryRuns::Stage& s) {
+				const auto waiting = QuestSync::Waiting(s.quest);
+				return std::ranges::find(waiting, s.stage) != waiting.end();
+			});
+			std::vector<Kept> free;
+			std::erase_if(behind, [&](const Kept& k) {
+				if (Waits(k.stage)) {
+					return false;
+				}
+				free.push_back(k);
+				return true;
+			});
+			for (const auto& k : free) {
+				QuestSync::Apply(k.stage, k.live);
+			}
+		}
+
 		void GoOn(Clock::time_point a_now)
 		{
 			if (!followed.Pending() && !goal) {
@@ -428,6 +514,7 @@ namespace StoryShare
 		}
 		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving(), now);
 		GoOn(now);
+		StageMovesFrame(player, world && !Hud::LoadingScreenUp() && player->Get3D(), now);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -464,6 +551,12 @@ namespace StoryShare
 
 	void OnMove(const Protocol::StoryMove& a_move)
 	{
+		if (a_move.IsStage()) {  // kept though its quest isn't checked here yet: one who joins hears of it before their game has
+			REX::INFO("StoryShare: player {}'s stage {} of {:08X} {}", a_move.playerId, a_move.stage, a_move.quest,
+				a_move.step == StoryStep::kRuns ? "hasn't moved them yet: it waits here for that" : a_move.step == StoryStep::kBegun ? "moves them now" : "ended without moving them");
+			friendsStages.Heard(a_move, Clock::now());
+			return;
+		}
 		const auto* quest = Find(a_move.quest);
 		if (!quest) {
 			return;
@@ -484,11 +577,67 @@ namespace StoryShare
 	void OnPlayerLeft(std::uint32_t a_player)
 	{
 		followed.Left(a_player);
+		if (const auto waited = friendsStages.Left(a_player, Clock::now())) {
+			REX::INFO("StoryShare: player {} left while {} stage(s) waited for their move: set here without it", a_player, waited);
+		}
+	}
+
+	std::optional<std::vector<std::uint8_t>> AheadOf(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		const auto quest = Find(a_quest);
+		if (!quest || !Moves(*quest, a_stage) || !StoryNatives::ReportsMove(a_quest, a_stage, StoryRules::RunsOn(*StoryRules::CareOf(*quest, a_stage)))) {
+			return std::nullopt;
+		}
+		REX::INFO("StoryShare: our stage {} of {:08X} hasn't moved us yet: the others wait with it", a_stage, a_quest);
+		return Word({ a_quest, a_stage }, StoryStep::kRuns);
+	}
+
+	std::uint32_t LiveBy(std::uint32_t a_quest, std::span<const std::uint16_t> a_stages)
+	{
+		for (const auto& stage : MovingOf(a_quest, a_stages)) {
+			if (const auto player = friendsStages.LiveBy(stage)) {
+				return player;
+			}
+		}
+		return 0;
+	}
+
+	StoryRules::DoersMove DoersMoveOf(std::uint32_t a_quest, std::span<const std::uint16_t> a_stages, std::uint32_t a_player)
+	{
+		const auto moving = MovingOf(a_quest, a_stages);
+		if (!moving.empty() && friendsStages.Behind(moving.front(), a_player)) {
+			return StoryRules::DoersMove::kRuns;
+		}
+		return friendsStages.Of(moving, a_player).what;
+	}
+
+	void SayDoerWaits(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_player)
+	{
+		using Say = StageMoves::Friends::Say;
+		const auto say = friendsStages.Waits({ a_quest, a_stage }, Clock::now());
+		if (say == Say::kFirst) {
+			REX::INFO("StoryShare: {:08X} stage {} moves the players and waits here until it moves player {}", a_quest, a_stage, a_player);
+		} else if (say == Say::kTell) {
+			REX::INFO("StoryShare: {:08X} stage {} still waits for player {}: our player is told", a_quest, a_stage, a_player);
+			Hud::Notify(Text::Format("story.wait_doer", { { "player", PlayerName(a_player) } }));
+		}
+	}
+
+	void OnStageSet(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		friendsStages.Done({ a_quest, a_stage });
 	}
 
 	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live)
 	{
 		const auto it = entries.find(a_stage.quest);
+		if (it != entries.end() && it->second.state == State::kShared && a_live && a_stage.playerId != 0 && Moves(it->second.quest, a_stage.stage) && Waits(a_stage)) {
+			if (behind.size() < MAX_KEPT) {
+				REX::INFO("StoryShare: {:08X} stage {} moves the players and was done after a higher one that still waits here: set after it", a_stage.quest, a_stage.stage);
+				behind.push_back({ a_stage, a_live });
+			}
+			return true;
+		}
 		if (it == entries.end() || it->second.state == State::kShared) {
 			return false;
 		}
@@ -540,6 +689,9 @@ namespace StoryShare
 		goal.reset();
 		waitsSaid.clear();
 		StoryNatives::Take();
+		Tell(StoryNatives::LoadedMoves());
+		friendsStages.Loaded();
+		behind.clear();
 	}
 
 	void OnSessionEnded()

@@ -208,12 +208,23 @@ namespace StoryRuns
 			}
 			return false;
 		}
+		bool RunningAny(std::uint32_t a_quest) const
+		{
+			return std::ranges::any_of(open, [&](const auto& o) { return o.first.stage.quest == a_quest && o.second.scripts > 0; });
+		}
 
 		// One of a stage set here to be kept off the player.
 		bool Stays(Stage a_stage) const
 		{
 			const auto it = runs.find(a_stage);
 			return it != runs.end() && it->second.stays;
+		}
+
+		// Set here for a friend, now or a moment ago: not this player's own doing.
+		bool ForFriend(Stage a_stage, Clock::time_point a_now) const
+		{
+			const auto it = runs.find(a_stage);
+			return it != runs.end() && (a_now - it->second.setAt < SETS_OFF || Alive(it->first, it->second, a_now));
 		}
 
 		// A script of a stage set here for a friend still runs.

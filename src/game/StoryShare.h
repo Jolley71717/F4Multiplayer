@@ -4,8 +4,9 @@
 #include "StoryWire.h"
 #include "game/StoryRules.h"
 
-#include <optional>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,16 @@ namespace StoryShare
 	// A friend's stage of a quest of the plan that isn't known to be the same here yet, or isn't: taken, and given to
 	// QuestSync once it is. False: QuestSync's to judge.
 	[[nodiscard]] bool Keeps(const Protocol::QuestStage& a_stage, bool a_live);
+
+	// Our own stage goes to the others now: the word that goes ahead of it, if its script moves the players and hasn't moved us yet.
+	[[nodiscard]] std::optional<std::vector<std::uint8_t>> AheadOf(std::uint32_t a_quest, std::uint16_t a_stage);
+
+	// A friend's stage that moves the players, with those its start runs first (StageMoves::Friends). a_player: who did it.
+	// LiveBy: who does it now, though it came with those of long ago (0: nobody).
+	[[nodiscard]] std::uint32_t     LiveBy(std::uint32_t a_quest, std::span<const std::uint16_t> a_stages);
+	[[nodiscard]] StoryRules::DoersMove DoersMoveOf(std::uint32_t a_quest, std::span<const std::uint16_t> a_stages, std::uint32_t a_player);
+	void                            SayDoerWaits(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_player);
+	void                            OnStageSet(std::uint32_t a_quest, std::uint16_t a_stage);
 
 	// What keeps our player from being moved now, for a mission's move of a_quest.
 	[[nodiscard]] StoryRules::Hold HoldNow(std::uint32_t a_quest);

@@ -2041,6 +2041,7 @@ void Server::Run()
 				member->second.lastSeen = Clock::now();
 			}
 			log(std::format("server: player {} left", a_player.id));
+			stories.Left(a_player.id);  // the others end their waits by the notice below
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
@@ -2426,6 +2427,10 @@ void Server::Run()
 		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
 		for (const auto& quest : stories.ForJoiner()) {
 			send(a_player.key, Protocol::Encode(quest, Protocol::MessageType::kStoryPlan), true);
+		}
+		// ... and the stages the doers' scripts haven't moved them for yet: this player waits with those as the others do.
+		for (const auto& open : stories.Open()) {
+			send(a_player.key, Protocol::Encode(open, Protocol::MessageType::kStoryMove), true);
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
 
@@ -6103,11 +6108,15 @@ void Server::Run()
 			refusedOnce(a_player, "story move (its landing isn't where they are)", std::format("{:08X} of {:08X}: cell {:08X}, worldspace {:08X}", move->source, move->quest, move->cell, move->worldspace));
 			return;
 		}
-		if (!a_player.local && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
+		// The end of a wait goes through whatever the budget says: the others would wait for good.
+		if (!a_player.local && !(move->IsStage() && !stories.Opens(*move)) && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
 			refusedOnce(a_player, "story moves past their budget", std::format("{:08X} of {:08X} (and any more until it refills)", move->source, move->quest));
 			return;
 		}
 		move->playerId = a_player.id;
+		if (move->IsStage() && !stories.TakeStage(a_player.id, *move)) {
+			return;
+		}
 		broadcast(Protocol::Encode(*move, Protocol::MessageType::kStoryMove), true, a_player.key);
 	};
 

@@ -190,6 +190,7 @@ story.wait_memory = 好友的任務在繼續：離開記憶後你會加入他們
 story.wait_talking = 好友的任務在繼續：這段對話結束後你會加入他們
 story.wait_seated = 好友的任務在繼續：站起來即可加入，否則 30 秒後會帶上你
 story.wait_menu = 好友的任務在繼續：關閉選單即可加入
+story.wait_doer = {player}繼續後，好友的任務才會推進：屆時你會一同前往
 story.unread = 無法完整讀取的任務：{n}。在您趕上進度時會略過其中的移動和畫面效果
 story.host_shares = 與好友共享的任務模組劇情：{n}
 story.shares = 你與主機共享的任務模組劇情：{n}

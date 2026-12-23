@@ -188,6 +188,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
 			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
 			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove stage", Encode(StoryMove{ 2, 6, StoryStep::kRuns, 0x05000800, 0x05000800, 0, 0, 0.0f, 0.0f, 0.0f, 50 }, type), D(DecodeStoryMove) });
 		}
 		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });

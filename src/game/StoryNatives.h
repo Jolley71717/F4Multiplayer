@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/StageMoves.h"
 #include "game/StoryRules.h"
 
 #include <chrono>
@@ -78,7 +79,14 @@ namespace StoryNatives
 	// Which quests are the plan's, and which of their scenes and lines a rules file keeps the others out of. The calls of
 	// others are never left out nor told. A scene or line is asked for its quest as it makes its call, so one the game
 	// loaded after the plan was made counts too. Empty: none.
-	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t a_quest, std::uint32_t a_talk)> a_stays);
+	// a_moves: whether the plan has a stage as one that moves the players.
+	void SetPlan(std::vector<std::uint32_t> a_quests, std::function<bool(std::uint32_t a_quest, std::uint32_t a_talk)> a_stays, std::function<bool(std::uint32_t a_quest, std::uint16_t a_stage)> a_moves);
+
+	// Our own stages that move, for the friends who wait with them (StageMoves::Doer). As one is reported: true, its script goes
+	// on and hasn't moved us yet. Each poll: a_played, play since the last; a_at, where we stand, none while a place loads.
+	bool                                ReportsMove(std::uint32_t a_quest, std::uint16_t a_stage, Clock::duration a_waits);
+	std::vector<StageMoves::Doer::Told> PollMoves(Clock::duration a_played, bool a_dead, std::optional<StoryRules::Own::Place> a_at);
+	std::vector<StageMoves::Doer::Told> LoadedMoves();  // a save was loaded
 
 	// The moves seen since the last call, in order. Main thread.
 	std::vector<Seen> Take();

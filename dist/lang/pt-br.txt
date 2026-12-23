@@ -190,6 +190,7 @@ story.wait_memory = A missão dos seus amigos avança: você se junta a eles qua
 story.wait_talking = A missão dos seus amigos avança: você se junta a eles quando esta conversa acabar
 story.wait_seated = A missão dos seus amigos avança: levante-se para se juntar a eles, ou ela leva você em 30 s
 story.wait_menu = A missão dos seus amigos avança: feche o menu para se juntar a eles
+story.wait_doer = A missão dos seus amigos avança quando {player} seguir em frente: você vai junto nessa hora
 story.unread = Missões que não puderam ser lidas por inteiro: {n}. Seus deslocamentos e efeitos de tela são omitidos enquanto você alcança os outros
 story.host_shares = Histórias de mods de missões compartilhadas com seus amigos: {n}
 story.shares = Histórias de mods de missões que você compartilha com o anfitrião: {n}

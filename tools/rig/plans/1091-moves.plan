@@ -87,14 +87,16 @@ coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
 dc vm activate 000222A4
-wait 4
+until vm paused 'scene=true' 12 -- her scene begins only after her first line is spoken
+wait 2
+enduntil
 need vm paused 'scene=true' -- the friend talks to Ellie
 dc host console setstage F4MPTestStory 24
 waitfor vm 'waits: .*once this conversation is over' 25
 dc vm status
 expect reply 'cell=00001E47' -- not pulled out of the conversation
-until vm paused 'scene=false' 30
-dc vm key 0x0F 100
+until vm paused 'scene=false' 10
+dc vm dialogue reset scene -- the talk ended by the dev channel, as the game ends one (set-up)
 wait 3
 enduntil
 wait 40
@@ -109,7 +111,10 @@ dc vm god off
 until vm status 'god=false' 20 -- the switch is there before the damage
 wait 1
 enduntil
+# The console's damage doesn't kill by itself (the last run's 9000 left the friend standing), so a frag grenade's blast is put at their feet.
 dc vm console player.damageactorvalue health 9000
+wait 1
+dc vm console player.placeatme 000E574F
 wait 6
 need vm rules 'down=(true|1)' -- the friend is down
 dc host console setstage F4MPTestStory 25
@@ -136,7 +141,11 @@ coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
 dc host console cqf F4MPTestStory RunLine
-wait 20
+wait 1
+dc host npcvoice 14 -- for the reader: whether the host speaks the line (subtitle, lastGreeting)
+wait 3
+dc host npcvoice 14
+wait 16
 need host status 'cell=0002263E' -- the line was spoken, and its script took the host to the Third Rail
 waitfor host 'StoryShare: our move [0-9]+ of ' 5 -- and the mod saw it
 wait 30

@@ -41,6 +41,9 @@ namespace QuestSync
 	// The stages from other players still waiting for this quest, ascending.
 	[[nodiscard]] std::vector<std::uint16_t> Waiting(std::uint32_t a_quest);
 
+	// Who did a friend's stage that came live and still counts so here (0: nobody, or it isn't known).
+	[[nodiscard]] std::uint32_t LiveDoer(std::uint32_t a_quest, std::uint16_t a_stage);
+
 	// The player has started this quest: one of its objectives has been shown. (A quest can be
 	// running long before that: a new game already runs some side quests in the background.)
 	[[nodiscard]] bool PlayerStarted(const RE::TESQuest* a_quest);

@@ -152,6 +152,14 @@ namespace StoryRules
 		return (std::min)(Clock::duration{ std::chrono::milliseconds{ a_stage.waits * 100 } }, Clock::duration{ MAX_WAITS });
 	}
 
+	// How it stands with the doer of a stage that moves the players (StageMoves.h).
+	enum class DoersMove : std::uint8_t
+	{
+		kUnknown,  // they are on their way, or nothing was said: as the stage itself says
+		kRuns,     // their script goes on and hasn't moved them yet
+		kStayed,   // it ended without a move, or they left, loaded a save, or died and came back elsewhere
+	};
+
 	struct Situation
 	{
 		bool                           live = false;         // as the doer did it just now, not caught up
@@ -160,6 +168,7 @@ namespace StoryRules
 		Hold                           hold = Hold::kNone;
 		std::optional<Clock::duration> warned;               // since the last warning, of WARNING_COVERS
 		bool                           callsLeftOut = false; // the script's calls that move or bind the player can be left out here
+		DoersMove                      doer = DoersMove::kUnknown;
 	};
 
 	// Friends' stages that came live. One of a story that still waits to be set here stays so for as long as it waits, and says
@@ -233,6 +242,7 @@ namespace StoryRules
 		kWarn,        // say it, and judge again
 		kWaits,       // its quest waits
 		kHostileWaits,
+		kDoerWaits,   // the doer's own move is still to come
 		kMark,        // done without its script
 		kOwn,         // never set here
 	};
@@ -252,13 +262,20 @@ namespace StoryRules
 		if (a_stage.flags & StoryStage::kOnlyDoer) {
 			return Verdict::kMark;
 		}
+		const bool moves = (a_stage.flags & StoryStage::kMoves) != 0;
+		if (moves && a_now.live && a_now.doer == DoersMove::kRuns) {
+			return Verdict::kDoerWaits;  // however long: set now, it would take this player off alone
+		}
 		const bool together = a_now.live && a_now.nearDoer;
 		if ((a_stage.flags & StoryStage::kHostile) && a_now.factionNear && !together) {
 			return Verdict::kHostileWaits;
 		}
 		// what the host's game couldn't read may do any of it
 		const bool stays = !a_now.live && a_now.callsLeftOut;
-		if (a_stage.flags & StoryStage::kMoves) {
+		if (moves) {
+			if (a_now.doer == DoersMove::kStayed && a_now.callsLeftOut) {
+				return Verdict::kSetStaying;  // the rest of what it does, for the quest to go on, but nobody goes anywhere alone
+			}
 			if (stays) {
 				// Caught up: the story went on from there long ago, so its moves are history. Where the others are now is a key away.
 				return Verdict::kSetStaying;
