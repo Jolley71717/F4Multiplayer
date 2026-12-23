@@ -45,6 +45,16 @@ namespace OverRows
 		return {};
 	}
 
+	// Why a stage, or with none given the whole quest, can't be left to each player: a friend whose controls another stage took,
+	// set in their game from someone else's, gets them back by it. Empty: it can.
+	inline std::string_view NoOwn(StageRules::File a_file, std::uint32_t a_quest, std::optional<std::uint16_t> a_stage)
+	{
+		const auto file = static_cast<std::uint8_t>(a_file);
+		const bool gives = std::ranges::any_of(StageRules::LOCKS, [&](const StageRules::Lock& l) { return l.file == file && l.releaseQuest == a_quest && (a_stage ? l.releaseStage == *a_stage : l.quest != a_quest); }) ||
+		                   (a_stage && StageRules::HoldGiving(a_file, a_quest, *a_stage));
+		return gives ? "it gives the player back the controls another stage took" : std::string_view{};
+	}
+
 	// What a friend's game goes by for a stage: our rows with the file's over them.
 	struct Here
 	{

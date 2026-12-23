@@ -69,6 +69,9 @@ alone, for one.
   companion's own stage stay as they are. The log says which rule was left out and why.
 - `share` on a whole quest does nothing if it is shared already. One that isn't, like a faction's repeatable jobs, has no
   shared stages to lay a rule over, and the log says that.
+- `dont-share` or `own-choice` on a whole quest leaves it to each player: none of its stages is set in a friend's game, but for
+  one the file has a `share` for. A quest that gives back the controls another quest takes, as the Institute part of the main
+  story does, can't be left to each player, and neither can such a stage. The log says so.
 - What a file lays over a quest goes with the plugin the file is for when that plugin is in `sQuestModsLeftOut`.
 
 ## Picks a quest makes as it starts

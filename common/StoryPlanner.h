@@ -304,11 +304,25 @@ namespace StoryPlanner
 			std::ranges::sort(stages);
 			stages.erase(std::ranges::unique(stages).begin(), stages.end());
 			const auto file = over ? StageRules::FileOf(quest.plugin) : std::nullopt;
+			if (over && sharing && sharing->word != Word::kShare) {
+				if (const auto why = file ? OverRows::NoOwn(*file, quest.local, std::nullopt) : std::string_view{}; !why.empty()) {
+					note(std::format("{}: {} left out: {}", name, Said(*sharing, *rules.From(sharing)), why));
+				} else {
+					out.flags |= Protocol::StoryQuest::kOwn;
+					note(std::format("{} is each player's own by {}", name, Said(*sharing, *rules.From(sharing))));
+				}
+			}
 			std::size_t unlisted = 0;
 			for (const auto stage : stages) {
 				Protocol::StoryStage s;
 				s.stage = stage;
-				const auto counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
+				auto       counting = CoopRules::Counting(rules.rules, [&](const Rule& r) { return CoopRules::OnStage(r.part, stage); });
+				if (const auto* r = Of(counting, Group::kSharing); over && r && r->part.kind == PartKind::kAll) {
+					if (out.flags & Protocol::StoryQuest::kOwn) {
+						continue;  // set in nobody else's game, whatever else is said of it
+					}
+					std::erase(counting, r);  // shared already, or left out above: nothing to say of a stage, and it lifts nothing of our rows
+				}
 				const auto said = [&](const Rule& r) { return std::format("{} stage {}: {}", name, stage, Said(r, *rules.From(&r))); };
 				const auto* row = file ? StageRules::Find(*file, quest.local, stage) : nullptr;
 				if (over) {
@@ -321,6 +335,10 @@ namespace StoryPlanner
 						if (std::ranges::any_of(counting, [](const Rule* r) { return r->part.kind == PartKind::kStages; })) {  // a rule on the whole quest leaves it out unsaid
 							note(std::format("{} left out: {}", said(*counting.front()), why));
 						}
+						continue;
+					}
+					if (const auto why = share && !lifts && file ? OverRows::NoOwn(*file, quest.local, stage) : std::string_view{}; !why.empty()) {
+						note(std::format("{} left out: {}", said(*share), why));
 						continue;
 					}
 					if (row && (row->flags & (StageRules::kPays | StageRules::kStory))) {
@@ -485,7 +503,7 @@ namespace StoryPlanner
 				out.talks.resize(Protocol::MAX_STORY_TALKS);
 			}
 			if (over) {
-				if (out.stages.empty() && out.talks.empty() && !(out.flags & Protocol::StoryQuest::kAnyOrder)) {
+				if (out.stages.empty() && out.talks.empty() && !(out.flags & (Protocol::StoryQuest::kAnyOrder | Protocol::StoryQuest::kOwn))) {
 					continue;
 				}
 				auto& by = plan.laidBy[quest.form];

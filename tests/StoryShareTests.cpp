@@ -242,6 +242,38 @@ TEST("over rows: a mod's file is laid over our rows of a base game quest, stage 
 	const auto& by = plan.laidBy.at(0x0002074B);
 	CHECK(by.size() == 1 && by.contains("Big.esm"));
 
+	// The whole quest left to each player, but for one stage: no stage of it is set in a friend's game, listed or not.
+	const auto own = world("Big.esm", "Fallout4.esm:CZ * dont-share\nFallout4.esm:CZ 200 not-hostile\nFallout4.esm:CZ 10 share\n");
+	const auto ownIt = std::ranges::find(own.quests, 0x0002074Bu, &StoryQuest::quest);
+	REQUIRE(ownIt != own.quests.end());
+	CHECK((ownIt->flags & StoryQuest::kOwn) && ownIt->stages.size() == 1 && At(*ownIt, 10));
+	CHECK(Noted(own, "CZ is each player's own"));
+	const StoryRules::Situation      here{};
+	const std::vector<std::uint16_t> unlisted{ 200, 240, 999 };
+	for (const auto stage : unlisted) {
+		const auto care = StoryRules::CareOf(*ownIt, stage);
+		REQUIRE(care.has_value());
+		CHECK(StoryRules::Judge(*care, here) == StoryRules::Verdict::kOwn);
+	}
+	CHECK(!(StoryRules::CareOf(*ownIt, 10)->flags & StoryStage::kOwnChoice));
+	const auto alone = world("Big.esm", "Fallout4.esm:CZ * own-choice\n");
+	CHECK(alone.quests.size() == 2);  // with nothing else said of it
+	CHECK(world("Big.esm", "Fallout4.esm:CZ * share\n").quests.size() == 1);  // shared already
+	// One that gives back the controls another quest takes stays shared, whoever's game made the plan.
+	CHECK(!OverRows::NoOwn(StageRules::File::kFallout4, 0x0B1752, std::nullopt).empty());
+	CHECK(!OverRows::NoOwn(StageRules::File::kFallout4, 0x0B1752, std::uint16_t{ 1200 }).empty());
+	CHECK(OverRows::NoOwn(StageRules::File::kFallout4, 0x0B26BC, std::nullopt).empty());
+	StoryQuest gives{ 1, 0, 1, 0x000B1752 };
+	gives.flags = StoryQuest::kOverRows | StoryQuest::kOwn;
+	StoryStage kept1200;
+	kept1200.stage = 1200;
+	kept1200.flags = StoryStage::kOwnChoice;
+	gives.stages.push_back(kept1200);
+	StoryBook checks;
+	CHECK(checks.Take(gives, "Fallout4.esm", true) == StoryBook::Took::kYes);
+	REQUIRE(checks.Quests().size() == 1);
+	CHECK(!(checks.Quests().front().flags & StoryQuest::kOwn) && checks.Quests().front().stages.empty());
+
 	using StageRules::File;
 	CHECK(!StageRules::HostileRows(File::kFallout4, 0x02074B, 200, none).empty());
 	const auto calm = OverRows::For(File::kFallout4, 0x02074B, 200, none, *it);

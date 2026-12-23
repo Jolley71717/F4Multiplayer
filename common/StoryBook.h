@@ -55,7 +55,13 @@ private:
 		auto       quest = a_quest;
 		const auto file = StageRules::FileOf(a_plugin);
 		if (file && (quest.flags & Protocol::StoryQuest::kOverRows) != 0) {
-			std::erase_if(quest.stages, [&](const Protocol::StoryStage& s) { return !OverRows::Refuses(*file, quest.quest & 0xFFFFFF, s.stage, true).empty(); });
+			const auto local = quest.quest & 0xFFFFFF;
+			std::erase_if(quest.stages, [&](const Protocol::StoryStage& s) {
+				return !OverRows::Refuses(*file, local, s.stage, true).empty() || ((s.flags & Protocol::StoryStage::kOwnChoice) != 0 && !OverRows::NoOwn(*file, local, s.stage).empty());
+			});
+			if (!OverRows::NoOwn(*file, local, std::nullopt).empty()) {
+				quest.flags &= static_cast<std::uint8_t>(~Protocol::StoryQuest::kOwn);
+			}
 		}
 		return quest;
 	}

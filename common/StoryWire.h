@@ -79,7 +79,8 @@ namespace Protocol
 		// Shared without a plan (the base game's, an official add-on's): only the stages, scenes and lines a mod's rules file
 		// speaks of, laid over our own rows (game/OverRows.h)
 		static constexpr std::uint8_t kOverRows = 8;
-		static constexpr std::uint8_t kAll = 15;
+		static constexpr std::uint8_t kOwn = 16;  // of one with kOverRows: no stage is set from another's game but those listed
+		static constexpr std::uint8_t kAll = 31;
 
 		std::uint32_t           plan = 0;
 		std::uint16_t           index = 0;

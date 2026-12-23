@@ -6377,12 +6377,12 @@ void Server::Run()
 			const auto who = a_player.local ? std::string{ "the host" } : std::format("player {}", a_player.id);
 			log(quest->count == 0 ? std::format("server: {} shares no quest mods' stories", who) : std::format("server: {} shares {} quest(s) of other plugins", who, quest->count));
 		}
-		if (const auto* taken = quest->IsEnd() ? nullptr : stories.Find(quest->quest); taken && taken->stages.size() != quest->stages.size()) {
+		// As the book took it, which leaves out what no rules file may change.
+		const auto* taken = quest->IsEnd() ? nullptr : stories.Find(quest->quest);
+		if (taken && taken->stages.size() != quest->stages.size()) {
 			log(std::format("server: {} stage(s) of {:08X} in the plan are none a rules file may change, and are left out of it", quest->stages.size() - taken->stages.size(), quest->quest));
-			broadcast(Protocol::Encode(*taken, Protocol::MessageType::kStoryPlan), true, a_player.key);
-		} else {
-			broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
 		}
+		broadcast(Protocol::Encode(taken ? *taken : *quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
 		if (quest->IsEnd() && quest->count != 0) {
 			turnStories();
 			takeUpStoryStages();

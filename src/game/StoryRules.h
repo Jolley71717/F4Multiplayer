@@ -208,6 +208,12 @@ namespace StoryRules
 				add(s, false);
 			}
 		}
+		if ((a_quest.flags & Protocol::StoryQuest::kOwn) != 0 && !std::ranges::binary_search(a_quest.stages, a_stage, {}, &StoryStage::stage)) {
+			if (!care) {
+				care = StoryStage{ .stage = a_stage };
+			}
+			care->flags |= StoryStage::kOwnChoice;
+		}
 		return care;
 	}
 
