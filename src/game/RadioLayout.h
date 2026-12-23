@@ -1,0 +1,146 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// The game's radio as it lies in memory (1.11.240), which CommonLibF4 doesn't have, and the calls into it. Read in the game's
+// code: a transmitter is made by +BDCAE0 (ID 2227696), a sound by +BE2190 (2227743). A station is a transmitter (a placed
+// reference) and plays one sound per scene; every radio that hears it, the Pip-Boy's among them, is a receiver with its own
+// copy of that sound. All on the main thread.
+namespace RadioLayout
+{
+	constexpr auto RADIO_ACTION = RE::SCENE_ACTION_TYPE::kRadio;
+
+	// A receiver's copy of what a station plays.
+	struct Handles
+	{
+		RE::BSSoundHandle voice;       // 00 a DJ's line
+		RE::BSSoundHandle descriptor;  // 08 a song
+	};
+	static_assert(sizeof(Handles) == 0x10);
+
+	struct Sound
+	{
+		RE::BSTHashMap<std::uint32_t, Handles> receivers;     // 00 by the receiver's handle; empty: nothing plays, whatever the rest says
+		std::uint32_t                          master;        // 30 a receiver's handle; it can have left the map
+		std::uint32_t                          descriptorID;  // 34
+		float                                  remaining;     // 38
+		bool                                   starting;      // 3C asked for and not yet seen playing: no position yet
+	};
+	static_assert(sizeof(Sound) == 0x40);
+	static_assert(offsetof(Sound, master) == 0x30);
+	static_assert(offsetof(Sound, starting) == 0x3C);
+
+	struct Transmitter
+	{
+		RE::BSTHashMap<std::uint32_t, Sound*> sounds;      // 00 by the scene's form ID
+		std::uint32_t                         ref;         // 30
+		std::uint32_t                         source;      // 34 the transmitter it repeats
+		float                                 frequency;   // 38
+		std::int16_t                          holders;     // 3C
+		bool                                  discovered;  // 3E
+	};
+	static_assert(sizeof(Transmitter) == 0x40);
+	static_assert(offsetof(Transmitter, frequency) == 0x38);
+
+	using Transmitters = RE::BSTHashMap<std::uint32_t, Transmitter*>;  // by the reference's handle
+	static_assert(sizeof(Transmitters) == 0x30);
+
+	inline Transmitters* AllTransmitters()
+	{
+		static REL::Relocation<Transmitters*> map{ REL::ID(2664038) };  // +2F31458
+		return map.get();
+	}
+
+	// The game takes it for writing every frame: held shortly, and never around a call that writes (PlaySound).
+	inline RE::BSReadWriteLock& Lock()
+	{
+		static REL::Relocation<RE::BSReadWriteLock*> lock{ REL::ID(2697748) };  // +32A1408
+		return *lock;
+	}
+
+	// The copies of what a scene plays on a transmitter, the one the engine goes by first: the master's, else the first there
+	// is (+BE2CE0, 2227755). None while nothing plays or the sound has not begun.
+	struct Copy
+	{
+		std::uint32_t receiver = 0;
+		Handles       handles;
+	};
+
+	inline std::vector<Copy> CopiesOf(std::uint32_t a_scene, RE::TESObjectREFR* a_transmitter)
+	{
+		std::vector<Copy> copies;
+		const auto        handle = a_transmitter->GetHandle().get_handle();
+		RE::BSAutoReadLock l{ Lock() };
+		const auto&       transmitters = *AllTransmitters();
+		const auto        transmitter = transmitters.find(handle);
+		if (transmitter == transmitters.end() || !transmitter->second) {
+			return copies;
+		}
+		const auto& sounds = transmitter->second->sounds;
+		const auto  sound = sounds.find(a_scene);
+		if (sound == sounds.end() || !sound->second || sound->second->starting) {
+			return copies;
+		}
+		for (const auto& [receiver, handles] : sound->second->receivers) {
+			const bool master = receiver == sound->second->master;
+			copies.insert(master ? copies.begin() : copies.end(), Copy{ receiver, handles });
+		}
+		return copies;
+	}
+
+	// The line spoken on a reference, a transmitter's DJ line among them: its dialogue item (extra data 0x71; CommonLibF4 has no
+	// class for it). There only while this game hears the line. Its sound handle is a copy of the first listener's and dies with
+	// that one: a line's place is asked of the receivers' own (CopiesOf).
+	struct SayToTopicInfo : RE::BSExtraData
+	{
+		std::byte         unk18[0x8];  // 18
+		RE::DialogueItem* item;        // 20
+		std::byte         unk28[0x8];  // 28
+		RE::BSSoundHandle sound;       // 30
+	};
+	static_assert(static_cast<std::uint32_t>(RE::EXTRA_DATA_TYPE::kSayToTopicInfo) == 0x71);
+	static_assert(offsetof(SayToTopicInfo, item) == 0x20);
+	static_assert(offsetof(SayToTopicInfo, sound) == 0x30);
+
+	inline RE::DialogueItem* LineOn(RE::TESObjectREFR* a_ref)
+	{
+		const auto extra = a_ref->extraList ? a_ref->extraList->GetByType(RE::EXTRA_DATA_TYPE::kSayToTopicInfo) : nullptr;
+		return extra ? static_cast<SayToTopicInfo*>(extra)->item : nullptr;
+	}
+
+	// Starts a sound for every receiver that listens, partway in when a_left (seconds) is less than its length; what the scene
+	// played there fades out. The form ID of what plays, or -1.
+	inline std::uint32_t PlaySound(std::uint32_t a_scene, RE::TESObjectREFR* a_transmitter, RE::BGSSoundDescriptorForm* a_sound, float a_left)
+	{
+		using Fn = std::uint32_t(std::uint32_t, RE::TESObjectREFR*, RE::BGSSoundDescriptorForm*, float);
+		static REL::Relocation<Fn> fn{ REL::ID(2227676) };  // +BDB190
+		return fn(a_scene, a_transmitter, a_sound, a_left);
+	}
+
+	inline bool IsAnyoneListening(RE::TESObjectREFR* a_transmitter)
+	{
+		static REL::Relocation<bool(RE::TESObjectREFR*)> fn{ REL::ID(2227679) };  // +BDBA50
+		return fn(a_transmitter);
+	}
+
+	inline void GetState(std::uint32_t a_scene, RE::TESObjectREFR* a_transmitter, bool* a_playing, bool* a_paused)
+	{
+		static REL::Relocation<void(std::uint32_t, RE::TESObjectREFR*, bool*, bool*)> fn{ REL::ID(2227681) };  // +BDBE30
+		fn(a_scene, a_transmitter, a_playing, a_paused);
+	}
+
+	// Where a sound is, in milliseconds; 0 for a handle that plays nothing.
+	inline std::uint32_t PositionMs(RE::BSSoundHandle& a_handle)
+	{
+		static REL::Relocation<std::uint32_t(RE::BSSoundHandle*)> fn{ REL::ID(2267069) };  // +162E500
+		return fn(&a_handle);
+	}
+
+	inline void SeekMs(RE::BSSoundHandle& a_handle, std::uint32_t a_to)
+	{
+		static REL::Relocation<void(RE::BSSoundHandle*, std::uint32_t)> fn{ REL::ID(2267068) };  // +162E4C0
+		fn(&a_handle, a_to);
+	}
+}

@@ -93,6 +93,7 @@
 #include "game/QuestSync.h"
 #include "game/QuestStart.h"
 #include "game/RadiantSync.h"
+#include "game/Radio.h"
 #include "game/Party.h"
 #include "game/Voice.h"
 #include "game/WeaponFire.h"
@@ -6579,6 +6580,7 @@ namespace DevCommands
 			Entry{ "muzzle", Muzzle },
 			Entry{ "playsound", PlaySoundCmd },
 			Entry{ "sounds", Sounds },
+			Entry{ "radio", [](std::string_view a_args) { return Radio::Command(a_args); } },
 			Entry{ "gs", GameSettings },
 			Entry{ "graph", Graph },
 			Entry{ "anim", Anim },
@@ -6649,6 +6651,7 @@ namespace DevCommands
 		VirtualPad::Frame();
 		FriendBot::Frame();
 		ScriptPingFrame();
+		Radio::DevFrame();
 		if (!turn.active) {
 			return;
 		}

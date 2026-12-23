@@ -106,6 +106,15 @@ game's own code can:
 - **Make things happen:** `say <npc> <topic>` makes an NPC speak, and `playsound <sound>` plays a
   sound. `sounds` lists the sounds playing and what each follows (PLAYER: heard wherever you go). `weapsound <actor>` shows which gunshot an actor's weapon uses, and `gs <name>` reads game
   settings such as the difficulty damage multipliers.
+- **Measure the radio:** `radio` says what each station heard here plays and where in it the sound is: the station's
+  transmitter, its scene and phase, the sound of a song (`now=`) or the DJ's line (`info=`, `response=`, `voiceType=`, `voice=`),
+  `position=` and `length=` from the sound itself in seconds, `remaining=` by the game's own timer, and every radio's own place
+  in it (`copies=<receiver's handle>@<seconds>`). `clock=` is the PC's clock to hold them against. `radio all` adds the stations
+  nobody hears. `radio on|off` is the Pip-Boy's. `radio play <soundHex> <secondsLeft>` puts another song into the running one's place,
+  begun partway, and `radio seek <seconds>` moves the running one (`seekall`: every radio's copy, not only the one the game goes
+  by). Both act only on a station that is heard and plays a song right now, name it last when there are more, and never start,
+  stop or move a scene. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
+  included, and the count of each scene's changes at the end. `tools/rig/repro/radio-measure.sh` takes the readings with them.
 
 The full list is the `COMMANDS` table at the bottom of `src/DevCommands.cpp`. DESIGN.md also
 describes each one.
