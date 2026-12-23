@@ -57,6 +57,13 @@ copy() {
 }
 # more health for an NPC, in both games as its reports are shares of the maximum: tough <who runs it> <its ref> <ref of the copy>
 tough() { dc "$1" "console $2.modav health 3000" >/dev/null; dc "$(other_game "$1")" "console $3.modav health 3000" >/dev/null; dc "$1" "console $2.restoreav health 10000" >/dev/null; }
+# shut_inspection <who> <what>: the game shows a special weapon just got in its inspection (ExamineMenu), which keeps every click
+# until it is shut (rig, 2026-12-22: 0 attacks in 12 clicks)
+shut_inspection() {
+	local w=$1
+	_shut() { ! dc "$w" menus | grep -oE "open=[^ ]*" | grep -q "ExamineMenu" || { dc "$w" "menu ExamineMenu hide" >/dev/null; return 1; }; }
+	sleep 2; wait_for 15 _shut || verdict VOID "the $w's inspection of $2 stays open: $(dc "$w" menus | cut -c1-200)"
+}
 # sledge <who>: a Wounding super sledge in that player's hand, and its mod on the one their stand-in holds in the other's game
 sledge() {
 	local w=$1 o p; o=$(other_game "$1"); p=$2
@@ -67,6 +74,7 @@ sledge() {
 	wait_for 10 _lies || verdict VOID "no super sledge beside the $w's player after placeatme: $(dc "$w" 'refs 43 400' | cut -c1-200)"
 	dc "$w" "console $SLEDGE_REF.attachmod $WOUNDING" >/dev/null; sleep 1; dc "$w" "activate $SLEDGE_REF" >/dev/null
 	wait_for 10 _has || verdict VOID "the $w's sledge has no Wounding mod: $(dc "$w" "itemmods $SLEDGE" | cut -c1-200)"
+	shut_inspection "$w" "the sledge"
 	dc "$w" "console player.equipitem $SLEDGE" >/dev/null
 	wait_for 20 _held || verdict VOID "the $w's stand-in $p does not hold the Wounding sledge in the $o's game: $(dc "$o" "equipped $p" | cut -c1-300)"
 }
@@ -116,11 +124,16 @@ fi
 
 if wants us; then
 	G=${GH[0]}; [ ${#GH[@]} -lt 2 ] || gone host "${GH[@]:1}"
-	rmark vm step; R0=$(refused vm); L0=$(landed vm); T0=$(n_of vm taken)
 	dc vm 'console player.modav health 3000' >/dev/null; on_end dc vm 'console player.modav health -3000'
 	dc vm 'console player.restoreav health 10000' >/dev/null; dc vm 'god off' >/dev/null
 	h0=$(hp_of vm 00000014)
-	dc host "console $G.stopcombat" >/dev/null; dc host "console $G.moveto $VM_IN_HOST" >/dev/null; sleep 1; dc host "console $G.startcombat $VM_IN_HOST" >/dev/null
+	place host -79180 89600 7800 270; sleep 3   # a thousand units off, out of its reach: only the VM's player is there to hit
+	dc host "console $G.stopcombat" >/dev/null; dc host "console $G.moveto $VM_IN_HOST" >/dev/null
+	# counted from when nothing is refused any more: until here the ghoul fought the host's player, whose stand-in rightly takes none (rig, 2026-12-22)
+	_quiet() { local q; q=$(refused vm); sleep 3; [ "$(refused vm)" = "$q" ]; }
+	wait_for 30 _quiet || verdict VOID "the ghoul $G still fights somebody else: the VM's game goes on refusing its effects"
+	rmark vm step; R0=$(refused vm); L0=$(landed vm); T0=$(n_of vm taken)
+	dc host "console $G.startcombat $VM_IN_HOST" >/dev/null
 	say "us: the ghoul $G moved to the VM's stand-in in the host's game and told to fight it; the VM's player out of god mode with 3000 more health (console)"
 	_landed() { [ "$(landed vm)" -gt "$L0" ]; }
 	wait_for "$FIGHT" _landed; sleep 6
@@ -130,15 +143,20 @@ if wants us; then
 	[ "$l" -gt 0 ] || [ "$r" -gt 0 ] || [ "$hits" -gt 0 ] || verdict VOID "the ghoul never hit the VM's player in $FIGHT s"
 	{ [ "$l" -gt 0 ] && [ "$r" = 0 ]; } || bad "us: a ghoul of the host's no longer irradiates the VM's player ($l landed, $r refused)"
 	gone host "$G"
+	place host -80560 89240 7790 45; sleep 3
 elif [ ${#GH[@]} -gt 0 ]; then gone host "${GH[@]}"; fi
 
 if wants swing; then
 	sledge vm "$VM_IN_HOST"; dc vm 'draw on' >/dev/null; on_end dc vm 'draw off'
 	place vm -80490 89310 7790 225; sleep 4   # 99 units off, face to face
+	# can the VM's player swing at all? net status shots= counts its attacks (its animation graph's): none counted is the rig's input, not a miss
+	sw() { say "swing: $1: the VM: shots=$(n_of vm shots) | $(dc vm focus | cut -c1-220) | $(dc vm menus | cut -c1-160) | $(dc vm crosshair | cut -c1-120) | $(dc vm pos | cut -c1-200)"; }
+	dc vm focus >/dev/null; sleep 1; sw before; shots0=$(n_of vm shots)
 	dc host 'god off' >/dev/null; sleep 1; h0=$(hp_of host 00000014); rmark host step; R0=$(refused host); L0=$(landed host)
 	say "swing: the VM's player beside the host's with a Wounding super sledge (console placeatme, attachmod, setpos), the host's out of god mode; real clicks"
 	_reached() { [ "$(rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon $SLEDGE,")" -gt 0 ]; }
-	for i in $(seq 1 12); do dc vm "turnto $HOST_IN_VM 300 aim" >/dev/null; sleep 0.4; dc vm 'click 80' >/dev/null; sleep 1.2; done
+	for i in $(seq 1 12); do dc vm "turnto $HOST_IN_VM 300 aim" >/dev/null; sleep 0.4; dc vm focus >/dev/null; dc vm 'click 80' >/dev/null; sleep 1.2; [ "$i" != 6 ] || sw "after 6 clicks"; done
+	sw "after 12 clicks"; [ "$(n_of vm shots)" -gt "$shots0" ] || verdict VOID "the VM's player never attacked in 12 clicks: $(dc vm menus | cut -c1-200)"; say "swing: $(( $(n_of vm shots) - shots0 )) attack(s) of the VM's player counted for 12 clicks; the stand-in in the host's game: $(dc host "anim $VM_IN_HOST" | cut -c1-240)"
 	sleep 4; h1=$(hp_of host 00000014); dc host 'god on' >/dev/null
 	_reached || verdict VOID "none of 12 swings reached the host's player: $(rsince host step | grep -E 'our player was hit' | tail -2 | cut -c1-160)"
 	s=$(rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon $SLEDGE,"); e=$(rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon 00000000,")
@@ -157,20 +175,24 @@ if wants freeze; then
 	[ $# = 3 ] || verdict VOID "no place for the raider's copy $F_IN_VM in the VM's game"
 	place vm "$(awk -v v="$1" 'BEGIN { print v - 200 }')" "$2" "$(awk -v v="$3" 'BEGIN { print v + 10 }')" 90; sleep 3
 	dc vm "console player.additem $CRYO 1" >/dev/null; dc vm "console player.additem $CRYO_AMMO 300" >/dev/null; sleep 1
-	dc vm "console player.equipitem $CRYO" >/dev/null; sleep 3; dc vm 'draw on' >/dev/null; sleep 2; on_end dc vm 'draw off'
-	rmark host step; L0=$(landed host); most=0
+	shut_inspection vm "the Cryolator"; dc vm "console player.equipitem $CRYO" >/dev/null; sleep 3; dc vm 'draw on' >/dev/null; sleep 2; on_end dc vm 'draw off'
+	dc vm focus >/dev/null; shots0=$(n_of vm shots); rmark host step; L0=$(landed host); most=0
 	say "freeze: a raider of the host's, $F, held still (setrestrained), the VM's player 200 units off with a Cryolator (console additem, setpos); real clicks held 1.5 s"
 	for i in 1 2 3 4 5 6; do
 		dc vm "turnto $F_IN_VM 300 aim" >/dev/null; sleep 0.4; dc vm 'click 1500' >/dev/null; sleep 1.8
 		v=$(dc host "av $F $FREEZE_AV" | grep -oE -- '-?[0-9]+' | tail -1); is_int "$v" && [ "$v" -gt "$most" ] && most=$v
 	done
+	shots=$(($(n_of vm shots) - shots0)); say "freeze: $shots attack(s) of the VM's player counted for 6 clicks; its hands: $(dc vm "equipped 14" | cut -c1-200); $(dc vm menus | cut -c1-140); $(dc vm crosshair | cut -c1-100)"
 	hits=$(rsince host step | grep -cE "puppet [0-9A-F]+ hit actor $F "); l=$(($(landed host) - L0)); lost=$(rsince host step | grep -cE "effect 0018C354 .* on $F .*refused")
-	sleep 8; hh=$(hp_of host "$F"); hv=$(hp_of vm "$F_IN_VM")
+	sleep 8
+	# the settlement shoots at the raider meanwhile, and a report of that is up to a second old: the two agree at some moment when nothing is lost
+	_same() { hh=$(hp_of host "$F"); hv=$(hp_of vm "$F_IN_VM"); awk -v a="$hh" -v b="$hv" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a != "" && b != "" && d <= 1) }'; }
+	wait_for 15 _same; same=$?
 	say "freeze: the raider's freeze value reached $most in the host's game, $l effect(s) landed there; its health is $hh in the host's game and $hv in the VM's"
 	effects host
 	[ "$l" -gt 0 ] || [ "$most" -gt 0 ] || [ "$hits" -gt 0 ] || verdict VOID "the VM's spray never reached the raider in the host's game"
 	{ [ "$most" -gt 0 ] && [ "$lost" = 0 ]; } || bad "freeze: a friend's Cryolator no longer freezes a raider of the host's (value $most, $lost refused)"
-	awk -v a="$hh" -v b="$hv" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a != "" && b != "" && d <= 35) }' || bad "freeze: the raider's health differs between the games ($hh and $hv)"
+	[ "$same" = 0 ] || bad "freeze: the raider's health differs between the games ($hh and $hv)"
 	gone host "$F"
 fi
 
