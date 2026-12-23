@@ -97,7 +97,11 @@ vm_reach_once() {
 	touch "$st"; vm_reach >&2; i=$?; rmdir "$lk"; return $i
 }
 # place <who> <x> <y> <z> <angle>: console placement (allowed by the rig rules when said; never used to stand in for movement)
-place() { local w=$1; dc "$w" "console player.setpos x $2" >/dev/null; dc "$w" "console player.setpos y $3" >/dev/null; dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null; }
+# A far jump goes one axis at a time, each given its load: a second jump sent while the first one's cells still loaded crashed the
+# game on its own grass thread (AddCellGrass, +33AC17, 2026-12-23), and a y let in just before that load set the old x again
+place() { local w=$1 p; p=$(dc "$w" pos); dc "$w" "console player.setpos x $2" >/dev/null; _place_load "$w" "$p" x "$2"; dc "$w" "console player.setpos y $3" >/dev/null; _place_load "$w" "$p" y "$3"; dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null; }
+# _place_load <who> <pos before> <axis> <to>: after a jump of two cells or more along that axis, the wait for its load
+_place_load() { [ "$(awk -v a="$(grep -oE "(^| )$3=[-0-9.]+" <<<"$2" | head -1 | sed 's/.*=//')" -v b="$4" 'BEGIN { d = a - b; if (d < 0) d = -d; print (a == "" || d >= 8192) }')" = 1 ] || return 0; sleep 10; wait_ingame "$1" 30; }
 # alive: both games answer `status`; a loading screen can outlast one call. Prints "host=ingame=true vm=ingame=true".
 alive() { local t h v; for t in 1 2 3 4; do h=$(host status | grep -o 'ingame=[a-z]*'); v=$(vm status | grep -o 'ingame=[a-z]*'); [ -n "$h" ] && [ -n "$v" ] && break; sleep 5; done; echo "host=${h:-DOWN} vm=${v:-DOWN}"; }
 # wait_ingame <who> [tries]: until that game says ingame=true (2 s apart)
