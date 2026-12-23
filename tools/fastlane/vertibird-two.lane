@@ -35,4 +35,5 @@ expect reply 'sit=3 .*in=$OWN .*attached=1.* worst=[01]\.[0-9]' -- they sit in t
 dev rideseat $ONE
 expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- and the first in theirs
 expect game count 'Rides: $TWO is out of p-Attach' == 1 -- they changed over once
+expect game none 'Rides: .* and not on its seat yet' -- nobody was drawn before they were on their seat
 expect game none 'Rides: player [0-9]+ rides a bird we have none of' -- nobody was left without a bird

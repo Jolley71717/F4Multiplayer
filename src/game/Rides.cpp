@@ -194,6 +194,21 @@ namespace Rides
 			return fix(a_rider, a_bird, a_node, &at, false);
 		}
 
+		// The engine updates its actors in jobs, one each, all at once: +DB9C00 (ID 2234149) moves and animates one, then +DB9CA0
+		// (ID 2234150) updates its 3D (+C68610, ID 2229778, to +CA9500, ID 2230447), and with it the controller above, which reads the
+		// seat's node where the bird's own job has left it. So a rider has to come after its bird. The engine sees to that as it
+		// queues the jobs (+DB2BA0, ID 2234076, by +DBCE90, ID 2234200): an actor with an interaction with a mount, or whose process has
+		// a follow target, goes into a second lot, begun when the first is through. One fixed to the node has no interaction,
+		// and stood where the bird was a frame ago whenever its job was the quicker one. So it follows the bird, which its AI, off
+		// as it is, makes nothing of.
+		void Follow(RE::Actor* a_rider, RE::Actor* a_bird)
+		{
+			const auto process = a_rider->currentProcess;
+			if (process) {
+				process->followTarget = a_bird ? static_cast<RE::TESObjectREFR*>(a_bird)->GetHandle() : RE::ObjectRefHandle{};
+			}
+		}
+
 		// ---- a rider we seated ---------------------------------------------------------------------------------------
 
 		RideRules::SeatBook book;
@@ -237,6 +252,12 @@ namespace Rides
 					unfix(rider);
 				}
 			}
+
+			void Carry(bool a_carry)
+			{
+				Follow(rider, a_carry ? bird : nullptr);
+				Puppets::Carry(rider, a_carry);
+			}
 		};
 
 		How Sit(RE::Actor* a_rider, RE::Actor* a_bird, Seat a_seat, bool a_engine, bool a_fixed)
@@ -274,11 +295,17 @@ namespace Rides
 			const auto bird = SaveGuard::LookUp<RE::Actor>(a_entry.bird.id);
 			const auto node = SeatNode(bird, a_entry.seat);
 			const auto root = a_rider->Get3D();
-			if (!node || !root || WhoIs(bird) != a_entry.bird) {
+			const bool  known = node && root && WhoIs(bird) == a_entry.bird;
+			const float gap = known ? root->world.translate.GetDistance(node->world.translate) : 0.0f;
+			if (RideRules::Settle(a_entry, known ? std::optional{ gap } : std::nullopt)) {
+				REX::INFO("Rides: {:08X} is drawn in {} of {:08X}: {} frames after it was seated, {:.1f} off at first{}", a_entry.who.id, RideRules::InfoOf(a_entry.seat)->node, a_entry.bird.id, a_entry.waited, a_entry.first,
+					a_entry.waited >= RideRules::SETTLE_FRAMES ? ", and not on its seat yet" : "");
+			}
+			if (!known || !a_entry.settled) {
 				return;
 			}
 			const auto& at = node->world.translate;
-			a_entry.gap.Add(root->world.translate.GetDistance(at));
+			a_entry.gap.Add(gap);
 			if (a_entry.gap.frames > 1) {
 				a_entry.longest = std::max(a_entry.longest, at.GetDistance({ a_entry.at[0], a_entry.at[1], a_entry.at[2] }));
 			}
@@ -543,15 +570,22 @@ namespace Rides
 		switch (RideRules::Choose(facts)) {
 		case RideRules::Act::kLeave:
 			Out(a_standIn);
+			if (facts.rides) {
+				Show(a_standIn, false);  // between two seats it is nowhere
+			}
 			return facts.rides;
 		case RideRules::Act::kKeep:
 			it->second.tries.Sits(now);
+			if (held->how == How::kFixed) {
+				Follow(a_standIn, bird);  // whatever its AI had for it since
+			}
+			Show(a_standIn, held->settled);
 			return true;
 		case RideRules::Act::kSeat:
 			{
 				auto& entry = it->second;
 				entry.tries.Tried(now);
-				Show(a_standIn, true);
+				Show(a_standIn, false);  // drawn once it is on the seat (RideRules::Settle)
 				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_armor), true);
 				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), RideRules::NameOf(picked.bird), who.id, HowText(how)));
 				return true;

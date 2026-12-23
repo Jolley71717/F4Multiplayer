@@ -42,4 +42,5 @@ wait 3
 dev mouse 400 0
 wait 3
 dev key 56 100 -- and back
+expect game none 'Rides: .* and not on its seat yet' -- nobody was drawn before they were on their seat
 expect game none 'Rides: player [0-9]+ rides a bird with no seat free' -- nobody was left out

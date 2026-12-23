@@ -310,8 +310,31 @@ namespace RideRules
 		bool          given = false;  // the seat's keyword is ours to take back
 		Gap           gap;
 		float         longest = 0.0f;  // the longest step its seat was drawn going in one frame
+		bool          settled = false;  // on its seat since it was given it, so drawn (Settle)
+		int           waited = 0;       // the frames before that
+		float         first = 0.0f;     // how far off it was in the first of them that had a node
 		std::array<float, 3> at{};  // where the seat was drawn last
 	};
+
+	// Seated, a rider still has the place it had before for a frame or more: the node of a seat nobody sat in yet is hung from the
+	// model by a queued task, and has a place of its own only with the bird's next update. In a bird in flight that is hundreds of units
+	// off. So it is not drawn, and its gap not counted, until it was once on its seat, or SETTLE_FRAMES went by.
+	inline constexpr int SETTLE_FRAMES = 30;
+
+	// Once a frame, with how far it is from its seat (none: the seat has no node yet). True in the frame it settles.
+	constexpr bool Settle(Rider& a_rider, std::optional<float> a_gap)
+	{
+		if (a_rider.settled) {
+			return false;
+		}
+		if (a_gap && *a_gap <= Gap::OFF) {
+			a_rider.settled = true;
+			return true;
+		}
+		a_rider.first = a_gap && a_rider.first == 0.0f ? *a_gap : a_rider.first;
+		a_rider.settled = ++a_rider.waited >= SETTLE_FRAMES;
+		return a_rider.settled;
+	}
 
 	// Someone of the game's own has come to the seat it only stands in: it makes room. a_free: the engine's word for the seat, which
 	// does not count one that stands there by the controller alone.
@@ -363,6 +386,7 @@ namespace RideRules
 	//   void Rest(bool)      its character controller stays out of it
 	//   bool Fix()           the engine's controller alone, on the seat's node
 	//   void Unfix()
+	//   void Carry(bool)     fixed, it is updated after its bird, as the engine does with its own passengers
 	class SeatBook
 	{
 	public:
@@ -383,6 +407,7 @@ namespace RideRules
 			if (entry.how == How::kNot && a_fixed) {
 				a_body.Rest(true);
 				if (a_body.Fix()) {
+					a_body.Carry(true);
 					entry.how = How::kFixed;
 				} else {
 					a_body.Rest(false);
@@ -409,6 +434,7 @@ namespace RideRules
 			if (entry.how == How::kEngine) {
 				a_body.LeaveEngine();
 			} else {
+				a_body.Carry(false);
 				a_body.Unfix();
 				a_body.Rest(false);
 			}

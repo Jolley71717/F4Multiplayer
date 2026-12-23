@@ -5144,6 +5144,10 @@ How the game does it (1.11.240, read from its code):
   ID 2202729). As the scene graph updates it takes the seat node's place and sets the rider's 3D and its reference there
   (+569050, ID 2202735). No AI, no physics and no network is in it. The rider's character controller is told to rest
   meanwhile (+1898050, ID 2278226).
+- **Who is updated first.** Each actor has a job that moves and animates it (+DB9C00, ID 2234149) and one that updates its 3D
+  (+DB9CA0, ID 2234150, by +CA9500, ID 2230447), and those of different actors run at once. A rider updated before its bird takes the seat's place of
+  the frame before. So the engine queues riders in a second lot, begun when the first is through (+DB2BA0, ID 2234076). In it go
+  actors with an interaction with a mount and actors whose process has a follow target (+DBCE90, ID 2234200).
 - **Boarding and getting off.** A bird can be boarded when it is alive, its fly state is 0 or 5 (on the ground), the seat is
   free and the rider is in range (+CDCED0, ID 2231236). "On a flying mount" is every other fly state (+CA2CB0, ID 2230349),
   and in it a rider can't act. E goes to whatever reference the crosshair is on (+DDF390, ID 2234876), which has to be the
@@ -5188,6 +5192,11 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
 - **Tries.** Five seatings that do not take in one bird. Another bird gets its own five.
 - **Held.** Seated, nothing of ours places the stand-in. When the engine's way in refuses, the controller alone holds it on the
   node in its standing pose. With no bird or no seat it is not drawn, never left walking in the air.
+- **In step with the bird.** One held by the controller alone has no interaction, so it was up to a frame's flight (29 units) behind in a
+  third of the frames. It has the bird as its follow target now, which puts it in the engine's second lot. The engine's movement call would
+  also put its reference where its character controller is, so for it that is the other way round, as the engine has it for sitters.
+- **Drawn once seated.** The first frame after a seating can still have the stand-in where it was before, 214 units off in a bird
+  in flight. It is drawn from the frame it is on its seat, or after 30 frames, and measured from then on (`RideRules::Settle`).
 - **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's
   form ID again. A seating that does not take gives back the hold, the keyword and the rested controller at once, as getting out does.
 - **One bird, not two.** A friend's bird gets no copy beside the one our player rides that stands for it, nor within 1772 units

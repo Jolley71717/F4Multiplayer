@@ -249,6 +249,7 @@ namespace Puppets
 			std::uint32_t                         resyncsTaken = 0;  // of those, taken: the graph was in the other state (dev: mirror)
 			std::uint32_t                         seatExits = 0;     // stood up out of furniture (see ReleaseIdle)
 			bool                                  held = false;      // held for furniture: neither placed nor driven (see Hold)
+			bool                                  carried = false;   // held, and carried by a vertibird (see Carry)
 			bool                                  down = false;      // lying down for its downed friend: placed, not driven (see SetDown)
 			// A mirrored NPC laid down with its runner's (SetNpcDown): its reference's essential override as it was before ours
 			// (CopyDown::Override: 0 none, 1 essential, 2 not), put back when it gets up or is let go; none while we hold none.
@@ -2333,6 +2334,11 @@ namespace Puppets
 		// friend is off the ground (StandInMove::Air), the footing on our ground kept else; every other actor, a puppet
 		// furniture holds, one its own AI drives for a while and a dead mirror get the engine's delta. The delta of every
 		// puppet is tallied for the probe either way.
+		//
+		// One a vertibird carries by the controller on its 3D alone (Carry) is not moved at all. Its reference was put on the seat with
+		// the last 3D update, and Actor_Move (+C76FE0, ID 2229934) would end by putting it where its character controller is
+		// (the sink +CAC7D0 by +E1C7F0, ID 2236495). For an actor in a sit state Actor_Move does the opposite and puts the character
+		// controller where the reference is, so that is done here (+1894CC0, ID 2278186, as Update3DPosition +C616D0 does it).
 		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -2350,10 +2356,12 @@ namespace Puppets
 			StandInMove::Delta       kept = asked;
 			std::optional<Channels>  fed;
 			bool                     mirror = false;
+			bool                     carried = false;
 			{
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(a_this)) {
 					puppet = true;
+					carried = entry->held && entry->carried;
 					mirror = entry->kind == Kind::kNpc;
 					const auto now = std::chrono::steady_clock::now();
 					const bool aiAllowed = now < entry->aiUntil;
@@ -2364,6 +2372,15 @@ namespace Puppets
 						fed = entry->fed;
 					}
 				}
+			}
+			if (carried) {
+				static REL::Relocation<void (*)(RE::bhkCharacterController*, const RE::NiPoint3A*)> bring{ REL::ID(2278186) };
+				const auto process = a_this->currentProcess;
+				const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+				if (controller) {
+					bring(controller, &a_this->data.location);
+				}
+				return;
 			}
 			// A mirrored NPC that died since its update: it ragdolls on the engine's own (UpdateHook's dead branch).
 			if (fed && mirror && !StandInMove::FeedsBack(true, false, false, a_this->IsDead(false))) {
@@ -3091,6 +3108,15 @@ namespace Puppets
 				Restart(*entry);  // it glides on from where it was left standing
 			}
 			entry->held = a_hold;
+			entry->carried = entry->carried && a_hold;
+		}
+	}
+
+	void Carry(RE::Actor* a_actor, bool a_carry)
+	{
+		std::scoped_lock l{ lock };
+		if (const auto entry = Find(a_actor)) {
+			entry->carried = a_carry;
 		}
 	}
 

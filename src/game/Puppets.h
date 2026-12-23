@@ -355,6 +355,9 @@ namespace Puppets
 	// animates it, and one waiting to get in, or left beside it, stands where it is. Nor is its do-nothing package renewed
 	// meanwhile (a new package can make the engine walk an actor out of its furniture). Its target is still kept.
 	void Hold(RE::Actor* a_actor, bool a_hold);
+	// A held puppet a vertibird carries, by the engine's controller alone (Rides): the engine's movement call does not move it.
+	// Until it is let go (Hold). Main thread.
+	void Carry(RE::Actor* a_actor, bool a_carry);
 	// Whether a puppet is held now (Hold): by its furniture, or by a kill move played on it (KillMoveSync). Main thread.
 	[[nodiscard]] bool IsHeld(const RE::Actor* a_actor);
 

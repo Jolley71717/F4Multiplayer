@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 // A friend riding a vertibird: the seat their stand-in takes, the bird of ours it takes it in, and when.
@@ -396,6 +398,7 @@ namespace
 		bool resting = false;
 		bool interacting = false;
 		bool fixedOn = false;
+		bool carried = false;
 
 		bool GiveKeyword()
 		{
@@ -414,8 +417,9 @@ namespace
 		void Rest(bool a_rest) { resting = a_rest; }
 		bool Fix() { return fixedOn = fix; }
 		void Unfix() { fixedOn = false; }
+		void Carry(bool a_carry) { carried = a_carry; }
 
-		bool Untouched() const { return keyword == ownKeyword && !held && !resting && !interacting && !fixedOn; }
+		bool Untouched() const { return keyword == ownKeyword && !held && !resting && !interacting && !fixedOn && !carried; }
 	};
 
 	constexpr Who STAND_IN{ 0xFF001234, 0x00100001 };
@@ -444,7 +448,7 @@ TEST("ride book: every way in and out of a seat leaves nothing behind on the sta
 		} else {
 			CHECK(body.held && body.keyword);
 			CHECK(body.interacting == (want == How::kEngine));
-			CHECK(body.fixedOn == (want == How::kFixed) && body.resting == body.fixedOn);
+			CHECK(body.fixedOn == (want == How::kFixed) && body.resting == body.fixedOn && body.carried == body.fixedOn);
 			CHECK(book.Taken(BIRD, Seat::kPassenger) && !book.Taken(BIRD, Seat::kCopilot) && !book.Taken(OTHER_BIRD, Seat::kPassenger));
 			const auto was = book.Out(STAND_IN, body);
 			CHECK(was && was->how == want);
@@ -506,4 +510,109 @@ TEST("ride book: one the game took away keeps no seat, and the others keep their
 	CHECK(!book.Hidden(STAND_IN) && book.Hidden(other));
 	book.Sweep([](const Who&) { return false; });
 	CHECK(book.Empty());
+}
+
+namespace
+{
+	// One frame of the engine for a bird in flight and one rider, along one axis. Each actor has a job, and the jobs of one lot run in any
+	// order (+DB9C00, +DB9CA0): here the rider's always comes first, the worst there is. A rider with an interaction, or that
+	// follows somebody, is in the second lot (+DBCE90). The seat's node is hung by a queued task, after the main thread's turn, and has the
+	// bird's place from the bird's next update on.
+	struct Flight
+	{
+		static constexpr float SPEED = 25.0f;
+
+		float bird = 1000.0f;
+		float node = 787.0f;  // where the bird was when the node was made
+		float rider = 0.0f;   // where the rider is drawn
+		int   hungIn = 0;     // frames until the node is there
+		bool  queued = false;  // seated after this frame's lots were made: in the first one still
+
+		void UpdateRider(const FakeBody& a_body)
+		{
+			if ((a_body.fixedOn || a_body.interacting) && hungIn <= 0) {
+				rider = node;
+			}
+		}
+
+		void Frame(const FakeBody& a_body)
+		{
+			const bool second = (a_body.interacting || a_body.carried) && !std::exchange(queued, false);
+			if (!second) {
+				UpdateRider(a_body);
+			}
+			bird += SPEED;
+			if (hungIn <= 0) {
+				node = bird;
+			}
+			if (second) {
+				UpdateRider(a_body);
+			}
+			--hungIn;
+		}
+
+		std::optional<float> Off() const { return hungIn < 0 ? std::optional{ std::abs(rider - node) } : std::nullopt; }
+	};
+}
+
+TEST("ride book: in flight a rider is updated after its bird, seated or fixed, so it is never a frame behind")
+{
+	for (const bool engine : { true, false }) {
+		FakeBody body{ .engine = engine };
+		SeatBook book;
+		Flight   flight;
+		book.Sit(AtPassenger(), body, engine, true);
+		flight.Frame(body);
+		for (int frame = 0; frame < 100; ++frame) {
+			flight.Frame(body);
+			CHECK(flight.Off() == 0.0f);
+		}
+		if (!engine) {
+			body.carried = false;  // in its bird's lot it is one step of the bird off: what the lane measured
+			flight.Frame(body);
+			CHECK(flight.Off() == Flight::SPEED);
+		}
+	}
+}
+
+TEST("ride rules: a rider is drawn, and measured, from the frame it is on its seat")
+{
+	for (int bits = 0; bits < 8; ++bits) {
+		const int  hungIn = bits >> 1;
+		const bool queued = bits & 1;
+		const bool beside = queued && hungIn == 0;  // for one frame on the node's place from before the bird moved on
+		FakeBody   body;
+		SeatBook   book;
+		Flight     flight{ .hungIn = hungIn, .queued = queued };
+		book.Sit(AtPassenger(), body, true, true);
+		auto& rider = *book.Find(STAND_IN);
+		int   settled = 0;
+		for (int frame = 0; frame < 20; ++frame) {
+			const auto off = flight.Off();
+			settled += Settle(rider, off);
+			if (rider.settled) {
+				CHECK(off && *off <= Gap::OFF);
+			}
+			flight.Frame(body);
+		}
+		CHECK(settled == 1 && rider.settled);
+		CHECK(rider.waited == hungIn + 1 + beside);
+		CHECK((rider.first > 200.0f) == beside);
+	}
+}
+
+TEST("ride rules: a rider that never gets to its seat is drawn all the same half a second later, and its gap counts")
+{
+	auto rider = AtPassenger();
+	for (int frame = 1; frame < SETTLE_FRAMES; ++frame) {
+		CHECK(!Settle(rider, 213.7f) && !rider.settled);
+	}
+	CHECK(Settle(rider, 213.7f) && rider.settled);
+	CHECK(rider.first == 213.7f);
+	CHECK(!Settle(rider, 213.7f));
+	auto nodeless = AtPassenger();
+	for (int frame = 0; frame < SETTLE_FRAMES; ++frame) {
+		Settle(nodeless, std::nullopt);
+	}
+	CHECK(nodeless.settled);
 }
