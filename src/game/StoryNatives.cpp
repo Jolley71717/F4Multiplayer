@@ -362,12 +362,12 @@ namespace StoryNatives
 			}
 			std::vector<std::uint32_t> playing;
 			if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
-				QuestChildren::Held held{ quest };
-				if (held.State() == ChildWalk::State::kBusy) {
+				QuestChildren::Held children{ quest };
+				if (children.State() == ChildWalk::State::kBusy) {
 					const std::lock_guard l{ playingLock };
 					return lastPlaying.Last(a_quest);
 				}
-				playing = held.ScenesPlaying();
+				playing = children.ScenesPlaying();
 			}
 			const std::lock_guard l{ playingLock };
 			return lastPlaying.Read(a_quest, std::move(playing));
