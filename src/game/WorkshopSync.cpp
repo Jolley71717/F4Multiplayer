@@ -33,6 +33,7 @@
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedWorkshop.h"
+#include "game/UnlinkedPiece.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopAudit.h"
 #include "game/WorkshopCells.h"
@@ -330,6 +331,7 @@ namespace WorkshopSync
 		// Scraps waiting for their workbench's build-area volumes to load (the game can't tell whether the
 		// piece is inside until they are): tried again as cells attach.
 		std::unordered_set<std::uint32_t> scrapsDeferred;
+		UnlinkedPiece::HeldScraps         scrapsHeld;  // ...and those our player holds: tried again once put down (Frame)
 		// Anchors that were no workbench, warned about once each (cleared when full, so it stays small).
 		std::unordered_set<std::uint32_t> badAnchorsWarned;
 		constexpr std::size_t             MAX_BAD_ANCHORS_WARNED = 64;
@@ -2129,6 +2131,42 @@ namespace WorkshopSync
 		void AskScrap(RE::TESObjectREFR& a_copy);
 		void AskStore(RE::TESObjectREFR& a_copy);
 		void TakeOutHostsPiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench);
+		void LinkToBench(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench);
+
+		UnlinkedPiece::Link LinkOf(const RE::TESObjectREFR& a_ref, const RE::TESObjectREFR& a_bench)
+		{
+			const auto bench = BenchOf(a_ref);
+			return !bench ? UnlinkedPiece::Link::kNone : bench == &a_bench ? UnlinkedPiece::Link::kThisBench : UnlinkedPiece::Link::kOtherBench;
+		}
+
+		// Whether the reference, as it stands here, is in the workbench's build area.
+		RemoteEdits::Verdict AreaOf(const RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench)
+		{
+			const auto area = BuildAreaState(a_bench);
+			const bool inArea = (area == RemoteEdits::BuildArea::kLoaded || area == RemoteEdits::BuildArea::kPartlyLoaded) &&
+			                    RE::Workshop::IsLocationWithinBuildableArea(a_bench, a_ref.data.location);
+			return RemoteEdits::ScrapReach(area, inArea, a_bench.data.location.GetDistance(a_ref.data.location));
+		}
+
+		// Whether a piece of the world is that workbench's here, or loose and may be taken in (UnlinkedPiece.h). a_base: what
+		// the other game says it is (0: it names none).
+		UnlinkedPiece::Judgement JudgePiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench, std::uint32_t a_base)
+		{
+			const auto           base = a_ref.GetObjectReference();
+			const auto           extra = a_ref.extraList.get();
+			UnlinkedPiece::Facts facts;
+			facts.link = LinkOf(a_ref, a_bench);
+			facts.sameBase = base && (a_base == 0 || BaseIdOf(a_ref) == a_base);
+			facts.piece = base && !a_ref.As<RE::Actor>() && Buildable(base);
+			if (facts.link == UnlinkedPiece::Link::kNone && facts.sameBase && facts.piece) {
+				facts.quest = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
+				facts.switched = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent);
+				facts.sameSpace = SpaceOf(a_bench.GetParentCell()) != 0 && SpaceOf(a_bench.GetParentCell()) == SpaceOf(a_ref.GetParentCell());
+				facts.canScrap = CanScrap(a_ref);
+				facts.area = AreaOf(a_ref, a_bench);
+			}
+			return UnlinkedPiece::Judge(facts);
+		}
 
 		// A piece of the world itself (the junk a settlement starts with) that its player scrapped: it goes
 		// from our world too. False until it's loaded here (or, while its workbench's build-area volumes
@@ -2181,8 +2219,10 @@ namespace WorkshopSync
 				why = "our player owns this settlement, and the one who scrapped it was not at it";
 			} else {
 				// The host's game's report of a piece linked here to the very workbench it names: its settlement's own piece.
-				const bool hostsPiece = HostsReport(a_item.playerId) && BenchOf(*ref) == workshop;
-				switch (SharedWorkshop::OnWorldScrapped(hostsPiece, CanScrap(*ref), hostsPiece && EngineCanStore(*ref), HasScripts(ref))) {
+				const auto link = LinkOf(*ref, *workshop);
+				const bool hostsReport = HostsReport(a_item.playerId);
+				const bool hostsPiece = hostsReport && link == UnlinkedPiece::Link::kThisBench;
+				switch (SharedWorkshop::OnWorldScrapped(hostsReport, link, CanScrap(*ref), hostsPiece && EngineCanStore(*ref), HasScripts(ref))) {
 				case SharedWorkshop::WorldScrapped::kNotScrappable:
 					why = "the game doesn't let a player scrap it";
 					break;
@@ -2204,10 +2244,7 @@ namespace WorkshopSync
 				}
 				return true;
 			}
-			const auto area = BuildAreaState(*workshop);
-			const bool inArea = (area == RemoteEdits::BuildArea::kLoaded || area == RemoteEdits::BuildArea::kPartlyLoaded) &&
-			                    RE::Workshop::IsLocationWithinBuildableArea(*workshop, ref->data.location);
-			switch (RemoteEdits::ScrapReach(area, inArea, workshop->data.location.GetDistance(ref->data.location))) {
+			switch (AreaOf(*ref, *workshop)) {
 			case RemoteEdits::Verdict::kWait:
 				scrapsDeferred.insert(a_item.refId);
 				return false;
@@ -2217,10 +2254,11 @@ namespace WorkshopSync
 			default:
 				break;
 			}
-			if (takeOut && Held(*ref)) {
-				// In our player's hands in workshop mode: the engine's drop would link it to the workbench and count it again.
-				// Once it is put down (the scrap waits, as one whose build area isn't loaded does).
+			if (Held(*ref)) {
+				// In our player's hands in workshop mode: the engine's drop would link it to the workbench and count it again, a
+				// loose piece too. Once it is put down (RetryPutDown).
 				scrapsDeferred.insert(a_item.refId);
+				scrapsHeld.Note(a_item.refId);
 				return false;
 			}
 			Gifts::ContainerGoing(ref->GetFormID());  // our copies of the gifts in it leave it first: none goes to the workbench
@@ -2321,20 +2359,53 @@ namespace WorkshopSync
 
 			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) != nullptr; }
 
-			// Ours of a piece of the world a friend moved, if a friend may move it: one of that workbench's own
-			// workshop items here too (what workshop mode lets a player move: no quest's prop, door or loose
-			// item is linked to a workbench), the same object, standing, and at a settlement whose pieces that
-			// player may arrange here (WorldPieceEditApplies).
+			// Whether it is loose here, at a workbench whose build area isn't loaded far enough to say if it may be taken in.
+			bool OwnWaits(const Protocol::WorkshopItem& a_item)
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
+				return ref && !ref->IsDisabled() && !ref->IsDeleted() && IsWorkbenchAnchor(bench) && JudgePiece(*ref, *bench, a_item.base).take == UnlinkedPiece::Take::kWait;
+			}
+
+			// Ours of a piece of the world a friend moved, if a friend may move it: the same object, standing, one of that
+			// workbench's own workshop items here too or a loose one that may become it (JudgePiece), and at a settlement whose
+			// pieces that player may arrange here (WorldPieceEditApplies, which says its own refusals).
 			std::optional<Copy> OwnPiece(const Protocol::WorkshopItem& a_item)
 			{
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
-				const auto base = ref ? ref->GetObjectReference() : nullptr;
-				const auto bench = ref ? BenchOf(*ref) : nullptr;
-				if (!base || BaseIdOf(*ref) != a_item.base || !Buildable(base) || ref->IsDisabled() || ref->IsDeleted() || !bench || bench->GetFormID() != a_item.workshop ||
-					!IsWorkbenchAnchor(bench) || !WorldPieceEditApplies(a_item, *bench, true)) {
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
+				const char* why = nullptr;
+				if (!ref || ref->IsDisabled() || ref->IsDeleted()) {
+					why = "it is gone here";
+				} else if (!IsWorkbenchAnchor(bench)) {
+					why = "no workbench under the id it names";
+				} else if (const auto judged = JudgePiece(*ref, *bench, a_item.base); judged.take != UnlinkedPiece::Take::kLinked && judged.take != UnlinkedPiece::Take::kTakeIn) {
+					why = judged.why ? judged.why : "its workbench's build area isn't loaded";
+				}
+				if (why) {
+					static std::uint32_t logged = 0;
+					if (logged++ < 16) {
+						REX::INFO("WorkshopSync: player {}'s move of {:08X} (base {:08X}) at workbench {:08X} is not made here: {}", a_item.playerId, a_item.refId, a_item.base,
+							a_item.workshop, why);
+					}
+					return std::nullopt;
+				}
+				if (!WorldPieceEditApplies(a_item, *bench, true)) {
 					return std::nullopt;
 				}
 				return MakeCopy(ref->GetHandle(), Clock::now());
+			}
+
+			// A loose one OwnPiece let through: linked to the workbench, as the engine's drop did in the mover's game.
+			bool LinkOwn(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
+			{
+				const auto ref = Live(a_copy);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
+				if (!ref || !bench || BenchOf(*ref)) {
+					return false;
+				}
+				LinkToBench(*ref, *bench);
+				return true;
 			}
 
 			std::optional<Copy> FindExisting(const Protocol::WorkshopItem& a_item)
@@ -5745,6 +5816,20 @@ namespace WorkshopSync
 			gridNamedFrame = ~0ull;
 		}
 
+		// A piece the settlement came with, loose here, onto its workbench as the engine's drop of a moved one does it:
+		// Workshop::SetIsWorkshopItem(ref, true, bench), the call the finish of a build starts with (Step::kLink).
+		void LinkToBench(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench)
+		{
+			using link_t = void (*)(RE::TESObjectREFR&, bool, RE::TESObjectREFR*);
+			static REL::Relocation<link_t> link{ SET_IS_WORKSHOP_ITEM };
+			link(a_ref, true, &a_bench);
+			static std::uint32_t logged = 0;
+			if (logged++ < 16) {
+				REX::INFO("WorkshopSync: {:08X}, a piece the settlement came with, linked to workbench {:08X} here too{}", a_ref.GetFormID(), a_bench.GetFormID(),
+					BenchOf(a_ref) == &a_bench ? "" : " (the engine didn't take it)");
+			}
+		}
+
 		// Off the workbench it is linked to, as the engine unlinks a piece: Workshop::SetIsWorkshopItem(ref, false, bench)
 		// (+3859F0, ID 2194972) drops the WorkshopItem link and, given the bench, takes the reference off the special refs of the
 		// bench's location (+49F140, ID 2199648; DestroyItem does the same two). A bare SetLinkedRef(nullptr, WorkshopItem) did
@@ -5869,16 +5954,18 @@ namespace WorkshopSync
 			// A workbench never opened in this game has no workshop data yet (the engine makes it at the first open): no budget
 			// of its own to take the piece out of and nothing the recount reads, as the host's game refuses a request there.
 			const bool opened = WorkshopDataOf(bench.get()) != nullptr;
+			// One loose here (UnlinkedPiece.h) was never in this workshop's budget.
+			const bool budgeted = opened && BenchOf(*ref) != nullptr;
 			sentScraps.Note(id);
 			NotifyDestroyed(bench.get(), *ref);
-			Unbuild(*ref, bench.get(), opened);
+			Unbuild(*ref, bench.get(), budgeted);
 			ref->Disable();
 			if (opened) {
 				RecountBench(*bench);
 			}
 			++hostsPiecesTaken;
 			REX::INFO("WorkshopSync: the host's game scrapped (or stored) its settlement's own {:08X} (base {:08X}) at workbench {:08X}: taken out here (the workbench's scripts told, off the grids, {}the workbench, switched off)",
-				id, base ? base->GetFormID() : 0, a_bench.GetFormID(), opened ? "the budget and " : "");
+				id, base ? base->GetFormID() : 0, a_bench.GetFormID(), budgeted ? "the budget and " : "");
 		}
 
 		// False if it has to wait: the player holds the piece in workshop mode (the engine's drop would link it to our bench and
@@ -7246,6 +7333,17 @@ namespace WorkshopSync
 			return SharedWorkshop::BudgetFull(*triangles, *draws, *maxTriangles, *maxDraws);
 		}
 
+		// A friend's scrap or store of a piece the settlement came with that is loose here: linked in the friend's game when they
+		// moved it, and here not (the move was refused by an older version, or came before this game's world).
+		UnlinkedPiece::Take LooseTarget(RE::TESObjectREFR& a_target, RE::TESObjectREFR* a_bench)
+		{
+			if (!a_bench || &a_target == a_bench || !IsWorkbenchAnchor(a_bench) || !Protocol::IsShareableRef(a_target.GetFormID()) || IsCopy(&a_target) || Blocked(a_target) ||
+				IsWorkbenchAnchor(&a_target)) {
+				return UnlinkedPiece::Take::kRefuse;
+			}
+			return JudgePiece(a_target, *a_bench, 0).take;
+		}
+
 		SharedWorkshop::Facts FactsOf(const Protocol::WorkshopRequest& a_request)
 		{
 			SharedWorkshop::Facts facts;
@@ -7281,11 +7379,14 @@ namespace WorkshopSync
 				// workbench itself (never a piece: ReportRef), a wire is one (the engine's scrap has branches for it; the friend's key asks at once,
 				// it has no recipe for the engine's test or confirmation).
 				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !IsWorkbenchAnchor(target);  // a wire too: linked to the bench as a piece is
+				// ...or loose here and one the rule lets in: linked as it is served (LinkLoose).
+				const auto loose = facts.targetKnown && !facts.targetAtBench ? LooseTarget(*target, bench) : UnlinkedPiece::Take::kRefuse;
+				facts.targetAtBench = facts.targetAtBench || loose == UnlinkedPiece::Take::kTakeIn || loose == UnlinkedPiece::Take::kWait;
 				// The engine's own scrap test, as the friend's key ran it on the copy (WorkshopCanScrapRef with false, the Scrap key's
 				// flag): a settler or a companion assigned here is linked to the bench like a piece, and only a crafted or mistranslated
 				// request names one (copies have keys, actors have none), so no actor passes, whatever the test says.
 				facts.targetScrappable = facts.targetAtBench && !target->As<RE::Actor>() && (IsWire(target->GetObjectReference()) || CanScrap(*target));
-				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr;
+				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr && loose != UnlinkedPiece::Take::kWait;
 				facts.targetHeld = facts.targetKnown && Held(*target);
 				if (facts.targetKnown) {
 					spot.position[0] = target->data.location.x;
@@ -7299,12 +7400,14 @@ namespace WorkshopSync
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
 				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target);  // a wire too
+				const auto loose = facts.targetKnown && !facts.targetAtBench ? LooseTarget(*target, bench) : UnlinkedPiece::Take::kRefuse;
+				facts.targetAtBench = facts.targetAtBench || loose == UnlinkedPiece::Take::kTakeIn || loose == UnlinkedPiece::Take::kWait;
 				// What the engine's own Store refuses (its test on the piece, Workshop::CanStoreRef: a settler or a companion linked to the
 				// bench), a request never does to it; and no living actor, whatever the test says. The settlement's own pieces (the ones
 				// the game's data placed, linked to this workbench: a crop, a bed, a pump) pass it as a built piece does, and a friend's
 				// request names one by its form id, which is our own reference (phase 2j).
 				facts.targetStorable = facts.targetAtBench && !target->As<RE::Actor>() && (IsWire(target->GetObjectReference()) || EngineCanStore(*target));
-				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr;  // FinishDestroyItem takes a piece off the grids only with its 3D in
+				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr && loose != UnlinkedPiece::Take::kWait;  // FinishDestroyItem takes a piece off the grids only with its 3D in
 				facts.targetHeld = facts.targetKnown && Held(*target);
 				if (facts.targetKnown) {
 					spot.position[0] = target->data.location.x;
@@ -7476,6 +7579,15 @@ namespace WorkshopSync
 			return log;
 		}
 
+		// The target of a scrap or store FactsOf let through though it is loose here: linked first, so the engine's scrap or store
+		// finds it as it finds every piece of the workbench's.
+		void LinkLoose(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench)
+		{
+			if (!BenchOf(a_ref) && !IsWire(a_ref.GetObjectReference())) {
+				LinkToBench(a_ref, a_bench);
+			}
+		}
+
 		// A friend's scrap of one of our pieces: checked again now (the piece may have gone, or be in the host's hands since the
 		// request came), then the engine's own scrap of it, and answered with the piece's id (what the friend's copy is of).
 		void ServeScrap(const Protocol::WorkshopRequest& a_request)
@@ -7493,6 +7605,7 @@ namespace WorkshopSync
 			}
 			const auto base = target->GetObjectReference();
 			Trace::Mark(Trace::MarkId::kWsServe, a_request.target, a_request.op);
+			LinkLoose(*target, *bench);
 			const auto steps = IsWire(base) ? RemoveWire(*target, *bench) : ScrapPiece(*target, *bench);
 			const bool gone = target->IsDisabled() || target->IsDeleted();
 			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} scrapped for player {}'s request {}: {}{}", a_request.target, base ? base->GetFormID() : 0, a_request.workshop,
@@ -7576,6 +7689,7 @@ namespace WorkshopSync
 			// A wire has no stored entry to make (nothing makes it, and nothing is yielded): a store of one is the engine's scrap of it,
 			// RemoveWire (its ends, the grids and the budget).
 			Trace::Mark(Trace::MarkId::kWsServe, a_request.target, a_request.op);
+			LinkLoose(*target, *bench);
 			const auto steps = IsWire(base) ? RemoveWire(*target, *bench) : StorePiece(*target, *bench);
 			const auto after = StoredCount(*bench, baseId);
 			const bool gone = destroyedHere == a_request.target || target->IsDisabled() || target->IsDeleted();
@@ -12726,6 +12840,20 @@ namespace WorkshopSync
 		REX::INFO("WorkshopSync: watching workshop placements");
 	}
 
+	namespace
+	{
+		// The host's scraps of pieces our player held in workshop mode, put down since: in line again.
+		void RetryPutDown()
+		{
+			for (const auto id : scrapsHeld.PutDown([](std::uint32_t a_ref) {
+					 const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+					 return ref && Held(*ref);
+				 })) {
+				inbox.Retry(inbox.Pending().For(id));
+			}
+		}
+	}
+
 	void Frame(bool a_host)
 	{
 		const auto now = Clock::now();
@@ -12762,6 +12890,7 @@ namespace WorkshopSync
 			}
 			LookAtBuried(now, !fresh.empty());  // a cell just loaded may have made a buried one again
 		}
+		RetryPutDown();
 		const auto applyStart = Clock::now();
 		if (inbox.Drain(WorkshopInbox::APPLY_PER_FRAME, WorkshopInbox::APPLY_TIME_PER_FRAME, [] { return Clock::now(); }, ApplyNow) > 0) {
 			applyUsMax = (std::max)(applyUsMax, std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - applyStart).count());
@@ -12952,6 +13081,7 @@ namespace WorkshopSync
 		showsLogged = 0;  // the next session logs its first shows too
 		graphsTold.Clear();
 		scrapsDeferred.clear();
+		scrapsHeld.Clear();
 		unbuiltWires.clear();
 		{
 			std::scoped_lock w{ wireChecksLock };
@@ -13693,7 +13823,7 @@ namespace WorkshopSync
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
-		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
+		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} ownLinked={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.ownLinked, counts.olderForgotten, settledAgain, putBack) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) +
 		       std::format(" copyCleanup({})", CopyCleanup::Status()) + [] {
 			       std::scoped_lock a{ auditLock };
