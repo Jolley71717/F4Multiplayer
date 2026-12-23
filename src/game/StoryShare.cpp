@@ -699,6 +699,11 @@ namespace StoryShare
 		StoryHandOver::BeforeSave();
 	}
 
+	void BeforeLoad()
+	{
+		StoryHandOver::Loading();
+	}
+
 	void OnPlayerLeft(std::uint32_t a_player)
 	{
 		StoryHandOver::OnPlayerLeft(a_player);

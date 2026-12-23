@@ -162,6 +162,8 @@ namespace StoryHandOver
 		}
 	}
 
+	void Loading() { desk.Loading(); }
+
 	void Loaded() { desk.Loaded(Clock::now()); }
 
 	void BeforeSave() { desk.BeforeSave(Clock::now()); }
