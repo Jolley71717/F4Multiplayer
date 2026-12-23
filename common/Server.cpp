@@ -3627,6 +3627,10 @@ void Server::Run()
 			refuse(Protocol::StorageReason::kClosed);  // a late move is only ever one at storage another game keeps
 			return;
 		}
+		if (atFriends && !mayBuild(a_player)) {
+			refuse(Protocol::StorageReason::kClosed);  // the host's storage is closed to strangers (handleViewStorage)
+			return;
+		}
 		// A move at a container the host's game gave back a moment ago, by a player who was viewing it then: made at the true
 		// copy as their menu showed it, and on its way as the view closed. Numbered now it would be a move at a container
 		// nobody keeps, which no game applies, and the item would be gone: refused, so their game puts it back.
@@ -3961,7 +3965,8 @@ void Server::Run()
 			return;
 		}
 		// Their game hasn't settled its moves since their world last loaded: no view until it has (see takeContainerChange).
-		const auto shown = a_player.storageSettled ? storage.Open(a_player.id, view->container, static_cast<std::uint32_t>(containerChanges.size())) :
+		// Nor any for a stranger: their game says it isn't open now.
+		const auto shown = a_player.storageSettled && mayBuild(a_player) ? storage.Open(a_player.id, view->container, static_cast<std::uint32_t>(containerChanges.size())) :
 		                                             StorageBook::Viewed{ storage.KeeperOf(view->container) ? StorageBook::Viewed::Kind::kClosed : StorageBook::Viewed::Kind::kNotStorage };
 		switch (shown.kind) {
 		case StorageBook::Viewed::Kind::kShown:

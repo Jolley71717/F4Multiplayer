@@ -812,3 +812,34 @@ TEST("listed game: what a stranger's game says of its own pieces goes to nobody"
 	CHECK(Count(got, MT::kWorkshopPower) == 0u);
 	CHECK(Count(got, MT::kRackWeapons) == 0u);
 }
+
+TEST("listed game: the storage the host's game keeps is closed to a stranger: nothing seen, nothing taken, nothing put in")
+{
+	constexpr std::uint32_t CHEST = 0x0001A2B3;
+	constexpr std::uint32_t STIMPAK = 0x00023736;
+	for (const bool allowed : { false, true }) {
+		auto options = Listed();
+		options.rules.sharedStorage = true;
+		options.strangersBuild = allowed;
+		Fixture f{ options };
+		JoinHost(f);
+		Knock(f, 2, ACCOUNT_A);
+		LetIn(f, 2);
+		f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage));
+		Sync(f, HOST_PEER);
+		std::uint32_t asked = 0;
+		for (const auto& caught : Decoded(Received(f, 2), MT::kStorageCaughtUp, [](auto a_data) { return Protocol::DecodeStorageCaughtUp(a_data); })) {
+			asked = caught.asked;
+		}
+		Protocol::StorageSettle settle;
+		settle.asked = asked;
+		f.fake->Deliver(2, Protocol::Encode(settle));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::StorageView{ CHEST, true }));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ CHEST, STIMPAK, -1 }, MT::kReportContainer));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ CHEST, STIMPAK, 1 }, MT::kReportContainer));
+		const auto got = Received(f, 2);
+		CHECK(Count(got, MT::kStorageContents) == (allowed ? 1u : 0u));
+		CHECK(Count(got, MT::kStorageRefused) == (allowed ? 0u : 3u));
+		CHECK(Count(Received(f, HOST_PEER), MT::kContainerChanged) == (allowed ? 2u : 0u));
+	}
+}

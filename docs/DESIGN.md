@@ -768,7 +768,7 @@ address have, over Steam as well.
 **Building.** A stranger builds nothing unless the host lets strangers (`Options::strangersBuild`, off). The server refuses
 it, as a client can't be trusted to: every workshop request (`kNotAllowed`), and every report of a piece placed, moved or
 scrapped, at any workbench, because a report names its workbench itself. The others hear nothing of a stranger's own pieces
-(their power, damage, racks).
+(their power, damage, racks). Storage the host's game keeps (`bSharedStorage`) is closed to them, neither seen nor moved.
 Their own game is told with the welcome (`SessionRules::mayBuild`, a byte of its own) and keeps workshop mode shut wherever
 it is, whoever's save owns the settlement, with a notice why: a refused piece would otherwise stay in their game as their
 own, paid for and seen by nobody else. E at the host's workbench and the workshop key are refused before anything opens; at a
