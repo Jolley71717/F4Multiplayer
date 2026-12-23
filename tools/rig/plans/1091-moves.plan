@@ -99,8 +99,15 @@ dc vm stages 0001F25E
 dc vm stages 00003648
 dc vm refinfo 000222A4
 dc vm flags 000222A4
-walkto vm 000222A4 0.8 100 60
-dc vm pad stick l 0 0 300
+dc vm console player.moveto 000222A4 -- set-up: put at her by console
+wait 3
+dc vm turnto 000222A4 300 aim
+wait 1
+dc vm pad stick l 0 -0.6 350 -- a step back, by the pad
+wait 2
+dc vm status
+dc vm refinfo 000222A4
+dc vm turnto 000222A4 300 aim
 wait 1
 until vm 'controls' 'pick=000222A4' 10 -- set-up check: the crosshair is on her
 dc vm turnto 000222A4 300 aim
@@ -126,8 +133,11 @@ coc host DmndValentines01
 coc vm SanctuaryExt
 wait 5
 # The friend's own save, as a player has one. Without it the game goes to its main menu once the bleed-out ends. Never on the host.
-dc vm console save F4MPRigMovesDown -- the friend's throwaway save
+dc vm focus
+wait 1
+dc vm key 0x74 100 -- the friend's own quicksave, by a real F5
 wait 8
+log QSAVE vm 'Save: (.*) written' -- set-up: the friend's quicksave is made. The rig's character has no name, so the log can't name the save's kind
 dc vm god off
 until vm status 'god=false' 20 -- the switch is there before the damage
 wait 1
@@ -139,7 +149,9 @@ need vm rules 'down=true' -- set-up: the friend is down
 dc host console setstage F4MPTestStory 24
 waitfor vm 'waits: .*back on your feet' 25
 waitfor vm 'Downed: bled out; the game loads the newest save' 90 -- nobody helps them up
-wait 15
+dc vm status
+dc vm menus
+waitfor vm 'Save: loading' 60 -- the death loads that save by itself
 until vm status 'ingame=true' 30 -- their last save has loaded
 wait 3
 enduntil
