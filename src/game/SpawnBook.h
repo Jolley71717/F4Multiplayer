@@ -173,9 +173,12 @@ namespace SpawnBook
 		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past MAX.
 		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows). a_settler: one of the host's game's
 		// settlers (Protocol::SpawnKind::kSettler), which takes one of MAX_SETTLERS places of their own and none of MAX.
+		// a_handle: its reference's. Another NPC under an ID we shared one by before (UsedIds.h) is a new spawn: it waits out no
+		// refusal of the old one's, and asks for another id, so nothing said of the old spawn meanwhile is taken as its.
 		template <class Taken>
-		std::optional<std::uint32_t> Offer(std::uint32_t a_local, Clock::time_point a_now, Taken&& a_taken, bool a_settler = false)
+		std::optional<std::uint32_t> Offer(std::uint32_t a_local, std::uint32_t a_handle, Clock::time_point a_now, Taken&& a_taken, bool a_settler = false)
 		{
+			LetGoOfOther(a_local, a_handle);
 			if (const auto known = byLocal.find(a_local); known != byLocal.end()) {
 				auto& entry = byId.at(known->second);
 				if (entry.confirmed || a_now - entry.reportedAt < ANSWER_WAIT) {
@@ -186,10 +189,11 @@ namespace SpawnBook
 			}
 			std::uint32_t attempt = 0;
 			if (const auto it = refused.find(a_local); it != refused.end()) {
-				if (a_now - it->second.at < REFUSED_WAIT) {
+				const bool other = it->second.handle != a_handle;
+				if (!other && a_now - it->second.at < REFUSED_WAIT) {
 					return std::nullopt;
 				}
-				attempt = it->second.attempt;
+				attempt = it->second.attempt + (other ? 1u : 0u);
 				refused.erase(it);
 			}
 			if (!HasRoom(a_settler)) {
@@ -206,9 +210,29 @@ namespace SpawnBook
 			if (id == 0) {
 				return std::nullopt;
 			}
-			byId[id] = { a_local, false, a_now, attempt, a_settler };
+			byId[id] = { a_local, a_handle, false, a_now, attempt, a_settler };
 			byLocal[a_local] = id;
 			return id;
+		}
+
+		// The reference with a_local's ID is a_handle's now: a spawn of another that had the ID before is let go of (its id is
+		// in no scan of ours any more, so NpcSync releases it). True when there was one.
+		bool LetGoOfOther(std::uint32_t a_local, std::uint32_t a_handle)
+		{
+			const auto known = byLocal.find(a_local);
+			if (known == byLocal.end()) {
+				return false;
+			}
+			const auto it = byId.find(known->second);
+			if (it->second.handle == a_handle) {
+				return false;
+			}
+			if (refused.size() < MAX_REFUSED || refused.contains(a_local)) {
+				refused[a_local] = { it->second.reportedAt, it->second.attempt, it->second.handle };
+			}
+			byId.erase(it);
+			byLocal.erase(known);
+			return true;
 		}
 
 		// Whether a new one of that kind has a place: the settlers' places and the others' are counted apart.
@@ -242,7 +266,7 @@ namespace SpawnBook
 				std::erase_if(refused, [&](const auto& a_entry) { return a_now - a_entry.second.at >= REFUSED_WAIT; });
 			}
 			if (refused.size() < MAX_REFUSED) {
-				refused[it->second.local] = { a_now, it->second.attempt + (a_owner != 0 ? 1u : 0u) };
+				refused[it->second.local] = { a_now, it->second.attempt + (a_owner != 0 ? 1u : 0u), it->second.handle };
 			}
 			byLocal.erase(it->second.local);
 			byId.erase(it);
@@ -302,6 +326,7 @@ namespace SpawnBook
 		struct Entry
 		{
 			std::uint32_t     local = 0;
+			std::uint32_t     handle = 0;  // its reference's: another may have its ID later
 			bool              confirmed = false;
 			Clock::time_point reportedAt{};
 			std::uint32_t     attempt = 0;  // which CandidateId it is
@@ -311,6 +336,7 @@ namespace SpawnBook
 		{
 			Clock::time_point at{};
 			std::uint32_t     attempt = 0;  // the CandidateId to ask for next
+			std::uint32_t     handle = 0;   // whose it was
 		};
 		std::unordered_map<std::uint32_t, Entry>         byId;
 		std::unordered_map<std::uint32_t, std::uint32_t> byLocal;

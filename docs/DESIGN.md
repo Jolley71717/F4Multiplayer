@@ -1498,6 +1498,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   refused naming that game, and the next one asked for is spread over the runtime range (`CandidateId`). Spawn
   ids keep the 0xFF prefix (0xFE is light plugins' range), so every check of `IsShareableRef` still turns them
   away; only the messages about NPCs take them (`IsActorRef`), and each game looks its own NPC up under one.
+- The engine gives the ID of a runtime reference that is gone to the next one made (+2E6C40, ID 2192311, takes the last freed
+  first). So what is kept by such an ID is kept by the reference's handle too (`UsedIds.h`): another creature under a shared one's
+  ID is a new spawn at once, under another spawn id, and the old one is released (`SpawnBook::Ours::LetGoOfOther`). A kill
+  made here for a friend's report is remembered until its death comes, and dropped when it is given up on (`KilledHere.h`).
+  When a spawn is over, a friend's game forgets what it knew of its gear (`MirrorGear.h`) and the server its parts.
 - The base is what every game puts together the same: the first of the leveled data's templates that is a whole
   NPC (no template of its own), else the NPC it was placed as (a leveled one is rolled again by each game), else
   its own base when that is a plugin's. Without one it isn't shared. A copy is placed from the NPC the owner's game
@@ -3850,7 +3855,8 @@ So players give each other items by dropping them, and the server decides who ha
 
 - The giver drops an item (the Pip-Boy's Drop). The container event (old = the player, new = nothing)
   names the reference it became, or, with no reference named and the Pip-Boy or the console open, it is
-  the newest runtime reference of that item near the player not seen before, only when the player's count of
+  the runtime reference of that item near the player that has come since that menu opened (`DropBook::LooseSeen`: the
+  items lying there are noted then by ID and handle, as a freed ID goes to the next item dropped), only when the player's count of
   that base fell by just what the events said left since the frame before and no equip event of it came
   (food eaten or a stim used in the Pip-Boy is one: `DropBook::MayScan`, `notScanned=`), and never a reference
   another system keeps (SaveGuard's, Spawns'). An item the player picked up from where a plugin placed it
