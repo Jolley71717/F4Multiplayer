@@ -4978,9 +4978,11 @@ void Server::Run()
 				send(a_player.key, Protocol::Encode(Protocol::NpcName{ kept->playerId, report->refId, false, kept->name }, Protocol::MessageType::kNpcName), true);
 			}
 			return;
-		case NpcNames::Verdict::kKept:
-			log(std::format("server: {:08X} has a name of {} characters from player {}", report->refId, Name::Characters(report->name), a_player.id));
+		case NpcNames::Verdict::kKept: {
+			const auto length = Name::Characters(report->name);  // never the name itself: a player typed it
+			log(std::format("server: {:08X} has a name of {} characters from player {}", report->refId, length, a_player.id));
 			break;
+		}
 		case NpcNames::Verdict::kCleared:
 			log(std::format("server: {:08X} has no name of a player's any more (player {})", report->refId, a_player.id));
 			break;
