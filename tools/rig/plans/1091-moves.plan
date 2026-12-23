@@ -32,7 +32,7 @@ set CHOICEID host 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice '
 dc host stages $CHOICEID
 expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
-expect vm none 'StoryShare: [0-9A-F]{8} of F4MPTest.esp differs here'
+expect vm none 'StoryShare: [0-9A-F]{8} (.* )?of F4MPTest.esp (differs here|isn.t shared)'
 
 step near
 dc host console setstage F4MPTestStory 10
