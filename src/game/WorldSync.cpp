@@ -44,6 +44,7 @@
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
 #include "game/PlannedQuests.h"
+#include "game/StoryHandOver.h"
 #include "game/StoryShare.h"
 #include "game/SessionDeaths.h"
 #include "game/StartHold.h"
@@ -675,7 +676,7 @@ namespace WorldSync
 							namingIndex.byForced[id].push_back(entry);
 						}
 					} else if (auto refs = RefsOfLocType(*quest, *ref); !refs.empty()) {
-						namingIndex.byLocType.Add(entry.quest, entry.flags, std::move(refs));
+						namingIndex.byLocType.Add(entry.quest, entry.flags, std::move(refs), alias->aliasID);
 					}
 				}
 			}
@@ -732,11 +733,11 @@ namespace WorldSync
 					return quest;
 				}
 			}
-			// One of a type in a place: needed only while no other of that type there is left to take. One not loaded here stands
-			// unless the session has it dead.
+			// One of a type in a place: needed only while no other of that type there is left to take, or as everybody's pick of a
+			// plan's quest. One not loaded here stands unless the session has it dead.
 			for (const auto& row : index.byLocType.Of(a_actor->GetFormID())) {
 				const auto quest = questWaits(row.quest, row.flags);
-				if (quest && index.byLocType.OnlyOne(row, a_actor->GetFormID(), [&](std::uint32_t a_ref) {
+				if (quest && index.byLocType.Needs(row, a_actor->GetFormID(), StoryHandOver::PickOf(row.quest, row.alias), [&](std::uint32_t a_ref) {
 						const auto other = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 						return !dead.Contains(a_ref) && (!other || (!other->IsDeleted() && !other->IsDead(false) &&
 																	   ((row.flags & RemoteEdits::ALIAS_ALLOW_DISABLED) != 0 || !other->IsDisabled())));

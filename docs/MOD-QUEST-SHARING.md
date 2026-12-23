@@ -107,6 +107,10 @@ say which quest and why. It never starts with this game's own roll while the ses
 then, let go of by the quest in the game that started it. It stays empty where the quest can do without it, and is this game's
 own where it can't: the game starts no quest whose required alias is empty (`FillAliases`, +66EE80).
 
+**One of the picks can die in a friend's game first.** If the quest hasn't started here and needs that person alive, their death
+waits here until it has, however many others of their type the place still has. Someone already loaded and switched on is held only
+where the quest starts by the player coming to the place, as for the game's own quests.
+
 **Nothing a script asked for is lost.** A script that starts such a quest sleeps for 15 seconds at most, and never in a save. After
 that it goes on, and what it asked for, the quest and the stage, is remembered here and in the co-save. The quest is started
 once its picks can be had, and the stage set. If the session ends first, or the quest turns out not to be shared here, it starts
