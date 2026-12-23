@@ -250,9 +250,11 @@ namespace PluginDoors
 		};
 
 		// Each record of the types asked for, in the groups named so at the top: a_visit(type, form, fields' bytes, the
-		// file's own key of a form in it). A compressed one has null for its bytes. False: the file can't be read, or not to its end.
+		// file's own key of a form in it). A compressed one has null for its bytes, or goes to a_packed(form, bytes) as it is. False:
+		// the file can't be read, or not to its end.
 		template <class Visit>
-		bool Records(std::istream& a_file, const std::string& a_plugin, const std::set<std::string>& a_groups, const std::set<std::string>& a_types, Visit a_visit)
+		bool Records(std::istream& a_file, const std::string& a_plugin, const std::set<std::string>& a_groups, const std::set<std::string>& a_types, Visit a_visit,
+			const std::function<void(const Key&, const std::vector<char>&)>& a_packed = {})
 		{
 			Walk              walk{ a_file };
 			Header            header;
@@ -289,11 +291,14 @@ namespace PluginDoors
 				}
 				const std::string type{ header.bytes, 4 };
 				const auto        size = header.U32(4), flags = header.U32(8), form = header.U32(12);
-				const bool read = a_types.contains(type) && (flags & COMPRESSED) == 0;
+				const bool packed = (flags & COMPRESSED) != 0;
+				const bool read = a_types.contains(type) && (!packed || a_packed);
 				if (!(read ? body(size) : walk.Skip(size))) {
 					return false;
 				}
-				if (a_types.contains(type)) {
+				if (read && packed) {
+					a_packed(key(form), data);
+				} else if (a_types.contains(type)) {
 					a_visit(type, key(form), read ? &data : nullptr, key);
 				}
 			}

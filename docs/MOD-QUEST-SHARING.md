@@ -38,8 +38,10 @@ time the server asks. Once everybody has left, the next player who offers makes 
 
 These quests go with the story, so nothing of them is shared with `sStory` set to each player's own.
 
-**The same files.** The plan carries a fingerprint of each quest: its type, flags, stages, objectives and aliases, and the
-script files bound to it and run by its stages. A friend's game works out its own. A quest that differs isn't shared with that
+**The same files.** The plan carries a fingerprint of each quest: its type, flags, stages and objectives, how its aliases
+are filled, and the script files bound to it and run by its stages. All of it is read from the plugins' own files, also what
+another plugin changes in the quest, and never from the running game. So a quest that runs, or that a save or a script has
+touched, is still the same quest. A friend's game works out its own. A quest that differs isn't shared with that
 friend, in either direction, and neither is a quest with a stage that starts it or sets one of its stages, one step back and no
 further. The rest of the mod stays shared. The friend is told which quests on screen, and the log says why for each. A
 translated plugin matches as long as its scripts are the same. A friend without the mod shares none of it and is told so. The
