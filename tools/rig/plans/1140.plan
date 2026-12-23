@@ -27,8 +27,11 @@ wait 5
 need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+# The two games may load a plugin at different places, so each is asked by its own quest numbers (V.. are the friend's).
 set VAULT host 'quests edid:DLC06MQ03' '([0-9A-F]{8}) DLC06MQ03 '
+set VVAULT vm 'quests edid:DLC06MQ03' '([0-9A-F]{8}) DLC06MQ03 '
 set Q host 'quests edid:F4MPTestGoals' '([0-9A-F]{8}) F4MPTestGoals '
+set VQ vm 'quests edid:F4MPTestGoals' '([0-9A-F]{8}) F4MPTestGoals '
 dc host stages $Q
 expect reply 'shared=[^n]' -- it is shared (the lines that say so, and which goals count, are written once in a run of the game)
 dc host stages $VAULT
@@ -36,21 +39,21 @@ expect reply 'shared=[^n]'
 
 step orders
 dc host console setstage F4MPTestGoals 10 -- console set-up
-until vm 'stages $Q' 'done\([0-9]+\)=10( |$)' 30
+until vm 'stages $VQ' 'done\([0-9]+\)=10( |$)' 30
 wait 1
 enduntil
-need vm 'stages $Q' 'done\([0-9]+\)=10( |$)' -- both games show the three goals
+need vm 'stages $VQ' 'done\([0-9]+\)=10( |$)' -- both games show the three goals
 wait 5
 dc host console setstage F4MPTestGoals 40 -- the host does the last-numbered goal
 dc vm console setstage F4MPTestGoals 20 -- and the friend the first, in the same moment
 until host 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)' 30 -- the host was past it by number
 wait 1
 enduntil
-until vm 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)' 30
+until vm 'stages $VQ' 'done\([0-9]+\)=10,20,40( |$)' 30
 wait 1
 enduntil
 need host 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)'
-need vm 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)'
+need vm 'stages $VQ' 'done\([0-9]+\)=10,20,40( |$)'
 
 step dropped
 dc vm console setstage F4MPTestGoals 12 -- it takes a cap, so the host's game, past it, isn't given it
@@ -64,12 +67,12 @@ wait 6
 dc host console setstage F4MPTestGoals 30 -- the last goal, while the friend is away
 wait 5
 need host 'stages $Q' 'done\([0-9]+\)=10,20,30,40,50( |$)' -- the host's game counted three
-need vm 'stages $Q' 'done\([0-9]+\)=10,12,20,40( |$)'
+need vm 'stages $VQ' 'done\([0-9]+\)=10,12,20,40( |$)'
 need vm 'net status' 'status=joined' rejoin -- the friend comes back
-until vm 'stages $Q' 'done\([0-9]+\)=10,12,20,30,40,50( |$)' 90 -- it catches up on the goal it missed, and the quest goes on
+until vm 'stages $VQ' 'done\([0-9]+\)=10,12,20,30,40,50( |$)' 90 -- it catches up on the goal it missed, and the quest goes on
 wait 1
 enduntil
-need vm 'stages $Q' 'done\([0-9]+\)=10,12,20,30,40,50( |$)'
+need vm 'stages $VQ' 'done\([0-9]+\)=10,12,20,30,40,50( |$)'
 
 step vault
 need vm 'net status' 'status=joined' rejoin
@@ -78,12 +81,12 @@ need vm 'quests edid:DLC06MQ03' 'running=false' -- begun in neither game
 dc host console setstage DLC06MQ03 125 -- console set-up
 wait 5
 dc host console setstage DLC06MQ03 150 -- its script sets 145
-until vm 'stages $VAULT' 'done\([0-9]+\)=([0-9]+,)*125,([0-9]+,)*145,150(,| |$)' 40
+until vm 'stages $VVAULT' 'done\([0-9]+\)=([0-9]+,)*125,([0-9]+,)*145,150(,| |$)' 40
 wait 1
 enduntil
 wait 5
 need host 'objectives $VAULT' '; 60 state=1 '
-need vm 'objectives $VAULT' '; 60 state=1 ' -- both games show the goal
+need vm 'objectives $VVAULT' '; 60 state=1 ' -- both games show the goal
 dc vm console setstage DLC06MQ03 110 -- the friend does it
 until host 'stages $VAULT' 'done\([0-9]+\)=([0-9]+,)*110,125,' 30 -- the host was past it by number
 wait 1
@@ -101,11 +104,11 @@ dc host console setstage DLC06MQ03 100 -- while the friend is away
 wait 5
 need host 'objectives $VAULT' '; 75 state=[23] '
 need vm 'net status' 'status=joined' rejoin -- the friend comes back
-until vm 'stages $VAULT' 'done\([0-9]+\)=([0-9]+,)*100,110,125,' 90
+until vm 'stages $VVAULT' 'done\([0-9]+\)=([0-9]+,)*100,110,125,' 90
 wait 1
 enduntil
 wait 5
-dc vm objectives $VAULT
+dc vm objectives $VVAULT
 expect reply '; 50 state=[23] '
 expect reply '; 75 state=[23] '
 expect reply '; 100 state=1 ' -- at the host's goal, with none open that is over
