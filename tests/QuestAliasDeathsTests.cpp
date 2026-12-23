@@ -173,19 +173,20 @@ TEST("quest alias deaths: a game back in the middle of a fight kills its creatur
 {
 	// The quest's script as it is (DN119FightController, DN119AliasRespawnScript): each death makes a new creature in the alias
 	// until the stage that ends the respawns is done here. a_stageFrom: the round from which that stage waits here, a_stageDone:
-	// the round it is set in (never: 99). Each round is one creature judged at a few scans, the stage coming and going between.
+	// the round it is set in (NEVER: after the last). Each round is one creature judged at a few scans, the stage coming and going between.
 	struct Seen
 	{
 		int  killed = 0;
 		bool shared = false;
 		bool alive = false;  // one still stands here, not shared
 	};
+	constexpr int SCANS = 100, NEVER = SCANS;
 	const auto play = [](int a_stageFrom, int a_stageDone) {
 		Book book;
 		book.Heard(std::vector<Key>{ MOLERAT01 });
 		Seen seen;
 		bool creature = true;
-		for (int scan = 0; scan < 100; ++scan) {
+		for (int scan = 0; scan < SCANS; ++scan) {
 			const bool done = scan >= a_stageDone;
 			const bool waits = !done && scan >= a_stageFrom;
 			if (!creature) {
@@ -209,7 +210,7 @@ TEST("quest alias deaths: a game back in the middle of a fight kills its creatur
 		return seen;
 	};
 	// The rig's case: no stage ends the respawns, as the fight goes on. It was killed 17 times in a minute.
-	const auto midway = play(99, 99);
+	const auto midway = play(NEVER, NEVER);
 	CHECK(midway.killed == 1 && midway.shared);
 	// Won, and its stages set before the creature is met: killed once, no other comes.
 	const auto won = play(0, 0);
@@ -220,7 +221,7 @@ TEST("quest alias deaths: a game back in the middle of a fight kills its creatur
 		CHECK(late.killed == 2 && !late.shared && !late.alive);
 	}
 	// A stage that never comes to be set here keeps the second one unshared, and nothing is killed on and on.
-	const auto stuck = play(0, 99);
+	const auto stuck = play(0, NEVER);
 	CHECK(stuck.killed == 1 && !stuck.shared && stuck.alive);
 
 	// Another alias's is judged for itself, and a load starts over.
