@@ -1,22 +1,28 @@
-# 1091.plan: the rig recipe of the pull request "Share the stories of quest mods", its Vault 88 half. Run on the Intel PC:
+# 1091.plan: the rig recipe of the pull request "Share the stories of quest mods". Run on the Intel PC:
 #     bash tools/rig/runplan.sh 1091
-# The plan turns bShareModQuests on, whatever the ini says, by the dev command `stories on`, for that run of the host's game alone, and hosts again. Nothing
-# is written, so there is nothing to put back.
-# Vault-Tec Workshop (DLCworkshop03.esm) in both games. Its first quest is DLC06MQ01: 100 the radio signal, 110 the vault on the
-# map, 125 and 130 the intercom's scene, 150 the end (it starts DLC06MQ02 at 50).
-# Set-up by console, said so: the host's console sets the stages, and the friend is taken to Diamond City for the far half.
-# This is the first run in which two games compare their files of a plan.
-# Not covered: a stage or a scene that moves the players. No main quest of Vault 88 has one (read in its scripts), so the warning,
-# the holds and the arriving together have a plan of their own, 1091-moves, with the repository's test plugin.
+# Needs no add-on of the game. It needs the test plugin (tools/rig/testmod), any build of it. The first step stops as RIG at once
+# where a game hasn't loaded it.
+# 1140-ar2.plan shows with two games and a real mod: the same files on both sides, a stage of either player's reaching the other, near
+# and far, a mission's end that starts the next, a friend who leaves and joins late in the middle of one, and a job. This plan is what
+# that leaves: a friend whose connection drops. A quest that ended while they were in the session stays ended, and one that runs in both games is
+# still the same quest and goes on for both. And no quest of the game's own or of its add-ons is in the host's plan.
+# The plan turns bShareModQuests on, whatever the ini says, by the dev command `stories on`, for that run of the host's game alone, and
+# hosts again. Nothing is written, so there is nothing to put back.
+# Set-up by console, said so: the host's console sets the stages of F4MPTestStory (10 the start, 100 the end) and F4MPTestChoice (10 the
+# start, 20 one answer), and the friend is taken to Diamond City.
+# Not covered: a stage or a scene that moves the players (1091-moves.plan).
 
-title  the first quest of Vault 88 shared with a friend who is near, far, and joining later
+title  a friend whose connection drops keeps the shared quests, one that ended and one that runs
 pr     1091
 cell   SanctuaryExt
 restore latest
-timeline both 'StoryShare|DLC06MQ0'
+testmod
+timeline both 'StoryShare|F4MP test'
 
 # ---- 1. the host's plan reaches the friend, and both have the same files ---------------------------------------------------
 step plan
+need host 'quests edid:F4MPTestStory' 'F4MPTestStory .*running=false' -- the host's game has the test plugin, its story not begun
+need vm 'quests edid:F4MPTestStory' 'F4MPTestStory .*running=false' -- and the friend's
 need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
 dc host stories on
 expect reply 'set=on'
@@ -27,66 +33,73 @@ expect reply 'hosting'
 wait 5
 need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
 waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
-set QUEST host 'quests edid:DLC06MQ01' '([0-9A-F]{8}) DLC06MQ01 '
+set QUEST host 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory '
+set VQUEST vm 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory ' -- the friend's own number for it: the plugin can sit at another place in the load order there
+set NEXT host 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice '
+set VNEXT vm 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice ' -- the friend's own number for it: the plugin can sit at another place in the load order there
 dc host stages $QUEST
 expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
-set NEXT host 'quests edid:DLC06MQ02' '([0-9A-F]{8}) DLC06MQ02 '
 dc host stages $NEXT
-expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+expect reply 'shared=[^n]'
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
-expect vm none 'StoryShare: [0-9A-F]{8} of DLCworkshop03.esm differs here' -- the same files, the same fingerprints
+expect vm none 'StoryShare: [0-9A-F]{8} .* of F4MPTest.esp isn.t shared' -- the same files, the same fingerprints
 expect host none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is in it
+wait 10
 dc vm net status
 expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0'
 
-# ---- 2. near: a stage set by the host is set at the friend's side ----------------------------------------------------------
-step near
-need vm 'stages $QUEST' 'stage=([0-9]|[1-9][0-9]|100) ' -- the friend's quest is not past the radio signal in the rig's save
-dc host console setstage DLC06MQ01 100 -- console set-up
-wait 10
-dc host console setstage DLC06MQ01 110 -- console set-up
-wait 15
-dc vm stages $QUEST
-expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the vault is on the friend's map too
-
-# ---- 3. far: the friend in Diamond City gets the end of the quest, and nobody is moved -------------------------------------
-step far
+# ---- 2. set-up: one quest begins and ends for both, another runs in both ---------------------------------------------------
+step both
 coc vm DmndValentines01
-wait 10
-dc host console setstage DLC06MQ01 150 -- console set-up: the quest ends and starts the next
-wait 20
-dc vm stages $QUEST
-expect reply 'done\([0-9]+\)=([0-9]+,)*150(,| )' -- done at the friend's side, across the map
-dc vm stages $NEXT
-expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- the second quest started there
+wait 5
+dc host console setstage F4MPTestStory 10 -- console set-up
+until vm 'stages $VQUEST' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)' 30
+wait 1
+enduntil
+dc host console setstage F4MPTestStory 100 -- console set-up: its end
+until vm 'stages $VQUEST' 'done\([0-9]+\)=([0-9]+,)*100(,| |$)' 30 -- the friend, across the map, has its end
+wait 1
+enduntil
+dc host console setstage F4MPTestChoice 10 -- console set-up
+until vm 'stages $VNEXT' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)' 30
+wait 1
+enduntil
 dc vm status
-expect reply 'interior=true' -- the friend is still in the agency
-expect vm none 'StoryShare: our player couldn.t be brought'
+expect reply 'cell=00001E47' -- nobody was moved
 
-# ---- 4. a friend who joins again is given the plan and what was done -------------------------------------------------------
-step rejoin
+# ---- 3. the friend's connection drops, and they join again -----------------------------------------------------------------
+step dropped
+need vm 'stages $VQUEST' 'done\([0-9]+\)=([0-9]+,)*100(,| |$)'
+need vm 'stages $VNEXT' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)'
+need vm 'objectives $VNEXT' '; 10 state=1 '
 dc vm net drop
 wait 10
 need vm 'net status' 'status=joined' rejoin -- joined again
 waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
-dc vm stages $QUEST
-expect reply 'done\([0-9]+\)=([0-9]+,)*150(,| )'
-
-# ---- 5. joined again in the middle of the second quest, which runs in both games: still the same quest ---------------------
-step rejoin-running
-need vm 'stages $NEXT' 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- it runs at the friend's side
-dc vm net drop
-wait 10
-need vm 'net status' 'status=joined' rejoin
-waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
 wait 10
 dc vm net status
-expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0'
-dc host console setstage DLC06MQ02 100 -- console set-up
-wait 15
-dc vm stages $NEXT
-expect reply 'done\([0-9]+\)=([0-9]+,)*100(,| )' -- and it goes on for both
+expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0' -- in the middle of a running quest, the same fingerprints
+dc vm stages $VQUEST
+expect reply 'done\([0-9]+\)=10,100(,| |$)' -- the quest that ended is as it was
+dc vm objectives $VNEXT
+expect reply '; 10 state=1 ' -- the other's goal is still open
+
+# ---- 4. and the quest goes on for both, set by either ----------------------------------------------------------------------
+step goes-on
+need vm 'net status' 'status=joined' rejoin
+need vm 'objectives $VNEXT' '; 10 state=1 '
+dc vm console setstage F4MPTestChoice 20 -- the friend, back again, answers
+until host 'stages $NEXT' 'done\([0-9]+\)=10,20(,| |$)' 30 -- and that counts for the host
+wait 1
+enduntil
+wait 3
+dc host objectives $NEXT
+expect reply '; 10 state=[23] '
+dc vm objectives $VNEXT
+expect reply '; 10 state=[23] ' -- done in both games
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------
 final
 expect both none 'StoryShare: more than [0-9]+ stages came before'
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'QuestSync: .*stage.* given up'
