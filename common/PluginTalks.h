@@ -1,11 +1,14 @@
 #pragma once
 
+#include "PluginDoors.h"
 #include "PluginFile.h"
 
 #include <cstdint>
 #include <cstring>
 #include <istream>
+#include <map>
 #include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -111,5 +114,101 @@ namespace PluginTalks
 		}
 		found.whole = a_file.eof() && a_file.gcount() == 0;  // no quests in it
 		return found;
+	}
+
+	// The quests a file has a children group for, its own and others', as their IDs stand in it.
+	struct Groups
+	{
+		std::vector<std::string> masters;  // in small letters
+		std::set<std::uint32_t>  quests;
+		bool                     whole = false;
+	};
+
+	inline Groups GroupsOf(std::istream& a_file)
+	{
+		using namespace PluginFile;
+		Groups            groups;
+		Header            header;
+		std::vector<char> data;
+		const auto        next = [&] { return static_cast<bool>(a_file.read(header.bytes, HEADER)); };
+		if (!next() || !header.Is("TES4") || header.U32(4) > MAX_RECORD) {
+			return groups;
+		}
+		data.resize(header.U32(4));
+		if (!a_file.read(data.data(), static_cast<std::streamsize>(data.size())) || !Fields(data, [&](std::string_view a_type, const char* a_bytes, std::size_t a_size) {
+				if (a_type == "MAST") {
+					std::string name{ a_bytes, a_size };
+					name.resize(std::strlen(name.c_str()));
+					groups.masters.push_back(PluginDoors::Detail::Lower(name));
+				}
+			})) {
+			return groups;
+		}
+		while (next()) {
+			const auto size = header.U32(4);
+			if (!header.Is("GRUP") || size < HEADER) {
+				return groups;
+			}
+			std::uint64_t left = size - HEADER;
+			if (header.U32(12) != TOP || std::string_view{ header.bytes + 8, 4 } != "QUST") {
+				if (!Skip(a_file, left)) {
+					return groups;
+				}
+				continue;
+			}
+			while (left > 0) {
+				if (left < HEADER || !next()) {
+					return groups;
+				}
+				left -= HEADER;
+				const bool group = header.Is("GRUP");
+				if (group && header.U32(4) < HEADER) {
+					return groups;
+				}
+				if (group && header.U32(12) == QUEST_CHILDREN) {
+					groups.quests.insert(header.U32(8));
+				}
+				const std::uint64_t rest = group ? header.U32(4) - HEADER : header.U32(4);
+				if (rest > left || !Skip(a_file, rest)) {
+					return groups;
+				}
+				left -= rest;
+			}
+			groups.whole = true;  // a file has one group of quests
+			return groups;
+		}
+		groups.whole = a_file.eof() && a_file.gcount() == 0;
+		return groups;
+	}
+
+	// Of a_quests (a quest's form in this game -> as the files have it), those that another of a_plugins adds scenes or lines to, or
+	// may: its file can't be read whole. By the file's own masters, and by the ID as it stands in the file, since the game looks
+	// for the quest by that one (see above).
+	inline std::set<std::uint32_t> AddedTo(const std::map<std::uint32_t, PluginDoors::Key>& a_quests, const std::vector<std::string>& a_plugins, const PluginDoors::Open& a_open)
+	{
+		std::set<std::uint32_t> added;
+		for (const auto& plugin : a_plugins) {
+			if (a_quests.empty()) {
+				break;
+			}
+			const auto file = a_open(plugin);
+			const auto groups = file ? GroupsOf(*file) : Groups{};
+			const auto name = PluginDoors::Detail::Lower(plugin);
+			for (const auto& [form, key] : a_quests) {
+				if (key.plugin == name) {
+					continue;
+				}
+				if (!groups.whole || groups.quests.contains(form)) {
+					added.insert(form);
+					continue;
+				}
+				for (std::size_t k = 0; k < groups.masters.size() && k < 0xFF; ++k) {
+					if (groups.masters[k] == key.plugin && groups.quests.contains(static_cast<std::uint32_t>(k << 24) | key.local)) {
+						added.insert(form);
+					}
+				}
+			}
+		}
+		return added;
 	}
 }

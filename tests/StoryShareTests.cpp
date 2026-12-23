@@ -551,6 +551,20 @@ TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and
 	CHECK(HoldOf({ .talking = true, .menu = true }) == Hold::kTalking);
 	CHECK(HoldOf({ .opening = true, .talking = true }) == Hold::kOpening);
 	CHECK(HoldOf({ .seated = true }) == Hold::kSeated);
+	CHECK(HoldOf({ .menu = true }) == Hold::kMenu);
+	CHECK(HoldOf({ .memory = true, .talking = true }) == Hold::kMemory);
+	CHECK(HoldOf({ .down = true, .memory = true }) == Hold::kDown);
+	CHECK(HoldOf({ .loading = true, .down = true, .memory = true, .talking = true, .seated = true, .menu = true }) == Hold::kLoading);
+	CHECK(HoldText(Hold::kLoading).empty());  // the loading screen says so itself
+	// where the game is asked: neither a fight nor Survival's thirst and hunger is among it
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp"));
+	const auto from = code.find("StoryRules::Hold HoldNow("), to = code.find("void SayWaits(");
+	REQUIRE(from != std::string::npos && to != std::string::npos && from < to);
+	const auto asks = code.substr(from, to - from);
+	CHECK(asks.contains("here.loading ="));
+	for (const auto* never : { "InCombat", "Combat", "Survival", "Difficulty", "Hardcore" }) {
+		CHECK(!asks.contains(never));
+	}
 	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
 		CHECK(!HoldText(hold).empty());
 	}
@@ -827,19 +841,27 @@ TEST("story rules: a seat holds a move for half a minute, then the mission's mov
 
 TEST("co-op rules: every rules file we ship reads without a mistake, for the plugin it is named after")
 {
+	const auto good = [](const std::string& a_plugin, const std::string& a_text) {
+		const auto file = CoopRules::Parse(a_text, "fallout4", a_plugin, StoryPlanner::SUPPORTED);
+		return CoopRules::IsPluginName(a_plugin) && !file.refused && file.mistakeCount == 0 && !file.rules.empty();
+	};
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
+	std::size_t files = 0;
 	for (const auto& entry : std::filesystem::directory_iterator{ *root / "dist" / "CoopRules" }) {
-		if (entry.path().extension() != ".txt") {
-			continue;
+		++files;
+		if (entry.path().extension() == ".txt") {
+			CHECK(good(entry.path().stem().string(), SourceTree::Read(entry.path())));  // "AmericaRising2.esm.txt"
 		}
-		const auto plugin = entry.path().stem().string();  // "AmericaRising2.esm.txt"
-		const auto file = CoopRules::Parse(SourceTree::Read(entry.path()), "fallout4", plugin, StoryPlanner::SUPPORTED);
-		CHECK(CoopRules::IsPluginName(plugin));
-		CHECK(!file.refused);
-		CHECK(file.mistakeCount == 0);
-		CHECK(!file.rules.empty());
 	}
+	CHECK(files > 0);  // the README at the least: this is the folder that is shipped
+	// None is shipped now: what is asked of one, on a file made up here.
+	const std::string text = "coop-rules 1\ngame fallout4\nplugin Example.esp\nEX_Main 300 only-doer\n";
+	CHECK(good("Example.esp", text));
+	CHECK(!good("Other.esp", text));
+	CHECK(!good("Example.esp", text + "EX_Main 310 no-such-rule\n"));
+	CHECK(!good("Example.esp", "coop-rules 1\ngame fallout4\nplugin Example.esp\n"));
+	CHECK(!good("Example.esp", ""));
 }
 
 TEST("story plan: the plugins the host leaves out are gone from it, numbered anew, and a name of nothing there is told")
@@ -1041,6 +1063,40 @@ TEST("story book: a player who makes plan after plan of made-up quests can't gro
 	REQUIRE(book.Picks(real.quest) != nullptr);  // the one that was here first
 	CHECK(book.Picks(real.quest)->fills == real.fills);
 	CHECK(book.Picks(last) && book.Picks(last + count - 1));  // and all of the plan played now
+}
+
+TEST("story book: one asked for the plan who takes too long is asked again after the others who offered, and nobody before their turn")
+{
+	StoryBook  book;
+	const auto LATE = StoryBook::MAKES_WITHIN;
+	const auto t0 = std::chrono::steady_clock::now();
+	const auto plan = [](std::uint32_t a_count) { return StoryQuest{ 1, 0, static_cast<std::uint16_t>(a_count), a_count ? 0x05000800u : 0u }; };
+	book.Offer(5);
+	book.Offer(6);
+	book.Offer(7);
+	REQUIRE(book.Ask(t0) == 5u);
+	CHECK(!book.Ask(t0 + LATE - std::chrono::seconds(1)));
+	REQUIRE(book.Ask(t0 + LATE) == 6u);
+	CHECK(book.Take(plan(1), "Big.esm", false, 5) == StoryBook::Took::kNotHost);  // done too late: it is 6's turn
+	book.Offer(5);  // in the line already
+	book.Left(6);
+	REQUIRE(book.Ask(t0 + LATE) == 7u);  // who hasn't been asked yet
+	REQUIRE(book.Ask(t0 + LATE * 2) == 5u);
+	book.Left(5);
+	REQUIRE(book.Ask(t0 + LATE * 2) == 7u);
+	CHECK(!book.Ask(t0 + LATE * 9));  // nobody else is there: 7 may take as long as it needs
+	CHECK(book.Take(plan(1), "Big.esm", false, 7) == StoryBook::Took::kYes);
+	CHECK(book.Take(StoryQuest{ 1, 1, 1 }, "", false, 7) == StoryBook::Took::kYes);
+	book.Offer(8);
+	CHECK(!book.Ask(t0 + LATE * 20));  // there is a plan
+
+	StoryBook none;  // one who made an empty plan has had their turn
+	none.Offer(5);
+	none.Offer(6);
+	REQUIRE(none.Ask(t0) == 5u);
+	CHECK(none.Take(plan(0), "", false, 5) == StoryBook::Took::kYes);
+	REQUIRE(none.Ask(t0) == 6u);
+	CHECK(!none.Ask(t0 + LATE));
 }
 
 TEST("story book: half a plan of one maker and the next one's are never told as one, though each game counts its own from 1")

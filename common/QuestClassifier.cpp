@@ -914,7 +914,7 @@ namespace QuestClassifier
 		// (World::valuesRead), also through the copies, casts and property reads that gave the variable its value.
 		const Quest* TargetOf(const Function& f, const Code& a_code, std::size_t a_at, std::string a_var, const Quest* a_quest)
 		{
-			if (Split(f, a_quest, a_var)) {
+			if (HeldApart(f, a_quest, a_var)) {
 				return nullptr;
 			}
 			if (const auto* named = QuestOf(a_var); named || !world.valuesRead) {
@@ -941,7 +941,7 @@ namespace QuestClassifier
 					if (Own(a_var)) {
 						return a_quest;
 					}
-					if (Split(f, a_quest, a_var)) {
+					if (HeldApart(f, a_quest, a_var)) {
 						return nullptr;
 					}
 					if (const auto* named = QuestOf(a_var)) {
@@ -951,7 +951,7 @@ namespace QuestClassifier
 				}
 				if (from->op == Pex::kPropGet && a.size() > 1) {
 					const auto* holder = Own(a[1]) ? a_quest : QuestOfScript(TypeOf(f, a[1]));
-					if (holder && !Split(f, holder, a[0])) {
+					if (holder && !HeldApart(f, holder, a[0])) {
 						if (const auto it = holder->properties.find(a[0]); it != holder->properties.end() && it->second.size() == 1) {
 							return world.QuestOf(it->second.front());
 						}
@@ -996,7 +996,7 @@ namespace QuestClassifier
 
 		// Whether two scripts of the quest hold different forms under this name (QuestReading::Hold): what it holds here is then
 		// unsure, and its name tells nothing either.
-		bool Split(const Function& f, const Quest* a_quest, std::string_view a_var)
+		bool HeldApart(const Function& f, const Quest* a_quest, std::string_view a_var)
 		{
 			if (!a_quest || a_quest->split.empty() || !a_quest->split.contains(Bare(a_var))) {
 				return false;
@@ -1211,7 +1211,7 @@ namespace QuestClassifier
 				v = *from;
 			}
 			const auto n = Bare(v);
-			if (Split(f, quest, n)) {
+			if (HeldApart(f, quest, n)) {
 				return nullptr;
 			}
 			if (quest) {
@@ -1993,19 +1993,23 @@ namespace QuestClassifier
 			return calls;
 		}
 
-		// HostileScan.Prop: a property's forms by its name, its name without a leading p, or with one
-		const std::vector<Form>* PropOf(const Quest& q, const std::string& a_name) const
+		// HostileScan.Prop: a property's forms by its name, its name without a leading p, or with one. None, and the verdict
+		// unsure, where two of the quest's scripts hold different forms under it (QuestReading::Hold).
+		const std::vector<Form>* PropOf(const Quest& q, const std::string& a_name)
 		{
-			if (const auto it = q.properties.find(a_name); it != q.properties.end()) {
-				return &it->second;
-			}
+			std::vector<std::string> names{ a_name };
 			if (a_name.size() > 1 && (a_name[0] == 'p' || a_name[0] == 'P')) {
-				if (const auto it = q.properties.find(std::string_view{ a_name }.substr(1)); it != q.properties.end()) {
+				names.push_back(a_name.substr(1));
+			}
+			names.push_back("p" + a_name);
+			for (const auto& name : names) {
+				if (const auto it = q.properties.find(name); it != q.properties.end()) {
 					return &it->second;
 				}
-			}
-			if (const auto it = q.properties.find("p" + a_name); it != q.properties.end()) {
-				return &it->second;
+				if (q.split.contains(name)) {
+					Unsure(std::format("{} is held by two scripts of {} with different forms", name, q.editorId));
+					return nullptr;
+				}
 			}
 			return nullptr;
 		}
@@ -2024,7 +2028,7 @@ namespace QuestClassifier
 		}
 
 		// HostileScan.CallArguments: the factions the fragment that calls the chain's first script function passes it
-		std::vector<Form> CallArguments(const std::vector<std::string>& a_hops, const Quest& a_quest, int a_stage) const
+		std::vector<Form> CallArguments(const std::vector<std::string>& a_hops, const Quest& a_quest, int a_stage)
 		{
 			std::vector<Form>          result;
 			const Quest*               caller = &a_quest;

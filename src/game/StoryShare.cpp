@@ -1,10 +1,12 @@
 #include "game/StoryShare.h"
 
 #include "Config.h"
+#include "StageAuthority.h"
 #include "Text.h"
 #include "game/Downed.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
+#include "game/InputLayers.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/QuestChildren.h"
@@ -12,6 +14,7 @@
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
 #include "game/RemotePlayers.h"
+#include "game/SceneHang.h"
 #include "game/ShareWork.h"
 #include "game/StageMoves.h"
 #include "game/Story.h"
@@ -95,6 +98,8 @@ namespace StoryShare
 		StoryRules::Own                                                        own;
 		StoryRules::Followed                                                   followed;
 		StoryRules::Seat                                                       seat;
+		SceneHang::Watch                                                       sceneHang;
+		std::uint8_t                                                           followedWarn = 0;
 		std::optional<Goal>                                                    goal;
 		std::uint32_t                                                          followedQuest = 0;
 		Clock::time_point                                                      nextPoll{}, nextWatch{}, watchedAt{};
@@ -127,6 +132,78 @@ namespace StoryShare
 			const auto  quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			const char* name = quest ? quest->GetFullName() : nullptr;
 			return name && *name ? std::string{ name } : std::format("{:08X}", a_quest);
+		}
+
+		// Someone of the scene speaks, or our player. A scene made from a template has its actors there (+636070, ID 2206828).
+		bool Speaks(const RE::BGSScene* a_scene, const RE::PlayerCharacter* a_player)
+		{
+			if (a_player->IsTalking()) {
+				return true;
+			}
+			const auto  quest = a_scene->parentQuest;
+			const auto* record = a_scene;
+			while (record->templateScene) {
+				record = record->templateScene;
+			}
+			for (std::uint32_t k = 0; quest && k < record->actors.size(); ++k) {
+				if (const auto ref = quest->GetAliasedRef(record->actors[k]).get(); ref && ref->IsTalking()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// A menu that has the player's attention, whether or not it stops the game. Neither the screen's fade nor the conversation's is.
+		bool AMenuIsOpen()
+		{
+			using OpenMenus::Menu;
+			for (std::uint32_t k = 0; k < static_cast<std::uint32_t>(Menu::kCount); ++k) {
+				const auto menu = static_cast<Menu>(k);
+				if (menu != Menu::kDialogue && menu != Menu::kFader && OpenMenus::Open(menu)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		void WatchScene(Clock::duration a_played, Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = player && WorldSync::InWorld() ? player->GetCurrentScene() : nullptr;
+			if (!scene) {
+				sceneHang.Clear();
+				return;
+			}
+			SceneHang::Seen seen;
+			seen.scene = scene->GetFormID();
+			seen.phase = scene->currentActivePhase;
+			const auto file = scene->parentQuest ? scene->parentQuest->GetFile(0) : nullptr;
+			seen.game = !file || StageAuthority::IsOfficialFile(file->filename);
+			seen.speaks = Speaks(scene, player);
+			seen.menu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+			using User = RE::UserEvents::USER_EVENT_FLAG;
+			seen.bound = !seen.menu && (!InputLayers::Lets(User::kMovement) || !InputLayers::Lets(User::kLooking) || player->aiControlledPackage || static_cast<int>(player->DoGetSitSleepState()) != 0);
+			sceneHang.Advance(seen, AMenuIsOpen() ? Clock::duration{} : a_played, a_now);
+		}
+
+		// The scene our player is in, if it stands still and holds no story's move.
+		RE::BGSScene* HungScene()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = player ? player->GetCurrentScene() : nullptr;
+			return scene && !OpenMenus::Open(OpenMenus::Menu::kDialogue) && sceneHang.Hangs(scene->GetFormID()) ? scene : nullptr;
+		}
+
+		void SayHangs(RE::BGSScene* a_scene, std::uint32_t a_for)
+		{
+			if (!sceneHang.Tell()) {
+				return;
+			}
+			const auto  quest = a_scene->parentQuest;
+			const char* sceneName = a_scene->GetFormEditorID();
+			const char* questName = quest ? quest->GetFormEditorID() : nullptr;
+			REX::WARN("StoryShare: our player's scene {:08X} '{}' of {:08X} '{}' stood still in phase {} for {} s of play, with nobody speaking: it no longer holds the story {:08X}", a_scene->GetFormID(),
+				sceneName ? sceneName : "", quest ? quest->GetFormID() : 0u, questName ? questName : "", sceneHang.Phase(), std::chrono::duration_cast<std::chrono::seconds>(sceneHang.Still()).count(), a_for);
 		}
 
 		// Whether a scene or line is a quest's. One this game hasn't loaded, since the quest hasn't started here, may be: the
@@ -467,6 +544,11 @@ namespace StoryShare
 				return;
 			}
 			const auto hold = HoldNow(followedQuest);
+			if (hold == StoryRules::Hold::kNone && GoesPastScene(followedQuest) && followed.LetGo(followedWarn, a_now)) {
+				if (const auto player = followed.Player()) {
+					Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(player) }, { "n", static_cast<int>(followedWarn) } }));
+				}
+			}
 			const auto step = followed.Poll(hold, a_now);
 			using Do = StoryRules::Followed::Do;
 			switch (step.what) {
@@ -562,6 +644,11 @@ namespace StoryShare
 			OwnStages(played, WorldSync::InWorld() && !Hud::LoadingScreenUp());
 			if (plays && StoryNatives::Poll(played, [](std::uint32_t q) { return !QuestSync::Waiting(q).empty(); })) {
 				Hud::Notify(Text::Get("quest.controls_back"));
+			}
+			if (a_inSession && !entries.empty()) {
+				WatchScene(played, now);
+			} else {
+				sceneHang.Clear();
 			}
 			watchedAt = now;
 			nextWatch = now + POLL_EVERY;
@@ -677,6 +764,7 @@ namespace StoryShare
 		REX::INFO("StoryShare: player {}'s move {} of {:08X} ({:08X}) {}", a_move.playerId, a_move.serial, a_move.source, a_move.quest,
 			a_move.step == StoryStep::kBegun ? "begins" : a_move.step == StoryStep::kLanded ? "landed" : "ended");
 		followedQuest = a_move.quest;
+		followedWarn = talk.warn;
 		if (followed.Heard(a_move, talk.warn, Clock::now())) {
 			Hud::Notify(Text::Format("story.move_begun", { { "player", PlayerName(a_move.playerId) }, { "n", static_cast<int>(talk.warn) } }));
 		}
@@ -827,10 +915,28 @@ namespace StoryShare
 		here.down = player->IsDead(false) || Downed::IsDown();
 		here.memory = Party::InMemory();
 		// the mission's own scene doesn't hold its own move: it may end only by it
-		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue) || (scene && sceneQuest != a_quest && scene->GetFormID() != QuestSync::SessionScene());
+		const bool others = scene && sceneQuest != a_quest && scene->GetFormID() != QuestSync::SessionScene();
+		const auto hung = others ? HungScene() : nullptr;
+		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue) || (others && !hung);
 		here.seated = seat.Holds(static_cast<int>(player->DoGetSitSleepState()) != 0, Clock::now());
 		here.menu = GameStop::Now();
-		return StoryRules::HoldOf(here);
+		const auto hold = StoryRules::HoldOf(here);
+		if (hold == StoryRules::Hold::kNone && hung) {
+			SayHangs(hung, a_quest);
+			if (StoryNatives::GiveBackOf(sceneQuest, hung->GetFormID(), sceneHang.Since())) {
+				Hud::Notify(Text::Get("quest.controls_back"));
+			}
+		}
+		return hold;
+	}
+
+	bool GoesPastScene(std::uint32_t a_quest)
+	{
+		const auto hung = Find(a_quest) ? HungScene() : nullptr;
+		if (hung) {
+			SayHangs(hung, a_quest);
+		}
+		return hung != nullptr;
 	}
 
 	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold)
@@ -847,6 +953,7 @@ namespace StoryShare
 	{
 		// The plan stands: the files are the same. A move under way was the last world's.
 		own.Clear();
+		sceneHang.Clear();
 		followed.Clear();
 		goal.reset();
 		waitsSaid.clear();

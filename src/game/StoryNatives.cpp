@@ -5,6 +5,7 @@
 #include "game/InputLayers.h"
 #include "game/QuestChildren.h"
 #include "game/SaveGuard.h"
+#include "game/SceneHang.h"
 #include "game/StoryRuns.h"
 
 #include <algorithm>
@@ -63,6 +64,7 @@ namespace StoryNatives
 		std::mutex                                                              lock;
 		StoryRuns::Book                                                         runs;
 		StoryRuns::Bound                                                        bound;
+		SceneHang::Takes                                                        takes;  // the controls the plan's players' scripts took, for a scene that hangs
 		std::atomic<bool>                                                       active{ false };  // runs.Active(), asked by every call
 		std::atomic<bool>                                                       planned{ false };  // quests isn't empty
 		std::set<std::uint32_t>                                                 quests;
@@ -152,6 +154,10 @@ namespace StoryNatives
 			}
 			if (caller.form == 0) {
 				caller.root = StoryRules::Root::kOther;
+			}
+			if (caller.root == StoryRules::Root::kOther) {
+				const auto whom = StoryRuns::ByWhom(name);
+				caller.byPlayer = whom && *whom < bottom->size && FormOf(bottom->GetStackFrameVariable(*whom, bottom->GetPageForFrame())) == PLAYER;
 			}
 			return caller;
 		}
@@ -260,14 +266,31 @@ namespace StoryNatives
 		struct Flags
 		{
 			std::uint32_t user = 0, other = 0;
+			bool          held = false;  // by a script or the game: not a free slot
 		};
 
 		// What each layer of the controls lets through now.
 		std::vector<Flags> Layers()
 		{
 			std::vector<Flags> all;
-			InputLayers::Each([&](const InputLayers::Layer& a_layer) { all.push_back({ a_layer.user, a_layer.other }); });
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) { all.push_back({ a_layer.user, a_layer.other, a_layer.held }); });
 			return all;
+		}
+
+		// What a layer lets through now, for Takes; none: it is gone.
+		auto LetsOf(const std::vector<Flags>& a_layers)
+		{
+			return [&a_layers](std::uint32_t a_layer) {
+				return a_layer < a_layers.size() && a_layers[a_layer].held ? std::optional{ std::pair{ a_layers[a_layer].user, a_layers[a_layer].other } } : std::nullopt;
+			};
+		}
+
+		// As InputEnableLayer's own natives do (+112D330, ID 2252674, for a script).
+		void Enable(std::uint32_t a_layer, std::uint32_t a_user, std::uint32_t a_other)
+		{
+			const auto manager = RE::BSInputEnableManager::GetSingleton();
+			manager->EnableUserEvent(a_layer, static_cast<RE::UserEvents::USER_EVENT_FLAG>(a_user), true, RE::UserEvents::SENDER_ID::kScript);
+			manager->EnableOtherEvent(a_layer, static_cast<RE::OtherInputEvents::OTHER_EVENT_FLAG>(a_other), true, RE::UserEvents::SENDER_ID::kScript);
 		}
 
 		// The script goes on with this. A latent call's stack sleeps already: it is woken here, as the game's own do when they
@@ -421,7 +444,8 @@ namespace StoryNatives
 				}
 				return told ? Answer(a_this, a_vm, a_stackId, a_ret) : call();
 			} else {
-				if (!(active.load(std::memory_order_relaxed) || (CALL.travels && planned.load(std::memory_order_relaxed)) || (CALL.kind == Kind::kMoves && doing.load(std::memory_order_relaxed))) || !Counts(CALL, a_self, a_frame)) {
+				constexpr bool LAYER = CALL.type == "InputEnableLayer";
+				if (!(active.load(std::memory_order_relaxed) || ((CALL.travels || LAYER) && planned.load(std::memory_order_relaxed)) || (CALL.kind == Kind::kMoves && doing.load(std::memory_order_relaxed))) || !Counts(CALL, a_self, a_frame)) {
 					return call();
 				}
 				const auto caller = CallerOf(a_frame);
@@ -429,20 +453,25 @@ namespace StoryNatives
 					GiveBack(CALL, a_self);
 					return Answer(a_this, a_vm, a_stackId, a_ret);
 				}
-				if constexpr (CALL.type == "InputEnableLayer") {
+				if constexpr (LAYER) {
 					bool friends = false;
 					{
 						const std::lock_guard l{ lock };
 						friends = caller.quest != 0 && runs.Friends(caller.quest);
 					}
-					if (friends) {
+					if (caller.quest != 0) {
 						const auto was = Layers();
 						const bool done = call();
 						const auto is = Layers();
 						const std::lock_guard l{ lock };
 						for (std::size_t k = 0; k < (std::min)(was.size(), is.size()); ++k) {
 							if (const Flags took{ was[k].user & ~is[k].user, was[k].other & ~is[k].other }; took.user || took.other) {
-								bound.Take({ caller.quest, static_cast<std::uint32_t>(k), took.user, took.other });
+								if (friends) {
+									bound.Take({ caller.quest, static_cast<std::uint32_t>(k), took.user, took.other });
+								}
+								if (planned) {
+									takes.Took(caller.quest, { static_cast<std::uint32_t>(k), took.user, took.other, caller.root == StoryRules::Root::kScene ? caller.form : 0u, Clock::now() });
+								}
 							}
 						}
 						return done;
@@ -596,18 +625,17 @@ namespace StoryNatives
 
 	void SetSessionScene(std::uint32_t a_scene) { sessionScene.store(a_scene, std::memory_order_relaxed); }
 
-	void Keep()
+	// a_tries: as a save loads, when the scripts may not be linked yet. Nothing is said then, and the next look isn't put off.
+	void Look(bool a_tries)
 	{
-		const auto now = Clock::now();
-		if (now < nextLook) {
-			return;
-		}
-		nextLook = now + LOOK_EVERY;
 		Listen();
 		std::array<RE::BSScript::IFunction*, CALLS> functions{};
 		for (std::size_t k = 0; k < CALLS; ++k) {
 			functions[k] = Find(NativeAt(k));
 			if (!functions[k] && Needed(k)) {
+				if (a_tries) {
+					return;
+				}
 				if (watching.exchange(false) || !std::exchange(said, true)) {
 					const auto script = NativeAt(k).type, function = NativeAt(k).name;
 					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", script, function);
@@ -658,6 +686,16 @@ namespace StoryNatives
 		watching = true;
 	}
 
+	void Keep()
+	{
+		const auto now = Clock::now();
+		if (now < nextLook) {
+			return;
+		}
+		nextLook = now + LOOK_EVERY;
+		Look(false);
+	}
+
 	bool Active() { return active.load(); }
 
 	bool Watching() { return watching.load() && listening; }
@@ -691,6 +729,16 @@ namespace StoryNatives
 					Playing(id);
 				}
 			}
+		}
+		bool any = false;
+		{
+			const std::lock_guard l{ lock };
+			any = takes.Any();
+		}
+		if (any) {
+			const auto            layers = Layers();
+			const std::lock_guard l{ lock };
+			takes.Tidy(LetsOf(layers));
 		}
 		if (!active) {
 			return false;
@@ -726,13 +774,31 @@ namespace StoryNatives
 				[&](std::uint32_t q) { return runs.AnyRunning(q) || a_waits(q) || holders.contains(q); });
 			active = runs.Active() || bound.Any();
 		}
-		const auto manager = RE::BSInputEnableManager::GetSingleton();
 		for (const auto& t : back) {
 			REX::WARN("StoryShare: a script of {:08X} took the player's controls (layer {}, {:X} and {:X}), and nothing has given them back in {} s of play; giving them back", t.quest, t.layer, t.user, t.other,
 				StoryRuns::Bound::HOLDS.count());
-			// as InputEnableLayer's own natives do (+112D330, ID 2252674, for a script)
-			manager->EnableUserEvent(t.layer, static_cast<RE::UserEvents::USER_EVENT_FLAG>(t.user), true, RE::UserEvents::SENDER_ID::kScript);
-			manager->EnableOtherEvent(t.layer, static_cast<RE::OtherInputEvents::OTHER_EVENT_FLAG>(t.other), true, RE::UserEvents::SENDER_ID::kScript);
+			Enable(t.layer, t.user, t.other);
+		}
+		return !back.empty();
+	}
+
+	bool GiveBackOf(std::uint32_t a_quest, std::uint32_t a_scene, Clock::time_point a_since)
+	{
+		{
+			const std::lock_guard l{ lock };
+			if (!takes.Any()) {
+				return false;
+			}
+		}
+		const auto                         layers = Layers();
+		std::vector<SceneHang::Takes::Take> back;
+		{
+			const std::lock_guard l{ lock };
+			back = takes.Of(a_quest, a_scene, a_since, LetsOf(layers));
+		}
+		for (const auto& t : back) {
+			REX::INFO("StoryShare: the scene {:08X} of {:08X} took the player's controls (layer {}, {:X} and {:X}): giving them back", a_scene, a_quest, t.layer, t.user, t.other);
+			Enable(t.layer, t.user, t.other);
 		}
 		return !back.empty();
 	}
@@ -745,12 +811,19 @@ namespace StoryNatives
 
 	void LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
 	{
-		const std::lock_guard l{ lock };
-		for (const auto& [of, index] : StoryRuns::Unpack(a_version, a_bytes)) {
-			if (const auto here = a_resolve(of.quest)) {
-				runs.Restore({ { *here, of.stage }, index }, Clock::now());
-				active = true;
+		{
+			const std::lock_guard l{ lock };
+			for (const auto& [of, index] : StoryRuns::Unpack(a_version, a_bytes)) {
+				if (const auto here = a_resolve(of.quest)) {
+					runs.Restore({ { *here, of.stage }, index }, Clock::now());
+					active = true;
+				}
 			}
+		}
+		// The scripts the save kept run again as the load ends (+10EB780, ID 2251320), before the first frame in the world: in a
+		// game just started nothing would watch them yet, and their ends would go unheard.
+		if (active) {
+			Look(true);
 		}
 	}
 
@@ -759,6 +832,7 @@ namespace StoryNatives
 		const std::lock_guard l{ lock };
 		runs.Clear();
 		bound.Clear();
+		takes.Clear();
 		active = false;
 		const std::lock_guard p{ playingLock };
 		lastPlaying.Clear();
@@ -806,7 +880,10 @@ namespace StoryNatives
 
 	std::vector<StageMoves::Doer::Told> LoadedMoves()
 	{
-		nextLook = {};  // the scripts are linked anew: what the save left running is watched at once
+		if (active) {
+			Look(true);  // the scripts are linked anew: what the save left running is watched at once
+		}
+		nextLook = {};
 		const std::lock_guard l{ lock };
 		doing = false;
 		return doer.Loaded();
@@ -879,5 +956,6 @@ namespace StoryNatives
 		stays = nullptr;
 		moves = nullptr;  // but not what our own stages are at (doer): a link that fails comes back, and the others still wait
 		seen.clear();
+		takes.Clear();
 	}
 }

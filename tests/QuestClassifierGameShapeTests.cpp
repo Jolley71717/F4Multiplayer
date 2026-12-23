@@ -574,7 +574,7 @@ TEST("quest classifier: a stage that may start a quest whose scenes aren't in me
 
 TEST("quest classifier: a stage that calls into another quest's script turns that quest's faction")
 {
-	const auto judge = [](std::string_view a_more) {
+	const auto judge = [](std::string_view a_more, bool a_split = false) {
 		auto shaped = Made(std::string{ R"(facts 1
 quest 07000800 MyQuest 2 0000 -
 quest 07000900 MyOther 2 0000 -
@@ -597,6 +597,11 @@ i 23 SetPlayerEnemy ::Guards_var ::nonevar True
 )" });
 		Fragment10(shaped);
 		shaped.sources[0x07000900].bound = { "MyOtherScript" };
+		if (a_split) {
+			auto& other = shaped.world.quests.at(0x07000900);
+			QuestReading::Hold(other.properties, other.split, "Guards", { 0x07000A00 });
+			QuestReading::Hold(other.properties, other.split, "Guards", { 0x07000B00 });
+		}
 		shaped.Read({ 0x07000800, 0x07000900 });
 		Classifier classifier{ shaped.world };
 		return classifier.Judge(0x07000800, 10);
@@ -615,6 +620,11 @@ prop 07000900 Guards 07000A00
 	const auto untold = judge("");
 	CHECK(untold.hostile.empty());
 	CHECK(untold.hostileChain);
+	CHECK(!untold.unknown);
+	// held by two of its scripts with different factions: neither's, and the verdict says that it doesn't know
+	const auto split = judge("", true);
+	CHECK(split.hostileChain && split.hostile.empty() && split.unknown);
+	CHECK(judge("faction 07000C00 Guards\n", true).unknown);  // nor by what a faction is called alone
 }
 
 TEST("quest classifier: looking for the fragments among the bound scripts, as the first shadow runs did, finds none and says \"no effect\"")
