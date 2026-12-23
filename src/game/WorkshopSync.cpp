@@ -10,6 +10,7 @@
 #include "game/BuriedPieces.h"
 #include "game/ClickWatch.h"
 #include "game/CopyCleanup.h"
+#include "game/CopyIds.h"
 #include "game/CopyParts.h"
 #include "game/CraftingWorkshop.h"
 #include "game/Drops.h"
@@ -93,8 +94,11 @@ namespace WorkshopSync
 			std::uint32_t               base = 0;
 			std::uint32_t               heir = 0;  // the copy kept of the same piece: what our player kept in this one goes into it (DiscardInto)
 			mutable Clock::time_point   missedAt{};  // Live's last look under its ID that found nothing (its cell unloaded)
+			mutable bool                gone = false;  // seen deleted, by us or by our game: what has its ID next isn't it (NoteIfGone)
 		};
 
+		constexpr auto    COPY_LOOK_EVERY = std::chrono::milliseconds(500);  // how often every copy is looked at (Frame)
+		Clock::time_point nextCopyLook{};
 		constexpr auto LOOK_AGAIN_AFTER = std::chrono::seconds(1);  // how often Live looks for a copy whose cell isn't loaded
 
 		// The base a piece is reported and known by (WorkshopApply::ReportedBase): its own, or an actor's original when the
@@ -207,6 +211,8 @@ namespace WorkshopSync
 
 		bool IsWorkshopObject(const RE::TESObjectREFR* a_ref);
 		void ForgetGraphTold(std::uint32_t a_copy);
+		void NoteIfGone(const Copy& a_copy, RE::TESObjectREFR& a_ref);
+		void RenewCopyId(const Copy& a_copy);
 		void Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted);
 		void CountBeforeEngineRemoves(RE::TESObjectREFR& a_ref);  // a wire of ours not counted yet, at its destroyed event (below)
 		void UnlinkFromBench(RE::TESObjectREFR& a_ref);           // off its workbench as the engine unlinks a piece (below)
@@ -227,6 +233,7 @@ namespace WorkshopSync
 		bool HoldBack(const std::pair<std::uint32_t, std::uint32_t>& a_key, const Protocol::WorkshopItem& a_item);
 		// ...and the engine's placed event for that copy, which its drop sends: undone when the copy is let go.
 		void NoteGrabPlaced(const RE::TESObjectREFR* a_item);
+		bool GrabHolds(std::uint32_t a_id);
 		void AskRepair(RE::TESObjectREFR& a_copy);  // a wrecked copy's repair asked of the host (the damage mirror's section has the rest)
 		// The shared workshop's settlers (SettlerRequests.h; defined with them, below): the answer to our player's job for one of
 		// the host's settlers, and the host's game's serving of a friend's.
@@ -255,10 +262,11 @@ namespace WorkshopSync
 		RE::NiPointer<RE::TESObjectREFR> Live(const Copy& a_copy, bool a_now = false)
 		{
 			if (auto ref = a_copy.ref.get()) {
+				NoteIfGone(a_copy, *ref);
 				return ref;
 			}
 			const auto now = Clock::now();
-			if (a_copy.id == 0 || (!a_now && now - a_copy.missedAt < LOOK_AGAIN_AFTER)) {
+			if (a_copy.id == 0 || a_copy.gone || (!a_now && now - a_copy.missedAt < LOOK_AGAIN_AFTER)) {
 				return {};  // (the Mirror asks four times a second for each copy)
 			}
 			RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_copy.id) };
@@ -267,6 +275,7 @@ namespace WorkshopSync
 				return {};
 			}
 			a_copy.ref = ref->GetHandle();
+			RenewCopyId(a_copy);
 			ForgetGraphTold(a_copy.id);
 			++refound;
 			if (refoundLogged < 16) {
@@ -366,7 +375,7 @@ namespace WorkshopSync
 		// The form IDs of our copies, for the workshop event sinks (which may run off the game thread while
 		// the game thread changes `copies`): kept in step with `copies` under its own lock.
 		std::mutex                        copyIdsLock;
-		std::unordered_set<std::uint32_t> copyIds;
+		CopyIds::Book                     copyIds;  // (each row for the reference it was made for alone: IsCopy)
 		// The workbench each copy's report named, for the crafting menus' gather (CraftingWorkshop.h), which runs on the
 		// menu's thread. Under copyIdsLock, in step with copyIds.
 		CraftingWorkshop::Benches copyBenches;
@@ -384,34 +393,91 @@ namespace WorkshopSync
 		std::uint32_t   copyPartsGiven = 0;  // ...told their cell attached
 		std::uint32_t   copyPartsGone = 0;   // parts deleted with their copy
 
+		// What is kept of a copy by its ID outside copyIdsLock.
+		void ForgetBeside(std::uint32_t a_id)
+		{
+			copyParts.Forget(a_id);
+			pressable.Forget(a_id);
+			std::scoped_lock l{ litLock };
+			litCopies.erase(a_id);
+		}
+
 		void NoteCopy(const Copy& a_copy, std::uint32_t a_bench, std::uint32_t a_builder)
 		{
 			if (a_copy.id != 0) {
+				bool another = false;
+				{
+					std::scoped_lock l{ copyIdsLock };
+					another = copyIds.Note(a_copy.id, { a_copy.ref.get_handle(), a_copy.base });
+					copyBenches.Note(a_copy.id, a_bench);
+					copyBuilders[a_copy.id] = a_builder;
+				}
+				if (another) {
+					ForgetBeside(a_copy.id);
+				}
 				if (CopyParts::Carries(RE::TESForm::GetFormByID(a_copy.base))) {
 					copyParts.Note(a_copy.id);
 				}
-				std::scoped_lock l{ copyIdsLock };
-				copyIds.insert(a_copy.id);
-				copyBenches.Note(a_copy.id, a_bench);
-				copyBuilders[a_copy.id] = a_builder;
 			}
 		}
 
-		// By its ID: one whose cell is unloaded (its handle naming nothing) is forgotten too.
+		// One whose cell is unloaded (its handle naming nothing) is forgotten too, by the last handle we knew it by. A copy
+		// made since under the ID of one that was lost keeps its rows.
 		void ForgetCopy(const Copy& a_copy)
 		{
-			if (a_copy.id != 0) {
-				copyParts.Forget(a_copy.id);
-				pressable.Forget(a_copy.id);
-				{
-					std::scoped_lock l{ copyIdsLock };
-					copyIds.erase(a_copy.id);
-					copyBenches.Forget(a_copy.id);
-					copyBuilders.erase(a_copy.id);
-				}
-				std::scoped_lock l{ litLock };
-				litCopies.erase(a_copy.id);
+			if (a_copy.id == 0) {
+				return;
 			}
+			{
+				std::scoped_lock l{ copyIdsLock };
+				if (!copyIds.Forget(a_copy.id, a_copy.ref.get_handle())) {
+					return;
+				}
+				copyBenches.Forget(a_copy.id);
+				copyBuilders.erase(a_copy.id);
+			}
+			ForgetBeside(a_copy.id);
+		}
+
+		// The copy's reference, just looked at: deleted (a destruction stage of our own game's does that to a barrel), its ID is
+		// anybody's once it is let go.
+		void NoteIfGone(const Copy& a_copy, RE::TESObjectREFR& a_ref)
+		{
+			if (a_copy.gone || !a_ref.IsDeleted()) {
+				return;
+			}
+			a_copy.gone = true;
+			std::scoped_lock l{ copyIdsLock };
+			copyIds.Gone(a_copy.id, a_copy.ref.get_handle());
+		}
+
+		// Found again under its ID with a new handle (Live).
+		void RenewCopyId(const Copy& a_copy)
+		{
+			std::scoped_lock l{ copyIdsLock };
+			copyIds.Renewed(a_copy.id, a_copy.ref.get_handle());
+		}
+
+		// Our player placed this piece: if its ID was a lost copy's, nothing of that one is this one's.
+		void PlacedNoCopy(RE::TESObjectREFR& a_ref)
+		{
+			const auto id = a_ref.GetFormID();
+			const auto handle = a_ref.GetHandle().get_handle();
+			{
+				std::scoped_lock l{ copyIdsLock };
+				if (!copyIds.Placed(id, handle)) {
+					return;
+				}
+				copyBenches.Forget(id);
+				copyBuilders.erase(id);
+			}
+			ForgetBeside(id);
+			for (const auto& [key, copy] : copies) {
+				if (copy.id == id && copy.ref.get_handle() != handle) {
+					copy.gone = true;
+				}
+			}
+			REX::INFO("WorkshopSync: {:08X}, just placed here, has the ID of a copy our game deleted: ours, not that copy", id);
 		}
 
 		void ForgetAllCopies()
@@ -420,7 +486,7 @@ namespace WorkshopSync
 			pressable.Publish({});
 			{
 				std::scoped_lock l{ copyIdsLock };
-				copyIds.clear();
+				copyIds.Clear();
 				copyBenches.Clear();
 				copyBuilders.clear();
 			}
@@ -428,10 +494,19 @@ namespace WorkshopSync
 			litCopies.clear();
 		}
 
+		// Any thread. The engine is asked outside our lock, and only of a reference whose ID is a copy's.
 		bool IsCopy(const RE::TESObjectREFR* a_ref)
 		{
-			std::scoped_lock l{ copyIdsLock };
-			return copyIds.contains(a_ref->GetFormID());
+			const auto id = a_ref->GetFormID();
+			{
+				std::scoped_lock l{ copyIdsLock };
+				if (!copyIds.Has(id)) {
+					return false;
+				}
+			}
+			const CopyIds::Now now{ const_cast<RE::TESObjectREFR*>(a_ref)->GetHandle().get_handle(), BaseIdOf(*a_ref) };
+			std::scoped_lock   l{ copyIdsLock };
+			return copyIds.Is(id, now);
 		}
 
 		// Pieces of the world itself reported scrapped this session, or on their way to be: by the
@@ -857,6 +932,9 @@ namespace WorkshopSync
 		void OnPlaced(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench)
 		{
 			LogEvent("placed", a_item, a_bench);
+			if (a_item && !GrabHolds(a_item->GetFormID())) {
+				PlacedNoCopy(*a_item);  // (the drop of a copy our player holds is a placed event too)
+			}
 			NoteGrabPlaced(a_item);  // (SharedMove) the drop of the copy our player holds: undone when it is let go
 			if (HandOver(a_item, a_bench)) {
 				return;  // asked of the host (or taken off): not ours to report
@@ -1335,7 +1413,7 @@ namespace WorkshopSync
 			std::vector<std::uint32_t> copyList;
 			{
 				std::scoped_lock l{ copyIdsLock };
-				copyList.assign(copyIds.begin(), copyIds.end());
+				copyList = copyIds.Ids();
 			}
 			for (const auto id : copyList) {
 				const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(id);
@@ -1468,8 +1546,12 @@ namespace WorkshopSync
 				std::vector<std::uint32_t> ids;
 				{
 					std::scoped_lock l{ copyIdsLock };
-					ids.assign(copyIds.begin(), copyIds.end());
+					ids = copyIds.Ids();
 				}
+				std::erase_if(ids, [](std::uint32_t a_id) {
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
+					return ref && !WorkshopSync::IsCopy(ref);  // another reference has a lost copy's ID
+				});
 				for (const auto& copy : graveyard) {
 					if (copy.id != 0) {
 						ids.push_back(copy.id);
@@ -1480,14 +1562,11 @@ namespace WorkshopSync
 
 			bool IsCopy(std::uint32_t a_id)
 			{
-				{
-					std::scoped_lock l{ copyIdsLock };
-					if (copyIds.contains(a_id)) {
-						return true;
-					}
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
+					return WorkshopSync::IsCopy(ref) || InGraveyard(ref);
 				}
-				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
-				return ref && InGraveyard(ref);
+				std::scoped_lock l{ copyIdsLock };
+				return copyIds.Has(a_id);
 			}
 		};
 
@@ -3974,7 +4053,7 @@ namespace WorkshopSync
 			}
 			const auto    station = a_workbench.GetFormID();
 			std::uint32_t named = 0;
-			{
+			if (IsCopy(&a_workbench)) {
 				std::scoped_lock l{ copyIdsLock };
 				named = copyBenches.Of(station);
 			}
@@ -4025,6 +4104,9 @@ namespace WorkshopSync
 				if (!litCopies.contains(a_ref.GetFormID())) {
 					return false;
 				}
+			}
+			if (!IsCopy(&a_ref)) {
+				return false;  // a lost copy's ID, another light's now
 			}
 			copyLightsMade.fetch_add(1);
 			return true;
@@ -4729,17 +4811,20 @@ namespace WorkshopSync
 		// workbench the host's game hasn't refused as not its own. On whatever thread the pick runs: only the locked sets.
 		bool AdmitsCopy(const RE::TESObjectREFR& a_ref)
 		{
-			if (!admitsCopies.load()) {
+			if (!admitsCopies.load() || !IsCopy(&a_ref)) {
 				return false;
 			}
 			std::scoped_lock l{ copyIdsLock };
 			const auto       id = a_ref.GetFormID();
-			return copyIds.contains(id) && HostsCopy(id) && !notOwnedBenches.contains(copyBenches.Of(id));
+			return HostsCopy(id) && !notOwnedBenches.contains(copyBenches.Of(id));
 		}
 
 		// The workbench our copy belongs to (0: none known). Any thread.
 		std::uint32_t BenchOfCopy(const RE::TESObjectREFR& a_ref)
 		{
+			if (!IsCopy(&a_ref)) {
+				return 0;
+			}
 			std::scoped_lock l{ copyIdsLock };
 			return copyBenches.Of(a_ref.GetFormID());
 		}
@@ -4867,10 +4952,11 @@ namespace WorkshopSync
 		// Why AdmitsCopy says no, for the log: each of its tests.
 		std::string WhyNotAdmitted(const RE::TESObjectREFR& a_ref)
 		{
+			const bool       copy = IsCopy(&a_ref);
 			std::scoped_lock l{ copyIdsLock };
 			const auto       id = a_ref.GetFormID();
 			const auto       builder = copyBuilders.find(id);
-			return std::format("rule={} copy={} builder={} host={} bench={:08X} notOwned={}", admitsCopies.load(), copyIds.contains(id),
+			return std::format("rule={} copy={} builder={} host={} bench={:08X} notOwned={}", admitsCopies.load(), copy,
 				builder != copyBuilders.end() ? builder->second : 0, hostId.load(), copyBenches.Of(id), notOwnedBenches.contains(copyBenches.Of(id)));
 		}
 
@@ -5699,8 +5785,9 @@ namespace WorkshopSync
 		std::optional<Key> KeyOfCopy(std::uint32_t a_id)
 		{
 			for (const auto& [key, copy] : copies) {
-				if (copy.id == a_id) {
-					return key;
+				if (copy.id == a_id && !copy.gone) {
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
+					return !ref || IsCopy(ref) ? std::optional{ key } : std::nullopt;  // (another reference may have a lost copy's ID)
 				}
 			}
 			return std::nullopt;
@@ -12933,6 +13020,12 @@ namespace WorkshopSync
 			}
 			LookAtBuried(now, !fresh.empty());  // a cell just loaded may have made a buried one again
 		}
+		if (now >= nextCopyLook) {
+			nextCopyLook = now + COPY_LOOK_EVERY;
+			for (const auto& [key, copy] : copies) {
+				Live(copy);  // its new handle taken as its cell loads again, and one our game deleted noted (CopyIds.h)
+			}
+		}
 		RetryPutDown();
 		const auto applyStart = Clock::now();
 		if (inbox.Drain(WorkshopInbox::APPLY_PER_FRAME, WorkshopInbox::APPLY_TIME_PER_FRAME, [] { return Clock::now(); }, ApplyNow) > 0) {
@@ -13672,10 +13765,10 @@ namespace WorkshopSync
 		std::vector<std::uint32_t> ids;
 		{
 			std::scoped_lock l{ copyIdsLock };
-			ids.assign(copyIds.begin(), copyIds.end());
+			ids = copyIds.Ids();
 		}
 		for (const auto id : ids) {
-			if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id)) {
+			if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id); ref && IsCopy(ref)) {
 				if (a_block) {
 					BlockInteraction(*ref);
 				} else if (Blocked(*ref)) {
