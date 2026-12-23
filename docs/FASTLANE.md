@@ -117,9 +117,12 @@ anywhere plays where the game stands.
 |---|---|---|
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
+| `get-up` | a player helped up while holding the stick stays put until the get-up has played, then runs | anywhere in a save, open ground ahead |
 | `climb` | a friend's stand-in climbs into power armor with them and out again: a gun holstered and a grenade just equipped, unarmed, a gun drawn. The bot (`--climb IN:STAY`, `--climb-gun`, `--climb-drawn`, `--climb-grenade`, with `--frame` and `--frame-kit`) tells what a game tells, in its order and timing (`bot/ClimbArgs.h`). Judged by the stand-in's `pa` and `sit`: the entry plays within 3 s, in the suit within 15 s with its pieces, out again. A line named `set-up` that fails is the lane's fault, not the mod's | outdoors on level ground with room to the east, Sanctuary's street for one |
 | `machines` | what a built ammunition plant uses, and what a script puts in a storage, reaches the friend bot | Sanctuary, the settlement yours, open ground around, all DLCs |
 | `elevator` | your game's copy of a friend's elevator has its buttons, a press on one reaches the friend, and they go when it does | Sanctuary, flat open ground to the east, all DLCs |
+| `friend-guns` | a friend's gun shows its beam for every shot, with a burning receiver or a legendary effect on it or without, and hits nobody in your game | anywhere in a save, unhurt |
+| `friend-effects` | a friend's bleed takes an enemy's health once and their Cryolator freezes it once, on a raider your game runs, and with friendly fire off neither reaches you, by a shot or a swing | on level ground with nobody hostile about, unhurt |
 | `stimpak-rads` | a Stimpak heals and leaves the radiation while a friend is in the session (GitHub #1073), after RadAway has taken the same radiation off | anywhere in a save, unhurt |
 | `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
 

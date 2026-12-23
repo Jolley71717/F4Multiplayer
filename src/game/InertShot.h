@@ -73,7 +73,7 @@ namespace InertShot
 	// (a_standIn) plain bullet or beam (IsPlainTrail), so friends see a tracer or a laser fly (it is given its owner's
 	// aim, Aims, and its damage is zeroed once made). Anything else is the engine's as before: our player's and our
 	// NPCs' shots, a copy's plain shot (real, zero damage multiplier, its owner's game reports what it hits), a flamer's
-	// stream from a stand-in (hurts nobody, Puppets' zero damage multiplier), a trap's.
+	// stream or a railway spike from a stand-in (its bleed or burn is refused at the target, StandInEffects), a trap's.
 	constexpr bool Swaps(bool a_puppet, bool a_standIn, std::uint32_t a_flags, bool a_namesExplosion)
 	{
 		return a_puppet && (GoesOff(a_flags, a_namesExplosion) || (a_standIn && IsPlainTrail(a_flags)));
@@ -272,9 +272,9 @@ namespace InertShot
 
 	// Why a direct launch of a stand-in's gun is refused, whoever asks (InertShots::Launch), or null when it may fly: only
 	// what a replay flies inert as a trail (AttackKind::ShotReplay's kInert for a stand-in's plain shot). The trails on, a
-	// plain bullet or beam that goes off nowhere, and no enchantment that lands on a hit (its bleed or poison would come
-	// on top of the friend's reported damage).
-	constexpr const char* DirectRefusal(bool a_trailsOn, std::uint32_t a_flags, bool a_namesExplosion, bool a_enchantedOnHit)
+	// plain bullet or beam that goes off nowhere, and no enchantment that lands on a hit unless trails pass through bodies
+	// (a_passes, AttackKind::ShotReplay).
+	constexpr const char* DirectRefusal(bool a_trailsOn, std::uint32_t a_flags, bool a_namesExplosion, bool a_enchantedOnHit, bool a_passes)
 	{
 		if (!a_trailsOn) {
 			return "the trails are off";
@@ -282,7 +282,7 @@ namespace InertShot
 		if (!IsPlainTrail(a_flags) || GoesOff(a_flags, a_namesExplosion)) {
 			return "no plain bullet or beam";
 		}
-		if (a_enchantedOnHit) {
+		if (a_enchantedOnHit && !a_passes) {
 			return "its gun's enchantment lands on a hit";
 		}
 		return nullptr;

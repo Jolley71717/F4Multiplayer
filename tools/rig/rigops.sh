@@ -162,15 +162,20 @@ ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=join
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
 	ops_say "the VM did not join (its net status: $(dc vm 'net status' | cut -c1-120))"; return 1
 }
-ops_join() {  # ops_join [cell]
-	local cell=${1:-SanctuaryExt} w n
-	for w in host vm; do
-		for n in 1 2 3 4 5; do
-			_load "$w" "$cell" && { ops_say "$w in $cell, god on, moves on a real key"; break; }
-			[ $n = 5 ] && { ops_say "$w never came up with working input after 5 starts"; return 1; }
-			ops_say "$w: no movement on a real key (try $n); its game again"; _restart_one "$w" || return 1
-		done
+_load_moving() {  # _load_moving <who> <cell>: _load, its game started again after dead input, up to 5 starts
+	local n
+	for n in 1 2 3 4 5; do
+		_load "$1" "$2" && { ops_say "$1 in $2, god on, moves on a real key"; return 0; }
+		[ $n = 5 ] && { ops_say "$1 never came up with working input after 5 starts"; return 1; }
+		ops_say "$1: no movement on a real key (try $n); its game again"; _restart_one "$1" || return 1
 	done
+}
+ops_join() {  # ops_join [cell]: both worlds load at the same time (two machines), then the VM joins
+	local cell=${1:-SanctuaryExt} vm_load host_bad=0 vm_bad=0
+	_load_moving vm "$cell" & vm_load=$!
+	_load_moving host "$cell" || host_bad=1
+	wait "$vm_load" || vm_bad=1
+	[ $host_bad = 0 ] && [ $vm_bad = 0 ] || return 1
 	ops_vm_join
 }
 

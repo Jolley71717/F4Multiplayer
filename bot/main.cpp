@@ -4,6 +4,11 @@
 //           --x -80352 --y 89600 --z 7790 [--radius 300] [--speed 150] [--content-hash HEX] [--seconds N]
 //           [--pitch DEGREES]  (aims up (+) or down (-))
 //           [--shoot WEAPONHEX]  (holds the weapon out and reports shots; with --own, the NPC's)
+//           [--shoot-rate N]  (shots a second, at most 30, the sends a second; default 2)
+//           [--shoot-mods HEX,HEX]  (the mods on that gun, a legendary one among them)
+//           [--shoot-in 1]  (it faces the middle of its circle, where the lane has the player stand, and shoots at them)
+//           [--hit-spawn SHARE:N]  (each of its next N shots reports that share of its health off the first NPC another game
+//           made at runtime and shares, as a game whose player hit it does)
 //           [--status-health PERCENT] [--ping 1] [--xp N]  [--time HOUR --weather HEX [--time-step HOURS]]  (health in the status sent after joining, an "over here", a kill XP report)
 //           [--quest QUESTHEX:STAGE [--quest QUESTHEX:STAGE ...] [--quest-gap SECONDS]]  (reports these quest stages once
 //                               welcomed, in this order, 5 seconds or the gap apart; QuestArgs.h)
@@ -158,7 +163,14 @@ int main(int argc, char* argv[])
 	std::chrono::steady_clock::time_point                climbStatusAt{};
 	std::chrono::steady_clock::time_point                climbFrameAt{};
 	Protocol::PlayerStatus                               climbStatus;
-	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it twice a second while standing
+	std::uint32_t shootWeapon = 0;  // hold this weapon drawn and fire it while standing
+	double        shootRate = 2.0;  // ... this many times a second
+	std::vector<Protocol::ItemMod> shootMods;  // ... with these mods on it
+	bool          shootIn = false;  // ... facing the middle of its circle
+	float         hitShare = 0.0f;  // --hit-spawn: this share of its health off the first NPC the session shares as made at runtime, ...
+	std::uint32_t hitsLeft = 0;     // ... with each of the next so many shots
+	std::uint32_t hitSeq = 0;
+	std::uint32_t hitRef = 0;       // that NPC
 	int           statusHealth = 100;
 	bool          statusDowned = false;
 	bool          statusOpening = false;  // status says the bot hasn't left Vault 111 yet
@@ -168,6 +180,8 @@ int main(int argc, char* argv[])
 	std::uint32_t markerRef = 0;
 	std::uint64_t voiceBytes = 0;
 	std::uint32_t reviveTarget = 0;
+	bool          reviveSent = false;
+	constexpr std::uint32_t REVIVE_AFTER = 30;  // states sent first (1 s): the server refuses a help-up from a player it has no place for
 	bool          sendPing = false;
 	float         xpGain = 0.0f;
 	std::uint32_t questDone = 0;
@@ -333,6 +347,21 @@ int main(int argc, char* argv[])
 			jump = value == "1";
 		} else if (key == "--shoot") {
 			ok = ParseNumber(value, shootWeapon, 16);
+		} else if (key == "--shoot-mods") {
+			for (std::size_t at = 0; ok && at <= value.size();) {
+				const auto end = (std::min)(value.find(',', at), value.size());
+				std::uint32_t mod = 0;
+				ok = ParseNumber(value.substr(at, end - at), mod, 16);
+				shootMods.push_back({ .mod = mod, .index = 0, .rank = 1 });
+				at = end + 1;
+			}
+		} else if (key == "--hit-spawn") {
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), hitShare) && hitShare > 0.0f && hitShare <= 1.0f && ParseNumber(value.substr(colon + 1), hitsLeft);
+		} else if (key == "--shoot-in") {
+			shootIn = value == "1";
+		} else if (key == "--shoot-rate") {
+			ok = ParseNumber(value, shootRate) && shootRate > 0.0 && shootRate <= 30.0;
 		} else if (key == "--status-health") {
 			ok = ParseNumber(value, statusHealth) && statusHealth >= 0 && statusHealth <= 100;
 		} else if (key == "--voice-echo") {
@@ -517,16 +546,13 @@ int main(int argc, char* argv[])
 							welcomed = true;
 							everWelcomed = true;
 							if (shootWeapon) {
-								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
+								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon }, shootMods.empty() ? std::vector<Protocol::ItemMods>{} : std::vector<Protocol::ItemMods>{ { shootWeapon, 0, shootMods } } }, Protocol::MessageType::kEquipment), true);
 							}
 							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
 							if (climb) {
 								climbStatus = { 0, 0x0001F228, cell, static_cast<std::uint8_t>(statusHealth), 7 };
 								climbSteps = ClimbArgs::Script(*climb);
 								climbFrom = climbStatusAt = climbFrameAt = Clock::now();
-							}
-							if (reviveTarget) {
-								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
 							}
 							if (sendPing) {
 								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
@@ -762,6 +788,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kSpawned:
 						if (const auto msg = Protocol::DecodeSpawn(data)) {
 							std::cout << std::format("spawned: player {} ref {:08X} base {:08X}", msg->playerId, msg->refId, msg->base) << std::endl;
+							if (!hitRef) {
+								hitRef = msg->refId;
+							}
 						}
 						break;
 					case Protocol::MessageType::kFrameKit:
@@ -996,6 +1025,9 @@ int main(int argc, char* argv[])
 				}
 			}
 			state.heading = a + std::numbers::pi_v<float> / 2;  // tangent to the circle
+			if (shootIn && !walking) {
+				state.heading = std::atan2(cx - state.x, cy - state.y);
+			}
 			state.speed = walking ? walkSpeed : 0.0f;
 			// ActorState::moveMode: 0x01 forward, 0x40 walking, 0x80 running.
 			state.moveMode = walking ? (walkSpeed > 200.0f ? 0x81 : 0x41) : 0;
@@ -1018,6 +1050,11 @@ int main(int argc, char* argv[])
 					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
 				}
 			}
+			if (reviveTarget && !reviveSent && sequence >= REVIVE_AFTER) {
+				reviveSent = true;
+				Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+				std::cout << "helped up player " << reviveTarget << std::endl;
+			}
 			// --climb: by the frame, which faces north at --x + 150
 			if (climb) {
 				const auto place = ClimbArgs::Where(*climb, std::chrono::duration_cast<ClimbArgs::Ms>(now - climbFrom));
@@ -1029,7 +1066,8 @@ int main(int argc, char* argv[])
 				state.moveMode = place.walking ? 0x41 : 0;
 				state.flags = climbGear.drawn ? Protocol::kWeaponDrawn : Protocol::kNone;
 			}
-			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
+			// The shots due by this send and by the last: one goes out as the whole number rises.
+			const bool shoot = shootWeapon && !walking && std::floor((sequence + 1) * shootRate / 30.0) > std::floor(sequence * shootRate / 30.0);
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);
 				Net::Send(peer, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
@@ -1047,6 +1085,14 @@ int main(int argc, char* argv[])
 			}
 			if (shoot) {
 				Net::Send(peer, Protocol::Encode(Protocol::Shot{ 0, ownRef }, Protocol::MessageType::kReportShot), false);
+				if (hitRef && hitsLeft) {
+					// As a game whose player hit its copy of the NPC: a numbered damage, for the game that runs it to take off.
+					--hitsLeft;
+					Net::Send(peer, Protocol::Encode(Protocol::ActorHealth{ .refId = hitRef, .health = hitShare, .seq = ++hitSeq }, Protocol::MessageType::kReportDamage), true);
+					if (!hitsLeft) {
+						std::cout << "hits: all " << hitSeq << " on " << std::hex << hitRef << std::dec << " reported" << std::endl;
+					}
+				}
 			}
 			if (flood != Flood::kNone && floodSent < floodCount) {
 				if (flood == Flood::kClaims) {

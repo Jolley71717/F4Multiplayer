@@ -1,0 +1,9 @@
+# radiants.plan: Out of the Fire (DN121) and Troubled Waters (DN151), each shared by its run, from the visit to the reward
+# (steps.sh, step_radiants). Each quest runs once in a game, so no plan that uses DN121 (1105, 1113) can share its games.
+title  Shared jobs: Out of the Fire and Troubled Waters, one run in both games
+cell   SanctuaryExt
+restore latest
+
+step radiants
+run smoke.sh --only radiants --skip cleanup
+expect exit 0 -- smoke.sh's own checks (its folder holds each one)

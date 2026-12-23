@@ -59,10 +59,12 @@
 #include "game/Hud.h"
 #include "game/InjectInput.h"
 #include "game/InertShots.h"
+#include "game/InputLayers.h"
 #include "game/LooksMenu.h"
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
@@ -4951,7 +4953,8 @@ namespace DevCommands
 		// proj <projectileHex|actorHex>: a projectile record (an actor's: what its gun fires), its flags, explosion, speed and
 		// model, and whether InertShots holds an inert copy of it (a stand-in's or a copy's shot of it flies with no blast).
 		// For an actor also whether its gun carries an enchantment that lands on a hit (enchantedOnHit: a stand-in's shots of
-		// such a gun are held; the rig's trails step rolls another copy).
+		// such a gun are held; the rig's trails step rolls another copy) and how many shots a second the
+		// engine says it fires (shotsPerSecond).
 		std::string Proj(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
@@ -4965,7 +4968,7 @@ namespace DevCommands
 			return std::format("projectile={:08X} '{}' flags={:X} motion={:X} explosion={:08X} proximity={:.1f} timer={:.2f} speed={:.0f} range={:.0f} force={:.1f} lifetime={:.1f} model='{}' goesOff={} inertCopy={} enchantmentExplodes={} enchantedOnHit={}",
 				projectile->GetFormID(), projectile->GetFullName() ? projectile->GetFullName() : "", data.flags, (data.flags >> 16) & 0x7F, data.explosionType ? data.explosionType->GetFormID() : 0,
 				data.explosionProximity, data.explosionTimer, data.speed, data.range, data.force, data.lifetime, projectile->GetModel() ? projectile->GetModel() : "",
-				data.explosionType != nullptr || (data.flags & 0x2) != 0, InertShots::HasCopy(projectile), actor && MuzzleFlash::GunEnchantmentExplodes(actor), actor && MuzzleFlash::GunEnchanted(actor)) + (actor ? " " + MuzzleFlash::DescribeLoad(actor) : "");
+				data.explosionType != nullptr || (data.flags & 0x2) != 0, InertShots::HasCopy(projectile), actor && MuzzleFlash::GunEnchantmentExplodes(actor), actor && MuzzleFlash::GunEnchanted(actor)) + (actor ? std::format(" shotsPerSecond={:.2f} ", MuzzleFlash::GunRate(actor)) + MuzzleFlash::DescribeLoad(actor) : "");
 		}
 
 		std::string WeapSound(std::string_view a_args)
@@ -5807,23 +5810,15 @@ namespace DevCommands
 			SneakKey::Facts facts{ .lifeState = state.lifeState, .knockState = state.knockState, .meleeAttackState = state.meleeAttackState,
 				.swimming = state.IsSwimming() };
 			std::string   off;  // the layers in use with the sneaking event off, by debug name
-			std::uint32_t forced = 0;
-			if (const auto enable = RE::BSInputEnableManager::GetSingleton()) {
-				constexpr auto sneaking = RE::UserEvents::USER_EVENT_FLAG::kSneaking;
-				// The game's own check: the forced mask wins, else the cache of the layers in use (SneakKey::EventEnabled).
-				forced = enable->forceEnableInputUserEventsFlags.underlying();
-				facts.layersLetSneak = SneakKey::EventEnabled(enable->cachedInputUserEventsFlags.underlying(), forced, static_cast<std::uint32_t>(sneaking));
-				// Under the lock the engine grows the layers with (see Equipment.cpp's LayersWithActivateOff).
-				RE::BSAutoLock l{ enable->layerLock };
-				for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-					const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-					// A slot nothing but the manager holds is let go: the cache leaves it out, though its name may linger.
-					const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-					if (name && *name && holder && SneakKey::LayerCounts(holder->refCount) && enable->layers[i].inputUserEvents.none(sneaking)) {
-						off += std::format("{}'{}'", off.empty() ? "" : ",", name);
-					}
+			constexpr auto sneaking = RE::UserEvents::USER_EVENT_FLAG::kSneaking;
+			facts.layersLetSneak = InputLayers::Lets(sneaking);
+			const auto forced = InputLayers::Read().forcedUser;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+				// A slot nothing but the manager holds is let go: the cache leaves it out, though its name may linger.
+				if (*a_layer.name && a_layer.held && (a_layer.user & static_cast<std::uint32_t>(sneaking)) == 0) {
+					off += std::format("{}'{}'", off.empty() ? "" : ",", a_layer.name);
 				}
-			}
+			});
 			const auto handler = reinterpret_cast<const RE::BSInputEventUser*>(controls->sneakHandler);
 			facts.handlerOn = handler && handler->inputEventHandlingEnabled;
 			const auto camera = RE::PlayerCamera::GetSingleton();
@@ -5893,8 +5888,8 @@ namespace DevCommands
 					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
 			}
 			const auto& d = controls->data;
-			return std::format("player: polling={} held={} block={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
-				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
+			return std::format("player: polling={} held={} block={} movement={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
+				held.empty() ? "none" : held, controls->blockPlayerInput, QuestSync::MovementOff() ? "off" : "on", off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
 		}
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
@@ -5974,19 +5969,14 @@ namespace DevCommands
 			if (a_args.empty()) {
 				// The input enable layers (scripts' DisablePlayerControls, a conversation's, the game's own)
 				// in use, by debug name, with each one's user event and other event flags.
-				if (const auto enable = RE::BSInputEnableManager::GetSingleton()) {
-					std::string held;
-					RE::BSAutoLock l{ enable->layerLock };  // the engine grows the layers under it (as SneakFacts reads them)
-					for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-						const auto& layer = enable->layers[i];
-						const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-						if (!name || !*name) {  // a free slot
-							continue;
-						}
-						held += std::format(" {}'{}'={:X}/{:X}", i, name, layer.inputUserEvents.underlying(), layer.otherInputEvents.underlying());
+				std::string held;
+				const auto  layers = InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+					if (*a_layer.name) {  // else a free slot
+						held += std::format(" {}'{}'={:X}/{:X}", a_layer.index, a_layer.name, a_layer.user, a_layer.other);
 					}
-					out += std::format(" layers={}{}", enable->layers.size(), held);
-				}
+				});
+				const auto masks = InputLayers::Read();
+				out += std::format(" layers={}{} cached={:08X}/{:08X} forced={:08X}/{:08X}", layers, held, masks.cachedUser, masks.cachedOther, masks.forcedUser, masks.forcedOther);
 				return out + " | " + PlayerInputFacts() + " | " + SyncAnimMark::Describe() + " | " + SneakFacts();
 			}
 			const auto id = ParseHex(a_args);
@@ -6157,11 +6147,10 @@ namespace DevCommands
 			const bool dialogueMenu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto scene = player ? player->GetCurrentScene() : nullptr;
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
 			return std::format("last={:08X} dialogueMenu={} menuOpen={} inDialogue={} allowInput={} speaker={:08X} talking={} voiceTimer={:.2f} overSceneActor={} playerScene={:08X} inputFlags={:08X} contexts={} {}",
 				last ? last->GetFormID() : 0, dialogueMenu, topics->menuOpen, RE::IsPlayerInDialogue(), topics->allowInput, speaker ? speaker->GetFormID() : 0,
 				speaker ? speaker->IsTalking() : false, actor ? actor->voiceTimer : -1.0f, topics->overSceneActor, scene ? scene->GetFormID() : 0,
-				enable ? enable->cachedInputUserEventsFlags.underlying() : 0, ContextStack(), ::Dialogue::Describe());
+				InputLayers::Read().cachedUser, ContextStack(), ::Dialogue::Describe());
 		}
 
 		// markers [text|formid]: map markers (name from their data, or the one with that form ID) with the first bytes of their data
@@ -6454,6 +6443,7 @@ namespace DevCommands
 			Entry{ "draw", Draw },
 			Entry{ "quests", Quests },
 			Entry{ "objectives", Objectives },
+			Entry{ "goals", [](std::string_view) { return SettlementGoals::Describe(); } },
 			Entry{ "stages", Stages },
 			Entry{ "questlog", QuestLog },
 			Entry{ "aliases", Aliases },
