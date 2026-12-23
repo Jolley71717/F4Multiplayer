@@ -228,9 +228,16 @@ namespace RadioRules
 		return a_line && a_phase <= a_firstPhase;
 	}
 
+	// Whether a leader asked to yield does, now that its next item is about to start: when the station goes round, or at any item once
+	// it was asked long ago (a station may never go round).
+	constexpr bool MayYield(bool a_round, Clock::duration a_asked)
+	{
+		return a_round || a_asked >= LONGEST_WISH;
+	}
+
 	// Who leads one station: when nobody does, the host if they listen, else whoever has listened longest. A leader stays one until
 	// they stop listening, or are paused past their item's end. A host who tunes in while a friend leads wishes for the lead and
-	// gets it when the leader yields it (Yield says when they should).
+	// gets it when the leader yields it (MayYield).
 	class Lead
 	{
 	public:
@@ -275,13 +282,8 @@ namespace RadioRules
 			Choose();
 		}
 
-		// Whether the leader should hand the lead to a host who wishes for it, now that the next item is about to start: when the
-		// station goes round, or at any item once the host has waited long (a station may never go round).
-		[[nodiscard]] bool Yield(bool a_round, Clock::time_point a_now) const
-		{
-			const auto host = Wishing();
-			return host && (a_round || a_now - host->since >= LONGEST_WISH);
-		}
+		// Whether a host wishes for the lead: the leader is asked to yield.
+		[[nodiscard]] bool Wished() const { return Wishing() != nullptr; }
 
 		// The leader yielded.
 		void Yielded()
@@ -293,6 +295,7 @@ namespace RadioRules
 
 		[[nodiscard]] std::optional<std::uint32_t> Leader() const { return leader; }
 		[[nodiscard]] bool                         Empty() const { return listeners.empty(); }
+		[[nodiscard]] bool                         Has(std::uint32_t a_player) const { return std::ranges::find(listeners, a_player, &Listener::player) != listeners.end(); }
 
 	private:
 		struct Listener

@@ -260,26 +260,22 @@ TEST("radio rules: a host who tunes in gets the lead when the station goes round
 	const auto       now = RadioRules::Clock::now();
 	RadioRules::Lead lead;
 	lead.Listens(ANN, false, now);
-	CHECK(!lead.Yield(true, now));  // nobody wishes for it
+	CHECK(!lead.Wished());
 	lead.Listens(HOST, true, now);
 	lead.Tick(now, now);
 	CHECK(lead.Leader() == ANN);
-	CHECK(!lead.Yield(false, now + 1min));
-	CHECK(lead.Yield(true, now + 1min));
+	CHECK(lead.Wished());
+	CHECK(!RadioRules::MayYield(false, 1min));
+	CHECK(RadioRules::MayYield(true, 1min));
 	lead.Yielded();
 	CHECK(lead.Leader() == HOST);
-	CHECK(!lead.Yield(true, now + 1min));
+	CHECK(!lead.Wished());
 }
 
-TEST("radio rules: a host waits ten minutes at most for a station that never goes round")
+TEST("radio rules: a leader asked to yield waits ten minutes at most for a station that never goes round")
 {
-	const auto       now = RadioRules::Clock::now();
-	RadioRules::Lead lead;
-	lead.Listens(ANN, false, now - 1h);
-	lead.Listens(HOST, true, now);
-	lead.Listens(HOST, true, now + 5min);  // said again: waiting since the first time
-	CHECK(!lead.Yield(false, now + 599s));
-	CHECK(lead.Yield(false, now + 10min));
+	CHECK(!RadioRules::MayYield(false, 599s));
+	CHECK(RadioRules::MayYield(false, 10min));
 }
 
 TEST("radio rules: nobody but the host is yielded to, nor a host whose game is paused")
@@ -288,12 +284,12 @@ TEST("radio rules: nobody but the host is yielded to, nor a host whose game is p
 	RadioRules::Lead lead;
 	lead.Listens(ANN, false, now);
 	lead.Listens(BEN, false, now);
-	CHECK(!lead.Yield(true, now + 1h));
+	CHECK(!lead.Wished());
 	lead.Yielded();
 	CHECK(lead.Leader() == ANN);
 	lead.Listens(HOST, true, now);
 	lead.Paused(HOST, true, now);
-	CHECK(!lead.Yield(true, now + 1h));
+	CHECK(!lead.Wished());
 	lead.Yielded();
 	CHECK(lead.Leader() == ANN);
 }

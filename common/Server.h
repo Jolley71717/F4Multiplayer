@@ -67,6 +67,10 @@ public:
 		// kTimeScales, not the welcome, so the welcome's bytes stay as they are.
 		float groupVatsSpeed = 0.0f;
 
+		// The players on the same radio station hear the same (common/RadioBook.h). Off: nobody leads a station, so every game plays
+		// its own, as without the mod.
+		bool sharedRadio = true;
+
 		// Container changes one player may author in a session: one client cannot fill the shared table
 		// (60,000) on its own. Held per player ID and, for the server's run, per budget (a reconnect with a
 		// made-up identity doesn't renew it). Tests lower it.
