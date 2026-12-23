@@ -549,22 +549,6 @@ namespace HandOver
 
 		void OnPlayerLeft(std::uint32_t a_player) { book.OnPlayerLeft(a_player); }
 
-		// The reference everybody's run of a_quest has in the alias, by its ID here. None while no picks are known, or for one
-		// that is empty there or that only the other game has.
-		std::optional<std::uint32_t> PickOf(std::uint32_t a_quest, std::uint32_t a_alias) const
-		{
-			const auto fills = book.Fills(a_quest);
-			if (!fills) {
-				return std::nullopt;
-			}
-			const auto it = std::ranges::find(*fills, a_alias, &RadiantFill::alias);
-			if (it == fills->end() || it->form == 0 || it->form == Protocol::RADIANT_UNSHARED_REF) {
-				return std::nullopt;
-			}
-			const std::optional<std::uint32_t> here = game.Resolve(*it);
-			return here ? *here : it->form;  // one not loaded isn't found: its ID is the same
-		}
-
 		// Somebody joined: a start this game refused is asked again soon, as a job's is.
 		void OnPlayerJoined(Clock::time_point a_now)
 		{

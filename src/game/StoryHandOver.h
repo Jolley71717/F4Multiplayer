@@ -31,9 +31,6 @@ namespace StoryHandOver
 	// A friend's stage of a quest that doesn't run here yet and starts with everybody's picks: kept until it does.
 	[[nodiscard]] bool Keeps(const Protocol::QuestStage& a_stage, bool a_live);
 
-	// The reference everybody's run of the quest has in the alias, by its ID here, if that is known.
-	[[nodiscard]] std::optional<std::uint32_t> PickOf(std::uint32_t a_quest, std::uint32_t a_alias);
-
 	// a_differs(quest): its picks here aren't everybody's, so it can't be shared here.
 	void Frame(Clock::time_point a_now, std::vector<std::vector<std::uint8_t>>& a_outgoing, const std::function<void(std::uint32_t)>& a_differs);
 
