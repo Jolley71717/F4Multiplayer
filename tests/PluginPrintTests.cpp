@@ -172,7 +172,8 @@ TEST("plugin print: a file that can't be read to its end gives none, and a recor
 	for (std::size_t n = 0; n < full.size(); n += 7) {
 		auto cut = With({});
 		cut.files["big.esm"] = full.substr(0, n);
-		cut.Value();  // nothing past its end
+		const bool none = cut.Value() == 0 && cut.unread == 1;
+		CHECK(none || full.substr(n, 4) == "GRUP");  // cut before its only group, it is a whole plugin without quests
 	}
 	auto gone = With({});
 	gone.files.clear();

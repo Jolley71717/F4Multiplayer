@@ -59,7 +59,8 @@ TEST("plugin fills: a job that runs again with places found by conditions or the
 	CHECK(!quests->at(0x804).EachGames());
 	for (std::size_t n = 0; n < file.size(); n += 5) {
 		std::istringstream cut{ file.substr(0, n) };
-		PluginFills::Read(cut, "Big.esm");  // nothing past its end
+		const bool none = !PluginFills::Read(cut, "Big.esm");
+		CHECK(none || n == file.size() - body.size() - 24);  // cut before its only group, it is a whole plugin without quests
 	}
 }
 

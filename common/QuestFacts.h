@@ -134,7 +134,7 @@ namespace QuestFacts
 		std::vector<Form> lines;       // topics an NPC says: a dialogue action's, an NPC response's, a player dialogue's NPC answers
 		std::vector<Form> choices;     // topics the player picks from: a player dialogue action's
 		std::vector<Form> scenes;      // scenes a start-scene action starts
-		std::vector<int>  stages;      // of the scene's quest, that a timer sets as it ends (also in Scene::stages)
+		std::vector<int>  stages;      // of the scene's quest, that a timer sets as it ends (a fixture's; Scene::stages has them always)
 	};
 
 	struct Scene
