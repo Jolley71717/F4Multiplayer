@@ -44,7 +44,9 @@
 //   void Empty(const Copy&)                              takes out what a container's base came with (Placeable::kStocked)
 //   bool ScrapWorldRef(item)                             false until the reference is loaded here
 //   bool OwnLoaded(item)                                 a piece of the world itself (item.refId): ours is in memory
+//   bool OwnWaits(item)                                  ... but whether a friend may move it can't be told yet
 //   std::optional<Copy> OwnPiece(item)                   ours, if a friend may move it (none: refused)
+//   bool LinkOwn(const Copy&, item)                      linked to its workbench if it wasn't (UnlinkedPiece.h); true if so
 namespace WorkshopApply
 {
 	struct Counts
@@ -60,6 +62,7 @@ namespace WorkshopApply
 		std::uint32_t movedOwn = 0;      // pieces of the world itself another player moved: ours moved
 		std::uint32_t movedOwnAcross = 0;  // ... of those, ours taken into the next cell with it (MoveAcross)
 		std::uint32_t ownRefused = 0;    // ... but not one a friend may move (see OwnPiece)
+		std::uint32_t ownLinked = 0;     // ... linked to the workbench here first, as the mover's own drop did (LinkOwn)
 		std::uint32_t refound = 0;       // copies the cheap look missed (their cell just attached) that Place's own look found (Refind)
 		std::uint32_t olderForgotten = 0;  // waiting moves or scraps of a piece of the world made old by a newer one (ForgetOlderOf)
 		std::uint32_t oursThere = 0;     // no copy made: a piece of ours, the same object, stands at the spot
@@ -288,12 +291,18 @@ namespace WorkshopApply
 			if (!a_world.OwnLoaded(a_item)) {
 				return false;  // waits for its cell
 			}
+			if (a_world.OwnWaits(a_item)) {
+				return false;  // ... or for its workbench's build area
+			}
 			const auto own = a_world.OwnPiece(a_item);
 			const auto now = own ? a_world.StandingOf(*own) : std::nullopt;
 			if (!now || now->base != a_item.base) {
 				++a_counts.ownRefused;
 				return true;
 			}
+			// Before the move, and also when it stands there already (a loose thing the physics share moved): the link is what
+			// lets a later scrap or store of it through.
+			a_counts.ownLinked += a_world.LinkOwn(*own, a_item) ? 1 : 0;
 			switch (WorkshopMove::HowToMove(now->at, WorkshopMove::Of(a_item), now->cell)) {
 			case WorkshopMove::How::kStay:
 				break;
