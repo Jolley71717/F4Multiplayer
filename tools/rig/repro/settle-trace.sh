@@ -51,6 +51,19 @@ _selected() { [ "$(field "$(ws_state "$1")" selected)" = "$2" ]; }
 # _aim <who> <ref> turns the look at the piece's 3D until workshop mode highlights it on two reads 0.4 s apart. Nothing is pressed.
 # The aims are those of steps.sh's _sws_aim_press, the bound's middle, each of the 4 largest nodes with a body a ray meets, heights and
 # sides within the bound (tenths of its radius), then heights over the piece's own origin.
+# _at <who> <ref>: "x y z", or gone (scrapped, or no such reference any more); an unanswered call gives neither. _apart <a> <b> <least> <most>: the two spots are that far from each other
+_at() { local r; [ -n "$2" ] || { echo gone; return; }; r=$(dc "$1" "refinfo $2"); case "$r" in "error"*|"no "*) echo gone; return ;; esac; { [ "$(field "$r" disabled)" = true ] || [ "$(field "$r" deleted)" = true ]; } && { echo gone; return; }; echo "$(field "$r" x) $(field "$r" y) $(field "$r" z)"; }
+_apart() { awk -v a="$1" -v b="$2" -v lo="$3" -v hi="$4" 'BEGIN { split(a, p, " "); split(b, q, " "); if (p[1] == "" || q[1] == "") exit 1; d = sqrt((p[1]-q[1])^2 + (p[2]-q[2])^2 + (p[3]-q[3])^2); exit !(d >= lo && d <= hi) }'; }
+# _place <who> <ref> [max]: farther than max units (600), set-up by console (said): the player put 170 units beside the piece, towards the workbench
+_place() {
+	local who=$1 ref=$2 max=${3:-600} r x y z b bx by d p
+	r=$(dc "$who" "refinfo $ref"); x=$(field "$r" x); y=$(field "$r" y); z=$(field "$r" z); [ -n "$z" ] || return 1
+	read -r bx by <<<"$(pos_of "$who")"; d=$(dist_xy "${bx%.*} ${by%.*}" "${x%.*} ${y%.*}"); [ "${d:-9999}" -le "$max" ] && return 0
+	b=$(dc "$who" "refinfo $BENCH")
+	p=$(awk -v x="$x" -v y="$y" -v z="$z" -v bx="$(field "$b" x)" -v by="$(field "$b" y)" 'BEGIN { l=sqrt((bx-x)^2+(by-y)^2); if (l<1) { bx=x+1; by=y; l=1 } printf "%d %d %d", x+170*(bx-x)/l, y+170*(by-y)/l, z+12 }')
+	say "set-up (console): $who placed at $p, beside $ref ($d units away before)"
+	dc "$who" "setpos 14 $p" >/dev/null; sleep 4
+}
 _aim() {
 	local who=$1 ref=$2 t r f dz ds nn nd ni nr cz oz h aims="0:0 "
 	dc "$who" "wsmode pick $ref" >/dev/null
@@ -114,7 +127,7 @@ setup)
 enter)
 	who=$1
 	_ws_in "$who" && _done "$who was in workshop mode already"
-	ws_enter_real "$who" $BENCH || verdict VOID "$who's real E at the workbench opened no workshop mode ($ENTER_SAID)"
+	ws_enter_real "$who" $BENCH || { say "again after: $ENTER_SAID, ${BENCH_DIST:-?} units from the workbench"; _place "$who" $BENCH 130; ws_enter_real "$who" $BENCH; } || verdict VOID "$who's real E at the workbench opened no workshop mode ($ENTER_SAID)"
 	_done "$who in workshop mode by a real E ($ENTER_SAID)" ;;
 leave)
 	ws_leave "$1"; _ws_in "$1" && verdict VOID "$1 did not leave workshop mode"
@@ -152,7 +165,7 @@ scrap | store)
 	ow=$(_who_of "$2"); if [ "$ow" = host ]; then spot=${HOST_SPOT:--79750 89150}; elif [ "$ow" = vm ]; then spot=${FRIEND_SPOT:--79900 89350}; else spot=""; fi
 	# shellcheck disable=SC2086
 	[ -n "$spot" ] && rwalk "$who" $spot 60
-	_near "$who" "$ref"
+	_place "$who" "$ref"; _near "$who" "$ref"
 	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
 	if [ "$ACTION" = scrap ]; then k=$(_key "$who" XButton); m=ExamineConfirmMenu; else k=$(_key "$who" Cancel); m=MessageBoxMenu; fi
 	rkey "$who" "$k"; sleep 1
@@ -169,10 +182,49 @@ assign)
 	rkey "$who" "$k"; sleep 1.5
 	_commanded() { [ "$(field "$(dc "$who" wsmode)" assignCommanded)" = $CODSWORTH ]; }
 	wait_for 5 _commanded || verdict VOID "$who's Accept on Codsworth gave no command mode (wsmode assignCommanded=$(field "$(dc "$who" wsmode)" assignCommanded))"
-	_near "$who" "$ref"
+	_place "$who" "$ref"; _near "$who" "$ref"
 	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref for the job: $AIMED"
 	rkey "$who" "$k"; sleep 1.5
 	_done "$who commanded Codsworth and gave him $ref with Accept ($k)" ;;
+grab)
+	# The real pick-up of a piece that stands: highlighted, then Accept. Workshop mode holds the piece itself after it, not a ghost.
+	who=$1; ref=$(_target "$who" "$2") || true
+	[ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
+	_ws_in "$who" || verdict VOID "$who is not in workshop mode (enter first)"
+	ws_top "$who"; _held "$who" && verdict VOID "$who's workshop mode holds something ($(ws_state "$who" | cut -c1-120))"
+	_place "$who" "$ref"; _near "$who" "$ref"
+	FROM=$(_at "$who" "$ref")
+	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
+	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
+	h=$(field "$(ws_state "$who")" held)
+	[ "$h" = "$ref" ] || verdict VOID "$who's Accept on $ref picked nothing up (held=$h; $(menus "$who"))"
+	echo "$FROM" > "$REPRO_OUT/from-$2"
+	_done "$who holds $ref by a real Accept ($AIMED)" ;;
+drop)
+	# The real put-down: a turn with the mouse, on until the piece is green, then Accept.
+	who=$1; h=$(field "$(ws_state "$who")" held); _held "$who" || verdict VOID "$who holds nothing"
+	b=$(dc "$who" "refinfo $h" | cut -c1-200); dc "$who" focus >/dev/null
+	for i in 1 2; do dc "$who" "mouse 400 0" >/dev/null; sleep 0.6; done
+	ws_green "$who" || verdict VOID "$who's piece $h never green"
+	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
+	_held "$who" && verdict VOID "$who's Accept put $h not down ($(ws_state "$who" | cut -c1-160))"
+	_done "$who put $h down by a real Accept; before: $b; after: $(dc "$who" "refinfo $h" | cut -c1-200)" ;;
+same)
+	# same <name|ref> [gone|moved]: (a name: each game's own reference for it, the piece or the copy) both games have the piece standing within 8 units of each other (or, with gone, neither has it standing), looked at for up to 20 s
+	ref=$1; gone=$2
+	_ok() { A=$(_at host "$(_target host "$ref")"); B=$(_at vm "$(_target vm "$ref")"); if [ -n "$gone" ]; then [ "$A" = gone ] && [ "$B" = gone ]; else [ "$A" != gone ] && [ "$B" != gone ] && awk -v a="$A" -v b="$B" 'BEGIN { split(a, p, " "); split(b, q, " "); if (p[1] == "" || q[1] == "") exit 1; d = sqrt((p[1]-q[1])^2 + (p[2]-q[2])^2 + (p[3]-q[3])^2); exit !(d <= 8) }'; fi; }
+	if [ "$gone" = moved ]; then
+		f=$(cat "$REPRO_OUT/from-$ref" 2>/dev/null); [ -n "$f" ] || verdict VOID "$ref was never picked up, so it can't have moved"
+		_ok() { A=$(_at host "$(_target host "$ref")"); B=$(_at vm "$(_target vm "$ref")"); [ "$A" != gone ] && [ "$B" != gone ] && _apart "$A" "$B" 0 8 && _apart "$A" "$f" 8 99999; }
+	fi
+	if wait_for 20 _ok; then _done "$ref ${gone:-stands alike} in both: host $A, friend $B"; fi
+	say "settle-trace: $ref differs: host $A, friend $B"; _repro_finish; exit 1 ;;
+landed)
+	# landed <name>: the other game has a copy of that piece, of the same base and within 8 units, looked at for up to 30 s
+	w=$(_who_of "$1"); g=$(_ref_of "$1"); [ -n "$g" ] || verdict VOID "no piece named '$1'"; o=vm; [ "$w" = vm ] && o=host
+	_ok() { C=$(ws_copy_of "$o" "$g"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
+	if wait_for 30 _ok; then _done "$w's $1 ($g, base $(field "$P" base)) stands in $o's game as $C"; fi
+	say "settle-trace: $w's $1 ($g, base $(field "$P" base)) is not in $o's game as it should be: copy '$C', base $(field "$Q" base)"; _repro_finish; exit 1 ;;
 marker)
 	# A marker neither map shows yet (its flags byte 00 in both games, by dev markers), then the friend's console ShowMap of it with
 	# travel. That stands in for the friend finding the place. It sets the flags a discovery sets, and a walk there is out of
