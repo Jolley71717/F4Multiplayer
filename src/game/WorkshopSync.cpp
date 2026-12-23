@@ -749,11 +749,17 @@ namespace WorkshopSync
 				return;
 			}
 			std::scoped_lock l{ settleLock };
-			settle.Reported(a_ref->GetFormID(), a_workshop->GetFormID(), TransformOf(*a_ref), Clock::now());
+			settle.Reported(UsedIds::Of(a_ref->GetFormID(), a_ref->GetHandle().get_handle()), a_workshop->GetFormID(), TransformOf(*a_ref), Clock::now());
 		}
 
 		struct SettleEngine
 		{
+			UsedIds::Reference ReferenceOf(std::uint32_t a_ref)
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+				return UsedIds::Of(a_ref, ref ? ref->GetHandle().get_handle() : 0);
+			}
+
 			std::optional<WorkshopMove::Transform> TransformOf(std::uint32_t a_ref)
 			{
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
