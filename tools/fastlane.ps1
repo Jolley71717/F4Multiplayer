@@ -357,6 +357,7 @@ $gameUp = $false
 $gameLog = ''
 $gameLogFrom = 0
 $joined = $false
+$directWasOff = $false
 $vars = @{ PORT = "$Port" }
 $failedToRun = $false
 try {
@@ -383,8 +384,12 @@ try {
 		[void](Dev 'log flush')
 		$gameLogFrom = if (Test-Path $gameLog) { (Get-Item $gameLog).Length } else { 0 }
 		if ($gameHosts) {
-			# host game: the game's own server, joins by address on, and the bots go there
+			# host game: the game's own server, joins by address on, and the bots go there. 'net direct on' writes bDirectJoin to
+			# the player's ini, so what it was is asked first and put back in the end, after Ctrl+C too.
+			$was = Dev 'net direct'
+			if ($was -ne 'direct=on' -and $was -ne 'direct=off') { Write-Host "fastlane: the game doesn't say what bDirectJoin is ($was), so it is left alone"; $failedToRun = $true; exit 2 }
 			[void](Dev 'net host')
+			$directWasOff = $was -eq 'direct=off'
 			[void](Dev 'net direct on')
 		} else {
 			[void](Dev "net connect 127.0.0.1:$Port")
@@ -622,6 +627,11 @@ try {
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
 	}
 } finally {
+	if ($directWasOff) {
+		$script:devUsed = [DateTime]::MinValue  # a new connection: a stopped run may have left an answer unread on this one
+		$back = Dev 'net direct off'
+		if ($back -ne 'direct=off') { Write-Host "fastlane: bDirectJoin could not be put back ($back): set it to false in F4Multiplayer.ini" -ForegroundColor Red }
+	}
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev $(if ($gameHosts) { 'net stophost' } else { 'net leave' })) }
 	if ($script:dev) { $script:dev.Client.Close() }
