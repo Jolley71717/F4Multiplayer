@@ -63,6 +63,11 @@ Function StartVaultQuest()
 	EndIf
 EndFunction
 
+; A script's start of our own quest that picks by chance (cqf F4MPTestStory StartPicksQuest).
+Function StartPicksQuest()
+	(Game.GetFormFromFile(0x00000807, "F4MPTest.esp") as Quest).Start()
+EndFunction
+
 Function PlaceFoe()
 	placed = Game.GetPlayer().PlaceAtMe(Foe)
 	Actor who = placed as Actor
