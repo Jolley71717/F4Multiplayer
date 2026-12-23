@@ -1,0 +1,89 @@
+# 1103.plan: the rig recipe of the pull request "Quest catch-up: a joiner runs all of the host's stages". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1103
+# A friend at Out of Time's 25 joins a host past Concord. The host's DialogueConcordArea (000179F3) comes first in the
+# catch-up, and its 5 and 200 set Out of Time's (0001CC2A) 89 and 200. The friend's game must still run 30 to 88 first: its 65
+# completes the "talk to him" objective (20). Before the fix 30 to 88 were dropped and 20 stayed shown for good.
+# Set-up by console, said so: both games are fresh characters at Sanctuary. While the friend is out of the session, their
+# Out of Time is brought to 25 and the host's through its stages to Concord's end, standing for the play that sets them.
+# Not asserted: scenes and speech the friend's game plays as the stages run. Watch them.
+
+title  Quest catch-up: a friend at Out of Time 25 joins a host past Concord
+pr     1103
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+timeline vm '0001CC2A|000179F3|0001E64E'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc vm net leave
+wait 5
+dc vm console setstage 0001CC2A 10 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 15 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 20 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 22 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc vm console setstage 0001CC2A 25 -- console set-up: the friend's Out of Time, alone
+wait 1
+dc host console setstage 0001CC2A 10 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 15 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 20 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 22 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 25 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 30 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 32 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 34 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 36 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 38 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 40 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 50 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 60 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 65 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 70 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 75 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 80 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 0001CC2A 85 -- console set-up: the host's Out of Time
+wait 1
+dc host console setstage 000179F3 5 -- console set-up: Concord's talk, which sets Out of Time's 89 and its end
+wait 2
+dc host console setstage 000179F3 50 -- console set-up: Concord's talk, which sets Out of Time's 89 and its end
+wait 2
+dc host console setstage 000179F3 100 -- console set-up: Concord's talk, which sets Out of Time's 89 and its end
+wait 2
+dc host console setstage 000179F3 200 -- console set-up: Concord's talk, which sets Out of Time's 89 and its end
+wait 2
+need vm 'stages 0001CC2A' '^stage=25 ' -- the friend stands at 25
+need host 'stages 0001CC2A' 'done\([0-9]+\)=([0-9]+,)*65(,| )' -- the host has done 65
+need host 'stages 000179F3' 'done\([0-9]+\)=([0-9]+,)*200(,| )' -- and Concord's 200
+
+step join
+need vm 'net status' 'status=joined' rejoin -- the friend joins the host, who is past Concord
+until vm 'stages 0001CC2A' 'done\([0-9]+\)=([0-9]+,)*200(,| )' 180 -- Out of Time reaches its end in the friend's game
+wait 3
+enduntil
+dc vm stages 0001CC2A
+expect reply 'done\([0-9]+\)=([0-9]+,)*30,([0-9]+,)*65,([0-9]+,)*85,([0-9]+,)*200(,| )' -- 30, 65 and 85 ran in the friend's game
+dc vm objectives 0001CC2A
+expect reply '^stage=[0-9]+ flags=[0-9A-F]+(; [0-9]+ state=([02-9]|-[0-9]+) [^;]*)*$' -- no objective of it is left open
+expect vm none 'stage\(s\) of 0001CC2A .* wait \(the first [0-9]+\): .*ran here' -- none of its stages is left waiting on a stopped quest
+report vm 'sets a stage of another quest past'

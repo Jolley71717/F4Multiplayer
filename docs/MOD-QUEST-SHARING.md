@@ -241,7 +241,8 @@ step. A rules file can say `own-choice` for a stage where that is wrong.
   written only by a scene or a line and read by a stage or a quest script: `AR_EnclavePlayerRank` (read by `AR_MQ105` 200,
   `AR_MQ204` 160 and the kick-out), and flags read by `AR_MQ301` 100, `AR_MQ305` 100 and `AR_MQ105` 87 and 88. The loadout
   picked in `AR_MQ205` is each player's own. `carries` is reserved for this and does nothing yet.
-- **A lower stage after a higher one** (a known limit). The others take it as passed, and it doesn't happen in their game.
+- **A lower stage after a higher one** (a known limit). The others take it as passed, and it doesn't happen in their game,
+  unless the same friend did both while you were playing and your quest is no further than theirs was. Then it is set.
   `AR_MQ206Enclave` 1500, `AR_MQ207` 2051 and `AR_MQ306` 600 set one themselves, and that script runs in every game, so
   nothing is lost there. Where the player does it, a friend can miss it. `AR_MQ307` shows several goals at once (111 to
   114), and two players who do them in different orders each miss some of the other's. `any-order` in a rules file has every

@@ -1,5 +1,6 @@
 #include "game/StoryNatives.h"
 
+#include "game/InputLayers.h"
 #include "game/SaveGuard.h"
 #include "game/StoryRuns.h"
 
@@ -248,12 +249,7 @@ namespace StoryNatives
 		std::vector<Flags> Layers()
 		{
 			std::vector<Flags> all;
-			if (const auto manager = RE::BSInputEnableManager::GetSingleton()) {
-				RE::BSAutoLock l{ manager->layerLock };
-				for (const auto& layer : manager->layers) {
-					all.push_back({ layer.inputUserEvents.underlying(), layer.otherInputEvents.underlying() });
-				}
-			}
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) { all.push_back({ a_layer.user, a_layer.other }); });
 			return all;
 		}
 

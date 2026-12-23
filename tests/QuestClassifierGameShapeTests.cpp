@@ -67,8 +67,11 @@ namespace
 					parent = w.size() > 2 ? w[2] : "";
 				} else if (w[0] == "type") {
 					types.emplace_back(w[1], w[2]);
+					values.push_back(w.size() > 3 ? w[3] : "None");
 				} else if (w[0] == "function") {
-					functions.push_back({ w[1] == "-" ? w[2] : w[1], {}, {}, {} });
+					functions.push_back({ w.size() > 2 ? w[2] : w[1], w.size() > 2 && w[1] != "-" ? w[1] : "", {}, {}, {} });
+				} else if (w[0] == "setter") {
+					functions.push_back({ w[1], "", {}, {}, {}, true });  // of the property of that name
 				} else if (w[0] == "param") {
 					functions.back().params.emplace_back(w[1], w[2]);
 				} else if (w[0] == "local") {
@@ -92,45 +95,39 @@ namespace
 			Name("");
 			U16(0);  // structs
 			U16(static_cast<std::uint16_t>(types.size()));
-			for (const auto& [var, type] : types) {
-				Name(var);
-				Name(type);
+			for (std::size_t k = 0; k < types.size(); ++k) {
+				Name(types[k].first);
+				Name(types[k].second);
 				U32(0);
-				U8(0);
+				Value(values[k]);
 				U8(0);
 			}
-			U16(0);  // properties
-			U16(1);  // states
-			Name("");
-			U16(static_cast<std::uint16_t>(functions.size()));
+			U16(static_cast<std::uint16_t>(std::ranges::count(functions, true, &Function::setter)));  // properties
 			for (const auto& f : functions) {
-				Name(f.name);
-				Name("None");
-				Name("");
-				U32(0);
-				U8(0);
-				U16(static_cast<std::uint16_t>(f.params.size()));
-				for (const auto& [var, type] : f.params) {
-					Name(var);
-					Name(type);
+				if (f.setter) {
+					Name(f.name);
+					Name("Int");
+					Name("");
+					U32(0);
+					U8(2);  // written by its setter
+					Body(f);
 				}
-				U16(static_cast<std::uint16_t>(f.locals.size()));
-				for (const auto& [var, type] : f.locals) {
-					Name(var);
-					Name(type);
+			}
+			std::vector<std::string> states{ "" };
+			for (const auto& f : functions) {
+				if (!f.setter && std::ranges::find(states, f.state) == states.end()) {
+					states.push_back(f.state);
 				}
-				U16(static_cast<std::uint16_t>(f.code.size()));
-				for (const auto& i : f.code) {
-					const int op = std::stoi(i[0]);
-					U8(static_cast<std::uint8_t>(op));
-					const std::size_t fixed = op == Pex::kCallParent ? 2 : 3;
-					const bool        call = op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic;
-					for (std::size_t k = 1; k < i.size(); ++k) {
-						Value(i[k]);
-						if (call && k == fixed) {
-							U8(3);
-							U32(static_cast<std::uint32_t>(i.size() - 1 - fixed));
-						}
+			}
+			U16(static_cast<std::uint16_t>(states.size()));
+			for (const auto& state : states) {
+				const auto in = [&](const Function& f) { return !f.setter && f.state == state; };
+				Name(state);
+				U16(static_cast<std::uint16_t>(std::ranges::count_if(functions, in)));
+				for (const auto& f : functions) {
+					if (in(f)) {
+						Name(f.name);
+						Body(f);
 					}
 				}
 			}
@@ -160,10 +157,44 @@ namespace
 	private:
 		struct Function
 		{
-			std::string                                      name;
+			std::string                                      name, state;
 			std::vector<std::pair<std::string, std::string>> params, locals;
 			std::vector<std::vector<std::string>>            code;
+			bool                                             setter = false;
 		};
+
+		// a function after its name
+		void Body(const Function& f)
+		{
+			Name("None");
+			Name("");
+			U32(0);
+			U8(0);
+			U16(static_cast<std::uint16_t>(f.params.size()));
+			for (const auto& [var, type] : f.params) {
+				Name(var);
+				Name(type);
+			}
+			U16(static_cast<std::uint16_t>(f.locals.size()));
+			for (const auto& [var, type] : f.locals) {
+				Name(var);
+				Name(type);
+			}
+			U16(static_cast<std::uint16_t>(f.code.size()));
+			for (const auto& i : f.code) {
+				const int op = std::stoi(i[0]);
+				U8(static_cast<std::uint8_t>(op));
+				const std::size_t fixed = op == Pex::kCallParent ? 2 : 3;
+				const bool        call = op == Pex::kCallMethod || op == Pex::kCallParent || op == Pex::kCallStatic;
+				for (std::size_t k = 1; k < i.size(); ++k) {
+					Value(i[k]);
+					if (call && k == fixed) {
+						U8(3);
+						U32(static_cast<std::uint32_t>(i.size() - 1 - fixed));
+					}
+				}
+			}
+		}
 
 		void U8(std::uint8_t a) { _out.push_back(static_cast<std::byte>(a)); }
 		void U16(std::uint16_t a)
@@ -213,6 +244,7 @@ namespace
 
 		std::string                                      parent;
 		std::vector<std::pair<std::string, std::string>> types;
+		std::vector<std::string>                         values;  // what the file gives each to begin with
 		std::vector<Function>                            functions;
 		std::vector<std::string>                         _strings;
 		std::vector<std::byte>                           _out;
@@ -321,6 +353,8 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 		shaped.sources[0x07000900].fragments.push_back({ 5, 0, "Fragments:Quests:QF_MyOther_07000900", "Fragment_Stage_0005_Item_00" });
 		return shaped;
 	}
+
+	void Fragment10(Shaped& a_shaped) { a_shaped.sources[0x07000800].fragments.push_back({ 10, 0, "MyFragments", "Fragment_Stage_0010_Item_00" }); }
 
 	// ---- the installed game ------------------------------------------------------------------------------------------
 
@@ -518,6 +552,51 @@ TEST("quest classifier: a mod's quest as the game holds it (its fragment script 
 	CHECK(through.moves);
 }
 
+TEST("quest classifier: a stage that calls into another quest's script turns that quest's faction")
+{
+	const auto judge = [](std::string_view a_more) {
+		auto shaped = Made(std::string{ R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+quest 07000900 MyOther 2 0000 -
+prop 07000800 Theirs 07000900
+faction 07000A00 -
+faction 07000B00 -
+script-quest MyOtherScript 07000900
+)" } + std::string{ a_more },
+			{ R"(script MyFragments Quest
+type ::Theirs_var MyOtherScript
+function Fragment_Stage_0010_Item_00
+local ::nonevar None
+i 23 CoverBlown ::Theirs_var ::nonevar
+)",
+				R"(script MyOtherScript Quest
+type ::Guards_var Faction
+function CoverBlown
+local ::nonevar None
+i 23 SetPlayerEnemy ::Guards_var ::nonevar True
+)" });
+		Fragment10(shaped);
+		shaped.sources[0x07000900].bound = { "MyOtherScript" };
+		shaped.Read({ 0x07000800, 0x07000900 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 10);
+	};
+	const auto told = judge(R"(prop 07000900 Guards 07000A00
+)");
+	REQUIRE(told.hostile.size() == 1);
+	CHECK(told.hostile[0].faction == 0x07000A00);
+	// a property of the same name in the quest whose stage it is, is another one
+	const auto twice = judge(R"(prop 07000800 Guards 07000B00
+prop 07000900 Guards 07000A00
+)");
+	REQUIRE(twice.hostile.size() == 1);
+	CHECK(twice.hostile[0].faction == 0x07000A00);
+	// and what the record doesn't give stays unnamed, with the call known
+	const auto untold = judge("");
+	CHECK(untold.hostile.empty());
+	CHECK(untold.hostileChain);
+}
+
 TEST("quest classifier: looking for the fragments among the bound scripts, as the first shadow runs did, finds none and says \"no effect\"")
 {
 	auto shaped = ModQuests();
@@ -574,7 +653,7 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 			CHECK(masters.size() == 345);
 			CHECK(a.stages == 5768);
 			CHECK(a.movesHandOnly == 201);
-			CHECK(a.waitsSame == 128);
+			CHECK(a.waitsSame == 129);  // DLC01MQPostQuestRadiantAssault05_BOS 40 the last: no wait in its script, none in its row
 			CHECK(a.waitsDiffer == 291);
 			CHECK(a.hostileHandOnly == 232);
 		}
@@ -611,7 +690,33 @@ TEST("quest classifier: on the installed game's load order, shaped as the game h
 			Test::Fail(__FILE__, __LINE__, row);
 		}
 	}
-	CHECK(now.movesDerivedOnly <= 10);
+	// The stages the reader finds that have no kMoves row, each read in the game's scripts (2026-12-22). One that comes or goes is
+	// named here.
+	if (in->quests.size() == 1938 && masters.size() == 345) {
+		std::set<std::string> expected{
+			"0229EA stage 100",   // MQ203: Amari's voice-over scene sets 120
+			"0229EA stage 120",   // IntroDone pauses the memory with its look on the screen (a SOLO row's, no move)
+			"0229F7 stage 900",   // MS02: the warhead's first scene sets 17, which takes the controls
+			"0229FE stage 0",     // MS07c: quickstarts, MoveTo of the player (kDebug rows)
+			"0229FE stage 1",
+			"0229FE stage 190",
+			"022A02 stage 920",   // MS11: Ironsides' countdown sets 950
+			"022A02 stage 930",   // the same scene
+			"022A02 stage 950",   // the launch: who is near is killed, with the crash on the screen
+			"06B500 stage 5",     // MQ204: not so in the game. Only if its MQ203 1100 started MQ203 anew, and through a timer whose
+			"06B500 stage 10",    // number its script adds up (RestartMemory), which the reader can't tell
+		};
+		for (const auto& d : now.differences) {
+			if (d.contains(": moves derived only")) {
+				if (const auto where = d.substr(3, d.find(':') - 3); expected.erase(where) == 0) {
+					Test::Fail(__FILE__, __LINE__, "new: " + d);
+				}
+			}
+		}
+		for (const auto& where : expected) {
+			Test::Fail(__FILE__, __LINE__, "found no more: " + where);
+		}
+	}
 	CHECK(now.hostileBoth >= 215);
 	std::ofstream report{ *SourceTree::Root() / "build" / "questfacts" / "game" / "report.txt" };
 	for (const auto& d : now.differences) {
@@ -665,8 +770,6 @@ namespace
 {
 	// One quest whose stage runs one function of its own script, and what a stage of it does then: F() is the code given.
 	// the fragment script is in the fragment table only, as the game has it
-	void Fragment10(Shaped& a_shaped) { a_shaped.sources[0x07000800].fragments.push_back({ 10, 0, "MyFragments", "Fragment_Stage_0010_Item_00" }); }
-
 	QuestClassifier::Verdict JudgeCode(std::string_view a_code, std::string_view a_more = {}, std::string_view a_facts = {})
 	{
 		auto shaped = Made(std::format(R"(facts 1
@@ -780,6 +883,76 @@ TEST("quest classifier: a function called by its name and a timer's event are fo
 	CHECK(JudgeCode("i 23 StartTimer self ::nonevar 5.0 7\n", timer).moves);
 	CHECK(!JudgeCode("i 23 StartTimer self ::nonevar 5.0 8\n", timer).moves);
 	CHECK(JudgeCode("i 23 SendCustomEvent self ::nonevar \"Done\" None\n").unknown);
+}
+
+TEST("quest classifier: a timer named by a variable that never changes runs its own branch of the event only")
+{
+	// a_types: the script's variables; a_start: which timer the stage starts; a_more: another function of the script
+	const auto judge = [](std::string_view a_types, std::string_view a_start, std::string_view a_more = {}) {
+		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\n", { std::format(R"(script MyFragments Quest
+{}function - Fragment_Stage_0010_Item_00
+local ::nonevar None
+i 23 StartTimer self ::nonevar 2.0 {}
+function - OnTimer
+param aiTimerID Int
+local ::temp1 Bool
+local ::nonevar None
+i 15 ::temp1 aiTimerID Swap
+i 21 ::temp1 4
+i 15 ::temp1 aiTimerID Launch
+i 22 ::temp1 2
+i 25 game FadeOutGame ::nonevar True True 0.0 1.0 True
+{})", a_types, a_start, a_more) });
+		Fragment10(shaped);
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 10).moves.has_value();
+	};
+	const std::string_view fixed = "type Swap Int 10\ntype Launch Int 30\n";
+	CHECK(judge(fixed, "Launch"));
+	CHECK(!judge(fixed, "Swap"));
+	CHECK(!judge(fixed, "99"));
+	// one with no value in the file, one the script writes and one a function calls its own aren't known
+	CHECK(judge("type Swap Int\ntype Launch Int 30\n", "Swap"));
+	CHECK(judge(fixed, "Swap", "function - Other\ni 13 Swap 30\n"));
+	CHECK(judge(fixed, "Swap", "function - Other\nlocal ::nonevar None\ni 23 GetStage self Swap\n"));
+	CHECK(judge(fixed, "Swap", "function - Other\nlocal Swap Int\ni 13 Swap 30\n"));
+	// nor what is written from outside: in another state of the script, or through a property's setter, whatever the letters' case
+	CHECK(judge(fixed, "Swap", "function Busy Other\ni 13 swap 30\n"));
+	CHECK(judge(fixed, "Swap", "setter SwapTimer\nparam value Int\ni 13 swap value\n"));
+	CHECK(!judge(fixed, "Swap", "setter Elsewhere\nparam value Int\ni 13 Another value\n"));
+}
+
+TEST("quest classifier: a timer's number held by a property isn't taken for fixed, the plugin or another script may have set it")
+{
+	// the property's variable has 10 in the file, the plugin's record or a script that has a reference may make it 30
+	const auto judge = [](std::string_view a_var, std::string_view a_script, std::string_view a_child) {
+		auto shaped = Made("facts 1\nquest 07000800 MyQuest 2 0000 -\n", { std::format(R"(script {} Quest
+type {} Int 10
+function - Begin
+local ::nonevar None
+i 23 StartTimer self ::nonevar 2.0 {}
+function - OnTimer
+param aiTimerID Int
+local ::temp1 Bool
+local ::nonevar None
+i 15 ::temp1 aiTimerID 30
+i 22 ::temp1 2
+i 25 game FadeOutGame ::nonevar True True 0.0 1.0 True
+)", a_script, a_var, a_var), std::string{ a_child } });
+		Fragment10(shaped);
+		shaped.Read({ 0x07000800 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 10).moves.has_value();
+	};
+	const std::string calls = "function - Fragment_Stage_0010_Item_00\nlocal ::nonevar None\ni 23 Begin self ::nonevar\n";
+	const std::string child = "script MyFragments MyBase\n" + calls;
+	CHECK(judge("::Swap_var", "MyBase", child));
+	CHECK(!judge("Swap", "MyBase", child));
+	// a script that extends it and sets the property
+	CHECK(judge("::Swap_var", "MyBase", child + "function - Other\ni 29 Swap self 30\n"));
+	// one of the same name in a script that extends it is that script's own
+	CHECK(!judge("Swap", "MyBase", "script MyFragments MyBase\ntype Swap Int 30\n" + calls + "function - Other\ni 13 Swap 30\n"));
 }
 
 TEST("quest classifier: a load door is one by its record, whatever its property is called")

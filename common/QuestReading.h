@@ -65,7 +65,8 @@ namespace QuestReading
 		// whatever the function is named); a scene's or line's script the walk could meet that was not read is unread; and
 		// the facts are indexed. A property of a script that holds, for every quest, scene or line with that script, the same
 		// quest, scene, the player or the player's faction is renamed in its code to what it holds (World::NameOf, PlayerRef,
-		// PlayerFaction): the walk tells those by name, as the base game names them, and a mod may name them anything.
+		// PlayerFaction): the walk tells those by name, as the base game names them, and a mod may name them anything. A
+		// whole-number variable nothing in its script writes is its number in the code: how most scripts name their timers.
 		void Finish();
 
 		const std::set<Form>& Quests() const { return _quests; }
@@ -79,6 +80,7 @@ namespace QuestReading
 		void Names(const Pex::Script& a_script);
 		void Values(const QuestFacts::ByName<std::vector<Form>>& a_properties);
 		void Rename();
+		void Numbers();
 		bool Extends(std::string a_type, std::string_view a_base) const;
 
 		QuestFacts::World&                          _world;
