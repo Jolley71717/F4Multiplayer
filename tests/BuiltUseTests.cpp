@@ -1,5 +1,7 @@
 #include "Test.h"
 #include "game/BuiltUse.h"
+#include "game/MachineShare.h"
+#include "game/WorkshopApply.h"
 
 #include <map>
 #include <optional>
@@ -354,4 +356,17 @@ TEST("built use: a press on a part never sets or presses the piece itself")
 	}
 	// An elevator's button only sends its elevator, so a friend's stand-in may press it.
 	CHECK(!BuiltUse::ForPresser(false, std::vector<std::string_view>{ "DLC05:DLC05WorkshopElevatorButtonScript" }));
+}
+
+TEST("built use: a door a friend builds under a scrapped one's ID isn't set open as that one was")
+{
+	Mirror                   used;
+	MachineShare::AnimMirror played;
+	const Key                key{ BUILDER, DOOR };
+	used.Set(key.first, { key.second, true });
+	played.Set(key.first, { key.second, true, "Open" });
+	REQUIRE(used.WantOf(key).has_value());
+	WorkshopApply::ForgetStates(key, played, used);
+	CHECK(!used.WantOf(key));
+	CHECK(played.Size() == 0);
 }

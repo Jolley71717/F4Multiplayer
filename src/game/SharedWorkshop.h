@@ -149,7 +149,16 @@ namespace SharedWorkshop
 		bool              resend = false;    // kept open through a link failure: asked again after the next welcome
 		std::optional<Protocol::WorkshopRequest> asked;  // a build or a wire: the request as it was sent (asked again as it was)
 		std::uint32_t     withdrawFor = 0;  // a scrap of the host's piece, asked so that our kept piece (this one) stands alone (OpenWithdraw)
+		std::uint32_t     handle = 0;       // the piece's reference's: another may have its ID once it is gone (UsedIds.h); 0: not known
 	};
+
+	// Whether what has the ID of a request's piece now is that piece still. a_handle: its handle (0: nothing has the ID). A piece
+	// whose cell unloaded and loaded again has a new handle: a_same, it is of the same object and on the same workbench (the next
+	// thing's preview in the build menu is on none; one placed there since has had the request marked: Requests::Replaced).
+	[[nodiscard]] constexpr bool StillThat(const Pending& a_pending, std::uint32_t a_handle, bool a_same)
+	{
+		return a_handle != 0 && (a_pending.handle == 0 || a_pending.handle == a_handle || a_same);
+	}
 
 	// A piece kept as ours (no answer in time), as it stood then: what the host's late answer may still take over.
 	struct KeptAs
@@ -239,14 +248,31 @@ namespace SharedWorkshop
 		}
 
 		// A request sent: its number, or none when too many wait.
-		std::optional<std::uint32_t> Open(std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_bench, Clock::time_point a_now)
+		std::optional<std::uint32_t> Open(std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_bench, Clock::time_point a_now, std::uint32_t a_handle = 0)
 		{
 			if (pending.size() >= MAX_PENDING) {
 				return std::nullopt;
 			}
 			const auto seq = ++last;
-			pending.emplace(seq, Pending{ a_op, a_piece, a_bench, a_now });
+			Pending request{ a_op, a_piece, a_bench, a_now };
+			request.handle = a_handle;
+			pending.emplace(seq, std::move(request));
 			return seq;
+		}
+
+		// Our player placed a piece, a_handle its reference's, whose ID an open request's piece had: that one is gone (scrapped
+		// before its answer came). Its requests are marked dropped, as at a save: kept open, so the answer is matched, and nothing
+		// waits on the new piece. How many there were.
+		std::size_t Replaced(std::uint32_t a_piece, std::uint32_t a_handle)
+		{
+			std::size_t replaced = 0;
+			for (auto& [seq, request] : pending) {
+				if (a_piece != 0 && request.piece == a_piece && !request.dropped && request.handle != 0 && request.handle != a_handle) {
+					request.dropped = true;
+					++replaced;
+				}
+			}
+			return replaced;
 		}
 
 		// A request opened earlier goes out only now (a build held back until its components were paid: Storage's

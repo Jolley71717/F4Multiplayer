@@ -1503,6 +1503,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   ID is a new spawn at once, under another spawn id, and the old one is released (`SpawnBook::Ours::LetGoOfOther`). A kill
   made here for a friend's report is remembered until its death comes, and dropped when it is given up on (`KilledHere.h`).
   When a spawn is over, a friend's game forgets what it knew of its gear (`MirrorGear.h`) and the server its parts.
+  The same holds in the settlements: a copy of a friend's piece is one for the reference it was made for alone
+  (`CopyIds.h`; one whose cell unloaded and loaded again has a new handle, taken within two seconds, and is known by its
+  object until then); a request to the host keeps its piece's handle (`SharedWorkshop::Pending`), and a piece placed under the
+  ID of one scrapped before the answer is a build of its own (`Requests::Replaced`); the late looks at a placed piece stop
+  when its ID is another's (`WorkshopSettle.h`); and a scrapped piece's open state and last animation go with it.
 - The base is what every game puts together the same: the first of the leveled data's templates that is a whole
   NPC (no template of its own), else the NPC it was placed as (a leveled one is rolled again by each game), else
   its own base when that is a plugin's. Without one it isn't shared. A copy is placed from the NPC the owner's game
