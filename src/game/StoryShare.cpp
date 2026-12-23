@@ -14,6 +14,7 @@
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SceneHang.h"
 #include "game/ShareWork.h"
 #include "game/StageMoves.h"
@@ -937,6 +938,7 @@ namespace StoryShare
 		here.down = player->IsDead(false) || Downed::IsDown();
 		here.memory = Party::InMemory();
 		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+		here.flies = ::Rides::OnOthersFlight(a_quest);
 		here.scene = OthersScene(player, a_quest) != nullptr;
 		const auto hung = here.scene ? HungScene() : nullptr;
 		here.hangs = hung != nullptr;

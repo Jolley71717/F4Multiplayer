@@ -22,6 +22,9 @@ namespace Rides
 	// us in.
 	[[nodiscard]] bool OurPlayerRides(const RE::Actor* a_actor);
 
+	// Our player is in the air on another quest's flight than this mission's (RideRules::OthersFlight), read as it is now.
+	[[nodiscard]] bool OnOthersFlight(std::uint32_t a_mission);
+
 	// Our player gets off the bird they ride, at once, for a move by SetPosition. True if they rode one.
 	bool GetOurPlayerOff();
 

@@ -39,6 +39,7 @@ namespace StoryRules
 		kDown,        // down, or dead and not back yet
 		kMemory,      // it would leave behind what the memory took
 		kTalking,     // a conversation or a scene of their own
+		kFlying,      // aboard a vertibird in the air that another quest flies: nobody is taken out of one there
 		kSeated,      // in furniture, or getting into power armor or out of it: moved out of it, they can be left stuck in its pose
 		kMenu,        // a menu or the pause: no script runs
 	};
@@ -87,6 +88,8 @@ namespace StoryRules
 			return "story.wait_memory";
 		case Hold::kTalking:
 			return "story.wait_talking";
+		case Hold::kFlying:
+			return "story.wait_flying";
 		case Hold::kMenu:
 			return "story.wait_menu";
 		case Hold::kSeated:
@@ -103,6 +106,7 @@ namespace StoryRules
 		bool down = false;
 		bool memory = false;
 		bool talking = false;  // the conversation menu is open
+		bool flies = false;    // on another quest's flight (RideRules::OthersFlight), for as long as it lasts
 		bool scene = false;    // in a scene of another quest
 		bool hangs = false;    // ... that stands still (SceneHang.h), and so holds nothing by itself
 		bool seated = false;
@@ -118,6 +122,7 @@ namespace StoryRules
 		     : a_here.down                   ? Hold::kDown
 		     : a_here.memory                 ? Hold::kMemory
 		     : a_here.talking                ? Hold::kTalking
+		     : a_here.flies                  ? Hold::kFlying  // before the flight's own scene: what they wait for is the ride's end
 		     : a_here.scene && !a_here.hangs ? Hold::kTalking
 		     : a_here.seated                 ? Hold::kSeated
 		     : a_here.menu                   ? Hold::kMenu

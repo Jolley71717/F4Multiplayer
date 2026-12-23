@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FormIds.h"
 #include "Protocol.h"
 #include "game/QuestActors.h"
 
@@ -131,6 +132,33 @@ namespace RideRules
 			}
 		}
 		return best;
+	}
+
+	// What our own player rides, as a mission's move looks at it.
+	struct Flight
+	{
+		bool         aboard = false;  // in a seat of a vertibird
+		bool         gone = false;    // ... that is dead, disabled or deleted
+		std::uint8_t fly = 0;         // its ActorState::flyState
+	};
+
+	// In the air, as the engine's own "on a flying mount" has it (+CA2CB0, ID 2230349): any fly state but none and perched.
+	constexpr bool InTheAir(const Flight& a_flight)
+	{
+		constexpr std::uint8_t NONE = 0, PERCHED = 5;
+		return a_flight.aboard && !a_flight.gone && a_flight.fly != NONE && a_flight.fly != PERCHED;
+	}
+
+	// Whether our player is on another quest's flight than a_mission's, which holds that mission's move until they are off it.
+	// a_holds: every alias that holds the bird. a_ownPlugin: the mission's plugin isn't one of the game's own files, so its quests are
+	// one story. The mission's own flight never holds its move, whatever kind of alias has the bird: the move may be what ends it.
+	// Nor does a bird that no quest can be named for.
+	template <class Range>
+	bool OthersFlight(const Flight& a_flight, const Range& a_holds, std::uint32_t a_mission, bool a_ownPlugin)
+	{
+		return InTheAir(a_flight) && PickAlias(a_holds) && std::ranges::none_of(a_holds, [&](const AliasHold& a_hold) {
+			return a_hold.quest == a_mission || (a_ownPlugin && FormIds::SamePlugin(a_hold.quest, a_mission));
+		});
 	}
 
 	// A bird of ours that may be the one they ride.

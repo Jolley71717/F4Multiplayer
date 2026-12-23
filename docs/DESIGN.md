@@ -5226,6 +5226,12 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
   which leaves a rider's controller on (+C60B50, ID 2229706). So they get off first, as the engine's own travel has them do (+D56330,
   ID 2232905). A player a mission put on a bird counts as landed where they get off, not where the bird was. How friends' stand-ins sit holds
   up no move.
+- **Never out of a flight.** The move waits while our player is in the air in a bird that another quest flies, with no time limit
+  (`RideRules::OthersFlight`), and they are told once that they join when they get off. In the air is the engine's own test (+CA2CB0, ID 2230349:
+  the mount's fly state is neither none nor perched), read afresh each time. So the bird's landing, its death, a load, or the player getting
+  off lets the move go on by the usual rules. The mission's own flight holds nothing past the 30 s of any seat, or a script that ends its flight
+  by the move would wait for itself. It is the mission's if any alias of its quest, or of another quest of the same mod, holds the bird.
+  A bird no quest can be named for has the 30 s too.
 - **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's
   form ID again. A seating that does not take gives back the hold, the keyword and the rested controller at once, as getting out does.
 - **One bird, not two.** A friend's bird gets no copy beside the one our player rides that stands for it, nor within 1772 units

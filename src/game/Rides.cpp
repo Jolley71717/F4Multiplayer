@@ -1,5 +1,6 @@
 #include "game/Rides.h"
 
+#include "game/Official.h"
 #include "game/OwnAction.h"
 #include "game/Puppets.h"
 #include "game/QuestActors.h"
@@ -470,11 +471,12 @@ namespace Rides
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		std::optional<Protocol::Ride>          told;
 
-		std::optional<RideRules::AliasHold> AliasOf(RE::Actor* a_bird)
+		// Every quest alias that holds the bird.
+		std::vector<RideRules::AliasHold> HoldsOf(RE::Actor* a_bird)
 		{
 			const auto aliases = a_bird->extraList ? a_bird->extraList->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
 			if (!aliases) {
-				return std::nullopt;
+				return {};
 			}
 			// Read under the list's lock, the quests asked about after it (QuestSync's own reads).
 			std::vector<std::pair<const RE::TESQuest*, RideRules::AliasHold>> read;
@@ -495,7 +497,15 @@ namespace Rides
 				});
 				holds.push_back(hold);
 			}
-			return RideRules::PickAlias(holds);
+			return holds;
+		}
+
+		// The bird a player sits in, or is getting into. None from when they begin to get off.
+		RE::NiPointer<RE::TESObjectREFR> BirdOf(const RE::Actor* a_player)
+		{
+			const auto sit = static_cast<int>(a_player->DoGetSitSleepState());
+			auto       on = OccupiedBy(a_player);
+			return on && IsMount(on->As<RE::Actor>()) && sit >= 1 && sit <= 3 ? on : RE::NiPointer<RE::TESObjectREFR>{};
 		}
 
 		Protocol::Ride OwnRide(RE::Actor* a_player)
@@ -509,16 +519,15 @@ namespace Rides
 			const auto info = interaction->seat ? RideRules::InfoOfKeyword(interaction->seat->GetFormID()) : nullptr;
 			Release(interaction);
 			// Off as they begin to get off (the engine's want-to-stand), so the friends' games let the stand-in out as they step down.
-			const auto sit = static_cast<int>(a_player->DoGetSitSleepState());
-			const auto on = OccupiedBy(a_player);
+			const auto on = BirdOf(a_player);
 			const auto bird = on ? on->As<RE::Actor>() : nullptr;
-			if (!bird || !IsMount(bird) || sit < 1 || sit > 3) {
+			if (!bird) {
 				return ride;
 			}
 			ownVehicle = bird->GetFormID();
 			ride.seat = info ? info->seat : Seat::kGunner;
 			ride.vehicle = Protocol::IsShareableRef(ownVehicle) ? ownVehicle : Spawns::IdOf(ownVehicle);
-			if (const auto alias = AliasOf(bird)) {
+			if (const auto alias = RideRules::PickAlias(HoldsOf(bird))) {
 				ride.quest = alias->quest;
 				ride.alias = static_cast<std::uint16_t>(alias->alias);
 			}
@@ -549,6 +558,23 @@ namespace Rides
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing() { return std::exchange(outgoing, {}); }
 
 	bool OurPlayerRides(const RE::Actor* a_actor) { return a_actor && ownVehicle != 0 && a_actor->GetFormID() == ownVehicle; }
+
+	bool OnOthersFlight(std::uint32_t a_mission)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto on = player ? BirdOf(player) : nullptr;
+		const auto bird = on ? on->As<RE::Actor>() : nullptr;
+		if (!bird) {
+			return false;
+		}
+		const RideRules::Flight flight{ .aboard = true, .gone = bird->IsDead(false) || bird->IsDisabled() || bird->IsDeleted(), .fly = static_cast<std::uint8_t>(static_cast<const RE::ActorState&>(*bird).flyState) };
+		if (!RideRules::InTheAir(flight)) {
+			return false;
+		}
+		const auto mission = RE::TESForm::GetFormByID(a_mission);
+		const auto file = mission ? mission->GetFile(0) : nullptr;
+		return RideRules::OthersFlight(flight, HoldsOf(bird), a_mission, file && !Official::IsOfficialFile(file));
+	}
 
 	bool GetOurPlayerOff()
 	{

@@ -190,6 +190,7 @@ story.wait_opening = Misja znajomych trwa dalej: dołączysz do nich po zakończ
 story.wait_down = Misja znajomych trwa dalej: dołączysz do nich, gdy staniesz na nogi
 story.wait_memory = Misja znajomych trwa dalej: dołączysz do nich po wyjściu ze wspomnienia
 story.wait_talking = Misja znajomych trwa dalej: dołączysz do nich po tej rozmowie
+story.wait_flying = Misja znajomych trwa dalej: dołączysz do nich po wyjściu z vertibirda
 story.wait_seated = Misja znajomych trwa dalej: wstań, aby dołączyć, albo zabierze cię za 30 s
 story.wait_menu = Misja znajomych trwa dalej: zamknij menu, aby dołączyć
 story.wait_doer = Misja znajomych ruszy dalej, gdy zrobi to {player}: wtedy wyruszysz z nimi

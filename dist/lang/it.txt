@@ -189,6 +189,7 @@ story.wait_opening = La missione dei tuoi amici prosegue: li raggiungerai una vo
 story.wait_down = La missione dei tuoi amici prosegue: li raggiungerai una volta di nuovo in piedi
 story.wait_memory = La missione dei tuoi amici prosegue: li raggiungerai una volta uscito dal ricordo
 story.wait_talking = La missione dei tuoi amici prosegue: li raggiungerai alla fine di questa conversazione
+story.wait_flying = La missione dei tuoi amici prosegue: li raggiungerai una volta sceso dal Vertibird
 story.wait_seated = La missione dei tuoi amici prosegue: alzati per raggiungerli, o ti porterà con sé tra 30 s
 story.wait_menu = La missione dei tuoi amici prosegue: chiudi il menu per raggiungerli
 story.wait_doer = La missione dei tuoi amici prosegue quando {player} va avanti: allora andrai con loro

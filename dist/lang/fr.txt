@@ -192,6 +192,7 @@ story.wait_opening = La mission de vos amis avance : vous les rejoindrez une foi
 story.wait_down = La mission de vos amis avance : vous les rejoindrez une fois sur pied
 story.wait_memory = La mission de vos amis avance : vous les rejoindrez une fois sorti du souvenir
 story.wait_talking = La mission de vos amis avance : vous les rejoindrez à la fin de cette conversation
+story.wait_flying = La mission de vos amis avance : vous les rejoindrez une fois descendu du Vertiptère
 story.wait_seated = La mission de vos amis avance : levez-vous pour les rejoindre, sinon elle vous emmène dans 30 s
 story.wait_menu = La mission de vos amis avance : fermez le menu pour les rejoindre
 story.wait_doer = La mission de vos amis avance dès que {player} continue : vous les suivrez alors

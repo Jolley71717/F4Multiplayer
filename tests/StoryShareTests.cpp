@@ -478,7 +478,7 @@ TEST("story rules: a stage that moves the player is warned of, then set, whereve
 	Situation near{ .live = true, .nearDoer = true, .warned = 3s };
 	CHECK(Judge(moves, near) == Verdict::kSet);
 	// whatever is in the way is waited for, before the warning, so that the warning's seconds are theirs to use
-	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
+	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kFlying, Hold::kMenu, Hold::kSeated }) {
 		CHECK(Judge(moves, Situation{ .live = true, .hold = hold }) == Verdict::kWaits);
 		CHECK(Judge(moves, Situation{ .live = true, .hold = hold, .warned = 20s }) == Verdict::kWaits);
 	}
@@ -555,6 +555,12 @@ TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and
 	CHECK(HoldOf({ .opening = true, .talking = true }) == Hold::kOpening);
 	CHECK(HoldOf({ .seated = true }) == Hold::kSeated);
 	CHECK(HoldOf({ .menu = true }) == Hold::kMenu);
+	// Another quest's flight is what they are told of, not its scene or its seat, and it holds past the seat's 30 s.
+	CHECK(HoldOf({ .flies = true, .scene = true, .seated = true, .menu = true }) == Hold::kFlying);
+	CHECK(HoldOf({ .flies = true, .scene = true, .hangs = true }) == Hold::kFlying);
+	CHECK(HoldOf({ .talking = true, .flies = true }) == Hold::kTalking);
+	CHECK(HoldOf({ .down = true, .flies = true }) == Hold::kDown);
+	CHECK(HoldOf({ .loading = true, .flies = true }) == Hold::kLoading);
 	CHECK(HoldOf({ .memory = true, .talking = true }) == Hold::kMemory);
 	CHECK(HoldOf({ .down = true, .memory = true }) == Hold::kDown);
 	CHECK(HoldOf({ .loading = true, .down = true, .memory = true, .talking = true, .seated = true, .menu = true }) == Hold::kLoading);
@@ -565,10 +571,11 @@ TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and
 	REQUIRE(from != std::string::npos && to != std::string::npos && from < to);
 	const auto asks = code.substr(from, to - from);
 	CHECK(asks.contains("here.loading ="));
+	CHECK(asks.contains("here.flies = ::Rides::OnOthersFlight(a_quest);"));
 	for (const auto* never : { "InCombat", "Combat", "Survival", "Difficulty", "Hardcore" }) {
 		CHECK(!asks.contains(never));
 	}
-	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kFlying, Hold::kMenu, Hold::kSeated }) {
 		CHECK(!HoldText(hold).empty());
 	}
 }
@@ -633,7 +640,7 @@ TEST("story move: the friend is warned as it begins and goes once the doer has l
 
 TEST("story move: what is in the way is waited for as long as it takes, and said once for each reason")
 {
-	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kFlying, Hold::kMenu, Hold::kSeated }) {
 		Followed f;
 		f.Heard(Move(2, 1, StoryStep::kLanded), 0, T0);
 		const auto first = f.Poll(hold, T0 + 1s);

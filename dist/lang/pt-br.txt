@@ -188,6 +188,7 @@ story.wait_opening = A missão dos seus amigos avança: você se junta a eles qu
 story.wait_down = A missão dos seus amigos avança: você se junta a eles quando estiver de pé de novo
 story.wait_memory = A missão dos seus amigos avança: você se junta a eles quando sair da memória
 story.wait_talking = A missão dos seus amigos avança: você se junta a eles quando esta conversa acabar
+story.wait_flying = A missão dos seus amigos avança: você se junta a eles quando descer do vertibird
 story.wait_seated = A missão dos seus amigos avança: levante-se para se juntar a eles, ou ela leva você em 30 s
 story.wait_menu = A missão dos seus amigos avança: feche o menu para se juntar a eles
 story.wait_doer = A missão dos seus amigos avança quando {player} seguir em frente: você vai junto nessa hora

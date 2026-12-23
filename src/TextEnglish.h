@@ -241,6 +241,7 @@ namespace Text
 		{ "story.wait_down", "Your friends' mission moves on: you join them once you are back on your feet" },
 		{ "story.wait_memory", "Your friends' mission moves on: you join them once you are out of the memory" },
 		{ "story.wait_talking", "Your friends' mission moves on: you join them once this conversation is over" },
+		{ "story.wait_flying", "Your friends' mission moves on: you join them once you get off the vertibird" },
 		{ "story.wait_seated", "Your friends' mission moves on: get up to join them, or it takes you along in 30 s" },
 		{ "story.wait_menu", "Your friends' mission moves on: close the menu to join them" },
 		{ "story.wait_doer", "Your friends' mission moves on once {player} does: you go along then" },

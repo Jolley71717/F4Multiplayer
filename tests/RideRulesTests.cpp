@@ -132,6 +132,33 @@ TEST("ride rules: the alias that names the bird is the ride's own, whatever else
 	CHECK(PickAlias(std::vector{ other, created })->quest == 0x90);
 }
 
+TEST("ride rules: a mission's move waits while our player is in the air on another quest's flight, and only then")
+{
+	constexpr std::uint32_t MISSION = 0x07000800, HELPER = 0x07000900, OTHER_MOD = 0x08000800;
+	constexpr Flight        air{ .aboard = true, .fly = 2 };
+	const AliasHold         steel{ .quest = SHADOW_OF_STEEL, .alias = 7, .fill = QuestActors::FILL_CREATED, .running = true, .shared = true, .ride = true };
+	const auto              made = [](std::uint32_t a_quest) { return AliasHold{ .quest = a_quest, .fill = QuestActors::FILL_CREATED, .running = true }; };
+	const auto              noted = [](std::uint32_t a_quest) { return AliasHold{ .quest = a_quest, .fill = QuestActors::FILL_EXTERNAL, .running = true }; };
+	CHECK(OthersFlight(air, std::vector{ steel }, MISSION, true));
+	CHECK(OthersFlight(air, std::vector{ made(OTHER_MOD) }, MISSION, true));
+	// The mission's own flight may end only by its move: by itself, by another quest of its plugin, or in a bird another quest lent it.
+	CHECK(!OthersFlight(air, std::vector{ made(MISSION) }, MISSION, true));
+	CHECK(!OthersFlight(air, std::vector{ made(HELPER) }, MISSION, true));
+	CHECK(!OthersFlight(air, std::vector{ steel, noted(MISSION) }, MISSION, true));
+	// The game's own files hold many stories: there only the quest itself counts.
+	CHECK(!OthersFlight(air, std::vector{ steel }, SHADOW_OF_STEEL, false));
+	CHECK(OthersFlight(air, std::vector{ steel }, 0x0002BF22, false));
+	// A bird no quest can be named for keeps the seat's 30 s. An alias that only notes the last bird names none.
+	CHECK(!OthersFlight(air, std::vector<AliasHold>{}, MISSION, true));
+	CHECK(!OthersFlight(air, std::vector{ noted(0x01000800) }, MISSION, true));
+	// The ride's end lets it go: the bird on the ground or perched, gone, or the player no longer in it.
+	for (std::uint8_t fly = 0; fly < 8; ++fly) {
+		CHECK(OthersFlight(Flight{ .aboard = true, .fly = fly }, std::vector{ steel }, MISSION, true) == (fly != 0 && fly != 5));
+	}
+	CHECK(!OthersFlight(Flight{ .aboard = true, .gone = true, .fly = 2 }, std::vector{ steel }, MISSION, true));
+	CHECK(!OthersFlight(Flight{ .fly = 2 }, std::vector{ steel }, MISSION, true));
+}
+
 TEST("ride rules: together in the bird our player rides, else in their own, else in ours while it stands at the same pad")
 {
 	auto ours = Here(90000.0f);
