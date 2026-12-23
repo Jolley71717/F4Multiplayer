@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -83,7 +84,24 @@ namespace StoryRuns
 		std::uint32_t    form = 0;   // the quest, the scene or the line
 		std::uint32_t    quest = 0;  // whose scene or line it is, or the quest itself
 		std::uint16_t    stage = 0;
+		bool             byPlayer = false;  // of another script: it answers something this player did themselves (ByWhom)
 	};
+
+	// Whether a script that began with this event answers what the one it names did: they walked into a trigger or used
+	// something. Every such call that a script makes on the player is left out of a friend's stage (PlayerCalls::CALLS), so
+	// where it names the player it is their own doing. Which argument names them, or none. Another object's event, heard by a
+	// script that registered for it ("::remote_ObjectReference_OnActivate"), has that object first.
+	inline std::optional<std::uint32_t> ByWhom(std::string_view a_function)
+	{
+		constexpr std::string_view REMOTE = "::remote_";
+		const auto                 is = [&](std::string_view a_end) {
+            return a_function.size() >= a_end.size() && PlayerCalls::Same(a_function.substr(a_function.size() - a_end.size()), a_end);
+		};
+		if (!is("OnTriggerEnter") && !is("OnActivate")) {
+			return std::nullopt;
+		}
+		return a_function.size() > REMOTE.size() && PlayerCalls::Same(a_function.substr(0, REMOTE.size()), REMOTE) ? 1u : 0u;
+	}
 
 	// Which scenes of a quest play. now: read just now. Else the game was loading or freeing them, or it was asked off the main
 	// thread, and these are the last known: who waits for one of them to end waits on, and none is taken for new.
@@ -228,10 +246,15 @@ namespace StoryRuns
 			} else {
 				const auto it = staged.find(a_caller.quest);
 				if (a_caller.root != StoryRules::Root::kScene || it == staged.end() || !it->second.contains(a_caller.form)) {
-					if (a_caller.root != StoryRules::Root::kOther && !TalkOfFriends(a_caller, Kind::kTakes, a_now)) {
+					if (a_caller.root == StoryRules::Root::kOther ? a_caller.byPlayer : !TalkOfFriends(a_caller, Kind::kTakes, a_now)) {
 						Mine(a_stage, a_now);
+						return false;
 					}
-					return false;
+					if (a_caller.root == StoryRules::Root::kOther) {
+						return false;  // a timer, say: whose it is can't be told
+					}
+					// a line, or a scene no poll has seen since a friend's stage began it
+					moves = TalkOfFriends(a_caller, Kind::kMoves, a_now);
 				}
 			}
 			mine.erase(a_stage);

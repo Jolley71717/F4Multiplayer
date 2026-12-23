@@ -55,6 +55,9 @@ namespace StoryShare
 	// What keeps our player from being moved now, for a mission's move of a_quest.
 	[[nodiscard]] StoryRules::Hold HoldNow(std::uint32_t a_quest);
 
+	// Whether this story's stages go past the scene our player is in now, which has stood still for too long (SceneHang.h).
+	[[nodiscard]] bool GoesPastScene(std::uint32_t a_quest);
+
 	// Told once for each stage and reason: a stage that moves our player waits for them.
 	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold);
 

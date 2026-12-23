@@ -201,6 +201,60 @@ namespace StoryRules
 		std::map<std::uint64_t, Live> stages;
 	};
 
+	// The stages that move the players and wait here, in the order they came: one with a shorter warning, or one that isn't in
+	// anybody's way, doesn't go before an earlier one that only waits for its warning to run out. One that is held by something else
+	// lets the later ones by: they may be what ends it (a scene of theirs).
+	class Turns
+	{
+	public:
+		static constexpr seconds GAP{ 2 };        // after one went: its script has to make its move, and the load it leads to holds the next
+		static constexpr seconds FORGOTTEN{ 3 };  // not judged for this long: no longer waiting
+
+		// It was judged, and waits. a_held: for something in the way, not for its warning.
+		void Waits(std::uint64_t a_key, bool a_held, Clock::time_point a_now)
+		{
+			Forget(a_now);
+			const auto it = std::ranges::find(_waiting, a_key, &Waiting::key);
+			if (it == _waiting.end()) {
+				_waiting.push_back({ a_key, a_held, a_now });
+			} else {
+				it->held = a_held;
+				it->asked = a_now;
+			}
+		}
+		bool Due(std::uint64_t a_key, Clock::time_point a_now)
+		{
+			Forget(a_now);
+			if (_went && a_now - *_went < GAP) {
+				return false;
+			}
+			const auto it = std::ranges::find(_waiting, a_key, &Waiting::key);
+			return std::ranges::none_of(_waiting.begin(), it, [](const Waiting& w) { return !w.held; });
+		}
+		void Went(std::uint64_t a_key, Clock::time_point a_now)
+		{
+			std::erase_if(_waiting, [&](const Waiting& w) { return w.key == a_key; });
+			_went = a_now;
+		}
+		void Clear() { *this = {}; }
+
+	private:
+		struct Waiting
+		{
+			std::uint64_t     key = 0;
+			bool              held = false;
+			Clock::time_point asked{};
+		};
+
+		void Forget(Clock::time_point a_now)
+		{
+			std::erase_if(_waiting, [&](const Waiting& w) { return a_now - w.asked >= FORGOTTEN; });
+		}
+
+		std::vector<Waiting>             _waiting;
+		std::optional<Clock::time_point> _went;
+	};
+
 	// The quests with a stage that couldn't be read in full, set here in a catch-up: told in one line for all of it, once no new
 	// one has come for a while. The log names each stage.
 	class Unread
@@ -468,6 +522,7 @@ namespace StoryRules
 			_last = a_now;
 			_lost = false;
 			_said = Hold::kNone;
+			_talked = false;
 			if (!warned) {
 				_goesAfter = a_now + seconds{ a_warn };
 			}
@@ -504,6 +559,7 @@ namespace StoryRules
 			if (a_now < _goesAfter) {
 				return {};
 			}
+			_talked = _talked || a_hold == Hold::kTalking;
 			if (a_hold != Hold::kNone) {
 				// never given up: what is in the way ends some time
 				const bool fresh = a_hold != Hold::kLoading && std::exchange(_said, a_hold) != a_hold;
@@ -515,7 +571,20 @@ namespace StoryRules
 			return { Do::kGo, Hold::kNone, *std::exchange(_move, std::nullopt) };
 		}
 
+		// The scene it waited for goes on without this player (SceneHang.h): true, they are warned anew, for they had no word that it
+		// would. A conversation that ends is word enough.
+		bool LetGo(std::uint8_t a_warn, Clock::time_point a_now)
+		{
+			if (!_move || _lost || !std::exchange(_talked, false)) {
+				return false;
+			}
+			_goesAfter = a_now + seconds{ a_warn };
+			_said = Hold::kNone;
+			return true;
+		}
+
 		bool Pending() const { return _move.has_value(); }
+		std::uint32_t Player() const { return _move ? _move->playerId : 0; }
 		void Clear()
 		{
 			_move.reset();
@@ -524,6 +593,7 @@ namespace StoryRules
 			_others.clear();
 			_goneAt.reset();
 			_lost = false;
+			_talked = false;
 		}
 
 	private:
@@ -546,6 +616,7 @@ namespace StoryRules
 		std::optional<Clock::time_point>           _goneAt;
 		Clock::duration                            _played{};
 		Hold                                       _said = Hold::kNone;
+		bool                                       _talked = false;  // it waited for a scene or a conversation
 		bool                                       _lost = false;
 	};
 

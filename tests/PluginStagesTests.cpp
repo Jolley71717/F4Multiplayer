@@ -94,6 +94,22 @@ TEST("plugin stages: what a scene, its phases and its timers set, and what a lin
 	CHECK(game.world.scenesAway.empty());
 }
 
+TEST("plugin stages: the scene a line starts is the one its record names, by that file's own masters")
+{
+	const auto starts = [](std::uint32_t a_form, std::uint32_t a_scene) { return Record("INFO", a_form, Field("TSCE", U32(a_scene)) + Field("TIQS", Pair(65, -1))); };
+	const auto fix = Record("TES4", 0, Field("MAST", std::string{ "Big.esm" } + '\0') + Field("MAST", std::string{ "Fallout4.esm" } + '\0'));
+	Game       game;
+	game.files["Fix.esp"] = fix + Group("QUST", 0, starts(0x00000902, 0x00000900));  // its masters the other way round
+	CHECK(game.Note().untold == 0);
+	CHECK(game.world.infos.at(0x05000902).scene == 0x05000900);
+	CHECK(game.world.infos.at(0x05000902).stages == Stages{ 65 });
+	CHECK(game.world.infos.at(0x05000901).scene == 0);
+	Game other;
+	other.files["Fix.esp"] = fix + Group("QUST", 0, starts(0x00000902, 0x01000900));  // another plugin's, not among the facts
+	other.Note();
+	CHECK(other.world.infos.at(0x05000902).scene == PluginStages::NOT_HERE);
+}
+
 TEST("plugin stages: a scene or line whose record can't be read is taken out and leaves its quest unsure, never without effect")
 {
 	const auto one = [](const auto& a_change) {
