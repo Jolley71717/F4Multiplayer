@@ -2005,7 +2005,8 @@ TEST("server world: NPC ownership is capped per player")
 		}
 		packets.emplace_back(static_cast<PeerId>(1 + p % 2), Claim(claims));
 	}
-	const auto watched = Burst(f, packets, { 1, 2 }, 1, MT::kActorOwners, CAP / Protocol::MAX_ACTORS_PER_PACKET + 1);
+	// Every packet up to the cap is granted in one of its own; the last two, over it, are answered with none.
+	const auto watched = Burst(f, packets, { 1, 2 }, 1, MT::kActorOwners, PACKETS - 2);
 	std::this_thread::sleep_for(200ms);
 	auto all = watched;
 	std::ranges::move(Received(f, 1), std::back_inserter(all));

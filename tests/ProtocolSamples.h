@@ -172,6 +172,10 @@ namespace ProtocolSamples
 		s.push_back({ "WelcomeNpcLevelOwn", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kOwn } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomePerPlayerLoot", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .perPlayerLoot = true }, 2 }), D(DecodeWelcome), false });
 		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true } }), D(DecodeSessionRules) });
+		// Two aliases of quests whose creature died in the session (DN119Fight's first molerat, then Salem's mirelurk), and none.
+		s.push_back({ "QuestAliasDeaths", Encode(QuestAliasDeaths{ { { 0x000BACBC, 3 }, { 0x001243D6, 26 } } }), D(DecodeQuestAliasDeaths) });
+		s.push_back({ "QuestAliasDeath", Encode(QuestAliasDeath{ { 0x000BACBC, 3 }, RUNTIME_REF, 1000.0f, 2000.0f, 100.0f }), D(DecodeQuestAliasDeath) });
+		s.push_back({ "QuestAliasDeathsNone", Encode(QuestAliasDeaths{}), D(DecodeQuestAliasDeaths) });
 		s.push_back({ "SessionWorld", Encode(SessionWorld{ 23 }), D(DecodeSessionWorld) });
 		s.push_back({ "SessionWorldNone", Encode(SessionWorld{ 0 }), D(DecodeSessionWorld) });
 		s.push_back({ "Reject", Encode(Reject{ "Server is full" }), D(DecodeReject), false });
@@ -609,6 +613,8 @@ namespace ProtocolSamples
 		case MT::kJoinWait:
 		case MT::kSessionWorld:
 		case MT::kSessionRules:
+		case MT::kQuestAliasDeaths:
+		case MT::kReportQuestAliasDeath:
 		case MT::kRollLives:
 		case MT::kNpcIdentities:
 		case MT::kReject:

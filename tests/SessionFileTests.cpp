@@ -982,6 +982,45 @@ TEST("session file: what was set aside of other versions of a mod reads back by 
 	CHECK(!SessionFile::Decode(SessionFile::Encode(mixed)));
 }
 
+// Layouts 52 and 53 came from two branches: neither holds what the other adds, and 54 holds both.
+TEST("session file: the picks of quest mods and the dead of quest aliases read back together as layout 54, and each alone as its own")
+{
+	static_assert(SessionFile::HasStoryPicks(52) && !SessionFile::HasStoryPicks(53) && SessionFile::HasStoryPicks(54));
+	static_assert(!SessionFile::HasQuestAliasDeaths(52) && SessionFile::HasQuestAliasDeaths(53) && SessionFile::HasQuestAliasDeaths(54));
+	static_assert(!SessionFile::HasStoryPicks(50) && !SessionFile::HasQuestAliasDeaths(50));
+	constexpr std::uint32_t QUEST = 0x05000800;
+	for (const bool picks : { false, true }) {
+		for (const bool deaths : { false, true }) {
+			auto in = MakeSnapshot();
+			if (picks) {
+				in.storyPrints = { { QUEST, 3 } };
+				in.storyPicks = { { 1, QUEST, { { 4, 0, 0x05000201 } } } };
+				in.storyAside = { { QUEST, 1, { { QUEST, 10 } }, { 2, QUEST, { { 4, 0, 0x05000202 } } } } };
+			}
+			if (deaths) {
+				in.questAliasDeaths = { { QUEST, 7 }, { 0x000BACBC, 3 } };
+				in.hostQuestAliasDeaths = { { 0x000BACBC, 3 } };
+			}
+			auto bytes = SessionFile::Encode(in);
+			if (picks || deaths) {
+				CHECK(bytes[4] == (!deaths ? 52 : !picks ? 53 : 54));
+			} else {
+				CHECK(bytes[4] <= SessionFile::BUILT_CONTENTS);
+			}
+			const auto out = SessionFile::Decode(bytes);
+			REQUIRE(out);
+			CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks && out->storyAside == in.storyAside);
+			CHECK(out->questAliasDeaths == in.questAliasDeaths && out->hostQuestAliasDeaths == in.hostQuestAliasDeaths);
+			CHECK(out->questStages == in.questStages && out->deadActors == in.deadActors);
+			CHECK(SessionFile::Encode(*out) == bytes);
+			if (picks && deaths) {
+				bytes[4] = SessionFile::QUEST_ALIAS_DEATHS;  // one of 53 never holds picks
+				CHECK(!SessionFile::Decode(bytes));
+			}
+		}
+	}
+}
+
 TEST("session file: what machines left in built containers takes layout 50, and an older file holding it is damaged")
 {
 	auto in = MakeSnapshot();
@@ -995,5 +1034,5 @@ TEST("session file: what machines left in built containers takes layout 50, and 
 	CHECK(SessionFile::Encode(*out) == bytes);
 	bytes[4] = SessionFile::BUILT_GIFTS;
 	CHECK(!SessionFile::Decode(bytes));
-	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS));
+	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS_TEST));
 }

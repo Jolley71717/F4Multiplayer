@@ -480,6 +480,44 @@ TEST("mod story: the first picks are kept with the session, and one who joins af
 	CHECK(picks[0].fills.size() == 2 && picks[0].fills[1].form == TOWER);
 }
 
+// A quest's picks and its creatures that died (QuestAliasDeaths) are two records of one quest: a restart keeps both.
+TEST("mod story: the picks of a quest and the creature of it that died are both kept over a restart, and one who joins late gets both")
+{
+	constexpr Protocol::QuestAliasKey DEAD{ MAIN, 9 };
+	const auto dead = [](const Packets& a_packets) { return Decoded(a_packets, MT::kQuestAliasDeaths, [](auto d) { return Protocol::DecodeQuestAliasDeaths(d); }); };
+	TempSessionFile file;
+	auto            options = WithHost();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		JoinWithMod(f, BOB, "Bob");
+		PlanWithPicks(f);
+		Pick(f, HOST, TOWER);
+		f.fake->Deliver(BOB, Protocol::Encode(Protocol::QuestAliasDeath{ DEAD }));
+		Sync(f, HOST);
+		const auto told = dead(Received(f, HOST));
+		REQUIRE(!told.empty());
+		CHECK(told.back().aliases == std::vector{ DEAD });
+	}
+	for (int run = 0; run < 2; ++run) {  // the second reads the file the first wrote again
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		JoinWithMod(f, HOST, "Host");
+		PlanWithPicks(f);
+		Sync(f, HOST);
+		JoinWithMod(f, CAROL, "Carol");
+		const auto late = Received(f, CAROL);
+		const auto picks = Picks(late);
+		REQUIRE(picks.size() == 1);
+		CHECK(picks[0].fills.size() == 2 && picks[0].fills[1].form == TOWER);
+		const auto told = dead(late);
+		REQUIRE(told.size() == 1);
+		CHECK(told[0].aliases == std::vector{ DEAD });
+	}
+}
+
 // The numbers of stages, and the aliases, may stand for something else in a mod's next version.
 TEST("mod story: a mod updated between two sessions has its old stages and picks set aside, all four players are told in one line, and it goes on from there")
 {
