@@ -92,9 +92,9 @@ namespace StoryNatives
 	// controls were given back now.
 	bool Poll(Clock::duration a_played, const std::function<bool(std::uint32_t)>& a_waits);
 
-	// The player leaves a scene that stands still (SceneHang.h): the controls it took, and those the rest of its quest took since
-	// a_since, are given back. True: there were some.
-	bool GiveBackOf(std::uint32_t a_quest, std::uint32_t a_scene, Clock::time_point a_since);
+	// The player leaves a scene that stands still (SceneHang.h): the controls its own scripts took are given back. True: there were
+	// some.
+	bool GiveBackOf(std::uint32_t a_quest, std::uint32_t a_scene);
 
 	// The co-save's record: the stages whose scripts a save keeps running with their calls left out. A load brings its own.
 	std::vector<std::uint8_t> SaveRecord();
