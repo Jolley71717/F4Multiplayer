@@ -60,6 +60,13 @@ namespace RadiantWaits
 		kRefused,  // it never will
 	};
 
+	// The line for it. a_ownRuns: this game's own run of the job was stopped for the friend's, which then failed for a reason that
+	// passes, and is started again: nothing it uses is lacking here.
+	constexpr std::string_view TextOf(Tell a_tell, bool a_ownRuns)
+	{
+		return a_tell == Tell::kWaits ? "story.job_waits" : a_ownRuns ? "story.picks_differ" : "story.picks_refused";
+	}
+
 	struct Answer
 	{
 		Tell                               tell = Tell::kNothing;

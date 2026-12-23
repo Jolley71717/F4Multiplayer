@@ -100,7 +100,7 @@ namespace StoryHandOver
 
 			void Say(Word a_word, std::uint32_t a_quest) const
 			{
-				const auto key = a_word == Word::kWaits ? "story.picks_wait" : a_word == Word::kRefused ? "story.picks_refused" : "story.picks_differ";
+				const auto key = a_word == Word::kWaits ? "story.picks_wait" : a_word == Word::kTriesAgain ? "story.job_waits" : a_word == Word::kRefused ? "story.picks_refused" : "story.picks_differ";
 				Hud::Notify(Text::Format(key, { { "quest", PlayerNameOf(a_quest) } }));
 			}
 

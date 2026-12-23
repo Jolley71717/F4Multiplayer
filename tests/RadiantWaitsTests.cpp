@@ -339,6 +339,15 @@ TEST("radiant waits: while tries go on the player hears once that it waits; that
 	CHECK(waits.Failed(next, Cause::kNever, now).tell == Tell::kRefused);
 }
 
+TEST("radiant waits: each line says what is so: tried again, never here, or our own run goes on")
+{
+	using RadiantWaits::Tell;
+	using RadiantWaits::TextOf;
+	CHECK(TextOf(Tell::kWaits, false) == "story.job_waits");
+	CHECK(TextOf(Tell::kRefused, false) == "story.picks_refused");
+	CHECK(TextOf(Tell::kRefused, true) == "story.picks_differ");
+}
+
 TEST("radiant waits: a refused job is tried again after a rejoin, from its first try, without telling the player twice")
 {
 	Party party;

@@ -76,11 +76,11 @@ namespace RadiantSync
 		}
 
 		// A friend's job this game couldn't start, the game's own or a mod's: that it waits, or that it never will (RadiantWaits::Tell).
-		void TellFailed(const RE::TESQuest* a_quest, RadiantWaits::Tell a_tell)
+		void TellFailed(const RE::TESQuest* a_quest, RadiantWaits::Tell a_tell, bool a_ownRuns)
 		{
 			const char* name = a_quest ? a_quest->GetFullName() : nullptr;
 			const auto  plain = RadiantWaits::PlainName(name ? name : "");
-			Hud::Notify(Text::Format(a_tell == RadiantWaits::Tell::kWaits ? "story.job_waits" : "story.picks_refused", { { "quest", plain.empty() ? Text::Get("quest.a_quest") : plain } }));
+			Hud::Notify(Text::Format(RadiantWaits::TextOf(a_tell, a_ownRuns), { { "quest", plain.empty() ? Text::Get("quest.a_quest") : plain } }));
 		}
 
 		// RadiantRules::Takes and Reports for a quest by its runtime form ID: their rows name a quest by its file and its form
@@ -2078,7 +2078,9 @@ namespace RadiantSync
 					answer.next ? std::format("in {} s, and when somebody joins", answer.next->count()) : std::string{ "when somebody joins" });
 			}
 			if (answer.tell != RadiantWaits::Tell::kNothing) {
-				TellFailed(quest, answer.tell);
+				// What RestartOwn does next.
+				const bool ownRuns = a_final && a_cause == RadiantWaits::Cause::kLater && (!entry || RadiantRules::Restarts(entry->file, entry->quest));
+				TellFailed(quest, answer.tell, ownRuns);
 			}
 		}
 
