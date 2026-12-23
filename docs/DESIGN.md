@@ -861,6 +861,12 @@
   given items, lent frames, racks, companions and NPC copies: a modded piece without an object template (many a mod's
   clothes) lost its mods in friends' games once its owner had loaded a save. All are now built in
   `ItemCopies::BuildWith` with the engine's own `ApplyMods` (+457420, ID 2198325).
+- Armor over an outfit that this game's records don't allow: a layering mod changes the slots of the pieces themselves
+  (ARMO), so armor goes over a coat. In a game without it, or where another plugin overrides it, the engine takes off
+  whatever overlaps the piece put on last (+CAEBC0, ID 2230482). A stand-in given a coat and then a chest piece lost the
+  coat and stood there bare but for the armor, and the other way round it lost the armor. The stand-in now keeps the outfit
+  on the body and goes without the pieces that overlap it here (`BipedTies::LeftOff`), named in the log once for each
+  change. With the same slots in both games nothing is left off. Not yet tested in a game.
 - Order of the armor: two worn pieces can want the same biped slot for their models, as an addon (ARMA) may fill more slots
   than its piece (ARMO) takes. The higher addon priority shows, and on equal priority the addon that was there first stays
   (+3597E0, ID 2194347). The engine builds a body in the inventory's order (+51F690, ID 2201253), so the gear report

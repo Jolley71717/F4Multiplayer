@@ -204,6 +204,10 @@ namespace Equipment
 	// wearing. Weapons and other items are not looked at. False with no biped.
 	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
 
+	// Those of these items of a friend's that can't be worn with the others by this game's records (BipedTies::LeftOff), out of
+	// power armor. Changes nothing.
+	[[nodiscard]] std::vector<std::uint32_t> LeftOff(const std::vector<std::uint32_t>& a_items);
+
 	// Whether WearOnStandIn with these items would leave a biped slot that two of them want equally to another one than the
 	// order of a_items does (BipedTies::OrderLost). The stand-in is then dressed afresh (Apply) instead. Changes nothing.
 	[[nodiscard]] bool OrderLost(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);

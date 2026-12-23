@@ -2003,6 +2003,17 @@ namespace Equipment
 		}
 	}
 
+	std::vector<std::uint32_t> LeftOff(const std::vector<std::uint32_t>& a_items)
+	{
+		std::vector<BipedTies::Piece> pieces;
+		for (const auto item : a_items) {
+			if (const auto armor = RE::TESForm::GetFormByID<RE::TESObjectARMO>(item)) {
+				pieces.push_back({ item, armor->bipedModelData.bipedObjectSlots, {} });
+			}
+		}
+		return BipedTies::LeftOff(pieces);
+	}
+
 	bool OrderLost(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
 	{
 		if (!a_actor) {

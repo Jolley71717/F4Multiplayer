@@ -94,6 +94,24 @@ TEST("biped ties: a piece that comes off holds its slot against the new one, unl
 	CHECK(!OrderLost({ OTHER_UNIFORM }, { Uniform(OTHER_UNIFORM, 0x0020DCDB), Uniform() }, { UNIFORM }, { UNIFORM }, {}));
 }
 
+TEST("biped slots: armor worn over an outfit whose slots overlap it here is left off, never the outfit")
+{
+	// A layering mod in the owner's game only: there the coat's own slots are 33 and 36 to 40, here they are the game's.
+	constexpr std::uint32_t COAT = 0x000E2E2C;
+	constexpr std::uint32_t CHEST = 0x0011D3C3;
+	const auto              limbs = Slot(41) | Slot(42) | Slot(43) | Slot(44) | Slot(45);
+	const Piece             coat{ COAT, Slot(33) | limbs, {} };
+	const Piece             chest{ CHEST, Slot(41), {} };
+	CHECK((LeftOff({ coat, chest, Hat() }) == std::vector<std::uint32_t>{ CHEST }));
+	CHECK((LeftOff({ Hat(), chest, coat }) == std::vector<std::uint32_t>{ CHEST }));  // whatever the order
+	// The mod in both games: everything goes on.
+	const Piece layered{ COAT, Slot(33) | Slot(36) | Slot(37) | Slot(38) | Slot(39) | Slot(40), {} };
+	CHECK(LeftOff({ chest, layered, Hat() }).empty());
+	CHECK(LeftOff({}).empty());
+	// Nothing on the body in it: the first in the owner's order stays.
+	CHECK((LeftOff({ Ring(), { 5, Slot(51), {} } }) == std::vector<std::uint32_t>{ 5 }));
+}
+
 TEST("biped ties: the addons drawn are those of index 0 and of the index named, or the highest below it")
 {
 	const std::vector<std::uint16_t> indexes{ 0, 1, 3, 3 };

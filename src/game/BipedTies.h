@@ -140,6 +140,32 @@ namespace BipedTies
 		return false;
 	}
 
+	constexpr std::uint32_t BODY = std::uint32_t{ 1 } << (33 - FIRST_SLOT);
+
+	// The pieces a stand-in goes without because this game's records don't let them be worn with the others. Their owner
+	// wears them all, so the records differ: a mod that moves the pieces' own slots to let armor go over any outfit runs in one
+	// game only, or loses to another plugin here. The engine takes off whatever overlaps the piece put on last (+CAEBC0, ID
+	// 2230482), which left a friend in a chest piece and nothing under it. The piece on the body is kept, then the others in
+	// the owner's order. Empty wherever both games have the same slots.
+	inline std::vector<std::uint32_t> LeftOff(const std::vector<Piece>& a_pieces)
+	{
+		std::vector<std::uint32_t> out;
+		std::uint32_t              taken = 0;
+		for (const bool body : { true, false }) {
+			for (const auto& piece : a_pieces) {
+				if (((piece.slots & BODY) != 0) != body) {
+					continue;
+				}
+				if ((piece.slots & taken) != 0) {
+					out.push_back(piece.item);
+				} else {
+					taken |= piece.slots;
+				}
+			}
+		}
+		return out;
+	}
+
 	// The addons the engine draws of a piece (+4629D0, ID 2198529), given the index of each addon that fits the wearer's race
 	// and the index the piece's copy names: every one of index 0, and those of the index named, or else of the highest one
 	// below it. True for each that is drawn.
