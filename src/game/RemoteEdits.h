@@ -88,8 +88,11 @@ namespace RemoteEdits
 	// BGSBaseAlias's flags that let an alias start its quest without its NPC alive: Optional and Allow Dead.
 	inline constexpr std::uint32_t ALIAS_OPTIONAL = 1u << 1;
 	inline constexpr std::uint32_t ALIAS_ALLOW_DEAD = 1u << 4;
+	// ... and to take one that is switched off.
+	inline constexpr std::uint32_t ALIAS_ALLOW_DISABLED = 1u << 7;
 
-	// One alias of a quest of our game's own that names the NPC (its unique actor, or its forced reference), as our game
+	// One alias of a quest of our game's own that names the NPC (its unique actor, its forced reference, or the only one left of
+	// a type in a place: LocTypeAliases.h), as our game
 	// has the quest now.
 	struct StartAlias
 	{
