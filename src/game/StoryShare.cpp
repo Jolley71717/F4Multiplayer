@@ -166,6 +166,16 @@ namespace StoryShare
 			return false;
 		}
 
+		// Whether something carries our player: a vertibird, or a mod's own vehicle. As the IsPlayerRiding condition has it for one of
+		// them (+CA2D20, ID 2230350): the player is interacting, and one of their interactions is with an actor that is ridden. A
+		// passenger's is made for an actor that is the furniture they are in (+BB33A0 ID 2227202, +CDD3C0 ID 2231243), so a chair has
+		// none, and nor has a power armor frame, which leaves the state alone set.
+		bool Rides(RE::PlayerCharacter* a_player)
+		{
+			const auto& state = static_cast<const RE::ActorState&>(*a_player);
+			return state.interactingState == RE::INTERACTING_STATE::kInteracting && a_player->GetMountHandle().get() != nullptr;
+		}
+
 		void WatchScene(Clock::duration a_played, Clock::time_point a_now)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -181,6 +191,7 @@ namespace StoryShare
 			seen.game = !file || StageAuthority::IsOfficialFile(file->filename);
 			seen.speaks = Speaks(scene, player);
 			seen.menu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+			seen.rides = Rides(player);
 			using User = RE::UserEvents::USER_EVENT_FLAG;
 			seen.bound = !seen.menu && (!InputLayers::Lets(User::kMovement) || !InputLayers::Lets(User::kLooking) || player->aiControlledPackage || static_cast<int>(player->DoGetSitSleepState()) != 0);
 			sceneHang.Advance(seen, AMenuIsOpen() ? Clock::duration{} : a_played, a_now);
