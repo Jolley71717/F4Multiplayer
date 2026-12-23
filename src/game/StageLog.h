@@ -12,6 +12,7 @@
 #include <span>
 #include <tuple>
 #include <unordered_set>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -254,6 +255,30 @@ namespace StageLog
 		static constexpr auto        ANSWER = std::chrono::seconds(5);
 		static constexpr std::size_t MAX_TOLD = 16384;  // stages in all, as Queue::MAX_WAITING
 
+		enum class Drop : std::uint8_t
+		{
+			kTheirs,  // a friend has it too
+			kScene,   // a scene of the quest played here in between
+			kPast,    // the friends have the quest further on
+			kStart,   // no friend's stage was set, but the quest was started here for one
+		};
+		// One that isn't reported after all, for the log.
+		struct Dropped
+		{
+			std::uint16_t stage = 0;
+			std::uint16_t after = 0;  // the friend's stage set here before it
+			Drop          why = Drop::kTheirs;
+
+			bool operator==(const Dropped&) const = default;
+		};
+		static constexpr std::string_view Why(Drop a_why)
+		{
+			return a_why == Drop::kTheirs ? "a friend has it too" :
+			       a_why == Drop::kStart  ? "the quest was started here for a friend: taken for its start's doing" :
+			       a_why == Drop::kScene  ? "a scene of the quest played here in between, which the friends' games play too: taken for its doing" :
+			                                "the friends have a later stage of the quest: taken for its script's doing";
+		}
+
 		// The friends have this stage, live or in the session's list.
 		void Told(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
@@ -278,11 +303,23 @@ namespace StageLog
 		}
 
 		// a_fresh: the quest's stages done here since the last look. a_reaction: moments after a friend's. The ones to report now.
-		[[nodiscard]] Stages Step(std::uint32_t a_quest, Stages a_fresh, bool a_reaction, Clock::time_point a_now)
+		// a_dropped: those that never will be, and why.
+		[[nodiscard]] Stages Step(std::uint32_t a_quest, Stages a_fresh, bool a_reaction, Clock::time_point a_now, std::vector<Dropped>* a_dropped = nullptr)
 		{
+			const auto drop = [&](const Dropped& a_which) {
+				if (a_dropped) {
+					a_dropped->push_back(a_which);
+				}
+			};
 			const auto it = quests.find(a_quest);
 			if (it == quests.end()) {
-				return a_reaction ? Stages{} : a_fresh;
+				if (!a_reaction) {
+					return a_fresh;
+				}
+				for (const auto stage : a_fresh) {
+					drop({ stage, 0, Drop::kStart });
+				}
+				return {};
 			}
 			auto& quest = it->second;
 			if (!a_reaction && quest.held.empty()) {
@@ -295,7 +332,13 @@ namespace StageLog
 				quest.due = a_now + ANSWER;
 			}
 			// One a friend has too is answered: it is the script's. With nothing else in doubt, the rest needn't wait.
-			std::erase_if(quest.held, [&](const Held& a_held) { return !a_held.own && quest.told.contains(a_held.stage); });
+			std::erase_if(quest.held, [&](const Held& a_held) {
+				if (a_held.own || !quest.told.contains(a_held.stage)) {
+					return false;
+				}
+				drop({ a_held.stage, a_held.after, Drop::kTheirs });
+				return true;
+			});
 			const bool doubt = std::ranges::any_of(quest.held, [](const Held& a_held) { return !a_held.own; });
 			if (a_reaction || (doubt && a_now < quest.due)) {
 				return {};
@@ -304,6 +347,8 @@ namespace StageLog
 			for (const auto& held : quest.held) {
 				if (held.own || (!held.scene && quest.told.upper_bound(held.after) == quest.told.end())) {
 					Insert(out, held.stage);
+				} else {
+					drop({ held.stage, held.after, held.scene ? Drop::kScene : Drop::kPast });
 				}
 			}
 			quest.held.clear();

@@ -926,6 +926,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "story.wait_talking", {}, "Your friends' mission moves on: you join them once this conversation is over" },
 		{ "story.wait_seated", {}, "Your friends' mission moves on: get up to join them, or it takes you along in 30 s" },
 		{ "story.wait_menu", {}, "Your friends' mission moves on: close the menu to join them" },
+		{ "story.wait_doer", { { "player", "Anna" } }, "Your friends' mission moves on once Anna does: you go along then" },
 		{ "story.host_shares", { { "n", 5 } }, "Stories of quest mods shared with your friends: 5" },
 		{ "story.shares", { { "n", 5 } }, "Stories of quest mods you share with the host: 5" },
 		{ "story.differs", { { "mod", "Big.esm" }, { "quests", "First, Second" } }, "Big.esm differs from the host's. Not shared with you: First, Second" },

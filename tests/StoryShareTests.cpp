@@ -422,6 +422,11 @@ TEST("story wire: what no plan or move can hold is refused")
 	badMove([](StoryMove& m) { m.z = 2.0e7f; });
 	badMove([](StoryMove& m) { m.source = 0; });
 	badMove([](StoryMove& m) { m.step = StoryStep::kCount; });
+	badMove([](StoryMove& m) { m.stage = 50; });              // a scene has no stage
+	badMove([](StoryMove& m) { m.step = StoryStep::kRuns; });  // ... and isn't waited for before its move
+	badMove([](StoryMove& m) { m.source = m.quest; });        // a stage lands nowhere: each game's own copy makes the move
+	const StoryMove runs{ 1, 1, StoryStep::kRuns, 5, 5, 0, 0, 0.0f, 0.0f, 0.0f, 50 };
+	CHECK(Protocol::DecodeStoryMove(Protocol::Encode(runs, MT::kStoryMove)) == runs);
 }
 
 // ---- a stage ---------------------------------------------------------------------------------------------------------------

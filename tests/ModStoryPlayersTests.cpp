@@ -228,6 +228,74 @@ TEST("mod stories, three players: a move lands where the one who sends it stands
 	CHECK(passed < 20);
 }
 
+TEST("mod stories, three players: a stage whose doer hasn't been moved yet is waited with by both others and by one who joins meanwhile, until its doer moves, stays or leaves")
+{
+	Three t;
+	auto& f = t.f;
+	Plan(f, HOST);
+	Clear(f, { HOST, BOB });
+	std::uint32_t serial = 0;
+	const auto    say = [&](std::uint32_t a_from, StoryStep a_step, std::uint16_t a_stage = 30) {
+		f.fake->Deliver(a_from, Protocol::Encode(StoryMove{ 0, ++serial, a_step, MAIN, MAIN, 0, 0, 0.0f, 0.0f, 0.0f, a_stage }, MT::kReportStoryMove));
+		Sync(f, a_from);
+	};
+	say(BOB, StoryStep::kRuns, 10);  // no stage that moves, by the plan
+	say(BOB, StoryStep::kBegun);     // nobody waits for it
+	CHECK(Moves(Received(f, HOST)).empty());
+
+	say(BOB, StoryStep::kRuns);
+	say(BOB, StoryStep::kRuns);  // once
+	auto toHost = Moves(Received(f, HOST));
+	REQUIRE(toHost.size() == 1);
+	CHECK(toHost[0].step == StoryStep::kRuns && toHost[0].playerId == t.bob && toHost[0].IsStage() && toHost[0].stage == 30);
+	f.fake->Deliver(BOB, Protocol::Encode(QuestStage{ MAIN, 30 }, MT::kReportQuestStage));
+	Sync(f, BOB);
+	Clear(f, { HOST, BOB });
+
+	// Carol joins during the wait: they hear of it ahead of the stages done, among which it is.
+	JoinWithMod(f, CAROL, "Carol");
+	const auto  told = Received(f, CAROL);
+	std::size_t runsAt = told.size(), worldAt = told.size(), planAt = told.size();
+	for (std::size_t i = told.size(); i-- > 0;) {
+		const auto type = told[i].empty() ? std::uint8_t{ 0 } : told[i][0];
+		if (type == Type(MT::kStoryMove)) {
+			runsAt = i;
+		} else if (type == Type(MT::kWorldState)) {
+			worldAt = i;
+		} else if (type == Type(MT::kStoryPlan)) {
+			planAt = i;
+		}
+	}
+	CHECK(planAt < runsAt);
+	CHECK(runsAt < worldAt);
+	const auto toCarol = Moves(told);
+	REQUIRE(toCarol.size() == 1);
+	CHECK(toCarol[0].playerId == t.bob && toCarol[0].step == StoryStep::kRuns && toCarol[0].stage == 30);
+	Clear(f, { HOST, BOB, CAROL });
+
+	// It moves Bob: both who wait are told, whatever Bob's budget for moves says by then.
+	for (std::uint32_t k = 0; k < 40; ++k) {
+		f.fake->Deliver(BOB, Protocol::Encode(StoryMove{ 0, 100 + k, StoryStep::kBegun, MAIN, SCENE }, MT::kReportStoryMove));
+	}
+	Sync(f, BOB);
+	Clear(f, { HOST, CAROL });
+	say(BOB, StoryStep::kBegun);
+	for (const auto peer : { HOST, CAROL }) {
+		const auto moves = Moves(Received(f, peer));
+		REQUIRE(moves.size() == 1);
+		CHECK(moves[0].step == StoryStep::kBegun && moves[0].stage == 30 && moves[0].playerId == t.bob);
+	}
+
+	// Carol does one and leaves before it moves them: the leave says it, and nobody who joins later waits for them.
+	say(CAROL, StoryStep::kRuns);
+	f.fake->Drop(CAROL);
+	Sync(f, BOB);
+	CHECK(!Decoded(Received(f, HOST), MT::kPlayerLeft, [](auto d) { return Protocol::DecodePlayerLeft(d); }).empty());
+	constexpr PeerId DAVE = 4;
+	JoinWithMod(f, DAVE, "Dave");
+	CHECK(Moves(Received(f, DAVE)).empty());
+}
+
 TEST("mod stories, three players: a planned quest's enemy is one for all three, whoever reports it, and the late one hears whose it is")
 {
 	Three t;

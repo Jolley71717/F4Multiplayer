@@ -156,7 +156,7 @@ log says so. An item each player gets for themselves isn't a pick.
 | Kind | A friend who is there | A friend who is elsewhere | A friend who joins later |
 |---|---|---|---|
 | plain | set at once, as today's stages are | the same | set in order |
-| moves the player | warned 3 s ahead, then set | warned 10 s ahead, then set. The stage's own script takes them there | set, with the move left out |
+| moves the player | warned 3 s ahead, then set, once it moves the doer | warned 10 s ahead, then set. The stage's own script takes them there | set, with the move left out |
 | takes the controls or the screen, no move | set at once. If nothing gives the controls back, they are after 90 s of play with nothing of the quest running and the player in no scene | set, with the taking left out | the same |
 | turns a faction on the player | set at once | waits until none of that faction is near. Never skipped | the same |
 | its script waits | the next stage of the quest waits until the script has ended, 60 s at most | the same | the same |
@@ -225,6 +225,20 @@ who sat for ten minutes is still warned and then taken along. The warning says w
 
 If a new move comes while one waits, the last place wins. If the doer dies or leaves before landing, the others stay where
 they are and are told. After landing, they are taken to the place itself, wherever the doer is by then.
+
+### When the doer isn't moved yet
+
+A stage's script can have more to do before its move: an item to look at, a message to answer, a talk. The doer's game then
+says ahead of the stage that its script goes on, and the friends' games wait with it (`src/game/StageMoves.h`). They are
+warned and taken along once the script moves the doer, or something it set off does (another stage, a scene, a quest).
+
+The wait has no time limit. After three minutes the friend is told whom they wait for. It ends without a move when the
+doer's script is over and nothing it set off has run for 10 s, or when the doer leaves, loses the link, loads a save, or
+dies and comes back elsewhere. The stage is then set with the move, the fades and the control locks left out, so the quest
+goes on and nobody is carried off alone. A friend who joins or loads a save during the wait waits like the others. Of two
+such stages by one doer the second waits until the first is set, in one quest or two.
+
+If the doer's game can't watch its scripts' calls, it says nothing, and the stage is warned of and set as it comes.
 
 ## Goals in any order
 
