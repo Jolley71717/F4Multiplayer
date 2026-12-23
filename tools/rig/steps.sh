@@ -5841,6 +5841,16 @@ step_sharedws_recruit() {
 _rad_stage_once() { [[ ",$(_rad_done "$1" "$2")," == *",$3,"* ]]; }
 _rad_taken() { dc "$1" "net status" | grep -o "radiants: runs=[^ ]* begun=[^ ]* joined=[^ ]* declined=[^ ]* sent=[^ ]* taken=[0-9]*" | sed "s/.*taken=//"; }
 _rad_shared() { [[ $(dc "$1" "stages $2") == *"this run shared"* ]]; }
+# _rad_no_spawns <edid> <quest> <counts before> <counts now>: the counts are the same, or every creature shared in the case is another
+# quest's or encounter's by its own log line (a roadside encounter of a friend's came near, 2026-12-23); a count that no line explains fails
+_rad_no_spawns() {
+	local w new="" bad=""
+	[ "$3" = "$4" ] && { pass "radiants ($1): no spawns made or placed for it" "$4"; return; }
+	for w in host vm; do new+=$(grep -hE "Spawns: (sharing|player [0-9]+ shares) " "$(win_read radspawn "$w")" | sed "s/^/$w /")$'\n'; done
+	new=$(grep . <<<"$new"); bad=$(grep -vE ", (our|their|made by|walking) " <<<"$new"; grep -E "(encounter|radiant|quest) $2([^0-9A-F]|$)" <<<"$new")
+	if [ -n "$new" ] && [ -z "$bad" ]; then pass "radiants ($1): no spawns made or placed for it" "only other encounters' creatures: $(grep -oE "encounter [0-9A-F]{8} '[^']*'" <<<"$new" | sort -u | tr '\n' ' ')"
+	else fail "radiants ($1): no spawns made or placed for it" "before '$3', now '$4'; ${bad:-no line tells what came}"; fi
+}
 step_radiants() {
 	section "radiants (story-manager runs shared by their run, both ways)"
 	local entry edid id marker obj mid reward end who other h0 v0 d0 s0 st away
@@ -5851,6 +5861,7 @@ step_radiants() {
 		if [ "$(_rad_run host "$edid")" != "running=false" ] || [ "$(_rad_run vm "$edid")" != "running=false" ] || [ "$(_rad_done host "$id")" != none ]; then
 			warn "radiants ($edid): not run: a game has run it already (it runs once: restart both games)" "host $(_rad_run host "$edid") vm $(_rad_run vm "$edid")"; continue
 		fi
+		for who in host vm; do win_mark radspawn "$who"; done   # from here: a creature told before the counts can be placed after them
 		h0=$(_rad_inv host); v0=$(_rad_inv vm); s0="$(_rad_spawned host) / $(_rad_spawned vm)"
 		away=0; [[ " $RAD_AWAY " == *" $edid "* ]] && away=1
 		if [ "$away" = 1 ]; then
@@ -5881,6 +5892,9 @@ step_radiants() {
 		else fail "radiants ($edid): the host's stage $mid is set in the other game" "host $(_rad_done host "$id") vm $(_rad_done vm "$id")"; fi
 		dc host "console setstage $edid $reward" >/dev/null
 		wait_for 12 _rad_stage_once vm "$id" "$reward"
+		# The reward stage's own script sets a stage more (DN121: 900 sets 950) once its rewards are done, in each game by itself. Ended 1.4 s
+		# after it, the friend's quest stopped before its script got there (2026-12-23). A player walks back to Preston in between
+		sleep 5; wait_for 20 _rad_same_done "$id"
 		[ "$end" != "$reward" ] && { dc host "console setstage $edid $end" >/dev/null; wait_for 12 _rad_stage_once vm "$id" "$end"; }
 		# The quest's shutdown stage is done as it stops, which the other game's does a few seconds after the host's.
 		sleep 3; wait_for 20 _rad_same_done "$id"
@@ -5890,7 +5904,7 @@ step_radiants() {
 		expect_between "radiants ($edid): the other game took each stage of the host's once" "$(( $(_rad_taken vm) - st ))" 1 "$(( $(_rad_done host "$id" | tr ',' '\n' | wc -l) ))" stage
 		expect_ge "radiants ($edid): the reward is in the host's pack" "$(( $(_rad_inv host) - h0 ))" 1 item
 		expect_ge "radiants ($edid): the reward is in the other game's pack" "$(( $(_rad_inv vm) - v0 ))" 1 item
-		expect_eq "radiants ($edid): no spawns made or placed for it" "$(_rad_spawned host) / $(_rad_spawned vm)" "$s0"
+		_rad_no_spawns "$edid" "$id" "$s0" "$(_rad_spawned host) / $(_rad_spawned vm)"
 	done
 }
 
@@ -6558,7 +6572,7 @@ _e_down() {
 }
 _e_shoot() {  # _e_shoot <who> <ref>: that player turns to the actor and fires a burst
 	dc "$1" "turnto $2 300 12" >/dev/null; sleep 0.4
-	if [ "$1" = host ]; then powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" -Click -HoldMs 700 >/dev/null 2>&1; else dc vm "click 120" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; fi
+	if [ "$1" = host ]; then _input_run -Click -HoldMs 700 >/dev/null; else dc vm "click 120" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; fi
 	sleep 1.5
 }
 _e_walk_both() {  # _e_walk_both <trigger>: both players walk to it together (real movement); RIG on a walk that never arrives
