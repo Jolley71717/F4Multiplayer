@@ -28,6 +28,7 @@
 #include "game/Papyrus.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
+#include "game/PutAway.h"
 #include "game/QuestActors.h"
 #include "game/QuestAliasDeaths.h"
 #include "game/QuestFilter.h"
@@ -170,6 +171,9 @@ namespace Spawns
 		// of our game's files').
 		std::uint32_t                     settlersShared = 0, settlersHeld = 0, settlersReceived = 0, settlersPlaced = 0, settlersVetoed = 0;
 		std::unordered_set<std::uint32_t> settlersHeldNoted;
+		std::uint32_t                     awaitingKept = 0;  // a friend's game: our own settlers never offered while they wait to be put away (WorkshopSync::AwaitsPutAway)
+		std::uint32_t                     awaitingLogged = 0;
+		PutAway::Awaiting                 awaitingNoted;  // ... each noted once, and once more as it gets into a fight
 		// Our runtime actors that are workshop pieces (a turret, a robot: ours, or our copy of a friend's), never offered as
 		// spawns (BuiltWalk::PieceActor): each noted once.
 		std::uint32_t                     piecesKept = 0;
@@ -2571,6 +2575,22 @@ namespace Spawns
 				}
 			}
 		}
+		// A settler of our own world at the host's settlement, waiting to be put away (PutAway::SettlerAwaits): the session has
+		// the host's settlers there. No id, so one shared before it was linked to its workbench is let go (NpcSync releases it).
+		if (WorkshopSync::AwaitsPutAway(*a_actor)) {
+			if (awaitingNoted.Size() >= MAX_BLOCKED_NOTED) {
+				awaitingNoted.Clear();
+			}
+			const bool fighting = a_actor->IsInCombat();
+			const auto say = awaitingNoted.Note(local, fighting);
+			awaitingKept += say == PutAway::Awaiting::Say::kFirst;
+			if (say != PutAway::Awaiting::Say::kNothing && ++awaitingLogged <= LOGGED * 2) {
+				const auto was = ours.IdOf(local);
+				REX::INFO("Spawns: {:08X}, our own settler at the host's settlement, waits to be put away{}: friends' games do not see it{}", local, fighting ? ", in a fight" : "",
+					was != 0 ? std::format(" (let go of, shared as {:08X} before)", was) : std::string{});
+			}
+			return 0;
+		}
 		// Ours letting go of its spawn for a friend's twin that outranks it (PairOrHold): no id, so NpcSync releases it, and
 		// it pairs once the server has dropped it. Given up after YIELD_WAIT, or once theirs is over: ours is shared again.
 		if (const auto yield = yielding.find(local); yield != yielding.end()) {
@@ -3539,33 +3559,6 @@ namespace Spawns
 		return true;
 	}
 
-	std::size_t CopiesNear(const RE::TESObjectREFR* a_anchor, float a_radius)
-	{
-		if (!a_anchor || !a_anchor->GetParentCell()) {
-			return 0;
-		}
-		const auto  anchor = SpotOf(a_anchor);
-		std::size_t near = 0;
-		for (const auto& [id, copy] : placed) {
-			const auto spawn = theirs.Find(id);
-			// (The host's settlers made at run time stand at its settlement as copies too, with the shared workshop: no attackers.)
-			if (!spawn || spawn->dead || spawn->gone || SettlerSpawns::IsSettler(spawn->spawn.kind) || Equipment::IsPowerArmorFrame(RE::TESForm::GetFormByID(spawn->spawn.base))) {
-				continue;
-			}
-			const auto ref = copy.handle.get();
-			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
-			if (!actor || actor->IsDeleted() || actor->IsDisabled() || actor->IsDead(false) || !actor->Get3D() || !actor->GetParentCell()) {
-				continue;
-			}
-			const auto at = SpotOf(actor);
-			const float dx = at.x - anchor.x, dy = at.y - anchor.y, dz = at.z - anchor.z;
-			if (at.cell == anchor.cell && at.worldspace == anchor.worldspace && dx * dx + dy * dy + dz * dz <= a_radius * a_radius) {
-				++near;
-			}
-		}
-		return near;
-	}
-
 	std::vector<RE::ObjectRefHandle> FrameCopies()
 	{
 		std::vector<RE::ObjectRefHandle> out;
@@ -3611,6 +3604,7 @@ namespace Spawns
 		shareSettle.Clear();
 		calmHeldNoted.clear();
 		settlersHeldNoted.clear();
+		awaitingNoted.Clear();
 		ledOffered.clear();  // the loaded world's ids name other NPCs
 		ledHeldNoted.clear();
 		ledMissNoted.clear();
@@ -3709,6 +3703,7 @@ namespace Spawns
 		shareSettle.Clear();
 		calmHeldNoted.clear();
 		settlersHeldNoted.clear();
+		awaitingNoted.Clear();
 		ledOffered.clear();
 		ledHeldNoted.clear();
 		ledMissNoted.clear();
@@ -3816,6 +3811,8 @@ namespace Spawns
 			gate = "a followedRun radiant's";
 		} else if (encounter.quest != 0 && (EncounterRuns::Follows(encounter.quest) || encounters.IsStopped(encounter.quest, Clock::now()))) {
 			gate = "a followedRun or stopped encounter's";
+		} else if (WorkshopSync::AwaitsPutAway(*actor)) {
+			gate = "our own settler at the host's settlement, waiting to be put away";
 		} else if (yielding.contains(local)) {
 			gate = "yielding to a friend's twin";
 		} else if (ours.IdOf(local) != 0) {
@@ -3846,7 +3843,7 @@ namespace Spawns
 			   encountersReceived, encountersStopped, stopsWaited, actorsRemoved, encountersOver, sharedOn, theirsOver, kindsVetoed, runsHurt, followRemoved, followKept, followWaited, followDisabledCount, radiantActorsShared, shareSettle.Size(),
 			   shareSettle.Begun(), shareSettle.Expired(), rejoinStops) +
 		       // The host's game's settlers (SettlerSpawns.h). Every field's name is this segment's own: the rig reads a field by its name.
-		       std::format(" settlers: settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", ours.Settlers(), settlersShared, settlersHeld,
+		       std::format(" settlers: settlersAwaiting={} settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", awaitingKept, ours.Settlers(), settlersShared, settlersHeld,
 			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept) +
 		       std::format(" corpsesLeft={} corpsesHeld={}", corpsesLeft, corpsesHeld) +  // dead copies handed to our game as corpses (LeaveCorpse)
 		       // Our creatures that walk with an NPC our game runs (LedCreatures.h): shared now, shared so far, held for want of a place.

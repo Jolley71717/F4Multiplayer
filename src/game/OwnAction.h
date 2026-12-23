@@ -93,6 +93,8 @@ namespace OwnAction
 		// Show No Mercy (BoS202): the press at 20 sets BoS202BoardGo (001EB87B); BoS202VertibirdScene waits for it, then for
 		// the player riding alias 13, and sets 30 (fast travel off, the player ghosted) as it lifts off for Fort Strong.
 		Row{ StageRules::File::kFallout4, 0x000537FF, 30, Kind::kBoard, 20, true, 13, 0x001EB87B, "Show No Mercy's vertibird to Fort Strong" },
+		// ... and landing there, their own trigger sets 50, which ends the ghosting: a friend who lands first doesn't end it in flight.
+		Row{ StageRules::File::kFallout4, 0x000537FF, 50, Kind::kAboard, 0, false, 13, 0, "Show No Mercy's vertibird landing at Fort Strong" },
 		// Rockets' Red Glare (RR303): sitting in alias 21's vertibird with 750 done and 800 not sets 800 (RR303PlayerSitScript),
 		// whose script sends the bird up; set from a friend's, it flew off without this game's player.
 		Row{ StageRules::File::kFallout4, 0x00043275, 800, Kind::kBoard, 750, false, 21, 0, "Rockets' Red Glare's vertibird to the Prydwen" },

@@ -747,7 +747,7 @@ TEST("built holders: a friend's put past their share is refused and comes back t
 	CHECK(p.friendGame.Carried(STIM) == 11);  // the copy shows only the host's five: nothing of theirs is left in it
 }
 
-TEST("built holders: the builder's own move the session can't keep (its table full) is refused and undone in the crate")
+TEST("built holders: the builder's own moves past a full table stand, and the friend's copy still follows them")
 {
 	Server::Options options;
 	options.maxWorldEntries = 1;
@@ -756,17 +756,16 @@ TEST("built holders: the builder's own move the session can't keep (its table fu
 	p.Settle();
 	p.host.Put(p.f, PIECE, STIM, 2);
 	p.Settle();
-	CHECK(p.host.builtRefusals == 1);
-	CHECK(p.host.In(PIECE, STIM) == 6);
-	CHECK(p.host.Carried(STIM) == 4);
-	CHECK(p.friendGame.In(COPY, STIM) == 6);
+	CHECK(p.host.builtRefusals == 0);
+	CHECK(p.host.In(PIECE, STIM) == 8);
+	CHECK(p.host.Carried(STIM) == 2);
+	CHECK(p.friendGame.In(COPY, STIM) == 8);
 
-	// A take refused the same way: the items go back into the crate.
 	p.host.Take(p.f, PIECE, STIM, 3);
 	p.Settle();
-	CHECK(p.host.builtRefusals == 2);
-	CHECK(p.host.In(PIECE, STIM) == 6);
-	CHECK(p.host.Carried(STIM) == 4);
+	CHECK(p.host.In(PIECE, STIM) == 5);
+	CHECK(p.host.Carried(STIM) == 5);
+	CHECK(p.friendGame.In(COPY, STIM) == 5);
 }
 
 TEST("built holders: a move at a copy the session can't name (an item of a plugin it lacks) is undone as it never went")

@@ -304,6 +304,68 @@ namespace PutAway
 		return SettlerOfHost(a_facts) && a_facts.persistent && a_facts.attached;
 	}
 
+	// Whether it is only waiting to be put away: from when it is one of them until it is disabled, whatever it does meanwhile.
+	// The session never hears of it (Spawns::Share). Shared while it fought, the host's game had a second garrison beside its
+	// own (the Castle's siege, 2026-12-21), and its copy's death in another game could have killed it in our world, where its
+	// record's protection lets only our player do that. One shared before it was linked to the workbench is let go. A temporary
+	// reference is never put away, so it is shared as any NPC our game made.
+	[[nodiscard]] constexpr bool SettlerAwaits(const SettlerFacts& a_facts)
+	{
+		return SettlerOfHost(a_facts) && a_facts.persistent;
+	}
+
+	// The settlers seen waiting, for the log: each is said once, and once more when one said as calm gets into a fight. The rig
+	// tells by it whether a run had a fight in it at all (repro/castle-siege.sh garrison).
+	class Awaiting
+	{
+	public:
+		enum class Say : std::uint8_t
+		{
+			kNothing,
+			kFirst,  // not seen waiting before
+			kFight,  // said before as calm, in a fight now
+		};
+
+		Say Note(std::uint32_t a_id, bool a_fighting)
+		{
+			const auto [it, first] = said.try_emplace(a_id, a_fighting);
+			if (first) {
+				return Say::kFirst;
+			}
+			if (a_fighting && !it->second) {
+				it->second = true;
+				return Say::kFight;
+			}
+			return Say::kNothing;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return said.size(); }
+		void                      Clear() { said.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, bool> said;  // whether it was said to be in a fight
+	};
+
+	// Closer than this to our player it counts as seen, wherever the camera looks (units; about 14 m).
+	inline constexpr float SEEN_NEAR = 1000.0f;
+	// How far past the screen's edge a settler still counts as on it, a part of the screen: a body is wider than its spot.
+	inline constexpr float SCREEN_MARGIN = 0.15f;
+
+	// Whether our player may see it, walls left out. The spot is the engine's projection (HUDMenuUtils::WorldPtToScreenPt3): x
+	// and y 0 to 1 across the screen, z 0 to 1 in front of the camera.
+	[[nodiscard]] constexpr bool SettlerSeen(float a_distance, float a_x, float a_y, float a_z)
+	{
+		const auto on = [](float a_at) { return a_at >= -SCREEN_MARGIN && a_at <= 1.0f + SCREEN_MARGIN; };
+		return a_distance <= SEEN_NEAR || (a_z >= 0.0f && a_z <= 1.0f && on(a_x) && on(a_y));
+	}
+
+	// Whether it must wait: our player talks to it or commands it, or it is in a fight they may see. Out of their sight a fight
+	// is no reason to wait: nobody watches it go, and against the host's NPCs, which our game only mirrors, it might never end.
+	[[nodiscard]] constexpr bool SettlerBusy(bool a_spokenTo, bool a_inCombat, bool a_seen)
+	{
+		return a_spokenTo || (a_inCombat && a_seen);
+	}
+
 	// What the frame's guard does with one we hold.
 	enum class SettlerKeep : std::uint8_t
 	{
@@ -352,7 +414,7 @@ namespace PutAway
 		}
 
 		// An eligible settler found this round (SettlerEligible), at a_bench. a_disabled: its disabled flag now; a_busy: our
-		// player talks to it or commands it, or it is in a fight (never taken out of one); a_gameDisabling: the game called
+		// player talks to it or commands it, or it is in a fight they may see (SettlerBusy); a_gameDisabling: the game called
 		// Disable on it lately and the flag has not come on yet (its disable is queued: the game's, never ours to claim).
 		SettlerDo Judge(std::uint32_t a_ref, std::uint32_t a_bench, bool a_disabled, bool a_busy, bool a_gameDisabling = false)
 		{

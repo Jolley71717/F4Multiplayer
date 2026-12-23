@@ -83,6 +83,8 @@ namespace QuestSync
 	// game, except those that give the player their controls back after a stage set here took them
 	// (set even though the story is the player's own again). What other players moved lately goes too.
 	void OnSessionEnded();
+	// A player left: a stage of theirs that waits here to turn people on our player is no longer judged by where they are.
+	void OnPlayerLeft(std::uint32_t a_playerId);
 
 	// Before a save or a load: a friend's purchase's price waived here (StageRules::PRICES) has its own value back, so no save
 	// holds it at 0; the waiver goes on after a save (its next poll sets it to 0 again).
@@ -114,6 +116,9 @@ namespace QuestSync
 	// ("drive=scripts marked=true driven=false mirrored=true ours=false", or "drive=unsettled"); empty for any other quest.
 	// For `stages`.
 	[[nodiscard]] std::string DriveText(RE::TESQuest* a_quest);
+
+	// Whether an input layer (a quest's script, mostly) has the player's movement off. For `controls`.
+	[[nodiscard]] bool MovementOff();
 
 	// When a stage change of a quest that gives XP (shared and misc quests) was last seen here.
 	[[nodiscard]] std::chrono::steady_clock::time_point LastStageChange();

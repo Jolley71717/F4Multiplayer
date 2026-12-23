@@ -748,7 +748,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportActivation:
 		case MessageType::kActivation:
-			Apply<Activation>(a_packet, ctx, DecodeActivation, [&](Activation& m) { return ctx.Key(m.refId); }, typed);
+			Apply<Activation>(a_packet, ctx, DecodeActivation, [&](Activation& m) { return ctx.Key(m.refId) && (m.want != BuiltWant::kPart || ctx.Key(m.part)); }, typed);
 			break;
 		case MessageType::kReportTrap:
 			Apply<TrapState>(a_packet, ctx, DecodeTrapState, [&](TrapState& m) { return ctx.Key(m.refId) && ctx.Place(m.cell, m.worldspace); }, plain);
@@ -821,6 +821,25 @@ namespace FormTranslate
 				ctx.Entries(m.entries, [&](BuiltState& a_entry) { return ctx.Key(a_entry.refId); });
 				return true;
 			}, typed);
+			break;
+		case MessageType::kReportBuiltAnims:
+		case MessageType::kBuiltAnims:
+			Apply<BuiltAnims>(a_packet, ctx, DecodeBuiltAnims, [&](BuiltAnims& m) {
+				ctx.Entries(m.entries, [&](BuiltAnim& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportMachineMoves:
+			Apply<MachineMoves>(a_packet, ctx, DecodeMachineMoves, [&](MachineMoves& m) {
+				ctx.Entries(m.moves, [&](MachineMove& a_move) { return ctx.Key(a_move.refId) && ctx.Key(a_move.item); });
+				return !m.moves.empty();
+			}, plain);
+			break;
+		case MessageType::kBuiltContents:
+			Apply<BuiltContents>(a_packet, ctx, DecodeBuiltContents, [&](BuiltContents& m) {
+				ctx.Entries(m.items, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return ctx.Key(m.refId);
+			}, plain);
 			break;
 		case MessageType::kReportWorkshopDamage:
 		case MessageType::kWorkshopDamage:

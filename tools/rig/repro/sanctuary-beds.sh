@@ -1,5 +1,5 @@
 #!/bin/bash
-# sanctuary-beds.sh [host|vm]: Sanctuary's "Build beds for the settlers" (Min01 1000, done at its 1010) met by one player's
+# sanctuary-beds.sh [host|vm] [plan]: Sanctuary's "Build beds for the settlers" (Min01 1000, done at its 1010) met by one player's
 # beds stays met in the other player's game (Nexus 0.29.x, GitHub #861: two players at the host's Sanctuary, food, water and power
 # counted for both, but each had to build 5 beds). The objective reads this game's own beds (GetBaseValue on the workbench, which
 # the resource mirror never touches), and with its rollbackObjective the game's own count takes a completion back: the other
@@ -30,6 +30,10 @@
 # F4Multiplayer.ini, backup.sh first, the session started again), each game builds its own, the report's case. Run it in both.
 # Direction (default host): host (the host builds the 5, the friend's objective is checked, then the friend's own bed), vm (the
 # friend builds the 5, the host's is checked, then the host's own bed). Each in its own session, from fresh coc characters.
+# How far along it reads (the goals dev command, src/game/GoalCounts.h; left out on a build without it): after each of the builder's
+# beds both games' percent for the objective is the same and higher than before within 20 s, and 100 in both once it is met and
+# after the other player's own bed. Each game's goals line is in the notes. One that differs is a YES too.
+# With "plan" as the second word (a runplan plan's run line, which reads the exit code) a YES exits 1, not 0.
 # REPRO: YES when, once the builder's game met it (its 1010 done, its objective 1000 completed), the other game's objective 1000
 # is not completed within 30 s of taking 1010, or reads open 20 s after that player's own bed (a rollback left standing); NO when it
 # stays completed in both games; VOID when a step could not be done (a ghost never green, the stage never shared): never a pass.
@@ -41,12 +45,13 @@ BEDS=1000
 BEDS_DONE=1010
 NEED=${NEED:-5}                     # Min01BedTotal
 BEDPATH=${BEDPATH:-"FURNITURE BEDS"}
-run_cap 3600
+run_cap 1500   # 25 minutes; longer is a finding
 DIRS=${1:-host}
-case "$DIRS" in host|vm) ;; *) echo "usage: sanctuary-beds.sh [host|vm] (one direction per session, from fresh coc characters)"; exit 2;; esac
+case "$DIRS" in host|vm) ;; *) echo "usage: sanctuary-beds.sh [host|vm] [plan] (one direction per session, from fresh coc characters)"; exit 2;; esac
 need_session
 SHARED=$(field "$(dc host rules)" sharedWorkshop)
 case "$SHARED" in true) MODE="shared workshop (every bed is the host's piece)";; false) MODE="each game builds its own (the report's case)";; *) verdict VOID "the host's rules gave no sharedWorkshop ('$SHARED')";; esac
+case "$(dc host goals)" in goals:*) GOALS=yes;; *) GOALS=no; say "this build has no goals command: how far along the objective reads is not checked";; esac
 say "sanctuary-beds: directions $DIRS; mode: $MODE; out $REPRO_OUT"
 rmark host; rmark vm
 FAILS=""; RESULTS=""
@@ -64,6 +69,21 @@ _count() { dc "$1" "global 0005FD8D" | awk '{print $2}'; }   # Min01BedCount: th
 _all() { field "$(dc "$1" "scriptvars $MIN01 Min01Script bAllObjectivesComplete")" bAllObjectivesComplete; }
 _wrapup_ok() { [ "$(_all "$1")" = true ] && _has "$1" 1410 && ! _has "$1" 1500; }   # Preston's wrap-up line's conditions
 _wrapup() { echo "$1: 1410=$(_has "$1" 1410 && echo done || echo no) 1500=$(_has "$1" 1500 && echo done || echo no) bAllObjectivesComplete=$(_all "$1") objectives $(dc "$1" "objectives $MIN01" | tr ';' '\n' | grep -oE '^ ?(1000|1200|1300|1400) state=[0-9]+' | tr -d ' ' | paste -sd, -)"; }
+_goal() { dc "$1" goals | tr ";" "\n" | grep -E "^ ?$MIN01 objective=$BEDS " | head -1; }   # that game's line of the objective in the goals command
+_percent() { field "$(_goal "$1")" percent; }
+# _percent_same <above>: both games read the same percent, higher than that
+_percent_same() {
+	local h v; h=$(_percent host); v=$(_percent vm)
+	[ -n "$h" ] && [ -n "$v" ] && awk -v h="$h" -v v="$v" -v a="$1" 'BEGIN { d = h - v; exit !(d < 0.01 && d > -0.01 && h + 0 > a + 0) }'
+}
+LAST_PERCENT=0
+# _goals_check <label> <above>: that within 20 s, and each game's line in the notes
+_goals_check() {
+	[ "$GOALS" = yes ] || return 0
+	if wait_for 20 _percent_same "$2"; then LAST_PERCENT=$(_percent host); say "$1: both games read $LAST_PERCENT%"
+	else fail "$1: the objective's percent is not the same in both games, above $2, within 20 s (host $(_percent host), friend $(_percent vm))"; RESULTS="$RESULTS percent-differs"; fi
+	say "$1: goals host:$(_goal host) | friend:$(_goal vm)"
+}
 _facts() { echo "$1: objective $BEDS state=$(_obj_state "$1") 1010=$(_has "$1" $BEDS_DONE && echo done || echo no) Min01BedCount=$(_count "$1") all=$(field "$(dc "$1" "scriptvars $MIN01 Min01Script bAllObjectivesComplete")" bAllObjectivesComplete)"; }
 
 # ---- set-up -------------------------------------------------------------------------------------------------------------------------
@@ -161,6 +181,7 @@ _direction() {
 	for i in $(seq 1 "$NEED"); do
 		_bed "$b" "$ph bed $i" || verdict VOID "$WHY"
 		say "$ph bed $i: $(_facts "$b")"
+		_goals_check "$ph bed $i" "$LAST_PERCENT"
 		if [ "$i" = 1 ]; then
 			_moved() { local c; c=$(_count "$counter"); c=${c%.*}; is_int "$c" && [ "$c" -gt "${c0:-0}" ]; }
 			scene_live "the first bed moved the count in $counter's game (Min01BedCount was ${c0:-?})" 20 _moved
@@ -178,6 +199,7 @@ _direction() {
 	fi
 	if wait_for 30 _obj_completed "$o"; then say "$ph: $o's game took 1010 and its objective is completed: $(_facts "$o")"
 	else fail "$ph: $o's game took 1010 but its objective $BEDS still reads open 30 s on ($(_facts "$o"))"; RESULTS="$RESULTS $b:open-after-stage"; fi
+	_goals_check "$ph, met" 99.9
 	# the other player's own bed: its game's own count (1 of 5) is what took the completion back
 	rmark "$o" bed
 	_bed "$o" "$ph, $o's own bed" || verdict VOID "$WHY"
@@ -189,6 +211,7 @@ _direction() {
 	if _obj_completed "$o"; then RESULTS="$RESULTS $b:kept"
 	else fail "$ph: $o's own bed took the objective back and it stays open ($(_facts "$o"))"; RESULTS="$RESULTS $b:taken-back"; fi
 	_obj_completed "$b" || fail "$ph: $b's objective reads open at the end ($(_facts "$b"))"
+	_goals_check "$ph, after $o's own bed" 99.9
 	[ "${WRAPUP:-1}" = 1 ] && _wrapup_step "$b" "$o"
 	rkeep host "sanctuary-beds-$b"; rkeep vm "sanctuary-beds-$b"
 }
@@ -218,5 +241,6 @@ _wrapup_step() {
 _direction "$DIRS"
 
 say "results:$RESULTS"
+if [ -n "$FAILS" ] && [ "$2" = plan ]; then _repro_finish; say "REPRO: YES - ${FAILS#; } (mode: $MODE)"; say "logs and notes: $REPRO_OUT"; exit 1; fi
 if [ -n "$FAILS" ]; then verdict YES "${FAILS#; } (mode: $MODE)"; fi
 verdict NO "the beds objective met in one game stayed met in the other, through that player's own bed ($RESULTS; mode: $MODE)"
