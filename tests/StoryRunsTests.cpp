@@ -266,6 +266,21 @@ TEST("story runs: nothing reads a quest's scenes past the guard that keeps the g
 	}
 }
 
+TEST("story runs: a script a save brought along is watched with no session on, from the first frame in the world")
+{
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp"));
+	const auto frame = code.find("void Frame(bool a_inSession");
+	REQUIRE(frame != std::string::npos);
+	const auto kept = code.find("StoryNatives::Keep();", frame), alone = code.find("if (!a_inSession)", frame);
+	REQUIRE(alone != std::string::npos);
+	CHECK(kept < alone);
+	CHECK(code.substr(frame, kept - frame).contains("StoryNatives::Active()"));
+	const auto natives = SourceTree::CodeOnly(SourceTree::Read("src/game/StoryNatives.cpp"));
+	const auto loaded = natives.find("LoadedMoves()");
+	REQUIRE(loaded != std::string::npos);
+	CHECK(natives.substr(loaded, 400).contains("nextLook = {}"));  // the load binds the natives anew
+}
+
 TEST("story runs: a save's record of the scripts it keeps reads back whole, up to its most, and another version's is not read")
 {
 	std::vector<Entry> kept;

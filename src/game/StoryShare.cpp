@@ -551,7 +551,11 @@ namespace StoryShare
 		}
 		wasHosting = a_hosting;
 		QuestClassifierGame::Frame();
-		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended.
+		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended. One that came with a
+		// save goes on as that save is played alone, in a game that never had a plan too.
+		if (StoryNatives::Active() && WorldSync::InWorld()) {
+			StoryNatives::Keep();
+		}
 		if (now >= nextWatch) {
 			const bool plays = WorldSync::InWorld() && !Hud::LoadingScreenUp() && !GameStop::Now();
 			const auto played = plays ? (std::min)(Clock::duration{ now - watchedAt }, Clock::duration{ 2 * POLL_EVERY }) : Clock::duration{};
