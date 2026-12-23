@@ -1229,37 +1229,73 @@ namespace WorkshopSync
 		// worldspace has not made that cell (1.11.240, read statically: the lookup Workshop::MakeReferenceStatic makes).
 		constexpr REL::ID WORLD_CELL_AT{ 2202888 };
 
-		// Moves a piece of the world itself to where the report puts it, and into the cell that spot is in, as the mover's
-		// own drop did with theirs: Workshop::MakeReferenceStatic (2195055, the last of workshop mode's drop of a moved piece)
-		// looks up the worldspace's cell at the piece's new spot and, when it is not the cell the reference is in, hands the
-		// reference over with TESObjectREFR::MoveRefToNewSpace(nullptr, worldspace) (+83: the same call Papyrus's SetPosition
-		// ends in, through the engine's move of a reference to a spot). That cell is then the one the reference is drawn,
-		// unloaded and saved with. An actor is left to its own movement, as that drop leaves it (it skips them).
-		void MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
+		// The exterior cell of a_ref's worldspace at a spot, or none (no worldspace: an interior; or the worldspace has not made it).
+		RE::TESObjectCELL* CellAt(const RE::TESObjectREFR& a_ref, const float* a_position)
 		{
-			MoveTo(a_copy, a_item);
-			const auto ref = Live(a_copy);
-			if (!ref || ref->As<RE::Actor>()) {
-				return;
-			}
-			const auto from = ref->GetParentCell();
+			const auto from = a_ref.GetParentCell();
 			const auto world = from && !from->IsInterior() ? from->worldSpace : nullptr;
 			if (!world) {
-				return;
+				return nullptr;
 			}
 			using cell_at_t = RE::TESObjectCELL* (*)(RE::TESWorldSpace*, const RE::NiPoint3*);
 			static REL::Relocation<cell_at_t> cellAt{ WORLD_CELL_AT };
-			const RE::NiPoint3 at{ a_item.position[0], a_item.position[1], a_item.position[2] };
-			const auto         to = cellAt(world, &at);
-			if (!to || to == from) {
-				REX::INFO("WorkshopSync: {:08X} moved to {:.0f} {:.0f} {:.0f}, kept in cell {:08X} (the worldspace has {} cell there)", ref->GetFormID(), at.x, at.y, at.z,
-					from->GetFormID(), to ? "that" : "no");
-				return;
+			const RE::NiPoint3                at{ a_position[0], a_position[1], a_position[2] };
+			return cellAt(world, &at);
+		}
+
+		// Whether the cell a_ref would stand in at a_to can take it (SharedMove::CellReady).
+		bool CellReadyFor(const RE::TESObjectREFR& a_ref, const SharedMove::Transform& a_to)
+		{
+			const auto cell = a_ref.GetParentCell();
+			return cell && SharedMove::CellReady(cell->IsInterior(), a_to, [&](const SharedMove::Transform& a_at) {
+				const auto there = CellAt(a_ref, a_at.position);
+				return there && there->IsAttached();
+			});
+		}
+
+		std::uint32_t CellIdOf(const RE::TESObjectREFR& a_ref)
+		{
+			const auto cell = a_ref.GetParentCell();
+			return cell ? cell->GetFormID() : 0;
+		}
+
+		// Hands a reference over to the exterior cell it stands in now, when that is not the cell it belongs to. Setting a place
+		// never does (SetLocationOnReference +513DB0, 2201138, and Actor::SetPosition +C60B50, 2229706, change the position alone).
+		// Workshop::MakeReferenceStatic (+38C3B0, 2195055, the last of workshop mode's drop of a moved piece) looks up the
+		// worldspace's cell at the piece's new spot and, when it is not the cell the reference is in, hands the reference over with
+		// TESObjectREFR::MoveRefToNewSpace(nullptr, worldspace) (+514F80, 2201149). That cell is then the one the reference is
+		// drawn, unloaded and saved with. The drop skips actors, but the engine's own move of an actor to a spot (+C61100, 2229712)
+		// makes the same call after its SetPosition, so a turret is handed over the same way here. Never into a cell that is not
+		// attached: MoveRefToNewSpace would take the reference's 3D and let it go from memory.
+		SharedMove::CellStep IntoItsCell(RE::TESObjectREFR& a_ref)
+		{
+			const auto from = a_ref.GetParentCell();
+			if (!from) {
+				return SharedMove::CellStep::kNotLoaded;
 			}
-			ref->MoveRefToNewSpace(nullptr, world);
-			const auto now = ref->GetParentCell();
-			REX::INFO("WorkshopSync: {:08X} moved into the next cell, as its mover's game did: cell {:08X} -> {:08X} (now {:08X}) at {:.0f} {:.0f} {:.0f}", ref->GetFormID(),
-				from->GetFormID(), to->GetFormID(), now ? now->GetFormID() : 0, at.x, at.y, at.z);
+			const float at[3]{ a_ref.data.location.x, a_ref.data.location.y, a_ref.data.location.z };
+			const auto  to = CellAt(a_ref, at);
+			const auto  step = SharedMove::JudgeCell(from->IsInterior(), to == from, to && to->IsAttached());
+			if (step == SharedMove::CellStep::kHandOver) {
+				const RE::NiPointer<RE::TESObjectREFR> held{ &a_ref };  // out of one cell's list before it is in the other's
+				const auto                             before = from->GetFormID();
+				a_ref.MoveRefToNewSpace(nullptr, from->worldSpace);
+				REX::INFO("WorkshopSync: {:08X} moved into the next cell: cell {:08X} -> {:08X} (now {:08X}) at {:.0f} {:.0f} {:.0f}", a_ref.GetFormID(), before, to->GetFormID(),
+					CellIdOf(a_ref), at[0], at[1], at[2]);
+			} else if (step == SharedMove::CellStep::kNotLoaded) {
+				REX::WARN("WorkshopSync: {:08X} stands at {:.0f} {:.0f} {:.0f}, in a cell that isn't loaded here: kept in cell {:08X}", a_ref.GetFormID(), at[0], at[1], at[2], from->GetFormID());
+			}
+			return step;
+		}
+
+		// Moves a piece of the world itself to where the report puts it, and into the cell that spot is in, as the mover's own
+		// drop did with theirs (IntoItsCell). An actor is left to its own movement, as that drop leaves it.
+		void MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
+		{
+			MoveTo(a_copy, a_item);
+			if (const auto ref = Live(a_copy); ref && !ref->As<RE::Actor>()) {
+				IntoItsCell(*ref);
+			}
 		}
 
 		bool InGraveyard(const RE::TESObjectREFR* a_ref)
@@ -6280,7 +6316,9 @@ namespace WorkshopSync
 		}
 
 		// Our copy put where it stood (or where a dev command says): its place, its angles and its 3D, as a moved piece's copy
-		// is (MoveTo). A turret's too (SetPosition: its character controller).
+		// is (MoveTo). A turret's too (SetPosition: its character controller). And in the cell of that spot: the engine's own drop
+		// put a copy carried over a cell's border into the next cell, and one put back would else stay in it, drawn and unloaded
+		// with the wrong cell.
 		void PlaceCopy(RE::TESObjectREFR& a_copy, const SharedMove::Transform& a_at)
 		{
 			a_copy.SetLocationOnReference({ a_at.position[0], a_at.position[1], a_at.position[2] });
@@ -6290,6 +6328,7 @@ namespace WorkshopSync
 			}
 			a_copy.Update3DPosition(true);
 			CopyParts::Moved(a_copy);
+			IntoItsCell(a_copy);
 		}
 
 		// The host's answer to a move, or none in time (SharedMove::JudgeMove). Applied: nothing; the host's own report of its
@@ -6918,11 +6957,9 @@ namespace WorkshopSync
 			}
 			UnplaceCopy(*copy, a_grab.bench, placed);
 			const auto to = TransformOf(*copy);
-			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_grab.bench);
-			const auto cell = bench ? bench->GetParentCell() : nullptr;
-			const bool sameCell = SharedMove::SameCell(a_grab.from, to, cell && cell->IsInterior());
+			const bool cellReady = CellReadyFor(*copy, to);
 			const bool overtaken = !heldBack.empty();
-			const bool mayAsk = !overtaken && sameCell && !copy->IsDisabled() && HandsOver() && EditAllowed() && a_grab.bench != 0 && !taught.IsNotOwned(a_grab.bench) &&
+			const bool mayAsk = !overtaken && cellReady && !copy->IsDisabled() && HandsOver() && EditAllowed() && a_grab.bench != 0 && !taught.IsNotOwned(a_grab.bench) &&
 			                    !IsPendingPiece(a_grab.copy);
 			auto what = SharedMove::OnDrop(a_grab.from, to, mayAsk);
 			if (what == SharedMove::Drop::kAsk && !AskMove(*copy, *key, a_grab.bench, a_grab.from, to)) {
@@ -6934,13 +6971,16 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: our copy {:08X} let go where it stood: nothing asked (placed event {})", a_grab.copy, placed ? "undone" : "not seen");
 				break;
 			case SharedMove::Drop::kAsk:
+				// The engine's drop put the copy into the cell it was dropped in, all but a turret's (it skips actors). The host's
+				// report finds the copy where the host's piece is and moves nothing, so its cell is put right here.
+				IntoItsCell(*copy);
 				break;
 			case SharedMove::Drop::kPutBack:
 				PlaceCopy(*copy, a_grab.from);
 				++movesPutBack;
-				Hud::Notify(Text::Get(!sameCell && !overtaken ? "workshop.shared.move_out_of_reach" : "workshop.shared.move_refused"));
-				REX::INFO("WorkshopSync: our copy {:08X} put back at {} without asking (the host's report came meanwhile={} sameCell={} edit={} handsOver={} pending={})", a_grab.copy,
-					PlaceText(a_grab.from), overtaken, sameCell, EditAllowed(), HandsOver(), IsPendingPiece(a_grab.copy));
+				Hud::Notify(Text::Get(!cellReady && !overtaken ? "workshop.shared.move_out_of_reach" : "workshop.shared.move_refused"));
+				REX::INFO("WorkshopSync: our copy {:08X} put back at {} without asking (the host's report came meanwhile={} cellReady={} edit={} handsOver={} pending={})", a_grab.copy,
+					PlaceText(a_grab.from), overtaken, cellReady, EditAllowed(), HandsOver(), IsPendingPiece(a_grab.copy));
 				break;
 			}
 			ReleaseHeldBack();
@@ -7923,7 +7963,7 @@ namespace WorkshopSync
 
 		// Whether a piece standing on the one being moved can go along: it is one of the workbench's own pieces the host's
 		// engine would itself let a player move (the target tests, no furniture in use), no copy, no wire, nothing snapped
-		// to it for power, its 3D in, not held, and it stays in its cell. a_from and a_to: where the moved piece stood and
+		// to it for power, its 3D in, not held, and the cell it ends up in is loaded. a_from and a_to: where the moved piece stood and
 		// is asked to stand.
 		bool CanCarry(RE::TESObjectREFR& a_child, const RE::TESObjectREFR* a_bench, const SharedMove::Transform& a_from, const SharedMove::Transform& a_to)
 		{
@@ -7934,8 +7974,7 @@ namespace WorkshopSync
 			if (SharedMove::JudgeTarget(TargetOf(a_child)) != SharedMove::TargetRule::kMovable) {
 				return false;
 			}
-			const auto cell = a_child.GetParentCell();
-			return cell && SharedMove::SameCell(TransformOf(a_child), SharedMove::Carried(TransformOf(a_child), a_from, a_to), cell->IsInterior());
+			return CellReadyFor(a_child, SharedMove::Carried(TransformOf(a_child), a_from, a_to));
 		}
 
 		// What a move asks of our piece and of where it is to go, besides SharedWorkshop::Facts (SharedMove::Refusal). a_atBench:
@@ -7950,7 +7989,6 @@ namespace WorkshopSync
 			const RE::NiPoint3 at{ a_request.position[0], a_request.position[1], a_request.position[2] };
 			if (target && !target->IsDeleted()) {
 				const auto base = target->GetObjectReference();
-				const auto cell = target->GetParentCell();
 				facts.targetPicked = placement.handle != 0 && placement.handle == target->GetHandle().get_handle();
 				facts.actor = target->As<RE::Actor>() != nullptr || (base && base->As<RE::TESNPC>() != nullptr);
 				if (a_atBench) {
@@ -7970,7 +8008,7 @@ namespace WorkshopSync
 						facts.childrenRefused = facts.childrenRefused || !CanCarry(*child, bench, here, there);
 					}
 				}
-				facts.sameCell = cell && SharedMove::SameCell(TransformOf(*target), SharedMove::Asked(a_request, 1.0f), cell->IsInterior());
+				facts.cellReady = CellReadyFor(*target, SharedMove::Asked(a_request, 1.0f));
 			}
 			facts.inReach = bench && bench->data.location.GetDistance(at) <= BUILD_REACH;
 			facts.inArea = facts.inReach && InBuildArea(*bench, at);
@@ -8057,6 +8095,7 @@ namespace WorkshopSync
 				case SharedMove::MoveStep::kStatic:
 					if (actor) {
 						log += "(actor: no havok body to make static)";
+						IntoItsCell(ref);  // the hand-over MakeReferenceStatic makes for every other piece
 						break;
 					}
 					makeStatic(ref);
@@ -8119,9 +8158,9 @@ namespace WorkshopSync
 		// A friend's move refused: the facts it was refused on, said (as the request comes, OnRequest, or as it is served).
 		void LogMoveRefused(const Protocol::WorkshopRequest& a_request, const SharedMove::MoveFacts& a_move)
 		{
-			REX::INFO("WorkshopSync: the move of our {:08X} for player {}'s request {} refused (hostHolds={} picked={} actor={} power={} stacked={} inArea={} inReach={} sameCell={} {})",
+			REX::INFO("WorkshopSync: the move of our {:08X} for player {}'s request {} refused (hostHolds={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {})",
 				a_request.target, a_request.playerId, a_request.seq, a_move.hostHolds, a_move.targetPicked, a_move.actor, a_move.power, a_move.stacked, a_move.inArea, a_move.inReach,
-				a_move.sameCell, TargetText(a_move.target));
+				a_move.cellReady, TargetText(a_move.target));
 		}
 
 		// A friend's move of one of our pieces: checked again now (the piece may have gone, or be in the host's hands, or wired
@@ -8142,12 +8181,13 @@ namespace WorkshopSync
 				return;
 			}
 			const auto from = TransformOf(*target);
+			const auto fromCell = CellIdOf(*target);
 			const auto asked = SharedMove::Asked(a_request, from.scale);
 			const auto steps = MovePiece(*target, *bench, asked);
 			const auto now = TransformOf(*target);
 			const bool arrived = SharedMove::Arrived(now, asked);
-			REX::INFO("WorkshopSync: our {:08X} at workbench {:08X} moved for player {}'s request {} from {} to {}: {}{}", a_request.target, a_request.workshop, a_request.playerId,
-				a_request.seq, PlaceText(from), PlaceText(asked), steps, arrived ? std::string{} : std::format(" (it stands at {})", PlaceText(now)));
+			REX::INFO("WorkshopSync: our {:08X} at workbench {:08X} moved for player {}'s request {} from {} to {}: {} | cell {:08X} -> {:08X}{}", a_request.target, a_request.workshop,
+				a_request.playerId, a_request.seq, PlaceText(from), PlaceText(asked), steps, fromCell, CellIdOf(*target), arrived ? std::string{} : std::format(" (it stands at {})", PlaceText(now)));
 			Answer(a_request, arrived ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, arrived ? a_request.target : 0);
 		}
 
@@ -11860,8 +11900,8 @@ namespace WorkshopSync
 			if (!EditAllowed()) {
 				return "error: the host's bSharedWorkshopEdit is off";
 			}
-			if (const auto cell = a_ref->GetParentCell(); !SharedMove::SameCell(from, to, cell && cell->IsInterior())) {
-				return std::format("error: {} is in another cell than {:08X}: not put there and not asked (a drop there is put back)", PlaceText(to), id);
+			if (!CellReadyFor(*a_ref, to)) {
+				return std::format("error: {} is in a cell that isn't loaded here: {:08X} not put there and not asked (a drop there is put back)", PlaceText(to), id);
 			}
 			PlaceCopy(*a_ref, to);
 			const auto seq = AskMove(*a_ref, *key, benchId, from, to);
@@ -11885,13 +11925,14 @@ namespace WorkshopSync
 		const auto facts = FactsOf(request);
 		const auto move = MoveFactsOf(request, facts.targetAtBench);
 		if (const auto why = SharedMove::Refusal(facts, move)) {
-			return std::format("refused: {} (hostHolds={} picked={} actor={} power={} stacked={} inArea={} inReach={} sameCell={} {}): {:08X} not moved", Protocol::Name(*why),
-				move.hostHolds, move.targetPicked, move.actor, move.power, move.stacked, move.inArea, move.inReach, move.sameCell, TargetText(move.target), id);
+			return std::format("refused: {} (hostHolds={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {}): {:08X} not moved", Protocol::Name(*why),
+				move.hostHolds, move.targetPicked, move.actor, move.power, move.stacked, move.inArea, move.inReach, move.cellReady, TargetText(move.target), id);
 		}
+		const auto fromCell = CellIdOf(*a_ref);
 		const auto steps = MovePiece(*a_ref, *bench, to);
 		const auto now = TransformOf(*a_ref);
-		return std::format("moved {:08X} (workbench {:08X}) from {} to {}: {} | arrived={} at {}", id, bench->GetFormID(), PlaceText(from), PlaceText(to), steps, SharedMove::Arrived(now, to),
-			PlaceText(now));
+		return std::format("moved {:08X} (workbench {:08X}) from {} to {}: {} | arrived={} at {} | cell {:08X} -> {:08X}", id, bench->GetFormID(), PlaceText(from), PlaceText(to), steps, SharedMove::Arrived(now, to),
+			PlaceText(now), fromCell, CellIdOf(*a_ref));
 	}
 
 	void SetGrabForDev(bool a_on)

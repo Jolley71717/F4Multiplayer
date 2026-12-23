@@ -8087,13 +8087,16 @@ holds it, and whose drop half puts it down: the stack link found again, `Worksho
 "moving, not new" byte set: no scripts started again, no loaded event, no initial power state; it calls
 `PowerUtils::UpdateMovingWirelessItem` 2195088 for the moved piece), `SetFurnitureUsed(piece, false)`, the moved event
 (`Workshop::ItemMovedEvent`, its source 2195288, the one `RegisterForItemMoved` 2194932 hands out), the navmesh and the bench's
-resources. Nothing read proves `SetLocationOnReference` 2201138 re-homes a reference into another exterior cell.
+resources. `SetLocationOnReference` 2201138 (+513DB0) changes a reference's place and never its cell. The cell is
+`MakeReferenceStatic`'s (+38C3B0): for a piece that is no actor it looks up the worldspace's cell at the piece's spot (2202888,
++574BE0, called at +0x68) and, when that is not the cell the piece is in, hands it over with `TESObjectREFR::MoveRefToNewSpace`
+(2201149, +514F80, called at +0x83), before it makes the body and hangs the 3D under the new cell.
 
 The first slice (power pieces, pieces something stands on and actors are refused there; phase 2k, below, lifts those refusals) is the one where nothing can be left half done. **The host's game moves for a friend only a piece that has
 nothing to do with power** (no power generated, radiated, required or passed on, no connection point, no wire, not on a grid:
 `IsPowerPiece`, `TiedToPower`), **that nothing stands on** (no stacked child, keyword 4797181), that is no actor, that the host's
-own workshop mode does not hold or highlight, and only to a spot inside the build area, the bench's reach and the piece's own
-cell. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
+own workshop mode does not hold or highlight, and only to a spot inside the build area and the bench's reach, in a cell that is
+loaded. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
 read by `TargetOf`): the friend's grab key only ever tests the friend's copy, so the host asks of its own reference, as a scrap
 and a store do. It must have been built in the host's game (`Protocol::IsRuntimeRef`: a bed, a pump or a crop that came with
 the settlement is refused, as a store refuses it; its move would be written into the host's save and pre-merged scenery would
@@ -8106,7 +8109,7 @@ else is a plain refusal (`SharedMove::Refusal`, in the order the host looks): th
 scrap, `kHostBusy` while the host's workshop mode is open elsewhere or holds anything, `kNoSuchPiece`, `kNotWorkshopItem` (an
 actor, a piece not built in this game, one an engine test refuses), `kBenchNotLoaded` (its 3D not in), `kPieceBusy` (held,
 highlighted, or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
-the reach or another cell). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
+the reach, or a cell that isn't loaded). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
 is no valid message). An admitted move runs the drop half's steps on the host's piece (`SharedMove::MOVE_STEPS`,
 `MovePiece`), inside the bench scope and with the moving byte set: furniture taken, the stack link cleared (the piece no longer
 stands on what it stood on), the transform (`SetLocationOnReference`, `SetAngleOnReference`, `Update3DPosition`),
@@ -8116,7 +8119,7 @@ piece that has any is refused. The budget is untouched (a move changes none). Th
 stands where it was asked (`Arrived`), else `kFailed`; a pending move is refused `kHostBusy` before a save, as a store is.
 
 **The friend's side** has two entries. The dev command `wsmove <copy> x y z headingDeg` puts the copy there and asks, without
-the engine's grab (never into another cell); on a piece of the game's own it is the host's probe (the same refusals, the same
+the engine's grab (never into a cell that isn't loaded); on a piece of the game's own it is the host's probe (the same refusals, the same
 steps). The real one is workshop mode's own grab, **behind a dev switch that is off by default** (`wsmode grab on|off`): off, the
 Accept key on a copy is refused as it always was. On, `GrabKeyOnCopy` (`SharedMove::OnGrabKey`) lets the engine's own test and
 grab take a copy the host would move (not a wire, an actor, a damaged piece, a power piece or one tied to power, one something
@@ -8127,22 +8130,22 @@ let go when it no longer holds it). While the copy is held, the host's reports f
 when it is let go, so a scrap of the host's piece meanwhile takes the copy then). When it is let go, what the engine's drop or
 cancel did to the copy in the friend's game is undone (`UnplaceCopy`: off the friend's bench again, its stack link
 cleared, blocked again, the placed event answered with the destroyed one when it was seen), and `SharedMove::OnDrop` decides:
-where it stood (a cancel, or put down in place) sends nothing; elsewhere, in its cell, the move is asked (`AskMove`: the request
-remembers where the copy stood); anything else (another cell, the setting gone, a report that came meanwhile, too many requests
+where it stood (a cancel, or put down in place) sends nothing; elsewhere, in a cell that is loaded, the move is asked (`AskMove`: the request
+remembers where the copy stood); anything else (a cell that isn't loaded, the setting gone, a report that came meanwhile, too many requests
 waiting) puts the copy back with a notice and asks nothing. The answer (`AnsweredMove`, `JudgeMove`): applied, nothing more (the
 host's report is what every copy follows); refused or never answered, the copy goes back to where it stood before the grab, if
 it still stands where it was put down (`StillWhereDropped`: moved since, the host's report moved it), with a notice naming why
 (`workshop.shared.move_*`).
 
 **Not covered, on purpose.** (Power pieces, pieces something stands on and actors were left out of the first slice and are phase 2k, below.) A piece with a power link that is no wire (snapped on to pass power). A moved piece is not stacked again on what it lands on (`Workshop::CheckStackItem` reads
-workshop mode's placement data): it stands free. Moves across a cell's edge. A snapped neighbour is left where it is (a snap is
+workshop mode's placement data): it stands free. A snapped neighbour is left where it is (a snap is
 only where a piece was put, and the move's own transform is the friend's drop, which the friend's engine snapped). The grab
 itself has not run in a game: until it has, it stays behind the switch. Known open ends of the grab, each said in the code:
 Papyrus in the friend's game hears the engine's grabbed, moved and placed events for the copy; a copy deleted while the engine
 holds it (the session ending, its builder leaving) is left to the engine's own cancel; a save taken while a copy is held saves
 it as any copy (cleaned as every copy is on load). The rig check `sharedws-move` (opt-in, written with this change and not yet
-run): the host's probe moves its sleeping bag and the VM's copy follows; a generator and a spot in another cell are refused with
-their reasons and nothing moves; the VM's dev move of its copy is asked, made by the host with the steps in order and answered
+run): the host's probe moves its sleeping bag and the VM's copy follows; a spot two cells off is refused with
+its reason and nothing moves; the VM's dev move of its copy is asked, made by the host with the steps in order and answered
 applied, with benches, inventories, budgets and grids unchanged; a power piece's copy asked the same way is refused and put
 back; then, with the switch on, the real Accept key picks the copy up, Cancel lets it go and asks nothing, and a carry by
 turning the view and a second Accept asks the move, the host's bag ending where the VM's copy stands; last an in-session save
@@ -8160,7 +8163,7 @@ standing on it, and on those (`StackDescendants`, linked children under the stac
 keeps relative to the moved piece (`SharedMove::Carried`: the child's offset turned by the heading's change). Refused, as a
 whole and before anything moves, when more than `MAX_CARRIED` (64) stand on it, when the move would tilt the piece (only the
 heading turns the stack), or when one of them is a piece the host would not move itself (`CanCarry`: the same target tests as
-the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and still in its cell):
+the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and its new spot in a loaded cell):
 `kPieceStacked`. A friend's copy carries no stack link (the protocol has none), so the friend's grab never needed a refusal for
 it; the copies of the carried pieces follow through the host's moved reports as any moved piece's copy does.
 2. *A power piece, or anything wired or on a grid.* For a piece a grid names or that has power links the host's steps are
@@ -8175,7 +8178,7 @@ the part of the class not done. The friend's grab key refuses only a copy our ow
 (`tied`, which a copy never is).
 3. *A turret or another built actor.* The same steps with the actor's own placement (`Actor::SetPosition` with its character
 controller, in the move's transform and again where a copy is put back) and no `MakeReferenceStatic` (an actor has no static
-body to make). A settler or a companion, which are linked to the bench too, are refused by the engine's own store test as they
+body to make; over a cell's border see below). A settler or a companion, which are linked to the bench too, are refused by the engine's own store test as they
 always were (`SharedMove::Target`; the rule no longer refuses an actor by being one).
 4. *A wire.* A wire is the host's piece like any other, linked to the workbench, but the engine's scrap test refuses it (no recipe
 makes it) and has no confirmation to open, so the friend's Scrap and Store keys on a copy of the host's wire ask the host at once
@@ -8190,7 +8193,31 @@ Accept key, the carry by turning the view, the drop asked and applied, a cancel 
 `wsmode grab off` is the dev switch that refuses it as before. The rig check `sharedws-moveclass` (opt-in) proves each of the
 four on both games. Dev: `wsstack <child> <parent>` links a piece as standing on another (the rig has no placement that
 stacks); `wsscrap` and `wsstore` on a copy of the host's piece ask the host.
-**Phase 2 (the rest, not here).** Moves across a cell's edge, and of pieces snapped on for power (**A move.**, above, and phase 2k); a
+
+**A move over a cell's border.** Outdoors the world is a grid of cells 4096 units a side, and a settlement can lie across several.
+A move that ended in another cell was refused at first, however short. The host's steps already did what the engine's drop does
+for it, since `MakeReferenceStatic` is one of them (`kStatic`), so the border refuses nothing now. What must hold is that the cell
+at the new spot is attached (`SharedMove::CellReady`, `CellReadyFor`, with the engine's own lookup): `MoveRefToNewSpace` into a cell
+that isn't loaded takes the piece's 3D and lets the reference go from memory. That stays refused, `kOutOfReach`, with the notice
+that the host's game can't move the piece that far. It is asked for the piece and for each piece carried on it, by its own spot.
+
+- *A turret.* `MakeReferenceStatic` skips actors. The engine's own move of an actor to a spot (2229712, +C61100) sets its position
+  and then makes the same `MoveRefToNewSpace` call (+0x205), so `IntoItsCell` does that for a turret in the same step.
+- *The friend's own copy.* The engine's drop puts it into the next cell in the friend's game. The host's report then finds it at the
+  host's spot already and does nothing (`WorkshopMove::HowToMove`), so its cell must be right by then: `GrabLetGo` sees to it for a
+  turret. A copy put back (refused, no answer, an older host) goes back to its old cell too (`PlaceCopy`). Before, it kept the cell
+  it had been dropped in.
+- *Everyone else's copies*, and those of the carried pieces, are made again in the new cell from the host's report, as after a
+  move of the host's own over a border (`HowToMove`'s `kRecreate`).
+- *Saves.* A piece made in the game is saved under its worldspace with its position (2228015, +BF72F0), and a load puts it into the
+  cell at that position. The server's list (`WorkshopStore::Report`) is kept by builder and piece, not by cell, and a late joiner
+  places each piece by its position (`WhereOf`, `SpotAttached`).
+- *Mixed versions.* No message changed. An older host refuses such a move as before and the friend's copy goes back. An older
+  friend's game doesn't ask for one.
+
+The rig plan is tools/rig/plans/move-across-cells.plan. Not run yet.
+
+**Phase 2 (the rest, not here).** Moves of pieces snapped on for power (**A move.**, above, and phase 2k); a
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces
 adopted; per-workbench owners for dedicated servers.
 

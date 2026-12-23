@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // A friend's move of the host's piece (src/game/SharedMove.h): the grab key on a copy, the hold followed to its drop, what a
@@ -69,7 +70,7 @@ namespace
 		move.target = Built();
 		move.inArea = true;
 		move.inReach = true;
-		move.sameCell = true;
+		move.cellReady = true;
 		return move;
 	}
 
@@ -625,24 +626,65 @@ TEST("shared move: the host's game refuses a spot outside the workbench's build 
 	CHECK(Refusal(Servable(), move) == Why::kPieceWired);
 }
 
-TEST("shared move: the host's game refuses a move across an exterior cell's border, and none inside an interior")
+namespace
 {
-	auto move = Movable();
-	move.sameCell = false;
+	// The exterior cells attached in a game, by their place in the grid (4096 units a side), as the engine's lookup of the cell
+	// at a spot finds them.
+	struct AttachedCells
+	{
+		std::vector<std::pair<int, int>> cells;
+
+		bool operator()(const Transform& a_at) const
+		{
+			const std::pair at{ static_cast<int>(std::floor(a_at.position[0] / 4096.0f)), static_cast<int>(std::floor(a_at.position[1] / 4096.0f)) };
+			return std::ranges::find(cells, at) != cells.end();
+		}
+	};
+}
+
+TEST("shared move: a move over a cell's border is made when the next cell is attached, and refused when it isn't loaded")
+{
+	const AttachedCells attached{ { { -20, 21 }, { -19, 21 } } };
+	// A generator 32 units west of a border, put down 100 units on: past it, in the next cell.
+	const Transform next{ { -77824.0f + 68.0f, 89000.0f, 7800.0f }, {}, 1.0f };
+	auto            move = Movable();
+	move.cellReady = CellReady(false, next, attached);
+	CHECK(!Refusal(Servable(), move));
+	// And back over the same border.
+	const Transform back{ { -77824.0f - 32.0f, 89000.0f, 7800.0f }, {}, 1.0f };
+	move.cellReady = CellReady(false, back, attached);
+	CHECK(!Refusal(Servable(), move));
+	// The cell on the other side of the piece is not loaded: the engine would let the piece go from memory there.
+	const Transform north{ { -77856.0f, 90113.0f, 7800.0f }, {}, 1.0f };
+	move.cellReady = CellReady(false, north, attached);
 	CHECK(Refusal(Servable(), move) == Why::kOutOfReach);
-	// One cell of the grid: 4096 units a side, the border at every multiple (negative coordinates too).
-	const Transform inside{ { 4000.0f, 100.0f, 0.0f }, {}, 1.0f };
-	const Transform sameCell{ { 100.0f, 4000.0f, 50.0f }, {}, 1.0f };
-	const Transform nextEast{ { 4100.0f, 100.0f, 0.0f }, {}, 1.0f };
-	const Transform nextNorth{ { 4000.0f, 4100.0f, 0.0f }, {}, 1.0f };
-	const Transform west{ { -10.0f, 100.0f, 0.0f }, {}, 1.0f };
-	const Transform westToo{ { -4000.0f, 100.0f, 0.0f }, {}, 1.0f };
-	CHECK(SameCell(inside, sameCell, false));
-	CHECK(!SameCell(inside, nextEast, false));
-	CHECK(!SameCell(inside, nextNorth, false));
-	CHECK(!SameCell(inside, west, false));  // 0 is a border: -10 and +4000 are two cells
-	CHECK(SameCell(west, westToo, false));
-	CHECK(SameCell(inside, nextEast, true));  // an interior is one cell
+	// An interior is one cell, and has no grid to ask about.
+	CHECK(CellReady(true, north, attached));
+	// Reach and build area still decide for a spot whose cell is attached.
+	move = Movable();
+	move.inArea = false;
+	CHECK(Refusal(Servable(), move) == Why::kOutOfReach);
+}
+
+TEST("shared move: a piece carried along is asked about the cell of its own spot, not of the piece it stands on")
+{
+	const Transform from{ { 3900.0f, 2000.0f, 0.0f }, {}, 1.0f };
+	const Transform to{ { 4000.0f, 2000.0f, 0.0f }, {}, 1.0f };
+	const Transform child{ { 4050.0f, 2000.0f, 40.0f }, {}, 1.0f };  // 150 east of it: ends at 4150, over the border
+	const auto      ends = Carried(child, from, to);
+	const AttachedCells alone{ { { 0, 0 } } };
+	CHECK(CellReady(false, to, alone));
+	CHECK(!CellReady(false, ends, alone));
+	const AttachedCells both{ { { 0, 0 }, { 1, 0 } } };
+	CHECK(CellReady(false, ends, both));
+}
+
+TEST("shared move: a reference put across a border goes to the cell there, and never into one that isn't loaded")
+{
+	CHECK(JudgeCell(false, false, true) == CellStep::kHandOver);
+	CHECK(JudgeCell(false, true, true) == CellStep::kStays);
+	CHECK(JudgeCell(false, false, false) == CellStep::kNotLoaded);
+	CHECK(JudgeCell(true, false, false) == CellStep::kStays);  // an interior: no worldspace, no cell looked up
 }
 
 TEST("shared move: the host's move runs the engine's drop in order, with the workbench and the moving byte set for every step")

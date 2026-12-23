@@ -29,8 +29,8 @@
 // - The host's side. What it refuses (Refusal): anything on or for a power grid (a move takes a piece off its grid and the
 //   wires strung to it, and nothing read so far says how a drop outside workshop mode ties them back), a piece something
 //   stands on (the engine's own move scraps what can't follow), an actor, a piece the host has under its crosshair, a spot
-//   outside the build area or in another cell than the piece stands in; and, asked of the host's own reference (Target,
-//   JudgeTarget): a piece that was not built in this game (one that came with the settlement), one the engine's own tests
+//   outside the build area or in a cell that isn't loaded (CellReady: a cell's border alone refuses nothing); and, asked of
+//   the host's own reference (Target, JudgeTarget): a piece that was not built in this game (one that came with the settlement), one the engine's own tests
 //   refuse, and furniture someone is using. What it does for the rest (MOVE_STEPS, Move): the engine's own drop of a moved
 //   piece, minus the grab's grid work (none to undo) and the stacking.
 namespace SharedMove
@@ -358,10 +358,10 @@ namespace SharedMove
 		bool snappedPower = false;   // a power link that is no wire (a piece snapped on to pass power): position-bound, so not carried
 		bool stacked = false;       // something stands on it (a stack child linked to it)
 		std::size_t stackChildren = 0;  // every piece standing on it, and on those (carried along)
-		bool childrenRefused = false;  // one of them the host could not move itself (Target, in use, another cell)
+		bool childrenRefused = false;  // one of them the host could not move itself (Target, in use, its new spot in a cell that isn't loaded)
 		bool inArea = false;        // the destination is inside the workbench's build area
 		bool inReach = false;       // ...and within the workbench's reach
-		bool sameCell = false;      // ...and in the cell the piece stands in (SameCell)
+		bool cellReady = false;     // ...and the cell there can take the piece (CellReady)
 	};
 
 	// The most pieces the host carries along with one it moves (everything standing on it, and on those). More is refused
@@ -386,20 +386,31 @@ namespace SharedMove
 		return out;
 	}
 
-	// An exterior cell's side, in game units.
-	inline constexpr float CELL_SIZE = 4096.0f;
-
-	// Whether a move stays inside the piece's cell: always in an interior; outside, both spots in one cell of the grid. The
-	// steps below put the reference's place and its 3D there and nothing more: what the engine's own carry does for a piece
-	// that crosses into the next cell (the cell that holds the reference, and so the one it is saved and loaded with) is not
-	// among them, so a move across a cell's border is refused rather than made halfway.
-	[[nodiscard]] inline bool SameCell(const Transform& a_from, const Transform& a_to, bool a_interior)
+	// Whether the cell a piece is to stand in can take it. An interior is one cell. Outside, the engine's own drop hands a piece
+	// that lands in the next cell over to it (Workshop::MakeReferenceStatic, +38C3B0, 2195055, calls
+	// TESObjectREFR::MoveRefToNewSpace, +514F80, 2201149), so a cell's border alone refuses nothing. But a piece handed to a cell
+	// that is not loaded loses its 3D there and then and leaves memory, so that cell must be attached. a_attached(a_to): whether
+	// the exterior cell at that spot is. Each piece carried along is asked about its own spot (Carried).
+	template <class Attached>
+	[[nodiscard]] constexpr bool CellReady(bool a_interior, const Transform& a_to, Attached&& a_attached)
 	{
-		if (a_interior) {
-			return true;
+		return a_interior || a_attached(a_to);
+	}
+
+	// What to do about the cell of a reference that was put somewhere by its place alone (which never changes the cell).
+	enum class CellStep : std::uint8_t
+	{
+		kStays,      // it is in the cell its spot is in, or in an interior
+		kHandOver,   // its spot is in another cell, and that one is attached: handed over to it
+		kNotLoaded,  // its spot is in a cell that is not attached, or that the worldspace has not made: left in the cell it is in
+	};
+
+	[[nodiscard]] constexpr CellStep JudgeCell(bool a_interior, bool a_sameCell, bool a_attached)
+	{
+		if (a_interior || a_sameCell) {
+			return CellStep::kStays;
 		}
-		const auto cell = [](float a_at) { return std::floor(a_at / CELL_SIZE); };
-		return cell(a_from.position[0]) == cell(a_to.position[0]) && cell(a_from.position[1]) == cell(a_to.position[1]);
+		return a_attached ? CellStep::kHandOver : CellStep::kNotLoaded;
 	}
 
 	// Why the move is refused, or none: it can be made. In the order the host's game looks.
@@ -444,7 +455,7 @@ namespace SharedMove
 		if (a_move.stackChildren > MAX_CARRIED || a_move.childrenRefused) {
 			return Why::kPieceStacked;
 		}
-		if (!a_move.inArea || !a_move.inReach || !a_move.sameCell) {
+		if (!a_move.inArea || !a_move.inReach || !a_move.cellReady) {
 			return Why::kOutOfReach;
 		}
 		return std::nullopt;
@@ -466,7 +477,7 @@ namespace SharedMove
 		kStackLink,       // its own stack-parent link cleared (it no longer stands on what it stood on), as the drop does
 		kTransform,       // TESObjectREFR::SetLocationOnReference, SetAngleOnReference, and its 3D moved (Update3DPosition)
 		kPowerIn,         // ...and back on after it stands: its wireless links (Workshop::ExtraData::AddItem) and each wire strung again (ConnectSpline, AddConnection)
-		kStatic,          // Workshop::MakeReferenceStatic(piece): its havok body where it stands now, in the cell it stands in
+		kStatic,          // Workshop::MakeReferenceStatic(piece): the piece handed over to the cell its spot is in, and its havok body where it stands now (an actor: the hand-over alone, WorkshopSync::IntoItsCell)
 		kFurnitureFree,   // Workshop::SetFurnitureUsed(piece, false): its furniture markers free again
 		kMovedEvent,      // ItemMovedEvent{bench, piece}: Papyrus (OnWorkshopObjectMoved), and our own sink reports the piece as placed
 		kNavmesh,         // TESObjectREFR::UpdateDynamicNavmesh(true): its embedded navmesh where it stands now
