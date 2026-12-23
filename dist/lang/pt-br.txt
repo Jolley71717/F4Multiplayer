@@ -658,6 +658,47 @@ menu.allow_off = Deixar qualquer endereço entrar
 menu.allow_off_confirm = Desligar a lista? Qualquer endereço poderá entrar por endereço de novo. Os jogadores que já estão ficam.
 menu.allow_off_button = Desligar a lista
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = Procurar um jogo
+menu.find_hint = Jogos em que qualquer um pode pedir para entrar
+menu.find_searching = Procurando jogos...
+menu.find_pick = Jogos encontrados: {n}. O anfitrião decide quem entra.
+menu.find_none = Nenhum jogo foi encontrado na lista. O anfitrião coloca o dele em Controles do anfitrião.
+menu.find_failed = O Steam não respondeu. Tente de novo daqui a pouco.
+menu.find_wait = Você pode procurar de novo em {n} s. Estes são os últimos jogos encontrados.
+menu.find_version = Versão {version}
+menu.find_mods = Outros mods estão em uso
+menu.find_password = É preciso uma senha
+menu.story_start = História principal: recém-começada
+menu.story_early = História principal: no começo
+menu.story_middle = História principal: mais ou menos na metade
+menu.story_late = História principal: perto do fim
+menu.story_finished = História principal: concluída
+menu.find_full = Este jogo está cheio.
+menu.find_older = O anfitrião tem uma versão mais antiga do mod e precisa atualizar primeiro.
+menu.find_newer = O anfitrião tem uma versão mais nova do mod. Atualize a sua para entrar.
+menu.find_ask = Você não conhece este anfitrião. Se pedir para entrar, todos no lobby do Steam desse jogo poderão ver sua conta do Steam, mesmo que o anfitrião recuse. Se ele deixar você entrar, o que acontecer lá também muda o seu próprio jogo salvo, então salve antes. Pedir para entrar em {name}?
+menu.find_ask_button = Pedir para entrar
+menu.find_gone = Não dá mais para entrar neste jogo. Procure de novo.
+session.joining_listed = Multijogador: entrando em um jogo da lista. O anfitrião decide se você entra.
+menu.list = Qualquer um pode encontrar este jogo: {state}
+menu.list_confirm = Qualquer um que tenha o mod poderá encontrar este jogo e pedir para entrar. Ninguém entra até você deixar, e seus amigos do Steam entram como antes. A lista mostra o nome que você escolher, quantos jogam, a versão do mod, até onde vai sua história principal e se há outros mods ou uma senha. Quem pede para entrar pode ver a conta do Steam de todos no lobby do Steam deste jogo antes de você ser perguntado: a sua e as dos amigos que entraram por ele.
+menu.list_next = Avançar
+menu.list_can = Quem você deixar entrar joga no seu mundo como um amigo. Pode pegar o que estiver por aí e o que estiver em recipientes, inclusive o que outros guardaram em baús. Pode atirar em qualquer um, até nos colonos, e usar interruptores e terminais. Não pode construir nem usar o armazenamento compartilhado, a menos que você tenha permitido em Opções da sessão. Salve o jogo antes. Você pode expulsar ou banir jogadores em Controles do anfitrião.
+menu.list_turn_on = Colocar na lista
+menu.list_name = Nome na lista: {name}
+menu.list_name_title = Nome na lista
+menu.list_name_hint = O que qualquer um vê como nome deste jogo. Não use seu próprio nome. Sem um, fica: {name}
+menu.list_name_save = Salvar o nome
+menu.list_on = Qualquer um pode encontrar este jogo como: {name}. Ninguém entra até você deixar.
+menu.list_locked = A sessão está trancada, então este jogo não aparece na lista.
+menu.list_off = Quem já está no jogo fica quando você o tira da lista. Até você parar de hospedar, qualquer pessoa nova que não seja sua amiga no Steam continua esperando você deixar entrar.
+menu.list_turn_off = Tirar da lista
+session.listed = Multijogador: agora qualquer um pode encontrar este jogo. Ninguém entra até você deixar.
+session.list_failed = Multijogador: este jogo não pode ser colocado na lista de jogos. É preciso ter o Steam. Os amigos ainda podem entrar.
+menu.strangers_build = Desconhecidos podem construir
+menu.strangers_build_what = os jogadores que você deixar entrar pela lista de jogos podem construir nos assentamentos e usar o armazenamento compartilhado (configuração do anfitrião, a partir da próxima sessão)
+
 # --- Início: uma janela antes de o jogo abrir, quando o mod não pode rodar neste jogo ---
 startup.title = O F4Multiplayer está desligado
 startup.old_gen = O F4Multiplayer precisa do Fallout 4 {need} (a atualização next-gen), e este jogo é o {have}, a versão old-gen (um jogo com downgrade?). O mod fica desligado desta vez. Atualize o Fallout 4 na Steam, com o F4SE e o arquivo da Address Library feitos para a {need}, ou remova o F4Multiplayer.

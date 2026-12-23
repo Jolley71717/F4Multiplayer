@@ -677,6 +677,47 @@ menu.allow_off = すべてのアドレスの参加を許可
 menu.allow_off_confirm = リストをオフにしますか？どのアドレスからでも再びアドレスで参加できるようになります。すでにいるプレイヤーは残ります。
 menu.allow_off_button = リストをオフにする
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = ゲームを探す
+menu.find_hint = 誰でも参加を申し込めるゲーム
+menu.find_searching = ゲームを検索中...
+menu.find_pick = 見つかったゲーム：{n}。参加の可否はホストが決めます。
+menu.find_none = 公開中のゲームは見つかりませんでした。ホストは「ホスト設定」からゲームを公開します。
+menu.find_failed = Steamから応答がありません。少し待ってからもう一度お試しください。
+menu.find_wait = あと{n}秒で再検索できます。これは前回見つかったゲームです。
+menu.find_version = バージョン {version}
+menu.find_mods = ほかのMODを使用中
+menu.find_password = パスワードが必要
+menu.story_start = メインストーリー：始まったばかり
+menu.story_early = メインストーリー：序盤
+menu.story_middle = メインストーリー：中盤
+menu.story_late = メインストーリー：終盤
+menu.story_finished = メインストーリー：クリア済み
+menu.find_full = このゲームは満員です。
+menu.find_older = ホストのMODのバージョンが古いため、先にホストが更新する必要があります。
+menu.find_newer = ホストのMODのバージョンのほうが新しいです。参加するにはMODを更新してください。
+menu.find_ask = 知らない人がホストしているゲームです。参加を申し込むと、ホストに断られた場合でも、このゲームのSteamロビーにいる全員にあなたのSteamアカウントが見えます。参加すると、そこで起きたことはあなた自身のセーブにも影響するため、先にセーブしてください。{name}に参加を申し込みますか？
+menu.find_ask_button = 参加を申し込む
+menu.find_gone = このゲームにはもう参加できません。もう一度検索してください。
+session.joining_listed = マルチプレイ：公開中のゲームに参加しています。参加の可否はホストが決めます
+menu.list = 誰でもこのゲームを見つけられる：{state}
+menu.list_confirm = MODを使っている人なら誰でも、このゲームを見つけて参加を申し込めるようになります。あなたが許可するまで誰も入れません。Steamフレンドはこれまでどおり参加できます。一覧には、あなたが決めた名前、人数、MODのバージョン、メインストーリーの進み具合、ほかのMODやパスワードの有無が表示されます。参加を申し込む人には、あなたに確認が届く前に、このゲームのSteamロビーにいる全員のSteamアカウントが見えます。あなたと、ロビーから参加したフレンドのものです。
+menu.list_next = 次へ
+menu.list_can = 許可した人は、フレンドと同じようにあなたの世界でプレイします。落ちている物やコンテナの中身を取ることができ、ほかの人が箱に入れた物も対象です。入植者を含む誰でも撃つことができ、スイッチやターミナルも使えます。セッションオプションで許可していないかぎり、建築と共有ストレージの使用はできません。先にゲームをセーブしてください。「ホスト設定」でプレイヤーをキックまたは追放できます。
+menu.list_turn_on = このゲームを公開する
+menu.list_name = 一覧での名前：{name}
+menu.list_name_title = 一覧での名前
+menu.list_name_hint = 誰にでも見えるこのゲームの名前です。自分の名前は入れないでください。空欄の場合：{name}
+menu.list_name_save = 名前を保存
+menu.list_on = 誰でもこのゲームを次の名前で見つけられます：{name}。あなたが許可するまで誰も入れません。
+menu.list_locked = セッションがロック中のため、このゲームは一覧に表示されません。
+menu.list_off = 一覧から外しても、参加中のプレイヤーは残ります。ホストをやめるまで、Steamフレンドではない新しい人は、引き続きあなたの許可を待ちます。
+menu.list_turn_off = 一覧から外す
+session.listed = マルチプレイ：誰でもこのゲームを見つけられるようになりました。あなたが許可するまで誰も入れません
+session.list_failed = マルチプレイ：このゲームは一覧に公開できません。Steamが必要です。フレンドは引き続き参加できます
+menu.strangers_build = 知らない人の建築を許可
+menu.strangers_build_what = ゲームの一覧から参加を許可した人が、居住地で建築し、共有ストレージを使えます（ホストの設定、次にホストするセッションから）
+
 # --- 起動時: この MOD がこのゲームで動けないとき、ゲームが開く前に出るウィンドウ ---
 startup.title = F4Multiplayer はオフです
 startup.old_gen = F4Multiplayer には Fallout 4 {need}（次世代アップデート）が必要ですが、このゲームは旧世代版の {have} です（ダウングレードしたゲーム？）。今回の起動では MOD はオフです。Steam で Fallout 4 を更新し、{need} 用の F4SE と Address Library のファイルを入れるか、F4Multiplayer を削除してください。

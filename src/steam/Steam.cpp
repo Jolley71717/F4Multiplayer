@@ -773,6 +773,11 @@ namespace Steam
 		return std::exchange(joinTarget, std::nullopt);
 	}
 
+	bool IsFriendsGame(SteamApi::SteamId a_host)
+	{
+		return Available() && IsFriend(a_host);
+	}
+
 	bool OpenInviteDialog()
 	{
 		if (!Available() || !lobby) {

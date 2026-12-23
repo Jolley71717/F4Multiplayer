@@ -1,5 +1,8 @@
 #include "game/Story.h"
 
+#include "game/QuestStageLayout.h"
+#include "game/StoryProgress.h"
+
 namespace Story
 {
 	namespace
@@ -71,6 +74,14 @@ namespace Story
 	bool Shared()
 	{
 		return shared;
+	}
+
+	SessionListing::Story Progress()
+	{
+		return StoryProgress::Of([](std::uint32_t a_quest, std::uint16_t a_stage) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			return quest && QuestStageLayout::IsStageDone(quest, a_stage);
+		});
 	}
 
 	bool IsStoryType(std::int8_t a_type)

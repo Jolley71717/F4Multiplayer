@@ -659,6 +659,47 @@ menu.allow_off = Lascia entrare qualsiasi indirizzo
 menu.allow_off_confirm = Disattivare la lista? Qualsiasi indirizzo potrà di nuovo entrare tramite indirizzo. I giocatori già presenti restano.
 menu.allow_off_button = Disattiva la lista
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = Trova una partita
+menu.find_hint = Partite a cui chiunque può chiedere di unirsi
+menu.find_searching = Ricerca di partite...
+menu.find_pick = Partite trovate: {n}. È l'host a decidere chi entra.
+menu.find_none = Nessuna partita trovata nell'elenco. Un host aggiunge la propria in Controlli dell'host.
+menu.find_failed = Steam non ha risposto. Riprova tra un momento.
+menu.find_wait = Puoi cercare di nuovo tra {n} s. Queste sono le ultime partite trovate.
+menu.find_version = Versione {version}
+menu.find_mods = Sono in uso altre mod
+menu.find_password = Serve una password
+menu.story_start = Storia principale: appena iniziata
+menu.story_early = Storia principale: agli inizi
+menu.story_middle = Storia principale: circa a metà
+menu.story_late = Storia principale: verso la fine
+menu.story_finished = Storia principale: finita
+menu.find_full = Questa partita è piena.
+menu.find_older = L'host ha una versione più vecchia della mod e deve prima aggiornarla.
+menu.find_newer = L'host ha una versione più recente della mod. Aggiorna la tua per unirti.
+menu.find_ask = Non conosci questo host. Se chiedi di unirti, tutti quelli nella lobby di Steam della partita possono vedere il tuo account Steam, anche se l'host ti respinge. Se ti fa entrare, ciò che accade lì cambia anche il tuo salvataggio, quindi prima salva la partita. Chiedere di unirti a {name}?
+menu.find_ask_button = Chiedi di unirti
+menu.find_gone = Non è più possibile unirsi a questa partita. Cerca di nuovo.
+session.joining_listed = Multigiocatore: ti stai unendo a una partita dell'elenco. È l'host a decidere se entri.
+menu.list = Chiunque può trovare questa partita: {state}
+menu.list_confirm = Chiunque abbia la mod potrà trovare questa partita e chiedere di unirsi. Nessuno entra finché non lo fai entrare tu, e i tuoi amici di Steam si uniscono come prima. L'elenco mostra il nome che scegli, quanti giocano, la versione della mod, a che punto è la tua storia principale e se ci sono altre mod o una password. Chi chiede di unirsi può vedere l'account Steam di tutti quelli nella lobby di Steam di questa partita prima che ti venga chiesto: il tuo e quelli degli amici entrati da lì.
+menu.list_next = Avanti
+menu.list_can = Chi fai entrare gioca nel tuo mondo come un amico. Può prendere ciò che trova in giro e nei contenitori, anche ciò che altri hanno messo nelle casse. Può sparare a chiunque, coloni compresi, e usare interruttori e terminali. Non può costruire né usare il deposito condiviso, a meno che tu non l'abbia permesso in Opzioni della sessione. Prima salva la partita. Puoi espellere o bandire giocatori in Controlli dell'host.
+menu.list_turn_on = Metti nell'elenco
+menu.list_name = Nome nell'elenco: {name}
+menu.list_name_title = Nome nell'elenco
+menu.list_name_hint = Ciò che chiunque vede come nome di questa partita. Non usare il tuo nome. Senza un nome è: {name}
+menu.list_name_save = Salva il nome
+menu.list_on = Chiunque può trovare questa partita come: {name}. Nessuno entra finché non lo fai entrare tu.
+menu.list_locked = La sessione è bloccata, quindi questa partita non è nell'elenco.
+menu.list_off = Chi è già dentro resta quando la togli dall'elenco. Finché non smetti di ospitare, ogni nuovo giocatore che non è tuo amico su Steam aspetta ancora che tu lo faccia entrare.
+menu.list_turn_off = Togli dall'elenco
+session.listed = Multigiocatore: ora chiunque può trovare questa partita. Nessuno entra finché non lo fai entrare tu.
+session.list_failed = Multigiocatore: questa partita non può essere messa nell'elenco delle partite. Serve Steam. Gli amici possono ancora unirsi.
+menu.strangers_build = Gli sconosciuti possono costruire
+menu.strangers_build_what = i giocatori che fai entrare dall'elenco delle partite possono costruire negli insediamenti e usare il deposito condiviso (impostazione dell'host, dalla prossima sessione ospitata)
+
 # --- Avvio: una finestra prima che il gioco si apra, quando la mod non può funzionare in questo gioco ---
 startup.title = F4Multiplayer è disattivato
 startup.old_gen = F4Multiplayer richiede Fallout 4 {need} (l'aggiornamento next-gen), e questo gioco è {have}, la versione old-gen (un gioco riportato a una versione precedente?). La mod è disattivata per questo avvio. Aggiorna Fallout 4 su Steam, con l'F4SE e il file dell'Address Library per {need}, oppure rimuovi F4Multiplayer.

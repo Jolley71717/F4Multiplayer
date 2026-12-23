@@ -738,8 +738,8 @@
 
 ## Listed games (common/SessionListing.h, common/StrangerBook.h; for 0.36.0)
 
-A host can list their game so that anyone may find it and ask to join. So far there are the rules, the server's side, the
-Steam lobby and the search: no menu and no setting, only the dev channel's `steam list on [name]`, `steam list off`,
+A host can list their game so that anyone may find it and ask to join. The menu does it (below), and the dev channel's
+`steam list on [name]`, `steam list off`,
 `steam search`, `steam found` and `steam joinfound <number>`. `steam list test <word>` lists a game for a test: only `steam search
 <word>` finds it, an ordinary search doesn't. That holds for the mod's own search; Steam itself keeps no public lobby secret.
 
@@ -785,6 +785,15 @@ PC delivers share one source, so such a one is asked about each time. Limits, by
 1 minute; one question at a time; the growing wait after wrong passwords and the limits on connections that joiners by
 address have, over Steam as well.
 
+**The menu and the settings.** Nothing is listed unless the host does it: *Host controls*, *Anyone can find this game*, after two
+pages that say what the list shows, that whoever asks sees the Steam accounts in the lobby before the host is asked, and what a
+stranger can take and do. It holds until hosting stops. Only `bListGame` (off, in the ini alone) lists every session from its
+start, with a notice each time. `sListName` is the name in the list, typed there; the log says only that there is one.
+`bStrangersBuild` (Session options, off) is `Options::strangersBuild`. A player looks under *Join a friend*, *Find a game*
+(`game/FindGame.h`): a row for each game, its story, version, mods and password beside it, and a page that says who will see
+their Steam account before anything is sent. The story comes from five stages the game awards achievements at
+(`game/StoryProgress.h`), the furthest one done.
+
 **Building.** A stranger builds nothing unless the host lets strangers (`Options::strangersBuild`, off). The server refuses
 it, as a client can't be trusted to: every workshop request (`kNotAllowed`), and every report of a piece placed, moved or
 scrapped, at any workbench, because a report names its workbench itself. The others hear nothing of a stranger's own pieces
@@ -793,7 +802,7 @@ Their own game is told with the welcome (`SessionRules::mayBuild`, a byte of its
 it is, whoever's save owns the settlement, with a notice why: a refused piece would otherwise stay in their game as their
 own, paid for and seen by nobody else. E at the host's workbench and the workshop key are refused before anything opens (the
 key without a word: its search runs as it goes down, which may be a tap for the camera only); at a workbench their own save
-owns, E opens workshop mode the engine's way and it is closed again at once (`Workshop::RequestExitWorkshop`). None of the game's side, nor the lobby, the search and the relays, has run in a game yet.
+owns, E opens workshop mode the engine's way and it is closed again at once (`Workshop::RequestExitWorkshop`). None of the game's side, nor the menu, the lobby, the search and the relays, has run in a game yet.
 
 ## Findings (reverse engineering, runtime 1.11.240)
 

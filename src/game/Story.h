@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SessionListing.h"
+
 #include <cstdint>
 #include <string>
 
@@ -14,6 +16,9 @@ namespace Story
 
 	// Main story, faction and DLC story quests (QUEST_DATA::questType 1-5, 8+). Side quests are 7.
 	[[nodiscard]] bool IsStoryType(std::int8_t a_type);
+
+	// How far the main story of the loaded game is, as a listed game tells it (StoryProgress.h).
+	[[nodiscard]] SessionListing::Story Progress();
 
 	// Before "Exit Vault 111" (Out of Time) is done, in the pre-war world or Vault 111. Its scripted
 	// scenes need their NPCs, doors and time of day as the game set them, so the session leaves

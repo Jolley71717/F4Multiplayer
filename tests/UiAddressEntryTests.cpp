@@ -154,5 +154,7 @@ TEST("config: the log line of a written address or password holds neither")
 	CHECK(Config::ShownValue("sServerAddress", "") == "(none)");
 	CHECK(Config::ShownValue("sPassword", "k3m8pq2x") == "(a password)");
 	CHECK(Config::ShownValue("sPassword", "") == "(none)");
+	CHECK(Config::ShownValue("sListName", "Night shift") == "(a name)");
+	CHECK(Config::ShownValue("sListName", "") == "(none)");
 	CHECK(Config::ShownValue("iPort", "7779") == "7779");
 }

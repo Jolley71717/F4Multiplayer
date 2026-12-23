@@ -660,6 +660,47 @@ menu.allow_off = Wpuszczaj każdy adres
 menu.allow_off_confirm = Wyłączyć listę? Wtedy każdy adres znów będzie mógł dołączyć przez adres. Gracze, którzy już są, zostają.
 menu.allow_off_button = Wyłącz listę
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = Znajdź grę
+menu.find_hint = Gry, do których każdy może poprosić o dołączenie
+menu.find_searching = Szukanie gier...
+menu.find_pick = Znalezione gry: {n}. O tym, kto wejdzie, decyduje host.
+menu.find_none = Nie znaleziono żadnej gry na liście. Host dodaje swoją grę w Ustawieniach hosta.
+menu.find_failed = Steam nie odpowiedział. Spróbuj ponownie za chwilę.
+menu.find_wait = Możesz szukać ponownie za {n} s. To gry znalezione ostatnio.
+menu.find_version = Wersja {version}
+menu.find_mods = Używane są inne mody
+menu.find_password = Potrzebne jest hasło
+menu.story_start = Główny wątek: dopiero rozpoczęty
+menu.story_early = Główny wątek: początek
+menu.story_middle = Główny wątek: mniej więcej w połowie
+menu.story_late = Główny wątek: blisko końca
+menu.story_finished = Główny wątek: ukończony
+menu.find_full = Ta gra jest pełna.
+menu.find_older = Host ma starszą wersję moda i musi ją najpierw zaktualizować.
+menu.find_newer = Host ma nowszą wersję moda. Zaktualizuj swoją, aby dołączyć.
+menu.find_ask = Nie znasz tego hosta. Jeśli poprosisz o dołączenie, wszyscy w lobby Steam tej gry zobaczą twoje konto Steam, nawet jeśli host ci odmówi. Jeśli cię wpuści, to, co się tam wydarzy, zmieni też twój własny zapis, więc najpierw zapisz grę. Poprosić o dołączenie do {name}?
+menu.find_ask_button = Poproś o dołączenie
+menu.find_gone = Do tej gry nie można już dołączyć. Poszukaj ponownie.
+session.joining_listed = Multiplayer: dołączanie do gry z listy. Host decyduje, czy wejdziesz.
+menu.list = Każdy może znaleźć tę grę: {state}
+menu.list_confirm = Każdy, kto ma moda, będzie mógł znaleźć tę grę i poprosić o dołączenie. Nikt nie wejdzie, dopóki go nie wpuścisz, a znajomi ze Steam dołączają jak dotąd. Lista pokazuje wybraną przez ciebie nazwę, liczbę graczy, wersję moda, postęp głównego wątku oraz to, czy są inne mody lub hasło. Kto prosi o dołączenie, widzi konta Steam wszystkich w lobby Steam tej gry, zanim otrzymasz pytanie: twoje i znajomych, którzy dołączyli przez to lobby.
+menu.list_next = Dalej
+menu.list_can = Kogo wpuścisz, ten gra w twoim świecie jak znajomy. Może zabierać to, co leży wokół, i to, co jest w pojemnikach, także rzeczy włożone do skrzyń przez innych. Może strzelać do każdego, również do osadników, oraz używać przełączników i terminali. Nie może budować ani korzystać ze wspólnego magazynu, chyba że zezwolisz na to w Opcjach sesji. Najpierw zapisz grę. Graczy możesz wyrzucić lub zbanować w Ustawieniach hosta.
+menu.list_turn_on = Dodaj grę do listy
+menu.list_name = Nazwa na liście: {name}
+menu.list_name_title = Nazwa na liście
+menu.list_name_hint = To każdy zobaczy jako nazwę tej gry. Nie podawaj własnego imienia. Bez nazwy będzie to: {name}
+menu.list_name_save = Zapisz nazwę
+menu.list_on = Każdy może znaleźć tę grę pod nazwą: {name}. Nikt nie wejdzie, dopóki go nie wpuścisz.
+menu.list_locked = Sesja jest zamknięta, więc tej gry nie ma na liście.
+menu.list_off = Gracze, którzy już są w grze, zostają, gdy usuniesz ją z listy. Dopóki nie przestaniesz hostować, każda nowa osoba, która nie jest twoim znajomym na Steam, nadal czeka, aż ją wpuścisz.
+menu.list_turn_off = Usuń z listy
+session.listed = Multiplayer: teraz każdy może znaleźć tę grę. Nikt nie wejdzie, dopóki go nie wpuścisz.
+session.list_failed = Multiplayer: tej gry nie można dodać do listy gier. Potrzebny jest Steam. Znajomi nadal mogą dołączać.
+menu.strangers_build = Nieznajomi mogą budować
+menu.strangers_build_what = gracze wpuszczeni z listy gier mogą budować w osadach i korzystać ze wspólnego magazynu (ustawienie hosta, od następnej hostowanej sesji)
+
 # --- Start: okno przed otwarciem gry, gdy mod nie może działać w tej grze ---
 startup.title = F4Multiplayer jest wyłączony
 startup.old_gen = F4Multiplayer wymaga Fallout 4 {need} (aktualizacji next-gen), a ta gra to {have}, wersja old-gen (gra cofnięta do starszej wersji?). Mod jest wyłączony przy tym uruchomieniu. Zaktualizuj Fallout 4 w Steamie, razem z F4SE i plikiem Address Library dla {need}, albo usuń F4Multiplayer.

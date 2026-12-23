@@ -89,6 +89,9 @@ namespace Config
 		if (a_key == "sServerAddress") {
 			return a_value.empty() ? "(none)" : "(an address)";
 		}
+		if (a_key == "sListName") {
+			return a_value.empty() ? "(none)" : "(a name)";  // the host may have typed their own
+		}
 		return a_value;
 	}
 
@@ -135,6 +138,12 @@ namespace Config
 				a_settings.password = value;
 			} else if (key == "sAllowedAddresses") {
 				a_settings.allowedAddresses = value;
+			} else if (key == "bListGame") {
+				a_settings.listGame = detail::ParseBool(value);
+			} else if (key == "sListName") {
+				a_settings.listName = value;
+			} else if (key == "bStrangersBuild") {
+				a_settings.strangersBuild = detail::ParseBool(value);
 			} else if (key == "bFriendlyFire") {
 				a_settings.friendlyFire = detail::ParseBool(value);
 			} else if (key == "sStory") {

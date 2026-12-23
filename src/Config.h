@@ -44,6 +44,14 @@ namespace Config
 		// addresses and ranges). Empty = every address. Steam friends and this PC are never kept out. Host controls edit it.
 		std::string allowedAddresses;
 
+		// bListGame, hosting with Steam: the game is listed for anyone to find from the start of every session hosted
+		// (Session::SetListed). Off: only when the host lists it in Host controls, and only until hosting stops.
+		bool listGame = false;
+		// sListName: the session's name in the list. Empty: SessionListing::DEFAULT_NAME. The host controls write it.
+		std::string listName;
+		// bStrangersBuild, hosting: players let in from the list may build and use shared storage (Server::Options::strangersBuild).
+		bool strangersBuild = false;
+
 		// When hosting: players can hurt each other.
 		bool friendlyFire = false;
 

@@ -157,6 +157,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Machines (builders, hoppers, storage) | Partly | The game of whoever built one runs it. Friends can put materials in, see what it used, take what it caught in storage, and see it work. Weapons and armor it makes, and what lies on belts, stay in the builder's game. |
 | Elevators you build | Partly | A friend's button press calls it, and it moves in every game. |
 | Building done before the session | Your own | A guest's earlier building stays out of the host's world unless the host turns on `bShareGuestBuilds`. |
+| Building by players from the list of games | Partly | A player the host let in from *Find a game* can't build at any settlement or use shared storage, unless the host turns on `bStrangersBuild`. Steam friends build as always. |
 | Dedicated server | Not yet | No shared workshop: everyone builds their own pieces, and attacks are each player's own. |
 
 ## Items and trading

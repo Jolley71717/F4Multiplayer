@@ -658,6 +658,47 @@ menu.allow_off = 允许任何地址加入
 menu.allow_off_confirm = 关闭列表？之后任何地址都可以再次通过地址加入。已在游戏中的玩家会留下。
 menu.allow_off_button = 关闭列表
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = 查找游戏
+menu.find_hint = 任何人都可以申请加入的游戏
+menu.find_searching = 正在查找游戏...
+menu.find_pick = 找到的游戏：{n}。由主机决定谁能加入。
+menu.find_none = 没有找到公开的游戏。主机可在“主机管理”中公开自己的游戏。
+menu.find_failed = Steam 没有响应。请稍后再试。
+menu.find_wait = {n} 秒后可以再次查找。以下是上次找到的游戏。
+menu.find_version = 版本 {version}
+menu.find_mods = 正在使用其他模组
+menu.find_password = 需要密码
+menu.story_start = 主线剧情：刚刚开始
+menu.story_early = 主线剧情：前期
+menu.story_middle = 主线剧情：大约一半
+menu.story_late = 主线剧情：接近尾声
+menu.story_finished = 主线剧情：已完成
+menu.find_full = 这个游戏已满员。
+menu.find_older = 主机的模组版本较旧，需要主机先更新。
+menu.find_newer = 主机的模组版本较新。请更新你的模组后再加入。
+menu.find_ask = 你不认识这位主机。申请加入后，即使主机拒绝了你，该游戏 Steam 大厅里的所有人也能看到你的 Steam 账号。如果获准加入，那里发生的事也会改变你自己的存档，所以请先保存游戏。要申请加入 {name} 吗？
+menu.find_ask_button = 申请加入
+menu.find_gone = 已无法加入这个游戏。请重新查找。
+session.joining_listed = 多人游戏：正在加入公开的游戏。由主机决定是否允许你加入
+menu.list = 任何人都能找到此游戏：{state}
+menu.list_confirm = 开启后，任何装有此模组的人都能找到此游戏并申请加入。未经你允许，谁也进不来；你的 Steam 好友仍像以前一样加入。列表会显示你取的名称、玩家人数、模组版本、你的主线剧情进度，以及是否有其他模组或密码。在询问你之前，申请加入的人就能看到此游戏 Steam 大厅里所有人的 Steam 账号：你的，以及通过大厅加入的好友的。
+menu.list_next = 下一步
+menu.list_can = 你允许加入的人会像好友一样在你的世界里游玩。他们可以拿走散落的物品和容器里的东西，包括别人放进箱子里的。他们可以射击任何人，包括定居者，也可以使用开关和终端机。除非你在“会话选项”中允许，否则他们不能建造，也不能使用共享储物。请先保存游戏。你可以在“主机管理”中踢出或封禁玩家。
+menu.list_turn_on = 公开此游戏
+menu.list_name = 列表中的名称：{name}
+menu.list_name_title = 列表中的名称
+menu.list_name_hint = 任何人看到的此游戏名称。请不要使用你自己的名字。留空则为：{name}
+menu.list_name_save = 保存名称
+menu.list_on = 任何人都能以此名称找到此游戏：{name}。未经你允许，谁也进不来。
+menu.list_locked = 房间已锁定，因此列表中不显示此游戏。
+menu.list_off = 从列表中移除后，已在游戏中的玩家会留下。在你停止当主机之前，不是你 Steam 好友的新玩家仍需等待你允许。
+menu.list_turn_off = 从列表中移除
+session.listed = 多人游戏：现在任何人都能找到此游戏。未经你允许，谁也进不来
+session.list_failed = 多人游戏：此游戏无法加入游戏列表。这需要 Steam。好友仍可加入
+menu.strangers_build = 陌生人可以建造
+menu.strangers_build_what = 你从游戏列表中允许加入的玩家可以在定居点建造并使用共享储物（主机的设置，下次当主机时生效）
+
 # --- 启动：本 MOD 无法在此游戏中运行时，游戏窗口打开前弹出的窗口 ---
 startup.title = F4Multiplayer 已关闭
 startup.old_gen = F4Multiplayer 需要 Fallout 4 {need}（次世代更新），而此游戏是旧世代版本 {have}（游戏被降级了？）。本次启动中此 MOD 已关闭。请在 Steam 中更新 Fallout 4，并安装适用于 {need} 的 F4SE 和 Address Library 文件，或者移除 F4Multiplayer。

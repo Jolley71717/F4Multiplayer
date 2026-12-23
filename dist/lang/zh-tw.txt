@@ -658,6 +658,47 @@ menu.allow_off = 允許任何位址加入
 menu.allow_off_confirm = 關閉清單？之後任何位址都能再次透過位址加入。已在遊戲中的玩家會留下。
 menu.allow_off_button = 關閉清單
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = 尋找遊戲
+menu.find_hint = 任何人都可以申請加入的遊戲
+menu.find_searching = 正在尋找遊戲...
+menu.find_pick = 找到的遊戲：{n}。由主機決定誰能加入。
+menu.find_none = 沒有找到公開的遊戲。主機可在「主機管理」中公開自己的遊戲。
+menu.find_failed = Steam 沒有回應。請稍後再試。
+menu.find_wait = {n} 秒後可以再次尋找。以下是上次找到的遊戲。
+menu.find_version = 版本 {version}
+menu.find_mods = 正在使用其他模組
+menu.find_password = 需要密碼
+menu.story_start = 主線劇情：剛剛開始
+menu.story_early = 主線劇情：前期
+menu.story_middle = 主線劇情：大約一半
+menu.story_late = 主線劇情：接近尾聲
+menu.story_finished = 主線劇情：已完成
+menu.find_full = 這個遊戲已滿員。
+menu.find_older = 主機的模組版本較舊，需要主機先更新。
+menu.find_newer = 主機的模組版本較新。請更新你的模組後再加入。
+menu.find_ask = 你不認識這位主機。申請加入後，即使主機拒絕了你，該遊戲 Steam 大廳裡的所有人也能看到你的 Steam 帳號。如果獲准加入，那裡發生的事也會改變你自己的存檔，所以請先儲存遊戲。要申請加入 {name} 嗎？
+menu.find_ask_button = 申請加入
+menu.find_gone = 已無法加入這個遊戲。請重新尋找。
+session.joining_listed = 多人遊戲：正在加入公開的遊戲。由主機決定是否允許你加入
+menu.list = 任何人都能找到此遊戲：{state}
+menu.list_confirm = 開啟後，任何裝有此模組的人都能找到此遊戲並申請加入。未經你允許，誰也進不來；你的 Steam 好友仍像以前一樣加入。清單會顯示你取的名稱、玩家人數、模組版本、你的主線劇情進度，以及是否有其他模組或密碼。在詢問你之前，申請加入的人就能看到此遊戲 Steam 大廳裡所有人的 Steam 帳號：你的，以及透過大廳加入的好友的。
+menu.list_next = 下一步
+menu.list_can = 你允許加入的人會像好友一樣在你的世界裡遊玩。他們可以拿走散落的物品和容器裡的東西，包括別人放進箱子裡的。他們可以射擊任何人，包括定居者，也可以使用開關和終端機。除非你在「工作階段選項」中允許，否則他們不能建造，也不能使用共享儲物。請先儲存遊戲。你可以在「主機管理」中踢出或封鎖玩家。
+menu.list_turn_on = 公開此遊戲
+menu.list_name = 清單中的名稱：{name}
+menu.list_name_title = 清單中的名稱
+menu.list_name_hint = 任何人看到的此遊戲名稱。請不要使用你自己的名字。留空則為：{name}
+menu.list_name_save = 儲存名稱
+menu.list_on = 任何人都能以此名稱找到此遊戲：{name}。未經你允許，誰也進不來。
+menu.list_locked = 房間已鎖定，因此清單中不顯示此遊戲。
+menu.list_off = 從清單中移除後，已在遊戲中的玩家會留下。在你停止擔任主機之前，不是你 Steam 好友的新玩家仍需等待你允許。
+menu.list_turn_off = 從清單中移除
+session.listed = 多人遊戲：現在任何人都能找到此遊戲。未經你允許，誰也進不來
+session.list_failed = 多人遊戲：此遊戲無法加入遊戲清單。這需要 Steam。好友仍可加入
+menu.strangers_build = 陌生人可以建造
+menu.strangers_build_what = 你從遊戲清單中允許加入的玩家可以在定居點建造並使用共享儲物（主機的設定，下次擔任主機時生效）
+
 # --- 啟動：本模組無法在此遊戲中執行時，遊戲視窗開啟前彈出的視窗 ---
 startup.title = F4Multiplayer 已關閉
 startup.old_gen = F4Multiplayer 需要 Fallout 4 {need}（次世代更新），而此遊戲是舊世代版本 {have}（遊戲被降級了？）。本次啟動中此模組已關閉。請在 Steam 中更新 Fallout 4，並安裝適用於 {need} 的 F4SE 和 Address Library 檔案，或者移除 F4Multiplayer。

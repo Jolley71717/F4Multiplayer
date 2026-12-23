@@ -98,6 +98,11 @@ password (as your ini has it) or that there is none, and how many players are ba
   off. There is no "always allow this address" on a joiner's *Let in* page: the host's game never learns a joiner's
   address, and while the list is on, only addresses on it get as far as asking.
 
+- *Anyone can find this game: On/Off* (with Steam): puts the running session on the list of games, or takes it off. Turning it on
+  goes through two pages: what the list shows and who sees whose Steam account, then what a player let in can take and do. The
+  name in the list is typed in a dialog of its own (`sListName`, any script's letters). It ends with the session, unless the
+  ini's `bListGame` lists each one. See "Listed games" in [DESIGN.md](DESIGN.md).
+
 Each command goes to your own server (`kHostCommand`, protocol 42) and the page after it waits for
 its answer (`kHostInfo`), up to a second, so it shows what is true. The server takes these only
 from the host's own game (the local connection whose identity is the host's) and refuses and logs
@@ -137,6 +142,12 @@ Pressing a name joins their lobby, and the join carries on as an accepted invite
 connects to it directly (the UDP/LAN case). With nobody to list, the page says how many friends
 are online and how many are in Fallout 4, so you can tell where the list
 stops.
+
+**Find a game.** Below the friends (with Steam): the games their hosts have listed, fifty at most, those that can be joined first.
+Beside each stand its story, version, other mods and password, and why it can't be joined if it can't. Choosing one says that
+its host is a stranger and that everyone in its Steam lobby will see your account, and *Ask to join* joins the lobby; the host
+then lets you in or not. *Look again* searches at most every 5 seconds, ten times in 5 minutes; sooner, the page shows the last
+result and says how long to wait.
 
 **Join by address.** Below the friends, the *Join by address* row opens a page with *Type an address*, up to five
 recent addresses (newest first), *Show the addresses (hold)* and *Forget these addresses*. The typing dialog is the

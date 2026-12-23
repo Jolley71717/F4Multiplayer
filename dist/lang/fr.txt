@@ -662,6 +662,47 @@ menu.allow_off = Laisser rejoindre toute adresse
 menu.allow_off_confirm = Désactiver la liste ? Toute adresse pourra de nouveau rejoindre par adresse. Les joueurs déjà présents restent.
 menu.allow_off_button = Désactiver la liste
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = Trouver une partie
+menu.find_hint = Parties où tout le monde peut demander à entrer
+menu.find_searching = Recherche de parties...
+menu.find_pick = Parties trouvées : {n}. Chaque hôte décide qui entre.
+menu.find_none = Aucune partie trouvée dans la liste. Un hôte y met la sienne dans Contrôles de l'hôte.
+menu.find_failed = Steam n'a pas répondu. Réessaie dans un instant.
+menu.find_wait = Tu peux chercher à nouveau dans {n} s. Voici les dernières parties trouvées.
+menu.find_version = Version {version}
+menu.find_mods = D'autres mods sont utilisés
+menu.find_password = Un mot de passe est nécessaire
+menu.story_start = Histoire principale : à peine commencée
+menu.story_early = Histoire principale : au début
+menu.story_middle = Histoire principale : à peu près à la moitié
+menu.story_late = Histoire principale : près de la fin
+menu.story_finished = Histoire principale : terminée
+menu.find_full = Cette partie est pleine.
+menu.find_older = L'hôte a une version plus ancienne du mod et doit d'abord la mettre à jour.
+menu.find_newer = L'hôte a une version plus récente du mod. Mets la tienne à jour pour rejoindre.
+menu.find_ask = Tu ne connais pas cet hôte. Si tu demandes à entrer, tous ceux qui sont dans le salon Steam de la partie peuvent voir ton compte Steam, même si l'hôte te refuse. S'il te laisse entrer, ce qui se passe là-bas change aussi ta propre sauvegarde : sauvegarde donc d'abord. Demander à rejoindre {name} ?
+menu.find_ask_button = Demander à entrer
+menu.find_gone = On ne peut plus rejoindre cette partie. Cherche à nouveau.
+session.joining_listed = Multijoueur : tu rejoins une partie de la liste. L'hôte décide si tu entres.
+menu.list = Tout le monde peut trouver cette partie : {state}
+menu.list_confirm = Tous ceux qui ont le mod pourront alors trouver cette partie et demander à entrer. Personne n'entre avant que tu l'acceptes, et tes amis Steam te rejoignent comme avant. La liste montre le nom que tu choisis, le nombre de joueurs, la version du mod, où en est ton histoire principale, et s'il y a d'autres mods ou un mot de passe. Celui qui demande à entrer peut voir le compte Steam de tous ceux qui sont dans le salon Steam de cette partie avant qu'on te pose la question : le tien et ceux des amis venus par ce salon.
+menu.list_next = Suivant
+menu.list_can = Celui que tu laisses entrer joue dans ton monde comme un ami. Il peut prendre ce qui traîne et ce qui se trouve dans les conteneurs, y compris ce que d'autres ont mis dans des coffres. Il peut tirer sur n'importe qui, même les colons, et utiliser les interrupteurs et les terminaux. Il ne peut ni construire ni utiliser le stockage partagé, sauf si tu l'as permis dans Options de session. Sauvegarde d'abord ta partie. Tu peux exclure ou bannir des joueurs dans Contrôles de l'hôte.
+menu.list_turn_on = Mettre dans la liste
+menu.list_name = Nom dans la liste : {name}
+menu.list_name_title = Nom dans la liste
+menu.list_name_hint = Ce que tout le monde voit comme nom de cette partie. N'y mets pas ton propre nom. Sans nom, c'est : {name}
+menu.list_name_save = Enregistrer le nom
+menu.list_on = Tout le monde peut trouver cette partie sous le nom : {name}. Personne n'entre avant que tu l'acceptes.
+menu.list_locked = La session est verrouillée, donc cette partie n'est pas dans la liste.
+menu.list_off = Les joueurs déjà présents restent quand tu la retires de la liste. Jusqu'à ce que tu arrêtes d'héberger, tout nouveau joueur qui n'est pas ton ami Steam attend toujours que tu le laisses entrer.
+menu.list_turn_off = Retirer de la liste
+session.listed = Multijoueur : tout le monde peut maintenant trouver cette partie. Personne n'entre avant que tu l'acceptes.
+session.list_failed = Multijoueur : cette partie ne peut pas être mise dans la liste des parties. Il faut Steam pour cela. Les amis peuvent toujours rejoindre.
+menu.strangers_build = Les inconnus peuvent construire
+menu.strangers_build_what = les joueurs que tu laisses entrer depuis la liste des parties peuvent construire dans les colonies et utiliser le stockage partagé (réglage de l'hôte, dès la prochaine session hébergée)
+
 # --- Démarrage : une fenêtre avant que le jeu s'ouvre, quand le mod ne peut pas fonctionner dans ce jeu ---
 startup.title = F4Multiplayer est désactivé
 startup.old_gen = F4Multiplayer a besoin de Fallout 4 {need} (la mise à jour next-gen), et ce jeu est en {have}, la version old-gen (un jeu rétrogradé ?). Le mod est désactivé pour ce lancement. Mettez Fallout 4 à jour dans Steam, avec le F4SE et le fichier de l'Address Library prévus pour {need}, ou retirez F4Multiplayer.

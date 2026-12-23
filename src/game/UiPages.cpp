@@ -3,6 +3,7 @@
 #include "BugReport.h"
 #include "Config.h"
 #include "game/Downed.h"
+#include "game/FindGame.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
@@ -109,10 +110,12 @@ namespace UiPages
 			kNone,
 			kPassword,
 			kAddress,
-			kAllow
+			kAllow,
+			kListName
 		};
 		Typing              typing = Typing::kNone;
 		std::string         typedAddress;  // the address dialog's text so far: whole in its box, nowhere else, never logged
+		std::string         typedListName;  // the name for the list of games, as it will be shown
 		std::string         typedAllow;    // the same for an address or range to allow (host controls)
 		// The join-by-address page shows the recent addresses whole while its button is held (and for a moment, so a tap shows
 		// too), and the allowed addresses' page its list.
@@ -135,6 +138,10 @@ namespace UiPages
 			std::size_t       asked;
 		};
 		std::optional<PendingJoin> pendingJoin;
+
+		// Find a game: Steam looks for listed games, and the page comes when it has answered (Steam gives up on its own).
+		bool        findWaiting = false;
+		std::string findNote;  // what the page says first, once
 
 		// Host controls: a command goes to our own server, and the page after it waits for the server's answer (a new
 		// Session::HostControls) or a moment, so it shows what is true. a_done hears the answer (a HUD line saying what
@@ -178,6 +185,7 @@ namespace UiPages
 		{
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
+			findWaiting = false;  // RequestFind says so after this: its results come over no other page
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
@@ -585,6 +593,77 @@ namespace UiPages
 		// Joins by address on or off from the host controls, after a word on what it means. With no password, one is made up
 		// and the server has it before the port opens, so nobody gets in without one. Going off drops only those who came in
 		// by address.
+		// --- The list of games (docs/DESIGN.md, Listed games): what the host reads before the game is on it, in two pages, both
+		// of which they go through; its name there; and off again.
+		void ShowListName();
+
+		std::string ListedName()
+		{
+			return SessionListing::ListedName(Config::Get().listName);
+		}
+
+		Button ListNameButton()
+		{
+			return { Text::Format("menu.list_name", { { "name", ListedName() } }), [] {
+						typedListName = Name::Sanitize(Config::Get().listName, SessionListing::MAX_NAME);
+						ShowListName();
+					} };
+		}
+
+		void ShowListTurnOn()
+		{
+			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
+			const Button turnOn{ Text::Get("menu.list_turn_on"), [back] {
+									if (!Session::SetListed(true, Config::Get().listName).empty()) {
+										Show(Text::Get("session.list_failed"), { back });
+										return;
+									}
+									ShowHostControls(0);
+								} };
+			Show(Text::Get("menu.list_can"), { back, turnOn, ListNameButton() });
+		}
+
+		void ShowList()
+		{
+			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
+			if (!Session::GetStatus().listed) {
+				Show(Text::Get("menu.list_confirm"), { back, { Text::Get("menu.list_next"), ShowListTurnOn } });
+				return;
+			}
+			const Button turnOff{ Text::Get("menu.list_turn_off"), [] {
+									 (void)Session::SetListed(false);
+									 ShowHostControls(0);
+								 } };
+			Show(Text::Format("menu.list_on", { { "name", ListedName() } }) + "\n" + Text::Get("menu.list_off"), { back, turnOff, ListNameButton() });
+		}
+
+		// Back to where the name was chosen: the page of a listed game, or the last one before it is listed.
+		void AfterListName()
+		{
+			typedListName.clear();
+			if (Session::GetStatus().listed) {
+				ShowList();
+			} else {
+				ShowListTurnOn();
+			}
+		}
+
+		void ShowListName()
+		{
+			nextPage.input = true;
+			nextPage.inputText = typedListName;
+			ShowDialog(Text::Get("menu.list_name_title"), Text::Format("menu.list_name_hint", { { "name", SessionListing::DEFAULT_NAME } }),
+				{ { Text::Get("menu.back"), AfterListName }, { Text::Get("menu.list_name_save"), [] {
+																  auto name = Name::Sanitize(typedListName, SessionListing::MAX_NAME);
+																  Config::Mutable().listName = name;
+																  Config::Write("sListName", name);
+																  Session::SetListedName(std::move(name));
+																  AfterListName();
+															  } } });
+			typing = Typing::kListName;
+			UiPanel::CaptureText(true);
+		}
+
 		void ShowDirectConfirm(bool a_on)
 		{
 			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
@@ -1025,6 +1104,8 @@ namespace UiPages
 				const bool on = status.direct;
 				entries.push_back({ Text::Format("menu.direct", { { "state", OnOff(on) } }), [on] { ShowDirectConfirm(!on); },
 					on ? directLine : Text::Format("menu.direct_confirm", { { "port", Config::Get().port } }) });
+				entries.push_back({ Text::Format("menu.list", { { "state", OnOff(status.listed) } }), ShowList,
+					!status.listed ? std::string{} : info->locked ? Text::Get("menu.list_locked") : Text::Format("menu.list_on", { { "name", ListedName() } }) });
 			}
 			ShowPaged(body, std::move(entries), a_page, ShowHostControls, { Text::Get("menu.back"), ShowMain });
 		}
@@ -1242,6 +1323,60 @@ namespace UiPages
 			addressesShown = a_reveal;
 		}
 
+		// --- Find a game: the games listed for anyone (Steam::Search), a row each with what it says beside it. The host is a
+		// stranger, so a page says what asking to join shows them before anything is sent.
+		void ShowFind(std::size_t a_page);
+
+		void RequestFind()
+		{
+			findNote.clear();
+			if (!Steam::Search() && Steam::Found().state != Steam::SearchResult::State::kSearching) {
+				const auto wait = std::chrono::ceil<std::chrono::seconds>(Steam::SearchWait()).count();
+				findNote = wait > 0 ? Text::Format("menu.find_wait", { { "n", wait } }) : Text::Get("menu.find_failed");
+				ShowFind(0);
+				return;
+			}
+			if (inPanel) {
+				Show(Text::Get("menu.find_searching"), { { Text::Get("menu.back"), [] { ShowJoin(0); } } });
+			}
+			findWaiting = true;
+		}
+
+		void ShowFindAsk(const SessionListing::Found& a_game)
+		{
+			const Button back{ Text::Get("menu.back"), [] { ShowFind(0); } };
+			if (const auto why = FindGame::WhyNotKey(a_game.standing); !why.empty()) {
+				Show(Text::Get(why), { back });
+				return;
+			}
+			auto body = Text::Format("menu.find_ask", { { "name", a_game.listing.name } });
+			if (!inPanel) {
+				body = FindGame::Details(a_game) + "\n" + body;  // the panel had them beside the row
+			}
+			Show(body, { back, { Text::Get("menu.find_ask_button"), [id = a_game.id] {
+									if (!Steam::JoinListed(id)) {
+										Show(Text::Get("menu.find_gone"), { { Text::Get("menu.back"), [] { ShowJoin(0); } }, { Text::Get("menu.look_again"), RequestFind } });
+									}
+								} } });
+		}
+
+		void ShowFind(std::size_t a_page)
+		{
+			const auto& found = Steam::Found();
+			auto        body = std::exchange(findNote, {});
+			if (body.empty()) {
+				body = found.state == Steam::SearchResult::State::kFailed ? Text::Get("menu.find_failed") :
+				       found.games.empty()                                ? Text::Get("menu.find_none") :
+				                                                            Text::Format("menu.find_pick", { { "n", found.games.size() } });
+			}
+			std::vector<Button> entries;
+			entries.push_back({ Text::Get("menu.look_again"), RequestFind });
+			for (const auto& game : found.games) {
+				entries.push_back({ FindGame::Label(game.listing), [game] { ShowFindAsk(game); }, FindGame::Details(game) });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowFind, { Text::Get("menu.back"), [] { ShowJoin(0); } });
+		}
+
 		void ShowJoin(std::size_t a_page)
 		{
 			const auto& settings = Config::Get();
@@ -1283,6 +1418,9 @@ namespace UiPages
 									   Session::ConnectTo(address);
 									   Hud::Notify(Text::Format("menu.connecting_hud", { { "address", shown } }));
 								   } });
+			}
+			if (Steam::Available()) {
+				entries.push_back({ Text::Get("menu.find"), RequestFind, Text::Get("menu.find_hint") });
 			}
 			if (inPanel) {
 				entries.push_back({ Text::Get("menu.join_by_address"), [] { ShowJoinByAddress(false); } });
@@ -1656,6 +1794,13 @@ namespace UiPages
 			ShowAllowInput({});
 			return;
 		}
+		if (typing == Typing::kListName) {
+			if (a_key == UiKeyNames::BACKSPACE ? FindGame::Backspace(typedListName) : FindGame::AddTyped(typedListName, a_character)) {
+				nextPage.keepRow = true;
+				ShowListName();
+			}
+			return;
+		}
 		const bool address = typing == Typing::kAddress;
 		auto&      typed = address ? typedAddress : typedPassword;
 		if (a_key == UiKeyNames::BACKSPACE) {
@@ -1689,6 +1834,12 @@ namespace UiPages
 				typedAddress = address;  // a paste replaces what was typed
 				ShowAddressInput({});
 			}
+			return;
+		}
+		if (typing == Typing::kListName) {
+			typedListName = FindGame::FromClipboard(text);  // a paste replaces what was typed
+			nextPage.keepRow = true;
+			ShowListName();
 			return;
 		}
 		if (typing == Typing::kAllow) {
@@ -1728,7 +1879,7 @@ namespace UiPages
 		if (!inPanel) {
 			return;
 		}
-		if (buttons.empty() && !pendingJoin && !pendingHost) {
+		if (buttons.empty() && !pendingJoin && !pendingHost && !findWaiting) {
 			inPanel = false;
 			UiPanel::Close();
 			return;
@@ -1751,6 +1902,7 @@ namespace UiPages
 			buttons.clear();
 			pendingJoin.reset();
 			pendingHost.reset();
+			findWaiting = false;
 			++serial;
 		}
 		// No page while the UI is held (the engine is tearing its menus down or building them again): a press
@@ -1798,6 +1950,9 @@ namespace UiPages
 			pendingJoin.reset();
 			ShowJoin(page);
 		}
+		if (findWaiting && Steam::Found().state != Steam::SearchResult::State::kSearching) {
+			ShowFind(0);
+		}
 		// The recent addresses show whole while the show button is held (Enter, or the left mouse button: its row was pressed
 		// with one of them), and for three seconds at least so a tap shows them too; then they are masked again. The allowed
 		// addresses the same.
@@ -1843,7 +1998,7 @@ namespace UiPages
 					ShowMods(0);
 				}
 			}
-			if (inPanel && mainShowing && !pendingJoin && !pendingHost && Clock::now() >= nextMainCheck) {
+			if (inPanel && mainShowing && !pendingJoin && !pendingHost && !findWaiting && Clock::now() >= nextMainCheck) {
 				nextMainCheck = Clock::now() + 1s;
 				if (MainPageNow() != mainStatus) {
 					nextPage.keepRow = true;
@@ -1860,7 +2015,7 @@ namespace UiPages
 			pressed[press->button].action();
 		}
 		// A box has closed by now and the panel hasn't: closed too if nothing follows (Close, an invite, a join).
-		if (inPanel && serial == shown && !pendingJoin && !pendingHost) {
+		if (inPanel && serial == shown && !pendingJoin && !pendingHost && !findWaiting) {
 			inPanel = false;
 			UiPanel::Close();
 		}
@@ -1881,6 +2036,6 @@ namespace UiPages
 		// The body on one line (the dev channel's reply is one line).
 		std::string body = lastBody;
 		std::ranges::replace(body, '\n', '/');
-		return std::format("menu: pages={} presses={} serial={} panel={} centered={} showing={} pendingJoin={} pendingHost={} openWaiting={} buttons='{}' body='{}'", pagesShown, pressesHandled, serial, inPanel, UiPanel::Centered(), UiPanel::Showing(), pendingJoin.has_value(), pendingHost.has_value(), openWaiting, labels, body);
+		return std::format("menu: pages={} presses={} serial={} panel={} centered={} showing={} pendingJoin={} pendingHost={} finding={} openWaiting={} buttons='{}' body='{}'", pagesShown, pressesHandled, serial, inPanel, UiPanel::Centered(), UiPanel::Showing(), pendingJoin.has_value(), pendingHost.has_value(), findWaiting, openWaiting, labels, body);
 	}
 }

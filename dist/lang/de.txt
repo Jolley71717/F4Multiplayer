@@ -658,6 +658,47 @@ menu.allow_off = Jede Adresse beitreten lassen
 menu.allow_off_confirm = Die Liste ausschalten? Dann kann wieder jede Adresse per Adresse beitreten. Spieler, die schon da sind, bleiben.
 menu.allow_off_button = Liste ausschalten
 
+# --- Listed games: a host lets anyone find the game, and a player looks for one. Machine-translated, not reviewed yet ---
+menu.find = Ein Spiel finden
+menu.find_hint = Spiele, bei denen jeder um Beitritt bitten kann
+menu.find_searching = Suche nach Spielen...
+menu.find_pick = Gefundene Spiele: {n}. Wer hineinkommt, entscheidet der Host.
+menu.find_none = Kein gelistetes Spiel gefunden. Ein Host listet sein Spiel unter Host-Steuerung.
+menu.find_failed = Steam hat nicht geantwortet. Versuch es gleich noch einmal.
+menu.find_wait = Du kannst in {n} s erneut suchen. Das sind die zuletzt gefundenen Spiele.
+menu.find_version = Version {version}
+menu.find_mods = Weitere Mods sind im Einsatz
+menu.find_password = Ein Passwort ist nötig
+menu.story_start = Hauptgeschichte: gerade begonnen
+menu.story_early = Hauptgeschichte: am Anfang
+menu.story_middle = Hauptgeschichte: etwa zur Hälfte
+menu.story_late = Hauptgeschichte: kurz vor dem Ende
+menu.story_finished = Hauptgeschichte: abgeschlossen
+menu.find_full = Dieses Spiel ist voll.
+menu.find_older = Der Host hat eine ältere Version des Mods und muss ihn erst aktualisieren.
+menu.find_newer = Der Host hat eine neuere Version des Mods. Aktualisiere deine, um beizutreten.
+menu.find_ask = Du kennst diesen Host nicht. Wenn du um Beitritt bittest, können alle in der Steam-Lobby des Spiels dein Steam-Konto sehen, auch wenn der Host dich abweist. Wirst du hereingelassen, ändert das, was dort passiert, auch deinen eigenen Spielstand. Speichere also vorher. Um Beitritt zu {name} bitten?
+menu.find_ask_button = Um Beitritt bitten
+menu.find_gone = Diesem Spiel kann man nicht mehr beitreten. Such noch einmal.
+session.joining_listed = Multiplayer: Du trittst einem gelisteten Spiel bei. Der Host entscheidet, ob du hineinkommst.
+menu.list = Jeder kann dieses Spiel finden: {state}
+menu.list_confirm = Jeder mit dem Mod kann dieses Spiel dann finden und um Beitritt bitten. Niemand kommt hinein, bevor du ihn hereinlässt, und deine Steam-Freunde treten bei wie bisher. Die Liste zeigt den Namen, den du wählst, wie viele spielen, die Version des Mods, wie weit deine Hauptgeschichte ist und ob es weitere Mods oder ein Passwort gibt. Wer um Beitritt bittet, kann die Steam-Konten aller in der Steam-Lobby dieses Spiels sehen, bevor du gefragt wirst: deins und die der Freunde, die darüber beigetreten sind.
+menu.list_next = Weiter
+menu.list_can = Wen du hereinlässt, der spielt in deiner Welt wie ein Freund. Er kann nehmen, was herumliegt und was in Behältern ist, auch was andere in Kisten gelegt haben. Er kann auf jeden schießen, auch auf Siedler, und Schalter und Terminals benutzen. Bauen und das gemeinsame Lager benutzen kann er nur, wenn du es in den Sitzungsoptionen erlaubt hast. Speichere vorher dein Spiel. In der Host-Steuerung kannst du Spieler entfernen oder verbannen.
+menu.list_turn_on = Dieses Spiel listen
+menu.list_name = Name in der Liste: {name}
+menu.list_name_title = Name in der Liste
+menu.list_name_hint = So sieht jeder den Namen dieses Spiels. Lass deinen eigenen Namen weg. Ohne Namen heißt es: {name}
+menu.list_name_save = Namen speichern
+menu.list_on = Jeder kann dieses Spiel finden als: {name}. Niemand kommt hinein, bevor du ihn hereinlässt.
+menu.list_locked = Die Sitzung ist gesperrt, deshalb fehlt dieses Spiel in der Liste.
+menu.list_off = Wer schon im Spiel ist, bleibt, wenn du es von der Liste nimmst. Bis du das Hosten beendest, wartet jeder Neue, der nicht dein Steam-Freund ist, weiter darauf, dass du ihn hereinlässt.
+menu.list_turn_off = Von der Liste nehmen
+session.listed = Multiplayer: Jeder kann dieses Spiel jetzt finden. Niemand kommt hinein, bevor du ihn hereinlässt.
+session.list_failed = Multiplayer: Dieses Spiel kann nicht auf die Liste der Spiele. Dafür ist Steam nötig. Freunde können weiter beitreten.
+menu.strangers_build = Fremde dürfen bauen
+menu.strangers_build_what = Spieler, die du über die Liste der Spiele hereinlässt, können in Siedlungen bauen und das gemeinsame Lager benutzen (Einstellung des Hosts, ab der nächsten gehosteten Sitzung)
+
 # --- Start: ein Fenster, bevor das Spiel startet, wenn der Mod in diesem Spiel nicht laufen kann ---
 startup.title = F4Multiplayer ist aus
 startup.old_gen = F4Multiplayer braucht Fallout 4 {need} (das Next-Gen-Update), dieses Spiel ist aber {have}, die Old-Gen-Version (ein heruntergestuftes Spiel?). Der Mod ist für diesen Start aus. Aktualisiere Fallout 4 in Steam, mit F4SE und der Address-Library-Datei für {need}, oder entferne F4Multiplayer.

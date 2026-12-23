@@ -1554,7 +1554,7 @@ namespace Session
 		std::optional<std::string> listedAs;  // the game we host is to be listed, under this name (SetListed)
 
 		// What the list shows of our game, kept up to date; nothing unless the server asks about strangers, nor while the session
-		// is locked. The story's progress isn't told yet: it says the start.
+		// is locked.
 		void ShowListing(Clock::time_point now)
 		{
 			if (!hostedServer || !listedAs || !hostedServer->Listed() || (hostInfo && hostInfo->locked)) {
@@ -1572,6 +1572,7 @@ namespace Session
 			listing.players = static_cast<std::uint32_t>(hostedServer->PlayersIn());
 			listing.maxPlayers = static_cast<std::uint32_t>(settings.maxPlayers);
 			listing.version = *VersionCheck::Parse(VersionCheck::OWN);
+			listing.story = Story::Progress();
 			listing.mods = std::ranges::any_of(plugins, [](const std::string& a_name) { return !StageAuthority::IsOfficialFile(a_name); });
 			listing.password = hostInfo ? hostInfo->password : !settings.password.empty();
 			Steam::SetListing(SessionListing::Write(listing, listedFormat));
@@ -1599,7 +1600,7 @@ namespace Session
 			}
 			const auto address = SteamTransport::FormatAddress(*target);
 			if (address != serverAddress) {
-				Notify("session.joining_friend");
+				Notify(Steam::IsFriendsGame(*target) ? "session.joining_friend" : "session.joining_listed");
 				SwitchServer(address);
 			}
 		}
@@ -1739,6 +1740,7 @@ namespace Session
 		// With Steam, friends never connect over UDP, so only our own game may (no firewall prompt).
 		options.udpLoopbackOnly = steamMode;
 		options.hostIdentity = Identity::Get();  // our Hello says this: the server knows our connection as the host's
+		options.strangersBuild = settings.strangersBuild;
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
@@ -1785,6 +1787,15 @@ namespace Session
 				Notify("session.direct_failed");
 			} else if (settings.password.empty()) {
 				REX::WARN("Session: joins by address are open without a password");
+			}
+		}
+		// bListGame: anyone can find it from the start, and the host hears so each time.
+		if (settings.listGame) {
+			if (const auto error = SetListed(true, settings.listName); !error.empty()) {
+				REX::WARN("Session: not listed: {}", error);
+				Notify("session.list_failed");
+			} else {
+				Notify("session.listed");
 			}
 		}
 		// Connect to our own server, leaving whatever we were joining (started from the menu mid-game).
@@ -1875,6 +1886,14 @@ namespace Session
 		return {};
 	}
 
+	void SetListedName(std::string a_name)
+	{
+		if (listedAs) {
+			listedAs = std::move(a_name);
+			nextListing = {};
+		}
+	}
+
 	void Leave()
 	{
 		if (hostedServer) {
@@ -1956,6 +1975,7 @@ namespace Session
 		status.hosting = hostedServer && hostedServer->Running();
 		status.steam = steamMode;
 		status.direct = status.hosting && (!steamMode || hostedServer->DirectOpen());
+		status.listed = status.hosting && listedAs.has_value();
 		status.address = serverAddress;
 		if (status.link == Status::Link::kConnecting && refusals.Last().empty()) {
 			status.failure = lastFailure == ClientConnection::Failure::kResolve ? Status::Failure::kBadName :

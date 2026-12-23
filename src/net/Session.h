@@ -59,9 +59,11 @@ namespace Session
 	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
 	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
 	// The game we host is listed for anyone to find (a_name: the session's name in the list, "" = the usual one), or no longer.
-	// Strangers are asked about from then on until hosting stops. Never kept past this hosting. a_testWord: a test listing, which
+	// Strangers are asked about from then on until hosting stops. Never kept past this hosting (bListGame lists the next again). a_testWord: a test listing, which
 	// only a search with that word finds (SessionListing::FormatOf). Returns "" or why not.
 	[[nodiscard]] std::string SetListed(bool a_on, std::string a_name = {}, std::string_view a_testWord = {});
+	// Another name for the game while it is listed (as it would be, from SetListed); nothing else changes.
+	void SetListedName(std::string a_name);
 	// Leaves the session we joined (and its Steam lobby) and stops reconnecting.
 	void Leave();
 	// Dev only (`net drop`): as the link to the server dropping: the session ends here and the connection is tried again
@@ -93,6 +95,7 @@ namespace Session
 		bool          hosting = false;
 		bool          steam = false;  // friends come through Steam (invites, Join Game)
 		bool          direct = false;  // hosting, and the UDP port is open to others (joins by address)
+		bool          listed = false;  // hosting, and listed for anyone to find (SetListed)
 		std::string   address;        // the server we're set to reach ("" = none)
 		std::string   rejectReason;   // why the last join was refused ("" = it wasn't)
 		bool          retrySoon = false;    // the next try comes in a few seconds (the host isn't in yet), not in a minute

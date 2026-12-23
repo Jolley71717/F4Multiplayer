@@ -114,7 +114,7 @@ English game has no font for them and shows boxes instead (a friend's name writt
 
 Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Traffic goes through Steam's relays,
 so nobody sees anyone's IP address. Only Steam friends of the host (or players the host invites)
-can join. Optionally set the same `sPassword` for everyone.
+can join, unless the host lists the game for anyone to find (see [Find a game](#find-a-game)). Optionally set the same `sPassword` for everyone.
 
 Without Steam, the host's game hosts on a UDP port instead and friends join by its address: see [Playing without Steam](#playing-without-steam).
 
@@ -147,12 +147,12 @@ you pick another.
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
   (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
-  `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
+  `bShareGuestBuilds`, `bStrangersBuild`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
 - *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
-  clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
+  clears it; *Host controls* sets `bDirectJoin`, `sAllowedAddresses` and `sListName`.
 
-Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
+Only in the ini: `bListGame` (see [Find a game](#find-a-game)), `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
 `iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
@@ -203,6 +203,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   them when their mods differ from the host's.
 - `bSaveSession` (true): the host's game keeps the shared world on disk and carries on with it next time that
   character hosts. Guests see no difference, but a guest who joins later catches up on what is kept.
+- `bListGame` (false), `sListName` (empty) and `bStrangersBuild` (false): see [Find a game](#find-a-game).
 - `bShareGuestBuilds` (false): off, what a guest built in their own save before joining does not come into the host's
   world: only building done during the session is shared. On, a guest's earlier settlement building comes into the
   host's world too. Two saves with different building at the same settlement then show both.
@@ -394,6 +395,23 @@ banned player by a short alias (`~3fa2c1`). Deleting the file lifts every ban. O
 any of this: the server refuses the commands from anyone else.
 
 *Allowed addresses* shows how many addresses may join by address ("every address" when there is no list), and opens a page that lists them masked (*Show the addresses (hold)* shows them whole), adds one (*Add an address*, typed like `203.0.113.7` or a range like `198.51.100.0/24`), takes one off when you choose it, and turns the list off. The first address you add turns the list on: from then on only the addresses on it, this PC and Steam friends can join, and anyone else is dropped as they connect, before the password or your OK. It is saved to `sAllowedAddresses` and holds for the next connection at once; players already in stay.
+
+### Find a game
+
+A host can let anyone find their game: F1, *Host controls*, *Anyone can find this game*. It is off until you turn it on, and it ends
+when you stop hosting. Read the two pages the menu shows first:
+
+- Nobody gets in until you choose *Let in* under *Waiting to join*. Your Steam friends join as before.
+- The list shows the name you pick (`sListName`, "Fallout 4 session" without one), how many play, the mod's version, how far your
+  main story is, and whether there are other mods or a password. It doesn't name you. But whoever asks to join can see the Steam
+  account of everyone in the game's Steam lobby before you are asked: yours, and those of friends who joined through it.
+- Whoever you let in plays like a friend: they can take loot, also from containers and what others put in chests, shoot anyone,
+  settlers too, and use switches and terminals. They can't build or use shared storage, unless you turn on `bStrangersBuild`
+  (*Settings*, *Session options*, *Loot and settlements*). Save your game first.
+- `bListGame = true` in the ini lists every session you host from its start, without asking again.
+
+To join one: F1, *Join a friend*, *Find a game*. Choose a game and *Ask to join*. Everyone in its lobby can then see your Steam
+account, even if the host turns you away. Save your game before you join: what happens there changes your own save too.
 
 ### Joining by address (without Steam friends, on a LAN or over a VPN)
 
