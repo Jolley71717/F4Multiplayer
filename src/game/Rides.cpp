@@ -14,6 +14,7 @@
 #include <chrono>
 #include <format>
 #include <map>
+#include <mutex>
 #include <ranges>
 
 namespace Rides
@@ -500,6 +501,17 @@ namespace Rides
 			return holds;
 		}
 
+		// Whether the mission's plugin is a mod's, so that all its quests are one story.
+		bool OwnPlugin(std::uint32_t a_mission)
+		{
+			const auto mission = RE::TESForm::GetFormByID(a_mission);
+			const auto file = mission ? mission->GetFile(0) : nullptr;
+			return file && !Official::IsOfficialFile(file);
+		}
+
+		std::mutex                        leavingLock;  // scripts ask on the VM's threads
+		std::optional<RideRules::Leaving> leaving;
+
 		// The bird a player sits in, or is getting into. None from when they begin to get off.
 		RE::NiPointer<RE::TESObjectREFR> BirdOf(const RE::Actor* a_player)
 		{
@@ -571,20 +583,52 @@ namespace Rides
 		if (!RideRules::InTheAir(flight)) {
 			return false;
 		}
-		const auto mission = RE::TESForm::GetFormByID(a_mission);
-		const auto file = mission ? mission->GetFile(0) : nullptr;
-		return RideRules::OthersFlight(flight, HoldsOf(bird), a_mission, file && !Official::IsOfficialFile(file));
+		return RideRules::OthersFlight(flight, HoldsOf(bird), a_mission, OwnPlugin(a_mission));
 	}
 
 	bool GetOurPlayerOff()
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
-		if (!player || !player->currentProcess || OwnRide(player).seat == Seat::kNone) {
+		// By the interaction, which the engine goes by too: it is there from the way in to the end of the way out.
+		const auto mount = player && player->currentProcess ? player->GetMountHandle().get() : nullptr;
+		if (!mount || !IsMount(mount.get())) {
 			return false;
 		}
-		REX::INFO("Rides: our player is taken out of {:08X} for a move", ownVehicle);
+		REX::INFO("Rides: our player is taken out of {:08X} for a move", mount->GetFormID());
 		player->StopInteractingQuick(true, true, true);
 		return true;
+	}
+
+	void ScriptMoves(std::uint32_t a_mission, bool a_friends)
+	{
+		const auto            player = RE::PlayerCharacter::GetSingleton();
+		const auto            bird = player ? player->GetMountHandle().get_handle() : 0u;
+		const std::lock_guard l{ leavingLock };
+		leaving = RideRules::Leaving{ .bird = bird, .mission = a_mission, .friends = a_friends };
+	}
+
+	void WeTravel()
+	{
+		const std::lock_guard l{ leavingLock };
+		leaving = RideRules::Leaving{ .toFriend = true };
+	}
+
+	void BeforeTravel()
+	{
+		std::optional<RideRules::Leaving> now;
+		{
+			const std::lock_guard l{ leavingLock };
+			now = std::exchange(leaving, std::nullopt);
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!now || !player) {
+			return;
+		}
+		auto       handle = player->GetMountHandle();
+		const auto bird = handle.get();
+		if (bird && IsMount(bird.get()) && RideRules::GetsOff(*now, handle.get_handle(), HoldsOf(bird.get()), OwnPlugin(now->mission))) {
+			GetOurPlayerOff();
+		}
 	}
 
 	void Set(const Protocol::Ride& a_ride)
@@ -756,6 +800,8 @@ namespace Rides
 		outgoing.clear();
 		told.reset();
 		ownVehicle = 0;
+		const std::lock_guard l{ leavingLock };
+		leaving.reset();
 	}
 
 	std::string Describe()

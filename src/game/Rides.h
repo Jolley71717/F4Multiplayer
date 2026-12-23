@@ -28,6 +28,13 @@ namespace Rides
 	// Our player gets off the bird they ride, at once, for a move by SetPosition. True if they rode one.
 	bool GetOurPlayerOff();
 
+	// The engine's own travel leaves a rider in the seat, wherever it takes them (RideRules::Leaving). So these say ahead that one is
+	// asked for, by a shared mission's script (any thread, before the script's call) or by us to go to a friend, and BeforeTravel, on
+	// the main thread right before the engine makes it, has our player get off.
+	void ScriptMoves(std::uint32_t a_mission, bool a_friends);
+	void WeTravel();
+	void BeforeTravel();
+
 	// What a friend rides now (kPlayerRide), and a friend who left.
 	void Set(const Protocol::Ride& a_ride);
 	void Left(std::uint32_t a_player);

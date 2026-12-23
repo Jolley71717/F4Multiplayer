@@ -6,6 +6,7 @@
 #include "StoryPlanner.h"
 #include "game/OverRows.h"
 #include "StoryWire.h"
+#include "game/RideRules.h"
 #include "game/StoryRules.h"
 
 #include <filesystem>
@@ -848,6 +849,25 @@ TEST("story move: a doer who is put in a vertibird lands where they get off, not
 	const auto landed = own.Poll(dock, true, false, T0 + 242s);
 	REQUIRE(landed);
 	CHECK(landed->step == StoryStep::kLanded && landed->x == dock.x);
+}
+
+TEST("story move: a doer whose mission has them board as it moves them hasn't landed on the way into the seat")
+{
+	// The rig: the call, the bird 0.1 s later, in the seat only more than 2 s after that. interactingState: 1 getting in, 2 in it, 3 getting out.
+	const Own::Place home{ 0, 0x3C }, spot{ 0, 0x3C, 900.0f };
+	Own              own;
+	REQUIRE(own.Called(0x800, 0x809, home, T0, T0));
+	for (auto at = 100ms; at < 60s; at += 100ms) {
+		const std::uint32_t interacting = at < 5s ? 1 : at < 58s ? 2 : 3;
+		CHECK(!own.Poll(spot, !RideRules::Carries(interacting, true), false, T0 + at));
+	}
+	CHECK(!RideRules::Carries(0, true));   // out of it
+	CHECK(!RideRules::Carries(2, false));  // a chair
+	CHECK(!own.Poll(spot, true, false, T0 + 60s));
+	const auto landed = own.Poll(spot, true, false, T0 + 62s);
+	REQUIRE(landed);
+	CHECK(landed->step == StoryStep::kLanded);
+	CHECK(SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp")).contains("RideRules::Carries("));
 }
 
 TEST("story rules: a seat holds a move for half a minute, then the mission's move takes the player out of it")

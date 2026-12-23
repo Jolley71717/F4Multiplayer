@@ -5222,9 +5222,14 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
 - **Drawn once seated.** The first frame after a seating can still have the stand-in where it was before, 214 units off in a bird
   in flight. It is drawn from the frame it is on its seat, or after 30 frames, and measured from then on (`RideRules::Settle`).
   The engine draws whatever it takes into the sky cell (+4E9370, ID 2200620), the seating included, so it is hidden after the seating too.
-- **A mission's move.** Our own player, brought to a friend within the loaded cells by a shared mission, is put there by SetPosition,
-  which leaves a rider's controller on (+C60B50, ID 2229706). So they get off first, as the engine's own travel has them do (+D56330,
-  ID 2232905). A player a mission put on a bird counts as landed where they get off, not where the bird was. How friends' stand-ins sit holds
+- **A mission's move.** No move of the engine's takes a rider off. SetPosition leaves the seat's controller on (+C60B50, ID 2229706). The
+  queued travel behind a script's MoveTo, a coc and a cow ends any other sitting, but asks first whether the player has a mount and
+  leaves that one be (+D56330, ID 2232905, by +46E690, ID 2198759), since a flight goes through cells. The friend then stood in the new
+  cell still seated in a bird of the old one. So a script's call notes the bird its player rides, our own move to a friend notes that it
+  is one, and right before the engine makes the travel (`LoadStart::BeforeMove`) they get off (`RideRules::GetsOff`). A bird of the
+  mission's own is left to its script, and one boarded after the call is where the script wants them.
+  A player a mission put on a bird counts as landed where they get off, not where the bird was. They are carried from the way into the
+  seat on (`RideRules::Carries`), which takes more than 2 s, not only once they sit. How friends' stand-ins sit holds
   up no move.
 - **Never out of a flight.** The move waits while our player is in the air in a bird that another quest flies, with no time limit
   (`RideRules::OthersFlight`), and they are told once that they join when they get off. In the air is the engine's own test (+CA2CB0, ID 2230349:

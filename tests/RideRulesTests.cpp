@@ -1,4 +1,5 @@
 #include "Test.h"
+#include "SourceTree.h"
 #include "game/ArmorFrames.h"
 #include "game/RideRules.h"
 #include "game/SpawnBook.h"
@@ -157,6 +158,45 @@ TEST("ride rules: a mission's move waits while our player is in the air on anoth
 	}
 	CHECK(!OthersFlight(Flight{ .aboard = true, .gone = true, .fly = 2 }, std::vector{ steel }, MISSION, true));
 	CHECK(!OthersFlight(Flight{ .fly = 2 }, std::vector{ steel }, MISSION, true));
+}
+
+TEST("ride rules: a travel has our player off the bird they rode as it was asked for, but not off the mission's own or one boarded since")
+{
+	constexpr std::uint32_t MISSION = 0x07000800, HELPER = 0x07000900, BIRD = 0x1234, NEXT = 0x5678;
+	const auto              held = [](std::uint32_t a_quest) { return std::vector{ AliasHold{ .quest = a_quest, .fill = QuestActors::FILL_CREATED, .running = true } }; };
+	const std::vector<AliasHold> nobodys;
+	const Leaving                friends{ .bird = BIRD, .mission = MISSION, .friends = true };
+	// What the rig had: a friend in a bird of no quest, and a stage's own script moving them to another cell.
+	CHECK(GetsOff(friends, BIRD, nobodys, true));
+	CHECK(GetsOff(friends, BIRD, held(SHADOW_OF_STEEL), true));
+	CHECK(!GetsOff(friends, BIRD, held(MISSION), true));
+	CHECK(!GetsOff(friends, BIRD, held(HELPER), true));
+	CHECK(GetsOff(friends, BIRD, held(HELPER), false));  // the game's own files hold many stories
+	// The script had them board after its move, whether the travel was made by then or not.
+	CHECK(!GetsOff(friends, NEXT, nobodys, true));
+	CHECK(!GetsOff(Leaving{ .mission = MISSION, .friends = true }, NEXT, nobodys, true));
+	CHECK(!GetsOff(friends, 0, nobodys, true));
+	// Their own mission: a bird no quest can be named for may be its script's.
+	const Leaving own{ .bird = BIRD, .mission = MISSION };
+	CHECK(!GetsOff(own, BIRD, nobodys, true));
+	CHECK(GetsOff(own, BIRD, held(SHADOW_OF_STEEL), true));
+	// Our own move to a friend, by the key or after a scene's landing: off any, the mission's too.
+	CHECK(GetsOff(Leaving{ .toFriend = true }, BIRD, held(MISSION), true));
+	CHECK(!GetsOff(Leaving{ .toFriend = true }, 0, nobodys, true));
+}
+
+TEST("ride rules: every travel of a mission's script and of ours to a friend is said ahead, and seen to before the engine makes it")
+{
+	const auto code = [](const char* a_file) { return SourceTree::CodeOnly(SourceTree::Read(a_file)); };
+	const auto natives = code("src/game/StoryNatives.cpp"), party = code("src/game/Party.cpp"), start = code("src/game/LoadStart.cpp");
+	CHECK(natives.contains("Rides::ScriptMoves(caller.quest, friends);"));
+	std::size_t said = 0;
+	for (auto at = party.find("Rides::WeTravel();"); at != std::string::npos; at = party.find("Rides::WeTravel();", at + 1)) {
+		++said;
+	}
+	CHECK(said == 2);  // the coc and the cow
+	const auto off = start.find("Rides::BeforeTravel();");
+	CHECK(off != std::string::npos && off < start.find("sender.Frame(queued)"));
 }
 
 TEST("ride rules: together in the bird our player rides, else in their own, else in ours while it stands at the same pad")

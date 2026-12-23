@@ -10,6 +10,7 @@
 # the engine's own activation (dev `activate`), the mission's moves are begun by a stage or a function of the test quest, and
 # Shadow of Steel is set to its quickstart in both games, which changes that quest for good, in throwaway saves only. What the
 # steps go by is what the two games show after it. The last bird is left with a real press of E, if the friend still sits in it.
+# Each step first has both players out of any bird by the dev channel, waits till a move left over is made, and stops if one still waits.
 # After each move the friend is asked for: no seat, the controls, a look round with the pad's stick that turns them, a walk.
 # Not covered: how it looks (a person at the rig looks at the friend as they leave the seat), the friend's bird shot down in mid-air
 # with a move waiting (Shadow of Steel's can't die) and a load there (after a load they catch up, with the move left out).
@@ -44,6 +45,15 @@ wait 5
 
 # ---- 1. a short way, within the loaded cells ------------------------------------------------------------------------------------------
 step short
+dc vm rideseat 00000014 out -- set-up: a clean start, whatever the step before left
+dc host rideseat 00000014 out
+dc vm dialogue reset scene
+wait 15
+need host 'net status' 'rides: ours=00000000 '
+need vm 'net status' 'rides: ours=00000000 '
+need host paused ' sit=0 '
+need vm paused ' sit=0 '
+need vm 'stages $VSTORY' ' waiting=none' -- and no move of the mission still waits
 coc host SanctuaryExt
 coc vm SanctuaryExt
 wait 5
@@ -83,6 +93,15 @@ expect vm none 'waits: .*once you get off the vertibird' -- that wait is for ano
 
 # ---- 2. to another cell -----------------------------------------------------------------------------------------------------------------
 step cell
+dc vm rideseat 00000014 out -- set-up: a clean start, whatever the step before left
+dc host rideseat 00000014 out
+dc vm dialogue reset scene
+wait 15
+need host 'net status' 'rides: ours=00000000 '
+need vm 'net status' 'rides: ours=00000000 '
+need host paused ' sit=0 '
+need vm paused ' sit=0 '
+need vm 'stages $VSTORY' ' waiting=none' -- and no move of the mission still waits
 coc host SanctuaryExt
 coc vm SanctuaryExt
 wait 5
@@ -93,7 +112,9 @@ waitfor vm 'Rides: we ride $B2 at p-Attach' 25
 wait 3
 dc host console setstage F4MPTestStory 21 -- the mission moves the host to Vault 81
 waitfor vm 'waits: .*get up to join them' 25
-wait 60
+waitfor vm 'Rides: our player is taken out of $B2 for a move' 90 -- by the stage's own script, right before it takes them there
+waitfor vm 'Rides: we ride nothing now' 60
+wait 10
 need host status 'cell=0002A728'
 dc vm status
 expect reply 'cell=0002A728' -- the friend is in Vault 81 too
@@ -111,6 +132,15 @@ dc vm pad unplug
 
 # ---- 3. the mission puts the host on a bird -----------------------------------------------------------------------------------------------
 step boarding
+dc vm rideseat 00000014 out -- set-up: a clean start, whatever the step before left
+dc host rideseat 00000014 out
+dc vm dialogue reset scene
+wait 15
+need host 'net status' 'rides: ours=00000000 '
+need vm 'net status' 'rides: ours=00000000 '
+need host paused ' sit=0 '
+need vm paused ' sit=0 '
+need vm 'stages $VSTORY' ' waiting=none' -- and no move of the mission still waits
 coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
@@ -139,6 +169,15 @@ expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- and stands beside the host
 
 # ---- 4. the friend is in mid-flight for another quest --------------------------------------------------------------------------------------
 step flight
+dc vm rideseat 00000014 out -- set-up: a clean start, whatever the step before left
+dc host rideseat 00000014 out
+dc vm dialogue reset scene
+wait 15
+need host 'net status' 'rides: ours=00000000 '
+need vm 'net status' 'rides: ours=00000000 '
+need host paused ' sit=0 '
+need vm paused ' sit=0 '
+need vm 'stages $VSTORY' ' waiting=none' -- and no move of the mission still waits
 coc host SanctuaryExt
 coc vm SanctuaryExt
 wait 5

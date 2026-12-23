@@ -3659,6 +3659,9 @@ namespace DevCommands
 			if (args.size() == 1 || args[1] == "reset") {
 				return Rides::DescribeRider(rider, args.size() > 1);
 			}
+			if (args[1] == "out" && rider == RE::PlayerCharacter::GetSingleton()) {  // set-up: off at once, as before a move
+				return std::format("off={}", Rides::GetOurPlayerOff());
+			}
 			if (!Puppets::IsRegistered(rider)) {
 				return "error: only a puppet";
 			}

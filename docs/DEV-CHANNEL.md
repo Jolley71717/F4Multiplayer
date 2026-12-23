@@ -13,6 +13,7 @@ game's own code can:
 
 - **Move the player:** `setpos 14 x y z` teleports the character, and `console coc SanctuaryExt`
   loads a cell.
+- `rideseat 00000014 out` takes our own player out of a vertibird at once.
 - `rideseat <rider> <bird> <seat> [engine|fixed]` puts a friend's stand-in (or another puppet) in a vertibird's seat (gunner,
   pilot, copilot, passenger, slot1, slot2) as Rides does. With one reference it says where the rider sits by the engine and how
   far it was drawn from its seat over every frame (mean, worst, frames over a unit off). `reset` starts that count again and

@@ -149,6 +149,41 @@ namespace RideRules
 		return a_flight.aboard && !a_flight.gone && a_flight.fly != NONE && a_flight.fly != PERCHED;
 	}
 
+	// Whether an actor is carried: it has a mount, and is getting in, in the seat or getting out of it (ActorState::interactingState 1, 2 and
+	// 3, which +CB12B0, ID 2230495, sets from the sit states). The engine's IsPlayerRiding asks for 2 alone (+CA2D20, ID 2230350), and
+	// a player is on the way into a vertibird's seat for more than 2 s.
+	constexpr bool Carries(std::uint32_t a_interacting, bool a_mount) { return a_mount && a_interacting != 0; }
+
+	// Whether the bird is the mission's: any alias of its quest holds it, or of another quest of its plugin when that isn't one of
+	// the game's own files.
+	template <class Range>
+	bool IsMissions(const Range& a_holds, std::uint32_t a_mission, bool a_ownPlugin)
+	{
+		return std::ranges::any_of(a_holds, [&](const AliasHold& a_hold) { return a_hold.quest == a_mission || (a_ownPlugin && FormIds::SamePlugin(a_hold.quest, a_mission)); });
+	}
+
+	// A move of our player the engine is to make by its own travel, asked for while they rode. The travel takes a player out of a chair
+	// but leaves one with a mount on it (+D56330, ID 2232905, asks +46E690, ID 2198759, before +CDBFA0, ID 2231227).
+	struct Leaving
+	{
+		std::uint32_t bird = 0;         // the handle of the bird they rode as it was asked for, 0 none
+		std::uint32_t mission = 0;      // whose script asked
+		bool          friends = false;  // it runs here for a friend's stage or scene
+		bool          toFriend = false; // our own move to a friend: off whatever it is
+	};
+
+	// Whether they get off before it. Never off a bird they boarded after the script's call: it put them there. Nor off the
+	// mission's own, whose script brings it along or has them get off itself, as in the game of whoever did it. In their own mission a
+	// bird no quest can be named for may be its script's too, so that one is left alone unless the move is a friend's.
+	template <class Range>
+	bool GetsOff(const Leaving& a_leaving, std::uint32_t a_bird, const Range& a_holds, bool a_ownPlugin)
+	{
+		if (a_bird == 0) {
+			return false;
+		}
+		return a_leaving.toFriend || (a_leaving.bird == a_bird && !IsMissions(a_holds, a_leaving.mission, a_ownPlugin) && (a_leaving.friends || PickAlias(a_holds)));
+	}
+
 	// Whether our player is on another quest's flight than a_mission's, which holds that mission's move until they are off it.
 	// a_holds: every alias that holds the bird. a_ownPlugin: the mission's plugin isn't one of the game's own files, so its quests are
 	// one story. The mission's own flight never holds its move, whatever kind of alias has the bird: the move may be what ends it.
@@ -156,9 +191,7 @@ namespace RideRules
 	template <class Range>
 	bool OthersFlight(const Flight& a_flight, const Range& a_holds, std::uint32_t a_mission, bool a_ownPlugin)
 	{
-		return InTheAir(a_flight) && PickAlias(a_holds) && std::ranges::none_of(a_holds, [&](const AliasHold& a_hold) {
-			return a_hold.quest == a_mission || (a_ownPlugin && FormIds::SamePlugin(a_hold.quest, a_mission));
-		});
+		return InTheAir(a_flight) && PickAlias(a_holds) && !IsMissions(a_holds, a_mission, a_ownPlugin);
 	}
 
 	// A bird of ours that may be the one they ride.
