@@ -1868,3 +1868,43 @@ TEST("shared workshop: the host's answer is for the piece it was asked for, not 
 	pending.handle = 0;
 	CHECK(StillThat(pending, 0x00200007, false));  // not known: by its ID, as before
 }
+
+TEST("shared workshop: a friend's scrap or store of a scripted piece no workbench has is asked of the host, as a linked one's is")
+{
+	WorldPiece dogHouse;
+	dogHouse.plugin = true;
+	dogHouse.handsOver = true;
+	dogHouse.hostRuns = true;
+	dogHouse.editAllowed = true;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kEngine);  // no script, or one the host wouldn't take in: junk, as before
+	dogHouse.loose = true;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kAsk);
+	dogHouse.pending = true;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kRefusePending);
+	dogHouse.pending = false;
+	dogHouse.editAllowed = false;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kRefuseEditOff);
+	dogHouse.editAllowed = true;
+	dogHouse.hostRuns = false;  // a settlement of the friend's own world
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kEngine);
+	// The host's scrap of it, reported, takes it out for the friend.
+	CHECK(OnWorldScrapped(true, UnlinkedPiece::Link::kNone, true, false, true) == WorldScrapped::kTakeOut);
+}
+
+TEST("shared workshop: two friends who scrap the same scripted loose piece get one scrap, and a refusal leaves it standing")
+{
+	Facts facts;
+	facts.benchKnown = facts.benchLoaded = facts.benchOpened = facts.hostOwned = facts.editAllowed = true;
+	facts.targetKnown = facts.targetAtBench = facts.targetScrappable = facts.targetLoaded = true;
+	CHECK(!Refusal(Op::kScrap, facts));  // the first: the host's engine scraps it, its materials into the workbench
+	facts.targetKnown = false;           // which leaves it switched off, so the second is refused and yields nothing
+	const auto second = Refusal(Op::kScrap, facts);
+	REQUIRE(second);
+	CHECK(*second == Why::kNoSuchPiece);
+	for (const auto op : { Op::kScrap, Op::kStore }) {
+		for (const auto why : { Why::kNoSuchPiece, Why::kNotAllowed, Why::kPieceBusy, Why::kFailed, Why::kNoAnswer }) {
+			CHECK(Judge(op, why).outcome == Outcome::kNothing);  // nothing is done to the friend's own
+			CHECK(Judge(op, why).notice != nullptr);
+		}
+	}
+}

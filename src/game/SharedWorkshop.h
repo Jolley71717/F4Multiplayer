@@ -790,6 +790,7 @@ namespace SharedWorkshop
 	{
 		bool plugin = false;       // a reference a plugin places (Protocol::IsShareableRef), and no actor
 		bool linked = false;       // linked to a settlement's workbench as one of its workshop items
+		bool loose = false;        // ...or linked to none, with a script on it, and one the host's game takes in (UnlinkedPiece.h)
 		bool handsOver = false;    // the rule hands requests to a host's game (HandsOver, a host in the session)
 		bool hostRuns = false;     // that settlement is known to be run by the host's game (SettlerRequests::HostRuns)
 		bool editAllowed = false;  // the host's bSharedWorkshopEdit
@@ -806,10 +807,12 @@ namespace SharedWorkshop
 		kRefusePending,  // asked already: refused with a notice until the answer comes
 	};
 
-	// What the confirmation's Yes does with a reference OnScrapAccept left to the engine (neither gone nor a copy).
+	// What the confirmation's Yes does with a reference OnScrapAccept left to the engine (neither gone nor a copy). A loose piece
+	// with a script (the dog house) is asked too: scrapped here, the host's game would leave it standing (OnWorldScrapped), as
+	// only its own engine's scrap tells the scripts. Loose junk without one is the engine's, and goes everywhere by its report.
 	[[nodiscard]] constexpr WorldAccept OnWorldAccept(const WorldPiece& a_piece)
 	{
-		if (!a_piece.plugin || !a_piece.linked || !a_piece.handsOver || !a_piece.hostRuns) {
+		if (!a_piece.plugin || !(a_piece.linked || a_piece.loose) || !a_piece.handsOver || !a_piece.hostRuns) {
 			return WorldAccept::kEngine;
 		}
 		if (!a_piece.editAllowed) {

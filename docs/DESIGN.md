@@ -8059,8 +8059,9 @@ passes what a scrap of junk passes: the same object, no actor, no quest's alias,
 build area, and the engine's scrap test. That holds for a friend's or the host's move (`OwnPiece`, `LinkOwn`), and for a scrap
 or store a friend asks of the host (`LooseTarget`), so a save where it went wrong before comes right. One linked to another
 workbench is refused, and one whose build area isn't loaded waits. The host's scrap of a loose piece with a script on it (the
-dog house) takes it out in the friend's game too; a friend's scrap of a scripted one that nobody has moved is still left
-standing in the host's. Refused moves are logged with the reason (the first 16); status: `ownLinked`. Not tried in a game yet.
+dog house) takes it out in the friend's game too; a friend's scrap or store of one is asked of the host, as for a linked
+piece (`WorldPiece::loose`), so the host's engine tells its scripts. Refused moves are logged with the reason (the first
+16); status: `ownLinked`. Not tried in a game yet.
 
 **A move.** A friend's move of the host's piece is a fifth request (`WorkshopRequestOp::kMove`, protocol 72): its `target` the
 host's piece as a scrap's, its position and rotation where the friend put its copy down. The host's engine moves the real piece

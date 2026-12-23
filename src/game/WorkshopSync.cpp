@@ -6652,6 +6652,7 @@ namespace WorkshopSync
 
 		// Defined with the host's settlements below.
 		bool HostRunsBench(std::uint32_t a_bench);
+		UnlinkedPiece::Take LooseTarget(RE::TESObjectREFR& a_target, RE::TESObjectREFR* a_bench);
 
 		// What the reference is to that rule, as it is now, and the workbench it is linked to (0: none). The main thread.
 		SharedWorkshop::WorldPiece WorldPieceOf(RE::TESObjectREFR& a_ref, std::uint32_t& a_bench)
@@ -6664,9 +6665,14 @@ namespace WorkshopSync
 			if (!piece.plugin) {
 				return piece;
 			}
-			const auto bench = BenchOf(a_ref);
+			auto bench = BenchOf(a_ref);
 			piece.linked = bench && bench != &a_ref && IsWorkbenchAnchor(bench);
-			if (!piece.linked) {
+			if (!bench && HasScripts(&a_ref)) {
+				// Linked to none, with a script: the workbench workshop mode is open at, if the host's game would take it in there.
+				bench = SaveGuard::LookUp<RE::TESObjectREFR>(OpenBench());
+				piece.loose = LooseTarget(a_ref, bench) == UnlinkedPiece::Take::kTakeIn;
+			}
+			if (!piece.linked && !piece.loose) {
 				return piece;
 			}
 			a_bench = bench->GetFormID();
