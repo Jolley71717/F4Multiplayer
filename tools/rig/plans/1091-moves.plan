@@ -46,7 +46,7 @@ expect reply 'cell=00001E5D' -- and the friend
 step far
 coc vm SanctuaryExt
 wait 5
-dc host console setstage F4MPTestStory 98
+dc host console setstage F4MPTestStory 21
 wait 40
 need host status 'cell=0002A728'
 dc vm status
@@ -106,6 +106,9 @@ coc host DmndValentines01
 coc vm SanctuaryExt
 wait 5
 dc vm god off
+until vm status 'god=false' 20 -- the switch is there before the damage
+wait 1
+enduntil
 dc vm console player.damageactorvalue health 9000
 wait 6
 need vm rules 'down=(true|1)' -- the friend is down
@@ -133,17 +136,19 @@ coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
 dc host console cqf F4MPTestStory RunLine
-waitfor host 'StoryShare: our move [0-9]+ of ' 20
-wait 40
-need host status 'cell=0002263E'
+wait 20
+need host status 'cell=0002263E' -- the line was spoken, and its script took the host to the Third Rail
+waitfor host 'StoryShare: our move [0-9]+ of ' 5 -- and the mod saw it
+wait 30
 dc vm status
 expect reply 'cell=0002263E'
 
 step alone
+coc vm DmndValentines01
 coc host SanctuaryExt
 wait 20
 dc vm status
-expect reply 'cell=0002263E' -- the console's coc brings nobody along
+expect reply 'cell=00001E47' -- the console's coc brings nobody along
 
 step hostile
 dc vm console setstage F4MPTestStory 50
@@ -186,7 +191,7 @@ expect reply 'cell=00001E47' -- not moved
 dc vm net status
 expect reply 'leftOut=[1-9]' -- the controls, the screen and the move were left out
 expect vm none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
-dc host console setstage F4MPTestStory 21
+dc host console setstage F4MPTestStory 98
 wait 40
 dc vm status
 expect reply 'cell=0002A728' -- and the next live move brings them along
