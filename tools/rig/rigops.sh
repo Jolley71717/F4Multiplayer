@@ -155,7 +155,10 @@ _restart_one() {  # one game again, after dead input
 	local i; for i in $(seq 1 90); do dc "$1" status | grep -q . && break; sleep 2; done
 	rig_autosave_off "$1"   # the game's own autosaves off in the game just started (fails when it never answered)
 }
-ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=joined
+ops_vm_join() {  # the VM joins the host's lobby by Steam; tried twice: Steam sometimes answers one entry with a plain error (response 5)
+	_vm_join_once || { ops_say "asking Steam once more"; sleep 5; _vm_join_once; }
+}
+_vm_join_once() {  # waits for status=joined
 	local lobby i
 	[ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
 	lobby=$(field "$(dc host 'net status')" lobby); [ -n "$lobby" ] || { ops_say "the host's net status has no lobby="; return 1; }

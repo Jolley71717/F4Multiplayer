@@ -9,6 +9,7 @@
 #include "game/SaveGuard.h"
 #include "game/ShotAim.h"
 #include "game/WeaponFire.h"
+#include "game/WorldSync.h"
 
 #include <algorithm>
 #include <array>
@@ -152,6 +153,9 @@ namespace InertShots
 		InertImpact::Flying<MAX_LIVE> flyingTrails{ InertShot::MAX_LIFE };
 		std::atomic<std::uint32_t>    flyingListed{ 0 };   // projectiles put on it
 		std::atomic<std::uint32_t>    flyingEvicted{ 0 };  // ... of those, still flying when a newer one took their slot (they hit again)
+
+		// The guns whose shots pass through our player with friendly fire off (InertImpact::ListsGun, GunPasses): a stand-in's spike, harpoon, syringe or stream.
+		InertImpact::Flying<InertImpact::MAX_GUNS> standInGuns{ InertImpact::GUN_LIFE };
 
 		std::chrono::milliseconds SinceEpoch(Clock::time_point a_at)
 		{
@@ -415,6 +419,10 @@ namespace InertShots
 				// A stand-in's launch of its own record (a flamer's stream, a harpoon: AttackKind::ShotReplay): the engine's,
 				// sent where its friend aimed rather than at whoever the engine has it look at (InertShot::Aims).
 				const auto given = AimByOwner(a_data, actor, shotAim);
+				if (InertImpact::ListsGun(standIn, puppets)) {
+					// Before the engine makes it: a launch can settle a hit before it returns.
+					standInGuns.Add(InertImpact::GunOf(actor->GetHandle().get_handle(), static_cast<const RE::TESBoundObject*>(base)), SinceEpoch(Clock::now()));
+				}
 				const auto result = continuation(a_out, a_data);
 				if (given) {
 					if (ourNote) {
@@ -768,6 +776,7 @@ namespace InertShots
 		std::atomic<bool>          impactsInstalled{ false };
 		std::atomic<std::uint32_t> passedThrough{ 0 };  // impacts of a trail on an actor refused: it flew on through the body
 		std::atomic<std::uint32_t> flyingPassedThrough{ 0 };  // ... of a listed one (InertImpact::Flying), not an inert copy
+		std::atomic<std::uint32_t> gunsPassedThrough{ 0 };    // ... of a stand-in's gun that fires the engine's own record (standInGuns)
 		std::atomic<std::uint32_t> passedLogged{ 0 };
 
 		// Asked on whatever thread the engine updates the projectile on (a job thread, Havok's): only the engine's own answer,
@@ -787,20 +796,23 @@ namespace InertShots
 			// projectile itself, InertImpact::Flying: a neutral launch).
 			const bool copied = trailCopies.Contains(static_cast<const RE::TESBoundObject*>(a_projectile->GetObjectReference()));
 			const bool listed = !copied && flyingTrails.Contains(FlyerOf(a_projectile), SinceEpoch(Clock::now()));
-			if (!InertImpact::Refused(valid, copied || listed, actor)) {
+			const bool ourPlayer = a_collidee == RE::PlayerCharacter::GetSingleton();
+			const bool gun = !copied && !listed && ourPlayer &&
+			                 InertImpact::GunPasses(standInGuns.Contains(InertImpact::GunOf(a_projectile->shooter.get_handle(), a_projectile->GetObjectReference()), SinceEpoch(Clock::now())), ourPlayer, WorldSync::FriendlyFire());
+			if (!InertImpact::Refused(valid, copied || listed || gun, actor)) {
 				return valid;
 			}
-			(listed ? flyingPassedThrough : passedThrough).fetch_add(1, std::memory_order_relaxed);
+			(gun ? gunsPassedThrough : listed ? flyingPassedThrough : passedThrough).fetch_add(1, std::memory_order_relaxed);
 			if (passedLogged.fetch_add(1, std::memory_order_relaxed) < 10) {
 				const auto base = a_projectile->GetObjectReference();
-				REX::INFO("InertShots: {} {:08X} ({} {:08X}) passed through actor {:08X}{} (layer {}): no hit{}", listed ? "stand-in's plain shot" : "inert trail", a_projectile->GetFormID(),
-					listed ? "the engine's record" : "copy", base ? base->GetFormID() : 0, a_collidee->GetFormID(), a_collidee == RE::PlayerCharacter::GetSingleton() ? " (our player)" : "", a_filter & 0x7F,
+				REX::INFO("InertShots: {} {:08X} ({} {:08X}) passed through actor {:08X}{} (layer {}): no hit{}", gun ? "stand-in's own-record shot" : listed ? "stand-in's plain shot" : "inert trail", a_projectile->GetFormID(),
+					gun || listed ? "the engine's record" : "copy", base ? base->GetFormID() : 0, a_collidee->GetFormID(), a_collidee == RE::PlayerCharacter::GetSingleton() ? " (our player)" : "", a_filter & 0x7F,
 					std::this_thread::get_id() == mainThread ? "" : " (off the main thread)");
 			}
 			return false;
 		}
 
-		// Patches the four calls a bullet or a beam reaches IsValidImpact through (InertImpact::SITES), all or none.
+		// Patches the seven calls of IsValidImpact (InertImpact::SITES), all or none.
 		void InstallImpacts()
 		{
 			auto& trampoline = REL::GetTrampoline();
@@ -1158,6 +1170,7 @@ namespace InertShots
 	{
 		ForgetExpected();  // no stand-in of before the load fires after it
 		flyingTrails.Clear();  // the load frees every projectile, the engine's own listed ones too
+		standInGuns.Clear();
 		std::uint32_t handed = 0;
 		for (const auto& shot : TakeLive()) {
 			if (const auto ref = shot.handle.get(); ref && !ref->IsDeleted()) {
@@ -1200,10 +1213,11 @@ namespace InertShots
 			std::scoped_lock l{ liveLock };
 			flying = live.size();
 		}
-		return std::format("inert={}/{} trails={} trailTracers={} inertRefused={} inertCopies={} inertOffMain={} inertLive={} inertEnded={}/{} inertHanded={} inertDropped={} inertRefusedFull={} inertSpawned={} standInsAimed={} trailsDirect={} trailsDirectNone={} trailsDirectRefused={} shotAims={} sentRecords={} sentRecordsLeft={} sentCopies={}/{} sentCopiesFull={} trailPassThrough={} neutralLaunched={} neutralListed={} neutralListFull={} neutralPassThrough={} causedWatched={}", swapped.load(), launches.load(), trails.load(), trailsTraced.load(), refused.load(), made, offMain.load(),
+		return std::format("inert={}/{} trails={} trailTracers={} inertRefused={} inertCopies={} inertOffMain={} inertLive={} inertEnded={}/{} inertHanded={} inertDropped={} inertRefusedFull={} inertSpawned={} standInsAimed={} trailsDirect={} trailsDirectNone={} trailsDirectRefused={} shotAims={} sentRecords={} sentRecordsLeft={} sentCopies={}/{} sentCopiesFull={} trailPassThrough={} neutralLaunched={} neutralListed={} neutralListFull={} neutralPassThrough={} gunsPassThrough={} causedWatched={}", swapped.load(), launches.load(), trails.load(), trailsTraced.load(), refused.load(), made, offMain.load(),
 			flying, endedStale, endedForSave, handedToLoad, dropped, refusedFull.load(), spawnedSwapped.load(), standInsAimed.load(), trailsDirect.load(), trailsDirectNone.load(), directRefused.load(), shotAims.load(), sentRecords.load(), sentRecordsLeft.load(),
 			forSent, InertShot::MAX_SENT_COPIES, sentCopiesFull.load(), impactsInstalled ? std::to_string(passedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"),
 			neutralLaunched.load(std::memory_order_relaxed), flyingListed.load(std::memory_order_relaxed), flyingEvicted.load(std::memory_order_relaxed),
-			impactsInstalled ? std::to_string(flyingPassedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"), causedWatched.load(std::memory_order_relaxed));
+			impactsInstalled ? std::to_string(flyingPassedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"), impactsInstalled ? std::to_string(gunsPassedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"),
+			causedWatched.load(std::memory_order_relaxed));
 	}
 }
