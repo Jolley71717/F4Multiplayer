@@ -3840,3 +3840,23 @@ TEST("stage rules: a goal is closed here only when every objective its stage clo
 	CHECK(!closed(TOUR, 600, { 10, 20 }));  // no goal's stage
 	CHECK(!closed(0x000001, 110, { 10, 20 }));
 }
+
+TEST("stage rules: a quest whose highest stage is no step of it (SIDE_STAGES: the Constitution's 1275, a scavenger leader's death) is as far as its highest step")
+{
+	using namespace StageRules;
+	const auto key = [](const SideStage& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage }; };
+	CHECK(std::ranges::is_sorted(SIDE_STAGES, {}, key));
+	CHECK(std::ranges::adjacent_find(SIDE_STAGES, {}, key) == std::end(SIDE_STAGES));
+
+	const std::uint32_t ms11 = 0x022A02;
+	const auto place = [&](std::uint16_t a_current, std::vector<std::uint16_t> a_done, bool a_running = true, File a_file = File::kFallout4) {
+		return PlaceOf(a_file, ms11, a_running, a_current, a_done);
+	};
+	CHECK(place(1275, { 55, 393, 850, 1275 }) == 850);  // 900, 930, 950 and 960 are still to come
+	CHECK(place(1275, { 1275 }) == 0);
+	CHECK(place(960, { 850, 960 }) == 960);
+	CHECK(place(1300, { 850, 1275, 1300 }) == 1300);  // the scavengers' way through, over
+	CHECK(place(9000, { 850, 1275, 9000 }) == 9000);  // failed
+	CHECK(place(1275, { 850, 1275 }, false) == 1275);  // not running: it ended here
+	CHECK(place(1275, { 850, 1275 }, true, File::kCoast) == 1275);
+}
