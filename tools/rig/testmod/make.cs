@@ -108,7 +108,8 @@ public static class TestMod
         var scene = new W().Z("EDID", "F4MPTestScene").Sub("VMAD", Fragment("F4MPTest:SceneMove", VAULT81).U16(0)).Sub("FNAM", new W().U32(0))
             .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
             .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(1)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0));
-        var topic = new W().Z("EDID", "F4MPTestTopic").Sub("PNAM", new W().F32(50)).Sub("QNAM", new W().U32(STORY)).Sub("DATA", new W().U8(0).U8(0).U16(0)).Sub("SNAM", new W().Tag("CUST")).Sub("TIFC", new W().U32(1));
+        // A scene's topic: the game takes its quest from any other of the player's kind that has no dialogue branch (+674C50, ID 2207835)
+        var topic = new W().Z("EDID", "F4MPTestTopic").Sub("PNAM", new W().F32(50)).Sub("QNAM", new W().U32(STORY)).Sub("DATA", new W().U8(0).U8(2).U16(17)).Sub("SNAM", new W().Tag("SCEN")).Sub("TIFC", new W().U32(1));
         var line = new W().Sub("VMAD", Fragment("F4MPTest:LineMove", THIRD_RAIL)).Sub("ENAM", new W().U32(0)).Sub("PNAM", new W().U32(0))
             .Sub("TRDA", new W().U32(NEUTRAL).U8(1).U8(0).U16(0).U32(0).U32(0xFFFFFFFF).U32(0xFFFFFFFF)).Z("NAM1", "Off we go.").Z("NAM2", "").Z("NAM3", "").Z("NAM4", "").Z("NAM0", "").Sub("INAM", new W().U32(1));
         var body = new W();
