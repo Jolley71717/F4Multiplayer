@@ -2685,9 +2685,9 @@ namespace WorldSync
 				}
 				const bool copy = Spawns::OwnIdOf(local) == 0;
 				// Reported as it began to fall (ReportRuntimeFalling): not again at the end of the fall.
-				const bool reported = spawnFalls.TakeReported(local, now);
-				const auto id = Spawns::OnLocalDeath(local, reported);  // first: a kill made here for a friend's report is forgotten
-				if (reported || id == 0) {
+				const bool fallReported = spawnFalls.TakeReported(local, now);
+				const auto id = Spawns::OnLocalDeath(local, fallReported);  // first: a kill made here for a friend's report is forgotten
+				if (fallReported || id == 0) {
 					continue;
 				}
 				if (copy && !NpcHold::ReportCopyDeath(byOwnersWord, killerNamed)) {
