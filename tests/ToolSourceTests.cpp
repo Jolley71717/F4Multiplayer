@@ -18,21 +18,26 @@
 namespace
 {
 	// Compiles every .cs file under tools, and the C# written in the .ps1 files there (a here-string with a class in it;
-	// rewardscan.ps1's goes on after questscan.cs). Nothing is run or kept. A line "BAD <file>: <what>" for each error, a
-	// line "OK <file>" for each that compiles.
+	// rewardscan.ps1's goes on after questscan.cs). questfacts.cs uses questscan.cs's classes, so it is compiled together with
+	// it, as the test that runs it does. Nothing is run or kept. A line "BAD <file>: <what>" for each error, a line "OK <file>"
+	// for each that compiles.
 	constexpr const char* COMPILE = R"PS(param([string]$Root)
 $ErrorActionPreference = 'Stop'
 $tools = Join-Path $Root 'tools'
 $scan = [IO.File]::ReadAllText((Join-Path $tools 'questscan.cs'))
-function Test-Source([string]$Name, [string]$Text) {
+function Test-Source([string]$Name, [string[]]$Text) {
 	$options = New-Object CodeDom.Compiler.CompilerParameters
 	$options.GenerateInMemory = $true
 	$options.ReferencedAssemblies.AddRange([string[]]@('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll'))
-	$found = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($options, [string[]]@($Text)).Errors | Where-Object { -not $_.IsWarning }
+	$found = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($options, $Text).Errors | Where-Object { -not $_.IsWarning }
 	foreach ($e in $found) { "BAD ${Name}: line $($e.Line): $($e.ErrorNumber) $($e.ErrorText)" }
 	if (-not $found) { "OK $Name" }
 }
-foreach ($file in Get-ChildItem $tools -Recurse -Filter *.cs) { Test-Source $file.Name ([IO.File]::ReadAllText($file.FullName)) }
+foreach ($file in Get-ChildItem $tools -Recurse -Filter *.cs) {
+	$sources = @([IO.File]::ReadAllText($file.FullName))
+	if ($file.Name -eq 'questfacts.cs') { $sources += $scan }
+	Test-Source $file.Name $sources
+}
 foreach ($file in Get-ChildItem $tools -Recurse -Filter *.ps1) {
 	$tokens = $null; $errors = $null
 	$ast = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
