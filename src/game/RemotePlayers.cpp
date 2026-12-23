@@ -4435,13 +4435,15 @@ namespace RemotePlayers
 			}
 			const auto cell = a_actor->GetParentCell();
 			const auto root = a_actor->Get3D();
-			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={} process={} modelState={}", a_actor->GetFormID(),
+			const auto ride = Rides::SeatOf(a_actor);
+			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} ride={:08X} down={} armor={} menu={} process={} modelState={}", a_actor->GetFormID(),
 				a_remote.draw.plain ? " plain" : "", cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? "" : " (not drawn)", root != nullptr, a_facts.culled, a_facts.fade, a_facts.scale,
 				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_facts.away, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
-				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, a_remote.downed, a_remote.inPowerArmor, a_remote.menu, a_actor->currentProcess != nullptr, static_cast<int>(a_actor->modelState));
+				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, ride ? ride->bird : 0, a_remote.downed, a_remote.inPowerArmor, a_remote.menu, a_actor->currentProcess != nullptr, static_cast<int>(a_actor->modelState));
 		}
 
-		// A friend who stands near us (by their newest state, what the compass goes by) and is not shown, whatever the way: said,
+		// A friend who stands near us (by their newest state, what the compass goes by, or by the bird they ride here) and is not
+		// shown, whatever the way: said,
 		// its 3D asked for again, placed again, placed again plain, then left and said (StandInDraw.h). After the stand-ins'
 		// own pass, so that none of its ways out keeps a friend from being looked at.
 		void WatchDrawn(RemotePlayer& a_remote, RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_localCell, bool a_loading, Clock::time_point a_now)
@@ -4450,14 +4452,28 @@ namespace RemotePlayers
 			const auto& snaps = a_remote.states.snapshots;
 			const auto newest = snaps.empty() ? std::nullopt : a_remote.place.Where(std::optional{ snaps.back().state });
 			StandInDraw::Facts facts;
-			if (newest && a_player && a_localCell && !a_loading && SameSpace(*newest, a_localCell)) {
-				const RE::NiPoint3 there{ newest->x, newest->y, newest->z };
+			// Well apart from us (in another space, or farther than APART): what was tried is forgotten (Frame).
+			if (newest && a_player && a_localCell && !a_loading) {
+				const auto spot = [](const RE::NiPoint3& a_at) { return StandInDraw::Spot{ a_at.x, a_at.y, a_at.z }; };
+				StandInDraw::Places places{ .state = { newest->x, newest->y, newest->z }, .us = spot(a_player->data.location), .sameSpace = SameSpace(*newest, a_localCell) };
+				if (const auto seat = Rides::SeatOf(actor)) {
+					places.seat = spot(seat->at);
+				} else if (const auto flight = Rides::SpotInAnother(a_remote.id, { newest->x, newest->y, newest->z })) {
+					places.flight = spot(*flight);
+				}
+				if (actor) {
+					// One on a seat by its 3D, the thing that is drawn: its reference is moved by the bird.
+					const auto root = places.seat ? actor->Get3D() : nullptr;
+					places.body = spot(root ? root->world.translate : actor->data.location);
+				}
+				StandInDraw::Locate(facts, places);
+			}
+			if (facts.located) {
 				// Only while their states still come: one taken, or one that came and was not (StateBuffer's refused), within
 				// STALE_AFTER. A friend whose states have stopped (their own loading screen, their game stopped or gone) is where
 				// they were, as the compass has them, and their stand-in is rightly gone; that is no friend near us.
 				// (Their face on its way, none is placed yet: FACE_GRACE.)
 				const auto heard = (std::max)(a_remote.states.arrived, a_remote.states.refusedAt);
-				facts.away = there.GetDistance(a_player->data.location);
 				facts.wanted = !Rides::Hidden(actor) && facts.away <= StandInDraw::NEAR && a_now - heard <= StateBuffer::STALE_AFTER && (a_remote.face || a_now - a_remote.knownAt >= FACE_GRACE);
 				facts.placed = actor != nullptr;
 				facts.spawnFailed = a_remote.spawnFailed;
@@ -4479,15 +4495,7 @@ namespace RemotePlayers
 					facts.fade = root ? root->fadeAmount : 0.0f;
 					facts.scale = root ? root->local.scale : 0.0f;
 					facts.parts = root ? PartsOn(actor) : 0;
-					facts.off = there.GetDistance(actor->data.location);
 				}
-			}
-			// Well apart from us by their newest state (in another space, or farther than APART): what was tried is forgotten.
-			if (newest && a_player && a_localCell && !a_loading) {
-				const bool sameSpace = SameSpace(*newest, a_localCell);
-				facts.apart = StandInDraw::Apart(sameSpace, RE::NiPoint3{ newest->x, newest->y, newest->z }.GetDistance(a_player->data.location));
-				facts.located = sameSpace;
-				facts.at = { newest->x, newest->y, newest->z };
 			}
 			const auto before = a_remote.draw;
 			const auto then = StandInDraw::Frame(a_remote.draw, facts, a_now);

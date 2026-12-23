@@ -51,6 +51,14 @@ namespace Rides
 	// or in another friend's of the same flight. The games fly one path apart in time, and they are together all the same.
 	[[nodiscard]] std::optional<RE::NiPoint3> SpotInAnother(std::uint32_t a_player, const RE::NiPoint3& a_spot);
 
+	// The seat a stand-in was given, none when it sits in none of ours.
+	struct SeatPlace
+	{
+		std::uint32_t bird = 0;
+		RE::NiPoint3  at;
+	};
+	[[nodiscard]] std::optional<SeatPlace> SeatOf(const RE::Actor* a_standIn);
+
 	// A stand-in kept from being drawn here: nothing is to take that for one that fails to show (StandInDraw).
 	[[nodiscard]] bool Hidden(const RE::Actor* a_standIn);
 

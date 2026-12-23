@@ -753,6 +753,17 @@ namespace Rides
 		return actor && (bird.ourRide || bird.flight) ? std::optional{ actor->data.location } : std::nullopt;
 	}
 
+	std::optional<SeatPlace> SeatOf(const RE::Actor* a_standIn)
+	{
+		const auto entry = a_standIn ? book.Find(WhoIs(a_standIn)) : nullptr;
+		const auto bird = entry ? SaveGuard::LookUp<RE::Actor>(entry->bird.id) : nullptr;
+		if (!bird || WhoIs(bird) != entry->bird) {
+			return std::nullopt;
+		}
+		const auto node = SeatNode(bird, entry->seat);
+		return SeatPlace{ .bird = entry->bird.id, .at = node ? node->world.translate : bird->data.location };
+	}
+
 	bool Hidden(const RE::Actor* a_standIn) { return book.Hidden(WhoIs(a_standIn)); }
 
 	void LetGo(RE::Actor* a_standIn)

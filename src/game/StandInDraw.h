@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 // A friend who stands near us and is not shown (game/RemotePlayers.cpp). Kept free of the game so it can be tested.
 //
@@ -68,7 +69,7 @@ namespace StandInDraw
 	constexpr auto  FRESH_WINDOW = std::chrono::hours(1);
 	constexpr float MOVED_ON = 600.0f;
 
-	// A position: the friend's own, by their newest state.
+	// A position: where the friend belongs here (Places).
 	struct Spot
 	{
 		float x = 0.0f;
@@ -114,7 +115,7 @@ namespace StandInDraw
 	// What the game shows this frame.
 	struct Facts
 	{
-		bool  wanted = false;       // they should be seen: near us in our space by their newest state, their states still coming, no load on
+		bool  wanted = false;       // they should be seen: near us in our space where they belong here (Places), their states still coming, no load on
 		bool  placed = false;       // a stand-in stands for them
 		bool  spawnFailed = false;  // ... none, and placing one has failed since the last one stood
 		bool  busy = false;         // its 3D is a power armor frame's (or it is on its way into one): not looked at
@@ -132,10 +133,39 @@ namespace StandInDraw
 		int   parts = 1;            // ... what hangs on its skeleton: body, clothes and head pieces
 		float off = 0.0f;           // ... how far it is from where they are
 		float away = 0.0f;          // how far they are from us
-		bool  apart = false;        // they are well apart from us by their newest state (Apart), whether wanted or not
-		bool  located = false;      // where they are is known (their newest state, in our space)
+		bool  apart = false;        // they are well apart from us (Apart), whether wanted or not
+		bool  located = false;      // where they are is known (Places, in our space)
 		Spot  at{};                 // ... and is this
 	};
+
+	// Where a friend belongs in our game. That is where their newest state has them, but not for one who rides a vertibird: every
+	// game flies its own bird of a flight, thousands of units apart in time, and their stand-in sits in the one here. Measured
+	// from their own game's bird, a body right on its seat was taken for one drawn somewhere else, and rebuilt in flight.
+	struct Places
+	{
+		Spot                state;   // by their newest state
+		std::optional<Spot> flight;  // in the bird here that they ride, when their own game's flight of it is elsewhere (Rides::SpotInAnother)
+		std::optional<Spot> seat;    // the seat their stand-in was given (Rides::SeatOf)
+		std::optional<Spot> body;    // where the stand-in is: for a seated one where its 3D is drawn
+		Spot                us;
+		bool                sameSpace = false;
+	};
+
+	constexpr Spot Belongs(const Places& a_places)
+	{
+		return a_places.seat ? *a_places.seat : a_places.flight ? *a_places.flight : a_places.state;
+	}
+
+	// The facts that go by where they are.
+	inline void Locate(Facts& a_facts, const Places& a_places)
+	{
+		const auto there = Belongs(a_places);
+		a_facts.at = there;
+		a_facts.located = a_places.sameSpace;
+		a_facts.away = std::sqrt(Distance2(there, a_places.us));
+		a_facts.off = a_places.body ? std::sqrt(Distance2(there, *a_places.body)) : 0.0f;
+		a_facts.apart = Apart(a_places.sameSpace, a_facts.away);
+	}
 
 	enum class Why
 	{

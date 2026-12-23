@@ -582,7 +582,9 @@
   state in another space or out of sight, the last one never drawn, placing failed; and with what their states were doing: how
   many are held, how long ago the newest was taken, how far behind now it is stamped, how many came since and were refused); it stands in a cell the engine does not draw; its 3D never came; its 3D is culled, faded out (counted only within
   `FADE_NEAR`, 800 units: further off the engine fades actors by the player's own setting) or scaled to nothing; its 3D is a bare
-  skeleton with no body or clothes on it; it is drawn more than `ELSEWHERE` (2000 units) from where they are. One in a power
+  skeleton with no body or clothes on it; it is drawn more than `ELSEWHERE` (2000 units) from where they are. A friend who
+  rides a vertibird belongs in the bird they sit in here, not where their own game's flight of it is (`StandInDraw::Belongs`), so a
+  seated stand-in's 3D is measured from its seat. One in a power
   armor frame is not looked at (ArmorFrames has its own watch). Unseen for `DRAW_WAIT` (5 s), or `LOAD_WAIT` (15 s) while its 3D
   or its cell is still on the way (the engine loads a fresh stand-in's 3D in the background: 1.0-6.6 s on the rig after fast
   travels, so 5 s took loading ones for unseen ones), and the wait starts again whenever its 3D or its cell comes or goes (a
@@ -2794,7 +2796,10 @@ until its stages are read for RadiantRules' Entry::attack.
   `Actor::Update` shows them and plays the drawn action once it has loaded; a puppet's update (the no-AI one)
   never reached that tail. It now runs it (dev `weapontail [on|off|bare]`, on by default; the status line's
   `weaponTail=weapon/default/open` counts the switches it finished, open before the call and nothing of them
-  open after, and the calls that left one open); the holster-and-redraw stays until a rig run shows it is no
+  open after, and the calls that left one open). An actor whose graph is not ready for a weapon (`bEquipOk`, Actor vtable 0xD5,
+  +CD5C10, ID 2231162), as in a vertibird's seat, has the new subgraph taken all the same. Only the last part waits, showing the
+  weapon and playing its action, and the engine asks again every update (+CB37A0 through the flag at 0x594), for its own NPCs
+  too. The log says once that it waits and once that it is over (`src/game/SubgraphSwitch.h`). The holster-and-redraw stays until a rig run shows it is no
   longer needed. `weapontail bare` runs the tail with the holster-and-redraw off and DrawMatch's asking again
   off too (only the first ask for each state the friend's weapon changes to; a re-ask or a stalled state set
   back is skipped, the first skip logged), for that run: change weapons with the weapon drawn, then attack, and

@@ -836,3 +836,61 @@ TEST("StandInDraw: a move on is said to a tenth rounded up, so it never reads as
 		}
 	}
 }
+
+TEST("StandInDraw: a rider is measured from the seat here, not from their own game's flight of the bird (2346 units off on the rig)")
+{
+	// The friend's own bird is 2435 units from us, and their stand-in sits in ours, right on its seat.
+	Places places{ .state = { 2435.0f, 0.0f, 0.0f }, .seat = Spot{ 89.0f, 0.0f, 0.0f }, .body = Spot{ 89.0f, 0.0f, 0.0f }, .sameSpace = true };
+	auto   facts = Seen();
+	Locate(facts, places);
+	CHECK(facts.off == 0.0f);
+	CHECK(facts.away == 89.0f);
+	CHECK(facts.located);
+	CHECK(!facts.apart);
+	Track track;
+	for (auto now = t0; now < t0 + 60s; now += 100ms) {
+		CHECK(Frame(track, facts, now) == Then::kNothing);
+	}
+
+	// Their own flight farther on yet: with us in the bird, neither apart nor out of the watch's sight.
+	places.state.x = 9000.0f;
+	Locate(facts, places);
+	CHECK(facts.away <= NEAR);
+	CHECK(!facts.apart);
+
+	// Drawn far from the seat, it is found.
+	places.body = Spot{ 89.0f, 2500.0f, 0.0f };
+	Locate(facts, places);
+	CHECK(WhyNot(facts) == Why::kElsewhere);
+}
+
+TEST("StandInDraw: a rider who really isn't drawn is still found and rebuilt")
+{
+	const Places places{ .state = { 2435.0f, 0.0f, 0.0f }, .seat = Spot{ 89.0f, 0.0f, 0.0f }, .body = Spot{ 89.0f, 0.0f, 0.0f }, .sameSpace = true };
+	auto         facts = Culled();
+	Locate(facts, places);
+	Track track;
+	bool  rebuilt = false;
+	for (auto now = t0; now < t0 + DRAW_WAIT + 1s; now += 100ms) {
+		rebuilt |= Frame(track, facts, now) == Then::kRebuild;
+	}
+	CHECK(rebuilt);
+}
+
+TEST("StandInDraw: a friend belongs at their seat, else in the bird they ride here, else where their state has them")
+{
+	Places places{ .state = { 1.0f, 0.0f, 0.0f } };
+	CHECK(Belongs(places).x == 1.0f);
+	places.flight = Spot{ 2.0f, 0.0f, 0.0f };
+	CHECK(Belongs(places).x == 2.0f);
+	places.seat = Spot{ 3.0f, 0.0f, 0.0f };
+	CHECK(Belongs(places).x == 3.0f);
+
+	// On foot, a stand-in left far behind is drawn somewhere else, and another space is apart.
+	auto facts = Seen();
+	Locate(facts, { .state = { 100.0f, 0.0f, 0.0f }, .body = Spot{ 2200.0f, 0.0f, 0.0f }, .sameSpace = true });
+	CHECK(WhyNot(facts) == Why::kElsewhere);
+	Locate(facts, { .state = { 100.0f, 0.0f, 0.0f } });
+	CHECK(facts.apart);
+	CHECK(!facts.located);
+}

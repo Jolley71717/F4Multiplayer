@@ -28,6 +28,7 @@
 #include "game/StandInEffects.h"
 #include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
+#include "game/SubgraphSwitch.h"
 #include "game/WorldSync.h"
 
 #include "MainThread.h"
@@ -247,6 +248,7 @@ namespace Puppets
 			std::chrono::steady_clock::time_point nextResync{};      // DriveAnimation tells the graph again then whether it moves
 			std::chrono::steady_clock::time_point setOffCheck{};     // ... and until then a set-off it refused, every frame (MoveSync::SET_OFF_CHECK)
 			std::uint32_t                         resyncsTaken = 0;  // of those, taken: the graph was in the other state (dev: mirror)
+			SubgraphSwitch::Wait                  switchWait;        // its weapon switch, taken and waiting for its graph (FinishSubgraphSwitches)
 			std::uint32_t                         seatExits = 0;     // stood up out of furniture (see ReleaseIdle)
 			bool                                  held = false;      // held for furniture: neither placed nor driven (see Hold)
 			bool                                  carried = false;   // held, and carried by a vertibird (see Carry)
@@ -1307,13 +1309,15 @@ namespace Puppets
 		// the tail with redrawOff (above MatchWeaponDrawn).
 		std::atomic<bool> weaponTail{ true };
 		// The switches each step finished (open before the call, taken by the step, nothing of it open after), and the
-		// calls that ran a step on an open switch and left it open (for the dev status line and weapontail).
+		// calls that ran a step on an open switch and left its request open (for the dev status line and weapontail). A weapon
+		// switch taken by a graph that is not ready is no such one: it waits, as the engine has it wait (SubgraphSwitch.h).
 		std::atomic<std::uint32_t> defaultTailRuns{ 0 };
 		std::atomic<std::uint32_t> weaponTailRuns{ 0 };
 		std::atomic<std::uint32_t> tailLeftOpen{ 0 };
+		std::atomic<std::uint32_t> weaponWaits{ 0 };
 
 		// The two steps (above), as Actor::Update ends. Actor-update job thread; only with the graph ready (ReadyForGraph).
-		void FinishSubgraphSwitches(RE::Actor* a_actor)
+		void FinishSubgraphSwitches(RE::Actor* a_actor, const Puppet& a_puppet)
 		{
 			if (!weaponTail.load(std::memory_order_relaxed)) {
 				return;
@@ -1337,13 +1341,33 @@ namespace Puppets
 			finishDefault(a_actor, false);
 			const bool defaultAfter = defaultRequested();
 			const bool retry = notReady(process);
-			const bool weaponOpen = retry || weaponRequested(process);
-			const bool weaponRan = process->IsWeaponSubgraphFinishedLoading(*a_actor) || (retry && !weaponRequested(process));
+			const SubgraphSwitch::Open weaponBefore{ .requested = weaponRequested(process), .retry = retry };
+			const bool                 weaponLoaded = process->IsWeaponSubgraphFinishedLoading(*a_actor);
 			const auto state = WeaponStateOf(a_actor);
 			finishWeapon(a_actor, retry);
-			const bool weaponAfter = notReady(process) || weaponRequested(process);
+			const SubgraphSwitch::Open weaponAfter{ .requested = weaponRequested(process), .retry = notReady(process) };
+			const auto                 weaponThen = SubgraphSwitch::Judge(weaponBefore, weaponLoaded, weaponAfter);
 			const bool defaultLeft = defaultOpen && defaultRan && defaultAfter;
-			const bool weaponLeft = weaponOpen && weaponRan && weaponAfter;
+			const bool weaponLeft = weaponThen == SubgraphSwitch::Then::kLeftOpen;
+			if (SubgraphSwitch::Concerns(a_puppet.switchWait, weaponThen)) {
+				auto       say = SubgraphSwitch::Say::kNothing;
+				const auto waited = a_puppet.switchWait.calls;
+				{
+					std::scoped_lock l{ lock };
+					if (const auto entry = Find(a_actor)) {
+						say = SubgraphSwitch::Note(entry->switchWait, weaponThen, weaponAfter);
+					}
+				}
+				if (say == SubgraphSwitch::Say::kWaits) {
+					const auto n = weaponWaits.fetch_add(1, std::memory_order_relaxed) + 1;
+					if (a_puppet.kind == Kind::kPlayer || MoveSync::Loggable(n)) {
+						REX::INFO("Puppets: {:08X}'s weapon subgraph is taken and its graph is not ready for a weapon yet, as in a seat: its switch waits for that (weapon state {}; {} so far)",
+							a_actor->GetFormID(), static_cast<int>(state), n);
+					}
+				} else if (say == SubgraphSwitch::Say::kOver && a_puppet.kind == Kind::kPlayer) {
+					REX::INFO("Puppets: {:08X}'s weapon switch waits no longer, after {} updates (weapon state {})", a_actor->GetFormID(), waited, static_cast<int>(state));
+				}
+			}
 			if (defaultLeft || weaponLeft) {
 				const auto n = tailLeftOpen.fetch_add(1, std::memory_order_relaxed) + 1;
 				if (MoveSync::Loggable(n)) {
@@ -1358,7 +1382,7 @@ namespace Puppets
 						a_actor->GetFormID(), n);
 				}
 			}
-			if (weaponOpen && weaponRan && !weaponAfter) {
+			if (weaponThen == SubgraphSwitch::Then::kFinished) {
 				const auto n = weaponTailRuns.fetch_add(1, std::memory_order_relaxed) + 1;
 				if (MoveSync::Loggable(n)) {
 					REX::INFO("Puppets: {:08X}'s weapon subgraph loaded (weapon state {}, retry={}); its switch finished as Actor::Update would ({} so far)",
@@ -1948,7 +1972,7 @@ namespace Puppets
 					return;
 				}
 				SetUpRebuiltGraph(a_this, *puppet);
-				FinishSubgraphSwitches(a_this);
+				FinishSubgraphSwitches(a_this, *puppet);
 				if (!OccupiedFurniture(a_this)) {
 					auto still = *puppet;
 					still.target.speed = 0.0f;
@@ -2185,7 +2209,7 @@ namespace Puppets
 			SetUpRebuiltGraph(a_this, *puppet);
 			// Then the rest of Actor::Update's tail: a weapon equipped drawn is shown and its drawn action played once its
 			// subgraph has loaded (FinishSubgraphSwitches).
-			FinishSubgraphSwitches(a_this);
+			FinishSubgraphSwitches(a_this, *puppet);
 			if (puppet->hasTarget && !puppet->down) {
 				DriveAnimation(a_this, *puppet);
 				// How the legs reach its graph beyond its process (GraphChannels::Legs): kept in its channels, or (a4c3feb28) its
@@ -2895,8 +2919,8 @@ namespace Puppets
 			return "error: usage: weapontail [on|off|bare]";
 		}
 		const char* mode = !weaponTail.load() ? "off" : redrawOff.load() ? "bare" : "on";
-		return std::format("weapontail={} defaultSwitches={} weaponSwitches={} leftOpen={} bareSkips={}", mode, defaultTailRuns.load(std::memory_order_relaxed),
-			weaponTailRuns.load(std::memory_order_relaxed), tailLeftOpen.load(std::memory_order_relaxed), bareSkips.load(std::memory_order_relaxed));
+		return std::format("weapontail={} defaultSwitches={} weaponSwitches={} leftOpen={} waits={} bareSkips={}", mode, defaultTailRuns.load(std::memory_order_relaxed),
+			weaponTailRuns.load(std::memory_order_relaxed), tailLeftOpen.load(std::memory_order_relaxed), weaponWaits.load(std::memory_order_relaxed), bareSkips.load(std::memory_order_relaxed));
 	}
 
 	void Register(RE::Actor* a_actor, Kind a_kind)
