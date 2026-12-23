@@ -406,7 +406,8 @@ TEST("story wire: what no plan or move can hold is refused")
 	bad([](StoryQuest& q) { q.count = 0; });
 	bad([](StoryQuest& q) { q.count = Protocol::MAX_STORY_QUESTS + 1; });
 	bad([](StoryQuest& q) { q.quest = 0; });
-	bad([](StoryQuest& q) { q.flags = 16; });
+	bad([](StoryQuest& q) { q.flags = 32; });
+	bad([](StoryQuest& q) { q.flags = StoryQuest::kOwn; });  // only over our rows
 	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows | StoryQuest::kRepeats; });
 	bad([](StoryQuest& q) { q.flags = StoryQuest::kOverRows; q.picks = { { 1, true } }; });
 	bad([](StoryQuest& q) { q.stages[1].stage = 10; });
@@ -415,6 +416,8 @@ TEST("story wire: what no plan or move can hold is refused")
 	auto over = good;
 	over.flags = StoryQuest::kOverRows;
 	over.stages[1].flags = StoryStage::kRowMoves | StoryStage::kCalm;
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
+	over.flags |= StoryQuest::kOwn;
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
 	bad([](StoryQuest& q) { q.stages[1].warn = 31; });
 	bad([](StoryQuest& q) { q.talks = { {} }; });
