@@ -202,6 +202,7 @@ story.differs = {mod} diffère de celui de l'hôte. Non partagé avec vous : {qu
 story.lacks = Quêtes de mods que vous n'avez pas et que l'hôte partage : {n}
 story.changed = Quêtes de mods modifiées depuis la dernière partie de cette session, qui y repartent de zéro : {n}
 story.picks_wait = {quest} commencera pour vous quand vous serez près du lieu
+story.job_waits = {quest} n'a pas encore pu commencer dans votre partie : un nouvel essai sera fait
 story.picks_refused = {quest} n'est pas partagée avec vous : votre partie ne peut pas avoir un lieu ou une personne qu'elle utilise
 story.picks_differ = {quest} n'est pas partagée avec vous : elle est déjà en cours dans votre partie avec d'autres lieux ou personnes
 quest.board_waiting = {quest} vous attend : montez à bord, comme {player}

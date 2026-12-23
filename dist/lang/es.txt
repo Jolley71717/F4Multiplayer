@@ -198,6 +198,7 @@ story.differs = {mod} no es igual que el del anfitrión. No se comparte contigo:
 story.lacks = Misiones de mods que no tienes y el anfitrión comparte: {n}
 story.changed = Misiones de mods que han cambiado desde la última vez que se jugó esta sesión y que en ella empiezan de nuevo: {n}
 story.picks_wait = {quest} empezará para ti cuando estés cerca del lugar
+story.job_waits = {quest} aún no ha podido empezar en tu partida: se volverá a intentar
 story.picks_refused = {quest} no se comparte contigo: tu partida no puede tener un lugar o una persona que usa
 story.picks_differ = {quest} no se comparte contigo: en tu partida ya está en marcha con otros lugares o personas
 quest.board_waiting = {quest} te espera: sube a bordo, como hizo {player}

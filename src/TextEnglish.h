@@ -251,6 +251,7 @@ namespace Text
 		{ "story.lacks", "Quests of mods you don't have, which the host shares: {n}" },
 		{ "story.changed", "Mod quests that changed since this session was last played, so the session starts them afresh: {n}" },
 		{ "story.picks_wait", "{quest} starts for you once you are near its place" },
+		{ "story.job_waits", "{quest} couldn't start in your game yet: it will be tried again" },
 		{ "story.picks_refused", "{quest} is not shared with you: your game can't have a place or person it uses" },
 		{ "story.picks_differ", "{quest} is not shared with you: your game already runs it with other places or people" },
 		// A friend's stage waits until this player boards their own copy of a quest's ride (OwnAction: Shadow of Steel's

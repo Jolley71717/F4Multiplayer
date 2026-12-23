@@ -35,7 +35,8 @@ namespace
 		bool                                              reserved = false;  // another quest holds the place
 		bool                                              hasPlace = true;   // the place is in this game
 		int                                               tries = 0;
-		int                                               told = 0;
+		int                                               told = 0;     // that it waits
+		int                                               refused = 0;  // that it never will
 
 		void Hear(const RadiantStart& a_start, Time a_now)
 		{
@@ -61,7 +62,8 @@ namespace
 			const Run  run{ a_start.playerId, a_start.serial };
 			const auto answer = waits.Failed(a_start, a_cause, a_now);
 			a_cause == Cause::kNever ? book.Refuse(a_start.quest, run) : book.Postpone(a_start.quest, run);
-			told += answer.tell;
+			told += answer.tell == RadiantWaits::Tell::kWaits;
+			refused += answer.tell == RadiantWaits::Tell::kRefused;
 		}
 
 		void Frame(Time a_now)
@@ -304,8 +306,36 @@ TEST("radiant waits: a place this game never has is told once and never tried ag
 		without.Hear(Party::StartOf(owner, job), party.now);
 		party.Pass(3600s);
 		CHECK(without.tries == 1);
-		CHECK(without.told == 1);
+		CHECK(without.told == 0);
+		CHECK(without.refused == 1);
 	}
+}
+
+TEST("radiant waits: while tries go on the player hears once that it waits; that it never will comes once after, and is the last word")
+{
+	using RadiantWaits::Tell;
+	RadiantWaits::List     waits;
+	Protocol::RadiantStart start;
+	start.quest = MOD_JOB;
+	start.playerId = 1;
+	start.serial = 1;
+	Time now{ 1h };
+	CHECK(waits.Failed(start, Cause::kLater, now).tell == Tell::kNothing);  // the first try alone says nothing
+	CHECK(waits.Failed(start, Cause::kLater, now).tell == Tell::kWaits);
+	for (std::size_t i = 0; i < RadiantWaits::GAPS.size() + 2; ++i) {
+		CHECK(waits.Failed(start, Cause::kLater, now).tell == Tell::kNothing);  // the last timed try too: a join tries again
+	}
+	CHECK(waits.Failed(start, Cause::kNever, now).tell == Tell::kRefused);
+	CHECK(waits.Failed(start, Cause::kNever, now).tell == Tell::kNothing);
+	CHECK(waits.Failed(start, Cause::kLater, now).tell == Tell::kNothing);
+	CHECK(waits.Failed(start, Cause::kLater, now).tell == Tell::kNothing);
+	auto next = start;
+	next.serial = 2;  // the same friend's next run of the quest
+	CHECK(waits.Failed(next, Cause::kNever, now).tell == Tell::kRefused);
+	waits.EndSession();
+	CHECK(waits.Failed(next, Cause::kNever, now).tell == Tell::kNothing);  // a rejoin: known already
+	waits.Clear();
+	CHECK(waits.Failed(next, Cause::kNever, now).tell == Tell::kRefused);
 }
 
 TEST("radiant waits: a refused job is tried again after a rejoin, from its first try, without telling the player twice")
