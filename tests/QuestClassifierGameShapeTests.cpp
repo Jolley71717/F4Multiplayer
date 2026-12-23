@@ -298,7 +298,7 @@ namespace
 			throw Test::Abort{};
 		}
 		Shaped shaped{ std::move(fixture->world), {}, {} };
-		for (const auto native : { "Quest", "Game", "Actor", "ObjectReference", "Faction" }) {
+		for (const auto native : { "Quest", "Game", "Actor", "ObjectReference", "ReferenceAlias", "Faction" }) {
 			shaped.scripts[native] = PexText{ std::format("script {} ScriptObject\n", native) }.Bytes();  // the game has these files too
 		}
 		for (const auto text : a_scripts) {

@@ -345,10 +345,11 @@ namespace Protocol
 			}
 			msg.goals.push_back(g);
 		}
-		// what is laid over our own rows says nothing of how the quest starts, and only it leaves a part to them
+		// what is laid over our own rows says nothing of how the quest starts, and only it leaves a part to them, or the quest to
+		// each player
 		const bool over = (msg.flags & StoryQuest::kOverRows) != 0;
 		if (over ? (msg.flags & StoryQuest::kRepeats) || !msg.picks.empty() || !msg.starts.empty() || !msg.goals.empty() :
-		           std::ranges::any_of(msg.stages, [](const StoryStage& s) { return (s.flags & (StoryStage::kRowMoves | StoryStage::kCalm)) != 0; })) {
+		           (msg.flags & StoryQuest::kOwn) || std::ranges::any_of(msg.stages, [](const StoryStage& s) { return (s.flags & (StoryStage::kRowMoves | StoryStage::kCalm)) != 0; })) {
 			return std::nullopt;
 		}
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
