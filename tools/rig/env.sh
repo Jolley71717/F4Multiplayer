@@ -101,16 +101,16 @@ vm_reach_once() {
 # game on its own grass thread (AddCellGrass, +33AC17, 2026-12-23), and a y let in just before that load set the old x again
 place() {
 	local w=$1 p; p=$(dc "$w" pos)
-	_place_axis "$w" "$p" x "$2"; _place_axis "$w" "$p" y "$3"
+	if ! _place_axis "$w" "$p" x "$2" || ! _place_axis "$w" "$p" y "$3"; then _place_cow "$w" "$2" "$3"; fi
 	dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null
 }
 # _place_axis <who> <pos before> <axis> <to>: that axis set. After a jump of two cells or more it waits for the load, then reads where the
 # player is: the game can put the old value back as it loads (both gates of 2026-12-23: 8 s after the x, before any y), so the axis is
-# sent again, up to four times. Each far try is written to $A_OUT/place.txt.
+# sent once more, and then the player goes by the console's cow instead. Each far try is written to $A_OUT/place.txt.
 _place_axis() {
 	local w=$1 a=$3 to=$4 from at try
 	from=$(_place_at "$a" "$2")
-	for try in 1 2 3 4; do
+	for try in 1 2; do
 		dc "$w" "console player.setpos $a $to" >/dev/null
 		_place_far "$from" "$to" || return 0
 		sleep 10; wait_ingame "$w" 30; at=$(_place_at "$a" "$(dc "$w" pos)")
@@ -118,6 +118,14 @@ _place_axis() {
 		[ -n "$at" ] && ! _place_far "$at" "$to" && return 0
 	done
 	return 1
+}
+# _place_cow <who> <x> <y>: in the Commonwealth, the console's cow (the game's own move to a cell, as coc), its load, then the short rest by setpos
+_place_cow() {
+	local w=$1 c; dc "$w" status | grep -q "worldspace=0000003C" || return 1
+	c=$(awk -v x="$2" -v y="$3" 'function f(v) { v /= 4096; return v < 0 && v != int(v) ? int(v) - 1 : int(v) } BEGIN { print f(x), f(y) }')
+	dc "$w" "console cow Commonwealth $c" >/dev/null; sleep 12; wait_ingame "$w" 30
+	[ -d "${A_OUT:-}" ] && echo "$(date +%T) $w cow Commonwealth $c: $(dc "$w" pos | cut -c1-80)" >> "$A_OUT/place.txt"
+	dc "$w" "console player.setpos x $2" >/dev/null; dc "$w" "console player.setpos y $3" >/dev/null
 }
 _place_at() { grep -oE "(^| )$1=[-0-9.]+" <<<"$2" | head -1 | sed 's/.*=//'; }
 _place_far() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a == "" || d >= 8192) }'; }
