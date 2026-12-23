@@ -4389,6 +4389,13 @@ namespace WorkshopSync
 		constexpr REL::ID PLACEMENT_ITEM{ 4797235 };
 		constexpr REL::ID ACTIVE_EDIT{ 4797147 };
 		constexpr REL::ID CAN_PLACE{ 4797146 };
+		// Workshop::SetSelectedEditItem(const ObjectRefHandle&) (+392D60): the highlight, as the general pick sets it each frame. It
+		// does nothing for the piece highlighted already. For another it takes the old outline off (+378DE0, 2194804), and keeps
+		// the new piece's place and angles (+30F76C0, +30F76D0) and its 3D, which the outline holds a reference to. The grab never
+		// reads the place again. A cancelled grab (+397420, 2195151) puts the piece back at the place it had when it
+		// was highlighted, and a drop (+397780, 2195152) tells by it whether the piece moved. A null handle is the pick's own call
+		// for nothing under the crosshair.
+		constexpr REL::ID SET_SELECTED_EDIT_ITEM{ 2195119 };
 		// Workshop::QSource<Workshop::ItemDestroyedEvent>(): what the game's scrap notifies, which Papyrus answers by undoing
 		// what it did for the piece (a settler's assignment to a bed or a crop, the workshop's counts); an adopted piece gets
 		// it, so our save keeps no assignment to a reference that is the host's now.
@@ -4861,6 +4868,63 @@ namespace WorkshopSync
 			const auto p = PlacementNow();
 			return p.editing && p.handle == a_ref.GetHandle().get_handle();
 		}
+
+		// Workshop mode's highlight taken off the pieces a request changes, before and after it, when it is on one of them (or on a
+		// wire, which may be strung to one). Else the host's next grab, cancelled, would put a piece a friend just moved back to its
+		// old place, and in the cell of the new one (SET_SELECTED_EDIT_ITEM). The next frame's pick highlights what the crosshair
+		// is on then, with the piece's place and 3D as they are. The main thread, as the rig's own select runs.
+		class HighlightOff
+		{
+		public:
+			explicit HighlightOff(RE::TESObjectREFR& a_piece, const std::vector<RE::NiPointer<RE::TESObjectREFR>>& a_others = {})
+			{
+				handles.push_back(a_piece.GetHandle().get_handle());
+				for (const auto& other : a_others) {
+					handles.push_back(other->GetHandle().get_handle());
+				}
+				Clear();
+			}
+
+			~HighlightOff() { Clear(); }  // a pick between the two may have highlighted the piece halfway
+
+			HighlightOff(const HighlightOff&) = delete;
+			HighlightOff& operator=(const HighlightOff&) = delete;
+
+		private:
+			void Clear() const
+			{
+				const auto p = PlacementNow();
+				const auto picked = p.handle != 0 ? PlacementRef() : nullptr;
+				const bool wire = picked && IsWire(picked->GetObjectReference());
+				if (!SharedMove::TakesHighlightOff(p.handle != 0, p.Holds(), std::ranges::find(handles, p.handle) != handles.end(), wire)) {
+					return;
+				}
+				using select_t = void (*)(const RE::ObjectRefHandle*);
+				static REL::Relocation<select_t> setSelected{ SET_SELECTED_EDIT_ITEM };
+				const RE::ObjectRefHandle        nothing;
+				setSelected(&nothing);
+			}
+
+			std::vector<std::uint32_t> handles;  // (a piece may be gone by the second time)
+		};
+
+		// What our player's hands are on (SharedMove::HostHands), told each frame by SharedFrame and by the Accept key's hook.
+		SharedMove::HostHands hostHands;
+
+		// Held, picked up this very moment, or only just put down: a friend's request leaves it alone.
+		bool InHostsHands(RE::TESObjectREFR& a_ref)
+		{
+			return Held(a_ref) || hostHands.On(a_ref.GetFormID());
+		}
+
+		// While a friend's request is judged and carried out: our Accept key picks nothing up meanwhile.
+		struct ServingScope
+		{
+			ServingScope() { hostHands.Begin(); }
+			~ServingScope() { hostHands.End(); }
+			ServingScope(const ServingScope&) = delete;
+			ServingScope& operator=(const ServingScope&) = delete;
+		};
 
 		bool Serves()
 		{
@@ -5625,6 +5689,10 @@ namespace WorkshopSync
 		// The menu's Accept on the highlighted piece (the grab, or a repair): on the UI's thread (the menu's user event handler).
 		bool SelectKeyHook(RE::TESObjectREFR& a_ref)
 		{
+			if (!hostHands.OnAccept(a_ref.GetFormID(), Clock::now())) {
+				REX::INFO("WorkshopSync: the Accept on {:08X} did nothing: a friend's request was being carried out that very moment", a_ref.GetFormID());
+				return false;
+			}
 			if (AdmitsCopy(a_ref)) {
 				// On a wrecked copy the Accept is workshop mode's Repair: asked of the host, never run here (false: the menu goes
 				// on to neither its own repair, which would take the cost from this player, nor the grab). On any other copy it is
@@ -7589,6 +7657,7 @@ namespace WorkshopSync
 				// yet. Read again when the wire is made: two requests for one wire both pass here before either is strung.
 				facts.endsTakeWire = facts.endsAtBench && TakesWire(*from) && TakesWire(*to);
 				facts.alreadyWired = facts.endsAtBench && SharedWorkshop::Joined(GridsOf(bench), from->GetFormID(), to->GetFormID());
+				facts.targetHeld = facts.endsKnown && (InHostsHands(*from) || InHostsHands(*to));
 				if (facts.endsKnown) {
 					spot.position[0] = from->data.location.x;
 					spot.position[1] = from->data.location.y;
@@ -7612,7 +7681,7 @@ namespace WorkshopSync
 				// request names one (copies have keys, actors have none), so no actor passes, whatever the test says.
 				facts.targetScrappable = facts.targetAtBench && !target->As<RE::Actor>() && (IsWire(target->GetObjectReference()) || CanScrap(*target));
 				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr && loose != UnlinkedPiece::Take::kWait;
-				facts.targetHeld = facts.targetKnown && Held(*target);
+				facts.targetHeld = facts.targetKnown && InHostsHands(*target);
 				if (facts.targetKnown) {
 					spot.position[0] = target->data.location.x;
 					spot.position[1] = target->data.location.y;
@@ -7633,7 +7702,7 @@ namespace WorkshopSync
 				// request names one by its form id, which is our own reference (phase 2j).
 				facts.targetStorable = facts.targetAtBench && !target->As<RE::Actor>() && (IsWire(target->GetObjectReference()) || EngineCanStore(*target));
 				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr && loose != UnlinkedPiece::Take::kWait;  // FinishDestroyItem takes a piece off the grids only with its 3D in
-				facts.targetHeld = facts.targetKnown && Held(*target);
+				facts.targetHeld = facts.targetKnown && InHostsHands(*target);
 				if (facts.targetKnown) {
 					spot.position[0] = target->data.location.x;
 					spot.position[1] = target->data.location.y;
@@ -7649,7 +7718,7 @@ namespace WorkshopSync
 				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target) &&
 				                      !IsWire(target->GetObjectReference());
 				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr;
-				facts.targetHeld = facts.targetKnown && Held(*target);
+				facts.targetHeld = facts.targetKnown && InHostsHands(*target);
 				if (facts.targetKnown) {
 					spot.position[0] = target->data.location.x;
 					spot.position[1] = target->data.location.y;
@@ -7687,6 +7756,7 @@ namespace WorkshopSync
 				return "(no player cell)";
 			}
 			Gifts::ContainerGoing(a_ref.GetFormID());  // our copies of the gifts in it leave it first: none goes into the yield
+			const HighlightOff highlightOff{ a_ref };
 			std::string log;
 			{
 				BenchScope bench{ a_bench };
@@ -7767,6 +7837,7 @@ namespace WorkshopSync
 		std::string RemoveWire(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_bench)
 		{
 			const RE::NiPointer<RE::TESObjectREFR> held{ &a_wire };
+			const HighlightOff                     highlightOff{ a_wire };
 			std::string                            log;
 			{
 				// Its destroyed event (below) leaves a wire not counted yet to its Unbuild (kSkip): never added, never taken out.
@@ -7817,6 +7888,7 @@ namespace WorkshopSync
 		// request came), then the engine's own scrap of it, and answered with the piece's id (what the friend's copy is of).
 		void ServeScrap(const Protocol::WorkshopRequest& a_request)
 		{
+			const ServingScope serving;
 			const auto facts = FactsOf(a_request);
 			if (const auto why = SharedWorkshop::Refusal(a_request.op, facts)) {
 				Answer(a_request, *why, 0);
@@ -7881,6 +7953,7 @@ namespace WorkshopSync
 				RE::Workshop::ContextData        context{ player };
 				RE::NiPointer<RE::TESObjectREFR> target{ &a_ref };  // held across both calls
 				ejectHolotape(a_ref);
+				const HighlightOff highlightOff{ a_ref };  // the engine's own store does it in the box's Yes, not in the call below
 				log += std::format(" {}", SharedWorkshop::Name(SharedWorkshop::StoreStep::kHolotape));
 				destroy(context, target, true, false, true);
 				log += std::format(" {}", SharedWorkshop::Name(SharedWorkshop::StoreStep::kStore));
@@ -7896,6 +7969,7 @@ namespace WorkshopSync
 		// deferred, so disabled or deleted alone would miss it); the stored list's count of its base is logged before and after.
 		void ServeStore(const Protocol::WorkshopRequest& a_request)
 		{
+			const ServingScope serving;
 			const auto facts = FactsOf(a_request);
 			if (const auto why = SharedWorkshop::Refusal(a_request.op, facts)) {
 				Answer(a_request, *why, 0);
@@ -7967,7 +8041,7 @@ namespace WorkshopSync
 		// is asked to stand.
 		bool CanCarry(RE::TESObjectREFR& a_child, const RE::TESObjectREFR* a_bench, const SharedMove::Transform& a_from, const SharedMove::Transform& a_to)
 		{
-			if (!a_bench || a_child.IsDeleted() || a_child.IsDisabled() || !a_child.Get3D() || Held(a_child) || IsCopy(&a_child) || IsWire(a_child.GetObjectReference()) ||
+			if (!a_bench || a_child.IsDeleted() || a_child.IsDisabled() || !a_child.Get3D() || InHostsHands(a_child) || IsCopy(&a_child) || IsWire(a_child.GetObjectReference()) ||
 				BenchOf(a_child) != a_bench || HasSnappedPower(a_child)) {
 				return false;
 			}
@@ -7985,7 +8059,7 @@ namespace WorkshopSync
 			const auto            bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			const auto            target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 			const auto            placement = PlacementNow();
-			facts.hostHolds = placement.Holds();
+			facts.hostHolds = placement.Holds() || hostHands.OnAny();
 			const RE::NiPoint3 at{ a_request.position[0], a_request.position[1], a_request.position[2] };
 			if (target && !target->IsDeleted()) {
 				const auto base = target->GetObjectReference();
@@ -8147,6 +8221,7 @@ namespace WorkshopSync
 			for (const auto& child : below) {
 				before.push_back(TransformOf(*child));
 			}
+			const HighlightOff highlightOff{ a_ref, below };
 			auto log = MoveOne(a_ref, a_bench, a_to, false);
 			for (std::size_t i = 0; i < below.size(); ++i) {
 				log += std::format(" | carried {:08X}: {}", below[i]->GetFormID(), MoveOne(*below[i], a_bench, SharedMove::Carried(before[i], from, a_to), true));
@@ -8167,6 +8242,7 @@ namespace WorkshopSync
 		// since the request came), then moved, and answered with the piece's id once it stands where the request put it.
 		void ServeMove(const Protocol::WorkshopRequest& a_request)
 		{
+			const ServingScope serving;
 			const auto facts = FactsOf(a_request);
 			const auto move = MoveFactsOf(a_request, facts.targetAtBench);
 			if (const auto why = SharedMove::Refusal(facts, move)) {
@@ -8241,7 +8317,7 @@ namespace WorkshopSync
 			// (and again at each game reset), not when workshop mode first runs: a host who just launched can price a repair.
 			facts.targetRepairable = facts.targetAtBench && !target->As<RE::Actor>() && RecipeOf(*target) != nullptr;
 			facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr;  // the repair loads the model again and resets its animation
-			facts.targetHeld = facts.targetKnown && Held(*target);
+			facts.targetHeld = facts.targetKnown && InHostsHands(*target);
 			facts.damaged = facts.targetKnown && Destructibles::PieceNeedsRepair(*target);
 			// Where to ask whether the settlement is loaded: at the piece, or, with the piece gone, at the workbench (so a gone
 			// piece is answered "no such piece", not "not loaded").
@@ -8379,6 +8455,7 @@ namespace WorkshopSync
 		void ServeRepair(const Protocol::WorkshopRequest& a_request)
 		{
 			MainThread::Assert("WorkshopSync::ServeRepair");
+			const ServingScope serving;
 			if (const auto why = WorkshopDamage::Refusal(RepairFactsOf(a_request))) {
 				AnswerRepair(a_request, *why);
 				return;
@@ -8413,7 +8490,10 @@ namespace WorkshopSync
 			Storage::BenchChanged(a_request.workshop);
 			using repair_t = void (*)(RE::TESObjectREFR&);
 			static REL::Relocation<repair_t> repair{ WORKSHOP_REPAIR };
-			repair(*target);
+			{
+				const HighlightOff highlightOff{ *target };  // the repair may give the piece another 3D than the outline holds
+				repair(*target);
+			}
 			const bool whole = !Destructibles::PieceNeedsRepair(*target);
 			// Workshop::Repair (+37DD40, ID 2194899) takes nothing itself and says nothing of how it went: a piece it left wrecked
 			// is answered kFailed, and what was paid for it goes back to the workbench whole (WorkshopDamage::Refund).
@@ -8485,7 +8565,8 @@ namespace WorkshopSync
 					return true;
 				}
 				if (wire) {
-					const auto facts = FactsOf(request);
+					const ServingScope serving;
+					const auto         facts = FactsOf(request);
 					if (const auto why = SharedWorkshop::Refusal(request.op, facts)) {
 						Answer(request, *why, 0);
 						SayWireRefused(request, *why);
@@ -8685,6 +8766,10 @@ namespace WorkshopSync
 		{
 			hosting = a_host;
 			admitsCopies.store(HandsOver());
+			{
+				const auto carried = PlacementNow().editing ? PlacementRef() : nullptr;
+				hostHands.Frame(carried ? carried->GetFormID() : 0, a_now);  // before any request is served
+			}
 			if (Serves()) {
 				MakeRequests(a_now);
 				CountWiresLater(a_now);
@@ -11922,6 +12007,7 @@ namespace WorkshopSync
 		request.target = id;
 		std::copy(std::begin(to.position), std::end(to.position), request.position.begin());
 		std::copy(std::begin(to.rotation), std::end(to.rotation), request.rotation.begin());
+		const ServingScope serving;
 		const auto facts = FactsOf(request);
 		const auto move = MoveFactsOf(request, facts.targetAtBench);
 		if (const auto why = SharedMove::Refusal(facts, move)) {

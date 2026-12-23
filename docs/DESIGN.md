@@ -8095,7 +8095,7 @@ resources. `SetLocationOnReference` 2201138 (+513DB0) changes a reference's plac
 The first slice (power pieces, pieces something stands on and actors are refused there; phase 2k, below, lifts those refusals) is the one where nothing can be left half done. **The host's game moves for a friend only a piece that has
 nothing to do with power** (no power generated, radiated, required or passed on, no connection point, no wire, not on a grid:
 `IsPowerPiece`, `TiedToPower`), **that nothing stands on** (no stacked child, keyword 4797181), that is no actor, that the host's
-own workshop mode does not hold or highlight, and only to a spot inside the build area and the bench's reach, in a cell that is
+own workshop mode does not hold, and only to a spot inside the build area and the bench's reach, in a cell that is
 loaded. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
 read by `TargetOf`): the friend's grab key only ever tests the friend's copy, so the host asks of its own reference, as a scrap
 and a store do. It must have been built in the host's game (`Protocol::IsRuntimeRef`: a bed, a pump or a crop that came with
@@ -8108,7 +8108,7 @@ settler asleep in the bed, the host in the chair: the reference's furniture mark
 else is a plain refusal (`SharedMove::Refusal`, in the order the host looks): the workbench and the setting as a
 scrap, `kHostBusy` while the host's workshop mode is open elsewhere or holds anything, `kNoSuchPiece`, `kNotWorkshopItem` (an
 actor, a piece not built in this game, one an engine test refuses), `kBenchNotLoaded` (its 3D not in), `kPieceBusy` (held,
-highlighted, or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
+or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
 the reach, or a cell that isn't loaded). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
 is no valid message). An admitted move runs the drop half's steps on the host's piece (`SharedMove::MOVE_STEPS`,
 `MovePiece`), inside the bench scope and with the moving byte set: furniture taken, the stack link cleared (the piece no longer
@@ -8215,7 +8215,26 @@ that the host's game can't move the piece that far. It is asked for the piece an
 - *Mixed versions.* No message changed. An older host refuses such a move as before and the friend's copy goes back. An older
   friend's game doesn't ask for one.
 
-The rig plan is tools/rig/plans/move-across-cells.plan. Not run yet.
+The rig ran it both ways (tools/rig/plans/move-across-cells.plan): the place and the cell are right in both games, after the
+friend's save and load and after the host's trip too.
+
+**The piece under the host's crosshair.** A move was refused as "the host is holding that piece" while the host only looked at it
+in workshop mode, which two people building side by side do all the time. Only a piece in the host's hands is refused now. What
+the engine keeps for the piece it highlights (`Workshop::SetSelectedEditItem` 2195119, +392D60, called by the pick each frame and
+doing nothing while the piece stays the same) is its handle (4797235), its place and angles (+30F76C0, +30F76D0), and its 3D, which
+the outline's list holds a reference to (2195644, +3C4F20). For an actor it outlines the pieces linked to it too. No pointer there
+goes bad when the piece moves. The place does go wrong: a grab does not read it again, a cancelled grab puts the piece back at the
+place it had when it was highlighted (2195151, +397420), and a drop tells by it whether the piece moved (2195152, +397780).
+So `HighlightOff` takes the highlight off the piece, what stands on it and any wire, before and after the change, with the
+call the pick itself makes for nothing under the crosshair (a null handle), and the next pick highlights it afresh.
+
+The look can also turn into a grab at that very moment: Accept runs on the UI's thread, a request on the main thread.
+`SharedMove::HostHands` settles it. While a request is served the key picks nothing up, and a key just pressed, or a piece put
+down less than a tenth of a second ago (+397780 clears the held byte before the
+drop's work), counts as held. A friend's scrap, store and
+repair were never refused for a look. They take the highlight off and use the same agreement now, as does a wire, which is refused
+(`kPieceBusy`) while the host carries one of its ends, since it would be strung to wherever
+that end is at that moment.
 
 **Phase 2 (the rest, not here).** Moves of pieces snapped on for power (**A move.**, above, and phase 2k); a
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces

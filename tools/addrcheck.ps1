@@ -330,6 +330,7 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2224981, 0x124F, 2195152, 'the workshop menu''s Accept drops the held piece (Workshop::UpdateActiveEdit)'),
 		@(2195152, 0x6E4, 2200898, 'Workshop::UpdateActiveEdit''s grab asks TESObjectREFR::CanBeMoved'),
 		@(2195152, 0x716, 2195158, 'Workshop::UpdateActiveEdit''s grab calls Workshop::SetFurnitureUsed'), @(2195152, 0xB4D, 2195055, 'Workshop::UpdateActiveEdit''s drop calls Workshop::MakeReferenceStatic'),
+		@(2195119, 0xCC, 2194804, 'Workshop::SetSelectedEditItem takes the old highlight off first'),
 		@(2195055, 0x68, 2202888, 'Workshop::MakeReferenceStatic looks up the worldspace''s cell at the piece''s spot'),
 		@(2195055, 0x83, 2201149, 'Workshop::MakeReferenceStatic hands a piece dropped in another cell over to it (TESObjectREFR::MoveRefToNewSpace)'),
 		@(2229712, 0x205, 2201149, 'the engine''s move of an actor to a spot hands it over to the cell there (TESObjectREFR::MoveRefToNewSpace)'),

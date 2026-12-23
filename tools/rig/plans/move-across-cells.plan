@@ -2,8 +2,8 @@
 # Intel PC with the build of the pull request that holds it:
 #     bash tools/rig/runplan.sh move-across-cells --pr <n>
 # Sanctuary lies across several cells of the 4096-unit grid. The border used here is y = 90112, a short walk north of the
-# workbench. Checked after every move, in both games: the piece stands at the same place, and in the same cell, another than
-# before when it crossed and the first one when it came back.
+# workbench. Checked after every move, in both games: the piece stands at the same place, and in the cell of that side (north
+# 0000DD3F, south 0000DD60).
 # Real: the builds, the pick-ups, the walks with the piece held and the put-downs, with the workshop's own keys.
 # Set-up by console or the dev channel, said so: Sanctuary made both games' own, the light, the sleeping bag and the turret (made,
 # finished, wired and stacked by the dev channel), and the trips. The turret is moved by the dev wsmove, which asks the host as a
@@ -39,8 +39,8 @@ run repro/settle-trace.sh carry vm -79600 90300 90112
 expect exit 0 -- put down north of the border
 run repro/settle-trace.sh same gen moved
 expect exit 0 -- it stands there for both
-run repro/settle-trace.sh cell gen crossed
-expect exit 0 -- and in the next cell for both
+run repro/settle-trace.sh cell gen north
+expect exit 0 -- and in the north cell for both
 run repro/settle-trace.sh body host gen
 expect exit 0 -- with its collision in the host's game
 run repro/settle-trace.sh body vm gen
@@ -55,8 +55,8 @@ run repro/settle-trace.sh carry vm -79900 89350 90112
 expect exit 0
 run repro/settle-trace.sh same gen moved
 expect exit 0
-run repro/settle-trace.sh cell gen home
-expect exit 0 -- in its first cell again for both
+run repro/settle-trace.sh cell gen south
+expect exit 0 -- in the south cell again for both
 
 # ---- 2. the host's own move over it --------------------------------------------------------------------------------------------------
 step host-over
@@ -66,17 +66,52 @@ run repro/settle-trace.sh carry host -79600 90300 90112
 expect exit 0
 run repro/settle-trace.sh same gen moved
 expect exit 0
-run repro/settle-trace.sh cell gen crossed
+run repro/settle-trace.sh cell gen north
 expect exit 0
 run repro/settle-trace.sh grab vm gen
 expect exit 0 -- the friend can take it from there
 run repro/settle-trace.sh carry vm -79900 89350 90112
 expect exit 0
-run repro/settle-trace.sh cell gen home
+run repro/settle-trace.sh cell gen south
 expect exit 0
 
-# ---- 3. wired, with a piece standing on it -------------------------------------------------------------------------------------------
+# ---- 3. the host only looks at the piece while the friend moves it -------------------------------------------------------------------
+# The friend asks with the dev wsmove while the host's crosshair rests on the piece, first a few units (it stays under the
+# crosshair), then over the border by a real carry.
+step host-looks
+run repro/settle-trace.sh watch host gen
+expect exit 0 -- the host's workshop mode highlights it, nothing pressed
+run repro/settle-trace.sh nudge vm gen 0 12
+expect exit 0 -- the friend moves it 12 units
+expect host has 'WorkshopSync: our [0-9A-F]{8} at workbench 000250FE moved for player [0-9]+.s request'
+run repro/settle-trace.sh same gen moved
+expect exit 0
+run repro/settle-trace.sh nudge-back host gen
+expect exit 0 -- the host picks it up from there and cancels: it stays where the friend put it
+run repro/settle-trace.sh same gen
+expect exit 0
+run repro/settle-trace.sh grab vm gen
+expect exit 0
+run repro/settle-trace.sh watch host gen
+expect exit 0 -- the host looks at it while the friend carries it
+run repro/settle-trace.sh carry vm -79600 90300 90112
+expect exit 0
+run repro/settle-trace.sh same gen moved
+expect exit 0
+run repro/settle-trace.sh cell gen north
+expect exit 0
+expect host none 'WorkshopSync: the move of our .* refused'
+run repro/settle-trace.sh grab vm gen
+expect exit 0
+run repro/settle-trace.sh carry vm -79900 89350 90112
+expect exit 0
+run repro/settle-trace.sh cell gen south
+expect exit 0 -- south again for the next step
+
+# ---- 4. wired, with a piece standing on it -------------------------------------------------------------------------------------------
 step wired-and-stacked
+run repro/settle-trace.sh cell gen south
+expect exit 0 -- set-up: the generator starts south
 run repro/settle-trace.sh make lamp 000D38D4 gen 300 300 wire
 expect exit 0
 run repro/settle-trace.sh make bag 00118F57 gen 70 0 stack
@@ -89,17 +124,19 @@ run repro/settle-trace.sh carry vm -79600 90300 90112
 expect exit 0
 run repro/settle-trace.sh same gen moved
 expect exit 0
-run repro/settle-trace.sh cell gen crossed
+run repro/settle-trace.sh cell gen north
 expect exit 0
 run repro/settle-trace.sh same bag moved
 expect exit 0 -- what stands on it came along
-run repro/settle-trace.sh cell bag crossed
+run repro/settle-trace.sh cell bag north
 expect exit 0
+run repro/settle-trace.sh cell lamp south
+expect exit 0 -- the light stayed
 run repro/settle-trace.sh wired gen lamp
 expect exit 0 -- and the light still hangs on it
 expect host has 'WorkshopSync: our [0-9A-F]{8} at workbench 000250FE moved for player .*powerOut\(1 wires\).*carried [0-9A-F]{8}'
 
-# ---- 4. a turret: an actor, which the engine's own drop leaves in its cell ------------------------------------------------------------
+# ---- 5. a turret: an actor, which the engine's own drop leaves in its cell ------------------------------------------------------------
 step turret
 run repro/settle-trace.sh make turret 000B3036 lamp -200 0
 expect exit 0
@@ -107,16 +144,16 @@ run repro/settle-trace.sh shift vm turret -79600 90450
 expect exit 0
 run repro/settle-trace.sh same turret moved
 expect exit 0
-run repro/settle-trace.sh cell turret crossed
+run repro/settle-trace.sh cell turret north
 expect exit 0
 run repro/settle-trace.sh shift vm turret -79900 89700
 expect exit 0
 run repro/settle-trace.sh same turret moved
 expect exit 0
-run repro/settle-trace.sh cell turret home
+run repro/settle-trace.sh cell turret south
 expect exit 0
 
-# ---- 5. the friend saves, loads and joins again, everything where it was --------------------------------------------------------------
+# ---- 6. the friend saves, loads and joins again, everything where it was --------------------------------------------------------------
 step friend-save-load
 run repro/settle-trace.sh leave vm
 run repro/settle-trace.sh leave host
@@ -127,16 +164,16 @@ need vm 'net status' 'status=joined' rejoin
 wait 20
 run repro/settle-trace.sh landed gen
 expect exit 0
-run repro/settle-trace.sh cell gen crossed
+run repro/settle-trace.sh cell gen north
 expect exit 0
 run repro/settle-trace.sh same bag
 expect exit 0
-run repro/settle-trace.sh cell bag crossed
+run repro/settle-trace.sh cell bag north
 expect exit 0
-run repro/settle-trace.sh cell turret home
+run repro/settle-trace.sh cell turret south
 expect exit 0
 
-# ---- 6. the host leaves until the cells are gone, and comes back ----------------------------------------------------------------------
+# ---- 7. the host leaves until the cells are gone, and comes back ----------------------------------------------------------------------
 step host-away
 coc host RottenLandfillExt
 wait 15
@@ -144,11 +181,11 @@ coc host SanctuaryExt
 wait 15
 run repro/settle-trace.sh landed gen
 expect exit 0
-run repro/settle-trace.sh cell gen crossed
+run repro/settle-trace.sh cell gen north
 expect exit 0
-run repro/settle-trace.sh cell bag crossed
+run repro/settle-trace.sh cell bag north
 expect exit 0
-run repro/settle-trace.sh cell turret home
+run repro/settle-trace.sh cell turret south
 expect exit 0
 run repro/settle-trace.sh wired gen lamp
 expect exit 0

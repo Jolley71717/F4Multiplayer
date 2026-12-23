@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 
@@ -28,7 +29,8 @@
 //   to where it stood, with a notice.
 // - The host's side. What it refuses (Refusal): anything on or for a power grid (a move takes a piece off its grid and the
 //   wires strung to it, and nothing read so far says how a drop outside workshop mode ties them back), a piece something
-//   stands on (the engine's own move scraps what can't follow), an actor, a piece the host has under its crosshair, a spot
+//   stands on (the engine's own move scraps what can't follow), an actor, a piece the host carries (one merely under its
+//   crosshair is moved: HostHands), a spot
 //   outside the build area or in a cell that isn't loaded (CellReady: a cell's border alone refuses nothing); and, asked of
 //   the host's own reference (Target, JudgeTarget): a piece that was not built in this game (one that came with the settlement), one the engine's own tests
 //   refuse, and furniture someone is using. What it does for the rest (MOVE_STEPS, Move): the engine's own drop of a moved
@@ -352,7 +354,7 @@ namespace SharedMove
 	{
 		Target target;              // the piece itself, asked of the engine (read only for one of the workbench's own pieces, no actor)
 		bool hostHolds = false;     // the host holds something in workshop mode (a ghost or a grabbed piece)
-		bool targetPicked = false;  // workshop mode's placement item is the piece (under the host's crosshair, or held)
+		bool targetPicked = false;  // workshop mode's placement item is the piece: under the host's crosshair (Facts::targetHeld says held). Said in the log, refuses nothing
 		bool actor = false;         // a turret, a robot, a settler: never moved for a friend
 		bool power = false;         // a power piece by its base (IsPowerPiece), or one with power links, or one a grid names
 		bool snappedPower = false;   // a power link that is no wire (a piece snapped on to pass power): position-bound, so not carried
@@ -413,6 +415,90 @@ namespace SharedMove
 		return a_attached ? CellStep::kHandOver : CellStep::kNotLoaded;
 	}
 
+	// What the host's hands are on in workshop mode, for a friend's request that would change the piece. The piece under the host's
+	// crosshair is not in its hands. But the Accept key that picks it up runs on the UI's thread and a request is served on the
+	// main thread, so a look can turn into a grab in the very moment of the move, and a put-down can still be at work after the
+	// engine's "held" byte is off (it is cleared first). So the key and the request agree here: a request being served keeps the
+	// key out, and a key just pressed, or a piece just let go of, counts as held for a moment. The lock is never held across an
+	// engine call.
+	class HostHands
+	{
+	public:
+		static constexpr auto SETTLE = 100ms;  // the engine's grab follows the key within the same handler, its drop's work within the call
+
+		// The UI's thread: Accept on a piece. False: a request is being served this very moment, the key does nothing.
+		[[nodiscard]] bool OnAccept(std::uint32_t a_piece, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ lock };
+			if (serving) {
+				return false;
+			}
+			pressed = a_piece;
+			pressedAt = a_now;
+			return true;
+		}
+
+		// The main thread, around serving a request, before what it is judged on is read.
+		void Begin()
+		{
+			std::scoped_lock l{ lock };
+			serving = true;
+		}
+
+		void End()
+		{
+			std::scoped_lock l{ lock };
+			serving = false;
+		}
+
+		// The main thread, once a frame: the piece workshop mode holds now (0: none).
+		void Frame(std::uint32_t a_held, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ lock };
+			if (a_held != 0) {
+				carried = a_held;
+				letGo.reset();
+			} else if (carried != 0) {
+				if (!letGo) {
+					letGo = a_now;
+				} else if (a_now - *letGo >= SETTLE) {
+					carried = 0;
+					letGo.reset();
+				}
+			}
+			if (pressed != 0 && a_now - pressedAt >= SETTLE) {
+				pressed = 0;
+			}
+		}
+
+		[[nodiscard]] bool On(std::uint32_t a_piece) const
+		{
+			std::scoped_lock l{ lock };
+			return a_piece != 0 && (carried == a_piece || pressed == a_piece);
+		}
+
+		[[nodiscard]] bool OnAny() const
+		{
+			std::scoped_lock l{ lock };
+			return carried != 0 || pressed != 0;
+		}
+
+	private:
+		mutable std::mutex               lock;
+		bool                             serving = false;
+		std::uint32_t                    pressed = 0;
+		Clock::time_point                pressedAt{};
+		std::uint32_t                    carried = 0;
+		std::optional<Clock::time_point> letGo;
+	};
+
+	// Whether workshop mode's highlight must be taken off for a change to our pieces: it is on one of them, or on a wire (which a
+	// change to its ends strings again or takes away). Never while the host holds something: the placement item is that then.
+	[[nodiscard]] constexpr bool TakesHighlightOff(bool a_highlighted, bool a_holds, bool a_oneOfThem, bool a_wire)
+	{
+		return a_highlighted && !a_holds && (a_oneOfThem || a_wire);
+	}
+
 	// Why the move is refused, or none: it can be made. In the order the host's game looks.
 	[[nodiscard]] constexpr std::optional<Why> Refusal(const SharedWorkshop::Facts& a_facts, const MoveFacts& a_move)
 	{
@@ -446,7 +532,7 @@ namespace SharedMove
 		if (!a_facts.targetLoaded) {
 			return Why::kBenchNotLoaded;  // its 3D not in: nothing to move but the reference's place
 		}
-		if (a_facts.targetHeld || a_move.targetPicked || rule == TargetRule::kInUse) {
+		if (a_facts.targetHeld || rule == TargetRule::kInUse) {
 			return Why::kPieceBusy;
 		}
 		if (a_move.snappedPower) {

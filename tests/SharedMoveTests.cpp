@@ -467,8 +467,58 @@ TEST("shared move: the host's game refuses a piece it doesn't know, an actor, on
 	facts.targetHeld = true;
 	CHECK(Refusal(facts, Movable()) == Why::kPieceBusy);
 	move = Movable();
-	move.targetPicked = true;  // under the host's crosshair: the host's own grab would race the move
-	CHECK(Refusal(Servable(), move) == Why::kPieceBusy);
+	move.targetPicked = true;  // only under the host's crosshair, not in its hands: two people building side by side
+	CHECK(!Refusal(Servable(), move));
+	CHECK(Refusal(facts, move) == Why::kPieceBusy);  // carried: refused as ever
+	move.hostHolds = true;
+	CHECK(Refusal(Servable(), move) == Why::kHostBusy);
+}
+
+TEST("shared move: the host's look at a piece leaves it free, and a grab or a put-down at the same moment does not")
+{
+	constexpr std::uint32_t PIECE = 0xFF002001;
+	const Clock::time_point start{ 1000s };
+	HostHands               hands;
+	hands.Frame(0, start);
+	CHECK(!hands.On(PIECE));
+	CHECK(!hands.OnAny());
+
+	// The key first: the request served right after finds the piece taken, before the engine shows it as held.
+	CHECK(hands.OnAccept(PIECE, start));
+	hands.Begin();
+	CHECK(hands.On(PIECE));
+	CHECK(!hands.On(PIECE + 1));
+	CHECK(hands.OnAny());
+	hands.End();
+	// A key the engine picked nothing up with is forgotten.
+	hands.Frame(0, start + HostHands::SETTLE);
+	CHECK(!hands.On(PIECE));
+
+	// The request first: the key does nothing until it is done, and leaves no trace.
+	hands.Begin();
+	CHECK(!hands.OnAccept(PIECE, start + 1s));
+	CHECK(!hands.On(PIECE));
+	hands.End();
+	CHECK(hands.OnAccept(PIECE, start + 1s));
+
+	// Carried for a while, then let go: the engine's drop may still be at work, however long the frame before took.
+	hands.Frame(PIECE, start + 2s);
+	hands.Frame(PIECE, start + 5s);
+	CHECK(hands.On(PIECE));
+	hands.Frame(0, start + 9s);
+	CHECK(hands.On(PIECE));
+	hands.Frame(0, start + 9s + HostHands::SETTLE);
+	CHECK(!hands.On(PIECE));
+	CHECK(!hands.OnAny());
+}
+
+TEST("shared move: the host's highlight is taken off the piece a request changes, never off what the host holds")
+{
+	CHECK(TakesHighlightOff(true, false, true, false));
+	CHECK(TakesHighlightOff(true, false, false, true));    // a wire: strung again or gone with its end
+	CHECK(!TakesHighlightOff(true, false, false, false));  // another piece keeps it
+	CHECK(!TakesHighlightOff(true, true, true, true));     // held: the placement item is what the host carries
+	CHECK(!TakesHighlightOff(false, false, false, false));
 }
 
 TEST("shared move: the host's own piece is movable only when it was built in this game, the engine's tests all pass and nobody uses it")
