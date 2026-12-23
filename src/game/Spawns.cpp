@@ -6,6 +6,7 @@
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
+#include "game/KilledHere.h"
 #include "game/KillMoveSync.h"
 #include "game/Dialogue.h"
 #include "game/EncounterRunBook.h"
@@ -61,7 +62,6 @@ namespace Spawns
 
 		// Copies placed in one frame at most: a fight's worth arriving at once is placed over a few frames.
 		constexpr int           PLACE_PER_FRAME = 2;
-		constexpr std::size_t   MAX_KILLED_HERE = 256;
 		constexpr std::uint32_t LOGGED = 20;  // lines about single spawns (the counters go on)
 
 		SpawnBook::Ours   ours;
@@ -244,7 +244,7 @@ namespace Spawns
 
 		// Our NPCs killed for another game's report (a friend's kill of ours, or our copy's death in its owner's game):
 		// their deaths here are not reported back.
-		std::unordered_set<std::uint32_t> killedHere;
+		KilledHereBook killedHere;
 
 		// Our copies on their way out (in the stand-ins' graveyard until it is safe to delete them): a runtime NPC our
 		// game has, hostile to our player, but never ours to share. Forgotten once the handle no longer finds it (its id
@@ -618,10 +618,7 @@ namespace Spawns
 		bool Kill(RE::Actor* a_actor, bool a_mayLift)
 		{
 			const auto local = a_actor->GetFormID();
-			if (killedHere.size() >= MAX_KILLED_HERE) {
-				killedHere.clear();
-			}
-			killedHere.insert(local);
+			killedHere.Add({ local, a_actor->GetHandle().get_handle() });
 			const bool lift = WorldSync::KillNamingNoKiller(a_actor, a_mayLift);
 			protectionsLifted += lift;
 			++killsTried;
@@ -646,7 +643,9 @@ namespace Spawns
 				.loaded = there && actor->Get3D() != nullptr };
 			const auto tries = pendingKills.Tries(a_local);
 			const auto whose = pendingKills.WhoseOf(a_local);
-			switch (pendingKills.Judge(a_local, facts, a_now)) {
+			const auto verdict = pendingKills.Judge(a_local, facts, a_now);
+			killedHere.Judged(a_local, verdict, there);
+			switch (verdict) {
 			case CopyKill::Verdict::kKill:
 				{
 					const auto id = theirs.IdOf(a_local) ? theirs.IdOf(a_local) : ours.IdOf(a_local);
@@ -1083,8 +1082,7 @@ namespace Spawns
 		QuestAliasDeaths::Book aliasDeaths;
 		// Our creatures held for it: killed quietly (pendingKills, CopyKill::Whose::kAliasDead), never shared. Their deaths
 		// are none of our world's own (OnLocalDeath). Forgotten at a load and at the session's end.
-		constexpr std::size_t             MAX_ALIAS_HELD = 512;
-		std::unordered_set<std::uint32_t> aliasHeld;
+		KilledHereBook                    aliasHeld;  // by ID and handle: a freed ID goes to the next creature made (UsedIds.h)
 		std::unordered_set<std::uint32_t> aliasWaitNoted;
 		std::uint32_t                     aliasHolds = 0, aliasWaits = 0;
 
@@ -1106,7 +1104,8 @@ namespace Spawns
 		// or the load. One its quest makes after our kill, with no stage of it waiting here, is shared: the fight still goes on.
 		bool HeldForAliasDeath(RE::Actor* a_actor, std::uint32_t a_local, Clock::time_point a_now)
 		{
-			if (aliasHeld.contains(a_local)) {
+			const UsedIds::Reference self{ a_local, a_actor->GetHandle().get_handle() };
+			if (aliasHeld.Is(self)) {
 				return true;
 			}
 			if (a_actor->IsDead(false) || (aliasDeaths.Current() && aliasDeaths.Size() == 0)) {
@@ -1129,10 +1128,7 @@ namespace Spawns
 			case QuestAliasDeaths::Verdict::kHold:
 				break;
 			}
-			if (aliasHeld.size() >= MAX_ALIAS_HELD) {
-				aliasHeld.clear();
-			}
-			aliasHeld.insert(a_local);
+			aliasHeld.Add(self);
 			++aliasHolds;
 			aliasDeaths.KilledFor(keys, stagesWait);
 			const auto dead = aliasDeaths.DeadOf(keys).value_or(QuestAliasDeaths::Key{});
@@ -2422,6 +2418,21 @@ namespace Spawns
 		}
 	}
 
+	namespace
+	{
+		// One we shared by this ID is gone and another has it: what we noted of the old one is not the new one's.
+		void ForgetOffered(std::uint32_t a_local)
+		{
+			ledOffered.erase(a_local);
+			madeOffered.erase(a_local);
+			ownFrames.erase(a_local);
+			reportedKeyed.erase(a_local);
+			shareSettle.Forget(a_local);
+			yielding.erase(a_local);
+			REX::INFO("Spawns: {:08X} is another of our references than the one shared by that ID: the old one's spawn is over", a_local);
+		}
+	}
+
 	std::uint32_t Share(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsPlayerRef() || Puppets::IsRegistered(a_actor) || Puppets::IsPuppet(a_actor) || a_actor->IsDeleted() || a_actor->IsDisabled() ||
@@ -2431,6 +2442,12 @@ namespace Spawns
 		const auto local = a_actor->GetFormID();
 		if (!Protocol::IsSpawnRef(local) || theirs.IdOf(local) != 0 || LocalPlayer() == 0 || Leaving(local) || AwaitsFollowRemoval(a_actor)) {
 			return 0;
+		}
+		// Another creature than the one we shared by this ID (UsedIds.h): the old one's spawn is over, and this one is looked at
+		// as any new one is.
+		const auto handle = a_actor->GetHandle().get_handle();
+		if (ours.LetGoOfOther(local, handle)) {
+			ForgetOffered(local);
 		}
 		// A turret or a robot workshop mode built is shared as a piece (WorkshopSync): the others hold a copy of ours, and
 		// ours of theirs is an actor our game made too. Neither is offered as a spawn, however it fights (a friend's game
@@ -2747,7 +2764,7 @@ namespace Spawns
 				return 0;
 			}
 		}
-		const auto id = ours.Offer(local, now, [](std::uint32_t a_id) { return theirs.Knows(a_id); }, settler);
+		const auto id = ours.Offer(local, handle, now, [](std::uint32_t a_id) { return theirs.Knows(a_id); }, settler);
 		if (!id) {
 			return 0;
 		}
@@ -2803,6 +2820,10 @@ namespace Spawns
 		if (!Protocol::IsSpawnRef(local) || theirs.IdOf(local) != 0 || Leaving(local)) {
 			return 0;
 		}
+		const auto handle = a_frame->GetHandle().get_handle();
+		if (ours.LetGoOfOther(local, handle)) {
+			ForgetOffered(local);
+		}
 		if (const auto id = ours.IdOf(local)) {
 			return id;
 		}
@@ -2815,7 +2836,7 @@ namespace Spawns
 		if (!base || !Protocol::IsShareableRef(base->GetFormID()) || !Placeable(at)) {
 			return 0;
 		}
-		const auto id = ours.Offer(local, Clock::now(), [](std::uint32_t a_id) { return theirs.Knows(a_id); });
+		const auto id = ours.Offer(local, handle, Clock::now(), [](std::uint32_t a_id) { return theirs.Knows(a_id); });
 		if (!id) {
 			return 0;
 		}
@@ -2974,6 +2995,7 @@ namespace Spawns
 			// one spot agree on which was first.
 			theirSeq[a_spawn.refId] = encounters.Next();
 			theirHeard[a_spawn.refId] = Clock::now();
+			NpcSync::ForgetSpawn(a_spawn.refId);
 			const bool encounter = a_spawn.kind == Protocol::SpawnKind::kEncounter;
 			const bool settler = SettlerSpawns::IsSettler(a_spawn.kind);
 			encountersReceived += encounter;
@@ -3188,9 +3210,19 @@ namespace Spawns
 		}
 	}
 
+	namespace
+	{
+		// The runtime NPC that has this ID now, its handle 0 when it is gone.
+		UsedIds::Reference ReferenceOf(std::uint32_t a_local)
+		{
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
+			return { a_local, actor ? actor->GetHandle().get_handle() : 0u };
+		}
+	}
+
 	bool KilledHere(std::uint32_t a_local)
 	{
-		return killedHere.contains(a_local);
+		return killedHere.Is(ReferenceOf(a_local));
 	}
 
 	std::uint32_t OnLocalDeath(std::uint32_t a_local)
@@ -3198,12 +3230,12 @@ namespace Spawns
 		// A creature of ours from a judged alias (QuestAliasDeaths::Judged) that died in our world, not held for the session's
 		// list: that alias's next creature is a respawn of a fight going on here (DN119's script places one as the last dies),
 		// shared as before. Ours we paired with a friend's spawn and killed for its death there count too.
-		if (!aliasHeld.erase(a_local)) {
+		if (!aliasHeld.Take(ReferenceOf(a_local))) {
 			if (const auto actor = SaveGuard::LookUp<RE::Actor>(a_local)) {
 				aliasDeaths.DiedHere(AliasHeldOf(KeysOf(actor, true)));
 			}
 		}
-		if (killedHere.erase(a_local)) {
+		if (killedHere.Take(ReferenceOf(a_local))) {
 			return 0;
 		}
 		if (const auto id = ours.IdOf(a_local)) {
@@ -3532,10 +3564,10 @@ namespace Spawns
 		paired.clear();  // unpaired before the load (DiscardCopies): the loaded world's quests pair afresh
 		pairedOwn.clear();
 		pairLooked.clear();
-		killedHere.clear();
+		killedHere.Clear();
 		pendingKills.Clear();
 		aliasDeaths.Loaded();  // our world's own deaths went with it; the list comes again with the world state asked for
-		aliasHeld.clear();
+		aliasHeld.Clear();
 		aliasWaitNoted.clear();
 		raises.Clear();
 		leaving.clear();
@@ -3628,10 +3660,10 @@ namespace Spawns
 		kitsShown.clear();
 		oursThere.clear();
 		keptClear.clear();
-		killedHere.clear();
+		killedHere.Clear();
 		pendingKills.Clear();
 		aliasDeaths.Reset();  // the session's list goes with it; our world's own deaths stay (it goes on)
-		aliasHeld.clear();
+		aliasHeld.Clear();
 		aliasWaitNoted.clear();
 		// Our world goes on without the session, and so do our encounter runs: the book keeps them (when each began,
 		// settled, hurt) and the stops it made, so a run rolled a moment before the link failed, or while out, is judged
