@@ -3793,7 +3793,8 @@ So players give each other items by dropping them, and the server decides who ha
 
 - The giver drops an item (the Pip-Boy's Drop). The container event (old = the player, new = nothing)
   names the reference it became, or, with no reference named and the Pip-Boy or the console open, it is
-  the newest runtime reference of that item near the player not seen before, only when the player's count of
+  the runtime reference of that item near the player that has come since that menu opened (`DropBook::LooseSeen`: the
+  items lying there are noted then by ID and handle, as a freed ID goes to the next item dropped), only when the player's count of
   that base fell by just what the events said left since the frame before and no equip event of it came
   (food eaten or a stim used in the Pip-Boy is one: `DropBook::MayScan`, `notScanned=`), and never a reference
   another system keeps (SaveGuard's, Spawns'). An item the player picked up from where a plugin placed it
