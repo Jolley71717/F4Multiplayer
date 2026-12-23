@@ -74,6 +74,7 @@ pad_for() {
 	case "$vk" in
 	57) echo "pad stick l 0 1 $ms" ;; 53) echo "pad stick l 0 -1 $ms" ;; 41) echo "pad stick l -1 0 $ms" ;; 44) echo "pad stick l 1 0 $ms" ;;
 	45|0D|D) echo "pad button a $ms" ;; 09|9) echo "pad button b $ms" ;; 52) echo "pad button x $ms" ;; 20) echo "pad button y $ms" ;;
+	51) echo "pad button lb $ms" ;; 1B) echo "pad button start $ms" ;; 46) echo "pad button back $ms" ;;   # V.A.T.S., the pause menu, the view
 	25) echo "pad button left $ms" ;; 26) echo "pad button up $ms" ;; 27) echo "pad button right $ms" ;; 28) echo "pad button down $ms" ;;
 	*) return 1 ;;
 	esac
@@ -123,7 +124,7 @@ if [ "$who" = selftest ]; then
 	who=host; dc_count; who=vm; dc_count; who=both; dc_count; who=vn; dc_count; okt "each call says which game it read (a hang sets aside only the hung game's checks; a game not known: x, neither)" "$(cat "$F4MP_DC_STATE.seq")" hvbx
 	okt "... and is still counted" "$DC_SEQ" 4; who=selftest; rm -f "$F4MP_DC_STATE".*
 	okt "locked: a mouse move is the right stick" "$(pad_for "mouse 400 0")" "pad stick r 1.00 -0.00 150"; okt "... down is down" "$(pad_for "mouse 0 200")" "pad stick r 0.00 -1.00 80"; okt "... a click has none" "$(pad_for "mouse wheel 120"; echo "rc=$?")" "rc=1"
-	okt "locked: E is the pad's A" "$(pad_for "key 45 150")" "pad button a 150"; okt "... W is the stick forward" "$(pad_for "key 0x57 800")" "pad stick l 0 1 800"; okt "... Escape has none" "$(pad_for "key 1B 60"; echo "rc=$?")" "rc=1"
+	okt "locked: E is the pad's A" "$(pad_for "key 45 150")" "pad button a 150"; okt "... W is the stick forward" "$(pad_for "key 0x57 800")" "pad stick l 0 1 800"; okt "... Escape is Start" "$(pad_for "key 1B 60")" "pad button start 60"; okt "... Q is LB" "$(pad_for "key 0x51 150")" "pad button lb 150"; okt "... F is Back" "$(pad_for "key 0x46 100")" "pad button back 100"; okt "... the console key has none" "$(pad_for "key 0xC0 60"; echo "rc=$?")" "rc=1"
 	tok_host=t; cmd=focus; okt "locked: focus says front=yes(locked)" "$(host_locked "front=no (LockApp [x]) input: sent=0")" "front=yes(locked) (LockApp [x]) input: sent=0"
 	okt "... another window in front stays front=no" "$(host_locked "front=no (chrome.exe [x]) input")" "front=no (chrome.exe [x]) input"; okt "... the game in front stays so" "$(host_locked "front=yes input")" "front=yes input"
 	cmd="key 45 150"; okt "... with another window in front no pad stands in" "$(host_locked "pressing 45 for 150 ms front=no (chrome.exe [x])")" "pressing 45 for 150 ms front=no (chrome.exe [x])"; cmd="net status"
