@@ -55,12 +55,12 @@ wait 10
 dc host radiantstart 0011B36E 0009B1AC - 9=0009B1AC -- dev: The First Step. Its picks may choose another settlement, so the one the host got is read below
 wait 15
 need host 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' -- it runs in the host's game
-set W host 'aliases 0011B36E' ' 9 Workshop [^|]*here=([0-9A-F]{8})'
+set W host 'aliases 0011B36E' ' 9 Workshop [^|]*here=(0*[1-9A-F][0-9A-F]*)'
 dc host console setstage 0011B36E 40 -- as when Preston gives it: 50 shows its first objective, and a job is shared from there on
 until vm 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' 60 -- and in the friend's
 wait 2
 enduntil
-set S host 'aliases 0011B36E' ' 6 SettlementSpokesman [^|]*here=([0-9A-F]{8})'
+set S host 'aliases 0011B36E' ' 6 SettlementSpokesman [^|]*here=(0*[1-9A-F][0-9A-F]*)'
 dc vm aliases 0011B36E
 expect reply ' 9 Workshop [^|]*here=$W' -- the same settlement in the friend's game
 expect reply ' 6 SettlementSpokesman [^|]*here=$S' -- and the same settler gives the talk
