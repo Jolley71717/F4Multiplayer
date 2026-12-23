@@ -233,6 +233,7 @@ namespace WorkshopSync
 		bool HoldBack(const std::pair<std::uint32_t, std::uint32_t>& a_key, const Protocol::WorkshopItem& a_item);
 		// ...and the engine's placed event for that copy, which its drop sends: undone when the copy is let go.
 		void NoteGrabPlaced(const RE::TESObjectREFR* a_item);
+		void ForgetPlayed(std::uint32_t a_id);  // a machine of ours is gone: what it played last goes with it
 		void PlacedAnew(RE::TESObjectREFR& a_ref);  // (the shared workshop) what waits on a piece gone since that had its ID
 		bool GrabHolds(std::uint32_t a_id);
 		void AskRepair(RE::TESObjectREFR& a_copy);  // a wrecked copy's repair asked of the host (the damage mirror's section has the rest)
@@ -969,6 +970,7 @@ namespace WorkshopSync
 		{
 			LogEvent("destroyed", a_ref, a_bench);
 			const auto id = a_ref ? a_ref->GetFormID() : 0;
+			ForgetPlayed(id);
 			// Our copy of a friend's drop, scrapped: the item is our player's take now (they have its components), so it
 			// goes for everyone. Not a workshop piece of ours to report.
 			if (Drops::OnScrapped(id, a_bench ? a_bench->GetFormID() : 0)) {
@@ -3109,6 +3111,7 @@ namespace WorkshopSync
 
 		// Another player's report, its turn come (see WorkshopApply::Apply).
 		void ApplyNow(const Key& a_key, const Protocol::WorkshopItem& a_item);
+		void ForgetStatesOf(const Key& a_key);  // a friend's piece scrapped (WorkshopApply::ForgetStates)
 
 		// ---- Power: which pieces are powered, across games ----------------------------------------------
 
@@ -4000,9 +4003,7 @@ namespace WorkshopSync
 				return;  // the engine holds that copy for our player: applied once it is let go (SharedFrame)
 			}
 			if (a_item.op == Protocol::WorkshopOp::kScrapped) {
-				mirror.Forget(a_key);
-				damageMirror.Forget(a_key);
-				animMirror.Forget(a_key);
+				ForgetStatesOf(a_key);
 				if (const auto it = copies.find(a_key); it != copies.end()) {
 					graphsTold.Forget(it->second.id);
 				}
@@ -12299,6 +12300,10 @@ namespace WorkshopSync
 
 		BuiltUse::Reporter usedReporter;  // our switches and built doors, their open state sent
 		BuiltUse::Mirror   usedMirror;    // friends' ones, their copies set as their games have them
+
+		void ForgetStatesOf(const Key& a_key) { WorkshopApply::ForgetStates(a_key, mirror, damageMirror, animMirror, usedMirror); }
+
+		void ForgetPlayed(std::uint32_t a_id) { animReporter.Forget(a_id); }
 		std::mutex                 pressLock;
 		std::vector<std::uint32_t> pressInbox;  // our player's activations of runtime references, from the event's thread (under pressLock)
 		Clock::time_point          nextUseTrack{};

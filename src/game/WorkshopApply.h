@@ -74,6 +74,14 @@ namespace WorkshopApply
 
 	inline constexpr int MAX_LEFTOVERS = 8;  // removed at one spot in one go: a guard, should one not go at once
 
+	// A friend scrapped the piece: what their game said of it (its power, damage, animation, whether it is open) goes. The next
+	// one they build may have its ID, and so its key.
+	template <class Key, class... Mirrors>
+	void ForgetStates(const Key& a_key, Mirrors&... a_mirrors)
+	{
+		(a_mirrors.Forget(a_key), ...);
+	}
+
 	// A copy is a reference made at runtime in its cell, not a persistent one: when the cell unloads, the game writes it to
 	// the cell's record of changes and frees it, and makes it again from that record when the cell loads again, under the same
 	// form ID but as a new reference. The handle kept for it then names nothing, for good (the rig, after a trip to another

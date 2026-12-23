@@ -192,6 +192,9 @@ namespace MachineShare
 			return true;
 		}
 
+		// The machine is gone (scrapped): the one that has its ID next has played nothing yet.
+		void Forget(std::uint32_t a_ref) { last.erase(a_ref); }
+
 		void SendAll() { all = true; }
 
 		// What to send now. a_ours(ref): still a machine of ours whose animations go (forgotten otherwise).
