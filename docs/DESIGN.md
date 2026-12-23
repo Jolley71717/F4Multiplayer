@@ -5173,8 +5173,19 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
   No place is sent, since the seat says it. A bird our player rides is shared as a spawn however calm it is.
 - **Which bird.** `RideRules::Worth`: the one our own player rides, when the same alias of a shared quest holds it, however far
   apart in time the two flights are. Else our copy of their bird. Else our own quest's bird while it waits within 2048 units.
+  Else our copy of the bird of another friend whose ride names the same quest alias, within 4096 units of where they are. Two
+  friends on one flight fly a few hundred to 2000 units apart, and who only watches has a copy of one of the two birds (the
+  rule on one bird below). The friend changes over once their own bird's copy is there. With them in it that copy is never taken
+  away, so they do not change back. A bird they are in counts 256 units farther than one they are not in.
 - **Which seat.** Theirs if it is free, else the passenger's or the copilot's (slots 1 and 2 in power armor), the seats with a
-  pose for that body. The gunner's seat of a bird our own player may board is kept for our player.
+  pose for that body. With those taken, one of the other two pairs without a pose, held on the node by the controller alone,
+  so four players fit in one bird beside a quest's pilot and passenger. The nodes of the passenger and of both slots are on
+  the cabin's floor (138.7 to 138.8 units under the bird's own origin in the skeleton), the slots by the left and right
+  door, 97 and 92 units off the middle. So a body there stands upright on the floor, facing the way the bird does. The copilot's is
+  50 units higher in the cockpit, no room for power armor to stand, and comes last for it. The engine is not asked for such a seat,
+  so it isn't among the bird's riders (+984710 goes by their interactions) and a passenger the quest puts there later finds the
+  seat free. The friend then makes room. The pilot's seat is never a friend's, and the gunner's only in the copy of their own bird.
+- **Tries.** Five seatings that do not take in one bird. Another bird gets its own five.
 - **Held.** Seated, nothing of ours places the stand-in. When the engine's way in refuses, the controller alone holds it on the
   node in its standing pose. With no bird or no seat it is not drawn, never left walking in the air.
 - **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's

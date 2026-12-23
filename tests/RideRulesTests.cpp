@@ -2,6 +2,8 @@
 #include "game/RideRules.h"
 #include "game/SpawnBook.h"
 
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <vector>
 
@@ -40,8 +42,59 @@ TEST("ride rules: a friend sits where they sit in their game, else where a body 
 	CHECK(PickSeat(Seat::kGunner, Bit(Seat::kCopilot) | Bit(Seat::kSlot1), false) == Seat::kCopilot);
 	CHECK(PickSeat(Seat::kGunner, ALL & ~Bit(Seat::kGunner), true) == Seat::kSlot1);
 	CHECK(PickSeat(Seat::kGunner, Bit(Seat::kSlot2) | Bit(Seat::kPassenger), true) == Seat::kSlot2);
-	CHECK(PickSeat(Seat::kGunner, Bit(Seat::kSlot1) | Bit(Seat::kPilot), false) == Seat::kNone);  // no pose for them there
+	CHECK(PickSeat(Seat::kGunner, Bit(Seat::kPilot), false) == Seat::kNone);
 	CHECK(PickSeat(Seat::kGunner, 0, false) == Seat::kNone);
+}
+
+TEST("ride rules: with four players in one bird everybody has a place, and nobody is on the pilot's or the player's")
+{
+	// Our player at the gun, the quest's pilot, and some of the other seats taken by the quest's own passengers.
+	const auto others = { Seat::kCopilot, Seat::kPassenger, Seat::kSlot1, Seat::kSlot2 };
+	for (const bool armor : { false, true }) {
+		for (int quests = 0; quests < 16; ++quests) {
+			std::uint32_t free = Bit(Seat::kGunner);  // the engine calls it free while our player has not boarded yet
+			int           room = 0;
+			int           bit = 0;
+			for (const auto seat : others) {
+				const bool taken = (quests >> bit++) & 1;
+				free |= taken ? 0 : Bit(seat);
+				room += !taken;
+			}
+			for (int friends = 0; friends < 3; ++friends) {
+				const auto seat = PickSeat(Seat::kGunner, Offered(free, false), armor);
+				CHECK((seat != Seat::kNone) == (friends < room));
+				CHECK(seat != Seat::kGunner && seat != Seat::kPilot);
+				if (seat == Seat::kNone) {
+					break;
+				}
+				CHECK((free & Bit(seat)) != 0);
+				// No seat without a pose while one with a pose is free, and only one with a pose is the engine's to give.
+				const bool posed = std::ranges::any_of(others, [&](Seat a_seat) { return (free & Bit(a_seat)) != 0 && Posed(a_seat, armor); });
+				CHECK(Posed(seat, armor) == posed);
+				CHECK(AskEngine(seat, Seat::kGunner, armor) == posed);
+				free &= ~Bit(seat);
+			}
+		}
+	}
+	CHECK(PickSeat(Seat::kGunner, ALL & ~Bit(Seat::kGunner) & ~Bit(Seat::kPassenger) & ~Bit(Seat::kCopilot), false) == Seat::kSlot1);
+	CHECK(PickSeat(Seat::kGunner, Bit(Seat::kPassenger) | Bit(Seat::kCopilot), true) == Seat::kPassenger);  // the cockpit last
+}
+
+TEST("ride rules: the gunner's seat is a friend's only in their very bird")
+{
+	CHECK(PickSeat(Seat::kGunner, Offered(ALL, true), false) == Seat::kGunner);
+	CHECK(PickSeat(Seat::kGunner, Offered(ALL, false), false) == Seat::kPassenger);
+	CHECK(AskEngine(Seat::kGunner, Seat::kGunner, false));
+}
+
+TEST("ride rules: a friend who only stands at a seat makes room for whom the quest puts there")
+{
+	const auto rider = [](How a_how, bool a_asked) { return Rider{ .seat = Seat::kSlot1, .how = a_how, .asked = a_asked }; };
+	CHECK(MakesRoom(rider(How::kFixed, false), false));
+	CHECK(!MakesRoom(rider(How::kFixed, false), true));
+	// One the engine was asked to seat may be on its list itself, so that says nothing.
+	CHECK(!MakesRoom(rider(How::kFixed, true), false));
+	CHECK(!MakesRoom(rider(How::kEngine, true), false));
 }
 
 TEST("ride rules: the alias that names the bird is the ride's own, whatever else took hold of it")
@@ -80,9 +133,138 @@ TEST("ride rules: together in the bird our player rides, else in their own, else
 	CHECK(Worth(ours) == 0);
 	// Our player got into the friend's very bird.
 	copy.ourRide = true;
-	CHECK(Worth(copy) == 3);
+	CHECK(Worth(copy) == Worth(Bird{ .here = true, .ourRide = true, .ownQuest = true, .shared = true }));
 	copy.here = false;
 	CHECK(Worth(copy) == 0);
+}
+
+TEST("ride rules: another friend's bird of the same flight is the last one for them, and only near where they are")
+{
+	auto own = Here();
+	own.copy = true;
+	auto waiting = Here(200.0f);
+	waiting.ownQuest = waiting.shared = true;
+	auto flight = Here(100.0f);
+	flight.flight = true;
+	CHECK(Better(own, flight) && !Better(flight, own));
+	CHECK(Better(waiting, flight) && !Better(flight, waiting));  // still at the pad while the other flies off
+	CHECK(Better(flight, Bird{}) && !Better(Bird{}, flight));
+	// At the edge the one they are in may be a little farther.
+	for (auto bird : { flight, waiting }) {
+		const float range = bird.flight ? FLIGHT_RANGE : PAD_RANGE;
+		bird.apart = range + EDGE / 2.0f;
+		CHECK(Worth(bird) == 0);
+		bird.in = true;
+		CHECK(Worth(bird) > 0);
+		bird.apart = range + EDGE + 1.0f;
+		CHECK(Worth(bird) == 0);
+	}
+	// Of two such birds the one they are in, else the nearer.
+	auto nearer = flight;
+	nearer.apart = 50.0f;
+	CHECK(Better(nearer, flight));
+	flight.in = true;
+	CHECK(Better(flight, nearer) && !Better(nearer, flight));
+
+	const Protocol::Ride a{ .playerId = 2, .seat = Seat::kGunner, .vehicle = 0xFFB07101, .quest = SHADOW_OF_STEEL, .alias = 7 };
+	auto                 b = a;
+	b.playerId = 3;
+	b.vehicle = 0xFFB07102;
+	CHECK(SameFlight(a, b));
+	b.alias = 8;
+	CHECK(!SameFlight(a, b));
+	CHECK(!SameFlight(Protocol::Ride{}, Protocol::Ride{}));  // birds no quest holds
+}
+
+namespace
+{
+	// What a player sees who rides none of the birds of one flight: the copies here by the spawns' own rules, and the bird each
+	// friend is shown in.
+	struct Watcher
+	{
+		struct One
+		{
+			float at = 0.0f;  // where their bird is, along the way
+			bool  placed = false;
+			int   in = -1;  // whose bird their stand-in is in
+			int   changes = 0;
+		};
+		std::vector<One> friends;
+
+		static constexpr std::uint32_t Id(std::size_t a_index) { return 0xFFB07101 + static_cast<std::uint32_t>(a_index); }
+
+		void Step()
+		{
+			for (std::size_t i = 0; i < friends.size(); ++i) {
+				auto&                   mine = friends[i];
+				SpawnBook::VehicleFacts facts{ .vehicle = true };
+				facts.ridden = std::ranges::any_of(friends, [&](const One& a_one) { return a_one.in == static_cast<int>(i); });
+				for (std::size_t j = 0; j < friends.size(); ++j) {
+					if (j != i && SpawnBook::VehicleCounts(false, friends[j].placed, Id(j), Id(i), mine.placed)) {
+						const float off = std::abs(friends[j].at - mine.at);
+						facts.nearest = std::min(facts.nearest.value_or(off), off);
+					}
+				}
+				mine.placed = SpawnBook::VehicleWhy(facts, mine.placed) == SpawnBook::VehicleKeep::kFree;
+			}
+			for (std::size_t i = 0; i < friends.size(); ++i) {
+				Bird best;
+				int  in = -1;
+				for (std::size_t j = 0; j < friends.size(); ++j) {
+					const Bird bird{ .here = friends[j].placed, .copy = j == i, .flight = j != i, .in = friends[i].in == static_cast<int>(j), .apart = std::abs(friends[j].at - friends[i].at) };
+					if (Better(bird, best)) {
+						best = bird;
+						in = static_cast<int>(j);
+					}
+				}
+				friends[i].changes += friends[i].in != -1 && friends[i].in != in;
+				friends[i].in = in;
+			}
+		}
+	};
+}
+
+TEST("ride rules: who only watches sees every friend of one flight in a bird, with three players and with four")
+{
+	for (const std::size_t count : { 2u, 3u }) {
+		Watcher watcher;
+		watcher.friends.resize(count);
+		for (std::size_t i = 0; i < count; ++i) {
+			watcher.friends[i].at = -600.0f * static_cast<float>(i);
+		}
+		for (int i = 0; i < 100; ++i) {
+			watcher.Step();
+			for (const auto& one : watcher.friends) {
+				CHECK(one.in == 0);  // all in the first one's
+				CHECK(one.changes == 0);
+			}
+		}
+		CHECK(!watcher.friends[1].placed);
+	}
+}
+
+TEST("ride rules: as the birds of one flight drift apart and together again, each friend changes over once at most")
+{
+	for (const std::size_t count : { 2u, 3u }) {
+		Watcher watcher;
+		watcher.friends.resize(count);
+		// To and fro over both edges of the clearance, small and wide, then far apart and together again.
+		for (int i = 0; i < 6000; ++i) {
+			const float t = static_cast<float>(i) * 0.01f;
+			const float apart = i < 2000 ? 1900.0f + 300.0f * std::sin(t * 3.0f) : i < 4000 ? 1000.0f + 900.0f * std::sin(t) : 4000.0f + 4000.0f * std::sin(t);
+			for (std::size_t j = 0; j < count; ++j) {
+				watcher.friends[j].at = -apart * static_cast<float>(j);
+			}
+			watcher.Step();
+			for (const auto& one : watcher.friends) {
+				CHECK(one.in != -1);
+			}
+		}
+		for (std::size_t j = 0; j < count; ++j) {
+			CHECK(watcher.friends[j].changes <= 1);
+			CHECK(watcher.friends[j].in == static_cast<int>(j));  // in their own by the end
+		}
+	}
 }
 
 TEST("ride rules: a friend who rides is in a seat or not drawn, never following their states")
@@ -111,6 +293,43 @@ TEST("ride rules: a seat that does not take is tried again a second later, five 
 	facts.tries = MAX_TRIES;
 	facts.sinceTry = 1h;
 	CHECK(Choose(facts) == Act::kHide);
+}
+
+TEST("ride rules: the tries belong to one stand-in in one bird")
+{
+	constexpr Who one{ 0xFF001234, 1 };
+	constexpr Who pad{ 0xFF000042, 2 };
+	constexpr Who copy{ 0xFF000043, 3 };
+	const auto    now = Tries::Clock::time_point{} + 1h;
+	Tries         tries;
+	const auto    choose = [&](Tries::Clock::time_point a_now) {
+		auto facts = Riding();
+		facts.tries = tries.count;
+		facts.sinceTry = a_now - tries.at;
+		return Choose(facts);
+	};
+	tries.For(one, pad);
+	for (int i = 0; i < MAX_TRIES; ++i) {
+		CHECK(choose(now + i * TRY_EVERY) == Act::kSeat);
+		tries.Tried(now + i * TRY_EVERY);
+	}
+	tries.For(one, pad);
+	CHECK(choose(now + 1h) == Act::kHide);  // the bird at the pad does not take it
+	tries.For(one, {});
+	CHECK(tries.count == MAX_TRIES);  // a moment with no bird is no other bird
+	tries.For(one, copy);
+	CHECK(choose(now + MAX_TRIES * TRY_EVERY) == Act::kSeat);  // their own bird's copy gets its own tries, at once
+	tries.Tried(now + 2h);
+	tries.For(one, copy);
+	CHECK(tries.count == 1);
+	tries.For({ one.id, one.handle + 1 }, copy);
+	CHECK(tries.count == 0);
+	// Seated long enough, the ones before are forgotten.
+	tries.Tried(now);
+	tries.Sits(now + SETTLED);
+	CHECK(tries.count == 1);
+	tries.Sits(now + SETTLED + 1s);
+	CHECK(tries.count == 0);
 }
 
 TEST("ride rules: in the seat it stays till they get off or the bird is another")
@@ -144,6 +363,8 @@ TEST("ride rules: the gap from the seat counts every frame")
 TEST("ride rules: our waiting bird stands for theirs until a copy of theirs may stand beside it")
 {
 	CHECK(PAD_RANGE > SpawnBook::VEHICLE_CLEARANCE + SpawnBook::VEHICLE_MARGIN);
+	// Another friend's bird till their own is placed and drawn, some seconds after there is room for it.
+	CHECK(FLIGHT_RANGE > SpawnBook::VEHICLE_CLEARANCE + SpawnBook::VEHICLE_MARGIN + 1500.0f);
 }
 
 namespace
@@ -244,6 +465,9 @@ TEST("ride book: a stand-in given a gone one's form ID is neither seated nor hid
 		book.Sit(AtPassenger(), body, true, true);
 		book.Hide(STAND_IN);  // then the game takes it away under us: nobody calls Out
 		CHECK(book.Hidden(STAND_IN) && !book.Hidden(next));
+		CHECK(book.BirdOf(STAND_IN) == (book.Holds(BIRD) ? BIRD : Who{}));
+		CHECK(book.BirdOf(next) == Who{});
+		CHECK(book.Holds(BIRD));  // asking drops nobody
 		CHECK(!book.Find(next));
 		CHECK(!book.Holds(BIRD));
 		CHECK(!book.Show(next));

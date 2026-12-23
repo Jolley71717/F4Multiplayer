@@ -4850,8 +4850,8 @@ namespace RemotePlayers
 			aheadFrames += sampled && sampled->ahead && now - remote.states.arrived < 1s;
 			// Nowhere we can draw them while they are somewhere our game lacks (their stand-in goes as for a friend elsewhere).
 			auto state = sampled && !remote.place.beyond ? std::optional{ sampled->state } : std::nullopt;
-			// Together with us in the bird we ride, however far off their own game's flight of it is (Rides): drawn where ours is.
-			if (const auto at = state ? Rides::SpotInOurRide(id) : std::nullopt) {
+			// In the bird we ride, or another friend's of the same flight, whose own game's flight of it is elsewhere (Rides): drawn where that one is.
+			if (const auto at = state ? Rides::SpotInAnother(id, { state->x, state->y, state->z }) : std::nullopt) {
 				state->x = at->x;
 				state->y = at->y;
 				state->z = at->z;
@@ -5165,7 +5165,7 @@ namespace RemotePlayers
 			}
 			// Held for their furniture, or climbing, it is not where its target is: no hold to check.
 			// On a vertibird: in a seat of our bird, carried by the engine (Rides), or not drawn while we have none.
-			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, spot, SeatReady(remote, actor, playedNow), Equipment::InPowerArmor(actor));
+			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, SeatReady(remote, actor, playedNow), Equipment::InPowerArmor(actor));
 			if (climbing || riding || UpdateSeat(remote, actor, spot, now, playedNow)) {
 				remote.lastTarget.reset();
 			} else {

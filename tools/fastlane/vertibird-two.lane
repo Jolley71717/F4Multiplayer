@@ -1,0 +1,38 @@
+# Two friends on one quest's flight, each in their own bird, and our player rides neither (docs/DESIGN.md, "Riding a
+# vertibird"): three players. The birds are 1000 units apart, so the game has a copy of one of them only, and both friends sit
+# in it. Then the second bird flies its circles, up to 3400 units off: its copy comes, the second friend changes over to it, and
+# stays there as the two birds close again. The first bird only hangs about at its place. About a minute and a half.
+#   tools\fastlane.ps1 vertibird-two
+# Stand outdoors with open sky and Shadow of Steel (0002BF21) not running (Sanctuary's street in a new game is good). The birds
+# stand 900 and 1900 units north of the player.
+title two friends of one flight, watched
+
+step together
+bot first --ride 00109488:FFB07101 --ride-alias 0002BF21:7 --ride-away 1900 --ride-height 0 --radius 60 --speed 40 --ride-loops 12 --seconds 150
+need game
+wait until game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in [0-9A-F]+ is seated by the engine' 40 -- the first friend sits in the copy of their bird
+log ONE game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in ([0-9A-F]+) is'
+log BIRD game 'Rides: player [0-9]+ rides in ([0-9A-F]+) \(our copy of theirs\)'
+bot second --ride 00109488:FFB07102 --ride-alias 0002BF21:7 --ride-away 900 --radius 1200 --speed 500 --ride-loops 2 --seconds 110
+wait until game 'Rides: player [0-9]+ rides in $BIRD \(another friend.s of the same flight\): stand-in [0-9A-F]+ is seated by the engine' 40 -- the second friend sits in the first one's bird
+log TWO game 'Rides: player [0-9]+ rides in $BIRD \(another friend.s of the same flight\): stand-in ([0-9A-F]+) is'
+expect engine FFB07102 3d != true -- theirs has no copy beside it
+dev rideseat $ONE
+expect reply 'sit=3 .*in=$BIRD .*attached=1' -- the first is in it
+dev rideseat $TWO
+expect reply 'sit=3 .*in=$BIRD .*attached=1' -- and so is the second
+dev aimat $TWO -- the player looks at them (for a picture)
+wait 1
+
+step apart
+need game
+wait until game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in $TWO is seated by the engine' 30 -- farther off, the second friend is in the copy of their own bird
+log OWN game 'Rides: player [0-9]+ rides in ([0-9A-F]+) \(our copy of theirs\): stand-in $TWO is'
+dev aimat $TWO -- the player looks at them (for a picture)
+wait until bot:second 'ride: landed' 60 -- it has flown round twice and landed beside the first one's again
+dev rideseat $TWO
+expect reply 'sit=3 .*in=$OWN .*attached=1.* worst=[01]\.[0-9]' -- they sit in their own still
+dev rideseat $ONE
+expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- and the first in theirs
+expect game count 'Rides: $TWO is out of p-Attach' == 1 -- they changed over once
+expect game none 'Rides: player [0-9]+ rides a bird we have none of' -- nobody was left without a bird

@@ -26,12 +26,12 @@ namespace Rides
 	void Left(std::uint32_t a_player);
 
 	// Seats a friend's stand-in, keeps it seated and lets it out (RideRules::Choose). True while it is not to follow its
-	// states: seated, on its way in, or hidden. a_ready: its 3D and AI process are settled.
-	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, const RE::NiPoint3& a_spot, bool a_ready, bool a_armor);
+	// states: seated, on its way in, or hidden. a_ready: its 3D and AI process are settled. After SpotInAnother in the same frame.
+	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, bool a_ready, bool a_armor);
 
-	// Where our own bird is, while the friend's stand-in belongs in it beside us (RideRules::Worth 3): the two games fly one
-	// path apart in time, and the friend is with us all the same.
-	[[nodiscard]] std::optional<RE::NiPoint3> SpotInOurRide(std::uint32_t a_player);
+	// Where the friend's stand-in belongs when that is not where their own game has them (a_spot): in the bird our player rides,
+	// or in another friend's of the same flight. The games fly one path apart in time, and they are together all the same.
+	[[nodiscard]] std::optional<RE::NiPoint3> SpotInAnother(std::uint32_t a_player, const RE::NiPoint3& a_spot);
 
 	// A stand-in kept from being drawn here: nothing is to take that for one that fails to show (StandInDraw).
 	[[nodiscard]] bool Hidden(const RE::Actor* a_standIn);

@@ -290,12 +290,14 @@ namespace Rides
 		struct Friend
 		{
 			Protocol::Ride    ride;
-			int               tries = 0;
-			Clock::time_point triedAt{};
-			Who               standIn;  // the tries are for this one
+			RideRules::Tries  tries;
+			RE::NiPoint3      at;  // where their own game has them
 			std::string       said;  // the last line said of it
 		};
 		std::map<std::uint32_t, Friend> friends;  // by player id, those who ride
+
+		// The last ride heard of each friend, kept once they got off: their bird still stands for that of another on the same flight.
+		std::map<std::uint32_t, Protocol::Ride> lastRides;
 
 		void Say(std::uint32_t a_player, Friend& a_friend, std::string a_text)
 		{
@@ -342,29 +344,48 @@ namespace Rides
 			return bird;
 		}
 
-		// The bird of ours they are shown in (RideRules::Worth).
-		RE::Actor* PickBird(const Protocol::Ride& a_ride, const RE::NiPoint3& a_spot)
+		// The bird here a friend's message names, null when we have none.
+		RE::Actor* VehicleHere(const Protocol::Ride& a_ride)
 		{
-			RE::Actor* best = nullptr;
-			int        bestWorth = 0;
-			const auto offer = [&](RE::Actor* a_actor, const RideRules::Bird& a_bird) {
-				if (const int worth = RideRules::Worth(a_bird); worth > bestWorth) {
-					best = a_actor;
-					bestWorth = worth;
+			const auto local = a_ride.vehicle != 0 && Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
+			return local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+		}
+
+		struct Picked
+		{
+			RE::Actor*      actor = nullptr;
+			RideRules::Bird bird;
+		};
+
+		// The bird of ours they are shown in (RideRules::Better).
+		Picked PickBird(std::uint32_t a_player, const Friend& a_friend)
+		{
+			const auto& ride = a_friend.ride;
+			const auto  seatedIn = book.BirdOf(a_friend.tries.standIn);
+			Picked      best;
+			const auto  offer = [&](RE::Actor* a_actor, auto a_mark) {
+				auto bird = Look(a_actor, a_friend.at);
+				bird.in = seatedIn.id != 0 && WhoIs(a_actor) == seatedIn;
+				a_mark(bird);
+				if (RideRules::Better(bird, best.bird)) {
+					best = { a_actor, bird };
 				}
 			};
-			if (const auto own = AliasActor(a_ride.quest, a_ride.alias)) {
-				auto bird = Look(own, a_spot);
-				bird.ownQuest = true;
-				bird.shared = QuestSync::SharesHere(RE::TESForm::GetFormByID<RE::TESQuest>(a_ride.quest));
-				offer(own, bird);
+			if (const auto own = AliasActor(ride.quest, ride.alias)) {
+				offer(own, [&](RideRules::Bird& a_bird) {
+					a_bird.ownQuest = true;
+					a_bird.shared = QuestSync::SharesHere(RE::TESForm::GetFormByID<RE::TESQuest>(ride.quest));
+				});
 			}
-			if (a_ride.vehicle != 0) {
-				const auto local = Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
-				if (const auto copy = local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr) {
-					auto bird = Look(copy, a_spot);
-					bird.copy = true;
-					offer(copy, bird);
+			if (const auto copy = VehicleHere(ride)) {
+				offer(copy, [](RideRules::Bird& a_bird) { a_bird.copy = true; });
+			}
+			for (const auto& [player, other] : lastRides) {
+				if (player == a_player || other.vehicle == ride.vehicle || !RideRules::SameFlight(ride, other)) {
+					continue;
+				}
+				if (const auto copy = VehicleHere(other)) {
+					offer(copy, [](RideRules::Bird& a_bird) { a_bird.flight = true; });
 				}
 			}
 			return best;
@@ -465,13 +486,18 @@ namespace Rides
 		}
 		auto& entry = friends[a_ride.playerId];
 		entry.ride = a_ride;
-		entry.tries = 0;
+		entry.tries.count = 0;
+		lastRides[a_ride.playerId] = a_ride;
 		REX::INFO("Rides: player {} rides vehicle {:08X}, quest {:08X} alias {}, at {}", a_ride.playerId, a_ride.vehicle, a_ride.quest, a_ride.alias, RideRules::InfoOf(a_ride.seat)->node);
 	}
 
-	void Left(std::uint32_t a_player) { friends.erase(a_player); }
+	void Left(std::uint32_t a_player)
+	{
+		friends.erase(a_player);
+		lastRides.erase(a_player);
+	}
 
-	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, const RE::NiPoint3& a_spot, bool a_ready, bool a_armor)
+	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, bool a_ready, bool a_armor)
 	{
 		const auto who = WhoIs(a_standIn);
 		const auto it = friends.find(a_player);
@@ -487,36 +513,31 @@ namespace Rides
 		RideRules::Facts facts;
 		facts.in = held != nullptr;
 		facts.ready = a_ready && a_standIn->Get3D();
-		RE::Actor* bird = nullptr;
-		Seat       seat = Seat::kNone;
+		Picked picked;
+		auto&  bird = picked.actor;
+		Seat   seat = Seat::kNone;
 		if (it != friends.end()) {
 			auto& entry = it->second;
-			if (entry.standIn != who) {
-				entry.standIn = who;
-				entry.tries = 0;
-			}
+			entry.tries.For(who, {});
+			picked = PickBird(a_player, entry);
+			entry.tries.For(who, WhoIs(bird));
 			facts.rides = true;
-			bird = PickBird(entry.ride, a_spot);
 			facts.bird = bird != nullptr;
-			facts.tries = entry.tries;
-			facts.sinceTry = now - entry.triedAt;
+			facts.tries = entry.tries.count;
+			facts.sinceTry = now - entry.tries.at;
 			if (facts.in) {
 				seat = held->seat;
 				// Still in it: the engine's own word for its passengers, ours for one fixed to the node.
 				const bool still = held->how == How::kFixed || (OccupiedBy(a_standIn) && OccupiedBy(a_standIn)->GetFormID() == held->bird.id);
-				facts.right = still && bird && held->bird == WhoIs(bird);
+				facts.right = still && bird && held->bird == WhoIs(bird) && !RideRules::MakesRoom(*held, SeatFree(a_standIn, bird, seat));
 			} else if (bird) {
 				std::uint32_t free = 0;
 				for (const auto& info : RideRules::SEATS) {
 					const bool ours = book.Taken(WhoIs(bird), info.seat);
 					free |= !ours && SeatFree(a_standIn, bird, info.seat) ? RideRules::Bit(info.seat) : 0;
 				}
-				// The player's own seat in any bird that player could board: never a friend's in the one our player's quest waits
-				// for them to board.
-				if (!Puppets::IsRegistered(bird)) {
-					free &= ~RideRules::Bit(Seat::kGunner);
-				}
-				seat = RideRules::PickSeat(entry.ride.seat, free, a_armor);
+				const bool theirs = Puppets::IsRegistered(bird) && !picked.bird.flight;
+				seat = RideRules::PickSeat(entry.ride.seat, RideRules::Offered(free, theirs), a_armor);
 				facts.seat = seat != Seat::kNone;
 			}
 		}
@@ -525,18 +546,15 @@ namespace Rides
 			Out(a_standIn);
 			return facts.rides;
 		case RideRules::Act::kKeep:
-			if (now - it->second.triedAt > RideRules::SETTLED) {
-				it->second.tries = 0;  // it took: the next bird gets its own tries
-			}
+			it->second.tries.Sits(now);
 			return true;
 		case RideRules::Act::kSeat:
 			{
 				auto& entry = it->second;
-				++entry.tries;
-				entry.triedAt = now;
+				entry.tries.Tried(now);
 				Show(a_standIn, true);
-				const auto how = Sit(a_standIn, bird, seat, true, true);
-				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), Puppets::IsRegistered(bird) ? "our copy of theirs" : ownVehicle == bird->GetFormID() ? "the bird our player rides" : "our own quest's", who.id, HowText(how)));
+				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_armor), true);
+				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), picked.bird.flight ? "another friend's of the same flight" : Puppets::IsRegistered(bird) ? "our copy of theirs" : ownVehicle == bird->GetFormID() ? "the bird our player rides" : "our own quest's", who.id, HowText(how)));
 				return true;
 			}
 		case RideRules::Act::kHide:
@@ -550,14 +568,15 @@ namespace Rides
 		return false;
 	}
 
-	std::optional<RE::NiPoint3> SpotInOurRide(std::uint32_t a_player)
+	std::optional<RE::NiPoint3> SpotInAnother(std::uint32_t a_player, const RE::NiPoint3& a_spot)
 	{
-		const auto it = ownVehicle != 0 ? friends.find(a_player) : friends.end();
+		const auto it = friends.find(a_player);
 		if (it == friends.end()) {
 			return std::nullopt;
 		}
-		const auto bird = PickBird(it->second.ride, {});
-		return OurPlayerRides(bird) ? std::optional{ bird->data.location } : std::nullopt;
+		it->second.at = a_spot;
+		const auto [actor, bird] = PickBird(a_player, it->second);
+		return actor && (bird.ourRide || bird.flight) ? std::optional{ actor->data.location } : std::nullopt;
 	}
 
 	bool Hidden(const RE::Actor* a_standIn) { return book.Hidden(WhoIs(a_standIn)); }
@@ -589,6 +608,7 @@ namespace Rides
 	void Reset()
 	{
 		friends.clear();
+		lastRides.clear();
 		book.Clear();
 		outgoing.clear();
 		told.reset();
@@ -599,7 +619,7 @@ namespace Rides
 	{
 		std::string out = std::format("rides: ours={:08X} friends={}", ownVehicle, friends.size());
 		for (const auto& [player, entry] : friends) {
-			out += std::format(" [player {} vehicle={:08X} quest={:08X}/{} seat={} tries={} '{}']", player, entry.ride.vehicle, entry.ride.quest, entry.ride.alias, static_cast<int>(entry.ride.seat), entry.tries, entry.said);
+			out += std::format(" [player {} vehicle={:08X} quest={:08X}/{} seat={} tries={} '{}']", player, entry.ride.vehicle, entry.ride.quest, entry.ride.alias, static_cast<int>(entry.ride.seat), entry.tries.count, entry.said);
 		}
 		for (const auto& [id, entry] : book.Riders()) {
 			out += std::format(" [{:08X} in {:08X} {} {} frames={} mean={:.2f} worst={:.1f} off={} step={:.1f}]", id, entry.bird.id, RideRules::InfoOf(entry.seat)->node, HowText(entry.how), entry.gap.frames, entry.gap.Mean(),

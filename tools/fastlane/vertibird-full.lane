@@ -1,0 +1,45 @@
+# Four players in one bird (docs/DESIGN.md, "Riding a vertibird"): three friends on Shadow of Steel's flight, each in their own
+# game's bird, sit in ours. The seats with a pose for a person without power armor are two, so the third friend stands on the
+# cabin's floor, held there by the engine's controller alone. Then our player boards at the gun and the bird takes off with all.
+# About a minute and a half. It ends in flight.
+#   tools\fastlane.ps1 vertibird-full
+# Stand on the police station's roof with Shadow of Steel at 30, as for vertibird-quest: outside a session, `console setstage
+# 0002BF21 1` in a new game's world. The game's save is changed for good, so use one to throw away.
+title four players in one vertibird
+
+step board
+bot one --ride 00109488:FFB07101 --ride-alias 0002BF21:7 --ride-away 300 --ride-height 0 --radius 60 --speed 40 --ride-loops 12 --seconds 170
+bot two --ride 00109488:FFB07102 --ride-alias 0002BF21:7 --ride-away 300 --ride-height 0 --radius 60 --speed 40 --ride-loops 12 --seconds 170
+bot three --ride 00109488:FFB07103 --ride-alias 0002BF21:7 --ride-away 300 --ride-height 0 --radius 60 --speed 40 --ride-loops 12 --seconds 170
+need game
+wait until game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our own quest.s\): stand-in [0-9A-F]+ is fixed to the seat.s node' 40 -- the third friend stands in our bird
+log STANDS game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our own quest.s\): stand-in ([0-9A-F]+) is fixed'
+log SITS game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our own quest.s\): stand-in ([0-9A-F]+) is seated by the engine'
+log BIRD game 'Rides: player [0-9]+ rides in ([0-9A-F]+) \(our own quest.s\)'
+expect game count 'Rides: [0-9A-F]+ seated by the engine p-Attach(Passenger|Copilot) of $BIRD' == 2 -- the other two sit
+dev setpos 14 -29750 9489 2391 -- beside its open door (set-up, for a picture)
+wait 1
+dev aimat $STANDS -- the player looks at who stands (for a picture)
+wait 5
+dev activate $BIRD -- our player gets on (set-up)
+wait until game 'Rides: we ride $BIRD at p-AttachGunner' 25 -- the door gun was left for our player
+
+step flies
+need game
+dev rideseat $STANDS reset
+dev rideseat $SITS reset
+wait 30
+dev rideseat $STANDS
+expect reply 'sit=0 .*how=fixed .*worst=[01]\.[0-9]' -- in flight the third is still on its place on the floor, never drawn 2 units off it
+dev rideseat $SITS
+expect reply 'sit=3 .*in=$BIRD .*attached=1.* worst=[01]\.[0-9]' -- and one who sits, in the seat
+dev key 56 100 -- a real press of V: seen from outside (for pictures, not judged)
+wait 3
+dev mouse 400 0
+wait 3
+dev mouse 400 0
+wait 3
+dev mouse 400 0
+wait 3
+dev key 56 100 -- and back
+expect game none 'Rides: player [0-9]+ rides a bird with no seat free' -- nobody was left out

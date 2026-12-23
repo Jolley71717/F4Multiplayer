@@ -63,18 +63,37 @@ namespace RideRules
 
 	constexpr std::uint32_t Bit(Seat a_seat) { return 1u << static_cast<std::uint32_t>(a_seat); }
 
+	// The seats a friend's stand-in may be given of the free ones: the gunner's only in our copy of their very bird. In any
+	// other it is somebody's own: our player's in the bird our quest has for them, another friend's in the copy of theirs.
+	constexpr std::uint32_t Offered(std::uint32_t a_free, bool a_theirBird)
+	{
+		return a_theirBird ? a_free : a_free & ~Bit(Seat::kGunner);
+	}
+
+	// Whether a body has a pose in that seat.
+	constexpr bool Posed(Seat a_seat, bool a_armor)
+	{
+		return a_armor ? a_seat == Seat::kSlot1 || a_seat == Seat::kSlot2 : a_seat == Seat::kPassenger || a_seat == Seat::kCopilot;
+	}
+
+	// Whether the engine is asked to seat it there. Not in a seat taken for want of one with a pose: the engine would count it
+	// among the bird's riders, and a passenger the quest puts there later would find the seat taken. The controller alone does not
+	// (+984710 goes by the interactions in the bird's extra data).
+	constexpr bool AskEngine(Seat a_seat, Seat a_theirs, bool a_armor) { return a_seat == a_theirs || Posed(a_seat, a_armor); }
+
 	// The seat a friend's stand-in takes in our bird: theirs when it is free, else the first free one with a pose for its
-	// body. The race's furniture animations name the seats that have one (Fallout4.esm, HumanRace's and
+	// body, else any other but the gunner's and the pilot's, where it stands on the node. The passenger's and the slots' nodes
+	// are all on the cabin's floor. The copilot's is in the cockpit, too low for power armor to stand in, so it comes last. The race's furniture animations name the seats that have one (Fallout4.esm, HumanRace's and
 	// PowerArmorRace's subgraphs): a person has the passenger's and the copilot's, power armor slots 1 and 2. Every player
 	// is a gunner in their own game, so in the bird our own player rides, a friend is a passenger. a_free holds a Bit for each
-	// seat the engine says is free, or that it is in already. kNone: every one is somebody's.
+	// seat offered (Offered) that the engine says is free and none of our stand-ins has. kNone: every one is somebody's.
 	constexpr Seat PickSeat(Seat a_theirs, std::uint32_t a_free, bool a_armor)
 	{
 		const auto free = [&](Seat a_seat) { return a_seat != Seat::kNone && (a_free & Bit(a_seat)) != 0; };
 		if (free(a_theirs)) {
 			return a_theirs;
 		}
-		for (const auto seat : a_armor ? std::array{ Seat::kSlot1, Seat::kSlot2 } : std::array{ Seat::kPassenger, Seat::kCopilot }) {
+		for (const auto seat : a_armor ? std::array{ Seat::kSlot1, Seat::kSlot2, Seat::kPassenger, Seat::kCopilot } : std::array{ Seat::kPassenger, Seat::kCopilot, Seat::kSlot1, Seat::kSlot2 }) {
 			if (free(seat)) {
 				return seat;
 			}
@@ -129,29 +148,62 @@ namespace RideRules
 		bool ownQuest = false;  // our own run of their quest made it (their alias, in our game)
 		bool shared = false;    // ... and the session shares that quest here
 		bool copy = false;      // our copy of their very bird, moved by their game
+		bool flight = false;    // our copy of another friend's bird of the same flight (SameFlight)
+		bool in = false;        // their stand-in is in a seat of it
 		float apart = 0.0f;     // from it to where they are
 	};
+
+	// Two friends whose quests hold their birds in the same alias: one flight, each game's own bird of it.
+	constexpr bool SameFlight(const Protocol::Ride& a_one, const Protocol::Ride& a_other)
+	{
+		return a_one.quest != 0 && a_one.quest == a_other.quest && a_one.alias == a_other.alias;
+	}
 
 	// Our own quest's bird stands for theirs while the two stand together at the pad (they boarded, ours waits for us) and till
 	// theirs is far enough away for a copy of it beside ours (SpawnBook::VEHICLE_CLEARANCE and its margin), so there is no
 	// moment without a bird for them.
 	inline constexpr float PAD_RANGE = 2048.0f;
 
+	// The copy of one friend's bird stands for another's of the same flight while the other's own is withheld for being too near
+	// it. That one is placed from SpawnBook::VEHICLE_CLEARANCE and its margin on, so this reaches well past it: the friend stays
+	// till their own has come. A friend farther behind or ahead than this is not at that bird.
+	inline constexpr float FLIGHT_RANGE = 4096.0f;
+
+	// How much farther a bird they are in already may be, so nobody hops in and out at the edge.
+	inline constexpr float EDGE = 256.0f;
+
 	// How good a bird is for them, 0 not at all. The one our player rides on the same quest first, however far apart the two
 	// flights are: both scenes fly one path a little apart in time, and the two are together. Then their own bird's copy, which
-	// is where they are. Then our quest's bird, still beside where they are.
+	// is where they are. Then our quest's bird, still beside where they are. Then the copy of the bird of another friend on the same
+	// flight. Their own copy is never taken away once they are in it (SpawnBook::VehicleWhy, ridden), so from another's bird
+	// they change over once, however the two birds drift after that.
 	constexpr int Worth(const Bird& a_bird)
 	{
 		if (!a_bird.here) {
 			return 0;
 		}
 		if (a_bird.ourRide && ((a_bird.ownQuest && a_bird.shared) || a_bird.copy)) {
-			return 3;
+			return 4;
 		}
 		if (a_bird.copy) {
+			return 3;
+		}
+		const float edge = a_bird.in ? EDGE : 0.0f;
+		if (a_bird.ownQuest && a_bird.apart <= PAD_RANGE + edge) {
 			return 2;
 		}
-		return a_bird.ownQuest && a_bird.apart <= PAD_RANGE ? 1 : 0;
+		return a_bird.flight && a_bird.apart <= FLIGHT_RANGE + edge ? 1 : 0;
+	}
+
+	// Whether a bird is a better one for them than another. Of two as good the one they are in, else the nearer.
+	constexpr bool Better(const Bird& a_bird, const Bird& a_than)
+	{
+		const int worth = Worth(a_bird);
+		const int than = Worth(a_than);
+		if (worth != than || worth == 0) {
+			return worth > than;
+		}
+		return a_bird.in != a_than.in ? a_bird.in : a_bird.apart < a_than.apart;
 	}
 
 	// ---- their stand-in ---------------------------------------------------------------------------------------------
@@ -246,10 +298,51 @@ namespace RideRules
 		Who           bird;
 		Seat          seat = Seat::kNone;
 		How           how = How::kNot;
+		bool          asked = false;  // the engine was asked to seat it (AskEngine)
 		bool          given = false;  // the seat's keyword is ours to take back
 		Gap           gap;
 		float         longest = 0.0f;  // the longest step its seat was drawn going in one frame
 		std::array<float, 3> at{};  // where the seat was drawn last
+	};
+
+	// Someone of the game's own has come to the seat it only stands in: it makes room. a_free: the engine's word for the seat, which
+	// does not count one that stands there by the controller alone.
+	constexpr bool MakesRoom(const Rider& a_rider, bool a_free) { return a_rider.how == How::kFixed && !a_rider.asked && !a_free; }
+
+	// The seatings tried of one stand-in in one bird. Another of either gets its own.
+	struct Tries
+	{
+		using Clock = std::chrono::steady_clock;
+
+		Who               standIn;
+		Who               bird;
+		int               count = 0;
+		Clock::time_point at{};
+
+		// a_bird: the one offered now, none (id 0) while there is none.
+		void For(const Who& a_standIn, const Who& a_bird)
+		{
+			if (standIn != a_standIn || (a_bird.id != 0 && bird != a_bird)) {
+				count = 0;
+				at = {};
+			}
+			standIn = a_standIn;
+			bird = a_bird.id != 0 ? a_bird : bird;
+		}
+
+		void Tried(Clock::time_point a_now)
+		{
+			++count;
+			at = a_now;
+		}
+
+		// It is in its seat: after SETTLED that took, and the tries before it are forgotten.
+		void Sits(Clock::time_point a_now)
+		{
+			if (a_now - at > SETTLED) {
+				count = 0;
+			}
+		}
 	};
 
 	// Who we put in a seat, and who we keep from being drawn. Everything a seating takes hold of on a body is taken here and
@@ -269,6 +362,7 @@ namespace RideRules
 		How Sit(const Rider& a_rider, Body& a_body, bool a_engine, bool a_fixed)
 		{
 			auto entry = a_rider;
+			entry.asked = a_engine;
 			entry.given = a_body.GiveKeyword();
 			a_body.Hold(true);
 			if (a_engine) {
@@ -326,6 +420,13 @@ namespace RideRules
 				return nullptr;
 			}
 			return &it->second;
+		}
+
+		// The bird its seat is in, none when it sits in none of ours. Drops nothing: a_who may be long gone, its form ID another's.
+		[[nodiscard]] Who BirdOf(const Who& a_who) const
+		{
+			const auto it = riders.find(a_who.id);
+			return it != riders.end() && it->second.who == a_who ? it->second.bird : Who{};
 		}
 
 		[[nodiscard]] bool Taken(const Who& a_bird, Seat a_seat) const
