@@ -986,23 +986,23 @@ TEST("state buffer: a stand-in waiting for its seat in our bird is driven at our
 {
 	// A friend whose own flight is 39288 units behind ours (the rig's load in mid-flight). The stand-in is drawn at our bird, and the
 	// engine's update goes by the path: at the friend's own place no cell is loaded, and the engine unloads what is put there.
-	const auto            start = Clock::time_point{} + 1h;
+	const auto            begun = Clock::time_point{} + 1h;
 	StateBuffer::Sampled  sampled;
 	sampled.state.x = -29520.0f;
 	sampled.state.y = 9248.0f;
 	sampled.state.z = 2295.0f;
-	sampled.path.Add({ start, sampled.state.x, sampled.state.y, sampled.state.z, 1.0f });
-	sampled.path.Add({ start + 33ms, sampled.state.x + 10.0f, sampled.state.y - 5.0f, sampled.state.z + 2.0f, 1.0f });
+	sampled.path.Add({ begun, sampled.state.x, sampled.state.y, sampled.state.z, 1.0f });
+	sampled.path.Add({ begun + 33ms, sampled.state.x + 10.0f, sampled.state.y - 5.0f, sampled.state.z + 2.0f, 1.0f });
 	for (const float away : { 0.0f, 48.0f, 39288.0f }) {
 		const float x = sampled.state.x + away;
 		const float y = sampled.state.y - away;
 		const float z = sampled.state.z + 1000.0f;
 		const auto  path = sampled.PathFrom(x, y, z);
 		REQUIRE(path.count == 2);
-		const auto here = path.At(start);
+		const auto here = path.At(begun);
 		REQUIRE(here.has_value());
 		CHECK(here->x == x && here->y == y && here->z == z && here->heading == 1.0f);
-		const auto next = path.At(start + 33ms);
+		const auto next = path.At(begun + 33ms);
 		REQUIRE(next.has_value());
 		CHECK(std::abs(next->x - x - 10.0f) < 0.01f && std::abs(next->y - y + 5.0f) < 0.01f && std::abs(next->z - z - 2.0f) < 0.01f);
 	}
