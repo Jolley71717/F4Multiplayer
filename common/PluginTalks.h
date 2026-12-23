@@ -22,6 +22,7 @@ namespace PluginTalks
 	struct Found
 	{
 		std::set<std::uint32_t> quests;         // by their ID within the plugin
+		std::set<std::uint32_t> starts;         // of them all, those with a scene that begins as the quest starts, or one that can't be read
 		bool                    whole = false;  // the file was read to its end; else what was found until then
 	};
 
@@ -29,6 +30,7 @@ namespace PluginTalks
 	{
 		using namespace PluginFile;
 		constexpr std::uint16_t PLAYER_DIALOGUE = 3;  // an action's ANAM (QuestFacts::ActionKind)
+		constexpr std::uint32_t BEGINS_ON_START = 1;  // a scene's FNAM (BGSScene::FLAG::kBeginOnQuestStart)
 		Found             found;
 		Header            header;
 		std::vector<char> data;
@@ -73,14 +75,27 @@ namespace PluginTalks
 					return found;
 				}
 				left -= rest;
-				if (!header.Is("SCEN") || quest >> 24 != masters || (header.U32(8) & COMPRESSED) != 0) {  // the game's own tools compress no scene
+				const bool scene = header.Is("SCEN") && quest >> 24 == masters;
+				if (scene && (header.U32(8) & COMPRESSED) != 0) {  // the game's own tools compress no scene
+					found.starts.insert(quest & 0xFFFFFF);
+				}
+				if (!scene || (header.U32(8) & COMPRESSED) != 0) {
 					if (!a_file.seekg(static_cast<std::streamoff>(rest), std::ios::cur)) {
 						return found;
 					}
 					continue;
 				}
+				bool ownFlags = true;  // the scene's FNAM comes before its actions (ANAM), which have their own; a phase's is two bytes
 				if (!body(static_cast<std::uint32_t>(rest)) || !Fields(data, [&](std::string_view a_type, const char* a_data, std::size_t a_size) {
 						std::uint16_t kind = 0;
+						if (ownFlags && a_type == "FNAM" && a_size >= sizeof(std::uint32_t)) {
+							std::uint32_t flags = 0;
+							std::memcpy(&flags, a_data, sizeof(flags));
+							if ((flags & BEGINS_ON_START) != 0) {
+								found.starts.insert(quest & 0xFFFFFF);
+							}
+						}
+						ownFlags = ownFlags && a_type != "ANAM";
 						if (a_type == "ANAM" && a_size >= sizeof(kind)) {  // an action's end is an ANAM of nothing
 							std::memcpy(&kind, a_data, sizeof(kind));
 							if (kind == PLAYER_DIALOGUE) {

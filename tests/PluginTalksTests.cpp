@@ -47,6 +47,20 @@ TEST("plugin talks: the quests whose scenes have the player pick a line, whateve
 	CHECK((found.quests == std::set<std::uint32_t>{ 0x800, 0x803 }));
 }
 
+TEST("plugin talks: the quests with a scene that begins as they start")
+{
+	const auto scene = [](const std::string& a_fields, std::uint32_t a_flags = 0) { return Record("SCEN", 0x01000900, a_fields, a_flags); };
+	const auto action = Field("ANAM", U16(0)) + Field("FNAM", U32(1)) + Field("ANAM", "");
+	const auto file = Head() + Group("QUST", 0,
+								   Children(0x01000800, scene(Field("FNAM", U32(1)))) + Children(0x01000801, scene(Field("FNAM", U32(2)) + action)) +
+									   Children(0x01000802, scene(Field("HNAM", "") + Field("FNAM", U16(1)) + action)) +  // a phase's and an action's own flags
+									   Children(0x01000803, scene("", 0x00040000)) +                                    // compressed: it may
+									   Children(0x01000804, scene(Field("FNAM", U32(0x25)) + action)) + Children(0x00012345, scene(Field("FNAM", U32(1)))));
+	const auto found = Read(file);
+	CHECK(found.whole);
+	CHECK((found.starts == std::set<std::uint32_t>{ 0x800, 0x803, 0x804 }));
+}
+
 TEST("plugin talks: a file with no quests is read whole; one that is no plugin, or is cut short, says it isn't")
 {
 	CHECK(Read(Head() + Group("GLOB", 0, "")).whole);
