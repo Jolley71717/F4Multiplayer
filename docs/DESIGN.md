@@ -7640,6 +7640,18 @@ what stands on it stay on a piece of theirs. Refused (the host's game lets no fr
 stand, said (a WARN, `lateLeft`). Ours scrapped or stored since leaves the host's alone. At a link failure such a piece,
 still standing as ours (as kept or changed), is asked again too, as reported (its report may have gone into the dead
 link, or the host's answer), and its answer is taken the same way.
+Moves, scraps, stores and repairs around a link failure (`src/game/WorkshopResend.h`; WorkshopMoves finding 2; not run in a
+game yet). Our game's own report of a move or a scrap, made while the link was down or sent in the 60 s before the failure was
+noticed, is kept (`Reports`, the last of each piece) and sent once the session's building has come after the welcome: the server's
+list of what lies about follows it on the same ordered link (`CatchUp`; 10 s of quiet stand in for it). What the welcome says of
+such a piece is compared with what was last heard of it (`Heard`): the same word is older than ours and is not taken, any other
+is someone else's since, so theirs stands, ours is dropped, and our piece follows. A scrap, store, move or repair asked of the
+host is asked again then too, under its number, and only if its piece stands as it did when it was asked (`Heard::Unchanged`: the
+same object, at the same place): one moved, gone, or whose ID is another's by now is not asked. The host's game answers one that ran
+already as it went, never running it twice (`Served::Ran`). Nothing is kept for another session, over 5 minutes, or over a load.
+Not covered: at a settlement the host owns, its game takes a friend's edit of the settlement's own piece only while that friend is
+there (`RemoteEdits::WorldPieceEditApplies`), so one sent again after they walked away can be refused.
+`wsmode`'s `link:` part counts `editsResent` and `editsOvertaken`.
 Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away never takes
 them for pieces from before the session after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
 still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, or lost by dev `wsmode lose`, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted

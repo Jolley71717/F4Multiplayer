@@ -84,6 +84,12 @@ namespace WorkshopSettle
 			return again;
 		}
 
+		// Someone else moved or scrapped it since: where it stands now is theirs to say.
+		void Forget(std::uint32_t a_ref)
+		{
+			std::erase_if(watched, [&](const Entry& a_entry) { return a_entry.ref.id == a_ref; });
+		}
+
 		[[nodiscard]] std::size_t Watched() const { return watched.size(); }
 
 		void Clear() { watched.clear(); }

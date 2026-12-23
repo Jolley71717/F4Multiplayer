@@ -1481,6 +1481,80 @@ TEST("shared workshop: a link failure asks again a build taken as refused whose 
 	CHECK(lateAgain->reported);
 }
 
+TEST("shared workshop: a scrap, a store, a move and a repair asked as the link fails are kept, and asked again once the session's building says their pieces stand as they did")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto ask = [&](std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_target) {
+		const auto seq = requests.Open(a_op, a_piece, BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, Protocol::WorkshopRequest{ .seq = *seq, .op = a_op, .workshop = BENCH, .target = a_target });
+		return *seq;
+	};
+	const auto scrap = ask(Op::kScrap, PIECE, 0xFF000A01);
+	const auto store = ask(Op::kStore, 0x0001A2B3, 0x0001A2B3);  // the settlement's own piece: every game's
+	const auto move = ask(Op::kMove, OTHER, 0xFF000A02);
+	const auto repair = ask(Op::kRepair, WIRE, 0xFF000A03);
+
+	const auto loss = requests.LinkLost([](std::uint32_t) { return true; });
+	CHECK(loss.kept == 4);
+	CHECK(loss.forgotten == 0);
+	CHECK(!requests.IsPending(PIECE));  // our copy went with the link: its id may be another's
+	CHECK(requests.IsPending(0x0001A2B3));
+
+	CHECK(requests.Resend(t0 + 40s).empty());  // not before the session's building is in
+	CHECK(requests.Expire(t0 + 40s + ANSWER_WAIT).empty());
+	std::size_t dropped = 0;
+	const auto  again = requests.ResendChecked(
+        t0 + 60s, [&](const Pending& a_pending) { return a_pending.asked->target != 0xFF000A02; }, dropped);
+	REQUIRE(again.size() == 3);
+	CHECK(again[0].first == scrap);
+	CHECK(again[1].first == store);
+	CHECK(again[2].first == repair);
+	CHECK(again[0].second.target == 0xFF000A01);
+	CHECK(dropped == 1);
+	CHECK(!requests.Find(move));  // the host's piece went elsewhere meanwhile: that stands
+	CHECK(requests.ResendChecked(t0 + 61s, [](const Pending&) { return true; }, dropped).empty());  // once
+	CHECK(requests.Expire(t0 + 60s + ANSWER_WAIT - 1ms).empty());
+	CHECK(requests.Expire(t0 + 60s + ANSWER_WAIT).size() == 3);
+}
+
+TEST("shared workshop: edits kept through a link failure are forgotten with another session, or after too long; a build is not")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto build = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+	const auto scrap = requests.Open(Op::kScrap, OTHER, BENCH, t0);
+	REQUIRE(build && scrap);
+	requests.Asked(*build, AskedBuild(*build));
+	requests.Asked(*scrap, Protocol::WorkshopRequest{ .seq = *scrap, .op = Op::kScrap, .workshop = BENCH, .target = 0xFF000A01 });
+	requests.LinkLost([](std::uint32_t) { return true; });
+	CHECK(requests.ForgetChecked() == 1);
+	CHECK(!requests.Find(*scrap));
+	CHECK(requests.Resend(t0 + 40s).size() == 1);
+}
+
+TEST("shared workshop: an edit the host's game has run is answered again as it went, never run twice")
+{
+	Served                    served;
+	Protocol::WorkshopRequest scrap{ .playerId = 2, .seq = 9, .op = Op::kScrap, .workshop = BENCH, .target = 0xFF000A01 };
+	CHECK(!served.AnswerFor(scrap));
+	served.Ran(scrap, Why::kApplied, scrap.target);
+	const auto answer = served.AnswerFor(scrap);
+	REQUIRE(answer);
+	CHECK(answer->why == Why::kApplied);
+	CHECK(answer->piece == 0xFF000A01u);
+	auto failed = scrap;
+	failed.seq = 10;
+	failed.op = Op::kRepair;
+	served.Ran(failed, Why::kFailed, 0);
+	REQUIRE(served.AnswerFor(failed));
+	CHECK(served.AnswerFor(failed)->why == Why::kFailed);
+	auto other = scrap;
+	other.target = 0xFF000A02;  // the friend's game started anew: the same number, another request
+	CHECK(!served.AnswerFor(other));
+}
+
 TEST("shared workshop: the host's game answers a request it made again with the same piece, never making it twice")
 {
 	Served served;

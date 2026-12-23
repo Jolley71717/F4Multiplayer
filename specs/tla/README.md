@@ -3633,6 +3633,9 @@ Suggested fix (`"resend"`, `WorkshopMoves_FixResend.cfg`, passes): keep the last
 did not reach the server (made while not welcomed, or sent into a link that failed: the same `LinkOutbox` the requests
 use) and send it after the next welcome, as newer than what the welcome brought (`OursNewer` over the welcome's items).
 
+Fixed in the code (`src/game/WorkshopResend.h`, not run in a game yet), with one difference from the model's fix: a piece
+someone else moved or scrapped while the link was down stays theirs, and the friend's follows it.
+
 Rig recipe: the VM's player in workshop mode at Sanctuary, a pre-placed piece in their hands; `net drop` on the VM, and
 the player puts the piece down at once (within the 5 s before the rejoin). YES when, after the rejoin's welcome, the host's
 `refinfo <piece>` still gives the old place and the VM's the new one; NO when they match.

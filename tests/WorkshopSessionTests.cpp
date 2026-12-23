@@ -12,6 +12,7 @@
 #include "game/WorkshopApply.h"
 #include "game/WorkshopInbox.h"
 #include "game/WorkshopMove.h"
+#include "game/WorkshopResend.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2227,4 +2228,171 @@ TEST("workshop session: two copies of one crate at one spot after a load: the on
 	CHECK(bob.world.at(kept).held == 6);    // his stash, in the one kept
 	CHECK(bob.inventory == 0);              // none of it in his pockets
 	CHECK(bob.counts.leftovers == 1);
+}
+
+namespace
+{
+	// A friend's game over a link failure, as far as its moves and scraps of the settlement's own pieces go: what the session
+	// said last of each, its own reports kept, and when the session's building is all here again (WorkshopSync's Apply, Reset,
+	// OnWelcome, OnCaughtUp and ResendEdits).
+	struct Rejoiner
+	{
+		WorkshopResend::Heard        heard;
+		WorkshopResend::Reports      reports;
+		WorkshopResend::CatchUp      catchUp;
+		std::map<std::uint32_t, float> stands;  // where each piece of the world is in its world (none: scrapped)
+
+		static WorkshopResend::Report Of(const Protocol::WorkshopItem& a_item) { return { a_item, UsedIds::Of(a_item.refId, 0) }; }
+
+		void Take(const Packets& a_packets)
+		{
+			for (const auto& packet : a_packets) {
+				if (packet.empty()) {
+					continue;
+				}
+				std::vector<Protocol::WorkshopItem> items;
+				if (packet[0] == Type(MT::kWorkshopItem)) {
+					items.push_back(*Protocol::DecodeWorkshopItem(packet));
+				} else if (packet[0] == Type(MT::kWorkshopItems)) {
+					CHECK(!catchUp.Done(Clock::time_point{}));  // never after the list that says it is all here
+					items = *Protocol::DecodeWorkshopItems(packet);
+				} else if (packet[0] == Type(MT::kDropList) && Protocol::DecodeDropList(packet)->last) {
+					catchUp.Told();
+				}
+				for (const auto& item : items) {
+					const auto known = heard.Of(item.playerId, item.refId);
+					heard.Note(item);
+					if (reports.Arrived(item, known) == WorkshopResend::Newer::kOurs) {
+						continue;
+					}
+					if (item.op == Protocol::WorkshopOp::kScrapped) {
+						stands.erase(item.refId);
+					} else {
+						stands[item.refId] = item.position[0];
+					}
+				}
+			}
+		}
+
+		// Back in the session as a_peer, its building taken, and what is ours to say sent.
+		void Rejoin(Fixture& a_f, PeerId a_peer, std::uint64_t a_identity)
+		{
+			heard.Again();
+			catchUp.Welcomed(Clock::time_point{});
+			JoinAs(a_f, a_peer, "Bob", a_identity);
+			Take(Received(a_f, a_peer));
+			CHECK(!catchUp.Done(Clock::time_point{}));  // not before our record is answered
+			a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::DropRecord{}));
+			Take(Received(a_f, a_peer));
+			REQUIRE(catchUp.Done(Clock::time_point{}));
+			for (const auto& report : reports.Take()) {
+				a_f.fake->Deliver(a_peer, Report(report.item));
+			}
+			Sync(a_f, a_peer);
+		}
+	};
+
+	// Where the session has a piece for one who joins now: none if it is scrapped, or was never moved.
+	std::optional<Protocol::WorkshopItem> KeptFor(Fixture& a_f, PeerId a_peer, std::uint32_t a_ref)
+	{
+		JoinAs(a_f, a_peer, "Carol");
+		std::optional<Protocol::WorkshopItem> kept;
+		for (const auto& packet : Received(a_f, a_peer)) {
+			if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+				const auto items = Protocol::DecodeWorkshopItems(packet);
+				for (const auto& item : *items) {
+					if (item.refId == a_ref) {
+						CHECK(!kept);  // once
+						kept = item;
+					}
+				}
+			}
+		}
+		return kept;
+	}
+
+	constexpr std::uint32_t BED = 0x0001A2B3;  // a piece the settlement came with
+}
+
+TEST("workshop session: a move and a scrap a friend makes while their link is down reach everyone once they are back")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, Report(Wall(BED, 100.0f)));
+	f.fake->Deliver(1, Report(Wall(BED + 1, 200.0f)));
+	Sync(f, 1);
+	Rejoiner bob;
+	bob.Take(Received(f, 2));
+	REQUIRE(bob.stands.at(BED) == 100.0f);
+
+	f.fake->Drop(2);
+	bob.reports.Keep(Rejoiner::Of(Wall(BED, 500.0f)));
+	bob.stands[BED] = 500.0f;
+	bob.reports.Keep(Rejoiner::Of(Scrapped(Wall(BED + 1, 200.0f))));
+	bob.stands.erase(BED + 1);
+	bob.Rejoin(f, 3, 0xB0B);
+	CHECK(bob.stands.at(BED) == 500.0f);    // the welcome's older move did not undo it
+	CHECK(!bob.stands.contains(BED + 1));
+
+	Rejoiner alice;
+	alice.Take(Received(f, 1));
+	CHECK(alice.stands[BED] == 500.0f);
+	const auto bed = KeptFor(f, 4, BED);
+	REQUIRE(bed);
+	CHECK(bed->position[0] == 500.0f);
+	const auto other = KeptFor(f, 5, BED + 1);
+	REQUIRE(other);
+	CHECK(other->op == Protocol::WorkshopOp::kScrapped);
+}
+
+TEST("workshop session: what the host moved or scrapped while a friend's link was down stands, and the friend's piece follows it")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, Report(Wall(BED, 100.0f)));
+	Sync(f, 1);
+	Rejoiner bob;
+	bob.Take(Received(f, 2));
+	f.fake->Drop(2);
+	bob.reports.Keep(Rejoiner::Of(Wall(BED, 500.0f)));
+	bob.reports.Keep(Rejoiner::Of(Wall(BED + 1, 600.0f)));
+	bob.stands = { { BED, 500.0f }, { BED + 1, 600.0f } };
+	f.fake->Deliver(1, Report(Wall(BED, 800.0f)));
+	f.fake->Deliver(1, Report(Scrapped(Wall(BED + 1, 200.0f))));
+	Sync(f, 1);
+	bob.Rejoin(f, 3, 0xB0B);
+	CHECK(bob.stands.at(BED) == 800.0f);
+	CHECK(!bob.stands.contains(BED + 1));
+	const auto bed = KeptFor(f, 4, BED);
+	REQUIRE(bed);
+	CHECK(bed->position[0] == 800.0f);
+}
+
+TEST("workshop session: a move that did reach the server before the link failed changes nothing sent again")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob", 0xB0B);
+	const auto t0 = Clock::time_point{} + std::chrono::hours(1);
+	Rejoiner   bob;
+	bob.reports.Sent(Rejoiner::Of(Wall(BED, 500.0f)), t0);
+	bob.stands[BED] = 500.0f;
+	f.fake->Deliver(2, Report(Wall(BED, 500.0f)));
+	f.fake->Deliver(2, Report(Scrapped(Wall(BED + 1, 200.0f))));
+	bob.reports.Sent(Rejoiner::Of(Scrapped(Wall(BED + 1, 200.0f))), t0);
+	Sync(f, 2);
+	f.fake->Drop(2);
+	bob.reports.LinkLost(t0 + std::chrono::seconds(20));
+	Received(f, 1);
+	bob.Rejoin(f, 3, 0xB0B);
+	CHECK(bob.stands.at(BED) == 500.0f);
+	Rejoiner alice;
+	alice.stands[BED + 1] = 1.0f;
+	alice.Take(Received(f, 1));
+	CHECK(alice.stands.contains(BED + 1));  // the scrap is not told twice
+	const auto bed = KeptFor(f, 4, BED);
+	REQUIRE(bed);
+	CHECK(bed->position[0] == 500.0f);
 }

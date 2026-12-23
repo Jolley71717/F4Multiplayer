@@ -83,7 +83,12 @@ namespace WorkshopSync
 
 	// Welcomed: the host's own game's player id (0: none, a dedicated server: no game hands over), whose pieces a friend may wire
 	// and whose game takes the requests.
-	void OnWelcome(std::uint32_t a_hostId);
+	// a_sameSession: welcomed back into the session the link failed in.
+	void OnWelcome(std::uint32_t a_hostId, bool a_sameSession);
+
+	// The server has sent all it sends of the session's building after a welcome (the list of what lies about follows it): what a
+	// link failure lost of our moves and scraps goes now (WorkshopResend).
+	void OnCaughtUp();
 
 	// The host's game: a friend asks for a build or a wire (kWorkshopRequest). Checked, made and finished over the next frames
 	// (Frame), and answered.
@@ -185,7 +190,8 @@ namespace WorkshopSync
 	void Frame(bool a_host);
 
 	// The reports to send now: no more than SendPacer::WORKSHOP_PER_SECOND a second, the rest waiting their turn
-	// in order. a_sending: false while they can't be (not in a session): all of them are dropped, and a piece of
+	// in order. a_sending: false while they can't be (not in a session): all of them are dropped, but for moves and
+	// scraps made while a session's link is down (WorkshopResend), and a piece of
 	// the world they reported scrapped is reported again when the walk finds it.
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing(bool a_sending);
 
