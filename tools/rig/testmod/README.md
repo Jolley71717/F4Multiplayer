@@ -32,7 +32,9 @@ A stage lower than the one the quest is at is taken as passed, so a test sets th
 Two of its functions move the player with no stage, called from the console. `cqf F4MPTestStory RunScene` plays the scene
 `F4MPTestScene`, whose script moves the player to Vault 81. `cqf F4MPTestStory RunLine` says the line of `F4MPTestTopic`, whose
 script moves the player to the Third Rail. The rig plan has the line said by an object instead (`say`, topic 803 of the plugin),
-as a line of the player with no recording and no talk animation can stay unsaid.
+which waits for no talk animation. The topic is one of a scene's kind (`SCEN`). As a custom one (`CUST`) without a dialogue branch
+it lost its quest while the game loaded it (+674C50, ID 2207835), and no line of it could be said. Every custom topic of the
+game's own has a branch.
 
 `cqf F4MPTestStory StartVaultQuest` starts `DLC06MQ04` of the Vault-Tec Workshop from a script, for the plan 1111.
 

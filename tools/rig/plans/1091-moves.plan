@@ -81,22 +81,33 @@ dc vm status
 expect reply 'cell=0002A728' -- goes in the armor
 dc vm pa
 expect reply 'extraPA=true'
-# Out of it again: a player in power armor talks and falls another way, which the next steps aren't about (set-up).
-dc vm console 'player.cf "Actor.SwitchToPowerArmor" none'
-until vm pa 'extraPA=false' 20 -- out of the armor
-wait 1
-enduntil
-need vm pa 'extraPA=false' -- out of the armor for the steps after
+# Out of it again, as the next steps aren't about it (set-up). In the open and alone, not where the move put them beside the host:
+# the game lets nobody out where the frame has no room (+989690, ID 2219439), and the console's way out doesn't say so.
+coc vm SanctuaryExt
+wait 5
+run repro/pa-out.sh vm
+need vm pa 'extraPA=false' -- set-up: out of the armor again
 
 step talking
+need vm pa 'extraPA=false' -- set-up: the friend wears no power armor
+# Ellie's greeting is a scene only while MQ104 (0001F25E) hasn't done its 50 and DialogueDiamondCity (00003648) hasn't done its 170.
+# With either done she has only plain lines, which hold nobody. So after a real try her greeting scene is started by console, which
+# asks none of that (+5D9090, ID 2204983). The two stage lists say which it was.
 coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
+dc vm stages 0001F25E
+dc vm stages 00003648
+dc vm refinfo 000222A4
 dc vm activate 000222A4
-until vm paused 'scene=true' 12 -- her scene begins only after her first line is spoken
+wait 8
+dc vm dialogue
+expect vm none 'NpcSync: not talking to 000222A4' -- the mod didn't end the talk
+dc vm console startscene 000371A6 -- her greeting, whatever the story's state (set-up)
+until vm dialogue 'playerScene=000371A6' 12
 wait 2
 enduntil
-need vm paused 'scene=true' -- the friend talks to Ellie
+need vm dialogue 'playerScene=000371A6' -- set-up: the friend talks to Ellie
 dc host console setstage F4MPTestStory 24
 waitfor vm 'waits: .*once this conversation is over' 25
 dc vm status
@@ -110,6 +121,7 @@ dc vm status
 expect reply 'cell=00001E5D' -- and brought once it is over
 
 step down
+need vm pa 'extraPA=false' -- set-up: the friend wears no power armor
 coc host DmndValentines01
 coc vm SanctuaryExt
 wait 5
@@ -117,12 +129,10 @@ dc vm god off
 until vm status 'god=false' 20 -- the switch is there before the damage
 wait 1
 enduntil
-# The console's damage doesn't kill by itself (the last run's 9000 left the friend standing), so a frag grenade's blast is put at their feet.
-dc vm console player.damageactorvalue health 9000
-wait 1
-dc vm console player.placeatme 000E574F
+# The game's name for it is DamageAV. It knows no damageactorvalue, and the dev channel's console says ok to anything.
+dc vm console player.damageav health 10000
 wait 6
-need vm rules 'down=(true|1)' -- the friend is down
+need vm rules 'down=true' -- set-up: the friend is down
 dc host console setstage F4MPTestStory 25
 waitfor vm 'waits: .*back on your feet' 25
 wait 120
@@ -143,10 +153,10 @@ expect reply 'cell=0002A728' -- a move no stage says
 expect vm none 'StoryShare: our move ' -- and none sent back
 
 step line
-# Said by Sanctuary's workbench, not by the player (the test quest's RunLine). A line of the player waits for its talk animation, and only
-# NPCs have the engine's timer that goes on without one (+D12010, ID 2232097), so ours, with no recording and no animation, can stay
-# unsaid. For an object the game starts the line's script in the same call (+4F48A0, ID 2200742). That needs the object's 3D, the quest
-# running and in no stage wait (+698E30, ID 2208363), and the line held by the game. The line has no conditions.
+# Said by Sanctuary's workbench, not by the player (the test quest's RunLine): for an object the game starts the line's script in the
+# same call (+4F48A0, ID 2200742), with no talk animation to wait for. That needs the object's 3D, the quest running and in no stage
+# wait, and a topic that still has its quest (+698E30, ID 2208363). Until 2026-12-23 the test plugin's topic had lost it as it was
+# loaded (testmod/README.md), so no line of it was ever said: this step needs a test plugin made after that.
 coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
