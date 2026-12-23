@@ -1170,7 +1170,7 @@ namespace InertShots
 	{
 		ForgetExpected();  // no stand-in of before the load fires after it
 		flyingTrails.Clear();  // the load frees every projectile, the engine's own listed ones too
-	standInGuns.Clear();
+		standInGuns.Clear();
 		std::uint32_t handed = 0;
 		for (const auto& shot : TakeLive()) {
 			if (const auto ref = shot.handle.get(); ref && !ref->IsDeleted()) {
