@@ -118,7 +118,7 @@ namespace TestServer
 		void Advance(std::chrono::milliseconds a_by) { server.AdvanceClock(a_by); }
 
 		// Stops the server's clock (Server::HoldClock) for a test of what happens inside a window and after it: it moves
-		// only by Advance. Few heartbeats then (Sync, Received): the server answers ten in each second of its clock.
+		// only by Advance. (Sync and Received go on working: they don't wait for a heartbeat's answer.)
 		void HoldClock() { server.HoldClock(); }
 
 		// Waits (up to a_timeout) for the server to log a line holding a_text. Its thread logs on its own time.
@@ -178,21 +178,15 @@ namespace TestServer
 		return welcome->playerId;
 	}
 
-	// Returns once the server has handled everything delivered so far: it handles packets in the
-	// order they arrive, and answers a heartbeat right away. (At most 10 a second per player.) The
-	// answer is known by its token, because what a_peer already sent can hold heartbeats of its own,
-	// answered the same way. Those earlier answers are dropped here.
+	// Returns once the server has handled everything delivered so far (FakeTransport::Settle). a_peer sends a heartbeat too,
+	// so they count as here, but its answer is not waited for: the server answers at most ten a second per player and is
+	// silent past that, so a test with more Syncs in a second than that would wait for one that never comes. The answers
+	// there are, and those to heartbeats a_peer sent before, are dropped here.
 	inline void Sync(Fixture& a_f, PeerId a_peer)
 	{
-		static std::atomic<std::uint32_t> token = 0x5C000000;  // no protocol sample's token, nor one byte off it
-		const auto                        mine = ++token;
-		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Heartbeat{ mine }, MT::kHeartbeat));
-		for (;;) {
-			const auto ack = a_f.fake->WaitFor(a_peer, Type(MT::kHeartbeatAck));
-			REQUIRE(ack);
-			if (const auto beat = Protocol::DecodeHeartbeat(*ack); beat && beat->token == mine) {
-				return;
-			}
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Heartbeat{ 0x5C000000 }, MT::kHeartbeat));  // no protocol sample's token, nor one byte off it
+		REQUIRE(a_f.fake->Settle());
+		while (a_f.fake->WaitFor(a_peer, Type(MT::kHeartbeatAck), std::chrono::milliseconds(0))) {
 		}
 	}
 
