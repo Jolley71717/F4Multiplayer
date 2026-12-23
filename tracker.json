@@ -1,7 +1,7 @@
 {
- "release": "0.34.1",
+ "release": "0.34.2",
  "known_issues": [],
- "updated": "2026-12-23T01:39:28+00:00",
+ "updated": "2026-12-23T13:34:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -629,6 +629,14 @@
    "pr": 476
   },
   {
+   "id": "2377b",
+   "title": "QuestSync: a stage set before the quest shows an objective is dropped after 60 s without a log line",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "238o",
    "title": "An engine sound that never stops after joining",
    "kind": "bug",
@@ -1103,6 +1111,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.13",
    "pr": 697
+  },
+  {
+   "id": "47bd5",
+   "title": "Host crash in GatherDialogue: the quest reader keeps scene pointers over a yield (PR 1091 stack)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "48x5q",
@@ -1586,6 +1602,14 @@
    "note": "Found by the rig 2026-12-13"
   },
   {
+   "id": "63ev9",
+   "title": "Mod quests: a running quest with handed-over picks 'differs from the host's' after a rejoin, so it is no longer shared",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "64x3",
    "title": "A friend sneaking and moving glides instead of sneak-walking",
    "kind": "bug",
@@ -1988,6 +2012,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Reported on Nexus; waiting for the hang report and logs"
+  },
+  {
+   "id": "7lf17",
+   "title": "Mod quests: a friend's stage held within 3 s of another's is dropped when a scene played, even when it is lower than the last one",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "7q5o",
@@ -2792,6 +2824,14 @@
    "note": "Found by the rig 2026-12-13"
   },
   {
+   "id": "b6ata",
+   "title": "Quest mods: a scene's own move doesn't bring the friend: its start place is read after the load, so it counts as going nowhere",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "b6tn",
    "title": "Multiplayer menu: About would show the rc's notes in a promoted release",
    "kind": "bug",
@@ -2839,6 +2879,14 @@
    "stage": 7,
    "note": "Shipped (in 0.23.2 or earlier)",
    "pr": 617
+  },
+  {
+   "id": "bae4s",
+   "title": "Radiant jobs: the reason shown for a friend's run stopped for our player's own is wrong",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "baor",
@@ -2951,6 +2999,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.10",
    "pr": 881
+  },
+  {
+   "id": "bszy8",
+   "title": "Audit: what else the mod keeps by a run-time ID (FF......) alone",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "bv79",
@@ -3089,6 +3145,14 @@
    "note": "Merged: stand-ins say no settler lines"
   },
   {
+   "id": "cew4i",
+   "title": "Unit tests: build and pass on macOS (missing ranges include in TextTests.cpp, 2 failures)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "cey0i",
    "title": "Nuka-World cache job: when the host's roll has no enemy faction, the friend's game uses its own roll (here the Brotherhood) and may turn that faction hostile",
    "kind": "bug",
@@ -3100,6 +3164,14 @@
   {
    "id": "cfnbx",
    "title": "Mod quests: a named person's death while a quest's start is outstanding can lose the quest in that game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "cgxlb",
+   "title": "NPCs with many mods of their own (robots, turrets): our copy is rebuilt every second 14 times and still differs",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
@@ -3391,6 +3463,15 @@
    "stage": 7,
    "note": "Shipped in 0.32.1 (2026-12-18)",
    "pr": 1052
+  },
+  {
+   "id": "deez5",
+   "title": "Settlements: a move of an original piece not tied to the workbench is dropped by the other game, and its later scrap is refused (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1156
   },
   {
    "id": "deh5x",
@@ -3883,6 +3964,22 @@
    "title": "Quest mods: a left-out script that sets another quest's stage passes the move on",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "f2wyo",
+   "title": "Mod quests: a stage lower than the quest's current one, set live, that moves the players leaves the friends behind",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "f4sih",
+   "title": "PlaysScene (QuestSync.cpp, on main) reads a quest's scene list while the loader may free it",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -5236,10 +5333,10 @@
    "pr": 479
   },
   {
-   "id": "kmc5t",
-   "title": "Workshop: retired, kept and own pieces are looked up by a run-time ID used again",
+   "id": "kmw3i",
+   "title": "Settlements: the host can't highlight a piece while a friend holds it (cause open)",
    "kind": "bug",
-   "priority": 2,
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -5350,7 +5447,7 @@
    "title": "A game that restarts and rejoins (or joins late) re-creates a finished fight's quest creatures alive; they are shared and fight again",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
+   "stage": 5,
    "note": "Reviewed; waits for 0.31.0 and a rig run",
    "pr": 1013
   },
@@ -5795,6 +5892,14 @@
    "desc": "With bRunInBackground on, pressing Alt to tab out could make the character shoot at clicks meant for another window, because the game kept reading the mouse and keys while unfocused. 0.9.0 stops the game reading input while its window is not in front. A click that brings the game back to the front is not counted."
   },
   {
+   "id": "mlw3c",
+   "title": "Game's own crash in the grass task after two far jumps in a row (+33AC17)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "mlz6j",
    "title": "A player in power armor can end up stuck after a jump: can't move or leave the suit (E or console)",
    "kind": "bug",
@@ -6204,6 +6309,14 @@
    "pr": 487
   },
   {
+   "id": "odma0",
+   "title": "The game's own crash while a location loads its quests' scenes and lines (+693B0E, November's in PathingCell::FixupNumericID)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "of65",
    "title": "A plugin-placed item picked up and dropped again may vanish from the dropper's own world on a rejoin or catch-up",
    "kind": "bug",
@@ -6278,6 +6391,14 @@
    "title": "Mod stories: a captive, parts and a recipe lie in different places in two games",
    "kind": "bug",
    "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "osifu",
+   "title": "Mod quests: a friend's copy of a moving stage can carry them off before the doer's own script moves (item shown, message box)",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -6374,6 +6495,14 @@
    "pr": 563
   },
   {
+   "id": "p8nhl",
+   "title": "Quests: a pick that is a run-time creature is kept by its session number alone, so a later creature with that number can be taken for it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "p8zd",
    "title": "A friend pressing the memory lounger while the host's stand-in sits in it sets MQ202 160 without a seat: no controls, kept in saves",
    "kind": "bug",
@@ -6416,6 +6545,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Requested in live play on 0.30.0: radio and holotapes"
+  },
+  {
+   "id": "piacn",
+   "title": "Mod quests: tell the host when a load order has more than 512 quests to share",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "pjlk",
@@ -7001,6 +7138,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Nexus request; queued"
+  },
+  {
+   "id": "s238n",
+   "title": "Mod quests: a scene's move leaves the friends behind (the from-place is read after the load)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "s2tp",
@@ -7941,6 +8086,14 @@
    "pr": 486
   },
   {
+   "id": "vzd5f",
+   "title": "Crime and bounty: compare with how Skyrim keeps them (note on this PC)",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "vzel",
    "title": "Calm encounters: an ended encounter's leftover actor still counts as running",
    "kind": "bug",
@@ -7994,14 +8147,6 @@
   {
    "id": "w3nb5",
    "title": "After the joiner talks to an NPC, the host can't target or talk to that NPC for ~18 min",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "w4ryz",
-   "title": "Drops: the dropped item is picked by a run-time ID that was used before, so it isn't shared",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
@@ -8116,7 +8261,7 @@
    "id": "wfx7",
    "title": "Test the shared workshop with Sim Settlements 2 on the rig (city planner's desk and mayor for a friend, SS2 scripts on copies)",
    "kind": "feature",
-   "priority": 3,
+   "priority": 1,
    "stage": 0,
    "note": "Queued: after the current bug fixes"
   },
