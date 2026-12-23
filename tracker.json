@@ -1,7 +1,7 @@
 {
  "release": "0.34.2",
  "known_issues": [],
- "updated": "2026-12-23T13:34:47+00:00",
+ "updated": "2026-12-23T20:10:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -604,6 +604,14 @@
    "note": ""
   },
   {
+   "id": "21q0t",
+   "title": "Friends nearby hear the audio holotape a player plays, from their stand-in",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "21wcs",
    "title": "CommonLibF4: comments and compiled offsets that differ (none read by us wrongly), and a check for it",
    "kind": "feature",
@@ -644,6 +652,14 @@
    "stage": 7,
    "note": "Last stuck-sound path fixed; ships in the next release",
    "pr": 301
+  },
+  {
+   "id": "23dd8",
+   "title": "docs/SYNCED.md: two settlement rows are out of date (moving pieces says Not yet, recruited settlers says up to 32)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "2416",
@@ -842,6 +858,14 @@
    "note": "Looked into; not reproduced on the test PCs. Waiting for logs from a game where it happens"
   },
   {
+   "id": "31saq",
+   "title": "Automatron: Ada glitches at the campsite or is missing until disabled and enabled by console (Nexus, after 0.29.8)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "322q",
    "title": "A one-off host crash during a fight at a quest",
    "kind": "bug",
@@ -984,6 +1008,14 @@
    "title": "Keep the message shown after a crash and reload on screen for ~5 s; it's gone in ~1.5 s (GH #817)",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "3rkk8",
+   "title": "Find a game: a host can let other people discover their session",
+   "kind": "feature",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -3052,6 +3084,14 @@
    "note": ""
   },
   {
+   "id": "c0r5j",
+   "title": "America Rising 2: two NPCs' item mods never match their owner's (060199E2, 060199F4)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "c3qg",
    "title": "Containers and bodies start with different loot in each game: leveled item rolls aren't shared (GH #718)",
    "kind": "feature",
@@ -4071,6 +4111,14 @@
    "pr": 643
   },
   {
+   "id": "ftrh3",
+   "title": "Robot companions: a name given at the robot workbench isn't shown to friends",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "futvc",
    "title": "Joiner's first E press on an NPC sometimes starts no conversation; the second works",
    "kind": "bug",
@@ -4103,6 +4151,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 1038
+  },
+  {
+   "id": "fxqft",
+   "title": "Shared settlements: a friend can't move a host's piece across an outdoor cell border",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "fycne",
@@ -4970,6 +5026,14 @@
    "note": ""
   },
   {
+   "id": "j1r92",
+   "title": "Crash: a friend's game, coc into Valentine's office with America Rising 2 on (Fallout4.exe+693B0E, a topic info while a quest's child data loads)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "j44r3",
    "title": "Attack Dog: Dogmeat's hold on an NPC another game runs may hold it only in Dogmeat's game",
    "kind": "bug",
@@ -5333,14 +5397,6 @@
    "pr": 479
   },
   {
-   "id": "kmw3i",
-   "title": "Settlements: the host can't highlight a piece while a friend holds it (cause open)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "kne3h",
    "title": "Mod quests: a goal is lost until the next catch-up when a save is loaded while the higher stage's script runs",
    "kind": "bug",
@@ -5608,6 +5664,14 @@
    "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
+   "id": "lm9ns",
+   "title": "Crash: a friend's game loading Diamond City with America Rising 2 on (+693B0E, a dialogue line's type byte wrong)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "lnjo",
    "title": "Disintegrated NPC's dropped weapon can lie in one game only (ash pile)",
    "kind": "bug",
@@ -5628,6 +5692,14 @@
    "title": "Mod quests: goals of a count, a kill behind a condition is only logged, and a stage with several entries is never refused",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "lrobe",
+   "title": "Automatron: the Mechanist's lair doors open only in the game of the player whose robot opens them; the friend is locked out",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -6540,9 +6612,9 @@
   },
   {
    "id": "phspd",
-   "title": "A friend hears what a player's Pip-Boy plays: radio stations and audio holotapes, from their stand-in",
+   "title": "Friends nearby hear the radio on a player's Pip-Boy, from their stand-in",
    "kind": "feature",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
    "note": "Requested in live play on 0.30.0: radio and holotapes"
   },
@@ -7201,6 +7273,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.13",
    "pr": 676
+  },
+  {
+   "id": "sc8ek",
+   "title": "Check at quit: an enemy held under the crosshair (Skyrim's crash at +1C2280)",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "scoj",
@@ -8446,7 +8526,7 @@
    "id": "xl3ab",
    "title": "Radio stations play the same song at the same time for everyone in the session (GH #964)",
    "kind": "feature",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
    "note": "Asked for on GitHub"
   },
@@ -8958,6 +9038,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.13",
    "pr": 987
+  },
+  {
+   "id": "zavnv",
+   "title": "Refused radiant jobs: two rare cases where the player's message isn't quite true",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "zaxr",
