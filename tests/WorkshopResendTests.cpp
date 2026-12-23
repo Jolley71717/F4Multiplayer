@@ -35,7 +35,7 @@ namespace
 	{
 		const auto known = a_heard.Of(a_item.playerId, a_item.refId);
 		a_heard.Note(a_item);
-		return a_reports.Arrived(a_item, known);
+		return a_reports.Arrived(a_item, known, US);
 	}
 }
 
@@ -138,16 +138,16 @@ TEST("workshop resend: a request is asked again only of a piece that stands as i
 	heard.Note(Item(HOST, BUILT, 1));
 	heard.Note(Item(HOST, BUILT + 1, 4));
 	heard.Note(Item(HOST, BUILT + 3, 1, Protocol::WorkshopOp::kPlaced, 0x00020002));  // another object under its ID
-	CHECK(heard.Unchanged(HOST, BUILT, same));
-	CHECK(!heard.Unchanged(HOST, BUILT + 1, moved));
-	CHECK(!heard.Unchanged(HOST, BUILT + 2, gone));
-	CHECK(!heard.Unchanged(HOST, BUILT + 3, another));
-	CHECK(!heard.Unchanged(OTHER_FRIEND, BUILT, same));
-	CHECK(!heard.Unchanged(HOST, BUILT, std::nullopt));  // not known then: not asked blindly
+	CHECK(heard.Unchanged(US, HOST, BUILT, same));
+	CHECK(!heard.Unchanged(US, HOST, BUILT + 1, moved));
+	CHECK(!heard.Unchanged(US, HOST, BUILT + 2, gone));
+	CHECK(!heard.Unchanged(US, HOST, BUILT + 3, another));
+	CHECK(!heard.Unchanged(US, OTHER_FRIEND, BUILT, same));
+	CHECK(!heard.Unchanged(US, HOST, BUILT, std::nullopt));  // not known then: not asked blindly
 	// A piece of the world nobody moved goes unsaid; one scrapped is said.
-	CHECK(heard.Unchanged(0, BED, std::nullopt));
+	CHECK(heard.Unchanged(US, 0, BED, std::nullopt));
 	heard.Note(Item(HOST, BED, 0, Protocol::WorkshopOp::kScrapped));
-	CHECK(!heard.Unchanged(0, BED, std::nullopt));
+	CHECK(!heard.Unchanged(US, 0, BED, std::nullopt));
 	heard.Done();
 	CHECK(heard.Size() == 4);  // what the session keeps no longer is forgotten
 }
@@ -168,4 +168,39 @@ TEST("workshop resend: the session's building is all here once the server's list
 	catchUp.Welcomed(T0);
 	catchUp.Clear();  // the link failed again
 	CHECK(!catchUp.Done(T0 + 1h));
+}
+
+TEST("workshop resend: our own earlier move, told back by the session, is older than the last we did with the piece")
+{
+	for (const auto op : { Protocol::WorkshopOp::kPlaced, Protocol::WorkshopOp::kScrapped }) {
+		for (const bool heardBefore : { true, false }) {
+			Heard   heard;
+			Reports reports;
+			if (heardBefore) {
+				Hear(heard, reports, Item(HOST, BED, 1));
+			}
+			reports.Keep(Ours(BED, 5, op));
+			heard.Again();
+			CHECK(Hear(heard, reports, Item(US, BED, 3)) == Newer::kOurs);
+			CHECK(reports.Kept() == 1);
+		}
+	}
+	// Before a welcome named us, nobody's word is ours.
+	Reports reports;
+	reports.Keep(Ours(BED, 5));
+	CHECK(reports.Arrived(Item(0, BED, 3), std::nullopt, 0) == Newer::kTheirs);
+}
+
+TEST("workshop resend: a request made after we moved the piece ourselves is asked again, unless it is scrapped")
+{
+	Heard heard;
+	heard.Note(Item(HOST, BED, 1));
+	const auto then = heard.Of(HOST, BED);
+	heard.Again();
+	heard.Note(Item(US, BED, 3));
+	CHECK(heard.Unchanged(US, HOST, BED, then));
+	CHECK(heard.Unchanged(US, 0, BED, std::nullopt));
+	CHECK(!heard.Unchanged(OTHER_FRIEND, HOST, BED, then));
+	heard.Note(Item(US, BED, 3, Protocol::WorkshopOp::kScrapped));
+	CHECK(!heard.Unchanged(US, HOST, BED, then));
 }

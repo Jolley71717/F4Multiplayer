@@ -83,8 +83,8 @@ namespace WorkshopSync
 
 	// Welcomed: the host's own game's player id (0: none, a dedicated server: no game hands over), whose pieces a friend may wire
 	// and whose game takes the requests.
-	// a_sameSession: welcomed back into the session the link failed in.
-	void OnWelcome(std::uint32_t a_hostId, bool a_sameSession);
+	// a_ourId: our player ID in the session. a_sameSession: welcomed back into the session the link failed in.
+	void OnWelcome(std::uint32_t a_hostId, std::uint32_t a_ourId, bool a_sameSession);
 
 	// The server has sent all it sends of the session's building after a welcome (the list of what lies about follows it): what a
 	// link failure lost of our moves and scraps goes now (WorkshopResend).

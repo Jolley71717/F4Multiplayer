@@ -306,8 +306,9 @@ namespace WorkshopSync
 		WorkshopResend::Reports                             resends;            // under outLock
 		bool                                                inSession = false;  // welcomed, and not left since: a link failure stays in it (under outLock)
 		std::optional<Clock::time_point>                    lostAt;             // the link is down since, in a session (the main thread, as all below)
-		WorkshopResend::Heard                               sessionWords;              // what the session said last of each piece of others'
+		WorkshopResend::Heard                               sessionWords;       // what the session said last of each piece of others'
 		WorkshopResend::CatchUp                             catchUp;
+		std::uint32_t                                       ourId = 0;           // our player ID in the session (OnWelcome)
 		std::uint32_t                                       editsResent = 0;     // our reports sent again
 		std::uint32_t                                       editsOvertaken = 0;  // ...not sent: someone else's was newer
 		std::uint32_t                                       dropped = 0;  // reports dropped with the queue full (under outLock)
@@ -8591,19 +8592,13 @@ namespace WorkshopSync
 			const auto  again = requests.ResendChecked(
                 a_now,
                 [](const SharedWorkshop::Pending& a_pending) {
-					if (!HandsOver() || !sessionWords.Unchanged(a_pending.known ? a_pending.known->playerId : 0, a_pending.asked->target, a_pending.known)) {
+					if (!HandsOver() || !sessionWords.Unchanged(ourId, a_pending.known ? a_pending.known->playerId : 0, a_pending.asked->target, a_pending.known)) {
 						return false;
 					}
 					const auto ref = a_pending.piece != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece) : nullptr;
 					return !ref || (!ref->IsDisabled() && !ref->IsDeleted());  // a settlement's own piece our player scrapped meanwhile
 				},
                 over);
-			for (const auto& [seq, request] : again) {
-				PushShared(request);
-				++requestsResent;
-				REX::INFO("WorkshopSync: request {} ({}) of {:08X} at workbench {:08X} asked again after the link failed: its piece stands as it did", seq, Protocol::OpName(request.op),
-					request.target, request.workshop);
-			}
 			if (over > 0) {
 				REX::INFO("WorkshopSync: {} requests not asked again after the link failed: their pieces were moved, scrapped or stored meanwhile, or the host runs none now", over);
 			}
@@ -8635,6 +8630,13 @@ namespace WorkshopSync
 			editsResent += static_cast<std::uint32_t>(sent);
 			if (sent > 0) {
 				REX::INFO("WorkshopSync: {} moves and scraps of ours the link failure may have lost sent again", sent);
+			}
+			// After our own reports: one of a piece moved first and then asked away comes to the host in that order.
+			for (const auto& [seq, request] : again) {
+				PushShared(request);
+				++requestsResent;
+				REX::INFO("WorkshopSync: request {} ({}) of {:08X} at workbench {:08X} asked again after the link failed: its piece stands as it did", seq, Protocol::OpName(request.op),
+					request.target, request.workshop);
 			}
 		}
 
@@ -11702,8 +11704,9 @@ namespace WorkshopSync
 			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept);
 	}
 
-	void OnWelcome(std::uint32_t a_hostId, bool a_sameSession)
+	void OnWelcome(std::uint32_t a_hostId, std::uint32_t a_ourId, bool a_sameSession)
 	{
+		ourId = a_ourId;
 		const auto now = Clock::now();
 		const bool tooLong = lostAt && now - *lostAt >= WorkshopResend::LONGEST_AWAY;
 		if (!a_sameSession || tooLong) {
@@ -13334,7 +13337,7 @@ namespace WorkshopSync
 		WorkshopResend::Newer newer;
 		{
 			std::scoped_lock l{ outLock };
-			newer = resends.Arrived(a_item, known);
+			newer = resends.Arrived(a_item, known, ourId);
 		}
 		if (newer == WorkshopResend::Newer::kOurs) {
 			REX::INFO("WorkshopSync: player {}'s word on {:08X} is older than our player's, made as the link failed: not taken, ours goes to them", a_item.playerId, a_item.refId);

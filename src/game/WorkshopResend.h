@@ -45,6 +45,13 @@ namespace WorkshopResend
 		       std::ranges::equal(a_one.rotation, a_other.rotation) && a_one.scale == a_other.scale;
 	}
 
+	// The session's word on a piece of the world is our own report of it, told back to us after a welcome (the server keeps such a
+	// piece under nobody's name): never someone else's change.
+	[[nodiscard]] inline bool OwnWord(const Protocol::WorkshopItem& a_word, std::uint32_t a_us)
+	{
+		return a_us != 0 && a_word.playerId == a_us && Protocol::IsShareableRef(a_word.refId);
+	}
+
 	// ---- What the session last said of each piece -----------------------------------------------------------------
 
 	class Heard
@@ -80,14 +87,16 @@ namespace WorkshopResend
 		}
 
 		// Whether a piece, known as a_then when something was asked of it, stands so still by all the session has said since the
-		// welcome. A piece of the world may go unsaid: nobody moved it, or we did last.
-		[[nodiscard]] bool Unchanged(std::uint32_t a_player, std::uint32_t a_ref, const std::optional<Protocol::WorkshopItem>& a_then) const
+		// welcome. A piece of the world may go unsaid (nobody moved it), or be said as we (a_us) moved it last ourselves: nobody
+		// else changed it since, and what we asked of it we asked after.
+		[[nodiscard]] bool Unchanged(std::uint32_t a_us, std::uint32_t a_player, std::uint32_t a_ref, const std::optional<Protocol::WorkshopItem>& a_then) const
 		{
 			const auto it = words.find(KeyOf(a_player, a_ref));
 			if (it == words.end() || it->second.round != round) {
 				return Protocol::IsShareableRef(a_ref);
 			}
-			return it->second.item.op != Protocol::WorkshopOp::kScrapped && a_then && SameWord(*a_then, it->second.item);
+			const auto& item = it->second.item;
+			return item.op != Protocol::WorkshopOp::kScrapped && (OwnWord(item, a_us) || (a_then && SameWord(*a_then, item)));
 		}
 
 		void Clear() { words.clear(); }
@@ -159,9 +168,10 @@ namespace WorkshopResend
 			}
 		}
 
-		// Someone else's word on a piece came, a_known what we had last heard of it. Only a piece of the world is another's to
-		// move or scrap: a built one is its builder's alone.
-		Newer Arrived(const Protocol::WorkshopItem& a_word, const std::optional<Protocol::WorkshopItem>& a_known)
+		// A word on a piece came, a_known what we had last heard of it, a_us our player ID. Only a piece of the world is another's
+		// to move or scrap: a built one is its builder's alone. Our own word, told back, is older than what we kept: that is the
+		// last we did with the piece.
+		Newer Arrived(const Protocol::WorkshopItem& a_word, const std::optional<Protocol::WorkshopItem>& a_known, std::uint32_t a_us)
 		{
 			if (!Protocol::IsShareableRef(a_word.refId)) {
 				return Newer::kNone;
@@ -170,7 +180,7 @@ namespace WorkshopResend
 			if (ours == kept.end()) {
 				return Newer::kNone;
 			}
-			if (a_word.op != Protocol::WorkshopOp::kScrapped && a_known && SameWord(*a_known, a_word)) {
+			if (OwnWord(a_word, a_us) || (a_word.op != Protocol::WorkshopOp::kScrapped && a_known && SameWord(*a_known, a_word))) {
 				return Newer::kOurs;
 			}
 			kept.erase(ours);

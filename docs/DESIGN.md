@@ -7645,7 +7645,8 @@ game yet). Our game's own report of a move or a scrap, made while the link was d
 noticed, is kept (`Reports`, the last of each piece) and sent once the session's building has come after the welcome: the server's
 list of what lies about follows it on the same ordered link (`CatchUp`; 10 s of quiet stand in for it). What the welcome says of
 such a piece is compared with what was last heard of it (`Heard`): the same word is older than ours and is not taken, any other
-is someone else's since, so theirs stands, ours is dropped, and our piece follows. A scrap, store, move or repair asked of the
+is someone else's since, so theirs stands, ours is dropped, and our piece follows. A word under our own player ID (the server
+tells a returning player their own moves of the world's pieces too) is never newer than ours. A scrap, store, move or repair asked of the
 host is asked again then too, under its number, and only if its piece stands as it did when it was asked (`Heard::Unchanged`: the
 same object, at the same place): one moved, gone, or whose ID is another's by now is not asked. The host's game answers one that ran
 already as it went, never running it twice (`Served::Ran`). Nothing is kept for another session, over 5 minutes, or over a load.
