@@ -56,39 +56,16 @@ namespace PluginPicks
 		// A location's references by tag, as every loaded plugin's record of it lists them.
 		using Places = std::map<Key, std::map<Key, std::set<Key>>>;
 
-		// Whether two games' may differ. a_seen: aliases on the way here, so one that goes round ends.
-		inline bool Differs(const Quest& a_quest, int a_id, const Places& a_places, std::set<int> a_seen = {})
+		// Whether an alias with a tag, found in another's place, is one of several there.
+		inline bool Rolls(const Quest& a_quest, const Alias& a_alias, const Places& a_places)
 		{
-			const auto it = a_quest.aliases.find(a_id);
-			if (it == a_quest.aliases.end() || !a_seen.insert(a_id).second) {
-				return false;
-			}
-			const auto& alias = it->second;
-			if (std::ranges::any_of(alias.by, [&](int b) { return Differs(a_quest, b, a_places, a_seen); })) {
-				return true;
-			}
-			if (alias.fixed || alias.made) {
-				return false;
-			}
-			if (alias.event) {
-				return true;
-			}
-			if (alias.from < 0 && alias.tags.empty()) {
-				return alias.found;
-			}
-			if (Differs(a_quest, alias.from, a_places, a_seen)) {
-				return true;
-			}
-			if (alias.tags.empty()) {
-				return false;  // the place of a reference that is the same everywhere, say
-			}
-			const auto source = a_quest.aliases.find(alias.from);
+			const auto source = a_quest.aliases.find(a_alias.from);
 			if (source == a_quest.aliases.end() || !source->second.location) {
 				return true;  // in a place the file doesn't name
 			}
 			std::set<Key> refs;
 			if (const auto at = a_places.find(*source->second.location); at != a_places.end()) {
-				for (const auto& tag : alias.tags) {
+				for (const auto& tag : a_alias.tags) {
 					if (const auto tagged = at->second.find(tag); tagged != at->second.end()) {
 						refs.insert(tagged->second.begin(), tagged->second.end());
 					}
@@ -97,14 +74,46 @@ namespace PluginPicks
 			return refs.size() != 1;
 		}
 
-		inline std::vector<Pick> PicksOf(Quest a_quest, const Places& a_places)
+		// The aliases two games may fill differently: each that is picked, and what is filled from one, however far along. Told from
+		// the picked ones on, each once: a file may lead from one to another in any shape.
+		inline std::set<int> Differing(const Quest& a_quest, const Places& a_places)
 		{
-			std::set<int> differ;
+			std::set<int>                   differ;
+			std::vector<int>                todo;
+			std::map<int, std::vector<int>> fills;  // an alias, and those filled from it
+			const auto                      add = [&](int a_id) {
+				if (differ.insert(a_id).second) {
+					todo.push_back(a_id);
+				}
+			};
 			for (const auto& [id, alias] : a_quest.aliases) {
-				if (!alias.all && Differs(a_quest, id, a_places)) {
-					differ.insert(id);
+				for (const auto by : alias.by) {
+					fills[by].push_back(id);
+				}
+				if (alias.fixed || alias.made) {
+					continue;
+				}
+				if (alias.event || (alias.tags.empty() ? alias.from < 0 && alias.found : Rolls(a_quest, alias, a_places))) {
+					add(id);
+				}
+				if (alias.from >= 0) {  // without a tag: the place of a reference that is the same everywhere, say
+					fills[alias.from].push_back(id);
 				}
 			}
+			while (!todo.empty()) {
+				const auto it = fills.find(todo.back());
+				todo.pop_back();
+				if (it != fills.end()) {
+					std::ranges::for_each(it->second, add);
+				}
+			}
+			return differ;
+		}
+
+		inline std::vector<Pick> PicksOf(Quest a_quest, const Places& a_places)
+		{
+			auto differ = Differing(a_quest, a_places);
+			std::erase_if(differ, [&](int id) { return a_quest.aliases.at(id).all; });
 			std::set<int>    counts;
 			std::vector<int> todo;
 			const auto       add = [&](int a_id) {
