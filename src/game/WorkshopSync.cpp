@@ -8643,7 +8643,6 @@ namespace WorkshopSync
 			}
 		}
 
-		// Every frame, in a session: the host's requests made, ours expired.
 		// Our player may not build in this session: said on the HUD, not again for a few seconds (main thread).
 		void TellMayNotBuild()
 		{
@@ -8655,6 +8654,7 @@ namespace WorkshopSync
 			}
 		}
 
+		// Every frame, in a session: the host's requests made, ours expired.
 		void SharedFrame(Clock::time_point a_now, bool a_host)
 		{
 			hosting = a_host;
@@ -12298,9 +12298,9 @@ namespace WorkshopSync
 		bool NearbyBlockedHook(RE::TESObjectREFR* a_bench)
 		{
 			const bool blocked = originalNearbyBlocked(a_bench);
-			// Our player may not build in this session: every workbench is answered as blocked, our own too.
+			// Our player may not build in this session: every workbench is answered as blocked, our own too. Without a
+			// word, as vanilla's blocked ones: the search runs as the key goes down, which may be a tap for the camera only.
 			if (a_bench && !mayBuildHere.load()) {
-				MainThread::Post([] { TellMayNotBuild(); });
 				return true;
 			}
 			if (!blocked || !a_bench) {

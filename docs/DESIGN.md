@@ -771,9 +771,9 @@ scrapped, at any workbench, because a report names its workbench itself. The oth
 (their power, damage, racks). Storage the host's game keeps (`bSharedStorage`) is closed to them, neither seen nor moved.
 Their own game is told with the welcome (`SessionRules::mayBuild`, a byte of its own) and keeps workshop mode shut wherever
 it is, whoever's save owns the settlement, with a notice why: a refused piece would otherwise stay in their game as their
-own, paid for and seen by nobody else. E at the host's workbench and the workshop key are refused before anything opens; at a
-workbench their own save owns, E opens workshop mode the engine's way and it is closed again at once
-(`Workshop::RequestExitWorkshop`). None of the game's side has run in a game yet.
+own, paid for and seen by nobody else. E at the host's workbench and the workshop key are refused before anything opens (the
+key without a word: its search runs as it goes down, which may be a tap for the camera only); at a workbench their own save
+owns, E opens workshop mode the engine's way and it is closed again at once (`Workshop::RequestExitWorkshop`). None of the game's side has run in a game yet.
 
 ## Findings (reverse engineering, runtime 1.11.240)
 
