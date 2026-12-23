@@ -604,6 +604,76 @@ namespace QuestFilter
 		return std::ranges::binary_search(COMPANION_QUESTS, std::pair{ a_file, a_quest }, {}, [](const Local& a_local) { return std::pair{ a_local.file, a_local.quest }; });
 	}
 
+	// A live quest's flags (QUEST_DATA::flags) as its record has them. In memory bit 0x1 says that the quest runs (+66A910,
+	// ID 2207727, sets it at a start and clears it at a stop), and the record's own 0x1, "starts with the game", is kept at
+	// 0x10 (+66ED10, ID 2207785, reads it there). Read as the record's, 0x1 made a quest another one while it ran.
+	inline constexpr std::uint16_t RecordFlags(std::uint16_t a_live)
+	{
+		constexpr std::uint16_t STARTS_WITH_GAME = 0x1, STARTS_WITH_GAME_LIVE = 0x10;
+		return static_cast<std::uint16_t>((a_live & ~STARTS_WITH_GAME) | ((a_live & STARTS_WITH_GAME_LIVE) != 0 ? STARTS_WITH_GAME : 0));
+	}
+
+	// What says that a quest the game files under no type (0) is a story all the same, read off the quest itself.
+	struct Untyped
+	{
+		std::int8_t   type = 0;
+		std::uint16_t flags = 0;       // the record's (RecordFlags of a live quest's)
+		std::size_t   objectives = 0;
+		bool          journal = false;  // a stage of it writes in the journal (a log entry with text)
+		bool          talks = false;    // a scene of it has the player pick a line
+	};
+
+	// A story filed under no type: it has an objective, it tells the player something (a journal entry, or a conversation
+	// they answer in), and it isn't run again and again (run once, 0x100; or started with the game, 0x1, and not
+	// repeatable, 0x8). For quests of other plugins (America Rising 2's whole main story, Vault-Tec Workshop's): of the
+	// story masters' 1,086 quests of no type it takes 28, each shared today by a list here, and leaves 5 of SAFE's (no
+	// journal and no conversation). It leaves out trackers, settings, radios, random encounters and radiant jobs. The
+	// quest classifier's shadow mode asks (docs/QUEST-CLASSIFIER.md), and the plan of a host with bShareModQuests on.
+	inline bool IsUntypedStory(const Untyped& a_quest)
+	{
+		constexpr std::uint16_t STARTS_WITH_GAME = 0x1, REPEATS = 0x8, RUNS_ONCE_FLAG = 0x100;
+		const bool              once = (a_quest.flags & RUNS_ONCE_FLAG) != 0 || ((a_quest.flags & STARTS_WITH_GAME) != 0 && (a_quest.flags & REPEATS) == 0);
+		return a_quest.type == 0 && a_quest.objectives > 0 && (a_quest.journal || a_quest.talks) && once;
+	}
+
+	// Whether a quest can run again: neither run once (0x100) nor started with the game (0x1), which runs on or never.
+	inline bool RunsAgain(std::uint16_t a_flags) { return (a_flags & 0x101) == 0; }
+
+	// Whether every run of a quest that can run again is one of its own, shared by its runs: it picks places or people anew each
+	// time, or the story manager hands it out (its event, TESQuest::eventID). One without either is a story whose author left "runs
+	// once" off: it is shared as a story is, and one who joins late has its stages.
+	inline bool RunsByRuns(std::uint16_t a_flags, bool a_picks, bool a_fromEvent) { return RunsAgain(a_flags) && (a_picks || a_fromEvent); }
+
+	// A repeatable job of another plugin, filed under no type (or taken as such): an objective, something told to the player, and it
+	// can run again. The plan shares it by its runs, each with its own picks. America Rising 2's AR_RQ01 to 04 are such. A random
+	// encounter tells the player nothing: it has at most an objective.
+	inline bool IsJob(const Untyped& a_quest)
+	{
+		return a_quest.type == 0 && a_quest.objectives > 0 && (a_quest.journal || a_quest.talks) && RunsAgain(a_quest.flags);
+	}
+
+	// Whether the plan of a host with bShareModQuests on takes a quest of another plugin by itself: a story or a job, of no type or a
+	// shared one.
+	inline bool InPlan(const Untyped& a_quest)
+	{
+		auto untyped = a_quest;
+		untyped.type = 0;
+		return (a_quest.type == 0 || IsSharedType(a_quest.type)) && (IsUntypedStory(untyped) || IsJob(untyped));
+	}
+
+	// Why it doesn't (InPlan), for the log. Empty: it does, or the quest has no objective and so nothing a player would miss.
+	inline std::string_view WhyNoStory(const Untyped& a_quest)
+	{
+		if (a_quest.objectives == 0 || InPlan(a_quest)) {
+			return {};
+		}
+		if (a_quest.type != 0 && !IsSharedType(a_quest.type)) {
+			return "it is filed as miscellaneous, as encounters and pointers to other quests are";
+		}
+		return a_quest.journal || a_quest.talks ? "it runs from the start of the game and repeats its stages, as one that keeps track of something does" :
+		                                          "it has an objective, but no journal and no conversation";
+	}
+
 	// Quests whose progress is watched and shared: the shared types, the factions' finales and the
 	// dialogue quests (the latter two with the story).
 	inline bool Watched(const Quest& a_quest)

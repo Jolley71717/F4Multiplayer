@@ -142,7 +142,7 @@ you pick another.
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
 - *Session options*, from the next session you host: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`,
-  `sQuests`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
+  `sQuests`, `bShareModQuests`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
   `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`), *Down and revive* (`bRevive`,
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
@@ -153,7 +153,7 @@ you pick another.
   clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
-`sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
+`sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
 `iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
@@ -181,6 +181,12 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player.
 - `sStory` (shared): `shared`, the main story and the faction quests move along for everyone. `own`, each guest plays
   them in their own game. Side quests are shared either way. See [What is shared](#what-is-shared).
+- `bShareModQuests` (true): in beta. With `sStory = shared`, Vault 88's quests (Vault-Tec Workshop) and the
+  stories of quest mods are shared too. Every player needs the same version of the mod. One whose files differ
+  plays the quests that differ alone and is told which on screen, and so is one who doesn't have the mod. On a dedicated
+  server, the first player with it on decides. A mission that takes a player somewhere takes everyone along after a
+  warning, wherever they are. The game's own quests are shared as they are without it. Mod authors
+  can add a small text file for what can't be read off their scripts (`docs/COOP-RULES.md` in the repository).
 - `sQuests` (story): with `sStory = shared`, `safe` shares more quests with the story: the misc quests and Far Harbor's
   and Nuka-World's own quests that play out the same in every game (Diamond City's and Goodneighbor's errands, the
   "talk to" pointers, Nuka-World's park quests), and the places' own quests that show no objective (a dungeon's
@@ -191,6 +197,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   react to what a shared quest does, as to the story's quests, and a quest's reward item is given in each game.
   `story` (the default) shares the story's quests only.
   The F1 menu's *More quests* switch sets it. The dedicated server takes it as `--safe-quests`.
+- `sQuestModsLeftOut` (empty): with `bShareModQuests`, the quest mods to leave out, comma-separated plugin names. Each
+  player keeps their own story of them. The host's, from the next session hosted.
 - `sIgnoredPlugins` (empty): plugins, comma-separated, that guests may have different. A guest is not told about
   them when their mods differ from the host's.
 - `bSaveSession` (true): the host's game keeps the shared world on disk and carries on with it next time that

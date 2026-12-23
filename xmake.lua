@@ -231,6 +231,9 @@ target("F4MPTests")
     -- timers). F4MPCommon (the server and the protocol) is still built as it ships; the header-only client logic
     -- the tests include is compiled here, unoptimised.
     set_optimize("none")
+    if is_plat("windows") and get_config("toolchain") ~= "xwin" then
+        add_cxflags("/bigobj")  -- unoptimised, a test file with the simulated session in it passes the section limit (SimCrossTests.cpp)
+    end
     set_pcxxheader("tests/pch.h")
     add_includedirs("src")  -- for headers with no game dependency, e.g. game/ShotLoops.h
     add_headerfiles("tests/**.h")

@@ -55,6 +55,12 @@ namespace Config
 		// finds the same in every game ("safe": misc quests, Far Harbor's and Nuka-World's quests under no type;
 		// src/game/QuestFilter.h SAFE). Sent to everyone in the welcome (Protocol::SessionRules::quests).
 		bool safeQuests = false;
+		// The stories of quest mods the session's players all have, and of the add-ons' quests filed under no type (Vault-Tec
+		// Workshop's), are shared too, by a plan the host's game makes (StoryShare). The host's, read as hosting starts.
+		bool shareModQuests = true;
+
+		// ... but those of these plugins (comma-separated file names), which each player keeps to themselves. The host's.
+		std::vector<std::string> questModsLeftOut;
 
 		// When hosting: plugins that may differ between players (comma-separated file names).
 		std::vector<std::string> ignoredPlugins;

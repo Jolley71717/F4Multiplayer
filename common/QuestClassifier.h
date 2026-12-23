@@ -55,11 +55,15 @@ namespace QuestClassifier
 		Form        faction = 0;
 		HostileCall call = HostileCall::kSetEnemy;
 		HostileHow  how = HostileHow::kProperty;
+		bool        sure = false;  // every run of the stage makes the call; false: it may (a branch, a scene, a line)
 	};
 
 	struct Verdict
 	{
 		std::optional<std::string> moves;         // how it moves the player (a MoveTo on them, a fade out, their controls taken, a door), or none
+		// how it takes the player somewhere else (a MoveTo on them, a script's fast travel, a door), or none: a stage whose moves
+		// is set and this isn't takes the controls or the screen, and leaves the player where they stand
+		std::optional<std::string> travels;
 		std::uint8_t               wait = 0;      // tenths of a second its fragment waits (Utility.Wait, 2 s for each MoveTo of the player), at most 255
 		std::optional<std::string> hostileChain;  // how it first turns a faction on the player, or none
 		std::vector<HostileRow>    hostile;       // the factions it turns (none when the chain's could not be named)
@@ -72,6 +76,53 @@ namespace QuestClassifier
 		std::size_t                steps = 0;  // functions, stages and scenes entered for it
 		std::size_t                work = 0;   // instructions read for it (each function's code each time it is entered)
 		int                        depth = 0;  // the deepest it went
+	};
+
+	// What a scene or a line of dialogue (a topic info) does once it plays (JudgeScene, JudgeLine; the game's facts, with
+	// World::dialogueRead).
+	struct Talk
+	{
+		// walked as a stage is, into all it runs: a scene's fragments (begin, end, each phase's and action's), the stages it
+		// sets, the lines its actions say (their fragments and the stages they set) and the scenes it starts; a line's
+		// fragments and the stages it sets. Moves and the hostile chain (no faction rows, no wait: a scene's waits are its
+		// lines), unknown as a stage's is.
+		Verdict effects;
+		// the stages it sets itself, each once, as (quest form, stage): a scene's as it or a phase begins or ends and as a
+		// timer of it ends (SCQS), a line's as it begins or ends (TIQS), and each SetStage its fragments make with a stage
+		// they name, through the functions they call; not the stages those set in turn (each stage's own verdict says)
+		std::vector<std::pair<Form, int>> sets;
+		bool                              unnamed = false;  // a SetStage whose quest or stage is no literal it could name
+		// how its own fragments take the player somewhere else, themselves or through the functions they call, with no stage and
+		// no other scene between: a friend's game never runs it, whatever stages are shared. A line's own, and a scene's own
+		// without its lines'
+		std::optional<std::string> travels;
+	};
+
+	// Why a stage lower than the one a game's quest is at is still news to it (Classifier::Goals).
+	enum class GoalRule : std::uint8_t
+	{
+		kCounted,   // one of several goals that lead to the same count, the same "are all done" check or the same next stage
+		kHarmless,  // it closes an objective, and its script makes no call but those known to do no harm late
+		kOwnOrder,  // its objective is shown only once the quest is at a higher stage: it comes late in every game, the doer's too
+	};
+
+	struct Goal
+	{
+		int      stage = 0;
+		int      objective = -1;  // that it closes: news while that one is open. -1: it closes none
+		int      next = -1;       // ... then news while this stage, which all of them lead to, isn't done. With an objective
+		                          // (kOwnOrder): the highest stage its own order has it done at, news up to that one
+		GoalRule rule = GoalRule::kCounted;
+		std::vector<int> after{};  // kOwnOrder: the higher stages it comes after, ascending: it waits while a friend's of them do
+
+		bool operator==(const Goal&) const = default;
+	};
+
+	// A stage that closes an objective and is no goal, or what a goal's scripts do besides, for the log.
+	struct NoGoal
+	{
+		int         stage = 0;
+		std::string why;
 	};
 
 	// How far one Judge walks: a call chain deeper than kDepth (a stage set from a function called from a stage ... each a
@@ -97,6 +148,26 @@ namespace QuestClassifier
 
 		// a_quest's stage a_stage; a quest not in the facts gets an empty verdict
 		Verdict Judge(Form a_quest, int a_stage);
+
+		// the other quests a stage's own fragment starts or sets a stage of, itself or through its quest's own functions: not
+		// what those quests' stages do in turn
+		std::set<Form> Starts(Form a_quest, int a_stage);
+
+		// The stages of a_quest, of a_stages, that a player may do after a higher one, from its fragments: a row for each
+		// objective one closes, by stage and objective. What GoalScan (tools/questscan.cs) finds in the game's own quests
+		// (StageRules::OPEN_GOALS): goals that one stage shows together, each closed by a stage of its own that shows none and asks
+		// the same function or next stage as the others. Beyond it, stages that all call one function which counts or asks
+		// after several stages or objectives, or which ask after each other and set the same next stage. The rest that close an
+		// objective and show none are kHarmless, if every call their scripts make, to the end, is one known to do no harm late.
+		// These are calls of the game's own, so no mod is named. A stage that ends the quest is no goal, nor is one of a count that
+		// kills somebody or ends the quest whenever it is done, nor one late by its quest's own order that kills, takes an item of
+		// the player's or starts or ends a quest.
+		// a_dropped: those that close an objective and are none, and why. a_harms: what a goal of a count takes, moves, kills or starts.
+		std::vector<Goal> Goals(Form a_quest, std::vector<int> a_stages, std::vector<NoGoal>* a_dropped = nullptr, std::vector<NoGoal>* a_harms = nullptr);
+
+		// a scene (BGSScene) or a line (TESTopicInfo) by its form; one not in the facts gets an empty verdict
+		Talk JudgeScene(Form a_scene);
+		Talk JudgeLine(Form a_info);
 
 	private:
 		struct Impl;

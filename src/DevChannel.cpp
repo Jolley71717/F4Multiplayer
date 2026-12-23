@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "DevCommands.h"
+#include "DevReply.h"
 #include "MainThread.h"
 #include "game/HavokGuard.h"
 #include "game/TextureWait.h"
@@ -140,7 +141,7 @@ namespace DevChannel
 
 		void Send(SOCKET a_client, std::string_view a_reply)
 		{
-			const auto line = std::string{ a_reply } + "\n";
+			const auto line = DevReply::Line(a_reply);
 			send(a_client, line.data(), static_cast<int>(line.size()), 0);
 		}
 

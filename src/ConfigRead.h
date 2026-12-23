@@ -149,15 +149,16 @@ namespace Config
 				} else {
 					a_say(true, std::format("Config: sQuests = '{}' is neither story nor safe; it stays {}", value, StorySetting::QuestsName(a_settings.safeQuests)));
 				}
-			} else if (key == "sIgnoredPlugins") {
-				a_settings.ignoredPlugins.clear();
+			} else if (key == "sIgnoredPlugins" || key == "sQuestModsLeftOut") {
+				auto& list = key == "sIgnoredPlugins" ? a_settings.ignoredPlugins : a_settings.questModsLeftOut;
+				list.clear();
 				for (std::size_t start = 0; start <= value.size();) {
 					const auto comma = value.find(',', start);
 					auto name = value.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
 					const auto first = name.find_first_not_of(" 	");
 					const auto last = name.find_last_not_of(" 	");
 					if (first != std::string::npos) {
-						a_settings.ignoredPlugins.emplace_back(name.substr(first, last - first + 1));
+						list.emplace_back(name.substr(first, last - first + 1));
 					}
 					if (comma == std::string::npos) {
 						break;
@@ -212,6 +213,8 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(speed)) {
 					a_settings.groupVatsSpeed = std::clamp(speed, 0.05f, 1.0f);
 				}
+			} else if (key == "bShareModQuests") {
+				a_settings.shareModQuests = detail::ParseBool(value);
 			} else if (key == "bShareGuestBuilds") {
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {

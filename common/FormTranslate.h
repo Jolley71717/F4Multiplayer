@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -347,6 +348,22 @@ namespace FormTranslate
 			return true;
 		}
 
+		// A planned quest's picks: what the other side can't name is said to be so, never left out.
+		inline bool MapStoryPicks(Context& a_ctx, Protocol::StoryPicks& a_msg)
+		{
+			if (!a_ctx.Key(a_msg.quest)) {
+				return false;
+			}
+			for (auto& fill : a_msg.fills) {
+				if (fill.form != 0 && fill.form != Protocol::RADIANT_UNSHARED_REF && !a_ctx.Key(fill.form)) {
+					fill.form = Protocol::RADIANT_UNSHARED_REF;
+					++a_ctx.out.fields;
+					a_ctx.changed = true;
+				}
+			}
+			return true;
+		}
+
 		inline bool MapWorkshopItem(Context& a_ctx, Protocol::WorkshopItem& a_item)
 		{
 			return a_ctx.Key(a_item.refId) && a_ctx.Key(a_item.base) && a_ctx.Key(a_item.workshop);
@@ -436,6 +453,8 @@ namespace FormTranslate
 		case MessageType::kJoinWait:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
+		case MessageType::kStoryOffer:
+		case MessageType::kStoryAsk:
 		case MessageType::kPlayerReloaded:
 		case MessageType::kPartyXp:
 		case MessageType::kHeartbeatAck:
@@ -620,6 +639,31 @@ namespace FormTranslate
 		case MessageType::kReportQuestStage:
 		case MessageType::kQuestStage:
 			Apply<QuestStage>(a_packet, ctx, DecodeQuestStage, [&](QuestStage& m) { return detail::MapQuestStage(ctx, m); }, typed);
+			break;
+		// A quest of the host's plan of quest mods' stories: not at all without the quest. A faction, a scene or a line the
+		// other side lacks is left out: its files differ, and the fingerprint says so there.
+		case MessageType::kReportStoryPlan:
+		case MessageType::kStoryPlan:
+			Apply<StoryQuest>(a_packet, ctx, DecodeStoryQuest, [&](StoryQuest& m) {
+				if (!ctx.Key(m.quest)) {
+					return false;
+				}
+				for (auto& stage : m.stages) {
+					ctx.Ids(stage.factions);
+				}
+				ctx.Entries(m.talks, [&](StoryTalk& a_talk) { return ctx.Key(a_talk.form); });
+				ctx.Ids(m.starts);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportStoryPicks:
+		case MessageType::kStoryPicks:
+			Apply<StoryPicks>(a_packet, ctx, DecodeStoryPicks, [&](StoryPicks& m) { return detail::MapStoryPicks(ctx, m); }, typed);
+			break;
+		// Where it took them must be nameable, or nobody follows (the begun's warning, with no place, goes all the same).
+		case MessageType::kReportStoryMove:
+		case MessageType::kStoryMove:
+			Apply<StoryMove>(a_packet, ctx, DecodeStoryMove, [&](StoryMove& m) { return ctx.Key(m.quest) && ctx.Key(m.source) && ctx.Place(m.cell, m.worldspace); }, typed);
 			break;
 		case MessageType::kReportShot:
 		case MessageType::kShotFired:

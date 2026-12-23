@@ -2,13 +2,16 @@
 
 #include "Protocol.h"
 #include "ProtocolSamples.h"
+#include "SourceTree.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <format>
 #include <functional>
 #include <limits>
+#include <map>
 #include <random>
+#include <regex>
 #include <span>
 #include <string>
 #include <vector>
@@ -3471,4 +3474,40 @@ TEST("protocol: MachineMoves and BuiltContents round trip, and refuse what no bu
 	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0x000A1B2C, 0, true, 0, {} })));
 	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0x0001F276, -1 } } })));
 	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0, 1 } } })));
+}
+
+// Read from the header itself: two branches that each took the next free number merge without a conflict, and only some of
+// the switches over the type would then refuse to compile.
+TEST("protocol: no two message types have the same number, and each names its own")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::ifstream     in{ *root / "common" / "Protocol.h", std::ios::binary };
+	const std::string text{ std::istreambuf_iterator<char>{ in }, {} };
+	const auto        start = text.find("enum class MessageType");
+	REQUIRE(start != std::string::npos);
+	const auto open = text.find('{', start), close = text.find("};", start);
+	REQUIRE(open != std::string::npos && close != std::string::npos && open < close);
+
+	std::istringstream         lines{ text.substr(open + 1, close - open - 1) };
+	std::map<int, std::string> names;
+	const std::regex           entry{ R"(^\s*(k\w+)\s*(?:=\s*(\d+)\s*)?,?\s*$)" };
+	for (std::string line; std::getline(lines, line);) {
+		line = line.substr(0, line.find("//"));
+		if (line.find_first_not_of(" \t\r") == std::string::npos) {
+			continue;
+		}
+		std::smatch match;
+		if (!std::regex_match(line, match, entry) || !match[2].matched) {
+			Test::Fail(__FILE__, __LINE__, "a message type without a plain number: " + line);
+			continue;
+		}
+		const int number = std::stoi(match[2]);
+		CHECK(number > 0 && number <= 255);
+		if (const auto [it, fresh] = names.emplace(number, match[1]); !fresh) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} and {} are both {}", it->second, match[1].str(), number));
+		}
+	}
+	CHECK(names.size() > 150);
+	CHECK(names[static_cast<int>(Protocol::MessageType::kStoryPlan)] == "kStoryPlan");
 }
