@@ -470,7 +470,7 @@ namespace StoryNatives
 									bound.Take({ caller.quest, static_cast<std::uint32_t>(k), took.user, took.other });
 								}
 								if (planned) {
-									takes.Took(caller.quest, { static_cast<std::uint32_t>(k), took.user, took.other, caller.root == StoryRules::Root::kScene ? caller.form : 0u, Clock::now() });
+									takes.Took(caller.quest, { static_cast<std::uint32_t>(k), took.user, took.other, caller.root == StoryRules::Root::kScene ? caller.form : 0u });
 								}
 							}
 						}
@@ -782,7 +782,7 @@ namespace StoryNatives
 		return !back.empty();
 	}
 
-	bool GiveBackOf(std::uint32_t a_quest, std::uint32_t a_scene, Clock::time_point a_since)
+	bool GiveBackOf(std::uint32_t a_quest, std::uint32_t a_scene)
 	{
 		{
 			const std::lock_guard l{ lock };
@@ -794,7 +794,7 @@ namespace StoryNatives
 		std::vector<SceneHang::Takes::Take> back;
 		{
 			const std::lock_guard l{ lock };
-			back = takes.Of(a_quest, a_scene, a_since, LetsOf(layers));
+			back = takes.Of(a_quest, a_scene, LetsOf(layers));
 		}
 		for (const auto& t : back) {
 			REX::INFO("StoryShare: the scene {:08X} of {:08X} took the player's controls (layer {}, {:X} and {:X}): giving them back", a_scene, a_quest, t.layer, t.user, t.other);

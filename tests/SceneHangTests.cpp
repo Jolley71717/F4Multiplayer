@@ -23,14 +23,12 @@ namespace
 	{
 		Watch             watch;
 		Seen              seen{ .scene = SCENE, .phase = 2 };
-		Clock::time_point now{ std::chrono::hours{ 1 } };
 
 		// So long in it as it is now. plays: false, the game is paused, a menu is open or a place loads.
 		void Pass(Clock::duration a_for, bool a_plays = true)
 		{
 			for (Clock::duration done{}; done < a_for; done += POLL) {
-				now += POLL;
-				watch.Advance(seen, a_plays ? Clock::duration{ POLL } : Clock::duration{}, now);
+				watch.Advance(seen, a_plays ? Clock::duration{ POLL } : Clock::duration{});
 			}
 		}
 		bool Hangs() const { return watch.Hangs(seen.scene); }
@@ -174,12 +172,20 @@ TEST("scene hang: no scene lets go while the player rides in a vertibird, a mod'
 TEST("scene hang: the opening, a memory, a load and a player who is down hold a move whatever their scene does")
 {
 	using namespace StoryRules;
-	// talking is false: the scene hangs
-	CHECK(HoldOf({ .opening = true }) == Hold::kOpening);
-	CHECK(HoldOf({ .memory = true }) == Hold::kMemory);
-	CHECK(HoldOf({ .down = true }) == Hold::kDown);
-	CHECK(HoldOf({ .loading = true }) == Hold::kLoading);
-	CHECK(HoldOf({}) == Hold::kNone);
+	Game g;
+	g.Pass(100s);
+	CHECK(HoldOf({ .scene = true, .hangs = g.Hangs() }) == Hold::kTalking);
+	g.Pass(21s);
+	REQUIRE(g.Hangs());
+	const bool hangs = g.Hangs();
+	CHECK(HoldOf({ .scene = true, .hangs = hangs }) == Hold::kNone);
+	CHECK(HoldOf({ .opening = true, .scene = true, .hangs = hangs }) == Hold::kOpening);
+	CHECK(HoldOf({ .loading = true, .scene = true, .hangs = hangs }) == Hold::kLoading);
+	CHECK(HoldOf({ .down = true, .scene = true, .hangs = hangs }) == Hold::kDown);
+	CHECK(HoldOf({ .memory = true, .scene = true, .hangs = hangs }) == Hold::kMemory);
+	CHECK(HoldOf({ .talking = true, .scene = true, .hangs = hangs }) == Hold::kTalking);
+	CHECK(HoldOf({ .scene = true, .hangs = hangs, .seated = true }) == Hold::kSeated);
+	CHECK(HoldOf({ .scene = true, .hangs = hangs, .menu = true }) == Hold::kMenu);
 }
 
 TEST("scene hang: a move that waited for the scene is warned of again as it lets go, once; one that waited for nothing isn't")
@@ -238,24 +244,97 @@ TEST("scene hang: a move with a shorter warning waits for the one before it, but
 	CHECK(gone.Due(2, t0 + 3s));  // the first isn't judged any more: its quest ended
 }
 
+TEST("scene hang: the controls come back with the move, and not while the player is warned, or the stage waits for anything, or is set without its move")
+{
+	using namespace StoryRules;
+	using Stage = Protocol::StoryStage;
+	const StoryRules::Clock::time_point t0{ std::chrono::hours{ 1 } };
+	const Stage                         moves{ 30, Stage::kMoves | Stage::kHostile, 10 };
+	Turns                               turns;
+	bool                                taken = true;  // by the hung scene, which runs on
+	const auto                          poll = [&](const Situation& a_now, StoryRules::Clock::time_point a_at, const Stage& a_stage) {
+		const auto turned = turns.Judge(a_stage.stage, a_stage, a_now, a_at);
+		taken = taken && !turned.leaves;
+		return turned.verdict;
+	};
+	Situation now;
+	now.live = true;
+	now.doer = DoersMove::kRuns;
+	CHECK(poll(now, t0, moves) == Verdict::kDoerWaits);
+	CHECK(taken);
+	now.doer = DoersMove::kUnknown;
+	now.factionNear = true;
+	CHECK(poll(now, t0 + 1s, moves) == Verdict::kHostileWaits);
+	CHECK(taken);
+	now.factionNear = false;
+	CHECK(poll(now, t0 + 2s, moves) == Verdict::kWarn);
+	CHECK(taken);
+	now.warned = 3s;
+	CHECK(poll(now, t0 + 5s, moves) == Verdict::kWaits);
+	CHECK(taken);
+	now.warned = 10s;
+	now.factionNear = true;  // they came near during the warning
+	CHECK(poll(now, t0 + 12s, moves) == Verdict::kHostileWaits);
+	CHECK(taken);
+	now.factionNear = false;
+	now.hold = Hold::kDown;
+	CHECK(poll(now, t0 + 13s, moves) == Verdict::kWaits);
+	CHECK(taken);
+	now.hold = Hold::kNone;
+
+	auto stays = now;  // its doer went nowhere by it
+	stays.doer = DoersMove::kStayed;
+	stays.callsLeftOut = true;
+	CHECK(poll(stays, t0 + 14s, moves) == Verdict::kSetStaying);
+	CHECK(taken);
+	CHECK(poll(now, t0 + 14s, Stage{ 40 }) == Verdict::kSet);  // a stage that moves nobody
+	CHECK(taken);
+
+	CHECK(poll(now, t0 + 14s, moves) == Verdict::kSet);
+	CHECK(!taken);
+
+	// one whose turn it isn't gives nothing back either
+	const auto next = turns.Judge(50, { 50, Stage::kMoves, 5 }, now, t0 + 15s);
+	CHECK(next.verdict == Verdict::kSet && next.turnWaits && !next.leaves);
+	const auto due = turns.Judge(50, { 50, Stage::kMoves, 5 }, now, t0 + 17s);
+	CHECK(!due.turnWaits && due.leaves);
+}
+
+TEST("scene hang: a stage judged to wait for something in its way lets a later one by, and one that is only warned of doesn't")
+{
+	using namespace StoryRules;
+	using Stage = Protocol::StoryStage;
+	const StoryRules::Clock::time_point t0{ std::chrono::hours{ 1 } };
+	const Stage                         first{ 10, Stage::kMoves, 10 }, second{ 20, Stage::kMoves, 5 };
+	Situation                           now;
+	now.live = true;
+	now.warned = 6s;
+	for (const bool held : { false, true }) {
+		Turns turns;
+		auto  before = now;
+		before.hold = held ? Hold::kTalking : Hold::kNone;  // in a scene of the second's own quest, say
+		CHECK(turns.Judge(1, first, before, t0).verdict == Verdict::kWaits);
+		CHECK(turns.Judge(2, second, now, t0).turnWaits == !held);
+	}
+}
+
 TEST("scene hang: the controls that a scene took are given back as it is left, and nobody else's")
 {
 	using Lets = std::optional<std::pair<std::uint32_t, std::uint32_t>>;
-	const Clock::time_point t0{ std::chrono::hours{ 1 } };
-	Takes                   takes;
-	takes.Took(QUEST, { 3, 0x401, 0x2, SCENE, t0 - 60s });  // by the scene's own script, before a poll saw it
-	takes.Took(QUEST, { 4, 0x4, 0, 0, t0 + 5s });           // by a stage of its quest since
-	takes.Took(QUEST, { 5, 0x8, 0, 0, t0 - 60s });          // by its quest long before
-	takes.Took(OTHER, { 6, 0x1, 0, 0, t0 + 5s });
+	Takes takes;
+	takes.Took(QUEST, { 3, 0x401, 0x2, SCENE });
+	takes.Took(QUEST, { 4, 0x4, 0, 0 });      // by a stage of its quest, for as long as that likes
+	takes.Took(QUEST, { 5, 0x8, 0, OTHER });  // by another scene of it
+	takes.Took(OTHER, { 6, 0x1, 0, 0 });
 	const auto now = [](std::uint32_t a_layer) { return a_layer == 3 ? Lets{ std::pair{ ~0x1u, ~0x2u } } : Lets{ std::pair{ 0u, 0u } }; };
-	const auto back = takes.Of(QUEST, SCENE, t0, now);
-	REQUIRE(back.size() == 2);
+	const auto back = takes.Of(QUEST, SCENE, now);
+	REQUIRE(back.size() == 1);
 	CHECK(back[0].layer == 3 && back[0].user == 0x1 && back[0].other == 0x2);  // the rest it had given back
-	CHECK(back[1].layer == 4 && back[1].user == 0x4 && back[1].other == 0);
-	CHECK(takes.Of(QUEST, SCENE, t0, now).empty());
+	CHECK(takes.Of(QUEST, SCENE, now).empty());
+	CHECK(takes.Of(QUEST, 0, now).empty());  // none is no scene
 	CHECK(takes.Any());
 
-	takes.Tidy([](std::uint32_t a_layer) { return a_layer == 5 ? Lets{} : Lets{ std::pair{ ~0u, ~0u } }; });  // 5's layer is gone, 6 was given back
+	takes.Tidy([](std::uint32_t a_layer) { return a_layer == 5 ? Lets{} : Lets{ std::pair{ ~0u, ~0u } }; });  // 5's layer is gone, the others were given back
 	CHECK(!takes.Any());
 }
 
@@ -270,4 +349,19 @@ TEST("scene hang: a story's moves and its waiting stages ask the watch, and the 
 	CHECK(share.substr(past, 200).contains("Find(a_quest) ? HungScene()"));  // the plan's quests alone, which are never the game's own
 	const auto sync = SourceTree::CodeOnly(SourceTree::Read("src/game/QuestSync.cpp"));
 	CHECK(sync.contains("!StoryShare::GoesPastScene(a_quest)"));
+	// JudgeStory goes by what the tests here do, and the controls come back in two places only: a stage that is set, a followed
+	// move that goes
+	CHECK(sync.contains("turns.Judge(key, care, now, a_now)"));
+	CHECK(!sync.contains("StoryRules::Judge("));
+	const auto leaves = sync.find("StoryShare::LeaveScene(");
+	REQUIRE(leaves != std::string::npos);
+	CHECK(sync.find("StoryShare::LeaveScene(", leaves + 1) == std::string::npos);
+	CHECK(sync.rfind("setCarried();", leaves) != std::string::npos);
+	const auto on = share.find("void GoOn(");
+	REQUIRE(on != std::string::npos);
+	const auto brought = share.find("Party::BringTo(", on), left = share.find("LeaveScene(*left)", on);
+	CHECK(brought != std::string::npos && left != std::string::npos && brought < left);
+	const auto gives = share.find("GiveBackOf(");
+	CHECK(gives != std::string::npos && share.find("GiveBackOf(", gives + 1) == std::string::npos);
+	CHECK(gives > share.find("void LeaveScene(const LeftScene& a_left)"));
 }

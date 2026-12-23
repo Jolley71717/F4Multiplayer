@@ -69,6 +69,15 @@ namespace StoryShare
 	// What keeps our player from being moved now, for a mission's move of a_quest.
 	[[nodiscard]] StoryRules::Hold HoldNow(std::uint32_t a_quest);
 
+	// The scene that a move of a_quest takes our player out of, if they are in one of another quest that stands still. The controls
+	// it took are given back as the move is made (LeaveScene): while they are only warned, or wait for something else, it runs on.
+	struct LeftScene
+	{
+		std::uint32_t quest = 0, scene = 0;
+	};
+	[[nodiscard]] std::optional<LeftScene> HungSceneFor(std::uint32_t a_quest);
+	void                                   LeaveScene(const LeftScene& a_left);
+
 	// Whether this story's stages go past the scene our player is in now, which has stood still for too long (SceneHang.h).
 	[[nodiscard]] bool GoesPastScene(std::uint32_t a_quest);
 
