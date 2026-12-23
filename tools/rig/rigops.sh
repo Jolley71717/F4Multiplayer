@@ -112,7 +112,7 @@ ops_start() {
 	local t0 i lg="$HOST_F4SE/F4Multiplayer.log" g
 	t0=$(date +%s); g=$(cygpath -w "$HOST_GAME" 2>/dev/null || echo "$HOST_GAME")
 	powershell -NoProfile -Command "Start-Process -FilePath '$g\\f4se_loader.exe' -WorkingDirectory '$g'" || { ops_say "the host's game did not start"; return 1; }
-	vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VM_SCRIPTS\\in-vm-3-game.ps1 -WaitSeconds 150" > "${OPS_OUT:-/dev/null}" &
+	vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-3-game.ps1 -WaitSeconds 150" > "${OPS_OUT:-/dev/null}" &
 	_ops_both_up "$lg" "$t0" || return 1
 	# The game's own autosaves off at once, before the join's travel (a travel autosaves): a setini lasts as long as the process
 	rig_autosave_off both || { ops_say "the game's own autosaves could not be turned off (above)"; return 1; }
@@ -163,7 +163,7 @@ _restart_one() {  # one game again, after dead input
 		local g; g=$(cygpath -w "$HOST_GAME" 2>/dev/null || echo "$HOST_GAME")
 		powershell -NoProfile -Command "Start-Process -FilePath '$g\\f4se_loader.exe' -WorkingDirectory '$g'"
 	else vmssh 'Stop-Process -Name Fallout4 -Force -ErrorAction SilentlyContinue' >/dev/null; sleep 4
-		vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VM_SCRIPTS\\in-vm-3-game.ps1 -WaitSeconds 150" >/dev/null; tunnel_restart >/dev/null 2>&1
+		vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-3-game.ps1 -WaitSeconds 150" >/dev/null; tunnel_restart >/dev/null 2>&1
 	fi
 	local i; for i in $(seq 1 90); do dc "$1" status | grep -q . && break; sleep 2; done
 	rig_autosave_off "$1"   # the game's own autosaves off in the game just started (fails when it never answered)
@@ -176,7 +176,7 @@ _vm_join_once() {  # waits for status=joined
 	[ "$VM_JOIN" = dev ] || [ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
 	lobby=$(field "$(dc host 'net status')" lobby); [ -n "$lobby" ] || { ops_say "the host's net status has no lobby="; return 1; }
 	if [ "$VM_JOIN" = dev ]; then dc vm "steam join $lobby" >/dev/null
-	else vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-Join-$(date +%H%M%S) -Exe '$VM_STEAM' -Arguments steam://joinlobby/377160/$lobby/$HOST_STEAMID64" >/dev/null
+	else vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-Join-$(date +%H%M%S) -Exe '$VM_STEAM' -Arguments steam://joinlobby/377160/$lobby/$HOST_STEAMID64" >/dev/null
 	fi
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
 	ops_say "the VM did not join (its net status: $(dc vm 'net status' | cut -c1-120))"; return 1
