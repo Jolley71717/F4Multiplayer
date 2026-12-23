@@ -6,7 +6,7 @@
 #include <vector>
 
 // Has the game fill a reference alias from its place with one marker of that place, the friend's, whether it is loaded here or not
-// (PlacePickRules.h has what was read). For a friend's job started here (RadiantSync). Main thread only.
+// (PlacePickRules.h has what was read). For a friend's job or story quest started here (RadiantSync). Main thread only.
 namespace PlacePick
 {
 	bool Install();
@@ -24,12 +24,20 @@ namespace PlacePick
 		bool                   only = true;  // that one or none (RadiantRules::Take)
 	};
 
-	// While it lives, each of these aliases gets its reference when the game fills it from its place. Every other alias, of this
-	// quest or another, is filled as ever.
+	// The quest's other aliases that are filled from a place, by this game's own pick, and what its picks of the friend's are: none
+	// of them takes one of those while the place has another (PlacePickRules::LeaveOut).
+	struct Others
+	{
+		std::vector<const RE::BGSRefAlias*> aliases;
+		std::vector<std::uint32_t>          theirs;
+	};
+
+	// While it lives, each of these aliases gets its reference when the game fills it from its place. An alias of another quest is
+	// filled as ever.
 	class Scope
 	{
 	public:
-		explicit Scope(std::vector<Want> a_wants);
+		explicit Scope(std::vector<Want> a_wants, Others a_others = {});
 		~Scope();
 		Scope(const Scope&) = delete;
 		Scope& operator=(const Scope&) = delete;

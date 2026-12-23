@@ -64,7 +64,12 @@ namespace StoryHandOver
 
 			bool Needs(std::uint32_t a_quest, std::uint32_t a_alias) const { return RadiantSync::MustFill(QuestOf(a_quest), a_alias); }
 
-			std::string StartWithPicks(std::uint32_t a_quest, const std::vector<RadiantFill>& a_fills) const { return RadiantSync::StartWithPicks(QuestOf(a_quest), a_fills); }
+			RadiantRules::InPlace PickInPlace(std::uint32_t a_quest, const std::vector<RadiantFill>& a_all, const RadiantFill& a_fill) const { return RadiantSync::PickInPlace(QuestOf(a_quest), a_all, a_fill); }
+
+			std::string StartWithPicks(std::uint32_t a_quest, const std::vector<RadiantFill>& a_fills, const std::vector<RadiantFill>& a_fromPlace) const
+			{
+				return RadiantSync::StartWithPicks(QuestOf(a_quest), a_fills, a_fromPlace);
+			}
 
 			std::string StartOwn(std::uint32_t a_quest) const
 			{
@@ -133,6 +138,8 @@ namespace StoryHandOver
 	void OnPicks(const Protocol::StoryPicks& a_picks) { desk.OnPicks(a_picks, Clock::now()); }
 
 	void OnPlayerLeft(std::uint32_t a_player) { desk.OnPlayerLeft(a_player); }
+
+	void OnPlayerJoined() { desk.OnPlayerJoined(Clock::now()); }
 
 	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live) { return desk.Keeps(a_stage, a_live, Clock::now()); }
 

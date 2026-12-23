@@ -110,6 +110,32 @@ TEST("plugin picks: what a pick that counts was found from counts too, and one f
 	CHECK((picks->at(0x800) == std::vector<Pick>{ { 1, true }, { 2, true }, { 3 }, { 4 } }));  // the event's thing is nobody's concern
 }
 
+TEST("plugin picks: where the start makes a person or thing that counts is handed over, as each game makes its own")
+{
+	const auto made = [](std::uint32_t a_at) { return Field("ALCO", U32(0x01000A00)) + Field("ALCA", U32(a_at)); };
+	const auto town = Alias("ALLS", 0, Field("ALFL", U32(TOWN)));
+	const auto shown = Field("QSTA", U32(11) + U32(0)) + Field("QSTA", U32(12) + U32(0)) + Field("QSTA", U32(14) + U32(0));
+	// 11 a captive at the marker 1, 12 a part in the chest 2, 13 a guard nobody asks for at 3, 14 what 15 carries, made at 4
+	const auto aliases = town + Alias("ALST", 1, Tagged(0, TOWER)) + Alias("ALST", 2, Tagged(0, KEY)) + Alias("ALST", 3, Tagged(0, GUARD)) + Alias("ALST", 4, Tagged(0, GUARD)) +
+	                     Alias("ALST", 11, made(1)) + Alias("ALST", 12, made(0x80000002)) + Alias("ALST", 13, made(3)) + Alias("ALST", 14, made(0x8000000F)) + Alias("ALST", 15, made(4));
+	const auto picks = Find(Game(Record("QUST", 0x01000800, shown + aliases)));
+	REQUIRE(picks);
+	REQUIRE(picks->size() == 1);
+	CHECK((picks->at(0x800) == std::vector<Pick>{ { 1 }, { 2 }, { 4 } }));
+	// a script that names what is made, with no objective, asks for nothing
+	const auto unshown = Find(Game(Record("QUST", 0x01000800, Scripts(0x01000800, 11, 12) + aliases)));
+	REQUIRE(unshown);
+	CHECK(unshown->empty());
+	// a marker found by conditions is only to be had where it is loaded, and the quest doesn't wait for one
+	const auto loose = Find(Game(Record("QUST", 0x01000800, shown + Alias("ALST", 1, Condition(72, 0)) + Alias("ALST", 11, made(1)))));
+	REQUIRE(loose);
+	CHECK(loose->empty());
+	// two made at each other end, and one at a place's only marker is the same everywhere
+	const auto round = Find(Game(Record("QUST", 0x01000800, shown + town + Alias("ALST", 11, made(12)) + Alias("ALST", 12, made(11)) + Alias("ALST", 5, Tagged(0, DOOR)) + Alias("ALST", 14, made(5)))));
+	REQUIRE(round);
+	CHECK(round->empty());
+}
+
 TEST("plugin picks: one found around the player counts as any other")
 {
 	const auto shown = Field("QSTA", U32(1) + U32(0)) + Field("QSTA", U32(2) + U32(0));

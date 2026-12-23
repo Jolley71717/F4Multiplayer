@@ -14,6 +14,7 @@
 //           [--run-stage QUESTHEX:STAGE]  (reports that stage of the first run of that repeatable quest it is told of, 2 s after)
 //           [--run-give QUESTHEX:ALIAS=LFORMHEX,ALIAS=RFORMHEX,...]  (once it has the plan, gives that repeatable job itself, with these picks: L a
 //                location, R a reference, form 0 an alias left empty. All a real run has, or a game rightly stops it: aliases may fill each other)
+//           [--story-picks QUESTHEX:ALIAS=LFORMHEX,...]  (once it has the plan, says it started that story quest with these picks, written as for --run-give)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -179,6 +180,7 @@ int main(int argc, char* argv[])
 	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
 	std::optional<std::chrono::steady_clock::time_point> runStageAt;
 	Protocol::RadiantStart     runGive;       // the job to give, with its picks (quest 0 = none)
+	Protocol::StoryPicks   storyPicks;    // what this game picked for a story quest it started (quest 0 = none)
 	std::uint32_t                         me = 0;    // our player number, from the welcome
 	std::optional<Protocol::RadiantStart> runGiven;  // the job given, with the stages done since: sent again when somebody joins, as a game does
 	std::optional<std::chrono::steady_clock::time_point> runGiveAt;
@@ -265,10 +267,12 @@ int main(int argc, char* argv[])
 			// quest:stage, hex:decimal
 			const auto colon = value.find(':');
 			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runStage.quest, 16) && ParseNumber(value.substr(colon + 1), runStage.stage);
-		} else if (key == "--run-give") {
+		} else if (key == "--run-give" || key == "--story-picks") {
 			// quest:alias=Lform,..., the quest and forms hex, the aliases decimal
+			auto&      given = key == "--run-give" ? runGive.quest : storyPicks.quest;
+			auto&      fills = key == "--run-give" ? runGive.fills : storyPicks.fills;
 			const auto colon = value.find(':');
-			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runGive.quest, 16);
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), given, 16);
 			for (auto rest = ok ? value.substr(colon + 1) : std::string_view{}; ok && !rest.empty();) {
 				const auto comma = rest.find(',');
 				const auto pick = rest.substr(0, comma);
@@ -277,10 +281,10 @@ int main(int argc, char* argv[])
 				ok = equals != std::string_view::npos && equals + 2 < pick.size() && (pick[equals + 1] == 'L' || pick[equals + 1] == 'R') && ParseNumber(pick.substr(0, equals), fill.alias) &&
 				     ParseNumber(pick.substr(equals + 2), fill.form, 16);
 				fill.kind = ok && pick[equals + 1] == 'L' ? 1 : 0;
-				runGive.fills.push_back(fill);
+				fills.push_back(fill);
 				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
 			}
-			ok = ok && !runGive.fills.empty();
+			ok = ok && !fills.empty();
 		} else if (key == "--story-move") {
 			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
 			const auto colon = value.find(':');
@@ -658,6 +662,18 @@ int main(int argc, char* argv[])
 							if (msg->IsEnd() && runGive.quest != 0) {
 								runGiveAt = Clock::now() + std::chrono::seconds(3);
 							}
+							if (msg->IsEnd() && storyPicks.quest != 0) {
+								Net::Send(peer, Protocol::Encode(std::exchange(storyPicks, {}), Protocol::MessageType::kReportStoryPicks), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kStoryPicks:
+						if (const auto msg = Protocol::DecodeStoryPicks(data)) {
+							std::string picks;
+							for (const auto& fill : msg->fills) {
+								picks += std::format(" {}={:08X}", fill.alias, fill.form);
+							}
+							std::cout << std::format("story picks {:08X} of player {}:{}", msg->quest, msg->playerId, picks) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRadiantStarted:

@@ -1488,6 +1488,20 @@ namespace RadiantRules
 		return (a_flags & ~ALIAS_BY_OTHERS) | (a_lifted ? ALIAS_ALLOW_RESERVED : 0u);
 	}
 
+	inline constexpr std::uint32_t ALIAS_ALLOW_REUSE = 1u << 3;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DEAD = 1u << 4;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DISABLED = 1u << 7;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DESTROYED = 1u << 12;
+
+	// The flags for a friend's start of an alias whose friend's pick the game takes from its place (Take, PlacePick). The place's
+	// list leaves out what is dead, disabled or destroyed here (+67AD80, ID 2207884), and the fill what another alias of the same run
+	// holds (+6783D0, ID 2207852). A reference forced into an alias is asked none of that (+675D60, ID 2207851, fill type 1): the
+	// friend's game has judged it. So neither is this one, loaded here or not. Reservations count as for a forced one (ForcedFlags).
+	constexpr std::uint32_t TakenFlags(std::uint32_t a_flags, bool a_lifted)
+	{
+		return (a_flags & ~ALIAS_BY_OTHERS) | ALIAS_ALLOW_REUSE | ALIAS_ALLOW_DEAD | ALIAS_ALLOW_DISABLED | ALIAS_ALLOW_DESTROYED | (a_lifted ? ALIAS_ALLOW_RESERVED : 0u);
+	}
+
 	// Whether a forced alias's own conditions are lifted for a friend's start (put back with the rest): an optional pick
 	// that follows this game's state (above), and every alias forced for a Rogue Robot run (TRIGGERED: a_triggered). Those
 	// are picked by conditions that read the owner's player: TRIGGER is an RETrigger box in the Commonwealth over 5000
@@ -1597,11 +1611,21 @@ namespace RadiantRules
 	// A reference alias the game fills from the friend's place itself, with theirs, which isn't in memory here (PlacePick).
 	struct Take
 	{
+		bool operator==(const Take&) const = default;
+
 		std::uint32_t alias = 0;
 		std::uint32_t form = 0;
 		// Theirs or none: a pick the run stands or falls with. Of any other, theirs where the place's own list still has it free,
 		// and otherwise one of the game's own choosing, as without this.
 		bool          only = false;
+	};
+
+	// A friend's pick that isn't loaded here: whether the game can take it from its place all the same.
+	enum class InPlace : std::uint8_t
+	{
+		kNoPlace,    // the alias isn't filled from a place, or from one that isn't known here
+		kNotListed,  // it is, and that place hasn't the reference in its own list
+		kListed,
 	};
 
 	struct Plan

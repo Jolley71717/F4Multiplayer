@@ -520,6 +520,58 @@ TEST("place pick: a base game job's boss or map marker that isn't loaded here is
 	}
 }
 
+TEST("place pick: three turrets of one place are each the friend's own, whatever is loaded here and whatever the game picks for the others")
+{
+	using namespace PlacePickRules;
+	namespace R = RadiantRules;
+	const int                         kind = 0;
+	const std::vector<std::uint32_t>  place{ 10, 11, 12, 13 };
+	std::vector<std::uint32_t>        theirs{ 10, 11, 12 };
+	// The fill as the game does it (+675D60): the aliases in order, each taking one of the place's list that no alias before it
+	// holds (+6783D0), unless it may reuse one. The one filled first and the last are this game's own picks.
+	const auto fill = [&](unsigned a_loaded, std::size_t a_roll, bool a_leaves) {
+		std::vector<std::uint32_t> held;
+		for (int alias = 0; alias < 5; ++alias) {
+			const bool ours = alias == 0 || alias == 4;
+			const auto want = ours ? 0u : theirs[static_cast<std::size_t>(alias - 1)];
+			if (!ours && ((a_loaded >> (alias - 1)) & 1)) {
+				held.push_back(want);  // forced: not asked who holds it
+				continue;
+			}
+			std::vector<PlaceRef> found;
+			for (const auto ref : place) {
+				found.push_back({ &kind, ref, 1, 1 });
+			}
+			found.resize(!ours ? CutTo(found, want, true) : a_leaves ? LeaveOut(found, theirs) : static_cast<std::uint32_t>(found.size()));
+			const auto flags = ours ? 0u : R::TakenFlags(0, false);
+			if (!(flags & R::ALIAS_ALLOW_REUSE)) {
+				std::erase_if(found, [&](const PlaceRef& f) { return std::ranges::contains(held, f.ref); });
+			}
+			held.push_back(found.empty() ? 0 : found[a_roll % found.size()].ref);
+		}
+		return held;
+	};
+	bool twice = false;
+	do {
+		for (unsigned loaded = 0; loaded < 8; ++loaded) {
+			for (std::size_t roll = 0; roll < 4; ++roll) {
+				const auto held = fill(loaded, roll, true);
+				CHECK(std::ranges::equal(std::span{ held }.subspan(1, 3), theirs));
+				CHECK(held[0] == 13);  // and this game's own pick is none of theirs
+				CHECK(held[4] == 0);   // nothing is left for one more, as in the friend's game
+				twice = twice || std::ranges::contains(theirs, fill(loaded, roll, false)[0]);
+			}
+		}
+	} while (std::ranges::next_permutation(theirs).found);
+	CHECK(twice);  // without it one of the friend's would be in two aliases
+	auto all = std::vector<PlaceRef>{ { &kind, 10, 1, 1 }, { &kind, 11, 1, 1 } };
+	CHECK(LeaveOut(all, theirs) == 2);  // nothing else there: as the game would
+	CHECK(LeaveOut({}, theirs) == 0);
+	// What the friend's game took is taken as a forced one is: dead or disabled here, or not. A reservation still counts.
+	CHECK(R::TakenFlags(R::ALIAS_BY_OTHERS | R::ALIAS_RESERVES, false) == (R::ALIAS_RESERVES | R::ALIAS_ALLOW_REUSE | R::ALIAS_ALLOW_DEAD | R::ALIAS_ALLOW_DISABLED | R::ALIAS_ALLOW_DESTROYED));
+	CHECK((R::TakenFlags(R::ALIAS_OPTIONAL, true) & R::ALIAS_ALLOW_RESERVED) != 0);
+}
+
 TEST("place pick: of a place's markers the game found only the friend's is left, and none when its own checks left that one out")
 {
 	using namespace PlacePickRules;

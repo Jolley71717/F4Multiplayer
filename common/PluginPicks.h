@@ -40,9 +40,11 @@ namespace PluginPicks
 			bool               fixed = false, made = false, event = false, found = false;
 			std::optional<Key> location;   // ALFL
 			int                from = -1;  // ALFA
+			int                at = -1;    // ALCA: the alias a thing or person the start makes is made at, or put into
 			std::set<Key>      tags;       // ALRT
 			std::set<int>      by;         // the aliases forced into this one as they fill (their ALFI)
 			bool               matters = false;
+			bool               shown = false;  // an objective points at it
 		};
 
 		struct Quest
@@ -111,8 +113,21 @@ namespace PluginPicks
                 }
 			};
 			for (const auto& [id, alias] : a_quest.aliases) {
-				if (alias.matters || alias.place) {
-					add(id);
+				if (alias.place || (alias.made ? alias.shown : alias.matters)) {
+					// what the start makes is each game's own, but where the players are sent for it is a pick: a captive at a marker
+					// of the prison, a part in one of its chests. Not for what no objective shows: an encounter's people
+					auto at = id;
+					for (std::set<int> seen; seen.insert(at).second;) {
+						const auto it = a_quest.aliases.find(at);
+						if (it == a_quest.aliases.end() || !it->second.made) {
+							break;
+						}
+						at = it->second.at;
+					}
+					// one found by conditions can only be had where it is loaded: a friend's quest is not to wait for a marker
+					if (const auto it = a_quest.aliases.find(at); at == id || (it != a_quest.aliases.end() && !it->second.tags.empty())) {
+						add(at);
+					}
 				}
 			}
 			while (!todo.empty()) {
@@ -235,6 +250,8 @@ namespace PluginPicks
 						alias->fixed = true;
 					} else if (a_field == "ALCO") {
 						alias->made = true;
+					} else if (a_field == "ALCA") {
+						alias->at = static_cast<int>(value & 0xFFFF);  // the high half says "at" or "in"
 					} else if (a_field == "ALFE") {
 						alias->event = true;
 					} else if (a_field == "ALFA") {
@@ -256,6 +273,11 @@ namespace PluginPicks
 						if (const auto it = aliases.find(n); it != aliases.end()) {
 							it->second.matters = true;
 						}
+					}
+				}
+				for (const auto n : shown) {
+					if (const auto it = aliases.find(n); it != aliases.end()) {
+						it->second.shown = true;
 					}
 				}
 			});
