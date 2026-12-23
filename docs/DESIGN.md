@@ -5205,8 +5205,14 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
 - **In step with the bird.** One held by the controller alone has no interaction, so it was up to a frame's flight (29 units) behind in a
   third of the frames. It has the bird as its follow target now, which puts it in the engine's second lot. The engine's movement call would
   also put its reference where its character controller is, so for it that is the other way round, as the engine has it for sitters.
+- **In the bird's cell.** The engine keeps a bird that flies in its worldspace's sky cell and takes the riders it knows there and back with
+  it (+CA6120, ID 2230400). One held by the controller alone stayed in the land's cells and was moved to the next one at each border. An actor new
+  in a cell is left out of that frame's updates (+DAFC00, ID 2234052, and +DBE080, ID 2234226), so it was drawn a frame's flight behind, once a
+  border. It goes into the sky cell and out of it with its bird now (`RideRules::MoveWith`), by the engine's own calls (+5776F0, ID 2202922, and
+  +577980, ID 2202923).
 - **Drawn once seated.** The first frame after a seating can still have the stand-in where it was before, 214 units off in a bird
   in flight. It is drawn from the frame it is on its seat, or after 30 frames, and measured from then on (`RideRules::Settle`).
+  The engine draws whatever it takes into the sky cell (+4E9370, ID 2200620), the seating included, so it is hidden after the seating too.
 - **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's
   form ID again. A seating that does not take gives back the hold, the keyword and the rested controller at once, as getting out does.
 - **One bird, not two.** A friend's bird gets no copy beside the one our player rides that stands for it, nor within 1772 units

@@ -209,6 +209,36 @@ namespace Rides
 			}
 		}
 
+		// In its worldspace's sky cell, where the engine keeps what flies.
+		bool InSky(const RE::Actor* a_actor)
+		{
+			const auto cell = a_actor->parentCell;
+			return cell && cell->IsExterior() && cell->worldSpace && cell == cell->worldSpace->skyCell;
+		}
+
+		// Into the sky cell with its bird and out of it again (RideRules::MoveWith), by the engine's own calls for its riders (+5776F0,
+		// ID 2202922, and +577980, ID 2202923, from +CA6120). a_bird: null on its way out of the seat.
+		void KeepCell(RE::Actor* a_rider, const RE::Actor* a_bird)
+		{
+			static REL::Relocation<void (*)(RE::TESWorldSpace*, RE::TESObjectREFR*)> intoSky{ REL::ID(2202922) };
+			static REL::Relocation<void (*)(RE::TESWorldSpace*, RE::TESObjectREFR*)> outOfSky{ REL::ID(2202923) };
+			const auto                                                               cell = a_rider->parentCell;
+			if (!cell || !cell->IsExterior() || !cell->worldSpace) {
+				return;
+			}
+			const auto world = cell->worldSpace;
+			switch (RideRules::MoveWith(a_bird && InSky(a_bird), InSky(a_rider))) {
+			case RideRules::CellMove::kIntoSky:
+				intoSky(world, a_rider);
+				break;
+			case RideRules::CellMove::kOutOfSky:
+				outOfSky(world, a_rider);
+				break;
+			case RideRules::CellMove::kStay:
+				break;
+			}
+		}
+
 		// ---- a rider we seated ---------------------------------------------------------------------------------------
 
 		RideRules::SeatBook book;
@@ -219,6 +249,7 @@ namespace Rides
 			RE::Actor* rider;
 			RE::Actor* bird;  // null on its way out
 			Seat       seat;
+			bool       drawn = false;  // the seating had it drawn (Cull)
 
 			bool GiveKeyword()
 			{
@@ -257,18 +288,27 @@ namespace Rides
 			{
 				Follow(rider, a_carry ? bird : nullptr);
 				Puppets::Carry(rider, a_carry);
+				KeepCell(rider, a_carry ? bird : nullptr);
+			}
+
+			void Cull()
+			{
+				if (const auto root = rider->Get3D()) {
+					drawn = !root->GetAppCulled();
+					root->SetAppCulled(true);
+				}
 			}
 		};
 
-		How Sit(RE::Actor* a_rider, RE::Actor* a_bird, Seat a_seat, bool a_engine, bool a_fixed)
+		How Sit(RE::Actor* a_rider, RE::Actor* a_bird, Seat a_seat, bool a_engine, bool a_fixed, bool a_hidden)
 		{
 			Body       body{ a_rider, a_bird, a_seat };
-			const auto how = book.Sit({ .who = WhoIs(a_rider), .bird = WhoIs(a_bird), .seat = a_seat }, body, a_engine, a_fixed);
+			const auto how = book.Sit({ .who = WhoIs(a_rider), .bird = WhoIs(a_bird), .seat = a_seat }, body, a_engine, a_fixed, a_hidden);
 			const auto entry = book.Find(WhoIs(a_rider));
 			const auto in = OccupiedBy(a_rider);
-			REX::INFO("Rides: {:08X} {} {} of {:08X} (node {}, keyword {}, sit state {}, interacting {}, in {:08X})", a_rider->GetFormID(), HowText(how), RideRules::InfoOf(a_seat)->node, a_bird->GetFormID(),
+			REX::INFO("Rides: {:08X} {} {} of {:08X} (node {}, keyword {}, sit state {}, interacting {}, in {:08X}){}", a_rider->GetFormID(), HowText(how), RideRules::InfoOf(a_seat)->node, a_bird->GetFormID(),
 				SeatNode(a_bird, a_seat) ? "found" : "missing", entry && entry->given ? "given" : entry ? "its own" : "not kept", static_cast<int>(a_rider->DoGetSitSleepState()), static_cast<int>(a_rider->interactingState),
-				in ? in->GetFormID() : 0);
+				in ? in->GetFormID() : 0, body.drawn ? ", drawn by the seating and hidden again" : "");
 			return how;
 		}
 
@@ -578,6 +618,7 @@ namespace Rides
 			it->second.tries.Sits(now);
 			if (held->how == How::kFixed) {
 				Follow(a_standIn, bird);  // whatever its AI had for it since
+				KeepCell(a_standIn, bird);
 			}
 			Show(a_standIn, held->settled);
 			return true;
@@ -585,8 +626,8 @@ namespace Rides
 			{
 				auto& entry = it->second;
 				entry.tries.Tried(now);
-				Show(a_standIn, false);  // drawn once it is on the seat (RideRules::Settle)
-				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_armor), true);
+				Show(a_standIn, false);
+				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_armor), true, true);  // drawn once it is on the seat (RideRules::Settle)
 				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), RideRules::NameOf(picked.bird), who.id, HowText(how)));
 				return true;
 			}
@@ -700,7 +741,7 @@ namespace Rides
 		}
 		Out(a_rider);
 		const bool free = SeatFree(a_rider, a_bird, info->seat);
-		const auto how = Sit(a_rider, a_bird, info->seat, a_way != "fixed", a_way != "engine");
+		const auto how = Sit(a_rider, a_bird, info->seat, a_way != "fixed", a_way != "engine", false);
 		return std::format("{} (seat was {}): {}", HowText(how), free ? "free" : "taken", DescribeRider(a_rider, false));
 	}
 }

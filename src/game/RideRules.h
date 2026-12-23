@@ -340,6 +340,23 @@ namespace RideRules
 	// does not count one that stands there by the controller alone.
 	constexpr bool MakesRoom(const Rider& a_rider, bool a_free) { return a_rider.how == How::kFixed && !a_rider.asked && !a_free; }
 
+	// The cell a rider belongs in. A bird that flies is in its worldspace's sky cell, and the engine takes the riders it knows into it and
+	// out of it with the bird (+CA6120, ID 2230400). One fixed to the node it does not know. Left in the land's cells it was moved to the next one
+	// at each border, and an actor new in a cell is left out of the frame's updates (+DAFC00, ID 2234052, sets the flag that +DBE080,
+	// ID 2234226, turns away): drawn a frame's flight behind the bird, once a border (the rig, 2026-12-23).
+	enum class CellMove : std::uint8_t
+	{
+		kStay,
+		kIntoSky,
+		kOutOfSky,
+	};
+
+	// a_bird: the bird is in the sky cell. False once the rider is out of its seat.
+	constexpr CellMove MoveWith(bool a_bird, bool a_rider)
+	{
+		return a_bird == a_rider ? CellMove::kStay : a_bird ? CellMove::kIntoSky : CellMove::kOutOfSky;
+	}
+
 	// The seatings tried of one stand-in in one bird. Another of either gets its own.
 	struct Tries
 	{
@@ -386,12 +403,15 @@ namespace RideRules
 	//   void Rest(bool)      its character controller stays out of it
 	//   bool Fix()           the engine's controller alone, on the seat's node
 	//   void Unfix()
-	//   void Carry(bool)     fixed, it is updated after its bird, as the engine does with its own passengers
+	//   void Carry(bool)     fixed, it is updated after its bird and kept in its cell, as the engine does with its own passengers
+	//   void Cull()          not drawn
 	class SeatBook
 	{
 	public:
+		// a_hidden: not drawn until it is on its seat (Settle). Said last: what goes into the sky cell the engine draws, whatever
+		// was said before (+4E9370, ID 2200620).
 		template <class Body>
-		How Sit(const Rider& a_rider, Body& a_body, bool a_engine, bool a_fixed)
+		How Sit(const Rider& a_rider, Body& a_body, bool a_engine, bool a_fixed, bool a_hidden = false)
 		{
 			auto entry = a_rider;
 			entry.asked = a_engine;
@@ -417,6 +437,10 @@ namespace RideRules
 				GiveBack(entry, a_body);
 			} else {
 				riders.insert_or_assign(entry.who.id, entry);
+			}
+			if (a_hidden) {
+				Hide(entry.who);
+				a_body.Cull();
 			}
 			return entry.how;
 		}

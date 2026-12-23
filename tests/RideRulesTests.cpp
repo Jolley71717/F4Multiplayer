@@ -399,6 +399,7 @@ namespace
 		bool interacting = false;
 		bool fixedOn = false;
 		bool carried = false;
+		bool drawn = true;
 
 		bool GiveKeyword()
 		{
@@ -411,13 +412,19 @@ namespace
 		bool Engine()
 		{
 			interacting = true;  // a refused way in leaves its interaction behind too
+			drawn = true;        // it takes the rider into the sky cell, and what comes in there is drawn
 			return engine;
 		}
 		void LeaveEngine() { interacting = false; }
 		void Rest(bool a_rest) { resting = a_rest; }
 		bool Fix() { return fixedOn = fix; }
 		void Unfix() { fixedOn = false; }
-		void Carry(bool a_carry) { carried = a_carry; }
+		void Carry(bool a_carry)
+		{
+			carried = a_carry;
+			drawn = true;  // into the sky cell or out of it, as above
+		}
+		void Cull() { drawn = false; }
 
 		bool Untouched() const { return keyword == ownKeyword && !held && !resting && !interacting && !fixedOn && !carried; }
 	};
@@ -572,6 +579,55 @@ TEST("ride book: in flight a rider is updated after its bird, seated or fixed, s
 			flight.Frame(body);
 			CHECK(flight.Off() == Flight::SPEED);
 		}
+	}
+}
+
+TEST("ride book: one seated in flight is not drawn where it was before, though the engine draws what it takes into the sky cell")
+{
+	for (int bits = 0; bits < 8; ++bits) {
+		FakeBody body{ .engine = (bits & 1) != 0, .fix = (bits & 2) != 0, .drawn = false };
+		SeatBook book;
+		book.Sit(AtPassenger(), body, (bits & 4) != 0, true, true);
+		CHECK(!body.drawn);
+		CHECK(book.Hidden(STAND_IN));
+	}
+	FakeBody body;
+	SeatBook book;
+	book.Sit(AtPassenger(), body, true, true);  // a dev command's rider, which nothing would show again
+	CHECK(body.drawn && !book.Hidden(STAND_IN));
+}
+
+TEST("ride rules: a rider goes into the sky cell and out of it with its bird, so no border leaves it a frame behind")
+{
+	CHECK(MoveWith(false, false) == CellMove::kStay);
+	CHECK(MoveWith(true, true) == CellMove::kStay);
+	CHECK(MoveWith(true, false) == CellMove::kIntoSky);
+	CHECK(MoveWith(false, true) == CellMove::kOutOfSky);
+
+	// 1000 frames over the land's cells of 4096 units. A rider in one of those is moved at each border, and left out of that frame's updates.
+	for (const bool follows : { true, false }) {
+		constexpr int BORDERS = 6;
+		FakeBody      body{ .engine = false };
+		SeatBook      book;
+		Flight        flight;
+		book.Sit(AtPassenger(), body, false, true);
+		flight.Frame(body);
+		bool sky = false;
+		int  behind = 0;
+		for (int frame = 0; frame < 1000; ++frame) {
+			sky = sky || (follows && MoveWith(true, sky) == CellMove::kIntoSky);
+			const auto cell = static_cast<int>(flight.rider) / 4096;
+			const auto before = flight.rider;
+			flight.Frame(body);
+			if (!sky && static_cast<int>(flight.rider) / 4096 != cell) {
+				flight.rider = before;
+				++behind;
+				CHECK(flight.Off() == Flight::SPEED);
+				flight.Frame(body);  // and in the next frame it is on its seat again
+			}
+			CHECK(flight.Off() == 0.0f);
+		}
+		CHECK(behind == (follows ? 0 : BORDERS));
 	}
 }
 
