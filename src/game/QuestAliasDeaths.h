@@ -31,6 +31,12 @@
 // crime; the quest's own death events run as for any death, so a quest that counts its dead goes on) and is never shared
 // (Book::Judge: kHold). Unless that alias's creature died in this game's own world since it last loaded (DiedHere): a live
 // fight's respawn, which the quest's script makes after the last one died here, is a creature of the fight still going.
+// Killing ours can bring the next one: a quest whose fight isn't over respawns its dead (DN119FightController: a new one 5 to 10 s
+// after each death, until its doneStage). A game that comes back in the middle of a fight would kill those without end (rig,
+// 2026-12-22: 17 in a minute), and each counts as a death to that quest. So ours is killed once while no stage of the quest
+// waits here, and what its quest makes after that is the fight still going, shared. While friends' stages of it still wait
+// (the one that ends the respawns may be among them) the first is killed, a later one waits unshared, and once they are set that
+// one is killed too: at most two for an alias in a world (Book::KilledFor).
 // Until the list has come after a welcome or a load, such a creature is not shared yet (kWait): the list says whether it is
 // one the session saw die.
 //
@@ -191,7 +197,7 @@ namespace QuestAliasDeaths
 	enum class Verdict
 	{
 		kShare,  // none of its aliases is the session's dead: as before
-		kWait,   // the list has not come since the welcome or the load: not shared yet
+		kWait,   // the list has not come since the welcome or the load, or one of its alias was killed and stages still wait: not shared yet
 		kHold,   // its alias's creature died in the session, and not here: killed quietly, never shared
 	};
 
@@ -215,6 +221,7 @@ namespace QuestAliasDeaths
 		void Loaded()
 		{
 			diedHere.clear();
+			heldEarly.clear();
 			current = false;
 		}
 
@@ -236,7 +243,22 @@ namespace QuestAliasDeaths
 			}
 		}
 
-		[[nodiscard]] Verdict Judge(std::span<const Held> a_keys) const
+		// Ours was killed for its alias on the list (kHold). a_stagesWait: friends' stages of its quest still wait here. Once none
+		// does, its aliases' next creatures are the fight still going, as after a death here.
+		void KilledFor(std::span<const Held> a_keys, bool a_stagesWait)
+		{
+			if (!a_stagesWait) {
+				DiedHere(a_keys);
+				return;
+			}
+			for (const auto& held : a_keys) {
+				if (held.judged && heldEarly.size() < MAX_DIED_HERE) {
+					heldEarly.insert(held.key);
+				}
+			}
+		}
+
+		[[nodiscard]] Verdict Judge(std::span<const Held> a_keys, bool a_stagesWait = false) const
 		{
 			bool any = false;
 			for (const auto& held : a_keys) {
@@ -245,7 +267,7 @@ namespace QuestAliasDeaths
 				}
 				any = true;
 				if (current && dead.contains(held.key) && !diedHere.contains(held.key)) {
-					return Verdict::kHold;
+					return a_stagesWait && heldEarly.contains(held.key) ? Verdict::kWait : Verdict::kHold;
 				}
 			}
 			return any && !current ? Verdict::kWait : Verdict::kShare;
@@ -272,6 +294,7 @@ namespace QuestAliasDeaths
 	private:
 		std::set<Key> dead;
 		std::set<Key> diedHere;
+		std::set<Key> heldEarly;  // killed for the list while stages of their quest still waited here
 		bool          current = false;
 	};
 }

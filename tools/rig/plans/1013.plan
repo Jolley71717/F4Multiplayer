@@ -39,7 +39,7 @@ wait 3
 enduntil
 coc vm RottenLandfillExt -- the friend comes too
 wait 10
-until host 'net status' 'questActors: paired=[1-9]' 10 -- a molerat paired across the games
+until vm 'net status' 'questActors: paired=[1-9]' 10 -- a molerat paired across the games (counted in the friend's game)
 wait 3
 enduntil
 set M1 host 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'

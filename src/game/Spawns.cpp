@@ -1121,7 +1121,7 @@ namespace Spawns
 		// since the last load, is killed now as a copy of a dead spawn is (the console's kill, no killer: no XP;
 		// Actor::KillImpl +CA00C0, ID 2230339, rewards experience only to a killer that is the player, and it runs the quest's
 		// own death events), and is never shared. One from any such alias waits while the list has not come since the welcome
-		// or the load.
+		// or the load. One its quest makes after our kill, with no stage of it waiting here, is shared: the fight still goes on.
 		bool HeldForAliasDeath(RE::Actor* a_actor, std::uint32_t a_local, Clock::time_point a_now)
 		{
 			if (aliasHeld.contains(a_local)) {
@@ -1135,7 +1135,8 @@ namespace Spawns
 			if (aliasDeaths.Current() && aliasDeaths.Size() == 0) {
 				return false;
 			}
-			switch (aliasDeaths.Judge(keys)) {
+			const bool stagesWait = std::ranges::any_of(keys, [](const auto& a_held) { return a_held.judged && !QuestSync::Waiting(a_held.key.quest).empty(); });
+			switch (aliasDeaths.Judge(keys, stagesWait)) {
 			case QuestAliasDeaths::Verdict::kShare:
 				return false;
 			case QuestAliasDeaths::Verdict::kWait:
@@ -1143,7 +1144,8 @@ namespace Spawns
 					aliasWaitNoted.clear();
 				}
 				if (aliasWaitNoted.insert(a_local).second && ++aliasWaits <= LOGGED) {
-					REX::INFO("Spawns: {:08X}, a quest alias's creature, waits for the session's list of the aliases whose creature died", a_local);
+					REX::INFO("Spawns: {:08X}, a quest alias's creature, waits for {}", a_local,
+						aliasDeaths.Current() ? "its quest's stages still to be set here: one of its alias was killed before it" : "the session's list of the aliases whose creature died");
 				}
 				return true;
 			case QuestAliasDeaths::Verdict::kHold:
@@ -1154,6 +1156,7 @@ namespace Spawns
 			}
 			aliasHeld.insert(a_local);
 			++aliasHolds;
+			aliasDeaths.KilledFor(keys, stagesWait);
 			const auto dead = aliasDeaths.DeadOf(keys).value_or(QuestAliasDeaths::Key{});
 			REX::INFO("Spawns: {:08X} (base {:08X}), our quest {:08X}'s creature from alias {}, is one the session saw die: killed here, not shared", a_local,
 				a_actor->GetNPC() ? a_actor->GetNPC()->GetFormID() : 0u, dead.quest, dead.alias);

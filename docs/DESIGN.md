@@ -1856,7 +1856,10 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   counts its dead goes on. A creature whose alias's creature died in this game's own world since its last load is left
   alone (`DiedHere`, our own or ours paired with a friend's and killed for its death there). That is the script's respawn
   of a live fight (DN119's `DN119AliasRespawnScript` places a new one into the alias as the last dies), shared and
-  paired as before. After a welcome or a load a single alias's creature waits, not shared, until the list has come
+  paired as before. Ours is killed once for the list, not again and again. A quest whose fight isn't over makes a new one
+  after each death, so a game back in the middle of the fight killed 17 in a minute (rig, 2026-12-22). What the quest makes
+  after our kill is the fight still going, and is shared. While friends' stages of that quest still wait here, the second
+  one waits unshared, and is killed once they are set (`Book::KilledFor`). After a welcome or a load a single alias's creature waits, not shared, until the list has come
   (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
   owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
   aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=`.

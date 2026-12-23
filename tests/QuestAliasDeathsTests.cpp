@@ -170,6 +170,74 @@ TEST("quest alias deaths: a live fight's respawn in a game where the alias's cre
 	CHECK(book.Judge(Single(MOLERAT01)) == Verdict::kHold);
 }
 
+TEST("quest alias deaths: a game back in the middle of a fight kills its creature of a dead alias once, and the respawn after it is shared")
+{
+	// The quest's script as it is (DN119FightController, DN119AliasRespawnScript): each death makes a new creature in the alias
+	// until the stage that ends the respawns is done here. a_stageFrom: the round from which that stage waits here, a_stageDone:
+	// the round it is set in (never: 99). Each round is one creature judged at a few scans, the stage coming and going between.
+	struct Seen
+	{
+		int  killed = 0;
+		bool shared = false;
+		bool alive = false;  // one still stands here, not shared
+	};
+	const auto play = [](int a_stageFrom, int a_stageDone) {
+		Book book;
+		book.Heard(std::vector<Key>{ MOLERAT01 });
+		Seen seen;
+		bool creature = true;
+		for (int scan = 0; scan < 100; ++scan) {
+			const bool done = scan >= a_stageDone;
+			const bool waits = !done && scan >= a_stageFrom;
+			if (!creature) {
+				continue;
+			}
+			switch (book.Judge(Single(MOLERAT01), waits)) {
+			case Verdict::kHold:
+				++seen.killed;
+				book.KilledFor(Single(MOLERAT01), waits);
+				creature = !done;  // the script asks for the stage as its creature dies
+				break;
+			case Verdict::kShare:
+				seen.shared = true;
+				seen.alive = false;
+				return seen;
+			case Verdict::kWait:
+				break;
+			}
+			seen.alive = creature;
+		}
+		return seen;
+	};
+	// The rig's case: no stage ends the respawns, as the fight goes on. It was killed 17 times in a minute.
+	const auto midway = play(99, 99);
+	CHECK(midway.killed == 1 && midway.shared);
+	// Won, and its stages set before the creature is met: killed once, no other comes.
+	const auto won = play(0, 0);
+	CHECK(won.killed == 1 && !won.shared && !won.alive);
+	// Won, and the stages still wait as it is met: the one made in between is killed when they are set, whenever that is.
+	for (const int done : { 1, 2, 5, 50 }) {
+		const auto late = play(0, done);
+		CHECK(late.killed == 2 && !late.shared && !late.alive);
+	}
+	// A stage that never comes to be set here keeps the second one unshared, and nothing is killed on and on.
+	const auto stuck = play(0, 99);
+	CHECK(stuck.killed == 1 && !stuck.shared && stuck.alive);
+
+	// Another alias's is judged for itself, and a load starts over.
+	Book book;
+	book.Heard(std::vector<Key>{ MOLERAT01, MOLERAT02 });
+	book.KilledFor(Single(MOLERAT01), false);
+	CHECK(book.Judge(Single(MOLERAT01)) == Verdict::kShare);
+	CHECK(book.Judge(Single(MOLERAT02)) == Verdict::kHold);
+	book.KilledFor(Single(MOLERAT02), true);
+	CHECK(book.Judge(Single(MOLERAT02), true) == Verdict::kWait);
+	book.Loaded();
+	book.Heard(std::vector<Key>{ MOLERAT01, MOLERAT02 });
+	CHECK(book.Judge(Single(MOLERAT01)) == Verdict::kHold);
+	CHECK(book.Judge(Single(MOLERAT02), true) == Verdict::kHold);
+}
+
 TEST("quest alias deaths: a held creature is killed as a dead spawn's own, its protection lifted, an essential one kept")
 {
 	using CopyKill::Protection;
