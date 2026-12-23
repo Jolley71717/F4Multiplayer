@@ -4,6 +4,7 @@
 
 #include "Protocol.h"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <span>
@@ -68,6 +69,9 @@ namespace WorkshopSync
 	// A friend's game: the host's figures at that settlement (people, beds, happiness and the rest), or none: the host's game
 	// tells none for it (not its player's, the rule off, nothing heard yet). Never any on the host's own game. Any thread.
 	[[nodiscard]] std::optional<Protocol::BenchFigures> HostFigures(std::uint32_t a_bench);
+	// What friends' pieces count for at that settlement in this game, by ResourceMirror::Kind (all 0: none, or the host's
+	// figures are the settlement's here). Their beds too, which are put on no workbench. Main thread.
+	[[nodiscard]] std::array<float, Protocol::RESOURCE_KINDS> FriendsWorth(std::uint32_t a_bench);
 	// Dev: the counters, and the figures at the workbench (null: the one workshop mode is open at) as key=value.
 	[[nodiscard]] std::string DescribeNumbers(RE::TESObjectREFR* a_bench);
 	// Dev: off, the bar asks the engine as if unpatched (this game's own figures); on again shows the host's.
@@ -110,6 +114,9 @@ namespace WorkshopSync
 	// For an actor our game made at run time (Spawns::Share); a plugin's settler is every game's and NpcSync's. The main
 	// thread.
 	[[nodiscard]] std::uint32_t SettlerBenchToShare(RE::Actor& a_actor);
+	// A friend's game: whether that actor of ours is a settler of our own world at one of the host's settlements, waiting to be
+	// put away for the session (PutAway::SettlerAwaits). Never shared meanwhile (Spawns::Share). The main thread.
+	[[nodiscard]] bool AwaitsPutAway(RE::Actor& a_actor);
 	// Dev (wsmode): the settlers' counts.
 	[[nodiscard]] std::string DescribeSettlers();
 
@@ -303,6 +310,8 @@ namespace WorkshopSync
 	void ApplyBuiltPress(const Protocol::Activation& a_press);
 	// The open state of another player's switches and built doors in their game.
 	void ApplyBuiltStates(const Protocol::BuiltStates& a_states);
+	// The animation events another player's built machines were last given in their game (MachineShare.h).
+	void ApplyBuiltAnims(const Protocol::BuiltAnims& a_anims);
 	// Dev (`wsuse`): the counters, and what a reference is to this (its use, its state, a copy's key and want).
 	[[nodiscard]] std::string DescribeBuiltUse();
 	[[nodiscard]] std::string DescribeBuiltUseOf(RE::TESObjectREFR* a_ref);

@@ -290,7 +290,7 @@ TEST("quest alias deaths: the list is kept in the session file, so a joiner afte
 	}
 }
 
-TEST("quest alias deaths: the session file reaches layout 49 only with a dead alias, and an older one with one is damaged")
+TEST("quest alias deaths: the session file reaches layout 53 only with a dead alias, and an older one with one is damaged")
 {
 	SessionFile::Snapshot snapshot;
 	snapshot.contentHash = 1;
@@ -318,10 +318,12 @@ TEST("quest alias deaths: the session file reaches layout 49 only with a dead al
 	CHECK(noneOwn->hostQuestAliasDeaths.empty());
 	CHECK(noneOwn->questAliasDeaths.size() == 2);
 
-	// 48 is next-1.0's layout (its built gifts): a file of it never holds the list, and one with the packet is damaged.
-	static_assert(SessionFile::QUEST_ALIAS_DEATHS == 49);
-	static_assert(!SessionFile::HasQuestAliasDeaths(48));
-	const std::uint16_t old = SessionFile::QUEST_ALIAS_DEATHS - 1;
+	// 50 is what machines left in built containers: a file of it never holds the list, and one with the packet is damaged.
+	static_assert(SessionFile::QUEST_ALIAS_DEATHS == 53);
+	static_assert(!SessionFile::HasQuestAliasDeaths(SessionFile::BUILT_CONTENTS));
+	// its test builds' number, and those of two other branches, are no file of this build
+	static_assert(!SessionFile::Readable(49) && !SessionFile::Readable(51) && !SessionFile::Readable(52));
+	const std::uint16_t old = SessionFile::BUILT_CONTENTS;
 	std::memcpy(with.data() + 4, &old, sizeof(old));
 	CHECK(!SessionFile::Decode(with));
 }

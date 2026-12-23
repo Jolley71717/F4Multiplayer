@@ -193,8 +193,26 @@ namespace AttackBook
 		bool  hostOwns = false;         // the host owns the settlement (their word)
 		bool  objectiveShown = false;   // we show the siege's objective now
 		bool  loadedHere = false;       // the settlement is 3D-loaded here: our player is there
-		bool  hostAttackersHere = false;  // the host's attackers' copies stand at the settlement here lately
+		bool  hostAttackersHere = false;  // the host's attackers stand at the settlement here lately (IsAttacker)
 	};
+
+	// An NPC near a settlement under the host's attack, as this game sees it.
+	struct NpcAt
+	{
+		bool alive = false;
+		bool shown = false;    // enabled, its 3D loaded
+		bool hostile = false;  // to our player
+		bool inReach = false;  // in the workbench's cell or worldspace, near enough
+	};
+
+	// Whether it is one of the attackers (hostAttackersHere). By what it is to our player, not by how it came here: the
+	// Castle's waves are placed actors out of a holding cell (TheCastleAttackersHoldingCell), mirrored and never copied, an
+	// attack's raiders are copies of the host's, one our player hit may be run by our game now, and one of our own may stand
+	// for the host's (a twin). A defender the host shared before the settlement took it in is none.
+	constexpr bool IsAttacker(const NpcAt& a_npc)
+	{
+		return a_npc.alive && a_npc.shown && a_npc.hostile && a_npc.inReach;
+	}
 
 	enum class SiegeStep : std::uint8_t
 	{
@@ -602,7 +620,7 @@ namespace AttackBook
 		bool    hasObjective = false;           // the quest has OBJECTIVE (the creature attacks have none)
 		bool    objectiveShown = false;         // we show OBJECTIVE now
 		bool    loadedHere = false;             // the workbench is 3D-loaded here: our player is at the settlement
-		bool    hostAttackersHere = false;      // copies of friends' NPCs, alive, stand at the settlement here lately
+		bool    hostAttackersHere = false;      // the host's attackers stand at the settlement here lately (IsAttacker)
 		bool    startTried = false;             // a start was asked and hasn't run (or gave up)
 	};
 

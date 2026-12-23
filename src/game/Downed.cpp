@@ -10,7 +10,7 @@
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
-#include "game/SneakKey.h"
+#include "game/InputLayers.h"
 #include "game/HookChain.h"
 #include "game/UiKeyNames.h"
 #include "game/WorldSync.h"
@@ -32,7 +32,7 @@ namespace Downed
 		constexpr auto  GIVE_UP_HOLD = 1s;
 		constexpr std::uint32_t DEFAULT_GIVE_UP_KEY = 0x76;  // F7, when the teleport key is off
 
-		bool              essential = false;  // we made the player's character essential
+		std::atomic<bool> essential{ false };  // we made the player's character essential (atomic: the condition hook reads it on any thread)
 		DownRules::Self   self;
 		// self.HoldsSaves() as of its last change, for the save gate (AutoSave), which the engine's SaveGame asks on its own
 		// thread: set after every change of self's phase (Frame, ApplyRevive, OnGameLoaded).
@@ -86,6 +86,59 @@ namespace Downed
 		bool InEssentialDown(RE::Actor* a_actor)
 		{
 			return DownRules::IsDownState(LifeState(a_actor));
+		}
+
+		// The game's IsEssential condition function (1.11.240 +5A3090), which conditions reach through its entry in the script
+		// function table. To a magic effect that asks for "essential" it says no about our player, as without downed mode
+		// (DownRules::EssentialAnswer). The function takes no parameters, and the condition's evaluation (+76A0E0, ID 2212009)
+		// hands it the condition's own two unused ones, so those effects' conditions are marked there (MarkEssentialTests).
+		constexpr REL::ID                         ESSENTIAL_CONDITION{ 2203930 };
+		RE::SCRIPT_FUNCTION::ConditionFunction_t* originalEssential = nullptr;
+		std::atomic<std::uint32_t>                essentialAnswers{ 0 };  // answered "no" where the engine said "yes"
+		std::uint32_t                             essentialTests = 0;     // conditions marked
+		const char                                essentialMark = 0;      // its address is the mark
+
+		bool EssentialConditionHook(RE::ConditionCheckParams& a_params, void* a_first, void* a_second, float& a_result)
+		{
+			const bool handled = originalEssential(a_params, a_first, a_second, a_result);
+			const auto ref = a_params.actionRef;
+			if (a_result != 0.0f && ref && ref->IsPlayerRef() &&
+				!DownRules::EssentialAnswer(true, a_first == &essentialMark, essential.load(std::memory_order_relaxed))) {
+				a_result = 0.0f;
+				essentialAnswers.fetch_add(1, std::memory_order_relaxed);
+			}
+			return handled;
+		}
+
+		// Marks a_conditions' tests for "essential". Returns how many.
+		std::uint32_t MarkEssentialTests(const RE::TESCondition& a_conditions)
+		{
+			std::uint32_t marked = 0;
+			for (auto item = a_conditions.head; item; item = item->next) {
+				auto& data = item->data;
+				if (data.functionData.function.get() == RE::SCRIPT_OUTPUT::kScript_IsEssential && !data.valueIsGlobal && !data.functionData.param[0] &&
+					DownRules::AsksForEssential(data.condition, data.value)) {
+					data.functionData.param[0] = const_cast<char*>(&essentialMark);
+					++marked;
+				}
+			}
+			return marked;
+		}
+
+		void InstallEssentialCondition()
+		{
+			if (originalEssential) {
+				return;
+			}
+			const auto function = RE::SCRIPT_FUNCTION::LocateScriptCommand("IsEssential");
+			if (!function || !function->conditionFunction) {
+				REX::WARN("Downed: the game's IsEssential condition wasn't found; with friends in the session a Stimpak takes our player's radiation too");
+				return;
+			}
+			const auto slot = reinterpret_cast<std::uintptr_t>(std::addressof(function->conditionFunction));
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), ESSENTIAL_CONDITION.address()), "Downed: the IsEssential condition");
+			originalEssential = function->conditionFunction;  // set before the patch, so the hook never finds none
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&EssentialConditionHook));
 		}
 
 		// The longest the game's own essential down lasts with the game running: its time in a fight (fEssentialDeathTime)
@@ -439,23 +492,12 @@ namespace Downed
 		// switch off).
 		constexpr std::string_view BLEEDOUT_LAYER{ "Player bleedout" };
 
-		// That layer in use (SneakKey::LayerCounts: something besides the manager holds it).
+		// That layer in use (something besides the manager holds it).
 		bool BleedOutLayer()
 		{
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return false;
-			}
-			// Under the lock the engine grows the layers with (see Equipment.cpp's LayersWithActivateOff).
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-				if (name && BLEEDOUT_LAYER == name && holder && SneakKey::LayerCounts(holder->refCount)) {
-					return true;
-				}
-			}
-			return false;
+			bool held = false;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) { held = held || (a_layer.held && BLEEDOUT_LAYER == a_layer.name); });
+			return held;
 		}
 
 		// The character controller's flag the engine's essential-down start sets and its end clears: a character controller
@@ -968,6 +1010,7 @@ namespace Downed
 
 	bool Install()
 	{
+		InstallEssentialCondition();
 		if (pushSites.load() != 0) {
 			return true;
 		}
@@ -1003,6 +1046,32 @@ namespace Downed
 		pushSites = hooked;
 		REX::INFO("Downed: the camera's push (+{:X}) keeps where a transition goes, not the transition, at {} of its {} calls", CAMERA_PUSH.offset(), hooked, PUSH_SITES.size());
 		return hooked != 0;
+	}
+
+	namespace
+	{
+		// The movement keys and the jump off while our player gets up after a down (DownRules::Self::HoldsStill). The
+		// engine's end of the down gives the controls back at once (+C83990's release of its input layer, +4FE860), so a
+		// player holding a key walked off while the get-up still played, and in the friends' games their stand-in slid
+		// along the ground in the downed pose (GitHub #681). A layer of our own, as the engine's is gone by then. No save
+		// is made meanwhile (HoldsSaves). Main thread.
+		void HoldStill(bool a_hold)
+		{
+			static bool                                        held = false;
+			static RE::BSTSmartPointer<RE::BSInputEnableLayer> layer;
+			if (held == a_hold) {
+				return;
+			}
+			const auto manager = RE::BSInputEnableManager::GetSingleton();
+			if (!manager || (!layer && !manager->AllocateNewLayer(layer, "F4Multiplayer get-up")) || !layer) {
+				return;
+			}
+			using User = RE::UserEvents::USER_EVENT_FLAG;
+			constexpr auto user = static_cast<User>(std::to_underlying(User::kMovement) | std::to_underlying(User::kJumping));
+			manager->EnableUserEvent(layer->layerID, user, !a_hold, RE::UserEvents::SENDER_ID::kScript);
+			held = a_hold;
+			REX::INFO("Downed: movement {} the get-up", a_hold ? "held for" : "given back after");
+		}
 	}
 
 	void Frame(bool a_withFriends)
@@ -1063,6 +1132,7 @@ namespace Downed
 			}
 		}
 		Apply(player, step);
+		HoldStill(self.HoldsStill(facts.dead));
 		// A script's "not essential" left on our character outweighs the flag Apply sets: taken away once it has stood.
 		if (notEssentialLeft.Frame(essential && !Dying(player), essentialOverride, now)) {
 			ClearNotEssential(player);
@@ -1120,6 +1190,32 @@ namespace Downed
 	bool IsDown()
 	{
 		return self.IsDown();
+	}
+
+	void OnDataReady()
+	{
+		const auto data = RE::TESDataHandler::GetSingleton();
+		if (!originalEssential || !data) {
+			return;
+		}
+		// Every magic effect's own conditions, and those of each spell's, item's and enchantment's use of one.
+		for (const auto effect : data->GetFormArray<RE::EffectSetting>()) {
+			essentialTests += effect ? MarkEssentialTests(effect->conditions) : 0;
+		}
+		const auto uses = [](const auto& a_items) {
+			for (const auto item : a_items) {
+				if (!item) {
+					continue;
+				}
+				for (const auto use : item->listOfEffects) {
+					essentialTests += use ? MarkEssentialTests(use->conditions) : 0;
+				}
+			}
+		};
+		uses(data->GetFormArray<RE::SpellItem>());
+		uses(data->GetFormArray<RE::AlchemyItem>());
+		uses(data->GetFormArray<RE::EnchantmentItem>());
+		REX::INFO("Downed: {} condition(s) of magic effects ask for an essential actor; about our player, essential by downed mode alone, they are told no", essentialTests);
 	}
 
 	bool HoldsSaves()
@@ -1237,6 +1333,7 @@ namespace Downed
 
 	void Reset()
 	{
+		HoldStill(false);
 		helper.Clear();
 		farDownTold.clear();
 		outgoing.clear();
@@ -1253,8 +1350,8 @@ namespace Downed
 	std::string Describe()
 	{
 		const auto now = Clock::now();
-		return std::format("downed: essential={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | {} | {}",
-			essential, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
+		return std::format("downed: essential={} essentialAnswers={} essentialTests={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | {} | {}",
+			essential.load(), essentialAnswers.load(std::memory_order_relaxed), essentialTests, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
 			helper.FriendsDown(), self.RevivesLeft(now), self.InCooldown(now), self.RulesWaiting(), cameraTrails, helpUpCut, helpUpCuts, self.MayCrawl(), crawl.steps, crawl.refused, DownRules::RefusedName(crawl.Last()),
 			crawl.distance, InputFacts(), CameraFacts(Player()));
 	}

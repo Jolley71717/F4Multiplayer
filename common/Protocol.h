@@ -209,6 +209,11 @@ namespace Protocol
 	// says it is back. New message ids only, no welcome bytes, no session layout change.
 	// Also in 0.33.0, the pieces on a power armor frame a game made and shares as a spawn go with it (kReportFrameKit 215,
 	// kFrameKit 216, FrameKit), so every copy shows the suit. New message ids only.
+	// 0.34.0: a built machine's animation goes to its copies (kReportBuiltAnims 217, kBuiltAnims 218, BuiltAnims),
+	// and a press on a part a machine's script placed at it (an elevator's button) names the part's base (BuiltWant::kPart,
+	// Activation::part, on the wire for that want alone). What a machine moved goes as a sum, never numbered
+	// (kReportMachineMoves 219, MachineMoves), and every game is told what the piece holds after it (kBuiltContents 220,
+	// BuiltContents). The session file has those pieces' contents (layout 50).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -365,7 +370,9 @@ namespace Protocol
 	//   209, 210  using what someone built (switches, built doors)
 	//   211-214   moving a body by hand, renumbered from its first 203-206
 	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
-	//   217       the next free value. The type is one byte, so 255 is the last.
+	//   217, 218  the animation a built machine was last given (kReportBuiltAnims, kBuiltAnims)
+	//   219, 220  what machines moved, and what a built piece holds since (kReportMachineMoves, kBuiltContents)
+	//   221       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -444,6 +451,8 @@ namespace Protocol
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
+		kReportBuiltAnims = 217,       // the animation events the sender's own built machines were last given by their scripts (BuiltAnims; 0.34.0)
+		kReportMachineMoves = 219,     // what scripts moved in containers the sender built, summed (MachineMoves; 0.34.0)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
@@ -534,6 +543,8 @@ namespace Protocol
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
+		kBuiltAnims = 218,        // the same of another player's machines in their game (BuiltAnims): their copies here are given them (0.34.0)
+		kBuiltContents = 220,     // what the session has in a built piece a machine moved things in (BuiltContents; 0.34.0)
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
@@ -1349,9 +1360,9 @@ namespace Protocol
 	//
 	// A move of the sender's at a container a player built (a built holder: ContainerChange::builder) that the session
 	// didn't number is answered the same way (kClosed: no such piece kept now; kCantHold: past a budget, a share or the
-	// session's table), with the builder as the sender named it, so their game undoes it (LootSync::Loot::BuiltRefused). On
-	// the wire the builder follows the container only when the container is in the runtime range, as in a ContainerChange:
-	// a storage refusal is the bytes it always was.
+	// session's table), with the builder as the sender named it, so their game undoes it (LootSync::Loot::BuiltRefused).
+	// On the wire the builder follows the container only when the container is in the runtime range, as in a
+	// ContainerChange: a storage refusal is the bytes it always was.
 	struct StorageRefusal
 	{
 		std::uint32_t container = 0;
@@ -1685,6 +1696,7 @@ namespace Protocol
 		kPress = 0,
 		kOpen = 1,
 		kClosed = 2,
+		kPart = 3,  // press the part of the piece whose base is Activation::part (0.34.0)
 	};
 
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives
@@ -1703,6 +1715,10 @@ namespace Protocol
 		std::uint32_t refId = 0;
 		std::uint32_t builder = 0;   // a built piece's builder (the session's key going up, the builder's own id coming down)
 		BuiltWant     want = BuiltWant::kPress;
+		// BuiltWant::kPart only (0 otherwise, and not on the wire): the base form of the reference pressed, one the piece's
+		// script placed and linked to it (an elevator's button). That reference has no name in the session, as each game's
+		// script places its own. refId is the piece it is linked to.
+		std::uint32_t part = 0;
 
 		bool operator==(const Activation&) const = default;
 	};
@@ -1729,6 +1745,87 @@ namespace Protocol
 	};
 
 	inline constexpr std::size_t MAX_BUILT_STATE_ENTRIES = 255;
+
+	// The animation event one of the sender's own built machines was last given by a script (ObjectReference.PlayAnimation or
+	// PlayAnimationAndWait: a builder's "Manufacture", an elevator's floor). fresh: it was given just now, and a copy plays it
+	// even if it was given the same before. Otherwise a reminder, for a copy that never had it.
+	struct BuiltAnim
+	{
+		std::uint32_t refId = 0;
+		bool          fresh = false;
+		std::string   event;  // 1 to MAX_BUILT_ANIM_NAME characters (IsBuiltAnimName)
+
+		bool operator==(const BuiltAnim&) const = default;
+	};
+
+	// kReportBuiltAnims / kBuiltAnims: MAX_BUILT_ANIM_ENTRIES at most a packet. Not kept by the server. The builder's game
+	// sends them all again when someone joins, and now and then.
+	struct BuiltAnims
+	{
+		std::uint32_t          playerId = 0;  // stamped by the server
+		std::vector<BuiltAnim> entries;
+
+		bool operator==(const BuiltAnims&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_BUILT_ANIM_ENTRIES = 64;
+	inline constexpr std::size_t MAX_BUILT_ANIM_NAME = 48;
+
+	// What a script (no player) moved in a container the sender built, summed since the last one (count < 0: out of it).
+	struct MachineMove
+	{
+		std::uint32_t refId = 0;  // the sender's own reference for the piece
+		std::uint32_t item = 0;
+		std::int32_t  count = 0;  // as a ContainerChange's
+
+		bool operator==(const MachineMove&) const = default;
+	};
+
+	// kReportMachineMoves: 1 to MAX_MACHINE_MOVES. Never numbered and never answered: a machine runs for hours, and what it
+	// moved can't be undone. The server moves on what the session has in the piece (BuiltStock) and says so (BuiltContents).
+	struct MachineMoves
+	{
+		std::vector<MachineMove> moves;
+
+		bool operator==(const MachineMoves&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_MACHINE_MOVES = 64;
+
+	// kBuiltContents: how many of each item the session has in a container a player built, for a piece machines moved things
+	// in (kReportMachineMoves). A count, not a change: whatever a game missed, it is right after one. As of the container
+	// changes numbered before asOf: a game that lacks some of those takes it once it has them. whole: the piece holds nothing
+	// the entries don't name (one packet for each such piece after a world state; more than a packet's follow in others, not
+	// whole). Otherwise only the items named (none left: 0) are told.
+	struct BuiltContents
+	{
+		std::uint32_t             builder = 0;  // as ContainerChange::builder
+		std::uint32_t             refId = 0;
+		std::uint32_t             asOf = 0;
+		bool                      whole = false;
+		// How many kReportContainer messages the server had read from the receiver since their hello. Those are in the count, or
+		// were refused; the piece's builder adds their later ones to it (LootSync's TakeContents). 0 in a session file.
+		std::uint32_t             heard = 0;
+		std::vector<StorageStack> items;  // at most MAX_BUILT_CONTENTS; count 0 to MAX_ITEM_COUNT
+
+		bool operator==(const BuiltContents&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_BUILT_CONTENTS = 64;
+
+	// An animation event a built machine may pass on: printable ASCII, no longer than MAX_BUILT_ANIM_NAME.
+	[[nodiscard]] constexpr bool IsBuiltAnimName(std::string_view a_name)
+	{
+		if (a_name.empty() || a_name.size() > MAX_BUILT_ANIM_NAME) {
+			return false;
+		}
+		for (const char c : a_name) {
+			if (c < 0x20 || c > 0x7E) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	// A world trap from a plugin (a placed mine, a tripwire, a tension trigger, a grenade bouquet or another of the game's
 	// TrapBase traps, a bear trap) that is spent in the sender's game: it went off, a player disarmed it, or a player took it
@@ -2976,7 +3073,11 @@ namespace Protocol
 	// Globals one stage may carry (StageRules::CARRIES's longest row is six).
 	inline constexpr std::size_t MAX_STAGE_GLOBALS = 8;
 
-	// playerId is ignored client -> server (the server stamps who reported it), and not kept in a WorldState.
+	// playerId is ignored client -> server (the server stamps who reported it), and not kept in a WorldState. But for one value:
+	// a stage the sender's game did some time ago, told now (the host's catch-up, a quest's early stages), is reported with
+	// QUEST_STAGE_EARLIER, and relayed with playerId 0. The others' games take it as caught up from the session, not as just
+	// done by a friend. New in 0.35.0. A game or server from before it never plays with one that has it (common/VersionCheck.h).
+	inline constexpr std::uint32_t QUEST_STAGE_EARLIER = 0xFFFFFFFF;
 	struct QuestStage
 	{
 		std::uint32_t            quest = 0;
@@ -4086,6 +4187,9 @@ namespace Protocol
 		if (IsRuntimeRef(a_msg.refId)) {
 			w.U32(a_msg.builder);
 			w.U8(static_cast<std::uint8_t>(a_msg.want));
+			if (a_msg.want == BuiltWant::kPart) {
+				w.U32(a_msg.part);
+			}
 		}
 		return w.Data();
 	}
@@ -4102,10 +4206,19 @@ namespace Protocol
 		if (r.Ok() && IsRuntimeRef(msg.refId)) {
 			msg.builder = r.U32();
 			const auto want = r.U8();
-			if (!r.Ok() || !r.AtEnd() || msg.builder == 0 || want > static_cast<std::uint8_t>(BuiltWant::kClosed)) {
+			if (!r.Ok() || msg.builder == 0 || want > static_cast<std::uint8_t>(BuiltWant::kPart)) {
 				return std::nullopt;
 			}
 			msg.want = static_cast<BuiltWant>(want);
+			if (msg.want == BuiltWant::kPart) {
+				msg.part = r.U32();
+				if (msg.part == 0 || IsRuntimeRef(msg.part)) {
+					return std::nullopt;  // a base every game may have, never a form one game made
+				}
+			}
+			if (!r.Ok() || !r.AtEnd()) {
+				return std::nullopt;
+			}
 			return msg;
 		}
 		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId)) {
@@ -5252,6 +5365,150 @@ namespace Protocol
 				return std::nullopt;
 			}
 			entry.open = open == 1;
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Up to MAX_BUILT_ANIM_ENTRIES entries (any more are left off, the sender splits them). Each is its reference, whether it is
+	// fresh, the name's length and its characters. One whose name may not go (IsBuiltAnimName) is left out.
+	inline std::vector<std::uint8_t> Encode(const BuiltAnims& a_msg, MessageType a_type)
+	{
+		std::vector<const BuiltAnim*> kept;
+		for (const auto& entry : a_msg.entries) {
+			if (kept.size() < MAX_BUILT_ANIM_ENTRIES && IsBuiltAnimName(entry.event)) {
+				kept.push_back(&entry);
+			}
+		}
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(kept.size()));
+		for (const auto entry : kept) {
+			w.U32(entry->refId);
+			w.U8(entry->fresh ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>(entry->event.size()));
+			for (const char c : entry->event) {
+				w.U8(static_cast<std::uint8_t>(c));
+			}
+		}
+		return w.Data();
+	}
+
+	// None if it names no piece, one no game made at runtime, or an event that may not go.
+	inline std::optional<BuiltAnims> DecodeBuiltAnims(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BuiltAnims msg;
+		msg.playerId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_BUILT_ANIM_ENTRIES) {
+			return std::nullopt;
+		}
+		msg.entries.resize(count);
+		for (auto& entry : msg.entries) {
+			entry.refId = r.U32();
+			const auto fresh = r.U8();
+			const auto length = r.U8();
+			if (!r.Ok() || fresh > 1 || length > MAX_BUILT_ANIM_NAME || !IsRuntimeRef(entry.refId)) {
+				return std::nullopt;
+			}
+			entry.fresh = fresh == 1;
+			for (std::uint8_t i = 0; i < length; ++i) {
+				entry.event.push_back(static_cast<char>(r.U8()));
+			}
+			if (!r.Ok() || !IsBuiltAnimName(entry.event)) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Up to MAX_MACHINE_MOVES (any more are left off: the sender splits them).
+	inline std::vector<std::uint8_t> Encode(const MachineMoves& a_msg)
+	{
+		Writer     w{ MessageType::kReportMachineMoves };
+		const auto count = (std::min)(a_msg.moves.size(), MAX_MACHINE_MOVES);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.moves[i].refId);
+			w.U32(a_msg.moves[i].item);
+			w.U32(static_cast<std::uint32_t>(a_msg.moves[i].count));
+		}
+		return w.Data();
+	}
+
+	// None for one that moves nothing, or a move no built container could have.
+	inline std::optional<MachineMoves> DecodeMachineMoves(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_MACHINE_MOVES) {
+			return std::nullopt;
+		}
+		MachineMoves msg;
+		msg.moves.resize(count);
+		for (auto& move : msg.moves) {
+			move.refId = r.U32();
+			move.item = r.U32();
+			move.count = static_cast<std::int32_t>(r.U32());
+			// (any builder will do for the check: the sender is it)
+			if (!r.Ok() || move.item == CONTAINER_EMPTIED || !IsValid(ContainerChange{ move.refId, move.item, move.count, 1 })) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Up to MAX_BUILT_CONTENTS items (any more are left off: the sender splits them).
+	inline std::vector<std::uint8_t> Encode(const BuiltContents& a_msg)
+	{
+		Writer     w{ MessageType::kBuiltContents };
+		const auto count = (std::min)(a_msg.items.size(), MAX_BUILT_CONTENTS);
+		w.U32(a_msg.builder);
+		w.U32(a_msg.refId);
+		w.U32(a_msg.asOf);
+		w.U8(a_msg.whole ? 1 : 0);
+		w.U32(a_msg.heard);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.items[i].item);
+			w.U32(static_cast<std::uint32_t>(a_msg.items[i].count));
+		}
+		return w.Data();
+	}
+
+	inline std::optional<BuiltContents> DecodeBuiltContents(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BuiltContents msg;
+		msg.builder = r.U32();
+		msg.refId = r.U32();
+		msg.asOf = r.U32();
+		const auto whole = r.U8();
+		msg.heard = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || msg.builder == 0 || !IsBuiltHolderRef(msg.refId) || whole > 1 || count > MAX_BUILT_CONTENTS) {
+			return std::nullopt;
+		}
+		msg.whole = whole == 1;
+		msg.items.resize(count);
+		for (auto& stack : msg.items) {
+			stack.item = r.U32();
+			stack.count = static_cast<std::int32_t>(r.U32());
+			if (!r.Ok() || stack.item == 0 || stack.item == CONTAINER_EMPTIED || stack.count < 0 || stack.count > MAX_ITEM_COUNT) {
+				return std::nullopt;
+			}
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

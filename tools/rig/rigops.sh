@@ -163,34 +163,31 @@ ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=join
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
 	ops_say "the VM did not join (its net status: $(dc vm 'net status' | cut -c1-120))"; return 1
 }
-
-# _up_in <w> <cell>: that game into a cell, god on, with working input: up to 5 starts (one start with dead input is the
-# game's, not the rig's fault, so its game starts again).
-_up_in() {
-	local w=$1 cell=$2 n
+_load_moving() {  # _load_moving <who> <cell>: _load, its game started again after dead input, up to 5 starts
+	local n
 	for n in 1 2 3 4 5; do
-		_load "$w" "$cell" && { ops_say "$w in $cell, god on, moves on a real key"; return 0; }
-		[ $n = 5 ] && { ops_say "$w never came up with working input after 5 starts"; return 1; }
-		ops_say "$w: no movement on a real key (try $n); its game again"; _restart_one "$w" || return 1
+		_load "$1" "$2" && { ops_say "$1 in $2, god on, moves on a real key"; return 0; }
+		[ $n = 5 ] && { ops_say "$1 never came up with working input after 5 starts"; return 1; }
+		ops_say "$1: no movement on a real key (try $n); its game again"; _restart_one "$1" || return 1
 	done
 }
-
-ops_join() {  # ops_join [cell]
-	local cell=${1:-SanctuaryExt} w
-	for w in host vm; do
-		_up_in "$w" "$cell" || return 1
-	done
+ops_join() {  # ops_join [cell]: both worlds load at the same time (two machines), then the VM joins
+	local cell=${1:-SanctuaryExt} vm_load host_bad=0 vm_bad=0
+	_load_moving vm "$cell" & vm_load=$!
+	_load_moving host "$cell" || host_bad=1
+	wait "$vm_load" || vm_bad=1
+	[ $host_bad = 0 ] && [ $vm_bad = 0 ] || return 1
 	ops_vm_join
 }
 
 # ops_restart_vm [cell]: the VM's game quit to the desktop and started again (its autosaves off), into a cell by coc from its
 # main menu (a fresh world, as a friend's game that starts again and joins), and joined to the host's lobby again. For a plan's
 # `run rigops.sh restartvm <cell>`; the `need vm 'net status' 'status=joined'` after it says whether it worked. A start whose
-# input is dead is started again, as for ops_join (_up_in).
+# input is dead is started again, as for ops_join (_load_moving).
 ops_restart_vm() {
 	local cell=${1:-SanctuaryExt}
 	_restart_one vm || { ops_say "vm: its game did not answer after the restart"; return 1; }
-	_up_in vm "$cell" || return 1
+	_load_moving vm "$cell" || return 1
 	ops_say "vm in $cell again, a fresh world"
 	ops_vm_join
 }

@@ -1,0 +1,86 @@
+# A friend's elevator (Contraptions Workshop) in our game: our copy of the car has its buttons, a press on one reaches the
+# friend whose elevator it is, and the buttons go where the car goes (the pull request "Machines players build run in one
+# game"). The bot is the friend who built it, which machines.lane can't show: there our game is the builder. About three minutes.
+#   tools\fastlane.ps1 elevator
+# Stand in Sanctuary, the settlement yours, on flat ground, with 400 units of open ground to the east. Needs DLCworkshop02.esm
+# (Contraptions Workshop) at load index 4, all seven DLCs in the game's order. 04000BD1 the two floor elevator, 04000BE1 and
+# 04000BE2 its buttons for floors 1 and 2: one of each in the car, two of each on the shaft, where the lane finds them by
+# their place from the car. The car stands so that the first floor's west call button is 90 units in front of the player.
+# Without the fix the first check of step buttons fails: the copy's script never placed them (src/game/CopyPartsRules.h).
+title a friend's elevator has its buttons in our game, and a press on one reaches the friend
+
+step copy
+need game
+dev console 'player.setangle z 90' -- (set-up)
+bot friend --radius 900 --own-piece 04000BD1:000250FE:200:102:0:150:300:185
+wait until bot:friend 'own piece built: ref FF00B071 ' 15 -- set-up: the friend has built the elevator
+wait 12
+set EC 'wsuse copy FF00B071' 'copy=([0-9A-F]{8})' -- set-up: our game has a copy of it
+dev wsuse $EC
+expect reply 'wantPowered=yes' -- set-up: the friend's elevator has power
+
+step buttons
+need game
+dev scriptvars $EC DLC05:DLC05WorkshopElevatorScript buttonsPlaced
+expect reply 'buttonsPlaced=true' -- the copy's script has placed its buttons
+dev wsinfo $EC
+expect reply 'blocked=true' -- and the car itself can't be pressed, as in its builder's game
+dev wsuse $EC
+expect reply 'parts=\[( [0-9A-F]{8}:04000BE[12]@[-0-9,]+){6} \]' -- one set: six buttons
+expect reply ':04000BE1@-11[0-9],-10[0-9],[0-9]+ ' -- the first floor's call button is at its place on the shaft
+set BTN 'wsuse $EC' ' ([0-9A-F]{8}):04000BE1@-11[0-9],-10[0-9],[0-9]+ '
+set UP 'wsuse $EC' ' ([0-9A-F]{8}):04000BE2@[0-9],8[0-9],[0-9]+ ' -- the second floor's in the car
+
+step press
+need game
+aim $BTN -- the crosshair finds the button
+dev pad stick l 0 0 300 -- the pad is plugged in a moment before its first button, or the game misses it
+wait 1
+press $BTN pad button a -- our player presses it
+wait until bot:friend 'own piece pressed: by player [0-9]+ want [0-9]+ part 04000BE1' 10 -- the friend whose elevator it is hears of the press
+wait 3
+expect bot:friend count 'own piece pressed' == 1 -- once
+press $BTN pad button a -- pressed again
+wait 3
+expect bot:friend count 'own piece pressed' == 2 -- the friend hears of that one too, once
+dev pad unplug
+
+step press-in-car
+need game
+dev console 'player.moveto $EC' -- into the car, where the second floor's button is
+wait 3
+aim $UP 8 -- the crosshair finds the second floor's button in the car
+dev pad stick l 0 0 300
+wait 1
+press $UP pad button a -- our player presses it
+wait until bot:friend 'own piece pressed: by player [0-9]+ want [0-9]+ part 04000BE2' 10 -- the friend hears of the press
+dev pad unplug
+
+step trip
+need game
+dev console 'coc CorvegaAssemblyPlant01' -- away and back: the engine tells the copy's script itself that its cell attached
+wait 20
+dev console 'coc SanctuaryExt'
+wait 20
+dev wsuse $EC
+expect reply 'parts=\[( [0-9A-F]{8}:04000BE[12]@[-0-9,]+){6} \]' -- still one set
+
+step moved
+need game
+wait until bot:friend 'own piece moved' 120
+wait 8
+dev wsuse $EC
+expect reply 'parts=\[( [0-9A-F]{8}:04000BE[12]@[-0-9,]+){6} \]' -- still one set after the friend moved it
+expect reply ':04000BE1@-11[0-9],-10[0-9],[0-9]+ ' -- the call button came along
+dev refs 27 3000
+expect reply 'base=04000BE1' -- (what the next step looks for shows here)
+
+step gone
+need game
+wait until bot:friend 'own piece scrapped' 60
+wait 8
+dev wsuse copy FF00B071
+expect reply 'no copy' -- the copy went with the friend's elevator
+dev refs 27 3000
+expect reply '^(?!.*base=04000B[DE])' -- and left no button
+dev wsinfo $BTN

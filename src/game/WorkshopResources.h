@@ -17,7 +17,12 @@
 // an unpowered purifier): the rig, 2026-11-04, docs/DESIGN.md "A friend's pieces count in your settlement". It leaves the
 // permanent and temporary modifiers be, and the Pip-Boy and the workshop scripts read the value with both (GetValue), but
 // for beds: the Pip-Boy shows a settlement's beds, and the daily update counts them, by the base alone. So friends' pieces
-// go on the workbench as its temporary modifier (scripts' ModValue writes the permanent one), and beds not at all yet.
+// go on the workbench as its temporary modifier (scripts' ModValue writes the permanent one), and beds on none: only the
+// settlement goals add them up (SettlementGoals.cpp, through WorkshopSync::FriendsWorth). Read in the engine (1.11.240):
+// the recount +386240 (ID 2194984) runs +3B5670 (ID 2195481) for each linked piece and value, which adds the piece's base
+// value to the workbench's base, whatever the piece's state, and takes it off by the damage modifier when +3868C0
+// (ID 2194986, what CanProduceForWorkshop +59D610, ID 2203798, asks) says it can't produce. A bed nobody is assigned to
+// can't, and is a bed of the settlement all the same.
 // Main thread only.
 namespace WorkshopResources
 {
@@ -25,10 +30,11 @@ namespace WorkshopResources
 	[[nodiscard]] RE::ActorValueInfo* ValueOf(ResourceMirror::Kind a_kind);
 
 	// The engine's own test of whether a workshop piece counts now (its CanProduceForWorkshop condition, which the
-	// workbench's recount goes by): none if the game has no such function.
+	// workbench's recount goes by for the damage modifier): none if the game has no such function.
 	[[nodiscard]] std::optional<bool> CanProduce(RE::TESObjectREFR& a_ref);
 
-	// What the piece counts for in its workbench's numbers now, as the recount counts it: each value, if it can produce.
+	// What the piece counts for in its workbench's numbers now, as they are read (ResourceMirror::Worth): each value if it can
+	// produce, but beds by the base value alone, slept in or not.
 	[[nodiscard]] ResourceMirror::Values Counts(RE::TESObjectREFR& a_ref);
 	// Whether it counts for anything at all, producing or not (a piece worth watching: a crop, a pump, a bed, a turret, a
 	// generator, a light).

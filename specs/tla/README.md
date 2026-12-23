@@ -557,6 +557,9 @@ loses or ignores the report leaves the item in the picker's inventory and in the
   budget too, or answer a dropped one to its sender. Repro: not on the rig (no real play reaches the limits); a server
   test as in `tests/ServerBudgetTests.cpp` ("shares: a junk flood of pickups ...") that checks what the picker's game is
   told shows it.
+  Fixed in part (server only): a pickup is no longer counted against the event budget ("budget: a pickup in a second
+  full of other events still reaches the friends"). The share and the full table still drop one, so the model still
+  violates its invariant.
 
 <!-- JoinSync and ContainerDoor: their own block, so other specs' sections merge around it. -->
 
@@ -1089,6 +1092,8 @@ Suggested fix (`"reaction"`): tell the script's reaction from the player's own p
 stage's script set during the set itself (the call that runs it) and reporting anything else; the model's fix reports
 all own play.
 
+Fixed in the code since: such a stage is held for 5 s and reported unless a friend has it by then (`StageLog::QuickSteps`).
+
 Rig repro: a quest with two stages a player can do in quick succession (pick up two quest items lying side by side, or
 an item next to the quest giver). The host does the first by its own play; the VM, standing at the second, does it as
 soon as its log says `QuestSync: set <quest> ... stage <N>` (within 3 s, real input: `key` to the VM). YES when the
@@ -1103,6 +1108,9 @@ set there: its script (items, XP, objectives it starts) never runs in the host's
 
 Suggested fix (`"carry"`): a stage's report carries the stages done before it in the reporter's game (as the session's
 list carries them for a joiner), and a game sets the missing ones first, in order.
+
+Fixed in the code since: a joiner's first report of a quest in a session goes out after the stages done below it
+(`StageLog::FirstReports`), as reports of their own, so nothing changes on the wire.
 
 Rig repro: two saves at different points of one quest: the VM's a stage ahead (a stage that adds an item or starts an
 objective, so its script shows). The VM joins and does the next stage by play. YES when the host's log has

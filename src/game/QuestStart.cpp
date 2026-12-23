@@ -6,6 +6,7 @@
 #include <cstring>
 #include <format>
 #include <optional>
+#include <span>
 
 namespace QuestStart
 {
@@ -15,6 +16,17 @@ namespace QuestStart
 		constexpr REL::ID ENSURE_STARTED{ 2207742 };  // TESQuest::EnsureQuestStarted(bool& a_starting, bool a_now) (+66B440)
 		constexpr REL::ID FILL_ALIASES{ 2207786 };    // TESQuest::FillAliases (+66EE80): called by it at +0x4F, with no event
 		constexpr REL::ID BEGIN_START_UP{ 2214209 };  // BGSStoryTeller::BeginStartUpQuest (+7FF280): called by it at +0x62
+		constexpr REL::ID STORY_TELLER{ 4796298 };       // the BGSStoryTeller (+30E88B8), as the main update passes it on (+C339D0)
+		constexpr REL::ID STORY_TELLER_LOCK{ 4800802 };  // the spin lock its lists are read and changed under (+326CB98)
+
+		// BGSStoryTeller, which CommonLibF4 lacks (tools/engine-audit/types/F4MPTypes.h has what is known of it).
+		struct StoryTeller
+		{
+			std::byte                    pad00[0x40];  // 00
+			RE::BSTArray<RE::TESQuest*>  starting;     // 40 begun, and not done with yet (BeginStartUpQuest, +7FF280; the update, +8011F0)
+		};
+		static_assert(offsetof(StoryTeller, starting) == 0x40);
+
 		static_assert(ENSURE_STARTED.id() == QuestStartRules::ENSURE_STARTED);
 		static_assert(FILL_ALIASES.id() == QuestStartRules::FILL_ALIASES);
 		static_assert(BEGIN_START_UP.id() == QuestStartRules::BEGIN_START_UP);
@@ -64,6 +76,19 @@ namespace QuestStart
 	QuestStartRules::Verdict Judge(const RE::TESQuest* a_quest)
 	{
 		return QuestStartRules::Judge(FactsOf(a_quest));
+	}
+
+	bool InitPending(const RE::TESQuest* a_quest)
+	{
+		MainThread::Assert("QuestStart::InitPending");
+		static REL::Relocation<const StoryTeller**> teller{ STORY_TELLER };
+		static REL::Relocation<RE::BSSpinLock*>     lock{ STORY_TELLER_LOCK };
+		if (!*teller) {
+			return true;
+		}
+		const RE::BSAutoLock held{ *lock };  // as BeginStartUpQuest and the update take it: a start may be made on another thread
+		const auto&          starting = (*teller)->starting;
+		return QuestStartRules::StartPending(std::span<RE::TESQuest* const>{ starting.data(), starting.size() }, a_quest, a_quest->data.flags);
 	}
 
 	bool Usable()
