@@ -175,6 +175,14 @@ namespace Spawns
 	// encounter runs met as the next session's world comes up are settled, as at a session's start.
 	void OnServerChanged();
 
+	// We were welcomed into a session: a creature of a quest's single alias is not shared until the session's list of the
+	// aliases whose creature died has come (QuestAliasDeaths.h; the world state brings it).
+	void OnWelcome();
+
+	// The session's list of the quest aliases whose creature died (kQuestAliasDeaths): a creature of ours from one, not
+	// shared yet and not from a fight going on in our world, is killed here quietly and never shared (Share).
+	void OnAliasDeaths(const Protocol::QuestAliasDeaths& a_list);
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	// Before a save or a load (a_load): our copies are deleted (no living copy is saved), and placed again afterwards while

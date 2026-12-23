@@ -677,6 +677,7 @@ namespace Session
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
+					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
@@ -1018,6 +1019,11 @@ namespace Session
 			case MessageType::kSpawned:
 				if (const auto msg = Protocol::DecodeSpawn(a_data)) {
 					Spawns::Add(*msg);
+				}
+				break;
+			case MessageType::kQuestAliasDeaths:
+				if (const auto msg = Protocol::DecodeQuestAliasDeaths(a_data)) {
+					Spawns::OnAliasDeaths(*msg);
 				}
 				break;
 			case MessageType::kLoanAsked:
