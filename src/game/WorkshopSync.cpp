@@ -3735,6 +3735,8 @@ namespace WorkshopSync
 		WorkshopNumbers::Heard numbersHeard;        // under numbersLock
 		std::size_t            numbersLeftOut = 0;  // workbenches the last Apply left out of the mirror: the host's figures show there (under numbersLock)
 
+		std::map<std::uint32_t, ResourceMirror::Values> friendsWorth;  // what friends' pieces count for at each workbench, as last applied (FriendsWorth)
+
 		void PutResourcesOn(Clock::time_point a_now)
 		{
 			nextResourceApply = a_now + ResourceMirror::APPLY_EVERY;
@@ -3748,6 +3750,7 @@ namespace WorkshopSync
 				std::scoped_lock n{ numbersLock };
 				numbersLeftOut = WorkshopNumbers::WithoutHosts(totals, numbersHeard);
 			}
+			friendsWorth = totals;
 			if (const auto changed = onBenches.Apply(benches, totals, a_now); changed > 0) {
 				resourceChanges += static_cast<std::uint32_t>(changed);
 				NoteResourcesOn();
@@ -8787,6 +8790,12 @@ namespace WorkshopSync
 		return numbersHeard.Of(a_bench);
 	}
 
+	std::array<float, Protocol::RESOURCE_KINDS> FriendsWorth(std::uint32_t a_bench)
+	{
+		const auto it = friendsWorth.find(a_bench);
+		return it != friendsWorth.end() ? it->second : ResourceMirror::Values{};
+	}
+
 	void SetBarForDev(bool a_on)
 	{
 		barShown.store(a_on);
@@ -9947,6 +9956,20 @@ namespace WorkshopSync
 			return facts;
 		}
 
+		// Whether our player may see it now (PutAway::SettlerSeen), by its head's spot.
+		bool SettlerInSight(RE::Actor& a_actor)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return true;
+			}
+			auto       at = a_actor.data.location;
+			const auto distance = at.GetDistance(player->data.location);
+			at.z += 100.0f;
+			const auto screen = RE::HUDMenuUtils::WorldPtToScreenPt3(at);
+			return PutAway::SettlerSeen(distance, screen.x, screen.y, screen.z);
+		}
+
 		// Every frame: one we hold is let go the moment it could be unloaded (no longer persistent, its cell not attached, its
 		// cell detaching), so it is never out of BeforeSave's reach while disabled by us.
 		void SettlersGuardFrame()
@@ -10066,7 +10089,7 @@ namespace WorkshopSync
 						}
 						continue;
 					}
-					const bool       busy = (talking != 0 && talking == id) || commanded == id || actor->IsInCombat();
+					const bool       busy = PutAway::SettlerBusy((talking != 0 && talking == id) || commanded == id, actor->IsInCombat(), SettlerInSight(*actor));
 					PutAway::SettlerDo what;
 					{
 						std::scoped_lock l{ settlersAwayLock };
@@ -11235,6 +11258,15 @@ namespace WorkshopSync
 		// One of the host's pieces standing there as our copy, or the host's game naming its settlers there (SettlerRoster.h:
 		// its game names those of settlements it owns, and the server takes the names from it alone).
 		return SettlerRequests::HostRuns(true, taught.IsNotOwned(a_bench), taught.IsOwned(a_bench), HostsCopyAt(a_bench) || roster.Any(a_bench));
+	}
+
+	bool AwaitsPutAway(RE::Actor& a_actor)
+	{
+		if (!Protocol::IsSpawnRef(a_actor.GetFormID()) || !PutAwayActive() || !settlersAwayReady || !WatchScriptDisables()) {
+			return false;
+		}
+		const auto bench = BenchOf(a_actor);
+		return bench && PutAway::SettlerAwaits(SettlerAwayFacts(a_actor, bench->GetFormID()));
 	}
 
 	std::uint32_t SettlerBenchToShare(RE::Actor& a_actor)
@@ -12996,6 +13028,7 @@ namespace WorkshopSync
 		TakeResourcesOff("leaving");
 		resources.Clear();
 		theirResources.Clear();
+		friendsWorth.clear();
 		keptTied.clear();
 		powerBenches.clear();
 		benchWorld = 0;

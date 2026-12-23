@@ -197,6 +197,61 @@ namespace
 	}
 }
 
+TEST("put away settlers: one that waits to be put away is never the session's, whatever holds it up; one that never goes is shared as before")
+{
+	// The Castle's siege (rig, 2026-12-21): the friend's own Defenders fought mirelurks, so they waited, and were shared.
+	CHECK(PutAway::SettlerAwaits(Recruit(CASTLE)));
+	auto detached = Recruit();
+	detached.attached = false;  // not to be put away this moment, but still one of them
+	CHECK(PutAway::SettlerAwaits(detached));
+	auto unlinked = Recruit();
+	unlinked.bench = 0;  // not linked to the workbench yet: shared if it fights, and let go once linked
+	CHECK(!PutAway::SettlerAwaits(unlinked));
+	auto temporary = Recruit();
+	temporary.persistent = false;  // left standing for good
+	CHECK(!PutAway::SettlerAwaits(temporary));
+	auto own = Recruit();
+	own.hostOwns = false;
+	CHECK(!PutAway::SettlerAwaits(own));
+	auto companion = Recruit();
+	companion.companion = true;
+	CHECK(!PutAway::SettlerAwaits(companion));
+}
+
+TEST("put away settlers: one that waits is said once, and once more when it gets into a fight after it was said as calm")
+{
+	using Say = PutAway::Awaiting::Say;
+	PutAway::Awaiting said;
+	CHECK(said.Note(0xFF000001, false) == Say::kFirst);
+	CHECK(said.Note(0xFF000001, false) == Say::kNothing);
+	CHECK(said.Note(0xFF000001, true) == Say::kFight);
+	CHECK(said.Note(0xFF000001, false) == Say::kNothing);
+	CHECK(said.Note(0xFF000001, true) == Say::kNothing);
+	CHECK(said.Note(0xFF000002, true) == Say::kFirst);  // in a fight as it appears: its first line says so
+	CHECK(said.Note(0xFF000002, true) == Say::kNothing);
+	CHECK(said.Size() == 2);
+	said.Clear();
+	CHECK(said.Note(0xFF000001, true) == Say::kFirst);
+}
+
+TEST("put away settlers: a fight holds one up only where our player may see it; a talk or a command always")
+{
+	CHECK(!PutAway::SettlerBusy(false, false, true));  // calm: goes in plain sight
+	CHECK(PutAway::SettlerBusy(false, true, true));    // never taken out of a fight they watch
+	CHECK(!PutAway::SettlerBusy(false, true, false));
+	CHECK(PutAway::SettlerBusy(true, false, false));
+	CHECK(PutAway::SettlerBusy(true, true, false));
+
+	constexpr float FAR = 3000.0f;
+	CHECK(PutAway::SettlerSeen(FAR, 0.5f, 0.5f, 0.9f));
+	CHECK(PutAway::SettlerSeen(FAR, -0.1f, 0.5f, 0.9f));   // its spot just past the edge: an arm may show
+	CHECK(!PutAway::SettlerSeen(FAR, -0.3f, 0.5f, 0.9f));
+	CHECK(!PutAway::SettlerSeen(FAR, 0.5f, 1.4f, 0.9f));
+	CHECK(!PutAway::SettlerSeen(FAR, 0.5f, 0.5f, 1.2f));   // behind the camera
+	CHECK(!PutAway::SettlerSeen(FAR, 0.5f, 0.5f, -0.1f));
+	CHECK(PutAway::SettlerSeen(500.0f, 0.5f, 0.5f, 1.2f));  // behind the player but close: a turn shows it
+}
+
 TEST("put away settlers: our own runtime settler at the host's settlement goes; the host's, a plugin's and the rest stand")
 {
 	CHECK(PutAway::SettlerEligible(Recruit()));

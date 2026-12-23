@@ -185,9 +185,9 @@ namespace WeaponFire
 			const bool enchanted = MuzzleFlash::GunEnchantmentExplodes(a_actor);
 			const bool hasEnchantment = a_standIn && projectile && MuzzleFlash::GunEnchanted(a_actor);
 			const auto fire = AttackKind::ShotReplay(a_standIn, projectile != nullptr, projectile ? projectile->data.flags : 0, explodes, enchanted, hasEnchantment,
-				InertShots::Installed(), shotTrailsOn.load(std::memory_order_relaxed));
-			// A plain bullet or beam of a stand-in's that is held all the same (the trails are off, there is no inert launch, or the gun
-			// is enchanted or its record hitscan: AttackKind::ShotReplay).
+				InertShots::Installed(), shotTrailsOn.load(std::memory_order_relaxed), InertShots::PassesThrough());
+			// A plain bullet or beam of a stand-in's that is held all the same (the trails are off, there is no inert launch, its
+			// record is hitscan, or the gun has an effect that lands on a hit and trails don't pass through bodies: AttackKind::ShotReplay).
 			if (a_standIn && fire == AttackKind::Fire::kHeld && projectile && !explodes && !enchanted && AttackKind::IsPlainMotion(projectile->data.flags)) {
 				++trailsHeld;
 				if (hasEnchantment || !AttackKind::IsPlainTrail(projectile->data.flags)) {

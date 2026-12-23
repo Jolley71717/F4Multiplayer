@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "game/HostileHold.h"
+#include "game/RadiantRules.h"
 #include "game/StageRules.h"
 
 #include <algorithm>
@@ -259,7 +260,7 @@ TEST("hostile hold: a stage that reaches a kick-out only on a condition of the g
 	CHECK(!HostileOf(File::kFallout4, 0x0229EE, 400).front().conditional);
 	CHECK(HostileRows(File::kFallout4, 0x15BD39, 30, NOT_STARTING).size() == HostileOf(File::kFallout4, 0x15BD39, 30).size());  // InstMassFusion 30
 
-	// 26 rows, all the Institute's by SetEnemy, each its stage's only row (a stage that also turns the faction for sure
+	// 122 rows (96 of them the settlement jobs' ends), all the Institute's by SetEnemy, each its stage's only row (a stage that also turns the faction for sure
 	// has no conditional row), and exactly the stages whose dismissal of X6-88 is conditional (DISMISSES), whose warning
 	// is kept for the real kick-out the same way.
 	std::size_t marked = 0;
@@ -282,7 +283,7 @@ TEST("hostile hold: a stage that reaches a kick-out only on a condition of the g
 		CHECK((!rule || !(rule->flags & kMoves)));
 		CHECK(!KickOutOf(static_cast<File>(row.file), row.quest, row.stage));
 	}
-	CHECK(marked == 26);
+	CHECK(marked == 122);
 }
 
 TEST("hostile hold: the HOSTILE table is sorted, each row a shared quest's stage with a faction in a file of its own")
@@ -394,7 +395,7 @@ TEST("hostile hold: the HOSTILE table is sorted, each row a shared quest's stage
 		setPlayerEnemy += row.call == kSetPlayerEnemy;
 		added += row.call == kAddToFaction;
 	}
-	CHECK(setEnemy == 264);
+	CHECK(setEnemy == 364);
 	CHECK(setPlayerEnemy == 34);
 	CHECK(added == 23);
 }
@@ -422,10 +423,10 @@ TEST("hostile hold: a stage that turns one actor on the player by itself is held
 		CHECK((row.fill == ActorFill::kNone) == (row.fillId == 0));
 		CHECK(row.fillFile <= static_cast<std::uint8_t>(File::kNukaWorld));
 	}
-	// 167 of the 177 rows name an actor their alias is filled from, looked for while the alias is empty here; the other
+	// 172 of the 182 rows name an actor their alias is filled from, looked for while the alias is empty here; the other
 	// 10's are created as their quest runs or filled by its script.
-	CHECK(std::size(HOSTILE_ACTORS) == 177);
-	CHECK(std::ranges::count_if(HOSTILE_ACTORS, [](const HostileActor& a_row) { return a_row.fill != ActorFill::kNone; }) == 167);
+	CHECK(std::size(HOSTILE_ACTORS) == 182);
+	CHECK(std::ranges::count_if(HOSTILE_ACTORS, [](const HostileActor& a_row) { return a_row.fill != ActorFill::kNone; }) == 172);
 	// A location's ref type counts its placed actors alone: MS16 210's first triggerman (alias 72, Fahrenheit's freight
 	// depot's AutofillGeneric01) is the one ghoul placed there, not the marker of the same ref type beside it.
 	CHECK(std::ranges::any_of(HostileActorsOf(File::kFallout4, 0x022A07, 210), [](const HostileActor& a_row) {
@@ -860,11 +861,11 @@ TEST("hostile hold: a stage that dismisses a companion only on a condition is ma
 		}
 	}
 	// 60 from the scan's -Hostile, with MQ302Post 10 (conditional: it sets MQ302Min 2000) and Nuka-World's raider kick-out
-	// 20 (Gage's, not conditional), whose quests are shared since.
+	// 20 (Gage's, not conditional), whose quests are shared since, and the 96 of the settlement jobs shared by their run.
 	CHECK(conditional(File::kFallout4, 0x215CC7, 10));    // MQ302Post 10
 	CHECK(!conditional(File::kNukaWorld, 0x027704, 20));  // DLC04RaiderKickout 20
-	CHECK(std::size(DISMISSES) == 62);
-	CHECK(marked == 26);
+	CHECK(std::size(DISMISSES) == 158);
+	CHECK(marked == 122);
 }
 
 TEST("hostile hold: a conditional dismissal's false warning doesn't use up the companion's real one (DismissalWarnings)")
@@ -943,4 +944,72 @@ TEST("hostile hold: the dismissal's warning names the faction whose kick-out dro
 		}
 	}
 	CHECK(found == elsewhere);
+}
+
+TEST("hostile hold: a job shared by its run is held as a story quest is: Out of the Fire's boss room, Jake, and Colette")
+{
+	using namespace StageRules;
+	constexpr std::span<const std::uint16_t> NOT_STARTING{};
+	const auto turns = [&](std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_faction) {
+		const auto rows = HostileRows(File::kFallout4, a_quest, a_stage, NOT_STARTING);
+		return rows.size() == 1 && rows.front().factionFile == 0 && rows.front().faction == a_faction && rows.front().call == kSetEnemy;
+	};
+	constexpr std::uint32_t DN121 = 0x026340, COOKE = 0x08C106;
+	CHECK(turns(DN121, 450, 0x02AAB5));  // DN121_SaugusBossRoomFaction
+	CHECK(turns(DN121, 430, 0x02AAB5));  // which sets 450
+	CHECK(turns(DN121, 457, 0x02AAB6));  // DN121_JakeFaction
+	CHECK(turns(COOKE, 210, 0x08CA6C));  // MS13ColetteFaction
+	// Their own actors, started on the player with it: Jake (alias 1) and Slag (6), Colette (13).
+	const auto actor = [](std::uint32_t a_quest, std::uint16_t a_stage, std::uint16_t a_alias) {
+		return std::ranges::any_of(HostileActorsOf(File::kFallout4, a_quest, a_stage), [&](const HostileActor& a_row) { return a_row.alias == a_alias && a_row.fill == ActorFill::kUnique; });
+	};
+	CHECK(actor(DN121, 450, 1));
+	CHECK(actor(DN121, 450, 6));
+	CHECK(actor(COOKE, 210, 13));
+	// The stages that calm them again are held for nobody.
+	CHECK(HostileRows(File::kFallout4, DN121, 400, NOT_STARTING).empty());
+	CHECK(HostileRows(File::kFallout4, COOKE, 220, NOT_STARTING).empty());
+	// A finished settlement job reaches the Institute's kick-out only on a condition: no hold on any reward.
+	for (const std::uint32_t quest : { DN121, 0x0482CDu, 0x11B36Eu, 0x0A1412u }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 300, 400, 900 }) {
+			CHECK(HostileRows(File::kFallout4, quest, stage, NOT_STARTING).empty());
+		}
+	}
+	// The table's jobs are the ones whose stages reach a friend's game, none a job each player keeps.
+	std::size_t jobs = 0;
+	for (const auto& entry : RadiantRules::RADIANTS) {
+		const auto rows = std::ranges::count_if(HOSTILE, [&](const Hostile& a_row) { return a_row.file == entry.file && a_row.quest == entry.quest; });
+		CHECK((rows == 0 || entry.share == RadiantRules::Share::kShared));
+		jobs += rows != 0;
+	}
+	CHECK(jobs > 2);
+}
+
+TEST("hostile hold: with three players in a job, each game holds its hostile stage by who is near its own player")
+{
+	using namespace StageRules;
+	constexpr std::uint32_t DN121 = 0x026340;
+	// As QuestSync::SetHere judges it: the stage's rows make it hostile, none waits for anybody without them.
+	const auto judge = [](Situation a_now) {
+		const auto rows = HostileRows(File::kFallout4, DN121, 450, {});
+		const Rule rule{ 0, DN121, 450, static_cast<std::uint8_t>(rows.empty() ? 0 : kHostile), 0 };
+		return Judge(rows.empty() ? nullptr : &rule, a_now);
+	};
+	Situation beside;  // the second player: in the boss room with the one who did it
+	beside.live = true;
+	beside.nearFriend = true;
+	beside.factionNear = true;
+	Situation inside;  // the third: elsewhere in the ironworks, the boss room's people within reach
+	inside.live = true;
+	inside.factionNear = true;
+	Situation away;  // a fourth, at home
+	away.live = true;
+	CHECK(judge(beside) == Verdict::kSet);
+	CHECK(judge(inside) == Verdict::kHostileWaits);
+	CHECK(judge(away) == Verdict::kSet);
+	// The third's stage isn't lost: set once none of them is near, however late.
+	inside.live = false;
+	CHECK(judge(inside) == Verdict::kHostileWaits);
+	inside.factionNear = false;
+	CHECK(judge(inside) == Verdict::kSet);
 }
