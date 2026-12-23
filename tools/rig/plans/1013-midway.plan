@@ -41,6 +41,11 @@ coc host SanctuaryExt -- the host leaves
 expect host count 'quest 000BACBC.s creature from alias (3|22|23|24), died: the alias is on the session.s list of the dead' >= 1 -- the fight itself kills others too
 
 step midway
+until vm 'net status' 'aliasDead=[1-9]' 8 -- set-up: one of the four dead as the friend leaves. The fight makes a new one 0.4 to 10 s after a death, which takes the alias off the list again
+set M4V vm 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=([0-9A-F]{8})'
+dc vm console '$M4V.kill'
+wait 1
+enduntil
 run rigops.sh restartvm SanctuaryExt -- the friend's game quits, starts again in a fresh world and joins
 need vm 'net status' 'status=joined' rejoin
 need vm 'net status' 'aliasDead=[1-9][0-9]* aliasListed=true aliasDiedHere=0 ' -- set-up: the session still has an alias dead, else this run says nothing
