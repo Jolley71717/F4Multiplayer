@@ -2099,7 +2099,9 @@ namespace Spawns
 				}
 				const auto other = theirs.IdOf(actor->GetFormID());
 				// A dead one (a bird shot down) is a wreck, no vehicle to keep clear of.
-				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, standing, actor->IsDead(false))) {
+				const auto otherCopy = other != 0 ? theirs.Find(other) : nullptr;
+				const bool sameOwner = otherCopy && otherCopy->spawn.playerId == a_copy.spawn.playerId;
+				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, standing, actor->IsDead(false), sameOwner)) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const float off = RemoteEdits::Distance(SpotOf(actor), at);

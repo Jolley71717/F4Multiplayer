@@ -5322,8 +5322,8 @@ namespace RemotePlayers
 			// character controller where the reference stands as its 3D comes in (Actor's +C5F600, ID 2229704, from
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
 			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
-			// place it themselves).
-			if (!actor->Get3D() && !actor->IsDeleted() && !riding && !remote.seat && !remote.seatHeld && !switching && !climbing) {
+			// place it themselves), nor while it is seated in a bird (held). One that waits for its seat goes with the bird.
+			if (!actor->Get3D() && !actor->IsDeleted() && !(riding && Puppets::IsHeld(actor)) && !remote.seat && !remote.seatHeld && !switching && !climbing) {
 				actor->SetPosition(spot, true);
 			}
 
@@ -5332,13 +5332,6 @@ namespace RemotePlayers
 				continue;
 			}
 
-			// Pushed off our own spot (StandInSpace): its path, which the engine's update goes by, is moved as far.
-			auto path = sampled->path;
-			for (std::uint8_t i = 0; i < path.count; ++i) {
-				path.points[i].x += spot.x - state->x;
-				path.points[i].y += spot.y - state->y;
-				path.points[i].z += spot.z - state->z;
-			}
 			Puppets::SetTarget(actor, Puppets::Motion{
 				.position = spot,
 				.heading = state->heading,
@@ -5347,7 +5340,9 @@ namespace RemotePlayers
 				.pitch = sampled->pitch,
 				.moveMode = state->moveMode,
 				.flags = state->flags,
-				.path = path,
+				// Moved as far as its spot is from theirs (our own body, another bird of the flight). Left at theirs, the engine's update
+				// put a stand-in there: far off, in a cell that is not loaded, where the engine unloaded it as soon as its 3D was in.
+				.path = sampled->PathFrom(spot.x, spot.y, spot.z),
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
 			});

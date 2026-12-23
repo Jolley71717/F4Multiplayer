@@ -445,10 +445,12 @@ namespace SpawnBook
 	// so of two copies that drift together the one under the higher id goes and they never go for each other in turn.
 	// Which copies a game holds differs between games with three players or more (each game holds no copy of its own
 	// vehicle, which stands there as its own), so another game may keep a different one: this only keeps each game clear.
-	// A dead one (a bird shot down, a_dead) is a wreck and never counts.
-	constexpr bool VehicleCounts(bool a_ownGame, bool a_otherPlaced, std::uint32_t a_otherId, std::uint32_t a_id, bool a_placed, bool a_dead = false)
+	// A dead one (a bird shot down, a_dead) is a wreck and never counts. Nor does another of the same friend's (a_sameOwner): both
+	// stand that way in their game, so they are no two games' versions of one bird, and with the copy withheld a friend who
+	// boards the second of two birds on one pad was not drawn at all.
+	constexpr bool VehicleCounts(bool a_ownGame, bool a_otherPlaced, std::uint32_t a_otherId, std::uint32_t a_id, bool a_placed, bool a_dead = false, bool a_sameOwner = false)
 	{
-		if (a_dead) {
+		if (a_dead || (a_sameOwner && !a_ownGame)) {
 			return false;
 		}
 		if (a_ownGame) {

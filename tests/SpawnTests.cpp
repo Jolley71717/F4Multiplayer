@@ -1778,6 +1778,12 @@ TEST("spawns: which other vehicles a vehicle's copy keeps clear of: ours always,
 	CHECK(!VehicleCounts(false, true, A, B, true, true));
 	// Alive, as above.
 	CHECK(VehicleCounts(true, false, 0, A, false, false));
+	// Another bird of the same friend, beside it in their own game too (1482 units on the rig): neither keeps the other away.
+	for (const bool placed : { false, true }) {
+		CHECK(!VehicleCounts(false, true, B, A, placed, false, true));
+		CHECK(!VehicleCounts(false, true, A, B, placed, false, true));
+		CHECK(VehicleCounts(true, false, 0, A, placed, false, true));  // ours counts whatever is said of its owner
+	}
 }
 
 TEST("spawns: a vehicle's copy a friend's stand-in rides is never taken, even beside one of our own birds")
