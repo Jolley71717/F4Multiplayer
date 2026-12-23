@@ -185,7 +185,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportStoryPlan, MT::kStoryPlan }) {
 			s.push_back({ "StoryQuest", Encode(StoryQuest{ 7, 1, 3, 0x05000800, 0x1122334455667788ull, StoryQuest::kAnyOrder,
 														{ { 10, StoryStage::kMoves, 10, 35, {} }, { 20, StoryStage::kHostile | StoryStage::kTakes, 0, 0, { 0x0001CBED, 0x05000A00 } } },
-														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } }, { { 2, true }, { 300 } }, { 0x05000900 } },
+														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } }, { { 2, true }, { 300 } }, { 0x05000900 }, { { 10, 3, 0xFFFF, true }, { 15, 4, 40, false, { 20, 30 } }, { 20, 0xFFFF, 50, true } } },
 											  type), D(DecodeStoryQuest) });
 			s.push_back({ "StoryQuest none", Encode(StoryQuest{ 8 }, type), D(DecodeStoryQuest) });
 		}

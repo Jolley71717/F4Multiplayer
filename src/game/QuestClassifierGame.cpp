@@ -2094,7 +2094,10 @@ namespace QuestClassifierGame
 					}
 					return std::nullopt;
 				},
-				[&](Form a_quest, std::uint16_t a_stage) { return classifier.Starts(a_quest, a_stage); } });
+				[&](Form a_quest, std::uint16_t a_stage) { return classifier.Starts(a_quest, a_stage); },
+				[&](Form a_quest, const std::vector<int>& a_stages, std::vector<QuestClassifier::NoGoal>& a_dropped, std::vector<QuestClassifier::NoGoal>& a_harms) {
+					return classifier.Goals(a_quest, a_stages, &a_dropped, &a_harms);
+				} });
 			if (unjudged) {
 				REX::WARN("StoryShare: out of time: {} stages weren't read, and each is shared as one that moves the players", unjudged);
 			}

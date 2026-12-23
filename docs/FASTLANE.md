@@ -130,6 +130,10 @@ anywhere plays where the game stands.
 | `vault88` | the host's game shares Vault 88's quests with the setting on for the run: the plan is made and sent, a friend's stage of the first quest starts it here, and a resumed session catches up on such stages | anywhere in a save, DLC06MQ01 not at stage 110, no kept test session |
 | `ar2` | America Rising 2: a friend's stages are done here, a third player gets the same plan, and a stage that moves the player warns first | the mod installed |
 | `ar2late` | its `AR_MQ304` 110, which moves the player and waits there, done while our game was away: our player stays, with screen and controls | the mod installed, its quests not begun |
+| `ar2joblate` | a job (AR_RQ02) whose 100 and 40 friends did while our game was away: it does 100 and then 40, and the first goal stays closed | the mod installed |
+| `ar2job` | the same job in our game: a friend's 40 right after our player's own 100 counts | the mod installed, the job not running |
+| `ar2goals` | a friend's bomb in AR_SQ02 counts while our player is in the headquarters, and a 70 of AR_MQ203 that comes too late opens nothing | the mod installed, its quests not begun |
+| `lategoals` | Vault 88's DLC06MQ03 100 to 150 done while our game was away: they are done in the quest's order, not by number, and no goal that is over opens again | anywhere in a save, DLC06MQ03 not begun |
 | `ar2picks` | its `AR_MQ102` and `AR_MQ104` started by a friend while our player is far from both: each turret, chest and door is the friend's own, and the objective shows at once | the mod installed, its quests not begun, our player outside those places |
 | `latecomer` | the same with the test plugin, a wait of unknown length, and the stage that gives the controls back. The lane's server asks our game for the plan | the test plugin (tools/rig/testmod) |
 | `modjobs` | its repeatable job AR_RQ01 twice: the friends get the picks, one ends it for all, and the second run starts clean | the mod installed |
