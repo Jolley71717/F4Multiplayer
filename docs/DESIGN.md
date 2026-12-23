@@ -5405,6 +5405,18 @@ through the location's typed references): Swan is the Boss of Swan's Pond to DN1
 while no other of that type there is left for the alias to take (`LocTypeAliases.h`). A place only known as the quest starts
 (from its event) is not looked at.
 
+One that is on is killed as it loads, and that can come before the quest: Quincy's DN109 starts as the player's cell becomes
+one of Quincy's (the change of location event, +D5C4D0, ID 2232940), needs Clint, Tessa and Baker alive, and gives Clint and
+Tessa the items they drop. On foot they load a cell or two before that. So the kill of a loaded NPC that such a quest needs is held
+(`StartHold.h`, `StartHolds.cpp`) when the quest never ran here and its story manager node's own conditions name the place
+the NPC is in. Held, the NPC is a ghost with its AI off (Actor::EnableAI +C76AB0, ID 2229931) and an aggression of -1, with
+which it is hostile to nobody (+C7BBA0, ID 2229968). The session has it dead, so no game runs it and nothing of it is sent. The
+kill comes 2 s after the quest took it in an alias, or once our player has been in the place 10 s with no quest started; if it
+unloads first it is put back and held again as it next loads. A save or a load puts every held one back first, and those still
+held after a save are made still again. Fast travel is no different: +D56330 (ID 2232905) loads the cells and puts the player in
+one of them in the same call, and the story manager works the event off in later frames. Shared corpse loot doesn't make up for
+the quest: weapons and armor are each player's own, and a friend's corpse without the quest never held the items.
+
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is
 the chooser's for both): the Brotherhood's kick-out BoSKickOut (its 20, and 30 for Mass Fusion's: the player out of the

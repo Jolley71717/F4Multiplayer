@@ -44,6 +44,8 @@
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
 #include "game/SessionDeaths.h"
+#include "game/StartHold.h"
+#include "game/StartHolds.h"
 #include "game/NpcHold.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
@@ -541,6 +543,11 @@ namespace WorldSync
 		std::unordered_set<std::uint32_t> switchOnTried;
 		std::uint32_t                     killsWaitingForStart = 0;  // ... left off instead: a quest of ours that never ran here needs it alive to start
 		std::unordered_set<std::uint32_t> waitForStartLogged;
+		// The ones on and loaded here held still until a quest that starts at their place has them (StartHold.h).
+		StartHold::Book   startHolds;
+		Clock::time_point startHoldsLooked{};
+		std::uint32_t     startHoldsMade = 0;     // `net status`
+		std::uint32_t     startHoldsStarted = 0;  // ... and whose quest started
 
 		// The form ID at a_address + 0x14 (TESForm::formID), the read guarded: a word that isn't a form's address costs a 0,
 		// not the game (as RadiantSync reads the game's forced aliases).
@@ -683,14 +690,16 @@ namespace WorldSync
 
 		// A quest of the game's own that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
 		// or null.
-		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor)
+		// a_wanted(quest): only such a quest counts.
+		template <class Wanted>
+		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor, Wanted&& a_wanted)
 		{
 			const auto& index = Naming();
 			const auto  leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
 			const auto  base = a_actor->GetObjectReference();
 			const auto  placedAs = leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : base ? base->GetFormID() : 0u;
-			const auto  questWaits = [](std::uint32_t a_quest, std::uint32_t a_flags) -> RE::TESQuest* {
-				if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
+			const auto  questWaits = [&](std::uint32_t a_quest, std::uint32_t a_flags) -> RE::TESQuest* {
+				if (const auto quest = a_wanted(a_quest) ? RE::TESForm::GetFormByID<RE::TESQuest>(a_quest) : nullptr) {
 					const auto flags = quest->data.flags;
 					if (RemoteEdits::KillWaitsForStart({ .flags = a_flags,
 							.running = (flags & StageLog::QUEST_RUNNING) != 0,
@@ -732,6 +741,48 @@ namespace WorldSync
 				}
 			}
 			return nullptr;
+		}
+
+		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor)
+		{
+			return StartWaitingFor(a_actor, [](std::uint32_t) { return true; });
+		}
+
+		// Whether a_quest has the actor in one of its aliases.
+		bool TakenBy(RE::Actor* a_actor, std::uint32_t a_quest)
+		{
+			const auto aliases = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+			if (!aliases) {
+				return false;
+			}
+			const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+			return std::ranges::any_of(aliases->aliasArray, [&](const RE::BGSRefAliasInstanceData& a_entry) { return a_entry.quest && a_entry.quest->GetFormID() == a_quest; });
+		}
+
+		// Whether a loaded one's kill waits for a quest that starts at its place (StartHold.h): held still from here on, or held
+		// already.
+		bool HoldForStart(std::uint32_t a_refId, RE::Actor* a_actor, std::uint32_t a_reporter)
+		{
+			if (startHolds.Holds(a_refId)) {
+				return true;
+			}
+			if (startHolds.GaveUp(a_refId) || a_actor->IsDead(false)) {
+				return false;
+			}
+			const auto place = a_actor->GetCurrentLocation();
+			const auto quest = place ? StartWaitingFor(a_actor, [&](std::uint32_t a_quest) { return StartHolds::StartsAt(a_quest, place); }) : nullptr;
+			if (!quest) {
+				return false;
+			}
+			if (startHolds.Empty()) {
+				startHoldsLooked = Clock::now();
+			}
+			startHolds.Hold(a_refId, quest->GetFormID());
+			StartHolds::Still(a_actor);
+			++startHoldsMade;
+			REX::INFO("WorldSync: {:08X} died in player {}'s game, and quest {:08X} ({}) of ours starts here with it alive: held still, its kill waits", a_refId, a_reporter,
+				quest->GetFormID(), quest->formEditorID.c_str() ? quest->formEditorID.c_str() : "");
+			return true;
 		}
 
 		// Moves our copy to where the corpse lies in the reporter's game (a_at: all zero, unknown), unless it is close
@@ -875,6 +926,11 @@ namespace WorldSync
 					REX::INFO("WorldSync: {:08X} died in player {}'s game and is a ghost of ours here (a friend's explosion went off by it): the kill waits for the ghost to come off",
 						a_refId, a_death.reporter);
 				}
+				return false;
+			}
+
+			// A quest of ours that starts as our player comes here needs it alive first.
+			if (HoldForStart(a_refId, actor, a_death.reporter)) {
 				return false;
 			}
 
@@ -3886,6 +3942,43 @@ namespace WorldSync
 			return done;
 		}
 
+		// The ones held for a quest's start (StartHold.h): judged, and let go or killed as it ends.
+		void LookAtStartHolds(Clock::time_point a_now)
+		{
+			const auto since = a_now - std::exchange(startHoldsLooked, a_now);
+			if (startHolds.Empty()) {
+				return;
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto place = player ? player->GetCurrentLocation() : nullptr;
+			for (const auto id : startHolds.Ids()) {
+				const auto       questId = startHolds.QuestOf(id);
+				const auto       quest = RE::TESForm::GetFormByID<RE::TESQuest>(questId);
+				const auto       actor = LoadedActor(id);
+				StartHold::Facts facts{ .here = actor && !actor->IsDisabled() && !actor->IsDead(false), .wanted = quest && dead.Contains(id) && reports.Holds(id) };
+				if (quest) {
+					facts.started = (quest->data.flags & StageLog::QUEST_RUNNING) != 0 || (quest->data.flags & StageLog::QUEST_COMPLETED) != 0 ||
+					                !QuestStageLayout::Done(quest).empty();
+				}
+				facts.taken = facts.here && facts.started && TakenBy(actor, questId);
+				facts.inPlace = StartHolds::StartsAt(questId, place);
+				const auto verdict = startHolds.Judge(id, facts, since);
+				if (verdict == StartHold::Verdict::kHold) {
+					StartHolds::Still(actor);  // a save put it back
+					continue;
+				}
+				StartHolds::PutBack(id);
+				startHoldsStarted += verdict == StartHold::Verdict::kStarted ? 1 : 0;
+				REX::INFO("WorldSync: {:08X} is held still no more ({})", id,
+					verdict == StartHold::Verdict::kStarted    ? std::format("quest {:08X} has it: killed now", questId) :
+					verdict == StartHold::Verdict::kNotStarted ? std::format("quest {:08X} didn't start with it: killed now", questId) :
+																 std::string{ "gone from here, or not to die here" });
+				if (verdict != StartHold::Verdict::kLetGo) {
+					ApplyWaiting(id, true);
+				}
+			}
+		}
+
 		// Every reference something waits for.
 		std::vector<std::uint32_t> WaitingIds()
 		{
@@ -4493,6 +4586,11 @@ namespace WorldSync
 		}
 	}
 
+	void PutBackHeldForStart()
+	{
+		StartHolds::PutBackAll();
+	}
+
 	void PutBackProtections()
 	{
 		MainThread::Assert("WorldSync::PutBackProtections");
@@ -4945,6 +5043,9 @@ namespace WorldSync
 		for (const auto id : plan.others) {
 			ApplyWaiting(id, true);
 		}
+		if (inWorld) {
+			LookAtStartHolds(now);
+		}
 		if (inWorld && anyWaiting) {
 			retryUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
 			retryUsMax = (std::max)(retryUsMax, retryUs);
@@ -5095,7 +5196,9 @@ namespace WorldSync
 		// before it, in the world they name.
 		if (MainThread::IsMain()) {
 			PutBackProtections();
+			PutBackHeldForStart();
 		} else {
+			StartHolds::Forget();
 			(void)protectionLifts.TakeAll();
 		}
 		dead.Reset(Clock::now());
@@ -5111,6 +5214,7 @@ namespace WorldSync
 		essentialHeld.clear();
 		switchOnTried.clear();
 		waitForStartLogged.clear();
+		startHolds.Clear();
 		heardHealth.clear();
 		pendingHealth.clear();
 		friendsBlows.Clear();
@@ -5229,7 +5333,7 @@ namespace WorldSync
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
 			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, farPickupLog.Count(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
-		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
+		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} heldForStart={}/{}/{} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, startHolds.Size(), startHoldsMade, startHoldsStarted, loadApplied, retryUs, retryUsMax,
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
