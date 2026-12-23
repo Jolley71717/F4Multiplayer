@@ -168,8 +168,10 @@ step talking
 need vm pa 'extraPA=false' -- set-up: the friend wears no power armor
 coc host SanctuaryExt
 coc vm DmndDugoutInn01
-until vm dialogue 'dialogueMenu=true' 20
-wait 2
+wait 25 -- he comes over by himself, after 28 s once and not within 42 s another time
+until vm dialogue 'dialogueMenu=true' 12
+dc vm activate 00002EFD -- he has not yet: the friend speaks to him
+wait 3
 enduntil
 need vm dialogue 'dialogueMenu=true' -- set-up: the friend is in a conversation
 dc host console setstage F4MPTestStory 25
