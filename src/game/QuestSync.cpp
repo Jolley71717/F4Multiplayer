@@ -1135,7 +1135,10 @@ namespace QuestSync
 			// A mission's move that waits behind the player's own conversation: they are told what it waits for.
 			if (const auto story = wait == StageLog::Wait::kBusy ? StoryShare::Find(a_quest) : nullptr) {
 				if (const auto stages = waiting.Waiting(a_quest); !stages.empty()) {
-					if (const auto care = StoryRules::CareOf(*story, stages.front()); care && (care->flags & Protocol::StoryStage::kMoves)) {
+					const auto care = StoryRules::CareOf(*story, stages.front());
+					const auto live = liveAt.Find(Key(a_quest, stages.front()));
+					const std::array front{ stages.front() };
+					if (care && (care->flags & Protocol::StoryStage::kMoves) && StoryShare::DoersMoveOf(a_quest, front, live ? live->playerId : 0) == StoryRules::DoersMove::kUnknown) {
 						StoryShare::SayWaits(a_quest, stages.front(), StoryRules::Hold::kTalking);
 					}
 				}
@@ -2569,12 +2572,24 @@ namespace QuestSync
 				return std::nullopt;
 			}
 			const auto care = listed.value_or(Protocol::StoryStage{ .stage = a_stage });
+			std::vector<std::uint16_t> together{ a_startUps };  // set by this one
+			if (std::ranges::find(together, a_stage) == together.end()) {
+				together.push_back(a_stage);
+			}
+			if (!liveAt.Find(key)) {
+				if (const auto doer = StoryShare::LiveBy(id, together)) {
+					liveAt.Came(key, doer, a_now);  // this player joined, or loaded, while its doer's script went on to the move
+				}
+			}
 			const auto live = liveAt.Find(key);
 			const bool liveNow = live != nullptr;  // however long it was held here since
 			const char* name = a_quest->GetFullName();
 			const auto  setNow = [&](bool a_stays) -> std::optional<StageLog::Set> {
 				storyRunsOn[key] = StoryRules::RunsOn(care);
 				storySet[key] = { a_now, liveNow };
+				for (const auto s : together) {
+					StoryShare::OnStageSet(id, s);
+				}
 				// A stage caught up is kept from moving this player whatever the plan says of it. What it sets off is, too, where the
 				// plan does say something: the whole of its script, and as long again for the game to start it.
 				const bool stays = a_stays || (!liveNow && StoryNatives::Watching());
@@ -2602,6 +2617,9 @@ namespace QuestSync
 			const std::uint32_t friendId = live ? live->playerId : 0u;
 			now.nearDoer = now.live && !Party::TeleportingTo(friendId) && NearFriend(friendId);
 			now.callsLeftOut = StoryNatives::Watching();
+			if (now.live && (care.flags & Protocol::StoryStage::kMoves)) {
+				now.doer = StoryShare::DoersMoveOf(id, together, friendId);
+			}
 			if (warnedAt && a_now - *warnedAt < StoryRules::WARNING_COVERS) {
 				now.warned = a_now - *warnedAt;
 			}
@@ -2647,6 +2665,9 @@ namespace QuestSync
 			case StoryRules::Verdict::kWaits:
 				StoryShare::SayWaits(id, a_stage, now.hold);
 				return StageLog::Set::kStartsWait;  // what it starts must not run here before it
+			case StoryRules::Verdict::kDoerWaits:
+				StoryShare::SayDoerWaits(id, a_stage, friendId);
+				return StageLog::Set::kStartsWait;
 			case StoryRules::Verdict::kHostileWaits:
 				{
 					const auto held = hostileWaits.Hold(key, nearby.faction, [&](std::uint32_t a_faction) { return FactionName(a_faction); });
@@ -2662,6 +2683,9 @@ namespace QuestSync
 					return StageLog::Set::kStartsWait;
 				}
 			case StoryRules::Verdict::kSetStaying:
+				if (now.doer == StoryRules::DoersMove::kStayed) {
+					a_note += " (it moved player " + std::to_string(friendId) + " nowhere, so it moves nobody here)";
+				}
 				storyStays.insert(key);
 				return setNow(true);
 			case StoryRules::Verdict::kSet:
@@ -4269,6 +4293,12 @@ namespace QuestSync
 		return waiting.Waiting(a_quest);
 	}
 
+	std::uint32_t LiveDoer(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		const auto live = liveAt.Find(Key(a_quest, a_stage));
+		return live ? live->playerId : 0;
+	}
+
 	void ApplyDone(const Protocol::QuestDone& a_done)
 	{
 		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_done.quest);
@@ -4648,7 +4678,11 @@ namespace QuestSync
 			}
 			// Moments after a friend's stage: its script's doing, or this player's own next step (StageLog::QuickSteps).
 			const bool held = quickSteps.Has(id);
-			fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+			std::vector<StageLog::QuickSteps::Dropped> dropped;
+			fresh = quickSteps.Step(id, std::move(fresh), reaction, now, &dropped);
+			for (const auto& d : dropped) {
+				REX::INFO("QuestSync: not reporting {:08X} stage {}: done here moments after a friend's ({}), and {}", id, d.stage, d.after, StageLog::QuickSteps::Why(d.why));
+			}
 			if (held && !fresh.empty()) {
 				REX::INFO("QuestSync: {:08X} stage {} done here moments after a friend's: no friend has it, so it is this player's own and is reported ({} in all)", id,
 					fresh.front(), fresh.size());
@@ -4742,6 +4776,11 @@ namespace QuestSync
 				auto msg = WithCarried(quest, stage);
 				if (std::ranges::binary_search(early, stage)) {
 					msg.playerId = Protocol::QUEST_STAGE_EARLIER;  // the friends catch up on it: not just done
+				}
+				if (a_inSession && msg.playerId != Protocol::QUEST_STAGE_EARLIER) {
+					if (auto ahead = StoryShare::AheadOf(id, stage)) {
+						outgoing.Add(std::move(*ahead), story, safe, true);
+					}
 				}
 				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a

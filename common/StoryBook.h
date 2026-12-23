@@ -65,6 +65,7 @@ private:
 	{
 		if (a_quest.count == 0) {
 			_quests.clear();  // the picks stay: the same session's quests, should they be shared again
+			_open.clear();
 			_plan = a_quest.plan;
 			_whole = true;
 			return Took::kYes;
@@ -84,6 +85,7 @@ private:
 				return Took::kOrder;  // a second plan for one ask
 			}
 			_quests.clear();
+			_open.clear();
 			_plan = a_quest.plan;
 			_whole = false;
 		}
@@ -113,6 +115,10 @@ public:
 	bool TakesMove(const Protocol::StoryMove& a_move) const
 	{
 		const auto* quest = Find(a_move.quest);
+		if (quest && a_move.IsStage()) {
+			const auto it = std::ranges::find(quest->stages, a_move.stage, &Protocol::StoryStage::stage);
+			return it != quest->stages.end() && (it->flags & Protocol::StoryStage::kMoves) != 0;
+		}
 		return quest && a_move.source != 0 && !quest->TalkOf(a_move.source).stays;
 	}
 
@@ -310,6 +316,7 @@ public:
 	// for half of one, which the next who offered makes anew.
 	void Left(std::uint32_t a_player)
 	{
+		std::erase_if(_open, [&](const Protocol::StoryMove& m) { return m.playerId == a_player; });
 		std::erase(_offers, a_player);
 		if (a_player == _maker) {
 			_maker = 0;
@@ -319,6 +326,25 @@ public:
 		}
 		std::erase_if(_picks, [&](const Protocol::StoryPicks& p) { return p.playerId == a_player && p.fills.empty(); });
 	}
+	// A word on a moving stage (TakesMove said yes): false, it changes nothing and isn't passed on. One whose script goes on is
+	// kept until its doer says what came of it, or leaves, for whoever joins meanwhile. Only the first word counts against a
+	// budget (Opens): the last must reach the others, who wait for it.
+	bool Opens(const Protocol::StoryMove& a_move) const { return a_move.step == Protocol::StoryStep::kRuns; }
+	bool TakeStage(std::uint32_t a_player, const Protocol::StoryMove& a_move)
+	{
+		const auto same = [&](const Protocol::StoryMove& m) { return m.playerId == a_player && m.quest == a_move.quest && m.stage == a_move.stage; };
+		if (!Opens(a_move)) {
+			return std::erase_if(_open, same) != 0;
+		}
+		if (std::ranges::any_of(_open, same) || std::ranges::count(_open, a_player, &Protocol::StoryMove::playerId) >= MAX_OPEN) {
+			return false;
+		}
+		_open.push_back(a_move);
+		_open.back().playerId = a_player;
+		return true;
+	}
+	// The stages whose doers' scripts go on now, for one who joins: told after the plan and before the stages done.
+	const std::vector<Protocol::StoryMove>& Open() const { return _open; }
 
 	const std::vector<Protocol::StoryQuest>& Quests() const { return _quests; }
 
@@ -351,4 +377,7 @@ private:
 	std::vector<Protocol::StoryPicks> _picks;  // by quest, the first set each
 	std::map<std::uint32_t, std::uint64_t> _prints;
 	std::vector<Protocol::StoryAside>      _aside;  // other versions' stages and picks, the oldest first
+	std::vector<Protocol::StoryMove>  _open;
+
+	static constexpr std::ptrdiff_t MAX_OPEN = 32;  // of one player's
 };

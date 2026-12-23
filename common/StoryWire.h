@@ -137,21 +137,27 @@ namespace Protocol
 		kBegun,   // the script made its call: the others are warned
 		kLanded,  // the doer stands where it took them, their cell loaded: the others go there
 		kEnded,   // it took them nowhere (they died, or the game refused it): nobody goes
+		kRuns,    // a stage's only: its script goes on here and hasn't moved its doer yet. The others wait with the stage
 		kCount,
 	};
 
 	// A planned quest's scene or line takes a player somewhere (kReportStoryMove, kStoryMove). playerId is stamped by the
 	// server; serial counts that player's moves. The place is told with kLanded only.
+	// With the quest itself as the source it is about one of its stages, which moves the players by its own script in each
+	// game: kRuns ahead of the stage's report if that script hasn't moved its doer yet, then kBegun or kEnded, never kLanded.
 	struct StoryMove
 	{
 		std::uint32_t playerId = 0;
 		std::uint32_t serial = 0;
 		StoryStep     step = StoryStep::kBegun;
 		std::uint32_t quest = 0;
-		std::uint32_t source = 0;  // the scene or the line
+		std::uint32_t source = 0;  // the scene or the line, or the quest: a stage's
 		std::uint32_t cell = 0;    // an interior's, or 0
 		std::uint32_t worldspace = 0;
 		float         x = 0.0f, y = 0.0f, z = 0.0f;
+		std::uint16_t stage = 0;  // a stage's only
+
+		bool IsStage() const { return source == quest; }
 
 		bool operator==(const StoryMove&) const = default;
 	};
@@ -359,6 +365,7 @@ namespace Protocol
 		w.F32(a_msg.x);
 		w.F32(a_msg.y);
 		w.F32(a_msg.z);
+		w.U16(a_msg.stage);
 		return w.Data();
 	}
 
@@ -378,7 +385,11 @@ namespace Protocol
 		msg.x = r.F32();
 		msg.y = r.F32();
 		msg.z = r.F32();
+		msg.stage = r.U16();
 		if (!r.AtEnd() || step >= static_cast<std::uint8_t>(StoryStep::kCount) || msg.quest == 0 || msg.source == 0 || !std::isfinite(msg.x) || !std::isfinite(msg.y) || !std::isfinite(msg.z)) {
+			return std::nullopt;
+		}
+		if (msg.IsStage() ? msg.step == StoryStep::kLanded : (msg.step == StoryStep::kRuns || msg.stage != 0)) {
 			return std::nullopt;
 		}
 		// Landed somewhere: a cell or a worldspace, and no farther than a map goes.

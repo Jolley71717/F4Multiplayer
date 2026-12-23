@@ -190,6 +190,7 @@ story.wait_memory = Die Mission deiner Freunde geht weiter: du kommst dazu, soba
 story.wait_talking = Die Mission deiner Freunde geht weiter: du kommst dazu, sobald dieses Gespräch vorbei ist
 story.wait_seated = Die Mission deiner Freunde geht weiter: steh auf, um dazuzukommen, sonst nimmt sie dich in 30 s mit
 story.wait_menu = Die Mission deiner Freunde geht weiter: schließe das Menü, um dazuzukommen
+story.wait_doer = Die Mission deiner Freunde geht weiter, sobald {player} weitermacht: dann kommst du mit
 story.unread = Quests, die sich nicht ganz lesen ließen: {n}. Ihre Ortswechsel und Bildeffekte werden beim Nachholen ausgelassen
 story.host_shares = Mit deinen Freunden geteilte Storys von Quest-Mods: {n}
 story.shares = Storys von Quest-Mods, die du mit dem Host teilst: {n}

@@ -207,6 +207,7 @@ story.wait_memory = フレンドのミッションが進んでいます：記憶
 story.wait_talking = フレンドのミッションが進んでいます：この会話が終わると合流します
 story.wait_seated = フレンドのミッションが進んでいます：立ち上がると合流します。30秒後には自動で同行します
 story.wait_menu = フレンドのミッションが進んでいます：メニューを閉じると合流します
+story.wait_doer = フレンドのミッションは{player}が進むと続きます：そのとき一緒に移動します
 story.unread = 完全には読み取れなかったクエスト：{n}。追いつく間、その移動と画面効果は省かれます
 story.host_shares = フレンドと共有するクエストMODのストーリー：{n}
 story.shares = ホストと共有するクエストMODのストーリー：{n}

@@ -2478,6 +2478,10 @@ void Server::Run()
 				send(a_player.key, Protocol::Encode(picks, Protocol::MessageType::kStoryPicks), true);
 			}
 		}
+		// ... and the stages the doers' scripts haven't moved them for yet: this player waits with those as the others do.
+		for (const auto& open : stories.Open()) {
+			send(a_player.key, Protocol::Encode(open, Protocol::MessageType::kStoryMove), true);
+		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
 
 		for (auto& [key, other] : players) {
@@ -6314,11 +6318,15 @@ void Server::Run()
 			refusedOnce(a_player, "story move (its landing isn't where they are)", std::format("{:08X} of {:08X}: cell {:08X}, worldspace {:08X}", move->source, move->quest, move->cell, move->worldspace));
 			return;
 		}
-		if (!a_player.local && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
+		// The end of a wait goes through whatever the budget says: the others would wait for good.
+		if (!a_player.local && !(move->IsStage() && !stories.Opens(*move)) && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
 			refusedOnce(a_player, "story moves past their budget", std::format("{:08X} of {:08X} (and any more until it refills)", move->source, move->quest));
 			return;
 		}
 		move->playerId = a_player.id;
+		if (move->IsStage() && !stories.TakeStage(a_player.id, *move)) {
+			return;
+		}
 		broadcast(Protocol::Encode(*move, Protocol::MessageType::kStoryMove), true, a_player.key);
 	};
 
