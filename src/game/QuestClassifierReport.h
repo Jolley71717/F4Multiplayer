@@ -7,10 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 // What the quest classifier's shadow mode (QuestClassifierGame.h) writes to the log, kept free of the game so it is
@@ -37,7 +40,7 @@ namespace QuestClassifierReport
 		if (a_verdict.hostileChain) {
 			std::string rows;
 			for (const auto& row : a_verdict.hostile) {
-				rows += (rows.empty() ? ": " : ", ") + QuestClassifier::RowText(row);
+				rows += (rows.empty() ? ": " : ", ") + QuestClassifier::RowText(row) + (row.sure ? "" : " maybe");
 			}
 			parts.push_back(std::format("hostile ({}){}", *a_verdict.hostileChain, rows.empty() ? std::string{ ": no faction named" } : rows));
 		}
@@ -64,6 +67,7 @@ namespace QuestClassifierReport
 		int                             wait = 0;
 		std::set<std::tuple<Form, int>> hostile;
 		bool                            unknown = false;
+		std::set<std::tuple<Form, int>> sure;  // of the hostile rows, those every run of the stage makes
 	};
 
 	inline std::string Where(Form a_quest, int a_stage) { return std::format("{:02X} {:06X} stage {}", a_quest >> 24, a_quest & 0xFFFFFF, a_stage); }
@@ -75,6 +79,7 @@ namespace QuestClassifierReport
 		std::size_t              movesBoth = 0, movesDerivedOnly = 0, movesHandOnly = 0;
 		std::size_t              waitsSame = 0, waitsDiffer = 0;  // of the stages with a RULES row or a derived wait
 		std::size_t              hostileBoth = 0, hostileDerivedOnly = 0, hostileHandOnly = 0;
+		std::size_t              sureBoth = 0, sureDerivedOnly = 0;  // of the hostile rows, those every run makes
 		std::vector<std::string> differences;
 	};
 
@@ -118,8 +123,10 @@ namespace QuestClassifierReport
 		for (const auto& row : a_judged.hostile) {
 			if (hand.contains(row)) {
 				++a_against.hostileBoth;
+				a_against.sureBoth += a_judged.sure.contains(row);
 			} else {
 				++a_against.hostileDerivedOnly;
+				a_against.sureDerivedOnly += a_judged.sure.contains(row);
 				a_against.differences.push_back(std::format("{}: hostile {:08X} derived only", where, std::get<0>(row)));
 			}
 		}
@@ -129,6 +136,70 @@ namespace QuestClassifierReport
 				a_against.differences.push_back(std::format("{}: hostile {:08X} by hand only", where, std::get<0>(row)));
 			}
 		}
+	}
+
+	// How the masters' stages that dialogue sets (SceneClassifier) stand against the hand rows: what the rows already do
+	// with them. A stage reached by talking with no row is shared as any stage is (a friend's stage set here as it
+	// comes); one with a row is handled by it (kMoves' offer, kEach's owner, kPays and kFree's price, kDebug's quickstart).
+	struct TalkAgainst
+	{
+		std::size_t                        stages = 0, talk = 0, watched = 0;  // reached by dialogue; talk-advance, watched-advance
+		std::size_t                        withRow = 0;                         // of them, with a RULES row
+		std::map<std::string, std::size_t> byFlag;                              // those rows, by flag
+		std::vector<std::string>           rows;                                // "<where>: talk-advance, kEach"
+	};
+
+	inline std::string FlagNames(std::uint8_t a_flags)
+	{
+		std::string names;
+		const std::pair<std::uint8_t, std::string_view> flags[] = { { StageRules::kMoves, "kMoves" }, { StageRules::kPays, "kPays" }, { StageRules::kFree, "kFree" },
+			{ StageRules::kDebug, "kDebug" }, { StageRules::kEach, "kEach" } };
+		for (const auto& [bit, name] : flags) {
+			if (a_flags & bit) {
+				names += (names.empty() ? "" : "|") + std::string{ name };
+			}
+		}
+		return names.empty() ? "a wait" : names;
+	}
+
+	// a master's stage (as Judged's quest: StageRules::File << 24 | local ID) that dialogue sets, by a_talk (true:
+	// talk-advance, false: watched-advance)
+	inline void AddTalk(TalkAgainst& a_against, Form a_quest, int a_stage, bool a_talk)
+	{
+		const auto file = static_cast<std::uint8_t>(a_quest >> 24);
+		if (file > 3) {
+			return;
+		}
+		++a_against.stages;
+		++(a_talk ? a_against.talk : a_against.watched);
+		const auto* rule = StageRules::Find(static_cast<StageRules::File>(file), a_quest & 0xFFFFFF, static_cast<std::uint16_t>(a_stage));
+		if (!rule) {
+			return;
+		}
+		++a_against.withRow;
+		const auto names = FlagNames(rule->flags);
+		++a_against.byFlag[names];
+		a_against.rows.push_back(std::format("{}: {}, {}", Where(a_quest, a_stage), a_talk ? "talk-advance" : "watched-advance", names));
+	}
+
+	inline std::string TalkSummary(const TalkAgainst& a, std::size_t a_shown = 0)
+	{
+		auto line = std::format("{} stages reached by dialogue (talk-advance {}, watched-advance {}); {} with a hand row", a.stages, a.talk, a.watched, a.withRow);
+		std::string flags;
+		for (const auto& [name, count] : a.byFlag) {
+			flags += std::format("{}{} {}", flags.empty() ? "" : ", ", name, count);
+		}
+		if (!flags.empty()) {
+			line += " (" + flags + ")";
+		}
+		const auto shown = std::min(a_shown, a.rows.size());
+		for (std::size_t k = 0; k < shown; ++k) {
+			line += (k == 0 ? ": " : " | ") + a.rows[k];
+		}
+		if (shown < a.rows.size() && shown > 0) {
+			line += std::format(" | and {} more", a.rows.size() - shown);
+		}
+		return line;
 	}
 
 	inline Against Compare(const std::vector<Judged>& a_judged)
@@ -143,8 +214,8 @@ namespace QuestClassifierReport
 	// The counts in one line, and the first a_shown differences after them.
 	inline std::string Summary(const Against& a, std::size_t a_shown = 0)
 	{
-		auto line = std::format("{} stages, {} unknown; kMoves {} both, {} derived only, {} hand only; waits {} same, {} differ; HOSTILE rows {} both, {} derived only, {} hand only",
-			a.stages, a.unknown, a.movesBoth, a.movesDerivedOnly, a.movesHandOnly, a.waitsSame, a.waitsDiffer, a.hostileBoth, a.hostileDerivedOnly, a.hostileHandOnly);
+		auto line = std::format("{} stages, {} unknown; kMoves {} both, {} derived only, {} hand only; waits {} same, {} differ; HOSTILE rows {} both, {} derived only, {} hand only (of them made by every run: {} both, {} derived only)",
+			a.stages, a.unknown, a.movesBoth, a.movesDerivedOnly, a.movesHandOnly, a.waitsSame, a.waitsDiffer, a.hostileBoth, a.hostileDerivedOnly, a.hostileHandOnly, a.sureBoth, a.sureDerivedOnly);
 		const auto shown = std::min(a_shown, a.differences.size());
 		for (std::size_t k = 0; k < shown; ++k) {
 			line += (k == 0 ? "; differences: " : " | ") + a.differences[k];

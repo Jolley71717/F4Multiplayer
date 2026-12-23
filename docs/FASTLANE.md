@@ -55,6 +55,7 @@ project's own.
 |---|---|
 | `title <text>` | the scenario's name. Before the first step |
 | `server <args...>` | more arguments for the server. Before the first step |
+| `host game` | the game hosts, for what only a host's game does (its own server, joins by address on), and the bots join it. The lane's own server stays idle. Before the first step |
 | `step <name>` | starts a step. A FAIL that makes the rest meaningless (a `wait until` that never came, a refused press) stops only that step |
 | `need game` | the rest of the step needs the game. Without one it is one SKIP |
 | `bot <name> [--flag value ...]` | starts F4MPBot as `<name>`. The runner gives `--server`, `--name`, `--content-hash`, `--seconds 300` and the game's place unless the line names them. Starting a name again restarts it |
@@ -125,6 +126,9 @@ anywhere plays where the game stands.
 | `friend-effects` | a friend's bleed takes an enemy's health once and their Cryolator freezes it once, on a raider your game runs, and with friendly fire off neither reaches you, by a shot or a swing | on level ground with nobody hostile about, unhurt |
 | `stimpak-rads` | a Stimpak heals and leaves the radiation while a friend is in the session (GitHub #1073), after RadAway has taken the same radiation off | anywhere in a save, unhurt |
 | `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
+| `vault88` | the host's game shares Vault 88's quests with the setting on for the run: the plan is made and sent, and a friend's stage of the first quest starts it here |
+| `storymoves` | a mission's moves bring the player along: near, sitting, and a scene's own move. Needs the test plugin (tools/rig/testmod) |
+| `questclassifier` | the quest classifier's shadow mode reads the game's own quest data, finds the moves and hostile factions the hand tables know, and applies nothing ([QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md)). Set `bQuestClassifierShadow = true` before the game starts | anywhere in a save, or the console's `coc` |
 
 ## Follow-ups
 

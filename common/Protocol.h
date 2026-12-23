@@ -214,6 +214,8 @@ namespace Protocol
 	// Activation::part, on the wire for that want alone). What a machine moved goes as a sum, never numbered
 	// (kReportMachineMoves 219, MachineMoves), and every game is told what the piece holds after it (kBuiltContents 220,
 	// BuiltContents). The session file has those pieces' contents (layout 50).
+	// 0.35.0: the stories of quest mods (common/StoryWire.h): the host's plan of them (221, 222) and a move one of their
+	// scenes or lines makes (223, 224). New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -372,7 +374,9 @@ namespace Protocol
 	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
 	//   217, 218  the animation a built machine was last given (kReportBuiltAnims, kBuiltAnims)
 	//   219, 220  what machines moved, and what a built piece holds since (kReportMachineMoves, kBuiltContents)
-	//   221-230   other open pull requests: the stories of quest mods and their picks, the vertibird ride
+	//   221-224   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
+	//   225-228   the picks of such quests, and who makes the plan where no game hosts (a later change)
+	//   229, 230  the vertibird ride
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
 	//   232       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
@@ -458,6 +462,8 @@ namespace Protocol
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
+		kReportStoryPlan = 221,   // the host's game: one quest of the plan of the quest mods' stories it shares (StoryQuest, common/StoryWire.h; 0.35.0)
+		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 
 		// server -> client
@@ -551,6 +557,8 @@ namespace Protocol
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 		kPlayerLoading = 208,     // another player's game starts a load (Loading, with the server's id): its NPCs' copies are held still, its stand-in goes (0.33.0)
 		kFrameKit = 216,          // the pieces on a frame another game made and shares as a spawn (FrameKit, with its owner), for our copy to show (0.33.0)
+		kStoryPlan = 222,         // one quest of the host's plan (StoryQuest; 0.35.0)
+		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 	};
 
 	enum StateFlags : std::uint8_t

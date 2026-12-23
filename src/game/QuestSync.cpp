@@ -33,6 +33,7 @@
 #include "game/Papyrus.h"
 #include "game/Party.h"
 #include "game/Puppets.h"
+#include "game/QuestChildren.h"
 #include "game/QuestFilter.h"
 #include "game/QuestRewards.h"
 #include "game/QuestStageLayout.h"
@@ -48,6 +49,10 @@
 #include "game/StageRules.h"
 #include "game/StageTargets.h"
 #include "game/Story.h"
+#include "game/StoryNatives.h"
+#include "game/StoryRules.h"
+#include "game/StoryRuns.h"
+#include "game/StoryShare.h"
 #include "game/TalkFight.h"
 #include "game/WorkshopObjectives.h"
 #include "game/WorldSync.h"
@@ -117,7 +122,8 @@ namespace QuestSync
 		// (IsCompanion), shared as side quests.
 		bool Watched(const RE::TESQuest* a_quest)
 		{
-			return QuestFilter::Watched(Filed(a_quest)) || RadiantSync::ShareOf(a_quest) == RadiantRules::Share::kShared || IsSafe(a_quest) || IsCompanion(a_quest);
+			return QuestFilter::Watched(Filed(a_quest)) || RadiantSync::ShareOf(a_quest) == RadiantRules::Share::kShared || IsSafe(a_quest) || IsCompanion(a_quest) ||
+			       StoryShare::Shares(a_quest->GetFormID());  // a quest mod's story, by the host's plan
 		}
 
 		bool ChainStarted(const RE::TESQuest* a_quest);
@@ -215,12 +221,7 @@ namespace QuestSync
 		std::deque<Baselined>                            baseline;
 		bool                                             baselineQueued = false;
 		std::uint32_t                                    baselined = 0;  // reported of it
-		struct Live
-		{
-			Clock::time_point at;
-			std::uint32_t     playerId;  // who did it (0: not known)
-		};
-		std::unordered_map<std::uint64_t, Live>          liveAt;  // friends' stages that came live (quest << 16 | stage)
+		StoryRules::LiveStages                           liveAt;  // friends' stages that came live (quest << 16 | stage)
 		std::unordered_set<std::uint64_t>                cameLive;  // ... ever since the last load, for the achievements (liveAt forgets them after LIVE_FOR; a stage that waited longer, or came again after a reconnect, still happened live)
 		// A stage set here took the player's controls away (StageRules::LOCKS), and the stage that gives
 		// them back is still to come. How long that has taken is the queue's (Queue::Lock).
@@ -486,12 +487,12 @@ namespace QuestSync
 				a_now, [&](std::uint64_t a_key) { return waiting.Contains(questOf(a_key), stageOf(a_key)); }, FriendAt,
 				[&](std::uint64_t a_key, std::uint32_t a_playerId) {
 					if (MovesPlayer(questOf(a_key), stageOf(a_key))) {
-						liveAt[a_key] = Live{ a_now, a_playerId };
+						liveAt.Came(a_key, a_playerId, a_now);
 					}
 				},
 				[&](std::uint64_t a_key, std::uint32_t a_playerId) {
 					if (MovesPlayer(questOf(a_key), stageOf(a_key))) {
-						liveAt[a_key] = Live{ a_now - LIVE_FOR, a_playerId };  // as old as one caught up, from this poll on
+						liveAt.Came(a_key, a_playerId, a_now - LIVE_FOR);  // as old as one caught up, from this poll on
 						REX::INFO("QuestSync: {:08X} stage {} moves the player and still waits here, but player {} has {}: no offer to follow them", questOf(a_key), stageOf(a_key),
 							a_playerId, RemotePlayers::Has(a_playerId) ? "gone on from where it took them" : "left the session");
 					}
@@ -560,7 +561,7 @@ namespace QuestSync
 			bool          actor = false;  // ActorNear's: the stage's own actors, not a faction's people
 			[[nodiscard]] bool Near() const { return count > 0; }
 		};
-		FactionNearby FactionNear(std::span<const StageRules::Hostile> a_rows)
+		FactionNearby FactionsNear(std::span<RE::TESFaction* const> a_factions)
 		{
 			FactionNearby result;
 			const auto    player = RE::PlayerCharacter::GetSingleton();
@@ -569,8 +570,7 @@ namespace QuestSync
 				return result;
 			}
 			const auto& me = player->data.location;
-			for (const auto& row : a_rows) {
-				const auto faction = FactionOf(row);
+			for (const auto faction : a_factions) {
 				if (!faction) {
 					continue;
 				}
@@ -595,6 +595,15 @@ namespace QuestSync
 				}
 			}
 			return result;
+		}
+
+		FactionNearby FactionNear(std::span<const StageRules::Hostile> a_rows)
+		{
+			std::vector<RE::TESFaction*> factions;
+			for (const auto& row : a_rows) {
+				factions.push_back(FactionOf(row));
+			}
+			return FactionsNear(factions);
 		}
 
 		// The NPC_ a leveled actor was placed as (its ExtraLeveledCreature's original), 0 for one that isn't leveled: its own
@@ -941,7 +950,7 @@ namespace QuestSync
 		// those only with the story.
 		bool IsStory(const RE::TESQuest* a_quest)
 		{
-			return IsFinale(a_quest) || IsDialogue(a_quest) || Story::IsStoryType(a_quest->data.questType) || IsSafe(a_quest);
+			return IsFinale(a_quest) || IsDialogue(a_quest) || Story::IsStoryType(a_quest->data.questType) || IsSafe(a_quest) || StoryShare::Shares(a_quest->GetFormID());
 		}
 
 		// A side quest the story manager starts with targets each game picks itself (QuestFilter::PER_GAME: the add-ons'
@@ -985,12 +994,13 @@ namespace QuestSync
 		constexpr int EVENT_START_POLLS = 20;
 
 		// Quests a session can share: the shared types, the factions' finales and the dialogue quests of the
-		// game's own files. Quests from other mods are never shared (see Official.h).
+		// game's own files. Quests from other mods are never shared (see Official.h), but for the stories of the host's plan
+		// (StoryShare, bShareModQuests), which never holds one that is shared without it.
 		// The radiants aren't: one is shared by its run, not by its quest (RadiantSync), and nor are the side quests each
 		// game fills its own way (PerGame).
 		bool Shareable(const RE::TESQuest* a_quest)
 		{
-			return Official::IsOfficialForm(a_quest) && Watched(a_quest) && !RadiantSync::IsRadiant(a_quest) && !PerGame(a_quest);
+			return (Official::IsOfficialForm(a_quest) && Watched(a_quest) && !RadiantSync::IsRadiant(a_quest) && !PerGame(a_quest)) || StoryShare::Shares(a_quest->GetFormID());
 		}
 
 		// Quests this session shares now: the story's only if the host chose a shared story, the safe ones only if they chose
@@ -1108,7 +1118,8 @@ namespace QuestSync
 			here.opening = Story::InOpening();
 			here.running = (quest->data.flags & QUEST_RUNNING) != 0;
 			here.started = SessionStarted(quest);
-			here.busy = busy && a_quest != throughTalk;  // a friend fights the people of this quest's talk (TalkFight)
+			// a friend fights the people of this quest's talk (TalkFight), or it is a story's and the player's scene stands still
+			here.busy = busy && a_quest != throughTalk && !StoryShare::GoesPastScene(a_quest);
 			here.inSession = inSession && Shared(quest);
 			here.ranBefore = !here.running && RanBefore(quest);
 			here.startedHere = startedHere.contains(a_quest) || RadiantSync::Shares(a_quest) || EncounterRuns::Shares(a_quest);  // a shared run: started here for the session
@@ -1121,6 +1132,17 @@ namespace QuestSync
 			// A moment's wait for the script is no news to the player.
 			if (wait != StageLog::Wait::kScript && (wait != StageLog::Wait::kBusy || !here.running || !(here.started || here.startedHere))) {
 				waited.insert(a_quest);
+			}
+			// A mission's move that waits behind the player's own conversation: they are told what it waits for.
+			if (const auto story = wait == StageLog::Wait::kBusy ? StoryShare::Find(a_quest) : nullptr) {
+				if (const auto stages = waiting.Waiting(a_quest); !stages.empty()) {
+					const auto care = StoryRules::CareOf(*story, stages.front());
+					const auto live = liveAt.Find(Key(a_quest, stages.front()));
+					const std::array front{ stages.front() };
+					if (care && (care->flags & Protocol::StoryStage::kMoves) && StoryShare::DoersMoveOf(a_quest, front, live ? live->playerId : 0) == StoryRules::DoersMove::kUnknown) {
+						StoryShare::SayWaits(a_quest, stages.front(), StoryRules::Hold::kTalking);
+					}
+				}
 			}
 			if (wait != StageLog::Wait::kLoading && waitLogged[a_quest] != wait) {
 				waitLogged[a_quest] = wait;
@@ -1202,7 +1224,8 @@ namespace QuestSync
 			if (hold && QuestStageLayout::IsStageDone(quest, hold->takes)) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
-			if (Unordered(quest) || WentBack(quest, a_stage) || OpenGoal(quest, a_stage)) {
+			const auto story = StoryShare::Find(a_quest);
+			if (Unordered(quest) || WentBack(quest, a_stage) || OpenGoal(quest, a_stage) || (story && (story->flags & Protocol::StoryQuest::kAnyOrder))) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
 			return a_stage <= quest->currentStage || QuestStageLayout::IsStageDone(quest, a_stage);
@@ -1506,8 +1529,8 @@ namespace QuestSync
 			}
 			const auto id = a_quest->GetFormID();
 			const auto key = Key(id, a_stage);
-			if (const auto live = liveAt.find(key); live != liveAt.end() && !ownFriends.contains(key)) {
-				ownFriends[key] = live->second.playerId;
+			if (const auto live = liveAt.Find(key); live && !ownFriends.contains(key)) {
+				ownFriends[key] = live->playerId;
 			}
 			const auto known = ownFriends.find(key);
 			const auto friendId = known != ownFriends.end() ? known->second : 0u;
@@ -2522,13 +2545,168 @@ namespace QuestSync
 			}
 		}
 
-		// Whether a scene of this quest plays here now: BGSScene::SetSceneActive (+6376D0, ID 2206845) sets bit 0 of its flags at
-		// +28 as it begins and clears it as it ends.
-		bool PlaysScene(const RE::TESQuest* a_quest)
+		// How long the script of a plan's stage runs on (StoryRules::RunsOn), from its judging to its hold; and the stages set
+		// with the calls that move or bind the player left out.
+		std::map<std::uint64_t, Clock::duration> storyRunsOn;
+		std::set<std::uint64_t>                  storyStays;
+		// ... and the hung scene the player leaves as the stage is set with its move
+		std::map<std::uint64_t, StoryShare::LeftScene> storyLeaves;
+		struct StorySet
 		{
-			static_assert(offsetof(RE::BGSScene, niFlags) == 0x28);
-			return std::ranges::any_of(a_quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && (a_scene->niFlags.flags & 1) != 0; });
+			Clock::time_point at{};
+			bool              live = false;
+		};
+		std::map<std::uint64_t, StorySet> storySet;     // a plan's stages set here, whose scripts may still run (Game::Runs)
+		StoryRules::Turns                 turns;        // the stages that move the players, in the order they came
+		StoryRules::Unread                unread;       // the quests of this catch-up the player is told of (story.unread)
+		constexpr auto                    LIVE_SCRIPT = 15s;  // a live stage's next one was set by its doer in their own time
+
+		// A friend's stage of a quest mod's story, by the host's plan (StoryRules::Judge): none when it is to be set now, as any
+		// stage is; else what becomes of it. A move is never skipped: warned of, and waited with until nothing is in the way.
+		std::optional<StageLog::Set> JudgeStory(RE::TESQuest* a_quest, std::uint16_t a_stage, const std::vector<std::uint16_t>& a_startUps, bool a_judged, Clock::time_point a_now, std::string& a_note)
+		{
+			const auto id = a_quest->GetFormID();
+			const auto key = Key(id, a_stage);
+			const auto story = StoryShare::Find(id);
+			if (!story) {
+				return std::nullopt;
+			}
+			const auto care = StoryRules::CareOf(*story, a_stage, a_startUps).value_or(Protocol::StoryStage{ .stage = a_stage });
+			std::vector<std::uint16_t> together{ a_startUps };  // set by this one
+			if (std::ranges::find(together, a_stage) == together.end()) {
+				together.push_back(a_stage);
+			}
+			if (!liveAt.Find(key)) {
+				if (const auto doer = StoryShare::LiveBy(id, together)) {
+					liveAt.Came(key, doer, a_now);  // this player joined, or loaded, while its doer's script went on to the move
+				}
+			}
+			const auto live = liveAt.Find(key);
+			const bool liveNow = live != nullptr;  // however long it was held here since
+			const char* name = a_quest->GetFullName();
+			const auto  setNow = [&](bool a_stays) -> std::optional<StageLog::Set> {
+				storyRunsOn[key] = StoryRules::RunsOn(care);
+				storySet[key] = { a_now, liveNow };
+				for (const auto s : together) {
+					StoryShare::OnStageSet(id, s);
+				}
+				// A stage caught up is kept from moving this player whatever the plan says of it. What it sets off is, too, where the
+				// plan does say something: the whole of its script, and as long again for the game to start it.
+				const bool stays = a_stays || (!liveNow && StoryNatives::Watching());
+				const auto lasts = a_stays ? StoryRules::RunsOn(care) + StoryRuns::SETS_OFF : Clock::duration{};
+				StoryNatives::SetHere(a_quest, a_stage, stays, (care.flags & Protocol::StoryStage::kMoves) != 0, lasts);
+				for (const auto s : a_startUps) {
+					StoryNatives::SetHere(a_quest, s, stays, (care.flags & Protocol::StoryStage::kMoves) != 0, lasts);
+				}
+				if (a_stays) {
+					a_note += " (its calls that move the player or take their controls or screen left out)";
+				}
+				if (care.flags & Protocol::StoryStage::kUnreadable) {
+					a_note += " (the host's game couldn't read all it does)";
+					if (a_stays) {
+						unread.Add(id, a_now);
+					}
+				}
+				return std::nullopt;
+			};
+			if (a_judged) {  // the game's own start began its quest for it at the last poll
+				return setNow(storyStays.erase(key) > 0);
+			}
+			StoryRules::Situation now;
+			now.live = liveNow;
+			const std::uint32_t friendId = live ? live->playerId : 0u;
+			now.nearDoer = now.live && !Party::TeleportingTo(friendId) && NearFriend(friendId);
+			now.callsLeftOut = StoryNatives::Watching();
+			if (now.live && (care.flags & Protocol::StoryStage::kMoves)) {
+				now.doer = StoryShare::DoersMoveOf(id, together, friendId);
+			}
+			if (warnedAt && a_now - *warnedAt < StoryRules::WARNING_COVERS) {
+				now.warned = a_now - *warnedAt;
+			}
+			if (care.flags & (Protocol::StoryStage::kMoves | Protocol::StoryStage::kTakes)) {
+				now.hold = StoryShare::HoldNow(id);
+			}
+			FactionNearby nearby;
+			if ((care.flags & Protocol::StoryStage::kHostile) && !now.nearDoer) {
+				std::vector<RE::TESFaction*> factions;
+				const auto                   player = RE::TESForm::GetFormByID<RE::TESFaction>(PLAYER_FACTION);
+				for (const auto f : care.factions) {
+					const auto faction = f ? RE::TESForm::GetFormByID<RE::TESFaction>(f) : nullptr;
+					if (faction && player && !(EnemyIn(faction, player) && EnemyIn(player, faction))) {  // an enemy already holds nothing
+						factions.push_back(faction);
+					}
+				}
+				nearby = FactionsNear(factions);
+				now.factionNear = nearby.Near();
+			}
+			const auto turned = turns.Judge(key, care, now, a_now);
+			const auto verdict = turned.verdict;
+			if (verdict != StoryRules::Verdict::kHostileWaits) {
+				if (const auto held = hostileWaits.End(key)) {
+					++hostileHeld;
+					a_note += std::format(" (after {} s of play waiting for {:08X} to be out of sight)", std::chrono::duration_cast<std::chrono::seconds>(held->played).count(), held->faction);
+				}
+			}
+			storyLeaves.erase(key);
+			if (turned.turnWaits) {
+				return StageLog::Set::kStartsWait;
+			}
+			if (turned.leaves) {
+				if (const auto left = StoryShare::HungSceneFor(id)) {
+					storyLeaves[key] = *left;
+				}
+			}
+			switch (verdict) {
+			case StoryRules::Verdict::kOwn:
+				++skipped;
+				REX::INFO("QuestSync: not setting {:08X} '{}' stage {}: a rules file says each player makes that choice in their own game", id, name ? name : "", a_stage);
+				return StageLog::Set::kSkipped;
+			case StoryRules::Verdict::kMark:
+				if (!MarkFriendsStage(a_quest, a_stage)) {
+					return StageLog::Set::kSkipped;
+				}
+				REX::INFO("QuestSync: {:08X} '{}' stage {} marked done without its script: a rules file says only the player who does it has it", id, name ? name : "", a_stage);
+				return StageLog::Set::kSet;
+			case StoryRules::Verdict::kWarn:
+				warnedAt = a_now;
+				Hud::Notify(Text::Format("story.warn", { { "quest", ShownName(a_quest, name) }, { "n", std::chrono::duration_cast<std::chrono::seconds>(StoryRules::WarningFor(care, now.nearDoer)).count() } }));
+				REX::INFO("QuestSync: {:08X} '{}' stage {} moves the players: warned, {} beside the one who did it", id, name ? name : "", a_stage, now.nearDoer ? "" : "not");
+				return StageLog::Set::kStartsWait;
+			case StoryRules::Verdict::kWaits:
+				StoryShare::SayWaits(id, a_stage, now.hold);
+				return StageLog::Set::kStartsWait;  // what it starts must not run here before it
+			case StoryRules::Verdict::kDoerWaits:
+				StoryShare::SayDoerWaits(id, a_stage, friendId);
+				return StageLog::Set::kStartsWait;
+			case StoryRules::Verdict::kHostileWaits:
+				{
+					const auto held = hostileWaits.Hold(key, nearby.faction, [&](std::uint32_t a_faction) { return FactionName(a_faction); });
+					if (held.logDue) {
+						REX::INFO("QuestSync: {:08X} '{}' stage {} turns {:08X} on the player, and {} of them near; waiting until none is ({} s of play so far)", id, name ? name : "", a_stage,
+							nearby.faction, nearby.count, std::chrono::duration_cast<std::chrono::seconds>(held.played).count());
+					}
+					if (held.noticeDue) {
+						const auto factionName = FactionName(nearby.faction);
+						Hud::Notify(factionName.empty() ? Text::Format("quest.hostile_waiting_quest", { { "quest", ShownName(a_quest, name) } }) :
+						                                  Text::Format("quest.hostile_waiting", { { "quest", ShownName(a_quest, name) }, { "faction", factionName } }));
+					}
+					return StageLog::Set::kStartsWait;
+				}
+			case StoryRules::Verdict::kSetStaying:
+				if (now.doer == StoryRules::DoersMove::kStayed) {
+					a_note += " (it moved player " + std::to_string(friendId) + " nowhere, so it moves nobody here)";
+				}
+				storyStays.insert(key);
+				return setNow(true);
+			case StoryRules::Verdict::kSet:
+				break;
+			}
+			return setNow(false);
 		}
+
+		// Whether a scene of this quest plays here now. No while the game loads or frees them: it is asked at each poll for as long
+		// as a friend's stage counts as just set, and one that plays is seen at the next.
+		bool PlaysScene(RE::TESQuest* a_quest) { return !QuestChildren::Held{ a_quest }.ScenesPlaying().empty(); }
 
 		// ---- a friend fights the people our player is talking to (TalkFight.h) ----
 
@@ -2726,10 +2904,17 @@ namespace QuestSync
 				return StageLog::Set::kQuestWaits;
 			}
 
+			// A quest mod's story (StoryShare: never one with hand rows) goes by the host's plan: warned, held, marked or left
+			// out here, or set below as any stage.
+			std::string storyNote;
+			if (const auto held = file ? std::nullopt : JudgeStory(quest, a_stage, wasStopped ? QuestStageLayout::StartUps(quest) : std::vector<std::uint16_t>{}, startedForIt, a_now, storyNote)) {
+				return *held;
+			}
+
 			StageRules::Situation now;
 			now.sharedStory = Story::Shared();
-			const auto live = liveAt.find(Key(a_quest, a_stage));
-			now.live = live != liveAt.end() && a_now - live->second.at < LIVE_FOR;
+			const auto live = liveAt.Find(Key(a_quest, a_stage));
+			now.live = live && a_now - live->at < LIVE_FOR;
 			const bool unlocking = Unlocking(a_quest);
 			now.held = combatHold && !unlocking;
 			if (lock) {
@@ -2746,7 +2931,7 @@ namespace QuestSync
 			}
 			// The follow offer: made once while the stage is live, open for OFFER_FOR, for the friend who did it.
 			const auto offer = offers.find(Key(a_quest, a_stage));
-			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live != liveAt.end() ? live->second.playerId : doers.Of(Key(a_quest, a_stage));
+			const std::uint32_t friendId = offer != offers.end() ? offer->second.playerId : live ? live->playerId : doers.Of(Key(a_quest, a_stage));
 			// A teleport to that friend still on its way (their cell loading): not beside them until it lands (its cell's load
 			// can put the player there a frame before), and the offer's time stands still meanwhile.
 			const bool teleporting = friendId != 0 && Party::TeleportingTo(friendId);
@@ -3232,8 +3417,8 @@ namespace QuestSync
 				} else {
 					setCarried();
 				}
-				REX::INFO("QuestSync: set {:08X} '{}' stage {} (was {}){}{}{}{}{}", a_quest, name ? name : "", a_stage, quest->currentStage, liveHere ? "" : " (catching up)",
-					starting ? " (starting the quest here for the session)" : "", ranByStart ? " (by the quest's start)" : "", followed, hostileNote);
+				REX::INFO("QuestSync: set {:08X} '{}' stage {} (was {}){}{}{}{}{}{}", a_quest, name ? name : "", a_stage, quest->currentStage, liveHere ? "" : " (catching up)",
+					starting ? " (starting the quest here for the session)" : "", ranByStart ? " (by the quest's start)" : "", followed, hostileNote, storyNote);
 			}
 			talkFight.Set(a_quest, throughTalk, a_stage, a_now);
 			carriedValues.erase(Key(a_quest, a_stage));
@@ -3244,6 +3429,13 @@ namespace QuestSync
 				startedHere.insert(a_quest);
 				catchingUp.insert(a_quest);
 				startHolds[Key(a_quest, a_stage)] = StageRules::Hold(rule);
+			}
+			if (const auto runsOn = storyRunsOn.extract(Key(a_quest, a_stage))) {
+				startHolds[Key(a_quest, a_stage)] = runsOn.mapped();  // ours by the plan, the start-up stages' with it
+			}
+			storyStays.erase(Key(a_quest, a_stage));
+			if (const auto left = storyLeaves.extract(Key(a_quest, a_stage))) {
+				StoryShare::LeaveScene(left.mapped());
 			}
 			if (lock) {
 				locked = Locked{ a_quest, a_stage, releaseId, lock->releaseStage };
@@ -3422,6 +3614,19 @@ namespace QuestSync
 					return start.mapped();
 				}
 				return StageRules::Hold(RuleFor(a_quest, a_stage));
+			}
+			// The script of a quest mod's stage, by the game's own word (StoryRuns.h).
+			bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const
+			{
+				const auto it = storySet.find(Key(a_quest, a_stage));
+				if (it == storySet.end()) {
+					return false;
+				}
+				if ((it->second.live && now - it->second.at >= LIVE_SCRIPT) || !StoryNatives::Running(a_quest, a_stage)) {
+					storySet.erase(it);
+					return false;
+				}
+				return true;
 			}
 			bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) const
 			{
@@ -3771,14 +3976,21 @@ namespace QuestSync
 		// like any of the session's stages, so a friend joining now or later is pushed through them in order
 		// (StageLog::Queue: scripts, holds, locks, never backwards), not only through what was done since
 		// hosting began. Only the host's game does this: a joiner's progress before joining stays theirs.
-		void QueueBaseline()
+		// a_only: the stories a plan has just added to those already queued; else every quest shared.
+		void QueueBaseline(const std::set<std::uint32_t>* a_only = nullptr)
 		{
-			baseline.clear();
+			if (!a_only) {
+				baseline.clear();
+			}
+			const auto before = baseline.size();
 			std::size_t quests = 0;
 			std::size_t left = 0;
 			std::size_t byQuickstart = 0;
 			for (const auto quest : AllQuests()) {
-				if (!quest || !Shareable(quest) || (quest->GetFormID() >> 24) == 0xFF || (IsStory(quest) && !Story::Shared()) || (SafeOnly(quest) && !SafeShared())) {
+				if (!quest || (a_only && !a_only->contains(quest->GetFormID()))) {
+					continue;
+				}
+				if (!Shareable(quest) || (quest->GetFormID() >> 24) == 0xFF || (IsStory(quest) && !Story::Shared()) || (SafeOnly(quest) && !SafeShared())) {
 					continue;
 				}
 				if (!SessionStarted(quest) && !(quest->data.flags & QUEST_COMPLETED)) {
@@ -3810,7 +4022,7 @@ namespace QuestSync
 					}
 				}
 			}
-			REX::INFO("QuestSync: the session starts from this game's story: {} stages of {} quests{}{}", baseline.size(), quests,
+			REX::INFO("QuestSync: the session starts from this game's {}: {} stages of {} quests{}{}", a_only ? "stories of quest mods" : "story", baseline.size() - before, quests,
 				left ? std::format(" ({} more left out)", left) : std::string(),
 				byQuickstart ? std::format(" ({} not shared: a developer's quickstart set at this game's console set them)", byQuickstart) : std::string());
 		}
@@ -3821,6 +4033,27 @@ namespace QuestSync
 		return a_quest && std::ranges::any_of(a_quest->objectives, [](const RE::BGSQuestObjective* a_objective) {
 			return a_objective && a_objective->state != static_cast<char>(RE::QUEST_OBJECTIVE_STATE::kDormant);
 		});
+	}
+
+	void OnStoriesShared(const std::vector<std::uint32_t>& a_quests, bool a_host)
+	{
+		// What was done in them until now is no news of this session's: known at the next look, reported by the host's
+		// baseline alone.
+		for (const auto id : a_quests) {
+			knownStages.erase(id);
+			doneStages.erase(id);
+			knownDone.erase(id);
+		}
+		if (a_host && baselineQueued) {
+			// What is begun or over in our game goes with the baseline below, and isn't news at its next step (HostStarts).
+			for (const auto id : a_quests) {
+				if (const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id); quest && Shareable(quest) && (SessionStarted(quest) || (quest->data.flags & QUEST_COMPLETED))) {
+					hostStarts.Know(id);
+				}
+			}
+			const std::set<std::uint32_t> only{ a_quests.begin(), a_quests.end() };
+			QueueBaseline(&only);
+		}
 	}
 
 	bool SharesHere(const RE::TESQuest* a_quest)
@@ -3920,6 +4153,10 @@ namespace QuestSync
 	{
 		// A town's scene over placed NPCs is the session's, run by one game (PlacedScenes): its stages are followed there.
 		if (PlacedScenes::OnFriendStage(a_stage, a_live)) {
+			return;
+		}
+		// A quest mod's story that isn't known to be the same here yet, or isn't.
+		if (StoryShare::Keeps(a_stage, a_live)) {
 			return;
 		}
 		// A radiant's stages come by its run (ApplyRadiant): one that comes as the quest's (an older game's, or the
@@ -4037,7 +4274,7 @@ namespace QuestSync
 			return;
 		}
 		if (a_live) {
-			liveAt[Key(a_stage.quest, a_stage.stage)] = Live{ Clock::now(), a_stage.playerId };
+			liveAt.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId, Clock::now());
 			cameLive.insert(Key(a_stage.quest, a_stage.stage));
 			doers.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId);
 			heldMoves.Came(Key(a_stage.quest, a_stage.stage), a_stage.playerId, Clock::now());
@@ -4057,11 +4294,25 @@ namespace QuestSync
 		return waiting.Waiting(a_quest);
 	}
 
+	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word)
+	{
+		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+		if (quest) {
+			outgoing.Add(std::move(a_word), IsStory(quest), SafeOnly(quest), true, true);
+		}
+	}
+
+	std::uint32_t LiveDoer(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		const auto live = liveAt.Find(Key(a_quest, a_stage));
+		return live ? live->playerId : 0;
+	}
+
 	void ApplyDone(const Protocol::QuestDone& a_done)
 	{
 		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_done.quest);
 		const char* name = quest ? quest->GetFullName() : nullptr;
-		if (!quest || !Watched(quest) || !Official::IsOfficialForm(quest) || !name || !*name) {
+		if (!quest || !Watched(quest) || !(Official::IsOfficialForm(quest) || StoryShare::Shares(a_done.quest)) || !name || !*name) {
 			return;
 		}
 		REX::INFO("QuestSync: player {} completed {:08X} '{}'", a_done.playerId, a_done.quest, name);
@@ -4136,13 +4387,19 @@ namespace QuestSync
 			KeepHeldMovesLive(now);
 			busy = PlayerBusy(now);
 			combatHold = CombatHold(now);
-			std::erase_if(liveAt, [&](const auto& a_entry) { return now - a_entry.second.at >= LIVE_FOR; });
+			liveAt.Age(now, LIVE_FOR, [](std::uint64_t a_key) {
+				const auto quest = static_cast<std::uint32_t>(a_key >> 16);
+				return waiting.Contains(quest, static_cast<std::uint16_t>(a_key & 0xFFFF)) && StoryShare::Find(quest);
+			});
 			// Offers whose stage was never judged again (its quest went away): long out of date.
 			std::erase_if(offers, [&](const auto& a_entry) { return now - a_entry.second.seen >= 5min; });
 			Game game{ now };
 			const bool paused = Paused();
 			CheckReleased(a_inSession);
 			hostileWaits.Tick(now, paused);
+			if (const auto quests = unread.Due(waiting.Size() != 0, now)) {
+				Hud::Notify(Text::Format("story.unread", { { "n", *quests } }));
+			}
 			ownHolds.Tick(now, paused);
 			// A quest asked for in a skipped mover's place: a pause is not play, so its time starts again after one.
 			if (paused) {
@@ -4430,7 +4687,11 @@ namespace QuestSync
 			}
 			// Moments after a friend's stage: its script's doing, or this player's own next step (StageLog::QuickSteps).
 			const bool held = quickSteps.Has(id);
-			fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+			std::vector<StageLog::QuickSteps::Dropped> dropped;
+			fresh = quickSteps.Step(id, std::move(fresh), reaction, now, &dropped);
+			for (const auto& d : dropped) {
+				REX::INFO("QuestSync: not reporting {:08X} stage {}: done here moments after a friend's ({}), and {}", id, d.stage, d.after, StageLog::QuickSteps::Why(d.why));
+			}
 			if (held && !fresh.empty()) {
 				REX::INFO("QuestSync: {:08X} stage {} done here moments after a friend's: no friend has it, so it is this player's own and is reported ({} in all)", id,
 					fresh.front(), fresh.size());
@@ -4525,6 +4786,11 @@ namespace QuestSync
 				if (std::ranges::binary_search(early, stage)) {
 					msg.playerId = Protocol::QUEST_STAGE_EARLIER;  // the friends catch up on it: not just done
 				}
+				if (a_inSession && msg.playerId != Protocol::QUEST_STAGE_EARLIER) {
+					if (auto ahead = StoryShare::AheadOf(id, stage)) {
+						outgoing.Add(std::move(*ahead), story, safe, true);
+					}
+				}
 				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards). A stage that is that player's own (kOwn, the same bit) is no payment.
@@ -4586,7 +4852,7 @@ namespace QuestSync
 			waiting.Clear();
 		}
 		waited.clear();
-		liveAt.clear();
+		liveAt.Clear();
 		offers.clear();
 		heldMoves.Clear();
 		hostileWaits.Clear();
@@ -4631,6 +4897,12 @@ namespace QuestSync
 		friendMoved.clear();
 		catchingUp.clear();
 		startHolds.clear();
+		storyRunsOn.clear();
+		storyStays.clear();
+		storyLeaves.clear();
+		storySet.clear();
+		turns.Clear();
+		unread.Clear();
 		carriedValues.clear();  // with the waiting stages they came with (a lock's quests carry none)
 		carryWaitLogged.clear();
 		RadiantSync::OnSessionEnded();  // the radiants go on, each player's own
@@ -4673,7 +4945,9 @@ namespace QuestSync
 		reportFrom.reset();
 		waiting.Clear();
 		waited.clear();
-		liveAt.clear();
+		liveAt.Clear();
+		turns.Clear();
+		unread.Clear();
 		cameLive.clear();
 		offers.clear();
 		heldMoves.Clear();

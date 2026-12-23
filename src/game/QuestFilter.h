@@ -604,6 +604,38 @@ namespace QuestFilter
 		return std::ranges::binary_search(COMPANION_QUESTS, std::pair{ a_file, a_quest }, {}, [](const Local& a_local) { return std::pair{ a_local.file, a_local.quest }; });
 	}
 
+	// A live quest's flags (QUEST_DATA::flags) as its record has them. In memory bit 0x1 says that the quest runs (+66A910,
+	// ID 2207727, sets it at a start and clears it at a stop), and the record's own 0x1, "starts with the game", is kept at
+	// 0x10 (+66ED10, ID 2207785, reads it there). Read as the record's, 0x1 made a quest another one while it ran.
+	inline constexpr std::uint16_t RecordFlags(std::uint16_t a_live)
+	{
+		constexpr std::uint16_t STARTS_WITH_GAME = 0x1, STARTS_WITH_GAME_LIVE = 0x10;
+		return static_cast<std::uint16_t>((a_live & ~STARTS_WITH_GAME) | ((a_live & STARTS_WITH_GAME_LIVE) != 0 ? STARTS_WITH_GAME : 0));
+	}
+
+	// What says that a quest the game files under no type (0) is a story all the same, read off the quest itself.
+	struct Untyped
+	{
+		std::int8_t   type = 0;
+		std::uint16_t flags = 0;       // the record's (RecordFlags of a live quest's)
+		std::size_t   objectives = 0;
+		bool          journal = false;  // a stage of it writes in the journal (a log entry with text)
+		bool          talks = false;    // a scene of it has the player pick a line
+	};
+
+	// A story filed under no type: it has an objective, it tells the player something (a journal entry, or a conversation
+	// they answer in), and it isn't run again and again (run once, 0x100; or started with the game, 0x1, and not
+	// repeatable, 0x8). For quests of other plugins (America Rising 2's whole main story, Vault-Tec Workshop's): of the
+	// story masters' 1,086 quests of no type it takes 28, each shared today by a list here, and leaves 5 of SAFE's (no
+	// journal and no conversation). It leaves out trackers, settings, radios, random encounters and radiant jobs. The
+	// quest classifier's shadow mode asks (docs/QUEST-CLASSIFIER.md), and the plan of a host with bShareModQuests on.
+	inline bool IsUntypedStory(const Untyped& a_quest)
+	{
+		constexpr std::uint16_t STARTS_WITH_GAME = 0x1, REPEATS = 0x8, RUNS_ONCE_FLAG = 0x100;
+		const bool              once = (a_quest.flags & RUNS_ONCE_FLAG) != 0 || ((a_quest.flags & STARTS_WITH_GAME) != 0 && (a_quest.flags & REPEATS) == 0);
+		return a_quest.type == 0 && a_quest.objectives > 0 && (a_quest.journal || a_quest.talks) && once;
+	}
+
 	// Quests whose progress is watched and shared: the shared types, the factions' finales and the
 	// dialogue quests (the latter two with the story).
 	inline bool Watched(const Quest& a_quest)

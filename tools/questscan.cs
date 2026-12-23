@@ -1005,68 +1005,145 @@ public static class MoveScan
     // Where a jump at a_pc by a_off goes: -1 when that is outside the function (an end), with no overflow on a file's offset
     static int Target(int a_pc, int a_off, int a_count) { long to = (long)a_pc + a_off; return to < 0 || to >= a_count ? -1 : (int)to; }
 
-    // Where each instruction a call can run goes on to (none: a Return), by its index; null for one it can't run.
+    const int KNOWN = 64;  // values followed at once: past them a variable is as one not known
+
+    // Where each instruction a call can run goes on to (none: a Return), by its index; null for one it can't run. A branch
+    // goes one way only on a value every run that comes to it has given a parameter or a local: the literal it was called
+    // with, or one written on the way. What the script itself holds (its variables and properties) another function, another
+    // script or an earlier run may have written, so it is never known.
     static List<int>[] Flow(GearScan.Func f, string[] a_args)
     {
-        var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (int k = 0; a_args != null && k < a_args.Length && k < f.Params.Count; k++) if (a_args[k] != null) known[f.Params[k]] = a_args[k];
-        Func<string, string> value = v => Literal(v) ? v : known.ContainsKey(v) ? known[v] : null;
-        // a variable written twice isn't known; a compare of two known values is
-        var writes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var i in f.Code) if (i.Op != 20 && i.Op != 21 && i.Op != 22 && i.Op != 26 && i.Op != 23 && i.Op != 24 && i.Op != 25 && i.Args.Count > 0) writes[i.Args[0]] = writes.ContainsKey(i.Args[0]) ? writes[i.Args[0]] + 1 : 1;
-        foreach (var w in writes) if (w.Value > 0) known.Remove(w.Key);
-        foreach (var i in f.Code)
+        int n = f.Code.Count;
+        var next = new List<int>[n];
+        var at = new Dictionary<string, string>[n];  // what is known as each instruction begins, however it was reached
+        var todo = new Stack<int>();
+        Action<int, Dictionary<string, string>> enter = (pc, k) =>
         {
-            if (i.Args.Count == 0 || writes.ContainsKey(i.Args[0]) && writes[i.Args[0]] > 1) continue;
-            if (i.Op == 15) { var a = value(i.Args[1]); var b = value(i.Args[2]); if (a != null && b != null) known[i.Args[0]] = a.Equals(b, StringComparison.OrdinalIgnoreCase) ? "True" : "False"; }
-            if (i.Op == 10) { var a = value(i.Args[1]); if (a == "True" || a == "False") known[i.Args[0]] = a == "True" ? "False" : "True"; }
-            if (i.Op == 13) { var a = value(i.Args[1]); if (a != null) known[i.Args[0]] = a; }
-        }
-        var next = new List<int>[f.Code.Count];
-        var todo = new Stack<int>(); todo.Push(0);
+            if (pc < 0 || pc >= n) return;
+            if (at[pc] == null) { at[pc] = new Dictionary<string, string>(k, StringComparer.OrdinalIgnoreCase); todo.Push(pc); return; }
+            string v;
+            var gone = at[pc].Where(x => !k.TryGetValue(x.Key, out v) || v != x.Value).Select(x => x.Key).ToList();
+            foreach (var g in gone) at[pc].Remove(g);
+            if (gone.Count > 0) todo.Push(pc);
+        };
+        var first = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int k = 0; a_args != null && k < a_args.Length && k < f.Params.Count && first.Count < KNOWN; k++) if (a_args[k] != null) first[f.Params[k]] = a_args[k];
+        enter(0, first);
         while (todo.Count > 0)
         {
             int pc = todo.Pop();
-            if (pc < 0 || pc >= f.Code.Count || next[pc] != null) continue;
             var to = next[pc] = new List<int>();
             var i = f.Code[pc];
-            int off;
             if (i.Op == 26) continue;
-            if (i.Op == 20 && int.TryParse(i.Args[0], out off)) { int to1 = Target(pc, off, f.Code.Count); to.Add(to1); todo.Push(to1); continue; }
+            var known = new Dictionary<string, string>(at[pc], StringComparer.OrdinalIgnoreCase);
+            Func<string, string> value = v => { string x; return Literal(v) ? v : known.TryGetValue(v, out x) ? x : null; };
+            int off;
+            if (i.Op == 20 && int.TryParse(i.Args[0], out off)) { int to1 = Target(pc, off, n); to.Add(to1); enter(to1, known); continue; }
             if ((i.Op == 21 || i.Op == 22) && int.TryParse(i.Args[1], out off))
             {
                 var c = value(i.Args[0]);
                 bool jumps = i.Op == 21 ? c == "True" : c == "False", falls = i.Op == 21 ? c == "False" : c == "True";
                 if (c == null || (c != "True" && c != "False")) { jumps = true; falls = true; }
-                if (jumps) { int to1 = Target(pc, off, f.Code.Count); to.Add(to1); todo.Push(to1); }
-                if (falls) { to.Add(pc + 1); todo.Push(pc + 1); }
+                if (jumps) { int to1 = Target(pc, off, n); to.Add(to1); enter(to1, known); }
+                if (falls) { to.Add(pc + 1); enter(pc + 1, known); }
                 continue;
             }
+            var written = Written(i);
+            if (written != null)
+            {
+                string gives = null;
+                if (i.Op == 15) { var a = value(i.Args[1]); var b = value(i.Args[2]); if (a != null && b != null) gives = a.Equals(b, StringComparison.OrdinalIgnoreCase) ? "True" : "False"; }
+                if (i.Op == 10) { var a = value(i.Args[1]); if (a == "True" || a == "False") gives = a == "True" ? "False" : "True"; }
+                if (i.Op == 13) gives = value(i.Args[1]);
+                known.Remove(written);
+                bool local = written.StartsWith("::temp", StringComparison.OrdinalIgnoreCase) || f.Types.ContainsKey(written) || f.Params.Contains(written, StringComparer.OrdinalIgnoreCase);
+                if (gives != null && local && known.Count < KNOWN) known[written] = gives;
+            }
             to.Add(pc + 1);
-            todo.Push(pc + 1);
+            enter(pc + 1, known);
         }
         return next;
+    }
+
+    // a_name has a_word, or its plural, as a whole word, case ignored. Its words are split as an editor ID or a variable is
+    // written: at what is not a letter, before a capital after a small letter, and before the last capital of a run of
+    // them a small letter follows (BunkerDoor, Door01, Alias_DOORS_Front, MQ101DoorRef, but not Indoor, Outdoor or
+    // Doorway). As common/QuestClassifier.cpp HasWord.
+    static bool HasWord(string a_name, string a_word)
+    {
+        Func<char, bool> upper = c => c >= 'A' && c <= 'Z';
+        Func<char, bool> lower = c => c >= 'a' && c <= 'z';
+        Func<string, bool> match = w => Is(w, a_word) || (w.Length == a_word.Length + 1 && char.ToLowerInvariant(w[w.Length - 1]) == 's' && Is(w.Substring(0, a_word.Length), a_word));
+        int start = 0;
+        for (int k = 0; k <= a_name.Length; ++k)
+        {
+            bool end = k == a_name.Length || !(upper(a_name[k]) || lower(a_name[k]));
+            bool split = !end && k > start && ((lower(a_name[k - 1]) && upper(a_name[k])) || (upper(a_name[k - 1]) && upper(a_name[k]) && k + 1 < a_name.Length && lower(a_name[k + 1])));
+            if (end || split)
+            {
+                if (match(a_name.Substring(start, k - start))) return true;
+                start = end ? k + 1 : k;
+            }
+        }
+        return false;
+    }
+
+    // The variable an instruction writes, or null. In the facts an instruction the walk doesn't read keeps only its first
+    // argument, which is where most of them write, and the array searches their second, the index they write; of the rest,
+    // propset's, array_setelement's and the array changes' first is a property's name or the array (clearing a mark on them
+    // is harmless). Taken the same from the whole instruction, so
+    // that the facts give what it gives. As common/QuestClassifier.cpp Written.
+    static string Written(GearScan.Instr i)
+    {
+        switch (i.Op)
+        {
+            case 20: case 21: case 22: case 26: return null;
+            case 23: case 25: case 28: return i.Args.Count > 2 ? i.Args[2] : null;
+            case 24: case 34: case 35: case 40: case 41: return i.Args.Count > 1 ? i.Args[1] : null;
+            default: return i.Args.Count > 0 ? i.Args[0] : null;
+        }
     }
 
     // What a function does to the player itself (not through what it calls), or null.
     static string Direct(List<GearScan.Instr> a_code)
     {
         var players = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // a variable holding a door read out of a door's alias or property: that name
+        var doors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Func<string, bool> player = v => players.Contains(v) || Bare(v).IndexOf("PlayerRef", StringComparison.OrdinalIgnoreCase) >= 0;
+        Func<string, string> door = v => { string d; return doors.TryGetValue(v, out d) ? d : HasWord(Bare(v), "Door") ? Bare(v) : null; };
         foreach (var i in a_code)
         {
-            if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); continue; }
+            if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); doors.Remove(i.Args[2]); continue; }
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "FadeOutGame") && i.Args.Count > 3 && Is(i.Args[3], "True")) return "FadeOutGame";
             if (i.Op == 25 && Is(i.Args[0], "game") && Is(i.Args[1], "DisablePlayerControls") && (i.Args.Count <= 3 || Is(i.Args[3], "True"))) return "DisablePlayerControls";
-            if (i.Op == 13 || i.Op == 14) { if (player(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]); continue; }
-            if (i.Op != 23) continue;
+            if (i.Op == 13 || i.Op == 14)
+            {
+                if (player(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]);
+                var d = door(i.Args[1]);
+                if (d != null) doors[i.Args[0]] = d; else doors.Remove(i.Args[0]);
+                continue;
+            }
+            if (i.Op != 23)
+            {
+                // anything else that writes a variable (a static call's result, a property read, an array's element) leaves
+                // it holding neither the player nor a door
+                var w = Written(i);
+                if (w != null) { players.Remove(w); doors.Remove(w); }
+                continue;
+            }
             var m = i.Args[0]; var self = i.Args[1];
-            if ((Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference")) && Bare(self).IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0) { players.Add(i.Args[2]); continue; }
+            bool getter = Is(m, "GetReference") || Is(m, "GetRef") || Is(m, "GetActorRef") || Is(m, "GetActorReference");
+            if (getter && Bare(self).IndexOf("Player", StringComparison.OrdinalIgnoreCase) >= 0) { players.Add(i.Args[2]); doors.Remove(i.Args[2]); continue; }
             if ((Is(m, "MoveTo") || Is(m, "MoveToNode") || Is(m, "MoveToMyEditorLocation")) && player(self)) return "MoveTo " + Bare(i.Args.Count > 3 ? i.Args[3] : "");
             if (Is(m, "DisablePlayerControls") && (i.Args.Count <= 3 || Is(i.Args[3], "True"))) return "DisablePlayerControls";
             if (Is(m, "EnableMovement") && i.Args.Count > 3 && Is(i.Args[3], "False")) return "EnableMovement(false)";
-            if (Is(m, "Activate") && i.Args.Count > 3 && player(i.Args[3]) && Bare(self).IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0) return "the player through " + Bare(self);
+            if (Is(m, "Activate") && i.Args.Count > 3 && player(i.Args[3]) && door(self) != null) return "the player through " + door(self);
             players.Remove(i.Args[2]);
+            doors.Remove(i.Args[2]);
+            // a door's alias or property read into a variable (Alias_BunkerDoor.GetRef()): the player's Activate of it goes
+            // through that door
+            if (getter && HasWord(Bare(self), "Door")) doors[i.Args[2]] = Bare(self);
         }
         return null;
     }
@@ -1570,8 +1647,8 @@ public static class ParentScan
     class Ref { public string Edid = ""; public uint Base; public uint Parent; public uint Flags; public bool Actor; public List<Tuple<uint, uint>> Links = new List<Tuple<uint, uint>>(); }  // links: keyword, reference
     // Inner: the forms a struct property's members hold (a struct, or an array of them: at any depth), which no scan
     // reads as the property's own; Holders counts them (SafeScan.Stage0SetBy).
-    class Prop { public string Name; public string Literal; public List<uint> Forms = new List<uint>(); public List<int> Aliases = new List<int>(); public List<uint> Inner = new List<uint>(); }
-    class Attached { public string Script; public List<Prop> Props = new List<Prop>(); }
+    internal class Prop { public string Name; public string Literal; public List<uint> Forms = new List<uint>(); public List<int> Aliases = new List<int>(); public List<uint> Inner = new List<uint>(); }
+    internal class Attached { public string Script; public List<Prop> Props = new List<Prop>(); }
     // a script attached somewhere: what self is there, and where, for the table's comments
     // OnQuest: the quest whose record it is attached to (its own scripts, its stage fragments, its aliases' scripts), 0 for others.
     // Owner: the quest it belongs to (a quest's own scripts, its stage fragments' and its aliases'; a topic info's, a
@@ -1743,7 +1820,7 @@ public static class ParentScan
     }
 
     // ---------------- VMAD ----------------
-    class V
+    internal class V
     {
         public byte[] B; public int P; public int End; public int Format = 2;
         public byte U8() { return B[P++]; }
@@ -1796,7 +1873,7 @@ public static class ParentScan
     }
 
     // a script and its properties; null for a fragment script entry without a script (its empty name only)
-    static Attached ReadScript(V v)
+    internal static Attached ReadScript(V v)
     {
         var s = new Attached { Script = v.W() };
         if (s.Script.Length == 0) return null;
@@ -1806,7 +1883,7 @@ public static class ParentScan
         return s;
     }
 
-    static List<Attached> Scripts(V v)
+    internal static List<Attached> Scripts(V v)
     {
         var list = new List<Attached>();
         int n = v.U16();
@@ -3342,8 +3419,10 @@ public static class RuleScan
         return (shared == "shared (safe)" || shared == "shared (silent)") && SafeScan.IsQuickStart(a_quest, a_file);
     }
 
-    // A stage's wait in tenths of a second, as the tables keep it: 0 to 255, NaN 0 (a script may wait a negative time)
-    public static int Tenths(double a_seconds) { var t = Math.Round(10 * a_seconds); return double.IsNaN(t) || t < 0 ? 0 : (int)Math.Min(255, t); }
+    // A stage's wait in tenths of a second, as the tables keep it: rounded up to the tenth that covers it (a
+    // Utility.Wait(0.25) is 3, never 2: a wait cut short is the unsafe way; less than a millionth of a tenth over is float
+    // noise), 0 to 255, NaN 0 (a script may wait a negative time)
+    public static int Tenths(double a_seconds) { var t = Math.Ceiling(10 * a_seconds - 1e-6); return double.IsNaN(t) || t < 0 ? 0 : (int)Math.Min(255, t); }
 
     public static double Waits(GearScan.Func f)
     {
@@ -6787,12 +6866,12 @@ public static class FactScan
     }
 
     // The ops whose every argument the walk reads (not, assign, cast, cmp_eq, jmp, jmpt, jmpf, the three calls, return,
-    // propget); of any other only the variable it writes (its first argument) is kept. As common/QuestFacts.h Reduce.
+    // propget); of any other only the variable it writes (its first argument, an array search's second too) is kept. As common/QuestFacts.h Reduce.
     static readonly HashSet<int> KEPT = new HashSet<int> { 10, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26, 28 };
 
     public static string Instr(GearScan.Instr i)
     {
-        var args = KEPT.Contains(i.Op) ? i.Args : i.Args.Take(1).ToList();
+        var args = KEPT.Contains(i.Op) ? i.Args : i.Args.Take(i.Op == 34 || i.Op == 35 || i.Op == 40 || i.Op == 41 ? 2 : 1).ToList();
         return "i " + i.Op + (args.Count > 0 ? " " + string.Join(" ", args.Select(Arg).ToArray()) : "");
     }
 

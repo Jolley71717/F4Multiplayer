@@ -29,6 +29,7 @@
 #include "SessionLevel.h"
 #include "SettlerRoster.h"
 #include "StageAuthority.h"
+#include "StoryBook.h"
 #include "StorageBook.h"
 #include "TokenBucket.h"
 #include "VersionCheck.h"
@@ -191,6 +192,10 @@ namespace
 	// can't put every place on everyone's map. The host's own game has none, as for quest stages.
 	constexpr double MARKER_BURST = 64.0;
 	constexpr double MARKERS_PER_SECOND = 0.25;
+	// Moves of a quest mod's scenes and lines (handleStoryMove), begun and landed each: no mission has more than a few in a minute.
+	constexpr double STORY_MOVE_BURST = 12;
+	constexpr double STORY_MOVES_PER_SECOND = 0.2;
+	constexpr float  STORY_LANDING = 2048.0f;  // how far the one who landed may be from it: they stood there two seconds, and may walk on
 	// All joiners together, on top of each one's own: a client that leaves and comes back as someone new
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
@@ -328,6 +333,7 @@ namespace
 		TokenBucket stageExplosions;  // destructible stages' own, relayed with the stage (handleDestruction)
 		TokenBucket questStages;      // new quest stages a joiner's game adds to the session (handleQuestStage)
 		TokenBucket markers;          // map markers (or their flags) new to the session from a joiner's game (handleMarkers)
+		TokenBucket storyMoves;       // moves that take the others along (handleStoryMove)
 
 		RateBudget() :
 			RateBudget(1.0)
@@ -335,7 +341,8 @@ namespace
 		explicit RateBudget(double a_share) :
 			explosions(a_share * EXPLOSION_BURST, a_share * EXPLOSIONS_PER_SECOND), deaths(a_share * DEATH_BURST, a_share * DEATHS_PER_SECOND),
 			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND),
-			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND), markers(a_share * MARKER_BURST, a_share * MARKERS_PER_SECOND)
+			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND), markers(a_share * MARKER_BURST, a_share * MARKERS_PER_SECOND),
+			storyMoves(a_share * STORY_MOVE_BURST, a_share * STORY_MOVES_PER_SECOND)
 		{}
 	};
 
@@ -874,6 +881,7 @@ void Server::Run()
 	std::optional<std::size_t>                            changesReadBack;
 	std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 	std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
+	StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
 	std::unordered_set<std::uint64_t>                     questStageKeys;
 	std::unordered_map<std::uint32_t, std::uint32_t>      containersAuthored;  // player id -> changes they made this session
 	// What all joiners together may report, on top of each one's own (Budget::rates).
@@ -2064,6 +2072,7 @@ void Server::Run()
 				member->second.lastSeen = Clock::now();
 			}
 			log(std::format("server: player {} left", a_player.id));
+			stories.Left(a_player.id);  // the others end their waits by the notice below
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
@@ -2445,6 +2454,14 @@ void Server::Run()
 			for (const auto& [bench, links] : benchLinks) {
 				send(a_player.key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
 			}
+		}
+		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
+		for (const auto& quest : stories.ForJoiner()) {
+			send(a_player.key, Protocol::Encode(quest, Protocol::MessageType::kStoryPlan), true);
+		}
+		// ... and the stages the doers' scripts haven't moved them for yet: this player waits with those as the others do.
+		for (const auto& open : stories.Open()) {
+			send(a_player.key, Protocol::Encode(open, Protocol::MessageType::kStoryMove), true);
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
 
@@ -6161,6 +6178,55 @@ void Server::Run()
 		}
 	};
 
+	// One quest of the host's plan of quest mods' stories: kept, and told to everyone else as it comes.
+	const auto handleStoryPlan = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto quest = Protocol::DecodeStoryQuest(a_data);
+		if (!quest) {
+			return;
+		}
+		if (const auto took = stories.Take(*quest, questOf(quest->quest).plugin, a_player.local); took != StoryBook::Took::kYes) {
+			refusedOnce(a_player, std::format("story plan ({})", StoryBook::Why(took)), std::format("{:08X}, {} of {}", quest->quest, quest->index + 1, quest->count));
+			return;
+		}
+		if (quest->IsEnd()) {
+			log(quest->count == 0 ? std::string{ "server: the host shares no quest mods' stories" } : std::format("server: the host shares {} quest(s) of other plugins", quest->count));
+		}
+		broadcast(Protocol::Encode(*quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
+	};
+
+	// A planned story's scene or line takes a player somewhere: told to the others, who go with them (each game judges when).
+	const auto handleStoryMove = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto move = Protocol::DecodeStoryMove(a_data);
+		if (!move) {
+			return;
+		}
+		if (!stories.TakesMove(*move)) {
+			refusedOnce(a_player, "story move (not of a quest of the host's plan, or a rules file keeps the others)", std::format("{:08X} of {:08X}", move->source, move->quest));
+			return;
+		}
+		// Everyone is taken to where it landed: that is where the one who sends it stands, and nowhere else.
+		if (move->step == Protocol::StoryStep::kLanded && !nearLately(a_player, move->cell, move->worldspace, move->x, move->y, move->z, STORY_LANDING)) {
+			refusedOnce(a_player, "story move (its landing isn't where they are)", std::format("{:08X} of {:08X}: cell {:08X}, worldspace {:08X}", move->source, move->quest, move->cell, move->worldspace));
+			return;
+		}
+		// The end of a wait goes through whatever the budget says: the others would wait for good.
+		if (!a_player.local && !(move->IsStage() && !stories.Opens(*move)) && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
+			refusedOnce(a_player, "story moves past their budget", std::format("{:08X} of {:08X} (and any more until it refills)", move->source, move->quest));
+			return;
+		}
+		move->playerId = a_player.id;
+		if (move->IsStage() && !stories.TakeStage(a_player.id, *move)) {
+			return;
+		}
+		broadcast(Protocol::Encode(*move, Protocol::MessageType::kStoryMove), true, a_player.key);
+	};
+
 	const auto handleQuestStage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -6171,7 +6237,7 @@ void Server::Run()
 		}
 		// What no game in play reports, or none but the host's (StageAuthority): taken from nobody else, kept for nobody,
 		// and no turn-in of it either.
-		if (const auto refusal = StageAuthority::Judge(questOf(stage->quest), stage->stage, a_player.local); refusal != StageAuthority::Refusal::kNone) {
+		if (const auto refusal = stories.Judge(stage->quest, questOf(stage->quest), stage->stage, a_player.local); refusal != StageAuthority::Refusal::kNone) {
 			refusedOnce(a_player, std::format("quest stage ({})", StageAuthority::Why(refusal)), std::format("{:08X} stage {}", stage->quest, stage->stage));
 			return;
 		}
@@ -6935,6 +7001,12 @@ void Server::Run()
 			break;
 		case MessageType::kPlayerHit:
 			handlePlayerHit(a_player, a_data);
+			break;
+		case MessageType::kReportStoryPlan:
+			handleStoryPlan(a_player, a_data);
+			break;
+		case MessageType::kReportStoryMove:
+			handleStoryMove(a_player, a_data);
 			break;
 		case MessageType::kReportQuestStage:
 			handleQuestStage(a_player, a_data);

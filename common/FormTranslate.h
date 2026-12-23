@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -609,6 +610,26 @@ namespace FormTranslate
 		case MessageType::kReportQuestStage:
 		case MessageType::kQuestStage:
 			Apply<QuestStage>(a_packet, ctx, DecodeQuestStage, [&](QuestStage& m) { return detail::MapQuestStage(ctx, m); }, typed);
+			break;
+		// A quest of the host's plan of quest mods' stories: not at all without the quest. A faction, a scene or a line the
+		// other side lacks is left out: its files differ, and the fingerprint says so there.
+		case MessageType::kReportStoryPlan:
+		case MessageType::kStoryPlan:
+			Apply<StoryQuest>(a_packet, ctx, DecodeStoryQuest, [&](StoryQuest& m) {
+				if (!ctx.Key(m.quest)) {
+					return false;
+				}
+				for (auto& stage : m.stages) {
+					ctx.Ids(stage.factions);
+				}
+				ctx.Entries(m.talks, [&](StoryTalk& a_talk) { return ctx.Key(a_talk.form); });
+				return true;
+			}, typed);
+			break;
+		// Where it took them must be nameable, or nobody follows (the begun's warning, with no place, goes all the same).
+		case MessageType::kReportStoryMove:
+		case MessageType::kStoryMove:
+			Apply<StoryMove>(a_packet, ctx, DecodeStoryMove, [&](StoryMove& m) { return ctx.Key(m.quest) && ctx.Key(m.source) && ctx.Place(m.cell, m.worldspace); }, typed);
 			break;
 		case MessageType::kReportShot:
 		case MessageType::kShotFired:

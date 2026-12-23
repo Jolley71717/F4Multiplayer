@@ -28,6 +28,43 @@ namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
 
+	// GameScript::FragmentSystem::boundScripts' value, BSScript::BoundScript (CommonLibF4 only declares it; no RTTI): a
+	// form's unbound fragment script and its properties as the VMAD gave them, the properties held inline after it.
+	// Read by src/game/QuestClassifierGame.cpp (BoundScriptView), the quest classifier's shadow mode.
+	// The same struct is an entry of the bind policy's attached-scripts table, whose head +20E4D50 (ID 2314384) reads as it
+	// gathers a reference's scripts (+20E37B0, ID 2314369, counts it up as it is taken): src/game/BaseScripts.cpp.
+	struct BoundScript_F4MP
+	{
+		std::uint32_t refCount;   // 00: +1095D00 (ID 2249926) takes a reference
+		std::byte     pad04[4];   // 04
+		void*         script;     // 08: BSFixedString, compared with a fragment's script name by +10ED9E0 (ID 2251346)
+		std::uint32_t countBits;  // 10: the properties' count << 3, 3 bits of flags: +20F7470 (ID 2314644), +10BA4F0 (ID 2250498)
+		std::byte     pad14[4];   // 14
+		// 18: BoundScriptProperty_F4MP[count]: +20F7470, +10BA4F0
+	};
+	static_assert(offsetof(BoundScript_F4MP, refCount) == 0x00);
+	static_assert(offsetof(BoundScript_F4MP, script) == 0x08);
+	static_assert(offsetof(BoundScript_F4MP, countBits) == 0x10);
+	static_assert(sizeof(BoundScript_F4MP) == 0x18);
+
+	// One property of a BoundScript_F4MP: its name and its value packed (an object as its VM handle, an array as a count
+	// and its elements), which ObjectBindPolicy::ConvertProperties turns into a Variable.
+	struct BoundScriptProperty_F4MP
+	{
+		void*         name;      // 00: BSFixedString: +20F7470 releases it, +10BA4F0 passes it on
+		std::uint16_t type;      // 08: 1 an object (+20F5C70, ID 2314622), 2 a string (+20F5CD0, ID 2314625), 3 an int (+20F5C90, ID 2314623), 0x0B-0x11 the arrays (+20F5D30, ID 2314627)
+		std::uint16_t flags;     // 0A: 3 is a value ConvertProperties leaves out (+10BD240, ID 2250534)
+		std::byte     pad0C[4];  // 0C
+		std::uint64_t value;     // 10: an object's VM handle (+20F5C70, then +10BDC90 ID 2250549 finds its object); an array's count in the low 32 bits (+20F5D30)
+		void*         elements;  // 18: an array's elements, 8 bytes each for objects (+20F5D30)
+	};
+	static_assert(offsetof(BoundScriptProperty_F4MP, name) == 0x00);
+	static_assert(offsetof(BoundScriptProperty_F4MP, type) == 0x08);
+	static_assert(offsetof(BoundScriptProperty_F4MP, flags) == 0x0A);
+	static_assert(offsetof(BoundScriptProperty_F4MP, value) == 0x10);
+	static_assert(offsetof(BoundScriptProperty_F4MP, elements) == 0x18);
+	static_assert(sizeof(BoundScriptProperty_F4MP) == 0x20);
+
 	// The std::function that StartMenuBase's EnterCreationClub hands Bethesda.net's server-status request
 	// (std::_Func_impl_no_alloc<lambda_b4c5b0b43adc9175cc4e5b0308e10dbd, void, BNetResult, unsigned __int64,
 	// BSExternalServerStatusInfo const&>, vtable +253FF98, ID 4824486). Its RTTI name is no C++ name (a template of a
@@ -101,18 +138,6 @@ namespace RE
 	static_assert(offsetof(ActorVtbl_F4MP, setAlpha) == 0x7E0);
 	// The size: Actor's vtable has 307 slots (vtables.tsv, +25683B0).
 	static_assert(sizeof(ActorVtbl_F4MP) == 307 * 8);
-
-	// The head of BSScript::BoundScript (an entry of the bind policy's attached-scripts table), as +20E4D50 (ID 2314384)
-	// reads it when it gathers a reference's scripts. Only the head is mapped. Plugin: src/game/BaseScripts.cpp.
-	struct BoundScript_F4MP
-	{
-		std::uint32_t refCount;  // 00 (+20E37B0: counted up as it is taken)
-		std::uint32_t pad04;     // 04
-		void*         name;      // 08 BSFixedString: the script's name (+20E4D50)
-	};
-	static_assert(offsetof(BoundScript_F4MP, refCount) == 0x00);
-	static_assert(offsetof(BoundScript_F4MP, name) == 0x08);
-	static_assert(sizeof(BoundScript_F4MP) == 0x10);
 
 	// One entry of the attached-scripts table: an object handle and its scripts (+20E4D50, ID 2314384; +20E37B0, ID 2314369).
 	struct AttachedScriptsEntry_F4MP
@@ -379,6 +404,21 @@ namespace RE
 	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, noFailureWarp) == 0xC1);
 	static_assert(sizeof(MovementPlannerAgentWarp_F4MP) == 0xC8);
 
+	// BGSRefAlias::fillData (CommonLibF4: GenericFillData, three opaque words at BGSRefAlias +28) as a forced alias and a
+	// unique actor's alias hold it; the word means what fillType (BGSBaseAlias +20) says. An overlay of GenericFillData,
+	// read only. Read by src/game/QuestClassifierGame.cpp (SpeakerOf), the quest classifier's scenes; RadiantSync
+	// calibrates the forced word at run time.
+	struct BGSRefAliasFill_F4MP
+	{
+		// 00: fillType 1 (forced, ALFR): the reference's ObjectRefHandle, from TESObjectREFR::GetHandle in
+		//     BGSRefAlias::Load +62C850 (ID 2206688); fillType 6 (unique actor, ALUA): the TESNPC*, a form ID from Load
+		//     until InitItem +62DA60 (ID 2206689) looks it up
+		std::uint32_t refHandle;
+		std::byte     pad04[0x14];  // 04: other fill types' words
+	};
+	static_assert(offsetof(BGSRefAliasFill_F4MP, refHandle) == 0x00);
+	static_assert(sizeof(BGSRefAliasFill_F4MP) == 0x18);
+
 	// Bits of Projectile::flags (0x260, a plain std::uint64_t in CommonLibF4). Only the two the HUD's mine and grenade
 	// warning tests (+9C51C0, ID 2220413). Plugin: src/game/TrapRules.h (MINE_TURNED_OFF, MINE_KILLED).
 	enum ProjectileFlags_F4MP : std::uint64_t
@@ -387,6 +427,34 @@ namespace RE
 		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
 	};
 	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
+
+	// The event of a quest stage's entry run, script or not (its source +532C20, ID 2201862, fired by the item's Run
+	// +683860, ID 2208070; no RTTI name). Read by src/game/StoryNatives.cpp.
+	struct TESQuestStageItemRunEvent_F4MP
+	{
+		void*         callback;  // 00: the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script takes along, saved with its stack
+		std::uint32_t quest;     // 08
+		std::uint16_t stage;     // 0C
+		std::uint8_t  item;      // 0E
+		std::byte     pad0F;     // 0F
+	};
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, quest) == 0x08);
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, stage) == 0x0C);
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, item) == 0x0E);
+	static_assert(sizeof(TESQuestStageItemRunEvent_F4MP) == 0x10);
+
+	// TESQuestStageItemDoneEvent (its source +532CF0, ID 2201863): the entry's script ended or was stopped, or it has none
+	// (then before the event above). CommonLibF4 doesn't have it. Read by src/game/StoryNatives.cpp.
+	struct TESQuestStageItemDoneEvent
+	{
+		std::uint32_t quest;  // 00
+		std::uint16_t stage;  // 04
+		std::uint8_t  item;   // 06
+		std::byte     pad07;  // 07
+	};
+	static_assert(offsetof(TESQuestStageItemDoneEvent, stage) == 0x04);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, item) == 0x06);
+	static_assert(sizeof(TESQuestStageItemDoneEvent) == 0x08);
 
 	// The head of BGSStoryTeller (one, pointer +30E88B8, ID 4796298; its lists under the spin lock +326CB98, ID 4800802).
 	// Only the lists read so far, so not its whole size. For reading only. Plugin: src/game/QuestStart.cpp.
