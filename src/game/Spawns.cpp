@@ -1085,6 +1085,17 @@ namespace Spawns
 		KilledHereBook                    aliasHeld;  // by ID and handle: a freed ID goes to the next creature made (UsedIds.h)
 		std::unordered_set<std::uint32_t> aliasWaitNoted;
 		std::uint32_t                     aliasHolds = 0, aliasWaits = 0;
+		// Our living creatures not shared, by id and handle (a freed id goes to the next one made): the alias each would be reported dead under (QuestAliasDeaths::ToReport), read
+		// at each scan. Whether one is an enemy, which a person's key needs (QuestActors::Keyed), is a question for the living.
+		struct Unshared
+		{
+			std::uint32_t         handle = 0;
+			QuestAliasDeaths::Key key;
+		};
+		constexpr std::size_t                       MAX_ALIAS_UNSHARED = 512;
+		std::unordered_map<std::uint32_t, Unshared> aliasUnshared;
+		bool                                        sharesHeld = false;  // the dev channel's sharehold (HoldNewShares)
+		std::uint32_t                               aliasTold = 0;
 
 		std::vector<QuestAliasDeaths::Held> AliasHeldOf(const HeldKeys& a_keys)
 		{
@@ -1094,6 +1105,20 @@ namespace Spawns
 				out.push_back({ { key.quest, key.alias }, QuestAliasDeaths::Judged(key.match == QuestActors::Match::kAlias, key.questFlags) });
 			}
 			return out;
+		}
+
+		// The alias a_local would be reported dead under, for its death while it is not shared (OnLocalDeath).
+		void NoteUnshared(UsedIds::Reference a_ref, const std::vector<QuestAliasDeaths::Held>& a_keys)
+		{
+			const auto key = QuestAliasDeaths::ToReport(a_keys);
+			if (!key) {
+				aliasUnshared.erase(a_ref.id);
+				return;
+			}
+			if (aliasUnshared.size() >= MAX_ALIAS_UNSHARED && !aliasUnshared.contains(a_ref.id)) {
+				aliasUnshared.clear();  // the living ones are noted again at the next scan
+			}
+			aliasUnshared[a_ref.id] = { a_ref.handle, *key };
 		}
 
 		// Whether our living creature, not shared yet, is held back for the session's list (Share): one from a single alias,
@@ -1108,10 +1133,14 @@ namespace Spawns
 			if (aliasHeld.Is(self)) {
 				return true;
 			}
-			if (a_actor->IsDead(false) || (aliasDeaths.Current() && aliasDeaths.Size() == 0)) {
+			if (a_actor->IsDead(false)) {
 				return false;
 			}
 			const auto keys = AliasHeldOf(KeysOf(a_actor, EnemyOfOurs(a_actor)));
+			NoteUnshared(self, keys);
+			if (aliasDeaths.Current() && aliasDeaths.Size() == 0) {
+				return false;
+			}
 			const bool stagesWait = std::ranges::any_of(keys, [](const auto& a_held) { return a_held.judged && !QuestSync::Waiting(a_held.key.quest).empty(); });
 			switch (aliasDeaths.Judge(keys, stagesWait)) {
 			case QuestAliasDeaths::Verdict::kShare:
@@ -1137,6 +1166,35 @@ namespace Spawns
 			pendingKills.Add(a_local, CopyKill::Whose::kAliasDead);
 			TryKill(a_local, a_now);
 			return true;
+		}
+
+		// Our creature died here: when nothing else tells the session so, its alias goes to the server
+		// (kReportQuestAliasDeath), so the fight stays won for a game that comes to it later. a_actor may be null (gone).
+		void TellUnsharedDeath(std::uint32_t a_local, RE::Actor* a_actor, const QuestAliasDeaths::Fallen& a_fallen)
+		{
+			std::optional<QuestAliasDeaths::Key> key;
+			if (const auto it = aliasUnshared.find(a_local); it != aliasUnshared.end()) {
+				if (!a_actor || it->second.handle == a_actor->GetHandle().get_handle()) {
+					key = it->second.key;
+				}
+				aliasUnshared.erase(it);
+			}
+			if (!QuestAliasDeaths::Reports(a_fallen)) {
+				return;
+			}
+			if (!key && a_actor) {
+				// Dead before a scan met it: only a creature's key can still be told (no enemy is asked of the dead).
+				const auto keys = KeysOf(a_actor, false);
+				key = keys.otherSystem ? std::nullopt : QuestAliasDeaths::ToReport(AliasHeldOf(keys));
+			}
+			if (!key) {
+				return;
+			}
+			const auto at = a_actor && a_actor->Get3D() ? a_actor->data.location : RE::NiPoint3{};
+			outgoing.push_back(Protocol::Encode(Protocol::QuestAliasDeath{ .key = *key, .spawnId = ours.UnansweredIdOf(a_local), .x = at.x, .y = at.y, .z = at.z }));
+			if (++aliasTold <= LOGGED) {
+				REX::INFO("Spawns: {:08X}, our quest {:08X}'s creature from alias {}, died without being shared: told to the server", a_local, key->quest, key->alias);
+			}
 		}
 
 		// ---- Random encounters (Encounters.h) ----------------------------------------------------------------------------
@@ -2579,6 +2637,9 @@ namespace Spawns
 		if (encounter.quest == 0 && ownedRadiant == 0 && HeldForAliasDeath(a_actor, local, now)) {
 			return 0;
 		}
+		if (sharesHeld) {
+			return 0;  // the dev channel's sharehold
+		}
 		// A settler our game made at run time (a beacon's recruit) at a settlement our game runs for the session (the
 		// shared workshop, SettlerSpawns.h): ours to share calm too, from the moment it stands, as a spawn of a kind of its
 		// own that names its workbench, in one of the settlers' places. With none of those left it is as it was before the
@@ -3225,23 +3286,27 @@ namespace Spawns
 		return killedHere.Is(ReferenceOf(a_local));
 	}
 
-	std::uint32_t OnLocalDeath(std::uint32_t a_local)
+	std::uint32_t OnLocalDeath(std::uint32_t a_local, bool a_reported)
 	{
 		// A creature of ours from a judged alias (QuestAliasDeaths::Judged) that died in our world, not held for the session's
 		// list: that alias's next creature is a respawn of a fight going on here (DN119's script places one as the last dies),
 		// shared as before. Ours we paired with a friend's spawn and killed for its death there count too.
-		if (!aliasHeld.Take(ReferenceOf(a_local))) {
-			if (const auto actor = SaveGuard::LookUp<RE::Actor>(a_local)) {
-				aliasDeaths.DiedHere(AliasHeldOf(KeysOf(actor, true)));
-			}
-		}
-		if (killedHere.Take(ReferenceOf(a_local))) {
-			return 0;
-		}
-		if (const auto id = ours.IdOf(a_local)) {
-			return id;
+		const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
+		const auto self = ReferenceOf(a_local);
+		const bool held = aliasHeld.Take(self);
+		if (!held && actor) {
+			aliasDeaths.DiedHere(AliasHeldOf(KeysOf(actor, true)));
 		}
 		const auto id = theirs.IdOf(a_local);
+		const bool killedForReport = killedHere.Take(self);
+		TellUnsharedDeath(a_local, actor,
+			{ .inSession = LocalPlayer() != 0, .held = held, .killedForReport = killedForReport, .shared = ours.IdOf(a_local) != 0, .friends = id != 0, .reported = a_reported });
+		if (killedForReport) {
+			return 0;
+		}
+		if (const auto own = ours.IdOf(a_local)) {
+			return own;
+		}
 		return id != 0 && theirs.DiedHere(id, Clock::now()) != 0 ? id : 0;  // our copy, killed here first: the kill is ours to report (raised if it is not taken: RaiseCopies)
 	}
 
@@ -3569,6 +3634,7 @@ namespace Spawns
 		aliasDeaths.Loaded();  // our world's own deaths went with it; the list comes again with the world state asked for
 		aliasHeld.Clear();
 		aliasWaitNoted.clear();
+		aliasUnshared.clear();
 		raises.Clear();
 		leaving.clear();
 		blockedNoted.clear();  // the loaded world's ids name other NPCs
@@ -3663,6 +3729,7 @@ namespace Spawns
 		killedHere.Clear();
 		pendingKills.Clear();
 		aliasDeaths.Reset();  // the session's list goes with it; our world's own deaths stay (it goes on)
+		sharesHeld = false;
 		aliasHeld.Clear();
 		aliasWaitNoted.clear();
 		// Our world goes on without the session, and so do our encounter runs: the book keeps them (when each began,
@@ -3735,6 +3802,12 @@ namespace Spawns
 		}
 	}
 
+	void HoldNewShares(bool a_on)
+	{
+		sharesHeld = a_on;
+		REX::INFO("Spawns: the dev channel {} our new spawns", a_on ? "holds back" : "no longer holds back");
+	}
+
 	std::string DescribeShare(std::uint32_t a_ref)
 	{
 		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
@@ -3799,6 +3872,8 @@ namespace Spawns
 			gate = "yielding to a friend's twin";
 		} else if (ours.IdOf(local) != 0) {
 			gate = "shared already";
+		} else if (sharesHeld) {
+			gate = "held by the dev channel (sharehold)";
 		} else if (madeWaits) {
 			gate = "a companion made at run time, waiting for a place";
 		} else if (!player || (!encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !LedCreatures::Led(f) && !madeOne && !fights)) {
@@ -3836,9 +3911,10 @@ namespace Spawns
 		       // The pieces on shared frames (FrameKit.h). Every field's name is this segment's own.
 		       std::format(" kits: kitsSent={} kitsHeard={} kitsFilled={} kitsAlreadyOn={}", kitsSentCount, kitsHeardCount, kitsFilled, kitsAlreadyOn) +
 		       // Quest aliases whose creature died in the session (QuestAliasDeaths.h): the list's size, whether it came since the
-		       // welcome or the load, the aliases whose creature died here, our creatures killed for it, and those that waited.
-		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),
-			   aliasHolds, aliasWaits) +
+		       // welcome or the load, the aliases whose creature died here, our creatures killed for it, those that waited, and those
+		       // that died unshared and were told to the server.
+		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={} aliasTold={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),
+			   aliasHolds, aliasWaits, aliasTold) +
 		       Unplaced() + " " + FrameLoans::Describe();
 	}
 }

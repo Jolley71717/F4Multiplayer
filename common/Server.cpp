@@ -174,6 +174,9 @@ namespace
 	// is shared and saved with the session; a client making them up could otherwise empty the map.
 	constexpr double DEATH_BURST = 60.0;
 	constexpr double DEATHS_PER_SECOND = 2.0;
+	// Quest aliases one player's game may add to the session's list of the dead by a death it never shared
+	// (kReportQuestAliasDeath), this run: a quarter of the list, so no one game pushes the others' off it.
+	constexpr std::size_t MAX_ALIAS_DEATHS_PER_PLAYER = Protocol::MAX_QUEST_ALIAS_DEATHS / 4;
 	// New quest stages one joiner's game may add to the session (one the session has already costs nothing): what a game
 	// holds back while it isn't welcomed and sends at once when it is (LinkOutbox::Outbox::MAX_UNSENT, 1024), then two a
 	// second, far past what play sets (a quest's script sets a few at a time). The host's own game has none: its story is
@@ -364,6 +367,7 @@ namespace
 		std::size_t       spawnsRefused = 0;
 		std::array<std::size_t, kTables> added{};  // entries their games added to each table this run (built objects: those still kept)
 		std::array<bool, kTables>        shareLogged{};
+		std::size_t       aliasDeathsAdded = 0;  // quest aliases their game added to the list of the dead unshared (MAX_ALIAS_DEATHS_PER_PLAYER)
 		std::size_t       markersAdded = 0;  // map markers their game added to the session this run (Protocol::MAX_MARKERS_PER_PLAYER)
 		std::unordered_set<std::uint32_t> placedObjects;  // objects whose place their share paid for: the same one again, after the table forgot it, costs nothing (at most the share)
 		int               connections = 0;  // connections using it (it isn't forgotten while any do)
@@ -2937,6 +2941,62 @@ void Server::Run()
 	const auto refusedOnce = [&](Player& a_player, std::string_view a_kind, std::string_view a_what) {
 		if (a_player.refusalsLogged.size() < 64 && a_player.refusalsLogged.emplace(a_kind).second) {
 			log(std::format("server: refused player {}'s {}: {} (said once a connection)", a_player.id, a_kind, a_what));
+		}
+	};
+
+	// A run-once quest's creature died in the player's game while nothing shared it (Protocol::QuestAliasDeath): its alias goes
+	// on the session's list of the dead as a spawn's does (handleSpawnDeath), under the same rule for a death only the host's
+	// world has (friendNear). Not while a live spawn of that alias stands: that one's death is the session's. Judged as any
+	// death report is: a quest of a plugin the session has, a place near a joiner, and within a joiner's budget of deaths and
+	// their share of the list. The host's own game is the session's world.
+	const auto handleQuestAliasDeath = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto report = Protocol::DecodeQuestAliasDeath(a_data);
+		if (!report) {
+			return;
+		}
+		const auto                 key = report->key;
+		const Protocol::ActorDeath death{ .refId = report->spawnId, .x = report->x, .y = report->y, .z = report->z };
+		if (!ofSessionPlugin(key.quest)) {
+			refusedOnce(a_player, "death of a quest's creature (no plugin of the session's)", std::format("{:08X} alias {}", key.quest, key.alias));
+			return;
+		}
+		if (!a_player.local) {
+			if ((death.x != 0.0f || death.y != 0.0f || death.z != 0.0f) && !nearPointLately(a_player, death.x, death.y, death.z, DEATH_REACH)) {
+				refusedOnce(a_player, "death of a quest's creature far from them", std::format("{:08X} alias {} at {:.0f},{:.0f},{:.0f}", key.quest, key.alias, death.x, death.y, death.z));
+				return;
+			}
+			if (!spend(a_player, &RateBudget::deaths, Clock::now())) {
+				refusedOnce(a_player, "deaths of quest creatures past their budget", std::format("{:08X} alias {} (and any more until it refills)", key.quest, key.alias));
+				return;
+			}
+		}
+		const auto live = std::ranges::find_if(spawns, [&](const auto& a_entry) {
+			return a_entry.second.kind == Protocol::SpawnKind::kQuestActor && a_entry.second.quest == key.quest && a_entry.second.alias == key.alias;
+		});
+		if (live != spawns.end()) {
+			// The very one, granted as it died there (its game had not heard so): that spawn's death.
+			if (live->first == report->spawnId && live->second.playerId == a_player.id) {
+				handleSpawnDeath(a_player, death);
+			}
+			return;
+		}
+		auto& budget = budgetOf(a_player);
+		if (!a_player.local && !questAliasDeaths.Holds(key)) {
+			if (budget.aliasDeathsAdded >= MAX_ALIAS_DEATHS_PER_PLAYER) {
+				refusedOnce(a_player, "deaths of quest creatures past their share", std::format("{:08X} alias {} (and any more this run)", key.quest, key.alias));
+				return;
+			}
+			++budget.aliasDeathsAdded;
+		}
+		const bool hostsOwn = a_player.local && !friendNear(a_player, death);
+		if (questAliasDeaths.Died(key, hostsOwn)) {
+			touched();
+			log(std::format("server: quest {:08X}'s creature from alias {} died unshared in player {}'s game: the alias is on the session's list of the dead ({} on it){}", key.quest,
+				key.alias, a_player.id, questAliasDeaths.Size(), hostsOwn ? "; the host's world's own, seen by no friend: not told to the host's game" : ""));
+			tellAliasDeaths();
 		}
 	};
 
@@ -6929,6 +6989,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportSpawn:
 			handleSpawn(a_player, a_data);
+			break;
+		case MessageType::kReportQuestAliasDeath:
+			handleQuestAliasDeath(a_player, a_data);
 			break;
 		case MessageType::kBorrowFrame:
 			handleBorrow(a_player, a_data);

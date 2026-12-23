@@ -766,6 +766,10 @@ namespace FormTranslate
 				return true;
 			}, plain);
 			break;
+		case MessageType::kReportQuestAliasDeath:
+			// The spawn id is the session's own (runtime range).
+			Apply<QuestAliasDeath>(a_packet, ctx, DecodeQuestAliasDeath, [&](QuestAliasDeath& m) { return ctx.Key(m.key.quest); }, plain);
+			break;
 		case MessageType::kReportSpawn:
 		case MessageType::kSpawned:
 			// The spawn id is the session's own (runtime range): only what to place, and where.

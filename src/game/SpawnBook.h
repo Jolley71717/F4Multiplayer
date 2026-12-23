@@ -280,6 +280,13 @@ namespace SpawnBook
 			return it != byLocal.end() && byId.at(it->second).confirmed ? it->second : 0;
 		}
 
+		// The spawn id our NPC is reported under and the server has not answered yet, 0 if none.
+		[[nodiscard]] std::uint32_t UnansweredIdOf(std::uint32_t a_local) const
+		{
+			const auto it = byLocal.find(a_local);
+			return it != byLocal.end() && !byId.at(it->second).confirmed ? it->second : 0;
+		}
+
 		// Our NPC under a spawn id granted to us, 0 if none.
 		[[nodiscard]] std::uint32_t LocalOf(std::uint32_t a_id) const
 		{

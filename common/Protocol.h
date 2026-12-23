@@ -372,7 +372,9 @@ namespace Protocol
 	//   215, 216  the pieces on a frame made at runtime (kReportFrameKit, kFrameKit)
 	//   217, 218  the animation a built machine was last given (kReportBuiltAnims, kBuiltAnims)
 	//   219, 220  what machines moved, and what a built piece holds since (kReportMachineMoves, kBuiltContents)
-	//   221       the next free value. The type is one byte, so 255 is the last.
+	//   221-230   other open pull requests: the stories of quest mods and their picks, the vertibird ride
+	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
+	//   232       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -456,6 +458,7 @@ namespace Protocol
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 		kReportLoading = 207,     // the sender's game starts a load (a door, a fast travel, a coc, a save's load): no states until it ends (Loading; 0.33.0)
 		kReportFrameKit = 215,    // the pieces on a frame the sender's game made and shares as a spawn, now (FrameKit; 0.33.0)
+		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 
 		// server -> client
 		kWelcome = 101,
@@ -2558,6 +2561,19 @@ namespace Protocol
 		bool operator==(const QuestAliasDeaths&) const = default;
 	};
 
+	// kReportQuestAliasDeath: the creature of a run-once quest's single alias died in the sender's game while the session did
+	// not share it (killed in one blow before it turned hostile, past the sender's share of spawns, or before the server
+	// answered its report): no spawn's death says so. The server puts the alias on the list (QuestAliasDeaths) as it does for
+	// a spawn's, unless a live spawn of it is another game's. A server that doesn't know the message drops it.
+	struct QuestAliasDeath
+	{
+		QuestAliasKey key;
+		std::uint32_t spawnId = 0;          // the id the sender last reported it under and heard no answer for (0: not reported)
+		float         x = 0, y = 0, z = 0;  // where the corpse lies in the sender's game (all zero: unknown), as ActorDeath's
+
+		bool operator==(const QuestAliasDeath&) const = default;
+	};
+
 	// ActorState::aimPitch while the owner's copy aims at nothing: a value PackPitch never gives.
 	inline constexpr std::int8_t NO_AIM = -128;
 
@@ -4489,6 +4505,36 @@ namespace Protocol
 			}
 		}
 		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const QuestAliasDeath& a_msg)
+	{
+		Writer w{ MessageType::kReportQuestAliasDeath };
+		w.U32(a_msg.key.quest);
+		w.U16(a_msg.key.alias);
+		w.U32(a_msg.spawnId);
+		w.F32(a_msg.x);
+		w.F32(a_msg.y);
+		w.F32(a_msg.z);
+		return w.Data();
+	}
+
+	// None if it names a quest that is no plugin's, an id that is no spawn's, or a place outside the world.
+	inline std::optional<QuestAliasDeath> DecodeQuestAliasDeath(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		QuestAliasDeath msg;
+		msg.key.quest = r.U32();
+		msg.key.alias = r.U16();
+		msg.spawnId = r.U32();
+		msg.x = r.F32();
+		msg.y = r.F32();
+		msg.z = r.F32();
+		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.key.quest) || (msg.spawnId != 0 && !IsSpawnRef(msg.spawnId)) || !InWorld(msg.x) || !InWorld(msg.y) || !InWorld(msg.z)) {
 			return std::nullopt;
 		}
 		return msg;
