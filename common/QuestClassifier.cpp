@@ -1778,6 +1778,16 @@ namespace QuestClassifier
 					ids = PropOf(a_quest, *name);
 				}
 			}
+			auto all = HostileAll(a_quest, a_stage);
+			// the faction is a property of the quest whose script makes the call, which may be another quest than the ones whose
+			// stages the chain names (a stage that calls into another quest's script). questscan doesn't look there, so with the
+			// game's facts only
+			if (name && world.valuesRead) {
+				const auto at = std::ranges::find_if(all, [&](const Call& c) { return c.quest && Is(c.effect, effect) && PropOf(*c.quest, *name); });
+				if (at != all.end() && !PropOf(*at->quest, *name)->empty()) {
+					ids = PropOf(*at->quest, *name);
+				}
+			}
 			std::vector<Form> found;
 			auto              how = HostileHow::kProperty;
 			if (ids && !ids->empty()) {
@@ -1792,7 +1802,6 @@ namespace QuestClassifier
 			for (const auto id : found) {
 				rows.push_back({ id, CallOf(effect), how });
 			}
-			auto        all = HostileAll(a_quest, a_stage);
 			std::set<Form> emitted(found.begin(), found.end());
 			const Call* firstCall = nullptr;
 			if (!found.empty()) {

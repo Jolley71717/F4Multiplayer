@@ -552,6 +552,51 @@ TEST("quest classifier: a mod's quest as the game holds it (its fragment script 
 	CHECK(through.moves);
 }
 
+TEST("quest classifier: a stage that calls into another quest's script turns that quest's faction")
+{
+	const auto judge = [](std::string_view a_more) {
+		auto shaped = Made(std::string{ R"(facts 1
+quest 07000800 MyQuest 2 0000 -
+quest 07000900 MyOther 2 0000 -
+prop 07000800 Theirs 07000900
+faction 07000A00 -
+faction 07000B00 -
+script-quest MyOtherScript 07000900
+)" } + std::string{ a_more },
+			{ R"(script MyFragments Quest
+type ::Theirs_var MyOtherScript
+function Fragment_Stage_0010_Item_00
+local ::nonevar None
+i 23 CoverBlown ::Theirs_var ::nonevar
+)",
+				R"(script MyOtherScript Quest
+type ::Guards_var Faction
+function CoverBlown
+local ::nonevar None
+i 23 SetPlayerEnemy ::Guards_var ::nonevar True
+)" });
+		Fragment10(shaped);
+		shaped.sources[0x07000900].bound = { "MyOtherScript" };
+		shaped.Read({ 0x07000800, 0x07000900 });
+		Classifier classifier{ shaped.world };
+		return classifier.Judge(0x07000800, 10);
+	};
+	const auto told = judge(R"(prop 07000900 Guards 07000A00
+)");
+	REQUIRE(told.hostile.size() == 1);
+	CHECK(told.hostile[0].faction == 0x07000A00);
+	// a property of the same name in the quest whose stage it is, is another one
+	const auto twice = judge(R"(prop 07000800 Guards 07000B00
+prop 07000900 Guards 07000A00
+)");
+	REQUIRE(twice.hostile.size() == 1);
+	CHECK(twice.hostile[0].faction == 0x07000A00);
+	// and what the record doesn't give stays unnamed, with the call known
+	const auto untold = judge("");
+	CHECK(untold.hostile.empty());
+	CHECK(untold.hostileChain);
+}
+
 TEST("quest classifier: looking for the fragments among the bound scripts, as the first shadow runs did, finds none and says \"no effect\"")
 {
 	auto shaped = ModQuests();
