@@ -1503,6 +1503,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   ID is a new spawn at once, under another spawn id, and the old one is released (`SpawnBook::Ours::LetGoOfOther`). A kill
   made here for a friend's report is remembered until its death comes, and dropped when it is given up on (`KilledHere.h`).
   When a spawn is over, a friend's game forgets what it knew of its gear (`MirrorGear.h`) and the server its parts.
+  The same holds in the settlements: a copy of a friend's piece is one for the reference it was made for alone
+  (`CopyIds.h`; one whose cell unloaded and loaded again has a new handle, taken within two seconds, and is known by its
+  object until then); a request to the host keeps its piece's handle (`SharedWorkshop::Pending`), and a piece placed under the
+  ID of one scrapped before the answer is a build of its own (`Requests::Replaced`); the late looks at a placed piece stop
+  when its ID is another's (`WorkshopSettle.h`); and a scrapped piece's open state and last animation go with it.
 - The base is what every game puts together the same: the first of the leveled data's templates that is a whole
   NPC (no template of its own), else the NPC it was placed as (a leveled one is rolled again by each game), else
   its own base when that is a plugin's. Without one it isn't shared. A copy is placed from the NPC the owner's game
@@ -7704,6 +7709,19 @@ what stands on it stay on a piece of theirs. Refused (the host's game lets no fr
 stand, said (a WARN, `lateLeft`). Ours scrapped or stored since leaves the host's alone. At a link failure such a piece,
 still standing as ours (as kept or changed), is asked again too, as reported (its report may have gone into the dead
 link, or the host's answer), and its answer is taken the same way.
+Moves, scraps, stores and repairs around a link failure (`src/game/WorkshopResend.h`; WorkshopMoves finding 2; not run in a
+game yet). Our game's own report of a move or a scrap, made while the link was down or sent in the 60 s before the failure was
+noticed, is kept (`Reports`, the last of each piece) and sent once the session's building has come after the welcome: the server's
+list of what lies about follows it on the same ordered link (`CatchUp`; 10 s of quiet stand in for it). What the welcome says of
+such a piece is compared with what was last heard of it (`Heard`): the same word is older than ours and is not taken, any other
+is someone else's since, so theirs stands, ours is dropped, and our piece follows. A word under our own player ID (the server
+tells a returning player their own moves of the world's pieces too) is never newer than ours. A scrap, store, move or repair asked of the
+host is asked again then too, under its number, and only if its piece stands as it did when it was asked (`Heard::Unchanged`: the
+same object, at the same place): one moved, gone, or whose ID is another's by now is not asked. The host's game answers one that ran
+already as it went, never running it twice (`Served::Ran`). Nothing is kept for another session, over 5 minutes, or over a load.
+Not covered: at a settlement the host owns, its game takes a friend's edit of the settlement's own piece only while that friend is
+there (`RemoteEdits::WorldPieceEditApplies`), so one sent again after they walked away can be refused.
+`wsmode`'s `link:` part counts `editsResent` and `editsOvertaken`.
 Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away never takes
 them for pieces from before the session after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
 still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, or lost by dev `wsmode lose`, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted
@@ -8054,8 +8072,9 @@ passes what a scrap of junk passes: the same object, no actor, no quest's alias,
 build area, and the engine's scrap test. That holds for a friend's or the host's move (`OwnPiece`, `LinkOwn`), and for a scrap
 or store a friend asks of the host (`LooseTarget`), so a save where it went wrong before comes right. One linked to another
 workbench is refused, and one whose build area isn't loaded waits. The host's scrap of a loose piece with a script on it (the
-dog house) takes it out in the friend's game too; a friend's scrap of a scripted one that nobody has moved is still left
-standing in the host's. Refused moves are logged with the reason (the first 16); status: `ownLinked`. Not tried in a game yet.
+dog house) takes it out in the friend's game too; a friend's scrap or store of one is asked of the host, as for a linked
+piece (`WorldPiece::loose`), so the host's engine tells its scripts. Refused moves are logged with the reason (the first
+16); status: `ownLinked`. Not tried in a game yet.
 
 **A move.** A friend's move of the host's piece is a fifth request (`WorkshopRequestOp::kMove`, protocol 72): its `target` the
 host's piece as a scrap's, its position and rotation where the friend put its copy down. The host's engine moves the real piece
