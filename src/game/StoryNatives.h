@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/HandOver.h"
+#include "game/StoryRules.h"
 
 #include <chrono>
 #include <cstdint>
@@ -43,6 +44,11 @@ namespace StoryNatives
 		std::uint32_t quest = 0;   // whose it is, one of the plan's
 		bool          line = false;
 		bool          known = false;  // the bottom of the stack told: else source is 0, and nobody is moved by it
+		bool          sessions = false;  // its scene was the session's as it called (SetSessionScene)
+		// Where the player stood and when, read before the call ran. No frame of ours runs while the place it takes them to
+		// loads, so by the time Take is asked they can stand there already.
+		StoryRules::Own::Place from;
+		Clock::time_point      at{};
 	};
 
 	using Held = HandOver::Held;  // the script sleeps until LetGo
@@ -57,6 +63,12 @@ namespace StoryNatives
 
 	// Makes the call now, as the script would have (a_call), or answers it without: true for a stage, false for a start.
 	void LetGo(const Held& a_held, bool a_call);
+
+	// Where the player stands.
+	StoryRules::Own::Place PlaceOf(const RE::PlayerCharacter* a_player);
+
+	// The scene a friend's stage started here (QuestSync::SessionScene), each frame.
+	void SetSessionScene(std::uint32_t a_scene);
 
 	// Main thread, in the world, while a plan is on: makes the watch once the script types are linked, and keeps it.
 	void Keep();

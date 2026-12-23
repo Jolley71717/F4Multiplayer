@@ -64,6 +64,7 @@ namespace StoryNatives
 		std::set<std::uint32_t>                                                 quests;
 		std::function<bool(std::uint32_t, std::uint32_t)>                       stays;
 		std::vector<Seen>                                                       seen;
+		std::atomic<std::uint32_t>                                              sessionScene{ 0 };
 		std::uint32_t                                                           leftOutCalls = 0;
 		std::map<std::uint32_t, bool>                                           gate;  // true: at every start; false: at a friend's stage's
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point>    friendStages;  // until when
@@ -165,7 +166,11 @@ namespace StoryNatives
 			}
 			if (a_call.travels && !quests.empty() && seen.size() < MAX_SEEN) {
 				if (plan && a_caller.root != Root::kStage) {
-					seen.push_back({ a_caller.form, a_caller.quest, a_caller.root == Root::kLine, true });
+					// The player hasn't gone yet on any thread: MoveTo only queues the travel for after the frame's drawing
+					// (+1158DC0, ID 2253492).
+					const auto player = RE::PlayerCharacter::GetSingleton();
+					seen.push_back({ a_caller.form, a_caller.quest, a_caller.root == Root::kLine, true, a_caller.form == sessionScene.load(std::memory_order_relaxed),
+						player ? PlaceOf(player) : StoryRules::Own::Place{}, Clock::now() });
 				} else if (a_caller.root == Root::kOther) {
 					seen.push_back({});  // nobody is moved by it: said in the log
 				}
@@ -526,6 +531,21 @@ namespace StoryNatives
 			return a_native.global ? look(type->GetGlobalFuncIter(), type->GetNumGlobalFuncs()) : look(type->GetMemberFuncIter(), type->GetNumMemberFuncs());
 		}
 	}
+
+	StoryRules::Own::Place PlaceOf(const RE::PlayerCharacter* a_player)
+	{
+		StoryRules::Own::Place place{ 0, 0, a_player->data.location.x, a_player->data.location.y, a_player->data.location.z };
+		if (const auto cell = a_player->GetParentCell()) {
+			if (cell->IsInterior()) {
+				place.cell = cell->GetFormID();
+			} else if (const auto world = cell->worldSpace) {
+				place.worldspace = world->GetFormID();
+			}
+		}
+		return place;
+	}
+
+	void SetSessionScene(std::uint32_t a_scene) { sessionScene.store(a_scene, std::memory_order_relaxed); }
 
 	void Keep()
 	{

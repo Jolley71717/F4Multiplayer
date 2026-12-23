@@ -119,19 +119,6 @@ namespace StoryShare
 			return name && *name ? std::string{ name } : std::format("{:08X}", a_quest);
 		}
 
-		StoryRules::Own::Place PlaceNow(const RE::PlayerCharacter* a_player)
-		{
-			StoryRules::Own::Place place{ 0, 0, a_player->data.location.x, a_player->data.location.y, a_player->data.location.z };
-			if (const auto cell = a_player->GetParentCell()) {
-				if (cell->IsInterior()) {
-					place.cell = cell->GetFormID();
-				} else if (const auto world = cell->worldSpace) {
-					place.worldspace = world->GetFormID();
-				}
-			}
-			return place;
-		}
-
 		// Whether a scene or line is a quest's. One this game hasn't loaded, since the quest hasn't started here, may be: the
 		// doer's game saw it run.
 		bool MayBeOf(std::uint32_t a_source, std::uint32_t a_quest)
@@ -356,14 +343,14 @@ namespace StoryShare
 					}
 					continue;
 				}
-				followed.OwnCall(seen.source, a_now);
+				followed.OwnCall(seen.source, a_now);  // by the time it is told: a friend's move heard of over the load counts from then too
 				if (goal && goal->move.source == seen.source) {
 					goal.reset();
 				}
-				if (seen.source == QuestSync::SessionScene()) {
+				if (seen.sessions || seen.source == QuestSync::SessionScene()) {
 					continue;  // a scene a friend's stage started here: theirs is the move, and ours goes with it
 				}
-				if (const auto move = own.Called(seen.quest, seen.source, PlaceNow(a_player), a_now)) {
+				if (const auto move = own.Called(seen.quest, seen.source, seen.from, seen.at, a_now)) {
 					++ownMoves;
 					if (std::ranges::find(quest->talks, seen.source, &Protocol::StoryTalk::form) == quest->talks.end()) {
 						REX::INFO("StoryShare: {:08X} wasn't in the plan as one that moves the player: told as it played", seen.source);
@@ -372,7 +359,7 @@ namespace StoryShare
 				}
 			}
 			if (own.Going()) {
-				if (const auto move = own.Poll(PlaceNow(a_player), a_steady, a_player->IsDead(false) || Downed::IsDown(), a_now)) {
+				if (const auto move = own.Poll(StoryNatives::PlaceOf(a_player), a_steady, a_player->IsDead(false) || Downed::IsDown(), a_now)) {
 					Send(*move);
 				}
 			}
@@ -488,6 +475,7 @@ namespace StoryShare
 		if (!a_inSession) {
 			return;
 		}
+		StoryNatives::SetSessionScene(QuestSync::SessionScene());
 		if (a_hosting) {
 			if (hostOn) {
 				HostFrame(now);
