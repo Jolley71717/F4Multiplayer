@@ -185,13 +185,14 @@ namespace QuestAliasDeaths
 		bool killedForReport = false;  // we killed it for another game's report of its death
 		bool shared = false;           // a spawn of ours the server granted: its death is reported as that spawn's
 		bool friends = false;          // it stands for a friend's spawn: that one's death is the session's
+		bool reported = false;         // its death went out as it began to fall (NpcHold::SpawnFalls); its spawn may be over since, so shared no longer says it
 	};
 
 	// Whether its death goes to the server under its alias (ToReport): only when nothing else tells it, and never one the
 	// session's own word killed here.
 	[[nodiscard]] constexpr bool Reports(const Fallen& a_fallen)
 	{
-		return a_fallen.inSession && !a_fallen.held && !a_fallen.killedForReport && !a_fallen.shared && !a_fallen.friends;
+		return a_fallen.inSession && !a_fallen.held && !a_fallen.killedForReport && !a_fallen.shared && !a_fallen.friends && !a_fallen.reported;
 	}
 
 	enum class Verdict

@@ -2943,6 +2943,16 @@ namespace DevCommands
 			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
 		}
 
+		// sharehold on|off: our game offers no new spawn while on (Spawns::HoldNewShares).
+		std::string ShareHold(std::string_view a_args)
+		{
+			if (a_args != "on" && a_args != "off") {
+				return "error: usage: sharehold on|off";
+			}
+			Spawns::HoldNewShares(a_args == "on");
+			return std::format("sharehold={}", a_args);
+		}
+
 		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
 		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
 		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
@@ -6474,6 +6484,7 @@ namespace DevCommands
 			Entry{ "describe", Describe },
 			Entry{ "gap", Gap },
 			Entry{ "sharewhy", ShareWhy },
+			Entry{ "sharehold", ShareHold },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },

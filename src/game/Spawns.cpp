@@ -1094,6 +1094,7 @@ namespace Spawns
 		};
 		constexpr std::size_t                       MAX_ALIAS_UNSHARED = 512;
 		std::unordered_map<std::uint32_t, Unshared> aliasUnshared;
+		bool                                        sharesHeld = false;  // the dev channel's sharehold (HoldNewShares)
 		std::uint32_t                               aliasTold = 0;
 
 		std::vector<QuestAliasDeaths::Held> AliasHeldOf(const HeldKeys& a_keys)
@@ -2636,6 +2637,9 @@ namespace Spawns
 		if (encounter.quest == 0 && ownedRadiant == 0 && HeldForAliasDeath(a_actor, local, now)) {
 			return 0;
 		}
+		if (sharesHeld) {
+			return 0;  // the dev channel's sharehold
+		}
 		// A settler our game made at run time (a beacon's recruit) at a settlement our game runs for the session (the
 		// shared workshop, SettlerSpawns.h): ours to share calm too, from the moment it stands, as a spawn of a kind of its
 		// own that names its workbench, in one of the settlers' places. With none of those left it is as it was before the
@@ -3282,7 +3286,7 @@ namespace Spawns
 		return killedHere.Is(ReferenceOf(a_local));
 	}
 
-	std::uint32_t OnLocalDeath(std::uint32_t a_local)
+	std::uint32_t OnLocalDeath(std::uint32_t a_local, bool a_reported)
 	{
 		// A creature of ours from a judged alias (QuestAliasDeaths::Judged) that died in our world, not held for the session's
 		// list: that alias's next creature is a respawn of a fight going on here (DN119's script places one as the last dies),
@@ -3296,7 +3300,7 @@ namespace Spawns
 		const auto id = theirs.IdOf(a_local);
 		const bool killedForReport = killedHere.Take(self);
 		TellUnsharedDeath(a_local, actor,
-			{ .inSession = LocalPlayer() != 0, .held = held, .killedForReport = killedForReport, .shared = ours.IdOf(a_local) != 0, .friends = id != 0 });
+			{ .inSession = LocalPlayer() != 0, .held = held, .killedForReport = killedForReport, .shared = ours.IdOf(a_local) != 0, .friends = id != 0, .reported = a_reported });
 		if (killedForReport) {
 			return 0;
 		}
@@ -3725,6 +3729,7 @@ namespace Spawns
 		killedHere.Clear();
 		pendingKills.Clear();
 		aliasDeaths.Reset();  // the session's list goes with it; our world's own deaths stay (it goes on)
+		sharesHeld = false;
 		aliasHeld.Clear();
 		aliasWaitNoted.clear();
 		// Our world goes on without the session, and so do our encounter runs: the book keeps them (when each began,
@@ -3797,6 +3802,12 @@ namespace Spawns
 		}
 	}
 
+	void HoldNewShares(bool a_on)
+	{
+		sharesHeld = a_on;
+		REX::INFO("Spawns: the dev channel {} our new spawns", a_on ? "holds back" : "no longer holds back");
+	}
+
 	std::string DescribeShare(std::uint32_t a_ref)
 	{
 		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
@@ -3861,6 +3872,8 @@ namespace Spawns
 			gate = "yielding to a friend's twin";
 		} else if (ours.IdOf(local) != 0) {
 			gate = "shared already";
+		} else if (sharesHeld) {
+			gate = "held by the dev channel (sharehold)";
 		} else if (madeWaits) {
 			gate = "a companion made at run time, waiting for a place";
 		} else if (!player || (!encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !LedCreatures::Led(f) && !madeOne && !fights)) {

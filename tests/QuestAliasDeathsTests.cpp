@@ -6,9 +6,11 @@
 
 #include "SessionFile.h"
 #include "game/CopyKill.h"
+#include "game/NpcHold.h"
 #include "game/QuestActors.h"
 #include "game/QuestAliasDeaths.h"
 
+#include <chrono>
 #include <cstring>
 #include <limits>
 
@@ -640,6 +642,13 @@ TEST("quest alias deaths: a death nothing else tells is reported, one the sessio
 	CHECK(!Reports(Fallen{ .inSession = true, .killedForReport = true }));
 	CHECK(!Reports(Fallen{ .inSession = true, .shared = true }));  // its spawn's death says it
 	CHECK(!Reports(Fallen{ .inSession = true, .friends = true }));  // a friend's spawn it stands for
+	// Its death went out as it began to fall, and the server ended its spawn before the death event, 3 s later, so it is no
+	// spawn of ours by then (rig, 2026-12-22: each of a friend's four shared molerats was told a second time, as unshared).
+	NpcHold::SpawnFalls falls;
+	const auto          fell = NpcHold::Clock::now();
+	falls.Reported(0xFF001039, fell);
+	CHECK(!Reports(Fallen{ .inSession = true, .shared = false, .reported = falls.TakeReported(0xFF001039, fell + std::chrono::seconds(3)) }));
+	CHECK(Reports(Fallen{ .inSession = true, .reported = falls.TakeReported(0xFF001047, fell) }));  // never reported at a fall: told
 
 	// Under the alias it would have been shared by (the lowest of its keys), and only when that one is judged.
 	CHECK(ToReport(Of(MOLERAT01, DN119_FLAGS)) == MOLERAT01);

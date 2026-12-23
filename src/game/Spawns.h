@@ -95,7 +95,8 @@ namespace Spawns
 	[[nodiscard]] bool KilledHere(std::uint32_t a_local);
 
 	// One of our runtime NPCs died here: the spawn id to report its death under (0: none, or one we were told of).
-	std::uint32_t OnLocalDeath(std::uint32_t a_local);
+	// a_reported: its death was reported as it began to fall, seconds before (the server may have ended its spawn since).
+	std::uint32_t OnLocalDeath(std::uint32_t a_local, bool a_reported);
 
 	// A quest run of ours another part of the plugin gives way (SettlementAttacks: a roll of our own at the host's
 	// settlement): stopped from Frame as an encounter that gave way is (stopquest), every actor its aliases made removed
@@ -210,6 +211,10 @@ namespace Spawns
 	// it is in high process (the scan offers only those), and every fact the rules read (led: LedCreatures.h, ledFails= the
 	// first fact that keeps it from being led, "none" when it is). Changes nothing.
 	std::string DescribeShare(std::uint32_t a_ref);
+
+	// The dev channel's sharehold: while on, our game offers no new spawn, so a rig can have a creature nobody shared. Off
+	// again when the session ends.
+	void HoldNewShares(bool a_on);
 
 	std::string Describe();
 }
