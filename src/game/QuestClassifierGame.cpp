@@ -12,6 +12,7 @@
 #include "QuestFacts.h"
 #include "QuestReading.h"
 #include "SceneClassifier.h"
+#include "StageAuthority.h"
 #include "game/ChildWalk.h"
 #include "game/ModStories.h"
 #include "game/Official.h"
@@ -413,7 +414,7 @@ namespace QuestClassifierGame
 		// the game's own keyed by the object, which nothing locks and the loader's thread changes for other quests, so they are
 		// read from the plugins' files (NoteStages, PluginStages.h) and never asked of the game. A line's are set as it begins or
 		// ends (+69F5A0 ID 2208465, with the line's event, +52E790 ID 2201722), then its shared info's (dataInfo); on its begin
-		// it starts its scene (TESTopicInfo::GetScene +69EBC0 ID 2208453, which looks it up under a lock of its own) unless
+		// it starts its scene (looked up by +69EBC0 ID 2208453; read from the files with the stages, PluginStages.h) unless
 		// that waits for its end (StartSceneOnEnd, flag 1).
 		// The fragments are the VM's FragmentSystem's, as a quest's stages' are: sceneFragments (begin, end, each action's
 		// and each phase's begin and end, read from the scene's VMAD by +10BB670 ID 2250504 into +1093960, +1093AD0,
@@ -801,8 +802,9 @@ namespace QuestClassifierGame
 				std::size_t                   empty = 0;
 			};
 
-			// Whose record of it the game took: the last of its files (+3123D0 ID 2193103), as only the last that has one is loaded
-			// (+6736B0 ID 2207831, +2FA560 ID 2192572). With the quest held.
+			// Whose record of it the game took: the last of its files (+3123D0 ID 2193103), as each file that has
+			// one loads it over the one before (+6736B0 ID 2207831). A file is passed over only where a plugin's ONAM list names
+			// another file for the form (+2FA560 ID 2192572). With the quest held.
 			void NoteFile(const RE::TESForm& a_form)
 			{
 				const auto* file = a_form.GetFile(-1);
@@ -855,9 +857,6 @@ namespace QuestClassifierGame
 					i.form = info->GetFormID();
 					i.topic = t.form;
 					i.quest = a_quest;
-					if (const auto* scene = info->GetScene()) {
-						i.scene = a_held.Has(scene) ? scene->GetFormID() : NOT_TOLD;
-					}
 					if (const auto* shared = info->dataInfo; shared && shared != info) {
 						i.shared = a_held.Has(shared) ? shared->GetFormID() : NOT_TOLD;
 					}
@@ -1183,7 +1182,8 @@ namespace QuestClassifierGame
 		}
 
 		// On a worker: of the quests whose scenes aren't in memory, those of these plugins that have none that begins as the quest
-		// starts, by the plugin's file, are no longer unsure (World::scenesAway).
+		// starts, by the plugin's file, are no longer unsure (World::scenesAway). One that another loaded plugin adds scenes or
+		// lines to stays so.
 		void NoteStarts(Gathered& a_g, const std::set<std::string>& a_plugins)
 		{
 			std::map<std::string, std::vector<std::pair<std::uint32_t, Form>>> asked;
@@ -1191,6 +1191,22 @@ namespace QuestClassifierGame
 				if (const auto it = a_g.quests.find(form); it != a_g.quests.end() && it->second.master < 0 && a_plugins.contains(it->second.plugin)) {
 					asked[it->second.plugin].emplace_back(it->second.local, form);
 				}
+			}
+			std::map<Form, PluginDoors::Key> keys;
+			for (const auto& [plugin, quests] : asked) {
+				for (const auto& [local, form] : quests) {
+					keys.emplace(form, PluginDoors::Key{ PluginDoors::Detail::Lower(plugin), local });
+				}
+			}
+			std::vector<std::string> others;
+			for (const auto& [index, name] : a_g.byIndex) {
+				if (!StageAuthority::IsOfficialFile(name)) {
+					others.push_back(name);
+				}
+			}
+			const auto added = PluginTalks::AddedTo(keys, others, OpenPlugin);
+			if (!added.empty()) {
+				REX::INFO("QuestClassifier: {} quests whose scenes aren't loaded have more from another plugin: what a start of theirs does stays unsure", added.size());
 			}
 			for (const auto& [plugin, quests] : asked) {
 				if (stopping) {
@@ -1202,7 +1218,7 @@ namespace QuestClassifierGame
 					continue;  // each stays unsure
 				}
 				for (const auto& [local, form] : quests) {
-					if (!found.starts.contains(local)) {
+					if (!found.starts.contains(local) && !added.contains(form)) {
 						a_g.world.scenesAway.erase(form);
 					}
 				}

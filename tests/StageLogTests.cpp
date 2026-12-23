@@ -1,7 +1,9 @@
 #include "Test.h"
 
+#include "game/SceneHang.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
+#include "game/StoryRules.h"
 
 #include <algorithm>
 #include <functional>
@@ -406,6 +408,65 @@ TEST("stage queue: nothing is set while the player is busy, and it waits")
 	game.busy = false;
 	game.Poll(queue, now);
 	CHECK((game.set == std::vector<Stage>{ { SIDE, 10 } }));
+}
+
+TEST("stage queue: two moves held behind the same scene go in the order they came once it hangs, the second's shorter warning or not")
+{
+	// The friend's game: a scene of the base game holds every quest, until it has stood still long enough for the stories' stages.
+	struct HeldGame : FakeGame
+	{
+		SceneHang::Watch                          scene;
+		StoryRules::Turns                         turns;
+		Clock::time_point                         now{};
+		std::optional<Clock::time_point>          warnedAt;
+		std::map<std::uint32_t, std::uint8_t>     warn;
+		std::vector<std::pair<Stage, Clock::time_point>> went;
+
+		StageLog::Quest Quest(std::uint32_t a_quest)
+		{
+			busy = !scene.Hangs(0x900);
+			return FakeGame::Quest(a_quest);
+		}
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			StoryRules::Situation s;
+			s.live = true;
+			if (warnedAt) {
+				s.warned = now - *warnedAt;
+			}
+			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
+			const auto verdict = StoryRules::Judge({ a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s);
+			if (verdict == StoryRules::Verdict::kWarn) {
+				warnedAt = now;
+			}
+			if (verdict != StoryRules::Verdict::kSet || !turns.Due(key, now)) {
+				turns.Waits(key, false, now);
+				return StageLog::Set::kStartsWait;
+			}
+			turns.Went(key, now);
+			went.push_back({ { a_quest, a_stage }, now });
+			return FakeGame::Set(a_quest, a_stage);
+		}
+	};
+	HeldGame game;
+	game.quests[MQ206].current = 5;
+	game.quests[SIDE].current = 5;
+	game.warn = { { MQ206, std::uint8_t{ 10 } }, { SIDE, std::uint8_t{ 5 } } };
+	StageLog::Queue queue;
+	queue.Add(MQ206, 10);
+	queue.Add(SIDE, 10);
+	const auto start = Start();
+	for (game.now = start; game.now < start + 200s; game.now += 500ms) {
+		game.scene.Advance({ .scene = 0x900, .phase = 3, .game = true }, 500ms, game.now);
+		queue.Poll(game.now, game);
+		game.Tick();
+	}
+	REQUIRE(game.went.size() == 2);
+	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
+	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.went[0].second >= start + SceneHang::HANGS + 10s);  // warned once it hangs, and not before
+	CHECK(game.went[0].second <= start + SceneHang::HANGS + 12s);
+	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
 }
 
 TEST("stage queue: stages are set in the order they came, a few per poll")

@@ -1119,7 +1119,8 @@ namespace QuestSync
 			here.opening = Story::InOpening();
 			here.running = (quest->data.flags & QUEST_RUNNING) != 0;
 			here.started = SessionStarted(quest);
-			here.busy = busy && a_quest != throughTalk;  // a friend fights the people of this quest's talk (TalkFight)
+			// a friend fights the people of this quest's talk (TalkFight), or it is a story's and the player's scene stands still
+			here.busy = busy && a_quest != throughTalk && !StoryShare::GoesPastScene(a_quest);
 			here.inSession = inSession && Shared(quest);
 			here.ranBefore = !here.running && RanBefore(quest);
 			here.startedHere = startedHere.contains(a_quest) || RadiantSync::Shares(a_quest) || EncounterRuns::Shares(a_quest);  // a shared run: started here for the session
@@ -2557,6 +2558,7 @@ namespace QuestSync
 			bool              live = false;
 		};
 		std::map<std::uint64_t, StorySet> storySet;     // a plan's stages set here, whose scripts may still run (Game::Runs)
+		StoryRules::Turns                 turns;        // the stages that move the players, in the order they came
 		StoryRules::Unread                unread;       // the quests of this catch-up the player is told of (story.unread)
 		constexpr auto                    LIVE_SCRIPT = 15s;  // a live stage's next one was set by its doer in their own time
 
@@ -2645,6 +2647,17 @@ namespace QuestSync
 				if (const auto held = hostileWaits.End(key)) {
 					++hostileHeld;
 					a_note += std::format(" (after {} s of play waiting for {:08X} to be out of sight)", std::chrono::duration_cast<std::chrono::seconds>(held->played).count(), held->faction);
+				}
+			}
+			if (care.flags & Protocol::StoryStage::kMoves) {
+				if (verdict == StoryRules::Verdict::kWarn || verdict == StoryRules::Verdict::kWaits) {
+					turns.Waits(key, now.hold != StoryRules::Hold::kNone, a_now);
+				} else if (verdict == StoryRules::Verdict::kSet) {
+					if (!turns.Due(key, a_now)) {
+						turns.Waits(key, false, a_now);
+						return StageLog::Set::kStartsWait;  // an earlier one goes first
+					}
+					turns.Went(key, a_now);
 				}
 			}
 			switch (verdict) {
@@ -4896,6 +4909,7 @@ namespace QuestSync
 		storyRunsOn.clear();
 		storyStays.clear();
 		storySet.clear();
+		turns.Clear();
 		unread.Clear();
 		carriedValues.clear();  // with the waiting stages they came with (a lock's quests carry none)
 		carryWaitLogged.clear();
@@ -4940,6 +4954,7 @@ namespace QuestSync
 		waiting.Clear();
 		waited.clear();
 		liveAt.Clear();
+		turns.Clear();
 		unread.Clear();
 		cameLive.clear();
 		offers.clear();

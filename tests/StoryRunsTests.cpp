@@ -221,6 +221,44 @@ TEST("story runs: while a friend's stage is caught up, what this player's own pl
 	CHECK(moves(book, scene(OTHER), in + 60s));
 }
 
+TEST("story runs: what a scene or a line of a friend's stage sets of another quest is kept off the player before any poll has seen the scene")
+{
+	const Caller scene{ Root::kScene, SCENE, QUEST, 0 }, line{ Root::kLine, LINE, QUEST, 0 };
+	for (const auto& caller : { scene, line }) {
+		Book book;
+		book.Set({ QUEST, 110 }, true, true, 10s, T0);
+		book.Began({ { QUEST, 110 } }, T0);
+		CHECK(book.Sets(caller, { OTHER, 5 }, T0 + 2s));
+		book.Began({ { OTHER, 5 } }, T0 + 2s);
+		CHECK(book.Leaves(Kind::kMoves, StageOf(5, OTHER), true, T0 + 3s));
+		CHECK(!book.Sets(caller, { THIRD, 5 }, T0 + 60s));  // long after, one no poll has seen is this player's own
+		book.Began({ { THIRD, 5 } }, T0 + 60s);
+		CHECK(!book.Leaves(Kind::kMoves, StageOf(5, THIRD), true, T0 + 61s));
+	}
+}
+
+TEST("story runs: a stage a trigger sets as this player walks in is their own, while a friend's of the same quest is caught up")
+{
+	Book book;
+	book.Set({ QUEST, 110 }, true, true, 10s, T0);
+	book.Began({ { QUEST, 110 } }, T0);
+	const Caller trigger{ .root = Root::kOther, .form = 0x07000995, .byPlayer = true };
+	CHECK(!book.Sets(trigger, { QUEST, 130 }, T0 + 2s));
+	book.Began({ { QUEST, 130 } }, T0 + 2s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(130), true, T0 + 3s));
+	const Caller timer{ .root = Root::kOther, .form = QUEST };  // the friend's script may have started it
+	CHECK(!book.Sets(timer, { QUEST, 140 }, T0 + 2s));
+	book.Began({ { QUEST, 140 } }, T0 + 2s);
+	CHECK(book.Leaves(Kind::kMoves, StageOf(140), true, T0 + 3s));
+
+	CHECK(ByWhom("OnTriggerEnter") == 0u);
+	CHECK(ByWhom("onactivate") == 0u);
+	CHECK(ByWhom("::remote_ObjectReference_OnActivate") == 1u);
+	CHECK(!ByWhom("OnTimer"));
+	CHECK(!ByWhom("OnTriggerLeave"));
+	CHECK(!ByWhom(""));
+}
+
 TEST("story runs: three players: two friends' stages caught up at once keep this player out of theirs, and not out of their own")
 {
 	Book book;
@@ -279,6 +317,14 @@ TEST("story runs: a script a save brought along is watched with no session on, f
 	const auto loaded = natives.find("LoadedMoves()");
 	REQUIRE(loaded != std::string::npos);
 	CHECK(natives.substr(loaded, 400).contains("nextLook = {}"));  // the load binds the natives anew
+	CHECK(natives.substr(loaded, 400).contains("Look(true)"));
+	// a game just started runs the save's scripts before its first frame in the world
+	const auto record = natives.find("void LoadRecord(");
+	REQUIRE(record != std::string::npos);
+	CHECK(natives.substr(record, natives.find("void RevertRecord()", record) - record).contains("Look(true)"));
+	const auto look = natives.find("void Look(bool");
+	REQUIRE(look != std::string::npos);
+	CHECK(natives.substr(look, 200).contains("Listen();"));
 }
 
 TEST("story runs: a save's record of the scripts it keeps reads back whole, up to its most, and another version's is not read")

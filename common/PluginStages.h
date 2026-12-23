@@ -23,12 +23,16 @@
 // - a timer action's SCQS, two bytes, or its INTV in older files (+6413C0 ID 2207015);
 // - a line's TIQS, begin and end (+69C320 ID 2208420).
 // All of it is set as the record loads and only then.
+// The scene a line starts is in such a table too, by the line. That one has a lock, but a line that goes takes its entry out
+// after it has let go of it (~TESTopicInfo, +69BE70 and +6A2250, by +6A4520), so its TSCE is read here with the rest: a form
+// ID, set as the record loads (+69ED20, ID 2208455) and put through the file's own masters after.
 namespace PluginStages
 {
 	using QuestFacts::Form;
 
 	constexpr std::uint32_t PARTIAL = 0x4000;  // a record's flag: the game takes only some of its fields
 	constexpr std::uint16_t TIMER = 2;         // an action's ANAM (QuestFacts::ActionKind)
+	constexpr Form          NOT_HERE = 0xFFFFFFFF;  // for a scene the facts lack: whoever follows it is unsure
 
 	namespace Detail
 	{
@@ -43,16 +47,25 @@ namespace PluginStages
 			}
 		}
 
-		// None: the record's fields run past its end.
-		inline std::optional<std::vector<int>> StagesOf(bool a_scene, const std::vector<char>& a_data)
+		struct Told
 		{
-			std::vector<int>             stages;
+			std::vector<int> stages;
+			std::uint32_t    starts = 0;  // a line's scene, as the file has it
+		};
+
+		// None: the record's fields run past its end.
+		inline std::optional<Told> ToldBy(bool a_scene, const std::vector<char>& a_data)
+		{
+			Told                         told;
+			auto&                        stages = told.stages;
 			std::optional<std::uint16_t> action;  // the kind of the action whose fields these are
 			const bool whole = PluginFile::Fields(a_data, [&](std::string_view a_type, const char* a_bytes, std::size_t a_size) {
 				if (!a_scene) {
 					if (a_type == "TIQS" && a_size >= 4) {
 						Add(stages, a_bytes);
 						Add(stages, a_bytes + 2);
+					} else if (a_type == "TSCE" && a_size >= sizeof(told.starts)) {
+						std::memcpy(&told.starts, a_bytes, sizeof(told.starts));
 					}
 				} else if (a_type == "ANAM") {
 					action.reset();
@@ -70,7 +83,7 @@ namespace PluginStages
 					Add(stages, a_bytes + 2);
 				}
 			});
-			return whole ? std::optional{ std::move(stages) } : std::nullopt;
+			return whole ? std::optional{ std::move(told) } : std::nullopt;
 		}
 	}
 
@@ -80,9 +93,9 @@ namespace PluginStages
 		std::size_t untold = 0;  // the others
 	};
 
-	// The stages into a_world's scenes and lines. a_records: by plugin, the scenes and lines whose record the game took from it (the last
-	// that has one). a_key: a form as the files have it. One whose record can't be read is taken out of the facts and its quest put
-	// among those whose scenes aren't all here (World::scenesAway), so whatever is judged by it is unknown, not without effect.
+	// The stages into a_world's scenes and lines, and into its lines the scenes they start. a_records: by plugin, the scenes and lines
+	// whose record the game took from it (the last that has one). a_key: a form as the files have it. One whose record can't be read
+	// is taken out of the facts and its quest put among those whose scenes aren't all here (World::scenesAway), so whatever is judged by it is unknown, not without effect.
 	inline Result Note(QuestFacts::World& a_world, const std::map<std::string, std::vector<Form>>& a_records, const std::function<std::optional<PluginDoors::Key>(Form)>& a_key,
 		const PluginDoors::Open& a_open, const std::function<void(const std::string&)>& a_unread = {})
 	{
@@ -98,6 +111,12 @@ namespace PluginStages
 				a_world.infos.erase(line);
 			}
 		};
+		std::map<PluginDoors::Key, Form> scenes;
+		for (const auto& [form, scene] : a_world.scenes) {
+			if (auto key = a_key(form)) {
+				scenes.emplace(std::move(*key), form);
+			}
+		}
 		std::map<Form, bool> seen;
 		for (const auto& [plugin, forms] : a_records) {
 			std::map<PluginDoors::Key, Form> wanted;
@@ -110,17 +129,21 @@ namespace PluginStages
 			const auto file = a_open(plugin);
 			const bool whole = file && PluginDoors::Detail::Records(
 				*file, PluginDoors::Detail::Lower(plugin), { "QUST" }, { "SCEN", "INFO" },
-				[&](const std::string& a_type, const PluginDoors::Key& a_self, const std::vector<char>* a_data, const auto&) {
+				[&](const std::string& a_type, const PluginDoors::Key& a_self, const std::vector<char>* a_data, const auto& a_fileKey) {
 					const auto it = wanted.find(a_self);
-					const auto stages = it != wanted.end() && a_data ? Detail::StagesOf(a_type == "SCEN", *a_data) : std::nullopt;
-					if (!stages) {
+					const auto told = it != wanted.end() && a_data ? Detail::ToldBy(a_type == "SCEN", *a_data) : std::nullopt;
+					if (!told) {
 						return;
 					}
 					if (const auto scene = a_world.scenes.find(it->second); a_type == "SCEN" && scene != a_world.scenes.end()) {
-						scene->second.stages = *stages;
+						scene->second.stages = told->stages;
 						seen[it->second] = true;
 					} else if (const auto line = a_world.infos.find(it->second); a_type == "INFO" && line != a_world.infos.end()) {
-						line->second.stages = *stages;
+						line->second.stages = told->stages;
+						if (told->starts != 0) {
+							const auto started = scenes.find(a_fileKey(told->starts));
+							line->second.scene = started != scenes.end() ? started->second : NOT_HERE;
+						}
 						seen[it->second] = true;
 					}
 				},

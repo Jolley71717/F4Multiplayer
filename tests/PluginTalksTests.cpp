@@ -2,6 +2,9 @@
 
 #include "PluginTalks.h"
 
+#include <map>
+#include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -59,6 +62,33 @@ TEST("plugin talks: the quests with a scene that begins as they start")
 	const auto found = Read(file);
 	CHECK(found.whole);
 	CHECK((found.starts == std::set<std::uint32_t>{ 0x800, 0x803, 0x804 }));
+}
+
+TEST("plugin talks: a quest that another loaded plugin adds a scene to is told, by that file's masters or by the ID as it stands in it")
+{
+	using Forms = std::set<std::uint32_t>;
+	const auto head = [](std::initializer_list<const char*> a_masters) {
+		std::string masters;
+		for (const auto* name : a_masters) {
+			masters += Field("MAST", std::string{ name } + '\0');
+		}
+		return Record("TES4", 0, masters);
+	};
+	std::map<std::string, std::string> files;
+	files["Big.esm"] = head({ "Fallout4.esm" }) + Group("QUST", 0, Children(0x01000800, Scene(0x01000900, 0)) + Children(0x01000801, "") + Children(0x01000802, ""));
+	files["Patch.esp"] = head({ "Fallout4.esm", "BIG.esm" }) + Group("GLOB", 0, Record("GLOB", 0x02000001, "")) + Group("QUST", 0, Children(0x01000801, Scene(0x02000900, 0)));
+	const PluginDoors::Open open = [&](const std::string& a_name) -> std::unique_ptr<std::istream> {
+		const auto it = files.find(a_name);
+		return it == files.end() ? nullptr : std::make_unique<std::istringstream>(it->second);
+	};
+	const std::map<std::uint32_t, PluginDoors::Key> quests{ { 0x05000800, { "big.esm", 0x800 } }, { 0x05000801, { "big.esm", 0x801 } }, { 0x05000802, { "big.esm", 0x802 } } };
+	CHECK(PluginTalks::AddedTo(quests, { "Big.esm" }, open).empty());  // its own scenes are for its own file to tell
+	CHECK((PluginTalks::AddedTo(quests, { "Big.esm", "Patch.esp" }, open) == Forms{ 0x05000801 }));
+	files["Other.esp"] = head({ "Fallout4.esm" }) + Group("QUST", 0, Children(0x05000802, Scene(0x01000900, 0)));
+	CHECK((PluginTalks::AddedTo(quests, { "Big.esm", "Patch.esp", "Other.esp" }, open) == Forms{ 0x05000801, 0x05000802 }));
+	files["Other.esp"].pop_back();  // not whole: any of them may be
+	CHECK(PluginTalks::AddedTo(quests, { "Other.esp" }, open).size() == 3);
+	CHECK(PluginTalks::AddedTo(quests, { "Gone.esp" }, open).size() == 3);
 }
 
 TEST("plugin talks: a file with no quests is read whole; one that is no plugin, or is cut short, says it isn't")
