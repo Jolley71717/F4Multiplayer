@@ -1,14 +1,10 @@
-# used-ids.plan: the rig recipe of two pull requests on one build, "Creatures: a new one is never taken for the one that had its
-# number" (1128) and "Drops and the workshop: a new item or piece is never taken for the one that had its number" (1130). Run on
-# the Intel PC with the build.yml run of the branch that holds both:
-#     bash tools/rig/runplan.sh used-ids --run <id>
-# The engine hands the run-time ID it freed last out first (+2E6BA0, ID 2192310, and +2E6C40, ID 2192311). So a creature is made,
-# killed and deleted, and one made later has its ID. A deleted creature keeps its ID while its cell stays loaded (rig, 2026-12-22:
-# deleted=true 10 s after markfordelete), so the host leaves and its game purges its cell buffers (console pcb). Leaving frees other
-# IDs too, so raiders are made one at a time until one has the first one's. `need` stops a round where none got it (RIG, not the mod).
-# Set-up by console or the dev channel, said so: god mode, the raiders (dev spawnenemies), their kills (console kill 14, the
-# player's) and deletion (console disable and markfordelete, as a cell's clean-up does), the drop (dev dropitem).
-# Not asserted: gear on screen (no screenshots). `equipped` in both games is compared by eye from the results.
+# used-ids.plan: the rig recipe of the pull requests "Creatures: a new one is never taken for the one that had its number" (1128)
+# and "Drops and the workshop: a new item or piece is never taken for the one that had its number" (1130), both merged:
+#     bash tools/rig/runplan.sh used-ids --release <version>
+# The creatures are repro/used-numbers.sh, which says how a number is used again. Then three drops, a few seconds apart.
+# Passed on 2026-12-22 on one build of both: 2 raiders with a gun's old number, 1 with a raider's, and the drops.
+# Set-up by console and dev channel, said there and here: god mode, the raiders, their kills and deletion, the drop (dev dropitem).
+# Not asserted: a workshop piece with a used number, and whether a drop had one.
 
 title  A creature or an item with a number used before is a new one to everyone
 cell   SanctuaryExt
@@ -22,49 +18,10 @@ dc vm god on
 walkrel vm host 300 90 150 soft
 wait 3
 
-# ---- 1. a raider with a rifle: shared, killed, deleted --------------------------------------------------------------------------------
-step first-raider
-set FIRST host 'spawnenemies 000CE987 1 600' 'ids=([0-9A-F]{8})'
-waitfor host 'Spawns: sharing $FIRST ' 30
-waitfor vm 'Spawns: placed .* as our copy of player' 30
-wait 8
-dc host equipped $FIRST
-dc host console $FIRST.kill 14
-wait 8
-dc host console $FIRST.disable
-dc host console $FIRST.markfordelete
-wait 5
-coc host qasmoke -- set-up: the host leaves, so its game lets go of the deleted raider
-repeat 2
-dc host console pcb
-wait 5
-endrepeat
-need host 'refinfo $FIRST' 'no such reference' -- else its number can't be given again
-coc host SanctuaryExt
-wait 5
+step creatures
+run repro/used-numbers.sh
+expect exit 0 -- shared as new ones, alive in the friend's game, and dead with it
 
-# ---- 2. one with a blade and its number: shared as a new one, dressed as it is, killed in both games -----------------------------------
-step second-raider
-repeat 10
-dc host spawnenemies 00019562 1 600
-wait 1
-endrepeat
-need host 'refinfo $FIRST' 'dead=false' -- the engine gave that number to a living creature (else nothing to test: run it again)
-waitfor host 'Spawns: sharing $FIRST ' 30
-log SPAWN host 'Spawns: sharing $FIRST .* as ([0-9A-F]{8})'
-waitfor vm 'Spawns: placed .* as our copy of player .* $SPAWN' 30
-log COPY vm 'Spawns: placed ([0-9A-F]{8}) .* as our copy of player .* $SPAWN'
-wait 10
-dc host equipped $FIRST
-dc vm equipped $COPY
-dc host console $FIRST.kill 14
-until vm 'refinfo $COPY' 'dead=true' 15
-wait 1
-enduntil
-expect reply 'dead=true' -- the friend's copy died too
-expect vm none 'stays dead after|still stands after'
-
-# ---- 3. a drop with a number used before ---------------------------------------------------------------------------------------------
 step drops
 dc host console 'player.additem 00023736 4' -- four Stimpaks (set-up)
 wait 1
